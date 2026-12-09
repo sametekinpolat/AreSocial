@@ -1,8 +1,14 @@
 "use client";
 
 import { useState } from "react";
-import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
+import { Ban, Flag, Gavel, ListChecks, MessageSquare, ScrollText, FileText } from "lucide-react";
+import { Chip } from "@/components/ui/chip";
+import { PageHeader } from "@/components/ui/page-header";
+import { SegmentedControl, type SegmentedOption } from "@/components/ui/segmented-control";
+import { StatTile } from "@/components/ui/stat-tile";
+import type { Tone } from "@/components/ui/tones";
+import { CommunityAvatar } from "@/components/community/community-avatar";
+import { CommunityTheme } from "@/components/community/community-theme";
 import { ReportsTab } from "./reports-tab";
 import { PostsTab } from "./posts-tab";
 import { CommentsTab } from "./comments-tab";
@@ -115,111 +121,75 @@ export function ModerationPanel({
 }: PanelProps) {
   const [activeTab, setActiveTab] = useState<Tab>("reports");
 
-  const tabs = (
-    [
-      { id: "reports" as Tab, label: "Reports", show: true },
-      { id: "posts" as Tab, label: "Posts", show: ctx.canManagePosts },
-      { id: "comments" as Tab, label: "Comments", show: ctx.canManagePosts },
-      { id: "restrictions" as Tab, label: "Restrictions", show: ctx.canRestrictUsers },
-      { id: "log" as Tab, label: "Mod Log", show: true },
-      { id: "settings" as Tab, label: "Settings", show: ctx.canManageSettings },
-      { id: "governance" as Tab, label: "Governance", show: ctx.canGovernCommunity },
-    ] satisfies { id: Tab; label: string; show: boolean }[]
-  ).filter((t) => t.show);
-
   const pendingReports = reports.filter((r) => r.status === "PENDING").length;
 
+  const tabs = (
+    [
+      { value: "reports", label: "Reports", icon: Flag, show: true, count: pendingReports, alert: true },
+      { value: "posts", label: "Posts", icon: FileText, show: ctx.canManagePosts },
+      { value: "comments", label: "Comments", icon: MessageSquare, show: ctx.canManagePosts },
+      { value: "restrictions", label: "Bans & mutes", icon: Ban, show: ctx.canRestrictUsers },
+      { value: "log", label: "Mod log", icon: ScrollText, show: true },
+      { value: "settings", label: "Rules", icon: ListChecks, show: ctx.canManageSettings },
+      { value: "governance", label: "Team & community", icon: Gavel, show: ctx.canGovernCommunity },
+    ] satisfies (SegmentedOption<Tab> & { show: boolean })[]
+  ).filter((t) => t.show);
+
+  const stats: { label: string; value: number; tab: Tab; tone: Tone; show: boolean }[] = [
+    { label: "Pending reports", value: pendingReports, tab: "reports", tone: pendingReports > 0 ? "danger" : "neutral", show: true },
+    { label: "Active restrictions", value: restrictions.length, tab: "restrictions", tone: "neutral", show: ctx.canRestrictUsers },
+    { label: "Moderators", value: moderators.length, tab: "governance", tone: "neutral", show: ctx.canGovernCommunity },
+    { label: "Rules", value: rules.length, tab: "settings", tone: "neutral", show: ctx.canManageSettings },
+  ];
+
   return (
-    <div className="mx-auto max-w-4xl px-4 py-8">
-      {/* Header */}
-      <div className="mb-6">
-        <div className="flex items-center gap-3 mb-1">
-          <h1 className="text-xl font-semibold">Moderation Panel</h1>
-          {community.status === "CLOSED" && (
-            <span className="text-xs bg-destructive/10 text-destructive px-2 py-0.5 rounded-full">
-              Closed
-            </span>
-          )}
-        </div>
-        <div className="flex items-center gap-2 text-sm text-muted-foreground">
-          <span>c/{community.name}</span>
-          <span>·</span>
-          {ctx.isGlobalModerator && (
-            <span className="text-xs bg-primary/10 text-primary px-1.5 py-0.5 rounded">
-              Global Mod
-            </span>
-          )}
-          {ctx.isCommunityOwner && (
-            <span className="text-xs bg-amber-500/10 text-amber-600 dark:text-amber-400 px-1.5 py-0.5 rounded">
-              Owner
-            </span>
-          )}
-          {ctx.isCommunityModerator && !ctx.isCommunityOwner && (
-            <span className="text-xs bg-muted text-muted-foreground px-1.5 py-0.5 rounded">
-              Moderator
-            </span>
-          )}
-        </div>
+    // TODO: pass the moderator-chosen colour once Community has a colour field.
+    <CommunityTheme name={community.name} color={null} className="mx-auto w-full max-w-4xl px-4 py-5 sm:py-8">
+      <PageHeader
+        back={{ href: `/communities/${community.name}`, label: `Back to c/${community.name}` }}
+        leading={<CommunityAvatar name={community.name} size="lg" />}
+        eyebrow={`c/${community.name}`}
+        title="Mod tools"
+        badges={
+          <>
+            {community.status === "CLOSED" && <Chip tone="danger">Closed</Chip>}
+            {ctx.isGlobalModerator && <Chip tone="solid">Platform mod</Chip>}
+            {ctx.isCommunityOwner && <Chip tone="warning">Owner</Chip>}
+            {ctx.isCommunityModerator && !ctx.isCommunityOwner && <Chip tone="tint">Moderator</Chip>}
+          </>
+        }
+      />
+
+      {/* At-a-glance stats; tap to jump to the tab */}
+      <div className="mb-5 grid grid-cols-2 gap-2 sm:grid-cols-4">
+        {stats
+          .filter((s) => s.show)
+          .map((s) => (
+            <StatTile key={s.label} label={s.label} value={s.value} tone={s.tone} onClick={() => setActiveTab(s.tab)} />
+          ))}
       </div>
 
-      {/* Tab navigation */}
-      <nav className="flex flex-wrap gap-1 border-b border-border mb-6 pb-px">
-        {tabs.map((tab) => (
-          <Button
-            key={tab.id}
-            variant="ghost"
-            size="sm"
-            onClick={() => setActiveTab(tab.id)}
-            className={cn(
-              "rounded-none border-b-2 -mb-px",
-              activeTab === tab.id
-                ? "border-primary text-foreground"
-                : "border-transparent text-muted-foreground"
-            )}
-          >
-            {tab.label}
-            {tab.id === "reports" && pendingReports > 0 && (
-              <span className="ml-1.5 text-xs bg-destructive text-destructive-foreground rounded-full px-1.5 py-0.5 leading-none">
-                {pendingReports}
-              </span>
-            )}
-          </Button>
-        ))}
+      <nav
+        aria-label="Moderation sections"
+        className="sticky top-14 z-20 -mx-4 mb-5 border-b border-line bg-canvas/90 px-4 py-2 backdrop-blur-xl md:top-16"
+      >
+        <SegmentedControl aria-label="Moderation sections" options={tabs} value={activeTab} onChange={setActiveTab} tone="tint" variant="ghost" />
       </nav>
 
-      {/* Tab content */}
-      <div>
-        {activeTab === "reports" && (
-          <ReportsTab communityId={community.id} reports={reports} />
-        )}
+      <div role="tabpanel">
+        {activeTab === "reports" && <ReportsTab communityId={community.id} reports={reports} />}
         {activeTab === "posts" && (
-          <PostsTab
-            communityId={community.id}
-            posts={posts}
-            canManagePosts={ctx.canManagePosts}
-          />
+          <PostsTab communityId={community.id} communityName={community.name} posts={posts} canManagePosts={ctx.canManagePosts} />
         )}
         {activeTab === "comments" && (
-          <CommentsTab
-            communityId={community.id}
-            comments={comments}
-            canManagePosts={ctx.canManagePosts}
-          />
+          <CommentsTab communityId={community.id} communityName={community.name} comments={comments} canManagePosts={ctx.canManagePosts} />
         )}
         {activeTab === "restrictions" && (
-          <RestrictionsTab
-            communityId={community.id}
-            restrictions={restrictions}
-            canRestrictUsers={ctx.canRestrictUsers}
-          />
+          <RestrictionsTab communityId={community.id} restrictions={restrictions} canRestrictUsers={ctx.canRestrictUsers} />
         )}
         {activeTab === "log" && <ModLogTab entries={modLogs} />}
         {activeTab === "settings" && (
-          <SettingsTab
-            community={community}
-            rules={rules}
-            canManageSettings={ctx.canManageSettings}
-          />
+          <SettingsTab community={community} rules={rules} canManageSettings={ctx.canManageSettings} />
         )}
         {activeTab === "governance" && (
           <GovernanceTab
@@ -233,6 +203,6 @@ export function ModerationPanel({
           />
         )}
       </div>
-    </div>
+    </CommunityTheme>
   );
 }

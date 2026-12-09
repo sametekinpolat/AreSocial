@@ -2,7 +2,11 @@ import { redirect } from "next/navigation";
 import { auth } from "@/auth";
 import { prisma } from "@/lib/prisma";
 import Link from "next/link";
-import { Button } from "@/components/ui/button";
+import { ChevronRight, Flag, Shield } from "lucide-react";
+import { Chip } from "@/components/ui/chip";
+import { EmptyState } from "@/components/ui/empty-state";
+import { CommunityAvatar } from "@/components/community/community-avatar";
+import { formatCount } from "@/lib/format";
 
 export const dynamic = "force-dynamic";
 
@@ -35,48 +39,53 @@ export default async function GlobalModerationPage() {
     },
   });
 
+  communities.sort((a, b) => b._count.reports - a._count.reports);
+  const withReports = communities.filter((c) => c._count.reports > 0).length;
+
   return (
-    <div className="mx-auto max-w-4xl px-4 py-8">
-      <div className="mb-6">
-        <h1 className="text-xl font-semibold mb-1">Global Moderation Panel</h1>
-        <p className="text-sm text-muted-foreground">
-          Platform-wide view. Select a community to open its moderation panel.
-        </p>
-      </div>
+    <div className="mx-auto w-full max-w-3xl px-4 py-5 sm:py-8">
+      <header className="mb-5 flex items-center gap-3">
+        <span className="flex size-14 shrink-0 items-center justify-center rounded-[1.2rem] bg-spectrum text-white shadow-float">
+          <Shield className="size-7" />
+        </span>
+        <div>
+          <h1 className="font-display text-2xl font-bold leading-tight tracking-tight sm:text-3xl">Platform moderation</h1>
+          <p className="text-sm text-fg-muted">
+            {communities.length} communities · {withReports} need attention
+          </p>
+        </div>
+      </header>
 
       {communities.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No communities found.</p>
+        <EmptyState icon={<Shield />} title="No communities yet" />
       ) : (
-        <div className="rounded-xl border border-border divide-y divide-border">
+        <ul className="divide-y divide-line overflow-hidden rounded-card border border-line bg-surface shadow-card">
           {communities.map((c) => (
-            <div
-              key={c.id}
-              className="flex items-center justify-between gap-4 px-4 py-3"
-            >
-              <div className="min-w-0">
-                <p className="text-sm font-medium">
-                  c/{c.name}
-                  {c.status === "CLOSED" && (
-                    <span className="ml-2 text-xs bg-destructive/10 text-destructive px-1 rounded">
-                      Closed
-                    </span>
-                  )}
-                </p>
-                <p className="text-xs text-muted-foreground">
-                  {c._count.members} members
-                  {c._count.reports > 0 && (
-                    <span className="ml-2 text-destructive font-medium">
-                      {c._count.reports} pending report{c._count.reports !== 1 ? "s" : ""}
-                    </span>
-                  )}
-                </p>
-              </div>
-              <Button size="sm" variant="outline" asChild>
-                <Link href={`/communities/${c.name}/moderation`}>Open Panel</Link>
-              </Button>
-            </div>
+            <li key={c.id}>
+              <Link
+                href={`/communities/${c.name}/moderation`}
+                className="flex items-center gap-3 p-3 transition-colors hover:bg-surface-2 sm:p-4"
+              >
+                <CommunityAvatar name={c.name} size="md" />
+                <div className="min-w-0 flex-1">
+                  <p className="flex items-center gap-2 truncate font-semibold">
+                    c/{c.name}
+                    {c.status === "CLOSED" && <Chip tone="danger">Closed</Chip>}
+                  </p>
+                  <p className="text-xs text-fg-subtle">
+                    {formatCount(c._count.members)} member{c._count.members !== 1 ? "s" : ""}
+                  </p>
+                </div>
+                {c._count.reports > 0 && (
+                  <Chip tone="danger">
+                    <Flag /> {c._count.reports}
+                  </Chip>
+                )}
+                <ChevronRight className="size-5 shrink-0 text-fg-subtle" />
+              </Link>
+            </li>
           ))}
-        </div>
+        </ul>
       )}
     </div>
   );
