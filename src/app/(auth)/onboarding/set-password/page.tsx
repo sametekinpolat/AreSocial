@@ -8,7 +8,8 @@ import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { InlineAlert } from "@/components/ui/inline-alert";
 import { AuthShell } from "@/components/auth/auth-shell";
-import { PasswordChecklist, PasswordInput, isStrongPassword } from "@/components/auth/password-input";
+import { PasswordInput, PasswordStrengthMeter } from "@/components/auth/password-input";
+import { usePasswordStrength } from "@/hooks/use-password-strength";
 import { setPasswordAction } from "@/actions/auth";
 import { AUTH_LIMITS } from "@/lib/validations/auth";
 
@@ -16,14 +17,18 @@ const MIN = AUTH_LIMITS.provisionedPasswordMin;
 
 export default function SetPasswordPage() {
   const router = useRouter();
-  const { update } = useSession();
+  const { data: session, update } = useSession();
   const [isPending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
 
+  const strength = usePasswordStrength(password, {
+    min: MIN,
+    userInputs: [session?.user?.username, session?.user?.email, session?.user?.name],
+  });
   const mismatch = confirm.length > 0 && confirm !== password;
-  const canSubmit = isStrongPassword(password, MIN) && confirm === password && !isPending;
+  const canSubmit = strength.acceptable && confirm === password && !isPending;
 
   function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -69,10 +74,10 @@ export default function SetPasswordPage() {
             onChange={(e) => setPassword(e.target.value)}
             disabled={isPending}
             autoFocus
-            aria-describedby="password-rules"
+            aria-describedby="password-strength"
           />
         </Field>
-        <PasswordChecklist id="password-rules" password={password} min={MIN} />
+        <PasswordStrengthMeter id="password-strength" password={password} state={strength} min={MIN} />
 
         <Field id="confirm" label="Confirm password" error={mismatch ? "Passwords don't match yet." : undefined}>
           <PasswordInput

@@ -1,9 +1,11 @@
 "use client";
 
 import * as React from "react";
-import { Check, Eye, EyeOff } from "lucide-react";
+import { Eye, EyeOff, Lightbulb, Ruler, TriangleAlert } from "lucide-react";
 import { Input } from "@/components/ui/input";
-import { passwordChecks } from "@/lib/validations/auth";
+import { solidTone, type Tone } from "@/components/ui/tones";
+import type { PasswordStrengthState } from "@/hooks/use-password-strength";
+import { AUTH_LIMITS } from "@/lib/validations/auth";
 import { cn } from "@/lib/utils";
 
 /** Password input with a show / hide toggle. */
@@ -25,51 +27,87 @@ export function PasswordInput({ className, ...props }: Omit<React.ComponentProps
   );
 }
 
-const STRENGTH = ["bg-danger", "bg-danger", "bg-warning", "bg-warning", "bg-success"] as const;
+const LEVELS: { label: string; tone: Extract<Tone, "danger" | "warning" | "success"> }[] = [
+  { label: "Very weak", tone: "danger" },
+  { label: "Weak", tone: "danger" },
+  { label: "Fair", tone: "warning" },
+  { label: "Strong", tone: "success" },
+  { label: "Very strong", tone: "success" },
+];
+
+const TEXT_TONE = { danger: "text-danger", warning: "text-warning", success: "text-success" } as const;
 
 /**
- * Live strength bar + rule checklist, driven by the same rules the server
- * validates with. `min` is the required length.
+ * zxcvbn strength meter: a 4-step bar, a rating with the estimated time to
+ * crack, and zxcvbn's own warning and suggestions. Feed it the state from
+ * `usePasswordStrength` so the form and the meter agree.
  */
-export function PasswordChecklist({ password, min, id }: { password: string; min?: number; id?: string }) {
-  const checks = passwordChecks(password, min);
-  const met = checks.filter((c) => c.met).length;
+export function PasswordStrengthMeter({
+  password,
+  state: { strength, tooShort },
+  min = AUTH_LIMITS.passwordMin,
+  id,
+}: {
+  password: string;
+  state: PasswordStrengthState;
+  min?: number;
+  id?: string;
+}) {
+  if (!password) return null;
+  const level = strength ? LEVELS[strength.score] : null;
+  const filled = strength ? Math.max(1, strength.score) : 0;
 
   return (
-    <div id={id} className="space-y-2.5" aria-live="polite">
+    <div id={id} className="space-y-2.5">
       <div className="flex gap-1" aria-hidden>
-        {checks.map((c, i) => (
+        {[1, 2, 3, 4].map((step) => (
           <span
-            key={c.id}
+            key={step}
             className={cn(
               "h-1.5 flex-1 rounded-full transition-colors duration-300",
-              i < met ? STRENGTH[met] : "bg-surface-3"
+              level && step <= filled ? solidTone[level.tone] : "bg-surface-3",
+              !strength && "animate-pulse"
             )}
           />
         ))}
       </div>
-      <ul className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-xs">
-        {checks.map((c) => (
-          <li
-            key={c.id}
-            className={cn("flex items-center gap-1.5 transition-colors", c.met ? "text-success" : "text-fg-subtle")}
-          >
-            <span
-              className={cn(
-                "flex size-4 shrink-0 items-center justify-center rounded-full border transition-colors",
-                c.met ? "border-success bg-success text-white" : "border-line-strong"
-              )}
-            >
-              {c.met && <Check className="size-2.5" strokeWidth={4} />}
+
+      <div aria-live="polite" className="space-y-1.5 text-xs">
+        <p className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+          {level ? (
+            <span className={cn("font-semibold", TEXT_TONE[level.tone])}>
+              <span className="sr-only">Password strength: </span>
+              {level.label}
             </span>
-            {c.label}
-            <span className="sr-only">{c.met ? " (done)" : " (missing)"}</span>
-          </li>
-        ))}
-      </ul>
+          ) : (
+            <span className="text-fg-subtle">Checking strength…</span>
+          )}
+          {strength && <span className="text-fg-subtle">Time to crack: {strength.crackTime}</span>}
+        </p>
+
+        {tooShort && (
+          <p className="flex items-center gap-1.5 text-fg-muted">
+            <Ruler className="size-3.5 shrink-0" aria-hidden />
+            Use at least {min} characters.
+          </p>
+        )}
+        {strength?.warning && (
+          <p className={cn("flex items-start gap-1.5", strength.score < 2 ? "text-danger" : "text-warning")}>
+            <TriangleAlert className="mt-px size-3.5 shrink-0" aria-hidden />
+            {strength.warning}
+          </p>
+        )}
+        {strength && strength.suggestions.length > 0 && (
+          <ul className="space-y-1 text-fg-subtle">
+            {strength.suggestions.map((s) => (
+              <li key={s} className="flex items-start gap-1.5">
+                <Lightbulb className="mt-px size-3.5 shrink-0" aria-hidden />
+                {s}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
     </div>
   );
 }
-
-/** True when every rule passes. */
-export const isStrongPassword = (password: string, min?: number) => passwordChecks(password, min).every((c) => c.met);
