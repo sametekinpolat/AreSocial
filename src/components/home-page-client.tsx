@@ -1,88 +1,93 @@
 "use client";
 
-import { startTransition, useEffect, useRef, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { useSession } from "next-auth/react";
 import {
-  Calendar,
-  CalendarCheck,
-  ChevronDown,
-  ChevronUp,
+  CalendarDays,
+  Check,
   ChevronsUpDown,
-  Ellipsis,
-  MessageSquare,
-  Users,
+  Clock3,
+  Flame,
+  PenLine,
+  Sparkles,
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Avatar } from "@/components/ui/avatar";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { EmptyState } from "@/components/ui/empty-state";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Input } from "@/components/ui/input";
-import {
-  createPostAction,
-  deletePostAction,
-  updatePostAction,
-  votePostAction,
-} from "@/actions/posts";
-import { rsvpEventAction } from "@/actions/events";
+import { CommunityAvatar } from "@/components/community/community-avatar";
+import { PostCard, type PostCardData } from "@/components/post/post-card";
+import { createPostAction } from "@/actions/posts";
 import { cn, slugify } from "@/lib/utils";
-import { MarkdownContent } from "@/components/markdown-content";
 
 type JoinedCommunity = { id: string; name: string };
 
-type EventInfo = {
-  id: string;
-  startTime: string;
-  endTime: string;
-  participantCount: number;
-  isParticipating: boolean;
-};
+type FeedPost = PostCardData & { authorName: string };
 
-type FeedPost = {
-  id: string;
-  title: string;
-  body: string | null;
-  createdAt: string;
-  upvotes: number;
-  downvotes: number;
-  myVote: 1 | -1 | null;
-  commentCount: number;
-  communityName: string;
-  authorName: string;
-  authorHandle: string;
-  authorId: string;
-  event: EventInfo | null;
-};
-
-function formatRelativeDate(dateString: string) {
-  const date = new Date(dateString);
-  const diffMs = Date.now() - date.getTime();
-  const diffMinutes = Math.max(1, Math.floor(diffMs / (1000 * 60)));
-
-  if (diffMinutes < 60) return `${diffMinutes}m ago`;
-
-  const diffHours = Math.floor(diffMinutes / 60);
-  if (diffHours < 24) return `${diffHours}h ago`;
-
-  const diffDays = Math.floor(diffHours / 24);
-  if (diffDays < 7) return `${diffDays}d ago`;
-
-  return new Intl.DateTimeFormat("en", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-  }).format(date);
+/* ── Community picker ───────────────────────────────────────────────────── */
+function CommunityPicker({
+  communities,
+  selected,
+  onSelect,
+  block = false,
+}: {
+  communities: JoinedCommunity[];
+  selected: JoinedCommunity | null;
+  onSelect: (c: JoinedCommunity) => void;
+  block?: boolean;
+}) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          className={cn(
+            "flex h-10 items-center gap-2 rounded-chip bg-surface-2 pl-1.5 pr-3 text-sm font-semibold transition-colors hover:bg-surface-3",
+            block && "h-12 w-full",
+            !selected && "text-fg-muted"
+          )}
+        >
+          {selected ? (
+            <CommunityAvatar name={selected.name} size="xs" className="size-7" />
+          ) : (
+            <span className="flex size-7 items-center justify-center rounded-full bg-surface text-fg-muted">
+              <Sparkles className="size-3.5" />
+            </span>
+          )}
+          <span className="flex-1 truncate text-left">
+            {selected ? `c/${selected.name}` : "Choose community"}
+          </span>
+          <ChevronsUpDown className="size-3.5 opacity-60" />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="w-64">
+        {communities.map((c) => (
+          <DropdownMenuItem key={c.id} onClick={() => onSelect(c)}>
+            <CommunityAvatar name={c.name} size="xs" />
+            <span className="flex-1 truncate">c/{c.name}</span>
+            {selected?.id === c.id && <Check className="text-tint-text" />}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
 }
 
+/* ── Composer ───────────────────────────────────────────────────────────── */
 function PostComposer({ joinedCommunities }: { joinedCommunities: JoinedCommunity[] }) {
   const { data: session } = useSession();
   const composerRef = useRef<HTMLDivElement>(null);
+  const titleRef = useRef<HTMLInputElement>(null);
   const [isExpanded, setIsExpanded] = useState(false);
   const [isMobileComposerOpen, setIsMobileComposerOpen] = useState(false);
   const [isMobileViewport, setIsMobileViewport] = useState(false);
@@ -110,24 +115,54 @@ function PostComposer({ joinedCommunities }: { joinedCommunities: JoinedCommunit
     return () => mediaQuery.removeEventListener("change", syncViewport);
   }, []);
 
+  // The global "create" buttons link to /#compose — open the composer.
+  useEffect(() => {
+    const openFromHash = () => {
+      if (window.location.hash !== "#compose") return;
+      history.replaceState(null, "", window.location.pathname + window.location.search);
+      if (window.matchMedia("(max-width: 767px)").matches) {
+        setIsMobileComposerOpen(true);
+      } else {
+        setIsExpanded(true);
+        composerRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+        setTimeout(() => titleRef.current?.focus(), 250);
+      }
+    };
+    openFromHash();
+    window.addEventListener("hashchange", openFromHash);
+    return () => window.removeEventListener("hashchange", openFromHash);
+  }, []);
+
+  useEffect(() => {
+    if (!isMobileComposerOpen) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = prev;
+    };
+  }, [isMobileComposerOpen]);
+
   useEffect(() => {
     if (!isExpanded || isMobileViewport) return;
 
     const handlePointerDown = (event: MouseEvent) => {
-      if (!composerRef.current?.contains(event.target as Node)) {
+      const target = event.target as HTMLElement;
+      // Ignore clicks inside portalled menus (community picker).
+      if (target.closest("[data-slot=dropdown-menu-content]")) return;
+      if (!composerRef.current?.contains(target) && !title && !body) {
         setIsExpanded(false);
       }
     };
 
     document.addEventListener("mousedown", handlePointerDown);
     return () => document.removeEventListener("mousedown", handlePointerDown);
-  }, [isExpanded, isMobileViewport]);
+  }, [isExpanded, isMobileViewport, title, body]);
 
   async function submitPost(options?: { closeMobileComposer?: boolean }) {
     setStatusMessage(null);
 
     if (joinedCommunities.length > 0 && !selectedCommunity) {
-      setStatusMessage({ type: "error", text: "Please choose a community to post in." });
+      setStatusMessage({ type: "error", text: "Pick a community to post in." });
       return;
     }
 
@@ -156,224 +191,198 @@ function PostComposer({ joinedCommunities }: { joinedCommunities: JoinedCommunit
     });
   }
 
-  const sharedBodyFieldClassName =
-    "flex min-h-32 w-full rounded-xl border border-sky-200/70 bg-background/80 px-3 py-3 text-sm shadow-xs outline-none transition-colors placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/20 disabled:cursor-not-allowed disabled:opacity-50 dark:border-sky-900/60";
+  if (!session?.user) return null;
+
+  const handle = session.user.username || session.user.name || "you";
 
   const messageBlock = statusMessage ? (
     <p
+      role={statusMessage.type === "error" ? "alert" : "status"}
       className={cn(
-        "text-sm",
-        statusMessage.type === "error"
-          ? "text-destructive"
-          : "text-emerald-600 dark:text-emerald-400"
+        "rounded-control px-3 py-2 text-sm font-medium",
+        statusMessage.type === "error" ? "bg-danger-soft text-danger" : "bg-success-soft text-success"
       )}
     >
       {statusMessage.text}
     </p>
   ) : null;
 
-  if (!session?.user) return null;
+  const canSubmit = !isPending && title.trim().length >= 3;
 
   return (
     <>
-      <div ref={composerRef}>
-        <Card className="overflow-hidden border-0 bg-gradient-to-br from-sky-50 via-card to-cyan-50 shadow-sm ring-1 ring-sky-200/70 dark:from-sky-950/40 dark:via-card dark:to-cyan-950/30 dark:ring-sky-900/60">
-          <CardHeader className="border-b border-sky-200/70 dark:border-sky-900/60">
-            <div className="flex items-center gap-3">
-              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-primary/15 text-sm font-semibold text-primary">
-                {(
-                  session.user.username?.[0] ||
-                  session.user.email?.[0] ||
-                  session.user.name?.[0] ||
-                  "U"
-                ).toUpperCase()}
-              </div>
-              <div className="flex-1 space-y-2">
-                <div className="flex items-center justify-between">
-                  <CardTitle>Create a post</CardTitle>
-                  {joinedCommunities.length > 0 && (
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <button className="flex items-center gap-1.5 rounded-lg border border-border bg-muted/30 px-3 py-1.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground">
-                          <Users className="h-3.5 w-3.5" />
-                          <span>
-                            {selectedCommunity ? `c/${selectedCommunity.name}` : "Choose community"}
-                          </span>
-                          <ChevronsUpDown className="h-3 w-3 opacity-60" />
-                        </button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end" className="w-52">
-                        {joinedCommunities.map((c) => (
-                          <DropdownMenuItem
-                            key={c.id}
-                            onClick={() => setSelectedCommunity(c)}
-                            className={cn(selectedCommunity?.id === c.id && "font-medium text-primary")}
-                          >
-                            c/{c.name}
-                          </DropdownMenuItem>
-                        ))}
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  )}
-                </div>
-                <Input
-                  value={title}
-                  onChange={(event) => {
-                    setTitle(event.target.value);
-                    if (!isMobileViewport) setIsExpanded(true);
-                  }}
-                  onFocus={() => {
-                    setStatusMessage(null);
-                    if (isMobileViewport) {
-                      setIsMobileComposerOpen(true);
-                      return;
-                    }
-                    setIsExpanded(true);
-                  }}
-                  readOnly={isMobileViewport}
-                  placeholder="Share something with the community"
-                  className="h-11 border-sky-200/70 bg-background/80 text-base dark:border-sky-900/60"
-                />
-              </div>
-            </div>
-          </CardHeader>
-          <div
-            className={cn(
-              "grid transition-all duration-200 ease-out",
-              isExpanded
-                ? "grid-rows-[1fr] opacity-100"
-                : "grid-rows-[0fr] opacity-0"
-            )}
+      {/* Inline composer (tablet/desktop) + trigger (mobile) */}
+      <div
+        ref={composerRef}
+        className={cn(
+          "rounded-card border bg-surface p-3 shadow-card transition-[border-color,box-shadow] duration-200",
+          isExpanded ? "border-tint-line ring-4 ring-tint-softer" : "border-line"
+        )}
+      >
+        <div className="flex items-center gap-3">
+          <Avatar name={handle} src={session.user.image} size="md" />
+          <button
+            type="button"
+            className="flex h-11 flex-1 items-center rounded-chip bg-surface-2 px-4 text-left text-[15px] text-fg-subtle transition-colors hover:bg-surface-3 md:hidden"
+            onClick={() => {
+              setStatusMessage(null);
+              setIsMobileComposerOpen(true);
+            }}
           >
-            <div className="overflow-hidden">
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void submitPost();
-                }}
-              >
-                <CardContent className="space-y-4 pt-4">
-                  <textarea
-                    name="body"
-                    value={body}
-                    onChange={(e) => setBody(e.target.value)}
-                    placeholder="Add some details if you want."
-                    disabled={isPending}
-                    maxLength={2000}
-                    rows={5}
-                    className={sharedBodyFieldClassName}
+            What&apos;s on your mind?
+          </button>
+          <Input
+            ref={titleRef}
+            value={title}
+            onChange={(event) => {
+              setTitle(event.target.value);
+              setIsExpanded(true);
+            }}
+            onFocus={() => {
+              setStatusMessage(null);
+              setIsExpanded(true);
+            }}
+            maxLength={120}
+            placeholder="What's on your mind?"
+            aria-label="Post title"
+            className="hidden rounded-chip md:block"
+          />
+          <Button
+            size="icon"
+            variant="soft"
+            className="md:hidden"
+            aria-label="Write a post"
+            onClick={() => setIsMobileComposerOpen(true)}
+          >
+            <PenLine />
+          </Button>
+        </div>
+
+        <div
+          className={cn(
+            "hidden transition-all duration-300 ease-out-soft md:grid",
+            isExpanded ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"
+          )}
+        >
+          <div className="overflow-hidden">
+            <form
+              className="space-y-3 pt-3"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void submitPost();
+              }}
+            >
+              <Textarea
+                name="body"
+                value={body}
+                onChange={(e) => setBody(e.target.value)}
+                placeholder="Add details, links or markdown…"
+                disabled={isPending}
+                maxLength={2000}
+                rows={4}
+              />
+              {messageBlock}
+              <div className="flex items-center justify-between gap-3">
+                {joinedCommunities.length > 0 ? (
+                  <CommunityPicker
+                    communities={joinedCommunities}
+                    selected={selectedCommunity}
+                    onSelect={setSelectedCommunity}
                   />
-                  <div className="flex items-center justify-between gap-3">
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      className="text-muted-foreground"
-                      onClick={() => {
-                        setIsExpanded(false);
-                        setStatusMessage(null);
-                      }}
-                    >
-                      <ChevronDown className="mr-2 h-4 w-4" />
-                      Collapse
-                    </Button>
-                    <Button
-                      type="submit"
-                      disabled={isPending || title.trim().length < 3}
-                    >
-                      {isPending ? "Posting…" : "Publish Post"}
-                    </Button>
-                  </div>
-                  {messageBlock}
-                </CardContent>
-              </form>
-            </div>
+                ) : (
+                  <span />
+                )}
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => {
+                      setIsExpanded(false);
+                      setStatusMessage(null);
+                    }}
+                  >
+                    Cancel
+                  </Button>
+                  <Button type="submit" size="sm" disabled={!canSubmit}>
+                    {isPending ? "Posting…" : "Post"}
+                  </Button>
+                </div>
+              </div>
+            </form>
           </div>
-        </Card>
+        </div>
+        {!isExpanded && statusMessage?.type === "success" && (
+          <div className="pt-3">{messageBlock}</div>
+        )}
       </div>
 
+      {/* Full-screen composer (mobile) */}
       {isMobileComposerOpen && (
-        <div className="fixed inset-0 z-50 flex flex-col bg-background md:hidden">
-          <div className="flex items-center justify-between border-b px-4 py-3">
-            <div>
-              <p className="font-heading text-lg font-semibold">Create a post</p>
-              <p className="text-sm text-muted-foreground">
-                @{session.user.username || session.user.name || "user"}
-              </p>
-            </div>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              onClick={() => setIsMobileComposerOpen(false)}
-            >
-              <X className="h-5 w-5" />
-            </Button>
-          </div>
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Create a post"
+          className="fixed inset-0 z-50 flex flex-col bg-surface animate-in slide-in-from-bottom-8 fade-in-0 duration-300 md:hidden"
+        >
           <form
-            className="flex flex-1 flex-col p-4"
+            className="flex flex-1 flex-col"
             onSubmit={(e) => {
               e.preventDefault();
               void submitPost({ closeMobileComposer: true });
             }}
           >
-            <div className="space-y-4">
+            <div className="flex h-(--topbar-h) items-center justify-between border-b border-line px-2">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                aria-label="Close"
+                onClick={() => setIsMobileComposerOpen(false)}
+              >
+                <X className="size-6" />
+              </Button>
+              <p className="font-display text-lg font-semibold">New post</p>
+              <Button type="submit" size="sm" className="mr-2" disabled={!canSubmit}>
+                {isPending ? "Posting…" : "Post"}
+              </Button>
+            </div>
+
+            <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-4">
               {joinedCommunities.length > 0 && (
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <button className="flex w-full items-center gap-2 rounded-lg border border-border bg-muted/30 px-3 py-2.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground">
-                      <Users className="h-4 w-4 shrink-0" />
-                      <span className="flex-1 text-left">
-                        {selectedCommunity ? `c/${selectedCommunity.name}` : "Choose a community"}
-                      </span>
-                      <ChevronsUpDown className="h-3.5 w-3.5 opacity-60" />
-                    </button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent className="w-[--radix-dropdown-menu-trigger-width]">
-                    {joinedCommunities.map((c) => (
-                      <DropdownMenuItem
-                        key={c.id}
-                        onClick={() => setSelectedCommunity(c)}
-                        className={cn(selectedCommunity?.id === c.id && "font-medium text-primary")}
-                      >
-                        c/{c.name}
-                      </DropdownMenuItem>
-                    ))}
-                  </DropdownMenuContent>
-                </DropdownMenu>
+                <CommunityPicker
+                  block
+                  communities={joinedCommunities}
+                  selected={selectedCommunity}
+                  onSelect={setSelectedCommunity}
+                />
               )}
-              <Input
+              <input
                 name="title"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                placeholder="Post title"
+                placeholder="Give it a title"
                 disabled={isPending}
                 maxLength={120}
                 minLength={3}
                 required
                 autoFocus
-                className="h-11 text-base"
+                className="w-full bg-transparent font-display text-2xl font-semibold tracking-tight outline-none placeholder:text-fg-subtle"
               />
               <textarea
                 name="body"
                 value={body}
                 onChange={(e) => setBody(e.target.value)}
-                placeholder="Add some details if you want."
+                placeholder="Say more (optional)"
                 disabled={isPending}
                 maxLength={2000}
-                rows={10}
-                className="flex min-h-56 w-full rounded-xl border bg-background px-3 py-3 text-sm shadow-xs outline-none transition-colors placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/20 disabled:cursor-not-allowed disabled:opacity-50"
+                className="min-h-48 w-full flex-1 resize-none bg-transparent text-base leading-relaxed outline-none placeholder:text-fg-subtle"
               />
               {messageBlock}
             </div>
-            <div className="mt-auto pt-4">
-              <Button
-                type="submit"
-                className="w-full"
-                disabled={isPending || title.trim().length < 3}
-              >
-                {isPending ? "Posting…" : "Publish Post"}
-              </Button>
+            <div className="flex items-center justify-between border-t border-line px-4 py-2 pb-safe text-xs text-fg-subtle">
+              <span>Markdown supported</span>
+              <span className="tabular-nums">{body.length}/2000</span>
             </div>
           </form>
         </div>
@@ -382,290 +391,66 @@ function PostComposer({ joinedCommunities }: { joinedCommunities: JoinedCommunit
   );
 }
 
-function FeedPostCard({ post }: { post: FeedPost }) {
-  const { data: session } = useSession();
-  const isOwner = session?.user?.id === post.authorId;
-  const [myVote, setMyVote] = useState<1 | -1 | null>(post.myVote);
-  const [upvotes, setUpvotes] = useState(post.upvotes);
-  const [downvotes, setDownvotes] = useState(post.downvotes);
-  const [isVoting, startVoteTransition] = useTransition();
-  const [isRsvping, startRsvpTransition] = useTransition();
-  const [eventState, setEventState] = useState(post.event);
-  const [isEditing, setIsEditing] = useState(false);
-  const [isSaving, setIsSaving] = useState(false);
-  const [isDeleting, setIsDeleting] = useState(false);
-  const [actionError, setActionError] = useState<string | null>(null);
-  const [draftTitle, setDraftTitle] = useState(post.title);
-  const [draftBody, setDraftBody] = useState(post.body ?? "");
-
-  const score = upvotes - downvotes;
-  const postUrl = `/communities/${post.communityName}/comments/${post.id}/${slugify(post.title)}`;
-
-  function handleVote(val: 1 | -1) {
-    if (!session?.user) return;
-
-    const prevVote = myVote;
-    const prevUp = upvotes;
-    const prevDown = downvotes;
-
-    if (myVote === val) {
-      setMyVote(null);
-      if (val === 1) setUpvotes((v) => v - 1);
-      else setDownvotes((v) => v - 1);
-    } else {
-      if (myVote !== null) {
-        if (val === 1) { setUpvotes((v) => v + 1); setDownvotes((v) => v - 1); }
-        else { setDownvotes((v) => v + 1); setUpvotes((v) => v - 1); }
-      } else {
-        if (val === 1) setUpvotes((v) => v + 1);
-        else setDownvotes((v) => v + 1);
-      }
-      setMyVote(val);
-    }
-
-    startVoteTransition(async () => {
-      const result = await votePostAction(post.id, val);
-      if (result.error) {
-        setMyVote(prevVote);
-        setUpvotes(prevUp);
-        setDownvotes(prevDown);
-      }
-    });
-  }
-
-  function handleRsvp() {
-    if (!session?.user || !eventState) return;
-    const prev = eventState;
-    setEventState({
-      ...eventState,
-      isParticipating: !eventState.isParticipating,
-      participantCount: eventState.isParticipating
-        ? eventState.participantCount - 1
-        : eventState.participantCount + 1,
-    });
-    startRsvpTransition(async () => {
-      const result = await rsvpEventAction(eventState.id, post.communityName);
-      if (result.error) setEventState(prev);
-    });
-  }
-
-  function handleEditSubmit() {
-    const formData = new FormData();
-    formData.set("postId", post.id);
-    formData.set("title", draftTitle);
-    formData.set("body", draftBody);
-
-    setIsSaving(true);
-    setActionError(null);
-
-    startTransition(async () => {
-      const result = await updatePostAction(formData);
-      setIsSaving(false);
-      if (result.error) { setActionError(result.error); return; }
-      setIsEditing(false);
-    });
-  }
-
-  function handleDelete() {
-    const formData = new FormData();
-    formData.set("postId", post.id);
-
-    setIsDeleting(true);
-    setActionError(null);
-
-    startTransition(async () => {
-      const result = await deletePostAction(formData);
-      setIsDeleting(false);
-      if (result.error) setActionError(result.error);
-    });
-  }
+/* ── Right rail (xl+) ───────────────────────────────────────────────────── */
+function UpcomingEvents({ posts }: { posts: FeedPost[] }) {
+  const [now] = useState(() => Date.now());
+  const upcoming = posts
+    .filter((p) => p.event && new Date(p.event.endTime).getTime() > now)
+    .sort((a, b) => new Date(a.event!.startTime).getTime() - new Date(b.event!.startTime).getTime())
+    .slice(0, 4);
 
   return (
-    <article
-      id={`post-${post.id}`}
-      className="group flex gap-0 overflow-hidden rounded-xl border border-border bg-card transition-colors hover:border-border/80 hover:bg-muted/20"
-    >
-      {/* Vote column */}
-      <div className="flex w-10 shrink-0 flex-col items-center gap-0.5 bg-muted/30 py-3 px-1">
-        <button
-          onClick={() => handleVote(1)}
-          disabled={isVoting || !session?.user}
-          aria-label="Upvote"
-          className={cn(
-            "rounded p-0.5 transition-colors",
-            myVote === 1
-              ? "text-primary"
-              : "text-muted-foreground hover:bg-primary/10 hover:text-primary",
-            (isVoting || !session?.user) && "pointer-events-none opacity-40"
-          )}
-        >
-          <ChevronUp className="h-4 w-4" />
-        </button>
-        <span
-          className={cn(
-            "text-xs font-semibold tabular-nums",
-            score > 0 ? "text-primary" : score < 0 ? "text-destructive" : "text-muted-foreground"
-          )}
-        >
-          {score}
+    <section className="rounded-card border border-line bg-surface p-5 shadow-card">
+      <div className="mb-4 flex items-center gap-2">
+        <span className="flex size-8 items-center justify-center rounded-[0.7rem] bg-event text-event-fg">
+          <CalendarDays className="size-4" />
         </span>
-        <button
-          onClick={() => handleVote(-1)}
-          disabled={isVoting || !session?.user}
-          aria-label="Downvote"
-          className={cn(
-            "rounded p-0.5 transition-colors",
-            myVote === -1
-              ? "text-destructive"
-              : "text-muted-foreground hover:bg-destructive/10 hover:text-destructive",
-            (isVoting || !session?.user) && "pointer-events-none opacity-40"
-          )}
-        >
-          <ChevronDown className="h-4 w-4" />
-        </button>
+        <h2 className="text-lg font-semibold">Upcoming events</h2>
       </div>
-
-      {/* Content */}
-      <div className="flex flex-1 flex-col gap-1.5 p-3 min-w-0">
-        {/* Meta row */}
-        <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-          <Link
-            href={`/communities/${post.communityName}`}
-            className="font-medium text-primary hover:underline"
-          >
-            c/{post.communityName}
-          </Link>
-          <span>·</span>
-          <span>u/{post.authorHandle}</span>
-          <span>·</span>
-          <span>{formatRelativeDate(post.createdAt)}</span>
-        </div>
-
-        {/* Title / edit form */}
-        {isEditing ? (
-          <div className="space-y-2">
-            <Input
-              value={draftTitle}
-              onChange={(e) => setDraftTitle(e.target.value)}
-              maxLength={120}
-              className="h-9 bg-background text-sm"
-            />
-            <textarea
-              value={draftBody}
-              onChange={(e) => setDraftBody(e.target.value)}
-              maxLength={2000}
-              rows={4}
-              className="flex min-h-24 w-full rounded-xl border bg-background px-3 py-2 text-sm shadow-xs outline-none transition-colors placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/20"
-            />
-            <div className="flex items-center gap-2">
-              <Button
-                type="button"
-                size="sm"
-                onClick={handleEditSubmit}
-                disabled={isSaving || draftTitle.trim().length < 3}
-              >
-                {isSaving ? "Saving…" : "Save"}
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => {
-                  setDraftTitle(post.title);
-                  setDraftBody(post.body ?? "");
-                  setActionError(null);
-                  setIsEditing(false);
-                }}
-                disabled={isSaving}
-              >
-                Cancel
-              </Button>
-            </div>
-          </div>
-        ) : (
-          <>
-            <h3 className="text-sm font-semibold leading-snug text-foreground">
-              <Link href={postUrl} className="hover:underline">
-                {post.title}
-              </Link>
-            </h3>
-            {post.body && (
-              <MarkdownContent
-                preview
-                content={post.body}
-                className="text-xs text-muted-foreground line-clamp-2"
-              />
-            )}
-          </>
-        )}
-
-        {actionError && <p className="text-xs text-destructive">{actionError}</p>}
-
-        {/* Footer */}
-        <div className="mt-1 flex items-center justify-between gap-3 text-xs text-muted-foreground">
-          <div className="flex items-center gap-3">
-            <Link
-              href={postUrl}
-              className="flex items-center gap-1 transition-colors hover:text-foreground"
-            >
-              <MessageSquare className="h-3.5 w-3.5" />
-              {post.commentCount} {post.commentCount === 1 ? "comment" : "comments"}
-            </Link>
-            {eventState && (
-              <button
-                onClick={handleRsvp}
-                disabled={isRsvping || !session?.user}
-                className={cn(
-                  "flex items-center gap-1 transition-colors disabled:pointer-events-none disabled:opacity-50",
-                  eventState.isParticipating
-                    ? "font-medium text-primary"
-                    : "hover:text-foreground"
-                )}
-              >
-                {eventState.isParticipating
-                  ? <CalendarCheck className="h-3.5 w-3.5" />
-                  : <Calendar className="h-3.5 w-3.5" />
-                }
-                {eventState.isParticipating ? "Going" : "RSVP"}
-                {eventState.participantCount > 0 && (
-                  <span>· {eventState.participantCount}</span>
-                )}
-              </button>
-            )}
-          </div>
-
-          {isOwner && !isEditing && (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <button
-                  className="rounded p-0.5 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 hover:text-foreground"
-                  aria-label="Post options"
+      {upcoming.length === 0 ? (
+        <p className="text-sm text-fg-muted">No upcoming events in your feed yet.</p>
+      ) : (
+        <ul className="space-y-1">
+          {upcoming.map((p) => {
+            const start = new Date(p.event!.startTime);
+            return (
+              <li key={p.id}>
+                <Link
+                  href={`/communities/${p.communityName}/comments/${p.id}/${slugify(p.title)}`}
+                  className="flex items-center gap-3 rounded-[0.9rem] p-2 transition-colors hover:bg-surface-2"
                 >
-                  <Ellipsis className="h-3.5 w-3.5" />
-                </button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuItem
-                  onClick={() => { setActionError(null); setIsEditing(true); }}
-                >
-                  Edit post
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  onClick={handleDelete}
-                  disabled={isDeleting}
-                  className="text-destructive focus:text-destructive"
-                >
-                  {isDeleting ? "Deleting…" : "Delete post"}
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
-        </div>
-      </div>
-    </article>
+                  <span className="flex w-11 shrink-0 flex-col items-center rounded-[0.7rem] bg-[color-mix(in_oklab,var(--event)_30%,var(--surface))] py-1 leading-none">
+                    <span className="text-[10px] font-bold uppercase" suppressHydrationWarning>
+                      {start.toLocaleString("en", { month: "short" })}
+                    </span>
+                    <span className="font-display text-lg font-extrabold" suppressHydrationWarning>
+                      {start.getDate()}
+                    </span>
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block truncate text-sm font-semibold">{p.title}</span>
+                    <span className="block truncate text-xs text-fg-muted">
+                      c/{p.communityName} · {p.event!.participantCount} going
+                    </span>
+                  </span>
+                </Link>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
   );
 }
+
+/* ── Page ───────────────────────────────────────────────────────────────── */
+type FeedSort = "latest" | "top" | "events";
+
+const SORT_OPTIONS = [
+  { value: "latest" as const, label: "Latest", icon: Clock3 },
+  { value: "top" as const, label: "Top", icon: Flame },
+  { value: "events" as const, label: "Events", icon: CalendarDays },
+];
 
 export function HomePageClient({
   posts,
@@ -674,31 +459,69 @@ export function HomePageClient({
   posts: FeedPost[];
   joinedCommunities: JoinedCommunity[];
 }) {
-  return (
-    <div className="min-h-full bg-[radial-gradient(circle_at_top,_rgba(14,165,233,0.08),_transparent_28%),linear-gradient(to_bottom,_transparent,_rgba(148,163,184,0.06))]">
-      <div className="mx-auto max-w-2xl space-y-6 p-4 md:p-6">
-        <section className="space-y-3">
-          <h1 className="font-heading text-3xl font-semibold tracking-tight">
-            Home feed
-          </h1>
-          <PostComposer joinedCommunities={joinedCommunities} />
-        </section>
+  const { data: session } = useSession();
+  const [sort, setSort] = useState<FeedSort>("latest");
 
-        <section className="space-y-4">
-          {posts.length > 0 ? (
-            posts.map((post) => <FeedPostCard key={post.id} post={post} />)
+  const visiblePosts = useMemo(() => {
+    if (sort === "top") {
+      return [...posts].sort((a, b) => b.upvotes - b.downvotes - (a.upvotes - a.downvotes));
+    }
+    if (sort === "events") return posts.filter((p) => p.event);
+    return posts;
+  }, [posts, sort]);
+
+  const greetingName = session?.user?.username || session?.user?.name;
+
+  return (
+    <div className="mx-auto flex w-full max-w-[1080px] gap-8 px-3 pt-4 sm:px-6 md:pt-8">
+      <div className="mx-auto w-full max-w-[640px] min-w-0 space-y-4">
+        <header className="space-y-1 px-1">
+          <p className="text-sm font-semibold text-tint-text">
+            {greetingName ? `Hey ${greetingName} 👋` : "Welcome to AreSocial"}
+          </p>
+          <h1 className="text-3xl font-bold md:text-4xl">Your feed</h1>
+        </header>
+
+        <PostComposer joinedCommunities={joinedCommunities} />
+
+        <SegmentedControl
+          aria-label="Sort feed"
+          options={SORT_OPTIONS}
+          value={sort}
+          onChange={setSort}
+        />
+
+        <section className="space-y-3 sm:space-y-4" aria-label="Posts">
+          {visiblePosts.length > 0 ? (
+            visiblePosts.map((post, i) => (
+              <PostCard key={post.id} post={post} index={i} />
+            ))
+          ) : sort === "events" ? (
+            <EmptyState
+              icon={<CalendarDays />}
+              title="No events yet"
+              description="When communities you follow plan something, it shows up here."
+            />
           ) : (
-            <Card className="border-dashed bg-card/80">
-              <CardContent className="space-y-2 pt-4 text-center">
-                <p className="text-base font-medium">No posts yet</p>
-                <p className="text-sm text-muted-foreground">
-                  Be the first to start the conversation.
-                </p>
-              </CardContent>
-            </Card>
+            <EmptyState
+              icon={<Sparkles />}
+              title="It's quiet in here"
+              description="Join a few communities or be the first to start a conversation."
+              action={
+                <Button asChild>
+                  <Link href="/communities">Explore communities</Link>
+                </Button>
+              }
+            />
           )}
         </section>
       </div>
+
+      <aside className="hidden w-[320px] shrink-0 xl:block">
+        <div className="sticky top-24 space-y-4">
+          <UpcomingEvents posts={posts} />
+        </div>
+      </aside>
     </div>
   );
 }
