@@ -1,31 +1,48 @@
-import type { Metadata } from "next";
-import { Geist, Geist_Mono, Inter, IBM_Plex_Sans } from "next/font/google";
+import type { Metadata, Viewport } from "next";
+import { Bricolage_Grotesque, Figtree, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import { cn } from "@/lib/utils";
 import { ThemeProvider } from "@/components/theme-provider";
 import { SessionProvider } from "@/components/session-provider";
 
-const ibmPlexSansHeading = IBM_Plex_Sans({
-  subsets: ['latin'],
-  variable: '--font-heading',
-  weight: ['400', '500', '600', '700']
+// Display face: characterful grotesque for headings, logo and numbers.
+const display = Bricolage_Grotesque({
+  subsets: ["latin", "latin-ext"],
+  variable: "--font-display-face",
+  display: "swap",
 });
 
-const inter = Inter({ subsets: ['latin'], variable: '--font-sans' });
-
-const geistSans = Geist({
-  variable: "--font-geist-sans",
-  subsets: ["latin"],
+// Body face: friendly, highly legible at small mobile sizes. latin-ext
+// covers Turkish (ğ ş ı İ).
+const body = Figtree({
+  subsets: ["latin", "latin-ext"],
+  variable: "--font-body",
+  display: "swap",
 });
 
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
-  subsets: ["latin"],
+const code = Geist_Mono({
+  subsets: ["latin", "latin-ext"],
+  variable: "--font-code",
+  display: "swap",
 });
 
 export const metadata: Metadata = {
-  title: "AreSocial",
-  description: "Arel Social is a social media platform",
+  title: {
+    default: "AreSocial",
+    template: "%s · AreSocial",
+  },
+  description: "AreSocial — communities, conversations and events in one place.",
+  applicationName: "AreSocial",
+};
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#f4f7fc" },
+    { media: "(prefers-color-scheme: dark)", color: "#121418" },
+  ],
 };
 
 export default function RootLayout({
@@ -37,15 +54,14 @@ export default function RootLayout({
     <html
       lang="en"
       className={cn(
-        "h-full antialiased font-sans flex flex-col",
-        geistSans.variable,
-        geistMono.variable,
-        inter.variable,
-        ibmPlexSansHeading.variable
+        "h-full antialiased",
+        display.variable,
+        body.variable,
+        code.variable
       )}
       suppressHydrationWarning
     >
-      <body className="min-h-full flex flex-col flex-1" suppressHydrationWarning>
+      <body className="min-h-full" suppressHydrationWarning>
         <SessionProvider>
           <ThemeProvider
             attribute="class"
