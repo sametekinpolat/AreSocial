@@ -1,0 +1,159 @@
+import { LoadingRegion, Skeleton } from "@/components/ui/skeleton";
+import {
+  CommentSkeleton,
+  CommunityCardSkeleton,
+  CoverHeaderSkeleton,
+  FeedSkeleton,
+  ItemListSkeleton,
+  PageHeaderSkeleton,
+  PostCardSkeleton,
+  SectionCardSkeleton,
+  StatTilesSkeleton,
+} from "./skeletons";
+
+/*
+ * Whole-page loading screens used by the route `loading.tsx` files.
+ * Each mirrors the container and columns of the real page.
+ */
+
+export function HomeLoading() {
+  return (
+    <LoadingRegion label="Loading your feed" className="mx-auto flex w-full max-w-[1080px] gap-8 px-3 pt-4 sm:px-6 md:pt-8">
+      <div className="mx-auto w-full min-w-0 max-w-[640px] space-y-4">
+        <div className="space-y-2 px-1">
+          <Skeleton className="h-4 w-32 rounded-full" />
+          <Skeleton className="h-9 w-44 rounded-full" />
+        </div>
+        <Skeleton className="h-14 rounded-card" />
+        <FeedSkeleton />
+      </div>
+      <div className="hidden w-[320px] shrink-0 space-y-4 xl:block">
+        <SectionCardSkeleton />
+        <SectionCardSkeleton lines={4} />
+      </div>
+    </LoadingRegion>
+  );
+}
+
+export function CommunitiesLoading() {
+  return (
+    <LoadingRegion label="Loading communities" className="mx-auto w-full max-w-5xl px-4 py-5 sm:px-6 sm:py-8">
+      <PageHeaderSkeleton action />
+      <Skeleton className="h-12 rounded-control" />
+      <div className="mt-3 flex gap-2">
+        <Skeleton className="h-10 w-24 rounded-chip" />
+        <Skeleton className="h-10 w-20 rounded-chip" />
+      </div>
+      <div className="mt-5 grid gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3">
+        {Array.from({ length: 6 }, (_, i) => (
+          <CommunityCardSkeleton key={i} />
+        ))}
+      </div>
+    </LoadingRegion>
+  );
+}
+
+export function CommunityLoading() {
+  return (
+    <LoadingRegion label="Loading community" className="mx-auto w-full max-w-[1080px] md:px-6">
+      <CoverHeaderSkeleton />
+      <div className="grid grid-cols-1 gap-6 px-3 pt-6 sm:px-4 md:px-0 lg:grid-cols-[minmax(0,1fr)_320px]">
+        <div className="space-y-4">
+          <div className="flex gap-2">
+            <Skeleton className="h-10 w-20 rounded-chip" />
+            <Skeleton className="h-10 w-20 rounded-chip" />
+            <Skeleton className="h-10 w-28 rounded-chip" />
+          </div>
+          <FeedSkeleton />
+        </div>
+        <div className="hidden space-y-4 lg:block">
+          <SectionCardSkeleton />
+          <SectionCardSkeleton lines={4} />
+        </div>
+      </div>
+    </LoadingRegion>
+  );
+}
+
+export function PostLoading() {
+  return (
+    <LoadingRegion
+      label="Loading post"
+      className="mx-auto grid max-w-6xl grid-cols-1 gap-6 px-3 pb-10 pt-3 sm:px-4 md:pt-5 lg:grid-cols-[minmax(0,1fr)_320px]"
+    >
+      <div className="min-w-0 space-y-4">
+        <div className="flex items-center gap-2.5 py-1">
+          <Skeleton className="size-5 rounded-full" />
+          <Skeleton className="size-6 rounded-full" />
+          <Skeleton className="h-4 w-24 rounded-full" />
+        </div>
+        <PostCardSkeleton detail />
+        <Skeleton className="mt-2 h-7 w-36 rounded-full" />
+        <Skeleton className="h-12 rounded-control" />
+        <div className="rounded-card border border-line bg-surface px-4 pb-4 shadow-card">
+          <CommentSkeleton />
+          <CommentSkeleton reply />
+          <CommentSkeleton />
+        </div>
+      </div>
+      <div className="hidden space-y-4 lg:block">
+        <SectionCardSkeleton />
+        <SectionCardSkeleton lines={2} />
+      </div>
+    </LoadingRegion>
+  );
+}
+
+export function ProfileLoading() {
+  return (
+    <LoadingRegion label="Loading profile" className="mx-auto w-full max-w-[1080px] md:px-6">
+      <CoverHeaderSkeleton />
+      <div className="mt-4 px-3 md:px-0">
+        <StatTilesSkeleton />
+      </div>
+      <div className="mt-6 grid gap-6 px-3 md:px-0 lg:grid-cols-[minmax(0,1fr)_320px]">
+        <div className="space-y-4">
+          <div className="flex gap-2">
+            <Skeleton className="h-10 w-24 rounded-chip" />
+            <Skeleton className="h-10 w-28 rounded-chip" />
+            <Skeleton className="h-10 w-32 rounded-chip" />
+          </div>
+          <FeedSkeleton count={2} />
+        </div>
+        <div className="hidden space-y-4 lg:block">
+          <SectionCardSkeleton />
+        </div>
+      </div>
+    </LoadingRegion>
+  );
+}
+
+export function NotificationsLoading() {
+  return (
+    <LoadingRegion label="Loading notifications" className="mx-auto max-w-2xl px-4 pb-12 pt-4 sm:px-6 md:pt-8">
+      <PageHeaderSkeleton />
+      <div className="mb-4 flex gap-2">
+        <Skeleton className="h-10 w-16 rounded-chip" />
+        <Skeleton className="h-10 w-24 rounded-chip" />
+        <Skeleton className="h-10 w-24 rounded-chip" />
+      </div>
+      <Skeleton className="mb-2 h-3 w-24 rounded-full" />
+      <ItemListSkeleton rows={5} />
+    </LoadingRegion>
+  );
+}
+
+export function ModerationLoading() {
+  return (
+    <LoadingRegion label="Loading moderation tools" className="mx-auto w-full max-w-4xl px-4 py-5 sm:py-8">
+      <PageHeaderSkeleton />
+      <StatTilesSkeleton />
+      <div className="mt-5 flex gap-2">
+        {Array.from({ length: 4 }, (_, i) => (
+          <Skeleton key={i} className="h-10 w-24 rounded-chip" />
+        ))}
+      </div>
+      <ItemListSkeleton rows={4} className="mt-4" />
+    </LoadingRegion>
+  );
+}

@@ -1,8 +1,13 @@
 "use client";
 
+import { toast } from "@/components/ui/toast";
+import { POST_LIMITS } from "@/lib/validations/post";
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { useSession } from "next-auth/react";
+import { useRouter } from "next/navigation";
+import { useComposeRequest } from "@/lib/compose";
+import { ActionAlert } from "@/components/ui/inline-alert";
 import {
   CalendarDays,
   Check,
@@ -86,6 +91,7 @@ function CommunityPicker({
 /* ── Composer ───────────────────────────────────────────────────────────── */
 function PostComposer({ joinedCommunities }: { joinedCommunities: JoinedCommunity[] }) {
   const { data: session } = useSession();
+  const router = useRouter();
   const composerRef = useRef<HTMLDivElement>(null);
   const titleRef = useRef<HTMLInputElement>(null);
   const [isExpanded, setIsExpanded] = useState(false);
@@ -115,22 +121,31 @@ function PostComposer({ joinedCommunities }: { joinedCommunities: JoinedCommunit
     return () => mediaQuery.removeEventListener("change", syncViewport);
   }, []);
 
-  // The global "create" buttons link to /#compose — open the composer.
+  function openComposer() {
+    if (window.matchMedia("(max-width: 767px)").matches) {
+      setIsMobileComposerOpen(true);
+    } else {
+      setIsExpanded(true);
+      composerRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+      setTimeout(() => titleRef.current?.focus(), 250);
+    }
+  }
+
+  // Global + buttons on this page ask us to open the composer…
+  useComposeRequest(() => {
+    if (!session?.user) {
+      router.push("/login");
+      return;
+    }
+    openComposer();
+  });
+
+  // …and from other pages they link to /#compose.
   useEffect(() => {
-    const openFromHash = () => {
-      if (window.location.hash !== "#compose") return;
-      history.replaceState(null, "", window.location.pathname + window.location.search);
-      if (window.matchMedia("(max-width: 767px)").matches) {
-        setIsMobileComposerOpen(true);
-      } else {
-        setIsExpanded(true);
-        composerRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
-        setTimeout(() => titleRef.current?.focus(), 250);
-      }
-    };
-    openFromHash();
-    window.addEventListener("hashchange", openFromHash);
-    return () => window.removeEventListener("hashchange", openFromHash);
+    if (window.location.hash !== "#compose") return;
+    history.replaceState(null, "", window.location.pathname + window.location.search);
+    const id = setTimeout(openComposer, 0);
+    return () => clearTimeout(id);
   }, []);
 
   useEffect(() => {
@@ -181,10 +196,8 @@ function PostComposer({ joinedCommunities }: { joinedCommunities: JoinedCommunit
 
       setTitle("");
       setBody("");
-      setStatusMessage({
-        type: "success",
-        text: result.success ?? "Post published.",
-      });
+      setStatusMessage(null);
+      toast.success(result.success ?? "Post published");
 
       if (options?.closeMobileComposer) setIsMobileComposerOpen(false);
       else setIsExpanded(false);
@@ -195,17 +208,7 @@ function PostComposer({ joinedCommunities }: { joinedCommunities: JoinedCommunit
 
   const handle = session.user.username || session.user.name || "you";
 
-  const messageBlock = statusMessage ? (
-    <p
-      role={statusMessage.type === "error" ? "alert" : "status"}
-      className={cn(
-        "rounded-control px-3 py-2 text-sm font-medium",
-        statusMessage.type === "error" ? "bg-danger-soft text-danger" : "bg-success-soft text-success"
-      )}
-    >
-      {statusMessage.text}
-    </p>
-  ) : null;
+  const messageBlock = <ActionAlert message={statusMessage} />;
 
   const canSubmit = !isPending && title.trim().length >= 3;
 
@@ -242,7 +245,7 @@ function PostComposer({ joinedCommunities }: { joinedCommunities: JoinedCommunit
               setStatusMessage(null);
               setIsExpanded(true);
             }}
-            maxLength={120}
+            maxLength={POST_LIMITS.titleMax}
             placeholder="What's on your mind?"
             aria-label="Post title"
             className="hidden rounded-chip md:block"
@@ -278,7 +281,7 @@ function PostComposer({ joinedCommunities }: { joinedCommunities: JoinedCommunit
                 onChange={(e) => setBody(e.target.value)}
                 placeholder="Add details, links or markdown…"
                 disabled={isPending}
-                maxLength={2000}
+                maxLength={POST_LIMITS.bodyMax}
                 rows={4}
               />
               {messageBlock}
@@ -363,7 +366,7 @@ function PostComposer({ joinedCommunities }: { joinedCommunities: JoinedCommunit
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder="Give it a title"
                 disabled={isPending}
-                maxLength={120}
+                maxLength={POST_LIMITS.titleMax}
                 minLength={3}
                 required
                 autoFocus
@@ -375,7 +378,7 @@ function PostComposer({ joinedCommunities }: { joinedCommunities: JoinedCommunit
                 onChange={(e) => setBody(e.target.value)}
                 placeholder="Say more (optional)"
                 disabled={isPending}
-                maxLength={2000}
+                maxLength={POST_LIMITS.bodyMax}
                 className="min-h-48 w-full flex-1 resize-none bg-transparent text-base leading-relaxed outline-none placeholder:text-fg-subtle"
               />
               {messageBlock}

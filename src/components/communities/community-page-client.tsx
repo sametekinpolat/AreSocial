@@ -1,6 +1,8 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { POST_LIMITS } from "@/lib/validations/post";
+import { useImperativeHandle, useRef, useState, useTransition } from "react";
+import { useComposeRequest } from "@/lib/compose";
 import Link from "next/link";
 import { useRouter, usePathname } from "next/navigation";
 import { useSession } from "next-auth/react";
@@ -40,11 +42,18 @@ import { PostCard, type PostCardData } from "@/components/post/post-card";
 import { AuthPrompt } from "@/components/auth/auth-prompt";
 import { InviteUserForm } from "@/components/communities/invite-user-form";
 import { CreateEventForm } from "@/components/communities/create-event-form";
-import { joinCommunityAction, leaveCommunityAction } from "@/actions/communities";
+import { useMembership } from "@/hooks/use-membership";
 import { createPostAction } from "@/actions/posts";
 import { rsvpEventAction } from "@/actions/events";
+import { announceRsvp } from "@/components/post/event-ticket";
 import { cn, slugify } from "@/lib/utils";
-import { formatCount } from "@/lib/format";
+import { formatCount, formatMonthYear } from "@/lib/format";
+import { SectionCard } from "@/components/ui/section-card";
+import { toast } from "@/components/ui/toast";
+import { CommunityRulesCard } from "@/components/community/community-rules";
+import { StatTile } from "@/components/ui/stat-tile";
+import { Cover } from "@/components/ui/cover";
+import { ActionAlert } from "@/components/ui/inline-alert";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -98,56 +107,12 @@ type CommunityPageClientProps = {
   currentUserId: string | null;
 };
 
-const MONTH_YEAR = new Intl.DateTimeFormat("en", { month: "long", year: "numeric" });
 const SHORT_MONTH = new Intl.DateTimeFormat("en", { month: "short" });
 const TIME = new Intl.DateTimeFormat("en", { hour: "numeric", minute: "2-digit" });
 
 // ─── Shared bits ──────────────────────────────────────────────────────────────
 
-function Panel({
-  title,
-  icon,
-  action,
-  children,
-  className,
-}: {
-  title: string;
-  icon?: React.ReactNode;
-  action?: React.ReactNode;
-  children: React.ReactNode;
-  className?: string;
-}) {
-  return (
-    <section className={cn("rounded-card border border-line bg-surface p-5 shadow-card", className)}>
-      <div className="mb-4 flex items-center gap-2.5">
-        {icon && (
-          <span className="flex size-8 shrink-0 items-center justify-center rounded-[0.7rem] [&_svg]:size-4">
-            {icon}
-          </span>
-        )}
-        <h2 className="flex-1 text-lg font-semibold">{title}</h2>
-        {action}
-      </div>
-      {children}
-    </section>
-  );
-}
-
 // ─── Header ───────────────────────────────────────────────────────────────────
-
-function CommunityBanner() {
-  return (
-    <div className="relative h-32 overflow-hidden sm:h-44 md:mt-4 md:rounded-card">
-      <div className="absolute inset-0 bg-tint" />
-      <div className="absolute inset-0 bg-[linear-gradient(135deg,color-mix(in_oklab,white_32%,transparent),transparent_50%,color-mix(in_oklab,black_28%,transparent))]" />
-      <div className="absolute inset-0 opacity-20 [background-image:radial-gradient(circle,white_1.5px,transparent_1.7px)] [background-size:18px_18px]" />
-      <span aria-hidden className="absolute -right-10 -top-14 size-48 rounded-full bg-white/15" />
-      <span aria-hidden className="absolute -bottom-16 left-1/3 size-40 rounded-full bg-black/10" />
-      <span aria-hidden className="absolute bottom-6 right-[18%] size-9 rounded-full bg-brand-zest shadow-float ring-4 ring-black/10" />
-      <span aria-hidden className="absolute right-[30%] top-6 size-4 rounded-full bg-white/70" />
-    </div>
-  );
-}
 
 function MembershipActions({
   community,
@@ -239,7 +204,19 @@ function MembershipActions({
 
 // ─── Composer ─────────────────────────────────────────────────────────────────
 
-function CommunityComposer({ communityId, communityName }: { communityId: string; communityName: string }) {
+type ComposerHandle = { open: () => void };
+
+function CommunityComposer({
+  communityId,
+  communityName,
+  ref,
+}: {
+  communityId: string;
+  communityName: string;
+  ref?: React.Ref<ComposerHandle>;
+}) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const titleRef = useRef<HTMLInputElement>(null);
   const { data: session } = useSession();
   const [isExpanded, setIsExpanded] = useState(false);
   const [title, setTitle] = useState("");
@@ -268,27 +245,28 @@ function CommunityComposer({ communityId, communityName }: { communityId: string
       setTitle("");
       setBody("");
       setIsExpanded(false);
-      setStatus({ type: "success", text: result.success ?? "Post published." });
-      setTimeout(() => setStatus(null), 3000);
+      toast.success(result.success ?? "Post published");
     });
   }
 
-  const statusBlock = status ? (
-    <p
-      role={status.type === "error" ? "alert" : "status"}
-      className={cn(
-        "rounded-control px-3 py-2 text-sm font-medium",
-        status.type === "error" ? "bg-danger-soft text-danger" : "bg-success-soft text-success"
-      )}
-    >
-      {status.text}
-    </p>
-  ) : null;
+  const statusBlock = <ActionAlert message={status} />;
+
+  // Lets the global + button open this composer.
+  useImperativeHandle(ref, () => ({
+    open() {
+      setIsExpanded(true);
+      setTimeout(() => {
+        containerRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+        titleRef.current?.focus({ preventScroll: true });
+      }, 250);
+    },
+  }));
 
   return (
     <div
+      ref={containerRef}
       className={cn(
-        "rounded-card border bg-surface p-3 shadow-card transition-[border-color,box-shadow] duration-200",
+        "scroll-mt-24 rounded-card border bg-surface p-3 shadow-card transition-[border-color,box-shadow] duration-200",
         isExpanded ? "border-tint-line ring-4 ring-tint-softer" : "border-line"
       )}
     >
@@ -315,12 +293,13 @@ function CommunityComposer({ communityId, communityName }: { communityId: string
           }}
         >
           <Input
+            ref={titleRef}
             autoFocus
             placeholder="Title"
             aria-label="Post title"
             value={title}
             onChange={(e) => setTitle(e.target.value)}
-            maxLength={120}
+            maxLength={POST_LIMITS.titleMax}
             disabled={isPending}
           />
           <Textarea
@@ -328,7 +307,7 @@ function CommunityComposer({ communityId, communityName }: { communityId: string
             aria-label="Post body"
             value={body}
             onChange={(e) => setBody(e.target.value)}
-            maxLength={2000}
+            maxLength={POST_LIMITS.bodyMax}
             rows={4}
             disabled={isPending}
           />
@@ -426,15 +405,17 @@ function EventsPanel({
     startTransition(async () => {
       const result = await rsvpEventAction(eventId, communityName);
       if (result.error) setEvents(prev);
+      announceRsvp(result, !!prev.find((e) => e.id === eventId)?.isParticipating);
     });
   }
 
   if (events.length === 0 && !canManagePosts) return null;
 
   return (
-    <Panel
+    <SectionCard
       title="Upcoming events"
-      icon={<CalendarDays className="text-event-fg" />}
+      icon={<CalendarDays />}
+      iconTone="event"
       action={
         canManagePosts ? (
           <Button size="xs" variant={showCreateForm ? "ghost" : "soft"} onClick={() => setShowCreateForm((v) => !v)}>
@@ -442,14 +423,14 @@ function EventsPanel({
           </Button>
         ) : null
       }
-      className="[&>div:first-child>span]:bg-event"
     >
       {showCreateForm && (
-        <div className="mb-4 rounded-[1rem] bg-surface-2 p-4">
+        <div className="mb-4 rounded-card bg-surface-2 p-4">
           <CreateEventForm
             communityId={communityId}
             communityName={communityName}
             onSuccess={() => setShowCreateForm(false)}
+            onCancel={() => setShowCreateForm(false)}
           />
         </div>
       )}
@@ -504,7 +485,7 @@ function EventsPanel({
           })}
         </ul>
       )}
-    </Panel>
+    </SectionCard>
   );
 }
 
@@ -529,23 +510,15 @@ function AboutColumn({
 }) {
   return (
     <div className="flex flex-col gap-4">
-      <Panel title={`About c/${community.name}`}>
+      <SectionCard title={`About c/${community.name}`}>
         {community.description && (
           <p className="mb-4 text-[15px] leading-relaxed text-fg-muted">{community.description}</p>
         )}
-        <dl className="grid grid-cols-2 gap-3">
-          <div className="rounded-[1rem] bg-tint-soft p-3">
-            <dt className="text-xs font-semibold text-tint-text">Members</dt>
-            <dd className="font-display text-2xl font-bold">{formatCount(community.memberCount)}</dd>
-          </div>
-          <div className="rounded-[1rem] bg-surface-2 p-3">
-            <dt className="text-xs font-semibold text-fg-muted">Created</dt>
-            <dd className="font-display text-base font-bold leading-8" suppressHydrationWarning>
-              {MONTH_YEAR.format(new Date(community.createdAt))}
-            </dd>
-          </div>
-        </dl>
-      </Panel>
+        <div className="grid grid-cols-2 gap-3">
+          <StatTile tone="tint" label="Members" value={formatCount(community.memberCount)} />
+          <StatTile label="Created" value={<span className="text-base">{formatMonthYear(community.createdAt)}</span>} />
+        </div>
+      </SectionCard>
 
       <EventsPanel
         events={events}
@@ -556,33 +529,10 @@ function AboutColumn({
         onGuestAction={onGuestAction}
       />
 
-      {community.rules.length > 0 && (
-        <Panel title="Rules" icon={<ScrollText className="text-tint-text" />} className="[&>div:first-child>span]:bg-tint-soft">
-          <ol className="-mx-2 space-y-1">
-            {community.rules.map((rule, index) => (
-              <li key={rule.id}>
-                <details className="group rounded-[0.9rem] open:bg-surface-2">
-                  <summary className="flex cursor-pointer list-none items-center gap-3 rounded-[0.9rem] p-2 text-sm font-semibold transition-colors hover:bg-surface-2 [&::-webkit-details-marker]:hidden">
-                    <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-tint-soft font-display text-sm font-bold text-tint-text">
-                      {index + 1}
-                    </span>
-                    <span className="flex-1">{rule.title}</span>
-                    {rule.description && (
-                      <ChevronDown className="size-4 text-fg-subtle transition-transform group-open:rotate-180" />
-                    )}
-                  </summary>
-                  {rule.description && (
-                    <p className="px-2 pb-3 pl-12 text-sm leading-relaxed text-fg-muted">{rule.description}</p>
-                  )}
-                </details>
-              </li>
-            ))}
-          </ol>
-        </Panel>
-      )}
+      <CommunityRulesCard rules={community.rules} />
 
       {moderators.length > 0 && (
-        <Panel title="Moderators" icon={<ShieldCheck className="text-tint-text" />} className="[&>div:first-child>span]:bg-tint-soft">
+        <SectionCard title="Moderators" icon={<ShieldCheck />}>
           <ul className="-mx-2 space-y-0.5">
             {moderators.map((mod) => (
               <li key={mod.userId}>
@@ -601,7 +551,7 @@ function AboutColumn({
               </li>
             ))}
           </ul>
-        </Panel>
+        </SectionCard>
       )}
 
       {canInvite && (
@@ -628,32 +578,37 @@ export function CommunityPageClient({
   currentUserId,
 }: CommunityPageClientProps) {
   const { data: session } = useSession();
-  const [memberState, setMemberState] = useState(isMember);
-  const [actionMessage, setActionMessage] = useState<string | null>(null);
+  const membership = useMembership(community, isMember);
+  const memberState = membership.isMember;
   const [showAuthPrompt, setShowAuthPrompt] = useState(false);
   const [mobileTab, setMobileTab] = useState<"posts" | "about">("posts");
-  const [isPending, startTransition] = useTransition();
 
   const isLoggedIn = !!session?.user;
   const isOwner = session?.user?.id === community.ownerId;
   const openAuthPrompt = () => setShowAuthPrompt(true);
+  const composerRef = useRef<ComposerHandle>(null);
+  const joinCalloutRef = useRef<HTMLDivElement>(null);
+  const [highlightJoin, setHighlightJoin] = useState(false);
 
-  function handleJoinLeave() {
-    const joining = !memberState;
-    setMemberState(joining);
-    setActionMessage(null);
+  // The global + button posts into this community.
+  useComposeRequest(() => {
+    setMobileTab("posts");
+    if (!isLoggedIn) {
+      openAuthPrompt();
+      return;
+    }
+    if (!memberState) {
+      // Can't post before joining — point at the Join box.
+      setTimeout(() => joinCalloutRef.current?.scrollIntoView({ behavior: "smooth", block: "center" }), 50);
+      setHighlightJoin(true);
+      setTimeout(() => setHighlightJoin(false), 1600);
+      return;
+    }
+    composerRef.current?.open();
+  });
 
-    startTransition(async () => {
-      const result = joining
-        ? await joinCommunityAction(community.id, community.name)
-        : await leaveCommunityAction(community.id, community.name);
-
-      if (result.error) {
-        setMemberState(!joining);
-        setActionMessage(result.error);
-      }
-    });
-  }
+  const handleJoinLeave = membership.toggle;
+  const isPending = membership.isPending;
 
   const membershipProps = {
     community,
@@ -684,7 +639,7 @@ export function CommunityPageClient({
       <AuthPrompt open={showAuthPrompt} onOpenChange={setShowAuthPrompt} />
 
       <div className="mx-auto w-full max-w-[1080px] md:px-6">
-        <CommunityBanner />
+        <Cover className="md:mt-4 md:rounded-card" />
 
         {/* ── Identity ── */}
         <header className="px-4 md:px-2">
@@ -724,11 +679,6 @@ export function CommunityPageClient({
 
           <MembershipActions {...membershipProps} className="mt-4 sm:hidden" />
 
-          {actionMessage && (
-            <p role="alert" className="mt-3 rounded-control bg-danger-soft px-3 py-2 text-sm font-medium text-danger">
-              {actionMessage}
-            </p>
-          )}
         </header>
 
         {/* ── Mobile: Posts / About switch ── */}
@@ -750,9 +700,15 @@ export function CommunityPageClient({
             <SortTabs currentSort={currentSort} />
 
             {isLoggedIn && memberState ? (
-              <CommunityComposer communityId={community.id} communityName={community.name} />
+              <CommunityComposer ref={composerRef} communityId={community.id} communityName={community.name} />
             ) : (
-              <div className="flex items-center gap-3 rounded-card border border-tint-line bg-tint-softer p-4">
+              <div
+                ref={joinCalloutRef}
+                className={cn(
+                  "flex items-center gap-3 rounded-card border border-tint-line bg-tint-softer p-4 transition-shadow duration-300",
+                  highlightJoin && "ring-4 ring-tint"
+                )}
+              >
                 <CommunityAvatar name={community.name} size="md" />
                 <p className="flex-1 text-sm font-medium">
                   {isLoggedIn ? `Join c/${community.name} to start posting.` : "Log in to post, vote and RSVP."}

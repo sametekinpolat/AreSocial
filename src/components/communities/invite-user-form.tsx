@@ -1,8 +1,11 @@
 "use client";
 
+import { HandleInput } from "@/components/ui/handle-input";
+import { normalizeUsername } from "@/lib/username";
+import { toast } from "@/components/ui/toast";
 import { useTransition, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { ActionAlert } from "@/components/ui/inline-alert";
 import { UserPlus } from "lucide-react";
 import { sendInviteAction } from "@/actions/communities";
 
@@ -23,7 +26,7 @@ export function InviteUserForm({ communityId, communityName }: InviteUserFormPro
     const formData = new FormData();
     formData.set("communityId", communityId);
     formData.set("communityName", communityName);
-    formData.set("inviteeUsername", inviteeUsername);
+    formData.set("inviteeUsername", normalizeUsername(inviteeUsername));
 
     startTransition(async () => {
       const result = await sendInviteAction(formData);
@@ -31,7 +34,7 @@ export function InviteUserForm({ communityId, communityName }: InviteUserFormPro
         setMessage({ type: "error", text: result.error });
         return;
       }
-      setMessage({ type: "success", text: result.success ?? "Invite sent." });
+      toast.success(result.success ?? "Invite sent.");
       setInviteeUsername("");
     });
   }
@@ -42,10 +45,10 @@ export function InviteUserForm({ communityId, communityName }: InviteUserFormPro
         <UserPlus className="size-4 text-tint-text" /> Invite someone
       </h3>
       <form onSubmit={handleSubmit} className="flex gap-2">
-        <Input
+        <HandleInput
+          aria-label="Username to invite"
           value={inviteeUsername}
           onChange={(e) => setInviteeUsername(e.target.value)}
-          placeholder="Username"
           disabled={isPending}
           className="flex-1"
         />
@@ -53,11 +56,7 @@ export function InviteUserForm({ communityId, communityName }: InviteUserFormPro
           {isPending ? "Sending…" : "Invite"}
         </Button>
       </form>
-      {message && (
-        <p role={message.type === "error" ? "alert" : "status"} className={`mt-2 rounded-control px-3 py-2 text-sm font-medium ${message.type === "error" ? "bg-danger-soft text-danger" : "bg-success-soft text-success"}`}>
-          {message.text}
-        </p>
-      )}
+      <ActionAlert message={message} className="mt-2" />
     </div>
   );
 }

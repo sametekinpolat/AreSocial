@@ -1,6 +1,7 @@
 import * as React from "react"
 
 import { cn } from "@/lib/utils"
+import { IconBadge } from "./icon-badge"
 
 /**
  * Friendly empty state with a playful brand "sticker" behind the icon.
@@ -10,14 +11,33 @@ function EmptyState({
   title,
   description,
   action,
+  size = "md",
   className,
 }: {
   icon?: React.ReactNode
   title: string
   description?: string
   action?: React.ReactNode
+  /** `sm`: quieter version for inside tabs and sections. */
+  size?: "sm" | "md"
   className?: string
 }) {
+  if (size === "sm") {
+    return (
+      <div
+        className={cn(
+          "flex flex-col items-center gap-2 rounded-card border border-dashed border-line-strong bg-surface/60 px-6 py-10 text-center",
+          className
+        )}
+      >
+        {icon && <IconBadge size="lg">{icon}</IconBadge>}
+        <p className="mt-1 font-semibold">{title}</p>
+        {description && <p className="max-w-xs text-sm text-fg-muted">{description}</p>}
+        {action && <div className="mt-1">{action}</div>}
+      </div>
+    )
+  }
+
   return (
     <div
       className={cn(

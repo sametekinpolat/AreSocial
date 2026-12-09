@@ -1,11 +1,23 @@
 "use client";
 
-import { useTransition, useState } from "react";
-import { muteUserAction, banUserAction, revokeRestrictionAction } from "@/actions/moderation";
+import { HandleInput } from "@/components/ui/handle-input";
+import { normalizeUsername } from "@/lib/username";
+import { toast } from "@/components/ui/toast";
+import { useState, useTransition } from "react";
+import { Ban, MicOff, ShieldCheck, Undo2 } from "lucide-react";
+import { banUserAction, muteUserAction, revokeRestrictionAction } from "@/actions/moderation";
 import { Button } from "@/components/ui/button";
+import { Chip } from "@/components/ui/chip";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { cn } from "@/lib/utils";
+import { ToggleChip } from "@/components/ui/toggle-chip";
+import { MetaDot, ItemMeta, Item, ItemList, Quote } from "@/components/ui/item-list";
+import { SegmentedControl } from "@/components/ui/segmented-control";
+import { SectionCard } from "@/components/ui/section-card";
+import { ActionAlert, type ActionMessage } from "@/components/ui/inline-alert";
+import { EmptyState } from "@/components/ui/empty-state";
+import { displayName, formatShortDate } from "@/lib/format";
+import { NoPermission, UserAvatar } from "./mod-ui";
 
 type Restriction = {
   id: string;
@@ -23,21 +35,28 @@ type RestrictionsTabProps = {
   canRestrictUsers: boolean;
 };
 
-export function RestrictionsTab({
-  communityId,
-  restrictions: initial,
-  canRestrictUsers,
-}: RestrictionsTabProps) {
+type Kind = "BAN" | "MUTE";
+
+const MUTE_DURATIONS = [
+  { days: 1, label: "1 day" },
+  { days: 3, label: "3 days" },
+  { days: 7, label: "1 week" },
+  { days: 30, label: "30 days" },
+  { days: 0, label: "Until lifted" },
+] as const;
+
+export function RestrictionsTab({ communityId, restrictions: initial, canRestrictUsers }: RestrictionsTabProps) {
   const [restrictions, setRestrictions] = useState(initial);
-  const [filter, setFilter] = useState<"BAN" | "MUTE">("BAN");
-  const [message, setMessage] = useState<{ type: "error" | "success"; text: string } | null>(null);
+  const [filter, setFilter] = useState<Kind>("BAN");
+  const [message, setMessage] = useState<ActionMessage>(null);
   const [isPending, startTransition] = useTransition();
 
-  // Add form state
-  const [targetUsername, setTargetUsername] = useState("");
+  const [kind, setKind] = useState<Kind>("MUTE");
+  const [username, setUsername] = useState("");
   const [reason, setReason] = useState("");
-  const [expiresAt, setExpiresAt] = useState("");
-  const [addType, setAddType] = useState<"BAN" | "MUTE">("BAN");
+  const [muteDays, setMuteDays] = useState<number>(1);
+
+  if (!canRestrictUsers) return <NoPermission what="bans and mutes" />;
 
   const displayed = restrictions.filter((r) => r.type === filter);
 
@@ -50,160 +69,136 @@ export function RestrictionsTab({
         return;
       }
       setRestrictions((prev) => prev.filter((r) => r.id !== restrictionId));
-      setMessage({ type: "success", text: result.success ?? "Done." });
+      toast.success(result.success ?? "Restriction lifted.");
     });
   }
 
-  async function handleAdd(e: React.FormEvent) {
+  function handleAdd(e: React.FormEvent) {
     e.preventDefault();
+    const target = normalizeUsername(username);
+    if (!target) return;
     setMessage(null);
-
-    // Look up the user ID from username — not ideal but avoids extra server round-trip pattern
-    // We pass username and let the parent resolve, but for now we just use the input as userId
-    // In a real implementation this form would use a user search / autocomplete
-    const targetUserId = targetUsername.trim();
-    if (!targetUserId) return;
+    const expiresAt = muteDays > 0 ? new Date(Date.now() + muteDays * 86_400_000).toISOString() : undefined;
 
     startTransition(async () => {
       const result =
-        addType === "BAN"
-          ? await banUserAction(targetUserId, communityId, reason || undefined)
-          : await muteUserAction(targetUserId, communityId, reason || undefined, expiresAt || undefined);
-
+        kind === "BAN"
+          ? await banUserAction(target, communityId, reason.trim() || undefined)
+          : await muteUserAction(target, communityId, reason.trim() || undefined, expiresAt);
       if (result.error) {
         setMessage({ type: "error", text: result.error });
         return;
       }
-      setMessage({ type: "success", text: result.success ?? "Done. Refresh to see new restriction." });
-      setTargetUsername("");
+      toast.success(result.success ?? (kind === "BAN" ? "User banned." : "User muted."), {
+        description: "Reload to see it in the list.",
+      });
+      setUsername("");
       setReason("");
-      setExpiresAt("");
     });
   }
 
-  if (!canRestrictUsers) {
-    return (
-      <p className="text-sm text-muted-foreground py-8 text-center">
-        You do not have user restriction permission.
-      </p>
-    );
-  }
-
   return (
-    <div className="space-y-6">
-      {/* Add restriction form */}
-      <section className="rounded-xl border border-border p-5">
-        <h2 className="text-sm font-semibold mb-4 uppercase tracking-wide text-muted-foreground">
-          Add Restriction
-        </h2>
+    <div className="space-y-5">
+      <SectionCard
+        title="Restrict a member"
+        description="Muted members can read but can't post or comment. Banned members are removed from the community."
+        icon={kind === "BAN" ? <Ban /> : <MicOff />}
+      >
         <form onSubmit={handleAdd} className="flex flex-col gap-3">
-          <div className="flex gap-2">
-            {(["BAN", "MUTE"] as const).map((t) => (
-              <Button
-                key={t}
-                type="button"
-                size="sm"
-                variant={addType === t ? "secondary" : "ghost"}
-                onClick={() => setAddType(t)}
-              >
-                {t.charAt(0) + t.slice(1).toLowerCase()}
-              </Button>
-            ))}
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="target-user-id">User ID</Label>
-            <Input
-              id="target-user-id"
-              value={targetUsername}
-              onChange={(e) => setTargetUsername(e.target.value)}
-              placeholder="Paste user UUID"
-              required
-            />
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="restriction-reason">Reason (optional)</Label>
-            <Input
-              id="restriction-reason"
-              value={reason}
-              onChange={(e) => setReason(e.target.value)}
-              placeholder="e.g. Repeated rule violations"
-            />
-          </div>
-          {addType === "MUTE" && (
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="expires-at">Expires at (optional)</Label>
+          <SegmentedControl
+            aria-label="Restriction type"
+            value={kind}
+            onChange={setKind}
+            options={[
+              { value: "MUTE", label: "Mute", icon: MicOff },
+              { value: "BAN", label: "Ban", icon: Ban },
+            ]}
+          />
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <Label htmlFor="restrict-username">Username</Label>
+              <HandleInput id="restrict-username" value={username} onChange={(e) => setUsername(e.target.value)} required />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="restrict-reason">
+                Reason <span className="font-normal text-fg-subtle">(optional)</span>
+              </Label>
               <Input
-                id="expires-at"
-                type="datetime-local"
-                value={expiresAt}
-                onChange={(e) => setExpiresAt(e.target.value)}
+                id="restrict-reason"
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+                placeholder="Repeated rule violations"
               />
             </div>
+          </div>
+          {kind === "MUTE" && (
+            <fieldset className="space-y-1.5">
+              <legend className="mb-1.5 text-sm font-semibold">Mute for</legend>
+              <div className="flex flex-wrap gap-2">
+                {MUTE_DURATIONS.map((d) => (
+                  <ToggleChip key={d.days} pressed={muteDays === d.days} onClick={() => setMuteDays(d.days)}>
+                    {d.label}
+                  </ToggleChip>
+                ))}
+              </div>
+            </fieldset>
           )}
-          <Button type="submit" disabled={isPending || !targetUsername.trim()} className="self-start">
-            {isPending ? "Saving…" : `Apply ${addType.charAt(0) + addType.slice(1).toLowerCase()}`}
+          <ActionAlert message={message} />
+          <Button
+            type="submit"
+            variant={kind === "BAN" ? "danger" : "primary"}
+            disabled={isPending || !username.trim()}
+            className="self-start max-sm:w-full"
+          >
+            {isPending ? "Saving…" : kind === "BAN" ? "Ban member" : "Mute member"}
           </Button>
         </form>
-      </section>
+      </SectionCard>
 
-      {/* Existing restrictions */}
-      <div className="flex gap-2">
-        {(["BAN", "MUTE"] as const).map((f) => (
-          <Button
-            key={f}
-            size="sm"
-            variant={filter === f ? "secondary" : "ghost"}
-            onClick={() => setFilter(f)}
-          >
-            {f.charAt(0) + f.slice(1).toLowerCase()}s
-          </Button>
-        ))}
-      </div>
-
-      {message && (
-        <p
-          className={cn(
-            "text-sm",
-            message.type === "error" ? "text-destructive" : "text-green-600 dark:text-green-400"
-          )}
-        >
-          {message.text}
-        </p>
-      )}
-
-      {displayed.length === 0 ? (
-        <p className="text-sm text-muted-foreground py-4 text-center">
-          No active {filter.toLowerCase()}s.
-        </p>
-      ) : (
-        <div className="rounded-xl border border-border divide-y divide-border">
-          {displayed.map((r) => (
-            <div key={r.id} className="p-4 flex items-start justify-between gap-4">
-              <div className="min-w-0">
-                <p className="text-sm font-medium">
-                  {r.user.username ?? r.user.email ?? r.user.id}
-                </p>
-                <p className="text-xs text-muted-foreground mt-0.5">
-                  by {r.moderator.username ?? r.moderator.email ?? "mod"} ·{" "}
-                  {new Date(r.createdAt).toLocaleDateString()}
-                  {r.expiresAt && ` · expires ${new Date(r.expiresAt).toLocaleDateString()}`}
-                </p>
-                {r.reason && (
-                  <p className="text-xs text-muted-foreground mt-0.5 italic">&ldquo;{r.reason}&rdquo;</p>
-                )}
-              </div>
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={isPending}
-                onClick={() => handleRevoke(r.id)}
+      <div className="space-y-3">
+        <SegmentedControl
+          aria-label="Active restrictions"
+          value={filter}
+          onChange={setFilter}
+          options={[
+            { value: "BAN", label: "Bans", count: restrictions.filter((r) => r.type === "BAN").length },
+            { value: "MUTE", label: "Mutes", count: restrictions.filter((r) => r.type === "MUTE").length },
+          ]}
+        />
+        {displayed.length === 0 ? (
+          <EmptyState size="sm" icon={<ShieldCheck />} title={`No active ${filter === "BAN" ? "bans" : "mutes"}`} />
+        ) : (
+          <ItemList>
+            {displayed.map((r) => (
+              <Item
+                key={r.id}
+                leading={<UserAvatar user={r.user} />}
+                actions={
+                  <Button size="sm" variant="outline" disabled={isPending} onClick={() => handleRevoke(r.id)} className="max-sm:w-full">
+                    <Undo2 />
+                    {r.type === "BAN" ? "Unban" : "Unmute"}
+                  </Button>
+                }
               >
-                Revoke
-              </Button>
-            </div>
-          ))}
-        </div>
-      )}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <p className="font-semibold">{displayName(r.user, r.user.id)}</p>
+                  {r.type === "BAN" ? (
+                    <Chip tone="danger">Banned</Chip>
+                  ) : (
+                    <Chip tone="warning">{r.expiresAt ? `Muted until ${formatShortDate(r.expiresAt)}` : "Muted"}</Chip>
+                  )}
+                </div>
+                {r.reason && <Quote>{r.reason}</Quote>}
+                <ItemMeta>
+                  <span>by {displayName(r.moderator, "mod")}</span>
+                  <MetaDot />
+                  <span>{formatShortDate(r.createdAt)}</span>
+                </ItemMeta>
+              </Item>
+            ))}
+          </ItemList>
+        )}
+      </div>
     </div>
   );
 }

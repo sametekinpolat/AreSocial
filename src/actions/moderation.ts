@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { auth } from "@/auth";
 import { prisma } from "@/lib/prisma";
 import { getModerationContext } from "@/lib/moderation/permissions";
+import { normalizeUsername } from "@/lib/username";
 import {
   ModActionType,
   ReportStatus,
@@ -17,6 +18,16 @@ type ModerationResult = {
   error?: string;
   success?: string;
 };
+
+/** Resolves a typed username ("ada", "@ada", "u/ada") to the user. */
+async function findUserByUsername(raw: string) {
+  const username = normalizeUsername(raw);
+  if (!username) return null;
+  return prisma.user.findUnique({
+    where: { username },
+    select: { id: true, username: true, email: true },
+  });
+}
 
 // ─── Internal helper: write audit log ────────────────────────────────────────
 
@@ -407,10 +418,7 @@ export async function muteUserAction(
     return { error: "Unauthorized: user restriction permission required." };
 
   // 1. Resolve the username to a UUID
-  const targetUser = await prisma.user.findUnique({
-    where: { username: targetUsername },
-    select: { id: true },
-  });
+  const targetUser = await findUserByUsername(targetUsername);
 
   if (!targetUser) return { error: "User not found." };
   
@@ -474,10 +482,7 @@ export async function banUserAction(
   if (!ctx.canRestrictUsers) return { error: "Unauthorized." };
 
   // 1. Resolve the username to a UUID
-  const targetUser = await prisma.user.findUnique({
-    where: { username: targetUsername },
-    select: { id: true },
-  });
+  const targetUser = await findUserByUsername(targetUsername);
 
   if (!targetUser) return { error: "User not found." };
   
@@ -613,14 +618,21 @@ export async function deleteRuleAction(
 // ─── Governance: Moderator Roster ─────────────────────────────────────────────
 
 export async function assignModeratorAction(
-  targetUserId: string,
+  targetUsername: string,
   communityId: string,
   permissions: {
     canManageSettings: boolean;
     canManagePosts: boolean;
     canRestrictUsers: boolean;
   }
-): Promise<ModerationResult> {
+): Promise<
+  ModerationResult & {
+    moderator?: {
+      userId: string;
+      user: { username: string | null; email: string | null };
+    } & typeof permissions;
+  }
+> {
   const session = await auth();
   if (!session?.user?.id) return { error: "Please log in." };
 
@@ -630,15 +642,19 @@ export async function assignModeratorAction(
       error:
         "Unauthorized: only owners and global moderators can manage the moderator roster.",
     };
+
+  const target = await findUserByUsername(targetUsername);
+  if (!target) return { error: `No user called u/${normalizeUsername(targetUsername)}.` };
+  const targetUserId = target.id;
   if (targetUserId === session.user.id)
     return { error: "You cannot reassign your own moderator record this way." };
 
   const member = await prisma.communityMember.findUnique({
     where: { userId_communityId: { userId: targetUserId, communityId } },
-    select: { userId: true },
+    select: { community: { select: { name: true } } },
   });
   if (!member)
-    return { error: "User must be a community member to be assigned as moderator." };
+    return { error: `u/${target.username} needs to join the community before they can moderate it.` };
 
   try {
     await prisma.$transaction(async (tx) => {
@@ -656,8 +672,15 @@ export async function assignModeratorAction(
       });
     });
 
-    revalidatePath(`/communities/${communityId}/moderation`);
-    return { success: "Moderator assigned." };
+    revalidatePath(`/communities/${member.community.name}/moderation`);
+    return {
+      success: `u/${target.username} is now a moderator.`,
+      moderator: {
+        userId: targetUserId,
+        user: { username: target.username, email: target.email },
+        ...permissions,
+      },
+    };
   } catch (error) {
     console.error("assignModeratorAction failed", error);
     return { error: "Something went wrong." };
@@ -838,7 +861,7 @@ export async function reopenCommunityAction(
 
 export async function transferOwnershipAction(
   communityId: string,
-  newOwnerId: string
+  newOwnerUsername: string
 ): Promise<ModerationResult> {
   const session = await auth();
   if (!session?.user?.id) return { error: "Please log in." };
@@ -851,14 +874,19 @@ export async function transferOwnershipAction(
   if (!community) return { error: "Community not found." };
   if (community.ownerId !== session.user.id)
     return { error: "Only the current owner can transfer ownership." };
+  const newOwner = await findUserByUsername(newOwnerUsername);
+  if (!newOwner) return { error: `No user called u/${normalizeUsername(newOwnerUsername)}.` };
+  const newOwnerId = newOwner.id;
   if (newOwnerId === session.user.id)
     return { error: "You are already the owner." };
 
-  const newOwner = await prisma.user.findUnique({
-    where: { id: newOwnerId },
-    select: { id: true },
+  // Only hand the community to someone who is actually in it.
+  const isMember = await prisma.communityMember.findUnique({
+    where: { userId_communityId: { userId: newOwnerId, communityId } },
+    select: { userId: true },
   });
-  if (!newOwner) return { error: "Target user not found." };
+  if (!isMember)
+    return { error: `u/${newOwner.username} needs to be a member of c/${community.name} first.` };
 
   try {
     await prisma.$transaction(async (tx) => {
@@ -888,7 +916,7 @@ export async function transferOwnershipAction(
 
     revalidatePath(`/communities/${community.name}`);
     revalidatePath(`/communities/${community.name}/moderation`);
-    return { success: "Ownership transferred." };
+    return { success: `c/${community.name} now belongs to u/${newOwner.username}.` };
   } catch (error) {
     console.error("transferOwnershipAction failed", error);
     return { error: "Something went wrong." };

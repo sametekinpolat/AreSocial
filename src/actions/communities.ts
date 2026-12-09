@@ -381,7 +381,8 @@ export async function respondToInviteAction(
       });
     }
 
-    revalidatePath("/communities");
+    // Layout too: the sidebar lists the communities you belong to.
+    revalidatePath("/", "layout");
     return { success: accept ? "You joined the community." : "Invite declined." };
   } catch (error) {
     console.error("respondToInviteAction failed", error);

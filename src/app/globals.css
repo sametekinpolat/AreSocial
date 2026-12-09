@@ -388,28 +388,8 @@
     to { opacity: 1; transform: translateY(0); }
   }
 
-  /* ── Legacy shadcn names → new roles ──────────────────────────────────
-     Pages not yet migrated still use bg-muted, text-muted-foreground,
-     bg-primary… These keep them on-brand. Delete this block once every
-     page uses the new names.                                            */
-  --color-background: var(--canvas);
-  --color-foreground: var(--fg);
-  --color-card: var(--surface);
-  --color-card-foreground: var(--fg);
-  --color-popover: var(--surface);
-  --color-popover-foreground: var(--fg);
-  --color-primary: var(--tint);
-  --color-primary-foreground: var(--tint-fg);
-  --color-secondary: var(--surface-2);
-  --color-secondary-foreground: var(--fg);
-  --color-muted: var(--surface-2);
-  --color-muted-foreground: var(--fg-muted);
-  --color-accent: var(--tint-soft);
-  --color-accent-foreground: var(--fg);
-  --color-destructive: var(--danger);
-  --color-border: var(--line);
-  --color-input: var(--line-strong);
   --color-ring: var(--ring);
+  /* Tailwind's default radius scale, mapped onto our radii. */
   --radius-sm: 0.5rem;
   --radius-md: 0.625rem;
   --radius-lg: var(--r-control);

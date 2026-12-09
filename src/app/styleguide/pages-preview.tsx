@@ -1,0 +1,262 @@
+"use client";
+
+import { useState } from "react";
+import { CommunitiesPageClient } from "@/components/communities/communities-page-client";
+import { UserProfileClient } from "@/components/user-profile-client";
+import { CreateCommunityForm } from "@/components/communities/create-community-form";
+import type { PostCardData } from "@/components/post/post-card";
+import { PostPageClient } from "@/components/post/post-page-client";
+import type { CommentData } from "@/lib/comments";
+import { NotificationsClient } from "@/components/notifications/notifications-client";
+import type { SerializedNotification } from "@/actions/notifications";
+import { Button } from "@/components/ui/button";
+import { SegmentedControl } from "@/components/ui/segmented-control";
+import { toast } from "@/components/ui/toast";
+import {
+  CommunitiesLoading,
+  CommunityLoading,
+  HomeLoading,
+  ModerationLoading,
+  NotificationsLoading,
+  PostLoading,
+  ProfileLoading,
+} from "@/components/loading/page-skeletons";
+
+const COMMUNITIES = [
+  { name: "runners", description: "Early birds, trail lovers and coffee after every run. All paces welcome.", members: 1240, posts: 312 },
+  { name: "webdev", description: "Frameworks, CSS crimes and shipping on Fridays.", members: 3890, posts: 1022 },
+  { name: "foodies", description: "Recipes, street food finds and the occasional kitchen disaster.", members: 980, posts: 220 },
+  { name: "photography", description: "Golden hour, gear talk and honest critique.", members: 2210, posts: 640 },
+  { name: "boardgames", description: null, members: 140, posts: 18 },
+  { name: "night_owls", description: "For everyone awake at 3am. Be nice, be quiet.", members: 77, posts: 9 },
+];
+
+/** Mock communities list (dev styleguide only). */
+export function CommunitiesPreview() {
+  const [base] = useState(() => Date.now());
+  return (
+    <>
+    <CommunitiesPageClient
+      communities={COMMUNITIES.map((c, i) => ({
+        id: `c${i}`,
+        name: c.name,
+        description: c.description,
+        memberCount: c.members,
+        postCount: c.posts,
+        isNsfw: false,
+        createdAt: new Date(base - i * 9 * 86_400_000).toISOString(),
+      }))}
+      joinedIds={["c0", "c3"]}
+    />
+      <section className="mx-auto max-w-md px-4 pb-16">
+        <h2 className="mb-3 font-display text-lg font-semibold">New community form</h2>
+        <div className="rounded-card border border-line bg-surface p-4 shadow-card">
+          <CreateCommunityForm initialName="Trail_Running" />
+        </div>
+      </section>
+    </>
+  );
+}
+
+/** Mock profile (dev styleguide only). */
+export function ProfilePreview({ posts }: { posts: PostCardData[] }) {
+  const [base] = useState(() => Date.now());
+  return (
+    <UserProfileClient
+      user={{
+        id: "u1",
+        username: "deniz.k",
+        displayName: "Deniz Kaya",
+        image: null,
+        bannerImageUrl: null,
+        postKarma: 1830,
+        commentKarma: 642,
+        createdAt: new Date(Date.UTC(2025, 8, 14)).toISOString(),
+      }}
+      isOwnProfile={false}
+      viewerJoinedIds={["c0"]}
+      stats={{ posts: posts.length, comments: 2, communities: 2 }}
+      posts={posts}
+      comments={[
+        { id: "m1", body: "Count me in! I'll bring the coffee ☕ and a spare headlamp for anyone who needs one.", score: 24, createdAt: new Date(base - 2 * 3_600_000).toISOString(), postId: "p1", postTitle: "Sunday long run — who's in?", communityName: "runners" },
+        { id: "m2", body: "Honestly the 50mm f/1.8 is still the best money you can spend.", score: -3, createdAt: new Date(base - 30 * 3_600_000).toISOString(), postId: "p2", postTitle: "First prime lens?", communityName: "photography" },
+      ]}
+      communities={[
+        { id: "c0", name: "runners", description: COMMUNITIES[0].description, memberCount: 1240 },
+        { id: "c3", name: "photography", description: COMMUNITIES[3].description, memberCount: 2210 },
+      ]}
+      moderates={[
+        { name: "runners", role: "owner" },
+        { name: "photography", role: "moderator" },
+      ]}
+    />
+  );
+}
+
+const MARKDOWN_BODY = `We meet at the **pier at 6:30**. All paces welcome — coffee after!
+
+## Route
+1. Pier → lighthouse (5 km, flat)
+2. Lighthouse → old town loop (3 km, *one* hill)
+3. Back along the boardwalk
+
+> Bring a light layer, it's windy before sunrise.
+
+- [x] Route checked
+- [ ] Coffee spot booked
+
+Pace chart lives [on our community page](/communities/runners), and the full map is on \`strava\`.`;
+
+/** Mock post page with a deep comment thread (dev styleguide only). */
+export function PostPreview({ post }: { post: PostCardData }) {
+  const [base] = useState(() => Date.now());
+  const ago = (h: number) => new Date(base - h * 3_600_000).toISOString();
+  const c = (
+    id: string,
+    parent: string | null,
+    author: string,
+    body: string,
+    up: number,
+    hours: number,
+    extra: Partial<CommentData> = {}
+  ): CommentData => ({
+    id,
+    body,
+    isPinned: false,
+    isDeleted: false,
+    removedByMod: false,
+    upvotes: up,
+    downvotes: 0,
+    createdAt: ago(hours),
+    parentCommentId: parent,
+    authorId: author,
+    authorHandle: author,
+    authorKarma: up * 13,
+    myVote: null,
+    isSaved: false,
+    isHidden: false,
+    ...extra,
+  });
+
+  return (
+    <PostPageClient
+      post={{ ...post, body: MARKDOWN_BODY, commentCount: 9 }}
+      community={{
+        id: "c0",
+        name: post.communityName,
+        description: COMMUNITIES[0].description,
+        createdAt: new Date(Date.UTC(2025, 2, 3)).toISOString(),
+        memberCount: 1240,
+        rules: [
+          { id: "r1", title: "Be kind to every pace", description: "No shaming slow runners. Everyone started somewhere." },
+          { id: "r2", title: "Events need a start point", description: null },
+        ],
+      }}
+      isMember={false}
+      currentUserId="me"
+      viewerHandle="me"
+      comments={[
+        c("k1", null, "mod_ana", "Pinned: please RSVP so we know how many coffees to order ☕", 31, 5, { isPinned: true }),
+        c("k2", null, "lena.r", "Count me in! Is the lighthouse loop paved the whole way?", 18, 4),
+        c("k3", "k2", post.authorHandle, "Yes, paved — only the last 200 m is gravel.", 12, 3.5, { authorId: post.authorId }),
+        c("k4", "k3", "lena.r", "Perfect, my road shoes it is.", 6, 3),
+        c("k5", "k4", "me", "Same here. **See you there!**", 4, 2.5, { myVote: 1, isSaved: true }),
+        c("k6", "k5", "tomas", "Bring a headlamp, it's still dark at 6:30.", 3, 2),
+        c("k7", "k6", "lena.r", "Good call, packing one now.", 2, 1.5),
+        c("k8", null, "x", "", 0, 3.2, { isDeleted: true, body: null }),
+        c("k9", "k8", "tomas", "Whatever that was, I'm in too 😄", 5, 3),
+        c("k10", null, "spammy", "buy my shoes", 0, 1, { isHidden: true }),
+      ]}
+    />
+  );
+}
+
+/** Mock notifications covering every kind (dev styleguide only). */
+export function NotificationsPreview() {
+  const [base] = useState(() => Date.now());
+  const ago = (h: number) => new Date(base - h * 3_600_000).toISOString();
+  const n = (id: string, type: SerializedNotification["type"], hours: number, extra: Partial<SerializedNotification> = {}): SerializedNotification => ({
+    id,
+    type,
+    isRead: false,
+    createdAt: ago(hours),
+    actorHandle: null,
+    postId: null,
+    postTitle: null,
+    communityName: null,
+    commentId: null,
+    inviteCommunityName: null,
+    inviteId: null,
+    inviteStatus: null,
+    excerpt: null,
+    href: null,
+    ...extra,
+  });
+  const post = { postId: "p1", postTitle: "Who's up for a sunrise run along the coast this Saturday?", communityName: "runners", href: "/styleguide" };
+
+  return (
+    <NotificationsClient
+      notifications={[
+        n("n1", "REPLY", 0.2, { ...post, actorHandle: "lena.r", commentId: "k2", excerpt: "Count me in! Is the **lighthouse loop** paved the whole way? I only have road shoes and I'd rather not twist an ankle before the half marathon next month." }),
+        n("n2", "COMMUNITY_INVITE", 1.5, { actorHandle: "mod_ana", inviteCommunityName: "night_owls", inviteId: "i1", inviteStatus: "PENDING", href: "/styleguide" }),
+        n("n3", "MENTION", 5, { ...post, actorHandle: "tomas", excerpt: "@deniz.k knows the route best — ask them." }),
+        n("n4", "COMMUNITY_EVENT", 30, { ...post, communityName: "photography", postTitle: "Golden hour photo walk", isRead: true }),
+        n("n5", "COMMUNITY_INVITE", 50, { actorHandle: "kai", inviteCommunityName: "boardgames", inviteId: "i2", inviteStatus: "ACCEPTED", isRead: true }),
+        n("n6", "REPLY", 24 * 12, { ...post, actorHandle: "spammy_but_long_username", isRead: true, excerpt: "Great post!" }),
+        n("n7", "DIRECT_MESSAGE", 24 * 40, { actorHandle: "lena.r", isRead: true }),
+      ]}
+    />
+  );
+}
+
+const SKELETONS = {
+  home: HomeLoading,
+  communities: CommunitiesLoading,
+  community: CommunityLoading,
+  post: PostLoading,
+  profile: ProfileLoading,
+  notifications: NotificationsLoading,
+  moderation: ModerationLoading,
+} as const;
+
+/** Toast triggers + every page loading screen (dev styleguide only). */
+export function FeedbackPreview() {
+  const [page, setPage] = useState<keyof typeof SKELETONS>("home");
+  const Loading = SKELETONS[page];
+  return (
+    <div className="pb-16">
+      <section className="mx-auto max-w-[1080px] px-4 pt-6 sm:px-6">
+        <h2 className="font-display text-lg font-semibold">Toasts</h2>
+        <div className="mt-3 flex flex-wrap gap-2">
+          <Button variant="soft" onClick={() => toast.success("Joined c/runners")}>Success</Button>
+          <Button variant="soft" onClick={() => toast.error("You must be logged in to vote.")}>Error</Button>
+          <Button variant="soft" onClick={() => toast.info("Invite declined")}>Info</Button>
+          <Button
+            variant="soft"
+            onClick={() => toast.success("Report sent", { description: "Thanks — the moderators will take a look." })}
+          >
+            With description
+          </Button>
+          <Button
+            variant="soft"
+            onClick={() => toast({ title: "Post deleted", tone: "info", action: { label: "Undo", onClick: () => toast.success("Restored") } })}
+          >
+            With action
+          </Button>
+        </div>
+        <h2 className="mt-8 font-display text-lg font-semibold">Loading screens</h2>
+        <div className="mt-3">
+          <SegmentedControl
+            aria-label="Loading screen"
+            value={page}
+            onChange={setPage}
+            options={Object.keys(SKELETONS).map((k) => ({ value: k as keyof typeof SKELETONS, label: k[0].toUpperCase() + k.slice(1) }))}
+          />
+        </div>
+      </section>
+      <div className="mt-6 border-y border-dashed border-line-strong py-4">
+        <Loading />
+      </div>
+    </div>
+  );
+}

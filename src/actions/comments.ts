@@ -1,19 +1,12 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { z } from "zod";
+import { COMMENT_LIMITS, CommentBodySchema } from "@/lib/validations/post";
 import { auth } from "@/auth";
 import { prisma } from "@/lib/prisma";
 import { NotificationType, PostStatus } from "@/generated/prisma/client";
 import { slugify } from "@/lib/utils";
 
-const CommentBodySchema = z.object({
-  body: z
-    .string()
-    .trim()
-    .min(1, "Comment cannot be empty.")
-    .max(10000, "Comment is too long."),
-});
 
 export type CommentActionResult = {
   error?: string;
@@ -409,7 +402,7 @@ export async function reportCommentAction(
         communityId: comment.post.communityId,
         commentId,
         reportedUserId: comment.userId,
-        customReason: reason.trim() || null,
+        customReason: reason.trim().slice(0, COMMENT_LIMITS.reportReasonMax) || null,
       },
     });
     return { success: "Report submitted. Thank you." };

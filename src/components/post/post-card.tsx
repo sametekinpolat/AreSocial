@@ -1,5 +1,6 @@
 "use client";
 
+import { POST_LIMITS } from "@/lib/validations/post";
 import { startTransition, useState, useTransition } from "react";
 import Link from "next/link";
 import { useSession } from "next-auth/react";
@@ -21,11 +22,14 @@ import { CommunityAvatar } from "@/components/community/community-avatar";
 import { CommunityTheme } from "@/components/community/community-theme";
 import { MarkdownContent } from "@/components/markdown-content";
 import { VoteControl, useOptimisticVote } from "@/components/post/vote-control";
-import { EventTicket } from "@/components/post/event-ticket";
+import { EventTicket, announceRsvp } from "@/components/post/event-ticket";
 import { deletePostAction, updatePostAction, votePostAction } from "@/actions/posts";
 import { rsvpEventAction } from "@/actions/events";
 import { slugify } from "@/lib/utils";
 import { formatCount } from "@/lib/format";
+import { InlineAlert } from "@/components/ui/inline-alert";
+import { useShare } from "@/hooks/use-share";
+import { toast } from "@/components/ui/toast";
 
 export type PostEventInfo = {
   id: string;
@@ -59,20 +63,29 @@ export type PostCardData = {
  * - `context="community"`: we're already inside the community, so the header
  *   shows the author instead.
  *
+ * - `variant="detail"`: the post page — full body, title as the page heading,
+ *   comment button jumps to the thread.
+ *
  * Logged-out users: if `onGuestAction` is given, voting/RSVP calls it (e.g. to
  * show a sign-in prompt); otherwise those controls are disabled.
  */
 export function PostCard({
   post,
   context = "feed",
+  variant = "card",
   index = 0,
   onGuestAction,
+  onDeleted,
 }: {
   post: PostCardData;
   context?: "feed" | "community";
+  variant?: "card" | "detail";
   index?: number;
   onGuestAction?: () => void;
+  /** Called after the author deletes the post. */
+  onDeleted?: () => void;
 }) {
+  const isDetail = variant === "detail";
   const { data: session } = useSession();
   const isLoggedIn = !!session?.user;
   const isOwner = session?.user?.id === post.authorId;
@@ -84,7 +97,7 @@ export function PostCard({
   const [actionError, setActionError] = useState<string | null>(null);
   const [draftTitle, setDraftTitle] = useState(post.title);
   const [draftBody, setDraftBody] = useState(post.body ?? "");
-  const [copied, setCopied] = useState(false);
+  const { share, copied } = useShare();
 
   const { score, myVote, vote, isPending: isVoting } = useOptimisticVote({
     upvotes: post.upvotes,
@@ -121,23 +134,11 @@ export function PostCard({
     startRsvpTransition(async () => {
       const result = await rsvpEventAction(eventState.id, post.communityName);
       if (result.error) setEventState(prev);
+      announceRsvp(result, prev.isParticipating);
     });
   }
 
-  async function handleShare() {
-    const url = new URL(postUrl, window.location.origin).toString();
-    try {
-      if (navigator.share) {
-        await navigator.share({ title: post.title, url });
-        return;
-      }
-      await navigator.clipboard.writeText(url);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1600);
-    } catch {
-      // user cancelled the share sheet — nothing to do
-    }
-  }
+  const handleShare = () => share({ title: post.title, path: postUrl });
 
   function handleEditSubmit() {
     const formData = new FormData();
@@ -156,6 +157,7 @@ export function PostCard({
         return;
       }
       setIsEditing(false);
+      toast.success("Post updated");
     });
   }
 
@@ -169,17 +171,25 @@ export function PostCard({
     startTransition(async () => {
       const result = await deletePostAction(formData);
       setIsDeleting(false);
-      if (result.error) setActionError(result.error);
+      if (result.error) {
+        setActionError(result.error);
+        return;
+      }
+      toast.success("Post deleted");
+      onDeleted?.();
     });
   }
+
+  const commentsHref = isDetail ? "#comments" : postUrl;
 
   return (
     <CommunityTheme
       as="article"
       name={post.communityName}
       id={`post-${post.id}`}
-      className="group relative animate-rise overflow-hidden rounded-card border border-line bg-surface shadow-card transition-[border-color,box-shadow] duration-200 hover:border-tint-line data-[pinned=true]:border-tint-line data-[pinned=true]:bg-tint-softer"
+      className="group relative animate-rise overflow-hidden data-[detail=true]:hover:border-line rounded-card border border-line bg-surface shadow-card transition-[border-color,box-shadow] duration-200 hover:border-tint-line data-[pinned=true]:border-tint-line data-[pinned=true]:bg-tint-softer"
       data-pinned={post.isPinned ? "true" : undefined}
+      data-detail={isDetail ? "true" : undefined}
       style={{ animationDelay: `${Math.min(index, 8) * 40}ms` }}
     >
       {/* community colour edge */}
@@ -281,13 +291,13 @@ export function PostCard({
             <Input
               value={draftTitle}
               onChange={(e) => setDraftTitle(e.target.value)}
-              maxLength={120}
+              maxLength={POST_LIMITS.titleMax}
               aria-label="Title"
             />
             <Textarea
               value={draftBody}
               onChange={(e) => setDraftBody(e.target.value)}
-              maxLength={2000}
+              maxLength={POST_LIMITS.bodyMax}
               rows={4}
               aria-label="Body"
             />
@@ -296,7 +306,7 @@ export function PostCard({
                 type="button"
                 size="sm"
                 onClick={handleEditSubmit}
-                disabled={isSaving || draftTitle.trim().length < 3}
+                disabled={isSaving || draftTitle.trim().length < POST_LIMITS.titleMin}
               >
                 {isSaving ? "Saving…" : "Save"}
               </Button>
@@ -315,6 +325,15 @@ export function PostCard({
                 Cancel
               </Button>
             </div>
+          </div>
+        ) : isDetail ? (
+          <div className="space-y-3">
+            <h1 className="font-display text-[1.6rem] font-bold leading-tight tracking-tight text-fg [text-wrap:balance] sm:text-3xl">
+              {post.title}
+            </h1>
+            {post.body && (
+              <MarkdownContent content={post.body} className="text-[15px] leading-relaxed text-fg sm:text-base" />
+            )}
           </div>
         ) : (
           <Link href={postUrl} className="block space-y-1.5">
@@ -343,9 +362,7 @@ export function PostCard({
         )}
 
         {actionError && (
-          <p role="alert" className="rounded-control bg-danger-soft px-3 py-2 text-sm font-medium text-danger">
-            {actionError}
-          </p>
+          <InlineAlert tone="danger">{actionError}</InlineAlert>
         )}
 
         {/* Action bar */}
@@ -357,7 +374,7 @@ export function PostCard({
             disabled={isVoting || (!isLoggedIn && !guestCanTrigger)}
           />
           <Link
-            href={postUrl}
+            href={commentsHref}
             className="flex h-10 items-center gap-2 rounded-chip bg-surface-2 px-4 text-sm font-semibold text-fg-muted transition-colors hover:bg-tint-soft hover:text-tint-text"
           >
             <MessageCircle className="size-[18px]" />

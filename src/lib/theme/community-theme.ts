@@ -27,13 +27,17 @@ export function isHexColor(value: unknown): value is string {
   return typeof value === "string" && HEX_RE.test(value);
 }
 
+/** FNV-1a with a final avalanche, so similar names spread across swatches. */
 function hashString(input: string): number {
-  let hash = 0;
+  let hash = 0x811c9dc5;
   for (let i = 0; i < input.length; i++) {
-    hash = (hash << 5) - hash + input.charCodeAt(i);
-    hash |= 0;
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
   }
-  return Math.abs(hash);
+  hash ^= hash >>> 16;
+  hash = Math.imul(hash, 0x85ebca6b);
+  hash ^= hash >>> 13;
+  return hash >>> 0;
 }
 
 /** Stable default colour for a community (or any string, e.g. a username). */
