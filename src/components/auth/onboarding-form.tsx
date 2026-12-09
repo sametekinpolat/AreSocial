@@ -11,7 +11,7 @@ import { UsernameField, useUsernameAvailability } from "@/components/auth/userna
 import { completeOnboardingAction } from "@/actions/auth";
 
 /** Finish a GitHub sign-up: choose a username and confirm the email. */
-export function OnboardingForm({ userId, email }: { userId: string; email: string }) {
+export function OnboardingForm({ email }: { email: string }) {
   const [isPending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [username, setUsername] = useState("");
@@ -22,7 +22,6 @@ export function OnboardingForm({ userId, email }: { userId: string; email: strin
     if (availability === "taken") return;
     setError(null);
     const formData = new FormData(e.currentTarget);
-    formData.set("userId", userId);
 
     startTransition(async () => {
       const result = await completeOnboardingAction(formData);

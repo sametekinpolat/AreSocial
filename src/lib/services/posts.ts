@@ -1,0 +1,236 @@
+import { prisma } from "@/lib/prisma";
+import { Prisma, PostStatus } from "@/generated/prisma/client";
+import { CreatePostSchema } from "@/lib/validations/post";
+import { findPostCards, visiblePostWhere } from "@/lib/queries/post-card";
+import { activeRestrictionWhere } from "@/lib/services/restrictions";
+import { bump, voteChange, type VoteValue } from "@/lib/services/votes";
+import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
+import type { FeedPostData } from "@/lib/services/types";
+
+// ─── Reads ────────────────────────────────────────────────────────────────────
+
+const FEED_PAGE_SIZE = 25;
+
+/** Home feed: every visible post, pinned first, newest first. */
+export async function getHomeFeed(viewerId: string | null): Promise<FeedPostData[]> {
+  return findPostCards(
+    {
+      where: visiblePostWhere,
+      orderBy: [{ isPinned: "desc" }, { createdAt: "desc" }],
+      take: FEED_PAGE_SIZE,
+    },
+    viewerId
+  );
+}
+
+export const COMMUNITY_POST_SORTS = ["new", "top", "controversial"] as const;
+export type CommunityPostSort = (typeof COMMUNITY_POST_SORTS)[number];
+
+const COMMUNITY_POST_ORDER: Record<CommunityPostSort, Prisma.PostOrderByWithRelationInput[]> = {
+  new: [{ isPinned: "desc" }, { createdAt: "desc" }],
+  top: [{ isPinned: "desc" }, { upvotes: "desc" }],
+  controversial: [{ isPinned: "desc" }, { downvotes: "desc" }],
+};
+
+export function parseCommunityPostSort(raw: string | undefined): CommunityPostSort {
+  return COMMUNITY_POST_SORTS.includes(raw as CommunityPostSort) ? (raw as CommunityPostSort) : "new";
+}
+
+export async function getCommunityPosts(
+  communityId: string,
+  sort: CommunityPostSort,
+  viewerId: string | null
+): Promise<FeedPostData[]> {
+  return findPostCards(
+    {
+      where: { communityId, ...visiblePostWhere },
+      orderBy: COMMUNITY_POST_ORDER[sort],
+      take: FEED_PAGE_SIZE,
+    },
+    viewerId
+  );
+}
+
+/** One visible post, shaped for a PostCard; `null` if missing or removed. */
+export async function getPost(postId: string, viewerId: string | null): Promise<FeedPostData | null> {
+  const [post] = await findPostCards({ where: { id: postId, ...visiblePostWhere }, take: 1 }, viewerId);
+  return post ?? null;
+}
+
+/** Just enough of a visible post to build its canonical URL. */
+export async function getPostLocation(postId: string) {
+  return prisma.post.findUnique({
+    where: { id: postId, ...visiblePostWhere },
+    select: { id: true, title: true, community: { select: { name: true } } },
+  });
+}
+
+// ─── Writes ───────────────────────────────────────────────────────────────────
+
+/** Fallback community for posts made without picking one. */
+async function getOrCreateDemoCommunity(userId: string) {
+  const existingCommunity = await prisma.community.findFirst({
+    where: { isUserProfile: false },
+    orderBy: { createdAt: "asc" },
+    select: { id: true },
+  });
+  if (existingCommunity) return existingCommunity;
+
+  return prisma.community.create({
+    data: {
+      name: "demo-feed",
+      description: "Temporary community used for initial posting.",
+      ownerId: userId,
+    },
+    select: { id: true },
+  });
+}
+
+export type CreatePostInput = { title: unknown; body: unknown; communityId?: unknown };
+
+export async function createPost(
+  userId: string,
+  input: CreatePostInput
+): Promise<ServiceResult<{ postId: string }>> {
+  const validated = CreatePostSchema.safeParse(input);
+  if (!validated.success) return invalid(validated.error, "Post could not be created.");
+  const { title, body, communityId } = validated.data;
+
+  return guard("createPost", "Something went wrong while saving the post.", async () => {
+    let community: { id: string };
+    if (communityId) {
+      const membership = await prisma.communityMember.findUnique({
+        where: { userId_communityId: { userId, communityId } },
+        select: { communityId: true },
+      });
+      if (!membership) return fail("FORBIDDEN", "You are not a member of that community.");
+      community = { id: communityId };
+    } else {
+      community = await getOrCreateDemoCommunity(userId);
+    }
+
+    const ban = await prisma.communityRestriction.findFirst({
+      where: { communityId: community.id, userId, type: "BAN", ...activeRestrictionWhere() },
+      select: { id: true },
+    });
+    if (ban) return fail("FORBIDDEN", "You are banned from this community.");
+
+    // Interactive transaction so the self-vote can reference the new post.
+    // Self-vote does NOT count toward post karma (AC #58).
+    const post = await prisma.$transaction(async (tx) => {
+      await tx.communityMember.upsert({
+        where: { userId_communityId: { userId, communityId: community.id } },
+        update: {},
+        create: { userId, communityId: community.id },
+      });
+
+      const created = await tx.post.create({
+        data: {
+          title,
+          body: body || null,
+          status: PostStatus.PUBLISHED,
+          communityId: community.id,
+          userId,
+          upvotes: 1, // author self-vote
+        },
+        select: { id: true },
+      });
+
+      await tx.postVote.create({ data: { userId, postId: created.id, voteValue: 1 } });
+      return created;
+    });
+
+    return ok("Your post is now live in the feed.", { postId: post.id });
+  });
+}
+
+/** Loads a live post and checks the user wrote it. */
+async function findOwnPost(userId: string, postId: string, verb: "edit" | "delete") {
+  if (!postId) return fail("NOT_FOUND", "Post could not be found.");
+  const post = await prisma.post.findUnique({
+    where: { id: postId },
+    select: { userId: true, isDeleted: true },
+  });
+  if (!post || post.isDeleted) return fail("NOT_FOUND", "Post could not be found.");
+  if (post.userId !== userId) return fail("FORBIDDEN", `You are not allowed to ${verb} this post.`);
+  return null;
+}
+
+export async function updatePost(
+  userId: string,
+  postId: string,
+  input: { title: unknown; body: unknown }
+): Promise<ServiceResult> {
+  // Same order as before: a missing id wins over invalid fields.
+  if (!postId) return fail("NOT_FOUND", "Post could not be found.");
+  const validated = CreatePostSchema.safeParse(input);
+  if (!validated.success) return invalid(validated.error, "Post could not be updated.");
+
+  const denied = await findOwnPost(userId, postId, "edit");
+  if (denied) return denied;
+
+  const { title, body } = validated.data;
+  return guard("updatePost", "Something went wrong while updating the post.", async () => {
+    await prisma.post.update({ where: { id: postId }, data: { title, body: body || null } });
+    return ok("Post updated.");
+  });
+}
+
+export async function deletePost(userId: string, postId: string): Promise<ServiceResult> {
+  const denied = await findOwnPost(userId, postId, "delete");
+  if (denied) return denied;
+
+  return guard("deletePost", "Something went wrong while deleting the post.", async () => {
+    await prisma.post.update({
+      where: { id: postId },
+      data: { isDeleted: true, status: PostStatus.REMOVED },
+    });
+    return ok("Post deleted.");
+  });
+}
+
+/** Up/down vote; voting the same way again removes the vote. */
+export async function votePost(
+  userId: string,
+  postId: string,
+  value: VoteValue
+): Promise<ServiceResult<{ communityName: string; title: string }>> {
+  const post = await prisma.post.findUnique({
+    where: { id: postId, ...visiblePostWhere },
+    select: { userId: true, title: true, community: { select: { name: true } } },
+  });
+  if (!post) return fail("NOT_FOUND", "Post not found.");
+
+  const existing = await prisma.postVote.findUnique({
+    where: { userId_postId: { userId, postId } },
+    select: { voteValue: true },
+  });
+  const change = voteChange(existing?.voteValue, value);
+  const key = { userId_postId: { userId, postId } };
+
+  return guard("votePost", "Something went wrong.", async () => {
+    const ops: Prisma.PrismaPromise<unknown>[] = [
+      change.kind === "create"
+        ? prisma.postVote.create({ data: { userId, postId, voteValue: value } })
+        : change.kind === "update"
+          ? prisma.postVote.update({ where: key, data: { voteValue: value } })
+          : prisma.postVote.delete({ where: key }),
+      prisma.post.update({
+        where: { id: postId },
+        data: { upvotes: bump(change.up), downvotes: bump(change.down) },
+      }),
+    ];
+    // Self-votes never affect karma (AC #58).
+    if (post.userId !== userId) {
+      ops.push(
+        prisma.user.update({
+          where: { id: post.userId },
+          data: { postKarma: { increment: change.karma } },
+        })
+      );
+    }
+    await prisma.$transaction(ops);
+
+    return ok("Vote recorded.", { communityName: post.community.name, title: post.title });
+  });
+}

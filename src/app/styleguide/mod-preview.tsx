@@ -17,6 +17,7 @@ export function ModPreview() {
       <ModerationPanel
         community={{ id: "c1", name: "runners", status: "ACTIVE", ownerId: "u1" }}
         ctx={{
+          communityName: "runners",
           isGlobalModerator: false,
           isCommunityOwner: true,
           isCommunityModerator: true,

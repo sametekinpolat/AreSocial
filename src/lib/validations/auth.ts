@@ -60,7 +60,6 @@ export const RegisterSchema = z
 export const OnboardingSchema = z.object({
   email: z.string().email({ message: "Invalid email structure" }),
   username: usernameSchema,
-  userId: z.string().min(1, { message: "User ID is required" }),
 });
 
 export const SetPasswordSchema = z

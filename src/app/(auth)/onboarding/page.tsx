@@ -15,7 +15,7 @@ export default async function OnboardingPage() {
       title="Almost there"
       description="Choose your username and confirm your email to finish setting up."
     >
-      <OnboardingForm userId={session.user.id} email={session.user.email ?? ""} />
+      <OnboardingForm email={session.user.email ?? ""} />
     </AuthShell>
   );
 }
