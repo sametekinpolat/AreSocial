@@ -72,11 +72,11 @@ export async function registerUser(input: Record<string, unknown>, ip: string) {
 }
 
 /**
- * Sets email + username for an account created through OAuth, then asks for
- * email verification again. `userId` comes from the submitted form, as in the
- * original action.
+ * Sets email + username for the signed-in account (created through OAuth),
+ * then asks for email verification again. `userId` must come from the
+ * caller's session, never from the request body.
  */
-export async function completeOnboarding(input: Record<string, unknown>, ip: string) {
+export async function completeOnboarding(userId: string, input: Record<string, unknown>, ip: string) {
   const { success: allowed } = await checkRateLimit(registerRateLimit, ip);
   if (!allowed) return { error: "Too many requests. Please try again later." };
 
@@ -84,7 +84,7 @@ export async function completeOnboarding(input: Record<string, unknown>, ip: str
   if (!validated.success) {
     return { error: "Validation failed: " + validated.error.issues[0].message };
   }
-  const { email, username, userId } = validated.data;
+  const { email, username } = validated.data;
 
   try {
     const existingUser = await prisma.user.findFirst({

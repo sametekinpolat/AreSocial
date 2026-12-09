@@ -101,7 +101,11 @@ export async function registerAction(formData: FormData) {
 }
 
 export async function completeOnboardingAction(formData: FormData) {
-  return completeOnboarding(Object.fromEntries(formData.entries()), await getIp());
+  // The account comes from the session; any userId in the form is ignored.
+  const session = await auth();
+  if (!session?.user?.id) return { error: "Not authenticated." };
+
+  return completeOnboarding(session.user.id, Object.fromEntries(formData.entries()), await getIp());
 }
 
 export async function setPasswordAction(formData: FormData) {
