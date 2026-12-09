@@ -1,0 +1,377 @@
+import { describe, expect, it } from "vitest";
+import { prisma } from "@/lib/prisma";
+import { createComment, reportComment } from "@/lib/services/comments";
+import { createPost } from "@/lib/services/posts";
+import { leaveCommunity } from "@/lib/services/communities";
+import {
+  assignModerator,
+  deleteCommunity,
+  deleteRule,
+  getModerationPanel,
+  getPlatformModerationOverview,
+  removeComment,
+  removeModerator,
+  removePost,
+  resolveReportWithAction,
+  restrictUser,
+  reviewReport,
+  revokeRestriction,
+  setCommunityOpen,
+  setPostPinned,
+  transferOwnership,
+  updateModeratorPermissions,
+} from "@/lib/services/moderation";
+import {
+  ALL_PERMISSIONS,
+  expectFail,
+  expectOk,
+  join,
+  makeComment,
+  makeCommunity,
+  makeGlobalModerator,
+  makeModerator,
+  makePost,
+  makeUser,
+} from "./factories";
+
+/**
+ * A community with one of every role:
+ * owner, global moderator, a moderator per permission, a flagless
+ * moderator, an ordinary member and an outsider.
+ */
+async function world() {
+  const owner = await makeUser({ username: "owner" });
+  const community = await makeCommunity(owner, "arel");
+  const globalMod = await makeUser({ username: "global" });
+  const postsMod = await makeUser({ username: "posts_mod" });
+  const restrictMod = await makeUser({ username: "restrict_mod" });
+  const settingsMod = await makeUser({ username: "settings_mod" });
+  const flaglessMod = await makeUser({ username: "flagless_mod" });
+  const fullMod = await makeUser({ username: "full_mod" });
+  const member = await makeUser({ username: "member" });
+  const outsider = await makeUser({ username: "outsider" });
+
+  await makeGlobalModerator(globalMod);
+  await makeModerator(postsMod, community, { canManagePosts: true });
+  await makeModerator(restrictMod, community, { canRestrictUsers: true });
+  await makeModerator(settingsMod, community, { canManageSettings: true });
+  await makeModerator(flaglessMod, community);
+  await makeModerator(fullMod, community, ALL_PERMISSIONS);
+  await join(member, community);
+
+  return { community, owner, globalMod, postsMod, restrictMod, settingsMod, flaglessMod, fullMod, member, outsider };
+}
+
+const modLogActions = async () => (await prisma.modLog.findMany({ orderBy: { createdAt: "asc" } })).map((l) => l.action);
+
+describe("removing and pinning content", () => {
+  it("lets owners, global mods and post moderators remove posts, and logs it", async () => {
+    const w = await world();
+    for (const actor of [w.owner, w.globalMod, w.postsMod, w.fullMod]) {
+      const post = await makePost(w.member, w.community);
+      expectOk(await removePost(actor.id, post.id, w.community.id, "off-topic"));
+      expect(await prisma.post.findUniqueOrThrow({ where: { id: post.id } })).toMatchObject({
+        status: "REMOVED",
+        isDeleted: true,
+      });
+    }
+    expect(await modLogActions()).toEqual(Array(4).fill("REMOVE_POST"));
+  });
+
+  it("refuses everyone else", async () => {
+    const w = await world();
+    const post = await makePost(w.member, w.community);
+    for (const actor of [w.restrictMod, w.settingsMod, w.flaglessMod, w.member, w.outsider]) {
+      expectFail(await removePost(actor.id, post.id, w.community.id), "FORBIDDEN");
+      expectFail(await setPostPinned(actor.id, post.id, w.community.id, true), "FORBIDDEN");
+    }
+    expect((await prisma.post.findUniqueOrThrow({ where: { id: post.id } })).isDeleted).toBe(false);
+    expect(await prisma.modLog.count()).toBe(0);
+  });
+
+  it("refuses content from another community", async () => {
+    const w = await world();
+    const elsewhere = await makeCommunity(w.member, "elsewhere");
+    const post = await makePost(w.member, elsewhere);
+    const comment = await makeComment(w.member, post);
+
+    expectFail(await removePost(w.postsMod.id, post.id, w.community.id), "INVALID");
+    expectFail(await removeComment(w.postsMod.id, comment.id, w.community.id), "INVALID");
+    expectFail(await setPostPinned(w.postsMod.id, post.id, w.community.id, true), "INVALID");
+  });
+
+  it("removes comments as moderator-removed", async () => {
+    const w = await world();
+    const comment = await makeComment(w.member, await makePost(w.member, w.community));
+
+    expectFail(await removeComment(w.settingsMod.id, comment.id, w.community.id), "FORBIDDEN");
+    expectOk(await removeComment(w.postsMod.id, comment.id, w.community.id));
+    expectFail(await removeComment(w.postsMod.id, comment.id, w.community.id), "NOT_FOUND");
+
+    expect(await prisma.comment.findUniqueOrThrow({ where: { id: comment.id } })).toMatchObject({
+      isDeleted: true,
+      removedByMod: true,
+    });
+  });
+
+  it("pins and unpins posts", async () => {
+    const w = await world();
+    const post = await makePost(w.member, w.community);
+
+    expectOk(await setPostPinned(w.postsMod.id, post.id, w.community.id, true));
+    expect((await prisma.post.findUniqueOrThrow({ where: { id: post.id } })).isPinned).toBe(true);
+    expectOk(await setPostPinned(w.postsMod.id, post.id, w.community.id, false));
+    expect(await modLogActions()).toEqual(["PIN_POST", "UNPIN_POST"]);
+  });
+});
+
+describe("restricting users", () => {
+  const mute = (communityId: string, targetUsername: string, expiresAt?: string) => ({
+    targetUsername,
+    communityId,
+    type: "MUTE" as const,
+    reason: "cool off",
+    expiresAt,
+  });
+  const ban = (communityId: string, targetUsername: string) => ({
+    targetUsername,
+    communityId,
+    type: "BAN" as const,
+  });
+
+  it("only lets users with canRestrictUsers mute or ban", async () => {
+    const w = await world();
+    for (const actor of [w.postsMod, w.settingsMod, w.flaglessMod, w.outsider]) {
+      expectFail(await restrictUser(actor.id, ban(w.community.id, "member")), "FORBIDDEN");
+    }
+    expectOk(await restrictUser(w.restrictMod.id, mute(w.community.id, "@member")));
+    expectOk(await restrictUser(w.globalMod.id, ban(w.community.id, "u/member")));
+    expect(await modLogActions()).toEqual(["MUTE_USER", "BAN_USER"]);
+  });
+
+  it("a ban stops posting and commenting; revoking it lets the user back", async () => {
+    const w = await world();
+    const post = await makePost(w.owner, w.community);
+    expectOk(await restrictUser(w.owner.id, ban(w.community.id, "member")));
+
+    expectFail(await createPost(w.member.id, { title: "Hello", body: "", communityId: w.community.id }), "FORBIDDEN");
+    expectFail(await createComment(w.member.id, { postId: post.id, body: "Hi" }), "FORBIDDEN");
+
+    const restriction = await prisma.communityRestriction.findFirstOrThrow();
+    expect(restriction.expiresAt).toBeNull();
+    expectFail(await revokeRestriction(w.postsMod.id, restriction.id, w.community.id), "FORBIDDEN");
+    expectOk(await revokeRestriction(w.restrictMod.id, restriction.id, w.community.id));
+
+    expectOk(await createComment(w.member.id, { postId: post.id, body: "Hi again" }));
+    expect(await modLogActions()).toEqual(["BAN_USER", "UNBAN_USER"]);
+  });
+
+  it("a mute stops commenting but not posting", async () => {
+    const w = await world();
+    const post = await makePost(w.owner, w.community);
+    const until = new Date(Date.now() + 3_600_000).toISOString();
+    expectOk(await restrictUser(w.owner.id, mute(w.community.id, "member", until)));
+
+    expect((await prisma.communityRestriction.findFirstOrThrow()).expiresAt?.toISOString()).toBe(until);
+    expectFail(await createComment(w.member.id, { postId: post.id, body: "Hi" }), "FORBIDDEN");
+    expectOk(await createPost(w.member.id, { title: "Still here", body: "", communityId: w.community.id }));
+  });
+
+  it("refuses self-restriction, unknown users and duplicates", async () => {
+    const w = await world();
+    expectFail(await restrictUser(w.owner.id, ban(w.community.id, "owner")), "INVALID");
+    expectFail(await restrictUser(w.owner.id, ban(w.community.id, "ghost")), "NOT_FOUND");
+    expectOk(await restrictUser(w.owner.id, ban(w.community.id, "member")));
+    expectFail(await restrictUser(w.owner.id, ban(w.community.id, "member")), "CONFLICT");
+    // A ban and a mute are tracked separately.
+    expectOk(await restrictUser(w.owner.id, mute(w.community.id, "member")));
+  });
+
+  it("does not revoke restrictions through another community", async () => {
+    const w = await world();
+    const elsewhere = await makeCommunity(w.outsider, "elsewhere");
+    await join(w.member, elsewhere);
+    expectOk(await restrictUser(w.outsider.id, ban(elsewhere.id, "member")));
+    const restriction = await prisma.communityRestriction.findFirstOrThrow();
+
+    expectFail(await revokeRestriction(w.owner.id, restriction.id, w.community.id), "INVALID");
+  });
+});
+
+describe("reports", () => {
+  async function reported() {
+    const w = await world();
+    const post = await makePost(w.owner, w.community);
+    const comment = await makeComment(w.member, post, "rude words");
+    expectOk(await reportComment(w.outsider.id, comment.id, "rude"));
+    const report = await prisma.report.findFirstOrThrow();
+    return { ...w, post, comment, report };
+  }
+
+  it("lets any moderator resolve or dismiss a report once", async () => {
+    const w = await reported();
+
+    expectFail(await reviewReport(w.member.id, w.report.id, w.community.id, "dismiss"), "FORBIDDEN");
+    expectOk(await reviewReport(w.flaglessMod.id, w.report.id, w.community.id, "dismiss"));
+    expectFail(await reviewReport(w.owner.id, w.report.id, w.community.id, "resolve"), "CONFLICT");
+
+    expect((await prisma.report.findUniqueOrThrow({ where: { id: w.report.id } })).status).toBe("DISMISSED");
+    expect(await modLogActions()).toEqual(["DISMISS_REPORT"]);
+  });
+
+  it("refuses reports from another community", async () => {
+    const w = await reported();
+    const elsewhere = await makeCommunity(w.outsider, "elsewhere");
+    expectFail(await reviewReport(w.outsider.id, w.report.id, elsewhere.id, "resolve"), "INVALID");
+  });
+
+  it("resolving with a 7-day mute removes the comment and mutes its author", async () => {
+    const w = await reported();
+    const before = Date.now();
+
+    expectOk(await resolveReportWithAction(w.restrictMod.id, w.report.id, w.community.id, "mute_7d", "rude"));
+
+    expect((await prisma.report.findUniqueOrThrow({ where: { id: w.report.id } })).status).toBe("RESOLVED");
+    expect(await prisma.comment.findUniqueOrThrow({ where: { id: w.comment.id } })).toMatchObject({
+      isDeleted: true,
+      removedByMod: true,
+    });
+    const restriction = await prisma.communityRestriction.findFirstOrThrow();
+    expect(restriction).toMatchObject({ userId: w.member.id, type: "MUTE", moderatorId: w.restrictMod.id });
+    const sevenDays = 7 * 24 * 3_600_000;
+    expect(restriction.expiresAt!.getTime() - before).toBeGreaterThanOrEqual(sevenDays - 60_000);
+    expect(restriction.expiresAt!.getTime() - before).toBeLessThanOrEqual(sevenDays + 60_000);
+    expect(await modLogActions()).toEqual(expect.arrayContaining(["REMOVE_COMMENT", "RESOLVE_REPORT", "MUTE_USER"]));
+  });
+
+  it("needs canRestrictUsers to mute or ban, but not to just resolve", async () => {
+    const w = await reported();
+
+    expectFail(await resolveReportWithAction(w.postsMod.id, w.report.id, w.community.id, "ban"), "FORBIDDEN");
+    expectOk(await resolveReportWithAction(w.postsMod.id, w.report.id, w.community.id, "none"));
+    expect(await prisma.communityRestriction.count()).toBe(0);
+  });
+
+  it("bans permanently and refuses a second ban", async () => {
+    const w = await reported();
+    expectOk(await restrictUser(w.owner.id, { targetUsername: "member", communityId: w.community.id, type: "BAN" }));
+
+    expectFail(await resolveReportWithAction(w.owner.id, w.report.id, w.community.id, "ban"), "CONFLICT");
+    expect((await prisma.report.findUniqueOrThrow({ where: { id: w.report.id } })).status).toBe("PENDING");
+  });
+
+  it("shows up in the moderation panel and the platform overview", async () => {
+    const w = await reported();
+    const quiet = await makeCommunity(w.owner, "quiet");
+
+    const panel = await getModerationPanel(w.community.id);
+    expect(panel.reports).toEqual([expect.objectContaining({ id: w.report.id, status: "PENDING" })]);
+    expect(panel.moderators).toHaveLength(6);
+
+    const overview = await getPlatformModerationOverview();
+    expect(overview.map((c) => [c.name, c.pendingReports])).toEqual([
+      ["arel", 1],
+      [quiet.name, 0],
+    ]);
+  });
+});
+
+describe("community settings", () => {
+  it("deletes rules with canManageSettings only", async () => {
+    const w = await world();
+    const rule = await prisma.communityRule.create({ data: { communityId: w.community.id, title: "Be kind" } });
+
+    expectFail(await deleteRule(w.postsMod.id, rule.id, w.community.id), "FORBIDDEN");
+    expectOk(await deleteRule(w.settingsMod.id, rule.id, w.community.id));
+    expect(await prisma.communityRule.count()).toBe(0);
+    expect(await modLogActions()).toEqual(["UPDATE_SETTINGS"]);
+  });
+});
+
+describe("governance (owner-only actions)", () => {
+  const perms = { canManagePosts: true, canRestrictUsers: false, canManageSettings: false };
+
+  it("never lets a community moderator manage the roster, even with every flag", async () => {
+    const w = await world();
+    expectFail(await assignModerator(w.fullMod.id, "member", w.community.id, perms), "FORBIDDEN");
+    expectFail(await removeModerator(w.fullMod.id, w.postsMod.id, w.community.id), "FORBIDDEN");
+    expectFail(await updateModeratorPermissions(w.fullMod.id, w.postsMod.id, w.community.id, perms), "FORBIDDEN");
+    expectFail(await setCommunityOpen(w.fullMod.id, w.community.id, false), "FORBIDDEN");
+    expectFail(await transferOwnership(w.fullMod.id, w.community.id, "member"), "FORBIDDEN");
+    expectFail(await deleteCommunity(w.fullMod.id, w.community.id), "FORBIDDEN");
+  });
+
+  it("lets the owner assign, update and remove moderators", async () => {
+    const w = await world();
+
+    expectFail(await assignModerator(w.owner.id, "outsider", w.community.id, perms), "CONFLICT");
+    expectFail(await assignModerator(w.owner.id, "owner", w.community.id, perms), "INVALID");
+    const { moderator } = expectOk(await assignModerator(w.owner.id, "@member", w.community.id, perms));
+    expect(moderator).toMatchObject({ userId: w.member.id, ...perms });
+
+    expectOk(await updateModeratorPermissions(w.owner.id, w.member.id, w.community.id, ALL_PERMISSIONS));
+    expect(
+      await prisma.communityModerator.findUniqueOrThrow({
+        where: { userId_communityId: { userId: w.member.id, communityId: w.community.id } },
+      })
+    ).toMatchObject(ALL_PERMISSIONS);
+
+    expectOk(await removeModerator(w.owner.id, w.member.id, w.community.id));
+    expectFail(await removeModerator(w.owner.id, w.member.id, w.community.id), "NOT_FOUND");
+    expect(await modLogActions()).toEqual(["ASSIGN_MODERATOR", "UPDATE_MODERATOR_PERMISSIONS", "REMOVE_MODERATOR"]);
+  });
+
+  it("never removes the owner from the roster", async () => {
+    const w = await world();
+    expectFail(await removeModerator(w.globalMod.id, w.owner.id, w.community.id), "CONFLICT");
+  });
+
+  it("lets the owner or a global mod close and reopen the community", async () => {
+    const w = await world();
+
+    expectOk(await setCommunityOpen(w.owner.id, w.community.id, false, "maintenance"));
+    expectFail(await setCommunityOpen(w.owner.id, w.community.id, false), "CONFLICT");
+    expect((await prisma.community.findUniqueOrThrow({ where: { id: w.community.id } })).status).toBe("CLOSED");
+
+    expectOk(await setCommunityOpen(w.globalMod.id, w.community.id, true));
+    expect((await prisma.community.findUniqueOrThrow({ where: { id: w.community.id } })).status).toBe("ACTIVE");
+  });
+
+  it("transfers ownership to a member; only the current owner may", async () => {
+    const w = await world();
+
+    expectFail(await transferOwnership(w.globalMod.id, w.community.id, "member"), "FORBIDDEN");
+    expectFail(await transferOwnership(w.owner.id, w.community.id, "outsider"), "CONFLICT");
+    expectFail(await transferOwnership(w.owner.id, w.community.id, "owner"), "INVALID");
+    expectOk(await transferOwnership(w.owner.id, w.community.id, "member"));
+
+    const community = await prisma.community.findUniqueOrThrow({ where: { id: w.community.id } });
+    expect(community.ownerId).toBe(w.member.id);
+    expect(
+      await prisma.communityModerator.findUniqueOrThrow({
+        where: { userId_communityId: { userId: w.member.id, communityId: w.community.id } },
+      })
+    ).toMatchObject(ALL_PERMISSIONS);
+
+    // The old owner lost owner-only powers and can now leave.
+    expectFail(await deleteCommunity(w.owner.id, w.community.id), "FORBIDDEN");
+    expectOk(await leaveCommunity(w.owner.id, w.community.id));
+  });
+
+  it("lets only the owner delete the community, even after moderation activity", async () => {
+    const w = await world();
+    const post = await makePost(w.member, w.community);
+    const comment = await makeComment(w.member, post);
+    await reportComment(w.outsider.id, comment.id, "spam");
+    await removePost(w.postsMod.id, post.id, w.community.id);
+    await restrictUser(w.owner.id, { targetUsername: "member", communityId: w.community.id, type: "BAN" });
+
+    expectFail(await deleteCommunity(w.globalMod.id, w.community.id), "FORBIDDEN");
+    expectOk(await deleteCommunity(w.owner.id, w.community.id));
+
+    expect(await prisma.community.count({ where: { id: w.community.id } })).toBe(0);
+    expect(await prisma.post.count()).toBe(0);
+    expect(await prisma.modLog.count()).toBe(0);
+    expect(await prisma.report.count()).toBe(0);
+  });
+});

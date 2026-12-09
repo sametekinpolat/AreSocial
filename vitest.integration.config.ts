@@ -1,0 +1,31 @@
+import { fileURLToPath } from "node:url";
+import { loadEnv } from "vite";
+import { defineConfig } from "vitest/config";
+import { resolveTestEnv } from "./tests/integration/test-env";
+
+/**
+ * Integration tests: services against a real Postgres (and Redis when
+ * available). See tests/integration/test-env.ts for which database they use.
+ */
+const { databaseUrl, redisUrl } = resolveTestEnv({ ...loadEnv("test", process.cwd(), ""), ...process.env });
+
+// Set here as well so global setup (which runs in this process) sees them.
+process.env.DATABASE_URL = databaseUrl;
+process.env.REDIS_URL = redisUrl;
+
+export default defineConfig({
+  resolve: {
+    alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
+  },
+  test: {
+    include: ["tests/integration/**/*.test.ts"],
+    environment: "node",
+    env: { DATABASE_URL: databaseUrl, REDIS_URL: redisUrl },
+    globalSetup: ["tests/integration/global-setup.ts"],
+    setupFiles: ["tests/integration/setup.ts"],
+    // One shared database: files run one after another.
+    fileParallelism: false,
+    testTimeout: 30_000,
+    hookTimeout: 120_000,
+  },
+});
