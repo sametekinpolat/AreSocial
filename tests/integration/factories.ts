@@ -1,0 +1,85 @@
+import { expect } from "vitest";
+import { prisma } from "@/lib/prisma";
+import { createCommunity } from "@/lib/services/communities";
+import { createPost } from "@/lib/services/posts";
+import { createComment } from "@/lib/services/comments";
+import type { ServiceResult } from "@/lib/services/result";
+
+/**
+ * Builders for test data. Communities, posts and comments go through the
+ * real services so their side effects (memberships, self-votes) match
+ * production; users and moderator records are written directly.
+ */
+
+let seq = 0;
+const next = () => `${Date.now().toString(36)}${(seq++).toString(36)}`;
+
+export async function makeUser(overrides: { username?: string; email?: string; passwordHash?: string | null } = {}) {
+  const id = next();
+  return prisma.user.create({
+    data: {
+      username: overrides.username ?? `user_${id}`,
+      email: overrides.email ?? `user_${id}@example.test`,
+      emailVerified: new Date(),
+      passwordHash: overrides.passwordHash ?? null,
+    },
+  });
+}
+
+/** Unwraps a successful service result, failing the test otherwise. */
+export function expectOk<T>(result: ServiceResult<T>): T {
+  if (!result.ok) expect.fail(`Expected ok, got ${result.code}: ${result.error}`);
+  return result.data;
+}
+
+/** Narrows a failed service result; use with `toMatchObject({ code })`. */
+export function expectFail<T>(result: ServiceResult<T>, code: string) {
+  expect(result).toMatchObject({ ok: false, code });
+}
+
+/** A community owned by `owner` (who is also its full-permission moderator). */
+export async function makeCommunity(owner: { id: string }, name = `c_${next()}`.slice(0, 21)) {
+  expectOk(await createCommunity(owner.id, { name, description: "Test community", isNsfw: false }));
+  return prisma.community.findUniqueOrThrow({ where: { name } });
+}
+
+export async function join(user: { id: string }, community: { id: string }) {
+  await prisma.communityMember.create({ data: { userId: user.id, communityId: community.id } });
+}
+
+export const NO_PERMISSIONS = { canManagePosts: false, canRestrictUsers: false, canManageSettings: false };
+export const ALL_PERMISSIONS = { canManagePosts: true, canRestrictUsers: true, canManageSettings: true };
+
+/** Joins `user` to the community and makes them a moderator with `permissions`. */
+export async function makeModerator(
+  user: { id: string },
+  community: { id: string },
+  permissions: Partial<typeof ALL_PERMISSIONS> = {}
+) {
+  await join(user, community);
+  await prisma.communityModerator.create({
+    data: { userId: user.id, communityId: community.id, ...NO_PERMISSIONS, ...permissions },
+  });
+}
+
+export async function makeGlobalModerator(user: { id: string }) {
+  await prisma.globalModerator.create({ data: { userId: user.id, permissions: {} } });
+}
+
+export async function makePost(author: { id: string }, community: { id: string }, title = "A test post") {
+  const { postId } = expectOk(await createPost(author.id, { title, body: "Body", communityId: community.id }));
+  return prisma.post.findUniqueOrThrow({ where: { id: postId } });
+}
+
+export async function makeComment(
+  author: { id: string },
+  post: { id: string },
+  body = "A test comment",
+  parentCommentId?: string
+) {
+  const { commentId } = expectOk(await createComment(author.id, { postId: post.id, body, parentCommentId }));
+  return prisma.comment.findUniqueOrThrow({ where: { id: commentId } });
+}
+
+/** Timestamps relative to now, as ISO strings. */
+export const hoursFromNow = (h: number) => new Date(Date.now() + h * 3_600_000).toISOString();

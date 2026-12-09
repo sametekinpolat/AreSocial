@@ -1,0 +1,225 @@
+import { describe, expect, it } from "vitest";
+import { prisma } from "@/lib/prisma";
+import {
+  addRule,
+  createCommunity,
+  getCommunityOverview,
+  getRulesSettings,
+  getUserCommunities,
+  joinCommunity,
+  leaveCommunity,
+  listCommunities,
+  reorderRules,
+  respondToInvite,
+  sendInvite,
+} from "@/lib/services/communities";
+import { COMMUNITY_LIMITS } from "@/lib/validations/community";
+import {
+  expectFail,
+  expectOk,
+  join,
+  makeCommunity,
+  makeGlobalModerator,
+  makeModerator,
+  makeUser,
+} from "./factories";
+
+describe("createCommunity", () => {
+  it("makes the creator owner, member and full-permission moderator", async () => {
+    const owner = await makeUser();
+    expectOk(await createCommunity(owner.id, { name: "arel_cs", description: "CS club", isNsfw: "on" }));
+
+    const community = await prisma.community.findUniqueOrThrow({
+      where: { name: "arel_cs" },
+      include: { members: true, moderators: true },
+    });
+    expect(community).toMatchObject({ ownerId: owner.id, isNsfw: true, status: "ACTIVE" });
+    expect(community.members.map((m) => m.userId)).toEqual([owner.id]);
+    expect(community.moderators).toEqual([
+      expect.objectContaining({
+        userId: owner.id,
+        canManagePosts: true,
+        canRestrictUsers: true,
+        canManageSettings: true,
+      }),
+    ]);
+  });
+
+  it("rejects taken and invalid names", async () => {
+    const owner = await makeUser();
+    expectOk(await createCommunity(owner.id, { name: "arel", description: "", isNsfw: false }));
+
+    expectFail(await createCommunity(owner.id, { name: "arel", description: "", isNsfw: false }), "CONFLICT");
+    expectFail(await createCommunity(owner.id, { name: "bad name", description: "", isNsfw: false }), "INVALID");
+    expectFail(
+      await createCommunity(owner.id, { name: "x".repeat(COMMUNITY_LIMITS.nameMax + 1), description: "", isNsfw: false }),
+      "INVALID"
+    );
+    expect(await prisma.community.count()).toBe(1);
+  });
+});
+
+describe("membership", () => {
+  it("joins once and leaves", async () => {
+    const community = await makeCommunity(await makeUser());
+    const user = await makeUser();
+
+    expectOk(await joinCommunity(user.id, community.id));
+    expectFail(await joinCommunity(user.id, community.id), "CONFLICT");
+    expect(await getUserCommunities(user.id)).toEqual([{ id: community.id, name: community.name }]);
+
+    expectOk(await leaveCommunity(user.id, community.id));
+    expect(await getUserCommunities(user.id)).toEqual([]);
+  });
+
+  it("does not let the owner leave", async () => {
+    const owner = await makeUser();
+    const community = await makeCommunity(owner);
+    expectFail(await leaveCommunity(owner.id, community.id), "CONFLICT");
+  });
+
+  it("lists real communities only, with the viewer's joined ones", async () => {
+    const owner = await makeUser();
+    const viewer = await makeUser();
+    const joined = await makeCommunity(owner);
+    await makeCommunity(owner);
+    await prisma.community.create({
+      data: { name: "u_profile", ownerId: viewer.id, isUserProfile: true, linkedUserId: viewer.id },
+    });
+    await join(viewer, joined);
+
+    const { communities, joinedIds } = await listCommunities(viewer.id);
+    expect(communities).toHaveLength(2);
+    expect(communities.map((c) => c.name)).not.toContain("u_profile");
+    expect(joinedIds).toEqual([joined.id]);
+  });
+
+  it("reports the viewer's role on the community page", async () => {
+    const owner = await makeUser();
+    const mod = await makeUser();
+    const community = await makeCommunity(owner);
+    await makeModerator(mod, community, { canManagePosts: true });
+
+    const asMod = await getCommunityOverview(community.name, mod.id);
+    expect(asMod?.viewer).toEqual({
+      isMember: true,
+      canManagePosts: true,
+      canManageSettings: false,
+      hasModerationAccess: true,
+    });
+    expect(asMod?.community.memberCount).toBe(2);
+    expect((await getCommunityOverview(community.name, null))?.viewer.hasModerationAccess).toBe(false);
+    expect(await getCommunityOverview("nope", null)).toBeNull();
+  });
+});
+
+describe("rules", () => {
+  const rule = (community: { id: string; name: string }, title: string) => ({
+    communityId: community.id,
+    communityName: community.name,
+    title,
+    description: undefined,
+  });
+
+  it("appends rules in order and reorders them", async () => {
+    const owner = await makeUser();
+    const community = await makeCommunity(owner);
+    expectOk(await addRule(owner.id, rule(community, "Be kind")));
+    expectOk(await addRule(owner.id, rule(community, "No spam")));
+
+    const rules = await prisma.communityRule.findMany({ orderBy: { displayOrder: "asc" } });
+    expect(rules.map((r) => [r.title, r.displayOrder])).toEqual([
+      ["Be kind", 0],
+      ["No spam", 1],
+    ]);
+
+    expectOk(await reorderRules(owner.id, community.id, [rules[1].id, rules[0].id]));
+    const reordered = await prisma.communityRule.findMany({ orderBy: { displayOrder: "asc" } });
+    expect(reordered.map((r) => r.title)).toEqual(["No spam", "Be kind"]);
+  });
+
+  it("requires a moderator record with canManageSettings", async () => {
+    const owner = await makeUser();
+    const community = await makeCommunity(owner);
+    const postsOnlyMod = await makeUser();
+    const settingsMod = await makeUser();
+    const globalMod = await makeUser();
+    await makeModerator(postsOnlyMod, community, { canManagePosts: true });
+    await makeModerator(settingsMod, community, { canManageSettings: true });
+    await makeGlobalModerator(globalMod);
+
+    expectFail(await addRule(postsOnlyMod.id, rule(community, "Nope")), "FORBIDDEN");
+    expectFail(await addRule((await makeUser()).id, rule(community, "Nope")), "FORBIDDEN");
+    expectOk(await addRule(settingsMod.id, rule(community, "Yes")));
+
+    // Documented behaviour: the rules editor checks the moderator record
+    // itself, so a global moderator without one is turned away.
+    expectFail(await getRulesSettings(globalMod.id, community.name), "FORBIDDEN");
+    expectFail(await getRulesSettings(owner.id, "missing"), "NOT_FOUND");
+  });
+
+  it("ignores rule ids from another community when reordering", async () => {
+    const owner = await makeUser();
+    const mine = await makeCommunity(owner);
+    const theirs = await makeCommunity(await makeUser());
+    const foreign = await prisma.communityRule.create({
+      data: { communityId: theirs.id, title: "Theirs", displayOrder: 5 },
+    });
+
+    expectOk(await reorderRules(owner.id, mine.id, [foreign.id]));
+    expect((await prisma.communityRule.findUniqueOrThrow({ where: { id: foreign.id } })).displayOrder).toBe(5);
+  });
+});
+
+describe("invites", () => {
+  async function setup() {
+    const owner = await makeUser();
+    const invitee = await makeUser();
+    const community = await makeCommunity(owner);
+    const invite = (inviterId: string, username = invitee.username!) =>
+      sendInvite(inviterId, { communityId: community.id, communityName: community.name, inviteeUsername: username });
+    return { owner, invitee, community, invite };
+  }
+
+  it("sends an invite with a notification, and accepting joins the community", async () => {
+    const { owner, invitee, community, invite } = await setup();
+
+    expectOk(await invite(owner.id));
+    const sent = await prisma.communityInvite.findFirstOrThrow();
+    expect(await prisma.notification.findMany()).toEqual([
+      expect.objectContaining({ userId: invitee.id, type: "COMMUNITY_INVITE", inviteId: sent.id }),
+    ]);
+
+    expectFail(await respondToInvite(owner.id, sent.id, true), "FORBIDDEN");
+    expectOk(await respondToInvite(invitee.id, sent.id, true));
+    expectFail(await respondToInvite(invitee.id, sent.id, false), "CONFLICT");
+
+    expect(await prisma.communityMember.count({ where: { userId: invitee.id, communityId: community.id } })).toBe(1);
+  });
+
+  it("records a declined invite without joining", async () => {
+    const { owner, invitee, invite } = await setup();
+    await invite(owner.id);
+    const sent = await prisma.communityInvite.findFirstOrThrow();
+
+    expectOk(await respondToInvite(invitee.id, sent.id, false));
+    expect((await prisma.communityInvite.findUniqueOrThrow({ where: { id: sent.id } })).status).toBe("REJECTED");
+    expect(await prisma.communityMember.count({ where: { userId: invitee.id } })).toBe(0);
+  });
+
+  it("refuses invalid invites", async () => {
+    const { owner, invitee, community, invite } = await setup();
+    const outsider = await makeUser();
+
+    expectFail(await invite(outsider.id), "FORBIDDEN");
+    expectFail(await invite(owner.id, owner.username!), "INVALID");
+    expectFail(await invite(owner.id, "nobody_here"), "NOT_FOUND");
+
+    expectOk(await invite(owner.id));
+    expectFail(await invite(owner.id), "CONFLICT");
+
+    await join(outsider, community);
+    expectFail(await invite(invitee.id, outsider.username!), "FORBIDDEN");
+    expectFail(await invite(owner.id, outsider.username!), "CONFLICT");
+  });
+});
