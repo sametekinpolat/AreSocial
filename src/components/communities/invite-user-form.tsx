@@ -3,6 +3,7 @@
 import { useTransition, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { UserPlus } from "lucide-react";
 import { sendInviteAction } from "@/actions/communities";
 
 type InviteUserFormProps = {
@@ -36,8 +37,10 @@ export function InviteUserForm({ communityId, communityName }: InviteUserFormPro
   }
 
   return (
-    <div className="rounded-lg border border-border p-4">
-      <h3 className="text-sm font-semibold mb-3">Invite a User</h3>
+    <div>
+      <h3 className="mb-3 flex items-center gap-2 text-base font-semibold">
+        <UserPlus className="size-4 text-tint-text" /> Invite someone
+      </h3>
       <form onSubmit={handleSubmit} className="flex gap-2">
         <Input
           value={inviteeUsername}
@@ -46,12 +49,12 @@ export function InviteUserForm({ communityId, communityName }: InviteUserFormPro
           disabled={isPending}
           className="flex-1"
         />
-        <Button type="submit" size="sm" disabled={isPending || !inviteeUsername.trim()}>
+        <Button type="submit" className="h-12 md:h-11" disabled={isPending || !inviteeUsername.trim()}>
           {isPending ? "Sending…" : "Invite"}
         </Button>
       </form>
       {message && (
-        <p className={`mt-2 text-xs ${message.type === "error" ? "text-destructive" : "text-green-600 dark:text-green-400"}`}>
+        <p role={message.type === "error" ? "alert" : "status"} className={`mt-2 rounded-control px-3 py-2 text-sm font-medium ${message.type === "error" ? "bg-danger-soft text-danger" : "bg-success-soft text-success"}`}>
           {message.text}
         </p>
       )}

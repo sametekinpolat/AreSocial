@@ -1,130 +1,493 @@
 @import "tailwindcss";
 @import "tw-animate-css";
-@import "shadcn/tailwind.css";
+
+/* ==========================================================================
+   AreSocial design system
+   --------------------------------------------------------------------------
+   Layer 1  Primitive scales  (--sky-500 …)          theme-independent
+   Layer 2  Semantic roles    (--surface, --tint …)   swapped per theme
+   Layer 3  Tailwind mapping  (@theme → bg-surface, text-fg, bg-tint …)
+
+   Components must only use layer 2/3 names. Never hard-code a primitive
+   (sky-500) or a Tailwind default colour (green-600) inside a component.
+
+   Brand harmony (double split-complementary):
+     Sky  #47A0FF  primary          Aqua  #47FCFF  highlight
+     Iris #4A47FF  secondary        Coral #FF4A47  energy / upvote
+     Zest #FCFF47  events / celebration
+   Contrast rule: bright fills (sky, aqua, coral, zest) carry DARK ink text;
+   only iris carries white text. White on #47A0FF is 2.7:1 and fails AA.
+   ========================================================================== */
 
 @custom-variant dark (&:is(.dark *));
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-sans);
-  --font-mono: var(--font-geist-mono);
-  --font-heading: var(--font-heading);
-  --color-sidebar-ring: var(--sidebar-ring);
-  --color-sidebar-border: var(--sidebar-border);
-  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
-  --color-sidebar-accent: var(--sidebar-accent);
-  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
-  --color-sidebar-primary: var(--sidebar-primary);
-  --color-sidebar-foreground: var(--sidebar-foreground);
-  --color-sidebar: var(--sidebar);
-  --color-chart-5: var(--chart-5);
-  --color-chart-4: var(--chart-4);
-  --color-chart-3: var(--chart-3);
-  --color-chart-2: var(--chart-2);
-  --color-chart-1: var(--chart-1);
-  --color-ring: var(--ring);
-  --color-input: var(--input);
-  --color-border: var(--border);
-  --color-destructive: var(--destructive);
-  --color-accent-foreground: var(--accent-foreground);
-  --color-accent: var(--accent);
-  --color-muted-foreground: var(--muted-foreground);
-  --color-muted: var(--muted);
-  --color-secondary-foreground: var(--secondary-foreground);
-  --color-secondary: var(--secondary);
-  --color-primary-foreground: var(--primary-foreground);
-  --color-primary: var(--primary);
-  --color-popover-foreground: var(--popover-foreground);
-  --color-popover: var(--popover);
-  --color-card-foreground: var(--card-foreground);
-  --color-card: var(--card);
-  --radius-sm: calc(var(--radius) * 0.6);
-  --radius-md: calc(var(--radius) * 0.8);
-  --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) * 1.4);
-  --radius-2xl: calc(var(--radius) * 1.8);
-  --radius-3xl: calc(var(--radius) * 2.2);
-  --radius-4xl: calc(var(--radius) * 2.6);
+/* Radix state variants (previously supplied by shadcn/tailwind.css) */
+@custom-variant data-open {
+  &:where([data-state="open"]),
+  &:where([data-open]:not([data-open="false"])) {
+    @slot;
+  }
+}
+@custom-variant data-closed {
+  &:where([data-state="closed"]),
+  &:where([data-closed]:not([data-closed="false"])) {
+    @slot;
+  }
+}
+@custom-variant data-checked {
+  &:where([data-state="checked"]),
+  &:where([data-checked]:not([data-checked="false"])) {
+    @slot;
+  }
+}
+@custom-variant data-unchecked {
+  &:where([data-state="unchecked"]),
+  &:where([data-unchecked]:not([data-unchecked="false"])) {
+    @slot;
+  }
+}
+@custom-variant data-selected {
+  &:where([data-selected="true"]) {
+    @slot;
+  }
+}
+@custom-variant data-disabled {
+  &:where([data-disabled="true"]),
+  &:where([data-disabled]:not([data-disabled="false"])) {
+    @slot;
+  }
+}
+@custom-variant data-active {
+  &:where([data-state="active"]),
+  &:where([data-active]:not([data-active="false"])) {
+    @slot;
+  }
+}
+@custom-variant data-horizontal {
+  &:where([data-orientation="horizontal"]) {
+    @slot;
+  }
+}
+@custom-variant data-vertical {
+  &:where([data-orientation="vertical"]) {
+    @slot;
+  }
 }
 
+/* ── Layer 1: primitive scales (OKLCH, gamut-checked) ─────────────────── */
 :root {
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.148 0.004 228.8);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.148 0.004 228.8);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.148 0.004 228.8);
-  --primary: oklch(0.52 0.105 223.128);
-  --primary-foreground: oklch(0.984 0.019 200.873);
-  --secondary: oklch(0.967 0.001 286.375);
-  --secondary-foreground: oklch(0.21 0.006 285.885);
-  --muted: oklch(0.963 0.002 197.1);
-  --muted-foreground: oklch(0.56 0.021 213.5);
-  --accent: oklch(0.963 0.002 197.1);
-  --accent-foreground: oklch(0.218 0.008 223.9);
-  --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.925 0.005 214.3);
-  --input: oklch(0.925 0.005 214.3);
-  --ring: oklch(0.723 0.014 214.4);
-  --chart-1: oklch(0.872 0.007 219.6);
-  --chart-2: oklch(0.56 0.021 213.5);
-  --chart-3: oklch(0.45 0.017 213.2);
-  --chart-4: oklch(0.378 0.015 216);
-  --chart-5: oklch(0.275 0.011 216.9);
-  --radius: 0.625rem;
-  --sidebar: oklch(0.987 0.002 197.1);
-  --sidebar-foreground: oklch(0.148 0.004 228.8);
-  --sidebar-primary: oklch(0.609 0.126 221.723);
-  --sidebar-primary-foreground: oklch(0.984 0.019 200.873);
-  --sidebar-accent: oklch(0.963 0.002 197.1);
-  --sidebar-accent-foreground: oklch(0.218 0.008 223.9);
-  --sidebar-border: oklch(0.925 0.005 214.3);
-  --sidebar-ring: oklch(0.723 0.014 214.4);
+  --sky-50: oklch(0.975 0.011 252.5);
+  --sky-100: oklch(0.945 0.025 252.5);
+  --sky-200: oklch(0.895 0.052 252.5);
+  --sky-300: oklch(0.83 0.086 252.5);
+  --sky-400: oklch(0.76 0.126 252.5);
+  --sky-500: oklch(0.696 0.164 252.5); /* #47A0FF brand */
+  --sky-600: oklch(0.6 0.17 252.5);
+  --sky-700: oklch(0.5 0.152 252.5);
+  --sky-800: oklch(0.4 0.122 252.5);
+  --sky-900: oklch(0.3 0.091 252.5);
+  --sky-950: oklch(0.22 0.069 252.5);
+
+  --aqua-50: oklch(0.975 0.027 196.6);
+  --aqua-100: oklch(0.945 0.052 196.6);
+  --aqua-200: oklch(0.895 0.09 196.6);
+  --aqua-300: oklch(0.905 0.14 196.6); /* #47FCFF brand */
+  --aqua-400: oklch(0.76 0.128 196.6);
+  --aqua-500: oklch(0.69 0.116 196.6);
+  --aqua-600: oklch(0.6 0.102 196.6);
+  --aqua-700: oklch(0.5 0.084 196.6);
+  --aqua-800: oklch(0.4 0.068 196.6);
+  --aqua-900: oklch(0.3 0.05 196.6);
+  --aqua-950: oklch(0.22 0.038 196.6);
+
+  --iris-50: oklch(0.975 0.011 273.8);
+  --iris-100: oklch(0.945 0.025 273.8);
+  --iris-200: oklch(0.895 0.05 273.8);
+  --iris-300: oklch(0.83 0.084 273.8);
+  --iris-400: oklch(0.76 0.122 273.8);
+  --iris-500: oklch(0.69 0.162 273.8);
+  --iris-600: oklch(0.533 0.261 273.8); /* #4A47FF brand */
+  --iris-700: oklch(0.5 0.26 273.8);
+  --iris-800: oklch(0.4 0.254 273.8);
+  --iris-900: oklch(0.3 0.191 273.8);
+  --iris-950: oklch(0.22 0.141 273.8);
+
+  --coral-50: oklch(0.975 0.012 26.1);
+  --coral-100: oklch(0.945 0.027 26.1);
+  --coral-200: oklch(0.895 0.054 26.1);
+  --coral-300: oklch(0.83 0.094 26.1);
+  --coral-400: oklch(0.76 0.142 26.1);
+  --coral-500: oklch(0.669 0.218 26.1); /* #FF4A47 brand */
+  --coral-600: oklch(0.6 0.22 26.1);
+  --coral-700: oklch(0.5 0.202 26.1);
+  --coral-800: oklch(0.4 0.162 26.1);
+  --coral-900: oklch(0.3 0.123 26.1);
+  --coral-950: oklch(0.22 0.091 26.1);
+
+  --zest-50: oklch(0.975 0.036 110.5);
+  --zest-100: oklch(0.945 0.07 110.5);
+  --zest-200: oklch(0.968 0.192 110.5); /* #FCFF47 brand */
+  --zest-300: oklch(0.83 0.182 110.5);
+  --zest-400: oklch(0.76 0.166 110.5);
+  --zest-500: oklch(0.69 0.15 110.5);
+  --zest-600: oklch(0.6 0.13 110.5);
+  --zest-700: oklch(0.5 0.11 110.5);
+  --zest-800: oklch(0.4 0.088 110.5);
+  --zest-900: oklch(0.3 0.066 110.5);
+  --zest-950: oklch(0.22 0.05 110.5);
+
+  /* Mint: supporting hue for "success", sits between aqua and zest */
+  --mint-50: oklch(0.975 0.029 165);
+  --mint-100: oklch(0.945 0.056 165);
+  --mint-200: oklch(0.895 0.096 165);
+  --mint-300: oklch(0.83 0.16 165);
+  --mint-400: oklch(0.76 0.158 165);
+  --mint-500: oklch(0.69 0.144 165);
+  --mint-600: oklch(0.6 0.126 165);
+  --mint-700: oklch(0.5 0.104 165);
+  --mint-800: oklch(0.4 0.084 165);
+  --mint-900: oklch(0.3 0.064 165);
+  --mint-950: oklch(0.22 0.048 165);
+
+  /* Ink: neutrals tinted toward the brand blue (never pure grey) */
+  --ink-0: oklch(1 0 0);
+  --ink-50: oklch(0.978 0.006 262);
+  --ink-100: oklch(0.952 0.01 262);
+  --ink-200: oklch(0.905 0.016 262);
+  --ink-300: oklch(0.83 0.022 262);
+  --ink-400: oklch(0.72 0.026 262);
+  --ink-500: oklch(0.62 0.028 262);
+  --ink-600: oklch(0.53 0.03 262);
+  --ink-700: oklch(0.45 0.032 262);
+  --ink-800: oklch(0.34 0.036 264);
+  --ink-850: oklch(0.27 0.038 265);
+  --ink-900: oklch(0.225 0.04 266);
+  --ink-950: oklch(0.175 0.036 266);
+  --ink-1000: oklch(0.145 0.03 266);
+
+  /* Shape & motion */
+  --r-chip: 999px;
+  --r-control: 0.875rem;
+  --r-card: 1.25rem;
+  --r-sheet: 1.75rem;
+  --e-pop: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --e-out: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* Layout */
+  --topbar-h: 3.5rem;
+  --bottombar-h: 4rem;
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
 }
 
+/* ── Layer 2: semantic roles — LIGHT ──────────────────────────────────── */
+:root {
+  color-scheme: light;
+
+  --canvas: var(--ink-50);
+  --surface: var(--ink-0);
+  --surface-2: var(--ink-100);
+  --surface-3: var(--ink-200);
+  --overlay: oklch(0.175 0.036 266 / 0.45);
+
+  --line: oklch(0.91 0.014 262);
+  --line-strong: oklch(0.84 0.022 262);
+
+  --fg: var(--ink-950);
+  --fg-muted: var(--ink-700);
+  --fg-subtle: var(--ink-500); /* decorative / large text only */
+  --fg-inverse: var(--ink-0);
+
+  /* Tint = the "current accent". Brand sky by default; community pages
+     override it (see [data-community-theme]). */
+  --tint: var(--sky-500);
+  --tint-fg: var(--ink-950);
+
+  --accent: var(--iris-600);
+  --accent-fg: var(--ink-0);
+
+  --up: var(--coral-500);
+  --up-fg: var(--ink-950);
+  --down: var(--iris-600);
+  --down-fg: var(--ink-0);
+
+  --event: var(--zest-200);
+  --event-fg: var(--ink-950);
+  --event-strong: var(--zest-800);
+
+  --success: var(--mint-700);
+  --success-soft: var(--mint-100);
+  --warning: var(--zest-800);
+  --warning-soft: var(--zest-100);
+  --danger: var(--coral-700);
+  --danger-soft: var(--coral-100);
+  --danger-fill: var(--coral-500);
+
+  --sh-card: 0 1px 2px oklch(0.175 0.036 266 / 0.05),
+    0 10px 30px -14px oklch(0.175 0.036 266 / 0.16);
+  --sh-float: 0 12px 40px -12px oklch(0.175 0.036 266 / 0.28);
+  --sh-press: 0 2px 0 0 oklch(0.175 0.036 266 / 0.22);
+
+  --glow: radial-gradient(
+      60% 50% at 15% 0%,
+      oklch(0.905 0.14 196.6 / 0.18),
+      transparent 70%
+    ),
+    radial-gradient(
+      50% 40% at 95% 5%,
+      oklch(0.533 0.261 273.8 / 0.1),
+      transparent 70%
+    );
+}
+
+/* ── Layer 2: semantic roles — DARK ───────────────────────────────────── */
 .dark {
-  --background: oklch(0.148 0.004 228.8);
-  --foreground: oklch(0.987 0.002 197.1);
-  --card: oklch(0.218 0.008 223.9);
-  --card-foreground: oklch(0.987 0.002 197.1);
-  --popover: oklch(0.218 0.008 223.9);
-  --popover-foreground: oklch(0.987 0.002 197.1);
-  --primary: oklch(0.45 0.085 224.283);
-  --primary-foreground: oklch(0.984 0.019 200.873);
-  --secondary: oklch(0.274 0.006 286.033);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.275 0.011 216.9);
-  --muted-foreground: oklch(0.723 0.014 214.4);
-  --accent: oklch(0.275 0.011 216.9);
-  --accent-foreground: oklch(0.987 0.002 197.1);
-  --destructive: oklch(0.704 0.191 22.216);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.56 0.021 213.5);
-  --chart-1: oklch(0.872 0.007 219.6);
-  --chart-2: oklch(0.56 0.021 213.5);
-  --chart-3: oklch(0.45 0.017 213.2);
-  --chart-4: oklch(0.378 0.015 216);
-  --chart-5: oklch(0.275 0.011 216.9);
-  --sidebar: oklch(0.218 0.008 223.9);
-  --sidebar-foreground: oklch(0.987 0.002 197.1);
-  --sidebar-primary: oklch(0.715 0.143 215.221);
-  --sidebar-primary-foreground: oklch(0.302 0.056 229.695);
-  --sidebar-accent: oklch(0.275 0.011 216.9);
-  --sidebar-accent-foreground: oklch(0.987 0.002 197.1);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.56 0.021 213.5);
+  color-scheme: dark;
+
+  /* Matte graphite: near-neutral with only a hint of blue, so the bright
+     brand colours carry the colour, not the background. */
+  --canvas: oklch(0.155 0.008 264);
+  --surface: oklch(0.195 0.009 264);
+  --surface-2: oklch(0.235 0.01 264);
+  --surface-3: oklch(0.275 0.011 264);
+  --overlay: oklch(0.08 0.005 264 / 0.7);
+
+  --line: oklch(0.275 0.01 264);
+  --line-strong: oklch(0.34 0.012 264);
+
+  --fg: oklch(0.955 0.004 264);
+  --fg-muted: oklch(0.74 0.012 264);
+  --fg-subtle: oklch(0.6 0.012 264);
+  --fg-inverse: oklch(0.175 0.01 264);
+
+  --tint: var(--sky-500);
+  --tint-fg: var(--ink-950);
+
+  --accent: var(--iris-500);
+  --accent-fg: var(--ink-950);
+
+  --up: var(--coral-500);
+  --up-fg: var(--ink-950);
+  --down: var(--iris-500);
+  --down-fg: var(--ink-950);
+
+  --event: var(--zest-200);
+  --event-fg: var(--ink-950);
+  --event-strong: var(--zest-300);
+
+  --success: var(--mint-400);
+  --success-soft: oklch(0.76 0.158 165 / 0.14);
+  --warning: var(--zest-300);
+  --warning-soft: oklch(0.83 0.182 110.5 / 0.14);
+  --danger: var(--coral-400);
+  --danger-soft: oklch(0.669 0.218 26.1 / 0.16);
+  --danger-fill: var(--coral-500);
+
+  --sh-card: 0 1px 2px oklch(0 0 0 / 0.3);
+  --sh-float: 0 16px 40px -12px oklch(0 0 0 / 0.6);
+  --sh-press: 0 2px 0 0 oklch(0 0 0 / 0.4);
+
+  --glow: none;
 }
 
+/* ── Tint-derived roles ───────────────────────────────────────────────────
+   Declared on every element that sets --tint, because a custom property
+   that uses var() resolves where it is declared. Anything that changes
+   --tint (a community scope) must re-derive these too.                    */
+:root,
+.dark,
+[data-community-theme] {
+  --tint-soft: color-mix(in oklab, var(--tint) 14%, var(--surface));
+  --tint-softer: color-mix(in oklab, var(--tint) 7%, var(--surface));
+  --tint-line: color-mix(in oklab, var(--tint) 40%, var(--line));
+  /* Readable tint for text/icons on surfaces, in both themes */
+  --tint-text: color-mix(in oklab, var(--tint) 62%, var(--fg));
+  --ring: color-mix(in oklab, var(--tint) 75%, transparent);
+}
+
+/* ── Community theming hook ───────────────────────────────────────────────
+   <CommunityTheme color="#FF4A47"> sets --community and --community-fg
+   inline. Everything inside that uses tint roles follows that colour.
+   Moderators' saved colour will feed the same variables later.           */
+[data-community-theme] {
+  --tint: var(--community, var(--sky-500));
+  --tint-fg: var(--community-fg, var(--ink-950));
+}
+
+/* ── Layer 3: Tailwind mapping ────────────────────────────────────────── */
+@theme inline {
+  --font-sans: var(--font-body);
+  --font-display: var(--font-display-face);
+  --font-heading: var(--font-display-face);
+  --font-mono: var(--font-code);
+
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-surface-3: var(--surface-3);
+  --color-overlay: var(--overlay);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-fg: var(--fg);
+  --color-fg-muted: var(--fg-muted);
+  --color-fg-subtle: var(--fg-subtle);
+  --color-fg-inverse: var(--fg-inverse);
+
+  --color-tint: var(--tint);
+  --color-tint-fg: var(--tint-fg);
+  --color-tint-soft: var(--tint-soft);
+  --color-tint-softer: var(--tint-softer);
+  --color-tint-line: var(--tint-line);
+  --color-tint-text: var(--tint-text);
+
+  --color-accent-fill: var(--accent);
+  --color-accent-fill-fg: var(--accent-fg);
+  --color-up: var(--up);
+  --color-up-fg: var(--up-fg);
+  --color-down: var(--down);
+  --color-down-fg: var(--down-fg);
+  --color-event: var(--event);
+  --color-event-fg: var(--event-fg);
+  --color-event-strong: var(--event-strong);
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-danger-fill: var(--danger-fill);
+
+  /* Brand primitives — for illustrations/gradients only */
+  --color-brand-sky: var(--sky-500);
+  --color-brand-aqua: var(--aqua-300);
+  --color-brand-iris: var(--iris-600);
+  --color-brand-coral: var(--coral-500);
+  --color-brand-zest: var(--zest-200);
+
+  --radius-chip: var(--r-chip);
+  --radius-control: var(--r-control);
+  --radius-card: var(--r-card);
+  --radius-sheet: var(--r-sheet);
+
+  --shadow-card: var(--sh-card);
+  --shadow-float: var(--sh-float);
+  --shadow-press: var(--sh-press);
+
+  --ease-pop: var(--e-pop);
+  --ease-out-soft: var(--e-out);
+
+  --animate-vote-pop: vote-pop 320ms var(--e-pop);
+  --animate-rise: rise 360ms var(--e-out) both;
+
+  @keyframes vote-pop {
+    0% { transform: scale(1); }
+    40% { transform: scale(1.35) rotate(-6deg); }
+    100% { transform: scale(1); }
+  }
+  @keyframes rise {
+    from { opacity: 0; transform: translateY(8px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  /* ── Legacy shadcn names → new roles ──────────────────────────────────
+     Pages not yet migrated still use bg-muted, text-muted-foreground,
+     bg-primary… These keep them on-brand. Delete this block once every
+     page uses the new names.                                            */
+  --color-background: var(--canvas);
+  --color-foreground: var(--fg);
+  --color-card: var(--surface);
+  --color-card-foreground: var(--fg);
+  --color-popover: var(--surface);
+  --color-popover-foreground: var(--fg);
+  --color-primary: var(--tint);
+  --color-primary-foreground: var(--tint-fg);
+  --color-secondary: var(--surface-2);
+  --color-secondary-foreground: var(--fg);
+  --color-muted: var(--surface-2);
+  --color-muted-foreground: var(--fg-muted);
+  --color-accent: var(--tint-soft);
+  --color-accent-foreground: var(--fg);
+  --color-destructive: var(--danger);
+  --color-border: var(--line);
+  --color-input: var(--line-strong);
+  --color-ring: var(--ring);
+  --radius-sm: 0.5rem;
+  --radius-md: 0.625rem;
+  --radius-lg: var(--r-control);
+  --radius-xl: var(--r-card);
+  --radius-2xl: 1.5rem;
+  --radius-3xl: var(--r-sheet);
+}
+
+/* ── Base ─────────────────────────────────────────────────────────────── */
 @layer base {
   * {
-    @apply border-border outline-ring/50;
-  }
-  body {
-    @apply bg-background text-foreground;
+    @apply border-line outline-ring;
   }
   html {
     @apply font-sans;
+    -webkit-tap-highlight-color: transparent;
+    text-size-adjust: 100%;
+  }
+  body {
+    @apply bg-canvas text-fg;
+    font-feature-settings: "ss01", "cv11";
+  }
+  h1,
+  h2,
+  h3,
+  h4 {
+    @apply font-display;
+    letter-spacing: -0.02em;
+  }
+  ::selection {
+    background: color-mix(in oklab, var(--tint) 35%, transparent);
+  }
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+}
+
+/* ── Utilities ────────────────────────────────────────────────────────── */
+@utility bg-spectrum {
+  background-image: linear-gradient(
+    120deg,
+    var(--aqua-300),
+    var(--sky-500) 45%,
+    var(--iris-600)
+  );
+}
+@utility bg-sunset {
+  background-image: linear-gradient(120deg, var(--zest-200), var(--coral-500));
+}
+@utility bg-glow {
+  background-image: var(--glow);
+}
+@utility text-spectrum {
+  background-image: linear-gradient(
+    120deg,
+    var(--sky-500),
+    var(--iris-600) 70%
+  );
+  background-clip: text;
+  color: transparent;
+}
+@utility pb-safe {
+  padding-bottom: var(--safe-bottom);
+}
+@utility scrollbar-none {
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
   }
 }

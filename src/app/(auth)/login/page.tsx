@@ -66,7 +66,7 @@ export default function LoginPage() {
                 id="identifier" 
                 name="identifier"
                 type="text" 
-                placeholder="student@istanbularel.edu" 
+                placeholder="you@example.com" 
                 required 
                 disabled={isPending}
               />

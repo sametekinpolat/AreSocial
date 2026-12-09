@@ -31,11 +31,11 @@ export const sendVerificationEmail = async (email: string, token: string) => {
     });
 
     await transporter.sendMail({
-      from: process.env.SMTP_FROM_EMAIL || '"Arel Social" <noreply@arel-social.com>',
+      from: process.env.SMTP_FROM_EMAIL || '"AreSocial" <noreply@arel-social.com>',
       to: email,
-      subject: "Verify your Email - Arel Social",
+      subject: "Verify your email - AreSocial",
       html: `
-        <h2>Welcome to Arel Social!</h2>
+        <h2>Welcome to AreSocial!</h2>
         <p>Please click the link below to verify your email and activate your account.</p>
         <p><a href="${confirmLink}">Verify my email</a></p>
       `,
