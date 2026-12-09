@@ -11,6 +11,7 @@ import {
   Home,
   LogIn,
   LogOut,
+  Settings,
   Menu,
   Plus,
   Search,
@@ -173,6 +174,11 @@ function UserMenu() {
             </Link>
           </DropdownMenuItem>
         )}
+        <DropdownMenuItem asChild>
+          <Link href="/settings">
+            <Settings /> Settings
+          </Link>
+        </DropdownMenuItem>
         <DropdownMenuSeparator />
         <div className="px-1 py-1">
           <ThemeSwitch />

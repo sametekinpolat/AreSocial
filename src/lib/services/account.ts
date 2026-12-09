@@ -12,7 +12,7 @@ import { passwordStrengthError } from "@/lib/password-strength";
  * Rate limits are keyed by the caller's IP, which the transport supplies.
  */
 
-const BCRYPT_ROUNDS = 12;
+export const BCRYPT_ROUNDS = 12;
 
 /** Looks up a sign-in identifier (email or username) for the login form's "verify first" hint. */
 export async function findLoginAccount(identifier: string) {

@@ -16,7 +16,7 @@ export const AUTH_LIMITS = {
   passwordMinScore: 3,
 } as const;
 
-const passwordSchema = (min: number) =>
+export const passwordSchema = (min: number) =>
   z
     .string()
     .min(min, { message: `Password must be at least ${min} characters long` })
