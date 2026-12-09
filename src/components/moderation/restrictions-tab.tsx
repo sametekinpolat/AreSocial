@@ -65,7 +65,6 @@ export function RestrictionsTab({
     if (!targetUserId) return;
 
     startTransition(async () => {
-      const fn = addType === "BAN" ? banUserAction : muteUserAction;
       const result =
         addType === "BAN"
           ? await banUserAction(targetUserId, communityId, reason || undefined)

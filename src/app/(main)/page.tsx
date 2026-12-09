@@ -61,7 +61,7 @@ export default async function HomePage() {
     take: 25,
   });
 
-  let myVoteMap: Record<string, 1 | -1> = {};
+  const myVoteMap: Record<string, 1 | -1> = {};
   if (session?.user?.id && posts.length > 0) {
     const votes = await prisma.postVote.findMany({
       where: { userId: session.user.id, postId: { in: posts.map((p) => p.id) } },
