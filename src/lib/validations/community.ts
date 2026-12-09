@@ -1,13 +1,21 @@
 import { z } from "zod";
 
+/** Shared with the create form so UI hints never drift from validation. */
+export const COMMUNITY_LIMITS = {
+  nameMin: 3,
+  nameMax: 21,
+  namePattern: /^[a-zA-Z0-9_]+$/,
+  descriptionMax: 500,
+} as const;
+
 export const CreateCommunitySchema = z.object({
   name: z
     .string()
     .trim()
-    .min(3, "Community name must be at least 3 characters.")
-    .max(21, "Community name must be 21 characters or fewer.")
-    .regex(/^[a-zA-Z0-9_]+$/, "Only letters, numbers, and underscores are allowed."),
-  description: z.string().trim().max(500, "Description is too long.").optional(),
+    .min(COMMUNITY_LIMITS.nameMin, `Community name must be at least ${COMMUNITY_LIMITS.nameMin} characters.`)
+    .max(COMMUNITY_LIMITS.nameMax, `Community name must be ${COMMUNITY_LIMITS.nameMax} characters or fewer.`)
+    .regex(COMMUNITY_LIMITS.namePattern, "Only letters, numbers, and underscores are allowed."),
+  description: z.string().trim().max(COMMUNITY_LIMITS.descriptionMax, "Description is too long.").optional(),
   isNsfw: z
     .preprocess((val) => val === "on" || val === true, z.boolean())
     .default(false),

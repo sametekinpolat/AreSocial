@@ -4,6 +4,13 @@ import { useState } from "react";
 import { CalendarCheck, CalendarPlus, Clock, Users } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
+import { toast } from "@/components/ui/toast";
+
+/** Toast for an RSVP result; `wasGoing` is the state before the tap. */
+export function announceRsvp(result: { error?: string }, wasGoing: boolean) {
+  if (result.error) toast.error(result.error);
+  else toast.success(wasGoing ? "You're no longer going" : "You're going! 🎉");
+}
 
 const MONTH = new Intl.DateTimeFormat("en", { month: "short" });
 const WEEKDAY = new Intl.DateTimeFormat("en", { weekday: "long" });

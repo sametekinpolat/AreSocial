@@ -1,22 +1,12 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { z } from "zod";
+import { CreatePostSchema } from "@/lib/validations/post";
 import { auth } from "@/auth";
 import { prisma } from "@/lib/prisma";
 import { PostStatus } from "@/generated/prisma/client";
 import { slugify } from "@/lib/utils";
 
-const CreatePostSchema = z.object({
-  title: z.string().trim().min(3, "Title must be at least 3 characters.").max(120, "Title is too long."),
-  body: z
-    .string()
-    .trim()
-    .max(2000, "Post content is too long.")
-    .optional()
-    .transform((value) => value || ""),
-  communityId: z.string().optional(),
-});
 
 export type CreatePostState = {
   error?: string;

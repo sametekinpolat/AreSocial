@@ -1,36 +1,57 @@
 "use client";
 
-import { useTransition, useState } from "react";
+import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import { Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Field } from "@/components/ui/field";
+import { InlineAlert } from "@/components/ui/inline-alert";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { CommunityCard } from "@/components/community/community-card";
 import { createCommunityAction } from "@/actions/communities";
+import { COMMUNITY_LIMITS } from "@/lib/validations/community";
 
-export function CreateCommunityForm({ onSuccess }: { onSuccess?: () => void }) {
+const { nameMin, nameMax, namePattern, descriptionMax } = COMMUNITY_LIMITS;
+
+/** Turns free text ("Trail Running!") into a valid name ("Trail_Running"). */
+export function toCommunityName(text: string) {
+  return text.trim().replace(/\s+/g, "_").replace(/\W/g, "").slice(0, nameMax);
+}
+
+function nameProblem(name: string) {
+  if (!name) return null;
+  if (!namePattern.test(name)) return "Only letters, numbers and underscores.";
+  if (name.length < nameMin) return `At least ${nameMin} characters.`;
+  return null;
+}
+
+/** Create a community, with a live preview of how its card will look. */
+export function CreateCommunityForm({ onSuccess, initialName = "" }: { onSuccess?: () => void; initialName?: string }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
-  const [name, setName] = useState("");
+  const [name, setName] = useState(initialName);
   const [description, setDescription] = useState("");
-  const [isNsfw, setIsNsfw] = useState(false);
-  const [statusMessage, setStatusMessage] = useState<{ type: "error" | "success"; text: string } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const problem = nameProblem(name);
+  const canSubmit = !isPending && name.length >= nameMin && !problem;
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    setStatusMessage(null);
+    if (!canSubmit) return;
+    setError(null);
 
     const formData = new FormData();
     formData.set("name", name);
     formData.set("description", description);
-    if (isNsfw) formData.set("isNsfw", "on");
 
     startTransition(async () => {
       const result = await createCommunityAction(formData);
       if (result.error) {
-        setStatusMessage({ type: "error", text: result.error });
+        setError(result.error);
         return;
       }
-      // success contains the community name
       onSuccess?.();
       router.push(`/communities/${result.success}`);
     });
@@ -38,61 +59,61 @@ export function CreateCommunityForm({ onSuccess }: { onSuccess?: () => void }) {
 
   return (
     <form onSubmit={handleSubmit} className="flex flex-col gap-5">
-      <div className="flex flex-col gap-1.5">
-        <div className="flex items-center justify-between">
-          <Label htmlFor="community-name">Name</Label>
-          <span className="text-xs text-muted-foreground">{name.length}/21</span>
-        </div>
-        <Input
-          id="community-name"
-          value={name}
-          onChange={(e) => setName(e.target.value.slice(0, 21))}
-          placeholder="community_name"
-          disabled={isPending}
-          required
+      <div className="space-y-2">
+        <p className="text-xs font-bold uppercase tracking-[0.12em] text-fg-subtle">Preview</p>
+        <CommunityCard
+          preview
+          isLoggedIn
+          community={{ id: "preview", name, description: description.trim() || null, memberCount: 1 }}
         />
-        <p className="text-xs text-muted-foreground">Letters, numbers, and underscores only.</p>
+        <p className="text-xs text-fg-subtle">The colour comes from the name. Moderators will be able to change it later.</p>
       </div>
 
-      <div className="flex flex-col gap-1.5">
-        <div className="flex items-center justify-between">
-          <Label htmlFor="community-description">Description <span className="text-muted-foreground">(optional)</span></Label>
-          <span className="text-xs text-muted-foreground">{description.length}/500</span>
+      <Field
+        id="community-name"
+        label="Name"
+        count={name.length}
+        max={nameMax}
+        error={problem}
+        hint="Letters, numbers and underscores. This can't be changed later."
+      >
+        <div className="relative">
+          <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-semibold text-fg-subtle">
+            c/
+          </span>
+          <Input
+            id="community-name"
+            value={name}
+            onChange={(e) => setName(e.target.value.replace(/\s+/g, "_").slice(0, nameMax))}
+            placeholder="community_name"
+            autoComplete="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            disabled={isPending}
+            aria-invalid={problem ? true : undefined}
+            aria-describedby={problem ? "community-name-error" : undefined}
+            className="pl-8"
+            required
+          />
         </div>
-        <textarea
+      </Field>
+
+      <Field id="community-description" label="Description" optional count={description.length} max={descriptionMax}>
+        <Textarea
           id="community-description"
           value={description}
-          onChange={(e) => setDescription(e.target.value.slice(0, 500))}
-          placeholder="What is this community about?"
+          onChange={(e) => setDescription(e.target.value.slice(0, descriptionMax))}
+          placeholder="What is this community about? Who is it for?"
           disabled={isPending}
-          rows={3}
-          className="w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-xs placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50 resize-none"
+          className="min-h-24"
         />
-      </div>
+      </Field>
 
-      <div className="flex items-center gap-3">
-        <input
-          id="community-nsfw"
-          type="checkbox"
-          checked={isNsfw}
-          onChange={(e) => setIsNsfw(e.target.checked)}
-          disabled={isPending}
-          className="h-4 w-4 rounded border-input accent-primary"
-          hidden
-        />
-        <Label htmlFor="community-nsfw" className="cursor-pointer" hidden>
-          Mark as NSFW
-        </Label>
-      </div>
+      {error && <InlineAlert tone="danger">{error}</InlineAlert>}
 
-      {statusMessage && (
-        <p className={`text-sm ${statusMessage.type === "error" ? "text-destructive" : "text-green-600 dark:text-green-400"}`}>
-          {statusMessage.text}
-        </p>
-      )}
-
-      <Button type="submit" disabled={isPending || name.trim().length < 3}>
-        {isPending ? "Creating…" : "Create Community"}
+      <Button type="submit" size="lg" block disabled={!canSubmit}>
+        <Sparkles />
+        {isPending ? "Creating…" : "Create community"}
       </Button>
     </form>
   );

@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import { auth } from "@/auth";
 import { prisma } from "@/lib/prisma";
-import { PostStatus } from "@/generated/prisma/client";
+import { findPostCards, visiblePostWhere } from "@/lib/queries/post-card";
 import { CommunityPageClient } from "@/components/communities/community-page-client";
 import { getModerationContext } from "@/lib/moderation/permissions";
 
@@ -70,38 +70,14 @@ export default async function CommunityPage({
   }
 
   const [posts, moderators, upcomingEvents] = await Promise.all([
-    prisma.post.findMany({
-      where: {
-        communityId: community.id,
-        status: PostStatus.PUBLISHED,
-        isDeleted: false,
+    findPostCards(
+      {
+        where: { communityId: community.id, ...visiblePostWhere },
+        orderBy: getPostOrderBy(currentSort),
+        take: 25,
       },
-      orderBy: getPostOrderBy(currentSort),
-      include: {
-        user: { select: { id: true, username: true, name: true } },
-        flair: { select: { name: true, colorHex: true } },
-        votes: {
-          where: {
-            userId: currentUserId || "00000000-0000-0000-0000-000000000000",
-          },
-          select: { voteValue: true },
-        },
-        _count: { select: { comments: true } },
-        event: {
-          select: {
-            id: true,
-            startTime: true,
-            endTime: true,
-            _count: { select: { participants: true } },
-            participants: {
-              where: { userId: currentUserId || "00000000-0000-0000-0000-000000000000" },
-              select: { userId: true },
-            },
-          },
-        },
-      },
-      take: 25,
-    }),
+      currentUserId
+    ),
     prisma.communityModerator.findMany({
       where: { communityId: community.id },
       include: {
@@ -144,31 +120,7 @@ export default async function CommunityPage({
         })),
         createdAt: community.createdAt.toISOString(),
       }}
-      posts={posts.map((p) => ({
-        id: p.id,
-        title: p.title,
-        body: p.body,
-        isPinned: p.isPinned,
-        upvotes: p.upvotes,
-        downvotes: p.downvotes,
-        myVote: (p.votes[0]?.voteValue ?? null) as 1 | -1 | null,
-        commentCount: p._count.comments,
-        createdAt: p.createdAt.toISOString(),
-        authorId: p.user.id,
-        authorHandle: p.user.username || p.user.name || "anonymous",
-        flair: p.flair
-          ? { name: p.flair.name, colorHex: p.flair.colorHex }
-          : null,
-        event: p.event
-          ? {
-              id: p.event.id,
-              startTime: p.event.startTime.toISOString(),
-              endTime: p.event.endTime.toISOString(),
-              participantCount: p.event._count.participants,
-              isParticipating: p.event.participants.length > 0,
-            }
-          : null,
-      }))}
+      posts={posts}
       moderators={moderators.map((m) => ({
         userId: m.userId,
         handle: m.user.username || m.user.name || "moderator",
