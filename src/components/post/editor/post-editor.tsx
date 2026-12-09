@@ -1,0 +1,426 @@
+"use client";
+
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { EditorContent, useEditor, useEditorState, type Editor } from "@tiptap/react";
+import {
+  Bold,
+  Clapperboard,
+  Code,
+  EyeOff,
+  Globe,
+  Heading,
+  ImagePlus,
+  Italic,
+  List,
+  ListOrdered,
+  Quote,
+  SquareCode,
+  Strikethrough,
+  Superscript,
+  Table as TableIcon,
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { CharCount } from "@/components/ui/field";
+import { InlineAlert } from "@/components/ui/inline-alert";
+import { Toolbar, ToolbarButton, ToolbarGroup, ToolbarSeparator } from "@/components/ui/toolbar";
+import { toast } from "@/components/ui/toast";
+import { LinkPopover } from "@/components/post/editor/link-popover";
+import { MediaDraftEditor } from "@/components/post/media/media-draft-editor";
+import { postBodyExtensions } from "@/components/rich-text/editor-extensions";
+import { BODY_HEADING_LEVEL, RichTextError, sanitizeRichText, type RichTextDoc } from "@/lib/rich-text/schema";
+import { toPlainText } from "@/lib/rich-text/plain-text";
+import { POST_LIMITS } from "@/lib/validations/post";
+import { MEDIA_LIMITS, MEDIA_UPLOADS_ENABLED, type MediaKind } from "@/lib/validations/media";
+import { revokeMediaDraft, type LocalMediaFile, type MediaDraft, type PostDraft } from "@/lib/post-draft";
+import { cn } from "@/lib/utils";
+
+type Field = "title" | "body";
+
+export type PostEditorProps = {
+  /** Starting values; change `key` on the editor to start over. */
+  initial?: Partial<Pick<PostDraft, "title" | "content" | "media">>;
+  onChange: (draft: PostDraft) => void;
+  disabled?: boolean;
+  /**
+   * `inline`: sits inside a card, grows with its content.
+   * `sheet`: fills a full-screen composer; the toolbar is pinned to the bottom.
+   */
+  layout?: "inline" | "sheet";
+  /** Show the media section of the toolbar (off when editing a post). */
+  allowMedia?: boolean;
+  /** Photo/video uploads available. Defaults to the #31 feature flag. */
+  uploadsEnabled?: boolean;
+  autoFocus?: boolean;
+  titlePlaceholder?: string;
+  bodyPlaceholder?: string;
+  /** Rendered above the title (e.g. the community picker in the sheet). */
+  header?: React.ReactNode;
+  titleRef?: React.Ref<HTMLInputElement>;
+  className?: string;
+};
+
+/**
+ * Post editor: a Header (title), an optional rich text Body, the post's media,
+ * and a 4-part toolbar:
+ *
+ *   1. media: Link embed · Photo · Video (one kind per post)
+ *   2. Bold · Italic · Strikethrough · Superscript · Heading
+ *   3. Link with custom text · Bullet list · Numbered list
+ *   4. Spoiler · Quote · Code · Code block · Table
+ *
+ * While the Header has focus, the body-only sections (2–4) are disabled.
+ * The body is a JSON document (lib/rich-text) that the server re-validates.
+ */
+export function PostEditor({
+  initial,
+  onChange,
+  disabled = false,
+  layout = "inline",
+  allowMedia = true,
+  uploadsEnabled = MEDIA_UPLOADS_ENABLED,
+  autoFocus = false,
+  titlePlaceholder = "Title",
+  bodyPlaceholder = "Body text (optional)",
+  header,
+  titleRef,
+  className,
+}: PostEditorProps) {
+  const id = useId();
+  const [title, setTitle] = useState(initial?.title ?? "");
+  const [body, setBody] = useState<{ content: RichTextDoc | null; length: number }>(() => ({
+    content: initial?.content ?? null,
+    length: toPlainText(initial?.content).length,
+  }));
+  const [bodyError, setBodyError] = useState<string | null>(null);
+  const [media, setMedia] = useState<MediaDraft | null>(initial?.media ?? null);
+  const [focused, setFocused] = useState<Field | null>(autoFocus ? "title" : null);
+  const [linkJustAdded, setLinkJustAdded] = useState(false);
+  const photoInput = useRef<HTMLInputElement>(null);
+  const videoInput = useRef<HTMLInputElement>(null);
+
+  // Parents get one draft object whenever any part changes.
+  const onChangeRef = useRef(onChange);
+  useEffect(() => {
+    onChangeRef.current = onChange;
+  });
+  useEffect(() => {
+    onChangeRef.current({ title, content: body.content, bodyLength: body.length, media });
+  }, [title, body, media]);
+
+  // Release local previews when the editor goes away.
+  const mediaRef = useRef(media);
+  useEffect(() => {
+    mediaRef.current = media;
+  }, [media]);
+  useEffect(() => () => revokeMediaDraft(mediaRef.current), []);
+
+  const extensions = useMemo(() => postBodyExtensions({ placeholder: bodyPlaceholder }), [bodyPlaceholder]);
+
+  const editor = useEditor({
+    extensions,
+    content: initial?.content ?? undefined,
+    editable: !disabled,
+    immediatelyRender: false,
+    shouldRerenderOnTransaction: false,
+    editorProps: {
+      attributes: {
+        id: `${id}-body`,
+        role: "textbox",
+        "aria-multiline": "true",
+        "aria-label": "Post body",
+      },
+    },
+    onFocus: () => setFocused("body"),
+    onUpdate: ({ editor }) => {
+      // Same checks as the server, so limits show up while typing.
+      try {
+        const content = sanitizeRichText(editor.getJSON());
+        setBody({ content, length: toPlainText(content).length });
+        setBodyError(null);
+      } catch (error) {
+        setBodyError(error instanceof RichTextError ? error.message : "Post content is not valid.");
+      }
+    },
+  });
+
+  useEffect(() => {
+    editor?.setEditable(!disabled);
+  }, [editor, disabled]);
+
+  const marks = useEditorState({
+    editor,
+    selector: ({ editor: e }) =>
+      e
+        ? {
+            bold: e.isActive("bold"),
+            italic: e.isActive("italic"),
+            strike: e.isActive("strike"),
+            superscript: e.isActive("superscript"),
+            heading: e.isActive("heading"),
+            link: e.isActive("link"),
+            bulletList: e.isActive("bulletList"),
+            orderedList: e.isActive("orderedList"),
+            spoiler: e.isActive("spoiler"),
+            blockquote: e.isActive("blockquote"),
+            code: e.isActive("code"),
+            codeBlock: e.isActive("codeBlock"),
+            table: e.isActive("table"),
+          }
+        : null,
+  });
+
+  /* ── Media ─────────────────────────────────────────────────────────── */
+
+  function mediaDisabled(kind: MediaKind) {
+    if (disabled) return true;
+    if (media && media.kind !== kind) return true; // one media kind per post
+    return kind !== "link" && !uploadsEnabled;
+  }
+
+  function changeMedia(next: MediaDraft | null) {
+    setMedia((prev) => {
+      // Revoke previews that are no longer shown.
+      const kept = new Set(
+        next?.kind === "photos" ? next.photos.map((p) => p.id) : next?.kind === "video" ? [next.video.id] : []
+      );
+      const old = prev?.kind === "photos" ? prev.photos : prev?.kind === "video" ? [prev.video] : [];
+      for (const f of old) if (f.file && !kept.has(f.id)) URL.revokeObjectURL(f.previewUrl);
+      return next;
+    });
+  }
+
+  function toLocal(file: File): LocalMediaFile {
+    return { id: crypto.randomUUID(), name: file.name, file, previewUrl: URL.createObjectURL(file) };
+  }
+
+  function addPhotos(files: FileList | null) {
+    if (!files?.length) return;
+    const current = media?.kind === "photos" ? media.photos : [];
+    const room = MEDIA_LIMITS.photosMax - current.length;
+    const valid = Array.from(files).filter(
+      (f) => (MEDIA_LIMITS.photoTypes as readonly string[]).includes(f.type) && f.size <= MEDIA_LIMITS.photoMaxBytes
+    );
+    if (valid.length < files.length) toast.info(`Some files were skipped (photos only, up to ${MEDIA_LIMITS.photoMaxBytes / 1024 / 1024} MB each).`);
+    if (valid.length > room) toast.info(`A post can have up to ${MEDIA_LIMITS.photosMax} photos.`);
+    const added = valid.slice(0, Math.max(0, room)).map(toLocal);
+    if (added.length) changeMedia({ kind: "photos", photos: [...current, ...added] });
+  }
+
+  function setVideo(files: FileList | null) {
+    const file = files?.[0];
+    if (!file) return;
+    if (!(MEDIA_LIMITS.videoTypes as readonly string[]).includes(file.type)) {
+      toast.error("Choose an MP4, WebM or MOV video.");
+      return;
+    }
+    if (file.size > MEDIA_LIMITS.videoMaxBytes) {
+      toast.error("That video is too large.");
+      return;
+    }
+    changeMedia({ kind: "video", video: toLocal(file) });
+  }
+
+  /* ── Toolbar ───────────────────────────────────────────────────────── */
+
+  // Body-only formatting is off while the Header is being edited.
+  const bodyToolsDisabled = disabled || !editor || focused === "title";
+  const run = (fn: (e: Editor) => void) => () => {
+    if (editor) fn(editor);
+  };
+
+  const toolbar = (
+    <Toolbar aria-label="Formatting" className="-mx-1 flex-1 px-1">
+      {allowMedia && (
+        <>
+          <ToolbarGroup aria-label="Media">
+            <ToolbarButton
+              label="Link embed"
+              icon={<Globe />}
+              active={media?.kind === "link"}
+              disabled={mediaDisabled("link")}
+              onClick={() => {
+                if (media?.kind !== "link") {
+                  setLinkJustAdded(true);
+                  changeMedia({ kind: "link", url: "" });
+                }
+              }}
+            />
+            <ToolbarButton
+              label="Photo"
+              icon={<ImagePlus />}
+              active={media?.kind === "photos"}
+              disabled={mediaDisabled("photos")}
+              badge={uploadsEnabled ? undefined : "Soon"}
+              onClick={() => photoInput.current?.click()}
+            />
+            <ToolbarButton
+              label="Video"
+              icon={<Clapperboard />}
+              active={media?.kind === "video"}
+              disabled={mediaDisabled("video")}
+              badge={uploadsEnabled ? undefined : "Soon"}
+              onClick={() => videoInput.current?.click()}
+            />
+          </ToolbarGroup>
+          <ToolbarSeparator />
+        </>
+      )}
+
+      <ToolbarGroup aria-label="Text style">
+        <ToolbarButton label="Bold" icon={<Bold />} active={marks?.bold} disabled={bodyToolsDisabled} onClick={run((e) => e.chain().focus().toggleBold().run())} />
+        <ToolbarButton label="Italic" icon={<Italic />} active={marks?.italic} disabled={bodyToolsDisabled} onClick={run((e) => e.chain().focus().toggleItalic().run())} />
+        <ToolbarButton label="Strikethrough" icon={<Strikethrough />} active={marks?.strike} disabled={bodyToolsDisabled} onClick={run((e) => e.chain().focus().toggleStrike().run())} />
+        <ToolbarButton label="Superscript" icon={<Superscript />} active={marks?.superscript} disabled={bodyToolsDisabled} onClick={run((e) => e.chain().focus().toggleSuperscript().run())} />
+        <ToolbarButton label="Heading" icon={<Heading />} active={marks?.heading} disabled={bodyToolsDisabled} onClick={run((e) => e.chain().focus().toggleHeading({ level: BODY_HEADING_LEVEL }).run())} />
+      </ToolbarGroup>
+      <ToolbarSeparator />
+
+      <ToolbarGroup aria-label="Links and lists">
+        <LinkPopover editor={editor} active={!!marks?.link} disabled={bodyToolsDisabled} />
+        <ToolbarButton label="Bullet list" icon={<List />} active={marks?.bulletList} disabled={bodyToolsDisabled} onClick={run((e) => e.chain().focus().toggleBulletList().run())} />
+        <ToolbarButton label="Numbered list" icon={<ListOrdered />} active={marks?.orderedList} disabled={bodyToolsDisabled} onClick={run((e) => e.chain().focus().toggleOrderedList().run())} />
+      </ToolbarGroup>
+      <ToolbarSeparator />
+
+      <ToolbarGroup aria-label="Blocks">
+        <ToolbarButton label="Spoiler" icon={<EyeOff />} active={marks?.spoiler} disabled={bodyToolsDisabled} onClick={run((e) => e.chain().focus().toggleSpoiler().run())} />
+        <ToolbarButton label="Quote" icon={<Quote />} active={marks?.blockquote} disabled={bodyToolsDisabled} onClick={run((e) => e.chain().focus().toggleBlockquote().run())} />
+        <ToolbarButton label="Code" icon={<Code />} active={marks?.code} disabled={bodyToolsDisabled} onClick={run((e) => e.chain().focus().toggleCode().run())} />
+        <ToolbarButton label="Code block" icon={<SquareCode />} active={marks?.codeBlock} disabled={bodyToolsDisabled} onClick={run((e) => e.chain().focus().toggleCodeBlock().run())} />
+        <ToolbarButton
+          label="Table"
+          icon={<TableIcon />}
+          active={marks?.table}
+          disabled={bodyToolsDisabled || !!marks?.table}
+          onClick={run((e) => e.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run())}
+        />
+      </ToolbarGroup>
+    </Toolbar>
+  );
+
+  const isSheet = layout === "sheet";
+  const overLimit = body.length > POST_LIMITS.bodyMax;
+
+  const fields = (
+    <>
+      {header}
+      <input
+        ref={titleRef}
+        id={`${id}-title`}
+        value={title}
+        onChange={(e) => setTitle(e.target.value)}
+        onFocus={() => setFocused("title")}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            editor?.commands.focus("start");
+          }
+        }}
+        placeholder={titlePlaceholder}
+        aria-label="Post title"
+        maxLength={POST_LIMITS.titleMax}
+        autoFocus={autoFocus}
+        disabled={disabled}
+        className={cn(
+          "w-full bg-transparent font-display font-semibold tracking-tight text-fg outline-none placeholder:text-fg-subtle disabled:opacity-60",
+          isSheet ? "text-2xl" : "text-xl"
+        )}
+      />
+      <EditorContent
+        editor={editor}
+        className={cn(
+          "rich-text rich-text-editor cursor-text text-[15px] leading-relaxed sm:text-base",
+          isSheet ? "min-h-48 flex-1" : "min-h-20",
+          disabled && "opacity-60"
+        )}
+        onClick={() => {
+          if (editor && !editor.isFocused) editor.commands.focus();
+        }}
+      />
+      {media && (
+        <MediaDraftEditor
+          media={media}
+          onChange={changeMedia}
+          onAddPhotos={() => photoInput.current?.click()}
+          disabled={disabled}
+          autoFocusLink={linkJustAdded}
+        />
+      )}
+      {marks?.table && !disabled && editor && <TableTools editor={editor} />}
+      {bodyError && <InlineAlert tone="danger">{bodyError}</InlineAlert>}
+    </>
+  );
+
+  const toolbarRow = (
+    <div className={cn("flex items-center gap-2", isSheet ? "border-t border-line px-2 py-1.5 pb-safe" : "border-t border-line pt-2")}>
+      {toolbar}
+      <CharCount count={body.length} max={POST_LIMITS.bodyMax} className={cn("shrink-0 pr-1", overLimit && "text-danger")} />
+    </div>
+  );
+
+  return (
+    <div data-slot="post-editor" data-focus={focused ?? undefined} className={cn("flex flex-col", isSheet ? "min-h-0 flex-1" : "gap-3", className)}>
+      {isSheet ? (
+        <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-4">{fields}</div>
+      ) : (
+        fields
+      )}
+      {toolbarRow}
+
+      <input
+        ref={photoInput}
+        type="file"
+        accept={MEDIA_LIMITS.photoTypes.join(",")}
+        multiple
+        hidden
+        onChange={(e) => {
+          addPhotos(e.target.files);
+          e.target.value = "";
+        }}
+      />
+      <input
+        ref={videoInput}
+        type="file"
+        accept={MEDIA_LIMITS.videoTypes.join(",")}
+        hidden
+        onChange={(e) => {
+          setVideo(e.target.files);
+          e.target.value = "";
+        }}
+      />
+    </div>
+  );
+}
+
+/** Row/column controls shown while the cursor is inside a table. */
+function TableTools({ editor }: { editor: Editor }) {
+  const action = (label: string, fn: () => boolean) => (
+    <Button
+      type="button"
+      variant="soft"
+      size="xs"
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={() => fn()}
+    >
+      {label}
+    </Button>
+  );
+  return (
+    <div role="group" aria-label="Table" className="flex flex-wrap items-center gap-1.5">
+      <span className="mr-1 text-xs font-semibold text-fg-muted">Table</span>
+      {action("+ Row", () => editor.chain().focus().addRowAfter().run())}
+      {action("+ Column", () => editor.chain().focus().addColumnAfter().run())}
+      {action("− Row", () => editor.chain().focus().deleteRow().run())}
+      {action("− Column", () => editor.chain().focus().deleteColumn().run())}
+      <Button
+        type="button"
+        variant="danger"
+        size="xs"
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => editor.chain().focus().deleteTable().run()}
+      >
+        Delete table
+      </Button>
+    </div>
+  );
+}

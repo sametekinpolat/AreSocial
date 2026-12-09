@@ -1,6 +1,5 @@
 "use client";
 
-import { POST_LIMITS } from "@/lib/validations/post";
 import { useImperativeHandle, useRef, useState, useTransition } from "react";
 import { useComposeRequest } from "@/lib/compose";
 import Link from "next/link";
@@ -26,8 +25,6 @@ import {
 import { Button } from "@/components/ui/button";
 import { Avatar } from "@/components/ui/avatar";
 import { Chip } from "@/components/ui/chip";
-import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
 import { EmptyState } from "@/components/ui/empty-state";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import {
@@ -43,13 +40,13 @@ import { AuthPrompt } from "@/components/auth/auth-prompt";
 import { InviteUserForm } from "@/components/communities/invite-user-form";
 import { CreateEventForm } from "@/components/communities/create-event-form";
 import { useMembership } from "@/hooks/use-membership";
-import { createPostAction } from "@/actions/posts";
+import { PostEditor } from "@/components/post/editor/post-editor";
+import { usePostComposer } from "@/hooks/use-post-composer";
 import { rsvpEventAction } from "@/actions/events";
 import { announceRsvp } from "@/components/post/event-ticket";
 import { cn, slugify } from "@/lib/utils";
 import { formatCount, formatMonthYear } from "@/lib/format";
 import { SectionCard } from "@/components/ui/section-card";
-import { toast } from "@/components/ui/toast";
 import { CommunityRulesCard } from "@/components/community/community-rules";
 import { StatTile } from "@/components/ui/stat-tile";
 import { Cover } from "@/components/ui/cover";
@@ -219,36 +216,10 @@ function CommunityComposer({
   const titleRef = useRef<HTMLInputElement>(null);
   const { data: session } = useSession();
   const [isExpanded, setIsExpanded] = useState(false);
-  const [title, setTitle] = useState("");
-  const [body, setBody] = useState("");
-  const [status, setStatus] = useState<{ type: "error" | "success"; text: string } | null>(null);
-  const [isPending, startPostTransition] = useTransition();
+  const composer = usePostComposer();
+  const { isPending, canSubmit, status } = composer;
 
   const handle = session?.user?.username || session?.user?.name || "you";
-
-  function handleSubmit() {
-    if (title.trim().length < 3) {
-      setStatus({ type: "error", text: "Give your post a title (at least 3 characters)." });
-      return;
-    }
-    setStatus(null);
-    startPostTransition(async () => {
-      const fd = new FormData();
-      fd.set("title", title.trim());
-      fd.set("body", body.trim());
-      fd.set("communityId", communityId);
-      const result = await createPostAction({}, fd);
-      if (result.error) {
-        setStatus({ type: "error", text: result.error });
-        return;
-      }
-      setTitle("");
-      setBody("");
-      setIsExpanded(false);
-      toast.success(result.success ?? "Post published");
-    });
-  }
-
   const statusBlock = <ActionAlert message={status} />;
 
   // Lets the global + button open this composer.
@@ -289,26 +260,14 @@ function CommunityComposer({
           className="flex flex-col gap-3"
           onSubmit={(e) => {
             e.preventDefault();
-            handleSubmit();
+            composer.submit({ communityId }, () => setIsExpanded(false));
           }}
         >
-          <Input
-            ref={titleRef}
+          <PostEditor
+            key={composer.editorKey}
+            titleRef={titleRef}
             autoFocus
-            placeholder="Title"
-            aria-label="Post title"
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            maxLength={POST_LIMITS.titleMax}
-            disabled={isPending}
-          />
-          <Textarea
-            placeholder="Say more (optional, markdown supported)"
-            aria-label="Post body"
-            value={body}
-            onChange={(e) => setBody(e.target.value)}
-            maxLength={POST_LIMITS.bodyMax}
-            rows={4}
+            onChange={composer.setDraft}
             disabled={isPending}
           />
           {statusBlock}
@@ -320,14 +279,12 @@ function CommunityComposer({
               disabled={isPending}
               onClick={() => {
                 setIsExpanded(false);
-                setTitle("");
-                setBody("");
-                setStatus(null);
+                composer.reset();
               }}
             >
               Cancel
             </Button>
-            <Button type="submit" size="sm" disabled={isPending || title.trim().length < 3}>
+            <Button type="submit" size="sm" disabled={!canSubmit}>
               {isPending ? "Posting…" : "Post"}
             </Button>
           </div>

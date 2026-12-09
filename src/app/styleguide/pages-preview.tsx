@@ -6,6 +6,7 @@ import { UserProfileClient } from "@/components/user-profile-client";
 import { CreateCommunityForm } from "@/components/communities/create-community-form";
 import type { PostCardData } from "@/components/post/post-card";
 import { PostPageClient } from "@/components/post/post-page-client";
+import { MOCK_PHOTOS, SAMPLE_DOC, rich } from "./sample-content";
 import type { CommentData } from "@/lib/comments";
 import { NotificationsClient } from "@/components/notifications/notifications-client";
 import type { SerializedNotification } from "@/actions/notifications";
@@ -93,20 +94,6 @@ export function ProfilePreview({ posts }: { posts: PostCardData[] }) {
   );
 }
 
-const MARKDOWN_BODY = `We meet at the **pier at 6:30**. All paces welcome — coffee after!
-
-## Route
-1. Pier → lighthouse (5 km, flat)
-2. Lighthouse → old town loop (3 km, *one* hill)
-3. Back along the boardwalk
-
-> Bring a light layer, it's windy before sunrise.
-
-- [x] Route checked
-- [ ] Coffee spot booked
-
-Pace chart lives [on our community page](/communities/runners), and the full map is on \`strava\`.`;
-
 /** Mock post page with a deep comment thread (dev styleguide only). */
 export function PostPreview({ post }: { post: PostCardData }) {
   const [base] = useState(() => Date.now());
@@ -140,7 +127,7 @@ export function PostPreview({ post }: { post: PostCardData }) {
 
   return (
     <PostPageClient
-      post={{ ...post, body: MARKDOWN_BODY, commentCount: 9 }}
+      post={{ ...post, ...rich(SAMPLE_DOC), media: { kind: "photos", photos: MOCK_PHOTOS }, commentCount: 9 }}
       community={{
         id: "c0",
         name: post.communityName,

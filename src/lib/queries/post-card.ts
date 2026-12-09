@@ -1,7 +1,8 @@
-import { Prisma, PostStatus } from "@/generated/prisma/client";
+import { MediaType, Prisma, PostStatus } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { displayName } from "@/lib/format";
-import type { FeedPostData } from "@/lib/services/types";
+import type { FeedPostData, PostMedia } from "@/lib/services/types";
+import type { RichTextDoc } from "@/lib/rich-text/schema";
 
 /** Matches no user; keeps per-viewer relation filters valid for guests. */
 export const NO_USER = "00000000-0000-0000-0000-000000000000";
@@ -13,6 +14,7 @@ export function postCardInclude(viewerId?: string | null) {
     user: { select: { id: true, username: true, name: true, email: true } },
     community: { select: { name: true } },
     flair: { select: { name: true, colorHex: true } },
+    media: { select: { id: true, mediaUrl: true, type: true }, orderBy: { uploadedAt: "asc" } },
     votes: { where: { userId: viewer }, select: { voteValue: true } },
     _count: { select: { comments: { where: { isDeleted: false } } } },
     event: {
@@ -35,11 +37,32 @@ export const visiblePostWhere = {
   isDeleted: false,
 } satisfies Prisma.PostWhereInput;
 
+/**
+ * One media kind per post: a link embed wins, then a video, then photos.
+ * Link previews and photo sizes arrive with the media backend (#31).
+ */
+function toPostMedia(p: PostCardRow): PostMedia | null {
+  if (p.linkUrl) return { kind: "link", url: p.linkUrl, preview: null };
+  const video = p.media.find((m) => m.type === MediaType.VIDEO);
+  if (video) return { kind: "video", video: { id: video.id, url: video.mediaUrl, posterUrl: null } };
+  const photos = p.media.filter((m) => m.type === MediaType.IMAGE);
+  if (photos.length) {
+    return {
+      kind: "photos",
+      photos: photos.map((m) => ({ id: m.id, url: m.mediaUrl, alt: null, width: null, height: null })),
+    };
+  }
+  return null;
+}
+
 export function toPostCardData(p: PostCardRow): FeedPostData {
   return {
     id: p.id,
     title: p.title,
     body: p.body,
+    // Sanitized before it was stored (validations/post.ts).
+    content: (p.content as RichTextDoc | null) ?? null,
+    media: toPostMedia(p),
     createdAt: p.createdAt.toISOString(),
     upvotes: p.upvotes,
     downvotes: p.downvotes,

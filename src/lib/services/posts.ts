@@ -1,11 +1,12 @@
 import { prisma } from "@/lib/prisma";
 import { Prisma, PostStatus } from "@/generated/prisma/client";
-import { CreatePostSchema } from "@/lib/validations/post";
+import { CreatePostSchema, UpdatePostSchema } from "@/lib/validations/post";
 import { findPostCards, visiblePostWhere } from "@/lib/queries/post-card";
 import { activeRestrictionWhere } from "@/lib/services/restrictions";
 import { bump, voteChange, type VoteValue } from "@/lib/services/votes";
 import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
 import type { FeedPostData } from "@/lib/services/types";
+import type { RichTextDoc } from "@/lib/rich-text/schema";
 
 // ─── Reads ────────────────────────────────────────────────────────────────────
 
@@ -86,7 +87,23 @@ async function getOrCreateDemoCommunity(userId: string) {
   });
 }
 
-export type CreatePostInput = { title: unknown; body: unknown; communityId?: unknown };
+/**
+ * `content` is the editor's JSON document (object or JSON string); `body` is
+ * accepted as plain text from clients without the editor. `media` is one
+ * `PostMediaInput` (see validations/media.ts).
+ */
+export type CreatePostInput = {
+  title: unknown;
+  content?: unknown;
+  body?: unknown;
+  media?: unknown;
+  communityId?: unknown;
+};
+
+/** Prisma needs DbNull, not null, to clear a JSON column. */
+function jsonContent(content: RichTextDoc | null) {
+  return content ? (content as Prisma.InputJsonValue) : Prisma.DbNull;
+}
 
 export async function createPost(
   userId: string,
@@ -94,7 +111,13 @@ export async function createPost(
 ): Promise<ServiceResult<{ postId: string }>> {
   const validated = CreatePostSchema.safeParse(input);
   if (!validated.success) return invalid(validated.error, "Post could not be created.");
-  const { title, body, communityId } = validated.data;
+  const { title, content, body, media, communityId } = validated.data;
+
+  // Photo and video posts need the upload backend (#31), which attaches the
+  // uploaded Media rows here. Until then only link embeds are stored.
+  if (media && media.kind !== "link") {
+    return fail("INVALID", "Photo and video posts are coming soon.");
+  }
 
   return guard("createPost", "Something went wrong while saving the post.", async () => {
     let community: { id: string };
@@ -128,6 +151,8 @@ export async function createPost(
         data: {
           title,
           body: body || null,
+          content: jsonContent(content),
+          linkUrl: media?.kind === "link" ? media.url : null,
           status: PostStatus.PUBLISHED,
           communityId: community.id,
           userId,
@@ -159,19 +184,22 @@ async function findOwnPost(userId: string, postId: string, verb: "edit" | "delet
 export async function updatePost(
   userId: string,
   postId: string,
-  input: { title: unknown; body: unknown }
+  input: { title: unknown; content?: unknown; body?: unknown }
 ): Promise<ServiceResult> {
   // Same order as before: a missing id wins over invalid fields.
   if (!postId) return fail("NOT_FOUND", "Post could not be found.");
-  const validated = CreatePostSchema.safeParse(input);
+  const validated = UpdatePostSchema.safeParse(input);
   if (!validated.success) return invalid(validated.error, "Post could not be updated.");
 
   const denied = await findOwnPost(userId, postId, "edit");
   if (denied) return denied;
 
-  const { title, body } = validated.data;
+  const { title, content, body } = validated.data;
   return guard("updatePost", "Something went wrong while updating the post.", async () => {
-    await prisma.post.update({ where: { id: postId }, data: { title, body: body || null } });
+    await prisma.post.update({
+      where: { id: postId },
+      data: { title, body: body || null, content: jsonContent(content) },
+    });
     return ok("Post updated.");
   });
 }

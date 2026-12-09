@@ -19,6 +19,8 @@ const chipVariants = cva(
         warning: "bg-warning-soft text-warning",
         danger: "bg-danger-soft text-danger",
         outline: "border border-line-strong text-fg-muted",
+        /** On top of photos and video: dark glass, readable on any image. */
+        overlay: "bg-overlay text-white backdrop-blur-md",
       },
       size: {
         sm: "h-6 px-2.5 text-xs",
