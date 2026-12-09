@@ -35,3 +35,45 @@ export function initialsFrom(name: string | null | undefined) {
   const letters = parts.length > 1 ? parts[0][0] + parts[1][0] : clean.slice(0, 2);
   return letters.toUpperCase();
 }
+
+const MONTH_YEAR = new Intl.DateTimeFormat("en", { month: "long", year: "numeric" });
+
+/** "9 Dec 2026" in the viewer's locale. */
+export function formatShortDate(input: string | Date) {
+  return SHORT_DATE.format(new Date(input));
+}
+
+/** "December 2026" in the viewer's locale. */
+export function formatMonthYear(input: string | Date) {
+  return MONTH_YEAR.format(new Date(input));
+}
+
+/** Best label for a user: username, then email, then the fallback. */
+export function displayName(
+  user: { username?: string | null; name?: string | null; email?: string | null } | null | undefined,
+  fallback = "unknown"
+) {
+  return user?.username || user?.name || user?.email?.split("@")[0] || fallback;
+}
+
+const AGE_BUCKETS = [
+  { label: "Last 24 hours", maxHours: 24 },
+  { label: "This week", maxHours: 24 * 7 },
+  { label: "This month", maxHours: 24 * 30 },
+] as const;
+
+/**
+ * Groups items into "Last 24 hours" / "This week" / "This month" / "Earlier".
+ * Uses elapsed time, not calendar days, so server and browser agree whatever
+ * their time zones. Keeps input order inside each group.
+ */
+export function groupByAge<T>(items: T[], dateOf: (item: T) => string | Date, now = Date.now()) {
+  const groups = new Map<string, T[]>();
+  for (const item of items) {
+    const d = dateOf(item);
+    const hours = (now - (typeof d === "string" ? new Date(d) : d).getTime()) / 3_600_000;
+    const label = AGE_BUCKETS.find((b) => hours < b.maxHours)?.label ?? "Earlier";
+    groups.set(label, [...(groups.get(label) ?? []), item]);
+  }
+  return [...groups].map(([label, list]) => ({ label, items: list }));
+}
