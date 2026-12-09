@@ -112,7 +112,7 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
     CredentialsProvider({
       name: "Credentials",
       credentials: {
-        identifier: { label: "Email or Username", type: "text", placeholder: "student@istanbularel.edu" },
+        identifier: { label: "Email or Username", type: "text", placeholder: "you@example.com" },
         password: { label: "Password", type: "password" }
       },
       async authorize(credentials) {
