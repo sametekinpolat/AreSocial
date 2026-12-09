@@ -87,7 +87,7 @@ export function RulesEditor({
     if (!confirm(ruleId)) return;
     setMessage(null);
     startDelete(async () => {
-      const result = await deleteRuleAction(ruleId, community.id, community.name);
+      const result = await deleteRuleAction(ruleId, community.id);
       if (result.error) {
         setMessage({ type: "error", text: result.error });
         return;
