@@ -8,31 +8,19 @@ export const AUTH_LIMITS = {
   /** Accounts created with a temporary password must pick a longer one. */
   provisionedPasswordMin: 12,
   passwordMax: 100,
+  /**
+   * Lowest zxcvbn score (0–4) a new password may have. 3 = "safely
+   * unguessable": resists offline slow-hash attacks. Strength is checked with
+   * zxcvbn instead of character-class rules — see lib/password-strength.ts.
+   */
+  passwordMinScore: 3,
 } as const;
-
-/** Character rules every password must meet (length is checked separately). */
-export const PASSWORD_RULES = [
-  { id: "upper", label: "An uppercase letter", test: (p: string) => /[A-Z]/.test(p) },
-  { id: "lower", label: "A lowercase letter", test: (p: string) => /[a-z]/.test(p) },
-  { id: "number", label: "A number", test: (p: string) => /\d/.test(p) },
-] as const;
-
-/** Every rule a password of at least `min` characters must pass, with its label. */
-export function passwordChecks(password: string, min: number = AUTH_LIMITS.passwordMin) {
-  return [
-    { id: "length", label: `At least ${min} characters`, met: password.length >= min },
-    ...PASSWORD_RULES.map((r) => ({ id: r.id, label: r.label, met: r.test(password) })),
-  ];
-}
 
 const passwordSchema = (min: number) =>
   z
     .string()
     .min(min, { message: `Password must be at least ${min} characters long` })
-    .max(AUTH_LIMITS.passwordMax, { message: "Password is too long" })
-    .refine((p) => PASSWORD_RULES.every((r) => r.test(p)), {
-      message: "Password must contain at least one uppercase letter, one lowercase letter, and one number",
-    });
+    .max(AUTH_LIMITS.passwordMax, { message: "Password is too long" });
 
 const usernameSchema = z
   .string()

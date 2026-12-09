@@ -4,6 +4,7 @@ import { generateVerificationToken } from "@/lib/tokens";
 import { sendVerificationEmail } from "@/lib/mail";
 import { OnboardingSchema, RegisterSchema, SetPasswordSchema } from "@/lib/validations/auth";
 import { checkRateLimit, emailRateLimit, registerRateLimit } from "@/lib/rate-limit";
+import { passwordStrengthError } from "@/lib/password-strength";
 
 /**
  * Account lifecycle outside of sign-in itself (sign-in is NextAuth's job).
@@ -35,6 +36,8 @@ export async function registerUser(input: Record<string, unknown>, ip: string) {
     return { error: "Validation failed: " + validated.error.issues[0].message };
   }
   const { email, username, password } = validated.data;
+  const weak = passwordStrengthError(password, [username, email]);
+  if (weak) return { error: weak };
 
   try {
     const existingUser = await prisma.user.findFirst({
@@ -137,11 +140,16 @@ export async function resendVerificationEmail(email: string, ip: string) {
 
 /** Sets the first real password on an account created with a temporary one. */
 export async function setInitialPassword(userId: string, input: { password: unknown; confirm: unknown }) {
-  const user = await prisma.user.findUnique({ where: { id: userId }, select: { mustSetPassword: true } });
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { mustSetPassword: true, username: true, email: true, name: true },
+  });
   if (!user?.mustSetPassword) return { error: "Not allowed." };
 
   const validated = SetPasswordSchema.safeParse(input);
   if (!validated.success) return { error: validated.error.issues[0].message };
+  const weak = passwordStrengthError(validated.data.password, [user.username, user.email, user.name]);
+  if (weak) return { error: weak };
 
   const passwordHash = await bcrypt.hash(validated.data.password, BCRYPT_ROUNDS);
   await prisma.user.update({
