@@ -20,7 +20,7 @@ describe("test harness", () => {
 
   it("refuses databases whose name lacks 'test'", () => {
     expect(() => resolveTestEnv({ TEST_DATABASE_URL: "postgresql://u:p@localhost:5432/mydatabase" })).toThrow(
-      /must contain "test"/
+      /must contain "test" or "e2e"/
     );
     expect(resolveTestEnv({ DATABASE_URL: "postgresql://u:p@localhost:5432/mydatabase?schema=public" }).dbName).toBe(
       "arel_test"

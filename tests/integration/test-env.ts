@@ -1,38 +1,52 @@
 /**
- * Where the integration tests point. They wipe every table before each
- * test, so they must never reach a real database:
+ * Where the integration and e2e tests point. They wipe the database, so
+ * they must never reach a real one:
  *
- * - TEST_DATABASE_URL wins when set (CI sets it).
+ * - An explicit URL wins when set (CI sets one): TEST_DATABASE_URL for the
+ *   integration suite, E2E_DATABASE_URL for Playwright.
  * - Otherwise DATABASE_URL from .env is reused with the database name
- *   swapped for `arel_test`, so local runs share the dev server's
- *   credentials but never its data.
- * - Either way the database name must contain "test", or nothing runs.
+ *   swapped (`arel_test` / `arel_e2e`), so local runs share the dev
+ *   server's credentials but never its data.
+ * - Either way the database name must contain "test" or "e2e", or nothing runs.
  *
- * Redis works the same way: TEST_REDIS_URL, else REDIS_URL on logical
- * database 15, so rate-limit counters never mix with the dev server's.
+ * Redis works the same way: an explicit URL, else REDIS_URL on a
+ * dedicated logical database, so counters never mix with the dev server's.
  */
-export const TEST_DB_NAME = "arel_test";
-export const TEST_REDIS_DB = 15;
+export type TestTarget = { dbName: string; redisDb: number; databaseVar: string; redisVar: string };
 
-export function resolveTestEnv(env: Record<string, string | undefined>) {
-  const databaseUrl = env.TEST_DATABASE_URL || swapDatabase(env.DATABASE_URL);
+export const INTEGRATION: TestTarget = {
+  dbName: "arel_test",
+  redisDb: 15,
+  databaseVar: "TEST_DATABASE_URL",
+  redisVar: "TEST_REDIS_URL",
+};
+
+export const E2E: TestTarget = {
+  dbName: "arel_e2e",
+  redisDb: 14,
+  databaseVar: "E2E_DATABASE_URL",
+  redisVar: "E2E_REDIS_URL",
+};
+
+export function resolveTestEnv(env: Record<string, string | undefined>, target: TestTarget = INTEGRATION) {
+  const databaseUrl = env[target.databaseVar] || swapDatabase(env.DATABASE_URL, target.dbName);
   const dbName = decodeURIComponent(new URL(databaseUrl).pathname.slice(1));
-  if (!/test/i.test(dbName)) {
+  if (!/test|e2e/i.test(dbName)) {
     throw new Error(
-      `Refusing to run integration tests against database "${dbName}": its name must contain "test".`
+      `Refusing to run tests against database "${dbName}": its name must contain "test" or "e2e".`
     );
   }
 
-  const redisUrl = env.TEST_REDIS_URL || withRedisDb(env.REDIS_URL || "redis://127.0.0.1:6379", TEST_REDIS_DB);
+  const redisUrl = env[target.redisVar] || withRedisDb(env.REDIS_URL || "redis://127.0.0.1:6379", target.redisDb);
   return { databaseUrl, redisUrl, dbName };
 }
 
-function swapDatabase(url: string | undefined) {
+function swapDatabase(url: string | undefined, dbName: string) {
   if (!url) {
-    throw new Error("Set TEST_DATABASE_URL (or DATABASE_URL in .env) to run integration tests.");
+    throw new Error("Set DATABASE_URL in .env (or an explicit test database URL) to run these tests.");
   }
   const parsed = new URL(url);
-  parsed.pathname = `/${TEST_DB_NAME}`;
+  parsed.pathname = `/${dbName}`;
   return parsed.toString();
 }
 
