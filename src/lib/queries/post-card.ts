@@ -1,7 +1,7 @@
 import { Prisma, PostStatus } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { displayName } from "@/lib/format";
-import type { PostCardData } from "@/components/post/post-card";
+import type { FeedPostData } from "@/lib/services/types";
 
 /** Matches no user; keeps per-viewer relation filters valid for guests. */
 export const NO_USER = "00000000-0000-0000-0000-000000000000";
@@ -35,7 +35,7 @@ export const visiblePostWhere = {
   isDeleted: false,
 } satisfies Prisma.PostWhereInput;
 
-export function toPostCardData(p: PostCardRow): PostCardData & { authorName: string } {
+export function toPostCardData(p: PostCardRow): FeedPostData {
   return {
     id: p.id,
     title: p.title,

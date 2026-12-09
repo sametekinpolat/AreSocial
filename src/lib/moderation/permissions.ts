@@ -1,6 +1,8 @@
 import { prisma } from "@/lib/prisma";
 
 export type ModerationContext = {
+  /** `null` if the community doesn't exist. */
+  communityName: string | null;
   isGlobalModerator: boolean;
   isCommunityOwner: boolean;
   isCommunityModerator: boolean;
@@ -23,7 +25,7 @@ export async function getModerationContext(
 ): Promise<ModerationContext> {
   const [globalMod, community, modRecord] = await Promise.all([
     prisma.globalModerator.findUnique({ where: { userId }, select: { userId: true } }),
-    prisma.community.findUnique({ where: { id: communityId }, select: { ownerId: true } }),
+    prisma.community.findUnique({ where: { id: communityId }, select: { ownerId: true, name: true } }),
     prisma.communityModerator.findUnique({
       where: { userId_communityId: { userId, communityId } },
       select: { canManagePosts: true, canRestrictUsers: true, canManageSettings: true },
@@ -35,6 +37,7 @@ export async function getModerationContext(
   const isMod = modRecord !== null;
 
   return {
+    communityName: community?.name ?? null,
     isGlobalModerator: isGlobal,
     isCommunityOwner: isOwner,
     isCommunityModerator: isMod,

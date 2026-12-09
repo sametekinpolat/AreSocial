@@ -31,30 +31,9 @@ import { InlineAlert } from "@/components/ui/inline-alert";
 import { useShare } from "@/hooks/use-share";
 import { toast } from "@/components/ui/toast";
 
-export type PostEventInfo = {
-  id: string;
-  startTime: string;
-  endTime: string;
-  participantCount: number;
-  isParticipating: boolean;
-};
+import type { PostCardData } from "@/lib/services/types";
 
-export type PostCardData = {
-  id: string;
-  title: string;
-  body: string | null;
-  createdAt: string;
-  upvotes: number;
-  downvotes: number;
-  myVote: 1 | -1 | null;
-  commentCount: number;
-  communityName: string;
-  authorHandle: string;
-  authorId: string;
-  isPinned?: boolean;
-  flair?: { name: string; colorHex: string | null } | null;
-  event: PostEventInfo | null;
-};
+export type { PostCardData, PostEventInfo } from "@/lib/services/types";
 
 /**
  * Post card used by every feed.
