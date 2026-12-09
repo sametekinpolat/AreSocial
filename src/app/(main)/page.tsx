@@ -1,34 +1,18 @@
 import { auth } from "@/auth";
 import { HomePageClient } from "@/components/home-page-client";
-import { prisma } from "@/lib/prisma";
-import { findPostCards, visiblePostWhere } from "@/lib/queries/post-card";
+import { getHomeFeed } from "@/lib/services/posts";
+import { getUserCommunities } from "@/lib/services/communities";
 
 export const dynamic = "force-dynamic";
 
 export default async function HomePage() {
   const session = await auth();
+  const viewerId = session?.user?.id ?? null;
 
-  let joinedCommunities: { id: string; name: string }[] = [];
-  if (session?.user?.id) {
-    const memberships = await prisma.communityMember.findMany({
-      where: { userId: session.user.id, community: { isUserProfile: false } },
-      include: { community: { select: { id: true, name: true } } },
-      orderBy: { joinedAt: "desc" },
-    });
-    joinedCommunities = memberships.map((m) => ({
-      id: m.community.id,
-      name: m.community.name,
-    }));
-  }
-
-  const feedPosts = await findPostCards(
-    {
-      where: visiblePostWhere,
-      orderBy: [{ isPinned: "desc" }, { createdAt: "desc" }],
-      take: 25,
-    },
-    session?.user?.id
-  );
+  const [feedPosts, joinedCommunities] = await Promise.all([
+    getHomeFeed(viewerId),
+    viewerId ? getUserCommunities(viewerId) : Promise.resolve([]),
+  ]);
 
   return <HomePageClient posts={feedPosts} joinedCommunities={joinedCommunities} />;
 }

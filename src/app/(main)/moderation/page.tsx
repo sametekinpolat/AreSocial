@@ -1,12 +1,12 @@
 import { redirect } from "next/navigation";
 import { auth } from "@/auth";
-import { prisma } from "@/lib/prisma";
 import Link from "next/link";
 import { ChevronRight, Flag, Shield } from "lucide-react";
 import { Chip } from "@/components/ui/chip";
 import { EmptyState } from "@/components/ui/empty-state";
 import { CommunityAvatar } from "@/components/community/community-avatar";
 import { formatCount } from "@/lib/format";
+import { getPlatformModerationOverview, isGlobalModerator } from "@/lib/services/moderation";
 
 export const dynamic = "force-dynamic";
 
@@ -15,32 +15,10 @@ export default async function GlobalModerationPage() {
   if (!session?.user?.id) redirect("/login");
 
   // Only global moderators can access this page
-  const globalMod = await prisma.globalModerator.findUnique({
-    where: { userId: session.user.id },
-    select: { userId: true },
-  });
-  if (!globalMod) redirect("/");
+  if (!(await isGlobalModerator(session.user.id))) redirect("/");
 
-  // Fetch communities the global mod needs to oversee — all of them
-  const communities = await prisma.community.findMany({
-    where: { isUserProfile: false },
-    orderBy: { createdAt: "desc" },
-    take: 100,
-    select: {
-      id: true,
-      name: true,
-      status: true,
-      _count: {
-        select: {
-          reports: { where: { status: "PENDING" } },
-          members: true,
-        },
-      },
-    },
-  });
-
-  communities.sort((a, b) => b._count.reports - a._count.reports);
-  const withReports = communities.filter((c) => c._count.reports > 0).length;
+  const communities = await getPlatformModerationOverview();
+  const withReports = communities.filter((c) => c.pendingReports > 0).length;
 
   return (
     <div className="mx-auto w-full max-w-3xl px-4 py-5 sm:py-8">
@@ -73,12 +51,12 @@ export default async function GlobalModerationPage() {
                     {c.status === "CLOSED" && <Chip tone="danger">Closed</Chip>}
                   </p>
                   <p className="text-xs text-fg-subtle">
-                    {formatCount(c._count.members)} member{c._count.members !== 1 ? "s" : ""}
+                    {formatCount(c.memberCount)} member{c.memberCount !== 1 ? "s" : ""}
                   </p>
                 </div>
-                {c._count.reports > 0 && (
+                {c.pendingReports > 0 && (
                   <Chip tone="danger">
-                    <Flag /> {c._count.reports}
+                    <Flag /> {c.pendingReports}
                   </Chip>
                 )}
                 <ChevronRight className="size-5 shrink-0 text-fg-subtle" />

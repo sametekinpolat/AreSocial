@@ -1,7 +1,7 @@
 import { notFound, redirect } from "next/navigation";
 import { auth } from "@/auth";
-import { prisma } from "@/lib/prisma";
 import { RulesSettingsClient } from "@/components/communities/rules-settings-client";
+import { getRulesSettings } from "@/lib/services/communities";
 
 export const dynamic = "force-dynamic";
 
@@ -17,35 +17,11 @@ export default async function CommunitySettingsPage({
   const session = await auth();
   if (!session?.user?.id) redirect("/login");
 
-  const community = await prisma.community.findUnique({
-    where: { name },
-    select: { id: true, name: true },
-  });
+  const result = await getRulesSettings(session.user.id, name);
+  if (!result.ok) {
+    if (result.code === "NOT_FOUND") notFound();
+    redirect(`/communities/${name}`);
+  }
 
-  if (!community) notFound();
-
-  const mod = await prisma.communityModerator.findUnique({
-    where: {
-      userId_communityId: {
-        userId: session.user.id,
-        communityId: community.id,
-      },
-    },
-    select: { canManageSettings: true },
-  });
-
-  if (!mod?.canManageSettings) redirect(`/communities/${name}`);
-
-  const rules = await prisma.communityRule.findMany({
-    where: { communityId: community.id },
-    orderBy: { displayOrder: "asc" },
-    select: { id: true, title: true, description: true, displayOrder: true },
-  });
-
-  return (
-    <RulesSettingsClient
-      community={{ id: community.id, name: community.name }}
-      rules={rules}
-    />
-  );
+  return <RulesSettingsClient community={result.data.community} rules={result.data.rules} />;
 }

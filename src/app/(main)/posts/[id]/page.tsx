@@ -1,7 +1,6 @@
 import { notFound, redirect } from "next/navigation";
-import { prisma } from "@/lib/prisma";
-import { PostStatus } from "@/generated/prisma/client";
-import { slugify } from "@/lib/utils";
+import { postPath } from "@/lib/utils";
+import { getPostLocation } from "@/lib/services/posts";
 
 type Params = Promise<{ id: string }>;
 
@@ -12,17 +11,8 @@ type Params = Promise<{ id: string }>;
 export default async function PostRedirectPage({ params }: { params: Params }) {
   const { id } = await params;
 
-  const post = await prisma.post.findUnique({
-    where: { id, isDeleted: false, status: PostStatus.PUBLISHED },
-    select: {
-      title: true,
-      community: { select: { name: true } },
-    },
-  });
-
+  const post = await getPostLocation(id);
   if (!post) notFound();
 
-  redirect(
-    `/communities/${post.community.name}/comments/${id}/${slugify(post.title)}`
-  );
+  redirect(postPath(post.community.name, post.id, post.title));
 }
