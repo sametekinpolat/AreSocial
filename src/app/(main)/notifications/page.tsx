@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 import { auth } from "@/auth";
 import { getNotificationsAction } from "@/actions/notifications";
-import { NotificationsClient } from "@/components/notifications-client";
+import { NotificationsClient } from "@/components/notifications/notifications-client";
 
 export const dynamic = "force-dynamic";
 
