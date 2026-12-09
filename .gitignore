@@ -46,3 +46,10 @@ next-env.d.ts
 graphify-out/cache/
 .graphify*
 cost.json
+
+# Claude Code (personal)
+.claude/settings.local.json
+.claude/*.graphify-bak
+
+# graphify local snapshots
+graphify-out/20*/

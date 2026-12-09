@@ -1,0 +1,379 @@
+"use client";
+
+import { startTransition, useState, useTransition } from "react";
+import Link from "next/link";
+import { useSession } from "next-auth/react";
+import { CalendarDays, Check, Ellipsis, MessageCircle, PenLine, Pin, Share2, X } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Avatar } from "@/components/ui/avatar";
+import { Chip } from "@/components/ui/chip";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { RelativeTime } from "@/components/ui/relative-time";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { CommunityAvatar } from "@/components/community/community-avatar";
+import { CommunityTheme } from "@/components/community/community-theme";
+import { MarkdownContent } from "@/components/markdown-content";
+import { VoteControl, useOptimisticVote } from "@/components/post/vote-control";
+import { EventTicket } from "@/components/post/event-ticket";
+import { deletePostAction, updatePostAction, votePostAction } from "@/actions/posts";
+import { rsvpEventAction } from "@/actions/events";
+import { slugify } from "@/lib/utils";
+import { formatCount } from "@/lib/format";
+
+export type PostEventInfo = {
+  id: string;
+  startTime: string;
+  endTime: string;
+  participantCount: number;
+  isParticipating: boolean;
+};
+
+export type PostCardData = {
+  id: string;
+  title: string;
+  body: string | null;
+  createdAt: string;
+  upvotes: number;
+  downvotes: number;
+  myVote: 1 | -1 | null;
+  commentCount: number;
+  communityName: string;
+  authorHandle: string;
+  authorId: string;
+  isPinned?: boolean;
+  flair?: { name: string; colorHex: string | null } | null;
+  event: PostEventInfo | null;
+};
+
+/**
+ * Post card used by every feed.
+ *
+ * - `context="feed"`: header shows the community (home feed, profile…).
+ * - `context="community"`: we're already inside the community, so the header
+ *   shows the author instead.
+ *
+ * Logged-out users: if `onGuestAction` is given, voting/RSVP calls it (e.g. to
+ * show a sign-in prompt); otherwise those controls are disabled.
+ */
+export function PostCard({
+  post,
+  context = "feed",
+  index = 0,
+  onGuestAction,
+}: {
+  post: PostCardData;
+  context?: "feed" | "community";
+  index?: number;
+  onGuestAction?: () => void;
+}) {
+  const { data: session } = useSession();
+  const isLoggedIn = !!session?.user;
+  const isOwner = session?.user?.id === post.authorId;
+  const [isRsvping, startRsvpTransition] = useTransition();
+  const [eventState, setEventState] = useState(post.event);
+  const [isEditing, setIsEditing] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [draftTitle, setDraftTitle] = useState(post.title);
+  const [draftBody, setDraftBody] = useState(post.body ?? "");
+  const [copied, setCopied] = useState(false);
+
+  const { score, myVote, vote, isPending: isVoting } = useOptimisticVote({
+    upvotes: post.upvotes,
+    downvotes: post.downvotes,
+    myVote: post.myVote,
+    send: (value) => votePostAction(post.id, value),
+  });
+
+  const postUrl = `/communities/${post.communityName}/comments/${post.id}/${slugify(post.title)}`;
+  const guestCanTrigger = !isLoggedIn && !!onGuestAction;
+
+  function handleVote(value: 1 | -1) {
+    if (!isLoggedIn) {
+      onGuestAction?.();
+      return;
+    }
+    vote(value);
+  }
+
+  function handleRsvp() {
+    if (!isLoggedIn) {
+      onGuestAction?.();
+      return;
+    }
+    if (!eventState) return;
+    const prev = eventState;
+    setEventState({
+      ...eventState,
+      isParticipating: !eventState.isParticipating,
+      participantCount: eventState.isParticipating
+        ? eventState.participantCount - 1
+        : eventState.participantCount + 1,
+    });
+    startRsvpTransition(async () => {
+      const result = await rsvpEventAction(eventState.id, post.communityName);
+      if (result.error) setEventState(prev);
+    });
+  }
+
+  async function handleShare() {
+    const url = new URL(postUrl, window.location.origin).toString();
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: post.title, url });
+        return;
+      }
+      await navigator.clipboard.writeText(url);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1600);
+    } catch {
+      // user cancelled the share sheet — nothing to do
+    }
+  }
+
+  function handleEditSubmit() {
+    const formData = new FormData();
+    formData.set("postId", post.id);
+    formData.set("title", draftTitle);
+    formData.set("body", draftBody);
+
+    setIsSaving(true);
+    setActionError(null);
+
+    startTransition(async () => {
+      const result = await updatePostAction(formData);
+      setIsSaving(false);
+      if (result.error) {
+        setActionError(result.error);
+        return;
+      }
+      setIsEditing(false);
+    });
+  }
+
+  function handleDelete() {
+    const formData = new FormData();
+    formData.set("postId", post.id);
+
+    setIsDeleting(true);
+    setActionError(null);
+
+    startTransition(async () => {
+      const result = await deletePostAction(formData);
+      setIsDeleting(false);
+      if (result.error) setActionError(result.error);
+    });
+  }
+
+  return (
+    <CommunityTheme
+      as="article"
+      name={post.communityName}
+      id={`post-${post.id}`}
+      className="group relative animate-rise overflow-hidden rounded-card border border-line bg-surface shadow-card transition-[border-color,box-shadow] duration-200 hover:border-tint-line data-[pinned=true]:border-tint-line data-[pinned=true]:bg-tint-softer"
+      data-pinned={post.isPinned ? "true" : undefined}
+      style={{ animationDelay: `${Math.min(index, 8) * 40}ms` }}
+    >
+      {/* community colour edge */}
+      <span aria-hidden className="absolute inset-y-0 left-0 w-1 bg-tint opacity-80" />
+
+      <div className="flex flex-col gap-3 p-4 pl-5 sm:p-5 sm:pl-6">
+        {/* Meta row */}
+        <div className="flex items-center gap-2.5">
+          {context === "feed" ? (
+            <>
+              <Link href={`/communities/${post.communityName}`} className="shrink-0">
+                <CommunityAvatar name={post.communityName} size="md" />
+              </Link>
+              <div className="min-w-0 flex-1 leading-tight">
+                <Link
+                  href={`/communities/${post.communityName}`}
+                  className="block truncate text-sm font-bold hover:text-tint-text"
+                >
+                  c/{post.communityName}
+                </Link>
+                <p className="truncate text-xs text-fg-muted">
+                  <Link href={`/u/${post.authorHandle}`} className="hover:text-fg">
+                    u/{post.authorHandle}
+                  </Link>
+                  <span className="mx-1.5 text-fg-subtle">•</span>
+                  <RelativeTime date={post.createdAt} />
+                </p>
+              </div>
+            </>
+          ) : (
+            <>
+              <Link href={`/u/${post.authorHandle}`} className="shrink-0">
+                <Avatar name={post.authorHandle} size="md" />
+              </Link>
+              <div className="min-w-0 flex-1 leading-tight">
+                <Link
+                  href={`/u/${post.authorHandle}`}
+                  className="block truncate text-sm font-bold hover:text-tint-text"
+                >
+                  u/{post.authorHandle}
+                </Link>
+                <p className="truncate text-xs text-fg-muted">
+                  <RelativeTime date={post.createdAt} suffix />
+                </p>
+              </div>
+            </>
+          )}
+
+          <div className="flex shrink-0 items-center gap-1.5">
+            {post.isPinned && (
+              <Chip tone="tint">
+                <Pin /> Pinned
+              </Chip>
+            )}
+            {eventState && (
+              <Chip tone="event">
+                <CalendarDays /> Event
+              </Chip>
+            )}
+          </div>
+
+          {isOwner && !isEditing && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="ghost" size="icon-sm" aria-label="Post options" className="-mr-2">
+                  <Ellipsis className="size-5" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem
+                  onClick={() => {
+                    setActionError(null);
+                    setIsEditing(true);
+                  }}
+                >
+                  <PenLine /> Edit post
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem variant="destructive" onClick={handleDelete} disabled={isDeleting}>
+                  <X /> {isDeleting ? "Deleting…" : "Delete post"}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+        </div>
+
+        {/* Flair */}
+        {post.flair && !isEditing && (
+          <div>
+            <Chip color={post.flair.colorHex} tone="tint">
+              {post.flair.name}
+            </Chip>
+          </div>
+        )}
+
+        {/* Title / body or edit form */}
+        {isEditing ? (
+          <div className="space-y-2">
+            <Input
+              value={draftTitle}
+              onChange={(e) => setDraftTitle(e.target.value)}
+              maxLength={120}
+              aria-label="Title"
+            />
+            <Textarea
+              value={draftBody}
+              onChange={(e) => setDraftBody(e.target.value)}
+              maxLength={2000}
+              rows={4}
+              aria-label="Body"
+            />
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                size="sm"
+                onClick={handleEditSubmit}
+                disabled={isSaving || draftTitle.trim().length < 3}
+              >
+                {isSaving ? "Saving…" : "Save"}
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setDraftTitle(post.title);
+                  setDraftBody(post.body ?? "");
+                  setActionError(null);
+                  setIsEditing(false);
+                }}
+                disabled={isSaving}
+              >
+                Cancel
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <Link href={postUrl} className="block space-y-1.5">
+            <h3 className="text-[1.2rem] font-semibold leading-snug text-fg [text-wrap:pretty]">
+              {post.title}
+            </h3>
+            {post.body && (
+              <MarkdownContent
+                preview
+                content={post.body}
+                className="line-clamp-3 text-[15px] leading-relaxed text-fg-muted"
+              />
+            )}
+          </Link>
+        )}
+
+        {eventState && (
+          <EventTicket
+            startTime={eventState.startTime}
+            endTime={eventState.endTime}
+            participantCount={eventState.participantCount}
+            isParticipating={eventState.isParticipating}
+            onRsvp={isLoggedIn || guestCanTrigger ? handleRsvp : undefined}
+            disabled={isRsvping}
+          />
+        )}
+
+        {actionError && (
+          <p role="alert" className="rounded-control bg-danger-soft px-3 py-2 text-sm font-medium text-danger">
+            {actionError}
+          </p>
+        )}
+
+        {/* Action bar */}
+        <div className="-mx-1 flex items-center gap-2 pt-0.5">
+          <VoteControl
+            score={score}
+            myVote={myVote}
+            onVote={handleVote}
+            disabled={isVoting || (!isLoggedIn && !guestCanTrigger)}
+          />
+          <Link
+            href={postUrl}
+            className="flex h-10 items-center gap-2 rounded-chip bg-surface-2 px-4 text-sm font-semibold text-fg-muted transition-colors hover:bg-tint-soft hover:text-tint-text"
+          >
+            <MessageCircle className="size-[18px]" />
+            <span className="tabular-nums">{formatCount(post.commentCount)}</span>
+            <span className="sr-only">comments</span>
+          </Link>
+          <button
+            type="button"
+            onClick={handleShare}
+            className="ml-auto flex h-10 items-center gap-2 rounded-chip px-3 text-sm font-semibold text-fg-muted transition-colors hover:bg-surface-2 hover:text-fg"
+          >
+            {copied ? <Check className="size-[18px] text-success" /> : <Share2 className="size-[18px]" />}
+            <span className="hidden sm:inline">{copied ? "Copied" : "Share"}</span>
+          </button>
+        </div>
+      </div>
+    </CommunityTheme>
+  );
+}

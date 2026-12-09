@@ -170,7 +170,7 @@ export default function RegisterPage() {
                 id="email"
                 name="email"
                 type="email"
-                placeholder="student@istanbularel.edu"
+                placeholder="you@example.com"
                 required
                 disabled={isPending}
               />

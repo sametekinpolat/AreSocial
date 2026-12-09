@@ -4,64 +4,96 @@ import { Slot } from "radix-ui"
 
 import { cn } from "@/lib/utils"
 
+/**
+ * AreSocial button.
+ * - Pill shaped, with a tactile "press" shadow on filled variants.
+ * - `primary` follows the current tint, so inside a community scope it
+ *   automatically uses that community's colour.
+ * - Legacy shadcn variant names (default/secondary/destructive) are kept
+ *   as aliases so unmigrated pages keep working.
+ */
 const buttonVariants = cva(
-  "group/button inline-flex shrink-0 items-center justify-center rounded-lg border border-transparent bg-clip-padding text-sm font-medium whitespace-nowrap transition-all outline-none select-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 active:not-aria-[haspopup]:translate-y-px disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+  [
+    "relative inline-flex shrink-0 select-none items-center justify-center gap-2 whitespace-nowrap rounded-chip font-semibold",
+    "transition-[background-color,color,box-shadow,transform] duration-150 ease-out-soft",
+    "outline-none focus-visible:ring-[3px] focus-visible:ring-ring",
+    "disabled:pointer-events-none disabled:opacity-45",
+    "active:translate-y-px",
+    "[&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-[1.15em]",
+  ],
   {
     variants: {
       variant: {
-        default: "bg-primary text-primary-foreground [a]:hover:bg-primary/80",
+        primary:
+          "bg-tint text-tint-fg shadow-press hover:brightness-105 active:shadow-none",
+        accent:
+          "bg-accent-fill text-accent-fill-fg shadow-press hover:brightness-110 active:shadow-none",
+        event:
+          "bg-event text-event-fg shadow-press hover:brightness-95 active:shadow-none",
+        soft: "bg-tint-soft text-tint-text hover:bg-[color-mix(in_oklab,var(--tint)_22%,var(--surface))]",
         outline:
-          "border-border bg-background hover:bg-muted hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground dark:border-input dark:bg-input/30 dark:hover:bg-input/50",
-        secondary:
-          "bg-secondary text-secondary-foreground hover:bg-secondary/80 aria-expanded:bg-secondary aria-expanded:text-secondary-foreground",
+          "border border-line-strong bg-surface text-fg hover:border-tint-line hover:bg-tint-softer",
         ghost:
-          "hover:bg-muted hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground dark:hover:bg-muted/50",
+          "text-fg-muted hover:bg-surface-2 hover:text-fg aria-expanded:bg-surface-2 aria-expanded:text-fg",
+        danger:
+          "bg-danger-soft text-danger hover:bg-danger-fill hover:text-white",
+        link: "h-auto rounded-none px-0 text-tint-text underline-offset-4 hover:underline active:translate-y-0",
+
+        // legacy aliases
+        default:
+          "bg-tint text-tint-fg shadow-press hover:brightness-105 active:shadow-none",
+        secondary:
+          "bg-tint-soft text-tint-text hover:bg-[color-mix(in_oklab,var(--tint)_22%,var(--surface))]",
         destructive:
-          "bg-destructive/10 text-destructive hover:bg-destructive/20 focus-visible:border-destructive/40 focus-visible:ring-destructive/20 dark:bg-destructive/20 dark:hover:bg-destructive/30 dark:focus-visible:ring-destructive/40",
-        link: "text-primary underline-offset-4 hover:underline",
+          "bg-danger-soft text-danger hover:bg-danger-fill hover:text-white",
       },
       size: {
-        default:
-          "h-8 gap-1.5 px-2.5 has-data-[icon=inline-end]:pe-2 has-data-[icon=inline-start]:ps-2",
-        xs: "h-6 gap-1 rounded-[min(var(--radius-md),10px)] px-2 text-xs in-data-[slot=button-group]:rounded-lg has-data-[icon=inline-end]:pe-1.5 has-data-[icon=inline-start]:ps-1.5 [&_svg:not([class*='size-'])]:size-3",
-        sm: "h-7 gap-1 rounded-[min(var(--radius-md),12px)] px-2.5 text-[0.8rem] in-data-[slot=button-group]:rounded-lg has-data-[icon=inline-end]:pe-1.5 has-data-[icon=inline-start]:ps-1.5 [&_svg:not([class*='size-'])]:size-3.5",
-        lg: "h-9 gap-1.5 px-2.5 has-data-[icon=inline-end]:pe-3 has-data-[icon=inline-start]:ps-3",
-        icon: "size-8",
-        "icon-xs":
-          "size-6 rounded-[min(var(--radius-md),10px)] in-data-[slot=button-group]:rounded-lg [&_svg:not([class*='size-'])]:size-3",
-        "icon-sm":
-          "size-7 rounded-[min(var(--radius-md),12px)] in-data-[slot=button-group]:rounded-lg",
-        "icon-lg": "size-9",
+        xs: "h-7 px-2.5 text-xs",
+        sm: "h-9 px-3.5 text-sm",
+        md: "h-11 px-5 text-[15px]",
+        lg: "h-13 px-6 text-base",
+        icon: "size-11",
+        "icon-sm": "size-9",
+        "icon-xs": "size-7",
+        "icon-lg": "size-13",
+        // legacy alias
+        default: "h-11 px-5 text-[15px]",
+      },
+      block: {
+        true: "w-full",
       },
     },
     defaultVariants: {
-      variant: "default",
-      size: "default",
+      variant: "primary",
+      size: "md",
     },
   }
 )
 
-function Button({
-  className,
-  variant = "default",
-  size = "default",
-  asChild = false,
-  ...props
-}: React.ComponentProps<"button"> &
+type ButtonProps = React.ComponentProps<"button"> &
   VariantProps<typeof buttonVariants> & {
     asChild?: boolean
-  }) {
+  }
+
+function Button({
+  className,
+  variant,
+  size,
+  block,
+  asChild = false,
+  ...props
+}: ButtonProps) {
   const Comp = asChild ? Slot.Root : "button"
 
   return (
     <Comp
       data-slot="button"
-      data-variant={variant}
-      data-size={size}
-      className={cn(buttonVariants({ variant, size, className }))}
+      data-variant={variant ?? "primary"}
+      className={cn(buttonVariants({ variant, size, block }), className)}
       {...props}
     />
   )
 }
 
 export { Button, buttonVariants }
+export type { ButtonProps }

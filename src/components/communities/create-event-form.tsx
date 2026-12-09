@@ -2,6 +2,8 @@
 
 import { useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
+import { fieldClassName } from "@/components/ui/input";
+import { cn } from "@/lib/utils";
 import { createEventAction } from "@/actions/events";
 
 type CreateEventFormProps = {
@@ -14,8 +16,7 @@ export function CreateEventForm({ communityId, communityName, onSuccess }: Creat
   const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
 
-  const inputClass =
-    "w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50";
+  const inputClass = cn(fieldClassName, "min-h-11 py-2.5 text-[15px]");
 
   function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -39,7 +40,7 @@ export function CreateEventForm({ communityId, communityName, onSuccess }: Creat
   return (
     <form onSubmit={handleSubmit} className="flex flex-col gap-3">
       <div>
-        <label htmlFor="event-title" className="block text-xs font-medium mb-1">
+        <label htmlFor="event-title" className="mb-1.5 block text-sm font-semibold">
           Title
         </label>
         <input
@@ -55,7 +56,7 @@ export function CreateEventForm({ communityId, communityName, onSuccess }: Creat
       </div>
 
       <div>
-        <label htmlFor="event-description" className="block text-xs font-medium mb-1">
+        <label htmlFor="event-description" className="mb-1.5 block text-sm font-semibold">
           Description (optional)
         </label>
         <textarea
@@ -69,9 +70,9 @@ export function CreateEventForm({ communityId, communityName, onSuccess }: Creat
         />
       </div>
 
-      <div className="grid grid-cols-2 gap-2">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <div>
-          <label htmlFor="event-start" className="block text-xs font-medium mb-1">
+          <label htmlFor="event-start" className="mb-1.5 block text-sm font-semibold">
             Start time
           </label>
           <input
@@ -84,7 +85,7 @@ export function CreateEventForm({ communityId, communityName, onSuccess }: Creat
           />
         </div>
         <div>
-          <label htmlFor="event-end" className="block text-xs font-medium mb-1">
+          <label htmlFor="event-end" className="mb-1.5 block text-sm font-semibold">
             End time
           </label>
           <input
@@ -98,7 +99,7 @@ export function CreateEventForm({ communityId, communityName, onSuccess }: Creat
         </div>
       </div>
 
-      {error && <p className="text-xs text-destructive">{error}</p>}
+      {error && <p role="alert" className="rounded-control bg-danger-soft px-3 py-2 text-sm font-medium text-danger">{error}</p>}
 
       <Button type="submit" disabled={isPending} size="sm" className="w-full">
         {isPending ? "Creating…" : "Create Event"}
