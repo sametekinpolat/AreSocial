@@ -1,8 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { Bell, CalendarDays, Users, Heart, MessageCircle, Plus, Search, Shield, Sparkles } from "lucide-react";
+import { Bell, CalendarDays, Users, Heart, MessageCircle, Plus, Search, Settings, Shield, Sparkles } from "lucide-react";
 import { ModPreview } from "./mod-preview";
+import { SettingsPreview } from "./settings-preview";
 import { CommunitiesPreview, FeedbackPreview, NotificationsPreview, PostPreview, ProfilePreview } from "./pages-preview";
 import { AppShell } from "@/components/app-shell";
 import { HomePageClient } from "@/components/home-page-client";
@@ -44,7 +45,7 @@ const PALETTE = [
 ] as const;
 
 export function StyleguideClient({ posts }: { posts: Posts }) {
-  const [tab, setTab] = useState<"feed" | "kit" | "community" | "mod" | "communities" | "profile" | "post" | "notifications" | "feedback">("kit");
+  const [tab, setTab] = useState<"feed" | "kit" | "community" | "mod" | "communities" | "profile" | "settings" | "post" | "notifications" | "feedback">("kit");
   const [vote, setVote] = useState<VoteValue | null>(null);
   const [community, setCommunity] = useState<string>(COMMUNITY_SWATCHES[2]);
 
@@ -65,6 +66,7 @@ export function StyleguideClient({ posts }: { posts: Posts }) {
             { value: "mod", label: "Mod tools", icon: Shield },
             { value: "communities", label: "Communities", icon: Users },
             { value: "profile", label: "Profile", icon: Heart },
+            { value: "settings", label: "Settings", icon: Settings },
             { value: "post", label: "Post page", icon: MessageCircle },
             { value: "notifications", label: "Notifications", icon: Bell },
             { value: "feedback", label: "Feedback", icon: Sparkles },
@@ -80,6 +82,8 @@ export function StyleguideClient({ posts }: { posts: Posts }) {
         <PostPreview post={posts[0]} />
       ) : tab === "communities" ? (
         <CommunitiesPreview />
+      ) : tab === "settings" ? (
+        <SettingsPreview />
       ) : tab === "profile" ? (
         <ProfilePreview posts={posts} />
       ) : tab === "mod" ? (

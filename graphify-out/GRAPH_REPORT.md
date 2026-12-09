@@ -1,28 +1,28 @@
 # Graph Report - arel_social  (2026-12-10)
 
 ## Corpus Check
-- 177 files · ~91,554 words
+- 197 files · ~96,304 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 5 file(s) not represented in the graph (top: (none) 2, .toml 1, .prisma 1)
 
 ## Summary
-- 1150 nodes · 3968 edges · 44 communities (38 shown, 6 thin omitted)
+- 1246 nodes · 4373 edges · 61 communities (55 shown, 6 thin omitted)
 - Extraction: 99% EXTRACTED · 1% INFERRED · 0% AMBIGUOUS · INFERRED: 27 edges (avg confidence: 0.86)
 - Token cost: 238,014 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `c27d1a24`
+- Built from commit: `13c5e05e`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
 ## Community Hubs (Navigation)
-- auth
-- services/moderation.ts
+- toActionState
+- prisma.ts
 - [slug]/page.tsx
-- actions/moderation.ts
+- governance-tab.tsx
 - Moderation Panel Spec (TASK.md)
-- NotificationsClient
-- posts-tab.tsx
+- services/settings.ts
+- post-card.tsx
 - Runtime Dependencies
 - actions/auth.ts
 - Dev Dependencies
@@ -31,13 +31,13 @@
 - TypeScript Config
 - ER: Content & Interactions
 - CI Workflow
-- Chip
+- user-profile-client.tsx
 - ER: Communities & Moderation
 - seed.ts
 - ER: Auth & User Profiles
 - ESLint Config
 - NPM Scripts
-- zod
+- account-settings.tsx
 - package.json
 - services/posts.ts
 - PostCSS Config
@@ -45,44 +45,61 @@
 - NextAuth Route Handler
 - pages-preview.tsx
 - community-page-client.tsx
+- styleguide-client.tsx
 - panel.tsx
 - services/communities.ts
 - toast.tsx
-- services/comments.ts
+- auth
 - notifications-client.tsx
 - Button
+- cn
 - restrictions-tab.tsx
 - AGENTS.md
-- cn
+- app-shell.tsx
+- post-page-client.tsx
 - fail
+- utils.ts
+- create-event-form.tsx
+- next
 - src/auth.ts
+- profile-settings.tsx
+- chip.tsx
 - repository
+- RulesEditor
+- loadSettings
+- Input
 - next.config.ts
+- AuthShell
+- community-card.tsx
+- actions/events.ts
 - overrides
+- settings-shell.tsx
+- event-ticket.tsx
+- preferences-settings.tsx
 
 ## God Nodes (most connected - your core abstractions)
 1. `cn()` - 139 edges
-2. `Button()` - 84 edges
-3. `react` - 76 edges
-4. `auth` - 56 edges
-5. `lucide-react` - 49 edges
-6. `next` - 46 edges
-7. `fail()` - 42 edges
-8. `PostCard()` - 40 edges
-9. `Chip()` - 40 edges
-10. `ok()` - 40 edges
+2. `Button()` - 92 edges
+3. `react` - 83 edges
+4. `auth` - 62 edges
+5. `lucide-react` - 56 edges
+6. `next` - 53 edges
+7. `Chip()` - 47 edges
+8. `ok()` - 47 edges
+9. `fail()` - 46 edges
+10. `guard()` - 45 edges
 
 ## Surprising Connections (you probably didn't know these)
-- `dismiss()` --calls--> `dismissReportAction()`  [EXTRACTED]
-  src/components/moderation/reports-tab.tsx → src/actions/moderation.ts
-- `confirmResolve()` --calls--> `resolveReportWithActionAction()`  [EXTRACTED]
-  src/components/moderation/reports-tab.tsx → src/actions/moderation.ts
-- `handleRemove()` --calls--> `removePostAction()`  [EXTRACTED]
-  src/components/moderation/posts-tab.tsx → src/actions/moderation.ts
-- `handleRemove()` --calls--> `removeCommentAction()`  [EXTRACTED]
-  src/components/moderation/comments-tab.tsx → src/actions/moderation.ts
-- `handlePin()` --calls--> `pinPostAction()`  [EXTRACTED]
-  src/components/moderation/posts-tab.tsx → src/actions/moderation.ts
+- `handleSubmit()` --calls--> `loginAction()`  [EXTRACTED]
+  src/components/auth/login-form.tsx → src/actions/auth.ts
+- `CardAction()` --calls--> `cn()`  [EXTRACTED]
+  src/components/ui/card.tsx → src/lib/utils.ts
+- `SheetFooter()` --calls--> `cn()`  [EXTRACTED]
+  src/components/ui/sheet.tsx → src/lib/utils.ts
+- `SheetDescription()` --calls--> `cn()`  [EXTRACTED]
+  src/components/ui/sheet.tsx → src/lib/utils.ts
+- `LoginForm()` --calls--> `loginAction()`  [EXTRACTED]
+  src/components/auth/login-form.tsx → src/actions/auth.ts
 
 ## Import Cycles
 - None detected.
@@ -97,43 +114,43 @@
 - **Community membership and governance** — docs_database_er_diagram_communities___moderation_communities, docs_database_er_diagram_communities___moderation_community_members, docs_database_er_diagram_communities___moderation_community_invites, docs_database_er_diagram_communities___moderation_community_rules [INFERRED 0.85]
 - **Community moderation tables** — docs_database_er_diagram_communities___moderation_community_moderators, docs_database_er_diagram_communities___moderation_community_restrictions, docs_database_er_diagram_communities___moderation_mod_logs, docs_database_er_diagram_communities___moderation_reports [INFERRED 0.85]
 
-## Communities (44 total, 6 thin omitted)
+## Communities (61 total, 6 thin omitted)
 
-### Community 0 - "auth"
-Cohesion: 0.14
-Nodes (26): CommentActionResult, createCommentAction(), deleteCommentAction(), editCommentAction(), refreshPost(), reportCommentAction(), saveCommentAction(), voteCommentAction() (+18 more)
+### Community 0 - "toActionState"
+Cohesion: 0.11
+Nodes (29): createPostAction(), CreatePostState, deletePostAction(), PostActionResult, updatePostAction(), votePostAction(), cancelEmailChangeAction(), changePasswordAction() (+21 more)
 
-### Community 1 - "services/moderation.ts"
-Cohesion: 0.10
-Nodes (21): CommunityModerationPage(), dynamic, Params, handleSubmit(), getModerationContext(), ModerationContext, prisma, AssignedModerator (+13 more)
+### Community 1 - "prisma.ts"
+Cohesion: 0.18
+Nodes (11): CommunityModerationPage(), dynamic, Params, getModerationContext(), ModerationContext, adapter, globalForPrisma, pool (+3 more)
 
 ### Community 2 - "[slug]/page.tsx"
 Cohesion: 0.16
 Nodes (16): dynamic, findPost, generateMetadata(), Params, PostPage(), dynamic, Params, UserProfilePage() (+8 more)
 
-### Community 3 - "actions/moderation.ts"
-Cohesion: 0.17
-Nodes (31): assignModeratorAction(), banUserAction(), closeCommunityAction(), currentUserId(), deleteCommunityAction(), deleteRuleAction(), dismissReportAction(), ModerationResult (+23 more)
+### Community 3 - "governance-tab.tsx"
+Cohesion: 0.08
+Nodes (47): sendInviteAction(), assignModeratorAction(), banUserAction(), closeCommunityAction(), currentUserId(), deleteCommunityAction(), dismissReportAction(), muteUserAction() (+39 more)
 
 ### Community 4 - "Moderation Panel Spec (TASK.md)"
 Cohesion: 0.08
 Nodes (36): Shared server-side authorization helpers, Backend moderation server actions / route handlers, canManagePosts permission flag, canManageSettings permission flag, canRestrictUsers permission flag, Comment model, Comment Moderation (Epic 5), Community model (+28 more)
 
-### Community 5 - "NotificationsClient"
-Cohesion: 0.23
-Nodes (14): getNotificationsAction(), markAllReadAction(), markReadAction(), dynamic, NotificationsPage(), matches(), NotificationsClient(), markAllRead() (+6 more)
+### Community 5 - "services/settings.ts"
+Cohesion: 0.11
+Nodes (26): updateThemeAction(), MainLayout(), dynamic, HomePage(), HomePageClient(), UpcomingEvents(), ThemePreferenceSync(), deliver() (+18 more)
 
-### Community 6 - "posts-tab.tsx"
-Cohesion: 0.18
-Nodes (19): Comment, CommentsTab(), handleRemove(), CommentsTabProps, NoPermission(), UserAvatar(), Filter, isRemoved() (+11 more)
+### Community 6 - "post-card.tsx"
+Cohesion: 0.15
+Nodes (18): CommentComposer(), CommentBody(), CommentItem(), CommentThread(), Ctx, MAX_INDENT, ThreadContext, useThread() (+10 more)
 
 ### Community 7 - "Runtime Dependencies"
-Cohesion: 0.07
-Nodes (28): dependencies, class-variance-authority@^0.7.1, clsx@^2.1.1, ioredis@^5.10.1, lucide-react@^1.7.0, next@^16.5.1, nodemailer@^10.6.5, @prisma/client@^7.6.0 (+20 more)
+Cohesion: 0.06
+Nodes (31): dependencies, class-variance-authority@^0.7.1, ioredis@^5.10.1, lucide-react@^1.7.0, next@^16.5.1, next-auth@5.0.0-beta.32, next-themes@^0.4.6, nodemailer@^10.6.5 (+23 more)
 
 ### Community 8 - "actions/auth.ts"
-Cohesion: 0.07
-Nodes (44): checkUsernameAvailability(), completeOnboardingAction(), getIp(), loginAction(), loginWithGithub(), logoutAction(), registerAction(), resendVerificationEmailAction() (+36 more)
+Cohesion: 0.10
+Nodes (34): checkUsernameAvailability(), completeOnboardingAction(), getIp(), loginAction(), loginWithGithub(), logoutAction(), registerAction(), signIn (+26 more)
 
 ### Community 9 - "Dev Dependencies"
 Cohesion: 0.09
@@ -159,9 +176,9 @@ Nodes (17): comment_edit_history, comment_votes, comments, communities, communit
 Cohesion: 0.08
 Nodes (23): concurrency, cancel-in-progress, group, DATABASE_URL, jobs, test-and-lint, name, on (+15 more)
 
-### Community 15 - "Chip"
-Cohesion: 0.29
-Nodes (9): dynamic, GlobalModerationPage(), Chip(), ChipProps, chipVariants, EmptyState(), getPlatformModerationOverview(), isGlobalModerator() (+1 more)
+### Community 15 - "user-profile-client.tsx"
+Cohesion: 0.21
+Nodes (15): dynamic, GlobalModerationPage(), Chip(), EmptyState(), SplitBar(), KarmaPanel(), ModeratesPanel(), ProfileComment (+7 more)
 
 ### Community 16 - "ER: Communities & Moderation"
 Cohesion: 0.30
@@ -183,93 +200,161 @@ Nodes (5): eslintConfig, eslint@^9, eslint-config-next@^16.5.1, eslint, eslint-c
 Cohesion: 0.33
 Nodes (6): scripts, build, dev, lint, start, test
 
-### Community 21 - "zod"
-Cohesion: 0.22
-Nodes (7): zod@^4.3.6, zod, AddRuleSchema, COMMUNITY_LIMITS, CreateCommunitySchema, InviteUserSchema, CreateEventSchema
+### Community 21 - "account-settings.tsx"
+Cohesion: 0.14
+Nodes (25): setPasswordAction(), SetPasswordPage(), handleSubmit(), LEVELS, PasswordInput(), PasswordStrengthMeter(), TEXT_TONE, AccountSettings() (+17 more)
 
 ### Community 22 - "package.json"
-Cohesion: 0.11
-Nodes (18): author, bugs, url, @auth/prisma-adapter@^2.11.1, shadcn@^4.1.1, description, homepage, keywords (+10 more)
+Cohesion: 0.10
+Nodes (20): author, bugs, url, @auth/prisma-adapter@^2.11.1, clsx@^2.1.1, react-dom@^19.3.1, description, homepage (+12 more)
 
 ### Community 23 - "services/posts.ts"
 Cohesion: 0.08
-Nodes (29): CommunityPage(), dynamic, Params, SearchParams, Params, PostRedirectPage(), adapter, globalForPrisma (+21 more)
+Nodes (30): CommunityPage(), dynamic, Params, SearchParams, findPostCards(), NO_USER, postCardInclude(), PostCardRow (+22 more)
 
 ### Community 27 - "pages-preview.tsx"
-Cohesion: 0.07
-Nodes (49): ModPreview(), u(), buildMockPosts(), metadata, StyleguidePage(), COMMUNITIES, CommunitiesPreview(), FeedbackPreview() (+41 more)
+Cohesion: 0.15
+Nodes (27): COMMUNITIES, NotificationsPreview(), ago(), n(), PostPreview(), ago(), c(), SKELETONS (+19 more)
 
 ### Community 28 - "community-page-client.tsx"
-Cohesion: 0.05
-Nodes (82): joinCommunityAction(), leaveCommunityAction(), rsvpEventAction(), AuthPrompt(), BrandPanel(), SHOWCASE, AboutColumn(), CommunityEvent (+74 more)
+Cohesion: 0.08
+Nodes (29): CommunityComposer(), CommunityEvent, CommunityInfo, CommunityPageClient(), CommunityPageClientProps, CommunityPost, ComposerHandle, Moderator (+21 more)
+
+### Community 29 - "styleguide-client.tsx"
+Cohesion: 0.13
+Nodes (23): buildMockPosts(), metadata, StyleguidePage(), CommunitiesPreview(), FeedbackPreview(), ProfilePreview(), PALETTE, Posts (+15 more)
 
 ### Community 30 - "panel.tsx"
-Cohesion: 0.11
-Nodes (19): ACTIONS, DAY, FALLBACK, Group, ModLogEntry, ModLogTab(), TIME, Comment (+11 more)
+Cohesion: 0.15
+Nodes (13): ModLogTab(), Comment, ModerationPanel(), Moderator, ModLogEntry, PanelProps, Post, Report (+5 more)
 
 ### Community 31 - "services/communities.ts"
-Cohesion: 0.19
-Nodes (16): addRuleAction(), CommunityActionResult, refreshRules(), reorderRulesAction(), handleAdd(), move(), addRule(), canEditRules() (+8 more)
+Cohesion: 0.14
+Nodes (22): CommunityActionResult, createCommunityAction(), respondToInviteAction(), handleSubmit(), respond(), addRule(), canEditRules(), createCommunity() (+14 more)
 
 ### Community 32 - "toast.tsx"
-Cohesion: 0.09
-Nodes (24): next-themes@^0.4.6, next-themes, body, code, display, metadata, RootLayout(), viewport (+16 more)
+Cohesion: 0.17
+Nodes (14): close(), DURATION, emit(), EMPTY, ICON, items, listeners, push() (+6 more)
 
-### Community 33 - "services/comments.ts"
-Cohesion: 0.27
-Nodes (12): CommentLocation, deleteComment(), editComment(), findOwnComment(), locationSelect, toLocation(), voteComment(), votePost() (+4 more)
+### Community 33 - "auth"
+Cohesion: 0.17
+Nodes (24): CommentActionResult, createCommentAction(), deleteCommentAction(), editCommentAction(), refreshPost(), reportCommentAction(), saveCommentAction(), voteCommentAction() (+16 more)
 
 ### Community 34 - "notifications-client.tsx"
-Cohesion: 0.13
-Nodes (20): respondToInviteAction(), MarkdownContent(), EMPTY, Filter, FILTERS, InviteActions(), respond(), Kind (+12 more)
+Cohesion: 0.10
+Nodes (32): getNotificationsAction(), markAllReadAction(), markReadAction(), dynamic, NotificationsPage(), EMPTY, Filter, FILTERS (+24 more)
 
 ### Community 35 - "Button"
-Cohesion: 0.05
-Nodes (93): lucide-react, next, react, createEventAction(), createPostAction(), LoginPage(), metadata, metadata (+85 more)
+Cohesion: 0.16
+Nodes (19): lucide-react, react, resendVerificationEmailAction(), metadata, VerifyEmailPage(), ResendVerification(), resend(), CommunityItem (+11 more)
+
+### Community 36 - "cn"
+Cohesion: 0.15
+Nodes (19): radix-ui@^1.4.3, radix-ui, UserMenu(), MembershipActions(), CommunityPicker(), PostComposer(), DropdownMenu(), DropdownMenuCheckboxItem() (+11 more)
 
 ### Community 37 - "restrictions-tab.tsx"
-Cohesion: 0.16
-Nodes (22): Report, ReportsTab(), confirmResolve(), dismiss(), ReportsTabProps, Status, STATUS_LABEL, USER_ACTIONS (+14 more)
+Cohesion: 0.15
+Nodes (35): Comment, CommentsTab(), CommentsTabProps, NoPermission(), UserAvatar(), Filter, isRemoved(), Post (+27 more)
 
-### Community 39 - "cn"
-Cohesion: 0.05
-Nodes (68): radix-ui@^1.4.3, radix-ui, CommunitiesPage(), dynamic, metadata, AppShell(), AppShellProps, Badge() (+60 more)
+### Community 39 - "app-shell.tsx"
+Cohesion: 0.12
+Nodes (26): AppShell(), AppShellProps, Badge(), buildNavItems(), CreatePostLink(), MobileTabBar(), renderItem(), NavItem (+18 more)
+
+### Community 41 - "post-page-client.tsx"
+Cohesion: 0.16
+Nodes (17): AuthPrompt(), AboutColumn(), CommunityRule, CommunityRulesCard(), PostPageClient(), PostPageCommunity, SORT_OPTIONS, SectionCard() (+9 more)
 
 ### Community 42 - "fail"
-Cohesion: 0.23
-Nodes (33): createComment(), reportComment(), toggleSaveComment(), leaveCommunity(), respondToInvite(), sendInvite(), createEvent(), toggleRsvp() (+25 more)
+Cohesion: 0.20
+Nodes (33): ModerationResult, NOT_SIGNED_IN, leaveCommunity(), AssignedModerator, assignModerator(), deleteCommunity(), deleteRule(), findPendingReport() (+25 more)
+
+### Community 43 - "utils.ts"
+Cohesion: 0.19
+Nodes (12): ACTIONS, DAY, FALLBACK, Group, ModLogEntry, TIME, Segment, StatTileProps (+4 more)
+
+### Community 44 - "create-event-form.tsx"
+Cohesion: 0.18
+Nodes (13): createEventAction(), ModPreview(), u(), addHours(), combine(), CreateEventForm(), handleSubmit(), CreateEventFormProps (+5 more)
+
+### Community 45 - "next"
+Cohesion: 0.20
+Nodes (10): next, LoginPage(), metadata, LoginForm(), handleSubmit(), GithubIcon(), OAuthButtons(), useFinishSignIn() (+2 more)
 
 ### Community 46 - "src/auth.ts"
-Cohesion: 0.09
-Nodes (25): next-auth@5.0.0-beta.32, next-auth, CommunitySettingsPage(), dynamic, Params, MainLayout(), dynamic, HomePage() (+17 more)
+Cohesion: 0.08
+Nodes (24): next-auth, body, code, display, metadata, RootLayout(), viewport, CommunitiesPage() (+16 more)
+
+### Community 47 - "profile-settings.tsx"
+Cohesion: 0.19
+Nodes (15): updateProfileAction(), MOCK, SettingsPreview(), ACCEPT, checkImage(), DisplayNameCard(), handleSubmit(), ImagesCard() (+7 more)
+
+### Community 48 - "chip.tsx"
+Cohesion: 0.20
+Nodes (14): BrandPanel(), SHOWCASE, CommunityTheme(), ChipProps, chipVariants, channelToLinear(), colorFromString(), COMMUNITY_SWATCHES (+6 more)
 
 ### Community 49 - "repository"
 Cohesion: 0.67
 Nodes (3): repository, type, url
 
+### Community 50 - "RulesEditor"
+Cohesion: 0.17
+Nodes (14): addRuleAction(), refreshRules(), reorderRulesAction(), deleteRuleAction(), CommunitySettingsPage(), dynamic, Params, EditableRule (+6 more)
+
+### Community 51 - "loadSettings"
+Cohesion: 0.19
+Nodes (11): AccountSettingsPage(), dynamic, metadata, loadSettings(), dynamic, metadata, PrivacySettingsPage(), dynamic (+3 more)
+
+### Community 52 - "Input"
+Cohesion: 0.36
+Nodes (10): metadata, OnboardingPage(), OnboardingForm(), RegisterForm(), Availability, UsernameField(), useUsernameAvailability(), CharCount() (+2 more)
+
+### Community 54 - "AuthShell"
+Cohesion: 0.22
+Nodes (10): ConfirmEmailPage(), metadata, metadata, RegisterPage(), metadata, StatusCard(), VerifyPage(), AuthShell() (+2 more)
+
+### Community 55 - "community-card.tsx"
+Cohesion: 0.42
+Nodes (7): joinCommunityAction(), leaveCommunityAction(), CommunityCard(), CommunityCardData, JoinButton(), useMembership(), toggle()
+
+### Community 56 - "actions/events.ts"
+Cohesion: 0.29
+Nodes (8): EventActionResult, rsvpEventAction(), Params, PostRedirectPage(), toggleRsvp(), getPostLocation(), ActionState, postPath()
+
 ### Community 57 - "overrides"
 Cohesion: 0.67
 Nodes (3): overrides, effect, nodemailer
 
+### Community 58 - "settings-shell.tsx"
+Cohesion: 0.33
+Nodes (7): SettingsLayout(), RoutedSettingsShell(), SETTINGS_SECTIONS, SettingsSection, SettingsShell(), IconBadge(), iconBadgeVariants
+
+### Community 59 - "event-ticket.tsx"
+Cohesion: 0.29
+Nodes (7): EventsPanel(), handleRsvp(), announceRsvp(), MONTH, TIME, WEEKDAY, handleRsvp()
+
+### Community 60 - "preferences-settings.tsx"
+Cohesion: 0.47
+Nodes (4): dynamic, metadata, PreferencesSettingsPage(), PreferencesSettings()
+
 ## Knowledge Gaps
 - **16 isolated node(s):** `{ GET, POST }`, `user_blocks`, `community_invites`, `comment_edit_history`, `post_edit_history` (+11 more)
-  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 316 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
+  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 332 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
 - **6 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `next` connect `Button` to `auth`, `services/moderation.ts`, `[slug]/page.tsx`, `actions/moderation.ts`, `NotificationsClient`, `posts-tab.tsx`, `Runtime Dependencies`, `actions/auth.ts`, `Chip`, `package.json`, `services/posts.ts`, `pages-preview.tsx`, `community-page-client.tsx`, `services/communities.ts`, `toast.tsx`, `notifications-client.tsx`, `cn`, `src/auth.ts`, `next.config.ts`?**
-  _High betweenness centrality (0.099) - this node is a cross-community bridge._
+- **Why does `next` connect `next` to `toActionState`, `prisma.ts`, `[slug]/page.tsx`, `governance-tab.tsx`, `post-card.tsx`, `Runtime Dependencies`, `actions/auth.ts`, `user-profile-client.tsx`, `account-settings.tsx`, `package.json`, `services/posts.ts`, `community-page-client.tsx`, `styleguide-client.tsx`, `services/communities.ts`, `auth`, `notifications-client.tsx`, `Button`, `restrictions-tab.tsx`, `app-shell.tsx`, `post-page-client.tsx`, `fail`, `src/auth.ts`, `profile-settings.tsx`, `chip.tsx`, `RulesEditor`, `loadSettings`, `Input`, `next.config.ts`, `AuthShell`, `community-card.tsx`, `actions/events.ts`, `settings-shell.tsx`?**
+  _High betweenness centrality (0.098) - this node is a cross-community bridge._
 - **What connects `{ GET, POST }`, `user_blocks`, `community_invites` to the rest of the system?**
   _16 weakly-connected nodes found - possible documentation gaps or missing edges._
-- **Should `auth` be split into smaller, more focused modules?**
-  _Cohesion score 0.13709677419354838 - nodes in this community are weakly interconnected._
-- **Why does `cn()` connect `cn` to `toast.tsx`, `auth`, `notifications-client.tsx`, `Button`, `actions/moderation.ts`, `restrictions-tab.tsx`, `markdown-content.tsx`, `Chip`, `pages-preview.tsx`, `community-page-client.tsx`, `panel.tsx`?**
-  _High betweenness centrality (0.090) - this node is a cross-community bridge._
-- **Should `services/moderation.ts` be split into smaller, more focused modules?**
-  _Cohesion score 0.10344827586206896 - nodes in this community are weakly interconnected._
-- **Why does `react` connect `Button` to `toast.tsx`, `[slug]/page.tsx`, `notifications-client.tsx`, `restrictions-tab.tsx`, `posts-tab.tsx`, `cn`, `Runtime Dependencies`, `Chip`, `package.json`, `pages-preview.tsx`, `community-page-client.tsx`, `panel.tsx`?**
-  _High betweenness centrality (0.088) - this node is a cross-community bridge._
+- **Should `toActionState` be split into smaller, more focused modules?**
+  _Cohesion score 0.10967741935483871 - nodes in this community are weakly interconnected._
+- **Why does `cn()` connect `cn` to `governance-tab.tsx`, `post-card.tsx`, `markdown-content.tsx`, `user-profile-client.tsx`, `account-settings.tsx`, `pages-preview.tsx`, `community-page-client.tsx`, `styleguide-client.tsx`, `panel.tsx`, `toast.tsx`, `notifications-client.tsx`, `Button`, `restrictions-tab.tsx`, `app-shell.tsx`, `post-page-client.tsx`, `utils.ts`, `create-event-form.tsx`, `src/auth.ts`, `profile-settings.tsx`, `chip.tsx`, `RulesEditor`, `Input`, `AuthShell`, `community-card.tsx`, `settings-shell.tsx`, `event-ticket.tsx`?**
+  _High betweenness centrality (0.087) - this node is a cross-community bridge._
+- **Should `governance-tab.tsx` be split into smaller, more focused modules?**
+  _Cohesion score 0.07617051013277429 - nodes in this community are weakly interconnected._
+- **Why does `react` connect `Button` to `[slug]/page.tsx`, `governance-tab.tsx`, `services/settings.ts`, `post-card.tsx`, `Runtime Dependencies`, `user-profile-client.tsx`, `account-settings.tsx`, `package.json`, `pages-preview.tsx`, `community-page-client.tsx`, `styleguide-client.tsx`, `panel.tsx`, `toast.tsx`, `notifications-client.tsx`, `cn`, `restrictions-tab.tsx`, `app-shell.tsx`, `post-page-client.tsx`, `utils.ts`, `create-event-form.tsx`, `next`, `src/auth.ts`, `profile-settings.tsx`, `chip.tsx`, `Input`, `AuthShell`, `community-card.tsx`, `settings-shell.tsx`, `event-ticket.tsx`?**
+  _High betweenness centrality (0.078) - this node is a cross-community bridge._
 - **Should `Moderation Panel Spec (TASK.md)` be split into smaller, more focused modules?**
   _Cohesion score 0.07549361207897794 - nodes in this community are weakly interconnected._

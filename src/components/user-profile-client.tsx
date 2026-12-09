@@ -12,6 +12,7 @@ import {
   Info,
   MessageCircle,
   PenLine,
+  Settings,
   Share2,
   ShieldCheck,
   Sparkles,
@@ -205,11 +206,18 @@ export function UserProfileClient({
             />
             <div className="ml-auto flex gap-2 pb-1">
               {isOwnProfile && (
-                <Button asChild variant="soft" size="sm">
-                  <Link href={COMPOSE_FALLBACK_HREF}>
-                    <PenLine /> New post
-                  </Link>
-                </Button>
+                <>
+                  <Button asChild variant="outline" size="sm">
+                    <Link href="/settings/profile">
+                      <Settings /> Edit profile
+                    </Link>
+                  </Button>
+                  <Button asChild variant="soft" size="sm">
+                    <Link href={COMPOSE_FALLBACK_HREF}>
+                      <PenLine /> New post
+                    </Link>
+                  </Button>
+                </>
               )}
               <Button
                 variant="outline"

@@ -1,0 +1,65 @@
+"use client";
+
+import * as React from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { Palette, Settings, ShieldCheck, UserRound, UserX } from "lucide-react";
+import { IconBadge } from "@/components/ui/icon-badge";
+import { PageHeader } from "@/components/ui/page-header";
+import { SegmentedControl } from "@/components/ui/segmented-control";
+
+export const SETTINGS_SECTIONS = [
+  { value: "profile", label: "Profile", icon: UserRound },
+  { value: "preferences", label: "Preferences", icon: Palette },
+  { value: "account", label: "Account", icon: ShieldCheck },
+  { value: "privacy", label: "Privacy", icon: UserX },
+] as const;
+
+export type SettingsSection = (typeof SETTINGS_SECTIONS)[number]["value"];
+
+/** Page frame for settings: title + section tabs, with the section's cards below. */
+export function SettingsShell({
+  section,
+  onSectionChange,
+  children,
+}: {
+  section: SettingsSection;
+  onSectionChange: (section: SettingsSection) => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="mx-auto max-w-2xl px-4 pb-12 pt-4 sm:px-6 md:pt-8">
+      <PageHeader
+        leading={
+          <IconBadge size="lg">
+            <Settings />
+          </IconBadge>
+        }
+        title="Settings"
+        description="Your profile, how AreSocial looks, and how you sign in."
+      />
+      <div className="sticky top-14 z-20 -mx-4 mb-5 bg-canvas/90 px-4 py-2 backdrop-blur-xl sm:-mx-6 sm:px-6 md:static md:mx-0 md:bg-transparent md:px-0 md:backdrop-blur-none">
+        <SegmentedControl
+          aria-label="Settings sections"
+          tone="tint"
+          options={[...SETTINGS_SECTIONS]}
+          value={section}
+          onChange={onSectionChange}
+        />
+      </div>
+      <div className="space-y-4">{children}</div>
+    </div>
+  );
+}
+
+/** SettingsShell driven by the URL: each section is its own route. */
+export function RoutedSettingsShell({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname();
+  const router = useRouter();
+  const current = SETTINGS_SECTIONS.find((s) => pathname.startsWith(`/settings/${s.value}`))?.value ?? "profile";
+
+  return (
+    <SettingsShell section={current} onSectionChange={(s) => router.push(`/settings/${s}`)}>
+      {children}
+    </SettingsShell>
+  );
+}

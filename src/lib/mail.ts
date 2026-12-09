@@ -1,46 +1,69 @@
 import nodemailer from "nodemailer";
 
-export const sendVerificationEmail = async (email: string, token: string) => {
-  const confirmLink = `${process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000'}/verify?token=${token}`;
+const APP_URL = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
+
+/** Sends one email. Without SMTP config the link is only logged, for local testing. */
+async function deliver({ to, subject, html, link }: { to: string; subject: string; html: string; link: string }) {
   const hasSmtpConfig = Boolean(
-    process.env.SMTP_HOST &&
-    process.env.SMTP_PORT &&
-    process.env.SMTP_USER &&
-    process.env.SMTP_PASSWORD
+    process.env.SMTP_HOST && process.env.SMTP_PORT && process.env.SMTP_USER && process.env.SMTP_PASSWORD
   );
 
   // Log link to terminal for easy local testing
-  console.log(`\n\n-------------------------`);
-  console.log(` Mock Verification Email dispatched to ${email}`);
-  console.log(` Verification Link: ${confirmLink}`);
-  console.log(`-------------------------\n\n`);
+  console.log(`
 
-  if (!hasSmtpConfig) {
-    return;
-  }
+-------------------------`);
+  console.log(` Mock email "${subject}" dispatched to ${to}`);
+  console.log(` Link: ${link}`);
+  console.log(`-------------------------
+
+`);
+
+  if (!hasSmtpConfig) return;
 
   try {
     const transporter = nodemailer.createTransport({
       host: process.env.SMTP_HOST,
       port: Number(process.env.SMTP_PORT),
       secure: false,
-      auth: {
-        user: process.env.SMTP_USER,
-        pass: process.env.SMTP_PASSWORD,
-      },
+      auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASSWORD },
     });
-
     await transporter.sendMail({
       from: process.env.SMTP_FROM_EMAIL || '"AreSocial" <noreply@arel-social.com>',
-      to: email,
-      subject: "Verify your email - AreSocial",
-      html: `
-        <h2>Welcome to AreSocial!</h2>
-        <p>Please click the link below to verify your email and activate your account.</p>
-        <p><a href="${confirmLink}">Verify my email</a></p>
-      `,
+      to,
+      subject,
+      html,
     });
   } catch (err) {
-    console.error("Failed to send verification email. (Did you configure SMTP in .env?)", err);
+    console.error(`Failed to send "${subject}". (Did you configure SMTP in .env?)`, err);
   }
+}
+
+export const sendVerificationEmail = async (email: string, token: string) => {
+  const link = `${APP_URL}/verify?token=${token}`;
+  await deliver({
+    to: email,
+    subject: "Verify your email - AreSocial",
+    link,
+    html: `
+        <h2>Welcome to AreSocial!</h2>
+        <p>Please click the link below to verify your email and activate your account.</p>
+        <p><a href="${link}">Verify my email</a></p>
+      `,
+  });
+};
+
+/** Sent to the *new* address when someone changes their account email. */
+export const sendEmailChangeEmail = async (email: string, token: string) => {
+  const link = `${APP_URL}/confirm-email?token=${token}`;
+  await deliver({
+    to: email,
+    subject: "Confirm your new email - AreSocial",
+    link,
+    html: `
+        <h2>Confirm your new email</h2>
+        <p>Someone asked to use this address for their AreSocial account. If that was you, confirm it below.</p>
+        <p><a href="${link}">Use this email</a></p>
+        <p>If it wasn't you, ignore this email and nothing will change.</p>
+      `,
+  });
 };
