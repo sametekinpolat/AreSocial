@@ -18,6 +18,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { COMPOSE_FALLBACK_HREF, hasComposeListener, requestCompose } from "@/lib/compose";
 import { Logo } from "@/components/brand/logo";
 import { Avatar } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -58,7 +59,31 @@ type NavItem = {
   badge?: number;
 };
 
-const COMPOSE_HREF = "/#compose";
+/**
+ * Global "create post" link. If the current page has its own composer (home,
+ * a community page) it opens that one, so posts land in the community you're
+ * looking at. Otherwise it goes to the home composer (or login).
+ */
+function CreatePostLink({
+  onNavigate,
+  ...props
+}: Omit<React.ComponentProps<typeof Link>, "href" | "onClick"> & { onNavigate?: () => void }) {
+  const { status } = useSession();
+  return (
+    <Link
+      {...props}
+      href={status === "authenticated" ? COMPOSE_FALLBACK_HREF : "/login"}
+      onClick={(e) => {
+        onNavigate?.();
+        if (hasComposeListener()) {
+          e.preventDefault();
+          // Let a closing sheet hand focus back first, then open the composer.
+          setTimeout(requestCompose, 0);
+        }
+      }}
+    />
+  );
+}
 
 function buildNavItems(unread: number, username?: string | null): NavItem[] {
   return [
@@ -172,7 +197,6 @@ function SidebarContent({
   onNavigate?: () => void;
 }) {
   const pathname = usePathname();
-  const { status } = useSession();
 
   return (
     <nav aria-label="Main" className="flex flex-col gap-1 p-3">
@@ -200,10 +224,10 @@ function SidebarContent({
       })}
 
       <Button asChild className="mt-3" block>
-        <Link href={status === "authenticated" ? COMPOSE_HREF : "/login"} onClick={onNavigate}>
+        <CreatePostLink onNavigate={onNavigate}>
           <Plus className="size-5" strokeWidth={2.6} />
           Create post
-        </Link>
+        </CreatePostLink>
       </Button>
 
       {userCommunities.length > 0 && (
@@ -260,7 +284,6 @@ function useHideOnScroll() {
 /* ── Mobile bottom tab bar ─────────────────────────────────────────────── */
 function MobileTabBar({ items }: { items: NavItem[] }) {
   const pathname = usePathname();
-  const { status } = useSession();
   const [left, right] = [items.slice(0, 2), items.slice(2)];
 
   const renderItem = ({ href, icon: Icon, label, match, badge }: NavItem) => {
@@ -301,13 +324,12 @@ function MobileTabBar({ items }: { items: NavItem[] }) {
       <div className="mx-auto flex h-(--bottombar-h) max-w-md items-stretch px-2">
         {left.map(renderItem)}
         <div className="flex flex-1 items-center justify-center">
-          <Link
-            href={status === "authenticated" ? COMPOSE_HREF : "/login"}
+          <CreatePostLink
             aria-label="Create a post"
             className="-mt-6 flex size-14 items-center justify-center rounded-[1.3rem] bg-spectrum text-white shadow-float ring-4 ring-canvas transition-transform duration-300 ease-pop active:scale-90"
           >
             <Plus className="size-7" strokeWidth={2.6} />
-          </Link>
+          </CreatePostLink>
         </div>
         {right.map(renderItem)}
       </div>
