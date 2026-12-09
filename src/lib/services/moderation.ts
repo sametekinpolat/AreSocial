@@ -1,0 +1,828 @@
+import { prisma } from "@/lib/prisma";
+import {
+  CommunityStatus,
+  ModActionType,
+  PostStatus,
+  Prisma,
+  ReportStatus,
+  RestrictionType,
+} from "@/generated/prisma/client";
+import { getModerationContext, type ModerationContext } from "@/lib/moderation/permissions";
+import { normalizeUsername } from "@/lib/username";
+import { activeRestrictionWhere } from "@/lib/services/restrictions";
+import { fail, guard, ok, type ServiceFail, type ServiceResult } from "@/lib/services/result";
+
+/** Most moderation writes report back which community page changed. */
+type InCommunity = { communityName: string };
+
+// ─── Helpers ─────────────────────────────────────────────────────────────────
+
+/** Resolves a typed username ("ada", "@ada", "u/ada") to the user. */
+async function findUserByUsername(raw: string) {
+  const username = normalizeUsername(raw);
+  if (!username) return null;
+  return prisma.user.findUnique({
+    where: { username },
+    select: { id: true, username: true, email: true },
+  });
+}
+
+type Permission = "hasAnyAccess" | "canManagePosts" | "canRestrictUsers" | "canManageSettings" | "canGovernCommunity";
+
+/**
+ * Loads the moderator's permissions and checks one of them. Returns the
+ * context (with the community's name) or a FORBIDDEN failure carrying
+ * `deniedMessage`.
+ */
+async function requirePermission(
+  userId: string,
+  communityId: string,
+  permission: Permission,
+  deniedMessage = "Unauthorized."
+): Promise<(ModerationContext & InCommunity) | ServiceFail> {
+  const ctx = await getModerationContext(userId, communityId);
+  if (!ctx[permission] || ctx.communityName === null) return fail("FORBIDDEN", deniedMessage);
+  return { ...ctx, communityName: ctx.communityName };
+}
+
+const isFail = (x: object): x is ServiceFail => "ok" in x;
+
+/** Audit log entry, written in the same transaction as the change it records. */
+async function writeModLog(
+  tx: Prisma.TransactionClient,
+  data: {
+    communityId: string;
+    moderatorId: string;
+    action: ModActionType;
+    targetUserId?: string;
+    targetPostId?: string;
+    targetCommentId?: string;
+    details?: Record<string, unknown>;
+  }
+) {
+  return tx.modLog.create({
+    data: {
+      communityId: data.communityId,
+      moderatorId: data.moderatorId,
+      action: data.action,
+      targetUserId: data.targetUserId ?? null,
+      targetPostId: data.targetPostId ?? null,
+      targetCommentId: data.targetCommentId ?? null,
+      details: data.details ? (data.details as Prisma.InputJsonValue) : Prisma.DbNull,
+    },
+  });
+}
+
+/** A pending report in this community, or why it can't be acted on. */
+async function findPendingReport(reportId: string, communityId: string) {
+  const report = await prisma.report.findUnique({
+    where: { id: reportId },
+    select: { status: true, communityId: true, reportedUserId: true, commentId: true },
+  });
+  if (!report) return fail("NOT_FOUND", "Report not found.");
+  if (report.communityId !== communityId) return fail("INVALID", "Report does not belong to this community.");
+  if (report.status !== ReportStatus.PENDING) return fail("CONFLICT", "This report has already been reviewed.");
+  return report;
+}
+
+async function hasActiveRestriction(communityId: string, userId: string, type: RestrictionType) {
+  const existing = await prisma.communityRestriction.findFirst({
+    where: { communityId, userId, type, ...activeRestrictionWhere() },
+    select: { id: true },
+  });
+  return existing !== null;
+}
+
+// ─── Reads ────────────────────────────────────────────────────────────────────
+
+const PANEL_LIMIT = 100;
+const MOD_LOG_LIMIT = 200;
+
+/** Everything the moderation panel shows. Callers check `ctx.hasAnyAccess` first. */
+export async function getModerationPanel(communityId: string) {
+  const [reports, posts, comments, restrictions, modLogs, rules, moderators] = await Promise.all([
+    prisma.report.findMany({
+      where: { communityId },
+      orderBy: { createdAt: "desc" },
+      take: PANEL_LIMIT,
+      select: {
+        id: true,
+        status: true,
+        customReason: true,
+        createdAt: true,
+        reporter: { select: { username: true, email: true } },
+        reportedUser: { select: { username: true, email: true } },
+        post: { select: { id: true, title: true } },
+        comment: { select: { id: true, body: true } },
+        rule: { select: { title: true } },
+      },
+    }),
+    prisma.post.findMany({
+      where: { communityId },
+      orderBy: { createdAt: "desc" },
+      take: PANEL_LIMIT,
+      select: {
+        id: true,
+        title: true,
+        status: true,
+        isPinned: true,
+        isDeleted: true,
+        createdAt: true,
+        user: { select: { username: true, email: true } },
+      },
+    }),
+    prisma.comment.findMany({
+      where: { post: { communityId } },
+      orderBy: { createdAt: "desc" },
+      take: PANEL_LIMIT,
+      select: {
+        id: true,
+        body: true,
+        isDeleted: true,
+        createdAt: true,
+        user: { select: { username: true, email: true } },
+        post: { select: { id: true, title: true } },
+      },
+    }),
+    prisma.communityRestriction.findMany({
+      where: { communityId, ...activeRestrictionWhere() },
+      orderBy: { createdAt: "desc" },
+      select: {
+        id: true,
+        type: true,
+        reason: true,
+        expiresAt: true,
+        createdAt: true,
+        user: { select: { id: true, username: true, email: true } },
+        moderator: { select: { username: true, email: true } },
+      },
+    }),
+    prisma.modLog.findMany({
+      where: { communityId },
+      orderBy: { createdAt: "desc" },
+      take: MOD_LOG_LIMIT,
+      select: {
+        id: true,
+        action: true,
+        details: true,
+        createdAt: true,
+        moderator: { select: { username: true, email: true } },
+        targetUser: { select: { username: true, email: true } },
+        targetPost: { select: { title: true } },
+        targetComment: { select: { body: true } },
+      },
+    }),
+    prisma.communityRule.findMany({
+      where: { communityId },
+      orderBy: { displayOrder: "asc" },
+      select: { id: true, title: true, description: true, displayOrder: true },
+    }),
+    prisma.communityModerator.findMany({
+      where: { communityId },
+      select: {
+        userId: true,
+        canManageSettings: true,
+        canManagePosts: true,
+        canRestrictUsers: true,
+        user: { select: { username: true, email: true } },
+      },
+    }),
+  ]);
+
+  return {
+    reports: reports.map((r) => ({ ...r, status: r.status as string })),
+    posts: posts.map((p) => ({ ...p, status: p.status as string })),
+    comments,
+    restrictions: restrictions.map((r) => ({ ...r, type: r.type as string })),
+    modLogs: modLogs.map((l) => ({ ...l, action: l.action as string })),
+    rules,
+    moderators,
+  };
+}
+
+/** Header data for a community's moderation page; `null` if it doesn't exist. */
+export async function getModeratedCommunity(name: string) {
+  return prisma.community.findUnique({
+    where: { name },
+    select: { id: true, name: true, ownerId: true, status: true },
+  });
+}
+
+export async function isGlobalModerator(userId: string): Promise<boolean> {
+  const globalMod = await prisma.globalModerator.findUnique({ where: { userId }, select: { userId: true } });
+  return globalMod !== null;
+}
+
+/** Every community with its pending-report count, most reports first. Global mods only. */
+export async function getPlatformModerationOverview() {
+  const communities = await prisma.community.findMany({
+    where: { isUserProfile: false },
+    orderBy: { createdAt: "desc" },
+    take: PANEL_LIMIT,
+    select: {
+      id: true,
+      name: true,
+      status: true,
+      _count: { select: { reports: { where: { status: "PENDING" } }, members: true } },
+    },
+  });
+  communities.sort((a, b) => b._count.reports - a._count.reports);
+  return communities.map((c) => ({
+    id: c.id,
+    name: c.name,
+    status: c.status as string,
+    pendingReports: c._count.reports,
+    memberCount: c._count.members,
+  }));
+}
+
+// ─── Reports ─────────────────────────────────────────────────────────────────
+
+/** Closes a pending report as resolved or dismissed, with no further action. */
+export async function reviewReport(
+  userId: string,
+  reportId: string,
+  communityId: string,
+  outcome: "resolve" | "dismiss"
+): Promise<ServiceResult<InCommunity>> {
+  const ctx = await requirePermission(userId, communityId, "hasAnyAccess");
+  if (isFail(ctx)) return ctx;
+
+  const report = await findPendingReport(reportId, communityId);
+  if (isFail(report)) return report;
+
+  const resolve = outcome === "resolve";
+  return guard(`${outcome}Report`, "Something went wrong.", async () => {
+    await prisma.$transaction(async (tx) => {
+      await tx.report.update({
+        where: { id: reportId },
+        data: { status: resolve ? ReportStatus.RESOLVED : ReportStatus.DISMISSED },
+      });
+      await writeModLog(tx, {
+        communityId,
+        moderatorId: userId,
+        action: resolve ? ModActionType.RESOLVE_REPORT : ModActionType.DISMISS_REPORT,
+        details: { reportId },
+      });
+    });
+    return ok(resolve ? "Report resolved." : "Report dismissed.", { communityName: ctx.communityName });
+  });
+}
+
+export type ReportUserAction = "none" | "mute_1d" | "mute_2d" | "mute_7d" | "ban";
+
+const MUTE_DAYS: Partial<Record<ReportUserAction, number>> = { mute_1d: 1, mute_2d: 2, mute_7d: 7 };
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Resolves a report: removes the reported comment (if any) and optionally
+ * mutes or bans the reported user.
+ */
+export async function resolveReportWithAction(
+  userId: string,
+  reportId: string,
+  communityId: string,
+  userAction: ReportUserAction,
+  reason?: string
+): Promise<ServiceResult<InCommunity>> {
+  const ctx = await requirePermission(userId, communityId, "hasAnyAccess");
+  if (isFail(ctx)) return ctx;
+  const restricting = userAction !== "none";
+  if (restricting && !ctx.canRestrictUsers) {
+    return fail("FORBIDDEN", "You don't have permission to restrict users.");
+  }
+
+  const report = await findPendingReport(reportId, communityId);
+  if (isFail(report)) return report;
+
+  const isBan = userAction === "ban";
+  const restrictionType = isBan ? RestrictionType.BAN : RestrictionType.MUTE;
+  const targetUserId = report.reportedUserId;
+
+  if (restricting) {
+    if (!targetUserId) return fail("INVALID", "No user associated with this report to restrict.");
+    if (targetUserId === userId) return fail("INVALID", "You cannot restrict yourself.");
+    if (await hasActiveRestriction(communityId, targetUserId, restrictionType)) {
+      return fail("CONFLICT", `User already has an active ${isBan ? "ban" : "mute"} in this community.`);
+    }
+  }
+
+  const durationDays = MUTE_DAYS[userAction] ?? null;
+  const expiresAt = durationDays ? new Date(Date.now() + durationDays * DAY_MS) : null;
+
+  return guard("resolveReportWithAction", "Something went wrong.", async () => {
+    await prisma.$transaction(async (tx) => {
+      await tx.report.update({ where: { id: reportId }, data: { status: ReportStatus.RESOLVED } });
+
+      if (report.commentId) {
+        await tx.comment.update({
+          where: { id: report.commentId },
+          data: { isDeleted: true, removedByMod: true },
+        });
+        await writeModLog(tx, {
+          communityId,
+          moderatorId: userId,
+          action: ModActionType.REMOVE_COMMENT,
+          targetCommentId: report.commentId,
+          details: { reason: reason ?? null, via: "report_resolve" },
+        });
+      }
+
+      await writeModLog(tx, {
+        communityId,
+        moderatorId: userId,
+        action: ModActionType.RESOLVE_REPORT,
+        details: { reportId, userAction },
+      });
+
+      if (restricting && targetUserId) {
+        const restriction = await tx.communityRestriction.create({
+          data: {
+            communityId,
+            userId: targetUserId,
+            moderatorId: userId,
+            type: restrictionType,
+            reason: reason ?? null,
+            expiresAt: isBan ? null : expiresAt,
+          },
+          select: { id: true },
+        });
+        await writeModLog(tx, {
+          communityId,
+          moderatorId: userId,
+          action: isBan ? ModActionType.BAN_USER : ModActionType.MUTE_USER,
+          targetUserId,
+          details: {
+            reason: reason ?? null,
+            restrictionId: restriction.id,
+            expiresAt: expiresAt?.toISOString() ?? null,
+          },
+        });
+      }
+    });
+
+    const message = !restricting
+      ? "Report resolved."
+      : isBan
+        ? "Report resolved and user permanently banned."
+        : `Report resolved and user muted for ${durationDays} day${durationDays === 1 ? "" : "s"}.`;
+    return ok(message, { communityName: ctx.communityName });
+  });
+}
+
+// ─── Posts & comments ────────────────────────────────────────────────────────
+
+export async function removePost(
+  userId: string,
+  postId: string,
+  communityId: string,
+  reason?: string
+): Promise<ServiceResult<InCommunity>> {
+  const ctx = await requirePermission(
+    userId,
+    communityId,
+    "canManagePosts",
+    "Unauthorized: post management permission required."
+  );
+  if (isFail(ctx)) return ctx;
+
+  const post = await prisma.post.findUnique({
+    where: { id: postId },
+    select: { status: true, isDeleted: true, communityId: true },
+  });
+  if (!post || post.isDeleted) return fail("NOT_FOUND", "Post not found.");
+  if (post.communityId !== communityId) return fail("INVALID", "Post does not belong to this community.");
+  if (post.status === PostStatus.REMOVED) return fail("CONFLICT", "Post has already been removed.");
+
+  return guard("removePost", "Something went wrong.", async () => {
+    await prisma.$transaction(async (tx) => {
+      await tx.post.update({ where: { id: postId }, data: { status: PostStatus.REMOVED, isDeleted: true } });
+      await writeModLog(tx, {
+        communityId,
+        moderatorId: userId,
+        action: ModActionType.REMOVE_POST,
+        targetPostId: postId,
+        details: { reason: reason ?? null },
+      });
+    });
+    return ok("Post removed.", { communityName: ctx.communityName });
+  });
+}
+
+export async function removeComment(
+  userId: string,
+  commentId: string,
+  communityId: string,
+  reason?: string
+): Promise<ServiceResult<InCommunity>> {
+  const ctx = await requirePermission(userId, communityId, "canManagePosts");
+  if (isFail(ctx)) return ctx;
+
+  const comment = await prisma.comment.findUnique({
+    where: { id: commentId },
+    select: { isDeleted: true, post: { select: { communityId: true } } },
+  });
+  if (!comment || comment.isDeleted) return fail("NOT_FOUND", "Comment not found.");
+  if (comment.post.communityId !== communityId) {
+    return fail("INVALID", "Comment does not belong to this community.");
+  }
+
+  return guard("removeComment", "Something went wrong.", async () => {
+    await prisma.$transaction(async (tx) => {
+      await tx.comment.update({ where: { id: commentId }, data: { isDeleted: true, removedByMod: true } });
+      await writeModLog(tx, {
+        communityId,
+        moderatorId: userId,
+        action: ModActionType.REMOVE_COMMENT,
+        targetCommentId: commentId,
+        details: { reason: reason ?? null },
+      });
+    });
+    return ok("Comment removed.", { communityName: ctx.communityName });
+  });
+}
+
+export async function setPostPinned(
+  userId: string,
+  postId: string,
+  communityId: string,
+  pin: boolean
+): Promise<ServiceResult<InCommunity>> {
+  const ctx = await requirePermission(userId, communityId, "canManagePosts");
+  if (isFail(ctx)) return ctx;
+
+  const post = await prisma.post.findUnique({
+    where: { id: postId },
+    select: { isDeleted: true, communityId: true },
+  });
+  if (!post || post.isDeleted) return fail("NOT_FOUND", "Post not found.");
+  if (post.communityId !== communityId) return fail("INVALID", "Post does not belong to this community.");
+
+  return guard("setPostPinned", "Something went wrong.", async () => {
+    await prisma.$transaction(async (tx) => {
+      await tx.post.update({ where: { id: postId }, data: { isPinned: pin } });
+      await writeModLog(tx, {
+        communityId,
+        moderatorId: userId,
+        action: pin ? ModActionType.PIN_POST : ModActionType.UNPIN_POST,
+        targetPostId: postId,
+      });
+    });
+    return ok(pin ? "Post pinned." : "Post unpinned.", { communityName: ctx.communityName });
+  });
+}
+
+// ─── User restrictions ───────────────────────────────────────────────────────
+
+/** Mutes (optionally until `expiresAt`) or permanently bans a user by username. */
+export async function restrictUser(
+  userId: string,
+  input: {
+    targetUsername: string;
+    communityId: string;
+    type: "MUTE" | "BAN";
+    reason?: string;
+    /** Mutes only; ISO date string. */
+    expiresAt?: string;
+  }
+): Promise<ServiceResult<InCommunity>> {
+  const { targetUsername, communityId, reason, expiresAt } = input;
+  const isBan = input.type === "BAN";
+  const type = isBan ? RestrictionType.BAN : RestrictionType.MUTE;
+
+  const ctx = await requirePermission(
+    userId,
+    communityId,
+    "canRestrictUsers",
+    isBan ? "Unauthorized." : "Unauthorized: user restriction permission required."
+  );
+  if (isFail(ctx)) return ctx;
+
+  const target = await findUserByUsername(targetUsername);
+  if (!target) return fail("NOT_FOUND", "User not found.");
+  if (target.id === userId) return fail("INVALID", "You cannot restrict yourself.");
+  if (await hasActiveRestriction(communityId, target.id, type)) {
+    return fail(
+      "CONFLICT",
+      isBan
+        ? "This user is already banned from this community."
+        : "This user already has an active mute in this community."
+    );
+  }
+
+  return guard(isBan ? "banUser" : "muteUser", "Something went wrong.", async () => {
+    await prisma.$transaction(async (tx) => {
+      const restriction = await tx.communityRestriction.create({
+        data: {
+          communityId,
+          userId: target.id,
+          moderatorId: userId,
+          type,
+          reason: reason ?? null,
+          ...(isBan ? {} : { expiresAt: expiresAt ? new Date(expiresAt) : null }),
+        },
+        select: { id: true },
+      });
+      await writeModLog(tx, {
+        communityId,
+        moderatorId: userId,
+        action: isBan ? ModActionType.BAN_USER : ModActionType.MUTE_USER,
+        targetUserId: target.id,
+        details: isBan
+          ? { reason: reason ?? null, restrictionId: restriction.id }
+          : { reason: reason ?? null, restrictionId: restriction.id, expiresAt: expiresAt ?? null },
+      });
+    });
+    return ok(isBan ? "User banned." : "User muted.", { communityName: ctx.communityName });
+  });
+}
+
+export async function revokeRestriction(
+  userId: string,
+  restrictionId: string,
+  communityId: string
+): Promise<ServiceResult<InCommunity>> {
+  const ctx = await requirePermission(userId, communityId, "canRestrictUsers");
+  if (isFail(ctx)) return ctx;
+
+  const restriction = await prisma.communityRestriction.findUnique({
+    where: { id: restrictionId },
+    select: { communityId: true, userId: true, type: true },
+  });
+  if (!restriction) return fail("NOT_FOUND", "Restriction not found.");
+  if (restriction.communityId !== communityId) {
+    return fail("INVALID", "Restriction does not belong to this community.");
+  }
+
+  return guard("revokeRestriction", "Something went wrong.", async () => {
+    await prisma.$transaction(async (tx) => {
+      await tx.communityRestriction.delete({ where: { id: restrictionId } });
+      await writeModLog(tx, {
+        communityId,
+        moderatorId: userId,
+        action: restriction.type === RestrictionType.BAN ? ModActionType.UNBAN_USER : ModActionType.UNMUTE_USER,
+        targetUserId: restriction.userId,
+        details: { restrictionId },
+      });
+    });
+    return ok("Restriction revoked.", { communityName: ctx.communityName });
+  });
+}
+
+// ─── Community settings ──────────────────────────────────────────────────────
+
+export async function deleteRule(
+  userId: string,
+  ruleId: string,
+  communityId: string
+): Promise<ServiceResult<InCommunity>> {
+  const ctx = await requirePermission(userId, communityId, "canManageSettings");
+  if (isFail(ctx)) return ctx;
+
+  const rule = await prisma.communityRule.findUnique({ where: { id: ruleId }, select: { communityId: true } });
+  if (!rule) return fail("NOT_FOUND", "Rule not found.");
+  if (rule.communityId !== communityId) return fail("INVALID", "Rule does not belong to this community.");
+
+  return guard("deleteRule", "Something went wrong.", async () => {
+    await prisma.$transaction(async (tx) => {
+      await tx.communityRule.delete({ where: { id: ruleId } });
+      await writeModLog(tx, {
+        communityId,
+        moderatorId: userId,
+        action: ModActionType.UPDATE_SETTINGS,
+        details: { ruleDeleted: ruleId },
+      });
+    });
+    return ok("Rule deleted.", { communityName: ctx.communityName });
+  });
+}
+
+// ─── Governance: moderator roster ────────────────────────────────────────────
+
+export type ModeratorPermissions = {
+  canManageSettings: boolean;
+  canManagePosts: boolean;
+  canRestrictUsers: boolean;
+};
+
+export type AssignedModerator = ModeratorPermissions & {
+  userId: string;
+  user: { username: string | null; email: string | null };
+};
+
+export async function assignModerator(
+  userId: string,
+  targetUsername: string,
+  communityId: string,
+  permissions: ModeratorPermissions
+): Promise<ServiceResult<InCommunity & { moderator: AssignedModerator }>> {
+  const ctx = await requirePermission(
+    userId,
+    communityId,
+    "canGovernCommunity",
+    "Unauthorized: only owners and global moderators can manage the moderator roster."
+  );
+  if (isFail(ctx)) return ctx;
+
+  const target = await findUserByUsername(targetUsername);
+  if (!target) return fail("NOT_FOUND", `No user called u/${normalizeUsername(targetUsername)}.`);
+  if (target.id === userId) return fail("INVALID", "You cannot reassign your own moderator record this way.");
+
+  const member = await prisma.communityMember.findUnique({
+    where: { userId_communityId: { userId: target.id, communityId } },
+    select: { userId: true },
+  });
+  if (!member) {
+    return fail("CONFLICT", `u/${target.username} needs to join the community before they can moderate it.`);
+  }
+
+  return guard("assignModerator", "Something went wrong.", async () => {
+    await prisma.$transaction(async (tx) => {
+      await tx.communityModerator.upsert({
+        where: { userId_communityId: { userId: target.id, communityId } },
+        update: permissions,
+        create: { userId: target.id, communityId, ...permissions },
+      });
+      await writeModLog(tx, {
+        communityId,
+        moderatorId: userId,
+        action: ModActionType.ASSIGN_MODERATOR,
+        targetUserId: target.id,
+        details: { permissions },
+      });
+    });
+    return ok(`u/${target.username} is now a moderator.`, {
+      communityName: ctx.communityName,
+      moderator: {
+        userId: target.id,
+        user: { username: target.username, email: target.email },
+        ...permissions,
+      },
+    });
+  });
+}
+
+export async function removeModerator(
+  userId: string,
+  targetUserId: string,
+  communityId: string
+): Promise<ServiceResult<InCommunity>> {
+  const ctx = await requirePermission(userId, communityId, "canGovernCommunity");
+  if (isFail(ctx)) return ctx;
+
+  const [community, modRecord] = await Promise.all([
+    prisma.community.findUnique({ where: { id: communityId }, select: { ownerId: true } }),
+    prisma.communityModerator.findUnique({
+      where: { userId_communityId: { userId: targetUserId, communityId } },
+      select: { userId: true },
+    }),
+  ]);
+  if (community?.ownerId === targetUserId) {
+    return fail("CONFLICT", "You cannot remove the community owner from the moderator roster.");
+  }
+  if (!modRecord) return fail("NOT_FOUND", "User is not a moderator of this community.");
+
+  return guard("removeModerator", "Something went wrong.", async () => {
+    await prisma.$transaction(async (tx) => {
+      await tx.communityModerator.delete({
+        where: { userId_communityId: { userId: targetUserId, communityId } },
+      });
+      await writeModLog(tx, {
+        communityId,
+        moderatorId: userId,
+        action: ModActionType.REMOVE_MODERATOR,
+        targetUserId,
+      });
+    });
+    return ok("Moderator removed.", { communityName: ctx.communityName });
+  });
+}
+
+export async function updateModeratorPermissions(
+  userId: string,
+  targetUserId: string,
+  communityId: string,
+  permissions: ModeratorPermissions
+): Promise<ServiceResult<InCommunity>> {
+  const ctx = await requirePermission(userId, communityId, "canGovernCommunity");
+  if (isFail(ctx)) return ctx;
+
+  const key = { userId_communityId: { userId: targetUserId, communityId } };
+  const modRecord = await prisma.communityModerator.findUnique({ where: key, select: { userId: true } });
+  if (!modRecord) return fail("NOT_FOUND", "User is not a moderator of this community.");
+
+  return guard("updateModeratorPermissions", "Something went wrong.", async () => {
+    await prisma.$transaction(async (tx) => {
+      await tx.communityModerator.update({ where: key, data: permissions });
+      await writeModLog(tx, {
+        communityId,
+        moderatorId: userId,
+        action: ModActionType.UPDATE_MODERATOR_PERMISSIONS,
+        targetUserId,
+        details: { permissions },
+      });
+    });
+    return ok("Moderator permissions updated.", { communityName: ctx.communityName });
+  });
+}
+
+// ─── Governance: community lifecycle ─────────────────────────────────────────
+
+/** Closes (`open = false`) or reopens a community. Owners and global mods only. */
+export async function setCommunityOpen(
+  userId: string,
+  communityId: string,
+  open: boolean,
+  reason?: string
+): Promise<ServiceResult<InCommunity>> {
+  const ctx = await requirePermission(
+    userId,
+    communityId,
+    "canGovernCommunity",
+    open ? "Unauthorized." : "Unauthorized: only owners and global moderators can close communities."
+  );
+  if (isFail(ctx)) return ctx;
+
+  const community = await prisma.community.findUnique({
+    where: { id: communityId },
+    select: { status: true },
+  });
+  if (!community) return fail("NOT_FOUND", "Community not found.");
+  const target = open ? CommunityStatus.ACTIVE : CommunityStatus.CLOSED;
+  if (community.status === target) {
+    return fail("CONFLICT", open ? "Community is already active." : "Community is already closed.");
+  }
+
+  return guard(open ? "reopenCommunity" : "closeCommunity", "Something went wrong.", async () => {
+    await prisma.$transaction(async (tx) => {
+      await tx.community.update({ where: { id: communityId }, data: { status: target } });
+      await writeModLog(tx, {
+        communityId,
+        moderatorId: userId,
+        action: open ? ModActionType.REOPEN_COMMUNITY : ModActionType.CLOSE_COMMUNITY,
+        ...(open ? {} : { details: { reason: reason ?? null } }),
+      });
+    });
+    return ok(open ? "Community reopened." : "Community closed.", { communityName: ctx.communityName });
+  });
+}
+
+/** Hands the community to another member. Only the current owner — global mods can't. */
+export async function transferOwnership(
+  userId: string,
+  communityId: string,
+  newOwnerUsername: string
+): Promise<ServiceResult<InCommunity>> {
+  const community = await prisma.community.findUnique({
+    where: { id: communityId },
+    select: { ownerId: true, name: true },
+  });
+  if (!community) return fail("NOT_FOUND", "Community not found.");
+  if (community.ownerId !== userId) return fail("FORBIDDEN", "Only the current owner can transfer ownership.");
+
+  const newOwner = await findUserByUsername(newOwnerUsername);
+  if (!newOwner) return fail("NOT_FOUND", `No user called u/${normalizeUsername(newOwnerUsername)}.`);
+  if (newOwner.id === userId) return fail("INVALID", "You are already the owner.");
+
+  const isMember = await prisma.communityMember.findUnique({
+    where: { userId_communityId: { userId: newOwner.id, communityId } },
+    select: { userId: true },
+  });
+  if (!isMember) {
+    return fail("CONFLICT", `u/${newOwner.username} needs to be a member of c/${community.name} first.`);
+  }
+
+  const fullPermissions = { canManageSettings: true, canManagePosts: true, canRestrictUsers: true };
+  return guard("transferOwnership", "Something went wrong.", async () => {
+    await prisma.$transaction(async (tx) => {
+      await tx.community.update({ where: { id: communityId }, data: { ownerId: newOwner.id } });
+      await tx.communityModerator.upsert({
+        where: { userId_communityId: { userId: newOwner.id, communityId } },
+        update: fullPermissions,
+        create: { userId: newOwner.id, communityId, ...fullPermissions },
+      });
+      await writeModLog(tx, {
+        communityId,
+        moderatorId: userId,
+        action: ModActionType.TRANSFER_COMMUNITY_OWNERSHIP,
+        targetUserId: newOwner.id,
+      });
+    });
+    return ok(`c/${community.name} now belongs to u/${newOwner.username}.`, { communityName: community.name });
+  });
+}
+
+/** Deletes the community and (by cascade) everything in it. Owner only. */
+export async function deleteCommunity(userId: string, communityId: string): Promise<ServiceResult> {
+  const community = await prisma.community.findUnique({
+    where: { id: communityId },
+    select: { ownerId: true },
+  });
+  if (!community) return fail("NOT_FOUND", "Community not found.");
+  if (community.ownerId !== userId) return fail("FORBIDDEN", "Only the owner can delete this community.");
+
+  return guard("deleteCommunity", "Something went wrong.", async () => {
+    await prisma.community.delete({ where: { id: communityId } });
+    return ok("Community deleted.");
+  });
+}
