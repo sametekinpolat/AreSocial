@@ -138,23 +138,49 @@ describe("rules", () => {
     expect(reordered.map((r) => r.title)).toEqual(["No spam", "Be kind"]);
   });
 
-  it("requires a moderator record with canManageSettings", async () => {
+  it("lets the owner, global moderators and settings moderators manage rules", async () => {
     const owner = await makeUser();
     const community = await makeCommunity(owner);
-    const postsOnlyMod = await makeUser();
     const settingsMod = await makeUser();
     const globalMod = await makeUser();
-    await makeModerator(postsOnlyMod, community, { canManagePosts: true });
     await makeModerator(settingsMod, community, { canManageSettings: true });
     await makeGlobalModerator(globalMod);
 
-    expectFail(await addRule(postsOnlyMod.id, rule(community, "Nope")), "FORBIDDEN");
-    expectFail(await addRule((await makeUser()).id, rule(community, "Nope")), "FORBIDDEN");
-    expectOk(await addRule(settingsMod.id, rule(community, "Yes")));
+    for (const actor of [owner, settingsMod, globalMod]) {
+      expectOk(await getRulesSettings(actor.id, community.name));
+      expectOk(await addRule(actor.id, rule(community, `By ${actor.username}`)));
+    }
 
-    // Documented behaviour: the rules editor checks the moderator record
-    // itself, so a global moderator without one is turned away.
-    expectFail(await getRulesSettings(globalMod.id, community.name), "FORBIDDEN");
+    const ids = (await prisma.communityRule.findMany({ orderBy: { displayOrder: "asc" } })).map((r) => r.id);
+    expectOk(await reorderRules(globalMod.id, community.id, [...ids].reverse()));
+    const reordered = await prisma.communityRule.findMany({ orderBy: { displayOrder: "asc" } });
+    expect(reordered.map((r) => r.id)).toEqual([...ids].reverse());
+  });
+
+  it("does not depend on the owner's own moderator record", async () => {
+    const owner = await makeUser();
+    const community = await makeCommunity(owner);
+    await prisma.communityModerator.delete({
+      where: { userId_communityId: { userId: owner.id, communityId: community.id } },
+    });
+
+    expectOk(await addRule(owner.id, rule(community, "Still the owner")));
+  });
+
+  it("refuses everyone else", async () => {
+    const owner = await makeUser();
+    const community = await makeCommunity(owner);
+    const postsOnlyMod = await makeUser();
+    const member = await makeUser();
+    await makeModerator(postsOnlyMod, community, { canManagePosts: true });
+    await join(member, community);
+
+    for (const actor of [postsOnlyMod, member, await makeUser()]) {
+      expectFail(await getRulesSettings(actor.id, community.name), "FORBIDDEN");
+      expectFail(await addRule(actor.id, rule(community, "Nope")), "FORBIDDEN");
+      expectFail(await reorderRules(actor.id, community.id, []), "FORBIDDEN");
+    }
+    expect(await prisma.communityRule.count()).toBe(0);
     expectFail(await getRulesSettings(owner.id, "missing"), "NOT_FOUND");
   });
 

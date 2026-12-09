@@ -163,10 +163,7 @@ export async function getCommunitySummary(name: string, viewerId: string | null)
   };
 }
 
-/**
- * Rules editor data, if the user may edit settings. Note: checks the
- * moderator record's own flag, so owners/global mods without one are out.
- */
+/** Rules editor data, if the user may manage the community's settings. */
 export async function getRulesSettings(
   userId: string,
   name: string
@@ -179,12 +176,12 @@ export async function getRulesSettings(
   return ok("", { community, rules: await getCommunityRules(community.id) });
 }
 
+/**
+ * Same rule as every other settings action (see `deleteRule`): the owner,
+ * a global moderator, or a moderator with `canManageSettings`.
+ */
 async function canEditRules(userId: string, communityId: string) {
-  const mod = await prisma.communityModerator.findUnique({
-    where: { userId_communityId: { userId, communityId } },
-    select: { canManageSettings: true },
-  });
-  return mod?.canManageSettings ?? false;
+  return (await getModerationContext(userId, communityId)).canManageSettings;
 }
 
 // ─── Writes ───────────────────────────────────────────────────────────────────
