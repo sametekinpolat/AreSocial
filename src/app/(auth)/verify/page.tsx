@@ -1,14 +1,11 @@
-import { prisma } from "@/lib/prisma";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
-import { CheckCircle, XCircle } from "lucide-react";
+import type { Metadata } from "next";
 import Link from "next/link";
+import { ArrowRight, BadgeCheck, CircleAlert } from "lucide-react";
+import { prisma } from "@/lib/prisma";
 import { Button } from "@/components/ui/button";
+import { AuthShell } from "@/components/auth/auth-shell";
+
+export const metadata: Metadata = { title: "Verify email" };
 
 export default async function VerifyPage(props: {
   searchParams: Promise<{ token?: string }>;
@@ -30,7 +27,7 @@ export default async function VerifyPage(props: {
 
   const hasExpired = new Date(existingToken.expires).getTime() < new Date().getTime();
   if (hasExpired) {
-    return <StatusCard error="Verification token has expired. Please register or request a new one." />;
+    return <StatusCard error="This link has expired. Log in to request a new one." />;
   }
 
   // Find user and verify
@@ -54,33 +51,23 @@ export default async function VerifyPage(props: {
   ]);
 
   return (
-    <StatusCard success="Email successfully verified! You can now access your account." />
+    <StatusCard success="Your email is confirmed. Log in to get started." />
   );
 }
 
 function StatusCard({ error, success }: { error?: string; success?: string }) {
   return (
-    <div className="flex min-h-screen items-center justify-center bg-muted/20 p-4">
-      <Card className="w-full max-w-md shadow-lg text-center">
-        <CardHeader className="space-y-4 pt-8">
-          <div className={`mx-auto flex h-16 w-16 items-center justify-center rounded-full ${success ? 'bg-green-100' : 'bg-red-100'}`}>
-            {success ? <CheckCircle className="h-8 w-8 text-green-600" /> : <XCircle className="h-8 w-8 text-red-600" />}
-          </div>
-          <CardTitle className="text-2xl font-bold tracking-tight">
-            {success ? "Verification Complete" : "Verification Failed"}
-          </CardTitle>
-          <CardDescription className="text-base text-muted-foreground">
-            {success || error}
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="pb-8 pt-4">
-          <Link href="/login">
-            <Button className="w-full">
-              Proceed to Sign In
-            </Button>
-          </Link>
-        </CardContent>
-      </Card>
-    </div>
+    <AuthShell
+      icon={success ? <BadgeCheck /> : <CircleAlert />}
+      iconTone={success ? "success" : "danger"}
+      title={success ? "You're verified" : "That link didn't work"}
+      description={success ?? error}
+    >
+      <Button asChild size="md" className="w-full">
+        <Link href="/login">
+          Log in <ArrowRight />
+        </Link>
+      </Button>
+    </AuthShell>
   );
 }

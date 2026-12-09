@@ -6,7 +6,7 @@ import { prisma } from "@/lib/prisma";
 import bcrypt from "bcryptjs";
 import { generateVerificationToken } from "@/lib/tokens";
 import { sendVerificationEmail } from "@/lib/mail";
-import { LoginSchema, RegisterSchema, OnboardingSchema } from "@/lib/validations/auth";
+import { LoginSchema, RegisterSchema, OnboardingSchema, SetPasswordSchema } from "@/lib/validations/auth";
 import { checkRateLimit, loginRateLimit, registerRateLimit, emailRateLimit } from "@/lib/rate-limit";
 import { headers } from "next/headers";
 
@@ -251,18 +251,12 @@ export async function setPasswordAction(formData: FormData) {
 
   if (!user?.mustSetPassword) return { error: "Not allowed." };
 
-  const password = formData.get("password") as string;
-  const confirm = formData.get("confirm") as string;
-
-  if (!password || password.length < 12) {
-    return { error: "Password must be at least 12 characters." };
-  }
-  if (!/[A-Z]/.test(password) || !/[a-z]/.test(password) || !/[0-9]/.test(password)) {
-    return { error: "Password must contain uppercase, lowercase, and a number." };
-  }
-  if (password !== confirm) {
-    return { error: "Passwords do not match." };
-  }
+  const validated = SetPasswordSchema.safeParse({
+    password: formData.get("password"),
+    confirm: formData.get("confirm"),
+  });
+  if (!validated.success) return { error: validated.error.issues[0].message };
+  const { password } = validated.data;
 
   const hash = await bcrypt.hash(password, 12);
   await prisma.user.update({
