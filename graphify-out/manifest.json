@@ -6,9 +6,9 @@
     "semantic_hash": ""
   },
   ".github/workflows/ci.yaml": {
-    "mtime": 1796853063.5295298,
-    "seen": 1796853168.1799667,
-    "ast_hash": "8a3c21a869c4d2e3123ce223ad9170d2",
+    "mtime": 1796853785.491343,
+    "seen": 1796853825.92206,
+    "ast_hash": "633a95a5a09f9cc34ab5561e500a891d",
     "semantic_hash": ""
   },
   "components.json": {
@@ -30,9 +30,9 @@
     "semantic_hash": ""
   },
   "package.json": {
-    "mtime": 1796853038.8512244,
-    "seen": 1796853168.180643,
-    "ast_hash": "cc96b7052d05df853c73bdc335a0e13a",
+    "mtime": 1796853779.2212014,
+    "seen": 1796853825.922399,
+    "ast_hash": "0cb0cbbc5480121792d765718a692cea",
     "semantic_hash": ""
   },
   "postcss.config.mjs": {
@@ -432,8 +432,8 @@
     "semantic_hash": ""
   },
   "src/lib/moderation/permissions.ts": {
-    "mtime": 1796849785.1704025,
-    "seen": 1796850057.3164883,
+    "mtime": 1796853772.1785624,
+    "seen": 1796853825.9402747,
     "ast_hash": "da7989f10092dcedb759b2b1af12abfa",
     "semantic_hash": ""
   },
@@ -1257,6 +1257,102 @@
     "mtime": 1796852918.695668,
     "seen": 1796853168.2572725,
     "ast_hash": "27177d84d58c1a18fcc09987225eaa0f",
+    "semantic_hash": ""
+  },
+  "tests/integration/account.test.ts": {
+    "mtime": 1796853718.0976613,
+    "seen": 1796853825.942858,
+    "ast_hash": "38294b8be3a4aeecc76524a875825ee6",
+    "semantic_hash": ""
+  },
+  "tests/integration/comments.test.ts": {
+    "mtime": 1796853513.781304,
+    "seen": 1796853825.9428601,
+    "ast_hash": "99e96b3afb629e100117a605914916b2",
+    "semantic_hash": ""
+  },
+  "tests/integration/communities.test.ts": {
+    "mtime": 1796853605.8677168,
+    "seen": 1796853825.9428618,
+    "ast_hash": "efecfd3a4e87b079e9ecd94ca07d62a0",
+    "semantic_hash": ""
+  },
+  "tests/integration/events.test.ts": {
+    "mtime": 1796853669.0212653,
+    "seen": 1796853825.9428635,
+    "ast_hash": "9581573f777ebfcbfb533701f097e7d9",
+    "semantic_hash": ""
+  },
+  "tests/integration/factories.ts": {
+    "mtime": 1796853627.1400838,
+    "seen": 1796853825.9428644,
+    "ast_hash": "10172854b96f232473476d1d3eea27fd",
+    "semantic_hash": ""
+  },
+  "tests/integration/global-setup.ts": {
+    "mtime": 1796853379.6930616,
+    "seen": 1796853825.9428658,
+    "ast_hash": "afd55f3a202f7c9c2321cfd968bd97dd",
+    "semantic_hash": ""
+  },
+  "tests/integration/harness.test.ts": {
+    "mtime": 1796853403.1610787,
+    "seen": 1796853825.9428675,
+    "ast_hash": "36df83401ed0472c1ceea09c0979b54a",
+    "semantic_hash": ""
+  },
+  "tests/integration/moderation.test.ts": {
+    "mtime": 1796853606.1093159,
+    "seen": 1796853825.942869,
+    "ast_hash": "41b7c601156e7061d9ffd6dd2022afcf",
+    "semantic_hash": ""
+  },
+  "tests/integration/notifications.test.ts": {
+    "mtime": 1796853669.1572528,
+    "seen": 1796853825.94287,
+    "ast_hash": "a95d621a640d6a75f941d83bac73ed73",
+    "semantic_hash": ""
+  },
+  "tests/integration/posts.test.ts": {
+    "mtime": 1796853513.628841,
+    "seen": 1796853825.9428713,
+    "ast_hash": "d0ea1da9596f197b0227ecc8f70f004f",
+    "semantic_hash": ""
+  },
+  "tests/integration/rate-limit.test.ts": {
+    "mtime": 1796853718.2192457,
+    "seen": 1796853825.9428728,
+    "ast_hash": "3fe56fb9effde3cbb16681307345ebe9",
+    "semantic_hash": ""
+  },
+  "tests/integration/settings.test.ts": {
+    "mtime": 1796853717.9567542,
+    "seen": 1796853825.9428742,
+    "ast_hash": "34d64dbb232261b5466c63cc8fa204c6",
+    "semantic_hash": ""
+  },
+  "tests/integration/setup.ts": {
+    "mtime": 1796853379.8282912,
+    "seen": 1796853825.9428751,
+    "ast_hash": "f7232fb18d943813b2983ad1cf7eb95e",
+    "semantic_hash": ""
+  },
+  "tests/integration/test-env.ts": {
+    "mtime": 1796853379.549373,
+    "seen": 1796853825.9428759,
+    "ast_hash": "1e791fd814fb6ac392f2fa6cd6c1558a",
+    "semantic_hash": ""
+  },
+  "tests/integration/users.test.ts": {
+    "mtime": 1796853669.2819805,
+    "seen": 1796853825.9428768,
+    "ast_hash": "e6e0b21a890e651043b2968c8bf9f53b",
+    "semantic_hash": ""
+  },
+  "vitest.integration.config.ts": {
+    "mtime": 1796853385.7259564,
+    "seen": 1796853825.9439049,
+    "ast_hash": "33fd92d661e01162c50c20cc87c0b94e",
     "semantic_hash": ""
   },
   "package-lock.json": {
