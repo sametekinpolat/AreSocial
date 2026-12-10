@@ -11,7 +11,9 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "test:integration": "vitest run --config vitest.integration.config.ts",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "worker:media": "tsx --env-file-if-exists=.env src/workers/media-worker.ts",
+    "media:setup": "tsx --env-file-if-exists=.env scripts/media-setup.ts"
   },
   "dependencies": {
     "@auth/prisma-adapter": "^2.11.1",
