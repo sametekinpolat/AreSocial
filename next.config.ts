@@ -1,6 +1,7 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { NextConfig } from "next";
+import { securityHeaders } from "./src/lib/security-headers";
 
 const projectRoot = path.dirname(fileURLToPath(import.meta.url));
 
@@ -13,6 +14,10 @@ const nextConfig: NextConfig = {
   // Pin the workspace root so Turbopack doesn't pick up stray lockfiles in parent folders.
   turbopack: {
     root: projectRoot,
+  },
+  // CSP and friends on every response (#102), see src/lib/security-headers.ts.
+  async headers() {
+    return [{ source: "/:path*", headers: securityHeaders() }];
   },
 };
 
