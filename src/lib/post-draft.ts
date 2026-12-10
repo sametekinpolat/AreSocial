@@ -1,6 +1,7 @@
 import { POST_LIMITS } from "@/lib/validations/post";
-import { MEDIA_LIMITS, MEDIA_UPLOADS_ENABLED } from "@/lib/validations/media";
+import { MEDIA_LIMITS, PHOTO_UPLOADS_ENABLED, VIDEO_UPLOADS_ENABLED } from "@/lib/validations/media";
 import { normalizeHref, type RichTextDoc } from "@/lib/rich-text/schema";
+import type { UploadState } from "@/lib/media/upload-client";
 
 /**
  * What a composer holds before a post is sent. Shared by the home and
@@ -15,6 +16,8 @@ export type LocalMediaFile = {
   /** `null` for mock items (styleguide) that only have a URL. */
   file: File | null;
   previewUrl: string;
+  /** Progress of the background upload; absent for mock items. */
+  upload?: UploadState;
 };
 
 export type MediaDraft =
@@ -37,27 +40,38 @@ export function isDraftEmpty(draft: PostDraft): boolean {
   return !draft.title.trim() && !draft.content && !draft.media;
 }
 
-/** Why the draft can't be posted yet, or `null` when it can. */
-export function draftProblem(draft: PostDraft, { uploads = MEDIA_UPLOADS_ENABLED } = {}): string | null {
+/**
+ * Why the draft can't be posted yet, or `null` when it can. `uploads`
+ * overrides the photo/video feature flags (styleguide previews).
+ */
+export function draftProblem(draft: PostDraft, { uploads }: { uploads?: boolean } = {}): string | null {
   if (draft.title.trim().length < POST_LIMITS.titleMin) {
     return `Give your post a title (at least ${POST_LIMITS.titleMin} characters).`;
   }
   if (draft.bodyLength > POST_LIMITS.bodyMax) return "Post content is too long.";
   const media = draft.media;
   if (media?.kind === "link" && !normalizeHref(media.url)) return "Enter a valid link to embed.";
-  if (media?.kind === "photos" && media.photos.length > MEDIA_LIMITS.photosMax) {
-    return `A post can have at most ${MEDIA_LIMITS.photosMax} photos.`;
-  }
-  if ((media?.kind === "photos" || media?.kind === "video") && !uploads) {
-    return "Photo and video posts are coming soon.";
+  if (media?.kind === "video" && !(uploads ?? VIDEO_UPLOADS_ENABLED)) return "Video posts are coming soon.";
+  if (media?.kind === "photos") {
+    if (!(uploads ?? PHOTO_UPLOADS_ENABLED)) return "Photo posts are coming soon.";
+    if (media.photos.length > MEDIA_LIMITS.photosMax) return `A post can have at most ${MEDIA_LIMITS.photosMax} photos.`;
+    // Mock items (styleguide) have no file and nothing to upload.
+    const real = media.photos.filter((p) => p.file);
+    if (real.some((p) => p.upload?.status === "failed")) return "Some photos failed to upload. Remove them to continue.";
+    if (real.some((p) => p.upload?.status !== "ready")) return "Wait for your photos to finish uploading.";
   }
   return null;
 }
 
+/** Upload ids of a draft's photos, in order (only once all are ready). */
+function readyUploadIds(files: LocalMediaFile[]): string[] {
+  return files.flatMap((f) => (f.upload?.status === "ready" ? [f.upload.mediaId] : []));
+}
+
 /**
- * FormData for createPostAction / updatePostAction. Photos and videos are
- * uploaded first by the media backend (#31), which turns them into upload
- * ids; until then only a link embed is sent.
+ * FormData for createPostAction / updatePostAction. Photos were uploaded in
+ * the background while the user wrote (see useMediaUploads); the post only
+ * carries their upload ids.
  */
 export function draftToFormData(draft: PostDraft, extra: Record<string, string | undefined> = {}): FormData {
   const fd = new FormData();
@@ -65,6 +79,8 @@ export function draftToFormData(draft: PostDraft, extra: Record<string, string |
   if (draft.content) fd.set("content", JSON.stringify(draft.content));
   if (draft.media?.kind === "link") {
     fd.set("media", JSON.stringify({ kind: "link", url: normalizeHref(draft.media.url) ?? draft.media.url }));
+  } else if (draft.media?.kind === "photos") {
+    fd.set("media", JSON.stringify({ kind: "photos", uploadIds: readyUploadIds(draft.media.photos) }));
   }
   for (const [key, value] of Object.entries(extra)) if (value !== undefined) fd.set(key, value);
   return fd;

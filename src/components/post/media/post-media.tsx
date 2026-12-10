@@ -9,9 +9,10 @@ import { cn } from "@/lib/utils";
 import type { LinkPreview, PostMedia, PostPhoto, PostVideo } from "@/lib/services/types";
 
 /*
- * Reader-side media for post cards and the post page. Media URLs come from
- * arbitrary hosts (and, after #31, our signed media URLs), so plain <img> and
- * <video> are used instead of next/image's optimiser.
+ * Reader-side media for post cards and the post page. Photos are WebP
+ * renditions the media worker already resized (with a srcset), and link
+ * embeds come from arbitrary hosts, so plain <img> and <video> are used
+ * instead of next/image's optimiser.
  */
 
 const EXTERNAL = { target: "_blank", rel: "noopener noreferrer nofollow ugc" } as const;
@@ -80,6 +81,8 @@ export function PhotoCarousel({ photos, className }: { photos: PostPhoto[]; clas
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src={photo.url}
+              srcSet={photo.srcSet ?? undefined}
+              sizes="(min-width: 768px) 720px, 100vw"
               alt={photo.alt ?? ""}
               width={photo.width ?? undefined}
               height={photo.height ?? undefined}

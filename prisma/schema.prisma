@@ -22,6 +22,24 @@ enum MediaType {
   VIDEO
 }
 
+/// Upload lifecycle (see docs/media/README.md):
+/// PENDING (ticket issued, client uploading) -> PROCESSING (queued for the
+/// worker) -> READY (renditions in the public bucket) | FAILED.
+enum MediaStatus {
+  PENDING
+  PROCESSING
+  READY
+  FAILED
+}
+
+/// What an upload is for. Decides its size/type limits and renditions.
+enum MediaPurpose {
+  POST_IMAGE
+  POST_VIDEO
+  AVATAR
+  BANNER
+}
+
 enum ReportStatus {
   PENDING
   RESOLVED
@@ -545,19 +563,44 @@ model Notification {
 }
 
 model Media {
-  id         String    @id @default(uuid()) @db.Uuid
-  userId     String    @db.Uuid
-  postId     String?   @db.Uuid
-  commentId  String?   @db.Uuid
-  mediaUrl   String
-  type       MediaType
-  uploadedAt DateTime  @default(now())
+  id            String       @id @default(uuid()) @db.Uuid
+  userId        String       @db.Uuid
+  postId        String?      @db.Uuid
+  commentId     String?      @db.Uuid
+  type          MediaType
+  purpose       MediaPurpose
+  status        MediaStatus  @default(PENDING)
+  /// Object key in the private upload (quarantine) bucket. Server-generated,
+  /// never derived from the client's file name. Deleted after processing.
+  sourceKey     String
+  /// What the client said it was sending; only used to sign the upload.
+  declaredMime  String
+  declaredSize  Int
+  /// Detected from the file's bytes by the worker, never from the client.
+  detectedMime  String?
+  sha256        String?
+  width         Int?
+  height        Int?
+  /// Renditions in the public media bucket, see MediaVariants in src/lib/media.
+  variants      Json?
+  /// Order inside a post's gallery.
+  position      Int          @default(0)
+  altText       String?
+  /// Short, user-safe reason when status is FAILED.
+  failureReason String?
+  processedAt   DateTime?
+  /// Set when the upload is put to use (attached to a post, applied as an
+  /// avatar or banner). Unattached uploads are cleaned up after a while.
+  attachedAt    DateTime?
+  uploadedAt    DateTime     @default(now())
 
   user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   post    Post?    @relation(fields: [postId], references: [id], onDelete: Cascade)
   comment Comment? @relation(fields: [commentId], references: [id], onDelete: Cascade)
 
-  // Note: Enforce CHECK (num_nonnulls(postId, commentId) = 1) via raw SQL migration
+  @@index([userId, status])
+  @@index([postId, position])
+  @@index([status, uploadedAt])
 }
 
 model DirectMessage {

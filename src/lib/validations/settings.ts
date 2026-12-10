@@ -1,12 +1,13 @@
 import { z } from "zod";
 import { AUTH_LIMITS, passwordSchema } from "@/lib/validations/auth";
+import { MEDIA_RULES } from "@/lib/validations/media";
 
 /** Shared with the settings forms so hints and checks never drift from validation. */
 export const SETTINGS_LIMITS = {
   nameMax: 50,
-  /** Avatar and banner uploads (the upload backend lands in a later issue). */
-  imageMaxBytes: 2 * 1024 * 1024,
-  imageTypes: ["image/jpeg", "image/png"],
+  /** Avatar and banner uploads; the real rules live in MEDIA_RULES. */
+  imageMaxBytes: MEDIA_RULES.AVATAR.maxBytes,
+  imageTypes: MEDIA_RULES.AVATAR.types,
   /** How long an email-change link stays valid. */
   emailChangeTtlMs: 60 * 60 * 1000,
 } as const;

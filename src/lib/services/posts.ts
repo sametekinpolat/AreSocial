@@ -7,6 +7,7 @@ import { bump, voteChange, type VoteValue } from "@/lib/services/votes";
 import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
 import type { FeedPostData } from "@/lib/services/types";
 import type { RichTextDoc } from "@/lib/rich-text/schema";
+import { MediaAttachError, attachPostImages, checkPostImages } from "@/lib/media/post-images";
 
 // ─── Reads ────────────────────────────────────────────────────────────────────
 
@@ -113,10 +114,12 @@ export async function createPost(
   if (!validated.success) return invalid(validated.error, "Post could not be created.");
   const { title, content, body, media, communityId } = validated.data;
 
-  // Photo and video posts need the upload backend (#31), which attaches the
-  // uploaded Media rows here. Until then only link embeds are stored.
-  if (media && media.kind !== "link") {
-    return fail("INVALID", "Photo and video posts are coming soon.");
+  // Video processing is a follow-up of #31.
+  if (media?.kind === "video") return fail("INVALID", "Video posts are coming soon.");
+  // Photos were uploaded and processed beforehand (services/media.ts).
+  if (media?.kind === "photos") {
+    const problem = await checkPostImages(userId, media.uploadIds);
+    if (problem) return fail("INVALID", problem);
   }
 
   return guard("createPost", "Something went wrong while saving the post.", async () => {
@@ -138,32 +141,39 @@ export async function createPost(
     });
     if (ban) return fail("FORBIDDEN", "You are banned from this community.");
 
-    // Interactive transaction so the self-vote can reference the new post.
-    // Self-vote does NOT count toward post karma (AC #58).
-    const post = await prisma.$transaction(async (tx) => {
-      await tx.communityMember.upsert({
-        where: { userId_communityId: { userId, communityId: community.id } },
-        update: {},
-        create: { userId, communityId: community.id },
-      });
+    // Interactive transaction so the self-vote and photos can reference the
+    // new post. Self-vote does NOT count toward post karma (AC #58).
+    let post: { id: string };
+    try {
+      post = await prisma.$transaction(async (tx) => {
+        await tx.communityMember.upsert({
+          where: { userId_communityId: { userId, communityId: community.id } },
+          update: {},
+          create: { userId, communityId: community.id },
+        });
 
-      const created = await tx.post.create({
-        data: {
-          title,
-          body: body || null,
-          content: jsonContent(content),
-          linkUrl: media?.kind === "link" ? media.url : null,
-          status: PostStatus.PUBLISHED,
-          communityId: community.id,
-          userId,
-          upvotes: 1, // author self-vote
-        },
-        select: { id: true },
-      });
+        const created = await tx.post.create({
+          data: {
+            title,
+            body: body || null,
+            content: jsonContent(content),
+            linkUrl: media?.kind === "link" ? media.url : null,
+            status: PostStatus.PUBLISHED,
+            communityId: community.id,
+            userId,
+            upvotes: 1, // author self-vote
+          },
+          select: { id: true },
+        });
 
-      await tx.postVote.create({ data: { userId, postId: created.id, voteValue: 1 } });
-      return created;
-    });
+        await tx.postVote.create({ data: { userId, postId: created.id, voteValue: 1 } });
+        if (media?.kind === "photos") await attachPostImages(tx, userId, created.id, media.uploadIds);
+        return created;
+      });
+    } catch (error) {
+      if (error instanceof MediaAttachError) return fail("CONFLICT", error.message);
+      throw error;
+    }
 
     return ok("Your post is now live in the feed.", { postId: post.id });
   });

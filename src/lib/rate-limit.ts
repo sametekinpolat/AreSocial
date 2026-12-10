@@ -167,3 +167,12 @@ export async function checkRateLimit(
   }
 }
 
+
+// Media upload tickets: 60 per 10 minutes per user (a full 20-photo post
+// plus retries fits easily; scripted bulk uploading does not).
+export const uploadRateLimit = new RateLimiterRedis({
+  storeClient: redisClient,
+  keyPrefix: 'media_upload',
+  points: 60,
+  duration: 600,
+});

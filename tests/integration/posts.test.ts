@@ -10,7 +10,9 @@ import {
   votePost,
 } from "@/lib/services/posts";
 import { POST_LIMITS } from "@/lib/validations/post";
-import { expectFail, expectOk, join, makeCommunity, makePost, makeUser } from "./factories";
+import { expectFail, expectOk, join, makeCommunity, makeImageUpload, makePost, makeUser } from "./factories";
+
+process.env.MEDIA_PUBLIC_BASE_URL = "https://media.test";
 
 describe("createPost", () => {
   it("publishes a post with the author's self-vote, which earns no karma", async () => {
@@ -154,31 +156,57 @@ describe("rich text and media", () => {
     expect((await getPost(postId, owner.id))?.media).toEqual({ kind: "link", url: "https://example.org/route", preview: null });
   });
 
-  it("refuses photo and video posts until uploads exist (#31)", async () => {
+  it("refuses video posts (#31 follow-up) and photos that aren't processed uploads", async () => {
     const owner = await makeUser();
     const community = await makeCommunity(owner);
     const uploadId = "00000000-0000-4000-8000-000000000001";
+    const pending = await makeImageUpload(owner, { status: "PROCESSING" });
 
-    const photos = await createPost(owner.id, { title: "Pics", media: { kind: "photos", uploadIds: [uploadId] }, communityId: community.id });
+    const missing = await createPost(owner.id, { title: "Pics", media: { kind: "photos", uploadIds: [uploadId] }, communityId: community.id });
+    const notReady = await createPost(owner.id, { title: "Pics", media: { kind: "photos", uploadIds: [pending.id] }, communityId: community.id });
     const video = await createPost(owner.id, { title: "Clip", media: { kind: "video", uploadId }, communityId: community.id });
 
-    expectFail(photos, "INVALID");
+    expectFail(missing, "INVALID");
+    expect(notReady).toMatchObject({ ok: false, error: expect.stringMatching(/still uploading/) });
     expectFail(video, "INVALID");
     expect(await prisma.post.count()).toBe(0);
   });
 
-  it("maps stored media rows onto the card: video first, otherwise photos", async () => {
+  it("attaches processed photos in the order given and maps them onto the card", async () => {
     const owner = await makeUser();
-    const post = await makePost(owner, await makeCommunity(owner));
-    await prisma.media.createMany({
-      data: [
-        { userId: owner.id, postId: post.id, mediaUrl: "https://cdn.test/1.jpg", type: "IMAGE" },
-        { userId: owner.id, postId: post.id, mediaUrl: "https://cdn.test/2.jpg", type: "IMAGE" },
+    const community = await makeCommunity(owner);
+    const first = await makeImageUpload(owner);
+    const second = await makeImageUpload(owner);
+
+    const { postId } = expectOk(
+      await createPost(owner.id, { title: "Pics", media: { kind: "photos", uploadIds: [second.id, first.id] }, communityId: community.id })
+    );
+
+    const card = await getPost(postId, owner.id);
+    expect(card?.media).toMatchObject({
+      kind: "photos",
+      photos: [
+        { id: second.id, url: `https://media.test/posts/${second.id}/lg.webp`, width: 2048, height: 1536 },
+        { id: first.id, url: `https://media.test/posts/${first.id}/lg.webp` },
       ],
     });
+    expect((card?.media as { photos: { srcSet: string }[] }).photos[0].srcSet).toContain("640w");
+  });
 
-    const card = await getPost(post.id, owner.id);
-    expect(card?.media).toMatchObject({ kind: "photos", photos: [{ url: "https://cdn.test/1.jpg" }, { url: "https://cdn.test/2.jpg" }] });
+  it("never lets another user's upload, or one already used, into a post", async () => {
+    const owner = await makeUser();
+    const other = await makeUser();
+    const community = await makeCommunity(owner);
+    const mine = await makeImageUpload(owner);
+    const theirs = await makeImageUpload(other);
+
+    const stolen = await createPost(owner.id, { title: "Pics", media: { kind: "photos", uploadIds: [theirs.id] }, communityId: community.id });
+    expectFail(stolen, "INVALID");
+
+    expectOk(await createPost(owner.id, { title: "Once", media: { kind: "photos", uploadIds: [mine.id] }, communityId: community.id }));
+    const again = await createPost(owner.id, { title: "Twice", media: { kind: "photos", uploadIds: [mine.id] }, communityId: community.id });
+    expectFail(again, "INVALID");
+    expect(await prisma.post.count()).toBe(1);
   });
 
   it("edits the document, keeps the media and clears an emptied body", async () => {

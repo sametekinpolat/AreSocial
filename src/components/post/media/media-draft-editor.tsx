@@ -1,7 +1,7 @@
 "use client";
 
 import { useId, useState } from "react";
-import { Clapperboard, ImagePlus, Images, Link2, Plus, X } from "lucide-react";
+import { AlertTriangle, Clapperboard, ImagePlus, Images, Link2, Loader2, Plus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { Input } from "@/components/ui/input";
@@ -184,6 +184,7 @@ function PhotoDraftGrid({
           <li key={photo.id} className="group/thumb relative aspect-square overflow-hidden rounded-[0.8rem] border border-line bg-surface-3">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src={photo.previewUrl} alt={photo.name} className="size-full object-cover" />
+            <UploadOverlay photo={photo} />
             <Chip tone="overlay" className="pointer-events-none absolute bottom-1 left-1 h-5 px-1.5 text-[10px] tabular-nums">
               {i + 1}
             </Chip>
@@ -213,6 +214,42 @@ function PhotoDraftGrid({
           </li>
         )}
       </ul>
+    </div>
+  );
+}
+
+/** Progress or failure over a draft thumbnail; nothing once it's ready. */
+function UploadOverlay({ photo }: { photo: LocalMediaFile }) {
+  const upload = photo.upload;
+  if (!upload || upload.status === "ready") return null;
+  if (upload.status === "failed") {
+    return (
+      <div
+        role="status"
+        title={upload.error}
+        className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-danger/75 p-1 text-center text-[10px] font-semibold text-white"
+      >
+        <AlertTriangle className="size-4" aria-hidden />
+        <span>Failed</span>
+        <span className="sr-only">{upload.error}</span>
+      </div>
+    );
+  }
+  const label =
+    upload.status === "uploading" ? `${Math.round(upload.progress * 100)}%` : "Processing";
+  return (
+    <div
+      role="status"
+      aria-label={upload.status === "uploading" ? `Uploading, ${label}` : "Processing"}
+      className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-overlay text-[10px] font-semibold text-white backdrop-blur-[1px]"
+    >
+      <Loader2 className="size-4 animate-spin" aria-hidden />
+      <span className="tabular-nums">{label}</span>
+      {upload.status === "uploading" && (
+        <span className="absolute inset-x-0 bottom-0 h-1 bg-white/25">
+          <span className="block h-full bg-white transition-[width]" style={{ width: label }} />
+        </span>
+      )}
     </div>
   );
 }

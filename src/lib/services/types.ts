@@ -24,6 +24,8 @@ export type LinkPreview = {
 export type PostPhoto = {
   id: string;
   url: string;
+  /** Responsive renditions for `srcset`, when there is more than one. */
+  srcSet?: string | null;
   alt: string | null;
   width: number | null;
   height: number | null;

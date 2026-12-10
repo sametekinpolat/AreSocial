@@ -1,0 +1,41 @@
+import { Queue, type ConnectionOptions } from "bullmq";
+
+/**
+ * Media job queue (BullMQ on the app's Redis). The web app only enqueues;
+ * `npm run worker:media` consumes. Workers scale independently of the web
+ * servers and never share their CPU.
+ */
+
+export const MEDIA_QUEUE = "media";
+
+export type ProcessMediaJob = { mediaId: string };
+export type MediaJobName = "process" | "cleanup";
+
+export function redisConnection(): ConnectionOptions {
+  return {
+    url: process.env.REDIS_URL || "redis://127.0.0.1:6379",
+    // Required by BullMQ for blocking commands.
+    maxRetriesPerRequest: null,
+  };
+}
+
+const globalForQueue = globalThis as unknown as { mediaQueue?: Queue };
+
+export function mediaQueue(): Queue {
+  globalForQueue.mediaQueue ??= new Queue(MEDIA_QUEUE, {
+    connection: redisConnection(),
+    defaultJobOptions: {
+      attempts: 3,
+      backoff: { type: "exponential", delay: 5_000 },
+      // Keep Redis small: results live in Postgres.
+      removeOnComplete: { age: 60 * 60, count: 1_000 },
+      removeOnFail: { age: 24 * 60 * 60, count: 5_000 },
+    },
+  });
+  return globalForQueue.mediaQueue;
+}
+
+/** Queues processing; the job id is the media id, so a retried "complete" never queues twice. */
+export async function enqueueProcessMedia(mediaId: string) {
+  await mediaQueue().add("process", { mediaId } satisfies ProcessMediaJob, { jobId: `process-${mediaId}` });
+}
