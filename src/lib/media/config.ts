@@ -93,6 +93,34 @@ export function evidenceRetentionDays(): number {
 /** How long a presigned upload URL stays valid. */
 export const UPLOAD_URL_TTL_SECONDS = 5 * 60;
 
+const MB = 1024 * 1024;
+
+function envNumber(name: string, fallback: number): number {
+  const value = Number(env(name));
+  return Number.isFinite(value) && value > 0 ? value : fallback;
+}
+
+/**
+ * Per-user upload limits (#102), read on every upload so they can be
+ * changed without a deploy of new code:
+ *  - storageBytes: everything the user has stored (processed renditions,
+ *    plus uploads still in progress). MEDIA_USER_STORAGE_MB, 2 GB.
+ *  - dailyBytes / dailyUploads: uploads started in the last 24 hours.
+ *    MEDIA_USER_DAILY_UPLOAD_MB (500 MB) and MEDIA_USER_DAILY_UPLOADS (300).
+ */
+export function mediaQuota() {
+  return {
+    storageBytes: envNumber("MEDIA_USER_STORAGE_MB", 2048) * MB,
+    dailyBytes: envNumber("MEDIA_USER_DAILY_UPLOAD_MB", 500) * MB,
+    dailyUploads: Math.floor(envNumber("MEDIA_USER_DAILY_UPLOADS", 300)),
+  };
+}
+
+/** "2 GB", "500 MB": for limit messages. */
+export function formatBytes(bytes: number): string {
+  return bytes >= 1024 * MB ? `${+(bytes / (1024 * MB)).toFixed(1)} GB` : `${Math.round(bytes / MB)} MB`;
+}
+
 /** Unfinished uploads a user may have at once (PENDING + PROCESSING). */
 export const MAX_IN_FLIGHT_UPLOADS = 30;
 

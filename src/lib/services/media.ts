@@ -18,6 +18,8 @@ import {
   MEDIA_RETENTION,
   MediaNotConfiguredError,
   evidenceRetentionDays,
+  formatBytes,
+  mediaQuota,
   isMediaConfigured,
 } from "@/lib/media/config";
 import { displayUrl, displayVariant, mediaIdOfKey, sourceKey, variantKeys } from "@/lib/media/keys";
@@ -33,6 +35,8 @@ import {
 } from "@/lib/media/storage";
 import { getModerationContext } from "@/lib/moderation/permissions";
 import { enqueueProcessMedia } from "@/lib/media/queue";
+import { SHA256_PATTERN } from "@/lib/media/blocklist";
+import { requestMediaRelocation } from "@/lib/media/access";
 
 /**
  * Upload lifecycle, as the client drives it:
@@ -92,6 +96,8 @@ export async function createUpload(userId: string, input: unknown): Promise<Serv
   if (inFlight >= MAX_IN_FLIGHT_UPLOADS) {
     return fail("CONFLICT", "Too many uploads in progress. Wait for them to finish first.");
   }
+  const overQuota = await checkUploadQuota(userId, size);
+  if (overQuota) return fail("CONFLICT", overQuota);
 
   return guard("createUpload", "Upload could not be started.", async () => {
     const id = randomUUID();
@@ -110,6 +116,29 @@ export async function createUpload(userId: string, input: unknown): Promise<Serv
     });
     return ok("Upload ready.", { id, uploadUrl: signed.url, headers: signed.headers, expiresIn: signed.expiresIn });
   });
+}
+
+/**
+ * Storage and daily limits (mediaQuota). Stored = processed renditions
+ * plus uploads still in progress (counted at their declared size).
+ * Returns a message when `size` more bytes would go over a limit.
+ */
+async function checkUploadQuota(userId: string, size: number): Promise<string | null> {
+  const quota = mediaQuota();
+  const since = new Date(Date.now() - DAY_MS);
+  const [stored, inFlight, today] = await Promise.all([
+    prisma.media.aggregate({ where: { userId, status: MediaStatus.READY }, _sum: { storedBytes: true } }),
+    prisma.media.aggregate({ where: { userId, status: { in: IN_FLIGHT } }, _sum: { declaredSize: true } }),
+    prisma.media.aggregate({ where: { userId, uploadedAt: { gte: since } }, _count: true, _sum: { declaredSize: true } }),
+  ]);
+  const used = (stored._sum.storedBytes ?? 0) + (inFlight._sum.declaredSize ?? 0);
+  if (used + size > quota.storageBytes) {
+    return `You've used your ${formatBytes(quota.storageBytes)} of storage. Delete some posts with photos to free up space.`;
+  }
+  if (today._count >= quota.dailyUploads || (today._sum.declaredSize ?? 0) + size > quota.dailyBytes) {
+    return "You've reached today's upload limit. Please try again tomorrow.";
+  }
+  return null;
 }
 
 // ─── 3. Complete ──────────────────────────────────────────────────────────────
@@ -428,6 +457,67 @@ export async function setEvidenceLegalHold(userId: string, input: unknown): Prom
       data: { legalHold: hold, legalHoldReason: hold ? reason : null },
     });
     return ok(hold ? "Evidence is on legal hold." : "Legal hold released.");
+  });
+}
+
+// ─── Blocked files (#102) ────────────────────────────────────────────────────
+
+const BlockHashSchema = z
+  .object({
+    sha256: z.string().trim().toLowerCase().regex(SHA256_PATTERN, "That isn't a SHA-256 file hash.").optional(),
+    evidenceId: z.uuid().optional(),
+    reason: z.string().trim().min(3, "Give a reason for blocking the file.").max(500),
+  })
+  .refine((b) => b.sha256 || b.evidenceId, "Give a file hash or an evidence record.");
+
+/**
+ * Blocks a file from ever being uploaded again, by its hash or by an
+ * evidence record's hash, and hides every copy already posted (access
+ * ADMINS; the worker moves them into the vault). Global moderators only.
+ */
+export async function blockMediaHash(userId: string, input: unknown): Promise<ServiceResult<{ sha256: string; hidden: number }>> {
+  if (!(await isGlobalModerator(userId))) return fail("NOT_FOUND", "Not found.");
+  const parsed = BlockHashSchema.safeParse(input);
+  if (!parsed.success) return invalid(parsed.error, "Block is not valid.");
+  const { evidenceId, reason } = parsed.data;
+
+  let sha256 = parsed.data.sha256;
+  if (!sha256 && evidenceId) {
+    const evidence = await prisma.mediaEvidence.findUnique({ where: { id: evidenceId }, select: { sha256: true } });
+    if (!evidence) return fail("NOT_FOUND", "Evidence not found.");
+    if (!evidence.sha256) return fail("INVALID", "That evidence has no file hash.");
+    sha256 = evidence.sha256;
+  }
+  const hash = sha256!;
+
+  return guard("blockMediaHash", "The file could not be blocked.", async () => {
+    const hidden = await prisma.$transaction(async (tx) => {
+      await tx.blockedMediaHash.upsert({
+        where: { sha256: hash },
+        create: { sha256: hash, reason, blockedById: userId },
+        update: { reason },
+      });
+      const { count } = await tx.media.updateMany({
+        where: { sha256: hash, access: { not: MediaAccess.ADMINS } },
+        data: { access: MediaAccess.ADMINS },
+      });
+      return count;
+    });
+    requestMediaRelocation(hidden);
+    return ok(hidden ? `File blocked. ${hidden} posted ${hidden === 1 ? "copy was" : "copies were"} hidden.` : "File blocked.", {
+      sha256: hash,
+      hidden,
+    });
+  });
+}
+
+/** Lets a file be uploaded again. Copies hidden by the block stay hidden. Global moderators only. */
+export async function unblockMediaHash(userId: string, sha256: unknown): Promise<ServiceResult> {
+  if (!(await isGlobalModerator(userId))) return fail("NOT_FOUND", "Not found.");
+  if (typeof sha256 !== "string" || !SHA256_PATTERN.test(sha256)) return fail("INVALID", "That isn't a SHA-256 file hash.");
+  return guard("unblockMediaHash", "The file could not be unblocked.", async () => {
+    const { count } = await prisma.blockedMediaHash.deleteMany({ where: { sha256 } });
+    return count ? ok("File unblocked.") : fail("NOT_FOUND", "That file isn't blocked.");
   });
 }
 
