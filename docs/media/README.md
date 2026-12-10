@@ -102,7 +102,7 @@ Every upload is treated as hostile until the worker has re-encoded it.
 | Bucket | Keys | Access | Lifetime |
 | --- | --- | --- | --- |
 | `S3_UPLOAD_BUCKET` | `uploads/<userId>/<mediaId>` | private, PUT through presigned URL only | deleted after processing; bucket lifecycle expires leftovers after 1 day |
-| `S3_MEDIA_BUCKET` | `posts/<mediaId>/{sm,md,lg}.webp`, `avatars/<mediaId>/…`, `banners/<mediaId>/…` | public GET, no listing | until the upload is replaced or cleaned up |
+| `S3_MEDIA_BUCKET` | `posts/<mediaId>/{sm,md,lg}.webp`, `avatars/<mediaId>/…`, `banners/<mediaId>/…` | public GET, no listing | until its Media row is deleted (see Storage lifecycle) |
 
 Renditions (`MEDIA_RULES`):
 
@@ -111,9 +111,40 @@ Renditions (`MEDIA_RULES`):
 - Avatar: 96, 256 and 512 square, smart crop.
 - Banner: 960×320 and 1920×640, 3:1 crop.
 
-## Cleanup
+## Storage lifecycle (#103)
 
-The worker runs `cleanupMedia` every hour (a BullMQ job scheduler):
+Code never deletes storage objects next to a row delete. Instead a Postgres
+trigger on `Media` (`AFTER DELETE`, migration
+`20261211120000_media_deletion_outbox`) writes the row's `sourceKey` and
+every rendition key into the `MediaDeletion` outbox, in the same
+transaction as the delete. It fires however the row goes away:
+
+- account deletion (`User` → `Media` cascade), for GDPR erasure;
+- a hard-deleted post or comment, or a deleted community (cascades);
+- a replaced avatar or banner (`applyProfileImages`);
+- the cleanup job below.
+
+So a rolled-back delete queues nothing, and a committed one can't forget
+its files. Soft-deleted posts (`isDeleted`) and posts removed by moderators
+keep their Media rows, so their media stays.
+
+The worker runs three schedules (BullMQ job schedulers, upserted by every
+worker):
+
+| Job | Every | Does |
+| --- | --- | --- |
+| `cleanup` | 1 h | deletes stale Media rows (table below); the trigger queues their objects |
+| `purge` | 5 min | `purgeDeletedMedia`: deletes queued objects, then their outbox rows. A storage error leaves the rows for the next run |
+| `reconcile` | 24 h | `reconcileMediaStorage`: lists both buckets and deletes objects whose Media row no longer exists and that are older than 24 h. Keys not in the `keys.ts` layout are never touched |
+
+`reconcile` is the safety net for objects that never got an outbox entry
+(a crash between writing a rendition and saving its row, manual database
+edits). It lists whole buckets, which is fine into the millions of objects.
+Past that, switch it to S3 Inventory reports instead of listing.
+
+### Cleanup
+
+`cleanupMedia` removes uploads that were never put to use:
 
 | State | Removed after |
 | --- | --- |
@@ -122,7 +153,8 @@ The worker runs `cleanupMedia` every hour (a BullMQ job scheduler):
 | FAILED | 1 h (kept briefly so the client can show the reason) |
 | READY but never attached or applied | 24 h |
 
-Replacing an avatar or banner deletes the previous one right away.
+Replacing an avatar or banner deletes the previous row right away. Its
+objects go within the next `purge` run.
 
 ## Scaling notes
 
@@ -140,8 +172,8 @@ Replacing an avatar or banner deletes the previous one right away.
   poster frame, duration limit, in a sandboxed worker.
 - #104 Alt text, reordering and retry in the composer; link-embed previews
   (fetching OG images safely, with SSRF protection).
-- #103 Deleting storage objects on account deletion and hard post
-  deletion. Posts are only soft-deleted today, so their media is kept.
+- #103 What happens to the media of posts removed by moderators is still
+  undecided (it is kept today). The storage lifecycle above is done.
 - #102 Production rollout: CDN domain, `nosniff` response headers, worker
   container hardening, per-user storage quota, and a hash blocklist for
   known-bad images.
