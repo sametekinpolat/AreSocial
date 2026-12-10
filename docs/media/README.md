@@ -24,7 +24,8 @@ PUT bytes ───────────────────────�
                                                                                           Media → READY | FAILED
                                                               upload bucket ◀──────────── delete source
 poll getUploadStatuses ───▶ (one batched request per tick)
-createPost(uploadIds) ────▶ attach READY uploads in a transaction
+createPost(uploadIds, ────▶ attach READY uploads in a transaction,
+           altTexts)            in composer order (Media.position, Media.altText)
 ```
 
 Code map:
@@ -41,6 +42,12 @@ Code map:
 | Worker job (storage + DB around it) | `src/lib/media/processor.ts` |
 | Worker process | `src/workers/media-worker.ts` |
 | Browser upload + batched poller | `src/lib/media/upload-client.ts`, `src/hooks/use-media-uploads.ts` |
+| Composer photo grid (reorder, alt text, retry) | `src/components/post/media/media-draft-editor.tsx`, `src/hooks/use-sortable.ts` |
+
+In the composer, photos are reordered by dragging their numbered handle
+(Pointer Events, so it works with touch) or with the arrow keys on it. ALT
+opens a short description field (`MEDIA_LIMITS.altTextMax`). A failed
+upload shows Retry, which uploads the same file again in the same place.
 | Bucket setup | `scripts/media-setup.ts` |
 
 ## Running it locally
@@ -138,8 +145,8 @@ Replacing an avatar or banner deletes the previous one right away.
 
 - #101 Video: ffprobe validation, ffmpeg transcode to H.264/AAC MP4 (or HLS),
   poster frame, duration limit, in a sandboxed worker.
-- #104 Alt text, reordering and retry in the composer; link-embed previews
-  (fetching OG images safely, with SSRF protection).
+- #104 Link-embed previews: fetching OpenGraph data and images safely, with
+  SSRF protection (alt text, reordering and retry are done).
 - #103 Deleting storage objects on account deletion and hard post
   deletion. Posts are only soft-deleted today, so their media is kept.
 - #102 Production rollout: CDN domain, `nosniff` response headers, worker
