@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { RichTextError, sanitizeRichText, type RichTextDoc } from "@/lib/rich-text/schema";
 import { fromPlainText, toPlainText } from "@/lib/rich-text/plain-text";
-import { PostMediaInputSchema } from "@/lib/validations/media";
+import { PostMediaInputSchema, type PostMediaInput } from "@/lib/validations/media";
 
 /** Shared with composers and edit forms so UI limits never drift from validation. */
 export const POST_LIMITS = {
@@ -84,21 +84,28 @@ export const CreatePostSchema = z
   .transform((input, ctx) => {
     const { content, body } = toBody(input, ctx);
 
-    const rawMedia = parseJsonField(input.media, ctx, "Media");
-    let media: z.infer<typeof PostMediaInputSchema> | null = null;
-    if (rawMedia !== null && rawMedia !== undefined) {
-      const parsed = PostMediaInputSchema.safeParse(rawMedia);
-      if (parsed.success) media = parsed.data;
-      else ctx.addIssue({ code: "custom", path: ["media"], message: parsed.error.issues[0]?.message ?? "Media is not valid." });
-    }
-
+    const media = parseMedia(input.media, ctx) ?? null;
     return { title: input.title, content, body, media, communityId: input.communityId };
   });
 
-/** Editing changes the title and body; a post's media stays as it was. */
+/** `undefined` when no media was sent, `null` for none, else the parsed media. */
+function parseMedia(raw: unknown, ctx: z.RefinementCtx): PostMediaInput | null | undefined {
+  if (raw === undefined) return undefined;
+  const value = parseJsonField(raw, ctx, "Media");
+  if (value === null || value === undefined) return value as null | undefined;
+  const parsed = PostMediaInputSchema.safeParse(value);
+  if (parsed.success) return parsed.data;
+  ctx.addIssue({ code: "custom", path: ["media"], message: parsed.error.issues[0]?.message ?? "Media is not valid." });
+  return null;
+}
+
+/**
+ * Editing changes the title and body, and the media when `media` is sent
+ * (`null` removes it). Left out, the post's media stays as it was.
+ */
 export const UpdatePostSchema = z
-  .object({ title: TitleSchema, ...BodyFields })
-  .transform((input, ctx) => ({ title: input.title, ...toBody(input, ctx) }));
+  .object({ title: TitleSchema, ...BodyFields, media: z.unknown().optional() })
+  .transform((input, ctx) => ({ title: input.title, ...toBody(input, ctx), media: parseMedia(input.media, ctx) }));
 
 export const CommentBodySchema = z.object({
   body: z

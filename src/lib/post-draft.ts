@@ -2,7 +2,7 @@ import { POST_LIMITS } from "@/lib/validations/post";
 import { MEDIA_LIMITS, PHOTO_UPLOADS_ENABLED, VIDEO_UPLOADS_ENABLED } from "@/lib/validations/media";
 import { normalizeHref, type RichTextDoc } from "@/lib/rich-text/schema";
 import type { UploadState } from "@/lib/media/upload-client";
-import type { LinkPreview } from "@/lib/services/types";
+import type { LinkPreview, PostMedia } from "@/lib/services/types";
 
 /**
  * What a composer holds before a post is sent. Shared by the home and
@@ -89,18 +89,59 @@ function readyPhotos(files: LocalMediaFile[]): { uploadIds: string[]; captions: 
  * the background while the user wrote (see useMediaUploads); the post only
  * carries their upload ids.
  */
+/** The `media` the server receives for a draft's media (`null`: none). */
+function mediaPayload(media: MediaDraft | null) {
+  if (media?.kind === "link") {
+    return { kind: "link", url: normalizeHref(media.url) ?? media.url, preview: !media.noPreview };
+  }
+  if (media?.kind === "photos") return { kind: "photos", ...readyPhotos(media.photos) };
+  return null;
+}
+
 export function draftToFormData(draft: PostDraft, extra: Record<string, string | undefined> = {}): FormData {
   const fd = new FormData();
   fd.set("title", draft.title.trim());
   if (draft.content) fd.set("content", JSON.stringify(draft.content));
-  if (draft.media?.kind === "link") {
-    const url = normalizeHref(draft.media.url) ?? draft.media.url;
-    fd.set("media", JSON.stringify({ kind: "link", url, preview: !draft.media.noPreview }));
-  } else if (draft.media?.kind === "photos") {
-    fd.set("media", JSON.stringify({ kind: "photos", ...readyPhotos(draft.media.photos) }));
-  }
+  const media = mediaPayload(draft.media);
+  if (media) fd.set("media", JSON.stringify(media));
   for (const [key, value] of Object.entries(extra)) if (value !== undefined) fd.set(key, value);
   return fd;
+}
+
+/**
+ * FormData for editing a post. `media` is sent only when it changed from
+ * `initial` ("null" when it was removed), so a text-only edit never touches
+ * the post's photos or a preview the author removed.
+ */
+export function editToFormData(
+  draft: PostDraft,
+  initial: MediaDraft | null,
+  extra: Record<string, string | undefined> = {}
+): FormData {
+  const fd = draftToFormData(draft, extra);
+  const now = mediaPayload(draft.media);
+  if (JSON.stringify(now) === JSON.stringify(mediaPayload(initial))) fd.delete("media");
+  else if (!now) fd.set("media", "null");
+  return fd;
+}
+
+/** A posted post's media as an editable draft. Its photos count as uploaded. */
+export function postMediaToDraft(media: PostMedia | null): MediaDraft | null {
+  if (media?.kind === "link") return { kind: "link", url: media.url, preview: media.preview };
+  if (media?.kind === "photos") {
+    return {
+      kind: "photos",
+      photos: media.photos.map((photo, i) => ({
+        id: photo.id,
+        name: photo.caption || `Photo ${i + 1}`,
+        file: null,
+        previewUrl: photo.url,
+        upload: { status: "ready", mediaId: photo.id, url: photo.url },
+        caption: photo.caption ?? "",
+      })),
+    };
+  }
+  return null; // videos aren't editable yet (#101)
 }
 
 /** Releases the object URLs behind local previews. */

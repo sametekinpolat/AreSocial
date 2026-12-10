@@ -507,6 +507,8 @@ model PostEditHistory {
   postId        String   @db.Uuid
   previousTitle String
   previousBody  String?
+  /// Link embed before the edit (photos removed in an edit become MediaEvidence).
+  previousLinkUrl String?
   changedAt     DateTime @default(now())
 
   post Post @relation(fields: [postId], references: [id], onDelete: Cascade)
@@ -688,6 +690,7 @@ model MediaEvidence {
   width           Int?
   height          Int?
   altText         String?
+  caption         String?
   uploadedAt      DateTime
   attachedAt      DateTime
   deletedAt       DateTime     @default(now())
