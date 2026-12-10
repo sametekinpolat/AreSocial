@@ -1,0 +1,241 @@
+"use client";
+
+import { useRef, useState } from "react";
+import { ArrowUpRight, ChevronLeft, ChevronRight, Link2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Chip } from "@/components/ui/chip";
+import { IconBadge } from "@/components/ui/icon-badge";
+import { cn } from "@/lib/utils";
+import type { LinkPreview, PostMedia, PostPhoto, PostVideo } from "@/lib/services/types";
+
+/*
+ * Reader-side media for post cards and the post page. Media URLs come from
+ * arbitrary hosts (and, after #31, our signed media URLs), so plain <img> and
+ * <video> are used instead of next/image's optimiser.
+ */
+
+const EXTERNAL = { target: "_blank", rel: "noopener noreferrer nofollow ugc" } as const;
+
+export function PostMediaView({ media, className }: { media: PostMedia; className?: string }) {
+  switch (media.kind) {
+    case "photos":
+      return <PhotoCarousel photos={media.photos} className={className} />;
+    case "video":
+      return <PostVideoPlayer video={media.video} className={className} />;
+    case "link":
+      return <LinkEmbed url={media.url} preview={media.preview} className={className} />;
+  }
+}
+
+/* ── Photos ─────────────────────────────────────────────────────────────── */
+
+/**
+ * Swipeable photo strip (scroll-snap). Arrows appear only when there is a
+ * photo in that direction; a counter and dots show the position.
+ */
+export function PhotoCarousel({ photos, className }: { photos: PostPhoto[]; className?: string }) {
+  const trackRef = useRef<HTMLDivElement>(null);
+  const [index, setIndex] = useState(0);
+  const count = photos.length;
+
+  function go(to: number) {
+    const track = trackRef.current;
+    if (!track) return;
+    const next = Math.max(0, Math.min(count - 1, to));
+    setIndex(next); // arrows and counter respond before the scroll finishes
+    track.scrollTo({ left: next * track.clientWidth, behavior: "smooth" });
+  }
+
+  return (
+    <div
+      role="region"
+      aria-roledescription="carousel"
+      aria-label={count > 1 ? `${count} photos` : "Photo"}
+      data-slot="photo-carousel"
+      className={cn("relative overflow-hidden rounded-control border border-line bg-surface-2", className)}
+      onKeyDown={(e) => {
+        if (e.key === "ArrowLeft") go(index - 1);
+        if (e.key === "ArrowRight") go(index + 1);
+      }}
+    >
+      <div
+        ref={trackRef}
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          setIndex(Math.round(el.scrollLeft / Math.max(1, el.clientWidth)));
+        }}
+        className="flex aspect-[4/3] snap-x snap-mandatory overflow-x-auto overscroll-x-contain scrollbar-none sm:aspect-[16/10]"
+      >
+        {photos.map((photo, i) => (
+          <div
+            key={photo.id}
+            role="group"
+            aria-roledescription="slide"
+            aria-label={`${i + 1} of ${count}`}
+            className="relative size-full shrink-0 snap-center overflow-hidden"
+          >
+            {/* Soft backdrop from the photo itself, so any aspect ratio fills the frame. */}
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={photo.url} alt="" aria-hidden className="absolute inset-0 size-full scale-110 object-cover opacity-40 blur-2xl" />
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={photo.url}
+              alt={photo.alt ?? ""}
+              width={photo.width ?? undefined}
+              height={photo.height ?? undefined}
+              loading={i === 0 ? "eager" : "lazy"}
+              draggable={false}
+              className="relative size-full object-contain"
+            />
+          </div>
+        ))}
+      </div>
+
+      {count > 1 && (
+        <>
+          <Chip tone="overlay" className="pointer-events-none absolute right-3 top-3 tabular-nums" aria-live="polite">
+            {index + 1}/{count}
+          </Chip>
+          {index > 0 && <CarouselArrow side="left" onClick={() => go(index - 1)} />}
+          {index < count - 1 && <CarouselArrow side="right" onClick={() => go(index + 1)} />}
+          <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-2.5 flex justify-center gap-1">
+            {photos.map((p, i) => (
+              <span
+                key={p.id}
+                className={cn(
+                  "size-1.5 rounded-full bg-white/55 shadow-press transition-[width,background-color] duration-200",
+                  i === index && "w-3.5 bg-white"
+                )}
+              />
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function CarouselArrow({ side, onClick }: { side: "left" | "right"; onClick: () => void }) {
+  const Icon = side === "left" ? ChevronLeft : ChevronRight;
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      size="icon-sm"
+      aria-label={side === "left" ? "Previous photo" : "Next photo"}
+      onClick={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        onClick();
+      }}
+      className={cn(
+        "absolute top-1/2 -translate-y-1/2 border-transparent bg-surface/90 shadow-float backdrop-blur hover:bg-surface active:-translate-y-1/2",
+        side === "left" ? "left-2.5" : "right-2.5"
+      )}
+    >
+      <Icon className="size-5" />
+    </Button>
+  );
+}
+
+/* ── Video ──────────────────────────────────────────────────────────────── */
+
+export function PostVideoPlayer({ video, className }: { video: PostVideo; className?: string }) {
+  return (
+    <div data-slot="post-video" className={cn("overflow-hidden rounded-control border border-line bg-surface-2", className)}>
+      <video
+        src={video.url || undefined}
+        poster={video.posterUrl ?? undefined}
+        controls
+        playsInline
+        preload="metadata"
+        className="aspect-video w-full"
+      >
+        Your browser can&apos;t play this video.
+      </video>
+    </div>
+  );
+}
+
+/* ── Link embed ─────────────────────────────────────────────────────────── */
+
+function hostOf(url: string) {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return url;
+  }
+}
+
+/**
+ * Link embed. Always shows the full URL (never replacement text).
+ * - With a preview image: a slightly blurred preview, opening the link in a
+ *   new tab, with a "Link" badge so it isn't mistaken for a photo.
+ * - Without one: a compact link row; the card shows the body text under it.
+ */
+export function LinkEmbed({
+  url,
+  preview,
+  className,
+}: {
+  url: string;
+  preview: LinkPreview | null;
+  className?: string;
+}) {
+  const host = preview?.siteName || hostOf(url);
+
+  if (preview?.imageUrl) {
+    return (
+      <a
+        href={url}
+        {...EXTERNAL}
+        data-slot="link-embed"
+        aria-label={`Open link ${url} in a new tab`}
+        className={cn(
+          "group/link relative block overflow-hidden rounded-control border border-line bg-surface-2 outline-none focus-visible:ring-[3px] focus-visible:ring-ring",
+          className
+        )}
+      >
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src={preview.imageUrl}
+          alt=""
+          loading="lazy"
+          className="aspect-[1.91/1] w-full scale-[1.03] object-cover blur-[2px] transition-[filter,transform] duration-300 group-hover/link:scale-100 group-hover/link:blur-[0.5px]"
+        />
+        <Chip tone="overlay" className="pointer-events-none absolute right-3 top-3">
+          <Link2 /> Link
+        </Chip>
+        <div className="absolute inset-x-0 bottom-0 space-y-0.5 bg-linear-to-t from-overlay via-overlay/70 to-transparent px-3.5 pb-3 pt-10 text-white">
+          {preview.title && <p className="line-clamp-2 text-[15px] font-semibold leading-snug">{preview.title}</p>}
+          <p className="flex items-start gap-1 text-xs font-medium opacity-90">
+            <span className="min-w-0 break-all">{url}</span>
+            <ArrowUpRight className="size-3.5 shrink-0" />
+          </p>
+        </div>
+      </a>
+    );
+  }
+
+  return (
+    <a
+      href={url}
+      {...EXTERNAL}
+      data-slot="link-embed"
+      className={cn(
+        "group/link flex items-center gap-3 rounded-control border border-line bg-surface-2 p-3 outline-none transition-colors hover:border-tint-line hover:bg-tint-softer focus-visible:ring-[3px] focus-visible:ring-ring",
+        className
+      )}
+    >
+      <IconBadge tone="tint">
+        <Link2 />
+      </IconBadge>
+      <span className="min-w-0 flex-1 leading-tight">
+        <span className="block truncate text-xs text-fg-muted">{host}</span>
+        <span className="mt-0.5 block break-all text-sm font-semibold text-tint-text">{url}</span>
+      </span>
+      <ArrowUpRight className="size-4 shrink-0 text-fg-subtle transition-colors group-hover/link:text-tint-text" />
+      <span className="sr-only">(opens in a new tab)</span>
+    </a>
+  );
+}

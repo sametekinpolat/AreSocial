@@ -21,6 +21,35 @@ test.describe("posting and commenting", () => {
     await expect(page.getByText("Written by the e2e suite.")).toBeVisible();
   });
 
+  test("formats the body from the toolbar and embeds a link", async ({ page }) => {
+    const title = `Formatted post ${Date.now()}`;
+
+    await page.goto(`/communities/${COMMUNITY.name}`);
+    await page.getByRole("button", { name: `Share something with c/${COMMUNITY.name}` }).click();
+    await page.getByRole("textbox", { name: "Post title" }).fill(title);
+
+    // Body tools are off while the title has focus.
+    await expect(page.getByRole("button", { name: "Bold" })).toBeDisabled();
+
+    const body = page.getByRole("textbox", { name: "Post body" });
+    await body.click();
+    await page.getByRole("button", { name: "Bold" }).click();
+    await body.pressSequentially("Loud words");
+
+    // One media kind per post: a link embed locks photos and video.
+    await page.getByRole("button", { name: "Link embed" }).click();
+    await page.getByRole("textbox", { name: "Link to embed" }).fill("example.org/route");
+    await expect(page.getByRole("button", { name: /^Photo/ })).toBeDisabled();
+
+    await page.getByRole("button", { name: "Post", exact: true }).click();
+    const card = page.getByRole("article").filter({ hasText: title });
+    await expect(card.getByRole("link", { name: /https:\/\/example\.org\/route/ })).toBeVisible();
+    await card.getByRole("link", { name: title }).click();
+
+    await expect(page.locator("strong", { hasText: "Loud words" })).toBeVisible();
+    await expect(page.getByRole("link", { name: /https:\/\/example\.org\/route/ })).toHaveAttribute("target", "_blank");
+  });
+
   test("comments on a post, and the author is notified", async ({ page, browser }) => {
     const body = `Nice welcome! ${Date.now()}`;
 

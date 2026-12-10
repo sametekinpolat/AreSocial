@@ -102,6 +102,108 @@ describe("updatePost / deletePost", () => {
   });
 });
 
+describe("rich text and media", () => {
+  const doc = {
+    type: "doc",
+    content: [
+      { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "Route" }] },
+      {
+        type: "paragraph",
+        content: [
+          { type: "text", text: "Meet at the " },
+          { type: "text", text: "pier", marks: [{ type: "bold" }, { type: "link", attrs: { href: "javascript:alert(1)" } }] },
+        ],
+      },
+    ],
+  };
+
+  it("stores the sanitized document and derives the plain-text body", async () => {
+    const owner = await makeUser();
+    const community = await makeCommunity(owner);
+
+    const { postId } = expectOk(
+      await createPost(owner.id, { title: "Run", content: JSON.stringify(doc), communityId: community.id })
+    );
+
+    const row = await prisma.post.findUniqueOrThrow({ where: { id: postId } });
+    expect(row.body).toBe("Route\n\nMeet at the pier");
+    // The unsafe link is gone; the bold text stays.
+    expect(JSON.stringify(row.content)).not.toContain("javascript");
+    expect((await getPost(postId, owner.id))?.content?.content[1]).toEqual({
+      type: "paragraph",
+      content: [
+        { type: "text", text: "Meet at the " },
+        { type: "text", text: "pier", marks: [{ type: "bold" }] },
+      ],
+    });
+  });
+
+  it("saves a link embed and shows it on the card without a preview", async () => {
+    const owner = await makeUser();
+    const community = await makeCommunity(owner);
+
+    const { postId } = expectOk(
+      await createPost(owner.id, {
+        title: "Marathon route",
+        media: JSON.stringify({ kind: "link", url: "example.org/route" }),
+        communityId: community.id,
+      })
+    );
+
+    expect((await prisma.post.findUniqueOrThrow({ where: { id: postId } })).linkUrl).toBe("https://example.org/route");
+    expect((await getPost(postId, owner.id))?.media).toEqual({ kind: "link", url: "https://example.org/route", preview: null });
+  });
+
+  it("refuses photo and video posts until uploads exist (#31)", async () => {
+    const owner = await makeUser();
+    const community = await makeCommunity(owner);
+    const uploadId = "00000000-0000-4000-8000-000000000001";
+
+    const photos = await createPost(owner.id, { title: "Pics", media: { kind: "photos", uploadIds: [uploadId] }, communityId: community.id });
+    const video = await createPost(owner.id, { title: "Clip", media: { kind: "video", uploadId }, communityId: community.id });
+
+    expectFail(photos, "INVALID");
+    expectFail(video, "INVALID");
+    expect(await prisma.post.count()).toBe(0);
+  });
+
+  it("maps stored media rows onto the card: video first, otherwise photos", async () => {
+    const owner = await makeUser();
+    const post = await makePost(owner, await makeCommunity(owner));
+    await prisma.media.createMany({
+      data: [
+        { userId: owner.id, postId: post.id, mediaUrl: "https://cdn.test/1.jpg", type: "IMAGE" },
+        { userId: owner.id, postId: post.id, mediaUrl: "https://cdn.test/2.jpg", type: "IMAGE" },
+      ],
+    });
+
+    const card = await getPost(post.id, owner.id);
+    expect(card?.media).toMatchObject({ kind: "photos", photos: [{ url: "https://cdn.test/1.jpg" }, { url: "https://cdn.test/2.jpg" }] });
+  });
+
+  it("edits the document, keeps the media and clears an emptied body", async () => {
+    const owner = await makeUser();
+    const community = await makeCommunity(owner);
+    const { postId } = expectOk(
+      await createPost(owner.id, {
+        title: "Run",
+        content: doc,
+        media: { kind: "link", url: "https://example.org" },
+        communityId: community.id,
+      })
+    );
+
+    expectOk(await updatePost(owner.id, postId, { title: "Run (edited)", content: "" }));
+
+    expect(await prisma.post.findUniqueOrThrow({ where: { id: postId } })).toMatchObject({
+      title: "Run (edited)",
+      body: null,
+      content: null,
+      linkUrl: "https://example.org",
+    });
+  });
+});
+
 describe("votePost", () => {
   async function setup() {
     const author = await makeUser();

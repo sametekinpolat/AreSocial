@@ -18,7 +18,9 @@ export async function createPostAction(
 
   const result = await createPost(session.user.id, {
     title: formData.get("title"),
-    body: formData.get("body"),
+    content: formData.get("content") ?? undefined,
+    body: formData.get("body") ?? undefined,
+    media: formData.get("media") ?? undefined,
     communityId: formData.get("communityId") || undefined,
   });
   if (result.ok) revalidatePath("/");
@@ -31,7 +33,8 @@ export async function updatePostAction(formData: FormData): Promise<PostActionRe
 
   const result = await updatePost(session.user.id, String(formData.get("postId") || ""), {
     title: formData.get("title"),
-    body: formData.get("body"),
+    content: formData.get("content") ?? undefined,
+    body: formData.get("body") ?? undefined,
   });
   if (result.ok) revalidatePath("/");
   return toActionState(result);

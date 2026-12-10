@@ -1,6 +1,5 @@
 "use client";
 
-import { POST_LIMITS } from "@/lib/validations/post";
 import { startTransition, useState, useTransition } from "react";
 import Link from "next/link";
 import { useSession } from "next-auth/react";
@@ -8,8 +7,6 @@ import { CalendarDays, Check, Ellipsis, MessageCircle, PenLine, Pin, Share2, X }
 import { Button } from "@/components/ui/button";
 import { Avatar } from "@/components/ui/avatar";
 import { Chip } from "@/components/ui/chip";
-import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
 import { RelativeTime } from "@/components/ui/relative-time";
 import {
   DropdownMenu,
@@ -21,6 +18,11 @@ import {
 import { CommunityAvatar } from "@/components/community/community-avatar";
 import { CommunityTheme } from "@/components/community/community-theme";
 import { MarkdownContent } from "@/components/markdown-content";
+import { RichTextContent } from "@/components/rich-text/rich-text-content";
+import { PostEditor } from "@/components/post/editor/post-editor";
+import { PostMediaView } from "@/components/post/media/post-media";
+import { EMPTY_DRAFT, draftProblem, draftToFormData, type PostDraft } from "@/lib/post-draft";
+import { fromPlainText } from "@/lib/rich-text/plain-text";
 import { VoteControl, useOptimisticVote } from "@/components/post/vote-control";
 import { EventTicket, announceRsvp } from "@/components/post/event-ticket";
 import { deletePostAction, updatePostAction, votePostAction } from "@/actions/posts";
@@ -34,6 +36,29 @@ import { toast } from "@/components/ui/toast";
 import type { PostCardData } from "@/lib/services/types";
 
 export type { PostCardData, PostEventInfo } from "@/lib/services/types";
+
+/**
+ * Body of a post. Posts store a rich text document; older posts written
+ * before the editor only have Markdown in `body`, which still renders.
+ */
+function PostBody({ post, preview, className }: { post: PostCardData; preview?: boolean; className?: string }) {
+  if (post.content) return <RichTextContent doc={post.content} preview={preview} className={className} />;
+  if (post.body) return <MarkdownContent content={post.body} preview={preview} className={className} />;
+  return null;
+}
+
+/**
+ * Feed cards keep media posts clean: photo and video cards (and link embeds
+ * with a preview image) show only the header and media; the body appears
+ * once the post is opened. A link without a preview shows the link, then the
+ * body.
+ */
+function showsBodyInCard(post: PostCardData) {
+  const media = post.media;
+  if (!media) return true;
+  if (media.kind === "link") return !media.preview?.imageUrl;
+  return false;
+}
 
 /**
  * Post card used by every feed.
@@ -74,8 +99,7 @@ export function PostCard({
   const [isSaving, setIsSaving] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [draftTitle, setDraftTitle] = useState(post.title);
-  const [draftBody, setDraftBody] = useState(post.body ?? "");
+  const [draft, setDraft] = useState<PostDraft>(EMPTY_DRAFT);
   const { share, copied } = useShare();
 
   const { score, myVote, vote, isPending: isVoting } = useOptimisticVote({
@@ -120,10 +144,12 @@ export function PostCard({
   const handleShare = () => share({ title: post.title, path: postUrl });
 
   function handleEditSubmit() {
-    const formData = new FormData();
-    formData.set("postId", post.id);
-    formData.set("title", draftTitle);
-    formData.set("body", draftBody);
+    const problem = draftProblem(draft);
+    if (problem) {
+      setActionError(problem);
+      return;
+    }
+    const formData = draftToFormData(draft, { postId: post.id });
 
     setIsSaving(true);
     setActionError(null);
@@ -266,27 +292,20 @@ export function PostCard({
 
         {/* Title / body or edit form */}
         {isEditing ? (
-          <div className="space-y-2">
-            <Input
-              value={draftTitle}
-              onChange={(e) => setDraftTitle(e.target.value)}
-              maxLength={POST_LIMITS.titleMax}
-              aria-label="Title"
+          <div className="space-y-3">
+            <PostEditor
+              initial={{ title: post.title, content: post.content ?? fromPlainText(post.body ?? "") }}
+              onChange={setDraft}
+              allowMedia={false}
+              disabled={isSaving}
+              autoFocus
+              className="rounded-control border border-tint-line p-3 ring-4 ring-tint-softer"
             />
-            <Textarea
-              value={draftBody}
-              onChange={(e) => setDraftBody(e.target.value)}
-              maxLength={POST_LIMITS.bodyMax}
-              rows={4}
-              aria-label="Body"
-            />
+            {post.media && (
+              <p className="text-xs text-fg-muted">Media can&apos;t be changed after posting.</p>
+            )}
             <div className="flex items-center gap-2">
-              <Button
-                type="button"
-                size="sm"
-                onClick={handleEditSubmit}
-                disabled={isSaving || draftTitle.trim().length < POST_LIMITS.titleMin}
-              >
+              <Button type="button" size="sm" onClick={handleEditSubmit} disabled={isSaving || !!draftProblem(draft)}>
                 {isSaving ? "Saving…" : "Save"}
               </Button>
               <Button
@@ -294,8 +313,6 @@ export function PostCard({
                 variant="ghost"
                 size="sm"
                 onClick={() => {
-                  setDraftTitle(post.title);
-                  setDraftBody(post.body ?? "");
                   setActionError(null);
                   setIsEditing(false);
                 }}
@@ -310,23 +327,23 @@ export function PostCard({
             <h1 className="font-display text-[1.6rem] font-bold leading-tight tracking-tight text-fg [text-wrap:balance] sm:text-3xl">
               {post.title}
             </h1>
-            {post.body && (
-              <MarkdownContent content={post.body} className="text-[15px] leading-relaxed text-fg sm:text-base" />
-            )}
+            {post.media && <PostMediaView media={post.media} />}
+            <PostBody post={post} className="text-[15px] leading-relaxed text-fg sm:text-base" />
           </div>
         ) : (
-          <Link href={postUrl} className="block space-y-1.5">
-            <h3 className="text-[1.2rem] font-semibold leading-snug text-fg [text-wrap:pretty]">
-              {post.title}
-            </h3>
-            {post.body && (
-              <MarkdownContent
-                preview
-                content={post.body}
-                className="line-clamp-3 text-[15px] leading-relaxed text-fg-muted"
-              />
+          <div className="space-y-2.5">
+            <Link href={postUrl} className="block">
+              <h3 className="text-[1.2rem] font-semibold leading-snug text-fg [text-wrap:pretty]">
+                {post.title}
+              </h3>
+            </Link>
+            {post.media && <PostMediaView media={post.media} />}
+            {showsBodyInCard(post) && (post.content || post.body) && (
+              <Link href={postUrl} className="block" tabIndex={-1}>
+                <PostBody post={post} preview className="line-clamp-3 text-[15px] leading-relaxed text-fg-muted" />
+              </Link>
             )}
-          </Link>
+          </div>
         )}
 
         {eventState && (

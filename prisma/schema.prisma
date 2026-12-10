@@ -357,7 +357,13 @@ model Post {
   userId      String     @db.Uuid
   flairId     String?    @db.Uuid
   title       String
+  /// Plain text derived from `content` on the server: search, previews,
+  /// notifications and analytics read this, never the editor JSON.
   body        String?
+  /// Rich text document (editor JSON, see src/lib/rich-text). Source of truth
+  /// for formatting; validated against an allow-list before it is stored.
+  content     Json?
+  /// Link embed URL (one media type per post: link, photos or a video).
   linkUrl     String?
   status      PostStatus @default(DRAFT)
   isNsfw      Boolean    @default(false)
