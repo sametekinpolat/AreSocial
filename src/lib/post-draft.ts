@@ -2,6 +2,7 @@ import { POST_LIMITS } from "@/lib/validations/post";
 import { MEDIA_LIMITS, PHOTO_UPLOADS_ENABLED, VIDEO_UPLOADS_ENABLED } from "@/lib/validations/media";
 import { normalizeHref, type RichTextDoc } from "@/lib/rich-text/schema";
 import type { UploadState } from "@/lib/media/upload-client";
+import type { LinkPreview } from "@/lib/services/types";
 
 /**
  * What a composer holds before a post is sent. Shared by the home and
@@ -23,7 +24,14 @@ export type LocalMediaFile = {
 };
 
 export type MediaDraft =
-  | { kind: "link"; url: string }
+  | {
+      kind: "link";
+      url: string;
+      /** Fetched while composing (#104); `null` when the link has none. */
+      preview?: LinkPreview | null;
+      /** The author removed the preview: the post shows the plain link. */
+      noPreview?: boolean;
+    }
   | { kind: "photos"; photos: LocalMediaFile[] }
   | { kind: "video"; video: LocalMediaFile };
 
@@ -86,7 +94,8 @@ export function draftToFormData(draft: PostDraft, extra: Record<string, string |
   fd.set("title", draft.title.trim());
   if (draft.content) fd.set("content", JSON.stringify(draft.content));
   if (draft.media?.kind === "link") {
-    fd.set("media", JSON.stringify({ kind: "link", url: normalizeHref(draft.media.url) ?? draft.media.url }));
+    const url = normalizeHref(draft.media.url) ?? draft.media.url;
+    fd.set("media", JSON.stringify({ kind: "link", url, preview: !draft.media.noPreview }));
   } else if (draft.media?.kind === "photos") {
     fd.set("media", JSON.stringify({ kind: "photos", ...readyPhotos(draft.media.photos) }));
   }

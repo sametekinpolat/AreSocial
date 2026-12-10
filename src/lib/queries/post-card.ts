@@ -2,6 +2,7 @@ import { MediaAccess, MediaStatus, MediaType, Prisma, PostStatus } from "@/gener
 import { prisma } from "@/lib/prisma";
 import { displayName } from "@/lib/format";
 import { displayVariant, srcSet } from "@/lib/media/keys";
+import { toLinkPreview } from "@/lib/media/link-preview-store";
 import { publicMediaUrl } from "@/lib/media/config";
 import type { FeedPostData, PostMedia } from "@/lib/services/types";
 import type { RichTextDoc } from "@/lib/rich-text/schema";
@@ -23,6 +24,7 @@ export function postCardInclude(viewerId?: string | null) {
       select: { id: true, type: true, purpose: true, variants: true, width: true, height: true, altText: true, caption: true },
       orderBy: [{ position: "asc" }, { uploadedAt: "asc" }],
     },
+    linkPreview: { select: { status: true, title: true, siteName: true, imageVariants: true } },
     votes: { where: { userId: viewer }, select: { voteValue: true } },
     _count: { select: { comments: { where: { isDeleted: false } } } },
     event: {
@@ -47,10 +49,11 @@ export const visiblePostWhere = {
 
 /**
  * One media kind per post: a link embed wins, then photos. Videos render
- * once video processing lands (#31 follow-up). Link previews are still to do.
+ * once video processing lands (#31 follow-up). A link shows its preview once
+ * the worker has fetched it (#104).
  */
 function toPostMedia(p: PostCardRow): PostMedia | null {
-  if (p.linkUrl) return { kind: "link", url: p.linkUrl, preview: null };
+  if (p.linkUrl) return { kind: "link", url: p.linkUrl, preview: toLinkPreview(p.linkPreview) };
   const photos = p.media.flatMap((m) => {
     if (m.type !== MediaType.IMAGE) return [];
     const variant = displayVariant("POST_IMAGE", m.variants);

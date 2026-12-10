@@ -11,6 +11,8 @@ import {
   type UploadTicket,
 } from "@/lib/services/media";
 import type { CreateUploadInput } from "@/lib/validations/media";
+import { getLinkPreviewState, requestLinkPreview } from "@/lib/services/link-previews";
+import type { LinkPreviewState } from "@/lib/media/link-preview-store";
 
 /**
  * Upload endpoints for the web app. Server actions get Next's origin check
@@ -59,4 +61,19 @@ export async function applyProfileImagesAction(input: {
   revalidatePath("/settings/profile");
   if (session.user.username) revalidatePath(`/u/${session.user.username}`);
   return { success: result.message };
+}
+
+/** Asks for a link preview while composing (#104); poll with getLinkPreviewAction. */
+export async function requestLinkPreviewAction(url: string): Promise<Result<LinkPreviewState>> {
+  const id = await userId();
+  if (!id) return { ok: false, error: "Please log in." };
+  const result = await requestLinkPreview(id, url);
+  return result.ok ? { ok: true, data: result.data } : { ok: false, error: result.error };
+}
+
+export async function getLinkPreviewAction(previewId: string): Promise<Result<LinkPreviewState>> {
+  const id = await userId();
+  if (!id) return { ok: false, error: "Please log in." };
+  const result = await getLinkPreviewState(previewId);
+  return result.ok ? { ok: true, data: result.data } : { ok: false, error: result.error };
 }

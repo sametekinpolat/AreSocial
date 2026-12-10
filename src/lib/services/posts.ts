@@ -9,6 +9,7 @@ import type { FeedPostData } from "@/lib/services/types";
 import type { RichTextDoc } from "@/lib/rich-text/schema";
 import { MediaAttachError, attachPostImages, checkPostImages } from "@/lib/media/post-images";
 import { requestMediaRelocation, restrictMedia } from "@/lib/media/access";
+import { ensureLinkPreview } from "@/lib/media/link-preview-store";
 
 // ─── Reads ────────────────────────────────────────────────────────────────────
 
@@ -142,6 +143,19 @@ export async function createPost(
     });
     if (ban) return fail("FORBIDDEN", "You are banned from this community.");
 
+    // Link preview (#104): shared per URL and fetched by the worker. Posting
+    // never waits for it or fails because of it.
+    let linkPreviewId: string | null = null;
+    if (media?.kind === "link" && media.preview !== false) {
+      linkPreviewId = await ensureLinkPreview(media.url).then(
+        (row) => row.id,
+        (error) => {
+          console.error("link preview: could not be requested", error);
+          return null;
+        }
+      );
+    }
+
     // Interactive transaction so the self-vote and photos can reference the
     // new post. Self-vote does NOT count toward post karma (AC #58).
     let post: { id: string };
@@ -159,6 +173,7 @@ export async function createPost(
             body: body || null,
             content: jsonContent(content),
             linkUrl: media?.kind === "link" ? media.url : null,
+            linkPreviewId,
             status: PostStatus.PUBLISHED,
             communityId: community.id,
             userId,
