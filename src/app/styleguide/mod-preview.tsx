@@ -33,9 +33,9 @@ export function ModPreview() {
           { id: "rp3", status: "RESOLVED", customReason: null, createdAt: ago(40), reporter: u("deniz.k"), reportedUser: u("old.troll"), post: null, comment: null, rule: null },
         ]}
         posts={[
-          { id: "p1", title: "Sunday long run — who's in? 18k along the coast", status: "PUBLISHED", isPinned: true, isDeleted: false, createdAt: ago(3), user: u("deniz.k") },
-          { id: "p2", title: "Best budget GPS watch in 2026?", status: "PUBLISHED", isPinned: false, isDeleted: false, createdAt: ago(9), user: u("aylin") },
-          { id: "p9", title: "50% off running shoes — this week only!!!", status: "REMOVED", isPinned: false, isDeleted: true, createdAt: ago(30), user: u("shoe.deals") },
+          { id: "p1", title: "Sunday long run — who's in? 18k along the coast", status: "PUBLISHED", isPinned: true, isDeleted: false, createdAt: ago(3), user: u("deniz.k"), mediaCount: 0 },
+          { id: "p2", title: "Best budget GPS watch in 2026?", status: "PUBLISHED", isPinned: false, isDeleted: false, createdAt: ago(9), user: u("aylin"), mediaCount: 0 },
+          { id: "p9", title: "50% off running shoes — this week only!!!", status: "REMOVED", isPinned: false, isDeleted: true, createdAt: ago(30), user: u("shoe.deals"), mediaCount: 2 },
         ]}
         comments={[
           { id: "cm1", body: "If you can't do sub-5 you shouldn't even call yourself a runner.", isDeleted: false, createdAt: ago(5), user: u("pace.police"), post: { id: "p1", title: "Sunday long run — who's in?" } },

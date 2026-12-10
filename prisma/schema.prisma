@@ -40,6 +40,27 @@ enum MediaPurpose {
   BANNER
 }
 
+/// A media bucket: UPLOAD (private quarantine), MEDIA (public renditions)
+/// or VAULT (private: hidden media and deletion evidence).
+enum MediaBucket {
+  UPLOAD
+  MEDIA
+  VAULT
+}
+
+/// Who may see a processed upload (#103). Anything but PUBLIC lives in the
+/// private vault bucket and is shown only through short-lived signed URLs.
+enum MediaAccess {
+  /// Served from the public media bucket.
+  PUBLIC
+  /// Post removed by a community moderator: the community's moderators
+  /// with post permissions and global moderators.
+  MODERATORS
+  /// Deleted by its author, or removed by a global moderator: global
+  /// moderators only.
+  ADMINS
+}
+
 enum ReportStatus {
   PENDING
   RESOLVED
@@ -595,6 +616,11 @@ model Media {
   /// avatar or banner). Unattached uploads are cleaned up after a while.
   attachedAt    DateTime?
   uploadedAt    DateTime     @default(now())
+  /// Who may see it. Only ever raised by removals (see src/lib/media/access.ts).
+  access        MediaAccess  @default(PUBLIC)
+  /// Where its renditions are right now: MEDIA or VAULT. The worker moves
+  /// them until this matches `access` (PUBLIC ↔ MEDIA, otherwise VAULT).
+  location      MediaBucket  @default(MEDIA)
 
   user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   post    Post?    @relation(fields: [postId], references: [id], onDelete: Cascade)
@@ -603,6 +629,74 @@ model Media {
   @@index([userId, status])
   @@index([postId, position])
   @@index([status, uploadedAt])
+  @@index([access, location])
+}
+
+/// Evidence copy of a deleted Media row that had been put to use (#103).
+/// Written by the Media delete trigger, whatever deleted the row (the
+/// author, a moderator, a cascade from an account, post or community).
+/// Its renditions are moved to the vault bucket and kept until the
+/// retention period (MEDIA_EVIDENCE_RETENTION_DAYS) ends, unless on legal
+/// hold. Global moderators only. No foreign keys, so it outlives the rows
+/// it points at; DeletedAccount keeps who `userId` was.
+model MediaEvidence {
+  /// The deleted Media row's id (also the folder of its renditions).
+  id              String       @id @db.Uuid
+  userId          String       @db.Uuid
+  postId          String?      @db.Uuid
+  commentId       String?      @db.Uuid
+  purpose         MediaPurpose
+  /// Access level at the moment of deletion.
+  access          MediaAccess
+  /// MEDIA until the worker has moved the renditions into the vault.
+  location        MediaBucket
+  variants        Json?
+  sha256          String?
+  detectedMime    String?
+  width           Int?
+  height          Int?
+  altText         String?
+  uploadedAt      DateTime
+  attachedAt      DateTime
+  deletedAt       DateTime     @default(now())
+  archivedAt      DateTime?
+  legalHold       Boolean      @default(false)
+  legalHoldReason String?
+
+  @@index([archivedAt])
+  @@index([deletedAt])
+  @@index([userId])
+  @@index([sha256])
+}
+
+/// Who a deleted account was, for tracing content kept as evidence (#103).
+/// Written by a trigger on User delete; expires with the evidence
+/// retention period unless on legal hold or still referenced by held
+/// evidence.
+model DeletedAccount {
+  /// The former User.id.
+  id        String   @id @db.Uuid
+  username  String?
+  email     String?
+  name      String?
+  deletedAt DateTime @default(now())
+  legalHold Boolean  @default(false)
+
+  @@index([deletedAt])
+}
+
+/// Outbox of storage objects to delete (#103). The Media delete trigger adds
+/// the keys of deleted rows that were never put to use (attached ones become
+/// MediaEvidence instead), and expired evidence adds its vault keys.
+/// The media worker drains it; see purgeDeletedMedia in services/media.ts.
+model MediaDeletion {
+  id        BigInt      @id @default(autoincrement())
+  bucket    MediaBucket
+  key       String
+  createdAt DateTime    @default(now())
+
+  @@unique([bucket, key])
+  @@index([createdAt])
 }
 
 model DirectMessage {
