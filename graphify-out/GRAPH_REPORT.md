@@ -1,7 +1,7 @@
 # Graph Report - arel_social  (2026-12-11)
 
 ## Corpus Check
-- 275 files · ~132,222 words
+- 275 files · ~132,268 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 6 file(s) not represented in the graph (top: (none) 3, .toml 1, .prisma 1)
 
@@ -11,7 +11,7 @@
 - Token cost: 238,014 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `324aa8d4`
+- Built from commit: `6711058a`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -122,8 +122,8 @@
   docs/media/README.md → src/lib/services/media.ts
 - `lastEmailToken()` --indirect_call--> `sendEmailChangeEmail()`  [INFERRED]
   tests/integration/settings.test.ts → src/lib/mail.ts
-- `makePost()` --calls--> `createPost()`  [EXTRACTED]
-  tests/integration/factories.ts → src/lib/services/posts.ts
+- `main()` --calls--> `createCommunity()`  [EXTRACTED]
+  tests/e2e/seed.ts → src/lib/services/communities.ts
 - `makeComment()` --calls--> `createComment()`  [EXTRACTED]
   tests/integration/factories.ts → src/lib/services/comments.ts
 
@@ -463,17 +463,17 @@ Nodes (35): dynamic, GlobalModerationPage(), AuthPrompt(), BrandPanel(), Comment
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `next` connect `lucide-react` to `account.ts`, `sample-content.ts`, `auth`, `dependencies`, `Button`, `toActionState`, `[slug]/page.tsx`, `community-page-client.tsx`, `notifications-client.tsx`, `react`, `profile-settings.tsx`, `communities-page-client.tsx`, `post-card.tsx`, `NotificationsClient`, `Chip`, `cn`, `services/moderation.ts`, `upload-client.ts`, `actions/auth.ts`, `services/posts.ts`, `loadSettings`, `services/communities.ts`, `fixtures.ts`, `login/page.tsx`, `app-shell.tsx`, `[name]/moderation/page.tsx`, `package.json`, `home-page-client.tsx`, `profile-settings.tsx`, `user-profile-client.tsx`?**
-  _High betweenness centrality (0.075) - this node is a cross-community bridge._
+- **Why does `cn()` connect `cn` to `styleguide-client.tsx`, `post-editor.tsx`, `sample-content.ts`, `Button`, `page-skeletons.tsx`, `community-page-client.tsx`, `notifications-client.tsx`, `react`, `actions/moderation.ts`, `profile-settings.tsx`, `communities-page-client.tsx`, `post-card.tsx`, `Chip`, `services/moderation.ts`, `chip.tsx`, `create-event-form.tsx`, `lucide-react`, `app-shell.tsx`, `home-page-client.tsx`, `rich-text-content.tsx`, `media-draft-editor.tsx`, `markdown-content.tsx`, `preferences-settings.tsx`, `user-profile-client.tsx`?**
+  _High betweenness centrality (0.081) - this node is a cross-community bridge._
 - **What connects `{ GET, POST }`, `user_blocks`, `community_invites` to the rest of the system?**
   _11 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `sample-content.ts` be split into smaller, more focused modules?**
   _Cohesion score 0.08309178743961353 - nodes in this community are weakly interconnected._
-- **Why does `cn()` connect `cn` to `styleguide-client.tsx`, `post-editor.tsx`, `sample-content.ts`, `Button`, `page-skeletons.tsx`, `community-page-client.tsx`, `notifications-client.tsx`, `react`, `actions/moderation.ts`, `profile-settings.tsx`, `communities-page-client.tsx`, `post-card.tsx`, `Chip`, `services/moderation.ts`, `chip.tsx`, `create-event-form.tsx`, `lucide-react`, `app-shell.tsx`, `home-page-client.tsx`, `rich-text-content.tsx`, `media-draft-editor.tsx`, `markdown-content.tsx`, `preferences-settings.tsx`, `user-profile-client.tsx`?**
-  _High betweenness centrality (0.073) - this node is a cross-community bridge._
+- **Why does `react` connect `react` to `styleguide-client.tsx`, `post-editor.tsx`, `sample-content.ts`, `dependencies`, `post-draft.ts`, `Button`, `password-strength.ts`, `toActionState`, `[slug]/page.tsx`, `page-skeletons.tsx`, `community-page-client.tsx`, `notifications-client.tsx`, `profile-settings.tsx`, `communities-page-client.tsx`, `post-card.tsx`, `Chip`, `cn`, `upload-client.ts`, `chip.tsx`, `create-event-form.tsx`, `lucide-react`, `app-shell.tsx`, `package.json`, `home-page-client.tsx`, `rich-text-content.tsx`, `profile-settings.tsx`, `media-draft-editor.tsx`, `pages-preview.tsx`, `settings-preview.tsx`, `user-profile-client.tsx`?**
+  _High betweenness centrality (0.076) - this node is a cross-community bridge._
 - **Should `schema.ts` be split into smaller, more focused modules?**
   _Cohesion score 0.08172043010752689 - nodes in this community are weakly interconnected._
-- **Why does `react` connect `react` to `styleguide-client.tsx`, `post-editor.tsx`, `sample-content.ts`, `dependencies`, `post-draft.ts`, `Button`, `password-strength.ts`, `toActionState`, `[slug]/page.tsx`, `page-skeletons.tsx`, `community-page-client.tsx`, `notifications-client.tsx`, `profile-settings.tsx`, `communities-page-client.tsx`, `post-card.tsx`, `Chip`, `cn`, `upload-client.ts`, `chip.tsx`, `create-event-form.tsx`, `lucide-react`, `app-shell.tsx`, `package.json`, `home-page-client.tsx`, `rich-text-content.tsx`, `profile-settings.tsx`, `media-draft-editor.tsx`, `pages-preview.tsx`, `settings-preview.tsx`, `user-profile-client.tsx`?**
+- **Why does `next` connect `lucide-react` to `account.ts`, `sample-content.ts`, `auth`, `dependencies`, `Button`, `toActionState`, `[slug]/page.tsx`, `community-page-client.tsx`, `notifications-client.tsx`, `react`, `profile-settings.tsx`, `communities-page-client.tsx`, `post-card.tsx`, `NotificationsClient`, `Chip`, `cn`, `services/moderation.ts`, `upload-client.ts`, `actions/auth.ts`, `services/posts.ts`, `loadSettings`, `services/communities.ts`, `fixtures.ts`, `login/page.tsx`, `app-shell.tsx`, `[name]/moderation/page.tsx`, `package.json`, `home-page-client.tsx`, `profile-settings.tsx`, `user-profile-client.tsx`?**
   _High betweenness centrality (0.072) - this node is a cross-community bridge._
 - **Should `post-card.ts` be split into smaller, more focused modules?**
   _Cohesion score 0.14 - nodes in this community are weakly interconnected._

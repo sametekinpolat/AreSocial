@@ -34,7 +34,8 @@ export type PhotoViewerPost = {
 
 /**
  * Full-screen photo viewer (desktop and mobile). Swipe, the arrow buttons
- * or the arrow keys move between photos; Escape or × closes it. The author
+ * or the arrow keys move between photos; Escape, × or a click anywhere
+ * outside the photo and controls closes it. The author
  * sits at the top; the caption, votes and comments at the bottom. Tapping
  * the photo hides and shows that chrome. Always dark, whatever the theme.
  *
@@ -113,7 +114,8 @@ export function PhotoLightbox({
                 aria-roledescription="slide"
                 aria-label={`${i + 1} of ${count}`}
                 className="flex size-full shrink-0 snap-center items-center justify-center"
-                onClick={() => setChrome((c) => !c)}
+                // Empty space around the photo closes the viewer.
+                onClick={(e) => e.target === e.currentTarget && close()}
               >
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
@@ -125,6 +127,8 @@ export function PhotoLightbox({
                   height={p.height ?? undefined}
                   loading={Math.abs(i - startIndex) <= 1 ? "eager" : "lazy"}
                   draggable={false}
+                  // Tapping the photo itself hides or shows the controls.
+                  onClick={() => setChrome((c) => !c)}
                   className="max-h-full max-w-full select-none object-contain"
                 />
               </div>
@@ -139,7 +143,7 @@ export function PhotoLightbox({
             )}
           >
             {post && (
-              <div className={cn("flex min-w-0 flex-1 items-center gap-2.5", chrome && "pointer-events-auto")}>
+              <div className={cn("flex min-w-0 items-center gap-2.5", chrome && "pointer-events-auto")}>
                 <Link href={`/u/${post.authorHandle}`} onClick={close} className="shrink-0">
                   <Avatar name={post.authorHandle} size="md" />
                 </Link>
@@ -192,7 +196,7 @@ export function PhotoLightbox({
               </p>
             )}
             {post && (
-              <div className={cn("mx-auto flex max-w-2xl items-center gap-2", chrome && "pointer-events-auto")}>
+              <div className={cn("mx-auto flex max-w-2xl items-center gap-2", chrome && "[&>*]:pointer-events-auto")}>
                 <VoteControl
                   score={post.score}
                   myVote={post.myVote}

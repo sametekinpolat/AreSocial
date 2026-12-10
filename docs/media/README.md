@@ -53,7 +53,8 @@ shows Retry, which uploads the same file again in the same place.
 
 Clicking a photo opens the full-screen viewer (a Radix dialog, always dark):
 author at the top; caption, votes and comments at the bottom; swipe,
-arrows or arrow keys to move; tap the photo to hide the controls. Votes
+arrows or arrow keys to move; tap the photo to hide the controls; tap
+anywhere outside the photo and controls (or press Escape) to close. Votes
 there use the card's own vote state, so both stay in step. Guests are
 sent to the sign-in prompt after the viewer closes.
 
