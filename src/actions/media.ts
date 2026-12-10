@@ -1,0 +1,62 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { auth } from "@/auth";
+import {
+  applyProfileImages,
+  completeUpload,
+  createUpload,
+  getUploadStatuses,
+  type UploadStatus,
+  type UploadTicket,
+} from "@/lib/services/media";
+import type { CreateUploadInput } from "@/lib/validations/media";
+
+/**
+ * Upload endpoints for the web app. Server actions get Next's origin check
+ * (CSRF) for free; file bytes never pass through here, only small JSON.
+ * The services behind them are transport-agnostic for a future mobile API.
+ */
+
+type Result<T> = { ok: true; data: T } | { ok: false; error: string };
+
+async function userId() {
+  const session = await auth();
+  return session?.user?.id ?? null;
+}
+
+const SIGNED_OUT = { ok: false, error: "Please log in to upload." } as const;
+
+export async function createUploadAction(input: CreateUploadInput): Promise<Result<UploadTicket>> {
+  const id = await userId();
+  if (!id) return SIGNED_OUT;
+  const result = await createUpload(id, input);
+  return result.ok ? { ok: true, data: result.data } : { ok: false, error: result.error };
+}
+
+export async function completeUploadAction(mediaId: string): Promise<Result<UploadStatus>> {
+  const id = await userId();
+  if (!id) return SIGNED_OUT;
+  const result = await completeUpload(id, mediaId);
+  return result.ok ? { ok: true, data: result.data } : { ok: false, error: result.error };
+}
+
+export async function getUploadStatusesAction(mediaIds: string[]): Promise<Result<UploadStatus[]>> {
+  const id = await userId();
+  if (!id) return SIGNED_OUT;
+  const result = await getUploadStatuses(id, mediaIds);
+  return result.ok ? { ok: true, data: result.data } : { ok: false, error: result.error };
+}
+
+export async function applyProfileImagesAction(input: {
+  avatarId?: string;
+  bannerId?: string;
+}): Promise<{ error?: string; success?: string }> {
+  const session = await auth();
+  if (!session?.user?.id) return { error: "Please log in to change your profile." };
+  const result = await applyProfileImages(session.user.id, input);
+  if (!result.ok) return { error: result.error };
+  revalidatePath("/settings/profile");
+  if (session.user.username) revalidatePath(`/u/${session.user.username}`);
+  return { success: result.message };
+}
