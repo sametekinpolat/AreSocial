@@ -1,11 +1,15 @@
 "use client";
 
 import { useId, useState } from "react";
-import { AlertTriangle, Clapperboard, ImagePlus, Images, Link2, Loader2, Plus, X } from "lucide-react";
+import { AlertTriangle, Clapperboard, GripVertical, ImagePlus, Images, Link2, Loader2, Plus, RotateCw, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
+import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { IconBadge } from "@/components/ui/icon-badge";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Textarea } from "@/components/ui/textarea";
+import { moveById, useSortable } from "@/hooks/use-sortable";
 import { MEDIA_LIMITS } from "@/lib/validations/media";
 import { normalizeHref } from "@/lib/rich-text/schema";
 import { cn } from "@/lib/utils";
@@ -18,14 +22,23 @@ import type { LocalMediaFile, MediaDraft } from "@/lib/post-draft";
 export function MediaDraftEditor({
   media,
   onChange,
+  onUpdatePhotos,
   onAddPhotos,
+  onRetryPhoto,
   disabled = false,
   autoFocusLink = false,
 }: {
   media: MediaDraft;
   onChange: (media: MediaDraft | null) => void;
+  /**
+   * Changes the photos from their latest state (reorder, alt text). Kept
+   * apart from `onChange` so a fast drag never works on a stale list.
+   */
+  onUpdatePhotos: (update: (photos: LocalMediaFile[]) => LocalMediaFile[]) => void;
   /** Opens the photo picker to add more. */
   onAddPhotos: () => void;
+  /** Starts a failed photo's upload again. */
+  onRetryPhoto?: (id: string) => void;
   disabled?: boolean;
   autoFocusLink?: boolean;
 }) {
@@ -48,6 +61,9 @@ export function MediaDraftEditor({
             const photos = media.photos.filter((p) => p.id !== id);
             onChange(photos.length ? { kind: "photos", photos } : null);
           }}
+          onMove={(id, to) => onUpdatePhotos((photos) => moveById(photos, id, to))}
+          onAltChange={(id, alt) => onUpdatePhotos((photos) => photos.map((p) => (p.id === id ? { ...p, alt } : p)))}
+          onRetry={onRetryPhoto}
           onClear={() => onChange(null)}
           onAdd={onAddPhotos}
           disabled={disabled}
@@ -154,17 +170,27 @@ function LinkEmbedField({
 function PhotoDraftGrid({
   photos,
   onRemove,
+  onMove,
+  onAltChange,
+  onRetry,
   onClear,
   onAdd,
   disabled,
 }: {
   photos: LocalMediaFile[];
   onRemove: (id: string) => void;
+  onMove: (id: string, to: number) => void;
+  onAltChange: (id: string, alt: string) => void;
+  onRetry?: (id: string) => void;
   onClear: () => void;
   onAdd: () => void;
   disabled?: boolean;
 }) {
   const canAdd = photos.length < MEDIA_LIMITS.photosMax;
+  const sortable = useSortable(
+    photos.map((p) => p.id),
+    onMove
+  );
   return (
     <div data-slot="media-draft" className="space-y-2.5 rounded-control border border-line bg-surface-2/50 p-3">
       <MediaHeader
@@ -179,27 +205,56 @@ function PhotoDraftGrid({
         removeLabel="Remove all photos"
         disabled={disabled}
       />
-      <ul className="grid grid-cols-4 gap-2 sm:grid-cols-5">
-        {photos.map((photo, i) => (
-          <li key={photo.id} className="group/thumb relative aspect-square overflow-hidden rounded-[0.8rem] border border-line bg-surface-3">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={photo.previewUrl} alt={photo.name} className="size-full object-cover" />
-            <UploadOverlay photo={photo} />
-            <Chip tone="overlay" className="pointer-events-none absolute bottom-1 left-1 h-5 px-1.5 text-[10px] tabular-nums">
-              {i + 1}
-            </Chip>
-            <button
-              type="button"
-              aria-label={`Remove photo ${i + 1}`}
-              title="Remove photo"
-              disabled={disabled}
-              onClick={() => onRemove(photo.id)}
-              className="absolute right-1 top-1 flex size-7 items-center justify-center rounded-full bg-overlay text-white backdrop-blur-md transition-transform hover:scale-110 focus-visible:ring-[3px] focus-visible:ring-ring disabled:opacity-50 [&_svg]:size-4"
+      <ul className="grid grid-cols-3 gap-2 sm:grid-cols-5">
+        {photos.map((photo, i) => {
+          const label = `photo ${i + 1}`;
+          const dragging = sortable.dragging === photo.id;
+          return (
+            <li
+              key={photo.id}
+              ref={sortable.itemRef(photo.id)}
+              className={cn(
+                "group/thumb relative aspect-square overflow-hidden rounded-[0.8rem] border border-line bg-surface-3 transition-[transform,box-shadow]",
+                dragging && "z-10 scale-105 shadow-float ring-2 ring-tint"
+              )}
             >
-              <X />
-            </button>
-          </li>
-        ))}
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={photo.previewUrl} alt={photo.alt || photo.name} draggable={false} className="size-full object-cover" />
+              <UploadOverlay photo={photo} onRetry={onRetry && photo.file ? () => onRetry(photo.id) : undefined} disabled={disabled} />
+              {photos.length > 1 ? (
+                <button
+                  type="button"
+                  disabled={disabled}
+                  {...sortable.handleProps(photo.id, label)}
+                  className="absolute bottom-1 left-1 flex h-6 cursor-grab items-center gap-0.5 rounded-full bg-overlay pl-0.5 pr-1.5 text-[10px] font-semibold tabular-nums text-white backdrop-blur-md focus-visible:ring-[3px] focus-visible:ring-ring active:cursor-grabbing disabled:opacity-50 [&_svg]:size-3.5"
+                >
+                  <GripVertical aria-hidden />
+                  {i + 1}
+                </button>
+              ) : (
+                <Chip tone="overlay" className="pointer-events-none absolute bottom-1 left-1 h-5 px-1.5 text-[10px] tabular-nums">
+                  {i + 1}
+                </Chip>
+              )}
+              <AltTextButton
+                photo={photo}
+                label={label}
+                onChange={(alt) => onAltChange(photo.id, alt)}
+                disabled={disabled}
+              />
+              <button
+                type="button"
+                aria-label={`Remove ${label}`}
+                title="Remove photo"
+                disabled={disabled}
+                onClick={() => onRemove(photo.id)}
+                className="absolute right-1 top-1 flex size-7 items-center justify-center rounded-full bg-overlay text-white backdrop-blur-md transition-transform hover:scale-110 focus-visible:ring-[3px] focus-visible:ring-ring disabled:opacity-50 [&_svg]:size-4"
+              >
+                <X />
+              </button>
+            </li>
+          );
+        })}
         {canAdd && (
           <li>
             <button
@@ -214,12 +269,79 @@ function PhotoDraftGrid({
           </li>
         )}
       </ul>
+      <p aria-live="polite" className="sr-only">
+        {sortable.announcement}
+      </p>
+      {photos.length > 1 && (
+        <p className="text-xs text-fg-subtle">Drag the numbers to change the order. Tap ALT to describe a photo.</p>
+      )}
     </div>
   );
 }
 
+/** "ALT" badge on a thumbnail; opens a small editor for the photo's description. */
+function AltTextButton({
+  photo,
+  label,
+  onChange,
+  disabled,
+}: {
+  photo: LocalMediaFile;
+  label: string;
+  onChange: (alt: string) => void;
+  disabled?: boolean;
+}) {
+  const id = useId();
+  const [open, setOpen] = useState(false);
+  const alt = photo.alt ?? "";
+  const hasAlt = alt.trim().length > 0;
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          disabled={disabled}
+          aria-label={hasAlt ? `Edit alt text for ${label}` : `Add alt text to ${label}`}
+          title={hasAlt ? alt : "Add alt text"}
+          className={cn(
+            "absolute bottom-1 right-1 h-6 rounded-full px-2 text-[10px] font-bold tracking-wide backdrop-blur-md focus-visible:ring-[3px] focus-visible:ring-ring disabled:opacity-50",
+            hasAlt ? "bg-tint text-tint-fg" : "bg-overlay text-white"
+          )}
+        >
+          ALT
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="space-y-3">
+        <Field
+          id={id}
+          label="Alt text"
+          optional
+          hint="Describe the photo for people who can't see it."
+          count={alt.length}
+          max={MEDIA_LIMITS.altTextMax}
+        >
+          <Textarea
+            id={id}
+            value={alt}
+            maxLength={MEDIA_LIMITS.altTextMax}
+            placeholder="A golden retriever catching a frisbee on the beach"
+            onChange={(e) => onChange(e.target.value)}
+            className="min-h-20"
+            autoFocus
+          />
+        </Field>
+        <div className="flex justify-end">
+          <Button type="button" size="sm" onClick={() => setOpen(false)}>
+            Done
+          </Button>
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
 /** Progress or failure over a draft thumbnail; nothing once it's ready. */
-function UploadOverlay({ photo }: { photo: LocalMediaFile }) {
+function UploadOverlay({ photo, onRetry, disabled }: { photo: LocalMediaFile; onRetry?: () => void; disabled?: boolean }) {
   const upload = photo.upload;
   if (!upload || upload.status === "ready") return null;
   if (upload.status === "failed") {
@@ -232,6 +354,17 @@ function UploadOverlay({ photo }: { photo: LocalMediaFile }) {
         <AlertTriangle className="size-4" aria-hidden />
         <span>Failed</span>
         <span className="sr-only">{upload.error}</span>
+        {onRetry && (
+          <button
+            type="button"
+            onClick={onRetry}
+            disabled={disabled}
+            className="mt-0.5 flex h-6 items-center gap-1 rounded-full bg-white/20 px-2 text-[10px] font-semibold text-white transition-colors hover:bg-white/30 focus-visible:ring-[3px] focus-visible:ring-ring disabled:opacity-50 [&_svg]:size-3"
+          >
+            <RotateCw aria-hidden />
+            Retry
+          </button>
+        )}
       </div>
     );
   }

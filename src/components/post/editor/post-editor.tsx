@@ -227,6 +227,18 @@ export function PostEditor({
     for (const item of added) photoUploads.start(item.id, item.file!);
   }
 
+  /** Uploads a failed photo again, keeping its place and alt text. */
+  function retryPhoto(id: string) {
+    const photo = media?.kind === "photos" ? media.photos.find((p) => p.id === id) : undefined;
+    if (!photo?.file || photo.upload?.status !== "failed") return;
+    setMedia((prev) =>
+      prev?.kind === "photos"
+        ? { kind: "photos", photos: prev.photos.map((p) => (p.id === id ? { ...p, upload: { status: "uploading", progress: 0 } } : p)) }
+        : prev
+    );
+    photoUploads.start(id, photo.file);
+  }
+
   function setVideo(files: FileList | null) {
     const file = files?.[0];
     if (!file) return;
@@ -362,7 +374,11 @@ export function PostEditor({
         <MediaDraftEditor
           media={media}
           onChange={changeMedia}
+          onUpdatePhotos={(update) =>
+            setMedia((prev) => (prev?.kind === "photos" ? { kind: "photos", photos: update(prev.photos) } : prev))
+          }
           onAddPhotos={() => photoInput.current?.click()}
+          onRetryPhoto={retryPhoto}
           disabled={disabled}
           autoFocusLink={linkJustAdded}
         />
