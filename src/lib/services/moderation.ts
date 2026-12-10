@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import {
   CommunityStatus,
+  MediaStatus,
   ModActionType,
   PostStatus,
   Prisma,
@@ -8,6 +9,7 @@ import {
   RestrictionType,
 } from "@/generated/prisma/client";
 import { getModerationContext, type ModerationContext } from "@/lib/moderation/permissions";
+import { removalAccess, requestMediaRelocation, restrictMedia } from "@/lib/media/access";
 import { normalizeUsername } from "@/lib/username";
 import { activeRestrictionWhere } from "@/lib/services/restrictions";
 import { fail, guard, ok, type ServiceFail, type ServiceResult } from "@/lib/services/result";
@@ -129,6 +131,7 @@ export async function getModerationPanel(communityId: string) {
         isDeleted: true,
         createdAt: true,
         user: { select: { username: true, email: true } },
+        _count: { select: { media: { where: { status: MediaStatus.READY } } } },
       },
     }),
     prisma.comment.findMany({
@@ -191,7 +194,7 @@ export async function getModerationPanel(communityId: string) {
 
   return {
     reports: reports.map((r) => ({ ...r, status: r.status as string })),
-    posts: posts.map((p) => ({ ...p, status: p.status as string })),
+    posts: posts.map(({ _count, ...p }) => ({ ...p, status: p.status as string, mediaCount: _count.media })),
     comments,
     restrictions: restrictions.map((r) => ({ ...r, type: r.type as string })),
     modLogs: modLogs.map((l) => ({ ...l, action: l.action as string })),
@@ -311,6 +314,7 @@ export async function resolveReportWithAction(
   const expiresAt = durationDays ? new Date(Date.now() + durationDays * DAY_MS) : null;
 
   return guard("resolveReportWithAction", "Something went wrong.", async () => {
+    let hidden = 0;
     await prisma.$transaction(async (tx) => {
       await tx.report.update({ where: { id: reportId }, data: { status: ReportStatus.RESOLVED } });
 
@@ -319,6 +323,7 @@ export async function resolveReportWithAction(
           where: { id: report.commentId },
           data: { isDeleted: true, removedByMod: true },
         });
+        hidden += await restrictMedia(tx, { commentId: report.commentId }, removalAccess(ctx));
         await writeModLog(tx, {
           communityId,
           moderatorId: userId,
@@ -361,6 +366,7 @@ export async function resolveReportWithAction(
       }
     });
 
+    requestMediaRelocation(hidden);
     const message = !restricting
       ? "Report resolved."
       : isBan
@@ -395,8 +401,9 @@ export async function removePost(
   if (post.status === PostStatus.REMOVED) return fail("CONFLICT", "Post has already been removed.");
 
   return guard("removePost", "Something went wrong.", async () => {
-    await prisma.$transaction(async (tx) => {
+    const hidden = await prisma.$transaction(async (tx) => {
       await tx.post.update({ where: { id: postId }, data: { status: PostStatus.REMOVED, isDeleted: true } });
+      const restricted = await restrictMedia(tx, { postId }, removalAccess(ctx));
       await writeModLog(tx, {
         communityId,
         moderatorId: userId,
@@ -404,7 +411,9 @@ export async function removePost(
         targetPostId: postId,
         details: { reason: reason ?? null },
       });
+      return restricted;
     });
+    requestMediaRelocation(hidden);
     return ok("Post removed.", { communityName: ctx.communityName });
   });
 }
@@ -428,8 +437,9 @@ export async function removeComment(
   }
 
   return guard("removeComment", "Something went wrong.", async () => {
-    await prisma.$transaction(async (tx) => {
+    const hidden = await prisma.$transaction(async (tx) => {
       await tx.comment.update({ where: { id: commentId }, data: { isDeleted: true, removedByMod: true } });
+      const restricted = await restrictMedia(tx, { commentId }, removalAccess(ctx));
       await writeModLog(tx, {
         communityId,
         moderatorId: userId,
@@ -437,7 +447,9 @@ export async function removeComment(
         targetCommentId: commentId,
         details: { reason: reason ?? null },
       });
+      return restricted;
     });
+    requestMediaRelocation(hidden);
     return ok("Comment removed.", { communityName: ctx.communityName });
   });
 }

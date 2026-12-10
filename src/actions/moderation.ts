@@ -21,6 +21,7 @@ import {
   type ModeratorPermissions,
   type ReportUserAction,
 } from "@/lib/services/moderation";
+import { getRemovedPostMedia, type HiddenMediaItem } from "@/lib/services/media";
 import { toActionState, type ActionState, type ServiceResult } from "@/lib/services/result";
 
 export type { ReportUserAction };
@@ -85,6 +86,16 @@ export async function removePostAction(
   const userId = await currentUserId();
   if (!userId) return NOT_SIGNED_IN;
   return refresh(await removePost(userId, postId, communityId, reason));
+}
+
+/** Signed URLs for a removed post's photos; the service checks the viewer may see them. */
+export async function getRemovedPostMediaAction(
+  postId: string
+): Promise<{ items: HiddenMediaItem[]; withheld: number } | { error: string }> {
+  const userId = await currentUserId();
+  if (!userId) return { error: "Please log in." };
+  const result = await getRemovedPostMedia(userId, postId);
+  return result.ok ? result.data : { error: result.error };
 }
 
 export async function removeCommentAction(

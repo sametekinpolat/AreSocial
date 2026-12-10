@@ -7,6 +7,7 @@ import type { CommentData } from "@/lib/comments";
 import { activeRestrictionWhere } from "@/lib/services/restrictions";
 import { bump, voteChange, type VoteValue } from "@/lib/services/votes";
 import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
+import { requestMediaRelocation, restrictMedia } from "@/lib/media/access";
 
 /** Where a comment lives, so callers can refresh or link to its post. */
 export type CommentLocation = { postId: string; postTitle: string; communityName: string };
@@ -197,7 +198,11 @@ export async function deleteComment(
   if ("ok" in comment) return comment;
 
   return guard("deleteComment", "Something went wrong.", async () => {
-    await prisma.comment.update({ where: { id: commentId }, data: { isDeleted: true } });
+    const hidden = await prisma.$transaction(async (tx) => {
+      await tx.comment.update({ where: { id: commentId }, data: { isDeleted: true } });
+      return restrictMedia(tx, { commentId }, "ADMINS");
+    });
+    requestMediaRelocation(hidden);
     return ok("Comment deleted.", toLocation(comment));
   });
 }

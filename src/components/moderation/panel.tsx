@@ -40,6 +40,7 @@ type Post = {
   isDeleted: boolean;
   createdAt: Date;
   user: { username: string | null; email: string | null };
+  mediaCount: number;
 };
 
 type Comment = {

@@ -49,10 +49,10 @@ Code map:
    (the examples assume `localhost:8333`). Create an access key for the app.
 2. Fill the `S3_*` and `MEDIA_PUBLIC_BASE_URL` variables in `.env` (see
    `.env.example`).
-3. `npm run media:setup` creates both buckets, the upload bucket's CORS rule
-   and 1-day expiry, and public read on the media bucket. It prints `skip`
+3. `npm run media:setup` creates the three buckets, the upload bucket's CORS
+   rule and 1-day expiry, and public read on the media bucket. It prints `skip`
    for anything your server doesn't support. Set those by hand.
-4. `npx prisma migrate dev` applies the `media_uploads` migration.
+4. `npx prisma migrate dev` applies the media migrations.
 5. Run `npm run dev` and `npm run worker:media` side by side. Redis must be
    running, because the queue lives there.
 
@@ -102,7 +102,8 @@ Every upload is treated as hostile until the worker has re-encoded it.
 | Bucket | Keys | Access | Lifetime |
 | --- | --- | --- | --- |
 | `S3_UPLOAD_BUCKET` | `uploads/<userId>/<mediaId>` | private, PUT through presigned URL only | deleted after processing; bucket lifecycle expires leftovers after 1 day |
-| `S3_MEDIA_BUCKET` | `posts/<mediaId>/{sm,md,lg}.webp`, `avatars/<mediaId>/…`, `banners/<mediaId>/…` | public GET, no listing | until the upload is replaced or cleaned up |
+| `S3_MEDIA_BUCKET` | `posts/<mediaId>/{sm,md,lg}.webp`, `avatars/<mediaId>/…`, `banners/<mediaId>/…` | public GET, no listing | while the media is PUBLIC |
+| `S3_VAULT_BUCKET` | same keys as the media bucket | private; 5-minute signed GET URLs after a permission check | hidden media while its row exists; evidence until the retention period ends |
 
 Renditions (`MEDIA_RULES`):
 
@@ -111,9 +112,90 @@ Renditions (`MEDIA_RULES`):
 - Avatar: 96, 256 and 512 square, smart crop.
 - Banner: 960×320 and 1920×640, 3:1 crop.
 
-## Cleanup
+## Removed media and evidence (#103)
 
-The worker runs `cleanupMedia` every hour (a BullMQ job scheduler):
+Media of a removed post must never stay reachable by the public (think of a
+photo that doxxes someone), must stay viewable by the people who handle it,
+and must stay traceable for legal claims even after everything is deleted.
+
+### Access levels
+
+`Media.access` says who may see a processed upload. `Media.location` says
+which bucket its renditions are in right now.
+
+| Removal | `access` | Who can still see the photos |
+| --- | --- | --- |
+| none | `PUBLIC` | everyone, from the public media bucket |
+| community moderator removes the post (or comment) | `MODERATORS` | that community's moderators with post permissions, and global moderators |
+| global moderator removes it | `ADMINS` | global moderators only |
+| author deletes their own post (or comment) | `ADMINS` | global moderators only |
+
+`restrictMedia` (src/lib/media/access.ts) sets this in the same transaction
+as the removal and only ever raises it, so a weaker removal later can't
+re-expose what a global moderator restricted. Post cards only load `PUBLIC`
+media. The `relocate` job then moves the renditions from the public bucket
+into the vault (copy, delete, then update `location`, so a crash just
+repeats the move). The web app also queues a `relocate` job right after
+the removal, so the public URL normally stops working within seconds.
+
+Moderators see removed photos from the moderation panel (Posts → Removed →
+"View photos"). `getRemovedPostMedia` checks their permission and returns
+signed vault URLs that expire after 5 minutes. Photos at `ADMINS` level are
+counted but not shown to community moderators.
+
+### Evidence and retention
+
+Deleting a Media row, by any path, fires a Postgres trigger in the same
+transaction (migrations `20261211120000_media_deletion_outbox` and
+`20261211130000_media_access_and_evidence`):
+
+- **Media that was put to use** (attached to a post, or applied as an
+  avatar or banner) becomes a `MediaEvidence` row: uploader, post or
+  comment, access level at deletion, file hash and rendition keys. The
+  `purge` job moves its renditions into the vault.
+- **Media never put to use** (abandoned, failed or unused uploads) has its
+  keys queued in the `MediaDeletion` outbox, and `purge` deletes the files.
+
+This covers account deletion (`User` → `Media` cascade), deleted
+communities, hard-deleted posts and comments, replaced avatars and banners,
+and the cleanup job. A second trigger, on `User` delete, writes a
+`DeletedAccount` row (id, username, email, name), so evidence of a deleted
+account still says who uploaded it.
+
+Evidence and deleted-account records are kept for
+`MEDIA_EVIDENCE_RETENTION_DAYS` (default 3650, ten years). The `expire` job
+reads the setting on every run, so changing it applies to existing
+evidence. Global moderators can put evidence on legal hold
+(`setEvidenceLegalHold`, a reason is required), and held evidence never
+expires. A deleted-account record stays while any evidence from that
+account is kept. Global moderators look evidence up by uploader, post or
+SHA-256 with `findMediaEvidence`, which returns signed vault URLs.
+
+> The ten-year default and what is kept must be confirmed with legal counsel
+> before release and described in the privacy policy. GDPR allows keeping
+> data after an erasure request for legal claims, but only for a defined,
+> justified period.
+
+### Jobs
+
+All are BullMQ job schedulers, upserted by every worker:
+
+| Job | Every | Does |
+| --- | --- | --- |
+| `cleanup` | 1 h | deletes stale, never-used Media rows (table below) |
+| `relocate` | 1 min, and on every removal | `relocateMedia`: moves renditions to the bucket their access level asks for |
+| `purge` | 1 min | `archiveEvidence` moves new evidence into the vault, then `purgeDeletedMedia` deletes queued objects. A storage error leaves the queue for the next run |
+| `expire` | 24 h | `expireEvidence`: erases evidence and deleted-account records past the retention period, unless on legal hold |
+| `reconcile` | 24 h | `reconcileMediaStorage`: deletes objects older than 24 h with no owner: uploads and public renditions without a Media row, vault objects without a Media or evidence row. Keys not in the `keys.ts` layout are never touched |
+
+`reconcile` is the safety net for objects that never got an outbox entry
+(a crash between writing a rendition and saving its row, manual database
+edits). It lists whole buckets, which is fine into the millions of objects.
+Past that, switch it to S3 Inventory reports instead of listing.
+
+### Cleanup
+
+`cleanupMedia` removes uploads that were never put to use:
 
 | State | Removed after |
 | --- | --- |
@@ -122,7 +204,8 @@ The worker runs `cleanupMedia` every hour (a BullMQ job scheduler):
 | FAILED | 1 h (kept briefly so the client can show the reason) |
 | READY but never attached or applied | 24 h |
 
-Replacing an avatar or banner deletes the previous one right away.
+Replacing an avatar or banner deletes the previous row right away. It
+becomes evidence like any other media that was in use.
 
 ## Scaling notes
 
@@ -130,8 +213,11 @@ Replacing an avatar or banner deletes the previous one right away.
   browser → store and store → CDN.
 - Workers are stateless. Add processes or machines to scale, and tune
   `MEDIA_WORKER_CONCURRENCY` and `MEDIA_SHARP_THREADS` per core count.
-- Rendition keys are unique per upload and immutable, so the CDN caches them
-  forever and nothing ever needs invalidating.
+- Rendition keys are unique per upload and immutable, so the CDN can cache
+  them for a long time. **But** hiding media only removes it from the
+  bucket: once a CDN is in front (#102), the `relocate` job must also purge
+  those keys from the CDN, or the cached copy stays reachable until it
+  expires.
 - Status polling is batched per tab and backs off from 0.8 s to 4 s.
 
 ## Not done yet (sub-issues of #31)
@@ -140,8 +226,10 @@ Replacing an avatar or banner deletes the previous one right away.
   poster frame, duration limit, in a sandboxed worker.
 - #104 Alt text, reordering and retry in the composer; link-embed previews
   (fetching OG images safely, with SSRF protection).
-- #103 Deleting storage objects on account deletion and hard post
-  deletion. Posts are only soft-deleted today, so their media is kept.
-- #102 Production rollout: CDN domain, `nosniff` response headers, worker
+- #103 is done apart from a screen for global moderators to search
+  evidence and set legal holds (the services exist), and auditing who
+  viewed evidence.
+- #102 Production rollout: CDN domain (with purge on `relocate`, see
+  Scaling notes), `nosniff` response headers, worker
   container hardening, per-user storage quota, and a hash blocklist for
   known-bad images.

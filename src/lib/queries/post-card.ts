@@ -1,4 +1,4 @@
-import { MediaStatus, MediaType, Prisma, PostStatus } from "@/generated/prisma/client";
+import { MediaAccess, MediaStatus, MediaType, Prisma, PostStatus } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { displayName } from "@/lib/format";
 import { displayVariant, srcSet } from "@/lib/media/keys";
@@ -16,9 +16,10 @@ export function postCardInclude(viewerId?: string | null) {
     user: { select: { id: true, username: true, name: true, email: true } },
     community: { select: { name: true } },
     flair: { select: { name: true, colorHex: true } },
-    // Only processed uploads, in gallery order.
+    // Only processed, public uploads, in gallery order. Hidden media is only
+    // ever shown through signed URLs (services/media getRemovedPostMedia).
     media: {
-      where: { status: MediaStatus.READY },
+      where: { status: MediaStatus.READY, access: MediaAccess.PUBLIC },
       select: { id: true, type: true, purpose: true, variants: true, width: true, height: true, altText: true },
       orderBy: [{ position: "asc" }, { uploadedAt: "asc" }],
     },
