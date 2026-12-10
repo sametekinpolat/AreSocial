@@ -100,7 +100,7 @@ describe("post drafts", () => {
     );
     expect(fd.get("title")).toBe("Hi there");
     expect(JSON.parse(String(fd.get("content")))).toEqual(content);
-    expect(JSON.parse(String(fd.get("media")))).toEqual({ kind: "link", url: "https://example.com" });
+    expect(JSON.parse(String(fd.get("media")))).toEqual({ kind: "link", url: "https://example.com", preview: true });
     expect(fd.get("communityId")).toBe("c1");
     expect(fd.has("skipped")).toBe(false);
   });

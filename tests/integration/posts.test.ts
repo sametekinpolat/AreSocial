@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
 import {
   createPost,
@@ -13,6 +13,13 @@ import { POST_LIMITS } from "@/lib/validations/post";
 import { expectFail, expectOk, join, makeCommunity, makeImageUpload, makePost, makeUser } from "./factories";
 
 process.env.MEDIA_PUBLIC_BASE_URL = "https://media.test";
+
+// Link posts queue a preview fetch (#104); no worker runs in these tests.
+vi.mock("@/lib/media/queue", () => ({
+  enqueueLinkPreview: vi.fn(async () => {}),
+  enqueueProcessMedia: vi.fn(async () => {}),
+  enqueueRelocateMedia: vi.fn(async () => {}),
+}));
 
 describe("createPost", () => {
   it("publishes a post with the author's self-vote, which earns no karma", async () => {
