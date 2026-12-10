@@ -40,6 +40,12 @@ enum MediaPurpose {
   BANNER
 }
 
+/// Which bucket a MediaDeletion key lives in.
+enum MediaBucket {
+  UPLOAD
+  MEDIA
+}
+
 enum ReportStatus {
   PENDING
   RESOLVED
@@ -601,6 +607,20 @@ model Media {
   @@index([userId, status])
   @@index([postId, position])
   @@index([status, uploadedAt])
+}
+
+/// Outbox of storage objects to delete (#103). A database trigger adds the
+/// keys of every deleted Media row, however it was deleted (cascade from a
+/// user, post, comment or community, or directly), in the same transaction.
+/// The media worker drains it; see purgeDeletedMedia in services/media.ts.
+model MediaDeletion {
+  id        BigInt      @id @default(autoincrement())
+  bucket    MediaBucket
+  key       String
+  createdAt DateTime    @default(now())
+
+  @@unique([bucket, key])
+  @@index([createdAt])
 }
 
 model DirectMessage {
