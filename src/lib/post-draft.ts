@@ -18,8 +18,8 @@ export type LocalMediaFile = {
   previewUrl: string;
   /** Progress of the background upload; absent for mock items. */
   upload?: UploadState;
-  /** Alt text for photos (see MEDIA_LIMITS.altTextMax). */
-  alt?: string;
+  /** Caption shown under the photo (see MEDIA_LIMITS.captionMax). */
+  caption?: string;
 };
 
 export type MediaDraft =
@@ -60,18 +60,20 @@ export function draftProblem(draft: PostDraft, { uploads }: { uploads?: boolean 
     // Mock items (styleguide) have no file and nothing to upload.
     const real = media.photos.filter((p) => p.file);
     if (real.some((p) => p.upload?.status === "failed")) return "Some photos failed to upload. Retry or remove them to continue.";
-    if (media.photos.some((p) => (p.alt?.trim().length ?? 0) > MEDIA_LIMITS.altTextMax)) {
-      return `Alt text can be at most ${MEDIA_LIMITS.altTextMax} characters.`;
+    if (media.photos.some((p) => (p.caption?.trim().length ?? 0) > MEDIA_LIMITS.captionMax)) {
+      return `A caption can be at most ${MEDIA_LIMITS.captionMax} characters.`;
     }
     if (real.some((p) => p.upload?.status !== "ready")) return "Wait for your photos to finish uploading.";
   }
   return null;
 }
 
-/** Upload ids and alt text of a draft's photos, in order (only once all are ready). */
-function readyPhotos(files: LocalMediaFile[]): { uploadIds: string[]; altTexts: string[] } {
-  const ready = files.flatMap((f) => (f.upload?.status === "ready" ? [{ id: f.upload.mediaId, alt: f.alt?.trim() ?? "" }] : []));
-  return { uploadIds: ready.map((p) => p.id), altTexts: ready.map((p) => p.alt) };
+/** Upload ids and captions of a draft's photos, in order (only once all are ready). */
+function readyPhotos(files: LocalMediaFile[]): { uploadIds: string[]; captions: string[] } {
+  const ready = files.flatMap((f) =>
+    f.upload?.status === "ready" ? [{ id: f.upload.mediaId, caption: f.caption?.trim() ?? "" }] : []
+  );
+  return { uploadIds: ready.map((p) => p.id), captions: ready.map((p) => p.caption) };
 }
 
 /**

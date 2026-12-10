@@ -586,6 +586,8 @@ model Media {
   /// Order inside a post's gallery.
   position      Int          @default(0)
   altText       String?
+  /// Shown under the photo and in the full-screen viewer (MEDIA_LIMITS.captionMax).
+  caption       String?
   /// Short, user-safe reason when status is FAILED.
   failureReason String?
   processedAt   DateTime?

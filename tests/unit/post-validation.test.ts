@@ -60,14 +60,16 @@ describe("CreatePostSchema", () => {
     expect(CreatePostSchema.safeParse({ title: "Hello", media: { kind: "gif" } }).success).toBe(false);
   });
 
-  it("takes one optional alt text per photo, trimmed and capped", () => {
+  it("takes one optional caption per photo, trimmed and capped at 180", () => {
     const ids = [uuid(1), uuid(2)];
-    const parse = (altTexts: unknown) => CreatePostSchema.safeParse({ title: "Hello", media: { kind: "photos", uploadIds: ids, altTexts } });
+    const parse = (captions: unknown) => CreatePostSchema.safeParse({ title: "Hello", media: { kind: "photos", uploadIds: ids, captions } });
     const ok = parse(["  A dog on a beach ", ""]);
-    expect(ok.success && ok.data.media).toEqual({ kind: "photos", uploadIds: ids, altTexts: ["A dog on a beach", ""] });
+    expect(ok.success && ok.data.media).toEqual({ kind: "photos", uploadIds: ids, captions: ["A dog on a beach", ""] });
     expect(parse(undefined).success).toBe(true);
-    expect(firstMessage(parse(["only one"]))).toBe("Alt text doesn't match the photos.");
-    expect(firstMessage(parse(["x".repeat(MEDIA_LIMITS.altTextMax + 1), ""]))).toMatch(/at most/);
+    expect(MEDIA_LIMITS.captionMax).toBe(180);
+    expect(parse(["x".repeat(180), ""]).success).toBe(true);
+    expect(firstMessage(parse(["only one"]))).toBe("Captions don't match the photos.");
+    expect(firstMessage(parse(["x".repeat(181), ""]))).toMatch(/at most 180/);
   });
 });
 
@@ -103,24 +105,24 @@ describe("post drafts", () => {
     expect(fd.has("skipped")).toBe(false);
   });
 
-  it("sends photos in their current order with their alt text", () => {
-    const photo = (id: string, mediaId: string, alt?: string) => ({
+  it("sends photos in their current order with their captions", () => {
+    const photo = (id: string, mediaId: string, caption?: string) => ({
       id,
       name: id,
       file: null,
       previewUrl: `/${id}`,
       upload: { status: "ready" as const, mediaId, url: null },
-      alt,
+      caption,
     });
     const fd = draftToFormData(draft({ media: { kind: "photos", photos: [photo("b", "m2", " Second "), photo("a", "m1")] } }));
-    expect(JSON.parse(String(fd.get("media")))).toEqual({ kind: "photos", uploadIds: ["m2", "m1"], altTexts: ["Second", ""] });
+    expect(JSON.parse(String(fd.get("media")))).toEqual({ kind: "photos", uploadIds: ["m2", "m1"], captions: ["Second", ""] });
   });
 
-  it("asks to retry or remove failed photos, and checks alt text length", () => {
+  it("asks to retry or remove failed photos, and checks caption length", () => {
     const failed = { id: "1", name: "a", file: new File(["x"], "a.jpg"), previewUrl: "/a", upload: { status: "failed" as const, error: "x" } };
     expect(draftProblem(draft({ media: { kind: "photos", photos: [failed] } }), { uploads: true })).toMatch(/Retry or remove/);
-    const long = { id: "1", name: "a", file: null, previewUrl: "/a", alt: "x".repeat(MEDIA_LIMITS.altTextMax + 1) };
-    expect(draftProblem(draft({ media: { kind: "photos", photos: [long] } }), { uploads: true })).toMatch(/Alt text/);
+    const long = { id: "1", name: "a", file: null, previewUrl: "/a", caption: "x".repeat(MEDIA_LIMITS.captionMax + 1) };
+    expect(draftProblem(draft({ media: { kind: "photos", photos: [long] } }), { uploads: true })).toMatch(/caption/);
   });
 
   it("knows an untouched draft", () => {

@@ -19,7 +19,7 @@ export function postCardInclude(viewerId?: string | null) {
     // Only processed uploads, in gallery order.
     media: {
       where: { status: MediaStatus.READY },
-      select: { id: true, type: true, purpose: true, variants: true, width: true, height: true, altText: true },
+      select: { id: true, type: true, purpose: true, variants: true, width: true, height: true, altText: true, caption: true },
       orderBy: [{ position: "asc" }, { uploadedAt: "asc" }],
     },
     votes: { where: { userId: viewer }, select: { voteValue: true } },
@@ -55,7 +55,9 @@ function toPostMedia(p: PostCardRow): PostMedia | null {
     const variant = displayVariant("POST_IMAGE", m.variants);
     const url = variant && publicMediaUrl(variant.key);
     if (!variant || !url) return [];
-    return [{ id: m.id, url, srcSet: srcSet(m.variants), alt: m.altText, width: variant.width, height: variant.height }];
+    return [
+      { id: m.id, url, srcSet: srcSet(m.variants), alt: m.altText, caption: m.caption, width: variant.width, height: variant.height },
+    ];
   });
   return photos.length ? { kind: "photos", photos } : null;
 }

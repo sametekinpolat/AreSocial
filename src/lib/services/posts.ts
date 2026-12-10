@@ -168,7 +168,7 @@ export async function createPost(
 
         await tx.postVote.create({ data: { userId, postId: created.id, voteValue: 1 } });
         if (media?.kind === "photos") {
-          await attachPostImages(tx, userId, created.id, media.uploadIds, media.altTexts);
+          await attachPostImages(tx, userId, created.id, media.uploadIds, media.captions);
         }
         return created;
       });

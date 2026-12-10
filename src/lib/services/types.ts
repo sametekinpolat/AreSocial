@@ -27,6 +27,8 @@ export type PostPhoto = {
   /** Responsive renditions for `srcset`, when there is more than one. */
   srcSet?: string | null;
   alt: string | null;
+  /** Shown under the photo and in the full-screen viewer. */
+  caption?: string | null;
   width: number | null;
   height: number | null;
 };

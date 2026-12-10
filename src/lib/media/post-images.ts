@@ -14,7 +14,7 @@ export class MediaAttachError extends Error {}
 
 /**
  * Attaches processed photos to a new post, in the given order, with their
- * alt text (`altTexts[i]` belongs to `uploadIds[i]`; blank means none).
+ * captions (`captions[i]` belongs to `uploadIds[i]`; blank means none).
  * Runs inside the post's transaction; conditional updates make sure an
  * upload is used once even if two posts race for it.
  */
@@ -23,13 +23,13 @@ export async function attachPostImages(
   userId: string,
   postId: string,
   uploadIds: string[],
-  altTexts: string[] = []
+  captions: string[] = []
 ) {
   const now = new Date();
   for (const [position, id] of uploadIds.entries()) {
     const { count } = await tx.media.updateMany({
       where: { id, userId, purpose: "POST_IMAGE", status: MediaStatus.READY, postId: null, attachedAt: null },
-      data: { postId, position, attachedAt: now, altText: altTexts[position] || null },
+      data: { postId, position, attachedAt: now, caption: captions[position] || null },
     });
     if (count !== 1) throw new MediaAttachError("A photo is still uploading or is no longer available. Remove it and try again.");
   }
