@@ -24,15 +24,15 @@
     "semantic_hash": ""
   },
   "next.config.ts": {
-    "mtime": 1796863438.3193064,
-    "seen": 1796864207.166936,
-    "ast_hash": "c332cac99393833bcb21f65b74d5e968",
+    "mtime": 1796945687.046485,
+    "seen": 1796946083.3987374,
+    "ast_hash": "170f180d96c3932660a176df2822726d",
     "semantic_hash": ""
   },
   "package.json": {
-    "mtime": 1796864197.085186,
-    "seen": 1796864207.1669374,
-    "ast_hash": "cfcec32353662c0bdcf763cf7298d378",
+    "mtime": 1796945717.5974646,
+    "seen": 1796946083.398742,
+    "ast_hash": "196c7d9b6520c6e53b9738d7a87907a9",
     "semantic_hash": ""
   },
   "postcss.config.mjs": {
@@ -1278,9 +1278,9 @@
     "semantic_hash": ""
   },
   "tests/integration/factories.ts": {
-    "mtime": 1796862011.52317,
-    "seen": 1796862261.8540993,
-    "ast_hash": "befbc8a07d7e8b02eb5e56e30f385b5c",
+    "mtime": 1796945809.6571229,
+    "seen": 1796946083.4540322,
+    "ast_hash": "1d9faf82d3fdecaa22f76382a8c945e8",
     "semantic_hash": ""
   },
   "tests/integration/global-setup.ts": {
@@ -1560,9 +1560,9 @@
     "semantic_hash": ""
   },
   "src/lib/media/config.ts": {
-    "mtime": 1796943162.2011113,
-    "seen": 1796943269.561825,
-    "ast_hash": "b5e66ef220c7be1299597605a8da7da4",
+    "mtime": 1796945641.5606139,
+    "seen": 1796946083.4392128,
+    "ast_hash": "f3e4f84a0b98fd38c9838bcb00fdd12a",
     "semantic_hash": ""
   },
   "src/lib/media/keys.ts": {
@@ -1578,9 +1578,9 @@
     "semantic_hash": ""
   },
   "src/lib/media/processor.ts": {
-    "mtime": 1796861771.9980018,
-    "seen": 1796862261.8431616,
-    "ast_hash": "b72d4835ba428d5fd44047af290585fe",
+    "mtime": 1796945641.601987,
+    "seen": 1796946083.439848,
+    "ast_hash": "38887a72a70adeb516a2595dd27a30ea",
     "semantic_hash": ""
   },
   "src/lib/media/queue.ts": {
@@ -1602,9 +1602,9 @@
     "semantic_hash": ""
   },
   "src/lib/services/media.ts": {
-    "mtime": 1796943162.20836,
-    "seen": 1796943269.5630026,
-    "ast_hash": "f777b739313c96cf41b75adff1bba63c",
+    "mtime": 1796945658.9341779,
+    "seen": 1796946083.4453616,
+    "ast_hash": "ebc9e0ac7ddfff9d3d0225a7607d3b36",
     "semantic_hash": ""
   },
   "src/workers/media-worker.ts": {
@@ -1614,9 +1614,9 @@
     "semantic_hash": ""
   },
   "tests/integration/media.test.ts": {
-    "mtime": 1796943162.2158506,
-    "seen": 1796943269.5664124,
-    "ast_hash": "962ff7b984f80b2e2bf9b46543019169",
+    "mtime": 1796945898.7685194,
+    "seen": 1796946083.455292,
+    "ast_hash": "b9e943fd1ccabd4c396c03185700b8e2",
     "semantic_hash": ""
   },
   "tests/unit/media-processing.test.ts": {
@@ -1626,9 +1626,9 @@
     "semantic_hash": ""
   },
   "docs/media/README.md": {
-    "mtime": 1796945015.905702,
-    "seen": 1796945043.3348083,
-    "ast_hash": "1ff5d18a2c8801ff684823aaea23131e",
+    "mtime": 1796946060.6012614,
+    "seen": 1796946083.4621768,
+    "ast_hash": "6b223d85468516bbec8ff5a32bea72dd",
     "semantic_hash": ""
   },
   "src/lib/media/post-images.ts": {
@@ -1707,6 +1707,42 @@
     "mtime": 1796944849.393615,
     "seen": 1796945043.3336587,
     "ast_hash": "0a10f70b6042e90df8e4b865fa61c9b8",
+    "semantic_hash": ""
+  },
+  "scripts/media-health.ts": {
+    "mtime": 1796945717.5647004,
+    "seen": 1796946083.399674,
+    "ast_hash": "cae1c656d73c201b67dc73b48017b0b1",
+    "semantic_hash": ""
+  },
+  "src/app/api/health/media/route.ts": {
+    "mtime": 1796945717.5342133,
+    "seen": 1796946083.410242,
+    "ast_hash": "b8e15f83d5edb2190ed66db3ecdd7695",
+    "semantic_hash": ""
+  },
+  "src/lib/media/blocklist.ts": {
+    "mtime": 1796945658.7217472,
+    "seen": 1796946083.4386995,
+    "ast_hash": "4b0dda5895a6475a074ee3fff993a94d",
+    "semantic_hash": ""
+  },
+  "src/lib/media/health.ts": {
+    "mtime": 1796945717.4570057,
+    "seen": 1796946083.4392157,
+    "ast_hash": "e5e53ef112955accf2b086bb4d848bad",
+    "semantic_hash": ""
+  },
+  "src/lib/security-headers.ts": {
+    "mtime": 1796945686.8684397,
+    "seen": 1796946083.4449198,
+    "ast_hash": "cd5513cc141a9cb23df42cc66b1bacdb",
+    "semantic_hash": ""
+  },
+  "tests/unit/security-headers.test.ts": {
+    "mtime": 1796945809.704851,
+    "seen": 1796946083.4599822,
+    "ast_hash": "017bd698d52ef6570a73186f2f3ac955",
     "semantic_hash": ""
   },
   "package-lock.json": {

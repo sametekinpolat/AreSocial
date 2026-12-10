@@ -116,6 +116,7 @@ export async function makeImageUpload(
         height: 1536,
         detectedMime: "image/jpeg",
         variants: { sm: variant("sm", 640, 480), md: variant("md", 1280, 960), lg: variant("lg", 2048, 1536) },
+        storedBytes: 3000,
         processedAt: new Date(),
       }),
     },

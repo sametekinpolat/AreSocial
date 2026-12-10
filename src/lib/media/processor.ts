@@ -5,6 +5,7 @@ import { renditionKey, type MediaVariants } from "@/lib/media/keys";
 import { deleteRenditions, deleteUploads, putRendition, readUpload, SourceTooLargeError } from "@/lib/media/storage";
 import { MediaRejectedError, processImage } from "@/lib/media/process-image";
 import { isScannerEnabled, scanBuffer } from "@/lib/media/clamav";
+import { isBlockedHash, sha256Of } from "@/lib/media/blocklist";
 
 /**
  * The worker's job: one PROCESSING upload → READY renditions, or FAILED.
@@ -35,6 +36,12 @@ export async function processMedia(mediaId: string): Promise<"ready" | "rejected
     }
     if (!source) throw new MediaRejectedError("The uploaded file is missing. Please upload it again.");
 
+    const sha256 = sha256Of(source);
+    if (await isBlockedHash(sha256)) {
+      console.warn(`media ${mediaId}: rejected, its file is on the blocklist (${sha256})`);
+      throw new MediaRejectedError("This file was blocked by our security checks.");
+    }
+
     if (isScannerEnabled()) {
       const scan = await scanBuffer(source);
       if (!scan.clean) {
@@ -61,10 +68,11 @@ export async function processMedia(mediaId: string): Promise<"ready" | "rejected
       data: {
         status: MediaStatus.READY,
         detectedMime: result.detectedMime,
-        sha256: result.sha256,
+        sha256,
         width: result.width,
         height: result.height,
         variants: variants as Prisma.InputJsonValue,
+        storedBytes: Object.values(variants).reduce((sum, v) => sum + (v?.bytes ?? 0), 0),
         processedAt: new Date(),
       },
     });

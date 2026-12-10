@@ -46,6 +46,10 @@ Code map:
 | Reader carousel + full-screen viewer | `src/components/post/media/post-media.tsx`, `src/components/post/media/photo-lightbox.tsx` |
 | Link previews: SSRF-safe fetch, page parsing, rows, worker job | `src/lib/media/safe-fetch.ts`, `link-metadata.ts`, `link-preview-store.ts`, `link-preview-fetcher.ts` |
 | Link previews: composer endpoints and polling | `src/lib/services/link-previews.ts`, `src/hooks/use-link-preview.ts` |
+| Upload quotas | `src/lib/media/config.ts` (`mediaQuota`), `createUpload` in `src/lib/services/media.ts` |
+| Blocked file hashes | `src/lib/media/blocklist.ts`, `blockMediaHash` / `unblockMediaHash` in `src/lib/services/media.ts` |
+| Security headers, CSP | `src/lib/security-headers.ts` (applied in `next.config.ts`) |
+| Pipeline health | `src/lib/media/health.ts`, `src/app/api/health/media/route.ts`, `scripts/media-health.ts` |
 
 In the composer, photos are reordered by dragging their numbered handle
 (Pointer Events, so it works with touch) or with the arrow keys on it. The
@@ -127,8 +131,32 @@ Every upload is treated as hostile until the worker has re-encoded it.
 - **Ownership.** Every service takes `userId` from the session. Another
   user's upload reports as "not found". An upload is attached once, through
   a conditional update inside the post's transaction.
-- **Abuse limits.** 60 tickets per 10 minutes per user (Redis) and at most
-  30 unfinished uploads per user.
+- **Abuse limits.** 60 tickets per 10 minutes per user (Redis), at most
+  30 unfinished uploads per user, and quotas (#102): 2 GB stored per user
+  (processed renditions, `Media.storedBytes`, plus uploads in progress at
+  their declared size), and 500 MB or 300 uploads per 24 hours. Set with
+  `MEDIA_USER_STORAGE_MB`, `MEDIA_USER_DAILY_UPLOAD_MB` and
+  `MEDIA_USER_DAILY_UPLOADS`; read on every ticket.
+- **Blocked files (#102).** Global moderators block a file by its SHA-256,
+  usually from an evidence record (`blockMediaHash`). The worker refuses
+  that exact file before decoding it ("blocked by our security checks"),
+  and copies already posted are hidden (access `ADMINS`, moved to the
+  vault). An edited or re-encoded copy has a different hash, so this
+  stops re-uploads, not lookalikes; perceptual matching (for example
+  PhotoDNA for child-abuse material) needs an outside provider. There is
+  no screen for it yet; it comes with the evidence screen.
+- **Content-Security-Policy (#102).** Every page is served with a CSP
+  built from the storage settings (`src/lib/security-headers.ts`): images
+  and video only from the app, `MEDIA_PUBLIC_BASE_URL`, the storage
+  endpoint (signed vault links) and GitHub avatars; uploads (`connect-src`)
+  only to the storage endpoint, or `*.amazonaws.com` without one; no
+  frames, plugins or framing of the app; forms only to the app and GitHub
+  sign-in. Also `nosniff`, `X-Frame-Options: DENY`, a strict referrer
+  policy, a Permissions-Policy turning off camera, microphone and
+  location, and HSTS in production. Scripts still allow inline code,
+  which Next.js needs without per-request nonces; moving to nonces is a
+  later step. A new image host (another OAuth provider, an embed) must be
+  added there, or its images won't load.
 - **Serving.** Renditions are written with `Content-Type: image/webp`,
   `Content-Disposition: inline` and immutable caching. In production, serve
   the media bucket from a CDN on a separate cookieless domain (for example
@@ -300,6 +328,22 @@ deleting preview rows no post uses any more.
   expires.
 - Status polling is batched per tab and backs off from 0.8 s to 4 s.
 
+## Health and alerts (#102)
+
+`getMediaHealth` checks that the pipeline keeps up: a worker is
+connected, no job has waited over 5 minutes, at most 50 jobs failed
+recently (BullMQ keeps failures for 24 hours), no upload has been
+processing for 15 minutes, and nothing has waited over 30 minutes for
+deletion or for its move into the vault, and no hidden media is still in
+the public bucket. Each failed check is one line in `problems`.
+
+- `GET /api/health/media` with `Authorization: Bearer $MEDIA_HEALTH_TOKEN`
+  answers 200 or 503 with the details. Point an uptime monitor at it;
+  the monitor does the alerting. Without the variable the endpoint
+  answers 404, as it does for a wrong token.
+- `npm run media:health` prints the same and exits 1 on problems, for
+  cron or a quick look.
+
 ## Not done yet (sub-issues of #31)
 
 - #101 Video: ffprobe validation, ffmpeg transcode to H.264/AAC MP4 (or HLS),
@@ -310,7 +354,9 @@ deleting preview rows no post uses any more.
 - #103 is done apart from a screen for global moderators to search
   evidence and set legal holds (the services exist), and auditing who
   viewed evidence.
-- #102 Production rollout: CDN domain (with purge on `relocate`, see
-  Scaling notes), `nosniff` response headers, worker
-  container hardening, per-user storage quota, and a hash blocklist for
-  known-bad images.
+- #102: quotas, the hash blocklist, security headers with a CSP, and the
+  health check are done. Left, all deployment work: the CDN on its own
+  cookieless domain serving `nosniff` (with purge on `relocate`, see
+  Scaling notes), worker container hardening, a ClamAV deployment, and
+  pointing an uptime monitor at the health endpoint. Later: nonce-based
+  scripts in the CSP, perceptual image matching.

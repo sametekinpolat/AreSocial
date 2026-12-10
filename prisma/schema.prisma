@@ -633,11 +633,14 @@ model Media {
   declaredSize  Int
   /// Detected from the file's bytes by the worker, never from the client.
   detectedMime  String?
+  /// Of the uploaded file's bytes; checked against BlockedMediaHash.
   sha256        String?
   width         Int?
   height        Int?
   /// Renditions in the public media bucket, see MediaVariants in src/lib/media.
   variants      Json?
+  /// Total size of the renditions; counts toward the user's storage quota.
+  storedBytes   Int?
   /// Order inside a post's gallery.
   position      Int          @default(0)
   altText       String?
@@ -664,6 +667,19 @@ model Media {
   @@index([postId, position])
   @@index([status, uploadedAt])
   @@index([access, location])
+  @@index([sha256])
+  @@index([userId, uploadedAt])
+}
+
+/// Files that may never be uploaded again (#102), by the SHA-256 of their
+/// exact bytes. Set by global moderators; existing copies are hidden too.
+/// Catches re-uploads of the same file, not edited copies.
+model BlockedMediaHash {
+  sha256      String   @id
+  reason      String
+  /// The global moderator who blocked it.
+  blockedById String?  @db.Uuid
+  createdAt   DateTime @default(now())
 }
 
 /// Evidence copy of a deleted Media row that had been put to use (#103).
