@@ -8,7 +8,6 @@ import { useSession } from "next-auth/react";
 import { Camera, ExternalLink, ImagePlus, Loader2, Lock, UserRound } from "lucide-react";
 import { Avatar } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
-import { Chip } from "@/components/ui/chip";
 import { Cover } from "@/components/ui/cover";
 import { Field } from "@/components/ui/field";
 import { InlineAlert } from "@/components/ui/inline-alert";
@@ -18,6 +17,9 @@ import { toast } from "@/components/ui/toast";
 import { CommunityTheme } from "@/components/community/community-theme";
 import { ReadOnlyRow } from "@/components/settings/read-only-row";
 import { updateProfileAction } from "@/actions/settings";
+import { applyProfileImagesAction } from "@/actions/media";
+import { UploadError, uploadMedia, type UploadState } from "@/lib/media/upload-client";
+import { checkMediaFile, describeTypes, formatMb } from "@/lib/validations/media";
 import type { AccountSettings } from "@/lib/services/settings";
 import { SETTINGS_LIMITS } from "@/lib/validations/settings";
 import { formatMonthYear } from "@/lib/format";
@@ -52,60 +54,103 @@ export function ProfileSettings({ settings }: { settings: ProfileSettingsData })
   );
 }
 
-/* ── Avatar + banner (preview only until uploads land) ───────────────────── */
+/* ── Avatar + banner ─────────────────────────────────────────────────────── */
 
 const ACCEPT = SETTINGS_LIMITS.imageTypes.join(",");
-const MAX_MB = SETTINGS_LIMITS.imageMaxBytes / (1024 * 1024);
 
-function checkImage(file: File): string | null {
-  if (!(SETTINGS_LIMITS.imageTypes as readonly string[]).includes(file.type)) return "Pick a JPG or PNG image.";
-  if (file.size > SETTINGS_LIMITS.imageMaxBytes) return `That image is over ${MAX_MB} MB.`;
-  return null;
+/** A picked file with its local object-URL preview, revoked when replaced or unmounted. */
+function usePickedImage() {
+  const [picked, setPicked] = useState<{ file: File; url: string } | null>(null);
+  React.useEffect(() => () => void (picked && URL.revokeObjectURL(picked.url)), [picked]);
+  return [picked, (file: File | null) => setPicked(file ? { file, url: URL.createObjectURL(file) } : null)] as const;
 }
 
-/** Local object-URL preview of a picked file, revoked when replaced or unmounted. */
-function useImagePreview() {
-  const [url, setUrl] = useState<string | null>(null);
-  React.useEffect(() => () => void (url && URL.revokeObjectURL(url)), [url]);
-  return [url, (file: File | null) => setUrl(file ? URL.createObjectURL(file) : null)] as const;
-}
+type SaveStep = "idle" | "uploading" | "processing" | "saving";
+
+const STEP_LABEL: Record<SaveStep, string> = {
+  idle: "Save images",
+  uploading: "Uploading…",
+  processing: "Processing…",
+  saving: "Saving…",
+};
 
 function ImagesCard({ username, image, banner }: { username: string; image: string | null; banner: string | null }) {
-  const [avatarPreview, setAvatarPreview] = useImagePreview();
-  const [bannerPreview, setBannerPreview] = useImagePreview();
+  const router = useRouter();
+  const { update } = useSession();
+  const [avatar, setAvatar] = usePickedImage();
+  const [bannerPick, setBanner] = usePickedImage();
   const [error, setError] = useState<string | null>(null);
+  const [step, setStep] = useState<SaveStep>("idle");
   const avatarInput = React.useRef<HTMLInputElement>(null);
   const bannerInput = React.useRef<HTMLInputElement>(null);
-  const dirty = avatarPreview !== null || bannerPreview !== null;
+  const dirty = avatar !== null || bannerPick !== null;
+  const busy = step !== "idle";
 
-  function pick(set: (file: File | null) => void) {
+  function pick(purpose: "AVATAR" | "BANNER", set: (file: File | null) => void) {
     return (e: React.ChangeEvent<HTMLInputElement>) => {
       const file = e.target.files?.[0];
       e.target.value = ""; // allow re-picking the same file
       if (!file) return;
-      const problem = checkImage(file);
+      const problem = checkMediaFile(purpose, file);
       setError(problem);
       if (!problem) set(file);
     };
+  }
+
+  async function save() {
+    if (!dirty || busy) return;
+    setError(null);
+    setStep("uploading");
+    try {
+      // Both upload in parallel; "processing" once every byte has been sent.
+      const pending = new Set<string>();
+      const onState = (key: string) => (state: UploadState) => {
+        if (state.status === "uploading") pending.add(key);
+        else pending.delete(key);
+        if (state.status === "processing" && pending.size === 0) setStep("processing");
+      };
+      const [avatarUpload, bannerUpload] = await Promise.all([
+        avatar ? uploadMedia(avatar.file, "AVATAR", { onState: onState("avatar") }) : null,
+        bannerPick ? uploadMedia(bannerPick.file, "BANNER", { onState: onState("banner") }) : null,
+      ]);
+      setStep("saving");
+      const result = await applyProfileImagesAction({
+        avatarId: avatarUpload?.mediaId,
+        bannerId: bannerUpload?.mediaId,
+      });
+      if (result.error) {
+        setError(result.error);
+        return;
+      }
+      setAvatar(null);
+      setBanner(null);
+      toast.fromResult(result);
+      await update(); // refresh the session's avatar
+      router.refresh();
+    } catch (e) {
+      setError(e instanceof UploadError ? e.message : "Images could not be saved. Please try again.");
+    } finally {
+      setStep("idle");
+    }
   }
 
   return (
     <SectionCard
       icon={<ImagePlus />}
       title="Avatar & banner"
-      description={`JPG or PNG, up to ${MAX_MB} MB each.`}
-      action={<Chip tone="warning">Preview only</Chip>}
+      description={`${describeTypes("AVATAR")}, up to ${formatMb(SETTINGS_LIMITS.imageMaxBytes)} each. Images are cropped and converted when saved.`}
     >
       <CommunityTheme name={username} color={null}>
         <div className="overflow-hidden rounded-card border border-line">
           <div className="group relative">
-            <Cover src={bannerPreview ?? banner} className="h-28 sm:h-36" />
+            <Cover src={bannerPick?.url ?? banner} className="h-28 sm:h-36" />
             <Button
               type="button"
               variant="outline"
               size="xs"
               className="absolute right-2 top-2 bg-surface/90 backdrop-blur"
               onClick={() => bannerInput.current?.click()}
+              disabled={busy}
             >
               <ImagePlus /> Change banner
             </Button>
@@ -114,7 +159,7 @@ function ImagesCard({ username, image, banner }: { username: string; image: stri
             <div className="relative -mt-9">
               <Avatar
                 name={username}
-                src={avatarPreview ?? image}
+                src={avatar?.url ?? image}
                 size="xl"
                 className="size-20 text-2xl shadow-float ring-4 ring-surface"
               />
@@ -122,7 +167,8 @@ function ImagesCard({ username, image, banner }: { username: string; image: stri
                 type="button"
                 onClick={() => avatarInput.current?.click()}
                 aria-label="Change avatar"
-                className="absolute -bottom-1 -right-1 flex size-8 items-center justify-center rounded-full border border-line bg-surface text-fg shadow-card transition-colors hover:bg-surface-2"
+                disabled={busy}
+                className="absolute -bottom-1 -right-1 flex size-8 items-center justify-center rounded-full border border-line bg-surface text-fg shadow-card transition-colors hover:bg-surface-2 disabled:opacity-50"
               >
                 <Camera className="size-4" />
               </button>
@@ -132,33 +178,30 @@ function ImagesCard({ username, image, banner }: { username: string; image: stri
         </div>
       </CommunityTheme>
 
-      <input ref={avatarInput} type="file" accept={ACCEPT} className="sr-only" tabIndex={-1} onChange={pick(setAvatarPreview)} />
-      <input ref={bannerInput} type="file" accept={ACCEPT} className="sr-only" tabIndex={-1} onChange={pick(setBannerPreview)} />
+      <input ref={avatarInput} type="file" accept={ACCEPT} className="sr-only" tabIndex={-1} onChange={pick("AVATAR", setAvatar)} />
+      <input ref={bannerInput} type="file" accept={ACCEPT} className="sr-only" tabIndex={-1} onChange={pick("BANNER", setBanner)} />
 
       <div className="mt-3 space-y-3">
         {error && <InlineAlert tone="danger">{error}</InlineAlert>}
-        {dirty && (
-          <InlineAlert tone="info">
-            Uploading isn&apos;t live yet, so this is just a preview and won&apos;t be saved.
-          </InlineAlert>
-        )}
         <div className="flex flex-wrap justify-end gap-2">
           {dirty && (
             <Button
               type="button"
               variant="ghost"
               size="sm"
+              disabled={busy}
               onClick={() => {
-                setAvatarPreview(null);
-                setBannerPreview(null);
+                setAvatar(null);
+                setBanner(null);
                 setError(null);
               }}
             >
               Discard
             </Button>
           )}
-          <Button type="button" size="sm" disabled title="Uploads are coming soon">
-            Save images
+          <Button type="button" size="sm" disabled={!dirty || busy} onClick={save}>
+            {busy ? <Loader2 className="animate-spin" /> : null}
+            {STEP_LABEL[step]}
           </Button>
         </div>
       </div>
