@@ -193,6 +193,29 @@ describe("rich text and media", () => {
     expect((card?.media as { photos: { srcSet: string }[] }).photos[0].srcSet).toContain("640w");
   });
 
+  it("saves each photo's alt text with its position", async () => {
+    const owner = await makeUser();
+    const community = await makeCommunity(owner);
+    const first = await makeImageUpload(owner);
+    const second = await makeImageUpload(owner);
+
+    const { postId } = expectOk(
+      await createPost(owner.id, {
+        title: "Pics",
+        media: { kind: "photos", uploadIds: [first.id, second.id], altTexts: ["A red kite over the hill", "  "] },
+        communityId: community.id,
+      })
+    );
+
+    const rows = await prisma.media.findMany({ where: { postId }, orderBy: { position: "asc" }, select: { id: true, position: true, altText: true } });
+    expect(rows).toEqual([
+      { id: first.id, position: 0, altText: "A red kite over the hill" },
+      { id: second.id, position: 1, altText: null },
+    ]);
+    const card = await getPost(postId, owner.id);
+    expect(card?.media).toMatchObject({ photos: [{ alt: "A red kite over the hill" }, { alt: null }] });
+  });
+
   it("never lets another user's upload, or one already used, into a post", async () => {
     const owner = await makeUser();
     const other = await makeUser();

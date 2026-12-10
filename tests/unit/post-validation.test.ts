@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { CreatePostSchema, POST_LIMITS, UpdatePostSchema } from "@/lib/validations/post";
 import { MEDIA_LIMITS } from "@/lib/validations/media";
+import { moveById } from "@/hooks/use-sortable";
 import { EMPTY_DRAFT, draftProblem, draftToFormData, isDraftEmpty, type PostDraft } from "@/lib/post-draft";
 
 const content = {
@@ -58,6 +59,16 @@ describe("CreatePostSchema", () => {
     expect(CreatePostSchema.safeParse({ title: "Hello", media: { kind: "video", uploadId: "nope" } }).success).toBe(false);
     expect(CreatePostSchema.safeParse({ title: "Hello", media: { kind: "gif" } }).success).toBe(false);
   });
+
+  it("takes one optional alt text per photo, trimmed and capped", () => {
+    const ids = [uuid(1), uuid(2)];
+    const parse = (altTexts: unknown) => CreatePostSchema.safeParse({ title: "Hello", media: { kind: "photos", uploadIds: ids, altTexts } });
+    const ok = parse(["  A dog on a beach ", ""]);
+    expect(ok.success && ok.data.media).toEqual({ kind: "photos", uploadIds: ids, altTexts: ["A dog on a beach", ""] });
+    expect(parse(undefined).success).toBe(true);
+    expect(firstMessage(parse(["only one"]))).toBe("Alt text doesn't match the photos.");
+    expect(firstMessage(parse(["x".repeat(MEDIA_LIMITS.altTextMax + 1), ""]))).toMatch(/at most/);
+  });
 });
 
 describe("UpdatePostSchema", () => {
@@ -92,8 +103,42 @@ describe("post drafts", () => {
     expect(fd.has("skipped")).toBe(false);
   });
 
+  it("sends photos in their current order with their alt text", () => {
+    const photo = (id: string, mediaId: string, alt?: string) => ({
+      id,
+      name: id,
+      file: null,
+      previewUrl: `/${id}`,
+      upload: { status: "ready" as const, mediaId, url: null },
+      alt,
+    });
+    const fd = draftToFormData(draft({ media: { kind: "photos", photos: [photo("b", "m2", " Second "), photo("a", "m1")] } }));
+    expect(JSON.parse(String(fd.get("media")))).toEqual({ kind: "photos", uploadIds: ["m2", "m1"], altTexts: ["Second", ""] });
+  });
+
+  it("asks to retry or remove failed photos, and checks alt text length", () => {
+    const failed = { id: "1", name: "a", file: new File(["x"], "a.jpg"), previewUrl: "/a", upload: { status: "failed" as const, error: "x" } };
+    expect(draftProblem(draft({ media: { kind: "photos", photos: [failed] } }), { uploads: true })).toMatch(/Retry or remove/);
+    const long = { id: "1", name: "a", file: null, previewUrl: "/a", alt: "x".repeat(MEDIA_LIMITS.altTextMax + 1) };
+    expect(draftProblem(draft({ media: { kind: "photos", photos: [long] } }), { uploads: true })).toMatch(/Alt text/);
+  });
+
   it("knows an untouched draft", () => {
     expect(isDraftEmpty(EMPTY_DRAFT)).toBe(true);
     expect(isDraftEmpty({ ...EMPTY_DRAFT, media: { kind: "link", url: "" } })).toBe(false);
+  });
+});
+
+describe("moveById", () => {
+  const list = ["a", "b", "c", "d"].map((id) => ({ id }));
+  const ids = (l: { id: string }[]) => l.map((x) => x.id).join("");
+
+  it("moves an item to a new index without touching the original", () => {
+    expect(ids(moveById(list, "a", 2))).toBe("bcad");
+    expect(ids(moveById(list, "d", 0))).toBe("dabc");
+    expect(ids(moveById(list, "b", 99))).toBe("acdb");
+    expect(ids(moveById(list, "c", -5))).toBe("cabd");
+    expect(ids(moveById(list, "zz", 0))).toBe("abcd");
+    expect(ids(list)).toBe("abcd");
   });
 });
