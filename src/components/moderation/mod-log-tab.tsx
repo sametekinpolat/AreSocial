@@ -1,7 +1,30 @@
 "use client";
 
 import { useState } from "react";
-import { Button } from "@/components/ui/button";
+import {
+  Ban,
+  Check,
+  Crown,
+  DoorClosed,
+  DoorOpen,
+  MicOff,
+  Pin,
+  PinOff,
+  ScrollText,
+  Settings2,
+  ShieldMinus,
+  ShieldPlus,
+  Trash2,
+  Undo2,
+  UserCog,
+  X,
+  type LucideIcon,
+} from "lucide-react";
+import { IconBadge } from "@/components/ui/icon-badge";
+import type { Tone } from "@/components/ui/tones";
+import { SegmentedControl } from "@/components/ui/segmented-control";
+import { EmptyState } from "@/components/ui/empty-state";
+import { displayName } from "@/lib/format";
 
 type ModLogEntry = {
   id: string;
@@ -14,87 +37,100 @@ type ModLogEntry = {
   targetComment: { body: string } | null;
 };
 
-type ModLogTabProps = {
-  entries: ModLogEntry[];
+type Group = "content" | "members" | "team" | "reports";
+
+const ACTIONS: Record<string, { label: string; icon: LucideIcon; tone: Tone; group: Group }> = {
+  REMOVE_POST: { label: "removed a post", icon: Trash2, tone: "danger", group: "content" },
+  REMOVE_COMMENT: { label: "removed a comment", icon: Trash2, tone: "danger", group: "content" },
+  PIN_POST: { label: "pinned a post", icon: Pin, tone: "tint", group: "content" },
+  UNPIN_POST: { label: "unpinned a post", icon: PinOff, tone: "neutral", group: "content" },
+  BAN_USER: { label: "banned", icon: Ban, tone: "danger", group: "members" },
+  MUTE_USER: { label: "muted", icon: MicOff, tone: "warning", group: "members" },
+  UNBAN_USER: { label: "unbanned", icon: Undo2, tone: "success", group: "members" },
+  UNMUTE_USER: { label: "unmuted", icon: Undo2, tone: "success", group: "members" },
+  UPDATE_SETTINGS: { label: "updated settings", icon: Settings2, tone: "neutral", group: "team" },
+  ASSIGN_MODERATOR: { label: "made a moderator:", icon: ShieldPlus, tone: "tint", group: "team" },
+  REMOVE_MODERATOR: { label: "removed moderator", icon: ShieldMinus, tone: "warning", group: "team" },
+  UPDATE_MODERATOR_PERMISSIONS: { label: "changed permissions for", icon: UserCog, tone: "neutral", group: "team" },
+  CLOSE_COMMUNITY: { label: "closed the community", icon: DoorClosed, tone: "danger", group: "team" },
+  REOPEN_COMMUNITY: { label: "reopened the community", icon: DoorOpen, tone: "success", group: "team" },
+  DELETE_COMMUNITY: { label: "deleted the community", icon: Trash2, tone: "danger", group: "team" },
+  TRANSFER_COMMUNITY_OWNERSHIP: { label: "transferred ownership to", icon: Crown, tone: "warning", group: "team" },
+  RESOLVE_REPORT: { label: "resolved a report", icon: Check, tone: "success", group: "reports" },
+  DISMISS_REPORT: { label: "dismissed a report", icon: X, tone: "neutral", group: "reports" },
 };
 
-const ACTION_LABELS: Record<string, string> = {
-  REMOVE_POST: "Removed post",
-  REMOVE_COMMENT: "Removed comment",
-  BAN_USER: "Banned user",
-  MUTE_USER: "Muted user",
-  UNBAN_USER: "Unbanned user",
-  UNMUTE_USER: "Unmuted user",
-  UPDATE_SETTINGS: "Updated settings",
-  PIN_POST: "Pinned post",
-  UNPIN_POST: "Unpinned post",
-  ASSIGN_MODERATOR: "Assigned moderator",
-  REMOVE_MODERATOR: "Removed moderator",
-  UPDATE_MODERATOR_PERMISSIONS: "Updated mod permissions",
-  CLOSE_COMMUNITY: "Closed community",
-  REOPEN_COMMUNITY: "Reopened community",
-  DELETE_COMMUNITY: "Deleted community",
-  TRANSFER_COMMUNITY_OWNERSHIP: "Transferred ownership",
-  RESOLVE_REPORT: "Resolved report",
-  DISMISS_REPORT: "Dismissed report",
-};
+const FALLBACK = { label: "", icon: ScrollText, tone: "neutral" as Tone, group: "team" as Group };
 
-export function ModLogTab({ entries }: ModLogTabProps) {
-  const [actionFilter, setActionFilter] = useState<string>("all");
+const DAY = new Intl.DateTimeFormat(undefined, { weekday: "long", day: "numeric", month: "long" });
+const TIME = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
 
-  const actionTypes = ["all", ...Array.from(new Set(entries.map((e) => e.action)))];
-  const displayed = actionFilter === "all" ? entries : entries.filter((e) => e.action === actionFilter);
+export function ModLogTab({ entries }: { entries: ModLogEntry[] }) {
+  const [group, setGroup] = useState<"all" | Group>("all");
+
+  const displayed = group === "all" ? entries : entries.filter((e) => (ACTIONS[e.action] ?? FALLBACK).group === group);
+
+  // Group consecutive entries by calendar day for a timeline feel.
+  const days: { day: string; items: ModLogEntry[] }[] = [];
+  for (const e of displayed) {
+    const day = DAY.format(new Date(e.createdAt));
+    const last = days[days.length - 1];
+    if (last?.day === day) last.items.push(e);
+    else days.push({ day, items: [e] });
+  }
+
+  const count = (g: Group) => entries.filter((e) => (ACTIONS[e.action] ?? FALLBACK).group === g).length;
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap gap-2">
-        {actionTypes.map((a) => (
-          <Button
-            key={a}
-            size="sm"
-            variant={actionFilter === a ? "secondary" : "ghost"}
-            onClick={() => setActionFilter(a)}
-          >
-            {a === "all" ? "All" : (ACTION_LABELS[a] ?? a)}
-          </Button>
-        ))}
-      </div>
+      <SegmentedControl
+        aria-label="Filter log"
+        value={group}
+        onChange={setGroup}
+        options={[
+          { value: "all", label: "All", count: entries.length },
+          { value: "content", label: "Content", count: count("content") },
+          { value: "members", label: "Members", count: count("members") },
+          { value: "reports", label: "Reports", count: count("reports") },
+          { value: "team", label: "Team", count: count("team") },
+        ]}
+      />
 
-      {displayed.length === 0 ? (
-        <p className="text-sm text-muted-foreground py-8 text-center">No log entries.</p>
+      {days.length === 0 ? (
+        <EmptyState size="sm" icon={<ScrollText />} title="Nothing logged yet" description="Every mod action is recorded here." />
       ) : (
-        <div className="rounded-xl border border-border divide-y divide-border">
-          {displayed.map((entry) => (
-            <div key={entry.id} className="p-4">
-              <div className="flex items-start justify-between gap-4">
-                <div className="min-w-0">
-                  <p className="text-sm font-medium">
-                    {ACTION_LABELS[entry.action] ?? entry.action}
-                  </p>
-                  <p className="text-xs text-muted-foreground mt-0.5">
-                    by {entry.moderator.username ?? entry.moderator.email ?? "mod"} ·{" "}
-                    {new Date(entry.createdAt).toLocaleString()}
-                  </p>
-                  {entry.targetUser && (
-                    <p className="text-xs text-muted-foreground">
-                      Target: {entry.targetUser.username ?? entry.targetUser.email}
-                    </p>
-                  )}
-                  {entry.targetPost && (
-                    <p className="text-xs text-muted-foreground truncate">
-                      Post: {entry.targetPost.title}
-                    </p>
-                  )}
-                  {entry.targetComment && (
-                    <p className="text-xs text-muted-foreground line-clamp-1">
-                      Comment: {entry.targetComment.body}
-                    </p>
-                  )}
-                </div>
-              </div>
-            </div>
-          ))}
-        </div>
+        days.map(({ day, items }) => (
+          <section key={day}>
+            <h3 className="mb-2 px-1 text-xs font-bold uppercase tracking-[0.12em] text-fg-subtle">{day}</h3>
+            <ol className="relative space-y-1 rounded-card border border-line bg-surface p-2 shadow-card">
+              {items.map((entry) => {
+                const meta = ACTIONS[entry.action] ?? { ...FALLBACK, label: entry.action.toLowerCase().replace(/_/g, " ") };
+                const Icon = meta.icon;
+                return (
+                  <li key={entry.id} className="flex gap-3 rounded-control p-2">
+                    <IconBadge tone={meta.tone} size="sm">
+                      <Icon />
+                    </IconBadge>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm leading-snug">
+                        <span className="font-semibold">{displayName(entry.moderator, "A mod")}</span>{" "}
+                        <span className="text-fg-muted">{meta.label}</span>
+                        {entry.targetUser && <span className="font-semibold"> {displayName(entry.targetUser)}</span>}
+                      </p>
+                      {entry.targetPost && <p className="mt-0.5 truncate text-sm text-fg-muted">“{entry.targetPost.title}”</p>}
+                      {entry.targetComment && (
+                        <p className="mt-0.5 line-clamp-1 text-sm text-fg-muted">“{entry.targetComment.body}”</p>
+                      )}
+                    </div>
+                    <time className="shrink-0 pt-0.5 text-xs tabular-nums text-fg-subtle" dateTime={new Date(entry.createdAt).toISOString()}>
+                      {TIME.format(new Date(entry.createdAt))}
+                    </time>
+                  </li>
+                );
+              })}
+            </ol>
+          </section>
+        ))
       )}
     </div>
   );

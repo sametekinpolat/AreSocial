@@ -1,0 +1,64 @@
+import { defineConfig, devices } from "@playwright/test";
+import { loadEnv } from "vite";
+import { E2E, resolveTestEnv } from "./tests/integration/test-env";
+
+/**
+ * End-to-end tests: a production build of the app on its own port, its
+ * own build folder and its own database (see tests/integration/test-env.ts).
+ */
+const PORT = 3100;
+const BASE_URL = `http://localhost:${PORT}`;
+const { databaseUrl, redisUrl } = resolveTestEnv({ ...loadEnv("test", process.cwd(), ""), ...process.env }, E2E);
+
+// Global setup and the seed script read these.
+process.env.DATABASE_URL = databaseUrl;
+process.env.REDIS_URL = redisUrl;
+
+export default defineConfig({
+  testDir: "tests/e2e",
+  globalSetup: "./tests/e2e/global-setup.ts",
+  fullyParallel: false,
+  workers: 1,
+  forbidOnly: !!process.env.CI,
+  retries: process.env.CI ? 1 : 0,
+  reporter: process.env.CI ? [["github"], ["html", { open: "never" }]] : [["list"], ["html", { open: "never" }]],
+  timeout: 30_000,
+  expect: { timeout: 10_000 },
+  use: {
+    baseURL: BASE_URL,
+    trace: "retain-on-failure",
+    screenshot: "only-on-failure",
+  },
+  projects: [
+    { name: "setup", testMatch: /.*\.setup\.ts/ },
+    {
+      name: "chromium",
+      use: { ...devices["Desktop Chrome"] },
+      testMatch: /.*\.spec\.ts/,
+      dependencies: ["setup"],
+    },
+  ],
+  webServer: {
+    command: `npx prisma migrate deploy && npx next build && npx next start -p ${PORT}`,
+    url: BASE_URL,
+    timeout: 300_000,
+    reuseExistingServer: !process.env.CI,
+    stdout: "pipe",
+    env: {
+      DATABASE_URL: databaseUrl,
+      REDIS_URL: redisUrl,
+      NEXT_DIST_DIR: ".next-e2e",
+      AUTH_SECRET: process.env.E2E_AUTH_SECRET || "e2e-only-secret-not-used-anywhere-else-000000",
+      AUTH_TRUST_HOST: "true",
+      AUTH_URL: BASE_URL,
+      NEXT_PUBLIC_APP_URL: BASE_URL,
+      // Empty SMTP settings win over .env, so no real email is ever sent.
+      SMTP_HOST: "",
+      SMTP_PORT: "",
+      SMTP_USER: "",
+      SMTP_PASSWORD: "",
+      AUTH_GITHUB_ID: "",
+      AUTH_GITHUB_SECRET: "",
+    },
+  },
+});

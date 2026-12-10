@@ -1,0 +1,65 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { auth } from "@/auth";
+import {
+  cancelEmailChange,
+  changePassword,
+  requestEmailChange,
+  updatePreferences,
+  updateProfile,
+} from "@/lib/services/settings";
+import { toActionState, type ActionState } from "@/lib/services/result";
+
+const SIGNED_OUT: ActionState = { error: "Please log in to change your settings." };
+
+async function viewerId() {
+  const session = await auth();
+  return session?.user?.id ?? null;
+}
+
+export async function updateProfileAction(formData: FormData): Promise<ActionState> {
+  const userId = await viewerId();
+  if (!userId) return SIGNED_OUT;
+
+  const result = await updateProfile(userId, { name: formData.get("name") });
+  if (result.ok) revalidatePath("/", "layout");
+  return toActionState(result);
+}
+
+export async function updateThemeAction(theme: string): Promise<ActionState> {
+  const userId = await viewerId();
+  if (!userId) return SIGNED_OUT;
+  return toActionState(await updatePreferences(userId, { theme }));
+}
+
+export async function requestEmailChangeAction(formData: FormData): Promise<ActionState> {
+  const userId = await viewerId();
+  if (!userId) return SIGNED_OUT;
+
+  const result = await requestEmailChange(userId, { email: formData.get("email") });
+  if (result.ok) revalidatePath("/settings/account");
+  return toActionState(result);
+}
+
+export async function cancelEmailChangeAction(): Promise<ActionState> {
+  const userId = await viewerId();
+  if (!userId) return SIGNED_OUT;
+
+  const result = await cancelEmailChange(userId);
+  if (result.ok) revalidatePath("/settings/account");
+  return toActionState(result);
+}
+
+export async function changePasswordAction(formData: FormData): Promise<ActionState> {
+  const userId = await viewerId();
+  if (!userId) return SIGNED_OUT;
+
+  return toActionState(
+    await changePassword(userId, {
+      currentPassword: formData.get("currentPassword"),
+      password: formData.get("password"),
+      confirm: formData.get("confirm"),
+    })
+  );
+}

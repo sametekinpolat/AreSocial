@@ -26,3 +26,8 @@ export function slugify(text: string): string {
     .replace(/^_+|_+$/g, "");
   return slug || "post";
 }
+
+/** Canonical URL of a post: /communities/[name]/comments/[id]/[slug]. */
+export function postPath(communityName: string, postId: string, title: string): string {
+  return `/communities/${communityName}/comments/${postId}/${slugify(title)}`;
+}

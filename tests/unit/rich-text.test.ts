@@ -1,0 +1,197 @@
+import { describe, expect, it } from "vitest";
+import {
+  RICH_TEXT_LIMITS,
+  RichTextError,
+  isRichTextEmpty,
+  isSafeHref,
+  normalizeHref,
+  sanitizeRichText,
+  type RichTextDoc,
+} from "@/lib/rich-text/schema";
+import { fromPlainText, toPlainText } from "@/lib/rich-text/plain-text";
+
+const text = (t: string, marks?: unknown[]) => ({ type: "text", text: t, ...(marks ? { marks } : {}) });
+const para = (...content: unknown[]) => ({ type: "paragraph", content });
+const doc = (...content: unknown[]) => ({ type: "doc", content });
+
+describe("isSafeHref / normalizeHref", () => {
+  it("accepts only http(s) URLs", () => {
+    expect(isSafeHref("https://example.com/a?b=1")).toBe(true);
+    expect(isSafeHref("http://example.com")).toBe(true);
+    expect(isSafeHref("javascript:alert(1)")).toBe(false);
+    expect(isSafeHref("data:text/html,hi")).toBe(false);
+    expect(isSafeHref("/relative")).toBe(false);
+    expect(isSafeHref("https://" + "a".repeat(RICH_TEXT_LIMITS.maxLinkLength))).toBe(false);
+  });
+
+  it("adds https to bare domains and rejects other schemes", () => {
+    expect(normalizeHref("  example.com/path ")).toBe("https://example.com/path");
+    expect(normalizeHref("http://example.com")).toBe("http://example.com");
+    expect(normalizeHref("javascript:alert(1)")).toBeNull();
+    expect(normalizeHref("")).toBeNull();
+  });
+});
+
+describe("sanitizeRichText", () => {
+  it("returns null for empty input and empty documents", () => {
+    expect(sanitizeRichText(null)).toBeNull();
+    expect(sanitizeRichText(undefined)).toBeNull();
+    expect(sanitizeRichText(doc(para(), para(text("   "))))).toBeNull();
+  });
+
+  it("rejects things that are not documents", () => {
+    expect(() => sanitizeRichText({ type: "paragraph" })).toThrow(RichTextError);
+    expect(() => sanitizeRichText("hello")).toThrow(RichTextError);
+    expect(() => sanitizeRichText([])).toThrow(RichTextError);
+  });
+
+  it("keeps allowed structure and drops unknown nodes, marks and attributes", () => {
+    const input = doc(
+      para(text("hi", [{ type: "bold" }, { type: "underline" }, { type: "bold" }]), text("!", [{ type: "spoiler", attrs: { x: 1 } }])),
+      { type: "image", attrs: { src: "https://x/y.png" } },
+      { type: "horizontalRule" },
+      { type: "heading", attrs: { level: 1, onclick: "x" }, content: [text("Title")] },
+      { type: "paragraph", attrs: { style: "color:red" }, content: [text("x")], extra: true }
+    );
+    expect(sanitizeRichText(input)).toEqual({
+      type: "doc",
+      content: [
+        { type: "paragraph", content: [{ type: "text", text: "hi", marks: [{ type: "bold" }] }, { type: "text", text: "!", marks: [{ type: "spoiler" }] }] },
+        { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "Title" }] },
+        { type: "paragraph", content: [{ type: "text", text: "x" }] },
+      ],
+    });
+  });
+
+  it("drops unsafe links but keeps their text", () => {
+    const out = sanitizeRichText(
+      doc(
+        para(
+          text("bad", [{ type: "link", attrs: { href: "javascript:alert(1)" } }]),
+          text("good", [{ type: "link", attrs: { href: "https://example.com", target: "_self", class: "x" } }])
+        )
+      )
+    );
+    expect(out?.content[0]).toEqual({
+      type: "paragraph",
+      content: [
+        { type: "text", text: "bad" },
+        { type: "text", text: "good", marks: [{ type: "link", attrs: { href: "https://example.com" } }] },
+      ],
+    });
+  });
+
+  it("strips marks and line breaks inside code blocks, and checks the language", () => {
+    const out = sanitizeRichText(
+      doc({ type: "codeBlock", attrs: { language: "js<script>" }, content: [text("a = 1", [{ type: "bold" }]), { type: "hardBreak" }] })
+    );
+    expect(out?.content[0]).toEqual({ type: "codeBlock", attrs: { language: null }, content: [{ type: "text", text: "a = 1" }] });
+  });
+
+  it("keeps lists, quotes and tables", () => {
+    const input = doc(
+      { type: "orderedList", attrs: { start: 3 }, content: [{ type: "listItem", content: [para(text("three"))] }] },
+      { type: "bulletList", content: [{ type: "listItem", content: [] }, { type: "nope" }] },
+      { type: "blockquote", content: [para(text("q"))] },
+      {
+        type: "table",
+        content: [
+          { type: "tableRow", content: [{ type: "tableHeader", attrs: { colspan: 9 }, content: [para(text("H"))] }] },
+          { type: "tableRow", content: [{ type: "tableCell", content: [para(text("C"))] }] },
+        ],
+      }
+    );
+    const out = sanitizeRichText(input)!;
+    expect(out.content.map((b) => b.type)).toEqual(["orderedList", "bulletList", "blockquote", "table"]);
+    expect(out.content[0]).toMatchObject({ attrs: { start: 3 } });
+    // An empty list item becomes an empty paragraph so the list stays valid.
+    expect(out.content[1]).toEqual({ type: "bulletList", content: [{ type: "listItem", content: [{ type: "paragraph" }] }] });
+    expect(out.content[3]).toEqual({
+      type: "table",
+      content: [
+        { type: "tableRow", content: [{ type: "tableHeader", content: [{ type: "paragraph", content: [{ type: "text", text: "H" }] }] }] },
+        { type: "tableRow", content: [{ type: "tableCell", content: [{ type: "paragraph", content: [{ type: "text", text: "C" }] }] }] },
+      ],
+    });
+  });
+
+  it("enforces table, node and depth limits", () => {
+    const cell = { type: "tableCell", content: [para(text("x"))] };
+    const wide = doc({ type: "table", content: [{ type: "tableRow", content: Array(RICH_TEXT_LIMITS.maxTableCols + 1).fill(cell) }] });
+    expect(() => sanitizeRichText(wide)).toThrow(/columns/);
+
+    const tall = doc({ type: "table", content: Array(RICH_TEXT_LIMITS.maxTableRows + 1).fill({ type: "tableRow", content: [cell] }) });
+    expect(() => sanitizeRichText(tall)).toThrow(/rows/);
+
+    const huge = doc(...Array(RICH_TEXT_LIMITS.maxNodes).fill(para(text("x"))));
+    expect(() => sanitizeRichText(huge)).toThrow(/too long/);
+
+    let deep: unknown = para(text("x"));
+    for (let n = 0; n < RICH_TEXT_LIMITS.maxDepth; n++) deep = { type: "blockquote", content: [deep] };
+    expect(() => sanitizeRichText(doc(deep))).toThrow(/nested/);
+  });
+});
+
+describe("isRichTextEmpty", () => {
+  it("treats a table as content even without text", () => {
+    const t: RichTextDoc = {
+      type: "doc",
+      content: [{ type: "table", content: [{ type: "tableRow", content: [{ type: "tableCell", content: [{ type: "paragraph" }] }] }] }],
+    };
+    expect(isRichTextEmpty(t)).toBe(false);
+    expect(isRichTextEmpty(null)).toBe(true);
+  });
+});
+
+describe("toPlainText", () => {
+  it("turns structure into simple separators and keeps every word", () => {
+    const d = sanitizeRichText(
+      doc(
+        para(text("Hello "), text("world", [{ type: "bold" }]), { type: "hardBreak" }, text("again")),
+        { type: "heading", attrs: { level: 2 }, content: [text("Route")] },
+        {
+          type: "orderedList",
+          attrs: { start: 1 },
+          content: [
+            { type: "listItem", content: [para(text("one")), { type: "bulletList", content: [{ type: "listItem", content: [para(text("nested"))] }] }] },
+            { type: "listItem", content: [para(text("two"))] },
+          ],
+        },
+        { type: "blockquote", content: [para(text("quoted"))] },
+        para(text("secret", [{ type: "spoiler" }])),
+        { type: "codeBlock", content: [text("a\nb")] },
+        {
+          type: "table",
+          content: [
+            { type: "tableRow", content: [{ type: "tableHeader", content: [para(text("A"))] }, { type: "tableHeader", content: [para(text("B"))] }] },
+            { type: "tableRow", content: [{ type: "tableCell", content: [para(text("1"))] }, { type: "tableCell", content: [para(text("2"))] }] },
+          ],
+        }
+      )
+    );
+    expect(toPlainText(d)).toBe(
+      ["Hello world\nagain", "Route", "1. one\n  - nested\n2. two", "quoted", "secret", "a\nb", "A\tB\n1\t2"].join("\n\n")
+    );
+  });
+
+  it("is empty for no document", () => {
+    expect(toPlainText(null)).toBe("");
+  });
+});
+
+describe("fromPlainText", () => {
+  it("makes one paragraph per non-empty line", () => {
+    expect(fromPlainText("one\r\n\r\ntwo  \n")).toEqual({
+      type: "doc",
+      content: [
+        { type: "paragraph", content: [{ type: "text", text: "one" }] },
+        { type: "paragraph", content: [{ type: "text", text: "two" }] },
+      ],
+    });
+    expect(fromPlainText("  \n ")).toBeNull();
+  });
+
+  it("round-trips through toPlainText", () => {
+    expect(toPlainText(fromPlainText("a\nb"))).toBe("a\n\nb");
+  });
+});

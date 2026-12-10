@@ -1,8 +1,11 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useSession } from "next-auth/react";
+import { useRouter } from "next/navigation";
+import { useComposeRequest } from "@/lib/compose";
+import { ActionAlert } from "@/components/ui/inline-alert";
 import {
   CalendarDays,
   Check,
@@ -15,8 +18,6 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Avatar } from "@/components/ui/avatar";
-import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
 import { EmptyState } from "@/components/ui/empty-state";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import {
@@ -27,7 +28,8 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { CommunityAvatar } from "@/components/community/community-avatar";
 import { PostCard, type PostCardData } from "@/components/post/post-card";
-import { createPostAction } from "@/actions/posts";
+import { PostEditor } from "@/components/post/editor/post-editor";
+import { usePostComposer } from "@/hooks/use-post-composer";
 import { cn, slugify } from "@/lib/utils";
 
 type JoinedCommunity = { id: string; name: string };
@@ -86,19 +88,15 @@ function CommunityPicker({
 /* ── Composer ───────────────────────────────────────────────────────────── */
 function PostComposer({ joinedCommunities }: { joinedCommunities: JoinedCommunity[] }) {
   const { data: session } = useSession();
+  const router = useRouter();
   const composerRef = useRef<HTMLDivElement>(null);
   const titleRef = useRef<HTMLInputElement>(null);
   const [isExpanded, setIsExpanded] = useState(false);
   const [isMobileComposerOpen, setIsMobileComposerOpen] = useState(false);
   const [isMobileViewport, setIsMobileViewport] = useState(false);
-  const [statusMessage, setStatusMessage] = useState<{
-    type: "error" | "success";
-    text: string;
-  } | null>(null);
-  const [title, setTitle] = useState("");
-  const [body, setBody] = useState("");
   const [selectedCommunity, setSelectedCommunity] = useState<JoinedCommunity | null>(null);
-  const [isPending, startPostTransition] = useTransition();
+  const composer = usePostComposer();
+  const { setStatus } = composer;
 
   useEffect(() => {
     const mediaQuery = window.matchMedia("(max-width: 767px)");
@@ -115,22 +113,32 @@ function PostComposer({ joinedCommunities }: { joinedCommunities: JoinedCommunit
     return () => mediaQuery.removeEventListener("change", syncViewport);
   }, []);
 
-  // The global "create" buttons link to /#compose — open the composer.
+  function openComposer() {
+    setStatus(null);
+    if (window.matchMedia("(max-width: 767px)").matches) {
+      setIsMobileComposerOpen(true);
+    } else {
+      setIsExpanded(true);
+      composerRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+      setTimeout(() => titleRef.current?.focus({ preventScroll: true }), 250);
+    }
+  }
+
+  // Global + buttons on this page ask us to open the composer…
+  useComposeRequest(() => {
+    if (!session?.user) {
+      router.push("/login");
+      return;
+    }
+    openComposer();
+  });
+
+  // …and from other pages they link to /#compose.
   useEffect(() => {
-    const openFromHash = () => {
-      if (window.location.hash !== "#compose") return;
-      history.replaceState(null, "", window.location.pathname + window.location.search);
-      if (window.matchMedia("(max-width: 767px)").matches) {
-        setIsMobileComposerOpen(true);
-      } else {
-        setIsExpanded(true);
-        composerRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
-        setTimeout(() => titleRef.current?.focus(), 250);
-      }
-    };
-    openFromHash();
-    window.addEventListener("hashchange", openFromHash);
-    return () => window.removeEventListener("hashchange", openFromHash);
+    if (window.location.hash !== "#compose") return;
+    history.replaceState(null, "", window.location.pathname + window.location.search);
+    const id = setTimeout(openComposer, 0);
+    return () => clearTimeout(id);
   }, []);
 
   useEffect(() => {
@@ -142,50 +150,28 @@ function PostComposer({ joinedCommunities }: { joinedCommunities: JoinedCommunit
     };
   }, [isMobileComposerOpen]);
 
+  // Clicking away from an untouched composer folds it back up.
+  const isEmpty = composer.isEmpty;
   useEffect(() => {
     if (!isExpanded || isMobileViewport) return;
 
     const handlePointerDown = (event: MouseEvent) => {
       const target = event.target as HTMLElement;
-      // Ignore clicks inside portalled menus (community picker).
-      if (target.closest("[data-slot=dropdown-menu-content]")) return;
-      if (!composerRef.current?.contains(target) && !title && !body) {
-        setIsExpanded(false);
-      }
+      // Ignore clicks inside portalled menus (community picker, link popover).
+      if (target.closest("[data-slot=dropdown-menu-content],[data-slot=popover-content]")) return;
+      if (!composerRef.current?.contains(target) && isEmpty) setIsExpanded(false);
     };
 
     document.addEventListener("mousedown", handlePointerDown);
     return () => document.removeEventListener("mousedown", handlePointerDown);
-  }, [isExpanded, isMobileViewport, title, body]);
+  }, [isExpanded, isMobileViewport, isEmpty]);
 
-  async function submitPost(options?: { closeMobileComposer?: boolean }) {
-    setStatusMessage(null);
-
+  function submitPost(options?: { closeMobileComposer?: boolean }) {
     if (joinedCommunities.length > 0 && !selectedCommunity) {
-      setStatusMessage({ type: "error", text: "Pick a community to post in." });
+      setStatus({ type: "error", text: "Pick a community to post in." });
       return;
     }
-
-    startPostTransition(async () => {
-      const formData = new FormData();
-      formData.set("title", title);
-      formData.set("body", body);
-      if (selectedCommunity) formData.set("communityId", selectedCommunity.id);
-
-      const result = await createPostAction({}, formData);
-
-      if (result.error) {
-        setStatusMessage({ type: "error", text: result.error });
-        return;
-      }
-
-      setTitle("");
-      setBody("");
-      setStatusMessage({
-        type: "success",
-        text: result.success ?? "Post published.",
-      });
-
+    composer.submit({ communityId: selectedCommunity?.id }, () => {
       if (options?.closeMobileComposer) setIsMobileComposerOpen(false);
       else setIsExpanded(false);
     });
@@ -194,20 +180,8 @@ function PostComposer({ joinedCommunities }: { joinedCommunities: JoinedCommunit
   if (!session?.user) return null;
 
   const handle = session.user.username || session.user.name || "you";
-
-  const messageBlock = statusMessage ? (
-    <p
-      role={statusMessage.type === "error" ? "alert" : "status"}
-      className={cn(
-        "rounded-control px-3 py-2 text-sm font-medium",
-        statusMessage.type === "error" ? "bg-danger-soft text-danger" : "bg-success-soft text-success"
-      )}
-    >
-      {statusMessage.text}
-    </p>
-  ) : null;
-
-  const canSubmit = !isPending && title.trim().length >= 3;
+  const messageBlock = <ActionAlert message={composer.status} />;
+  const { isPending, canSubmit } = composer;
 
   return (
     <>
@@ -219,102 +193,66 @@ function PostComposer({ joinedCommunities }: { joinedCommunities: JoinedCommunit
           isExpanded ? "border-tint-line ring-4 ring-tint-softer" : "border-line"
         )}
       >
-        <div className="flex items-center gap-3">
-          <Avatar name={handle} src={session.user.image} size="md" />
-          <button
-            type="button"
-            className="flex h-11 flex-1 items-center rounded-chip bg-surface-2 px-4 text-left text-[15px] text-fg-subtle transition-colors hover:bg-surface-3 md:hidden"
-            onClick={() => {
-              setStatusMessage(null);
-              setIsMobileComposerOpen(true);
-            }}
-          >
-            What&apos;s on your mind?
-          </button>
-          <Input
-            ref={titleRef}
-            value={title}
-            onChange={(event) => {
-              setTitle(event.target.value);
-              setIsExpanded(true);
-            }}
-            onFocus={() => {
-              setStatusMessage(null);
-              setIsExpanded(true);
-            }}
-            maxLength={120}
-            placeholder="What's on your mind?"
-            aria-label="Post title"
-            className="hidden rounded-chip md:block"
-          />
-          <Button
-            size="icon"
-            variant="soft"
-            className="md:hidden"
-            aria-label="Write a post"
-            onClick={() => setIsMobileComposerOpen(true)}
-          >
-            <PenLine />
-          </Button>
-        </div>
-
-        <div
-          className={cn(
-            "hidden transition-all duration-300 ease-out-soft md:grid",
-            isExpanded ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"
-          )}
-        >
-          <div className="overflow-hidden">
-            <form
-              className="space-y-3 pt-3"
-              onSubmit={(e) => {
-                e.preventDefault();
-                void submitPost();
-              }}
+        {!isExpanded ? (
+          <div className="flex items-center gap-3">
+            <Avatar name={handle} src={session.user.image} size="md" />
+            <button
+              type="button"
+              className="flex h-11 flex-1 items-center rounded-chip bg-surface-2 px-4 text-left text-[15px] text-fg-subtle transition-colors hover:bg-surface-3"
+              onClick={openComposer}
             >
-              <Textarea
-                name="body"
-                value={body}
-                onChange={(e) => setBody(e.target.value)}
-                placeholder="Add details, links or markdown…"
-                disabled={isPending}
-                maxLength={2000}
-                rows={4}
-              />
-              {messageBlock}
-              <div className="flex items-center justify-between gap-3">
-                {joinedCommunities.length > 0 ? (
-                  <CommunityPicker
-                    communities={joinedCommunities}
-                    selected={selectedCommunity}
-                    onSelect={setSelectedCommunity}
-                  />
-                ) : (
-                  <span />
-                )}
-                <div className="flex items-center gap-2">
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => {
-                      setIsExpanded(false);
-                      setStatusMessage(null);
-                    }}
-                  >
-                    Cancel
-                  </Button>
-                  <Button type="submit" size="sm" disabled={!canSubmit}>
-                    {isPending ? "Posting…" : "Post"}
-                  </Button>
-                </div>
-              </div>
-            </form>
+              What&apos;s on your mind?
+            </button>
+            <Button size="icon" variant="soft" className="md:hidden" aria-label="Write a post" onClick={openComposer}>
+              <PenLine />
+            </Button>
           </div>
-        </div>
-        {!isExpanded && statusMessage?.type === "success" && (
-          <div className="pt-3">{messageBlock}</div>
+        ) : (
+          <form
+            className="flex flex-col gap-3"
+            onSubmit={(e) => {
+              e.preventDefault();
+              submitPost();
+            }}
+          >
+            <PostEditor
+              key={composer.editorKey}
+              titleRef={titleRef}
+              onChange={composer.setDraft}
+              disabled={isPending}
+              titlePlaceholder="What's on your mind?"
+            />
+            {messageBlock}
+            <div className="flex items-center justify-between gap-3">
+              {joinedCommunities.length > 0 ? (
+                <CommunityPicker
+                  communities={joinedCommunities}
+                  selected={selectedCommunity}
+                  onSelect={setSelectedCommunity}
+                />
+              ) : (
+                <span />
+              )}
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setIsExpanded(false);
+                    setStatus(null);
+                  }}
+                >
+                  Cancel
+                </Button>
+                <Button type="submit" size="sm" disabled={!canSubmit}>
+                  {isPending ? "Posting…" : "Post"}
+                </Button>
+              </div>
+            </div>
+          </form>
         )}
+        {!isExpanded && composer.status?.type === "success" && <div className="pt-3">{messageBlock}</div>}
       </div>
 
       {/* Full-screen composer (mobile) */}
@@ -326,13 +264,13 @@ function PostComposer({ joinedCommunities }: { joinedCommunities: JoinedCommunit
           className="fixed inset-0 z-50 flex flex-col bg-surface animate-in slide-in-from-bottom-8 fade-in-0 duration-300 md:hidden"
         >
           <form
-            className="flex flex-1 flex-col"
+            className="flex min-h-0 flex-1 flex-col"
             onSubmit={(e) => {
               e.preventDefault();
-              void submitPost({ closeMobileComposer: true });
+              submitPost({ closeMobileComposer: true });
             }}
           >
-            <div className="flex h-(--topbar-h) items-center justify-between border-b border-line px-2">
+            <div className="flex h-(--topbar-h) shrink-0 items-center justify-between border-b border-line px-2">
               <Button
                 type="button"
                 variant="ghost"
@@ -348,42 +286,27 @@ function PostComposer({ joinedCommunities }: { joinedCommunities: JoinedCommunit
               </Button>
             </div>
 
-            <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-4">
-              {joinedCommunities.length > 0 && (
-                <CommunityPicker
-                  block
-                  communities={joinedCommunities}
-                  selected={selectedCommunity}
-                  onSelect={setSelectedCommunity}
-                />
-              )}
-              <input
-                name="title"
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder="Give it a title"
-                disabled={isPending}
-                maxLength={120}
-                minLength={3}
-                required
-                autoFocus
-                className="w-full bg-transparent font-display text-2xl font-semibold tracking-tight outline-none placeholder:text-fg-subtle"
-              />
-              <textarea
-                name="body"
-                value={body}
-                onChange={(e) => setBody(e.target.value)}
-                placeholder="Say more (optional)"
-                disabled={isPending}
-                maxLength={2000}
-                className="min-h-48 w-full flex-1 resize-none bg-transparent text-base leading-relaxed outline-none placeholder:text-fg-subtle"
-              />
-              {messageBlock}
-            </div>
-            <div className="flex items-center justify-between border-t border-line px-4 py-2 pb-safe text-xs text-fg-subtle">
-              <span>Markdown supported</span>
-              <span className="tabular-nums">{body.length}/2000</span>
-            </div>
+            <PostEditor
+              key={composer.editorKey}
+              layout="sheet"
+              autoFocus
+              onChange={composer.setDraft}
+              disabled={isPending}
+              titlePlaceholder="Give it a title"
+              header={
+                <>
+                  {joinedCommunities.length > 0 && (
+                    <CommunityPicker
+                      block
+                      communities={joinedCommunities}
+                      selected={selectedCommunity}
+                      onSelect={setSelectedCommunity}
+                    />
+                  )}
+                  {messageBlock}
+                </>
+              }
+            />
           </form>
         </div>
       )}

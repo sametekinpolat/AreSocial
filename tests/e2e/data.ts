@@ -1,0 +1,21 @@
+/**
+ * Fixed e2e test data, shared by the seed script and the specs.
+ * These accounts exist only in the throwaway `arel_e2e` database.
+ */
+export const E2E_PASSWORD = "e2e-Correct-Horse-Battery-91";
+
+export const USERS = {
+  /** Owns COMMUNITY. */
+  owner: { username: "e2e_owner", email: "owner@e2e.test", name: "Olive Owner" },
+  /** Member of COMMUNITY, no moderation rights. */
+  member: { username: "e2e_member", email: "member@e2e.test", name: "Max Member" },
+  /** Not in COMMUNITY. */
+  outsider: { username: "e2e_outsider", email: "outsider@e2e.test", name: "Oscar Outsider" },
+} as const;
+
+export type UserKey = keyof typeof USERS;
+
+export const COMMUNITY = { name: "e2e_club", description: "Seeded community for e2e tests" };
+export const WELCOME_POST = { title: "Welcome to e2e_club", body: "Seeded post for e2e tests." };
+
+export const storageStatePath = (user: UserKey) => `playwright/.auth/${user}.json`;

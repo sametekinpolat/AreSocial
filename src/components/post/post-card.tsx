@@ -7,8 +7,6 @@ import { CalendarDays, Check, Ellipsis, MessageCircle, PenLine, Pin, Share2, X }
 import { Button } from "@/components/ui/button";
 import { Avatar } from "@/components/ui/avatar";
 import { Chip } from "@/components/ui/chip";
-import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
 import { RelativeTime } from "@/components/ui/relative-time";
 import {
   DropdownMenu,
@@ -20,37 +18,47 @@ import {
 import { CommunityAvatar } from "@/components/community/community-avatar";
 import { CommunityTheme } from "@/components/community/community-theme";
 import { MarkdownContent } from "@/components/markdown-content";
+import { RichTextContent } from "@/components/rich-text/rich-text-content";
+import { PostEditor } from "@/components/post/editor/post-editor";
+import { PostMediaView } from "@/components/post/media/post-media";
+import { EMPTY_DRAFT, draftProblem, draftToFormData, type PostDraft } from "@/lib/post-draft";
+import { fromPlainText } from "@/lib/rich-text/plain-text";
 import { VoteControl, useOptimisticVote } from "@/components/post/vote-control";
-import { EventTicket } from "@/components/post/event-ticket";
+import { EventTicket, announceRsvp } from "@/components/post/event-ticket";
 import { deletePostAction, updatePostAction, votePostAction } from "@/actions/posts";
 import { rsvpEventAction } from "@/actions/events";
 import { slugify } from "@/lib/utils";
 import { formatCount } from "@/lib/format";
+import { InlineAlert } from "@/components/ui/inline-alert";
+import { useShare } from "@/hooks/use-share";
+import { toast } from "@/components/ui/toast";
 
-export type PostEventInfo = {
-  id: string;
-  startTime: string;
-  endTime: string;
-  participantCount: number;
-  isParticipating: boolean;
-};
+import type { PostCardData } from "@/lib/services/types";
 
-export type PostCardData = {
-  id: string;
-  title: string;
-  body: string | null;
-  createdAt: string;
-  upvotes: number;
-  downvotes: number;
-  myVote: 1 | -1 | null;
-  commentCount: number;
-  communityName: string;
-  authorHandle: string;
-  authorId: string;
-  isPinned?: boolean;
-  flair?: { name: string; colorHex: string | null } | null;
-  event: PostEventInfo | null;
-};
+export type { PostCardData, PostEventInfo } from "@/lib/services/types";
+
+/**
+ * Body of a post. Posts store a rich text document; older posts written
+ * before the editor only have Markdown in `body`, which still renders.
+ */
+function PostBody({ post, preview, className }: { post: PostCardData; preview?: boolean; className?: string }) {
+  if (post.content) return <RichTextContent doc={post.content} preview={preview} className={className} />;
+  if (post.body) return <MarkdownContent content={post.body} preview={preview} className={className} />;
+  return null;
+}
+
+/**
+ * Feed cards keep media posts clean: photo and video cards (and link embeds
+ * with a preview image) show only the header and media; the body appears
+ * once the post is opened. A link without a preview shows the link, then the
+ * body.
+ */
+function showsBodyInCard(post: PostCardData) {
+  const media = post.media;
+  if (!media) return true;
+  if (media.kind === "link") return !media.preview?.imageUrl;
+  return false;
+}
 
 /**
  * Post card used by every feed.
@@ -59,20 +67,29 @@ export type PostCardData = {
  * - `context="community"`: we're already inside the community, so the header
  *   shows the author instead.
  *
+ * - `variant="detail"`: the post page — full body, title as the page heading,
+ *   comment button jumps to the thread.
+ *
  * Logged-out users: if `onGuestAction` is given, voting/RSVP calls it (e.g. to
  * show a sign-in prompt); otherwise those controls are disabled.
  */
 export function PostCard({
   post,
   context = "feed",
+  variant = "card",
   index = 0,
   onGuestAction,
+  onDeleted,
 }: {
   post: PostCardData;
   context?: "feed" | "community";
+  variant?: "card" | "detail";
   index?: number;
   onGuestAction?: () => void;
+  /** Called after the author deletes the post. */
+  onDeleted?: () => void;
 }) {
+  const isDetail = variant === "detail";
   const { data: session } = useSession();
   const isLoggedIn = !!session?.user;
   const isOwner = session?.user?.id === post.authorId;
@@ -82,9 +99,8 @@ export function PostCard({
   const [isSaving, setIsSaving] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [draftTitle, setDraftTitle] = useState(post.title);
-  const [draftBody, setDraftBody] = useState(post.body ?? "");
-  const [copied, setCopied] = useState(false);
+  const [draft, setDraft] = useState<PostDraft>(EMPTY_DRAFT);
+  const { share, copied } = useShare();
 
   const { score, myVote, vote, isPending: isVoting } = useOptimisticVote({
     upvotes: post.upvotes,
@@ -121,29 +137,19 @@ export function PostCard({
     startRsvpTransition(async () => {
       const result = await rsvpEventAction(eventState.id, post.communityName);
       if (result.error) setEventState(prev);
+      announceRsvp(result, prev.isParticipating);
     });
   }
 
-  async function handleShare() {
-    const url = new URL(postUrl, window.location.origin).toString();
-    try {
-      if (navigator.share) {
-        await navigator.share({ title: post.title, url });
-        return;
-      }
-      await navigator.clipboard.writeText(url);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1600);
-    } catch {
-      // user cancelled the share sheet — nothing to do
-    }
-  }
+  const handleShare = () => share({ title: post.title, path: postUrl });
 
   function handleEditSubmit() {
-    const formData = new FormData();
-    formData.set("postId", post.id);
-    formData.set("title", draftTitle);
-    formData.set("body", draftBody);
+    const problem = draftProblem(draft);
+    if (problem) {
+      setActionError(problem);
+      return;
+    }
+    const formData = draftToFormData(draft, { postId: post.id });
 
     setIsSaving(true);
     setActionError(null);
@@ -156,6 +162,7 @@ export function PostCard({
         return;
       }
       setIsEditing(false);
+      toast.success("Post updated");
     });
   }
 
@@ -169,17 +176,25 @@ export function PostCard({
     startTransition(async () => {
       const result = await deletePostAction(formData);
       setIsDeleting(false);
-      if (result.error) setActionError(result.error);
+      if (result.error) {
+        setActionError(result.error);
+        return;
+      }
+      toast.success("Post deleted");
+      onDeleted?.();
     });
   }
+
+  const commentsHref = isDetail ? "#comments" : postUrl;
 
   return (
     <CommunityTheme
       as="article"
       name={post.communityName}
       id={`post-${post.id}`}
-      className="group relative animate-rise overflow-hidden rounded-card border border-line bg-surface shadow-card transition-[border-color,box-shadow] duration-200 hover:border-tint-line data-[pinned=true]:border-tint-line data-[pinned=true]:bg-tint-softer"
+      className="group relative animate-rise overflow-hidden data-[detail=true]:hover:border-line rounded-card border border-line bg-surface shadow-card transition-[border-color,box-shadow] duration-200 hover:border-tint-line data-[pinned=true]:border-tint-line data-[pinned=true]:bg-tint-softer"
       data-pinned={post.isPinned ? "true" : undefined}
+      data-detail={isDetail ? "true" : undefined}
       style={{ animationDelay: `${Math.min(index, 8) * 40}ms` }}
     >
       {/* community colour edge */}
@@ -277,27 +292,20 @@ export function PostCard({
 
         {/* Title / body or edit form */}
         {isEditing ? (
-          <div className="space-y-2">
-            <Input
-              value={draftTitle}
-              onChange={(e) => setDraftTitle(e.target.value)}
-              maxLength={120}
-              aria-label="Title"
+          <div className="space-y-3">
+            <PostEditor
+              initial={{ title: post.title, content: post.content ?? fromPlainText(post.body ?? "") }}
+              onChange={setDraft}
+              allowMedia={false}
+              disabled={isSaving}
+              autoFocus
+              className="rounded-control border border-tint-line p-3 ring-4 ring-tint-softer"
             />
-            <Textarea
-              value={draftBody}
-              onChange={(e) => setDraftBody(e.target.value)}
-              maxLength={2000}
-              rows={4}
-              aria-label="Body"
-            />
+            {post.media && (
+              <p className="text-xs text-fg-muted">Media can&apos;t be changed after posting.</p>
+            )}
             <div className="flex items-center gap-2">
-              <Button
-                type="button"
-                size="sm"
-                onClick={handleEditSubmit}
-                disabled={isSaving || draftTitle.trim().length < 3}
-              >
+              <Button type="button" size="sm" onClick={handleEditSubmit} disabled={isSaving || !!draftProblem(draft)}>
                 {isSaving ? "Saving…" : "Save"}
               </Button>
               <Button
@@ -305,8 +313,6 @@ export function PostCard({
                 variant="ghost"
                 size="sm"
                 onClick={() => {
-                  setDraftTitle(post.title);
-                  setDraftBody(post.body ?? "");
                   setActionError(null);
                   setIsEditing(false);
                 }}
@@ -316,19 +322,28 @@ export function PostCard({
               </Button>
             </div>
           </div>
-        ) : (
-          <Link href={postUrl} className="block space-y-1.5">
-            <h3 className="text-[1.2rem] font-semibold leading-snug text-fg [text-wrap:pretty]">
+        ) : isDetail ? (
+          <div className="space-y-3">
+            <h1 className="font-display text-[1.6rem] font-bold leading-tight tracking-tight text-fg [text-wrap:balance] sm:text-3xl">
               {post.title}
-            </h3>
-            {post.body && (
-              <MarkdownContent
-                preview
-                content={post.body}
-                className="line-clamp-3 text-[15px] leading-relaxed text-fg-muted"
-              />
+            </h1>
+            {post.media && <PostMediaView media={post.media} />}
+            <PostBody post={post} className="text-[15px] leading-relaxed text-fg sm:text-base" />
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            <Link href={postUrl} className="block">
+              <h3 className="text-[1.2rem] font-semibold leading-snug text-fg [text-wrap:pretty]">
+                {post.title}
+              </h3>
+            </Link>
+            {post.media && <PostMediaView media={post.media} />}
+            {showsBodyInCard(post) && (post.content || post.body) && (
+              <Link href={postUrl} className="block" tabIndex={-1}>
+                <PostBody post={post} preview className="line-clamp-3 text-[15px] leading-relaxed text-fg-muted" />
+              </Link>
             )}
-          </Link>
+          </div>
         )}
 
         {eventState && (
@@ -343,9 +358,7 @@ export function PostCard({
         )}
 
         {actionError && (
-          <p role="alert" className="rounded-control bg-danger-soft px-3 py-2 text-sm font-medium text-danger">
-            {actionError}
-          </p>
+          <InlineAlert tone="danger">{actionError}</InlineAlert>
         )}
 
         {/* Action bar */}
@@ -357,7 +370,7 @@ export function PostCard({
             disabled={isVoting || (!isLoggedIn && !guestCanTrigger)}
           />
           <Link
-            href={postUrl}
+            href={commentsHref}
             className="flex h-10 items-center gap-2 rounded-chip bg-surface-2 px-4 text-sm font-semibold text-fg-muted transition-colors hover:bg-tint-soft hover:text-tint-text"
           >
             <MessageCircle className="size-[18px]" />

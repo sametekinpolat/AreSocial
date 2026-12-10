@@ -1,9 +1,20 @@
 "use client";
 
-import { useTransition, useState } from "react";
+import { toast } from "@/components/ui/toast";
+import Link from "next/link";
+import { useState, useTransition } from "react";
+import { MessageSquare, Trash2 } from "lucide-react";
 import { removeCommentAction } from "@/actions/moderation";
 import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
+import { Chip } from "@/components/ui/chip";
+import { slugify } from "@/lib/utils";
+import { MetaDot, ItemMeta, Item, ItemList } from "@/components/ui/item-list";
+import { SegmentedControl } from "@/components/ui/segmented-control";
+import { ActionAlert, type ActionMessage } from "@/components/ui/inline-alert";
+import { EmptyState } from "@/components/ui/empty-state";
+import { displayName, formatShortDate } from "@/lib/format";
+import { NoPermission, UserAvatar } from "./mod-ui";
+import { RemovalForm } from "./removal-form";
 
 type Comment = {
   id: string;
@@ -16,116 +27,102 @@ type Comment = {
 
 type CommentsTabProps = {
   communityId: string;
+  communityName: string;
   comments: Comment[];
   canManagePosts: boolean;
 };
 
-export function CommentsTab({ communityId, comments: initial, canManagePosts }: CommentsTabProps) {
+export function CommentsTab({ communityId, communityName, comments: initial, canManagePosts }: CommentsTabProps) {
   const [comments, setComments] = useState(initial);
   const [filter, setFilter] = useState<"all" | "removed">("all");
-  const [message, setMessage] = useState<{ type: "error" | "success"; text: string } | null>(null);
+  const [message, setMessage] = useState<ActionMessage>(null);
+  const [removingId, setRemovingId] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
-  const [removalReasons, setRemovalReasons] = useState<Record<string, string>>({});
 
-  const displayed = comments.filter((c) =>
-    filter === "removed" ? c.isDeleted : true
-  );
+  if (!canManagePosts) return <NoPermission what="comments" />;
 
-  function handleRemove(commentId: string) {
+  const displayed = comments.filter((c) => (filter === "removed" ? c.isDeleted : true));
+
+  function handleRemove(commentId: string, reason: string | undefined) {
     setMessage(null);
     startTransition(async () => {
-      const result = await removeCommentAction(commentId, communityId, removalReasons[commentId]);
+      const result = await removeCommentAction(commentId, communityId, reason);
       if (result.error) {
         setMessage({ type: "error", text: result.error });
         return;
       }
-      setComments((prev) =>
-        prev.map((c) => (c.id === commentId ? { ...c, isDeleted: true } : c))
-      );
-      setMessage({ type: "success", text: result.success ?? "Done." });
+      setComments((prev) => prev.map((c) => (c.id === commentId ? { ...c, isDeleted: true } : c)));
+      setRemovingId(null);
+      toast.success(result.success ?? "Comment removed.");
     });
-  }
-
-  if (!canManagePosts) {
-    return (
-      <p className="text-sm text-muted-foreground py-8 text-center">
-        You do not have post management permission.
-      </p>
-    );
   }
 
   return (
     <div className="space-y-4">
-      <div className="flex gap-2">
-        {(["all", "removed"] as const).map((f) => (
-          <Button
-            key={f}
-            size="sm"
-            variant={filter === f ? "secondary" : "ghost"}
-            onClick={() => setFilter(f)}
-          >
-            {f.charAt(0).toUpperCase() + f.slice(1)}
-          </Button>
-        ))}
-      </div>
+      <SegmentedControl
+        aria-label="Filter comments"
+        value={filter}
+        onChange={setFilter}
+        options={[
+          { value: "all", label: "All", count: comments.length },
+          { value: "removed", label: "Removed", count: comments.filter((c) => c.isDeleted).length },
+        ]}
+      />
 
-      {message && (
-        <p
-          className={cn(
-            "text-sm",
-            message.type === "error" ? "text-destructive" : "text-green-600 dark:text-green-400"
-          )}
-        >
-          {message.text}
-        </p>
-      )}
+      <ActionAlert message={message} />
 
       {displayed.length === 0 ? (
-        <p className="text-sm text-muted-foreground py-8 text-center">No comments to show.</p>
+        <EmptyState size="sm" icon={<MessageSquare />} title="No comments here" />
       ) : (
-        <div className="rounded-xl border border-border divide-y divide-border">
+        <ItemList>
           {displayed.map((comment) => (
-            <div key={comment.id} className="p-4 flex flex-col gap-2">
-              <div className="flex items-start justify-between gap-4">
-                <div className="min-w-0">
-                  <p className="text-sm line-clamp-2">{comment.body}</p>
-                  <p className="text-xs text-muted-foreground mt-0.5">
-                    by {comment.user.username ?? comment.user.email ?? "unknown"} ·{" "}
-                    {new Date(comment.createdAt).toLocaleDateString()} · on &ldquo;
-                    {comment.post.title}&rdquo;
-                    {comment.isDeleted && (
-                      <span className="ml-2 text-xs bg-destructive/10 text-destructive px-1 rounded">
-                        Removed
-                      </span>
-                    )}
-                  </p>
-                </div>
-                {!comment.isDeleted && (
+            <Item
+              key={comment.id}
+              muted={comment.isDeleted}
+              leading={<UserAvatar user={comment.user} />}
+              actions={
+                !comment.isDeleted && removingId !== comment.id ? (
                   <Button
                     size="sm"
-                    variant="outline"
-                    className="text-destructive hover:text-destructive shrink-0"
+                    variant="ghost"
                     disabled={isPending}
-                    onClick={() => handleRemove(comment.id)}
+                    onClick={() => setRemovingId(comment.id)}
+                    className="text-danger hover:bg-danger-soft hover:text-danger max-sm:w-full"
                   >
+                    <Trash2 />
                     Remove
                   </Button>
-                )}
-              </div>
-              {!comment.isDeleted && (
-                <input
-                  type="text"
-                  placeholder="Optional removal reason…"
-                  value={removalReasons[comment.id] ?? ""}
-                  onChange={(e) =>
-                    setRemovalReasons((prev) => ({ ...prev, [comment.id]: e.target.value }))
-                  }
-                  className="text-xs w-full max-w-xs rounded border border-input bg-transparent px-2 py-1 placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                />
-              )}
-            </div>
+                ) : null
+              }
+              footer={
+                removingId === comment.id ? (
+                  <RemovalForm
+                    id={comment.id}
+                    what="comment"
+                    isPending={isPending}
+                    onConfirm={(reason) => handleRemove(comment.id, reason)}
+                    onCancel={() => setRemovingId(null)}
+                  />
+                ) : null
+              }
+            >
+              <p className="line-clamp-3 whitespace-pre-wrap break-words text-sm">{comment.body}</p>
+              <ItemMeta>
+                <span>{displayName(comment.user)}</span>
+                <MetaDot />
+                <span>{formatShortDate(comment.createdAt)}</span>
+                <MetaDot />
+                <Link
+                  href={`/communities/${communityName}/comments/${comment.post.id}/${slugify(comment.post.title)}`}
+                  className="max-w-[16rem] truncate hover:text-fg hover:underline"
+                >
+                  on “{comment.post.title}”
+                </Link>
+                {comment.isDeleted && <Chip tone="danger">Removed</Chip>}
+              </ItemMeta>
+            </Item>
           ))}
-        </div>
+        </ItemList>
       )}
     </div>
   );

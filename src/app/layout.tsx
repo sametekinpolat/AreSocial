@@ -4,6 +4,7 @@ import "./globals.css";
 import { cn } from "@/lib/utils";
 import { ThemeProvider } from "@/components/theme-provider";
 import { SessionProvider } from "@/components/session-provider";
+import { Toaster } from "@/components/ui/toast";
 
 // Display face: characterful grotesque for headings, logo and numbers.
 const display = Bricolage_Grotesque({
@@ -70,6 +71,7 @@ export default function RootLayout({
             disableTransitionOnChange
           >
             {children}
+            <Toaster />
           </ThemeProvider>
         </SessionProvider>
       </body>

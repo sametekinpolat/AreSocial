@@ -4,6 +4,7 @@ import { useState, useTransition } from "react";
 import { ArrowBigDown, ArrowBigUp } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { formatCount } from "@/lib/format";
+import { toast } from "@/components/ui/toast";
 
 export type VoteValue = 1 | -1;
 
@@ -44,7 +45,10 @@ export function useOptimisticVote({
     setState({ up, down, mine });
     startTransition(async () => {
       const result = await send(value);
-      if (result && result.error) setState(prev);
+      if (result && result.error) {
+        setState(prev);
+        toast.error(result.error);
+      }
     });
   }
 

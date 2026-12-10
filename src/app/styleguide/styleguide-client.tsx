@@ -1,7 +1,12 @@
 "use client";
 
-import { useState } from "react";
-import { Bell, CalendarDays, Users, Heart, Plus, Search, Sparkles } from "lucide-react";
+import { useMemo, useState } from "react";
+import { Bell, CalendarDays, Images, Users, Heart, MessageCircle, PenLine, Plus, Search, Settings, Shield, Sparkles } from "lucide-react";
+import { ModPreview } from "./mod-preview";
+import { EditorPreview, useDemoVideoUrl } from "./editor-preview";
+import { Section } from "./section";
+import { SettingsPreview } from "./settings-preview";
+import { CommunitiesPreview, FeedbackPreview, NotificationsPreview, PostPreview, ProfilePreview } from "./pages-preview";
 import { AppShell } from "@/components/app-shell";
 import { HomePageClient } from "@/components/home-page-client";
 import { CommunityPageClient } from "@/components/communities/community-page-client";
@@ -24,15 +29,6 @@ import { COMMUNITY_SWATCHES } from "@/lib/theme/community-theme";
 
 type Posts = React.ComponentProps<typeof HomePageClient>["posts"];
 
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <section className="space-y-4">
-      <h2 className="text-2xl font-bold">{title}</h2>
-      {children}
-    </section>
-  );
-}
-
 const PALETTE = [
   ["Sky", "#47A0FF", "primary · links · focus"],
   ["Aqua", "#47FCFF", "highlights · gradients"],
@@ -41,10 +37,22 @@ const PALETTE = [
   ["Zest", "#FCFF47", "events · celebration"],
 ] as const;
 
-export function StyleguideClient({ posts }: { posts: Posts }) {
-  const [tab, setTab] = useState<"feed" | "kit" | "community">("kit");
+export function StyleguideClient({ posts: mockPosts }: { posts: Posts }) {
+  const [tab, setTab] = useState<"editor" | "feed" | "kit" | "community" | "mod" | "communities" | "profile" | "settings" | "post" | "notifications" | "feedback">("kit");
   const [vote, setVote] = useState<VoteValue | null>(null);
   const [community, setCommunity] = useState<string>(COMMUNITY_SWATCHES[2]);
+
+  // Mock video posts play a clip recorded in the browser.
+  const demoVideoUrl = useDemoVideoUrl();
+  const posts = useMemo(
+    () =>
+      mockPosts.map((post) =>
+        post.media?.kind === "video" && demoVideoUrl
+          ? { ...post, media: { ...post.media, video: { ...post.media.video, url: demoVideoUrl } } }
+          : post
+      ),
+    [mockPosts, demoVideoUrl]
+  );
 
   return (
     <AppShell
@@ -58,13 +66,37 @@ export function StyleguideClient({ posts }: { posts: Posts }) {
           onChange={setTab}
           options={[
             { value: "kit", label: "Components", icon: Sparkles },
+            { value: "editor", label: "Post editor", icon: PenLine },
             { value: "feed", label: "Feed preview", icon: CalendarDays },
             { value: "community", label: "Community page", icon: Users },
+            { value: "mod", label: "Mod tools", icon: Shield },
+            { value: "communities", label: "Communities", icon: Users },
+            { value: "profile", label: "Profile", icon: Heart },
+            { value: "settings", label: "Settings", icon: Settings },
+            { value: "post", label: "Post page", icon: MessageCircle },
+            { value: "notifications", label: "Notifications", icon: Bell },
+            { value: "feedback", label: "Feedback", icon: Sparkles },
           ]}
         />
       </div>
 
-      {tab === "community" ? (
+      {tab === "editor" ? (
+        <EditorPreview demoVideoUrl={demoVideoUrl} />
+      ) : tab === "feedback" ? (
+        <FeedbackPreview />
+      ) : tab === "notifications" ? (
+        <NotificationsPreview />
+      ) : tab === "post" ? (
+        <PostPreview post={posts[0]} />
+      ) : tab === "communities" ? (
+        <CommunitiesPreview />
+      ) : tab === "settings" ? (
+        <SettingsPreview />
+      ) : tab === "profile" ? (
+        <ProfilePreview posts={posts} />
+      ) : tab === "mod" ? (
+        <ModPreview />
+      ) : tab === "community" ? (
         <CommunityPageClient
           community={{
             id: "c1",
@@ -186,6 +218,10 @@ export function StyleguideClient({ posts }: { posts: Posts }) {
               <Chip tone="warning">Pending</Chip>
               <Chip tone="danger">Removed</Chip>
               <Chip color="#A66BFF">Custom flair</Chip>
+            </div>
+            <div className="relative h-24 overflow-hidden rounded-control bg-spectrum">
+              <Chip tone="overlay" className="absolute right-3 top-3"><Images /> 2/5</Chip>
+              <p className="absolute bottom-3 left-3 text-xs font-semibold text-white">Overlay chip: badges on photos, video and link previews</p>
             </div>
             <div className="flex flex-wrap items-end gap-3">
               <Avatar name="deniz.k" size="xs" />

@@ -1,29 +1,38 @@
 "use client";
 
-import { useTransition, useState } from "react";
-import { useSession, signOut } from "next-auth/react";
+import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import { signOut, useSession } from "next-auth/react";
+import { KeyRound, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Loader2, XCircle } from "lucide-react";
+import { Field } from "@/components/ui/field";
+import { InlineAlert } from "@/components/ui/inline-alert";
+import { AuthShell } from "@/components/auth/auth-shell";
+import { PasswordInput, PasswordStrengthMeter } from "@/components/auth/password-input";
+import { usePasswordStrength } from "@/hooks/use-password-strength";
 import { setPasswordAction } from "@/actions/auth";
+import { AUTH_LIMITS } from "@/lib/validations/auth";
+
+const MIN = AUTH_LIMITS.provisionedPasswordMin;
 
 export default function SetPasswordPage() {
   const router = useRouter();
-  const { update } = useSession();
+  const { data: session, update } = useSession();
   const [isPending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
+  const [password, setPassword] = useState("");
+  const [confirm, setConfirm] = useState("");
 
-  const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
+  const strength = usePasswordStrength(password, {
+    min: MIN,
+    userInputs: [session?.user?.username, session?.user?.email, session?.user?.name],
+  });
+  const mismatch = confirm.length > 0 && confirm !== password;
+  const canSubmit = strength.acceptable && confirm === password && !isPending;
+
+  function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (!canSubmit) return;
     setError(null);
     const formData = new FormData(e.currentTarget);
 
@@ -33,10 +42,8 @@ export default function SetPasswordPage() {
         setError(result.error);
         return;
       }
-      // Clear mustSetPassword from the JWT. If the update call fails for any
-      // reason, fall back to a full sign-out so the next sign-in gets a fresh
-      // token from DB (which now has mustSetPassword = false). Without this,
-      // a silent update() failure would leave the user in an infinite redirect loop.
+      // Clear mustSetPassword from the JWT. If that fails, sign out so the next
+      // sign-in gets a fresh token — otherwise the route guard would loop.
       try {
         await update({ mustSetPassword: false });
         router.replace("/");
@@ -44,72 +51,58 @@ export default function SetPasswordPage() {
         await signOut({ callbackUrl: "/login" });
       }
     });
-  };
+  }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-muted/20 p-4">
-      <Card className="w-full max-w-md shadow-lg">
-        <CardHeader className="space-y-2 text-center">
-          <CardTitle className="text-3xl font-bold tracking-tight">
-            Set your password
-          </CardTitle>
-          <CardDescription>
-            Your account was provisioned with a temporary password. Set a
-            permanent one before continuing.
-          </CardDescription>
-        </CardHeader>
+    <AuthShell
+      icon={<KeyRound />}
+      title="Set your password"
+      description="Your account was created with a temporary password. Choose a permanent one to continue."
+    >
+      <form onSubmit={handleSubmit} className="space-y-4">
+        {error && <InlineAlert tone="danger">{error}</InlineAlert>}
 
-        <CardContent>
-          <form onSubmit={handleSubmit} className="space-y-4">
-            {error && (
-              <div className="flex items-center p-3 text-sm rounded bg-destructive/15 text-destructive border border-destructive/20 animate-in fade-in slide-in-from-top-2 duration-300">
-                <XCircle className="h-4 w-4 mr-2 shrink-0" />
-                {error}
-              </div>
-            )}
+        <Field id="password" label="New password">
+          <PasswordInput
+            id="password"
+            name="password"
+            autoComplete="new-password"
+            required
+            minLength={MIN}
+            maxLength={AUTH_LIMITS.passwordMax}
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            disabled={isPending}
+            autoFocus
+            aria-describedby="password-strength"
+          />
+        </Field>
+        <PasswordStrengthMeter id="password-strength" password={password} state={strength} min={MIN} />
 
-            <div className="space-y-2">
-              <Label htmlFor="password">New password</Label>
-              <Input
-                id="password"
-                name="password"
-                type="password"
-                placeholder="At least 12 characters"
-                required
-                minLength={12}
-                disabled={isPending}
-              />
-            </div>
+        <Field id="confirm" label="Confirm password" error={mismatch ? "Passwords don't match yet." : undefined}>
+          <PasswordInput
+            id="confirm"
+            name="confirm"
+            autoComplete="new-password"
+            required
+            value={confirm}
+            onChange={(e) => setConfirm(e.target.value)}
+            disabled={isPending}
+            aria-invalid={mismatch || undefined}
+            aria-describedby={mismatch ? "confirm-error" : undefined}
+          />
+        </Field>
 
-            <div className="space-y-2">
-              <Label htmlFor="confirm">Confirm password</Label>
-              <Input
-                id="confirm"
-                name="confirm"
-                type="password"
-                placeholder="Repeat your password"
-                required
-                disabled={isPending}
-              />
-            </div>
-
-            <Button
-              type="submit"
-              disabled={isPending}
-              className="w-full text-md h-10 mt-4"
-            >
-              {isPending ? (
-                <>
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                  Saving...
-                </>
-              ) : (
-                "Set password"
-              )}
-            </Button>
-          </form>
-        </CardContent>
-      </Card>
-    </div>
+        <Button type="submit" size="md" disabled={!canSubmit} className="w-full">
+          {isPending ? (
+            <>
+              <Loader2 className="animate-spin" /> Saving…
+            </>
+          ) : (
+            "Save password"
+          )}
+        </Button>
+      </form>
+    </AuthShell>
   );
 }

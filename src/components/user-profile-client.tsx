@@ -1,156 +1,355 @@
 "use client";
 
 import { useState } from "react";
-import { ChevronDown, ChevronUp, MessageSquare, FileText, Calendar } from "lucide-react";
-import { formatKarma } from "@/lib/utils";
+import Link from "next/link";
+import { useSession } from "next-auth/react";
+import {
+  ArrowBigUp,
+  CalendarDays,
+  Check,
+  Crown,
+  FileText,
+  Info,
+  MessageCircle,
+  PenLine,
+  Settings,
+  Share2,
+  ShieldCheck,
+  Sparkles,
+  Users,
+} from "lucide-react";
+import { AuthPrompt } from "@/components/auth/auth-prompt";
+import { Avatar } from "@/components/ui/avatar";
+import { Button } from "@/components/ui/button";
+import { Chip } from "@/components/ui/chip";
+import { Cover } from "@/components/ui/cover";
+import { EmptyState } from "@/components/ui/empty-state";
+import { Item, ItemList, ItemMeta, MetaDot } from "@/components/ui/item-list";
+import { RelativeTime } from "@/components/ui/relative-time";
+import { SectionCard } from "@/components/ui/section-card";
+import { SegmentedControl, type SegmentedOption } from "@/components/ui/segmented-control";
+import { SplitBar } from "@/components/ui/split-bar";
+import { StatTile } from "@/components/ui/stat-tile";
+import { CommunityAvatar } from "@/components/community/community-avatar";
+import { CommunityCard, type CommunityCardData } from "@/components/community/community-card";
+import { CommunityTheme } from "@/components/community/community-theme";
+import { PostCard, type PostCardData } from "@/components/post/post-card";
+import { COMPOSE_FALLBACK_HREF } from "@/lib/compose";
+import { formatCount, formatMonthYear } from "@/lib/format";
+import { cn, formatKarma, slugify } from "@/lib/utils";
+import { useShare } from "@/hooks/use-share";
 
-type UserProfileClientProps = {
+type ProfileUser = {
+  id: string;
   username: string;
+  displayName: string | null;
   image: string | null;
+  bannerImageUrl: string | null;
   postKarma: number;
   commentKarma: number;
   createdAt: string;
 };
 
+type ProfileComment = {
+  id: string;
+  body: string;
+  score: number;
+  createdAt: string;
+  postId: string;
+  postTitle: string;
+  communityName: string;
+};
+
+type UserProfileClientProps = {
+  user: ProfileUser;
+  isOwnProfile: boolean;
+  /** Communities (from this profile) the viewer has joined. */
+  viewerJoinedIds: string[];
+  stats: { posts: number; comments: number; communities: number };
+  posts: PostCardData[];
+  comments: ProfileComment[];
+  communities: CommunityCardData[];
+  moderates: { name: string; role: "owner" | "moderator" }[];
+};
+
+type Tab = "posts" | "comments" | "communities" | "about";
+
+// ─── Side panels (right rail on desktop, "About" tab on mobile) ───────────────
+
+function KarmaPanel({ user }: { user: ProfileUser }) {
+  const total = user.postKarma + user.commentKarma;
+  return (
+    <SectionCard title="Karma" icon={<ArrowBigUp />} description="Earned from upvotes on posts and comments.">
+      <p className={cn("mb-3 font-display text-4xl font-bold tabular-nums", total < 0 && "text-danger")}>
+        {formatKarma(total)}
+      </p>
+      <SplitBar
+        segments={[
+          { label: "Posts", value: user.postKarma, tone: "tint" },
+          { label: "Comments", value: user.commentKarma, tone: "event" },
+        ]}
+      />
+    </SectionCard>
+  );
+}
+
+function ModeratesPanel({ moderates }: { moderates: UserProfileClientProps["moderates"] }) {
+  if (moderates.length === 0) return null;
+  return (
+    <SectionCard title="Moderates" icon={<ShieldCheck />}>
+      <ul className="-mx-2 space-y-0.5">
+        {moderates.map((m) => (
+          <li key={m.name}>
+            <Link
+              href={`/communities/${m.name}`}
+              className="flex items-center gap-3 rounded-control px-2 py-2 transition-colors hover:bg-surface-2"
+            >
+              <CommunityAvatar name={m.name} size="sm" />
+              <span className="min-w-0 flex-1 truncate font-semibold">c/{m.name}</span>
+              {m.role === "owner" ? (
+                <Chip tone="warning">
+                  <Crown /> Owner
+                </Chip>
+              ) : (
+                <Chip tone="tint">Mod</Chip>
+              )}
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </SectionCard>
+  );
+}
+
+// ─── Tab contents ─────────────────────────────────────────────────────────────
+
+function CommentList({ comments }: { comments: ProfileComment[] }) {
+  return (
+    <ItemList>
+      {comments.map((c) => (
+        <Item key={c.id} leading={<CommunityAvatar name={c.communityName} size="sm" />}>
+          <ItemMeta className="mt-0">
+            <Link href={`/communities/${c.communityName}`} className="font-semibold text-fg-muted hover:text-fg">
+              c/{c.communityName}
+            </Link>
+            <MetaDot />
+            <RelativeTime date={c.createdAt} />
+          </ItemMeta>
+          <Link
+            href={`/communities/${c.communityName}/comments/${c.postId}/${slugify(c.postTitle)}`}
+            className="mt-1 block text-sm font-semibold leading-snug text-fg-muted hover:text-fg hover:underline"
+          >
+            on “{c.postTitle}”
+          </Link>
+          <p className="mt-1.5 line-clamp-4 whitespace-pre-wrap break-words text-[15px]">{c.body}</p>
+          <ItemMeta>
+            <span className={cn("inline-flex items-center gap-0.5 font-semibold", c.score < 0 && "text-danger")}>
+              <ArrowBigUp className="size-4" /> {formatCount(c.score)}
+            </span>
+          </ItemMeta>
+        </Item>
+      ))}
+    </ItemList>
+  );
+}
+
+// ─── Page ─────────────────────────────────────────────────────────────────────
+
 export function UserProfileClient({
-  username,
-  image,
-  postKarma,
-  commentKarma,
-  createdAt,
+  user,
+  isOwnProfile,
+  viewerJoinedIds,
+  stats,
+  posts,
+  comments,
+  communities,
+  moderates,
 }: UserProfileClientProps) {
-  const [showBreakdown, setShowBreakdown] = useState(false);
+  const { status } = useSession();
+  const isLoggedIn = status === "authenticated";
+  const [tab, setTab] = useState<Tab>("posts");
+  const [showAuthPrompt, setShowAuthPrompt] = useState(false);
+  const { share, copied } = useShare();
 
-  const totalKarma = postKarma + commentKarma;
+  const name = user.displayName && user.displayName !== user.username ? user.displayName : null;
+  const totalKarma = user.postKarma + user.commentKarma;
+  const who = isOwnProfile ? "You haven't" : `u/${user.username} hasn't`;
 
-  const joinDate = new Intl.DateTimeFormat("en", {
-    month: "long",
-    day: "numeric",
-    year: "numeric",
-  }).format(new Date(createdAt));
+  const tabs: SegmentedOption<Tab>[] = [
+    { value: "posts", label: "Posts", icon: FileText, count: stats.posts },
+    { value: "comments", label: "Comments", icon: MessageCircle, count: stats.comments },
+    { value: "communities", label: "Communities", icon: Users, count: stats.communities },
+  ];
+
+  const rail = (
+    <>
+      <KarmaPanel user={user} />
+      <ModeratesPanel moderates={moderates} />
+    </>
+  );
 
   return (
-    <div className="min-h-full bg-[radial-gradient(circle_at_top,_rgba(14,165,233,0.06),_transparent_30%)]">
-      <div className="mx-auto max-w-2xl space-y-6 p-4 md:p-6">
-        {/* Profile card */}
-        <div className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
-          {/* Banner */}
-          <div className="h-20 bg-gradient-to-r from-primary/25 via-primary/10 to-transparent" />
+    <CommunityTheme name={user.username} color={null} className="pb-10">
+      <AuthPrompt open={showAuthPrompt} onOpenChange={setShowAuthPrompt} />
 
-          {/* Avatar + basic info */}
-          <div className="px-6 pb-6">
-            <div className="-mt-10 mb-4 flex items-end gap-4">
-              <div className="h-20 w-20 shrink-0 rounded-full border-4 border-card bg-primary/15 overflow-hidden flex items-center justify-center text-2xl font-bold text-primary shadow-sm">
-                {image ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
-                    src={image}
-                    alt={username}
-                    className="h-full w-full object-cover"
-                  />
-                ) : (
-                  username[0]?.toUpperCase() ?? "U"
-                )}
-              </div>
-            </div>
+      <div className="mx-auto w-full max-w-[1080px] md:px-6">
+        <Cover src={user.bannerImageUrl} className="md:mt-4 md:rounded-card" />
 
-            <h1 className="text-xl font-bold text-foreground">u/{username}</h1>
-
-            <div className="mt-3 flex items-center gap-1.5 text-sm text-muted-foreground">
-              <Calendar className="h-4 w-4 shrink-0" />
-              <span>Joined {joinDate}</span>
+        {/* ── Identity ── */}
+        <header className="px-4 md:px-2">
+          <div className="-mt-10 flex items-end gap-3 sm:-mt-12">
+            <Avatar
+              name={user.username}
+              src={user.image}
+              size="xl"
+              className="size-20 text-2xl shadow-float ring-4 ring-canvas sm:size-24 sm:text-3xl"
+            />
+            <div className="ml-auto flex gap-2 pb-1">
+              {isOwnProfile && (
+                <>
+                  <Button asChild variant="outline" size="sm">
+                    <Link href="/settings/profile">
+                      <Settings /> Edit profile
+                    </Link>
+                  </Button>
+                  <Button asChild variant="soft" size="sm">
+                    <Link href={COMPOSE_FALLBACK_HREF}>
+                      <PenLine /> New post
+                    </Link>
+                  </Button>
+                </>
+              )}
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => share({ title: `u/${user.username} on AreSocial`, path: `/u/${user.username}` })}
+              >
+                {copied ? <Check /> : <Share2 />}
+                {copied ? "Copied" : "Share"}
+              </Button>
             </div>
           </div>
-        </div>
 
-        {/* Karma card */}
-        <div className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
-          <div className="border-b border-border bg-muted/30 px-5 py-3.5">
-            <h2 className="text-sm font-semibold text-foreground">Karma</h2>
+          <h1 className="mt-3 break-words text-3xl font-bold md:text-4xl">{name ?? `u/${user.username}`}</h1>
+          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-fg-muted">
+            {name && <span className="font-semibold text-tint-text">u/{user.username}</span>}
+            <span className="inline-flex items-center gap-1" suppressHydrationWarning>
+              <CalendarDays className="size-4" /> Joined {formatMonthYear(user.createdAt)}
+            </span>
+            {isOwnProfile && <Chip tone="tint">That&apos;s you</Chip>}
           </div>
 
-          <div className="p-5">
-            {/* Total karma row */}
-            <button
-              onClick={() => setShowBreakdown((v) => !v)}
-              className="flex w-full items-center justify-between rounded-lg px-3 py-2.5 transition-colors hover:bg-muted/50"
-            >
-              <div className="flex items-center gap-3">
-                <div className="flex h-9 w-9 items-center justify-center rounded-full bg-primary/10">
-                  <ChevronUp className="h-4 w-4 text-primary" />
-                </div>
-                <div className="text-left">
-                  <p className="text-sm font-medium text-foreground">
-                    Total Karma
-                  </p>
-                  <p className="text-xs text-muted-foreground">
-                    Click to {showBreakdown ? "collapse" : "see breakdown"}
-                  </p>
-                </div>
-              </div>
-              <div className="flex items-center gap-2">
-                <span
-                  className={
-                    totalKarma >= 0
-                      ? "text-lg font-bold text-foreground"
-                      : "text-lg font-bold text-destructive"
+          {/* Stats */}
+          <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <StatTile tone="tint" icon={<Sparkles />} label="Karma" value={formatKarma(totalKarma)} />
+            <StatTile icon={<FileText />} label="Posts" value={formatCount(stats.posts)} onClick={() => setTab("posts")} />
+            <StatTile
+              icon={<MessageCircle />}
+              label="Comments"
+              value={formatCount(stats.comments)}
+              onClick={() => setTab("comments")}
+            />
+            <StatTile
+              icon={<Users />}
+              label="Communities"
+              value={formatCount(stats.communities)}
+              onClick={() => setTab("communities")}
+            />
+          </div>
+        </header>
+
+        {/* ── Body ── */}
+        <div className="mt-6 grid gap-6 px-3 md:px-0 lg:grid-cols-[minmax(0,1fr)_320px]">
+          <div className="min-w-0">
+            <div className="sticky top-14 z-20 -mx-3 mb-4 bg-canvas/90 px-3 py-2 backdrop-blur-xl md:static md:mx-0 md:bg-transparent md:px-0 md:backdrop-blur-none">
+              <SegmentedControl
+                aria-label="Profile sections"
+                tone="tint"
+                options={[...tabs, { value: "about", label: "About", icon: Info }]}
+                value={tab}
+                onChange={setTab}
+                className="lg:hidden"
+              />
+              <SegmentedControl
+                aria-label="Profile sections"
+                tone="tint"
+                options={tabs}
+                value={tab === "about" ? "posts" : tab}
+                onChange={setTab}
+                className="max-lg:hidden"
+              />
+            </div>
+
+            {tab === "posts" &&
+              (posts.length === 0 ? (
+                <EmptyState
+                  icon={<FileText />}
+                  title={`${who} posted yet`}
+                  description={isOwnProfile ? "Share something with one of your communities." : undefined}
+                  action={
+                    isOwnProfile ? (
+                      <Button asChild>
+                        <Link href={COMPOSE_FALLBACK_HREF}>
+                          <PenLine /> Write a post
+                        </Link>
+                      </Button>
+                    ) : undefined
                   }
-                >
-                  {formatKarma(totalKarma)}
-                </span>
-                {showBreakdown ? (
-                  <ChevronUp className="h-4 w-4 text-muted-foreground" />
-                ) : (
-                  <ChevronDown className="h-4 w-4 text-muted-foreground" />
-                )}
-              </div>
-            </button>
-
-            {/* Breakdown */}
-            {showBreakdown && (
-              <div className="mt-2 space-y-1 border-t border-border pt-3">
-                {/* Post karma */}
-                <div className="flex items-center justify-between rounded-lg px-3 py-2.5">
-                  <div className="flex items-center gap-3">
-                    <div className="flex h-8 w-8 items-center justify-center rounded-full bg-muted">
-                      <FileText className="h-3.5 w-3.5 text-muted-foreground" />
-                    </div>
-                    <span className="text-sm text-foreground">Post Karma</span>
-                  </div>
-                  <span
-                    className={
-                      postKarma >= 0
-                        ? "text-sm font-semibold text-foreground"
-                        : "text-sm font-semibold text-destructive"
-                    }
-                  >
-                    {formatKarma(postKarma)}
-                  </span>
+                />
+              ) : (
+                <div className="space-y-3">
+                  {posts.map((post, i) => (
+                    <PostCard
+                      key={post.id}
+                      post={post}
+                      context="feed"
+                      index={i}
+                      onGuestAction={() => setShowAuthPrompt(true)}
+                    />
+                  ))}
                 </div>
+              ))}
 
-                {/* Comment karma */}
-                <div className="flex items-center justify-between rounded-lg px-3 py-2.5">
-                  <div className="flex items-center gap-3">
-                    <div className="flex h-8 w-8 items-center justify-center rounded-full bg-muted">
-                      <MessageSquare className="h-3.5 w-3.5 text-muted-foreground" />
-                    </div>
-                    <span className="text-sm text-foreground">Comment Karma</span>
-                  </div>
-                  <span
-                    className={
-                      commentKarma >= 0
-                        ? "text-sm font-semibold text-foreground"
-                        : "text-sm font-semibold text-destructive"
-                    }
-                  >
-                    {formatKarma(commentKarma)}
-                  </span>
+            {tab === "comments" &&
+              (comments.length === 0 ? (
+                <EmptyState icon={<MessageCircle />} title={`${who} commented yet`} />
+              ) : (
+                <CommentList comments={comments} />
+              ))}
+
+            {tab === "communities" &&
+              (communities.length === 0 ? (
+                <EmptyState
+                  icon={<Users />}
+                  title={`${who} joined any communities`}
+                  action={
+                    isOwnProfile ? (
+                      <Button asChild>
+                        <Link href="/communities">Explore communities</Link>
+                      </Button>
+                    ) : undefined
+                  }
+                />
+              ) : (
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {communities.map((c) => (
+                    <CommunityCard
+                      key={c.id}
+                      community={c}
+                      isMember={viewerJoinedIds.includes(c.id)}
+                      isLoggedIn={isLoggedIn}
+                      onGuestAction={() => setShowAuthPrompt(true)}
+                    />
+                  ))}
                 </div>
-              </div>
-            )}
+              ))}
+
+            {tab === "about" && <div className="space-y-4 lg:hidden">{rail}</div>}
           </div>
+
+          <aside className="hidden flex-col gap-4 lg:sticky lg:top-24 lg:flex lg:self-start">{rail}</aside>
         </div>
       </div>
-    </div>
+    </CommunityTheme>
   );
 }

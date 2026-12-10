@@ -163,6 +163,23 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
   ],
   callbacks: {
     ...authConfig.callbacks,
+    async jwt(params) {
+      const token = await authConfig.callbacks.jwt(params);
+      // After a settings change the client calls update(); refresh the
+      // identity fields from the database rather than trusting the payload.
+      if (params.trigger === "update" && token.id) {
+        const fresh = await prisma.user.findUnique({
+          where: { id: token.id as string },
+          select: { name: true, email: true, image: true },
+        });
+        if (fresh) {
+          token.name = fresh.name;
+          token.email = fresh.email;
+          token.picture = fresh.image;
+        }
+      }
+      return token;
+    },
     async signIn({ user, account }) {
       const dbUser = await prisma.user.findUnique({
         where: { id: user.id },

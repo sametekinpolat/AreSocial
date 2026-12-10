@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
-import { prisma } from "@/lib/prisma";
+import { auth } from "@/auth";
 import { UserProfileClient } from "@/components/user-profile-client";
+import { findProfileUser, getUserProfile } from "@/lib/services/users";
 
 export const dynamic = "force-dynamic";
 
@@ -14,28 +15,14 @@ export async function generateMetadata({ params }: { params: Params }) {
 export default async function UserProfilePage({ params }: { params: Params }) {
   const { username } = await params;
 
-  const user = await prisma.user.findFirst({
-    where: { username },
-    select: {
-      id: true,
-      username: true,
-      name: true,
-      image: true,
-      postKarma: true,
-      commentKarma: true,
-      createdAt: true,
-    },
-  });
-
+  // Look the user up before reading the session: calling notFound() after
+  // auth() leaves the streamed response hanging in dev (React "already
+  // flushed boundaries" error), so keep the cheap existence check first.
+  const user = await findProfileUser(username);
   if (!user) notFound();
 
-  return (
-    <UserProfileClient
-      username={user.username ?? user.name ?? "unknown"}
-      image={user.image}
-      postKarma={user.postKarma}
-      commentKarma={user.commentKarma}
-      createdAt={user.createdAt.toISOString()}
-    />
-  );
+  const session = await auth();
+  const profile = await getUserProfile(user, session?.user?.id ?? null);
+
+  return <UserProfileClient {...profile} />;
 }

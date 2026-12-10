@@ -1,0 +1,45 @@
+import bcrypt from "bcryptjs";
+import { prisma } from "@/lib/prisma";
+import { createCommunity } from "@/lib/services/communities";
+import { createPost } from "@/lib/services/posts";
+import { COMMUNITY, E2E_PASSWORD, USERS, WELCOME_POST } from "./data";
+
+/**
+ * Resets the e2e database to a known state. Run by Playwright's global
+ * setup with DATABASE_URL already pointing at the e2e database.
+ */
+async function main() {
+  const [{ db }] = await prisma.$queryRaw<{ db: string }[]>`SELECT current_database() AS db`;
+  if (!/test|e2e/i.test(db)) throw new Error(`Refusing to reset database "${db}".`);
+
+  const tables = await prisma.$queryRaw<{ tablename: string }[]>`
+    SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename <> '_prisma_migrations'`;
+  const list = tables.map((t) => `"public"."${t.tablename}"`).join(", ");
+  if (list) await prisma.$executeRawUnsafe(`TRUNCATE TABLE ${list} RESTART IDENTITY CASCADE`);
+
+  const passwordHash = await bcrypt.hash(E2E_PASSWORD, 4);
+  const users = Object.fromEntries(
+    await Promise.all(
+      Object.entries(USERS).map(async ([key, u]) => [
+        key,
+        await prisma.user.create({ data: { ...u, passwordHash, emailVerified: new Date() } }),
+      ])
+    )
+  ) as Record<keyof typeof USERS, { id: string }>;
+
+  const created = await createCommunity(users.owner.id, { ...COMMUNITY, isNsfw: false });
+  if (!created.ok) throw new Error(created.error);
+  const community = await prisma.community.findUniqueOrThrow({ where: { name: COMMUNITY.name } });
+  await prisma.communityMember.create({ data: { userId: users.member.id, communityId: community.id } });
+
+  const post = await createPost(users.owner.id, { ...WELCOME_POST, communityId: community.id });
+  if (!post.ok) throw new Error(post.error);
+}
+
+main()
+  .then(() => prisma.$disconnect())
+  .catch(async (error) => {
+    console.error(error);
+    await prisma.$disconnect();
+    process.exit(1);
+  });

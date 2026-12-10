@@ -1,0 +1,109 @@
+import { z } from "zod";
+import { RichTextError, sanitizeRichText, type RichTextDoc } from "@/lib/rich-text/schema";
+import { fromPlainText, toPlainText } from "@/lib/rich-text/plain-text";
+import { PostMediaInputSchema } from "@/lib/validations/media";
+
+/** Shared with composers and edit forms so UI limits never drift from validation. */
+export const POST_LIMITS = {
+  titleMin: 3,
+  titleMax: 120,
+  /** Counted on the body's plain text, so formatting never uses up the limit. */
+  bodyMax: 2000,
+} as const;
+
+export const COMMENT_LIMITS = {
+  bodyMax: 10000,
+  reportReasonMax: 500,
+} as const;
+
+/** FormData sends JSON as a string; other clients may send the object itself. */
+function parseJsonField(value: unknown, ctx: z.RefinementCtx, label: string): unknown {
+  if (typeof value !== "string") return value;
+  if (value.trim() === "") return null;
+  try {
+    return JSON.parse(value);
+  } catch {
+    ctx.addIssue({ code: "custom", message: `${label} is not valid.` });
+    return null;
+  }
+}
+
+const TitleSchema = z
+  .string()
+  .trim()
+  .min(POST_LIMITS.titleMin, `Title must be at least ${POST_LIMITS.titleMin} characters.`)
+  .max(POST_LIMITS.titleMax, "Title is too long.");
+
+/**
+ * Post body. `content` is the editor's JSON document; `body` is accepted as
+ * plain text from clients without the editor. Either way the result is a
+ * sanitized document plus the plain text derived from it on the server.
+ */
+const BodyFields = {
+  content: z.unknown().optional(),
+  body: z.unknown().optional(),
+};
+
+function toBody(
+  input: { content?: unknown; body?: unknown },
+  ctx: z.RefinementCtx
+): { content: RichTextDoc | null; body: string } {
+  let content: RichTextDoc | null = null;
+  const rawContent = parseJsonField(input.content, ctx, "Post content");
+  if (rawContent !== null && rawContent !== undefined) {
+    try {
+      content = sanitizeRichText(rawContent);
+    } catch (error) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["content"],
+        message: error instanceof RichTextError ? error.message : "Post content is not valid.",
+      });
+      return { content: null, body: "" };
+    }
+  } else if (typeof input.body === "string") {
+    content = fromPlainText(input.body.trim());
+  }
+
+  const body = toPlainText(content);
+  if (body.length > POST_LIMITS.bodyMax) {
+    // Report it on the field the client actually sent.
+    const field = rawContent !== null && rawContent !== undefined ? "content" : "body";
+    ctx.addIssue({ code: "custom", path: [field], message: "Post content is too long." });
+  }
+  return { content, body };
+}
+
+export const CreatePostSchema = z
+  .object({
+    title: TitleSchema,
+    ...BodyFields,
+    media: z.unknown().optional(),
+    communityId: z.string().optional(),
+  })
+  .transform((input, ctx) => {
+    const { content, body } = toBody(input, ctx);
+
+    const rawMedia = parseJsonField(input.media, ctx, "Media");
+    let media: z.infer<typeof PostMediaInputSchema> | null = null;
+    if (rawMedia !== null && rawMedia !== undefined) {
+      const parsed = PostMediaInputSchema.safeParse(rawMedia);
+      if (parsed.success) media = parsed.data;
+      else ctx.addIssue({ code: "custom", path: ["media"], message: parsed.error.issues[0]?.message ?? "Media is not valid." });
+    }
+
+    return { title: input.title, content, body, media, communityId: input.communityId };
+  });
+
+/** Editing changes the title and body; a post's media stays as it was. */
+export const UpdatePostSchema = z
+  .object({ title: TitleSchema, ...BodyFields })
+  .transform((input, ctx) => ({ title: input.title, ...toBody(input, ctx) }));
+
+export const CommentBodySchema = z.object({
+  body: z
+    .string()
+    .trim()
+    .min(1, "Comment cannot be empty.")
+    .max(COMMENT_LIMITS.bodyMax, "Comment is too long."),
+});

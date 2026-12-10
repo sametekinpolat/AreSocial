@@ -1,0 +1,372 @@
+import { prisma } from "@/lib/prisma";
+import { InviteStatus, NotificationType } from "@/generated/prisma/client";
+import { AddRuleSchema, CreateCommunitySchema, InviteUserSchema } from "@/lib/validations/community";
+import { getModerationContext } from "@/lib/moderation/permissions";
+import { NO_USER } from "@/lib/queries/post-card";
+import { fail, guard, invalid, isUniqueViolation, ok, type ServiceResult } from "@/lib/services/result";
+
+// ─── Reads ────────────────────────────────────────────────────────────────────
+
+/** Real communities only — every user also has a hidden profile community. */
+const realCommunity = { isUserProfile: false } as const;
+
+/** Communities the user belongs to, most recently joined first. */
+export async function getUserCommunities(userId: string, limit?: number) {
+  const memberships = await prisma.communityMember.findMany({
+    where: { userId, community: realCommunity },
+    select: { community: { select: { id: true, name: true } } },
+    orderBy: { joinedAt: "desc" },
+    take: limit,
+  });
+  return memberships.map((m) => m.community);
+}
+
+/** Directory listing, newest first, plus which ones the viewer has joined. */
+export async function listCommunities(viewerId: string | null) {
+  const [communities, memberships] = await Promise.all([
+    prisma.community.findMany({
+      where: realCommunity,
+      include: { _count: { select: { members: true, posts: true } } },
+      orderBy: { createdAt: "desc" },
+      take: 60,
+    }),
+    viewerId
+      ? prisma.communityMember.findMany({
+          where: { userId: viewerId, community: realCommunity },
+          select: { communityId: true },
+        })
+      : Promise.resolve([]),
+  ]);
+
+  return {
+    communities: communities.map((c) => ({
+      id: c.id,
+      name: c.name,
+      description: c.description,
+      isNsfw: c.isNsfw,
+      memberCount: c._count.members,
+      postCount: c._count.posts,
+      createdAt: c.createdAt.toISOString(),
+    })),
+    joinedIds: memberships.map((m) => m.communityId),
+  };
+}
+
+export async function getCommunityIdByName(name: string) {
+  return prisma.community.findUnique({ where: { name }, select: { id: true, name: true } });
+}
+
+export async function isMember(userId: string, communityId: string): Promise<boolean> {
+  const membership = await prisma.communityMember.findUnique({
+    where: { userId_communityId: { userId, communityId } },
+    select: { userId: true },
+  });
+  return membership !== null;
+}
+
+/** Of `communityIds`, the ones the user has joined. */
+export async function getJoinedAmong(userId: string, communityIds: string[]): Promise<string[]> {
+  if (communityIds.length === 0) return [];
+  const rows = await prisma.communityMember.findMany({
+    where: { userId, communityId: { in: communityIds } },
+    select: { communityId: true },
+  });
+  return rows.map((r) => r.communityId);
+}
+
+export async function getCommunityRules(communityId: string) {
+  return prisma.communityRule.findMany({
+    where: { communityId },
+    orderBy: { displayOrder: "asc" },
+    select: { id: true, title: true, description: true, displayOrder: true },
+  });
+}
+
+/** Header, rules, moderators and the viewer's role for a community page; `null` if it doesn't exist. */
+export async function getCommunityOverview(name: string, viewerId: string | null) {
+  const community = await prisma.community.findUnique({
+    where: { name },
+    include: {
+      rules: { orderBy: { displayOrder: "asc" } },
+      _count: { select: { members: true } },
+    },
+  });
+  if (!community) return null;
+
+  const [member, modCtx, moderators] = await Promise.all([
+    viewerId ? isMember(viewerId, community.id) : Promise.resolve(false),
+    viewerId ? getModerationContext(viewerId, community.id) : Promise.resolve(null),
+    prisma.communityModerator.findMany({
+      where: { communityId: community.id },
+      include: { user: { select: { id: true, username: true, name: true, image: true } } },
+    }),
+  ]);
+
+  return {
+    community: {
+      id: community.id,
+      name: community.name,
+      description: community.description,
+      isNsfw: community.isNsfw,
+      ownerId: community.ownerId,
+      memberCount: community._count.members,
+      rules: community.rules.map((r) => ({
+        id: r.id,
+        title: r.title,
+        description: r.description,
+        displayOrder: r.displayOrder,
+      })),
+      createdAt: community.createdAt.toISOString(),
+    },
+    moderators: moderators.map((m) => ({
+      userId: m.userId,
+      handle: m.user.username || m.user.name || "moderator",
+      image: m.user.image,
+    })),
+    viewer: {
+      isMember: member,
+      canManageSettings: modCtx?.canManageSettings ?? false,
+      canManagePosts: modCtx?.canManagePosts ?? false,
+      hasModerationAccess: modCtx?.hasAnyAccess ?? false,
+    },
+  };
+}
+
+/** Sidebar details shown next to a post, plus whether the viewer has joined. */
+export async function getCommunitySummary(name: string, viewerId: string | null) {
+  const community = await prisma.community.findUnique({
+    where: { name },
+    select: {
+      members: { where: { userId: viewerId ?? NO_USER }, select: { userId: true } },
+      id: true,
+      name: true,
+      description: true,
+      createdAt: true,
+      _count: { select: { members: true } },
+      rules: {
+        orderBy: { displayOrder: "asc" },
+        select: { id: true, title: true, description: true },
+      },
+    },
+  });
+  if (!community) return null;
+  return {
+    community: {
+      id: community.id,
+      name: community.name,
+      description: community.description,
+      createdAt: community.createdAt.toISOString(),
+      memberCount: community._count.members,
+      rules: community.rules,
+    },
+    viewerIsMember: community.members.length > 0,
+  };
+}
+
+/** Rules editor data, if the user may manage the community's settings. */
+export async function getRulesSettings(
+  userId: string,
+  name: string
+): Promise<ServiceResult<{ community: { id: string; name: string }; rules: Awaited<ReturnType<typeof getCommunityRules>> }>> {
+  const community = await getCommunityIdByName(name);
+  if (!community) return fail("NOT_FOUND", "Community not found.");
+  if (!(await canEditRules(userId, community.id))) {
+    return fail("FORBIDDEN", "Unauthorized: you do not have permission to manage rules.");
+  }
+  return ok("", { community, rules: await getCommunityRules(community.id) });
+}
+
+/**
+ * Same rule as every other settings action (see `deleteRule`): the owner,
+ * a global moderator, or a moderator with `canManageSettings`.
+ */
+async function canEditRules(userId: string, communityId: string) {
+  return (await getModerationContext(userId, communityId)).canManageSettings;
+}
+
+// ─── Writes ───────────────────────────────────────────────────────────────────
+
+export async function createCommunity(
+  userId: string,
+  input: { name: unknown; description: unknown; isNsfw: unknown }
+): Promise<ServiceResult<{ name: string }>> {
+  const validated = CreateCommunitySchema.safeParse(input);
+  if (!validated.success) return invalid(validated.error, "Community could not be created.");
+  const { name, description, isNsfw } = validated.data;
+
+  try {
+    await prisma.$transaction(async (tx) => {
+      const community = await tx.community.create({
+        data: { name, description, isNsfw, ownerId: userId },
+        select: { id: true },
+      });
+      await tx.communityMember.create({ data: { userId, communityId: community.id } });
+      await tx.communityModerator.create({
+        data: {
+          userId,
+          communityId: community.id,
+          canManageSettings: true,
+          canManagePosts: true,
+          canRestrictUsers: true,
+        },
+      });
+    });
+    // The web form uses the name to navigate to the new community.
+    return ok(name, { name });
+  } catch (error) {
+    if (isUniqueViolation(error)) return fail("CONFLICT", "This community name is already taken.");
+    console.error("createCommunity failed", error);
+    return fail("INTERNAL", "Something went wrong while creating the community.");
+  }
+}
+
+export async function joinCommunity(userId: string, communityId: string): Promise<ServiceResult> {
+  try {
+    await prisma.communityMember.create({ data: { userId, communityId } });
+    return ok("You have joined the community.");
+  } catch (error) {
+    if (isUniqueViolation(error)) return fail("CONFLICT", "You are already a member of this community.");
+    console.error("joinCommunity failed", error);
+    return fail("INTERNAL", "Something went wrong while joining the community.");
+  }
+}
+
+export async function leaveCommunity(userId: string, communityId: string): Promise<ServiceResult> {
+  const community = await prisma.community.findUnique({
+    where: { id: communityId },
+    select: { ownerId: true },
+  });
+  if (!community) return fail("NOT_FOUND", "Community not found.");
+  if (community.ownerId === userId) {
+    return fail("CONFLICT", "You cannot leave a community you own. Transfer ownership or delete it first.");
+  }
+
+  return guard("leaveCommunity", "Something went wrong while leaving the community.", async () => {
+    await prisma.communityMember.delete({
+      where: { userId_communityId: { userId, communityId } },
+    });
+    return ok("You have left the community.");
+  });
+}
+
+export async function addRule(
+  userId: string,
+  input: { communityId: unknown; communityName: unknown; title: unknown; description: unknown }
+): Promise<ServiceResult<{ communityName: string }>> {
+  const validated = AddRuleSchema.safeParse(input);
+  if (!validated.success) return invalid(validated.error, "Rule could not be added.");
+  const { communityId, communityName, title, description } = validated.data;
+
+  if (!(await canEditRules(userId, communityId))) {
+    return fail("FORBIDDEN", "Unauthorized: you do not have permission to manage rules.");
+  }
+
+  const lastRule = await prisma.communityRule.findFirst({
+    where: { communityId },
+    orderBy: { displayOrder: "desc" },
+    select: { displayOrder: true },
+  });
+  const displayOrder = (lastRule?.displayOrder ?? -1) + 1;
+
+  return guard("addRule", "Something went wrong while adding the rule.", async () => {
+    await prisma.communityRule.create({ data: { communityId, title, description, displayOrder } });
+    return ok("Rule added.", { communityName });
+  });
+}
+
+export async function reorderRules(
+  userId: string,
+  communityId: string,
+  orderedIds: string[]
+): Promise<ServiceResult> {
+  if (!(await canEditRules(userId, communityId))) {
+    return fail("FORBIDDEN", "Unauthorized: you do not have permission to manage rules.");
+  }
+
+  return guard("reorderRules", "Something went wrong while reordering rules.", async () => {
+    await prisma.$transaction(
+      orderedIds.map((id, index) =>
+        prisma.communityRule.updateMany({ where: { id, communityId }, data: { displayOrder: index } })
+      )
+    );
+    return ok("Rules reordered.");
+  });
+}
+
+export async function sendInvite(
+  inviterId: string,
+  input: { communityId: unknown; communityName: unknown; inviteeUsername: unknown }
+): Promise<ServiceResult<{ communityName: string }>> {
+  const validated = InviteUserSchema.safeParse(input);
+  if (!validated.success) return invalid(validated.error, "Invite could not be sent.");
+  const { communityId, communityName, inviteeUsername } = validated.data;
+
+  const invitee = await prisma.user.findUnique({
+    where: { username: inviteeUsername },
+    select: { id: true },
+  });
+  if (!invitee) return fail("NOT_FOUND", "User not found.");
+  if (invitee.id === inviterId) return fail("INVALID", "You cannot invite yourself.");
+
+  const [inviterIsMember, inviteeIsMember, pendingInvite] = await Promise.all([
+    isMember(inviterId, communityId),
+    isMember(invitee.id, communityId),
+    prisma.communityInvite.findFirst({
+      where: { communityId, inviteeId: invitee.id, status: InviteStatus.PENDING },
+      select: { id: true },
+    }),
+  ]);
+  if (!inviterIsMember) return fail("FORBIDDEN", "You must be a member to invite others.");
+  if (inviteeIsMember) return fail("CONFLICT", "This user is already a member.");
+  if (pendingInvite) return fail("CONFLICT", "An invite is already pending for this user.");
+
+  return guard("sendInvite", "Something went wrong while sending the invite.", async () => {
+    await prisma.$transaction(async (tx) => {
+      const invite = await tx.communityInvite.create({
+        data: { communityId, inviterId, inviteeId: invitee.id, status: InviteStatus.PENDING },
+        select: { id: true },
+      });
+      await tx.notification.create({
+        data: {
+          userId: invitee.id,
+          actorId: inviterId,
+          type: NotificationType.COMMUNITY_INVITE,
+          inviteId: invite.id,
+        },
+      });
+    });
+    return ok(`Invite sent to ${inviteeUsername}.`, { communityName });
+  });
+}
+
+export async function respondToInvite(
+  userId: string,
+  inviteId: string,
+  accept: boolean
+): Promise<ServiceResult> {
+  const invite = await prisma.communityInvite.findUnique({
+    where: { id: inviteId },
+    select: { inviteeId: true, communityId: true, status: true },
+  });
+  if (!invite) return fail("NOT_FOUND", "Invite not found.");
+  if (invite.inviteeId !== userId) return fail("FORBIDDEN", "Unauthorized.");
+  if (invite.status !== InviteStatus.PENDING) {
+    return fail("CONFLICT", "This invite has already been responded to.");
+  }
+
+  return guard("respondToInvite", "Something went wrong while responding to the invite.", async () => {
+    if (accept) {
+      await prisma.$transaction([
+        prisma.communityInvite.update({ where: { id: inviteId }, data: { status: InviteStatus.ACCEPTED } }),
+        prisma.communityMember.upsert({
+          where: { userId_communityId: { userId, communityId: invite.communityId } },
+          update: {},
+          create: { userId, communityId: invite.communityId },
+        }),
+      ]);
+    } else {
+      await prisma.communityInvite.update({ where: { id: inviteId }, data: { status: InviteStatus.REJECTED } });
+    }
+    return ok(accept ? "You joined the community." : "Invite declined.");
+  });
+}

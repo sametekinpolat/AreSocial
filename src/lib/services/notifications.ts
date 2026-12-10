@@ -1,0 +1,86 @@
+import { prisma } from "@/lib/prisma";
+import { postPath } from "@/lib/utils";
+import { displayName } from "@/lib/format";
+
+/** Longest reply / mention excerpt sent to the client. */
+const EXCERPT_MAX = 280;
+const LIST_LIMIT = 50;
+
+export type SerializedNotification = {
+  id: string;
+  type: "REPLY" | "MENTION" | "DIRECT_MESSAGE" | "COMMUNITY_INVITE" | "COMMUNITY_EVENT";
+  isRead: boolean;
+  createdAt: string;
+  actorHandle: string | null;
+  postId: string | null;
+  postTitle: string | null;
+  communityName: string | null;
+  commentId: string | null;
+  inviteCommunityName: string | null;
+  inviteId: string | null;
+  inviteStatus: "PENDING" | "ACCEPTED" | "REJECTED" | null;
+  /** Start of the reply / mention text, if any. */
+  excerpt: string | null;
+  href: string | null;
+};
+
+/** The user's latest notifications, newest first, with a link for each. */
+export async function listNotifications(userId: string): Promise<SerializedNotification[]> {
+  const notifications = await prisma.notification.findMany({
+    where: { userId },
+    orderBy: { createdAt: "desc" },
+    take: LIST_LIMIT,
+    include: {
+      actor: { select: { username: true, name: true, email: true } },
+      post: { select: { id: true, title: true, community: { select: { name: true } } } },
+      comment: { select: { id: true, body: true, isDeleted: true } },
+      invite: { select: { id: true, status: true, community: { select: { name: true } } } },
+    },
+  });
+
+  return notifications.map((n) => {
+    const postId = n.post?.id ?? null;
+    const postTitle = n.post?.title ?? null;
+    const communityName = n.post?.community?.name ?? null;
+    const commentId = n.comment?.id ?? null;
+    const inviteCommunityName = n.invite?.community?.name ?? null;
+
+    let href: string | null = null;
+    if (postId && postTitle && communityName) {
+      href = postPath(communityName, postId, postTitle);
+      if (commentId) href += `#comment-${commentId}`;
+    } else if (inviteCommunityName) {
+      href = `/communities/${inviteCommunityName}`;
+    }
+
+    return {
+      id: n.id,
+      type: n.type as SerializedNotification["type"],
+      isRead: n.isRead,
+      createdAt: n.createdAt.toISOString(),
+      actorHandle: n.actor ? displayName(n.actor, "someone") : null,
+      postId,
+      postTitle,
+      communityName,
+      commentId,
+      inviteCommunityName,
+      inviteId: n.invite?.id ?? null,
+      inviteStatus: n.invite?.status ?? null,
+      excerpt: n.comment && !n.comment.isDeleted ? n.comment.body.slice(0, EXCERPT_MAX) : null,
+      href,
+    };
+  });
+}
+
+export async function countUnreadNotifications(userId: string): Promise<number> {
+  return prisma.notification.count({ where: { userId, isRead: false } });
+}
+
+/** Marks one of the user's notifications read; other users' ids are ignored. */
+export async function markNotificationRead(userId: string, id: string): Promise<void> {
+  await prisma.notification.updateMany({ where: { id, userId }, data: { isRead: true } });
+}
+
+export async function markAllNotificationsRead(userId: string): Promise<void> {
+  await prisma.notification.updateMany({ where: { userId, isRead: false }, data: { isRead: true } });
+}

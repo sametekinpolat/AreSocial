@@ -1,0 +1,127 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  displayName,
+  formatCount,
+  formatMonthYear,
+  formatRelativeDate,
+  formatShortDate,
+  groupByAge,
+  initialsFrom,
+} from "@/lib/format";
+
+const NOW = new Date("2026-12-10T12:00:00Z");
+const ago = (ms: number) => new Date(NOW.getTime() - ms);
+const MIN = 60_000;
+const HOUR = 60 * MIN;
+const DAY = 24 * HOUR;
+
+describe("formatRelativeDate", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it.each([
+    [30_000, "just now"],
+    [5 * MIN, "5m ago"],
+    [3 * HOUR, "3h ago"],
+    [2 * DAY, "2d ago"],
+  ])("formats %ims ago as %s", (ms, expected) => {
+    expect(formatRelativeDate(ago(ms))).toBe(expected);
+  });
+
+  it("accepts ISO strings and can drop the suffix", () => {
+    expect(formatRelativeDate(ago(5 * MIN).toISOString(), { suffix: false })).toBe("5m");
+  });
+
+  it("switches to a calendar date after a week", () => {
+    expect(formatRelativeDate(ago(10 * DAY))).toBe(formatShortDate(ago(10 * DAY)));
+  });
+
+  it("treats future dates as just now", () => {
+    expect(formatRelativeDate(new Date(NOW.getTime() + HOUR))).toBe("just now");
+  });
+});
+
+describe("formatCount", () => {
+  it.each([
+    [0, "0"],
+    [999, "999"],
+    [1000, "1k"],
+    [1250, "1.3k"],
+    [9999, "10k"],
+    [15_400, "15k"],
+    [1_000_000, "1m"],
+    [1_500_000, "1.5m"],
+    [-1250, "-1.3k"],
+  ])("%i → %s", (n, expected) => {
+    expect(formatCount(n)).toBe(expected);
+  });
+});
+
+describe("initialsFrom", () => {
+  it.each([
+    ["ada", "AD"],
+    ["ada lovelace", "AL"],
+    ["ada.lovelace", "AL"],
+    ["u/ada_lovelace", "AL"],
+    ["c/arel", "AR"],
+    ["u/x", "X"],
+    ["", "?"],
+    [null, "?"],
+    [undefined, "?"],
+  ])("%s → %s", (name, expected) => {
+    expect(initialsFrom(name)).toBe(expected);
+  });
+});
+
+describe("displayName", () => {
+  it("prefers username, then name, then the email local part", () => {
+    expect(displayName({ username: "ada", name: "Ada", email: "a@x.io" })).toBe("ada");
+    expect(displayName({ name: "Ada", email: "a@x.io" })).toBe("Ada");
+    expect(displayName({ email: "lovelace@x.io" })).toBe("lovelace");
+  });
+
+  it("uses the fallback when nothing is known", () => {
+    expect(displayName(null)).toBe("unknown");
+    expect(displayName({}, "deleted")).toBe("deleted");
+  });
+});
+
+describe("formatShortDate / formatMonthYear", () => {
+  it("formats in English", () => {
+    expect(formatShortDate("2026-03-12T12:00:00Z")).toMatch(/Mar/);
+    expect(formatMonthYear("2026-12-09T12:00:00Z")).toBe("December 2026");
+  });
+});
+
+describe("groupByAge", () => {
+  const now = NOW.getTime();
+
+  it("buckets by elapsed time and keeps input order inside a bucket", () => {
+    const items = [
+      { id: "h1", at: ago(1 * HOUR) },
+      { id: "d3", at: ago(3 * DAY) },
+      { id: "h2", at: ago(2 * HOUR) },
+      { id: "d20", at: ago(20 * DAY) },
+      { id: "d60", at: ago(60 * DAY).toISOString() },
+    ];
+
+    expect(groupByAge(items, (i) => i.at, now)).toEqual([
+      { label: "Last 24 hours", items: [items[0], items[2]] },
+      { label: "This week", items: [items[1]] },
+      { label: "This month", items: [items[3]] },
+      { label: "Earlier", items: [items[4]] },
+    ]);
+  });
+
+  it("puts exactly 24 hours into this week, not the last 24 hours", () => {
+    const [group] = groupByAge([ago(DAY)], (d) => d, now);
+    expect(group.label).toBe("This week");
+  });
+
+  it("returns no groups for no items", () => {
+    expect(groupByAge([], () => NOW, now)).toEqual([]);
+  });
+});

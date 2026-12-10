@@ -1,26 +1,14 @@
-import { prisma } from "@/lib/prisma";
+import { auth } from "@/auth";
 import { CommunitiesPageClient } from "@/components/communities/communities-page-client";
+import { listCommunities } from "@/lib/services/communities";
 
 export const dynamic = "force-dynamic";
 
+export const metadata = { title: "Communities" };
+
 export default async function CommunitiesPage() {
-  const communities = await prisma.community.findMany({
-    where: { isUserProfile: false },
-    include: {
-      _count: { select: { members: true } },
-    },
-    orderBy: { createdAt: "desc" },
-    take: 50,
-  });
+  const session = await auth();
+  const { communities, joinedIds } = await listCommunities(session?.user?.id ?? null);
 
-  const serialized = communities.map((c) => ({
-    id: c.id,
-    name: c.name,
-    description: c.description,
-    isNsfw: c.isNsfw,
-    memberCount: c._count.members,
-    createdAt: c.createdAt.toISOString(),
-  }));
-
-  return <CommunitiesPageClient communities={serialized} />;
+  return <CommunitiesPageClient communities={communities} joinedIds={joinedIds} />;
 }
