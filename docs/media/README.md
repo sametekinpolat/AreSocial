@@ -25,7 +25,7 @@ PUT bytes ───────────────────────�
                                                               upload bucket ◀──────────── delete source
 poll getUploadStatuses ───▶ (one batched request per tick)
 createPost(uploadIds, ────▶ attach READY uploads in a transaction,
-           altTexts)            in composer order (Media.position, Media.altText)
+           captions)            in composer order (Media.position, Media.caption)
 ```
 
 Code map:
@@ -42,12 +42,24 @@ Code map:
 | Worker job (storage + DB around it) | `src/lib/media/processor.ts` |
 | Worker process | `src/workers/media-worker.ts` |
 | Browser upload + batched poller | `src/lib/media/upload-client.ts`, `src/hooks/use-media-uploads.ts` |
-| Composer photo grid (reorder, alt text, retry) | `src/components/post/media/media-draft-editor.tsx`, `src/hooks/use-sortable.ts` |
+| Composer photo grid (reorder, captions, retry) | `src/components/post/media/media-draft-editor.tsx`, `src/hooks/use-sortable.ts` |
+| Reader carousel + full-screen viewer | `src/components/post/media/post-media.tsx`, `src/components/post/media/photo-lightbox.tsx` |
 
 In the composer, photos are reordered by dragging their numbered handle
-(Pointer Events, so it works with touch) or with the arrow keys on it. ALT
-opens a short description field (`MEDIA_LIMITS.altTextMax`). A failed
-upload shows Retry, which uploads the same file again in the same place.
+(Pointer Events, so it works with touch) or with the arrow keys on it. The
+T badge opens a caption field (`MEDIA_LIMITS.captionMax`, 180 characters),
+shown under that photo on the card and in the viewer. A failed upload
+shows Retry, which uploads the same file again in the same place.
+
+Clicking a photo opens the full-screen viewer (a Radix dialog, always dark):
+author at the top; caption, votes and comments at the bottom; swipe,
+arrows or arrow keys to move; tap the photo to hide the controls. Votes
+there use the card's own vote state, so both stay in step. Guests are
+sent to the sign-in prompt after the viewer closes.
+
+`Media.altText` is still in the schema but unused by the composer (the
+removal-evidence trigger from #103 copies it). Captions are not yet copied
+into `MediaEvidence`; add that when the evidence screen is built.
 | Bucket setup | `scripts/media-setup.ts` |
 
 ## Running it locally
@@ -146,7 +158,7 @@ Replacing an avatar or banner deletes the previous one right away.
 - #101 Video: ffprobe validation, ffmpeg transcode to H.264/AAC MP4 (or HLS),
   poster frame, duration limit, in a sandboxed worker.
 - #104 Link-embed previews: fetching OpenGraph data and images safely, with
-  SSRF protection (alt text, reordering and retry are done).
+  SSRF protection (captions, full-screen viewer, reordering and retry are done).
 - #103 Deleting storage objects on account deletion and hard post
   deletion. Posts are only soft-deleted today, so their media is kept.
 - #102 Production rollout: CDN domain, `nosniff` response headers, worker
