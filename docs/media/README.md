@@ -44,6 +44,8 @@ Code map:
 | Browser upload + batched poller | `src/lib/media/upload-client.ts`, `src/hooks/use-media-uploads.ts` |
 | Composer photo grid (reorder, captions, retry) | `src/components/post/media/media-draft-editor.tsx`, `src/hooks/use-sortable.ts` |
 | Reader carousel + full-screen viewer | `src/components/post/media/post-media.tsx`, `src/components/post/media/photo-lightbox.tsx` |
+| Link previews: SSRF-safe fetch, page parsing, rows, worker job | `src/lib/media/safe-fetch.ts`, `link-metadata.ts`, `link-preview-store.ts`, `link-preview-fetcher.ts` |
+| Link previews: composer endpoints and polling | `src/lib/services/link-previews.ts`, `src/hooks/use-link-preview.ts` |
 
 In the composer, photos are reordered by dragging their numbered handle
 (Pointer Events, so it works with touch) or with the arrow keys on it. The
@@ -122,7 +124,7 @@ Every upload is treated as hostile until the worker has re-encoded it.
 | Bucket | Keys | Access | Lifetime |
 | --- | --- | --- | --- |
 | `S3_UPLOAD_BUCKET` | `uploads/<userId>/<mediaId>` | private, PUT through presigned URL only | deleted after processing; bucket lifecycle expires leftovers after 1 day |
-| `S3_MEDIA_BUCKET` | `posts/<mediaId>/{sm,md,lg}.webp`, `avatars/<mediaId>/…`, `banners/<mediaId>/…` | public GET, no listing | while the media is PUBLIC |
+| `S3_MEDIA_BUCKET` | `posts/<mediaId>/{sm,md,lg}.webp`, `avatars/<mediaId>/…`, `banners/<mediaId>/…`; link previews under `links/<previewId>/<version>/{sm,md}.webp` | public GET, no listing | while the media is PUBLIC; a preview image until the preview is refreshed |
 | `S3_VAULT_BUCKET` | same keys as the media bucket | private; 5-minute signed GET URLs after a permission check | hidden media while its row exists; evidence until the retention period ends |
 
 Renditions (`MEDIA_RULES`):
@@ -206,6 +208,7 @@ All are BullMQ job schedulers, upserted by every worker:
 | `relocate` | 1 min, and on every removal | `relocateMedia`: moves renditions to the bucket their access level asks for |
 | `purge` | 1 min | `archiveEvidence` moves new evidence into the vault, then `purgeDeletedMedia` deletes queued objects. A storage error leaves the queue for the next run |
 | `expire` | 24 h | `expireEvidence`: erases evidence and deleted-account records past the retention period, unless on legal hold |
+| `link-preview` | on request | `fetchLinkPreview`: fetches a link's page and image (see Link previews) |
 | `reconcile` | 24 h | `reconcileMediaStorage`: deletes objects older than 24 h with no owner: uploads and public renditions without a Media row, vault objects without a Media or evidence row. Keys not in the `keys.ts` layout are never touched |
 
 `reconcile` is the safety net for objects that never got an outbox entry
@@ -227,6 +230,47 @@ Past that, switch it to S3 Inventory reports instead of listing.
 Replacing an avatar or banner deletes the previous row right away. It
 becomes evidence like any other media that was in use.
 
+## Link previews (#104)
+
+A link embed shows the page's title, site name and image. Previews are
+cached per URL in `LinkPreview` and shared by every post with that link
+(`Post.linkPreviewId`).
+
+```
+composer types a link ──▶ requestLinkPreviewAction (30 per 10 min per user)
+                            ensureLinkPreview: row per URL, claim, enqueue
+media worker "link-preview" ─▶ safeFetch(page) → parseLinkMetadata
+                               safeFetch(og:image) → processImage → links/…
+composer polls getLinkPreviewAction ──▶ card preview; "Remove preview" sends preview: false
+createPost(link) ──▶ attaches the same row (never waits for it)
+```
+
+- **Only the worker fetches.** The web app never opens a user-given URL.
+- **SSRF guard (`safe-fetch.ts`)**: http(s) on ports 80/443 only, no
+  credentials, no `localhost`/`.local`/`.internal` names. Every address a
+  host resolves to must be public (private, loopback, link-local and cloud
+  metadata `169.254.169.254`, CGNAT, multicast, documentation, NAT64, 6to4,
+  Teredo and IPv4-mapped forms are refused). The check runs inside the
+  socket's DNS lookup, so the checked address is the one connected to (no
+  DNS rebinding). Redirects are followed by hand, at most 3, each hop
+  checked again. 5 s per page (8 s per image), 512 KB of HTML (only the
+  head is read), 5 MB per image, sizes counted after decompression.
+- **The page's image is never shown directly.** It is downloaded through
+  the same guard and re-encoded to WebP like a photo
+  (`LINK_PREVIEW_IMAGE_RULE`), so readers' browsers never contact the
+  linked site and nothing in the file survives.
+- **Text is cleaned**: entities decoded, control and bidi-override
+  characters removed, lengths capped (title 200, description 300, site 80).
+- **Lifecycle**: PENDING → READY (a page with a title or an image) or
+  FAILED (user-safe reason). READY is refreshed after 7 days, keeping the
+  old preview until the new one is in (a failed refresh keeps it); FAILED
+  is retried after 1 hour; a PENDING row whose job was lost is queued again
+  after 2 minutes. Concurrent requests for a URL queue one fetch.
+- Cards show only READY previews; until then the plain link row shows.
+
+Not covered yet: removing a preview image by hand (moderation), and
+deleting preview rows no post uses any more.
+
 ## Scaling notes
 
 - The web app does only small JSON work per upload. Bandwidth goes
@@ -244,8 +288,9 @@ becomes evidence like any other media that was in use.
 
 - #101 Video: ffprobe validation, ffmpeg transcode to H.264/AAC MP4 (or HLS),
   poster frame, duration limit, in a sandboxed worker.
-- #104 Link-embed previews: fetching OpenGraph data and images safely, with
-  SSRF protection (captions, full-screen viewer, reordering and retry are done).
+- #104 is done: captions, full-screen viewer, reordering, retry and link
+  previews. Follow-ups: moderators removing a preview image, and pruning
+  previews no post uses.
 - #103 is done apart from a screen for global moderators to search
   evidence and set legal holds (the services exist), and auditing who
   viewed evidence.
