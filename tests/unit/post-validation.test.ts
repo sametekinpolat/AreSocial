@@ -74,9 +74,15 @@ describe("CreatePostSchema", () => {
 });
 
 describe("UpdatePostSchema", () => {
-  it("ignores media and clears an emptied body", () => {
-    const r = UpdatePostSchema.safeParse({ title: "Edited", media: { kind: "link", url: "https://x.y" } });
-    expect(r.success && r.data).toEqual({ title: "Edited", content: null, body: "" });
+  it("leaves media alone unless it is sent, and takes null to remove it", () => {
+    const parse = (media?: unknown) => UpdatePostSchema.safeParse({ title: "Edited", ...(media === undefined ? {} : { media }) });
+    const untouched = parse();
+    expect(untouched.success && untouched.data).toEqual({ title: "Edited", content: null, body: "", media: undefined });
+    const removed = parse("null");
+    expect(removed.success && removed.data.media).toBeNull();
+    const link = parse(JSON.stringify({ kind: "link", url: "x.y" }));
+    expect(link.success && link.data.media).toEqual({ kind: "link", url: "https://x.y" });
+    expect(parse({ kind: "photos", uploadIds: [] }).success).toBe(false);
   });
 });
 
@@ -100,7 +106,7 @@ describe("post drafts", () => {
     );
     expect(fd.get("title")).toBe("Hi there");
     expect(JSON.parse(String(fd.get("content")))).toEqual(content);
-    expect(JSON.parse(String(fd.get("media")))).toEqual({ kind: "link", url: "https://example.com" });
+    expect(JSON.parse(String(fd.get("media")))).toEqual({ kind: "link", url: "https://example.com", preview: true });
     expect(fd.get("communityId")).toBe("c1");
     expect(fd.has("skipped")).toBe(false);
   });

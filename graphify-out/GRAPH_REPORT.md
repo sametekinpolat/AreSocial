@@ -1,30 +1,30 @@
 # Graph Report - arel_social  (2026-12-11)
 
 ## Corpus Check
-- 279 files · ~138,962 words
+- 289 files · ~147,703 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 6 file(s) not represented in the graph (top: (none) 3, .toml 1, .prisma 1)
 
 ## Summary
-- 1786 nodes · 6250 edges · 84 communities (64 shown, 20 thin omitted)
-- Extraction: 99% EXTRACTED · 1% INFERRED · 0% AMBIGUOUS · INFERRED: 41 edges (avg confidence: 0.87)
+- 1877 nodes · 6546 edges · 84 communities (68 shown, 16 thin omitted)
+- Extraction: 99% EXTRACTED · 1% INFERRED · 0% AMBIGUOUS · INFERRED: 46 edges (avg confidence: 0.88)
 - Token cost: 238,014 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `d149c28e`
+- Built from commit: `6df7fffe`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
 ## Community Hubs (Navigation)
 - media-worker.ts
-- auth
+- styleguide-client.tsx
 - post-editor.tsx
 - processor.ts
 - schema.ts
-- RoutedSettingsShell
+- Button
 - editor-preview.tsx
 - dependencies
-- [username]/page.tsx
+- actions/media.ts
 - Dev Dependencies
 - shadcn Component Config
 - env
@@ -35,93 +35,93 @@
 - ER: Communities & Moderation
 - seed.ts
 - ER: Auth & User Profiles
-- confirm-email/page.tsx
+- pages-preview.tsx
 - NPM Scripts
-- Button
-- toActionState
-- [slug]/page.tsx
+- actions/auth.ts
+- auth
+- services/communities.ts
 - PostCSS Config
 - Graphify Skill
 - NextAuth Route Handler
 - page-skeletons.tsx
-- ComposerHandle
-- notifications-client.tsx
-- react
-- actions/moderation.ts
-- CreateEventFormProps
-- moderation.test.ts
-- media-worker.ts
-- cn
 - community-page-client.tsx
+- actions/settings.ts
+- next
+- actions/moderation.ts
+- safe-fetch.ts
+- moderation.test.ts
+- src/auth.ts
+- ThreadContext
+- post-card.tsx
 - NotificationsClient
 - AGENTS.md
 - keys.ts
-- cn
+- notifications-client.tsx
 - services/moderation.ts
 - upload-client.ts
 - storage.ts
-- @aws-sdk/s3-request-presigner
+- Media uploads (#31, #100)
 - e2e-tests
 - services/posts.ts
 - chip.tsx
 - create-event-form.tsx
-- validations/media.ts
+- [slug]/page.tsx
 - loadSettings
-- [name]/moderation/page.tsx
+- RoutedSettingsShell
 - fixtures.ts
-- login/page.tsx
+- AuthShell
 - env
-- lucide-react
+- CreateEventFormProps
 - jobs
-- app-shell.tsx
+- @prisma/client@^7.6.0
 - postgres
 - ci.yaml
 - actions/moderation.ts
 - services/media.ts
 - services/settings.ts
-- bullmq
+- settings-preview.tsx
 - post.ts
 - media-draft-editor.tsx
 - package.json
-- @prisma/client@^7.6.0
-- validations.test.ts
-- home-page-client.tsx
-- rate-limiter-flexible
-- profile-settings.tsx
-- media-draft-editor.tsx
-- format.ts
-- pages-preview.tsx
-- shadcn@^4.1.1
-- tailwind-merge
-- @tiptap/extension-superscript
+- account.ts
+- link-preview-fetcher.ts
+- cn
 - @tiptap/extensions
-- ThreadContext
+- post-media.tsx
+- ioredis
+- @tiptap/react
+- @zxcvbn-ts/language-en
+- password-strength.ts
+- ComposerHandle
+- sanitizeRichText
+- link-previews.test.ts
+- markdown-content.tsx
 - preferences-settings.tsx
-- use-membership.ts
+- @tiptap/core
 
 ## God Nodes (most connected - your core abstractions)
 1. `cn()` - 165 edges
-2. `Button()` - 107 edges
-3. `react` - 97 edges
+2. `Button()` - 108 edges
+3. `react` - 98 edges
 4. `auth` - 65 edges
 5. `lucide-react` - 63 edges
-6. `ok()` - 56 edges
-7. `fail()` - 55 edges
+6. `ok()` - 59 edges
+7. `fail()` - 58 edges
 8. `next` - 55 edges
 9. `Chip()` - 54 edges
 10. `guard()` - 53 edges
 
 ## Surprising Connections (you probably didn't know these)
-- `Access levels` --references--> `getRemovedPostMedia()`  [INFERRED]
-  docs/media/README.md → src/lib/services/media.ts
-- `Cleanup` --references--> `cleanupMedia()`  [INFERRED]
-  docs/media/README.md → src/lib/services/media.ts
 - `Security model` --references--> `userId()`  [INFERRED]
   docs/media/README.md → src/actions/media.ts
-- `Access levels` --references--> `restrictMedia()`  [INFERRED]
-  docs/media/README.md → src/lib/media/access.ts
-- `Evidence and retention` --references--> `User`  [INFERRED]
-  docs/media/README.md → src/types/next-auth.d.ts
+- `Link previews (#104)` --references--> `LinkPreview`  [INFERRED]
+  docs/media/README.md → src/lib/services/types.ts
+- `Flow` --references--> `createPost()`  [INFERRED]
+  docs/media/README.md → src/lib/services/posts.ts
+- `Flow` --references--> `updatePost()`  [INFERRED]
+  docs/media/README.md → src/lib/services/posts.ts
+- `Flow` --references--> `archiveEvidence()`  [INFERRED]
+  docs/media/README.md → src/lib/services/media.ts
 
 ## Import Cycles
 - None detected.
@@ -133,39 +133,43 @@
 - **Community membership and governance** — docs_database_er_diagram_communities___moderation_communities, docs_database_er_diagram_communities___moderation_community_members, docs_database_er_diagram_communities___moderation_community_invites, docs_database_er_diagram_communities___moderation_community_rules [INFERRED 0.85]
 - **Community moderation tables** — docs_database_er_diagram_communities___moderation_community_moderators, docs_database_er_diagram_communities___moderation_community_restrictions, docs_database_er_diagram_communities___moderation_mod_logs, docs_database_er_diagram_communities___moderation_reports [INFERRED 0.85]
 
-## Communities (84 total, 20 thin omitted)
+## Communities (84 total, 16 thin omitted)
 
 ### Community 0 - "media-worker.ts"
-Cohesion: 0.16
-Nodes (21): Access levels, Cleanup, Jobs, Removed media and evidence (#103), variantKeys(), enqueueRelocateMedia(), globalForQueue, MEDIA_QUEUE (+13 more)
+Cohesion: 0.15
+Nodes (22): Cleanup, Jobs, bullmq, variantKeys(), enqueueLinkPreview(), enqueueProcessMedia(), enqueueRelocateMedia(), globalForQueue (+14 more)
 
-### Community 1 - "auth"
-Cohesion: 0.22
-Nodes (14): CommentActionResult, createCommentAction(), deleteCommentAction(), editCommentAction(), refreshPost(), reportCommentAction(), saveCommentAction(), voteCommentAction() (+6 more)
+### Community 1 - "styleguide-client.tsx"
+Cohesion: 0.15
+Nodes (21): useDemoVideoUrl(), ModPreview(), u(), CommunitiesPreview(), FeedbackPreview(), PostPreview(), ago(), c() (+13 more)
 
 ### Community 2 - "post-editor.tsx"
-Cohesion: 0.08
-Nodes (36): @tiptap/react, applyProfileImagesAction(), Field, PostEditor(), addPhotos(), changeMedia(), setVideo(), toLocal() (+28 more)
+Cohesion: 0.14
+Nodes (16): Field, PostEditor(), addPhotos(), changeMedia(), setVideo(), toLocal(), PostEditorProps, TableTools() (+8 more)
 
 ### Community 3 - "processor.ts"
-Cohesion: 0.26
-Nodes (11): isScannerEnabled(), scanBuffer(), ScanResult, renditionKey(), failMedia(), processMedia(), deleteRenditions(), deleteUploads() (+3 more)
+Cohesion: 0.17
+Nodes (16): sharp@^0.35.6, sharp, isScannerEnabled(), scanBuffer(), ScanResult, renditionKey(), detectMime(), MediaRejectedError (+8 more)
 
 ### Community 4 - "schema.ts"
+Cohesion: 0.07
+Nodes (27): draftMedia(), apply(), SpoilerMark, @tiptap/core, Commands, BODY_HEADING_LEVEL, isRichTextEmpty(), isSafeHref() (+19 more)
+
+### Community 5 - "Button"
 Cohesion: 0.09
-Nodes (36): postBodyExtensions(), SpoilerMark, @tiptap/core, Commands, BODY_HEADING_LEVEL, children(), isObj(), isRichTextEmpty() (+28 more)
+Nodes (46): lucide-react, react, metadata, VerifyEmailPage(), LEVELS, TEXT_TONE, ResendVerification(), CommentComposer() (+38 more)
 
 ### Community 6 - "editor-preview.tsx"
-Cohesion: 0.07
-Nodes (47): getRemovedPostMediaAction(), BASE_POST, EditorPreview(), Start, STARTS, buildMockPosts(), metadata, StyleguidePage() (+39 more)
+Cohesion: 0.10
+Nodes (32): BASE_POST, EditorPreview(), Start, STARTS, buildMockPosts(), metadata, StyleguidePage(), a() (+24 more)
 
 ### Community 7 - "dependencies"
 Cohesion: 0.06
-Nodes (34): dependencies, @auth/prisma-adapter@^2.11.1, @aws-sdk/client-s3@^3.1188.0, bcryptjs@^3.0.3, class-variance-authority@^0.7.1, lucide-react@^1.7.0, next@^16.5.1, nodemailer@^10.6.5 (+26 more)
+Nodes (35): dependencies, @auth/prisma-adapter@^2.11.1, @aws-sdk/client-s3@^3.1188.0, bcryptjs@^3.0.3, bullmq@^6.7.13, class-variance-authority@^0.7.1, clsx@^2.1.1, file-type@^22.3.0 (+27 more)
 
-### Community 8 - "[username]/page.tsx"
-Cohesion: 0.40
-Nodes (4): dynamic, Params, UserProfilePage(), findProfileUser()
+### Community 8 - "actions/media.ts"
+Cohesion: 0.13
+Nodes (21): getLinkPreviewAction(), requestLinkPreviewAction(), Result, SIGNED_OUT, LinkPreviewLookup, POLL_DELAYS, useLinkPreview(), findLinkPreview() (+13 more)
 
 ### Community 9 - "Dev Dependencies"
 Cohesion: 0.08
@@ -193,7 +197,7 @@ Nodes (14): steps, steps, if, name, run, uses, with, steps (+6 more)
 
 ### Community 15 - "post-draft.ts"
 Cohesion: 0.20
-Nodes (16): createPostAction(), handleEditSubmit(), Status, usePostComposer(), reset(), submit(), draftProblem(), draftToFormData() (+8 more)
+Nodes (17): createPostAction(), Status, usePostComposer(), reset(), submit(), draftProblem(), draftToFormData(), editToFormData() (+9 more)
 
 ### Community 16 - "ER: Communities & Moderation"
 Cohesion: 0.30
@@ -207,89 +211,97 @@ Nodes (8): pg@^8.20.0, @prisma/adapter-pg@^7.6.0, prisma@^7.6.0, pool, prisma, p
 Cohesion: 0.33
 Nodes (6): accounts, global_moderators, sessions, user_preferences, users, verification_tokens
 
-### Community 19 - "confirm-email/page.tsx"
-Cohesion: 0.60
-Nodes (3): ConfirmEmailPage(), metadata, SessionRefresh()
+### Community 19 - "pages-preview.tsx"
+Cohesion: 0.13
+Nodes (12): COMMUNITIES, NotificationsPreview(), ago(), n(), SKELETONS, buildCommentTree(), order(), COMMENT_SORTS (+4 more)
 
 ### Community 20 - "NPM Scripts"
 Cohesion: 0.17
 Nodes (12): scripts, build, dev, lint, media:setup, start, test, test:coverage (+4 more)
 
-### Community 21 - "Button"
-Cohesion: 0.08
-Nodes (65): lucide-react, next, react, checkUsernameAvailability(), SetPasswordPage(), metadata, VerifyEmailPage(), MOCK (+57 more)
+### Community 21 - "actions/auth.ts"
+Cohesion: 0.17
+Nodes (23): checkUsernameAvailability(), completeOnboardingAction(), getIp(), loginAction(), loginWithGithub(), logoutAction(), registerAction(), resendVerificationEmailAction() (+15 more)
 
-### Community 22 - "toActionState"
-Cohesion: 0.23
-Nodes (14): cancelEmailChangeAction(), changePasswordAction(), requestEmailChangeAction(), SIGNED_OUT, updateProfileAction(), updateThemeAction(), viewerId(), EmailCard() (+6 more)
+### Community 22 - "auth"
+Cohesion: 0.07
+Nodes (50): CommentActionResult, createCommentAction(), deleteCommentAction(), editCommentAction(), refreshPost(), reportCommentAction(), saveCommentAction(), voteCommentAction() (+42 more)
 
-### Community 23 - "[slug]/page.tsx"
-Cohesion: 0.06
-Nodes (45): zod, addRuleAction(), CommunityActionResult, refreshRules(), reorderRulesAction(), respondToInviteAction(), EventActionResult, CreatePostState (+37 more)
+### Community 23 - "services/communities.ts"
+Cohesion: 0.07
+Nodes (37): CommunityModerationPage(), dynamic, Params, CommunityPage(), dynamic, Params, SearchParams, CommunitySettingsPage() (+29 more)
 
 ### Community 27 - "page-skeletons.tsx"
-Cohesion: 0.07
-Nodes (50): useDemoVideoUrl(), COMMUNITIES, CommunitiesPreview(), FeedbackPreview(), NotificationsPreview(), ago(), n(), PostPreview() (+42 more)
+Cohesion: 0.22
+Nodes (19): CommunitiesLoading(), CommunityLoading(), HomeLoading(), ModerationLoading(), NotificationsLoading(), PostLoading(), ProfileLoading(), CommentSkeleton() (+11 more)
 
-### Community 29 - "notifications-client.tsx"
-Cohesion: 0.26
-Nodes (8): next-auth@5.0.0-beta.32, next-auth, authConfig, githubIPv4Fetch(), handlers, installGithubFetchPatch(), originalFetch, config
+### Community 28 - "community-page-client.tsx"
+Cohesion: 0.08
+Nodes (53): class-variance-authority, dynamic, GlobalModerationPage(), AuthPrompt(), BrandPanel(), SHOWCASE, AboutColumn(), CommunityEvent (+45 more)
 
-### Community 30 - "react"
-Cohesion: 0.09
-Nodes (24): components, previewComponents, ACTIONS, DAY, FALLBACK, Group, ModLogEntry, TIME (+16 more)
+### Community 29 - "actions/settings.ts"
+Cohesion: 0.20
+Nodes (15): cancelEmailChangeAction(), requestEmailChangeAction(), SIGNED_OUT, updateProfileAction(), updateThemeAction(), viewerId(), MainLayout(), EmailCard() (+7 more)
+
+### Community 30 - "next"
+Cohesion: 0.22
+Nodes (8): next, RulesEditor(), RulesSettingsClient(), RulesSettingsClientProps, SETTINGS_SECTIONS, SettingsShell(), PageHeader(), useConfirm()
 
 ### Community 31 - "actions/moderation.ts"
 Cohesion: 0.08
-Nodes (59): sendInviteAction(), InviteUserForm(), handleSubmit(), InviteUserFormProps, Comment, CommentsTab(), CommentsTabProps, GovernanceTab() (+51 more)
+Nodes (58): EditableRule, HomePageClient(), UpcomingEvents(), Comment, CommentsTab(), CommentsTabProps, ACTIONS, DAY (+50 more)
+
+### Community 32 - "safe-fetch.ts"
+Cohesion: 0.16
+Nodes (15): blocked, checkFetchUrl(), decode(), guardedLookup(), isPublicAddress(), mappedIpv4(), RawResponse, readCapped() (+7 more)
 
 ### Community 33 - "moderation.test.ts"
 Cohesion: 0.11
-Nodes (41): vitest, adapter, globalForPrisma, pool, prisma, createComment(), reportComment(), getPost() (+33 more)
+Nodes (41): vitest, adapter, globalForPrisma, pool, prisma, createComment(), archiveEvidence(), getPlatformModerationOverview() (+33 more)
 
-### Community 34 - "media-worker.ts"
-Cohesion: 0.23
-Nodes (14): getNotificationsAction(), markAllReadAction(), markReadAction(), dynamic, NotificationsPage(), matches(), NotificationsClient(), markAllRead() (+6 more)
+### Community 34 - "src/auth.ts"
+Cohesion: 0.06
+Nodes (39): next-auth@5.0.0-beta.32, next-auth, getNotificationsAction(), markAllReadAction(), markReadAction(), ConfirmEmailPage(), metadata, body (+31 more)
 
-### Community 35 - "cn"
-Cohesion: 0.08
-Nodes (31): metadata, OnboardingPage(), metadata, RegisterPage(), metadata, StatusCard(), VerifyPage(), AuthShell() (+23 more)
-
-### Community 36 - "community-page-client.tsx"
-Cohesion: 0.05
-Nodes (91): rsvpEventAction(), dynamic, GlobalModerationPage(), UserMenu(), AuthPrompt(), CommentComposer(), CommentBody(), CommentItem() (+83 more)
+### Community 36 - "post-card.tsx"
+Cohesion: 0.07
+Nodes (49): rsvpEventAction(), UserMenu(), CommentBody(), CommentItem(), CommentThread(), Ctx, MAX_INDENT, useThread() (+41 more)
 
 ### Community 37 - "NotificationsClient"
 Cohesion: 0.27
 Nodes (10): applyMark(), Block(), Blocks(), Inline(), InlineLink(), MARK_ORDER, PreviewBlock(), RichTextContent() (+2 more)
 
 ### Community 39 - "keys.ts"
-Cohesion: 0.12
-Nodes (16): sharp@^0.35.6, sharp, mediaIdOfKey(), MediaVariant, MediaVariants, parseVariants(), PUBLIC_DIR, PUBLIC_DIRS (+8 more)
+Cohesion: 0.17
+Nodes (16): publicMediaUrl(), displayUrl(), displayVariant(), mediaIdOfKey(), MediaVariant, parseVariants(), PUBLIC_DIR, PUBLIC_DIRS (+8 more)
 
-### Community 41 - "cn"
-Cohesion: 0.10
-Nodes (22): body, code, display, metadata, RootLayout(), viewport, SessionProvider(), ThemeProvider() (+14 more)
+### Community 41 - "notifications-client.tsx"
+Cohesion: 0.08
+Nodes (30): EMPTY, Filter, FILTERS, InviteActions(), Kind, KINDS, Message(), Notification (+22 more)
 
 ### Community 42 - "services/moderation.ts"
 Cohesion: 0.13
-Nodes (49): Evidence and retention, removalAccess(), toggleSaveComment(), addRule(), leaveCommunity(), respondToInvite(), sendInvite(), createEvent() (+41 more)
+Nodes (48): Access levels, Evidence and retention, Removed media and evidence (#103), removalAccess(), addRule(), sendInvite(), createEvent(), toggleRsvp() (+40 more)
 
 ### Community 43 - "upload-client.ts"
-Cohesion: 0.10
-Nodes (27): Flow, Media uploads (#31, #100), Not done yet (sub-issues of #31), Running it locally, Scaling notes, Security model, Storage layout, completeUploadAction() (+19 more)
+Cohesion: 0.14
+Nodes (23): applyProfileImagesAction(), completeUploadAction(), createUploadAction(), getUploadStatusesAction(), userId(), ImagesCard(), pick(), save() (+15 more)
 
 ### Community 44 - "storage.ts"
-Cohesion: 0.16
-Nodes (23): getMediaConfig(), MAX_IN_FLIGHT_UPLOADS, MEDIA_RETENTION, MediaStorageConfig, PRIVATE_URL_TTL_SECONDS, REQUIRED, UPLOAD_URL_TTL_SECONDS, BucketKind (+15 more)
+Cohesion: 0.11
+Nodes (29): { config, s3 }, origins, env(), evidenceRetentionDays(), getMediaConfig(), MAX_IN_FLIGHT_UPLOADS, MEDIA_RETENTION, MediaNotConfiguredError (+21 more)
+
+### Community 45 - "Media uploads (#31, #100)"
+Cohesion: 0.22
+Nodes (8): Flow, Link previews (#104), Media uploads (#31, #100), Not done yet (sub-issues of #31), Running it locally, Scaling notes, Security model, Storage layout
 
 ### Community 46 - "e2e-tests"
 Cohesion: 0.50
 Nodes (4): runs-on, services, timeout-minutes, e2e-tests
 
 ### Community 47 - "services/posts.ts"
-Cohesion: 0.13
-Nodes (25): requestMediaRelocation(), RestrictedAccess, restrictMedia(), WEAKER, attachPostImages(), checkPostImages(), MediaAttachError, deleteComment() (+17 more)
+Cohesion: 0.08
+Nodes (41): requestMediaRelocation(), RestrictedAccess, restrictMedia(), WEAKER, isMediaConfigured(), ensureLinkPreview(), queueFetch(), attachPostImages() (+33 more)
 
 ### Community 48 - "chip.tsx"
 Cohesion: 0.29
@@ -299,41 +311,29 @@ Nodes (11): channelToLinear(), colorFromString(), COMMUNITY_SWATCHES, communityT
 Cohesion: 0.67
 Nodes (3): overrides, effect, nodemailer
 
-### Community 50 - "validations/media.ts"
-Cohesion: 0.36
-Nodes (8): dynamic, findPost, generateMetadata(), Params, PostPage(), getPostComments(), getCommunitySummary(), getViewerHandle()
+### Community 50 - "[slug]/page.tsx"
+Cohesion: 0.13
+Nodes (20): dynamic, findPost, generateMetadata(), Params, PostPage(), dynamic, Params, UserProfilePage() (+12 more)
 
 ### Community 51 - "loadSettings"
-Cohesion: 0.14
-Nodes (16): AccountSettingsPage(), dynamic, metadata, loadSettings(), dynamic, metadata, PreferencesSettingsPage(), dynamic (+8 more)
-
-### Community 52 - "[name]/moderation/page.tsx"
 Cohesion: 0.19
-Nodes (11): CommunityModerationPage(), dynamic, Params, getModerationContext(), getModeratorScope(), ModerationContext, getModeratedCommunity(), getModerationPanel() (+3 more)
+Nodes (12): AccountSettingsPage(), dynamic, metadata, loadSettings(), dynamic, metadata, PrivacySettingsPage(), dynamic (+4 more)
 
 ### Community 53 - "fixtures.ts"
 Cohesion: 0.09
-Nodes (31): nextConfig, projectRoot, @playwright/test@^1.59.1, vite@^8.4.2, { databaseUrl, redisUrl }, @playwright/test, vite, COMMUNITY (+23 more)
+Nodes (30): nextConfig, projectRoot, @playwright/test@^1.59.1, vite@^8.4.2, { databaseUrl, redisUrl }, @playwright/test, vite, COMMUNITY (+22 more)
 
-### Community 54 - "login/page.tsx"
-Cohesion: 0.52
-Nodes (4): LoginPage(), metadata, loginHref(), safeCallbackUrl()
+### Community 54 - "AuthShell"
+Cohesion: 0.17
+Nodes (13): LoginPage(), metadata, metadata, OnboardingPage(), metadata, RegisterPage(), metadata, StatusCard() (+5 more)
 
 ### Community 55 - "env"
 Cohesion: 0.29
 Nodes (7): runs-on, services, integration-tests, image, options, ports, redis
 
-### Community 56 - "lucide-react"
-Cohesion: 0.18
-Nodes (15): createEventAction(), ModPreview(), u(), addHours(), combine(), CreateEventForm(), handleSubmit(), DURATIONS (+7 more)
-
 ### Community 57 - "jobs"
 Cohesion: 0.33
 Nodes (6): jobs, test-and-lint, unit-tests, env, runs-on, runs-on
-
-### Community 58 - "app-shell.tsx"
-Cohesion: 0.08
-Nodes (38): createCommunityAction(), CommunitiesPage(), dynamic, metadata, AppShell(), AppShellProps, Badge(), buildNavItems() (+30 more)
 
 ### Community 59 - "postgres"
 Cohesion: 0.25
@@ -345,71 +345,87 @@ Nodes (11): concurrency, cancel-in-progress, group, name, on, pull_request, push
 
 ### Community 61 - "actions/moderation.ts"
 Cohesion: 0.11
-Nodes (37): assignModeratorAction(), banUserAction(), closeCommunityAction(), currentUserId(), deleteCommunityAction(), deleteRuleAction(), dismissReportAction(), ModerationResult (+29 more)
+Nodes (40): assignModeratorAction(), banUserAction(), closeCommunityAction(), currentUserId(), deleteCommunityAction(), deleteRuleAction(), dismissReportAction(), ModerationResult (+32 more)
 
 ### Community 62 - "services/media.ts"
-Cohesion: 0.08
-Nodes (36): env(), evidenceRetentionDays(), isMediaConfigured(), MediaNotConfiguredError, publicMediaUrl(), displayUrl(), displayVariant(), sourceKey() (+28 more)
+Cohesion: 0.10
+Nodes (21): BucketKind, canSee(), completeUpload(), EvidenceQuerySchema, EvidenceRecord, IN_FLIGHT, LegalHoldSchema, markFailed() (+13 more)
 
 ### Community 63 - "services/settings.ts"
-Cohesion: 0.05
-Nodes (67): bcryptjs, completeOnboardingAction(), getIp(), loginAction(), loginWithGithub(), logoutAction(), registerAction(), resendVerificationEmailAction() (+59 more)
+Cohesion: 0.11
+Nodes (28): zod, sendEmailChangeEmail(), BCRYPT_ROUNDS, asTheme(), emailChangeIdentifier(), getAccountSettings(), parseEmailChangeIdentifier(), requestEmailChange() (+20 more)
+
+### Community 64 - "settings-preview.tsx"
+Cohesion: 0.20
+Nodes (11): dynamic, metadata, PreferencesSettingsPage(), MOCK, PreferencesSettings(), SettingsSection, ModeToggle(), noopSubscribe() (+3 more)
 
 ### Community 65 - "post.ts"
 Cohesion: 0.20
-Nodes (15): blocksText(), blockText(), fromPlainText(), inlineText(), toPlainText(), RichTextBlock, RichTextInline, BodyFields (+7 more)
+Nodes (16): blocksText(), blockText(), fromPlainText(), inlineText(), toPlainText(), RichTextBlock, RichTextInline, BodyFields (+8 more)
 
 ### Community 66 - "media-draft-editor.tsx"
-Cohesion: 0.17
-Nodes (18): radix-ui, draftMedia(), LinkPopover(), apply(), CaptionButton(), LinkEmbedField(), MediaDraftEditor(), MediaHeader() (+10 more)
+Cohesion: 0.16
+Nodes (18): radix-ui, LinkPopover(), CaptionButton(), LinkEmbedField(), MediaDraftEditor(), MediaHeader(), PhotoDraftGrid(), UploadOverlay() (+10 more)
 
 ### Community 67 - "package.json"
+Cohesion: 0.07
+Nodes (27): author, bugs, url, @aws-sdk/s3-request-presigner@^3.1188.0, rate-limiter-flexible@^10.0.1, @tiptap/extension-superscript@3.34.0, @tiptap/pm@3.34.0, tw-animate-css@^1.4.0 (+19 more)
+
+### Community 68 - "account.ts"
+Cohesion: 0.14
+Nodes (22): bcryptjs, deliver(), sendVerificationEmail(), checkRateLimit(), emailRateLimit, ensureRedisReady(), getErrorMessage(), linkPreviewRateLimit (+14 more)
+
+### Community 69 - "link-preview-fetcher.ts"
+Cohesion: 0.14
+Nodes (20): linkPreviewKey(), MediaVariants, absoluteHttpUrl(), attributes(), cleanText(), decodeEntities(), decodeHtml(), LINK_HTML_MAX_BYTES (+12 more)
+
+### Community 70 - "cn"
 Cohesion: 0.08
-Nodes (24): author, bugs, url, clsx@^2.1.1, file-type@^22.3.0, next-themes@^0.4.6, tw-animate-css@^1.4.0, @zxcvbn-ts/language-common@^4.2.0 (+16 more)
+Nodes (43): AppShell(), AppShellProps, Badge(), buildNavItems(), CreatePostLink(), MobileTabBar(), renderItem(), NavItem (+35 more)
 
-### Community 69 - "validations.test.ts"
-Cohesion: 0.26
-Nodes (10): MainLayout(), dynamic, HomePage(), HomePageClient(), UpcomingEvents(), ThemePreferenceSync(), getUserCommunities(), countUnreadNotifications() (+2 more)
+### Community 72 - "post-media.tsx"
+Cohesion: 0.13
+Nodes (18): getRemovedPostMediaAction(), HiddenPhotos(), State, PhotoViewerPost, CarouselArrow(), EXTERNAL, hostOf(), LinkEmbed() (+10 more)
 
-### Community 70 - "home-page-client.tsx"
-Cohesion: 0.33
-Nodes (5): next-auth, next-auth/jwt, JWT, Session, User
+### Community 77 - "password-strength.ts"
+Cohesion: 0.16
+Nodes (19): setPasswordAction(), changePasswordAction(), SetPasswordPage(), handleSubmit(), PasswordInput(), PasswordStrengthMeter(), PasswordCard(), handleSubmit() (+11 more)
 
-### Community 72 - "profile-settings.tsx"
-Cohesion: 0.60
-Nodes (4): Params, PostRedirectPage(), getPostLocation(), postPath()
+### Community 79 - "sanitizeRichText"
+Cohesion: 0.50
+Nodes (12): children(), isObj(), RichTextError, sanitizeRichText(), block(), blocks(), count(), inline() (+4 more)
 
-### Community 74 - "format.ts"
-Cohesion: 0.67
-Nodes (3): repository, type, url
+### Community 80 - "link-previews.test.ts"
+Cohesion: 0.14
+Nodes (6): enqueueLinkPreview, fakeDns, Handler, local(), renditions, routes
+
+### Community 81 - "markdown-content.tsx"
+Cohesion: 0.22
+Nodes (6): react-markdown@^10.1.0, remark-gfm@^4.0.1, react-markdown, remark-gfm, components, previewComponents
 
 ### Community 82 - "preferences-settings.tsx"
 Cohesion: 0.33
 Nodes (5): eslintConfig, eslint@^9, eslint-config-next@^16.5.1, eslint, eslint-config-next
 
-### Community 86 - "use-membership.ts"
-Cohesion: 0.80
-Nodes (4): joinCommunityAction(), leaveCommunityAction(), useMembership(), toggle()
-
 ## Knowledge Gaps
 - **11 isolated node(s):** `{ GET, POST }`, `user_blocks`, `community_invites`, `comment_edit_history`, `post_edit_history` (+6 more)
-  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 487 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
-- **20 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 512 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
+- **16 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `next` connect `Button` to `auth`, `editor-preview.tsx`, `dependencies`, `[username]/page.tsx`, `confirm-email/page.tsx`, `toActionState`, `[slug]/page.tsx`, `react`, `actions/moderation.ts`, `media-worker.ts`, `cn`, `community-page-client.tsx`, `cn`, `upload-client.ts`, `validations/media.ts`, `loadSettings`, `[name]/moderation/page.tsx`, `fixtures.ts`, `login/page.tsx`, `app-shell.tsx`, `actions/moderation.ts`, `services/settings.ts`, `package.json`, `profile-settings.tsx`, `(main)/settings/page.tsx`?**
-  _High betweenness centrality (0.081) - this node is a cross-community bridge._
+- **Why does `react` connect `Button` to `styleguide-client.tsx`, `post-editor.tsx`, `editor-preview.tsx`, `dependencies`, `actions/media.ts`, `post-draft.ts`, `pages-preview.tsx`, `actions/auth.ts`, `page-skeletons.tsx`, `community-page-client.tsx`, `actions/settings.ts`, `next`, `actions/moderation.ts`, `src/auth.ts`, `post-card.tsx`, `NotificationsClient`, `notifications-client.tsx`, `upload-client.ts`, `chip.tsx`, `[slug]/page.tsx`, `settings-preview.tsx`, `media-draft-editor.tsx`, `package.json`, `cn`, `post-media.tsx`, `password-strength.ts`?**
+  _High betweenness centrality (0.071) - this node is a cross-community bridge._
 - **What connects `{ GET, POST }`, `user_blocks`, `community_invites` to the rest of the system?**
   _11 weakly-connected nodes found - possible documentation gaps or missing edges._
+- **Should `media-worker.ts` be split into smaller, more focused modules?**
+  _Cohesion score 0.14666666666666667 - nodes in this community are weakly interconnected._
+- **Why does `cn()` connect `cn` to `styleguide-client.tsx`, `post-editor.tsx`, `Button`, `actions/auth.ts`, `page-skeletons.tsx`, `community-page-client.tsx`, `next`, `actions/moderation.ts`, `src/auth.ts`, `post-card.tsx`, `NotificationsClient`, `notifications-client.tsx`, `AuthShell`, `actions/moderation.ts`, `settings-preview.tsx`, `media-draft-editor.tsx`, `post-media.tsx`, `password-strength.ts`, `markdown-content.tsx`?**
+  _High betweenness centrality (0.058) - this node is a cross-community bridge._
 - **Should `post-editor.tsx` be split into smaller, more focused modules?**
-  _Cohesion score 0.07928118393234672 - nodes in this community are weakly interconnected._
-- **Why does `react` connect `Button` to `post-editor.tsx`, `editor-preview.tsx`, `dependencies`, `post-draft.ts`, `confirm-email/page.tsx`, `page-skeletons.tsx`, `react`, `actions/moderation.ts`, `cn`, `community-page-client.tsx`, `NotificationsClient`, `cn`, `upload-client.ts`, `chip.tsx`, `validations/media.ts`, `lucide-react`, `app-shell.tsx`, `media-draft-editor.tsx`, `package.json`, `validations.test.ts`, `use-membership.ts`?**
-  _High betweenness centrality (0.073) - this node is a cross-community bridge._
+  _Cohesion score 0.14285714285714285 - nodes in this community are weakly interconnected._
+- **Why does `next` connect `next` to `Button`, `editor-preview.tsx`, `dependencies`, `actions/media.ts`, `actions/auth.ts`, `auth`, `services/communities.ts`, `community-page-client.tsx`, `actions/settings.ts`, `actions/moderation.ts`, `src/auth.ts`, `post-card.tsx`, `notifications-client.tsx`, `[slug]/page.tsx`, `loadSettings`, `fixtures.ts`, `AuthShell`, `actions/moderation.ts`, `package.json`, `cn`, `(main)/settings/page.tsx`, `password-strength.ts`?**
+  _High betweenness centrality (0.049) - this node is a cross-community bridge._
 - **Should `schema.ts` be split into smaller, more focused modules?**
-  _Cohesion score 0.08748615725359911 - nodes in this community are weakly interconnected._
-- **Why does `cn()` connect `cn` to `post-editor.tsx`, `media-draft-editor.tsx`, `community-page-client.tsx`, `NotificationsClient`, `editor-preview.tsx`, `cn`, `loadSettings`, `Button`, `lucide-react`, `app-shell.tsx`, `page-skeletons.tsx`, `react`, `actions/moderation.ts`?**
-  _High betweenness centrality (0.053) - this node is a cross-community bridge._
-- **Should `editor-preview.tsx` be split into smaller, more focused modules?**
-  _Cohesion score 0.06662770309760374 - nodes in this community are weakly interconnected._
+  _Cohesion score 0.0748663101604278 - nodes in this community are weakly interconnected._

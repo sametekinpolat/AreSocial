@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import sharp, { type Metadata, type OutputInfo } from "sharp";
 import { fileTypeFromBuffer } from "file-type";
-import { MEDIA_RULES, type MediaPurpose, type RenditionSpec } from "@/lib/validations/media";
+import { MEDIA_RULES, type MediaPurpose, type MediaRule, type RenditionSpec } from "@/lib/validations/media";
 
 /**
  * Turns an untrusted upload into safe renditions. Pure: bytes in, bytes out,
@@ -55,9 +55,10 @@ export async function detectMime(input: Buffer): Promise<string | null> {
   return type?.mime ?? null;
 }
 
-export async function processImage(purpose: MediaPurpose, input: Buffer): Promise<ProcessedImage> {
-  const rule = MEDIA_RULES[purpose];
-  if (rule.kind !== "image") throw new Error(`processImage called for ${purpose}`);
+/** `purpose` is an upload purpose, or a rule of its own (link previews). */
+export async function processImage(purpose: MediaPurpose | MediaRule, input: Buffer): Promise<ProcessedImage> {
+  const rule = typeof purpose === "string" ? MEDIA_RULES[purpose] : purpose;
+  if (rule.kind !== "image") throw new Error("processImage called for a non-image rule");
 
   const detectedMime = await detectMime(input);
   if (!detectedMime || !rule.types.includes(detectedMime)) {

@@ -91,6 +91,23 @@ export const MEDIA_RULES: Record<MediaPurpose, MediaRule> = {
   },
 };
 
+/**
+ * Preview image of a link embed (#104). Not an upload purpose: the media
+ * worker downloads it from the linked page, then re-encodes it like a photo.
+ */
+export const LINK_PREVIEW_IMAGE_RULE: MediaRule = {
+  kind: "image",
+  types: STILL_IMAGE_TYPES,
+  maxBytes: 5 * 1024 * 1024,
+  maxPixels: 40_000_000,
+  animated: false,
+  renditions: [
+    { name: "sm", width: 640 },
+    { name: "md", width: 1200 },
+  ],
+  display: "md",
+};
+
 /** Purposes a client may request an upload for right now. */
 export function isPurposeEnabled(purpose: MediaPurpose): boolean {
   return purpose === "POST_VIDEO" ? VIDEO_UPLOADS_ENABLED : PHOTO_UPLOADS_ENABLED;
@@ -128,6 +145,9 @@ export const MEDIA_LIMITS = {
   videoTypes: MEDIA_RULES.POST_VIDEO.types,
 } as const;
 
+/** Longest link a post can embed (and that previews are fetched for). */
+export const LINK_URL_MAX = 2048;
+
 export const MEDIA_KINDS = ["link", "photos", "video"] as const;
 export type MediaKind = (typeof MEDIA_KINDS)[number];
 
@@ -139,8 +159,11 @@ export const PostMediaInputSchema = z.discriminatedUnion("kind", [
     url: z
       .string()
       .trim()
+      .max(LINK_URL_MAX, "That link is too long.")
       .transform((value) => normalizeHref(value) ?? value)
       .refine(isSafeHref, "Enter a valid http(s) link."),
+    /** `false` when the author removed the preview in the composer. */
+    preview: z.boolean().optional(),
   }),
   z
     .object({

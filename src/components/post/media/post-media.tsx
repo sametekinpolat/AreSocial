@@ -235,7 +235,8 @@ function hostOf(url: string) {
  * Link embed. Always shows the full URL (never replacement text).
  * - With a preview image: a slightly blurred preview, opening the link in a
  *   new tab, with a "Link" badge so it isn't mistaken for a photo.
- * - Without one: a compact link row; the card shows the body text under it.
+ * - Without one: a compact link row (site, page title when known, URL); the
+ *   card shows the body text under it.
  */
 export function LinkEmbed({
   url,
@@ -296,7 +297,8 @@ export function LinkEmbed({
       </IconBadge>
       <span className="min-w-0 flex-1 leading-tight">
         <span className="block truncate text-xs text-fg-muted">{host}</span>
-        <span className="mt-0.5 block break-all text-sm font-semibold text-tint-text">{url}</span>
+        {preview?.title && <span className="mt-0.5 line-clamp-2 block text-sm font-semibold text-fg">{preview.title}</span>}
+        <span className={cn("mt-0.5 block break-all text-sm text-tint-text", !preview?.title && "font-semibold")}>{url}</span>
       </span>
       <ArrowUpRight className="size-4 shrink-0 text-fg-subtle transition-colors group-hover/link:text-tint-text" />
       <span className="sr-only">(opens in a new tab)</span>

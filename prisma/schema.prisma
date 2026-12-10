@@ -404,6 +404,8 @@ model Post {
   content     Json?
   /// Link embed URL (one media type per post: link, photos or a video).
   linkUrl     String?
+  /// Preview shown for `linkUrl` (null: none, or the author removed it).
+  linkPreviewId String?  @db.Uuid
   status      PostStatus @default(DRAFT)
   isNsfw      Boolean    @default(false)
   isSpoiler   Boolean    @default(false)
@@ -421,6 +423,7 @@ model Post {
   community   Community  @relation(fields: [communityId], references: [id], onDelete: Cascade)
   user        User       @relation(fields: [userId], references: [id], onDelete: Cascade)
   flair       PostFlair? @relation(fields: [flairId], references: [id])
+  linkPreview LinkPreview? @relation(fields: [linkPreviewId], references: [id], onDelete: SetNull)
   
   comments    Comment[]
   editHistory PostEditHistory[]
@@ -433,6 +436,35 @@ model Post {
   event       Event?
 
   @@index([communityId, status, isDeleted])
+  @@index([linkPreviewId])
+}
+
+enum LinkPreviewStatus {
+  PENDING
+  READY
+  FAILED
+}
+
+/// OpenGraph preview of a link, fetched by the media worker (#104) and
+/// shared by every post that embeds the same URL. The image is re-encoded
+/// like a photo and stored under links/<id>/ in the public bucket.
+model LinkPreview {
+  id            String            @id @default(uuid()) @db.Uuid
+  /// Normalized URL as the composer sends it.
+  url           String            @unique
+  status        LinkPreviewStatus @default(PENDING)
+  title         String?
+  description   String?
+  siteName      String?
+  /// Renditions of the preview image (same shape as Media.variants).
+  imageVariants Json?
+  failureReason String?
+  /// When the page was last fetched (READY or FAILED).
+  fetchedAt     DateTime?
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+
+  posts         Post[]
 }
 
 model Comment {
@@ -475,6 +507,8 @@ model PostEditHistory {
   postId        String   @db.Uuid
   previousTitle String
   previousBody  String?
+  /// Link embed before the edit (photos removed in an edit become MediaEvidence).
+  previousLinkUrl String?
   changedAt     DateTime @default(now())
 
   post Post @relation(fields: [postId], references: [id], onDelete: Cascade)
@@ -656,6 +690,7 @@ model MediaEvidence {
   width           Int?
   height          Int?
   altText         String?
+  caption         String?
   uploadedAt      DateTime
   attachedAt      DateTime
   deletedAt       DateTime     @default(now())

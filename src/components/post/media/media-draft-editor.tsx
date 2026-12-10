@@ -10,6 +10,8 @@ import { IconBadge } from "@/components/ui/icon-badge";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Textarea } from "@/components/ui/textarea";
 import { moveById, useSortable } from "@/hooks/use-sortable";
+import { useLinkPreview } from "@/hooks/use-link-preview";
+import { LinkEmbed } from "@/components/post/media/post-media";
 import { MEDIA_LIMITS } from "@/lib/validations/media";
 import { normalizeHref } from "@/lib/rich-text/schema";
 import { cn } from "@/lib/utils";
@@ -46,8 +48,8 @@ export function MediaDraftEditor({
     case "link":
       return (
         <LinkEmbedField
-          url={media.url}
-          onChange={(url) => onChange({ kind: "link", url })}
+          link={media}
+          onChange={onChange}
           onRemove={() => onChange(null)}
           disabled={disabled}
           autoFocus={autoFocusLink}
@@ -117,21 +119,30 @@ function MediaHeader({
 /* ── Link ───────────────────────────────────────────────────────────────── */
 
 function LinkEmbedField({
-  url,
+  link,
   onChange,
   onRemove,
   disabled,
   autoFocus,
 }: {
-  url: string;
-  onChange: (url: string) => void;
+  link: Extract<MediaDraft, { kind: "link" }>;
+  onChange: (media: MediaDraft) => void;
   onRemove: () => void;
   disabled?: boolean;
   autoFocus?: boolean;
 }) {
   const id = useId();
   const [touched, setTouched] = useState(false);
-  const invalid = touched && url.trim().length > 0 && !normalizeHref(url);
+  const url = link.url;
+  const normalized = normalizeHref(url);
+  const invalid = touched && url.trim().length > 0 && !normalized;
+  // Keep the latest draft for the async result (the url may have changed since).
+  const lookup = useLinkPreview(normalized, (preview) => onChange({ ...link, preview }));
+
+  let hint = "The full link is shown on your post, with a preview when the site has one.";
+  if (invalid) hint = "Enter a valid http(s) link.";
+  else if (lookup.status === "none") hint = "No preview for this link. Your post shows it as a plain link.";
+  else if (lookup.status === "ready" && link.noPreview) hint = "Preview removed. Your post shows the plain link.";
 
   return (
     <div data-slot="media-draft" className="space-y-2 rounded-control border border-line bg-surface-2/50 p-3">
@@ -156,12 +167,37 @@ function LinkEmbedField({
         disabled={disabled}
         aria-invalid={invalid || undefined}
         aria-describedby={`${id}-hint`}
-        onChange={(e) => onChange(e.target.value)}
+        // A new link starts with no preview and the preview switched on.
+        onChange={(e) => onChange({ kind: "link", url: e.target.value })}
         onBlur={() => setTouched(true)}
         className="bg-surface"
       />
+
+      <div aria-live="polite" className="empty:hidden">
+        {lookup.status === "loading" && (
+          <p className="flex items-center gap-2 rounded-control border border-dashed border-line px-3 py-2.5 text-xs text-fg-muted">
+            <Loader2 className="size-3.5 animate-spin" aria-hidden /> Getting a preview…
+          </p>
+        )}
+        {lookup.status === "ready" && normalized && (
+          <div className="space-y-1.5">
+            {!link.noPreview && <LinkEmbed url={normalized} preview={lookup.preview} />}
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              disabled={disabled}
+              onClick={() => onChange({ ...link, noPreview: !link.noPreview })}
+            >
+              {link.noPreview ? <RotateCw /> : <X />}
+              {link.noPreview ? "Show preview" : "Remove preview"}
+            </Button>
+          </div>
+        )}
+      </div>
+
       <p id={`${id}-hint`} className={cn("text-xs", invalid ? "text-danger" : "text-fg-muted")}>
-        {invalid ? "Enter a valid http(s) link." : "The full link is shown on your post. A preview is added when one is available."}
+        {hint}
       </p>
     </div>
   );
@@ -194,7 +230,7 @@ function PhotoDraftGrid({
     onMove
   );
   return (
-    <div data-slot="media-draft" className="space-y-2.5 rounded-control border border-line bg-surface-2/50 p-3">
+    <div data-slot="media-draft" className="@container space-y-2.5 rounded-control border border-line bg-surface-2/50 p-3">
       <MediaHeader
         icon={<Images />}
         title="Photos"
@@ -207,7 +243,8 @@ function PhotoDraftGrid({
         removeLabel="Remove all photos"
         disabled={disabled}
       />
-      <ul className="grid grid-cols-3 gap-2 sm:grid-cols-5">
+      {/* Columns follow the space the grid has (inline edit cards are narrow), not the screen. */}
+      <ul className="grid grid-cols-3 gap-2 @lg:grid-cols-5">
         {photos.map((photo, i) => {
           const label = `photo ${i + 1}`;
           const dragging = sortable.dragging === photo.id;

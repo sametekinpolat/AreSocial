@@ -35,6 +35,43 @@ export async function attachPostImages(
   }
 }
 
+/**
+ * Makes `uploadIds` the post's photos, in that order, when a post is edited.
+ * Photos it already has are reordered and get their new caption; new uploads
+ * are attached like on a new post; photos left out are deleted, which turns
+ * them into MediaEvidence (kept, moved to the vault) through the deletion
+ * trigger, so nothing an author removes disappears untraceably.
+ */
+export async function replacePostImages(
+  tx: Prisma.TransactionClient,
+  userId: string,
+  postId: string,
+  uploadIds: string[],
+  captions: string[] = []
+) {
+  const current = await tx.media.findMany({ where: { postId, purpose: "POST_IMAGE" }, select: { id: true } });
+  const kept = new Set(current.map((m) => m.id));
+  const now = new Date();
+  for (const [position, id] of uploadIds.entries()) {
+    const caption = captions[position] || null;
+    if (kept.has(id)) {
+      await tx.media.update({ where: { id }, data: { position, caption } });
+      continue;
+    }
+    const { count } = await tx.media.updateMany({
+      where: { id, userId, purpose: "POST_IMAGE", status: MediaStatus.READY, postId: null, attachedAt: null },
+      data: { postId, position, attachedAt: now, caption },
+    });
+    if (count !== 1) throw new MediaAttachError("A photo is still uploading or is no longer available. Remove it and try again.");
+  }
+  await removePostImages(tx, postId, uploadIds);
+}
+
+/** Deletes the post's photos except `keep` (they become evidence, see replacePostImages). */
+export async function removePostImages(tx: Prisma.TransactionClient, postId: string, keep: string[] = []) {
+  await tx.media.deleteMany({ where: { postId, purpose: "POST_IMAGE", id: { notIn: keep } } });
+}
+
 /** Friendly pre-check before the post transaction starts. */
 export async function checkPostImages(userId: string, uploadIds: string[]): Promise<string | null> {
   const rows = await prisma.media.findMany({

@@ -88,7 +88,7 @@ function draftMedia(media: MediaDraft | null): PostMedia | null {
   if (!media) return null;
   if (media.kind === "link") {
     const url = normalizeHref(media.url);
-    return url ? { kind: "link", url, preview: null } : null;
+    return url ? { kind: "link", url, preview: media.noPreview ? null : (media.preview ?? null) } : null;
   }
   if (media.kind === "photos") {
     return {
