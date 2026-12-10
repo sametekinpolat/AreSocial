@@ -230,7 +230,7 @@ function PhotoDraftGrid({
     onMove
   );
   return (
-    <div data-slot="media-draft" className="space-y-2.5 rounded-control border border-line bg-surface-2/50 p-3">
+    <div data-slot="media-draft" className="@container space-y-2.5 rounded-control border border-line bg-surface-2/50 p-3">
       <MediaHeader
         icon={<Images />}
         title="Photos"
@@ -243,7 +243,8 @@ function PhotoDraftGrid({
         removeLabel="Remove all photos"
         disabled={disabled}
       />
-      <ul className="grid grid-cols-3 gap-2 sm:grid-cols-5">
+      {/* Columns follow the space the grid has (inline edit cards are narrow), not the screen. */}
+      <ul className="grid grid-cols-3 gap-2 @lg:grid-cols-5">
         {photos.map((photo, i) => {
           const label = `photo ${i + 1}`;
           const dragging = sortable.dragging === photo.id;
