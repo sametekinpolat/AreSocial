@@ -68,6 +68,7 @@ export const MOCK_PHOTOS: PostPhoto[] = PHOTO_FILES.map((name, n) => ({
   id: `ph${n}`,
   url: `/styleguide/${name}.svg`,
   alt: name.replace("photo-", "").replace(/^\w/, (c) => c.toUpperCase()),
+  caption: n === 0 ? "Golden hour from the end of the pier, right before the wind dropped." : null,
   width: null,
   height: null,
 }));

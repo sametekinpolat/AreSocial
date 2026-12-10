@@ -187,6 +187,21 @@ export function PostCard({
 
   const commentsHref = isDetail ? "#comments" : postUrl;
 
+  // The full-screen photo viewer shares this card's vote state.
+  const photoViewer = {
+    title: post.title,
+    authorHandle: post.authorHandle,
+    communityName: post.communityName,
+    createdAt: post.createdAt,
+    score,
+    myVote,
+    onVote: handleVote,
+    voteDisabled: isVoting || (!isLoggedIn && !guestCanTrigger),
+    closeBeforeVote: !isLoggedIn,
+    commentsHref,
+    commentCount: post.commentCount,
+  };
+
   return (
     <CommunityTheme
       as="article"
@@ -327,7 +342,7 @@ export function PostCard({
             <h1 className="font-display text-[1.6rem] font-bold leading-tight tracking-tight text-fg [text-wrap:balance] sm:text-3xl">
               {post.title}
             </h1>
-            {post.media && <PostMediaView media={post.media} />}
+            {post.media && <PostMediaView media={post.media} viewer={photoViewer} />}
             <PostBody post={post} className="text-[15px] leading-relaxed text-fg sm:text-base" />
           </div>
         ) : (
@@ -337,7 +352,7 @@ export function PostCard({
                 {post.title}
               </h3>
             </Link>
-            {post.media && <PostMediaView media={post.media} />}
+            {post.media && <PostMediaView media={post.media} viewer={photoViewer} />}
             {showsBodyInCard(post) && (post.content || post.body) && (
               <Link href={postUrl} className="block" tabIndex={-1}>
                 <PostBody post={post} preview className="line-clamp-3 text-[15px] leading-relaxed text-fg-muted" />

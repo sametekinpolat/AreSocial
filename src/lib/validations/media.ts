@@ -120,6 +120,8 @@ export function describeTypes(purpose: MediaPurpose): string {
 /** Kept for the composer: the photo/video limits it shows and checks. */
 export const MEDIA_LIMITS = {
   photosMax: 20,
+  /** Caption per photo, shown under it and in the full-screen viewer. */
+  captionMax: 180,
   photoMaxBytes: MEDIA_RULES.POST_IMAGE.maxBytes,
   videoMaxBytes: MEDIA_RULES.POST_VIDEO.maxBytes,
   photoTypes: MEDIA_RULES.POST_IMAGE.types,
@@ -140,14 +142,29 @@ export const PostMediaInputSchema = z.discriminatedUnion("kind", [
       .transform((value) => normalizeHref(value) ?? value)
       .refine(isSafeHref, "Enter a valid http(s) link."),
   }),
-  z.object({
-    kind: z.literal("photos"),
-    uploadIds: z
-      .array(uploadId)
-      .min(1, "Add at least one photo.")
-      .max(MEDIA_LIMITS.photosMax, `A post can have at most ${MEDIA_LIMITS.photosMax} photos.`)
-      .refine((ids) => new Set(ids).size === ids.length, "Each photo can only be added once."),
-  }),
+  z
+    .object({
+      kind: z.literal("photos"),
+      /** In display order: the composer's order becomes Media.position. */
+      uploadIds: z
+        .array(uploadId)
+        .min(1, "Add at least one photo.")
+        .max(MEDIA_LIMITS.photosMax, `A post can have at most ${MEDIA_LIMITS.photosMax} photos.`)
+        .refine((ids) => new Set(ids).size === ids.length, "Each photo can only be added once."),
+      /** One per upload id, same order; blank means none. */
+      captions: z
+        .array(
+          z
+            .string()
+            .trim()
+            .max(MEDIA_LIMITS.captionMax, `A caption can be at most ${MEDIA_LIMITS.captionMax} characters.`)
+        )
+        .optional(),
+    })
+    .refine((m) => !m.captions || m.captions.length === m.uploadIds.length, {
+      message: "Captions don't match the photos.",
+      path: ["captions"],
+    }),
   z.object({ kind: z.literal("video"), uploadId }),
 ]);
 

@@ -18,6 +18,8 @@ export type LocalMediaFile = {
   previewUrl: string;
   /** Progress of the background upload; absent for mock items. */
   upload?: UploadState;
+  /** Caption shown under the photo (see MEDIA_LIMITS.captionMax). */
+  caption?: string;
 };
 
 export type MediaDraft =
@@ -57,15 +59,21 @@ export function draftProblem(draft: PostDraft, { uploads }: { uploads?: boolean 
     if (media.photos.length > MEDIA_LIMITS.photosMax) return `A post can have at most ${MEDIA_LIMITS.photosMax} photos.`;
     // Mock items (styleguide) have no file and nothing to upload.
     const real = media.photos.filter((p) => p.file);
-    if (real.some((p) => p.upload?.status === "failed")) return "Some photos failed to upload. Remove them to continue.";
+    if (real.some((p) => p.upload?.status === "failed")) return "Some photos failed to upload. Retry or remove them to continue.";
+    if (media.photos.some((p) => (p.caption?.trim().length ?? 0) > MEDIA_LIMITS.captionMax)) {
+      return `A caption can be at most ${MEDIA_LIMITS.captionMax} characters.`;
+    }
     if (real.some((p) => p.upload?.status !== "ready")) return "Wait for your photos to finish uploading.";
   }
   return null;
 }
 
-/** Upload ids of a draft's photos, in order (only once all are ready). */
-function readyUploadIds(files: LocalMediaFile[]): string[] {
-  return files.flatMap((f) => (f.upload?.status === "ready" ? [f.upload.mediaId] : []));
+/** Upload ids and captions of a draft's photos, in order (only once all are ready). */
+function readyPhotos(files: LocalMediaFile[]): { uploadIds: string[]; captions: string[] } {
+  const ready = files.flatMap((f) =>
+    f.upload?.status === "ready" ? [{ id: f.upload.mediaId, caption: f.caption?.trim() ?? "" }] : []
+  );
+  return { uploadIds: ready.map((p) => p.id), captions: ready.map((p) => p.caption) };
 }
 
 /**
@@ -80,7 +88,7 @@ export function draftToFormData(draft: PostDraft, extra: Record<string, string |
   if (draft.media?.kind === "link") {
     fd.set("media", JSON.stringify({ kind: "link", url: normalizeHref(draft.media.url) ?? draft.media.url }));
   } else if (draft.media?.kind === "photos") {
-    fd.set("media", JSON.stringify({ kind: "photos", uploadIds: readyUploadIds(draft.media.photos) }));
+    fd.set("media", JSON.stringify({ kind: "photos", ...readyPhotos(draft.media.photos) }));
   }
   for (const [key, value] of Object.entries(extra)) if (value !== undefined) fd.set(key, value);
   return fd;
