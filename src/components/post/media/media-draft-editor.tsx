@@ -1,7 +1,7 @@
 "use client";
 
 import { useId, useState } from "react";
-import { AlertTriangle, Clapperboard, GripVertical, ImagePlus, Images, Link2, Loader2, Plus, RotateCw, X } from "lucide-react";
+import { AlertTriangle, Clapperboard, GripVertical, ImagePlus, Images, Link2, Loader2, Plus, RotateCw, Type, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { Field } from "@/components/ui/field";
@@ -31,7 +31,7 @@ export function MediaDraftEditor({
   media: MediaDraft;
   onChange: (media: MediaDraft | null) => void;
   /**
-   * Changes the photos from their latest state (reorder, alt text). Kept
+   * Changes the photos from their latest state (reorder, captions). Kept
    * apart from `onChange` so a fast drag never works on a stale list.
    */
   onUpdatePhotos: (update: (photos: LocalMediaFile[]) => LocalMediaFile[]) => void;
@@ -62,7 +62,9 @@ export function MediaDraftEditor({
             onChange(photos.length ? { kind: "photos", photos } : null);
           }}
           onMove={(id, to) => onUpdatePhotos((photos) => moveById(photos, id, to))}
-          onAltChange={(id, alt) => onUpdatePhotos((photos) => photos.map((p) => (p.id === id ? { ...p, alt } : p)))}
+          onCaptionChange={(id, caption) =>
+            onUpdatePhotos((photos) => photos.map((p) => (p.id === id ? { ...p, caption } : p)))
+          }
           onRetry={onRetryPhoto}
           onClear={() => onChange(null)}
           onAdd={onAddPhotos}
@@ -171,7 +173,7 @@ function PhotoDraftGrid({
   photos,
   onRemove,
   onMove,
-  onAltChange,
+  onCaptionChange,
   onRetry,
   onClear,
   onAdd,
@@ -180,7 +182,7 @@ function PhotoDraftGrid({
   photos: LocalMediaFile[];
   onRemove: (id: string) => void;
   onMove: (id: string, to: number) => void;
-  onAltChange: (id: string, alt: string) => void;
+  onCaptionChange: (id: string, caption: string) => void;
   onRetry?: (id: string) => void;
   onClear: () => void;
   onAdd: () => void;
@@ -219,7 +221,7 @@ function PhotoDraftGrid({
               )}
             >
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={photo.previewUrl} alt={photo.alt || photo.name} draggable={false} className="size-full object-cover" />
+              <img src={photo.previewUrl} alt={photo.caption || photo.name} draggable={false} className="size-full object-cover" />
               <UploadOverlay photo={photo} onRetry={onRetry && photo.file ? () => onRetry(photo.id) : undefined} disabled={disabled} />
               {photos.length > 1 ? (
                 <button
@@ -236,10 +238,10 @@ function PhotoDraftGrid({
                   {i + 1}
                 </Chip>
               )}
-              <AltTextButton
+              <CaptionButton
                 photo={photo}
                 label={label}
-                onChange={(alt) => onAltChange(photo.id, alt)}
+                onChange={(caption) => onCaptionChange(photo.id, caption)}
                 disabled={disabled}
               />
               <button
@@ -273,14 +275,14 @@ function PhotoDraftGrid({
         {sortable.announcement}
       </p>
       {photos.length > 1 && (
-        <p className="text-xs text-fg-subtle">Drag the numbers to change the order. Tap ALT to describe a photo.</p>
+        <p className="text-xs text-fg-subtle">Drag the numbers to change the order. Tap the T to add a caption.</p>
       )}
     </div>
   );
 }
 
-/** "ALT" badge on a thumbnail; opens a small editor for the photo's description. */
-function AltTextButton({
+/** Caption badge on a thumbnail; opens a small editor for the text shown under the photo. */
+function CaptionButton({
   photo,
   label,
   onChange,
@@ -288,43 +290,43 @@ function AltTextButton({
 }: {
   photo: LocalMediaFile;
   label: string;
-  onChange: (alt: string) => void;
+  onChange: (caption: string) => void;
   disabled?: boolean;
 }) {
   const id = useId();
   const [open, setOpen] = useState(false);
-  const alt = photo.alt ?? "";
-  const hasAlt = alt.trim().length > 0;
+  const caption = photo.caption ?? "";
+  const hasCaption = caption.trim().length > 0;
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <button
           type="button"
           disabled={disabled}
-          aria-label={hasAlt ? `Edit alt text for ${label}` : `Add alt text to ${label}`}
-          title={hasAlt ? alt : "Add alt text"}
+          aria-label={hasCaption ? `Edit caption of ${label}` : `Add a caption to ${label}`}
+          title={hasCaption ? caption : "Add a caption"}
           className={cn(
-            "absolute bottom-1 right-1 h-6 rounded-full px-2 text-[10px] font-bold tracking-wide backdrop-blur-md focus-visible:ring-[3px] focus-visible:ring-ring disabled:opacity-50",
-            hasAlt ? "bg-tint text-tint-fg" : "bg-overlay text-white"
+            "absolute bottom-1 right-1 flex size-6 items-center justify-center rounded-full backdrop-blur-md focus-visible:ring-[3px] focus-visible:ring-ring disabled:opacity-50 [&_svg]:size-3.5",
+            hasCaption ? "bg-tint text-tint-fg" : "bg-overlay text-white"
           )}
         >
-          ALT
+          <Type aria-hidden />
         </button>
       </PopoverTrigger>
       <PopoverContent align="end" className="space-y-3">
         <Field
           id={id}
-          label="Alt text"
+          label="Caption"
           optional
-          hint="Describe the photo for people who can't see it."
-          count={alt.length}
-          max={MEDIA_LIMITS.altTextMax}
+          hint="Shown under this photo."
+          count={caption.length}
+          max={MEDIA_LIMITS.captionMax}
         >
           <Textarea
             id={id}
-            value={alt}
-            maxLength={MEDIA_LIMITS.altTextMax}
-            placeholder="A golden retriever catching a frisbee on the beach"
+            value={caption}
+            maxLength={MEDIA_LIMITS.captionMax}
+            placeholder="Golden hour from the end of the pier"
             onChange={(e) => onChange(e.target.value)}
             className="min-h-20"
             autoFocus

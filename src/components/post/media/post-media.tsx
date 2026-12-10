@@ -1,11 +1,12 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { ArrowUpRight, ChevronLeft, ChevronRight, Link2 } from "lucide-react";
+import { ArrowUpRight, ChevronLeft, ChevronRight, Link2, Maximize2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { IconBadge } from "@/components/ui/icon-badge";
 import { cn } from "@/lib/utils";
+import { PhotoLightbox, type PhotoViewerPost } from "@/components/post/media/photo-lightbox";
 import type { LinkPreview, PostMedia, PostPhoto, PostVideo } from "@/lib/services/types";
 
 /*
@@ -17,10 +18,19 @@ import type { LinkPreview, PostMedia, PostPhoto, PostVideo } from "@/lib/service
 
 const EXTERNAL = { target: "_blank", rel: "noopener noreferrer nofollow ugc" } as const;
 
-export function PostMediaView({ media, className }: { media: PostMedia; className?: string }) {
+export function PostMediaView({
+  media,
+  className,
+  viewer,
+}: {
+  media: PostMedia;
+  className?: string;
+  /** Post details for the full-screen photo viewer (author, votes, comments). */
+  viewer?: PhotoViewerPost;
+}) {
   switch (media.kind) {
     case "photos":
-      return <PhotoCarousel photos={media.photos} className={className} />;
+      return <PhotoCarousel photos={media.photos} className={className} viewer={viewer} />;
     case "video":
       return <PostVideoPlayer video={media.video} className={className} />;
     case "link":
@@ -32,19 +42,32 @@ export function PostMediaView({ media, className }: { media: PostMedia; classNam
 
 /**
  * Swipeable photo strip (scroll-snap). Arrows appear only when there is a
- * photo in that direction; a counter and dots show the position.
+ * photo in that direction; a counter and dots show the position. The
+ * current photo's caption sits under it. Clicking a photo opens it full
+ * screen (PhotoLightbox).
  */
-export function PhotoCarousel({ photos, className }: { photos: PostPhoto[]; className?: string }) {
+export function PhotoCarousel({
+  photos,
+  className,
+  viewer,
+}: {
+  photos: PostPhoto[];
+  className?: string;
+  viewer?: PhotoViewerPost;
+}) {
   const trackRef = useRef<HTMLDivElement>(null);
   const [index, setIndex] = useState(0);
+  const [fullScreenAt, setFullScreenAt] = useState<number | null>(null);
   const count = photos.length;
+  const hasCaptions = photos.some((p) => p.caption);
+  const caption = photos[index]?.caption;
 
-  function go(to: number) {
+  function go(to: number, behavior: ScrollBehavior = "smooth") {
     const track = trackRef.current;
     if (!track) return;
     const next = Math.max(0, Math.min(count - 1, to));
     setIndex(next); // arrows and counter respond before the scroll finishes
-    track.scrollTo({ left: next * track.clientWidth, behavior: "smooth" });
+    track.scrollTo({ left: next * track.clientWidth, behavior });
   }
 
   return (
@@ -53,66 +76,104 @@ export function PhotoCarousel({ photos, className }: { photos: PostPhoto[]; clas
       aria-roledescription="carousel"
       aria-label={count > 1 ? `${count} photos` : "Photo"}
       data-slot="photo-carousel"
-      className={cn("relative overflow-hidden rounded-control border border-line bg-surface-2", className)}
+      className={cn("overflow-hidden rounded-control border border-line bg-surface-2", className)}
       onKeyDown={(e) => {
         if (e.key === "ArrowLeft") go(index - 1);
         if (e.key === "ArrowRight") go(index + 1);
       }}
     >
-      <div
-        ref={trackRef}
-        onScroll={(e) => {
-          const el = e.currentTarget;
-          setIndex(Math.round(el.scrollLeft / Math.max(1, el.clientWidth)));
-        }}
-        className="flex aspect-[4/3] snap-x snap-mandatory overflow-x-auto overscroll-x-contain scrollbar-none sm:aspect-[16/10]"
-      >
-        {photos.map((photo, i) => (
-          <div
-            key={photo.id}
-            role="group"
-            aria-roledescription="slide"
-            aria-label={`${i + 1} of ${count}`}
-            className="relative size-full shrink-0 snap-center overflow-hidden"
-          >
-            {/* Soft backdrop from the photo itself, so any aspect ratio fills the frame. */}
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={photo.url} alt="" aria-hidden className="absolute inset-0 size-full scale-110 object-cover opacity-40 blur-2xl" />
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={photo.url}
-              srcSet={photo.srcSet ?? undefined}
-              sizes="(min-width: 768px) 720px, 100vw"
-              alt={photo.alt ?? ""}
-              width={photo.width ?? undefined}
-              height={photo.height ?? undefined}
-              loading={i === 0 ? "eager" : "lazy"}
-              draggable={false}
-              className="relative size-full object-contain"
-            />
-          </div>
-        ))}
+      <div className="relative">
+        <div
+          ref={trackRef}
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            setIndex(Math.round(el.scrollLeft / Math.max(1, el.clientWidth)));
+          }}
+          className="flex aspect-[4/3] snap-x snap-mandatory overflow-x-auto overscroll-x-contain scrollbar-none sm:aspect-[16/10]"
+        >
+          {photos.map((photo, i) => (
+            <div
+              key={photo.id}
+              role="group"
+              aria-roledescription="slide"
+              aria-label={`${i + 1} of ${count}`}
+              className="relative size-full shrink-0 snap-center overflow-hidden"
+            >
+              <button
+                type="button"
+                aria-label={`View photo ${i + 1} full screen`}
+                onClick={() => setFullScreenAt(i)}
+                className="group/photo absolute inset-0 z-[1] cursor-zoom-in focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-ring"
+              >
+                <span className="pointer-events-none absolute bottom-3 left-3 flex size-8 items-center justify-center rounded-full bg-overlay text-white opacity-0 backdrop-blur-md transition-opacity group-hover/photo:opacity-100 group-focus-visible/photo:opacity-100 [&_svg]:size-4">
+                  <Maximize2 aria-hidden />
+                </span>
+              </button>
+              {/* Soft backdrop from the photo itself, so any aspect ratio fills the frame. */}
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={photo.url} alt="" aria-hidden className="absolute inset-0 size-full scale-110 object-cover opacity-40 blur-2xl" />
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={photo.url}
+                srcSet={photo.srcSet ?? undefined}
+                sizes="(min-width: 768px) 720px, 100vw"
+                alt={photo.alt || photo.caption || `Photo ${i + 1} of ${count}`}
+                width={photo.width ?? undefined}
+                height={photo.height ?? undefined}
+                loading={i === 0 ? "eager" : "lazy"}
+                draggable={false}
+                className="relative size-full object-contain"
+              />
+            </div>
+          ))}
+        </div>
+
+        {count > 1 && (
+          <>
+            <Chip tone="overlay" className="pointer-events-none absolute right-3 top-3 z-[2] tabular-nums" aria-live="polite">
+              {index + 1}/{count}
+            </Chip>
+            {index > 0 && <CarouselArrow side="left" onClick={() => go(index - 1)} />}
+            {index < count - 1 && <CarouselArrow side="right" onClick={() => go(index + 1)} />}
+            <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-2.5 z-[2] flex justify-center gap-1">
+              {photos.map((p, i) => (
+                <span
+                  key={p.id}
+                  className={cn(
+                    "size-1.5 rounded-full bg-white/55 shadow-press transition-[width,background-color] duration-200",
+                    i === index && "w-3.5 bg-white"
+                  )}
+                />
+              ))}
+            </div>
+          </>
+        )}
       </div>
 
-      {count > 1 && (
-        <>
-          <Chip tone="overlay" className="pointer-events-none absolute right-3 top-3 tabular-nums" aria-live="polite">
-            {index + 1}/{count}
-          </Chip>
-          {index > 0 && <CarouselArrow side="left" onClick={() => go(index - 1)} />}
-          {index < count - 1 && <CarouselArrow side="right" onClick={() => go(index + 1)} />}
-          <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-2.5 flex justify-center gap-1">
-            {photos.map((p, i) => (
-              <span
-                key={p.id}
-                className={cn(
-                  "size-1.5 rounded-full bg-white/55 shadow-press transition-[width,background-color] duration-200",
-                  i === index && "w-3.5 bg-white"
-                )}
-              />
-            ))}
-          </div>
-        </>
+      {hasCaptions && (
+        // Fixed two-line height, so swiping between photos with and without a
+        // caption doesn't make the card jump. The full text is in the viewer.
+        <div className="border-t border-line bg-surface px-3.5 py-2 text-sm leading-snug text-fg-muted">
+          <p className="line-clamp-2 min-h-[2lh] [overflow-wrap:anywhere]">
+            {caption ?? <span className="sr-only">No caption</span>}
+          </p>
+        </div>
+      )}
+
+      {fullScreenAt !== null && (
+        <PhotoLightbox
+          photos={photos}
+          startIndex={fullScreenAt}
+          post={viewer}
+          onClose={(at) => {
+            setFullScreenAt(null);
+            go(at, "instant");
+            // Give keyboard focus back to the photo that was showing.
+            requestAnimationFrame(() =>
+              trackRef.current?.querySelectorAll<HTMLButtonElement>("button[aria-label$='full screen']")[at]?.focus({ preventScroll: true })
+            );
+          }}
+        />
       )}
     </div>
   );
@@ -132,7 +193,7 @@ function CarouselArrow({ side, onClick }: { side: "left" | "right"; onClick: () 
         onClick();
       }}
       className={cn(
-        "absolute top-1/2 -translate-y-1/2 border-transparent bg-surface/90 shadow-float backdrop-blur hover:bg-surface active:-translate-y-1/2",
+        "absolute top-1/2 z-[2] -translate-y-1/2 border-transparent bg-surface/90 shadow-float backdrop-blur hover:bg-surface active:-translate-y-1/2",
         side === "left" ? "left-2.5" : "right-2.5"
       )}
     >
