@@ -7,7 +7,7 @@ import { bump, voteChange, type VoteValue } from "@/lib/services/votes";
 import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
 import type { FeedPostData } from "@/lib/services/types";
 import type { RichTextDoc } from "@/lib/rich-text/schema";
-import { MediaAttachError, attachPostImages, checkPostImages } from "@/lib/services/media";
+import { MediaAttachError, attachPostImages, checkPostImages } from "@/lib/media/post-images";
 
 // ─── Reads ────────────────────────────────────────────────────────────────────
 

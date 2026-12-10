@@ -186,38 +186,7 @@ async function markFailed(id: string, reason: string): Promise<UploadStatus> {
 }
 
 // ─── Using uploads ────────────────────────────────────────────────────────────
-
-/** Thrown inside a transaction to roll it back with a user-facing message. */
-export class MediaAttachError extends Error {}
-
-/**
- * Attaches processed photos to a new post, in the given order. Runs inside
- * the post's transaction; conditional updates make sure an upload is used
- * once even if two posts race for it.
- */
-export async function attachPostImages(tx: Prisma.TransactionClient, userId: string, postId: string, uploadIds: string[]) {
-  const now = new Date();
-  for (const [position, id] of uploadIds.entries()) {
-    const { count } = await tx.media.updateMany({
-      where: { id, userId, purpose: "POST_IMAGE", status: MediaStatus.READY, postId: null, attachedAt: null },
-      data: { postId, position, attachedAt: now },
-    });
-    if (count !== 1) throw new MediaAttachError("A photo is still uploading or is no longer available. Remove it and try again.");
-  }
-}
-
-/** Friendly pre-check before the post transaction starts. */
-export async function checkPostImages(userId: string, uploadIds: string[]): Promise<string | null> {
-  const rows = await prisma.media.findMany({
-    where: { id: { in: uploadIds }, userId, purpose: "POST_IMAGE" },
-    select: { status: true, postId: true, attachedAt: true },
-  });
-  if (rows.length !== uploadIds.length) return "A photo could not be found. Remove it and try again.";
-  if (rows.some((r) => r.status === MediaStatus.FAILED)) return "A photo failed to upload. Remove it and try again.";
-  if (rows.some((r) => r.status !== MediaStatus.READY)) return "Your photos are still uploading. Try again in a moment.";
-  if (rows.some((r) => r.postId || r.attachedAt)) return "A photo is already used in another post.";
-  return null;
-}
+// Attaching photos to posts lives in src/lib/media/post-images.ts.
 
 /**
  * Applies processed uploads as the user's avatar and/or banner. The previous
