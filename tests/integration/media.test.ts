@@ -1,10 +1,20 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import sharp from "sharp";
 import { prisma } from "@/lib/prisma";
-import { applyProfileImages, cleanupMedia, completeUpload, createUpload, getUploadStatuses } from "@/lib/services/media";
+import {
+  applyProfileImages,
+  cleanupMedia,
+  completeUpload,
+  createUpload,
+  getUploadStatuses,
+  purgeDeletedMedia,
+  reconcileMediaStorage,
+} from "@/lib/services/media";
+import { deleteCommunity } from "@/lib/services/moderation";
+import { deleteRenditions } from "@/lib/media/storage";
 import { processMedia } from "@/lib/media/processor";
 import { MAX_IN_FLIGHT_UPLOADS } from "@/lib/media/config";
-import { expectFail, expectOk, makeImageUpload, makeUser } from "./factories";
+import { expectFail, expectOk, makeCommunity, makeImageUpload, makePost, makeUser } from "./factories";
 
 /**
  * The upload pipeline against a real database, with object storage and the
@@ -14,6 +24,8 @@ import { expectFail, expectOk, makeImageUpload, makeUser } from "./factories";
 const store = vi.hoisted(() => ({
   uploads: new Map<string, Buffer>(),
   renditions: new Map<string, { body: Buffer; type: string }>(),
+  /** LastModified for listObjects; objects without one count as just written. */
+  modified: new Map<string, Date>(),
 }));
 
 vi.mock("@/lib/media/storage", () => ({
@@ -28,6 +40,10 @@ vi.mock("@/lib/media/storage", () => ({
   putRendition: vi.fn(async (key: string, body: Buffer, type: string) => void store.renditions.set(key, { body, type })),
   deleteUploads: vi.fn(async (keys: string[]) => keys.forEach((k) => store.uploads.delete(k))),
   deleteRenditions: vi.fn(async (keys: string[]) => keys.forEach((k) => store.renditions.delete(k))),
+  listObjects: vi.fn(async function* (bucket: "upload" | "media") {
+    const keys = [...(bucket === "upload" ? store.uploads : store.renditions).keys()];
+    yield keys.map((key) => ({ key, lastModified: store.modified.get(key) ?? new Date() }));
+  }),
 }));
 
 const enqueue = vi.hoisted(() => vi.fn(async (mediaId: string) => void mediaId));
@@ -36,6 +52,7 @@ vi.mock("@/lib/media/queue", () => ({ enqueueProcessMedia: enqueue }));
 beforeEach(() => {
   store.uploads.clear();
   store.renditions.clear();
+  store.modified.clear();
   Object.assign(process.env, {
     S3_ACCESS_KEY_ID: "test",
     S3_SECRET_ACCESS_KEY: "test",
@@ -212,5 +229,133 @@ describe("cleanupMedia", () => {
     expect(await cleanupMedia()).toBe(2);
     const left = await prisma.media.findMany({ select: { id: true } });
     expect(left.map((m) => m.id).sort()).toEqual([used.id, fresh.id].sort());
+  });
+});
+
+// ─── Storage lifecycle (#103) ─────────────────────────────────────────────────
+
+const queued = async () =>
+  (await prisma.mediaDeletion.findMany({ select: { bucket: true, key: true } }))
+    .map((d) => `${d.bucket}:${d.key}`)
+    .sort();
+
+/** What the trigger should queue for a row made by makeImageUpload. */
+const keysOf = (m: { sourceKey: string; variants: unknown }) =>
+  [
+    `UPLOAD:${m.sourceKey}`,
+    ...Object.values((m.variants ?? {}) as Record<string, { key: string }>).map((v) => `MEDIA:${v.key}`),
+  ].sort();
+
+/** Puts a row's objects in the fake store, as if it had been processed. */
+function storeObjectsOf(m: { sourceKey: string; variants: unknown }) {
+  store.uploads.set(m.sourceKey, Buffer.from("src"));
+  for (const v of Object.values((m.variants ?? {}) as Record<string, { key: string }>)) {
+    store.renditions.set(v.key, { body: Buffer.from("r"), type: "image/webp" });
+  }
+}
+
+describe("MediaDeletion trigger", () => {
+  it("queues every object of a user's media when the account is deleted", async () => {
+    const user = await makeUser();
+    const avatar = await makeImageUpload(user, { purpose: "AVATAR" });
+    const photo = await makeImageUpload(user);
+    const pending = await makeImageUpload(user, { status: "PENDING" });
+    const other = await makeImageUpload(await makeUser());
+
+    await prisma.user.delete({ where: { id: user.id } });
+
+    expect(await queued()).toEqual([...keysOf(avatar), ...keysOf(photo), ...keysOf(pending)].sort());
+    expect(await queued()).not.toEqual(expect.arrayContaining(keysOf(other)));
+  });
+
+  it("queues the media of posts removed by deleting their community", async () => {
+    const owner = await makeUser();
+    const community = await makeCommunity(owner);
+    const post = await makePost(owner, community);
+    const photo = await makeImageUpload(owner);
+    await prisma.media.update({ where: { id: photo.id }, data: { postId: post.id, attachedAt: new Date() } });
+
+    expectOk(await deleteCommunity(owner.id, community.id));
+
+    expect(await prisma.media.findUnique({ where: { id: photo.id } })).toBeNull();
+    expect(await queued()).toEqual(keysOf(photo));
+  });
+
+  it("queues a replaced avatar and the uploads cleanup removes", async () => {
+    const user = await makeUser();
+    const oldAvatar = await makeImageUpload(user, { purpose: "AVATAR" });
+    expectOk(await applyProfileImages(user.id, { avatarId: oldAvatar.id }));
+    expectOk(await applyProfileImages(user.id, { avatarId: (await makeImageUpload(user, { purpose: "AVATAR" })).id }));
+    expect(await queued()).toEqual(keysOf(oldAvatar));
+
+    const abandoned = await makeImageUpload(user, { status: "FAILED" });
+    await prisma.media.update({ where: { id: abandoned.id }, data: { uploadedAt: new Date(0) } });
+    expect(await cleanupMedia()).toBe(1);
+    expect(await queued()).toEqual([...keysOf(oldAvatar), ...keysOf(abandoned)].sort());
+  });
+
+  it("leaves the queue alone when media is only updated", async () => {
+    const user = await makeUser();
+    const photo = await makeImageUpload(user);
+    await prisma.media.update({ where: { id: photo.id }, data: { altText: "a cat" } });
+    expect(await queued()).toEqual([]);
+  });
+});
+
+describe("purgeDeletedMedia", () => {
+  it("deletes queued objects from both buckets and empties the queue", async () => {
+    const user = await makeUser();
+    const gone = await makeImageUpload(user);
+    const kept = await makeImageUpload(user);
+    storeObjectsOf(gone);
+    storeObjectsOf(kept);
+    await prisma.media.delete({ where: { id: gone.id } });
+
+    expect(await purgeDeletedMedia()).toBe(keysOf(gone).length);
+    expect(await queued()).toEqual([]);
+    expect(store.uploads.has(gone.sourceKey)).toBe(false);
+    expect([...store.renditions.keys()].some((k) => k.includes(gone.id))).toBe(false);
+    expect(store.uploads.has(kept.sourceKey)).toBe(true);
+    expect([...store.renditions.keys()].filter((k) => k.includes(kept.id))).toHaveLength(3);
+  });
+
+  it("keeps the queue when storage fails, so the next run retries", async () => {
+    const user = await makeUser();
+    const gone = await makeImageUpload(user);
+    await prisma.media.delete({ where: { id: gone.id } });
+    vi.mocked(deleteRenditions).mockRejectedValueOnce(new Error("store down"));
+
+    await expect(purgeDeletedMedia()).rejects.toThrow("store down");
+    expect(await queued()).toEqual(keysOf(gone));
+    expect(await purgeDeletedMedia()).toBe(keysOf(gone).length);
+    expect(await queued()).toEqual([]);
+  });
+});
+
+describe("reconcileMediaStorage", () => {
+  it("deletes old objects with no Media row and nothing else", async () => {
+    const user = await makeUser();
+    const live = await makeImageUpload(user);
+    const orphan = await makeImageUpload(user);
+    const youngOrphan = await makeImageUpload(user);
+    for (const m of [live, orphan, youngOrphan]) storeObjectsOf(m);
+    store.renditions.set("unrelated/readme.txt", { body: Buffer.from("x"), type: "text/plain" });
+
+    const old = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000);
+    for (const key of [...store.uploads.keys(), ...store.renditions.keys()]) {
+      if (!key.includes(youngOrphan.id)) store.modified.set(key, old);
+    }
+    // Bypass the trigger's queue, as a crash or manual edit would.
+    await prisma.media.deleteMany({ where: { id: { in: [orphan.id, youngOrphan.id] } } });
+    await prisma.mediaDeletion.deleteMany();
+
+    const result = await reconcileMediaStorage();
+
+    expect(result.deleted).toBe(4);
+    const left = [...store.uploads.keys(), ...store.renditions.keys()];
+    expect(left.some((k) => k.includes(orphan.id))).toBe(false);
+    expect(left.filter((k) => k.includes(live.id))).toHaveLength(4);
+    expect(left.filter((k) => k.includes(youngOrphan.id))).toHaveLength(4);
+    expect(left).toContain("unrelated/readme.txt");
   });
 });
