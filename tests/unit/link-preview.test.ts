@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { checkFetchUrl, isPublicAddress } from "@/lib/media/safe-fetch";
 import { cleanText, decodeHtml, parseLinkMetadata } from "@/lib/media/link-metadata";
 import { CreatePostSchema } from "@/lib/validations/post";
-import { draftToFormData } from "@/lib/post-draft";
+import { draftToFormData, editToFormData, postMediaToDraft, type PostDraft } from "@/lib/post-draft";
 
 describe("isPublicAddress", () => {
   it.each([
@@ -139,5 +139,40 @@ describe("link embed input", () => {
       );
     expect(fd()).toEqual({ kind: "link", url: "https://example.com", preview: true });
     expect(fd(true)).toMatchObject({ preview: false });
+  });
+});
+
+describe("editing a post's media", () => {
+  const photos = postMediaToDraft({
+    kind: "photos",
+    photos: [
+      { id: "m1", url: "https://media.test/1.webp", alt: null, caption: "First", width: 1, height: 1 },
+      { id: "m2", url: "https://media.test/2.webp", alt: null, caption: null, width: 1, height: 1 },
+    ],
+  });
+  const draft = (media: PostDraft["media"]): PostDraft => ({ title: "T", content: null, bodyLength: 0, media });
+  const sent = (media: PostDraft["media"], initial = photos) => editToFormData(draft(media), initial).get("media");
+
+  it("turns posted photos into ready draft items", () => {
+    expect(photos).toMatchObject({
+      kind: "photos",
+      photos: [
+        { id: "m1", file: null, caption: "First", upload: { status: "ready", mediaId: "m1" } },
+        { id: "m2", caption: "", upload: { status: "ready", mediaId: "m2" } },
+      ],
+    });
+  });
+
+  it("sends media only when it changed, and null when it was removed", () => {
+    if (photos?.kind !== "photos") throw new Error("expected photos");
+    expect(sent(photos)).toBeNull(); // unchanged: not sent
+    const reordered = { kind: "photos" as const, photos: [photos.photos[1], photos.photos[0]] };
+    expect(JSON.parse(sent(reordered) as string)).toEqual({ kind: "photos", uploadIds: ["m2", "m1"], captions: ["", "First"] });
+    expect(sent(null)).toBe("null");
+
+    const link = postMediaToDraft({ kind: "link", url: "https://example.com/", preview: null });
+    expect(sent(link, link)).toBeNull();
+    expect(JSON.parse(sent({ kind: "link", url: "example.org" }, link) as string)).toMatchObject({ url: "https://example.org" });
+    expect(sent(link, null)).not.toBeNull();
   });
 });

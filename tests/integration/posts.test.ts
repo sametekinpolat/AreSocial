@@ -239,7 +239,7 @@ describe("rich text and media", () => {
     expect(await prisma.post.count()).toBe(1);
   });
 
-  it("edits the document, keeps the media and clears an emptied body", async () => {
+  it("edits the document, keeps the media when none is sent, and records the edit", async () => {
     const owner = await makeUser();
     const community = await makeCommunity(owner);
     const { postId } = expectOk(
@@ -259,6 +259,92 @@ describe("rich text and media", () => {
       content: null,
       linkUrl: "https://example.org",
     });
+    expect(await prisma.postEditHistory.findMany({ where: { postId } })).toEqual([
+      expect.objectContaining({ previousTitle: "Run", previousLinkUrl: "https://example.org" }),
+    ]);
+  });
+});
+
+describe("editing a post's media", () => {
+  async function photoPost() {
+    const owner = await makeUser();
+    const community = await makeCommunity(owner);
+    const [a, b, c] = [await makeImageUpload(owner), await makeImageUpload(owner), await makeImageUpload(owner)];
+    const { postId } = expectOk(
+      await createPost(owner.id, {
+        title: "Pics",
+        media: { kind: "photos", uploadIds: [a.id, b.id, c.id], captions: ["Kite", "Hill", "Street sign with my address"] },
+        communityId: community.id,
+      })
+    );
+    return { owner, community, postId, a, b, c };
+  }
+  const photosOf = (postId: string) =>
+    prisma.media.findMany({ where: { postId }, orderBy: { position: "asc" }, select: { id: true, position: true, caption: true } });
+
+  it("reorders, recaptions, adds and removes photos; removed ones are kept as evidence", async () => {
+    const { owner, postId, a, b, c } = await photoPost();
+    const added = await makeImageUpload(owner);
+
+    expectOk(
+      await updatePost(owner.id, postId, {
+        title: "Pics",
+        media: { kind: "photos", uploadIds: [b.id, added.id, a.id], captions: ["Hill at dusk", "New one", ""] },
+      })
+    );
+
+    expect(await photosOf(postId)).toEqual([
+      { id: b.id, position: 0, caption: "Hill at dusk" },
+      { id: added.id, position: 1, caption: "New one" },
+      { id: a.id, position: 2, caption: null },
+    ]);
+    expect(await prisma.media.findUnique({ where: { id: c.id } })).toBeNull();
+    expect(await prisma.mediaEvidence.findUniqueOrThrow({ where: { id: c.id } })).toMatchObject({
+      postId,
+      caption: "Street sign with my address",
+    });
+  });
+
+  it("switches between photos, a link and no media", async () => {
+    const { owner, postId, a, b, c } = await photoPost();
+
+    expectOk(await updatePost(owner.id, postId, { title: "Pics", media: { kind: "link", url: "example.org/route", preview: false } }));
+    expect(await prisma.post.findUniqueOrThrow({ where: { id: postId } })).toMatchObject({
+      linkUrl: "https://example.org/route",
+      linkPreviewId: null,
+    });
+    expect(await photosOf(postId)).toEqual([]);
+    expect(await prisma.mediaEvidence.count({ where: { id: { in: [a.id, b.id, c.id] } } })).toBe(3);
+
+    expectOk(await updatePost(owner.id, postId, { title: "Pics", media: { kind: "link", url: "https://example.org/fixed" } }));
+    const fixed = await prisma.post.findUniqueOrThrow({ where: { id: postId }, include: { linkPreview: true } });
+    expect(fixed.linkPreview?.url).toBe("https://example.org/fixed");
+
+    expectOk(await updatePost(owner.id, postId, { title: "Pics", media: "null" }));
+    expect(await prisma.post.findUniqueOrThrow({ where: { id: postId } })).toMatchObject({ linkUrl: null, linkPreviewId: null });
+    expect((await prisma.postEditHistory.findMany({ where: { postId }, orderBy: { changedAt: "asc" } })).map((h) => h.previousLinkUrl)).toEqual([
+      null,
+      "https://example.org/route",
+      "https://example.org/fixed",
+    ]);
+  });
+
+  it("refuses uploads that aren't the author's or are in use, and media changes on removed posts", async () => {
+    const { owner, community, postId, a } = await photoPost();
+    const stranger = await makeUser();
+    const theirs = await makeImageUpload(stranger);
+    expectFail(await updatePost(owner.id, postId, { title: "Pics", media: { kind: "photos", uploadIds: [a.id, theirs.id] } }), "INVALID");
+
+    const other = expectOk(
+      await createPost(owner.id, { title: "Other", media: { kind: "photos", uploadIds: [(await makeImageUpload(owner)).id] }, communityId: community.id })
+    );
+    const usedElsewhere = (await photosOf(other.postId))[0].id;
+    expectFail(await updatePost(owner.id, postId, { title: "Pics", media: { kind: "photos", uploadIds: [usedElsewhere] } }), "INVALID");
+    expect((await photosOf(postId)).length).toBe(3); // nothing changed
+
+    await prisma.post.update({ where: { id: postId }, data: { status: "REMOVED" } });
+    expectFail(await updatePost(owner.id, postId, { title: "Pics", media: "null" }), "FORBIDDEN");
+    expect((await photosOf(postId)).length).toBe(3);
   });
 });
 
