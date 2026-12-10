@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { prisma } from "@/lib/prisma";
-import { MediaStatus, MediaType, Prisma } from "@/generated/prisma/client";
+import { MediaBucket, MediaStatus, MediaType, Prisma } from "@/generated/prisma/client";
 import { checkRateLimit, uploadRateLimit } from "@/lib/rate-limit";
 import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
 import {
@@ -13,8 +13,8 @@ import {
   type MediaPurpose,
 } from "@/lib/validations/media";
 import { MAX_IN_FLIGHT_UPLOADS, MEDIA_RETENTION, MediaNotConfiguredError, isMediaConfigured } from "@/lib/media/config";
-import { displayUrl, sourceKey, variantKeys } from "@/lib/media/keys";
-import { deleteRenditions, deleteUploads, headUpload, presignUpload } from "@/lib/media/storage";
+import { displayUrl, mediaIdOfKey, sourceKey } from "@/lib/media/keys";
+import { deleteRenditions, deleteUploads, headUpload, listObjects, presignUpload } from "@/lib/media/storage";
 import { enqueueProcessMedia } from "@/lib/media/queue";
 
 /**
@@ -190,8 +190,8 @@ async function markFailed(id: string, reason: string): Promise<UploadStatus> {
 
 /**
  * Applies processed uploads as the user's avatar and/or banner. The previous
- * images this pipeline created are deleted; OAuth avatars (external URLs)
- * are simply replaced.
+ * images this pipeline created are deleted (their objects through the
+ * MediaDeletion outbox); OAuth avatars (external URLs) are simply replaced.
  */
 export async function applyProfileImages(
   userId: string,
@@ -226,31 +226,30 @@ export async function applyProfileImages(
 
     const purposes = wanted.map((w) => w.purpose);
     const now = new Date();
-    const [user, replaced] = await prisma.$transaction(async (tx) => {
-      // Older images of the same kind, to delete once the new ones are live.
-      const old = await tx.media.findMany({
-        where: { userId, purpose: { in: purposes }, attachedAt: { not: null }, id: { notIn: wanted.map((w) => w.id) } },
-        select: { id: true, variants: true },
-      });
+    const user = await prisma.$transaction(async (tx) => {
       await tx.media.updateMany({ where: { id: { in: wanted.map((w) => w.id) } }, data: { attachedAt: now } });
-      await tx.media.deleteMany({ where: { id: { in: old.map((o) => o.id) } } });
-      const updated = await tx.user.update({
+      // Older images of the same kind. The trigger queues their objects.
+      await tx.media.deleteMany({
+        where: { userId, purpose: { in: purposes }, attachedAt: { not: null }, id: { notIn: wanted.map((w) => w.id) } },
+      });
+      return tx.user.update({
         where: { id: userId },
         data: { ...(image !== undefined && { image }), ...(bannerImageUrl !== undefined && { bannerImageUrl }) },
         select: { image: true, bannerImageUrl: true },
       });
-      return [updated, old] as const;
     });
-
-    // Storage isn't transactional: a failed delete only leaves an orphan.
-    await deleteRenditions(replaced.flatMap((o) => variantKeys(o.variants))).catch((error) =>
-      console.error("applyProfileImages: deleting old renditions failed", error)
-    );
     return ok("Profile images updated.", user);
   });
 }
 
-// ─── Cleanup (run by the worker on a schedule) ───────────────────────────────
+// ─── Storage lifecycle (run by the worker on a schedule) ─────────────────────
+//
+// Objects are never deleted next to a row delete. Deleting a Media row, by
+// any path (cleanup below, a replaced avatar, or a cascade from a deleted
+// user, post, comment or community), makes a database trigger queue its
+// keys in MediaDeletion inside the same transaction. purgeDeletedMedia then
+// deletes those objects; reconcileMediaStorage catches anything that still
+// slips through (a crash between a write and its row update, manual edits).
 
 const CLEANUP_BATCH = 500;
 
@@ -269,14 +268,71 @@ export async function cleanupMedia(now = new Date()): Promise<number> {
         { status: MediaStatus.READY, attachedAt: null, uploadedAt: { lt: before(MEDIA_RETENTION.unattachedMs) } },
       ],
     },
-    select: { id: true, sourceKey: true, variants: true },
+    select: { id: true },
     take: CLEANUP_BATCH,
   });
   if (!stale.length) return 0;
+  const { count } = await prisma.media.deleteMany({ where: { id: { in: stale.map((m) => m.id) } } });
+  return count;
+}
 
-  // Objects first: if this fails, the rows stay and the next run retries.
-  await deleteUploads(stale.map((m) => m.sourceKey).filter(Boolean));
-  await deleteRenditions(stale.flatMap((m) => variantKeys(m.variants)));
-  await prisma.media.deleteMany({ where: { id: { in: stale.map((m) => m.id) } } });
-  return stale.length;
+const PURGE_BATCH = 1000;
+const PURGE_MAX_BATCHES = 20;
+
+/**
+ * Deletes the objects queued in MediaDeletion, oldest first. A key is only
+ * dropped from the queue after the store confirmed the delete, so a storage
+ * outage just makes the next run retry. Deleting a missing key succeeds.
+ */
+export async function purgeDeletedMedia(): Promise<number> {
+  let purged = 0;
+  for (let i = 0; i < PURGE_MAX_BATCHES; i++) {
+    const batch = await prisma.mediaDeletion.findMany({
+      orderBy: { id: "asc" },
+      take: PURGE_BATCH,
+      select: { id: true, bucket: true, key: true },
+    });
+    if (!batch.length) break;
+    await deleteUploads(batch.filter((d) => d.bucket === MediaBucket.UPLOAD).map((d) => d.key));
+    await deleteRenditions(batch.filter((d) => d.bucket === MediaBucket.MEDIA).map((d) => d.key));
+    await prisma.mediaDeletion.deleteMany({ where: { id: { in: batch.map((d) => d.id) } } });
+    purged += batch.length;
+    if (batch.length < PURGE_BATCH) break;
+  }
+  return purged;
+}
+
+/**
+ * Finds objects in both buckets whose Media row no longer exists and deletes
+ * them. Only keys in the layout of src/lib/media/keys.ts are considered, and
+ * only once older than MEDIA_RETENTION.orphanGraceMs. Runs daily; it lists
+ * whole buckets, so see docs/media/README.md before buckets get very large.
+ */
+export async function reconcileMediaStorage(now = new Date()): Promise<{ scanned: number; deleted: number }> {
+  const cutoff = now.getTime() - MEDIA_RETENTION.orphanGraceMs;
+  let scanned = 0;
+  let deleted = 0;
+
+  for (const bucket of ["upload", "media"] as const) {
+    for await (const page of listObjects(bucket)) {
+      scanned += page.length;
+      const candidates = page.flatMap((o) => {
+        const mediaId = mediaIdOfKey(bucket, o.key);
+        const oldEnough = o.lastModified !== null && o.lastModified.getTime() < cutoff;
+        return mediaId && oldEnough ? [{ key: o.key, mediaId }] : [];
+      });
+      if (!candidates.length) continue;
+
+      const ids = [...new Set(candidates.map((c) => c.mediaId))];
+      const known = await prisma.media.findMany({ where: { id: { in: ids } }, select: { id: true } });
+      const alive = new Set(known.map((m) => m.id));
+      const orphans = candidates.filter((c) => !alive.has(c.mediaId)).map((c) => c.key);
+      if (!orphans.length) continue;
+
+      await (bucket === "upload" ? deleteUploads(orphans) : deleteRenditions(orphans));
+      deleted += orphans.length;
+    }
+  }
+  if (deleted) console.warn(`reconcileMediaStorage: deleted ${deleted} orphaned objects`);
+  return { scanned, deleted };
 }

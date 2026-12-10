@@ -86,4 +86,9 @@ export const MEDIA_RETENTION = {
   failedMs: 60 * 60 * 1000,
   /** Processed but never attached to a post or applied to a profile. */
   unattachedMs: 24 * 60 * 60 * 1000,
+  /**
+   * Bucket objects with no Media row are only deleted once they are this
+   * old, so an upload or a rendition being written right now is never hit.
+   */
+  orphanGraceMs: 24 * 60 * 60 * 1000,
 } as const;

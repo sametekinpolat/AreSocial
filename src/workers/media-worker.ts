@@ -12,7 +12,7 @@ import sharp from "sharp";
 import { UnrecoverableError, Worker, type Job } from "bullmq";
 import { MEDIA_QUEUE, mediaQueue, redisConnection, type ProcessMediaJob } from "@/lib/media/queue";
 import { failMedia, processMedia } from "@/lib/media/processor";
-import { cleanupMedia } from "@/lib/services/media";
+import { cleanupMedia, purgeDeletedMedia, reconcileMediaStorage } from "@/lib/services/media";
 import { getMediaConfig } from "@/lib/media/config";
 import { isScannerEnabled } from "@/lib/media/clamav";
 import { prisma } from "@/lib/prisma";
@@ -37,6 +37,10 @@ const worker = new Worker(
       }
       case "cleanup":
         return { removed: await cleanupMedia() };
+      case "purge":
+        return { purged: await purgeDeletedMedia() };
+      case "reconcile":
+        return reconcileMediaStorage();
       default:
         throw new UnrecoverableError(`Unknown media job: ${job.name}`);
     }
@@ -55,8 +59,13 @@ worker.on("failed", async (job, error) => {
 
 worker.on("error", (error) => console.error("media worker error", error));
 
-// Hourly cleanup. A job scheduler is idempotent, so every worker can upsert it.
-await mediaQueue().upsertJobScheduler("media-cleanup", { every: 60 * 60 * 1000 }, { name: "cleanup" });
+// Job schedulers are idempotent, so every worker can upsert them.
+const HOUR = 60 * 60 * 1000;
+await mediaQueue().upsertJobScheduler("media-cleanup", { every: HOUR }, { name: "cleanup" });
+// Deletes the objects of deleted Media rows (the MediaDeletion outbox).
+await mediaQueue().upsertJobScheduler("media-purge", { every: 5 * 60 * 1000 }, { name: "purge" });
+// Safety net for objects whose row is gone without an outbox entry.
+await mediaQueue().upsertJobScheduler("media-reconcile", { every: 24 * HOUR }, { name: "reconcile" });
 
 console.log(
   `media worker ready: concurrency ${concurrency}, antivirus ${isScannerEnabled() ? "on" : "off"}`

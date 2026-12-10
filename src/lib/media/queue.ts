@@ -9,7 +9,7 @@ import { Queue, type ConnectionOptions } from "bullmq";
 export const MEDIA_QUEUE = "media";
 
 export type ProcessMediaJob = { mediaId: string };
-export type MediaJobName = "process" | "cleanup";
+export type MediaJobName = "process" | "cleanup" | "purge" | "reconcile";
 
 export function redisConnection(): ConnectionOptions {
   return {

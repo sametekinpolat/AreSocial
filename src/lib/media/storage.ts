@@ -2,6 +2,7 @@ import {
   DeleteObjectsCommand,
   GetObjectCommand,
   HeadObjectCommand,
+  ListObjectsV2Command,
   NoSuchKey,
   NotFound,
   PutObjectCommand,
@@ -145,6 +146,26 @@ export async function deleteUploads(keys: string[]) {
 
 export async function deleteRenditions(keys: string[]) {
   if (keys.length) await deleteKeys(clients().config.mediaBucket, keys);
+}
+
+export type StoredObject = { key: string; lastModified: Date | null };
+
+/**
+ * Every object in a bucket, a page (up to 1000) at a time. Only the
+ * reconciliation job lists; the media bucket is never listable publicly.
+ */
+export async function* listObjects(bucket: "upload" | "media"): AsyncGenerator<StoredObject[]> {
+  const { config, s3 } = clients();
+  const Bucket = bucket === "upload" ? config.uploadBucket : config.mediaBucket;
+  let ContinuationToken: string | undefined;
+  do {
+    const page = await s3.send(new ListObjectsV2Command({ Bucket, ContinuationToken }));
+    const objects = (page.Contents ?? []).flatMap((o) =>
+      o.Key ? [{ key: o.Key, lastModified: o.LastModified ?? null }] : []
+    );
+    if (objects.length) yield objects;
+    ContinuationToken = page.IsTruncated ? page.NextContinuationToken : undefined;
+  } while (ContinuationToken);
 }
 
 function isNotFoundStatus(error: unknown): boolean {

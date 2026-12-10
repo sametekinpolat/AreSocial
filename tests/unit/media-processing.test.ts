@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import sharp from "sharp";
 import { MediaRejectedError, processImage } from "@/lib/media/process-image";
 import { checkMediaFile, describeTypes, MEDIA_RULES } from "@/lib/validations/media";
-import { displayVariant, renditionKey, sourceKey, srcSet } from "@/lib/media/keys";
+import { displayVariant, mediaIdOfKey, renditionKey, sourceKey, srcSet } from "@/lib/media/keys";
 
 const solid = (width: number, height: number) =>
   sharp({ create: { width, height, channels: 3, background: { r: 10, g: 120, b: 200 } } });
@@ -140,5 +140,24 @@ describe("media rules and keys", () => {
 
     process.env.MEDIA_PUBLIC_BASE_URL = "https://media.test/";
     expect(srcSet(variants)).toBe("https://media.test/posts/m/sm.webp 640w, https://media.test/posts/m/lg.webp 2048w");
+  });
+});
+
+describe("mediaIdOfKey", () => {
+  const id = "0b0c8f8e-4c1a-4a43-9d7e-1f2a3b4c5d6e";
+  const user = "11111111-2222-4333-8444-555555555555";
+
+  it("reads the media id from keys this app makes", () => {
+    expect(mediaIdOfKey("upload", sourceKey(user, id))).toBe(id);
+    expect(mediaIdOfKey("media", renditionKey("POST_IMAGE", id, "md", "webp"))).toBe(id);
+    expect(mediaIdOfKey("media", renditionKey("AVATAR", id, "sm", "webp"))).toBe(id);
+  });
+
+  it("ignores keys it didn't make", () => {
+    expect(mediaIdOfKey("media", "readme.txt")).toBeNull();
+    expect(mediaIdOfKey("media", `other/${id}/md.webp`)).toBeNull();
+    expect(mediaIdOfKey("media", `posts/not-a-uuid/md.webp`)).toBeNull();
+    expect(mediaIdOfKey("upload", `uploads/${user}/${id}/extra`)).toBeNull();
+    expect(mediaIdOfKey("upload", `posts/${id}/md.webp`)).toBeNull();
   });
 });
