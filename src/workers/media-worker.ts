@@ -6,11 +6,12 @@
  * Redis and the S3 store. Each copy processes MEDIA_WORKER_CONCURRENCY jobs
  * at once. In production run it in its own container: no inbound network,
  * a non-root user, and CPU/memory limits, since it is the one process that
- * parses untrusted files.
+ * parses untrusted files and fetches user-given links (link previews).
  */
 import sharp from "sharp";
 import { UnrecoverableError, Worker, type Job } from "bullmq";
-import { MEDIA_QUEUE, mediaQueue, redisConnection, type ProcessMediaJob } from "@/lib/media/queue";
+import { MEDIA_QUEUE, mediaQueue, redisConnection, type LinkPreviewJob, type ProcessMediaJob } from "@/lib/media/queue";
+import { failLinkPreview, fetchLinkPreview } from "@/lib/media/link-preview-fetcher";
 import { failMedia, processMedia } from "@/lib/media/processor";
 import {
   archiveEvidence,
@@ -42,6 +43,8 @@ const worker = new Worker(
         const { mediaId } = job.data as ProcessMediaJob;
         return processMedia(mediaId);
       }
+      case "link-preview":
+        return fetchLinkPreview((job.data as LinkPreviewJob).previewId);
       case "cleanup":
         return { removed: await cleanupMedia() };
       case "relocate":
@@ -66,6 +69,9 @@ worker.on("failed", async (job, error) => {
   const outOfRetries = job.attemptsMade >= (job.opts.attempts ?? 1);
   if (job.name === "process" && outOfRetries) {
     await failMedia((job.data as ProcessMediaJob).mediaId, "Processing failed. Please try again.").catch(() => {});
+  }
+  if (job.name === "link-preview" && outOfRetries) {
+    await failLinkPreview((job.data as LinkPreviewJob).previewId).catch(() => {});
   }
 });
 

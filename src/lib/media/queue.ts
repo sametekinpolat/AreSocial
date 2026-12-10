@@ -9,7 +9,8 @@ import { Queue, type ConnectionOptions } from "bullmq";
 export const MEDIA_QUEUE = "media";
 
 export type ProcessMediaJob = { mediaId: string };
-export type MediaJobName = "process" | "cleanup" | "relocate" | "purge" | "expire" | "reconcile";
+export type LinkPreviewJob = { previewId: string };
+export type MediaJobName = "process" | "link-preview" | "cleanup" | "relocate" | "purge" | "expire" | "reconcile";
 
 export function redisConnection(): ConnectionOptions {
   return {
@@ -38,6 +39,11 @@ export function mediaQueue(): Queue {
 /** Queues processing; the job id is the media id, so a retried "complete" never queues twice. */
 export async function enqueueProcessMedia(mediaId: string) {
   await mediaQueue().add("process", { mediaId } satisfies ProcessMediaJob, { jobId: `process-${mediaId}` });
+}
+
+/** Fetches a link preview (#104). Callers claim the row first, so one fetch runs at a time. */
+export async function enqueueLinkPreview(previewId: string) {
+  await mediaQueue().add("link-preview", { previewId } satisfies LinkPreviewJob, { attempts: 2 });
 }
 
 /**

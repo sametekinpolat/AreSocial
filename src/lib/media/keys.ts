@@ -1,4 +1,4 @@
-import { MEDIA_RULES, type MediaPurpose, type RenditionSpec } from "@/lib/validations/media";
+import { MEDIA_RULES, type MediaPurpose, type MediaRule, type RenditionSpec } from "@/lib/validations/media";
 import { publicMediaUrl } from "@/lib/media/config";
 
 /**
@@ -16,6 +16,14 @@ const PUBLIC_DIR: Record<MediaPurpose, string> = {
 /** Private quarantine object the browser uploads to. */
 export function sourceKey(userId: string, mediaId: string): string {
   return `uploads/${userId}/${mediaId}`;
+}
+
+/**
+ * Link preview image (#104). Versioned, so a refreshed preview gets a new
+ * URL instead of a cached old one. Not a media id: reconciliation skips it.
+ */
+export function linkPreviewKey(previewId: string, version: string, name: RenditionSpec["name"], ext: string): string {
+  return `links/${previewId}/${version}/${name}.${ext}`;
 }
 
 /** Public rendition. No user id in public URLs. */
@@ -53,9 +61,10 @@ export function variantKeys(value: unknown): string[] {
   return Object.values(parseVariants(value)).flatMap((v) => (v?.key ? [v.key] : []));
 }
 
-export function displayVariant(purpose: MediaPurpose, value: unknown): MediaVariant | null {
+export function displayVariant(purpose: MediaPurpose | MediaRule, value: unknown): MediaVariant | null {
   const variants = parseVariants(value);
-  const order = [MEDIA_RULES[purpose].display, "lg", "md", "sm"] as const;
+  const rule = typeof purpose === "string" ? MEDIA_RULES[purpose] : purpose;
+  const order = [rule.display, "lg", "md", "sm"] as const;
   for (const name of order) if (variants[name]) return variants[name]!;
   return null;
 }
