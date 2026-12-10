@@ -61,8 +61,24 @@ there use the card's own vote state, so both stay in step. Guests are
 sent to the sign-in prompt after the viewer closes.
 
 `Media.altText` is still in the schema but unused by the composer (the
-removal-evidence trigger from #103 copies it). Captions are not yet copied
-into `MediaEvidence`; add that when the evidence screen is built.
+removal-evidence trigger from #103 copies it, along with the caption).
+
+**Editing a post's media.** The edit form uses the same media editor,
+starting from the post's current media (its photos count as uploaded). It
+sends `media` only when it changed, so a text-only edit never touches
+photos or a preview the author removed; `null` removes the media.
+`updatePost` then (in one transaction):
+
+- keeps the photos still listed (new order and captions), attaches new
+  uploads like `createPost` does, and **deletes** the photos left out. The
+  deletion trigger turns each into `MediaEvidence` (with its caption) and
+  `archiveEvidence` moves its files to the vault, so a removed photo stays
+  traceable exactly like a deleted post's;
+- sets or clears the link and its preview;
+- records the previous title, body and link in `PostEditHistory`.
+
+Posts removed by moderators can't have their media changed. Videos aren't
+editable yet (#101).
 | Bucket setup | `scripts/media-setup.ts` |
 
 ## Running it locally
