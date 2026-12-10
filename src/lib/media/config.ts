@@ -1,0 +1,89 @@
+/**
+ * Media storage settings, read from the environment (see .env.example).
+ * Shared by the web app and the media worker; never imported by client code.
+ *
+ * Two buckets on any S3-compatible store (AWS S3, Cloudflare R2, a
+ * self-hosted server in Docker):
+ *  - S3_UPLOAD_BUCKET: private quarantine. Browsers upload here through
+ *    short-lived presigned URLs; nothing in it is ever served.
+ *  - S3_MEDIA_BUCKET: processed renditions only, read publicly through
+ *    MEDIA_PUBLIC_BASE_URL (ideally a CDN on its own cookieless domain).
+ */
+
+export type MediaStorageConfig = {
+  endpoint: string | undefined;
+  /** Endpoint browsers use for presigned uploads, when it differs from `endpoint`. */
+  publicEndpoint: string | undefined;
+  region: string;
+  accessKeyId: string;
+  secretAccessKey: string;
+  forcePathStyle: boolean;
+  uploadBucket: string;
+  mediaBucket: string;
+  publicBaseUrl: string;
+};
+
+export class MediaNotConfiguredError extends Error {
+  constructor(missing: string[]) {
+    super(`Media storage is not configured. Missing: ${missing.join(", ")}`);
+    this.name = "MediaNotConfiguredError";
+  }
+}
+
+const REQUIRED = [
+  "S3_ACCESS_KEY_ID",
+  "S3_SECRET_ACCESS_KEY",
+  "S3_UPLOAD_BUCKET",
+  "S3_MEDIA_BUCKET",
+  "MEDIA_PUBLIC_BASE_URL",
+] as const;
+
+function env(name: string): string | undefined {
+  const value = process.env[name]?.trim();
+  return value ? value : undefined;
+}
+
+export function isMediaConfigured(): boolean {
+  return REQUIRED.every((name) => env(name));
+}
+
+/** Throws MediaNotConfiguredError when a required variable is missing. */
+export function getMediaConfig(): MediaStorageConfig {
+  const missing = REQUIRED.filter((name) => !env(name));
+  if (missing.length) throw new MediaNotConfiguredError(missing);
+  return {
+    endpoint: env("S3_ENDPOINT"),
+    publicEndpoint: env("S3_PUBLIC_ENDPOINT"),
+    region: env("S3_REGION") ?? "us-east-1",
+    accessKeyId: env("S3_ACCESS_KEY_ID")!,
+    secretAccessKey: env("S3_SECRET_ACCESS_KEY")!,
+    forcePathStyle: env("S3_FORCE_PATH_STYLE") !== "false",
+    uploadBucket: env("S3_UPLOAD_BUCKET")!,
+    mediaBucket: env("S3_MEDIA_BUCKET")!,
+    publicBaseUrl: env("MEDIA_PUBLIC_BASE_URL")!.replace(/\/+$/, ""),
+  };
+}
+
+/** Public URL of a rendition, or `null` when media isn't configured. */
+export function publicMediaUrl(key: string): string | null {
+  const base = env("MEDIA_PUBLIC_BASE_URL");
+  return base ? `${base.replace(/\/+$/, "")}/${key}` : null;
+}
+
+/** How long a presigned upload URL stays valid. */
+export const UPLOAD_URL_TTL_SECONDS = 5 * 60;
+
+/** Unfinished uploads a user may have at once (PENDING + PROCESSING). */
+export const MAX_IN_FLIGHT_UPLOADS = 30;
+
+/** Cleanup windows (see services/media.ts cleanupMedia). */
+export const MEDIA_RETENTION = {
+  /** Ticket issued but never completed. */
+  pendingMs: 60 * 60 * 1000,
+  /** Stuck in processing (worker crashed past its retries). */
+  processingMs: 2 * 60 * 60 * 1000,
+  /** Failed rows are kept briefly so the client can read the reason. */
+  failedMs: 60 * 60 * 1000,
+  /** Processed but never attached to a post or applied to a profile. */
+  unattachedMs: 24 * 60 * 60 * 1000,
+} as const;
