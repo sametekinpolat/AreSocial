@@ -148,16 +148,16 @@ describe("mediaIdOfKey", () => {
   const user = "11111111-2222-4333-8444-555555555555";
 
   it("reads the media id from keys this app makes", () => {
-    expect(mediaIdOfKey("upload", sourceKey(user, id))).toBe(id);
-    expect(mediaIdOfKey("media", renditionKey("POST_IMAGE", id, "md", "webp"))).toBe(id);
-    expect(mediaIdOfKey("media", renditionKey("AVATAR", id, "sm", "webp"))).toBe(id);
+    expect(mediaIdOfKey("UPLOAD", sourceKey(user, id))).toBe(id);
+    expect(mediaIdOfKey("MEDIA", renditionKey("POST_IMAGE", id, "md", "webp"))).toBe(id);
+    expect(mediaIdOfKey("MEDIA", renditionKey("AVATAR", id, "sm", "webp"))).toBe(id);
   });
 
   it("ignores keys it didn't make", () => {
-    expect(mediaIdOfKey("media", "readme.txt")).toBeNull();
-    expect(mediaIdOfKey("media", `other/${id}/md.webp`)).toBeNull();
-    expect(mediaIdOfKey("media", `posts/not-a-uuid/md.webp`)).toBeNull();
-    expect(mediaIdOfKey("upload", `uploads/${user}/${id}/extra`)).toBeNull();
-    expect(mediaIdOfKey("upload", `posts/${id}/md.webp`)).toBeNull();
+    expect(mediaIdOfKey("MEDIA", "readme.txt")).toBeNull();
+    expect(mediaIdOfKey("MEDIA", `other/${id}/md.webp`)).toBeNull();
+    expect(mediaIdOfKey("MEDIA", `posts/not-a-uuid/md.webp`)).toBeNull();
+    expect(mediaIdOfKey("UPLOAD", `uploads/${user}/${id}/extra`)).toBeNull();
+    expect(mediaIdOfKey("UPLOAD", `posts/${id}/md.webp`)).toBeNull();
   });
 });

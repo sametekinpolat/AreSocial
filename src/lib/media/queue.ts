@@ -9,7 +9,7 @@ import { Queue, type ConnectionOptions } from "bullmq";
 export const MEDIA_QUEUE = "media";
 
 export type ProcessMediaJob = { mediaId: string };
-export type MediaJobName = "process" | "cleanup" | "purge" | "reconcile";
+export type MediaJobName = "process" | "cleanup" | "relocate" | "purge" | "expire" | "reconcile";
 
 export function redisConnection(): ConnectionOptions {
   return {
@@ -38,4 +38,12 @@ export function mediaQueue(): Queue {
 /** Queues processing; the job id is the media id, so a retried "complete" never queues twice. */
 export async function enqueueProcessMedia(mediaId: string) {
   await mediaQueue().add("process", { mediaId } satisfies ProcessMediaJob, { jobId: `process-${mediaId}` });
+}
+
+/**
+ * Asks a worker to move renditions whose access changed right away, instead
+ * of waiting for the next scheduled sweep. Concurrent runs are harmless.
+ */
+export async function enqueueRelocateMedia() {
+  await mediaQueue().add("relocate", {});
 }

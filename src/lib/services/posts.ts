@@ -8,6 +8,7 @@ import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/res
 import type { FeedPostData } from "@/lib/services/types";
 import type { RichTextDoc } from "@/lib/rich-text/schema";
 import { MediaAttachError, attachPostImages, checkPostImages } from "@/lib/media/post-images";
+import { requestMediaRelocation, restrictMedia } from "@/lib/media/access";
 
 // ─── Reads ────────────────────────────────────────────────────────────────────
 
@@ -219,10 +220,12 @@ export async function deletePost(userId: string, postId: string): Promise<Servic
   if (denied) return denied;
 
   return guard("deletePost", "Something went wrong while deleting the post.", async () => {
-    await prisma.post.update({
-      where: { id: postId },
-      data: { isDeleted: true, status: PostStatus.REMOVED },
+    // The author's own deletion: only global moderators may still see the photos.
+    const hidden = await prisma.$transaction(async (tx) => {
+      await tx.post.update({ where: { id: postId }, data: { isDeleted: true, status: PostStatus.REMOVED } });
+      return restrictMedia(tx, { postId }, "ADMINS");
     });
+    requestMediaRelocation(hidden);
     return ok("Post deleted.");
   });
 }

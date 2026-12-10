@@ -30,16 +30,16 @@ const PUBLIC_DIRS = new Set(Object.values(PUBLIC_DIR));
  * The media id an object key belongs to, or `null` for a key this module
  * didn't make (those are never touched by reconciliation).
  */
-export function mediaIdOfKey(bucket: "upload" | "media", key: string): string | null {
+export function mediaIdOfKey(bucket: "UPLOAD" | "MEDIA" | "VAULT", key: string): string | null {
   const parts = key.split("/");
   const id =
-    bucket === "upload"
+    bucket === "UPLOAD"
       ? parts.length === 3 && parts[0] === "uploads" && UUID.test(parts[1]) ? parts[2] : null
       : parts.length === 3 && PUBLIC_DIRS.has(parts[0]) ? parts[1] : null;
   return id && UUID.test(id) ? id.toLowerCase() : null;
 }
 
-/** Stored in Media.variants. */
+/** Stored in Media.variants. Vault copies keep the same keys. */
 export type MediaVariant = { key: string; width: number; height: number; bytes: number; mime: string };
 export type MediaVariants = Partial<Record<RenditionSpec["name"], MediaVariant>>;
 
@@ -49,6 +49,10 @@ export function parseVariants(value: unknown): MediaVariants {
 }
 
 /** Main URL of a processed upload (see MediaRule.display), with fallbacks. */
+export function variantKeys(value: unknown): string[] {
+  return Object.values(parseVariants(value)).flatMap((v) => (v?.key ? [v.key] : []));
+}
+
 export function displayVariant(purpose: MediaPurpose, value: unknown): MediaVariant | null {
   const variants = parseVariants(value);
   const order = [MEDIA_RULES[purpose].display, "lg", "md", "sm"] as const;

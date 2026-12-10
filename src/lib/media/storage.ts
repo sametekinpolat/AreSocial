@@ -1,4 +1,5 @@
 import {
+  CopyObjectCommand,
   DeleteObjectsCommand,
   GetObjectCommand,
   HeadObjectCommand,
@@ -9,7 +10,7 @@ import {
   S3Client,
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
-import { getMediaConfig, UPLOAD_URL_TTL_SECONDS, type MediaStorageConfig } from "@/lib/media/config";
+import { getMediaConfig, PRIVATE_URL_TTL_SECONDS, UPLOAD_URL_TTL_SECONDS, type MediaStorageConfig } from "@/lib/media/config";
 
 /**
  * Thin wrapper over the S3 API. Works with AWS S3 and S3-compatible stores;
@@ -17,6 +18,13 @@ import { getMediaConfig, UPLOAD_URL_TTL_SECONDS, type MediaStorageConfig } from 
  */
 
 type Clients = { config: MediaStorageConfig; s3: S3Client; presigner: S3Client };
+
+/** The three buckets, by the names Media.location and MediaDeletion use. */
+export type BucketKind = "UPLOAD" | "MEDIA" | "VAULT";
+
+function bucketName(config: MediaStorageConfig, kind: BucketKind): string {
+  return kind === "UPLOAD" ? config.uploadBucket : kind === "MEDIA" ? config.mediaBucket : config.vaultBucket;
+}
 
 const globalForMedia = globalThis as unknown as { mediaStorage?: Clients };
 
@@ -126,8 +134,11 @@ export async function putRendition(key: string, body: Buffer, contentType: strin
   );
 }
 
-async function deleteKeys(bucket: string, keys: string[]) {
-  const { s3 } = clients();
+/** Deletes objects; missing keys are not an error. */
+export async function deleteObjects(kind: BucketKind, keys: string[]) {
+  if (!keys.length) return;
+  const { config, s3 } = clients();
+  const bucket = bucketName(config, kind);
   // DeleteObjects takes at most 1000 keys.
   for (let i = 0; i < keys.length; i += 1000) {
     const batch = keys.slice(i, i + 1000);
@@ -141,22 +152,66 @@ async function deleteKeys(bucket: string, keys: string[]) {
 }
 
 export async function deleteUploads(keys: string[]) {
-  if (keys.length) await deleteKeys(clients().config.uploadBucket, keys);
+  await deleteObjects("UPLOAD", keys);
 }
 
 export async function deleteRenditions(keys: string[]) {
-  if (keys.length) await deleteKeys(clients().config.mediaBucket, keys);
+  await deleteObjects("MEDIA", keys);
+}
+
+/**
+ * Moves objects between buckets (server-side copy, then delete). Safe to
+ * repeat after a crash: a key already gone from `from` but present in `to`
+ * counts as moved. A key in neither is skipped and returned.
+ */
+export async function moveObjects(keys: string[], from: BucketKind, to: BucketKind): Promise<string[]> {
+  const { config, s3 } = clients();
+  const source = bucketName(config, from);
+  const target = bucketName(config, to);
+  const missing: string[] = [];
+  for (const key of keys) {
+    try {
+      await s3.send(new CopyObjectCommand({ Bucket: target, Key: key, CopySource: `${source}/${encodeURI(key)}` }));
+    } catch (error) {
+      if (!(error instanceof NoSuchKey || isNotFoundStatus(error))) throw error;
+      if (!(await objectExists(target, key))) missing.push(key);
+    }
+  }
+  await deleteObjects(from, keys);
+  return missing;
+}
+
+async function objectExists(bucket: string, key: string): Promise<boolean> {
+  const { s3 } = clients();
+  try {
+    await s3.send(new HeadObjectCommand({ Bucket: bucket, Key: key }));
+    return true;
+  } catch (error) {
+    if (error instanceof NotFound || error instanceof NoSuchKey || isNotFoundStatus(error)) return false;
+    throw error;
+  }
+}
+
+/**
+ * A short-lived GET URL for a private object (hidden media, evidence).
+ * Only issued after the caller checked the viewer may see it.
+ */
+export async function presignGet(kind: BucketKind, key: string): Promise<string> {
+  const { config, presigner } = clients();
+  return getSignedUrl(presigner, new GetObjectCommand({ Bucket: bucketName(config, kind), Key: key }), {
+    expiresIn: PRIVATE_URL_TTL_SECONDS,
+  });
 }
 
 export type StoredObject = { key: string; lastModified: Date | null };
 
 /**
  * Every object in a bucket, a page (up to 1000) at a time. Only the
- * reconciliation job lists; the media bucket is never listable publicly.
+ * reconciliation job lists; no bucket is listable publicly.
  */
-export async function* listObjects(bucket: "upload" | "media"): AsyncGenerator<StoredObject[]> {
+export async function* listObjects(kind: BucketKind): AsyncGenerator<StoredObject[]> {
   const { config, s3 } = clients();
-  const Bucket = bucket === "upload" ? config.uploadBucket : config.mediaBucket;
+  const Bucket = bucketName(config, kind);
   let ContinuationToken: string | undefined;
   do {
     const page = await s3.send(new ListObjectsV2Command({ Bucket, ContinuationToken }));

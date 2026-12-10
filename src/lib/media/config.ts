@@ -2,12 +2,15 @@
  * Media storage settings, read from the environment (see .env.example).
  * Shared by the web app and the media worker; never imported by client code.
  *
- * Two buckets on any S3-compatible store (AWS S3, Cloudflare R2, a
+ * Three buckets on any S3-compatible store (AWS S3, Cloudflare R2, a
  * self-hosted server in Docker):
  *  - S3_UPLOAD_BUCKET: private quarantine. Browsers upload here through
  *    short-lived presigned URLs; nothing in it is ever served.
  *  - S3_MEDIA_BUCKET: processed renditions only, read publicly through
  *    MEDIA_PUBLIC_BASE_URL (ideally a CDN on its own cookieless domain).
+ *  - S3_VAULT_BUCKET: private. Renditions of removed posts and evidence
+ *    copies of deleted media; read only through short-lived signed URLs
+ *    after a permission check.
  */
 
 export type MediaStorageConfig = {
@@ -20,6 +23,7 @@ export type MediaStorageConfig = {
   forcePathStyle: boolean;
   uploadBucket: string;
   mediaBucket: string;
+  vaultBucket: string;
   publicBaseUrl: string;
 };
 
@@ -35,6 +39,7 @@ const REQUIRED = [
   "S3_SECRET_ACCESS_KEY",
   "S3_UPLOAD_BUCKET",
   "S3_MEDIA_BUCKET",
+  "S3_VAULT_BUCKET",
   "MEDIA_PUBLIC_BASE_URL",
 ] as const;
 
@@ -60,6 +65,7 @@ export function getMediaConfig(): MediaStorageConfig {
     forcePathStyle: env("S3_FORCE_PATH_STYLE") !== "false",
     uploadBucket: env("S3_UPLOAD_BUCKET")!,
     mediaBucket: env("S3_MEDIA_BUCKET")!,
+    vaultBucket: env("S3_VAULT_BUCKET")!,
     publicBaseUrl: env("MEDIA_PUBLIC_BASE_URL")!.replace(/\/+$/, ""),
   };
 }
@@ -68,6 +74,20 @@ export function getMediaConfig(): MediaStorageConfig {
 export function publicMediaUrl(key: string): string | null {
   const base = env("MEDIA_PUBLIC_BASE_URL");
   return base ? `${base.replace(/\/+$/, "")}/${key}` : null;
+}
+
+/** How long a signed URL for hidden media (moderators, evidence) stays valid. */
+export const PRIVATE_URL_TTL_SECONDS = 5 * 60;
+
+/**
+ * How long evidence of deleted media, and the record of who a deleted
+ * account was, is kept: MEDIA_EVIDENCE_RETENTION_DAYS, 10 years by default.
+ * Read on every expiry run, so changing it applies to existing evidence.
+ * Items on legal hold never expire. To be confirmed with legal counsel.
+ */
+export function evidenceRetentionDays(): number {
+  const days = Number(env("MEDIA_EVIDENCE_RETENTION_DAYS"));
+  return Number.isFinite(days) && days > 0 ? days : 3650;
 }
 
 /** How long a presigned upload URL stays valid. */

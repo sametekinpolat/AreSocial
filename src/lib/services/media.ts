@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
+import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { MediaBucket, MediaStatus, MediaType, Prisma } from "@/generated/prisma/client";
+import { MediaAccess, MediaBucket, MediaStatus, MediaType, Prisma } from "@/generated/prisma/client";
 import { checkRateLimit, uploadRateLimit } from "@/lib/rate-limit";
 import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
 import {
@@ -12,9 +13,25 @@ import {
   isPurposeEnabled,
   type MediaPurpose,
 } from "@/lib/validations/media";
-import { MAX_IN_FLIGHT_UPLOADS, MEDIA_RETENTION, MediaNotConfiguredError, isMediaConfigured } from "@/lib/media/config";
-import { displayUrl, mediaIdOfKey, sourceKey } from "@/lib/media/keys";
-import { deleteRenditions, deleteUploads, headUpload, listObjects, presignUpload } from "@/lib/media/storage";
+import {
+  MAX_IN_FLIGHT_UPLOADS,
+  MEDIA_RETENTION,
+  MediaNotConfiguredError,
+  evidenceRetentionDays,
+  isMediaConfigured,
+} from "@/lib/media/config";
+import { displayUrl, displayVariant, mediaIdOfKey, sourceKey, variantKeys } from "@/lib/media/keys";
+import {
+  deleteObjects,
+  deleteUploads,
+  headUpload,
+  listObjects,
+  moveObjects,
+  presignGet,
+  presignUpload,
+  type BucketKind,
+} from "@/lib/media/storage";
+import { getModerationContext } from "@/lib/moderation/permissions";
 import { enqueueProcessMedia } from "@/lib/media/queue";
 
 /**
@@ -242,14 +259,194 @@ export async function applyProfileImages(
   });
 }
 
+// ─── Seeing hidden media ──────────────────────────────────────────────────────
+
+export type HiddenMediaItem = {
+  id: string;
+  /** Short-lived signed URL (see PRIVATE_URL_TTL_SECONDS). */
+  url: string;
+  width: number;
+  height: number;
+  alt: string | null;
+  access: MediaAccess;
+};
+
+/** May this viewer see media at this access level? */
+function canSee(access: MediaAccess, ctx: { canManagePosts: boolean; isGlobalModerator: boolean }): boolean {
+  if (access === MediaAccess.ADMINS) return ctx.isGlobalModerator;
+  return ctx.canManagePosts;
+}
+
+/**
+ * The photos of a removed or deleted post, for its moderators. Community
+ * moderators with post permissions see MODERATORS media; ADMINS media
+ * (author-deleted, or removed by a global moderator) is counted but only
+ * shown to global moderators. Anyone else gets "not found".
+ */
+export async function getRemovedPostMedia(
+  userId: string,
+  postId: string
+): Promise<ServiceResult<{ items: HiddenMediaItem[]; withheld: number }>> {
+  if (!z.uuid().safeParse(postId).success) return fail("NOT_FOUND", "Post not found.");
+  const post = await prisma.post.findUnique({ where: { id: postId }, select: { communityId: true } });
+  if (!post) return fail("NOT_FOUND", "Post not found.");
+  const ctx = await getModerationContext(userId, post.communityId);
+  if (!ctx.canManagePosts) return fail("NOT_FOUND", "Post not found.");
+
+  return guard("getRemovedPostMedia", "Photos could not be loaded.", async () => {
+    const media = await prisma.media.findMany({
+      where: { postId, status: MediaStatus.READY },
+      orderBy: { position: "asc" },
+      select: { id: true, purpose: true, variants: true, altText: true, access: true, location: true },
+    });
+    const visible = media.filter((m) => canSee(m.access, ctx));
+    const items = await Promise.all(
+      visible.flatMap((m) => {
+        const variant = displayVariant(m.purpose as MediaPurpose, m.variants);
+        if (!variant) return [];
+        return [
+          presignGet(m.location as BucketKind, variant.key).then((url) => ({
+            id: m.id,
+            url,
+            width: variant.width,
+            height: variant.height,
+            alt: m.altText,
+            access: m.access,
+          })),
+        ];
+      })
+    );
+    return ok("Photos loaded.", { items, withheld: media.length - visible.length });
+  });
+}
+
+// ─── Evidence (global moderators only) ───────────────────────────────────────
+
+export type EvidenceRecord = {
+  id: string;
+  purpose: string;
+  postId: string | null;
+  commentId: string | null;
+  uploader: { id: string; username: string | null; email: string | null; deleted: boolean };
+  sha256: string | null;
+  accessAtDeletion: MediaAccess;
+  uploadedAt: Date;
+  deletedAt: Date;
+  /** When it will be erased; `null` while on legal hold. */
+  expiresAt: Date | null;
+  legalHold: boolean;
+  legalHoldReason: string | null;
+  /** Signed URL of the display rendition, once it is in the vault. */
+  url: string | null;
+};
+
+const EvidenceQuerySchema = z
+  .object({
+    userId: z.uuid().optional(),
+    postId: z.uuid().optional(),
+    sha256: z.string().regex(/^[0-9a-f]{64}$/).optional(),
+  })
+  .refine((q) => q.userId || q.postId || q.sha256, "Give a user, a post or a file hash.");
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+async function isGlobalModerator(userId: string): Promise<boolean> {
+  return (await prisma.globalModerator.count({ where: { userId } })) > 0;
+}
+
+/**
+ * Deleted media kept as evidence, looked up by uploader, post or file hash.
+ * Global moderators only; everyone else gets "not found".
+ */
+export async function findMediaEvidence(userId: string, query: unknown): Promise<ServiceResult<EvidenceRecord[]>> {
+  if (!(await isGlobalModerator(userId))) return fail("NOT_FOUND", "Not found.");
+  const parsed = EvidenceQuerySchema.safeParse(query);
+  if (!parsed.success) return invalid(parsed.error, "Search is not valid.");
+
+  return guard("findMediaEvidence", "Evidence could not be loaded.", async () => {
+    const rows = await prisma.mediaEvidence.findMany({ where: parsed.data, orderBy: { deletedAt: "desc" }, take: 100 });
+    const ids = [...new Set(rows.map((r) => r.userId))];
+    const [live, deleted] = await Promise.all([
+      prisma.user.findMany({ where: { id: { in: ids } }, select: { id: true, username: true, email: true } }),
+      prisma.deletedAccount.findMany({ where: { id: { in: ids } }, select: { id: true, username: true, email: true } }),
+    ]);
+    const retentionMs = evidenceRetentionDays() * DAY_MS;
+    const records = await Promise.all(
+      rows.map(async (r): Promise<EvidenceRecord> => {
+        const user = live.find((u) => u.id === r.userId);
+        const gone = deleted.find((u) => u.id === r.userId);
+        const variant = displayVariant(r.purpose as MediaPurpose, r.variants);
+        return {
+          id: r.id,
+          purpose: r.purpose,
+          postId: r.postId,
+          commentId: r.commentId,
+          uploader: {
+            id: r.userId,
+            username: user?.username ?? gone?.username ?? null,
+            email: user?.email ?? gone?.email ?? null,
+            deleted: !user,
+          },
+          sha256: r.sha256,
+          accessAtDeletion: r.access,
+          uploadedAt: r.uploadedAt,
+          deletedAt: r.deletedAt,
+          expiresAt: r.legalHold ? null : new Date(r.deletedAt.getTime() + retentionMs),
+          legalHold: r.legalHold,
+          legalHoldReason: r.legalHoldReason,
+          url: variant && r.archivedAt ? await presignGet("VAULT", variant.key) : null,
+        };
+      })
+    );
+    return ok("Evidence loaded.", records);
+  });
+}
+
+const LegalHoldSchema = z.object({
+  evidenceId: z.uuid(),
+  hold: z.boolean(),
+  reason: z.string().trim().max(500).optional(),
+});
+
+/**
+ * Puts evidence (and the deleted account it came from, if any) on legal
+ * hold so it is never erased, or releases it. Global moderators only.
+ */
+export async function setEvidenceLegalHold(userId: string, input: unknown): Promise<ServiceResult> {
+  if (!(await isGlobalModerator(userId))) return fail("NOT_FOUND", "Not found.");
+  const parsed = LegalHoldSchema.safeParse(input);
+  if (!parsed.success) return invalid(parsed.error, "Legal hold is not valid.");
+  const { evidenceId, hold, reason } = parsed.data;
+  if (hold && !reason) return fail("INVALID", "Give a reason for the legal hold.");
+
+  const evidence = await prisma.mediaEvidence.findUnique({ where: { id: evidenceId }, select: { userId: true } });
+  if (!evidence) return fail("NOT_FOUND", "Evidence not found.");
+
+  return guard("setEvidenceLegalHold", "Legal hold could not be changed.", async () => {
+    await prisma.mediaEvidence.update({
+      where: { id: evidenceId },
+      data: { legalHold: hold, legalHoldReason: hold ? reason : null },
+    });
+    return ok(hold ? "Evidence is on legal hold." : "Legal hold released.");
+  });
+}
+
 // ─── Storage lifecycle (run by the worker on a schedule) ─────────────────────
 //
 // Objects are never deleted next to a row delete. Deleting a Media row, by
 // any path (cleanup below, a replaced avatar, or a cascade from a deleted
-// user, post, comment or community), makes a database trigger queue its
-// keys in MediaDeletion inside the same transaction. purgeDeletedMedia then
-// deletes those objects; reconcileMediaStorage catches anything that still
-// slips through (a crash between a write and its row update, manual edits).
+// user, post, comment or community), fires a database trigger in the same
+// transaction:
+//
+//   - never put to use  → its keys go to the MediaDeletion outbox, and
+//                         purgeDeletedMedia deletes the objects;
+//   - put to use        → a MediaEvidence row; archiveEvidence moves its
+//                         renditions into the vault, and expireEvidence
+//                         erases them once the retention period ends.
+//
+// Separately, relocateMedia keeps renditions in the bucket their access level
+// asks for, and reconcileMediaStorage catches anything that still slips
+// through (a crash between a write and its row update, manual edits).
 
 const CLEANUP_BATCH = 500;
 
@@ -276,6 +473,86 @@ export async function cleanupMedia(now = new Date()): Promise<number> {
   return count;
 }
 
+const MOVE_BATCH = 100;
+
+/**
+ * Moves renditions so they sit where their access level says: PUBLIC in the
+ * public media bucket, anything else in the private vault. Runs every
+ * minute and right after a removal (requestMediaRelocation).
+ */
+export async function relocateMedia(): Promise<number> {
+  const rows = await prisma.media.findMany({
+    where: {
+      status: MediaStatus.READY,
+      OR: [
+        { access: MediaAccess.PUBLIC, location: MediaBucket.VAULT },
+        { access: { not: MediaAccess.PUBLIC }, location: MediaBucket.MEDIA },
+      ],
+    },
+    select: { id: true, variants: true, access: true, location: true },
+    take: MOVE_BATCH,
+  });
+  for (const m of rows) {
+    const to = m.access === MediaAccess.PUBLIC ? MediaBucket.MEDIA : MediaBucket.VAULT;
+    const missing = await moveObjects(variantKeys(m.variants), m.location as BucketKind, to);
+    if (missing.length) console.warn(`relocateMedia: ${m.id} is missing ${missing.join(", ")}`);
+    // Conditional: if access flipped back meanwhile, the next run moves it again.
+    await prisma.media.updateMany({ where: { id: m.id, location: m.location }, data: { location: to } });
+  }
+  return rows.length;
+}
+
+/** Moves the renditions of newly deleted, used media into the vault. */
+export async function archiveEvidence(): Promise<number> {
+  const rows = await prisma.mediaEvidence.findMany({
+    where: { archivedAt: null },
+    orderBy: { deletedAt: "asc" },
+    select: { id: true, variants: true, location: true },
+    take: MOVE_BATCH,
+  });
+  for (const e of rows) {
+    if (e.location !== MediaBucket.VAULT) {
+      const missing = await moveObjects(variantKeys(e.variants), e.location as BucketKind, MediaBucket.VAULT);
+      if (missing.length) console.warn(`archiveEvidence: ${e.id} is missing ${missing.join(", ")}`);
+    }
+    await prisma.mediaEvidence.update({
+      where: { id: e.id },
+      data: { location: MediaBucket.VAULT, archivedAt: new Date() },
+    });
+  }
+  return rows.length;
+}
+
+/**
+ * Erases evidence, and the deleted accounts it pointed at, once older than
+ * the retention period and not on legal hold. Evidence objects go through
+ * the MediaDeletion outbox, in the same transaction as the row.
+ */
+export async function expireEvidence(now = new Date()): Promise<{ evidence: number; accounts: number }> {
+  const cutoff = new Date(now.getTime() - evidenceRetentionDays() * DAY_MS);
+  const expired = await prisma.mediaEvidence.findMany({
+    where: { deletedAt: { lt: cutoff }, legalHold: false, archivedAt: { not: null } },
+    select: { id: true, variants: true },
+    take: CLEANUP_BATCH,
+  });
+  if (expired.length) {
+    await prisma.$transaction([
+      prisma.mediaDeletion.createMany({
+        data: expired.flatMap((e) => variantKeys(e.variants).map((key) => ({ bucket: MediaBucket.VAULT, key }))),
+        skipDuplicates: true,
+      }),
+      prisma.mediaEvidence.deleteMany({ where: { id: { in: expired.map((e) => e.id) } } }),
+    ]);
+  }
+
+  // An account record stays while any evidence from it is kept.
+  const stillNeeded = await prisma.mediaEvidence.findMany({ distinct: ["userId"], select: { userId: true } });
+  const { count: accounts } = await prisma.deletedAccount.deleteMany({
+    where: { deletedAt: { lt: cutoff }, legalHold: false, id: { notIn: stillNeeded.map((e) => e.userId) } },
+  });
+  return { evidence: expired.length, accounts };
+}
+
 const PURGE_BATCH = 1000;
 const PURGE_MAX_BATCHES = 20;
 
@@ -293,8 +570,9 @@ export async function purgeDeletedMedia(): Promise<number> {
       select: { id: true, bucket: true, key: true },
     });
     if (!batch.length) break;
-    await deleteUploads(batch.filter((d) => d.bucket === MediaBucket.UPLOAD).map((d) => d.key));
-    await deleteRenditions(batch.filter((d) => d.bucket === MediaBucket.MEDIA).map((d) => d.key));
+    for (const kind of [MediaBucket.UPLOAD, MediaBucket.MEDIA, MediaBucket.VAULT] as const) {
+      await deleteObjects(kind, batch.filter((d) => d.bucket === kind).map((d) => d.key));
+    }
     await prisma.mediaDeletion.deleteMany({ where: { id: { in: batch.map((d) => d.id) } } });
     purged += batch.length;
     if (batch.length < PURGE_BATCH) break;
@@ -303,17 +581,19 @@ export async function purgeDeletedMedia(): Promise<number> {
 }
 
 /**
- * Finds objects in both buckets whose Media row no longer exists and deletes
- * them. Only keys in the layout of src/lib/media/keys.ts are considered, and
- * only once older than MEDIA_RETENTION.orphanGraceMs. Runs daily; it lists
- * whole buckets, so see docs/media/README.md before buckets get very large.
+ * Finds objects whose owner no longer exists and deletes them: uploads and
+ * public renditions with no Media row, vault objects with neither a Media
+ * nor a MediaEvidence row. Only keys in the layout of src/lib/media/keys.ts
+ * are considered, and only once older than MEDIA_RETENTION.orphanGraceMs.
+ * Runs daily; it lists whole buckets, so see docs/media/README.md before
+ * buckets get very large.
  */
 export async function reconcileMediaStorage(now = new Date()): Promise<{ scanned: number; deleted: number }> {
   const cutoff = now.getTime() - MEDIA_RETENTION.orphanGraceMs;
   let scanned = 0;
   let deleted = 0;
 
-  for (const bucket of ["upload", "media"] as const) {
+  for (const bucket of [MediaBucket.UPLOAD, MediaBucket.MEDIA, MediaBucket.VAULT] as const) {
     for await (const page of listObjects(bucket)) {
       scanned += page.length;
       const candidates = page.flatMap((o) => {
@@ -324,12 +604,21 @@ export async function reconcileMediaStorage(now = new Date()): Promise<{ scanned
       if (!candidates.length) continue;
 
       const ids = [...new Set(candidates.map((c) => c.mediaId))];
-      const known = await prisma.media.findMany({ where: { id: { in: ids } }, select: { id: true } });
-      const alive = new Set(known.map((m) => m.id));
+      const [rows, evidence] = await Promise.all([
+        prisma.media.findMany({ where: { id: { in: ids } }, select: { id: true } }),
+        // Evidence not yet archived still has its files in the media bucket.
+        bucket === MediaBucket.UPLOAD
+          ? []
+          : prisma.mediaEvidence.findMany({
+              where: { id: { in: ids }, ...(bucket === MediaBucket.MEDIA && { archivedAt: null }) },
+              select: { id: true },
+            }),
+      ]);
+      const alive = new Set([...rows, ...evidence].map((m) => m.id));
       const orphans = candidates.filter((c) => !alive.has(c.mediaId)).map((c) => c.key);
       if (!orphans.length) continue;
 
-      await (bucket === "upload" ? deleteUploads(orphans) : deleteRenditions(orphans));
+      await deleteObjects(bucket, orphans);
       deleted += orphans.length;
     }
   }
