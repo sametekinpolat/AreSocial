@@ -83,3 +83,42 @@ export async function makeComment(
 
 /** Timestamps relative to now, as ISO strings. */
 export const hoursFromNow = (h: number) => new Date(Date.now() + h * 3_600_000).toISOString();
+
+/**
+ * An image upload as the media worker leaves it (READY by default), with
+ * renditions under the real key layout. No storage is touched.
+ */
+export async function makeImageUpload(
+  owner: { id: string },
+  { purpose = "POST_IMAGE", status = "READY" }: { purpose?: "POST_IMAGE" | "AVATAR" | "BANNER"; status?: "PENDING" | "PROCESSING" | "READY" | "FAILED" } = {}
+) {
+  const id = crypto.randomUUID();
+  const dir = { POST_IMAGE: "posts", AVATAR: "avatars", BANNER: "banners" }[purpose];
+  const variant = (name: string, width: number, height: number) => ({
+    key: `${dir}/${id}/${name}.webp`,
+    width,
+    height,
+    bytes: 1000,
+    mime: "image/webp",
+  });
+  return prisma.media.create({
+    data: {
+      id,
+      userId: owner.id,
+      purpose,
+      type: "IMAGE",
+      status,
+      sourceKey: `uploads/${owner.id}/${id}`,
+      declaredMime: "image/jpeg",
+      declaredSize: 1000,
+      ...(status === "READY" && {
+        width: 2048,
+        height: 1536,
+        detectedMime: "image/jpeg",
+        variants: { sm: variant("sm", 640, 480), md: variant("md", 1280, 960), lg: variant("lg", 2048, 1536) },
+        storedBytes: 3000,
+        processedAt: new Date(),
+      }),
+    },
+  });
+}

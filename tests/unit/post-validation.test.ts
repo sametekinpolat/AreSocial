@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { CreatePostSchema, POST_LIMITS, UpdatePostSchema } from "@/lib/validations/post";
 import { MEDIA_LIMITS } from "@/lib/validations/media";
+import { moveById } from "@/hooks/use-sortable";
 import { EMPTY_DRAFT, draftProblem, draftToFormData, isDraftEmpty, type PostDraft } from "@/lib/post-draft";
 
 const content = {
@@ -58,12 +59,30 @@ describe("CreatePostSchema", () => {
     expect(CreatePostSchema.safeParse({ title: "Hello", media: { kind: "video", uploadId: "nope" } }).success).toBe(false);
     expect(CreatePostSchema.safeParse({ title: "Hello", media: { kind: "gif" } }).success).toBe(false);
   });
+
+  it("takes one optional caption per photo, trimmed and capped at 180", () => {
+    const ids = [uuid(1), uuid(2)];
+    const parse = (captions: unknown) => CreatePostSchema.safeParse({ title: "Hello", media: { kind: "photos", uploadIds: ids, captions } });
+    const ok = parse(["  A dog on a beach ", ""]);
+    expect(ok.success && ok.data.media).toEqual({ kind: "photos", uploadIds: ids, captions: ["A dog on a beach", ""] });
+    expect(parse(undefined).success).toBe(true);
+    expect(MEDIA_LIMITS.captionMax).toBe(180);
+    expect(parse(["x".repeat(180), ""]).success).toBe(true);
+    expect(firstMessage(parse(["only one"]))).toBe("Captions don't match the photos.");
+    expect(firstMessage(parse(["x".repeat(181), ""]))).toMatch(/at most 180/);
+  });
 });
 
 describe("UpdatePostSchema", () => {
-  it("ignores media and clears an emptied body", () => {
-    const r = UpdatePostSchema.safeParse({ title: "Edited", media: { kind: "link", url: "https://x.y" } });
-    expect(r.success && r.data).toEqual({ title: "Edited", content: null, body: "" });
+  it("leaves media alone unless it is sent, and takes null to remove it", () => {
+    const parse = (media?: unknown) => UpdatePostSchema.safeParse({ title: "Edited", ...(media === undefined ? {} : { media }) });
+    const untouched = parse();
+    expect(untouched.success && untouched.data).toEqual({ title: "Edited", content: null, body: "", media: undefined });
+    const removed = parse("null");
+    expect(removed.success && removed.data.media).toBeNull();
+    const link = parse(JSON.stringify({ kind: "link", url: "x.y" }));
+    expect(link.success && link.data.media).toEqual({ kind: "link", url: "https://x.y" });
+    expect(parse({ kind: "photos", uploadIds: [] }).success).toBe(false);
   });
 });
 
@@ -87,13 +106,47 @@ describe("post drafts", () => {
     );
     expect(fd.get("title")).toBe("Hi there");
     expect(JSON.parse(String(fd.get("content")))).toEqual(content);
-    expect(JSON.parse(String(fd.get("media")))).toEqual({ kind: "link", url: "https://example.com" });
+    expect(JSON.parse(String(fd.get("media")))).toEqual({ kind: "link", url: "https://example.com", preview: true });
     expect(fd.get("communityId")).toBe("c1");
     expect(fd.has("skipped")).toBe(false);
+  });
+
+  it("sends photos in their current order with their captions", () => {
+    const photo = (id: string, mediaId: string, caption?: string) => ({
+      id,
+      name: id,
+      file: null,
+      previewUrl: `/${id}`,
+      upload: { status: "ready" as const, mediaId, url: null },
+      caption,
+    });
+    const fd = draftToFormData(draft({ media: { kind: "photos", photos: [photo("b", "m2", " Second "), photo("a", "m1")] } }));
+    expect(JSON.parse(String(fd.get("media")))).toEqual({ kind: "photos", uploadIds: ["m2", "m1"], captions: ["Second", ""] });
+  });
+
+  it("asks to retry or remove failed photos, and checks caption length", () => {
+    const failed = { id: "1", name: "a", file: new File(["x"], "a.jpg"), previewUrl: "/a", upload: { status: "failed" as const, error: "x" } };
+    expect(draftProblem(draft({ media: { kind: "photos", photos: [failed] } }), { uploads: true })).toMatch(/Retry or remove/);
+    const long = { id: "1", name: "a", file: null, previewUrl: "/a", caption: "x".repeat(MEDIA_LIMITS.captionMax + 1) };
+    expect(draftProblem(draft({ media: { kind: "photos", photos: [long] } }), { uploads: true })).toMatch(/caption/);
   });
 
   it("knows an untouched draft", () => {
     expect(isDraftEmpty(EMPTY_DRAFT)).toBe(true);
     expect(isDraftEmpty({ ...EMPTY_DRAFT, media: { kind: "link", url: "" } })).toBe(false);
+  });
+});
+
+describe("moveById", () => {
+  const list = ["a", "b", "c", "d"].map((id) => ({ id }));
+  const ids = (l: { id: string }[]) => l.map((x) => x.id).join("");
+
+  it("moves an item to a new index without touching the original", () => {
+    expect(ids(moveById(list, "a", 2))).toBe("bcad");
+    expect(ids(moveById(list, "d", 0))).toBe("dabc");
+    expect(ids(moveById(list, "b", 99))).toBe("acdb");
+    expect(ids(moveById(list, "c", -5))).toBe("cabd");
+    expect(ids(moveById(list, "zz", 0))).toBe("abcd");
+    expect(ids(list)).toBe("abcd");
   });
 });

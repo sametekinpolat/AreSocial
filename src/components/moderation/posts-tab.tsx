@@ -3,7 +3,7 @@
 import { toast } from "@/components/ui/toast";
 import Link from "next/link";
 import { useState, useTransition } from "react";
-import { FileText, Pin, PinOff, Trash2 } from "lucide-react";
+import { FileText, Images, Pin, PinOff, Trash2 } from "lucide-react";
 import { pinPostAction, removePostAction } from "@/actions/moderation";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
@@ -15,6 +15,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { displayName, formatShortDate } from "@/lib/format";
 import { NoPermission, UserAvatar } from "./mod-ui";
 import { RemovalForm } from "./removal-form";
+import { HiddenPhotos } from "./hidden-photos";
 
 type Post = {
   id: string;
@@ -24,6 +25,7 @@ type Post = {
   isDeleted: boolean;
   createdAt: Date;
   user: { username: string | null; email: string | null };
+  mediaCount: number;
 };
 
 type PostsTabProps = {
@@ -42,6 +44,7 @@ export function PostsTab({ communityId, communityName, posts: initial, canManage
   const [filter, setFilter] = useState<Filter>("all");
   const [message, setMessage] = useState<ActionMessage>(null);
   const [removingId, setRemovingId] = useState<string | null>(null);
+  const [viewingId, setViewingId] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
 
   if (!canManagePosts) return <NoPermission what="posts" />;
@@ -127,10 +130,23 @@ export function PostsTab({ communityId, communityName, posts: initial, canManage
                         Remove
                       </Button>
                     </>
+                  ) : removed && post.mediaCount > 0 ? (
+                    <Button
+                      size="sm"
+                      variant="soft"
+                      aria-expanded={viewingId === post.id}
+                      onClick={() => setViewingId(viewingId === post.id ? null : post.id)}
+                      className="max-sm:flex-1"
+                    >
+                      <Images />
+                      {viewingId === post.id ? "Hide photos" : "View photos"}
+                    </Button>
                   ) : null
                 }
                 footer={
-                  removingId === post.id ? (
+                  viewingId === post.id ? (
+                    <HiddenPhotos postId={post.id} />
+                  ) : removingId === post.id ? (
                     <RemovalForm
                       id={post.id}
                       what="post"

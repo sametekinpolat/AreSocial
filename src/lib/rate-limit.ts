@@ -167,3 +167,21 @@ export async function checkRateLimit(
   }
 }
 
+
+// Media upload tickets: 60 per 10 minutes per user (a full 20-photo post
+// plus retries fits easily; scripted bulk uploading does not).
+export const uploadRateLimit = new RateLimiterRedis({
+  storeClient: redisClient,
+  keyPrefix: 'media_upload',
+  points: 60,
+  duration: 600,
+});
+
+// Link previews (#104): 30 per 10 minutes per user. Each one makes the
+// worker fetch an outside page, so scripted probing stays slow.
+export const linkPreviewRateLimit = new RateLimiterRedis({
+  storeClient: redisClient,
+  keyPrefix: 'link_preview',
+  points: 30,
+  duration: 600,
+});

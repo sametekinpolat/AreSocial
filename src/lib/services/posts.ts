@@ -1,12 +1,16 @@
 import { prisma } from "@/lib/prisma";
 import { Prisma, PostStatus } from "@/generated/prisma/client";
 import { CreatePostSchema, UpdatePostSchema } from "@/lib/validations/post";
+import type { PostMediaInput } from "@/lib/validations/media";
 import { findPostCards, visiblePostWhere } from "@/lib/queries/post-card";
 import { activeRestrictionWhere } from "@/lib/services/restrictions";
 import { bump, voteChange, type VoteValue } from "@/lib/services/votes";
 import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
 import type { FeedPostData } from "@/lib/services/types";
 import type { RichTextDoc } from "@/lib/rich-text/schema";
+import { MediaAttachError, attachPostImages, checkPostImages, removePostImages, replacePostImages } from "@/lib/media/post-images";
+import { requestMediaRelocation, restrictMedia } from "@/lib/media/access";
+import { ensureLinkPreview } from "@/lib/media/link-preview-store";
 
 // ─── Reads ────────────────────────────────────────────────────────────────────
 
@@ -113,10 +117,12 @@ export async function createPost(
   if (!validated.success) return invalid(validated.error, "Post could not be created.");
   const { title, content, body, media, communityId } = validated.data;
 
-  // Photo and video posts need the upload backend (#31), which attaches the
-  // uploaded Media rows here. Until then only link embeds are stored.
-  if (media && media.kind !== "link") {
-    return fail("INVALID", "Photo and video posts are coming soon.");
+  // Video processing is a follow-up of #31.
+  if (media?.kind === "video") return fail("INVALID", "Video posts are coming soon.");
+  // Photos were uploaded and processed beforehand (services/media.ts).
+  if (media?.kind === "photos") {
+    const problem = await checkPostImages(userId, media.uploadIds);
+    if (problem) return fail("INVALID", problem);
   }
 
   return guard("createPost", "Something went wrong while saving the post.", async () => {
@@ -138,32 +144,46 @@ export async function createPost(
     });
     if (ban) return fail("FORBIDDEN", "You are banned from this community.");
 
-    // Interactive transaction so the self-vote can reference the new post.
-    // Self-vote does NOT count toward post karma (AC #58).
-    const post = await prisma.$transaction(async (tx) => {
-      await tx.communityMember.upsert({
-        where: { userId_communityId: { userId, communityId: community.id } },
-        update: {},
-        create: { userId, communityId: community.id },
-      });
+    // Link preview (#104): shared per URL and fetched by the worker. Posting
+    // never waits for it or fails because of it.
+    const linkPreviewId = await linkPreviewIdFor(media);
 
-      const created = await tx.post.create({
-        data: {
-          title,
-          body: body || null,
-          content: jsonContent(content),
-          linkUrl: media?.kind === "link" ? media.url : null,
-          status: PostStatus.PUBLISHED,
-          communityId: community.id,
-          userId,
-          upvotes: 1, // author self-vote
-        },
-        select: { id: true },
-      });
+    // Interactive transaction so the self-vote and photos can reference the
+    // new post. Self-vote does NOT count toward post karma (AC #58).
+    let post: { id: string };
+    try {
+      post = await prisma.$transaction(async (tx) => {
+        await tx.communityMember.upsert({
+          where: { userId_communityId: { userId, communityId: community.id } },
+          update: {},
+          create: { userId, communityId: community.id },
+        });
 
-      await tx.postVote.create({ data: { userId, postId: created.id, voteValue: 1 } });
-      return created;
-    });
+        const created = await tx.post.create({
+          data: {
+            title,
+            body: body || null,
+            content: jsonContent(content),
+            linkUrl: media?.kind === "link" ? media.url : null,
+            linkPreviewId,
+            status: PostStatus.PUBLISHED,
+            communityId: community.id,
+            userId,
+            upvotes: 1, // author self-vote
+          },
+          select: { id: true },
+        });
+
+        await tx.postVote.create({ data: { userId, postId: created.id, voteValue: 1 } });
+        if (media?.kind === "photos") {
+          await attachPostImages(tx, userId, created.id, media.uploadIds, media.captions);
+        }
+        return created;
+      });
+    } catch (error) {
+      if (error instanceof MediaAttachError) return fail("CONFLICT", error.message);
+      throw error;
+    }
 
     return ok("Your post is now live in the feed.", { postId: post.id });
   });
@@ -181,10 +201,28 @@ async function findOwnPost(userId: string, postId: string, verb: "edit" | "delet
   return null;
 }
 
+/** Link preview row for a link post, or null (removed by the author, or none could be requested). */
+async function linkPreviewIdFor(media: PostMediaInput | null | undefined): Promise<string | null> {
+  if (media?.kind !== "link" || media.preview === false) return null;
+  return ensureLinkPreview(media.url).then(
+    (row) => row.id,
+    (error) => {
+      console.error("link preview: could not be requested", error);
+      return null;
+    }
+  );
+}
+
+/**
+ * Edits a post. Its media changes only when `media` is given: a link, the
+ * full list of photos (kept ones by id, plus new uploads), or `null` for
+ * none. Every edit records what the post said before (PostEditHistory);
+ * removed photos become evidence (see replacePostImages).
+ */
 export async function updatePost(
   userId: string,
   postId: string,
-  input: { title: unknown; content?: unknown; body?: unknown }
+  input: { title: unknown; content?: unknown; body?: unknown; media?: unknown }
 ): Promise<ServiceResult> {
   // Same order as before: a missing id wins over invalid fields.
   if (!postId) return fail("NOT_FOUND", "Post could not be found.");
@@ -194,12 +232,51 @@ export async function updatePost(
   const denied = await findOwnPost(userId, postId, "edit");
   if (denied) return denied;
 
-  const { title, content, body } = validated.data;
-  return guard("updatePost", "Something went wrong while updating the post.", async () => {
-    await prisma.post.update({
-      where: { id: postId },
-      data: { title, body: body || null, content: jsonContent(content) },
+  const { title, content, body, media } = validated.data;
+  const changesMedia = media !== undefined;
+  if (changesMedia) {
+    const post = await prisma.post.findUniqueOrThrow({ where: { id: postId }, select: { status: true } });
+    if (post.status !== PostStatus.PUBLISHED) return fail("FORBIDDEN", "This post was removed, so its media can't be changed.");
+  }
+  if (media?.kind === "video") return fail("INVALID", "Video posts are coming soon.");
+  if (media?.kind === "photos") {
+    const attached = await prisma.media.findMany({
+      where: { postId, purpose: "POST_IMAGE", id: { in: media.uploadIds } },
+      select: { id: true },
     });
+    const kept = new Set(attached.map((m) => m.id));
+    const added = media.uploadIds.filter((id) => !kept.has(id));
+    const problem = added.length ? await checkPostImages(userId, added) : null;
+    if (problem) return fail("INVALID", problem);
+  }
+
+  return guard("updatePost", "Something went wrong while updating the post.", async () => {
+    const linkPreviewId = changesMedia ? await linkPreviewIdFor(media) : undefined;
+    try {
+      await prisma.$transaction(async (tx) => {
+        const before = await tx.post.findUniqueOrThrow({
+          where: { id: postId },
+          select: { title: true, body: true, linkUrl: true },
+        });
+        await tx.postEditHistory.create({
+          data: { postId, previousTitle: before.title, previousBody: before.body, previousLinkUrl: before.linkUrl },
+        });
+        await tx.post.update({
+          where: { id: postId },
+          data: {
+            title,
+            body: body || null,
+            content: jsonContent(content),
+            ...(changesMedia ? { linkUrl: media?.kind === "link" ? media.url : null, linkPreviewId } : {}),
+          },
+        });
+        if (media?.kind === "photos") await replacePostImages(tx, userId, postId, media.uploadIds, media.captions);
+        else if (changesMedia) await removePostImages(tx, postId);
+      });
+    } catch (error) {
+      if (error instanceof MediaAttachError) return fail("CONFLICT", error.message);
+      throw error;
+    }
     return ok("Post updated.");
   });
 }
@@ -209,10 +286,12 @@ export async function deletePost(userId: string, postId: string): Promise<Servic
   if (denied) return denied;
 
   return guard("deletePost", "Something went wrong while deleting the post.", async () => {
-    await prisma.post.update({
-      where: { id: postId },
-      data: { isDeleted: true, status: PostStatus.REMOVED },
+    // The author's own deletion: only global moderators may still see the photos.
+    const hidden = await prisma.$transaction(async (tx) => {
+      await tx.post.update({ where: { id: postId }, data: { isDeleted: true, status: PostStatus.REMOVED } });
+      return restrictMedia(tx, { postId }, "ADMINS");
     });
+    requestMediaRelocation(hidden);
     return ok("Post deleted.");
   });
 }

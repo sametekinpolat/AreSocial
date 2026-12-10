@@ -1,6 +1,9 @@
-import { MediaType, Prisma, PostStatus } from "@/generated/prisma/client";
+import { MediaAccess, MediaStatus, MediaType, Prisma, PostStatus } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { displayName } from "@/lib/format";
+import { displayVariant, srcSet } from "@/lib/media/keys";
+import { toLinkPreview } from "@/lib/media/link-preview-store";
+import { publicMediaUrl } from "@/lib/media/config";
 import type { FeedPostData, PostMedia } from "@/lib/services/types";
 import type { RichTextDoc } from "@/lib/rich-text/schema";
 
@@ -14,7 +17,14 @@ export function postCardInclude(viewerId?: string | null) {
     user: { select: { id: true, username: true, name: true, email: true } },
     community: { select: { name: true } },
     flair: { select: { name: true, colorHex: true } },
-    media: { select: { id: true, mediaUrl: true, type: true }, orderBy: { uploadedAt: "asc" } },
+    // Only processed, public uploads, in gallery order. Hidden media is only
+    // ever shown through signed URLs (services/media getRemovedPostMedia).
+    media: {
+      where: { status: MediaStatus.READY, access: MediaAccess.PUBLIC },
+      select: { id: true, type: true, purpose: true, variants: true, width: true, height: true, altText: true, caption: true },
+      orderBy: [{ position: "asc" }, { uploadedAt: "asc" }],
+    },
+    linkPreview: { select: { status: true, title: true, siteName: true, imageVariants: true } },
     votes: { where: { userId: viewer }, select: { voteValue: true } },
     _count: { select: { comments: { where: { isDeleted: false } } } },
     event: {
@@ -38,21 +48,22 @@ export const visiblePostWhere = {
 } satisfies Prisma.PostWhereInput;
 
 /**
- * One media kind per post: a link embed wins, then a video, then photos.
- * Link previews and photo sizes arrive with the media backend (#31).
+ * One media kind per post: a link embed wins, then photos. Videos render
+ * once video processing lands (#31 follow-up). A link shows its preview once
+ * the worker has fetched it (#104).
  */
 function toPostMedia(p: PostCardRow): PostMedia | null {
-  if (p.linkUrl) return { kind: "link", url: p.linkUrl, preview: null };
-  const video = p.media.find((m) => m.type === MediaType.VIDEO);
-  if (video) return { kind: "video", video: { id: video.id, url: video.mediaUrl, posterUrl: null } };
-  const photos = p.media.filter((m) => m.type === MediaType.IMAGE);
-  if (photos.length) {
-    return {
-      kind: "photos",
-      photos: photos.map((m) => ({ id: m.id, url: m.mediaUrl, alt: null, width: null, height: null })),
-    };
-  }
-  return null;
+  if (p.linkUrl) return { kind: "link", url: p.linkUrl, preview: toLinkPreview(p.linkPreview) };
+  const photos = p.media.flatMap((m) => {
+    if (m.type !== MediaType.IMAGE) return [];
+    const variant = displayVariant("POST_IMAGE", m.variants);
+    const url = variant && publicMediaUrl(variant.key);
+    if (!variant || !url) return [];
+    return [
+      { id: m.id, url, srcSet: srcSet(m.variants), alt: m.altText, caption: m.caption, width: variant.width, height: variant.height },
+    ];
+  });
+  return photos.length ? { kind: "photos", photos } : null;
 }
 
 export function toPostCardData(p: PostCardRow): FeedPostData {

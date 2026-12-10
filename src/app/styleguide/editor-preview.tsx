@@ -88,12 +88,12 @@ function draftMedia(media: MediaDraft | null): PostMedia | null {
   if (!media) return null;
   if (media.kind === "link") {
     const url = normalizeHref(media.url);
-    return url ? { kind: "link", url, preview: null } : null;
+    return url ? { kind: "link", url, preview: media.noPreview ? null : (media.preview ?? null) } : null;
   }
   if (media.kind === "photos") {
     return {
       kind: "photos",
-      photos: media.photos.map((ph) => ({ id: ph.id, url: ph.previewUrl, alt: ph.name, width: null, height: null })),
+      photos: media.photos.map((ph) => ({ id: ph.id, url: ph.previewUrl, alt: null, caption: ph.caption?.trim() || null, width: null, height: null })),
     };
   }
   return { kind: "video", video: { id: media.video.id, url: media.video.previewUrl, posterUrl: null } };

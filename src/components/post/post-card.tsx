@@ -1,6 +1,6 @@
 "use client";
 
-import { startTransition, useState, useTransition } from "react";
+import { startTransition, useMemo, useState, useTransition } from "react";
 import Link from "next/link";
 import { useSession } from "next-auth/react";
 import { CalendarDays, Check, Ellipsis, MessageCircle, PenLine, Pin, Share2, X } from "lucide-react";
@@ -21,7 +21,7 @@ import { MarkdownContent } from "@/components/markdown-content";
 import { RichTextContent } from "@/components/rich-text/rich-text-content";
 import { PostEditor } from "@/components/post/editor/post-editor";
 import { PostMediaView } from "@/components/post/media/post-media";
-import { EMPTY_DRAFT, draftProblem, draftToFormData, type PostDraft } from "@/lib/post-draft";
+import { EMPTY_DRAFT, draftProblem, editToFormData, postMediaToDraft, type PostDraft } from "@/lib/post-draft";
 import { fromPlainText } from "@/lib/rich-text/plain-text";
 import { VoteControl, useOptimisticVote } from "@/components/post/vote-control";
 import { EventTicket, announceRsvp } from "@/components/post/event-ticket";
@@ -100,6 +100,8 @@ export function PostCard({
   const [isDeleting, setIsDeleting] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [draft, setDraft] = useState<PostDraft>(EMPTY_DRAFT);
+  // The post's media as the edit form starts with it (photos count as uploaded).
+  const initialMedia = useMemo(() => postMediaToDraft(post.media), [post.media]);
   const { share, copied } = useShare();
 
   const { score, myVote, vote, isPending: isVoting } = useOptimisticVote({
@@ -149,7 +151,7 @@ export function PostCard({
       setActionError(problem);
       return;
     }
-    const formData = draftToFormData(draft, { postId: post.id });
+    const formData = editToFormData(draft, initialMedia, { postId: post.id });
 
     setIsSaving(true);
     setActionError(null);
@@ -186,6 +188,21 @@ export function PostCard({
   }
 
   const commentsHref = isDetail ? "#comments" : postUrl;
+
+  // The full-screen photo viewer shares this card's vote state.
+  const photoViewer = {
+    title: post.title,
+    authorHandle: post.authorHandle,
+    communityName: post.communityName,
+    createdAt: post.createdAt,
+    score,
+    myVote,
+    onVote: handleVote,
+    voteDisabled: isVoting || (!isLoggedIn && !guestCanTrigger),
+    closeBeforeVote: !isLoggedIn,
+    commentsHref,
+    commentCount: post.commentCount,
+  };
 
   return (
     <CommunityTheme
@@ -294,16 +311,12 @@ export function PostCard({
         {isEditing ? (
           <div className="space-y-3">
             <PostEditor
-              initial={{ title: post.title, content: post.content ?? fromPlainText(post.body ?? "") }}
+              initial={{ title: post.title, content: post.content ?? fromPlainText(post.body ?? ""), media: initialMedia }}
               onChange={setDraft}
-              allowMedia={false}
               disabled={isSaving}
               autoFocus
               className="rounded-control border border-tint-line p-3 ring-4 ring-tint-softer"
             />
-            {post.media && (
-              <p className="text-xs text-fg-muted">Media can&apos;t be changed after posting.</p>
-            )}
             <div className="flex items-center gap-2">
               <Button type="button" size="sm" onClick={handleEditSubmit} disabled={isSaving || !!draftProblem(draft)}>
                 {isSaving ? "Saving…" : "Save"}
@@ -327,7 +340,7 @@ export function PostCard({
             <h1 className="font-display text-[1.6rem] font-bold leading-tight tracking-tight text-fg [text-wrap:balance] sm:text-3xl">
               {post.title}
             </h1>
-            {post.media && <PostMediaView media={post.media} />}
+            {post.media && <PostMediaView media={post.media} viewer={photoViewer} />}
             <PostBody post={post} className="text-[15px] leading-relaxed text-fg sm:text-base" />
           </div>
         ) : (
@@ -337,7 +350,7 @@ export function PostCard({
                 {post.title}
               </h3>
             </Link>
-            {post.media && <PostMediaView media={post.media} />}
+            {post.media && <PostMediaView media={post.media} viewer={photoViewer} />}
             {showsBodyInCard(post) && (post.content || post.body) && (
               <Link href={postUrl} className="block" tabIndex={-1}>
                 <PostBody post={post} preview className="line-clamp-3 text-[15px] leading-relaxed text-fg-muted" />

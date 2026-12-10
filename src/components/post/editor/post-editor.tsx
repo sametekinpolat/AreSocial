@@ -30,7 +30,9 @@ import { postBodyExtensions } from "@/components/rich-text/editor-extensions";
 import { BODY_HEADING_LEVEL, RichTextError, sanitizeRichText, type RichTextDoc } from "@/lib/rich-text/schema";
 import { toPlainText } from "@/lib/rich-text/plain-text";
 import { POST_LIMITS } from "@/lib/validations/post";
-import { MEDIA_LIMITS, MEDIA_UPLOADS_ENABLED, type MediaKind } from "@/lib/validations/media";
+import { MEDIA_LIMITS, PHOTO_UPLOADS_ENABLED, VIDEO_UPLOADS_ENABLED, checkMediaFile, formatMb, type MediaKind } from "@/lib/validations/media";
+import { useMediaUploads } from "@/hooks/use-media-uploads";
+import type { UploadState } from "@/lib/media/upload-client";
 import { revokeMediaDraft, type LocalMediaFile, type MediaDraft, type PostDraft } from "@/lib/post-draft";
 import { cn } from "@/lib/utils";
 
@@ -48,7 +50,7 @@ export type PostEditorProps = {
   layout?: "inline" | "sheet";
   /** Show the media section of the toolbar (off when editing a post). */
   allowMedia?: boolean;
-  /** Photo/video uploads available. Defaults to the #31 feature flag. */
+  /** Overrides the photo/video upload feature flags (styleguide previews). */
   uploadsEnabled?: boolean;
   autoFocus?: boolean;
   titlePlaceholder?: string;
@@ -77,7 +79,7 @@ export function PostEditor({
   disabled = false,
   layout = "inline",
   allowMedia = true,
-  uploadsEnabled = MEDIA_UPLOADS_ENABLED,
+  uploadsEnabled,
   autoFocus = false,
   titlePlaceholder = "Title",
   bodyPlaceholder = "Body text (optional)",
@@ -171,22 +173,39 @@ export function PostEditor({
 
   /* ── Media ─────────────────────────────────────────────────────────── */
 
+  const photosEnabled = uploadsEnabled ?? PHOTO_UPLOADS_ENABLED;
+  const videoEnabled = uploadsEnabled ?? VIDEO_UPLOADS_ENABLED;
+
   function mediaDisabled(kind: MediaKind) {
     if (disabled) return true;
     if (media && media.kind !== kind) return true; // one media kind per post
-    return kind !== "link" && !uploadsEnabled;
+    if (kind === "photos") return !photosEnabled;
+    if (kind === "video") return !videoEnabled;
+    return false;
   }
 
+  // Photos upload in the background while the user writes; each item's
+  // progress lives on the item itself (LocalMediaFile.upload).
+  const photoUploads = useMediaUploads("POST_IMAGE", (localId: string, upload: UploadState) =>
+    setMedia((prev) =>
+      prev?.kind === "photos"
+        ? { kind: "photos", photos: prev.photos.map((p) => (p.id === localId ? { ...p, upload } : p)) }
+        : prev
+    )
+  );
+
   function changeMedia(next: MediaDraft | null) {
-    setMedia((prev) => {
-      // Revoke previews that are no longer shown.
-      const kept = new Set(
-        next?.kind === "photos" ? next.photos.map((p) => p.id) : next?.kind === "video" ? [next.video.id] : []
-      );
-      const old = prev?.kind === "photos" ? prev.photos : prev?.kind === "video" ? [prev.video] : [];
-      for (const f of old) if (f.file && !kept.has(f.id)) URL.revokeObjectURL(f.previewUrl);
-      return next;
-    });
+    const kept = new Set(
+      next?.kind === "photos" ? next.photos.map((p) => p.id) : next?.kind === "video" ? [next.video.id] : []
+    );
+    const old = media?.kind === "photos" ? media.photos : media?.kind === "video" ? [media.video] : [];
+    for (const f of old) {
+      if (kept.has(f.id)) continue;
+      // Stop uploads and release previews that are no longer shown.
+      photoUploads.cancel(f.id);
+      if (f.file) URL.revokeObjectURL(f.previewUrl);
+    }
+    setMedia(next);
   }
 
   function toLocal(file: File): LocalMediaFile {
@@ -197,13 +216,27 @@ export function PostEditor({
     if (!files?.length) return;
     const current = media?.kind === "photos" ? media.photos : [];
     const room = MEDIA_LIMITS.photosMax - current.length;
-    const valid = Array.from(files).filter(
-      (f) => (MEDIA_LIMITS.photoTypes as readonly string[]).includes(f.type) && f.size <= MEDIA_LIMITS.photoMaxBytes
-    );
-    if (valid.length < files.length) toast.info(`Some files were skipped (photos only, up to ${MEDIA_LIMITS.photoMaxBytes / 1024 / 1024} MB each).`);
+    const valid = Array.from(files).filter((f) => checkMediaFile("POST_IMAGE", f) === null);
+    if (valid.length < files.length) toast.info(`Some files were skipped (photos only, up to ${formatMb(MEDIA_LIMITS.photoMaxBytes)} each).`);
     if (valid.length > room) toast.info(`A post can have up to ${MEDIA_LIMITS.photosMax} photos.`);
-    const added = valid.slice(0, Math.max(0, room)).map(toLocal);
-    if (added.length) changeMedia({ kind: "photos", photos: [...current, ...added] });
+    const added = valid
+      .slice(0, Math.max(0, room))
+      .map((file): LocalMediaFile => ({ ...toLocal(file), upload: { status: "uploading", progress: 0 } }));
+    if (!added.length) return;
+    changeMedia({ kind: "photos", photos: [...current, ...added] });
+    for (const item of added) photoUploads.start(item.id, item.file!);
+  }
+
+  /** Uploads a failed photo again, keeping its place and alt text. */
+  function retryPhoto(id: string) {
+    const photo = media?.kind === "photos" ? media.photos.find((p) => p.id === id) : undefined;
+    if (!photo?.file || photo.upload?.status !== "failed") return;
+    setMedia((prev) =>
+      prev?.kind === "photos"
+        ? { kind: "photos", photos: prev.photos.map((p) => (p.id === id ? { ...p, upload: { status: "uploading", progress: 0 } } : p)) }
+        : prev
+    );
+    photoUploads.start(id, photo.file);
   }
 
   function setVideo(files: FileList | null) {
@@ -250,7 +283,7 @@ export function PostEditor({
               icon={<ImagePlus />}
               active={media?.kind === "photos"}
               disabled={mediaDisabled("photos")}
-              badge={uploadsEnabled ? undefined : "Soon"}
+              badge={photosEnabled ? undefined : "Soon"}
               onClick={() => photoInput.current?.click()}
             />
             <ToolbarButton
@@ -258,7 +291,7 @@ export function PostEditor({
               icon={<Clapperboard />}
               active={media?.kind === "video"}
               disabled={mediaDisabled("video")}
-              badge={uploadsEnabled ? undefined : "Soon"}
+              badge={videoEnabled ? undefined : "Soon"}
               onClick={() => videoInput.current?.click()}
             />
           </ToolbarGroup>
@@ -341,7 +374,11 @@ export function PostEditor({
         <MediaDraftEditor
           media={media}
           onChange={changeMedia}
+          onUpdatePhotos={(update) =>
+            setMedia((prev) => (prev?.kind === "photos" ? { kind: "photos", photos: update(prev.photos) } : prev))
+          }
           onAddPhotos={() => photoInput.current?.click()}
+          onRetryPhoto={retryPhoto}
           disabled={disabled}
           autoFocusLink={linkJustAdded}
         />

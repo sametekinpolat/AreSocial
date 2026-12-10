@@ -35,6 +35,8 @@ export async function updatePostAction(formData: FormData): Promise<PostActionRe
     title: formData.get("title"),
     content: formData.get("content") ?? undefined,
     body: formData.get("body") ?? undefined,
+    // Absent: media unchanged. "null": remove it.
+    media: formData.has("media") ? formData.get("media") : undefined,
   });
   if (result.ok) revalidatePath("/");
   return toActionState(result);

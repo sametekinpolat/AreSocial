@@ -1,11 +1,17 @@
 "use client";
 
 import { useId, useState } from "react";
-import { Clapperboard, ImagePlus, Images, Link2, Plus, X } from "lucide-react";
+import { AlertTriangle, Clapperboard, GripVertical, ImagePlus, Images, Link2, Loader2, Plus, RotateCw, Type, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
+import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { IconBadge } from "@/components/ui/icon-badge";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Textarea } from "@/components/ui/textarea";
+import { moveById, useSortable } from "@/hooks/use-sortable";
+import { useLinkPreview } from "@/hooks/use-link-preview";
+import { LinkEmbed } from "@/components/post/media/post-media";
 import { MEDIA_LIMITS } from "@/lib/validations/media";
 import { normalizeHref } from "@/lib/rich-text/schema";
 import { cn } from "@/lib/utils";
@@ -18,14 +24,23 @@ import type { LocalMediaFile, MediaDraft } from "@/lib/post-draft";
 export function MediaDraftEditor({
   media,
   onChange,
+  onUpdatePhotos,
   onAddPhotos,
+  onRetryPhoto,
   disabled = false,
   autoFocusLink = false,
 }: {
   media: MediaDraft;
   onChange: (media: MediaDraft | null) => void;
+  /**
+   * Changes the photos from their latest state (reorder, captions). Kept
+   * apart from `onChange` so a fast drag never works on a stale list.
+   */
+  onUpdatePhotos: (update: (photos: LocalMediaFile[]) => LocalMediaFile[]) => void;
   /** Opens the photo picker to add more. */
   onAddPhotos: () => void;
+  /** Starts a failed photo's upload again. */
+  onRetryPhoto?: (id: string) => void;
   disabled?: boolean;
   autoFocusLink?: boolean;
 }) {
@@ -33,8 +48,8 @@ export function MediaDraftEditor({
     case "link":
       return (
         <LinkEmbedField
-          url={media.url}
-          onChange={(url) => onChange({ kind: "link", url })}
+          link={media}
+          onChange={onChange}
           onRemove={() => onChange(null)}
           disabled={disabled}
           autoFocus={autoFocusLink}
@@ -48,6 +63,11 @@ export function MediaDraftEditor({
             const photos = media.photos.filter((p) => p.id !== id);
             onChange(photos.length ? { kind: "photos", photos } : null);
           }}
+          onMove={(id, to) => onUpdatePhotos((photos) => moveById(photos, id, to))}
+          onCaptionChange={(id, caption) =>
+            onUpdatePhotos((photos) => photos.map((p) => (p.id === id ? { ...p, caption } : p)))
+          }
+          onRetry={onRetryPhoto}
           onClear={() => onChange(null)}
           onAdd={onAddPhotos}
           disabled={disabled}
@@ -99,21 +119,30 @@ function MediaHeader({
 /* ── Link ───────────────────────────────────────────────────────────────── */
 
 function LinkEmbedField({
-  url,
+  link,
   onChange,
   onRemove,
   disabled,
   autoFocus,
 }: {
-  url: string;
-  onChange: (url: string) => void;
+  link: Extract<MediaDraft, { kind: "link" }>;
+  onChange: (media: MediaDraft) => void;
   onRemove: () => void;
   disabled?: boolean;
   autoFocus?: boolean;
 }) {
   const id = useId();
   const [touched, setTouched] = useState(false);
-  const invalid = touched && url.trim().length > 0 && !normalizeHref(url);
+  const url = link.url;
+  const normalized = normalizeHref(url);
+  const invalid = touched && url.trim().length > 0 && !normalized;
+  // Keep the latest draft for the async result (the url may have changed since).
+  const lookup = useLinkPreview(normalized, (preview) => onChange({ ...link, preview }));
+
+  let hint = "The full link is shown on your post, with a preview when the site has one.";
+  if (invalid) hint = "Enter a valid http(s) link.";
+  else if (lookup.status === "none") hint = "No preview for this link. Your post shows it as a plain link.";
+  else if (lookup.status === "ready" && link.noPreview) hint = "Preview removed. Your post shows the plain link.";
 
   return (
     <div data-slot="media-draft" className="space-y-2 rounded-control border border-line bg-surface-2/50 p-3">
@@ -138,12 +167,37 @@ function LinkEmbedField({
         disabled={disabled}
         aria-invalid={invalid || undefined}
         aria-describedby={`${id}-hint`}
-        onChange={(e) => onChange(e.target.value)}
+        // A new link starts with no preview and the preview switched on.
+        onChange={(e) => onChange({ kind: "link", url: e.target.value })}
         onBlur={() => setTouched(true)}
         className="bg-surface"
       />
+
+      <div aria-live="polite" className="empty:hidden">
+        {lookup.status === "loading" && (
+          <p className="flex items-center gap-2 rounded-control border border-dashed border-line px-3 py-2.5 text-xs text-fg-muted">
+            <Loader2 className="size-3.5 animate-spin" aria-hidden /> Getting a preview…
+          </p>
+        )}
+        {lookup.status === "ready" && normalized && (
+          <div className="space-y-1.5">
+            {!link.noPreview && <LinkEmbed url={normalized} preview={lookup.preview} />}
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              disabled={disabled}
+              onClick={() => onChange({ ...link, noPreview: !link.noPreview })}
+            >
+              {link.noPreview ? <RotateCw /> : <X />}
+              {link.noPreview ? "Show preview" : "Remove preview"}
+            </Button>
+          </div>
+        )}
+      </div>
+
       <p id={`${id}-hint`} className={cn("text-xs", invalid ? "text-danger" : "text-fg-muted")}>
-        {invalid ? "Enter a valid http(s) link." : "The full link is shown on your post. A preview is added when one is available."}
+        {hint}
       </p>
     </div>
   );
@@ -154,19 +208,29 @@ function LinkEmbedField({
 function PhotoDraftGrid({
   photos,
   onRemove,
+  onMove,
+  onCaptionChange,
+  onRetry,
   onClear,
   onAdd,
   disabled,
 }: {
   photos: LocalMediaFile[];
   onRemove: (id: string) => void;
+  onMove: (id: string, to: number) => void;
+  onCaptionChange: (id: string, caption: string) => void;
+  onRetry?: (id: string) => void;
   onClear: () => void;
   onAdd: () => void;
   disabled?: boolean;
 }) {
   const canAdd = photos.length < MEDIA_LIMITS.photosMax;
+  const sortable = useSortable(
+    photos.map((p) => p.id),
+    onMove
+  );
   return (
-    <div data-slot="media-draft" className="space-y-2.5 rounded-control border border-line bg-surface-2/50 p-3">
+    <div data-slot="media-draft" className="@container space-y-2.5 rounded-control border border-line bg-surface-2/50 p-3">
       <MediaHeader
         icon={<Images />}
         title="Photos"
@@ -179,26 +243,57 @@ function PhotoDraftGrid({
         removeLabel="Remove all photos"
         disabled={disabled}
       />
-      <ul className="grid grid-cols-4 gap-2 sm:grid-cols-5">
-        {photos.map((photo, i) => (
-          <li key={photo.id} className="group/thumb relative aspect-square overflow-hidden rounded-[0.8rem] border border-line bg-surface-3">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={photo.previewUrl} alt={photo.name} className="size-full object-cover" />
-            <Chip tone="overlay" className="pointer-events-none absolute bottom-1 left-1 h-5 px-1.5 text-[10px] tabular-nums">
-              {i + 1}
-            </Chip>
-            <button
-              type="button"
-              aria-label={`Remove photo ${i + 1}`}
-              title="Remove photo"
-              disabled={disabled}
-              onClick={() => onRemove(photo.id)}
-              className="absolute right-1 top-1 flex size-7 items-center justify-center rounded-full bg-overlay text-white backdrop-blur-md transition-transform hover:scale-110 focus-visible:ring-[3px] focus-visible:ring-ring disabled:opacity-50 [&_svg]:size-4"
+      {/* Columns follow the space the grid has (inline edit cards are narrow), not the screen. */}
+      <ul className="grid grid-cols-3 gap-2 @lg:grid-cols-5">
+        {photos.map((photo, i) => {
+          const label = `photo ${i + 1}`;
+          const dragging = sortable.dragging === photo.id;
+          return (
+            <li
+              key={photo.id}
+              ref={sortable.itemRef(photo.id)}
+              className={cn(
+                "group/thumb relative aspect-square overflow-hidden rounded-[0.8rem] border border-line bg-surface-3 transition-[transform,box-shadow]",
+                dragging && "z-10 scale-105 shadow-float ring-2 ring-tint"
+              )}
             >
-              <X />
-            </button>
-          </li>
-        ))}
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={photo.previewUrl} alt={photo.caption || photo.name} draggable={false} className="size-full object-cover" />
+              <UploadOverlay photo={photo} onRetry={onRetry && photo.file ? () => onRetry(photo.id) : undefined} disabled={disabled} />
+              {photos.length > 1 ? (
+                <button
+                  type="button"
+                  disabled={disabled}
+                  {...sortable.handleProps(photo.id, label)}
+                  className="absolute bottom-1 left-1 flex h-6 cursor-grab items-center gap-0.5 rounded-full bg-overlay pl-0.5 pr-1.5 text-[10px] font-semibold tabular-nums text-white backdrop-blur-md focus-visible:ring-[3px] focus-visible:ring-ring active:cursor-grabbing disabled:opacity-50 [&_svg]:size-3.5"
+                >
+                  <GripVertical aria-hidden />
+                  {i + 1}
+                </button>
+              ) : (
+                <Chip tone="overlay" className="pointer-events-none absolute bottom-1 left-1 h-5 px-1.5 text-[10px] tabular-nums">
+                  {i + 1}
+                </Chip>
+              )}
+              <CaptionButton
+                photo={photo}
+                label={label}
+                onChange={(caption) => onCaptionChange(photo.id, caption)}
+                disabled={disabled}
+              />
+              <button
+                type="button"
+                aria-label={`Remove ${label}`}
+                title="Remove photo"
+                disabled={disabled}
+                onClick={() => onRemove(photo.id)}
+                className="absolute right-1 top-1 flex size-7 items-center justify-center rounded-full bg-overlay text-white backdrop-blur-md transition-transform hover:scale-110 focus-visible:ring-[3px] focus-visible:ring-ring disabled:opacity-50 [&_svg]:size-4"
+              >
+                <X />
+              </button>
+            </li>
+          );
+        })}
         {canAdd && (
           <li>
             <button
@@ -213,6 +308,120 @@ function PhotoDraftGrid({
           </li>
         )}
       </ul>
+      <p aria-live="polite" className="sr-only">
+        {sortable.announcement}
+      </p>
+      {photos.length > 1 && (
+        <p className="text-xs text-fg-subtle">Drag the numbers to change the order. Tap the T to add a caption.</p>
+      )}
+    </div>
+  );
+}
+
+/** Caption badge on a thumbnail; opens a small editor for the text shown under the photo. */
+function CaptionButton({
+  photo,
+  label,
+  onChange,
+  disabled,
+}: {
+  photo: LocalMediaFile;
+  label: string;
+  onChange: (caption: string) => void;
+  disabled?: boolean;
+}) {
+  const id = useId();
+  const [open, setOpen] = useState(false);
+  const caption = photo.caption ?? "";
+  const hasCaption = caption.trim().length > 0;
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          disabled={disabled}
+          aria-label={hasCaption ? `Edit caption of ${label}` : `Add a caption to ${label}`}
+          title={hasCaption ? caption : "Add a caption"}
+          className={cn(
+            "absolute bottom-1 right-1 flex size-6 items-center justify-center rounded-full backdrop-blur-md focus-visible:ring-[3px] focus-visible:ring-ring disabled:opacity-50 [&_svg]:size-3.5",
+            hasCaption ? "bg-tint text-tint-fg" : "bg-overlay text-white"
+          )}
+        >
+          <Type aria-hidden />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="space-y-3">
+        <Field
+          id={id}
+          label="Caption"
+          optional
+          hint="Shown under this photo."
+          count={caption.length}
+          max={MEDIA_LIMITS.captionMax}
+        >
+          <Textarea
+            id={id}
+            value={caption}
+            maxLength={MEDIA_LIMITS.captionMax}
+            placeholder="Golden hour from the end of the pier"
+            onChange={(e) => onChange(e.target.value)}
+            className="min-h-20"
+            autoFocus
+          />
+        </Field>
+        <div className="flex justify-end">
+          <Button type="button" size="sm" onClick={() => setOpen(false)}>
+            Done
+          </Button>
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/** Progress or failure over a draft thumbnail; nothing once it's ready. */
+function UploadOverlay({ photo, onRetry, disabled }: { photo: LocalMediaFile; onRetry?: () => void; disabled?: boolean }) {
+  const upload = photo.upload;
+  if (!upload || upload.status === "ready") return null;
+  if (upload.status === "failed") {
+    return (
+      <div
+        role="status"
+        title={upload.error}
+        className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-danger/75 p-1 text-center text-[10px] font-semibold text-white"
+      >
+        <AlertTriangle className="size-4" aria-hidden />
+        <span>Failed</span>
+        <span className="sr-only">{upload.error}</span>
+        {onRetry && (
+          <button
+            type="button"
+            onClick={onRetry}
+            disabled={disabled}
+            className="mt-0.5 flex h-6 items-center gap-1 rounded-full bg-white/20 px-2 text-[10px] font-semibold text-white transition-colors hover:bg-white/30 focus-visible:ring-[3px] focus-visible:ring-ring disabled:opacity-50 [&_svg]:size-3"
+          >
+            <RotateCw aria-hidden />
+            Retry
+          </button>
+        )}
+      </div>
+    );
+  }
+  const label =
+    upload.status === "uploading" ? `${Math.round(upload.progress * 100)}%` : "Processing";
+  return (
+    <div
+      role="status"
+      aria-label={upload.status === "uploading" ? `Uploading, ${label}` : "Processing"}
+      className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-overlay text-[10px] font-semibold text-white backdrop-blur-[1px]"
+    >
+      <Loader2 className="size-4 animate-spin" aria-hidden />
+      <span className="tabular-nums">{label}</span>
+      {upload.status === "uploading" && (
+        <span className="absolute inset-x-0 bottom-0 h-1 bg-white/25">
+          <span className="block h-full bg-white transition-[width]" style={{ width: label }} />
+        </span>
+      )}
     </div>
   );
 }
