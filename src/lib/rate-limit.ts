@@ -143,6 +143,15 @@ export const emailRateLimit = new RateLimiterRedis({
   duration: 300,
 });
 
+// Password-reset requests (#36): 5 per 15 minutes per IP. Each address can
+// also get only one email per 5 minutes (emailRateLimit, keyed by address).
+export const passwordResetRateLimit = new RateLimiterRedis({
+  storeClient: redisClient,
+  keyPrefix: 'password_reset',
+  points: 5,
+  duration: 900,
+});
+
 // Helper function to handle rate limits
 export async function checkRateLimit(
   limiter: RateLimiterRedis, 

@@ -8,17 +8,19 @@ async function deliver({ to, subject, html, link }: { to: string; subject: strin
     process.env.SMTP_HOST && process.env.SMTP_PORT && process.env.SMTP_USER && process.env.SMTP_PASSWORD
   );
 
-  // Log link to terminal for easy local testing
-  console.log(`
+  // Without SMTP, log the link so it can be opened locally. Never log it when
+  // real mail is sent: the links sign people in or reset their password.
+  if (!hasSmtpConfig) {
+    console.log(`
 
 -------------------------`);
-  console.log(` Mock email "${subject}" dispatched to ${to}`);
-  console.log(` Link: ${link}`);
-  console.log(`-------------------------
+    console.log(` Mock email "${subject}" dispatched to ${to}`);
+    console.log(` Link: ${link}`);
+    console.log(`-------------------------
 
 `);
-
-  if (!hasSmtpConfig) return;
+    return;
+  }
 
   try {
     const transporter = nodemailer.createTransport({
@@ -64,6 +66,22 @@ export const sendEmailChangeEmail = async (email: string, token: string) => {
         <p>Someone asked to use this address for their AreSocial account. If that was you, confirm it below.</p>
         <p><a href="${link}">Use this email</a></p>
         <p>If it wasn't you, ignore this email and nothing will change.</p>
+      `,
+  });
+};
+
+/** Password reset (#36). The token in the link is the only copy; the database keeps its hash. */
+export const sendPasswordResetEmail = async (email: string, token: string, ttlMinutes: number) => {
+  const link = `${APP_URL}/reset-password?token=${token}`;
+  await deliver({
+    to: email,
+    subject: "Reset your password - AreSocial",
+    link,
+    html: `
+        <h2>Reset your password</h2>
+        <p>Someone asked to reset the password of the AreSocial account that uses this email. If that was you, choose a new password below.</p>
+        <p><a href="${link}">Choose a new password</a></p>
+        <p>The link works once and expires in ${ttlMinutes} minutes. If you didn't ask for this, ignore this email and your password stays the same.</p>
       `,
   });
 };

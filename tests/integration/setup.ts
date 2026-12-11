@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 vi.mock("@/lib/mail", () => ({
   sendVerificationEmail: vi.fn(async () => {}),
   sendEmailChangeEmail: vi.fn(async () => {}),
+  sendPasswordResetEmail: vi.fn(async () => {}),
 }));
 
 let tables: string | null = null;
