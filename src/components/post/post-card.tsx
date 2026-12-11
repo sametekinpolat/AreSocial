@@ -3,7 +3,7 @@
 import { startTransition, useMemo, useState, useTransition } from "react";
 import Link from "next/link";
 import { useSession } from "next-auth/react";
-import { CalendarDays, Check, Ellipsis, MessageCircle, PenLine, Pin, Share2, X } from "lucide-react";
+import { CalendarDays, Check, Ellipsis, Flag, MessageCircle, PenLine, Pin, Share2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Avatar } from "@/components/ui/avatar";
 import { Chip } from "@/components/ui/chip";
@@ -21,6 +21,7 @@ import { MarkdownContent } from "@/components/markdown-content";
 import { RichTextContent } from "@/components/rich-text/rich-text-content";
 import { PostEditor } from "@/components/post/editor/post-editor";
 import { PostMediaView } from "@/components/post/media/post-media";
+import { ReportSheet } from "@/components/reports/report-sheet";
 import { EMPTY_DRAFT, draftProblem, editToFormData, postMediaToDraft, type PostDraft } from "@/lib/post-draft";
 import { fromPlainText } from "@/lib/rich-text/plain-text";
 import { VoteControl, useOptimisticVote } from "@/components/post/vote-control";
@@ -98,6 +99,7 @@ export function PostCard({
   const [isEditing, setIsEditing] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [isReporting, setIsReporting] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [draft, setDraft] = useState<PostDraft>(EMPTY_DRAFT);
   // The post's media as the edit form starts with it (photos count as uploaded).
@@ -272,6 +274,34 @@ export function PostCard({
               </Chip>
             )}
           </div>
+
+          {!isOwner && (isLoggedIn || guestCanTrigger) && (
+            <>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="ghost" size="icon-sm" aria-label="Post options" className="-mr-2">
+                    <Ellipsis className="size-5" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem
+                    variant="destructive"
+                    onClick={() => (isLoggedIn ? setIsReporting(true) : onGuestAction?.())}
+                  >
+                    <Flag /> Report post
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+              {isLoggedIn && (
+                <ReportSheet
+                  open={isReporting}
+                  onOpenChange={setIsReporting}
+                  target={{ kind: "post", postId: post.id }}
+                  subject="this post"
+                />
+              )}
+            </>
+          )}
 
           {isOwner && !isEditing && (
             <DropdownMenu>
