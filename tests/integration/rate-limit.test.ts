@@ -6,6 +6,8 @@ import { sendPasswordResetEmail } from "@/lib/mail";
 import { requestPasswordReset } from "@/lib/services/password-reset";
 import { reportUser } from "@/lib/services/reports";
 import { makeUser } from "./factories";
+import { search } from "@/lib/services/search";
+import { parseSearchParams } from "@/lib/validations/search";
 
 /**
  * Rate limits need Redis. Locally they are skipped when it isn't running;
@@ -74,6 +76,13 @@ describe.skipIf(!hasRedis)("rate limits (Redis)", () => {
     expect(await report(10)).toMatchObject({ ok: false, code: "CONFLICT" });
     // Repeating an open report isn't refused by the limit.
     expect(await report(0)).toMatchObject({ ok: true, data: { duplicate: true } });
+  });
+
+  it("allows 60 searches per minute per IP when logged out", async () => {
+    const viewer = { viewerId: null, ip: "203.0.113.20" };
+    const params = parseSearchParams({ q: "chess" });
+    for (let i = 0; i < 60; i++) expect((await search(params, viewer)).ok).toBe(true);
+    expect(await search(params, viewer)).toMatchObject({ ok: false, code: "CONFLICT" });
   });
 
   it("allows 5 login attempts per key per minute", async () => {

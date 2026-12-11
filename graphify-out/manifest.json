@@ -444,9 +444,9 @@
     "semantic_hash": "84c369c3f50e441d152c0b64dbdce3c7"
   },
   "src/lib/rate-limit.ts": {
-    "mtime": 1797022925.098132,
-    "seen": 1797023242.1798904,
-    "ast_hash": "9abe3e6254322d2502d87b346e2ddbdf",
+    "mtime": 1797027390.4782138,
+    "seen": 1797027625.3307683,
+    "ast_hash": "ce41649585b20e4136c8e48c0638b5e6",
     "semantic_hash": ""
   },
   "src/lib/tokens.ts": {
@@ -1314,9 +1314,9 @@
     "semantic_hash": ""
   },
   "tests/integration/rate-limit.test.ts": {
-    "mtime": 1797025215.05223,
-    "seen": 1797025334.8838944,
-    "ast_hash": "421fe5b791cd827a3401b65062908088",
+    "mtime": 1797027584.4182782,
+    "seen": 1797027625.3486187,
+    "ast_hash": "7dc41ee437a890333c41d78d5fdecc65",
     "semantic_hash": ""
   },
   "tests/integration/settings.test.ts": {
@@ -1860,9 +1860,9 @@
     "semantic_hash": ""
   },
   "tests/integration/reports.test.ts": {
-    "mtime": 1797025482.8996549,
-    "seen": 1797025502.6829622,
-    "ast_hash": "2bc12c9e8cab8cf9e06ed0cf6d6ba52c",
+    "mtime": 1797025749.5684268,
+    "seen": 1797027625.348623,
+    "ast_hash": "51dab7c6ee35fa35fdc7e36b524b68b1",
     "semantic_hash": ""
   },
   "src/components/moderation/platform-reports.tsx": {
@@ -1887,6 +1887,36 @@
     "mtime": 1797025482.898654,
     "seen": 1797025502.6868756,
     "ast_hash": "4ca4db63e94301b14444ab8f521fe58e",
+    "semantic_hash": ""
+  },
+  "src/lib/search/query.ts": {
+    "mtime": 1797027385.3862157,
+    "seen": 1797027625.3316567,
+    "ast_hash": "00c4ea0c7e01e45544bf74dce86c120a",
+    "semantic_hash": ""
+  },
+  "src/lib/services/search.ts": {
+    "mtime": 1797027444.5634453,
+    "seen": 1797027625.33625,
+    "ast_hash": "cdb307f04edad34bfc6036e7ae72c69b",
+    "semantic_hash": ""
+  },
+  "src/lib/validations/search.ts": {
+    "mtime": 1797027331.4173095,
+    "seen": 1797027625.3402026,
+    "ast_hash": "4b46148fde00959b5e2923d63fa0eab8",
+    "semantic_hash": ""
+  },
+  "tests/integration/search.test.ts": {
+    "mtime": 1797027565.9809668,
+    "seen": 1797027625.3486269,
+    "ast_hash": "3706dd19716bf9c9d7fc6b4bb14ba530",
+    "semantic_hash": ""
+  },
+  "tests/unit/search-query.test.ts": {
+    "mtime": 1797027517.519007,
+    "seen": 1797027625.3530805,
+    "ast_hash": "262c8a65a97516f2bbc5861b3674b17e",
     "semantic_hash": ""
   },
   "package-lock.json": {
