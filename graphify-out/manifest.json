@@ -252,8 +252,8 @@
     "semantic_hash": ""
   },
   "src/auth.ts": {
-    "mtime": 1797019155.1809824,
-    "seen": 1797019198.8674202,
+    "mtime": 1797019970.2670457,
+    "seen": 1797019977.16078,
     "ast_hash": "48395eed3449aae283d6e0417c070ae0",
     "semantic_hash": ""
   },
@@ -462,9 +462,9 @@
     "semantic_hash": ""
   },
   "src/lib/validations/auth.ts": {
-    "mtime": 1797019159.7804966,
-    "seen": 1797019198.867591,
-    "ast_hash": "591592d8728b7ffd69d3cb29b4c8f2af",
+    "mtime": 1797019970.2690692,
+    "seen": 1797019977.1743062,
+    "ast_hash": "985fc00e7bea449dcf64dae212552ea6",
     "semantic_hash": ""
   },
   "src/lib/validations/community.ts": {
@@ -486,8 +486,8 @@
     "semantic_hash": "c82e913f54da3ef6f2ce658124b498d3"
   },
   "src/types/next-auth.d.ts": {
-    "mtime": 1797019155.1829953,
-    "seen": 1797019198.8675983,
+    "mtime": 1797019970.2690692,
+    "seen": 1797019977.174918,
     "ast_hash": "1a7a7e4057ec3d070dbd7b821d426a0c",
     "semantic_hash": ""
   },
@@ -1074,8 +1074,8 @@
     "semantic_hash": ""
   },
   "src/actions/settings.ts": {
-    "mtime": 1797019155.1790333,
-    "seen": 1797019198.8673656,
+    "mtime": 1797019970.2670457,
+    "seen": 1797019977.1567528,
     "ast_hash": "4d04730900d8b6d3fd018bca87e7d8ef",
     "semantic_hash": ""
   },
@@ -1182,8 +1182,8 @@
     "semantic_hash": ""
   },
   "src/lib/services/settings.ts": {
-    "mtime": 1797019155.1820023,
-    "seen": 1797019198.8675826,
+    "mtime": 1797019970.2690692,
+    "seen": 1797019977.173706,
     "ast_hash": "07b500dcebf725a706d9cd4cd59aad4d",
     "semantic_hash": ""
   },
@@ -1344,8 +1344,8 @@
     "semantic_hash": ""
   },
   "vitest.integration.config.ts": {
-    "mtime": 1797019155.1835864,
-    "seen": 1797019198.867649,
+    "mtime": 1797019970.2722542,
+    "seen": 1797019977.1790364,
     "ast_hash": "843d39a96b46c1ca31bddd04a7301421",
     "semantic_hash": ""
   },
@@ -1770,27 +1770,27 @@
     "semantic_hash": ""
   },
   "src/lib/services/password-reset.ts": {
-    "mtime": 1797019174.0829122,
-    "seen": 1797019198.8675766,
-    "ast_hash": "a489f54133c5ca2b31428aa3743fb6ab",
+    "mtime": 1797019970.3184698,
+    "seen": 1797019977.1734648,
+    "ast_hash": "2c4b636ad08830536c91da7c4f90bba4",
     "semantic_hash": ""
   },
   "tests/integration/password-reset.test.ts": {
-    "mtime": 1797019174.0839312,
-    "seen": 1797019198.8676245,
-    "ast_hash": "bbd19790b6a5074891715b3dad990cf4",
+    "mtime": 1797019970.3184698,
+    "seen": 1797019977.1767778,
+    "ast_hash": "41ab4edfc18a7f5bbad7f195c5899bd8",
     "semantic_hash": ""
   },
   "src/lib/services/session-version.ts": {
-    "mtime": 1797019155.1809824,
-    "seen": 1797019198.8675811,
-    "ast_hash": "6c01ce3721f00e2e6950623505c4ad88",
+    "mtime": 1797019993.4484267,
+    "seen": 1797020004.298163,
+    "ast_hash": "9b22521336a703e60a86ad5e667b5b01",
     "semantic_hash": ""
   },
   "tests/integration/session-version.test.ts": {
-    "mtime": 1797019155.1835864,
-    "seen": 1797019198.8676276,
-    "ast_hash": "d9d86224fffab337e08c0eab7fd8a175",
+    "mtime": 1797019993.4484267,
+    "seen": 1797020004.3015504,
+    "ast_hash": "ed9282d884142e97a3926382430eaad1",
     "semantic_hash": ""
   },
   "package-lock.json": {
