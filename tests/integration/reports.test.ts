@@ -203,6 +203,7 @@ describe("getReportOptions", () => {
     const s = await setup();
     const profilePost = await makeProfilePost(s.author);
     const noRules = await makeCommunity(s.owner, "norules");
+    await join(s.author, noRules);
     const plainPost = await makePost(s.author, noRules);
 
     for (const target of [
