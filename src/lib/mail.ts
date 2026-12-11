@@ -8,17 +8,19 @@ async function deliver({ to, subject, html, link }: { to: string; subject: strin
     process.env.SMTP_HOST && process.env.SMTP_PORT && process.env.SMTP_USER && process.env.SMTP_PASSWORD
   );
 
-  // Log link to terminal for easy local testing
-  console.log(`
+  // Without SMTP, log the link so it can be opened locally. Never log it when
+  // real mail is sent: the links sign people in or reset their password.
+  if (!hasSmtpConfig) {
+    console.log(`
 
 -------------------------`);
-  console.log(` Mock email "${subject}" dispatched to ${to}`);
-  console.log(` Link: ${link}`);
-  console.log(`-------------------------
+    console.log(` Mock email "${subject}" dispatched to ${to}`);
+    console.log(` Link: ${link}`);
+    console.log(`-------------------------
 
 `);
-
-  if (!hasSmtpConfig) return;
+    return;
+  }
 
   try {
     const transporter = nodemailer.createTransport({
@@ -67,3 +69,4 @@ export const sendEmailChangeEmail = async (email: string, token: string) => {
       `,
   });
 };
+
