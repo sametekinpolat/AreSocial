@@ -5,7 +5,6 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { signOut, useSession } from "next-auth/react";
 import {
-  ArrowLeft,
   Bell,
   Compass,
   Home,
@@ -14,7 +13,6 @@ import {
   Settings,
   Menu,
   Plus,
-  Search,
   User,
   type LucideIcon,
 } from "lucide-react";
@@ -25,6 +23,7 @@ import { Avatar } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { ModeToggle, ThemeSwitch } from "@/components/ui/mode-toggle";
 import { CommunityAvatar } from "@/components/community/community-avatar";
+import { MobileQuickSearch, QuickSearch } from "@/components/search/quick-search";
 import {
   Sheet,
   SheetContent,
@@ -122,22 +121,6 @@ function Badge({ count, className }: { count: number; className?: string }) {
     >
       {count > 99 ? "99+" : count}
     </span>
-  );
-}
-
-/* ── Search field (not wired to a backend yet) ──────────────────────────── */
-function SearchField({ autoFocus, className }: { autoFocus?: boolean; className?: string }) {
-  return (
-    <form role="search" onSubmit={(e) => e.preventDefault()} className={cn("relative w-full", className)}>
-      <Search className="pointer-events-none absolute left-4 top-1/2 size-[18px] -translate-y-1/2 text-fg-subtle" />
-      <input
-        type="search"
-        autoFocus={autoFocus}
-        placeholder="Search posts, people or communities…"
-        aria-label="Search"
-        className="h-11 w-full rounded-chip border border-transparent bg-surface-2 pl-11 pr-4 text-[15px] text-fg outline-none transition-[background-color,border-color,box-shadow] placeholder:text-fg-subtle hover:bg-surface-3 focus:border-tint focus:bg-surface focus:ring-4 focus:ring-tint-soft"
-      />
-    </form>
   );
 }
 
@@ -355,7 +338,6 @@ export function AppShell({ userCommunities, unreadNotifications = 0, children }:
   const items = buildNavItems(unreadNotifications, session?.user?.username);
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   const [isSheetOpen, setIsSheetOpen] = useState(false);
-  const [isMobileSearchActive, setIsMobileSearchActive] = useState(false);
   const hidden = useHideOnScroll();
 
   return (
@@ -364,107 +346,85 @@ export function AppShell({ userCommunities, unreadNotifications = 0, children }:
       <header
         className={cn(
           "sticky top-0 z-40 border-b border-line bg-canvas/85 backdrop-blur-xl transition-transform duration-300 ease-out-soft",
-          hidden && !isMobileSearchActive && "max-md:-translate-y-full"
+          hidden && "max-md:-translate-y-full"
         )}
       >
-        {isMobileSearchActive ? (
-          <div className="flex h-14 items-center gap-2 px-2 md:hidden">
+        <div className="grid h-14 grid-cols-[auto_1fr_auto] items-center gap-3 px-2 md:h-16 md:grid-cols-[1fr_minmax(0,36rem)_1fr] md:px-4">
+          {/* Left: menu + logo */}
+          <div className="flex items-center gap-1">
             <Button
               variant="ghost"
               size="icon"
-              aria-label="Close search"
-              onClick={() => setIsMobileSearchActive(false)}
+              className="hidden md:inline-flex"
+              aria-label={isSidebarOpen ? "Hide sidebar" : "Show sidebar"}
+              aria-expanded={isSidebarOpen}
+              onClick={() => setIsSidebarOpen((v) => !v)}
             >
-              <ArrowLeft className="size-5" />
+              <Menu className="size-[22px]" />
             </Button>
-            <SearchField autoFocus />
-          </div>
-        ) : (
-          <div className="grid h-14 grid-cols-[auto_1fr_auto] items-center gap-3 px-2 md:h-16 md:grid-cols-[1fr_minmax(0,36rem)_1fr] md:px-4">
-            {/* Left: menu + logo */}
-            <div className="flex items-center gap-1">
-              <Button
-                variant="ghost"
-                size="icon"
-                className="hidden md:inline-flex"
-                aria-label={isSidebarOpen ? "Hide sidebar" : "Show sidebar"}
-                aria-expanded={isSidebarOpen}
-                onClick={() => setIsSidebarOpen((v) => !v)}
-              >
-                <Menu className="size-[22px]" />
-              </Button>
 
-              <Sheet open={isSheetOpen} onOpenChange={setIsSheetOpen}>
-                <SheetTrigger asChild>
-                  <Button variant="ghost" size="icon" className="md:hidden" aria-label="Open menu">
-                    <Menu className="size-[22px]" />
-                  </Button>
-                </SheetTrigger>
-                <SheetContent side="left" className="w-[82%] gap-0 p-0 sm:w-80">
-                  <SheetHeader className="border-b border-line px-5 py-4">
-                    <SheetTitle asChild>
-                      <div>
-                        <Logo />
-                      </div>
-                    </SheetTitle>
-                  </SheetHeader>
-                  <div className="scrollbar-none flex-1 overflow-y-auto">
-                    <SidebarContent
-                      items={items}
-                      userCommunities={userCommunities}
-                      onNavigate={() => setIsSheetOpen(false)}
-                    />
-                  </div>
-                </SheetContent>
-              </Sheet>
-
-              <Link href="/" aria-label="AreSocial home" className="ml-1 rounded-chip">
-                <Logo />
-              </Link>
-            </div>
-
-            {/* Centre: search (tablet/desktop) */}
-            <div className="hidden justify-center md:flex">
-              <SearchField />
-            </div>
-
-            {/* Right: actions */}
-            <div className="flex items-center justify-end gap-1 md:gap-2">
-              <Button
-                variant="ghost"
-                size="icon"
-                className="md:hidden"
-                aria-label="Search"
-                onClick={() => setIsMobileSearchActive(true)}
-              >
-                <Search className="size-5" />
-              </Button>
-              <ModeToggle />
-              {status === "authenticated" && (
-                <Button variant="ghost" size="icon" asChild className="relative hidden md:inline-flex">
-                  <Link href="/notifications" aria-label="Notifications">
-                    <Bell className="size-5" />
-                    {unreadNotifications > 0 && (
-                      <Badge count={unreadNotifications} className="absolute right-0.5 top-0.5 ring-2 ring-canvas" />
-                    )}
-                  </Link>
+            <Sheet open={isSheetOpen} onOpenChange={setIsSheetOpen}>
+              <SheetTrigger asChild>
+                <Button variant="ghost" size="icon" className="md:hidden" aria-label="Open menu">
+                  <Menu className="size-[22px]" />
                 </Button>
-              )}
-              {status === "authenticated" ? (
-                <UserMenu />
-              ) : status === "unauthenticated" ? (
-                <Button size="sm" asChild>
-                  <Link href="/login">
-                    <LogIn className="hidden md:block" />
-                    Log in
-                  </Link>
-                </Button>
-              ) : (
-                <span className="size-8 animate-pulse rounded-full bg-surface-2" />
-              )}
-            </div>
+              </SheetTrigger>
+              <SheetContent side="left" className="w-[82%] gap-0 p-0 sm:w-80">
+                <SheetHeader className="border-b border-line px-5 py-4">
+                  <SheetTitle asChild>
+                    <div>
+                      <Logo />
+                    </div>
+                  </SheetTitle>
+                </SheetHeader>
+                <div className="scrollbar-none flex-1 overflow-y-auto">
+                  <SidebarContent
+                    items={items}
+                    userCommunities={userCommunities}
+                    onNavigate={() => setIsSheetOpen(false)}
+                  />
+                </div>
+              </SheetContent>
+            </Sheet>
+
+            <Link href="/" aria-label="AreSocial home" className="ml-1 rounded-chip">
+              <Logo />
+            </Link>
           </div>
-        )}
+
+          {/* Centre: search (tablet/desktop) */}
+          <div className="hidden justify-center md:flex">
+            <QuickSearch />
+          </div>
+
+          {/* Right: actions */}
+          <div className="flex items-center justify-end gap-1 md:gap-2">
+            <MobileQuickSearch className="md:hidden" />
+            <ModeToggle />
+            {status === "authenticated" && (
+              <Button variant="ghost" size="icon" asChild className="relative hidden md:inline-flex">
+                <Link href="/notifications" aria-label="Notifications">
+                  <Bell className="size-5" />
+                  {unreadNotifications > 0 && (
+                    <Badge count={unreadNotifications} className="absolute right-0.5 top-0.5 ring-2 ring-canvas" />
+                  )}
+                </Link>
+              </Button>
+            )}
+            {status === "authenticated" ? (
+              <UserMenu />
+            ) : status === "unauthenticated" ? (
+              <Button size="sm" asChild>
+                <Link href="/login">
+                  <LogIn className="hidden md:block" />
+                  Log in
+                </Link>
+              </Button>
+            ) : (
+              <span className="size-8 animate-pulse rounded-full bg-surface-2" />
+            )}
+          </div>
+        </div>
       </header>
 
       {/* ── Body ── */}
