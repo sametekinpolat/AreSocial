@@ -97,7 +97,7 @@ function CommentItem({ node, depth, replyingTo }: { node: CommentNode; depth: nu
   ));
 
   const hidden = node.isHidden && !revealed;
-  const gone = node.isDeleted;
+  const gone = node.isDeleted || node.isUnavailable;
 
   return (
     <li id={`comment-${node.id}`} className="scroll-mt-24">
@@ -111,7 +111,7 @@ function CommentItem({ node, depth, replyingTo }: { node: CommentNode; depth: nu
                 isReply ? "size-6 [&_svg]:size-3.5" : "size-8"
               )}
             >
-              {hidden ? <EyeOff className="size-4" /> : <Trash2 className="size-4" />}
+              {hidden || node.isUnavailable ? <EyeOff className="size-4" /> : <Trash2 className="size-4" />}
             </span>
           ) : (
             <Link href={`/u/${node.authorHandle}`} aria-label={`u/${node.authorHandle}`}>
@@ -135,7 +135,11 @@ function CommentItem({ node, depth, replyingTo }: { node: CommentNode; depth: nu
           <div className={cn("flex flex-wrap items-center gap-x-2 gap-y-1 text-sm", isReply ? "min-h-6" : "min-h-8")}>
             {gone ? (
               <span className="font-semibold text-fg-subtle">
-                {node.removedByMod ? "Removed by moderators" : "Deleted comment"}
+                {node.isUnavailable
+                  ? "Comment unavailable"
+                  : node.removedByMod
+                    ? "Removed by moderators"
+                    : "Deleted comment"}
               </span>
             ) : hidden ? (
               <span className="font-semibold text-fg-subtle">Comment from someone you blocked</span>

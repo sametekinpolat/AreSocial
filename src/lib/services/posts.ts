@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { displayName } from "@/lib/format";
 import { Prisma, PostStatus } from "@/generated/prisma/client";
 import { CreatePostSchema, UpdatePostSchema } from "@/lib/validations/post";
 import type { PostMediaInput } from "@/lib/validations/media";
@@ -60,6 +61,19 @@ export async function getCommunityPosts(
 export async function getPost(postId: string, viewerId: string | null): Promise<FeedPostData | null> {
   const [post] = await findPostCards({ where: { id: postId, ...visiblePostWhere }, take: 1 }, viewerId);
   return post ?? null;
+}
+
+/**
+ * The author of a visible post the viewer can't see because they blocked
+ * them, so the post page can offer to unblock; `null` otherwise.
+ */
+export async function getBlockedPostAuthor(postId: string, viewerId: string | null) {
+  if (!viewerId) return null;
+  const post = await prisma.post.findUnique({
+    where: { id: postId, ...visiblePostWhere, user: { blocksReceived: { some: { blockerId: viewerId } } } },
+    select: { user: { select: { id: true, username: true, name: true, email: true } } },
+  });
+  return post ? { id: post.user.id, handle: displayName(post.user, "user") } : null;
 }
 
 /** Just enough of a visible post to build its canonical URL. */

@@ -4,6 +4,7 @@ import { COMMENT_LIMITS, CommentBodySchema } from "@/lib/validations/post";
 import { displayName } from "@/lib/format";
 import { NO_USER, visiblePostWhere } from "@/lib/queries/post-card";
 import type { CommentData } from "@/lib/comments";
+import { isBlockedBetween } from "@/lib/services/blocks";
 import { activeRestrictionWhere } from "@/lib/services/restrictions";
 import { bump, voteChange, type VoteValue } from "@/lib/services/votes";
 import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
@@ -52,28 +53,56 @@ export async function getPostComments(postId: string, viewerId: string | null): 
       orderBy: { createdAt: "asc" },
     }),
     viewerId
-      ? prisma.userBlock.findMany({ where: { blockerId: viewerId }, select: { blockedId: true } })
+      ? prisma.userBlock.findMany({
+          where: { OR: [{ blockerId: viewerId }, { blockedId: viewerId }] },
+          select: { blockerId: true, blockedId: true },
+        })
       : Promise.resolve([]),
   ]);
 
-  const blockedIds = new Set(blocked.map((b) => b.blockedId));
-  return rows.map((c) => ({
-    id: c.id,
-    body: c.isDeleted ? null : c.body,
-    isPinned: c.isPinned,
-    isDeleted: c.isDeleted,
-    removedByMod: c.removedByMod,
-    upvotes: c.upvotes,
-    downvotes: c.downvotes,
-    createdAt: c.createdAt.toISOString(),
-    parentCommentId: c.parentCommentId,
-    authorId: c.userId,
-    authorHandle: displayName(c.user, "deleted"),
-    authorKarma: c.user.postKarma + c.user.commentKarma,
-    myVote: (c.votes[0]?.voteValue ?? null) as 1 | -1 | null,
-    isSaved: c.saves.length > 0,
-    isHidden: blockedIds.has(c.userId),
-  }));
+  // Blocked by the viewer: hidden, but they may reveal it. Blocked the
+  // viewer: unavailable, sent without its text, votes or author (#89).
+  const blockedIds = new Set(blocked.filter((b) => b.blockerId === viewerId).map((b) => b.blockedId));
+  const blockedByIds = new Set(blocked.filter((b) => b.blockedId === viewerId).map((b) => b.blockerId));
+
+  return rows.map((c): CommentData => {
+    const base = {
+      id: c.id,
+      isPinned: c.isPinned,
+      isDeleted: c.isDeleted,
+      removedByMod: c.removedByMod,
+      createdAt: c.createdAt.toISOString(),
+      parentCommentId: c.parentCommentId,
+    };
+    if (blockedByIds.has(c.userId)) {
+      return {
+        ...base,
+        body: null,
+        upvotes: 0,
+        downvotes: 0,
+        authorId: "",
+        authorHandle: "unavailable",
+        authorKarma: 0,
+        myVote: null,
+        isSaved: false,
+        isHidden: false,
+        isUnavailable: true,
+      };
+    }
+    return {
+      ...base,
+      body: c.isDeleted ? null : c.body,
+      upvotes: c.upvotes,
+      downvotes: c.downvotes,
+      authorId: c.userId,
+      authorHandle: displayName(c.user, "deleted"),
+      authorKarma: c.user.postKarma + c.user.commentKarma,
+      myVote: (c.votes[0]?.voteValue ?? null) as 1 | -1 | null,
+      isSaved: c.saves.length > 0,
+      isHidden: blockedIds.has(c.userId),
+      isUnavailable: false,
+    };
+  });
 }
 
 // ─── Writes ───────────────────────────────────────────────────────────────────
@@ -113,6 +142,14 @@ export async function createComment(
     });
     if (!parent) return fail("NOT_FOUND", "Parent comment not found.");
     parentAuthorId = parent.userId;
+  }
+
+  // No replies between users where either blocked the other (#89): not on
+  // their posts, and not to their comments.
+  for (const authorId of new Set([post.userId, parentAuthorId])) {
+    if (authorId && (await isBlockedBetween(userId, authorId))) {
+      return fail("FORBIDDEN", "You can't reply here.");
+    }
   }
 
   // Reply → notify the parent's author; top-level → the post's author. Never yourself.

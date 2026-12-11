@@ -14,8 +14,10 @@ export type CommentData = {
   authorKarma: number;
   myVote: 1 | -1 | null;
   isSaved: boolean;
-  /** Written by someone the viewer blocked. */
+  /** Written by someone the viewer blocked; the viewer may reveal it. */
   isHidden: boolean;
+  /** Written by someone who blocked the viewer: no text or author is sent (#89). */
+  isUnavailable: boolean;
 };
 
 export type CommentNode = CommentData & { replies: CommentNode[]; descendantCount: number };

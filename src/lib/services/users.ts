@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { displayName } from "@/lib/format";
 import { findPostCards, visiblePostWhere } from "@/lib/queries/post-card";
+import { hasBlocked } from "@/lib/services/blocks";
 import { getJoinedAmong } from "@/lib/services/communities";
 
 const PROFILE_PAGE_SIZE = 20;
@@ -45,7 +46,8 @@ export type ProfileUser = NonNullable<Awaited<ReturnType<typeof findProfileUser>
 export async function getUserProfile(user: ProfileUser, viewerId: string | null) {
   const visibleComment = { userId: user.id, isDeleted: false, post: visiblePostWhere };
 
-  const [posts, comments, postCount, commentCount, memberships, moderations] = await Promise.all([
+  const [viewerHasBlocked, posts, comments, postCount, commentCount, memberships, moderations] = await Promise.all([
+    hasBlocked(viewerId, user.id),
     findPostCards(
       {
         where: { userId: user.id, ...visiblePostWhere },
@@ -105,10 +107,12 @@ export async function getUserProfile(user: ProfileUser, viewerId: string | null)
       createdAt: user.createdAt.toISOString(),
     },
     isOwnProfile,
+    /** The viewer blocked this user: the page shows none of their posts or comments. */
+    viewerHasBlocked,
     viewerJoinedIds,
     stats: { posts: postCount, comments: commentCount, communities: memberships.length },
     posts,
-    comments: comments.map((c) => ({
+    comments: (viewerHasBlocked ? [] : comments).map((c) => ({
       id: c.id,
       body: c.body,
       score: c.upvotes - c.downvotes,

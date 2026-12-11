@@ -3,7 +3,8 @@ import { cache } from "react";
 import { notFound } from "next/navigation";
 import { auth } from "@/auth";
 import { PostPageClient } from "@/components/post/post-page-client";
-import { getPost } from "@/lib/services/posts";
+import { BlockedNotice } from "@/components/blocks/blocked-notice";
+import { getBlockedPostAuthor, getPost } from "@/lib/services/posts";
 import { getPostComments } from "@/lib/services/comments";
 import { getCommunitySummary } from "@/lib/services/communities";
 import { getViewerHandle } from "@/lib/services/users";
@@ -29,7 +30,21 @@ export default async function PostPage({ params }: { params: Params }) {
   const viewerId = session?.user?.id ?? null;
 
   const post = await findPost(id, viewerId);
-  if (!post) notFound();
+  if (!post) {
+    // The post exists but its author is blocked: say so rather than 404.
+    const blockedAuthor = await getBlockedPostAuthor(id, viewerId);
+    if (!blockedAuthor) notFound();
+    return (
+      <div className="mx-auto w-full max-w-[720px] px-3 py-10 md:px-6">
+        <BlockedNotice
+          userId={blockedAuthor.id}
+          handle={blockedAuthor.handle}
+          title={`This post is by u/${blockedAuthor.handle}, who you blocked`}
+          description="Unblock them to see this post and their other content again."
+        />
+      </div>
+    );
+  }
 
   const [summary, comments, viewerHandle] = await Promise.all([
     getCommunitySummary(post.communityName, viewerId),
