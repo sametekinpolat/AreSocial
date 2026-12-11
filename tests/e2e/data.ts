@@ -11,6 +11,8 @@ export const USERS = {
   member: { username: "e2e_member", email: "member@e2e.test", name: "Max Member" },
   /** Not in COMMUNITY. */
   outsider: { username: "e2e_outsider", email: "outsider@e2e.test", name: "Oscar Outsider" },
+  /** Global moderator (platform admin). */
+  admin: { username: "e2e_admin", email: "admin@e2e.test", name: "Ada Admin" },
 } as const;
 
 export type UserKey = keyof typeof USERS;

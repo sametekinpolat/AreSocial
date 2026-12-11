@@ -4,6 +4,7 @@ import { useState } from "react";
 import { ModerationPanel } from "@/components/moderation/panel";
 import { CreateEventForm } from "@/components/communities/create-event-form";
 import { CommunityTheme } from "@/components/community/community-theme";
+import { EvidencePreview } from "./evidence-preview";
 
 const u = (username: string) => ({ username, email: null });
 
@@ -68,6 +69,8 @@ export function ModPreview() {
           <CreateEventForm communityId="c1" communityName="runners" onCancel={() => {}} />
         </div>
       </CommunityTheme>
+
+      <EvidencePreview />
     </div>
   );
 }
