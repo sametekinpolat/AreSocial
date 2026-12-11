@@ -53,6 +53,23 @@ export function CommunitiesLoading() {
   );
 }
 
+export function SearchLoading() {
+  return (
+    <LoadingRegion label="Searching" className="mx-auto w-full max-w-3xl px-4 py-5 sm:px-6 sm:py-8">
+      <PageHeaderSkeleton />
+      <Skeleton className="h-12 rounded-control" />
+      <div className="mt-3 flex gap-2">
+        <Skeleton className="h-9 w-24 rounded-chip" />
+        <Skeleton className="h-9 w-32 rounded-chip" />
+        <Skeleton className="h-9 w-24 rounded-chip" />
+      </div>
+      <div className="mt-5">
+        <FeedSkeleton />
+      </div>
+    </LoadingRegion>
+  );
+}
+
 export function CommunityLoading() {
   return (
     <LoadingRegion label="Loading community" className="mx-auto w-full max-w-[1080px] md:px-6">
