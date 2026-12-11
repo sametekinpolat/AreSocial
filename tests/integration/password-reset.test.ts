@@ -6,6 +6,7 @@ import { emailRateLimit } from "@/lib/rate-limit";
 import { verifyEmailToken } from "@/lib/services/account";
 import { checkPasswordResetToken, requestPasswordReset, resetPassword } from "@/lib/services/password-reset";
 import { confirmEmailChange } from "@/lib/services/settings";
+import { checkSessionToken } from "@/lib/services/session-version";
 import { AUTH_LIMITS } from "@/lib/validations/auth";
 import { expectFail, expectOk, makeUser } from "./factories";
 
@@ -83,6 +84,30 @@ describe("resetPassword", () => {
     expectFail(await resetPassword(token, input("another-Horse-battery-staple-92")), "NOT_FOUND");
     expectFail(await checkPasswordResetToken(token), "NOT_FOUND");
     expect(await prisma.verificationToken.count()).toBe(0);
+  });
+
+  it("signs out every session issued before the reset", async () => {
+    const user = await makePasswordUser();
+    const signIn = async () => (await checkSessionToken({ id: user.id }, { signedIn: true, trigger: "signIn" }))!;
+    const before = await signIn();
+    // The next request after the recheck interval.
+    const later = AUTH_LIMITS.sessionRecheckMinutes * 60_000 + Date.now();
+    const recheck = (trigger?: "update") =>
+      checkSessionToken({ ...before }, { signedIn: false, trigger, session: {}, now: later });
+
+    await request(user.email);
+    const token = lastToken();
+    // A refused reset changes nothing.
+    expectFail(await resetPassword(token, input("a".repeat(AUTH_LIMITS.passwordMin))), "INVALID");
+    expect(await recheck()).not.toBeNull();
+
+    expectOk(await resetPassword(token, input()));
+    expect(await recheck()).toBeNull();
+    expect(await recheck("update")).toBeNull();
+
+    // Signing in again gives a working session.
+    const after = await signIn();
+    expect(await checkSessionToken({ ...after }, { signedIn: false, now: later })).toMatchObject({ id: user.id });
   });
 
   it("only accepts the latest link", async () => {

@@ -6,6 +6,7 @@ import { passwordStrengthError } from "@/lib/password-strength";
 import { checkRateLimit, emailRateLimit, passwordResetRateLimit } from "@/lib/rate-limit";
 import { BCRYPT_ROUNDS } from "@/lib/services/account";
 import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
+import { RAISE_SESSION_VERSION } from "@/lib/services/session-version";
 import { AUTH_LIMITS, ForgotPasswordSchema, ResetPasswordSchema } from "@/lib/validations/auth";
 
 /**
@@ -140,6 +141,8 @@ export async function resetPassword(
         data: {
           passwordHash,
           mustSetPassword: false,
+          // Signs out every session, including any an attacker holds.
+          ...RAISE_SESSION_VERSION,
           // Opening a link sent to the address proves the user owns it.
           emailVerified: user.emailVerified ?? new Date(),
         },
