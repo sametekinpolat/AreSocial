@@ -152,6 +152,15 @@ export const passwordResetRateLimit = new RateLimiterRedis({
   duration: 900,
 });
 
+// Reports (#113): 10 per 10 minutes per user, so one account can't flood
+// the moderators. Repeating a pending report doesn't count.
+export const reportRateLimit = new RateLimiterRedis({
+  storeClient: redisClient,
+  keyPrefix: 'report',
+  points: 10,
+  duration: 600,
+});
+
 // Helper function to handle rate limits
 export async function checkRateLimit(
   limiter: RateLimiterRedis, 
