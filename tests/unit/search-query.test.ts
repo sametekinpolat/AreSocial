@@ -7,6 +7,7 @@ import {
   searchTerms,
   toPrefixTsQuery,
 } from "@/lib/search/query";
+import { searchHref } from "@/lib/search/url";
 import { parseSearchParams, SEARCH_LIMITS } from "@/lib/validations/search";
 
 describe("searchTerms", () => {
@@ -83,5 +84,19 @@ describe("parseSearchParams", () => {
   it("cuts long queries and caps the page", () => {
     expect(parseSearchParams({ q: "a".repeat(500) }).q).toHaveLength(SEARCH_LIMITS.queryMax);
     expect(parseSearchParams({ page: String(SEARCH_LIMITS.maxPages + 1) }).page).toBe(1);
+  });
+});
+
+describe("searchHref", () => {
+  it("leaves defaults out", () => {
+    expect(searchHref({})).toBe("/search");
+    expect(searchHref({ q: "chess", type: "posts", sort: "relevance", page: 1, nsfw: false })).toBe("/search?q=chess");
+  });
+
+  it("keeps everything else, and round-trips through the parser", () => {
+    const params = { q: "öğrenci kulübü", type: "users", sort: "top", page: 3, community: "board_games", nsfw: true } as const;
+    const href = searchHref(params);
+    expect(href).toBe("/search?q=%C3%B6%C4%9Frenci+kul%C3%BCb%C3%BC&type=users&sort=top&community=board_games&nsfw=1&page=3");
+    expect(parseSearchParams(Object.fromEntries(new URL(href, "http://x").searchParams))).toEqual(params);
   });
 });

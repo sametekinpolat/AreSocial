@@ -5,6 +5,7 @@
  */
 import type { HighlightSegment } from "@/lib/search/query";
 import type { SearchSuggestions } from "@/lib/services/search";
+import { searchHref as searchPageHref } from "@/lib/search/url";
 import { postPath } from "@/lib/utils";
 import { COMMUNITY_LIMITS } from "@/lib/validations/community";
 import { SEARCH_LIMITS, SuggestParamsSchema } from "@/lib/validations/search";
@@ -25,9 +26,9 @@ function withParams(path: string, q: string, community?: string | null): string 
   return `${path}?${params}`;
 }
 
-/** The full search page, optionally scoped to one community. */
+/** The full search page, optionally scoped to one community (built like every other search link). */
 export function searchHref(q: string, community?: string | null): string {
-  return withParams("/search", q, community);
+  return searchPageHref({ q, community: community ?? undefined });
 }
 
 /** The quick search endpoint. */

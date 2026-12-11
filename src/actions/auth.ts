@@ -2,7 +2,6 @@
 
 import { signIn, signOut, auth } from "@/auth";
 import { AuthError } from "next-auth";
-import { headers } from "next/headers";
 import { LoginSchema } from "@/lib/validations/auth";
 import { checkRateLimit, loginRateLimit } from "@/lib/rate-limit";
 import {
@@ -14,15 +13,9 @@ import {
 } from "@/lib/services/account";
 import { requestPasswordReset, resetPassword } from "@/lib/services/password-reset";
 import { isUsernameAvailable } from "@/lib/services/users";
+import { getRequestIp } from "@/lib/request-ip";
 
-async function getIp() {
-  const currentHeaders = await headers();
-  const forwardedFor = currentHeaders.get("x-forwarded-for");
-  const realIp = currentHeaders.get("x-real-ip");
-  if (forwardedFor) return forwardedFor.split(",")[0].trim();
-  if (realIp) return realIp.trim();
-  return "127.0.0.1"; // DEFAULT IP IF LOCAL
-}
+const getIp = getRequestIp;
 
 export async function loginAction(formData: FormData) {
   const ip = await getIp();

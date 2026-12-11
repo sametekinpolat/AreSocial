@@ -35,6 +35,8 @@ import { useShare } from "@/hooks/use-share";
 import { toast } from "@/components/ui/toast";
 
 import type { PostCardData } from "@/lib/services/types";
+import type { HighlightSegment } from "@/lib/search/query";
+import { HighlightedText } from "@/components/ui/highlighted-text";
 
 export type { PostCardData, PostEventInfo } from "@/lib/services/types";
 
@@ -81,6 +83,7 @@ export function PostCard({
   index = 0,
   onGuestAction,
   onDeleted,
+  highlight,
 }: {
   post: PostCardData;
   context?: "feed" | "community";
@@ -89,6 +92,8 @@ export function PostCard({
   onGuestAction?: () => void;
   /** Called after the author deletes the post. */
   onDeleted?: () => void;
+  /** Search results (#124): matched words in the title, and the matching part of the body. */
+  highlight?: { title: HighlightSegment[]; snippet: HighlightSegment[] | null };
 }) {
   const isDetail = variant === "detail";
   const { data: session } = useSession();
@@ -377,11 +382,17 @@ export function PostCard({
           <div className="space-y-2.5">
             <Link href={postUrl} className="block">
               <h3 className="text-[1.2rem] font-semibold leading-snug text-fg [text-wrap:pretty]">
-                {post.title}
+                {highlight ? <HighlightedText segments={highlight.title} /> : post.title}
               </h3>
             </Link>
             {post.media && <PostMediaView media={post.media} viewer={photoViewer} />}
-            {showsBodyInCard(post) && (post.content || post.body) && (
+            {highlight?.snippet ? (
+              <Link href={postUrl} className="block" tabIndex={-1}>
+                <p className="line-clamp-3 text-[15px] leading-relaxed text-fg-muted">
+                  <HighlightedText segments={highlight.snippet} />
+                </p>
+              </Link>
+            ) : showsBodyInCard(post) && (post.content || post.body) && (
               <Link href={postUrl} className="block" tabIndex={-1}>
                 <PostBody post={post} preview className="line-clamp-3 text-[15px] leading-relaxed text-fg-muted" />
               </Link>
