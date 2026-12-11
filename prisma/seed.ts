@@ -10,37 +10,43 @@ import { PrismaClient } from "../src/generated/prisma/client";
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 const prisma = new PrismaClient({ adapter: new PrismaPg(pool) });
 
+const ADMIN_EMAIL = "sametpolat22@istanbularel.edu";
+
 async function main() {
+  const existing = await prisma.user.findUnique({ where: { email: ADMIN_EMAIL }, select: { id: true } });
+
+  if (existing) {
+    // Already provisioned: change nothing and print no password, because a
+    // new one would never be saved and the printed value wouldn't work.
+    await prisma.globalModerator.upsert({
+      where: { userId: existing.id },
+      update: {},
+      create: { userId: existing.id, permissions: {} },
+    });
+    console.log(`\nAdmin ${ADMIN_EMAIL} is already provisioned. Nothing changed.\n`);
+    return;
+  }
+
   // Generate a random one-time password. Never committed to source control —
   // it is printed to stdout once so the admin can sign in and then replace it.
   const tempPassword = crypto.randomBytes(12).toString("base64url");
   const hash = await bcrypt.hash(tempPassword, 12);
 
-  const user = await prisma.user.upsert({
-    where: { email: "sametpolat22@istanbularel.edu" },
-    update: {},
-    create: {
-      email: "sametpolat22@istanbularel.edu",
+  await prisma.user.create({
+    data: {
+      email: ADMIN_EMAIL,
       username: "sep",
       name: "Samet Polat",
       emailVerified: new Date(),
       passwordHash: hash,
       mustSetPassword: true,
+      globalMod: { create: { permissions: {} } },
     },
   });
 
-  await prisma.globalModerator.upsert({
-    where: { userId: user.id },
-    update: {},
-    create: {
-      userId: user.id,
-      permissions: {},
-    },
-  });
-  
   console.log("\n================================================");
   console.log("  Admin seeded successfully.");
-  console.log("  Email   : sametpolat22@istanbularel.edu");
+  console.log(`  Email   : ${ADMIN_EMAIL}`);
   console.log(`  Password: ${tempPassword}`);
   console.log("  Sign in with this password once — you will be");
   console.log("  redirected to /onboarding/set-password to set");
