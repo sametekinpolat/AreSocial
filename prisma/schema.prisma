@@ -131,6 +131,9 @@ model User {
   image          String?
   passwordHash      String?
   mustSetPassword   Boolean   @default(false)
+  /// Normalised username + display name for search (#123). Kept up to date
+  /// by a database trigger; never written by the app.
+  searchText        Unsupported("text")?
   /// Raised when the password is reset or changed; JWTs carrying an older
   /// value stop giving a session (see lib/services/session-version.ts).
   sessionVersion    Int       @default(0)
@@ -186,6 +189,8 @@ model User {
   triggeredNotifs  Notification[]         @relation("NotificationActor")
 
   eventParticipations EventParticipant[]
+
+  @@index([searchText(ops: raw("gin_trgm_ops"))], type: Gin, map: "user_search_trgm_idx")
 }
 
 model Account {
@@ -255,6 +260,9 @@ model Community {
   linkedUserId  String?         @unique @db.Uuid
   isNsfw        Boolean         @default(false)
   status        CommunityStatus @default(ACTIVE)
+  /// Normalised name + description for search (#123). Kept up to date by a
+  /// database trigger; never written by the app.
+  searchText    Unsupported("text")?
   createdAt     DateTime        @default(now())
 
   owner      User  @relation("CommunityOwner", fields: [ownerId], references: [id])
@@ -270,6 +278,8 @@ model Community {
   posts        Post[]
   reports      Report[]
   events       Event[]
+
+  @@index([searchText(ops: raw("gin_trgm_ops"))], type: Gin, map: "community_search_trgm_idx")
 }
 
 model CommunityRule {
@@ -441,6 +451,7 @@ model Post {
 
   @@index([communityId, status, isDeleted])
   @@index([linkPreviewId])
+  @@index([searchVector], type: Gin, map: "post_search_idx")
 }
 
 enum LinkPreviewStatus {
