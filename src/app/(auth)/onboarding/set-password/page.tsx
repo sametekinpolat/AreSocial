@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
 import { signOut, useSession } from "next-auth/react";
 import { KeyRound, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -16,7 +15,6 @@ import { AUTH_LIMITS } from "@/lib/validations/auth";
 const MIN = AUTH_LIMITS.provisionedPasswordMin;
 
 export default function SetPasswordPage() {
-  const router = useRouter();
   const { data: session, update } = useSession();
   const [isPending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -42,14 +40,20 @@ export default function SetPasswordPage() {
         setError(result.error);
         return;
       }
-      // Clear mustSetPassword from the JWT. If that fails, sign out so the next
-      // sign-in gets a fresh token — otherwise the route guard would loop.
-      try {
-        await update({ mustSetPassword: false });
-        router.replace("/");
-      } catch {
+      // Clear mustSetPassword from the JWT. update() never throws: it returns
+      // null (or nothing while the session is still loading) on failure. Then
+      // sign out so the next sign-in gets a fresh token, or the route guard
+      // would send the user back here.
+      const updated = await update({ mustSetPassword: false });
+      if (!updated?.user || updated.user.mustSetPassword) {
         await signOut({ callbackUrl: "/login" });
+        return;
       }
+      // Full page load, not router.replace: while the token still required a
+      // new password, the client router saved "/" as a redirect to this page,
+      // and a soft navigation would reuse it (#134).
+      // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- see above
+      window.location.assign("/");
     });
   }
 
