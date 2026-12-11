@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { prisma } from "@/lib/prisma";
-import { createComment, reportComment } from "@/lib/services/comments";
+import { createComment } from "@/lib/services/comments";
+import { reportComment, reportPost } from "@/lib/services/reports";
 import { createPost } from "@/lib/services/posts";
 import { leaveCommunity } from "@/lib/services/communities";
 import {
@@ -203,7 +204,7 @@ describe("reports", () => {
     const w = await world();
     const post = await makePost(w.owner, w.community);
     const comment = await makeComment(w.member, post, "rude words");
-    expectOk(await reportComment(w.outsider.id, comment.id, "rude"));
+    expectOk(await reportComment(w.outsider.id, comment.id, { category: "HATE", note: "rude" }));
     const report = await prisma.report.findFirstOrThrow();
     return { ...w, post, comment, report };
   }
@@ -242,6 +243,27 @@ describe("reports", () => {
     expect(restriction.expiresAt!.getTime() - before).toBeGreaterThanOrEqual(sevenDays - 60_000);
     expect(restriction.expiresAt!.getTime() - before).toBeLessThanOrEqual(sevenDays + 60_000);
     expect(await modLogActions()).toEqual(expect.arrayContaining(["REMOVE_COMMENT", "RESOLVE_REPORT", "MUTE_USER"]));
+  });
+
+  it("resolving a post report removes the post and closes other reports about it", async () => {
+    const w = await reported();
+    const post = await makePost(w.member, w.community);
+    expectOk(await reportPost(w.outsider.id, post.id, { category: "SPAM" }));
+    expectOk(await reportPost(w.owner.id, post.id, { category: "SPAM" }));
+    const [first, second] = await prisma.report.findMany({ where: { postId: post.id }, orderBy: { createdAt: "asc" } });
+
+    // Removing a post needs canManagePosts.
+    expectFail(await resolveReportWithAction(w.flaglessMod.id, first.id, w.community.id, "none"), "FORBIDDEN");
+    expectOk(await resolveReportWithAction(w.postsMod.id, first.id, w.community.id, "none"));
+
+    expect(await prisma.post.findUniqueOrThrow({ where: { id: post.id } })).toMatchObject({
+      status: "REMOVED",
+      isDeleted: true,
+    });
+    expect((await prisma.report.findUniqueOrThrow({ where: { id: second.id } })).status).toBe("RESOLVED");
+    // The comment report is about something else and stays open.
+    expect((await prisma.report.findUniqueOrThrow({ where: { id: w.report.id } })).status).toBe("PENDING");
+    expect(await modLogActions()).toEqual(["REMOVE_POST", "RESOLVE_REPORT"]);
   });
 
   it("needs canRestrictUsers to mute or ban, but not to just resolve", async () => {
@@ -362,7 +384,7 @@ describe("governance (owner-only actions)", () => {
     const w = await world();
     const post = await makePost(w.member, w.community);
     const comment = await makeComment(w.member, post);
-    await reportComment(w.outsider.id, comment.id, "spam");
+    await reportComment(w.outsider.id, comment.id, { category: "SPAM" });
     await removePost(w.postsMod.id, post.id, w.community.id);
     await restrictUser(w.owner.id, { targetUsername: "member", communityId: w.community.id, type: "BAN" });
 
