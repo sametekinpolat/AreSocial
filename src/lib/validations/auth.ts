@@ -16,6 +16,13 @@ export const AUTH_LIMITS = {
   passwordMinScore: 3,
   /** How long a password-reset link works. */
   passwordResetTtlMinutes: 60,
+  /**
+   * How often a signed-in token is compared with the account's
+   * sessionVersion. A password reset signs other devices out within this.
+   */
+  sessionRecheckMinutes: 5,
+  /** How long the proof that keeps the current session after a password change stays usable. */
+  sessionProofTtlMinutes: 5,
 } as const;
 
 export const passwordSchema = (min: number) =>

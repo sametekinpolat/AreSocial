@@ -1,0 +1,100 @@
+import { createHmac, timingSafeEqual } from "node:crypto";
+import type { JWT } from "next-auth/jwt";
+import { prisma } from "@/lib/prisma";
+import { AUTH_LIMITS } from "@/lib/validations/auth";
+
+/**
+ * Signs other sessions out after a password reset or change.
+ *
+ * Sessions are JWTs, so there is no row to delete. Instead every token
+ * carries the account's `sessionVersion` from sign-in, and resetting or
+ * changing the password raises the version. The `jwt` callback in auth.ts
+ * (Node only: the proxy has no Prisma) compares the two every
+ * `AUTH_LIMITS.sessionRecheckMinutes` and drops a token whose version is old.
+ *
+ * A settings password change keeps the session that made it: the change
+ * returns a short-lived proof, and the server action hands it to NextAuth's
+ * `unstable_update()` so its token can move to the new version. Without the
+ * proof, `update()` from an old token is refused like any other request.
+ */
+
+const RECHECK_MS = AUTH_LIMITS.sessionRecheckMinutes * 60_000;
+const PROOF_TTL_MS = AUTH_LIMITS.sessionProofTtlMinutes * 60_000;
+
+/** Prisma `data` that signs every existing session out. */
+export const RAISE_SESSION_VERSION = { sessionVersion: { increment: 1 } } as const;
+
+function sign(userId: string, version: number, issuedAt: number) {
+  const secret = process.env.AUTH_SECRET;
+  if (!secret) throw new Error("AUTH_SECRET is not set");
+  return createHmac("sha256", secret).update(`session-version:${userId}:${version}:${issuedAt}`).digest("base64url");
+}
+
+/** Lets the session that changed the password move its token to `version`. */
+export function issueSessionProof(userId: string, version: number, now = Date.now()): string {
+  return `${version}.${now}.${sign(userId, version, now)}`;
+}
+
+function proofVersion(userId: string, proof: unknown, now: number): number | null {
+  if (typeof proof !== "string") return null;
+  const [v, t, mac] = proof.split(".");
+  const version = Number(v);
+  const issuedAt = Number(t);
+  if (!Number.isInteger(version) || !Number.isInteger(issuedAt) || !mac) return null;
+  if (now - issuedAt > PROOF_TTL_MS || issuedAt > now + 60_000) return null;
+  const expected = Buffer.from(sign(userId, version, issuedAt));
+  const given = Buffer.from(mac);
+  return expected.length === given.length && timingSafeEqual(expected, given) ? version : null;
+}
+
+type JwtEvent = {
+  /** Set only on sign-in. */
+  signedIn: boolean;
+  trigger?: "signIn" | "signUp" | "update";
+  /** The payload of `update()`; untrusted. */
+  session?: unknown;
+  now?: number;
+};
+
+/**
+ * Checks a token against the account. Returns the token to keep (with fresh
+ * identity fields after `update()`), or null to end the session.
+ */
+export async function checkSessionToken(token: JWT, event: JwtEvent): Promise<JWT | null> {
+  if (!token.id) return token;
+  const now = event.now ?? Date.now();
+
+  if (event.signedIn) {
+    const row = await prisma.user.findUnique({ where: { id: token.id }, select: { sessionVersion: true } });
+    if (!row) return null;
+    token.sessionVersion = row.sessionVersion;
+    token.checkedAt = now;
+    return token;
+  }
+
+  const isUpdate = event.trigger === "update";
+  if (!isUpdate && token.checkedAt !== undefined && now - token.checkedAt < RECHECK_MS) return token;
+
+  const fresh = await prisma.user.findUnique({
+    where: { id: token.id },
+    select: { name: true, email: true, image: true, sessionVersion: true },
+  });
+  if (!fresh) return null;
+
+  // Tokens from before this check existed carry no version: they match 0.
+  if ((token.sessionVersion ?? 0) !== fresh.sessionVersion) {
+    const proof = isUpdate ? (event.session as { sessionProof?: unknown } | null)?.sessionProof : undefined;
+    if (proofVersion(token.id, proof, now) !== fresh.sessionVersion) return null;
+    token.sessionVersion = fresh.sessionVersion;
+  }
+  token.checkedAt = now;
+
+  // After a settings change the client calls update(); refresh the identity
+  // fields from the database rather than trusting the payload.
+  if (isUpdate) {
+    token.name = fresh.name;
+    token.email = fresh.email;
+    token.picture = fresh.image;
+  }
+  return token;
+}

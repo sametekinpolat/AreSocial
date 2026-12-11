@@ -5,6 +5,7 @@ import { passwordStrengthError } from "@/lib/password-strength";
 import { checkRateLimit, emailRateLimit, loginRateLimit } from "@/lib/rate-limit";
 import { BCRYPT_ROUNDS } from "@/lib/services/account";
 import { fail, guard, invalid, isUniqueViolation, ok, type ServiceResult } from "@/lib/services/result";
+import { issueSessionProof, RAISE_SESSION_VERSION } from "@/lib/services/session-version";
 import {
   ChangePasswordSchema,
   EmailChangeSchema,
@@ -189,7 +190,7 @@ export async function confirmEmailChange(token: string | undefined): Promise<Ser
 export async function changePassword(
   userId: string,
   input: { currentPassword: unknown; password: unknown; confirm: unknown }
-): Promise<ServiceResult> {
+): Promise<ServiceResult<{ sessionProof: string }>> {
   const parsed = ChangePasswordSchema.safeParse(input);
   if (!parsed.success) return invalid(parsed.error, "Check your passwords.");
 
@@ -212,7 +213,13 @@ export async function changePassword(
 
   return guard("changePassword", "Couldn't change your password. Please try again.", async () => {
     const passwordHash = await bcrypt.hash(parsed.data.password, BCRYPT_ROUNDS);
-    await prisma.user.update({ where: { id: userId }, data: { passwordHash } });
-    return ok("Password changed");
+    // Signs out every other session; the caller passes the proof to
+    // update() so the session that made the change stays signed in.
+    const { sessionVersion } = await prisma.user.update({
+      where: { id: userId },
+      data: { passwordHash, ...RAISE_SESSION_VERSION },
+      select: { sessionVersion: true },
+    });
+    return ok("Password changed", { sessionProof: issueSessionProof(userId, sessionVersion) });
   });
 }
