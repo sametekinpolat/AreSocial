@@ -19,6 +19,8 @@ import {
   Users,
 } from "lucide-react";
 import { AuthPrompt } from "@/components/auth/auth-prompt";
+import { BlockButton } from "@/components/blocks/block-button";
+import { BlockedNotice } from "@/components/blocks/blocked-notice";
 import { Avatar } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
@@ -63,6 +65,8 @@ type ProfileComment = {
 type UserProfileClientProps = {
   user: ProfileUser;
   isOwnProfile: boolean;
+  /** The viewer blocked this user: posts and comments are replaced by a notice. */
+  viewerHasBlocked: boolean;
   /** Communities (from this profile) the viewer has joined. */
   viewerJoinedIds: string[];
   stats: { posts: number; comments: number; communities: number };
@@ -158,6 +162,7 @@ function CommentList({ comments }: { comments: ProfileComment[] }) {
 export function UserProfileClient({
   user,
   isOwnProfile,
+  viewerHasBlocked,
   viewerJoinedIds,
   stats,
   posts,
@@ -218,6 +223,9 @@ export function UserProfileClient({
                     </Link>
                   </Button>
                 </>
+              )}
+              {isLoggedIn && !isOwnProfile && (
+                <BlockButton userId={user.id} handle={user.username} blocked={viewerHasBlocked} />
               )}
               <Button
                 variant="outline"
@@ -280,7 +288,12 @@ export function UserProfileClient({
               />
             </div>
 
+            {viewerHasBlocked && (tab === "posts" || tab === "comments") && (
+              <BlockedNotice userId={user.id} handle={user.username} />
+            )}
+
             {tab === "posts" &&
+              !viewerHasBlocked &&
               (posts.length === 0 ? (
                 <EmptyState
                   icon={<FileText />}
@@ -311,6 +324,7 @@ export function UserProfileClient({
               ))}
 
             {tab === "comments" &&
+              !viewerHasBlocked &&
               (comments.length === 0 ? (
                 <EmptyState icon={<MessageCircle />} title={`${who} commented yet`} />
               ) : (
