@@ -1,13 +1,24 @@
+import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { displayName } from "@/lib/format";
 import { fail, guard, invalid, isUniqueViolation, ok, type ServiceResult } from "@/lib/services/result";
 import { BLOCK_LIMITS, BlockTargetSchema } from "@/lib/validations/blocks";
 
 /**
- * User blocking (#89). A block hides the blocked user's posts and comments
- * from the blocker; the blocked user isn't told. `blockerId` always comes
- * from the caller's session, never from the request.
+ * User blocking (#89). A block works both ways: neither user sees the
+ * other's posts, comments, profile or notifications, and they can't reply
+ * to or message each other. Only the blocker can undo it, and the blocked
+ * user isn't told. `blockerId` always comes from the caller's session,
+ * never from the request.
  */
+
+/** Users with no block either way between them and `viewerId`. */
+export function noBlockWith(viewerId: string) {
+  return {
+    blocksReceived: { none: { blockerId: viewerId } },
+    blocksInitiated: { none: { blockedId: viewerId } },
+  } satisfies Prisma.UserWhereInput;
+}
 
 export type BlockedUser = {
   id: string;
@@ -76,9 +87,32 @@ export async function listBlockedUsers(blockerId: string): Promise<BlockedUser[]
   }));
 }
 
+/**
+ * Whether either user blocked the other. Every way for one user to reach
+ * another (replies, direct messages #59) checks this first.
+ */
+export async function isBlockedBetween(a: string, b: string): Promise<boolean> {
+  if (a === b) return false;
+  const row = await prisma.userBlock.findFirst({
+    where: {
+      OR: [
+        { blockerId: a, blockedId: b },
+        { blockerId: b, blockedId: a },
+      ],
+    },
+    select: { blockerId: true },
+  });
+  return row !== null;
+}
+
+/** Whether `userId` blocked the viewer; always false for guests. */
+export async function isBlockedBy(viewerId: string | null, userId: string): Promise<boolean> {
+  return hasBlocked(userId, viewerId ?? "");
+}
+
 /** Whether `viewerId` has blocked `userId`; always false for guests. */
 export async function hasBlocked(viewerId: string | null, userId: string): Promise<boolean> {
-  if (!viewerId || viewerId === userId) return false;
+  if (!viewerId || !userId || viewerId === userId) return false;
   const row = await prisma.userBlock.findUnique({
     where: { blockerId_blockedId: { blockerId: viewerId, blockedId: userId } },
     select: { blockerId: true },

@@ -123,6 +123,7 @@ export function PostPreview({ post }: { post: PostCardData }) {
     myVote: null,
     isSaved: false,
     isHidden: false,
+    isUnavailable: false,
     ...extra,
   });
 
