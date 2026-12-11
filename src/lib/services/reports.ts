@@ -1,0 +1,334 @@
+import { MediaAccess, ModActionType, PostStatus, ReportStatus, type Prisma } from "@/generated/prisma/client";
+import { prisma } from "@/lib/prisma";
+import { requestMediaRelocation, restrictMedia } from "@/lib/media/access";
+import { checkRateLimit, reportRateLimit } from "@/lib/rate-limit";
+import { COMMUNITY_RULE } from "@/lib/reports/categories";
+import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
+import { REPORT_LIMITS, ReportInputSchema, type ReportInput } from "@/lib/validations/report";
+
+/**
+ * Reports (#113): posts, comments and users.
+ *
+ * A report gives a reason: one of the community's own rules, or a site-wide
+ * category (harassment, hate, personal information…). Who reviews it:
+ *
+ * - community rule: that community's moderators only;
+ * - site-wide category on a post or comment: the community's moderators and
+ *   the global moderators, each with their own status, so a community
+ *   moderator can't close a report the global moderators still need to see;
+ * - site-wide category with no community (a profile, or a post on someone's
+ *   own profile): the global moderators only.
+ *
+ * The reporter is shown to whoever reviews the report, never to the
+ * reported user.
+ */
+
+export type ReportTarget =
+  | { kind: "post"; postId: string }
+  | { kind: "comment"; commentId: string }
+  | { kind: "user"; userId: string };
+
+type Resolved = {
+  /** Null when no community's moderators should see it. */
+  community: { id: string; name: string } | null;
+  reportedUserId: string;
+  postId: string | null;
+  commentId: string | null;
+};
+
+const NOUN = { post: "post", comment: "comment", user: "user" } as const;
+
+/**
+ * A profile's posts live in a community owned by that user. Its "moderator"
+ * is the person being reported, so those reports go to global moderators only.
+ */
+const communitySelect = { id: true, name: true, isUserProfile: true } as const;
+const moderatedCommunity = (c: { id: string; name: string; isUserProfile: boolean }) =>
+  c.isUserProfile ? null : { id: c.id, name: c.name };
+
+async function resolveTarget(target: ReportTarget): Promise<ServiceResult<Resolved>> {
+  switch (target.kind) {
+    case "post": {
+      const post = await prisma.post.findUnique({
+        where: { id: target.postId, isDeleted: false },
+        select: { userId: true, community: { select: communitySelect } },
+      });
+      if (!post) return fail("NOT_FOUND", "Post not found.");
+      return ok("", {
+        community: moderatedCommunity(post.community),
+        reportedUserId: post.userId,
+        postId: target.postId,
+        commentId: null,
+      });
+    }
+    case "comment": {
+      const comment = await prisma.comment.findUnique({
+        where: { id: target.commentId, isDeleted: false },
+        select: { userId: true, post: { select: { community: { select: communitySelect } } } },
+      });
+      if (!comment) return fail("NOT_FOUND", "Comment not found.");
+      return ok("", {
+        community: moderatedCommunity(comment.post.community),
+        reportedUserId: comment.userId,
+        postId: null,
+        commentId: target.commentId,
+      });
+    }
+    case "user": {
+      const user = await prisma.user.findUnique({ where: { id: target.userId }, select: { id: true } });
+      if (!user) return fail("NOT_FOUND", "User not found.");
+      return ok("", { community: null, reportedUserId: user.id, postId: null, commentId: null });
+    }
+  }
+}
+
+const selfReportError = (target: ReportTarget) =>
+  fail("INVALID", target.kind === "user" ? "You can't report yourself." : `You can't report your own ${NOUN[target.kind]}.`);
+
+/** The item a report is about, for finding other reports about it. */
+function itemWhere(r: { reportedUserId: string | null; postId: string | null; commentId: string | null }) {
+  if (r.postId) return { postId: r.postId };
+  if (r.commentId) return { commentId: r.commentId };
+  return { reportedUserId: r.reportedUserId, postId: null, commentId: null };
+}
+
+/** Still waiting for someone: the community's moderators or the global ones. */
+const OPEN: Prisma.ReportWhereInput = {
+  OR: [{ communityId: { not: null }, status: ReportStatus.PENDING }, { platformStatus: ReportStatus.PENDING }],
+};
+
+/** Files a report. Repeating one that is still open changes nothing. */
+export async function createReport(
+  reporterId: string,
+  target: ReportTarget,
+  input: ReportInput
+): Promise<ServiceResult<{ duplicate: boolean }>> {
+  const parsed = ReportInputSchema.safeParse(input);
+  if (!parsed.success) return invalid(parsed.error, "Pick what's wrong.");
+  const { category, ruleId, detail, note } = parsed.data;
+
+  const resolved = await resolveTarget(target);
+  if (!resolved.ok) return resolved;
+  const { community, reportedUserId, postId, commentId } = resolved.data;
+  if (reportedUserId === reporterId) return selfReportError(target);
+
+  const isRule = category === COMMUNITY_RULE;
+  if (isRule) {
+    if (!community) return fail("INVALID", "There are no community rules to report this under.");
+    const rule = await prisma.communityRule.findFirst({ where: { id: ruleId!, communityId: community.id }, select: { id: true } });
+    if (!rule) return fail("INVALID", `That isn't one of c/${community.name}'s rules.`);
+  }
+
+  const open = await prisma.report.findFirst({
+    where: { reporterId, ...itemWhere(resolved.data), ...OPEN },
+    select: { id: true },
+  });
+  if (open) return ok("You already reported this. It's being reviewed.", { duplicate: true });
+
+  const { success: allowed } = await checkRateLimit(reportRateLimit, reporterId);
+  if (!allowed) return fail("CONFLICT", "You've sent a lot of reports. Please wait a few minutes and try again.");
+
+  return guard("createReport", "Couldn't send the report. Please try again.", async () => {
+    await prisma.report.create({
+      data: {
+        reporterId,
+        communityId: community?.id ?? null,
+        reportedUserId,
+        postId,
+        commentId,
+        ruleId: isRule ? ruleId : null,
+        category: isRule ? null : category,
+        categoryDetail: isRule ? null : (detail ?? null),
+        customReason: note || null,
+        platformStatus: isRule ? null : ReportStatus.PENDING,
+      },
+    });
+    return ok(
+      isRule ? "Report sent to the community's moderators." : "Report sent. Thanks for keeping AreSocial safe.",
+      { duplicate: false }
+    );
+  });
+}
+
+export const reportPost = (reporterId: string, postId: string, input: ReportInput) =>
+  createReport(reporterId, { kind: "post", postId }, input);
+
+export const reportComment = (reporterId: string, commentId: string, input: ReportInput) =>
+  createReport(reporterId, { kind: "comment", commentId }, input);
+
+export const reportUser = (reporterId: string, userId: string, input: ReportInput) =>
+  createReport(reporterId, { kind: "user", userId }, input);
+
+// ─── What the report form offers ─────────────────────────────────────────────
+
+export type ReportRule = { id: string; title: string; description: string | null };
+export type ReportOptions = { community: { name: string; rules: ReportRule[] } | null };
+
+/**
+ * The community whose rules the form can offer, if any. Site-wide categories
+ * are always offered; they come from `REPORT_CATEGORIES`.
+ */
+export async function getReportOptions(reporterId: string, target: ReportTarget): Promise<ServiceResult<ReportOptions>> {
+  const resolved = await resolveTarget(target);
+  if (!resolved.ok) return resolved;
+  if (resolved.data.reportedUserId === reporterId) return selfReportError(target);
+
+  const { community } = resolved.data;
+  if (!community) return ok("", { community: null });
+  const rules = await prisma.communityRule.findMany({
+    where: { communityId: community.id },
+    orderBy: { displayOrder: "asc" },
+    select: { id: true, title: true, description: true },
+  });
+  // Without rules there is nothing to pick under "breaks the community's rules".
+  return ok("", { community: rules.length > 0 ? { name: community.name, rules } : null });
+}
+
+// ─── Global moderators' queue ────────────────────────────────────────────────
+
+async function requireGlobalModerator(userId: string) {
+  const globalMod = await prisma.globalModerator.findUnique({ where: { userId }, select: { userId: true } });
+  return globalMod !== null;
+}
+
+export type PlatformStatusFilter = "PENDING" | "RESOLVED" | "DISMISSED";
+
+/** Site-wide reports, newest first. Global moderators only. */
+export async function getPlatformReports(userId: string) {
+  if (!(await requireGlobalModerator(userId))) return fail("FORBIDDEN", "Only global moderators can see this.");
+
+  const reports = await prisma.report.findMany({
+    where: { platformStatus: { not: null } },
+    orderBy: { createdAt: "desc" },
+    take: REPORT_LIMITS.platformQueueMax,
+    select: {
+      id: true,
+      category: true,
+      categoryDetail: true,
+      customReason: true,
+      status: true,
+      platformStatus: true,
+      createdAt: true,
+      community: { select: { name: true } },
+      reporter: { select: { username: true, email: true } },
+      reportedUser: { select: { username: true, email: true } },
+      post: { select: { id: true, title: true, isDeleted: true, community: { select: { name: true } } } },
+      comment: {
+        select: {
+          id: true,
+          body: true,
+          isDeleted: true,
+          post: { select: { id: true, title: true, community: { select: { name: true } } } },
+        },
+      },
+    },
+  });
+  return ok("", reports.map((r) => ({ ...r, platformStatus: r.platformStatus! })));
+}
+
+export type PlatformReport = Extract<Awaited<ReturnType<typeof getPlatformReports>>, { ok: true }>["data"][number];
+
+export type PlatformDecision = "dismiss" | "resolve" | "remove";
+
+/**
+ * A global moderator's decision on a site-wide report: dismiss it, resolve
+ * it, or resolve it and remove the post or comment. Only the global status
+ * changes, except for reports that belong to no community, whose community
+ * status has no one else to set it.
+ */
+export async function reviewPlatformReport(
+  userId: string,
+  reportId: string,
+  decision: PlatformDecision
+): Promise<ServiceResult> {
+  if (!(await requireGlobalModerator(userId))) return fail("FORBIDDEN", "Only global moderators can do this.");
+
+  const report = await prisma.report.findUnique({
+    where: { id: reportId },
+    select: { platformStatus: true, communityId: true, reportedUserId: true, postId: true, commentId: true },
+  });
+  if (!report || report.platformStatus === null) return fail("NOT_FOUND", "Report not found.");
+  if (report.platformStatus !== ReportStatus.PENDING) return fail("CONFLICT", "This report has already been reviewed.");
+  if (decision === "remove" && !report.postId && !report.commentId) {
+    return fail("INVALID", "There's no post or comment to remove in this report.");
+  }
+
+  const outcome = decision === "dismiss" ? ReportStatus.DISMISSED : ReportStatus.RESOLVED;
+  return guard("reviewPlatformReport", "Something went wrong.", async () => {
+    let hidden = 0;
+    await prisma.$transaction(async (tx) => {
+      await tx.report.update({
+        where: { id: reportId },
+        data: { platformStatus: outcome, ...(report.communityId === null && { status: outcome }) },
+      });
+
+      if (decision === "remove") {
+        hidden = await removeReportedContent(tx, userId, report);
+        // The content is gone: every open report about it is settled.
+        await tx.report.updateMany({
+          where: { ...itemWhere(report), platformStatus: ReportStatus.PENDING },
+          data: { platformStatus: ReportStatus.RESOLVED },
+        });
+        await tx.report.updateMany({
+          where: { ...itemWhere(report), status: ReportStatus.PENDING },
+          data: { status: ReportStatus.RESOLVED },
+        });
+      }
+
+      await tx.modLog.create({
+        data: {
+          communityId: report.communityId,
+          moderatorId: userId,
+          action: decision === "dismiss" ? ModActionType.DISMISS_REPORT : ModActionType.RESOLVE_REPORT,
+          targetUserId: report.reportedUserId,
+          details: { reportId, scope: "platform", decision },
+        },
+      });
+    });
+    requestMediaRelocation(hidden);
+    return ok(
+      decision === "remove" ? "Removed and resolved." : decision === "resolve" ? "Report resolved." : "Report dismissed."
+    );
+  });
+}
+
+/** Removes the reported post or comment, unless it is already gone. Returns media hidden. */
+async function removeReportedContent(
+  tx: Prisma.TransactionClient,
+  moderatorId: string,
+  report: { communityId: string | null; postId: string | null; commentId: string | null }
+): Promise<number> {
+  if (report.postId) {
+    const { count } = await tx.post.updateMany({
+      where: { id: report.postId, isDeleted: false },
+      data: { status: PostStatus.REMOVED, isDeleted: true },
+    });
+    if (count === 0) return 0;
+    await tx.modLog.create({
+      data: {
+        communityId: report.communityId,
+        moderatorId,
+        action: ModActionType.REMOVE_POST,
+        targetPostId: report.postId,
+        details: { via: "platform_report" },
+      },
+    });
+    return restrictMedia(tx, { postId: report.postId }, MediaAccess.ADMINS);
+  }
+
+  const { count } = await tx.comment.updateMany({
+    where: { id: report.commentId!, isDeleted: false },
+    data: { isDeleted: true, removedByMod: true },
+  });
+  if (count === 0) return 0;
+  await tx.modLog.create({
+    data: {
+      communityId: report.communityId,
+      moderatorId,
+      action: ModActionType.REMOVE_COMMENT,
+      targetCommentId: report.commentId,
+      details: { via: "platform_report" },
+    },
+  });
+  return restrictMedia(tx, { commentId: report.commentId! }, MediaAccess.ADMINS);
+}
