@@ -1,6 +1,6 @@
 import type { NextRequest } from "next/server";
 import { auth } from "@/auth";
-import { clientIp } from "@/lib/client-ip";
+import { getRequestIp } from "@/lib/request-ip";
 import type { ServiceErrorCode } from "@/lib/services/result";
 import { searchSuggestions } from "@/lib/services/search";
 import { SuggestParamsSchema } from "@/lib/validations/search";
@@ -32,7 +32,7 @@ export async function GET(request: NextRequest) {
     const session = await auth();
     const result = await searchSuggestions(params, {
       viewerId: session?.user?.id ?? null,
-      ip: clientIp(request.headers),
+      ip: await getRequestIp(),
     });
     if (!result.ok) {
       const headers = result.code === "CONFLICT" ? { ...PRIVATE, "Retry-After": "60" } : PRIVATE;

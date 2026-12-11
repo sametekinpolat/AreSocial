@@ -1,6 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
-import { clientIp, LOCAL_IP } from "@/lib/client-ip";
 import {
   canSuggest,
   communityFromPath,
@@ -12,6 +11,8 @@ import {
 import { SEARCH_LIMITS } from "@/lib/validations/search";
 
 const auth = vi.fn();
+let requestHeaders = new Headers();
+vi.mock("next/headers", () => ({ headers: async () => requestHeaders }));
 const searchSuggestions = vi.fn();
 vi.mock("@/auth", () => ({ auth: () => auth() }));
 vi.mock("@/lib/services/search", () => ({
@@ -19,14 +20,6 @@ vi.mock("@/lib/services/search", () => ({
 }));
 
 const { GET } = await import("@/app/api/search/suggest/route");
-
-describe("clientIp", () => {
-  it("takes the first forwarded address, then x-real-ip, then the local fallback", () => {
-    expect(clientIp(new Headers({ "x-forwarded-for": " 10.0.0.1 , 10.0.0.2" }))).toBe("10.0.0.1");
-    expect(clientIp(new Headers({ "x-real-ip": " 10.0.0.3 " }))).toBe("10.0.0.3");
-    expect(clientIp(new Headers())).toBe(LOCAL_IP);
-  });
-});
 
 describe("quick search helpers", () => {
   it("normalizes the query like the server and needs the minimum length", () => {
@@ -69,8 +62,10 @@ describe("quick search helpers", () => {
 });
 
 describe("GET /api/search/suggest", () => {
-  const request = (query: string, headers: Record<string, string> = {}) =>
-    new NextRequest(`http://localhost/api/search/suggest${query}`, { headers });
+  const request = (query: string, headers: Record<string, string> = {}) => {
+    requestHeaders = new Headers(headers);
+    return new NextRequest(`http://localhost/api/search/suggest${query}`, { headers });
+  };
 
   beforeEach(() => {
     auth.mockReset();
@@ -97,7 +92,7 @@ describe("GET /api/search/suggest", () => {
     auth.mockResolvedValue(null);
     searchSuggestions.mockResolvedValue({ ok: true, message: "", data: { communities: [], users: [], posts: [] } });
     await GET(request("?q=chess"));
-    expect(searchSuggestions).toHaveBeenCalledWith(expect.anything(), { viewerId: null, ip: LOCAL_IP });
+    expect(searchSuggestions).toHaveBeenCalledWith(expect.anything(), { viewerId: null, ip: "127.0.0.1" });
   });
 
   it("turns the rate limit into a 429", async () => {

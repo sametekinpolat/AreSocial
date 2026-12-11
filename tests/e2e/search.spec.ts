@@ -17,12 +17,12 @@ test.describe("quick search", () => {
     for (const group of groups) await expect(group.getByRole("option", { name: /e2e/i }).first()).toBeVisible();
     await expect(list(page).getByRole("option").last()).toHaveAccessibleName(/See all results for “e2e”/);
 
-    // Exact names are always found, and the matched part of a post title is bold.
+    // Exact names are always found, and the matched part of a post title is marked.
     await field(page).fill(USERS.owner.username);
     await expect(list(page).getByRole("group", { name: "People" }).getByRole("option", { name: new RegExp(`u/${USERS.owner.username}`) })).toBeVisible();
     await field(page).fill("welcome");
     const post = list(page).getByRole("group", { name: "Posts" }).getByRole("option", { name: new RegExp(WELCOME_POST.title) });
-    await expect(post.locator("strong")).toHaveText(/welcome/i);
+    await expect(post.locator("mark")).toHaveText(/welcome/i);
   });
 
   test("opens a result with the arrow keys and Enter", async ({ page }) => {

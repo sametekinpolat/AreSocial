@@ -5,7 +5,6 @@ import { usePathname, useRouter } from "next/navigation";
 import { ArrowLeft, FileText, Search } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { formatCount } from "@/lib/format";
-import type { HighlightSegment } from "@/lib/search/query";
 import type { SearchSuggestions } from "@/lib/services/search";
 import {
   canSuggest,
@@ -20,6 +19,7 @@ import {
 import { SEARCH_LIMITS } from "@/lib/validations/search";
 import { Avatar } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
+import { HighlightedText } from "@/components/ui/highlighted-text";
 import { IconBadge } from "@/components/ui/icon-badge";
 import { InlineAlert } from "@/components/ui/inline-alert";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -83,19 +83,6 @@ function useSuggestions(q: string, community: string | null): Suggestions {
   return { status: "loading", data: fetched && "data" in fetched ? fetched.data : null };
 }
 
-/** Post title with the matched words in bold. Plain text only, never HTML. */
-function Highlighted({ segments }: { segments: HighlightSegment[] }) {
-  return segments.map((s, i) =>
-    s.match ? (
-      <strong key={i} className="font-bold text-fg">
-        {s.text}
-      </strong>
-    ) : (
-      <span key={i}>{s.text}</span>
-    )
-  );
-}
-
 function OptionBody({ option, q }: { option: SuggestOption; q: string }) {
   switch (option.kind) {
     case "scoped":
@@ -138,7 +125,7 @@ function OptionBody({ option, q }: { option: SuggestOption; q: string }) {
           </IconBadge>
           <span className="min-w-0 flex-1">
             <span className="block truncate font-medium text-fg-muted">
-              <Highlighted segments={option.title} />
+              <HighlightedText segments={option.title} />
             </span>
             <span className="block truncate text-xs text-fg-subtle">c/{option.communityName}</span>
           </span>
