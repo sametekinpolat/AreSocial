@@ -34,7 +34,7 @@ describe("checkSessionToken", () => {
 
   it("keeps tokens issued before versions existed while the account is at 0", async () => {
     const user = await makePasswordUser();
-    expect(await later({ id: user.id })).toMatchObject({ id: user.id, sessionVersion: undefined });
+    expect(await later({ id: user.id })).toMatchObject({ id: user.id, sessionVersion: 0 });
   });
 
   it("skips the database within the recheck interval", async () => {

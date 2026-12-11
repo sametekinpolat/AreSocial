@@ -85,8 +85,8 @@ export async function checkSessionToken(token: JWT, event: JwtEvent): Promise<JW
   if ((token.sessionVersion ?? 0) !== fresh.sessionVersion) {
     const proof = isUpdate ? (event.session as { sessionProof?: unknown } | null)?.sessionProof : undefined;
     if (proofVersion(token.id, proof, now) !== fresh.sessionVersion) return null;
-    token.sessionVersion = fresh.sessionVersion;
   }
+  token.sessionVersion = fresh.sessionVersion;
   token.checkedAt = now;
 
   // After a settings change the client calls update(); refresh the identity
