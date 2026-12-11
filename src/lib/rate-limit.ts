@@ -161,6 +161,22 @@ export const reportRateLimit = new RateLimiterRedis({
   duration: 600,
 });
 
+// Search (#123): 60 searches a minute per user (or IP when logged out). The
+// quick search asks on every pause in typing, so it gets more.
+export const searchRateLimit = new RateLimiterRedis({
+  storeClient: redisClient,
+  keyPrefix: 'search',
+  points: 60,
+  duration: 60,
+});
+
+export const searchSuggestRateLimit = new RateLimiterRedis({
+  storeClient: redisClient,
+  keyPrefix: 'search_suggest',
+  points: 120,
+  duration: 60,
+});
+
 // Helper function to handle rate limits
 export async function checkRateLimit(
   limiter: RateLimiterRedis, 
