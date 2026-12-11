@@ -1,6 +1,9 @@
 import { z } from "zod";
 import { isSafeHref, normalizeHref } from "@/lib/rich-text/schema";
 
+/** A lowercase SHA-256 file hash, as stored and as blocked files are matched (#102). */
+export const SHA256_PATTERN = /^[0-9a-f]{64}$/;
+
 /**
  * Media rules shared by the client (pickers, hints) and the server (upload
  * tickets, the processing worker), so limits never drift. See

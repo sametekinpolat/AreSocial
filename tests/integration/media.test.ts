@@ -10,13 +10,19 @@ import {
   purgeDeletedMedia,
   reconcileMediaStorage,
 } from "@/lib/services/media";
-import { blockMediaHash, unblockMediaHash } from "@/lib/services/media";
 import { getMediaHealth } from "@/lib/media/health";
 import { sha256Of } from "@/lib/media/blocklist";
 import {
+  blockMediaHash,
   findMediaEvidence,
-  getRemovedPostMedia,
+  getEvidenceLog,
+  listBlockedFiles,
+  openEvidenceFile,
   setEvidenceLegalHold,
+  unblockMediaHash,
+} from "@/lib/services/evidence";
+import {
+  getRemovedPostMedia,
   archiveEvidence,
   expireEvidence,
   relocateMedia,
@@ -397,6 +403,16 @@ describe("getRemovedPostMedia", () => {
     const forGlobal = expectOk(await getRemovedPostMedia(globalMod.id, post.id));
     expect(forGlobal.items.map((i) => i.id)).toEqual([photo.id, adminOnly.id]);
     expect(forGlobal.withheld).toBe(0);
+
+    // Seeing admin-only photos is logged as evidence access (#103); the community moderator's view is not.
+    expect(await prisma.evidenceAccessLog.findMany({ where: { actorId: { in: [mod.id, globalMod.id] } } })).toEqual([
+      expect.objectContaining({
+        actorId: globalMod.id,
+        action: "VIEW_REMOVED_MEDIA",
+        targetPostId: post.id,
+        details: { mediaIds: [adminOnly.id] },
+      }),
+    ]);
   });
 
   it("is not found for anyone else, the author included", async () => {
@@ -524,34 +540,151 @@ describe("expireEvidence", () => {
   });
 });
 
-describe("evidence access", () => {
-  it("lets only global moderators find evidence and set legal holds", async () => {
-    const user = await makeUser({ username: "gone" });
+describe("evidence access (#103)", () => {
+  /** A deleted user's avatar, kept as evidence and moved into the vault. */
+  async function goneAvatar(username = "gone") {
+    const user = await makeUser({ username, email: `${username}@example.test` });
     const avatar = await makeImageUpload(user, { purpose: "AVATAR" });
     expectOk(await applyProfileImages(user.id, { avatarId: avatar.id }));
     await prisma.user.delete({ where: { id: user.id } });
     await archiveEvidence();
+    return { user, avatar };
+  }
 
+  async function admin() {
+    const user = await makeUser({ username: `admin_${Math.random().toString(36).slice(2, 8)}` });
+    await makeGlobalModerator(user);
+    return user;
+  }
+
+  const logOf = (actorId: string) =>
+    prisma.evidenceAccessLog.findMany({ where: { actorId }, orderBy: { createdAt: "asc" } });
+
+  it("is only for global moderators", async () => {
+    const { user, avatar } = await goneAvatar();
     const outsider = await makeUser();
     expectFail(await findMediaEvidence(outsider.id, { userId: user.id }), "NOT_FOUND");
-    expectFail(await setEvidenceLegalHold(outsider.id, { evidenceId: avatar.id, hold: true, reason: "x" }), "NOT_FOUND");
+    expectFail(await openEvidenceFile(outsider.id, avatar.id), "NOT_FOUND");
+    expectFail(await setEvidenceLegalHold(outsider.id, { evidenceId: avatar.id, hold: true, reason: "Court order" }), "NOT_FOUND");
+    expectFail(await listBlockedFiles(outsider.id), "NOT_FOUND");
+    expectFail(await getEvidenceLog(outsider.id), "NOT_FOUND");
+    expect(await logOf(outsider.id)).toEqual([]);
+  });
 
-    const admin = await makeUser();
-    await makeGlobalModerator(admin);
-    expectFail(await findMediaEvidence(admin.id, {}), "INVALID");
-    const [record] = expectOk(await findMediaEvidence(admin.id, { userId: user.id }));
+  it("finds evidence by what admins know, and logs every search", async () => {
+    const { user, avatar } = await goneAvatar();
+    const mod = await admin();
+
+    expectFail(await findMediaEvidence(mod.id, {}), "INVALID");
+    for (const q of ["gone", "u/GONE", "@gone", "Gone@Example.test", user.id, avatar.id]) {
+      const records = expectOk(await findMediaEvidence(mod.id, { q }));
+      expect(records.map((r) => r.id), q).toEqual([avatar.id]);
+    }
+    const [record] = expectOk(await findMediaEvidence(mod.id, { userId: user.id }));
     expect(record).toMatchObject({
       id: avatar.id,
       uploader: { id: user.id, username: "gone", deleted: true },
       legalHold: false,
-      url: `https://s3.test/vault/avatars/${avatar.id}/md.webp?signed`,
+      hasFile: true,
+      blocked: false,
     });
+    expect(record).not.toHaveProperty("url");
     expect(record.expiresAt!.getTime() - record.deletedAt.getTime()).toBe(3650 * 24 * 60 * 60 * 1000);
+    expect(expectOk(await findMediaEvidence(mod.id, { q: "nobody_here" }))).toEqual([]);
 
-    expectFail(await setEvidenceLegalHold(admin.id, { evidenceId: avatar.id, hold: true }), "INVALID");
-    expectOk(await setEvidenceLegalHold(admin.id, { evidenceId: avatar.id, hold: true, reason: "Court order 2026/123" }));
-    const [held] = expectOk(await findMediaEvidence(admin.id, { userId: user.id }));
+    const log = await logOf(mod.id);
+    expect(log.map((l) => l.action)).toEqual(Array(8).fill("SEARCH"));
+    expect(log[0]).toMatchObject({ actorUsername: mod.username, targetUserId: user.id, details: { query: "gone", found: 1 } });
+    expect(log[7].details).toEqual({ query: "nobody_here", found: 0 });
+  });
+
+  it("finds a post's evidence from its link", async () => {
+    const author = await makeUser();
+    const community = await makeCommunity(author);
+    const post = await makePost(author, community, "Holiday photos");
+    const photo = await makeImageUpload(author);
+    await prisma.media.update({ where: { id: photo.id }, data: { postId: post.id, attachedAt: new Date() } });
+    await prisma.media.delete({ where: { id: photo.id } });
+    const mod = await admin();
+
+    const link = `https://aresocial.test/communities/${community.name}/comments/${post.id}/holiday-photos`;
+    const [record] = expectOk(await findMediaEvidence(mod.id, { q: link }));
+    expect(record).toMatchObject({ id: photo.id, postId: post.id, post: { title: "Holiday photos" } });
+    expect(record.post!.path).toContain(post.id);
+    expect((await logOf(mod.id))[0]).toMatchObject({ targetPostId: post.id });
+  });
+
+  it("opens a file only on request, logging it first", async () => {
+    const { user, avatar } = await goneAvatar();
+    const mod = await admin();
+    expectOk(await findMediaEvidence(mod.id, { userId: user.id }));
+    expect((await logOf(mod.id)).map((l) => l.action)).toEqual(["SEARCH"]);
+
+    const opened = expectOk(await openEvidenceFile(mod.id, avatar.id));
+    expect(opened.url).toBe(`https://s3.test/vault/avatars/${avatar.id}/md.webp?signed`);
+    expect(opened.expiresInSeconds).toBe(300);
+    expect((await logOf(mod.id))[1]).toMatchObject({ action: "VIEW_FILE", evidenceId: avatar.id, targetUserId: user.id });
+
+    expectFail(await openEvidenceFile(mod.id, "not-a-uuid"), "NOT_FOUND");
+    expect(await logOf(mod.id)).toHaveLength(2);
+  });
+
+  it("puts evidence on legal hold with a reason and logs the change", async () => {
+    const { user, avatar } = await goneAvatar();
+    const mod = await admin();
+
+    expectFail(await setEvidenceLegalHold(mod.id, { evidenceId: avatar.id, hold: true }), "INVALID");
+    expectOk(await setEvidenceLegalHold(mod.id, { evidenceId: avatar.id, hold: true, reason: "Court order 2026/123" }));
+    const [held] = expectOk(await findMediaEvidence(mod.id, { userId: user.id }));
     expect(held).toMatchObject({ legalHold: true, legalHoldReason: "Court order 2026/123", expiresAt: null });
+    expectOk(await setEvidenceLegalHold(mod.id, { evidenceId: avatar.id, hold: false }));
+
+    const log = await logOf(mod.id);
+    expect(log.map((l) => l.action)).toEqual(["LEGAL_HOLD", "SEARCH", "LEGAL_HOLD_RELEASE"]);
+    expect(log[0]).toMatchObject({ evidenceId: avatar.id, details: { reason: "Court order 2026/123" } });
+    expect(log[2].details).toEqual({ previousReason: "Court order 2026/123" });
+  });
+
+  it("logs blocking and unblocking, and lists blocked files", async () => {
+    const mod = await admin();
+    const hash = "cd".repeat(32);
+    expectOk(await blockMediaHash(mod.id, { sha256: hash, reason: "Known abusive image" }));
+    expect(expectOk(await listBlockedFiles(mod.id))).toEqual([
+      expect.objectContaining({ sha256: hash, reason: "Known abusive image", blockedBy: mod.username }),
+    ]);
+    expectOk(await unblockMediaHash(mod.id, hash));
+    expectFail(await unblockMediaHash(mod.id, hash), "NOT_FOUND");
+
+    const log = await logOf(mod.id);
+    expect(log.map((l) => l.action)).toEqual(["BLOCK_FILE", "UNBLOCK_FILE"]);
+    expect(log[0]).toMatchObject({ sha256: hash, details: { reason: "Known abusive image", hidden: 0 } });
+  });
+
+  it("shows the log newest first, filtered and in pages", async () => {
+    const one = await admin();
+    const two = await admin();
+    for (let i = 0; i < 3; i++) expectOk(await findMediaEvidence(one.id, { q: `nobody_${i}` }));
+    expectOk(await blockMediaHash(two.id, { sha256: "ef".repeat(32), reason: "Spam image" }));
+
+    const page = expectOk(await getEvidenceLog(one.id, { actorId: one.id }));
+    expect(page.entries.map((e) => e.details?.query)).toEqual(["nobody_2", "nobody_1", "nobody_0"]);
+    expect(page.actors).toEqual(expect.arrayContaining([{ id: one.id, username: one.username }, { id: two.id, username: two.username }]));
+    const blocks = expectOk(await getEvidenceLog(one.id, { actorId: two.id, action: "BLOCK_FILE" }));
+    expect(blocks.entries).toHaveLength(1);
+    expect(blocks.nextCursor).toBeNull();
+    expectFail(await getEvidenceLog(one.id, { action: "DELETE" }), "INVALID");
+  });
+
+  it("can't be changed or emptied, even directly in the database", async () => {
+    const mod = await admin();
+    expectOk(await findMediaEvidence(mod.id, { q: "nobody" }));
+    const [entry] = await logOf(mod.id);
+    await expect(prisma.evidenceAccessLog.update({ where: { id: entry.id }, data: { actorUsername: "someone" } })).rejects.toThrow();
+    await expect(prisma.evidenceAccessLog.delete({ where: { id: entry.id } })).rejects.toThrow();
+    await expect(prisma.$executeRawUnsafe(`TRUNCATE "EvidenceAccessLog"`)).rejects.toThrow(/append-only/);
+    // Deleting the moderator's account leaves the entry, name included.
+    await prisma.user.delete({ where: { id: mod.id } });
+    expect(await logOf(mod.id)).toEqual([expect.objectContaining({ id: entry.id, actorUsername: mod.username })]);
   });
 });
 
