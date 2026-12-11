@@ -2,6 +2,7 @@ import bcrypt from "bcryptjs";
 import { describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { sendPasswordResetEmail, sendVerificationEmail } from "@/lib/mail";
+import { emailRateLimit } from "@/lib/rate-limit";
 import { verifyEmailToken } from "@/lib/services/account";
 import { checkPasswordResetToken, requestPasswordReset, resetPassword } from "@/lib/services/password-reset";
 import { confirmEmailChange } from "@/lib/services/settings";
@@ -88,7 +89,9 @@ describe("resetPassword", () => {
     const user = await makePasswordUser();
     await request(user.email);
     const first = lastToken();
-    await prisma.verificationToken.deleteMany(); // stand-in for the per-address limit expiring
+    // Stand-in for the per-address limit expiring (one email per 5 minutes).
+    // Without Redis the limit is skipped and there is nothing to clear.
+    await emailRateLimit.delete(`password-reset:${user.id}`).catch(() => {});
     await request(user.email);
     const second = lastToken();
     expect(second).not.toBe(first);
