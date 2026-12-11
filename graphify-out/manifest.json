@@ -84,9 +84,9 @@
     "semantic_hash": ""
   },
   "src/actions/auth.ts": {
-    "mtime": 1797028353.044253,
-    "seen": 1797028707.614779,
-    "ast_hash": "9792d57825216735d685ea595575425e",
+    "mtime": 1797028752.8352191,
+    "seen": 1797028822.8192334,
+    "ast_hash": "ef61fd9190df855a194acce898331cf3",
     "semantic_hash": ""
   },
   "src/actions/comments.ts": {
@@ -1920,21 +1920,15 @@
     "semantic_hash": ""
   },
   "src/app/api/search/suggest/route.ts": {
-    "mtime": 1797028607.6369312,
-    "seen": 1797028707.6148965,
-    "ast_hash": "26d68f366fabb9168a333ea6ea468d01",
+    "mtime": 1797028753.3159075,
+    "seen": 1797028822.8242984,
+    "ast_hash": "5de542cfe7cb180a4b2f718fbad7e31e",
     "semantic_hash": ""
   },
   "src/components/search/quick-search.tsx": {
-    "mtime": 1797028510.189812,
-    "seen": 1797028707.6150548,
-    "ast_hash": "ccffc164a8b4bb9a905f596b76f5db7c",
-    "semantic_hash": ""
-  },
-  "src/lib/client-ip.ts": {
-    "mtime": 1797028337.7471347,
-    "seen": 1797028707.6151702,
-    "ast_hash": "8fb66a13131e1b9700a6579941f3d891",
+    "mtime": 1797028753.3159075,
+    "seen": 1797028822.8312707,
+    "ast_hash": "23cdfe3701801f9b7da52bfa1c9220e0",
     "semantic_hash": ""
   },
   "src/lib/search/suggest.ts": {
@@ -1944,15 +1938,27 @@
     "semantic_hash": ""
   },
   "tests/e2e/search.spec.ts": {
-    "mtime": 1797028641.9092717,
-    "seen": 1797028707.615325,
-    "ast_hash": "d9e3547366c8d54bacda22afc4b27b23",
+    "mtime": 1797028760.2261877,
+    "seen": 1797028822.8428557,
+    "ast_hash": "f0877df58c135c41d04f9079837f1cc8",
     "semantic_hash": ""
   },
   "tests/unit/search-suggest.test.ts": {
-    "mtime": 1797028595.2715683,
-    "seen": 1797028707.6153955,
-    "ast_hash": "1efa9b452c2edcefc8e4c9d6b76361fa",
+    "mtime": 1797028760.2261877,
+    "seen": 1797028822.8457036,
+    "ast_hash": "087effdbfc13f33350798b40965ddb81",
+    "semantic_hash": ""
+  },
+  "src/components/ui/highlighted-text.tsx": {
+    "mtime": 1797028753.0052097,
+    "seen": 1797028822.8329608,
+    "ast_hash": "3e0d42fc91e51d418102bd0c9dde5bd6",
+    "semantic_hash": ""
+  },
+  "src/lib/request-ip.ts": {
+    "mtime": 1797028753.0491023,
+    "seen": 1797028822.838358,
+    "ast_hash": "97d3d51fa1584c1e06e04848caf87a02",
     "semantic_hash": ""
   },
   "package-lock.json": {
