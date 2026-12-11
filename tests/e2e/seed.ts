@@ -12,8 +12,9 @@ async function main() {
   const [{ db }] = await prisma.$queryRaw<{ db: string }[]>`SELECT current_database() AS db`;
   if (!/test|e2e/i.test(db)) throw new Error(`Refusing to reset database "${db}".`);
 
+  // The evidence access log can't be emptied (append-only trigger); tests tell rows apart by actor.
   const tables = await prisma.$queryRaw<{ tablename: string }[]>`
-    SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename <> '_prisma_migrations'`;
+    SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename NOT IN ('_prisma_migrations', 'EvidenceAccessLog')`;
   const list = tables.map((t) => `"public"."${t.tablename}"`).join(", ");
   if (list) await prisma.$executeRawUnsafe(`TRUNCATE TABLE ${list} RESTART IDENTITY CASCADE`);
 
@@ -26,6 +27,8 @@ async function main() {
       ])
     )
   ) as Record<keyof typeof USERS, { id: string }>;
+
+  await prisma.globalModerator.create({ data: { userId: users.admin.id, permissions: {} } });
 
   const created = await createCommunity(users.owner.id, { ...COMMUNITY, isNsfw: false });
   if (!created.ok) throw new Error(created.error);
