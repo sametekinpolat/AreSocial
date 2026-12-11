@@ -67,9 +67,12 @@ describe("matching", () => {
     const c = await community("kulupler");
     await post(c, "Öğrenci kulübü toplantısı");
 
-    for (const q of ["ogrenci", "öğrenci", "OGRENCI", "öğren", "ogren kulup", "kulübü"]) {
+    for (const q of ["ogrenci", "öğrenci", "OGRENCI", "öğren", "ogren kulub", "kulübü"]) {
       expect(await postTitles(q), q).toEqual(["Öğrenci kulübü toplantısı"]);
     }
+    // No stemming: "kulüp" becomes "kulübü" before a vowel, so "kulup" isn't
+    // its beginning. Matching such forms is #128.
+    expect(await postTitles("kulup")).toEqual([]);
   });
 
   it("treats the Turkish dotted and dotless i like i", async () => {
@@ -116,7 +119,7 @@ describe("matching", () => {
   });
 
   it("marks the matched words in titles and snippets", async () => {
-    const c = await community("hl");
+    const c = await community("highlights");
     await post(c, "Öğrenci kulübü", { body: "Yeni öğrenciler için tanışma etkinliği" });
 
     const result = await run({ q: "ogrenci" });
