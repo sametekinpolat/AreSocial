@@ -97,11 +97,20 @@ export function toPostCardData(p: PostCardRow): FeedPostData {
   };
 }
 
-/** Fetch posts ready for PostCard. */
+/** Posts whose author `viewerId` hasn't blocked (#89). */
+export function notBlockedBy(viewerId: string) {
+  return { user: { blocksReceived: { none: { blockerId: viewerId } } } } satisfies Prisma.PostWhereInput;
+}
+
+/**
+ * Fetch posts ready for PostCard. A signed-in viewer never gets posts by
+ * people they blocked; moderation views query posts directly instead.
+ */
 export async function findPostCards(
   args: Omit<Prisma.PostFindManyArgs, "include" | "select">,
   viewerId?: string | null
 ) {
-  const rows = await prisma.post.findMany({ ...args, include: postCardInclude(viewerId) });
+  const where = viewerId ? { AND: [args.where ?? {}, notBlockedBy(viewerId)] } : args.where;
+  const rows = await prisma.post.findMany({ ...args, where, include: postCardInclude(viewerId) });
   return rows.map(toPostCardData);
 }
