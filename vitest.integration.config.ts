@@ -20,7 +20,12 @@ export default defineConfig({
   test: {
     include: ["tests/integration/**/*.test.ts"],
     environment: "node",
-    env: { DATABASE_URL: databaseUrl, REDIS_URL: redisUrl },
+    env: {
+      DATABASE_URL: databaseUrl,
+      REDIS_URL: redisUrl,
+      // Signs the session-version proofs; any value works in tests.
+      AUTH_SECRET: process.env.AUTH_SECRET || "integration-test-secret",
+    },
     globalSetup: ["tests/integration/global-setup.ts"],
     setupFiles: ["tests/integration/setup.ts"],
     // One shared database: files run one after another.

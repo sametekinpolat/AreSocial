@@ -1,7 +1,8 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { auth } from "@/auth";
+import type { Session } from "next-auth";
+import { auth, unstable_update as updateSession } from "@/auth";
 import {
   cancelEmailChange,
   changePassword,
@@ -55,11 +56,19 @@ export async function changePasswordAction(formData: FormData): Promise<ActionSt
   const userId = await viewerId();
   if (!userId) return SIGNED_OUT;
 
-  return toActionState(
-    await changePassword(userId, {
-      currentPassword: formData.get("currentPassword"),
-      password: formData.get("password"),
-      confirm: formData.get("confirm"),
-    })
-  );
+  const result = await changePassword(userId, {
+    currentPassword: formData.get("currentPassword"),
+    password: formData.get("password"),
+    confirm: formData.get("confirm"),
+  });
+  if (result.ok) {
+    // The change signed every session out. Move this one's token to the new
+    // version; the cookie is set in this action's response. The payload is
+    // read by checkSessionToken, not stored in the session.
+    // If this fails the password is still changed; this session signs out too.
+    await updateSession({ sessionProof: result.data.sessionProof } as unknown as Partial<Session>).catch((error) =>
+      console.error("changePasswordAction: session refresh failed", error)
+    );
+  }
+  return toActionState(result);
 }

@@ -6,6 +6,7 @@ import { PrismaAdapter } from "@auth/prisma-adapter";
 import { prisma } from "@/lib/prisma";
 import bcrypt from "bcryptjs";
 import { authConfig } from "@/auth.config";
+import { checkSessionToken } from "@/lib/services/session-version";
 import https from "node:https";
 
 const originalFetch = globalThis.fetch.bind(globalThis);
@@ -99,7 +100,7 @@ function installGithubFetchPatch() {
 
 installGithubFetchPatch();
 
-export const { handlers, signIn, signOut, auth } = NextAuth({
+export const { handlers, signIn, signOut, auth, unstable_update } = NextAuth({
   ...authConfig,
   adapter: PrismaAdapter(prisma),
   session: { strategy: "jwt" },
@@ -165,20 +166,13 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
     ...authConfig.callbacks,
     async jwt(params) {
       const token = await authConfig.callbacks.jwt(params);
-      // After a settings change the client calls update(); refresh the
-      // identity fields from the database rather than trusting the payload.
-      if (params.trigger === "update" && token.id) {
-        const fresh = await prisma.user.findUnique({
-          where: { id: token.id as string },
-          select: { name: true, email: true, image: true },
-        });
-        if (fresh) {
-          token.name = fresh.name;
-          token.email = fresh.email;
-          token.picture = fresh.image;
-        }
-      }
-      return token;
+      // Drops tokens issued before a password reset or change (Node only:
+      // the proxy runs authConfig without Prisma).
+      return checkSessionToken(token, {
+        signedIn: Boolean(params.user),
+        trigger: params.trigger,
+        session: params.session,
+      });
     },
     async signIn({ user, account }) {
       const dbUser = await prisma.user.findUnique({
