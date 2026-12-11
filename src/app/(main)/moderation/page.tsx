@@ -7,6 +7,8 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { CommunityAvatar } from "@/components/community/community-avatar";
 import { formatCount } from "@/lib/format";
 import { getPlatformModerationOverview, isGlobalModerator } from "@/lib/services/moderation";
+import { getPlatformReports } from "@/lib/services/reports";
+import { PlatformReports } from "@/components/moderation/platform-reports";
 
 export const dynamic = "force-dynamic";
 
@@ -17,8 +19,13 @@ export default async function GlobalModerationPage() {
   // Only global moderators can access this page
   if (!(await isGlobalModerator(session.user.id))) redirect("/");
 
-  const communities = await getPlatformModerationOverview();
+  const [communities, platformReports] = await Promise.all([
+    getPlatformModerationOverview(),
+    getPlatformReports(session.user.id),
+  ]);
   const withReports = communities.filter((c) => c.pendingReports > 0).length;
+  const reports = platformReports.ok ? platformReports.data : [];
+  const pendingSiteWide = reports.filter((r) => r.platformStatus === "PENDING").length;
 
   return (
     <div className="mx-auto w-full max-w-3xl px-4 py-5 sm:py-8">
@@ -29,10 +36,26 @@ export default async function GlobalModerationPage() {
         <div>
           <h1 className="font-display text-2xl font-bold leading-tight tracking-tight sm:text-3xl">Platform moderation</h1>
           <p className="text-sm text-fg-muted">
-            {communities.length} communities · {withReports} need attention
+            {pendingSiteWide} site-wide report{pendingSiteWide !== 1 ? "s" : ""} · {withReports} communit
+            {withReports !== 1 ? "ies" : "y"} with open reports
           </p>
         </div>
       </header>
+
+      <section aria-labelledby="site-wide-reports" className="mb-8 space-y-3">
+        <div>
+          <h2 id="site-wide-reports" className="font-display text-lg font-semibold">
+            Site-wide reports
+          </h2>
+          <p className="text-sm text-fg-muted">
+            Harassment, hate, personal information and AreSocial&apos;s other rules, from every community and profile.
+            Communities decide separately; their decision doesn&apos;t close a report here.
+          </p>
+        </div>
+        <PlatformReports reports={reports} />
+      </section>
+
+      <h2 className="mb-3 font-display text-lg font-semibold">Communities</h2>
 
       {communities.length === 0 ? (
         <EmptyState icon={<Shield />} title="No communities yet" />

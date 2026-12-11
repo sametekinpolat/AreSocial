@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { NotificationType, type Prisma } from "@/generated/prisma/client";
-import { COMMENT_LIMITS, CommentBodySchema } from "@/lib/validations/post";
+import { CommentBodySchema } from "@/lib/validations/post";
 import { displayName } from "@/lib/format";
 import { NO_USER, visiblePostWhere } from "@/lib/queries/post-card";
 import type { CommentData } from "@/lib/comments";
@@ -308,30 +308,5 @@ export async function toggleSaveComment(
     }
     await prisma.savedComment.create({ data: { userId, commentId } });
     return ok("Comment saved.", { saved: true });
-  });
-}
-
-export async function reportComment(
-  userId: string,
-  commentId: string,
-  reason: string
-): Promise<ServiceResult> {
-  const comment = await prisma.comment.findUnique({
-    where: { id: commentId, isDeleted: false },
-    select: { userId: true, post: { select: { communityId: true } } },
-  });
-  if (!comment) return fail("NOT_FOUND", "Comment not found.");
-
-  return guard("reportComment", "Something went wrong.", async () => {
-    await prisma.report.create({
-      data: {
-        reporterId: userId,
-        communityId: comment.post.communityId,
-        commentId,
-        reportedUserId: comment.userId,
-        customReason: reason.trim().slice(0, COMMENT_LIMITS.reportReasonMax) || null,
-      },
-    });
-    return ok("Report submitted. Thank you.");
   });
 }

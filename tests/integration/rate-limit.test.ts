@@ -4,6 +4,7 @@ import { registerUser, resendVerificationEmail } from "@/lib/services/account";
 import { checkRateLimit, loginRateLimit } from "@/lib/rate-limit";
 import { sendPasswordResetEmail } from "@/lib/mail";
 import { requestPasswordReset } from "@/lib/services/password-reset";
+import { reportUser } from "@/lib/services/reports";
 import { makeUser } from "./factories";
 
 /**
@@ -62,6 +63,17 @@ describe.skipIf(!hasRedis)("rate limits (Redis)", () => {
     // The second answer is the same, so it doesn't reveal that the account exists.
     expect(second).toEqual(first);
     expect(sendPasswordResetEmail).toHaveBeenCalledTimes(1);
+  });
+
+  it("allows 10 reports per user per 10 minutes", async () => {
+    const reporter = await makeUser();
+    const targets = await Promise.all(Array.from({ length: 11 }, () => makeUser()));
+    const report = (i: number) => reportUser(reporter.id, targets[i].id, { category: "SPAM" });
+
+    for (let i = 0; i < 10; i++) expect((await report(i)).ok).toBe(true);
+    expect(await report(10)).toMatchObject({ ok: false, code: "CONFLICT" });
+    // Repeating an open report isn't refused by the limit.
+    expect(await report(0)).toMatchObject({ ok: true, data: { duplicate: true } });
   });
 
   it("allows 5 login attempts per key per minute", async () => {

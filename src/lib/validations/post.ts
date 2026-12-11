@@ -13,7 +13,6 @@ export const POST_LIMITS = {
 
 export const COMMENT_LIMITS = {
   bodyMax: 10000,
-  reportReasonMax: 500,
 } as const;
 
 /** FormData sends JSON as a string; other clients may send the object itself. */

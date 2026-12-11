@@ -349,7 +349,8 @@ model CommunityRestriction {
 
 model ModLog {
   id              String        @id @default(uuid()) @db.Uuid
-  communityId     String        @db.Uuid
+  /// Null for global moderators' actions on reports that belong to no community.
+  communityId     String?       @db.Uuid
   moderatorId     String        @db.Uuid
   action          ModActionType
   targetUserId    String?       @db.Uuid
@@ -358,7 +359,7 @@ model ModLog {
   details         Json?         // Maps to Postgres JSONB automatically
   createdAt       DateTime      @default(now())
 
-  community     Community @relation(fields: [communityId], references: [id], onDelete: Cascade)
+  community     Community? @relation(fields: [communityId], references: [id], onDelete: Cascade)
   moderator     User      @relation("ModWhoActed", fields: [moderatorId], references: [id])
   targetUser    User?     @relation("TargetedUser", fields: [targetUserId], references: [id])
   targetPost    Post?     @relation(fields: [targetPostId], references: [id])
@@ -575,27 +576,53 @@ model SavedComment {
 }
 
 model Report {
-  id             String       @id @default(uuid()) @db.Uuid
-  reporterId     String       @db.Uuid
-  communityId    String       @db.Uuid
-  reportedUserId String?      @db.Uuid
-  postId         String?      @db.Uuid
-  commentId      String?      @db.Uuid
-  ruleId         String?      @db.Uuid
+  id             String          @id @default(uuid()) @db.Uuid
+  reporterId     String          @db.Uuid
+  /// The community whose moderators see the report. Null when there is none:
+  /// a report from a profile, or about a post on someone's own profile.
+  communityId    String?         @db.Uuid
+  reportedUserId String?         @db.Uuid
+  postId         String?         @db.Uuid
+  commentId      String?         @db.Uuid
+  /// Set when the report is about a community rule (category is null then).
+  ruleId         String?         @db.Uuid
+  /// A site-wide rule (#113). Null for community-rule reports.
+  category       ReportCategory?
+  /// Answer to the category's follow-up question, e.g. HARASSMENT -> ME.
+  categoryDetail String?
   customReason   String?
-  status         ReportStatus @default(PENDING)
-  createdAt      DateTime     @default(now())
+  /// The community moderators' decision. Unused when communityId is null.
+  status         ReportStatus    @default(PENDING)
+  /// The global moderators' decision, kept apart so a community moderator
+  /// can't close a site-wide report. Null for community-rule reports.
+  platformStatus ReportStatus?
+  createdAt      DateTime        @default(now())
 
   reporter     User           @relation("Reporter", fields: [reporterId], references: [id])
-  community    Community      @relation(fields: [communityId], references: [id], onDelete: Cascade)
+  community    Community?     @relation(fields: [communityId], references: [id], onDelete: Cascade)
   reportedUser User?          @relation("ReportedUser", fields: [reportedUserId], references: [id])
   post         Post?          @relation(fields: [postId], references: [id])
   comment      Comment?       @relation(fields: [commentId], references: [id])
   rule         CommunityRule? @relation(fields: [ruleId], references: [id])
 
-  // Note: Enforce CHECK (num_nonnulls(reportedUserId, postId, commentId) = 1) via raw SQL migration
   @@index([status])
   @@index([communityId])
+  @@index([platformStatus])
+}
+
+/// Site-wide reasons to report something (#113). Labels and follow-up
+/// questions live in src/lib/reports/categories.ts.
+enum ReportCategory {
+  HARASSMENT
+  HATE
+  VIOLENCE
+  PERSONAL_INFO
+  SEXUAL_CONTENT
+  SELF_HARM
+  IMPERSONATION
+  SPAM
+  ILLEGAL
+  OTHER
 }
 
 // -----------------------------------------------------------------------------

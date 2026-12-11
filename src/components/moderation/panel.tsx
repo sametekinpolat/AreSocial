@@ -10,6 +10,7 @@ import type { Tone } from "@/components/ui/tones";
 import { CommunityAvatar } from "@/components/community/community-avatar";
 import { CommunityTheme } from "@/components/community/community-theme";
 import { ReportsTab } from "./reports-tab";
+import type { ReportCategoryKey } from "@/lib/reports/categories";
 import { PostsTab } from "./posts-tab";
 import { CommentsTab } from "./comments-tab";
 import { RestrictionsTab } from "./restrictions-tab";
@@ -23,12 +24,15 @@ import type { ModerationContext } from "@/lib/moderation/permissions";
 type Report = {
   id: string;
   status: string;
+  category: ReportCategoryKey | null;
+  categoryDetail: string | null;
+  platformStatus: string | null;
   customReason: string | null;
   createdAt: Date;
   reporter: { username: string | null; email: string | null };
   reportedUser: { username: string | null; email: string | null } | null;
   post: { title: string; id: string } | null;
-  comment: { body: string; id: string } | null;
+  comment: { body: string; id: string; post: { id: string; title: string } } | null;
   rule: { title: string } | null;
 };
 
@@ -178,7 +182,7 @@ export function ModerationPanel({
       </nav>
 
       <div role="tabpanel">
-        {activeTab === "reports" && <ReportsTab communityId={community.id} reports={reports} />}
+        {activeTab === "reports" && <ReportsTab communityId={community.id} communityName={community.name} reports={reports} />}
         {activeTab === "posts" && (
           <PostsTab communityId={community.id} communityName={community.name} posts={posts} canManagePosts={ctx.canManagePosts} />
         )}

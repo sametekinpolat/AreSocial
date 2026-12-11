@@ -19,7 +19,6 @@ import {
 import { Avatar } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
-import { Field } from "@/components/ui/field";
 import { InlineAlert } from "@/components/ui/inline-alert";
 import { RelativeTime } from "@/components/ui/relative-time";
 import { Textarea } from "@/components/ui/textarea";
@@ -40,12 +39,12 @@ import { useMediaQuery } from "@/hooks/use-media-query";
 import {
   deleteCommentAction,
   editCommentAction,
-  reportCommentAction,
   saveCommentAction,
   voteCommentAction,
 } from "@/actions/comments";
 import type { CommentNode } from "@/lib/comments";
 import { COMMENT_LIMITS } from "@/lib/validations/post";
+import { ReportSheet } from "@/components/reports/report-sheet";
 import { formatCount } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -196,10 +195,10 @@ function CommentItem({ node, depth, replyingTo }: { node: CommentNode; depth: nu
 function CommentBody({ node, onCollapse }: { node: CommentNode; onCollapse?: () => void }) {
   const { postId, postPath, viewerId, viewerHandle, onGuestAction } = useThread();
   const isOwn = viewerId === node.authorId;
-  const [mode, setMode] = useState<"idle" | "reply" | "edit" | "report">("idle");
+  const [mode, setMode] = useState<"idle" | "reply" | "edit">("idle");
+  const [isReporting, setIsReporting] = useState(false);
   const [body, setBody] = useState(node.body ?? "");
   const [draft, setDraft] = useState(body);
-  const [reason, setReason] = useState("");
   const [isSaved, setIsSaved] = useState(node.isSaved);
   const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
@@ -279,48 +278,12 @@ function CommentBody({ node, onCollapse }: { node: CommentNode; onCollapse?: () 
         <MarkdownContent content={body} className="mt-0.5 text-[15px] text-fg" />
       )}
 
-      {mode === "report" && (
-        <form
-          className="mt-3 space-y-3 rounded-card border border-line bg-surface-2 p-3"
-          onSubmit={(e) => {
-            e.preventDefault();
-            run(
-              () => reportCommentAction(node.id, reason),
-              () => {
-                setMode("idle");
-                setReason("");
-                toast.success("Report sent", { description: "Thanks — the moderators will take a look." });
-              }
-            );
-          }}
-        >
-          <Field
-            id={`report-${node.id}`}
-            label="What's wrong with this comment?"
-            optional
-            count={reason.length}
-            max={COMMENT_LIMITS.reportReasonMax}
-          >
-            <Textarea
-              id={`report-${node.id}`}
-              value={reason}
-              onChange={(e) => setReason(e.target.value)}
-              maxLength={COMMENT_LIMITS.reportReasonMax}
-              placeholder="Spam, harassment, breaks a rule…"
-              className="min-h-20 bg-surface"
-              autoFocus
-            />
-          </Field>
-          <div className="flex justify-end gap-2">
-            <Button type="button" variant="ghost" size="sm" disabled={isPending} onClick={() => setMode("idle")}>
-              Cancel
-            </Button>
-            <Button type="submit" variant="danger" size="sm" disabled={isPending}>
-              {isPending ? "Sending…" : "Report"}
-            </Button>
-          </div>
-        </form>
-      )}
+      <ReportSheet
+        open={isReporting}
+        onOpenChange={setIsReporting}
+        target={{ kind: "comment", commentId: node.id }}
+        subject="this comment"
+      />
 
       {error && <InlineAlert tone="danger" className="mt-2">{error}</InlineAlert>}
 
@@ -398,7 +361,7 @@ function CommentBody({ node, onCollapse }: { node: CommentNode; onCollapse?: () 
               ) : (
                 <DropdownMenuItem
                   variant="destructive"
-                  onSelect={asMember(() => setMode("report"))}
+                  onSelect={asMember(() => setIsReporting(true))}
                 >
                   <Flag /> Report
                 </DropdownMenuItem>

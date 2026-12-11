@@ -7,7 +7,6 @@ import {
   createComment,
   deleteComment,
   editComment,
-  reportComment,
   toggleSaveComment,
   voteComment,
   type CommentLocation,
@@ -61,10 +60,4 @@ export async function saveCommentAction(
 
   const result = await toggleSaveComment(session.user.id, commentId);
   return result.ok ? { success: result.message, saved: result.data.saved } : { error: result.error };
-}
-
-export async function reportCommentAction(commentId: string, reason: string): Promise<CommentActionResult> {
-  const session = await auth();
-  if (!session?.user?.id) return { error: "You must be logged in to report." };
-  return toActionState(await reportComment(session.user.id, commentId, reason));
 }
