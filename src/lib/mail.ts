@@ -70,3 +70,18 @@ export const sendEmailChangeEmail = async (email: string, token: string) => {
   });
 };
 
+/** Password reset (#36). The token in the link is the only copy; the database keeps its hash. */
+export const sendPasswordResetEmail = async (email: string, token: string, ttlMinutes: number) => {
+  const link = `${APP_URL}/reset-password?token=${token}`;
+  await deliver({
+    to: email,
+    subject: "Reset your password - AreSocial",
+    link,
+    html: `
+        <h2>Reset your password</h2>
+        <p>Someone asked to reset the password of the AreSocial account that uses this email. If that was you, choose a new password below.</p>
+        <p><a href="${link}">Choose a new password</a></p>
+        <p>The link works once and expires in ${ttlMinutes} minutes. If you didn't ask for this, ignore this email and your password stays the same.</p>
+      `,
+  });
+};

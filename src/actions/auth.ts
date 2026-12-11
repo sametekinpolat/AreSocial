@@ -12,6 +12,7 @@ import {
   resendVerificationEmail,
   setInitialPassword,
 } from "@/lib/services/account";
+import { requestPasswordReset, resetPassword } from "@/lib/services/password-reset";
 import { isUsernameAvailable } from "@/lib/services/users";
 
 async function getIp() {
@@ -116,4 +117,12 @@ export async function setPasswordAction(formData: FormData) {
     password: formData.get("password"),
     confirm: formData.get("confirm"),
   });
+}
+
+export async function requestPasswordResetAction(formData: FormData) {
+  return requestPasswordReset({ email: formData.get("email") }, await getIp());
+}
+
+export async function resetPasswordAction(token: string, formData: FormData) {
+  return resetPassword(token, { password: formData.get("password"), confirm: formData.get("confirm") });
 }
