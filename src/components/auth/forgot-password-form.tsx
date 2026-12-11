@@ -1,0 +1,73 @@
+"use client";
+
+import { useState, useTransition } from "react";
+import { Loader2, Send } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Field } from "@/components/ui/field";
+import { InlineAlert } from "@/components/ui/inline-alert";
+import { Input } from "@/components/ui/input";
+import { requestPasswordResetAction } from "@/actions/auth";
+
+/** Asks for the account's email and sends a reset link (#36). */
+export function ForgotPasswordForm() {
+  const [isPending, startTransition] = useTransition();
+  const [error, setError] = useState<string | null>(null);
+  const [sent, setSent] = useState<string | null>(null);
+
+  function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setError(null);
+    const formData = new FormData(e.currentTarget);
+
+    startTransition(async () => {
+      const result = await requestPasswordResetAction(formData);
+      if (result.ok) setSent(result.message);
+      else setError(result.error);
+    });
+  }
+
+  if (sent) {
+    return (
+      <div className="space-y-3">
+        <InlineAlert tone="success">{sent}</InlineAlert>
+        <p className="text-sm text-fg-muted">
+          The link works once and expires in an hour. Can&apos;t find it? Check spam, or try again in a few minutes.
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <form onSubmit={handleSubmit} className="space-y-4">
+      {error && <InlineAlert tone="danger">{error}</InlineAlert>}
+
+      <Field id="email" label="Email">
+        <Input
+          id="email"
+          name="email"
+          type="email"
+          autoComplete="email"
+          autoCapitalize="none"
+          spellCheck={false}
+          placeholder="you@example.com"
+          required
+          autoFocus
+          disabled={isPending}
+          aria-invalid={!!error || undefined}
+        />
+      </Field>
+
+      <Button type="submit" size="md" disabled={isPending} className="w-full">
+        {isPending ? (
+          <>
+            <Loader2 className="animate-spin" /> Sending…
+          </>
+        ) : (
+          <>
+            Send reset link <Send />
+          </>
+        )}
+      </Button>
+    </form>
+  );
+}
