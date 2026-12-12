@@ -32,7 +32,7 @@ test.describe("authentication", () => {
     await page.getByRole("button", { name: "Save password" }).click();
 
     await expect(page).toHaveURL(/\/$/);
-    await expect(page.getByText(`Hey ${PROVISIONED.username}`)).toBeVisible();
+    await expect(page.getByRole("main").getByText(`Hey ${PROVISIONED.username}`)).toBeVisible();
   });
 
   test("registers, verifies the email and signs in", async ({ page }) => {
@@ -53,6 +53,6 @@ test.describe("authentication", () => {
 
     await page.goto(`/verify?token=${await verificationTokenFor(email)}`);
     await logIn(page, username);
-    await expect(page.getByText(`Hey ${username}`)).toBeVisible();
+    await expect(page.getByRole("main").getByText(`Hey ${username}`)).toBeVisible();
   });
 });
