@@ -9,7 +9,7 @@ import { InlineAlert } from "@/components/ui/inline-alert";
 import { Input } from "@/components/ui/input";
 import { PasswordInput, PasswordStrengthMeter } from "@/components/auth/password-input";
 import { usePasswordStrength } from "@/hooks/use-password-strength";
-import { UsernameField, useUsernameAvailability } from "@/components/auth/username-field";
+import { UsernameField, usernameBlocked, useUsernameAvailability } from "@/components/auth/username-field";
 import { OAuthButtons } from "@/components/auth/oauth-buttons";
 import { registerAction } from "@/actions/auth";
 import { AUTH_LIMITS } from "@/lib/validations/auth";
@@ -26,7 +26,7 @@ export function RegisterForm() {
 
   const strength = usePasswordStrength(password, { userInputs: [username, email] });
   const mismatch = confirm.length > 0 && confirm !== password;
-  const canSubmit = availability !== "taken" && strength.acceptable && confirm === password && !isPending;
+  const canSubmit = !usernameBlocked(availability) && strength.acceptable && confirm === password && !isPending;
 
   function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
