@@ -17,7 +17,6 @@ import {
   Settings,
   Share2,
   ShieldCheck,
-  Sparkles,
   Users,
 } from "lucide-react";
 import { AuthPrompt } from "@/components/auth/auth-prompt";
@@ -187,7 +186,6 @@ export function UserProfileClient({
   const { share, copied } = useShare();
 
   const name = user.displayName && user.displayName !== user.username ? user.displayName : null;
-  const totalKarma = user.postKarma + user.commentKarma;
   const who = isOwnProfile ? "You haven't" : `u/${user.username} hasn't`;
 
   const tabs: SegmentedOption<Tab>[] = [
@@ -280,8 +278,8 @@ export function UserProfileClient({
           </div>
 
           {/* Stats */}
-          <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
-            <StatTile tone="tint" icon={<Sparkles />} label="Karma" value={formatKarma(totalKarma)} />
+          {/* Karma has its own panel (with the post/comment split), so it isn't repeated here. */}
+          <div className="mt-4 grid grid-cols-3 gap-2">
             <StatTile icon={<FileText />} label="Posts" value={formatCount(stats.posts)} onClick={() => setTab("posts")} />
             <StatTile
               icon={<MessageCircle />}

@@ -1,4 +1,4 @@
-import { expect, logIn, test } from "./fixtures";
+import { expect, logIn, test, visible } from "./fixtures";
 import { E2E_PASSWORD, PROVISIONED, RENAME_REQUIRED, USERS } from "./data";
 import { verificationTokenFor } from "./db";
 
@@ -14,6 +14,22 @@ test.describe("authentication", () => {
     await expect(page).toHaveURL(/\/settings\/profile$/);
     await expect(page.getByRole("heading", { name: "Settings", level: 1 })).toBeVisible();
   });
+
+  for (const [label, path, landing] of [
+    ["Notifications", "/notifications", /\/notifications$/],
+    ["Profile", "/profile", new RegExp(`/u/${USERS.member.username}$`)],
+  ] as const) {
+    test(`a guest who clicks ${label} in the sidebar comes back to it after logging in (#148)`, async ({ page }) => {
+      await page.goto("/");
+      await visible(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: label })).click();
+      await expect(page).toHaveURL(`/login?callbackUrl=${encodeURIComponent(path)}`);
+
+      await page.getByLabel("Email or username").fill(USERS.member.email);
+      await page.getByLabel("Password", { exact: true }).fill(E2E_PASSWORD);
+      await page.getByRole("button", { name: "Log in" }).click();
+      await expect(page).toHaveURL(landing);
+    });
+  }
 
   test("rejects a wrong password", async ({ page }) => {
     await logIn(page, USERS.member.username, "not-the-right-password");

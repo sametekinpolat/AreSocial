@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { auth } from "@/auth";
+import { loginHref } from "@/lib/auth-redirect";
 import { getNotificationsAction } from "@/actions/notifications";
 import { NotificationsClient } from "@/components/notifications/notifications-client";
 import { countUnreadNotifications } from "@/lib/services/notifications";
@@ -16,7 +17,7 @@ export async function generateMetadata(): Promise<Metadata> {
 
 export default async function NotificationsPage() {
   const session = await auth();
-  if (!session?.user?.id) redirect("/login");
+  if (!session?.user?.id) redirect(loginHref("/notifications"));
 
   const notifications = await getNotificationsAction();
 

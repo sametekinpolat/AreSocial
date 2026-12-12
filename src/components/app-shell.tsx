@@ -17,6 +17,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { loginHref } from "@/lib/auth-redirect";
 import { COMPOSE_FALLBACK_HREF, hasComposeListener, requestCompose } from "@/lib/compose";
 import { Logo } from "@/components/brand/logo";
 import { Avatar } from "@/components/ui/avatar";
@@ -95,14 +96,15 @@ function buildNavItems(unread: number, username?: string | null): NavItem[] {
       match: (p) => p === "/communities",
     },
     {
-      href: "/notifications",
+      // Guests go to log in and come back here afterwards (#148).
+      href: username ? "/notifications" : loginHref("/notifications"),
       icon: Bell,
       label: "Notifications",
       match: (p) => p.startsWith("/notifications"),
       badge: unread,
     },
     {
-      href: username ? `/u/${username}` : "/login",
+      href: username ? `/u/${username}` : loginHref("/profile"),
       icon: User,
       label: "Profile",
       match: (p) => !!username && p.startsWith(`/u/${username}`),
