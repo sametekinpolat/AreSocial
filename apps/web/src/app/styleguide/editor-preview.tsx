@@ -14,7 +14,7 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { toast } from "@/components/ui/toast";
 import { EMPTY_DRAFT, draftProblem, type MediaDraft, type PostDraft } from "@/lib/post-draft";
 import { normalizeHref } from "@aresocial/shared/rich-text/schema";
-import type { FeedPostData, PostMedia } from "@/lib/services/types";
+import type { FeedPostData, PostMedia } from "@aresocial/shared/posts";
 
 /**
  * A short clip recorded from an animated canvas in the browser, so the

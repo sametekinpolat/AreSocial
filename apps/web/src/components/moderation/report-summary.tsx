@@ -5,7 +5,7 @@ import { describeDetail, REPORT_CATEGORIES, type ReportCategoryKey } from "@ares
 import { displayName, formatShortDate } from "@/lib/format";
 import { postPath } from "@/lib/utils";
 
-type Person = { username: string | null; email: string | null };
+type Person = { id: string; username: string | null };
 type PostRef = { id: string; title: string; communityName: string };
 
 /** What a report is about and why, as both moderator queues show it. */

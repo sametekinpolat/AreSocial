@@ -6,7 +6,7 @@ import { CreateEventForm } from "@/components/communities/create-event-form";
 import { CommunityTheme } from "@/components/community/community-theme";
 import { EvidencePreview } from "./evidence-preview";
 
-const u = (username: string) => ({ username, email: null });
+const u = (username: string) => ({ id: `mock-${username}`, username });
 
 /** Mock data for the moderation panel preview (dev styleguide only). */
 export function ModPreview() {
@@ -44,8 +44,8 @@ export function ModPreview() {
           { id: "cm2", body: "Count me in! I'll bring the coffee ☕", isDeleted: false, createdAt: ago(4), user: u("selin"), post: { id: "p1", title: "Sunday long run — who's in?" } },
         ]}
         restrictions={[
-          { id: "rs1", type: "MUTE", reason: "Heated comments in the pace thread", expiresAt: new Date(base + 2 * 86_400_000), createdAt: ago(20), user: { id: "u7", ...u("hothead") }, moderator: u("deniz.k") },
-          { id: "rs2", type: "BAN", reason: "Spam bot", expiresAt: null, createdAt: ago(70), user: { id: "u8", ...u("spam.bot.42") }, moderator: u("selin") },
+          { id: "rs1", type: "MUTE", reason: "Heated comments in the pace thread", expiresAt: new Date(base + 2 * 86_400_000), createdAt: ago(20), user: { ...u("hothead"), id: "u7" }, moderator: u("deniz.k") },
+          { id: "rs2", type: "BAN", reason: "Spam bot", expiresAt: null, createdAt: ago(70), user: { ...u("spam.bot.42"), id: "u8" }, moderator: u("selin") },
         ]}
         modLogs={[
           { id: "l1", action: "REMOVE_POST", details: null, createdAt: ago(1), moderator: u("deniz.k"), targetUser: null, targetPost: { title: "50% off running shoes — this week only!!!" }, targetComment: null },

@@ -26,7 +26,7 @@ async function findUserByUsername(raw: string) {
   if (!username) return null;
   return prisma.user.findUnique({
     where: { username },
-    select: { id: true, username: true, email: true },
+    select: { id: true, username: true },
   });
 }
 
@@ -122,8 +122,8 @@ export async function getModerationPanel(communityId: string, viewerId: string) 
         reportedUserId: true,
         customReason: true,
         createdAt: true,
-        reporter: { select: { username: true, email: true } },
-        reportedUser: { select: { username: true, email: true } },
+        reporter: { select: { id: true, username: true } },
+        reportedUser: { select: { id: true, username: true } },
         post: { select: { id: true, title: true } },
         comment: { select: { id: true, body: true, post: { select: { id: true, title: true } } } },
         rule: { select: { title: true } },
@@ -140,7 +140,7 @@ export async function getModerationPanel(communityId: string, viewerId: string) 
         isPinned: true,
         isDeleted: true,
         createdAt: true,
-        user: { select: { username: true, email: true } },
+        user: { select: { id: true, username: true } },
         _count: { select: { media: { where: { status: MediaStatus.READY } } } },
       },
     }),
@@ -153,7 +153,7 @@ export async function getModerationPanel(communityId: string, viewerId: string) 
         body: true,
         isDeleted: true,
         createdAt: true,
-        user: { select: { username: true, email: true } },
+        user: { select: { id: true, username: true } },
         post: { select: { id: true, title: true } },
       },
     }),
@@ -166,8 +166,8 @@ export async function getModerationPanel(communityId: string, viewerId: string) 
         reason: true,
         expiresAt: true,
         createdAt: true,
-        user: { select: { id: true, username: true, email: true } },
-        moderator: { select: { username: true, email: true } },
+        user: { select: { id: true, username: true } },
+        moderator: { select: { id: true, username: true } },
       },
     }),
     prisma.modLog.findMany({
@@ -179,8 +179,8 @@ export async function getModerationPanel(communityId: string, viewerId: string) 
         action: true,
         details: true,
         createdAt: true,
-        moderator: { select: { username: true, email: true } },
-        targetUser: { select: { username: true, email: true } },
+        moderator: { select: { id: true, username: true } },
+        targetUser: { select: { id: true, username: true } },
         targetPost: { select: { title: true } },
         targetComment: { select: { body: true } },
       },
@@ -197,7 +197,7 @@ export async function getModerationPanel(communityId: string, viewerId: string) 
         canManageSettings: true,
         canManagePosts: true,
         canRestrictUsers: true,
-        user: { select: { username: true, email: true } },
+        user: { select: { id: true, username: true } },
       },
     }),
   ]);
@@ -665,7 +665,7 @@ export type ModeratorPermissions = {
 
 export type AssignedModerator = ModeratorPermissions & {
   userId: string;
-  user: { username: string | null; email: string | null };
+  user: { id: string; username: string | null };
 };
 
 export async function assignModerator(
@@ -713,7 +713,7 @@ export async function assignModerator(
       communityName: ctx.communityName,
       moderator: {
         userId: target.id,
-        user: { username: target.username, email: target.email },
+        user: { id: target.id, username: target.username },
         ...permissions,
       },
     });

@@ -3,7 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { findPostCards } from "@/lib/queries/post-card";
 import { checkRateLimit, searchRateLimit, searchSuggestRateLimit } from "@/lib/rate-limit";
 import { fail, ok, type ServiceResult } from "@/lib/services/result";
-import type { FeedPostData } from "@/lib/services/types";
+import type { FeedPostData } from "@aresocial/shared/posts";
 import {
   escapeLike,
   HIGHLIGHT_END,

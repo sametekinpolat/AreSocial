@@ -11,7 +11,7 @@ import { RelativeTime } from "@/components/ui/relative-time";
 import { VoteControl, type VoteValue } from "@/components/post/vote-control";
 import { formatCount } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import type { PostPhoto } from "@/lib/services/types";
+import type { PostPhoto } from "@aresocial/shared/posts";
 
 /**
  * What the full-screen viewer shows around the photos. The card passes its

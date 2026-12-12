@@ -238,8 +238,8 @@ export async function getPlatformReports(userId: string) {
       createdAt: true,
       community: { select: { name: true } },
       rule: { select: { title: true } },
-      reporter: { select: { username: true, email: true } },
-      reportedUser: { select: { username: true, email: true } },
+      reporter: { select: { id: true, username: true } },
+      reportedUser: { select: { id: true, username: true } },
       post: { select: { id: true, title: true, isDeleted: true, community: { select: { name: true } } } },
       comment: {
         select: {

@@ -7,7 +7,7 @@ import { displayName } from "@/lib/format";
 
 /** Moderation-only helpers. Generic pieces live in components/ui. */
 
-export function UserAvatar({ user }: { user: { username: string | null; email: string | null } }) {
+export function UserAvatar({ user }: { user: { id: string; username: string | null } }) {
   return <Avatar name={displayName(user)} size="sm" />;
 }
 

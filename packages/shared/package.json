@@ -9,7 +9,8 @@
     "./rich-text/*": "./src/rich-text/*.ts",
     "./reports/*": "./src/reports/*.ts",
     "./result": "./src/result.ts",
-    "./api": "./src/api.ts"
+    "./api": "./src/api.ts",
+    "./posts": "./src/posts.ts"
   },
   "scripts": {
     "lint": "eslint",

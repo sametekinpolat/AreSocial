@@ -27,7 +27,7 @@ type Post = {
   isPinned: boolean;
   isDeleted: boolean;
   createdAt: Date;
-  user: { username: string | null; email: string | null };
+  user: { id: string; username: string | null };
   mediaCount: number;
 };
 
@@ -36,7 +36,7 @@ type Comment = {
   body: string;
   isDeleted: boolean;
   createdAt: Date;
-  user: { username: string | null; email: string | null };
+  user: { id: string; username: string | null };
   post: { title: string; id: string };
 };
 
@@ -46,8 +46,8 @@ type Restriction = {
   reason: string | null;
   expiresAt: Date | null;
   createdAt: Date;
-  user: { id: string; username: string | null; email: string | null };
-  moderator: { username: string | null; email: string | null };
+  user: { id: string; username: string | null };
+  moderator: { id: string; username: string | null };
 };
 
 type ModLogEntry = {
@@ -55,8 +55,8 @@ type ModLogEntry = {
   action: string;
   details: unknown;
   createdAt: Date;
-  moderator: { username: string | null; email: string | null };
-  targetUser: { username: string | null; email: string | null } | null;
+  moderator: { id: string; username: string | null };
+  targetUser: { id: string; username: string | null } | null;
   targetPost: { title: string } | null;
   targetComment: { body: string } | null;
 };
@@ -73,7 +73,7 @@ type Moderator = {
   canManageSettings: boolean;
   canManagePosts: boolean;
   canRestrictUsers: boolean;
-  user: { username: string | null; email: string | null };
+  user: { id: string; username: string | null };
 };
 
 type PanelProps = {

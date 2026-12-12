@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import { StyleguideClient } from "./styleguide-client";
-import type { FeedPostData } from "@/lib/services/types";
+import type { FeedPostData } from "@aresocial/shared/posts";
 import {
   MOCK_LINK_PREVIEW_IMAGE,
   MOCK_PHOTOS,

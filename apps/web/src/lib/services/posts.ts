@@ -7,7 +7,10 @@ import { findPostCards, visiblePostWhere } from "@/lib/queries/post-card";
 import { activeRestrictionWhere } from "@/lib/services/restrictions";
 import { bump, voteChange, type VoteValue } from "@/lib/services/votes";
 import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
-import type { FeedPostData } from "@/lib/services/types";
+import type { FeedPostData } from "@aresocial/shared/posts";
+import type { Page } from "@aresocial/shared/api";
+import { COMMUNITY_POST_SORTS, type CommunityPostSort } from "@aresocial/shared/validations/api";
+import { decodeCursor, encodeCursor, type Cursor } from "@/lib/pagination";
 import type { RichTextDoc } from "@aresocial/shared/rich-text/schema";
 import { MediaAttachError, attachPostImages, checkPostImages, removePostImages, replacePostImages } from "@/lib/media/post-images";
 import { requestMediaRelocation, restrictMedia } from "@/lib/media/access";
@@ -15,46 +18,98 @@ import { ensureLinkPreview } from "@/lib/media/link-preview-store";
 
 // ─── Reads ────────────────────────────────────────────────────────────────────
 
-const FEED_PAGE_SIZE = 25;
+/** Posts per batch of a feed. Pinned posts come on top of the first batch. */
+export const FEED_PAGE_SIZE = 25;
 
-/** Home feed: every visible post, pinned first, newest first. */
-export async function getHomeFeed(viewerId: string | null): Promise<FeedPostData[]> {
-  return findPostCards(
-    {
-      where: visiblePostWhere,
-      orderBy: [{ isPinned: "desc" }, { createdAt: "desc" }],
-      take: FEED_PAGE_SIZE,
-    },
-    viewerId
-  );
+export { COMMUNITY_POST_SORTS, type CommunityPostSort };
+
+/** Order of the unpinned posts; the id breaks ties so batches never overlap. */
+const SORT_FIELD = { new: "createdAt", top: "upvotes", controversial: "downvotes" } as const;
+
+function sortOrder(sort: CommunityPostSort): Prisma.PostOrderByWithRelationInput[] {
+  return [{ [SORT_FIELD[sort]]: "desc" }, { id: "desc" }];
 }
 
-export const COMMUNITY_POST_SORTS = ["new", "top", "controversial"] as const;
-export type CommunityPostSort = (typeof COMMUNITY_POST_SORTS)[number];
+/** Posts that come after the cursor in `sort` order. */
+function afterCursor(sort: CommunityPostSort, cursor: Cursor): Prisma.PostWhereInput | null {
+  if (sort === "new") {
+    const at = typeof cursor.value === "string" ? new Date(cursor.value) : null;
+    if (!at || Number.isNaN(at.getTime())) return null;
+    return { OR: [{ createdAt: { lt: at } }, { createdAt: at, id: { lt: cursor.id } }] };
+  }
+  if (typeof cursor.value !== "number") return null;
+  const field = SORT_FIELD[sort];
+  return { OR: [{ [field]: { lt: cursor.value } }, { [field]: cursor.value, id: { lt: cursor.id } }] };
+}
 
-const COMMUNITY_POST_ORDER: Record<CommunityPostSort, Prisma.PostOrderByWithRelationInput[]> = {
-  new: [{ isPinned: "desc" }, { createdAt: "desc" }],
-  top: [{ isPinned: "desc" }, { upvotes: "desc" }],
-  controversial: [{ isPinned: "desc" }, { downvotes: "desc" }],
-};
+function cursorOf(scope: string, sort: CommunityPostSort, post: FeedPostData): string {
+  const value = sort === "new" ? post.createdAt : sort === "top" ? post.upvotes : post.downvotes;
+  return encodeCursor({ scope, value, id: post.id });
+}
+
+const INVALID_CURSOR = "That page link is not valid. Reload the feed and try again.";
+
+/**
+ * One batch of a feed for infinite scroll. The first batch starts with the
+ * pinned posts (up to a batch of them); later batches hold unpinned posts
+ * only, so a pinned post never shows twice.
+ */
+async function feedPage(
+  scope: string,
+  where: Prisma.PostWhereInput,
+  sort: CommunityPostSort,
+  rawCursor: string | null | undefined,
+  viewerId: string | null
+): Promise<ServiceResult<Page<FeedPostData>>> {
+  const cursor = decodeCursor(rawCursor, scope);
+  if (cursor === "invalid") return fail("INVALID", INVALID_CURSOR);
+  const after = cursor ? afterCursor(sort, cursor) : {};
+  if (!after) return fail("INVALID", INVALID_CURSOR);
+
+  const orderBy = sortOrder(sort);
+  const [pinned, rows] = await Promise.all([
+    cursor ? [] : findPostCards({ where: { ...where, isPinned: true }, orderBy, take: FEED_PAGE_SIZE }, viewerId),
+    findPostCards({ where: { AND: [{ ...where, isPinned: false }, after] }, orderBy, take: FEED_PAGE_SIZE + 1 }, viewerId),
+  ]);
+  const items = rows.slice(0, FEED_PAGE_SIZE);
+  const last = items.at(-1);
+  const nextCursor = rows.length > FEED_PAGE_SIZE && last ? cursorOf(scope, sort, last) : null;
+  return ok("Feed loaded.", { items: [...pinned, ...items], nextCursor });
+}
+
+/** Home feed: every visible post, pinned first, newest first. */
+export function getHomeFeedPage(viewerId: string | null, cursor?: string | null) {
+  return feedPage("home", visiblePostWhere, "new", cursor, viewerId);
+}
+
+/** First batch of the home feed. */
+export async function getHomeFeed(viewerId: string | null): Promise<FeedPostData[]> {
+  const page = await getHomeFeedPage(viewerId);
+  return page.ok ? page.data.items : [];
+}
 
 export function parseCommunityPostSort(raw: string | undefined): CommunityPostSort {
   return COMMUNITY_POST_SORTS.includes(raw as CommunityPostSort) ? (raw as CommunityPostSort) : "new";
 }
 
+/** A community's posts in `sort` order, one batch at a time. */
+export function getCommunityPostsPage(
+  communityId: string,
+  sort: CommunityPostSort,
+  viewerId: string | null,
+  cursor?: string | null
+) {
+  return feedPage(`community:${communityId}:${sort}`, { communityId, ...visiblePostWhere }, sort, cursor, viewerId);
+}
+
+/** First batch of a community's posts. */
 export async function getCommunityPosts(
   communityId: string,
   sort: CommunityPostSort,
   viewerId: string | null
 ): Promise<FeedPostData[]> {
-  return findPostCards(
-    {
-      where: { communityId, ...visiblePostWhere },
-      orderBy: COMMUNITY_POST_ORDER[sort],
-      take: FEED_PAGE_SIZE,
-    },
-    viewerId
-  );
+  const page = await getCommunityPostsPage(communityId, sort, viewerId);
+  return page.ok ? page.data.items : [];
 }
 
 /** One visible post, shaped for a PostCard; `null` if missing or removed. */
@@ -71,7 +126,7 @@ export async function getBlockedPostAuthor(postId: string, viewerId: string | nu
   if (!viewerId) return null;
   const post = await prisma.post.findUnique({
     where: { id: postId, ...visiblePostWhere, user: { blocksReceived: { some: { blockerId: viewerId } } } },
-    select: { user: { select: { id: true, username: true, name: true, email: true } } },
+    select: { user: { select: { id: true, username: true, name: true } } },
   });
   return post ? { id: post.user.id, handle: displayName(post.user, "user") } : null;
 }

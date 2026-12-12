@@ -24,7 +24,7 @@ type Post = {
   isPinned: boolean;
   isDeleted: boolean;
   createdAt: Date;
-  user: { username: string | null; email: string | null };
+  user: { id: string; username: string | null };
   mediaCount: number;
 };
 

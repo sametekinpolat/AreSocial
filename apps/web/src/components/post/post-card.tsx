@@ -34,11 +34,11 @@ import { InlineAlert } from "@/components/ui/inline-alert";
 import { useShare } from "@/hooks/use-share";
 import { toast } from "@/components/ui/toast";
 
-import type { PostCardData } from "@/lib/services/types";
+import type { PostCardData } from "@aresocial/shared/posts";
 import type { HighlightSegment } from "@/lib/search/query";
 import { HighlightedText } from "@/components/ui/highlighted-text";
 
-export type { PostCardData, PostEventInfo } from "@/lib/services/types";
+export type { PostCardData, PostEventInfo } from "@aresocial/shared/posts";
 
 /**
  * Body of a post. Posts store a rich text document; older posts written

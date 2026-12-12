@@ -3,6 +3,7 @@ import { displayName } from "@/lib/format";
 import { findPostCards, visiblePostWhere } from "@/lib/queries/post-card";
 import { hasBlocked } from "@/lib/services/blocks";
 import { getJoinedAmong } from "@/lib/services/communities";
+import { onboardingOf } from "@/lib/services/mobile-auth";
 import { usernameSchema } from "@aresocial/shared/validations/auth";
 
 const PROFILE_PAGE_SIZE = 20;
@@ -31,7 +32,7 @@ export async function getViewerHandle(userId: string | null): Promise<string | n
   if (!userId) return null;
   const user = await prisma.user.findUnique({
     where: { id: userId },
-    select: { username: true, name: true, email: true },
+    select: { id: true, username: true, name: true },
   });
   return user ? displayName(user, "you") : null;
 }
@@ -145,5 +146,30 @@ export async function getUserProfile(user: ProfileUser, viewerId: string | null)
       name: m.community.name,
       role: m.community.ownerId === user.id ? ("owner" as const) : ("moderator" as const),
     })),
+  };
+}
+
+/** The signed-in account for `GET /api/v1/me` (#161); `null` if it no longer exists. */
+export async function getMe(userId: string) {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: {
+      id: true,
+      username: true,
+      name: true,
+      email: true,
+      image: true,
+      postKarma: true,
+      commentKarma: true,
+      createdAt: true,
+      mustSetPassword: true,
+      mustChooseUsername: true,
+    },
+  });
+  if (!user) return null;
+  const { mustSetPassword, mustChooseUsername, createdAt, ...profile } = user;
+  return {
+    user: { ...profile, createdAt: createdAt.toISOString() },
+    onboarding: onboardingOf({ username: user.username, mustSetPassword, mustChooseUsername }),
   };
 }

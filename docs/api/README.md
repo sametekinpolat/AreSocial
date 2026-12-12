@@ -1,0 +1,104 @@
+# HTTP API (`/api/v1`)
+
+The API the mobile app uses (#161). The web keeps using server components and server actions, with the **same services** underneath (`apps/web/src/lib/services/*`). So a rule enforced for the web, such as blocks, visibility or permissions, is enforced for the API too.
+
+Request and response types live in `@aresocial/shared` (`packages/shared/src/api.ts`, `posts.ts`, `validations/api.ts`), so the app and the server can't drift apart.
+
+> **Keep this file current.** Every route under `apps/web/src/app/api/v1` must have a row in the [reference](#reference) below, and every row must match a real route. `tests/unit/api-docs.test.ts` fails otherwise.
+
+## Conventions
+
+### Requests and responses
+
+- JSON in and out. Request bodies are JSON objects of at most 16 KB.
+- Times are ISO 8601 strings in UTC.
+- Every response has `Cache-Control: no-store`.
+- Every route is built with `withApi()` (`apps/web/src/lib/api/with-api.ts`). It handles authentication, onboarding, the rate limit, input validation and errors, so a route only calls a service.
+
+### Authentication
+
+Sign in through `/api/v1/auth/login` and send the access token as `Authorization: Bearer <accessToken>`. How tokens work, how long they last and how to refresh them: [docs/auth/mobile-sessions.md](../auth/mobile-sessions.md). The API reads only this header, never cookies.
+
+Each route has one of three auth modes:
+
+| Mode | Without a token | With a valid token | With a bad or expired token |
+|---|---|---|---|
+| **required** | 401 | the signed-in user | 401 |
+| **optional** | works as a guest | the signed-in user (your votes, RSVPs, membership; blocks apply) | **401**, never a silent guest view |
+| **none** | works | the token is ignored | the token is ignored |
+
+On a 401 for an expired token, refresh once and retry. If the refresh fails too, the session is over: sign in again.
+
+Reads are **optional** where the web lets guests read. Anything that changes data is **required**.
+
+**Onboarding.** A signed-in account that hasn't finished onboarding (set a password, choose a username) gets `403 ONBOARDING_REQUIRED` everywhere except routes marked "before onboarding" below. `GET /me` and the login response say what is missing (`onboarding`).
+
+### Errors
+
+Every error looks like this:
+
+```json
+{ "error": { "code": "NOT_FOUND", "message": "This post doesn't exist or was removed." } }
+```
+
+`code` is stable: branch on it. `message` is written for people and may be shown as is.
+
+| Code | Status | Meaning |
+|---|---|---|
+| `INVALID` | 400 | The input is wrong; `message` says what |
+| `UNAUTHORIZED` | 401 | Missing, bad or expired token or credentials. Comes with `WWW-Authenticate: Bearer` |
+| `FORBIDDEN` | 403 | Signed in, but not allowed |
+| `EMAIL_NOT_VERIFIED` | 403 | Login: verify the email address first |
+| `ONBOARDING_REQUIRED` | 403 | Finish onboarding first |
+| `NOT_FOUND` | 404 | It doesn't exist, or you can't see it. A path that can't be valid (for example a post id that isn't a UUID) is also a 404 |
+| `CONFLICT` | 409 | It clashes with the current state |
+| `RATE_LIMITED` | 429 | Too many requests; wait and retry |
+| `INTERNAL` | 500 | Our fault. The details are logged on the server, never sent |
+
+### Pagination (infinite scroll)
+
+Lists come in batches:
+
+```json
+{ "items": [ ... ], "nextCursor": "eyJzIjoiaG9tZSIs..." }
+```
+
+- To load the next batch, send `nextCursor` back as `?cursor=`. `null` means there is nothing more.
+- Cursors are opaque. Don't build, change or store them for long, and don't reuse one with a different list or `sort`. A cursor that is malformed or from another list is a `400 INVALID`.
+- Pagination is by position after the last item (keyset), not by offset. **Posts added while someone scrolls never cause duplicates or skipped posts** in later batches.
+- In post feeds, the **first batch starts with the pinned posts**, which are never repeated later. Batches hold 25 unpinned posts.
+- Order: `new` is newest first; `top` is most upvoted first; `controversial` is most downvoted first. Ties break by post id, so the order is stable.
+
+### Rate limits
+
+- **General:** 300 requests a minute per signed-in user, or per IP address for guests. Normal scrolling stays far below it.
+- **Per action:** some actions have their own, stricter limits on top. For example, login allows 5 attempts a minute per IP and 10 failures an hour per account.
+- Over a limit: `429 RATE_LIMITED`.
+
+### Privacy
+
+Responses carry only what the web shows. Other people's email addresses are never sent, and names are never derived from them: an account without a username or name shows as `user_` plus the start of its id (generated nicknames: #168).
+
+## Reference
+
+Paths are relative to `/api/v1`. Types are in `@aresocial/shared/api` unless noted.
+
+| Method | Path | Auth | Input | Response | Notes |
+|---|---|---|---|---|---|
+| `POST` | `/api/v1/auth/login` | none | body `MobileLoginSchema`: `identifier`, `password`, `deviceName`, `platform` | `MobileLoginResponse` | [Mobile sessions](../auth/mobile-sessions.md). Per-IP and per-account limits |
+| `POST` | `/api/v1/auth/refresh` | none | body `refreshToken` | `MobileRefreshResponse` | Store the new refresh token every time |
+| `POST` | `/api/v1/auth/logout` | none | body `refreshToken` | 204 | Ends this device's session |
+| `POST` | `/api/v1/auth/logout-all` | required, before onboarding | — | 204 | Ends every session of the account, web included |
+| `GET` | `/api/v1/me` | required, before onboarding | — | `MeResponse` | Your profile basics, own email and `onboarding` |
+| `GET` | `/api/v1/feed` | optional | `?cursor=` | `Page<FeedPostData>` (`@aresocial/shared/posts`) | The home feed: every visible post, newest first |
+| `GET` | `/api/v1/posts/{id}` | optional | `id`: post UUID | `FeedPostData` | 404 if missing, removed or by someone who blocked you; 403 if you blocked the author |
+| `GET` | `/api/v1/communities/{name}` | optional | `name`: community name | `CommunityResponse` | Header, rules, moderators, next 5 upcoming events, your role |
+| `GET` | `/api/v1/communities/{name}/posts` | optional | `?sort=new\|top\|controversial` (default `new`), `?cursor=` | `Page<FeedPostData>` | The community's posts |
+
+## Adding an endpoint
+
+1. Put the logic in a service that returns `ServiceResult` (the web's server actions may already have one).
+2. Put the input schemas and response types in `@aresocial/shared`.
+3. Write the route with `withApi()`: choose the auth mode, and pass `params`, `query` or `body` schemas.
+4. Add its row to the reference above. The docs test fails until you do.
+5. Add integration tests: success, 401, 403, 404 and invalid input as they apply.
