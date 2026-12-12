@@ -1,0 +1,91 @@
+import { Text } from "react-native";
+import { act, render, screen, waitFor } from "@testing-library/react-native";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { ApiRequestError } from "@aresocial/shared/client";
+import { api, onSignedOut } from "@/lib/api";
+import { secureTokens } from "@/lib/secure-tokens";
+import { SessionProvider, useSession } from "@/providers/session";
+
+jest.mock("expo-device", () => ({ deviceName: "Test phone", modelName: null }));
+jest.mock("@/lib/api", () => {
+  const listeners = new Set<() => void>();
+  return {
+    api: { me: { get: jest.fn() }, auth: { login: jest.fn(), logout: jest.fn() } },
+    onSignedOut: (listener: () => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    __signOut: () => listeners.forEach((l) => l()),
+  };
+});
+const { __signOut } = jest.requireMock("@/lib/api") as { __signOut: () => void };
+void onSignedOut;
+
+const me = {
+  user: { id: "u1", username: "ada", name: null, email: "ada@example.com", image: null },
+  onboarding: { complete: true, mustSetPassword: false, mustChooseUsername: false, needsUsername: false },
+};
+const tokens = { accessToken: "a", accessTokenExpiresAt: "2026-12-12T12:15:00.000Z", refreshToken: "r" };
+
+let session: ReturnType<typeof useSession>;
+function Probe() {
+  session = useSession();
+  return <Text testID="status">{`${session.status}|${session.notice ?? ""}`}</Text>;
+}
+const mount = () =>
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <SessionProvider>
+        <Probe />
+      </SessionProvider>
+    </QueryClientProvider>
+  );
+const status = () => screen.getByTestId("status");
+
+describe("SessionProvider", () => {
+  beforeEach(async () => {
+    jest.mocked(api.me.get).mockReset();
+    jest.mocked(api.auth.logout).mockReset();
+    await secureTokens.clear();
+  });
+
+  it("starts signed out with no saved tokens, without calling the server", async () => {
+    await mount();
+    await waitFor(() => expect(status()).toHaveTextContent("signed-out|"));
+    expect(api.me.get).not.toHaveBeenCalled();
+  });
+
+  it("restores a saved session", async () => {
+    await secureTokens.set(tokens);
+    jest.mocked(api.me.get).mockResolvedValue(me as never);
+    await mount();
+    await waitFor(() => expect(status()).toHaveTextContent("signed-in|"));
+  });
+
+  it("stays signed in, offline, when the server can't be reached", async () => {
+    await secureTokens.set(tokens);
+    jest.mocked(api.me.get).mockRejectedValue(new ApiRequestError("NETWORK", "offline", 0));
+    await mount();
+    await waitFor(() => expect(status()).toHaveTextContent("offline|"));
+    expect(await secureTokens.get()).toEqual(tokens);
+  });
+
+  it("signs out cleanly, with a notice, when the server refuses the refresh", async () => {
+    await secureTokens.set(tokens);
+    jest.mocked(api.me.get).mockResolvedValue(me as never);
+    await mount();
+    await waitFor(() => expect(status()).toHaveTextContent("signed-in|"));
+    await act(async () => __signOut());
+    expect(status()).toHaveTextContent("signed-out|You've been signed out. Please sign in again.");
+  });
+
+  it("signs out locally even when the logout call fails offline", async () => {
+    await secureTokens.set(tokens);
+    jest.mocked(api.me.get).mockResolvedValue(me as never);
+    jest.mocked(api.auth.logout).mockRejectedValue(new ApiRequestError("NETWORK", "offline", 0));
+    await mount();
+    await waitFor(() => expect(status()).toHaveTextContent("signed-in|"));
+    await act(async () => session.signOut());
+    expect(status()).toHaveTextContent("signed-out|");
+  });
+});

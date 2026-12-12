@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { estimatePasswordStrength, passwordStrengthError } from "@/lib/password-strength";
+import { estimatePasswordStrength, passwordStrengthError } from "@aresocial/shared/password-strength";
 import { AUTH_LIMITS } from "@aresocial/shared/validations/auth";
 
 const STRONG = "correct-Horse-battery-staple-91";

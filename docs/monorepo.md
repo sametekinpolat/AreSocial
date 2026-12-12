@@ -5,9 +5,10 @@ AreSocial is a pnpm workspace (#159), so the web app and the mobile app can shar
 ```
 apps/
   web/          Next.js app: pages, server actions, services, Prisma, media worker, scripts
-  mobile/       Expo app (#162, not added yet)
+  mobile/       Expo app (#162): screens, native UI kit, secure session storage
 packages/
-  shared/       Code both apps use: Zod schemas and limits, rich text, report categories, result types
+  shared/       Code both apps use: Zod schemas and limits, rich text, report categories, result types,
+                design tokens, the API client, password strength
 ```
 
 ## Commands
@@ -25,10 +26,11 @@ Run everything from the repo root:
 | `pnpm lint`, `pnpm typecheck` | Lint and type check every workspace |
 | `pnpm test`, `pnpm test:coverage` | Unit tests in every workspace |
 | `pnpm test:integration`, `pnpm test:e2e` | Web integration and end-to-end tests |
+| `pnpm --filter @aresocial/mobile start` | Expo dev server for the app (see `apps/mobile/README.md`) |
 
-To run a command in one workspace: `pnpm --filter @aresocial/web <script>` or `pnpm --filter @aresocial/shared <script>`.
+To run a command in one workspace: `pnpm --filter @aresocial/web <script>`, `pnpm --filter @aresocial/mobile <script>` or `pnpm --filter @aresocial/shared <script>`.
 
-The web app's environment file is `apps/web/.env` (see `apps/web/.env.example`).
+The web app's environment file is `apps/web/.env` (see `apps/web/.env.example`). The mobile app's is `apps/mobile/.env` (see `apps/mobile/.env.example`).
 
 ## Shared code
 

@@ -1,0 +1,90 @@
+# AreSocial mobile
+
+The Expo app (#162). It talks to the web app's API (`/api/v1`, see [docs/api](../../docs/api/README.md)) and shares its tokens, validation and API client with the web through `@aresocial/shared`.
+
+For now the app runs only in **Expo Go**, with no store builds. EAS builds come near release.
+
+## Run it on your phone
+
+You need the web dev server running on your computer and the phone on the **same Wi-Fi network**.
+
+1. Install **Expo Go** from the App Store or Google Play.
+2. Start the web app from the repository root (it serves the API):
+
+   ```powershell
+   pnpm dev
+   ```
+
+3. Find your computer's address on the local network. On Windows run `ipconfig` and use the IPv4 address of your Wi-Fi adapter. On macOS run `ipconfig getifaddr en0`.
+4. Create `apps/mobile/.env` from the example and set that address:
+
+   ```powershell
+   Copy-Item apps/mobile/.env.example apps/mobile/.env
+   ```
+
+   ```
+   EXPO_PUBLIC_API_URL=http://192.168.1.20:3000
+   ```
+
+   `localhost` doesn't work: on the phone it means the phone itself.
+5. Start the app:
+
+   ```powershell
+   pnpm --filter @aresocial/mobile start
+   ```
+
+6. Scan the QR code: with the Camera app on iOS, or from inside Expo Go on Android.
+
+If the phone can't connect:
+
+- Allow Node.js through the Windows firewall on private networks (Windows asks the first time).
+- Some networks (guest, university or office Wi-Fi) block devices from reaching each other. Try a phone hotspot, or `pnpm --filter @aresocial/mobile start -- --tunnel` for the app bundle. The API address must still be reachable from the phone.
+- After changing `.env`, restart the Expo server with `--clear`.
+
+`EXPO_PUBLIC_*` values are built into the app and readable by anyone who has it. Never put secrets in them.
+
+## What works so far
+
+- Log in with email or username, register, "check your email" with resend, and forgot password.
+- Onboarding, the same steps as the web: set a password, choose a new username, or add a username and email.
+- Email links open the **website** for now (confirming an email, resetting a password). Then log in in the app. App links come near release.
+- Light and dark mode follow the phone's setting. Community colours work like on the web (`<CommunityTheme>`).
+- In development builds, the sign-in and home screens link to a **styleguide** with every kit component.
+
+## How it fits together
+
+| Path | What it is |
+| --- | --- |
+| `src/app/` | Screens (Expo Router). `_layout.tsx` picks the group from the session: `(auth)`, `(onboarding)` or `(app)`, or `offline`. |
+| `src/components/ui/` | The native UI kit. Screens are built only from it. |
+| `src/theme/` | `ThemeProvider` and `CommunityTheme`: theme colours from `@aresocial/shared/design`, applied as NativeWind CSS variables. |
+| `src/providers/session.tsx` | Who is signed in, and which onboarding step is due. |
+| `src/lib/secure-tokens.ts` | Session tokens, stored only in the device's secure storage. |
+| `src/lib/api.ts` | The shared API client, with silent token refresh. |
+
+**Design tokens** live in `packages/shared/src/design/`. The web's `globals.css` is the reference, and `apps/web/tests/unit/design-tokens.test.ts` fails if the two drift apart. Change a colour in both places.
+
+**Styling** uses NativeWind (Tailwind 3 classes) with the same role names as the web (`bg-surface`, `text-fg-muted`, `bg-tint`…). There is no default Tailwind palette, so raw colours can't sneak in. Opacity modifiers such as `bg-tint/40` don't work with these variables: use the `tint-soft` / `tint-softer` roles instead.
+
+**Sessions** follow [docs/auth/mobile-sessions.md](../../docs/auth/mobile-sessions.md):
+
+- tokens are kept only in SecureStore (Keychain / Keystore), never in AsyncStorage or logs;
+- the access token is refreshed shortly before it expires;
+- if the server refuses the refresh, the app signs out and says why;
+- network errors never sign you out: the app shows an offline screen.
+
+## Checks
+
+```powershell
+pnpm --filter @aresocial/mobile lint
+```
+
+```powershell
+pnpm --filter @aresocial/mobile typecheck
+```
+
+```powershell
+pnpm --filter @aresocial/mobile test
+```
+
+They also run in CI with the rest of the repository. Add packages with `npx expo install <name>` (from `apps/mobile`) so versions match the Expo SDK.

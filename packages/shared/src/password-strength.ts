@@ -1,12 +1,13 @@
 import { ZxcvbnFactory, type Score } from "@zxcvbn-ts/core";
 import { adjacencyGraphs, dictionary as commonDictionary } from "@zxcvbn-ts/language-common";
 import { dictionary as enDictionary, translations } from "@zxcvbn-ts/language-en";
-import { AUTH_LIMITS } from "@aresocial/shared/validations/auth";
+import { AUTH_LIMITS } from "./validations/auth";
 
 /**
- * zxcvbn password-strength estimation, shared by the server (enforcement)
- * and the client (live meter). The dictionaries are large, so client code
- * must load this module lazily — see `usePasswordStrength`.
+ * zxcvbn password-strength estimation, shared by the server (enforcement),
+ * the web's live meter and the mobile app's (#162), so all three agree. The
+ * dictionaries are large, so web client code must load this module lazily
+ * (see `usePasswordStrength`).
  */
 
 const zxcvbn = new ZxcvbnFactory({

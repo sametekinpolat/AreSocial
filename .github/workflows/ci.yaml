@@ -50,7 +50,8 @@ jobs:
       - name: Type Check
         run: pnpm typecheck
 
-  # Fast tests for pure logic in apps/web/src/lib and packages/shared (no database, no network).
+  # Fast tests with no database or network: web logic, packages/shared, and the
+  # Expo app (apps/mobile, Jest with jest-expo). Lint and typecheck above cover all three.
   unit-tests:
     runs-on: ubuntu-latest
     env:
@@ -86,6 +87,7 @@ jobs:
           path: |
             apps/web/coverage/
             packages/shared/coverage/
+            apps/mobile/coverage/
           retention-days: 7
 
   # Services against a real Postgres and Redis, started as throwaway containers.
