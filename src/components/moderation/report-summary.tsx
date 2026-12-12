@@ -15,7 +15,8 @@ export type ReportSummaryData = {
   rule: { title: string } | null;
   customReason: string | null;
   createdAt: Date;
-  reporter: Person;
+  /** Null when the viewer is the reported user: who reported them stays hidden (#142). */
+  reporter: Person | null;
   reportedUser: Person | null;
   post: (PostRef & { isDeleted?: boolean }) | null;
   comment: { id: string; body: string; isDeleted?: boolean; post: PostRef } | null;
@@ -87,7 +88,7 @@ export function ReportSummary({ report, extraChips }: { report: ReportSummaryDat
             <MetaDot />
           </>
         )}
-        <span>reported by {displayName(report.reporter)}</span>
+        <span>{report.reporter ? `reported by ${displayName(report.reporter)}` : "reporter hidden"}</span>
         <MetaDot />
         <span>{formatShortDate(report.createdAt)}</span>
       </ItemMeta>

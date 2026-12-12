@@ -13,6 +13,7 @@ import { removalAccess, requestMediaRelocation, restrictMedia } from "@/lib/medi
 import { normalizeUsername } from "@/lib/username";
 import { activeRestrictionWhere } from "@/lib/services/restrictions";
 import { fail, guard, ok, type ServiceFail, type ServiceResult } from "@/lib/services/result";
+import { ownReportError } from "@/lib/services/reports";
 
 /** Most moderation writes report back which community page changed. */
 type InCommunity = { communityName: string };
@@ -100,8 +101,12 @@ async function hasActiveRestriction(communityId: string, userId: string, type: R
 const PANEL_LIMIT = 100;
 const MOD_LOG_LIMIT = 200;
 
-/** Everything the moderation panel shows. Callers check `ctx.hasAnyAccess` first. */
-export async function getModerationPanel(communityId: string) {
+/**
+ * Everything the moderation panel shows. Callers check `ctx.hasAnyAccess`
+ * first. Reports about the viewer come marked `aboutYou`, without their
+ * reporter (#142).
+ */
+export async function getModerationPanel(communityId: string, viewerId: string) {
   const [reports, posts, comments, restrictions, modLogs, rules, moderators] = await Promise.all([
     prisma.report.findMany({
       where: { communityId },
@@ -113,6 +118,8 @@ export async function getModerationPanel(communityId: string) {
         category: true,
         categoryDetail: true,
         platformStatus: true,
+        aboutModerator: true,
+        reportedUserId: true,
         customReason: true,
         createdAt: true,
         reporter: { select: { username: true, email: true } },
@@ -196,7 +203,10 @@ export async function getModerationPanel(communityId: string) {
   ]);
 
   return {
-    reports: reports.map((r) => ({ ...r, status: r.status as string })),
+    reports: reports.map(({ reportedUserId, reporter, ...r }) => {
+      const aboutYou = reportedUserId === viewerId;
+      return { ...r, status: r.status as string, aboutYou, reporter: aboutYou ? null : reporter };
+    }),
     posts: posts.map(({ _count, ...p }) => ({ ...p, status: p.status as string, mediaCount: _count.media })),
     comments,
     restrictions: restrictions.map((r) => ({ ...r, type: r.type as string })),
@@ -256,6 +266,7 @@ export async function reviewReport(
 
   const report = await findPendingReport(reportId, communityId);
   if (isFail(report)) return report;
+  if (report.reportedUserId === userId) return ownReportError();
 
   const resolve = outcome === "resolve";
   return guard(`${outcome}Report`, "Something went wrong.", async () => {
@@ -301,6 +312,8 @@ export async function resolveReportWithAction(
 
   const report = await findPendingReport(reportId, communityId);
   if (isFail(report)) return report;
+  // Checked before anything else about the report: nobody acts on reports about themself (#142).
+  if (report.reportedUserId === userId) return ownReportError();
   if (report.postId && !ctx.canManagePosts) {
     return fail("FORBIDDEN", "You don't have permission to remove posts. Dismiss the report or ask another moderator.");
   }
