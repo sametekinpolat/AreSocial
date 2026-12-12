@@ -10,7 +10,17 @@ export const MEDIA_QUEUE = "media";
 
 export type ProcessMediaJob = { mediaId: string };
 export type LinkPreviewJob = { previewId: string };
-export type MediaJobName = "process" | "link-preview" | "cleanup" | "relocate" | "purge" | "expire" | "reconcile";
+export type DataExportJob = { exportId: string };
+export type MediaJobName =
+  | "process"
+  | "link-preview"
+  | "cleanup"
+  | "relocate"
+  | "purge"
+  | "expire"
+  | "reconcile"
+  | "data-export"
+  | "data-export-expire";
 
 export function redisConnection(): ConnectionOptions {
   return {
@@ -52,4 +62,13 @@ export async function enqueueLinkPreview(previewId: string) {
  */
 export async function enqueueRelocateMedia() {
   await mediaQueue().add("relocate", {});
+}
+
+/**
+ * Builds a "Download your data" ZIP (#157). The job id is the export id, so
+ * a request is never built twice. Size and time limits fail it for good
+ * (UnrecoverableError); other errors are retried.
+ */
+export async function enqueueDataExport(exportId: string) {
+  await mediaQueue().add("data-export", { exportId } satisfies DataExportJob, { jobId: `data-export-${exportId}` });
 }

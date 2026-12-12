@@ -189,6 +189,7 @@ model User {
   triggeredNotifs  Notification[]  @relation("NotificationActor")
 
   eventParticipations EventParticipant[]
+  dataExports         DataExport[]
 
   @@index([searchText(ops: raw("gin_trgm_ops"))], type: Gin, map: "user_search_trgm_idx")
 }
@@ -793,6 +794,38 @@ model MediaEvidence {
   @@index([deletedAt])
   @@index([userId])
   @@index([sha256])
+}
+
+enum DataExportStatus {
+  /// Requested; the worker is building it.
+  PENDING
+  /// The ZIP is in the private bucket until expiresAt.
+  READY
+  /// The ZIP was deleted after DATA_EXPORT_LIMITS.keepMs.
+  EXPIRED
+  FAILED
+}
+
+/// "Download your data" (#157, KVKK art. 11, GDPR art. 15 and 20). One row
+/// per request; the newest one is what Settings → Privacy shows. The ZIP
+/// lives in the vault bucket under exports/ and is deleted when it expires.
+model DataExport {
+  id            String           @id @default(uuid()) @db.Uuid
+  userId        String           @db.Uuid
+  status        DataExportStatus @default(PENDING)
+  /// Vault object key, set once the ZIP is uploaded.
+  objectKey     String?
+  sizeBytes     BigInt?
+  /// Short, user-safe reason when status is FAILED.
+  failureReason String?
+  requestedAt   DateTime         @default(now())
+  readyAt       DateTime?
+  expiresAt     DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, requestedAt])
+  @@index([status, expiresAt])
 }
 
 /// Who a deleted account was, for tracing content kept as evidence (#103).
