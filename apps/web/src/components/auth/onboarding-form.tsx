@@ -25,7 +25,8 @@ export function OnboardingForm({ email }: { email: string }) {
 
     startTransition(async () => {
       const result = await completeOnboardingAction(formData);
-      if (result?.email) {
+      // `in` keeps this independent of how TypeScript reduces the action's inferred union.
+      if (result && "email" in result && result.email) {
         // Email must be confirmed before the next sign-in.
         await signOut({
           callbackUrl: `/verify-email?email=${encodeURIComponent(result.email)}${result.error ? "&sent=0" : ""}`,

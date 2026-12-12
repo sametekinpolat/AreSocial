@@ -1,13 +1,19 @@
 import NextAuth from "next-auth";
-import { customFetch } from "next-auth";
+import { CredentialsSignin, customFetch } from "next-auth";
 import GitHubProvider from "next-auth/providers/github";
 import CredentialsProvider from "next-auth/providers/credentials";
 import { PrismaAdapter } from "@auth/prisma-adapter";
 import { prisma } from "@/lib/prisma";
-import bcrypt from "bcryptjs";
 import { authConfig } from "@/auth.config";
 import { checkSessionToken } from "@/lib/services/session-version";
+import { verifyPasswordLogin } from "@/lib/services/login";
+import { LoginSchema } from "@aresocial/shared/validations/auth";
 import https from "node:https";
+
+/** Too many failed sign-ins for this account (#160). `code` reaches loginAction. */
+export class AccountRateLimited extends CredentialsSignin {
+  code = "rate_limited";
+}
 
 const originalFetch = globalThis.fetch.bind(globalThis);
 let githubFetchPatched = false;
@@ -117,49 +123,24 @@ export const { handlers, signIn, signOut, auth, unstable_update } = NextAuth({
         password: { label: "Password", type: "password" }
       },
       async authorize(credentials) {
-        if (!credentials?.identifier || !credentials?.password) {
+        const parsed = LoginSchema.safeParse(credentials);
+        if (!parsed.success) return null;
+
+        // Shared with the mobile API: constant-time miss, per-account limit (#160).
+        const result = await verifyPasswordLogin(parsed.data.identifier, parsed.data.password);
+        if (!result.ok) {
+          if (result.reason === "RATE_LIMITED") throw new AccountRateLimited();
           return null;
         }
 
-        const identifier = credentials.identifier as string;
-        
-        // Find user by either email or username (citext: any case matches).
-        const user = await prisma.user.findFirst({
-          where: {
-            OR: [
-              { email: identifier },
-              { username: identifier }
-            ]
-          },
-          select: {
-            id: true,
-            name: true,
-            email: true,
-            username: true,
-            passwordHash: true,
-            mustSetPassword: true,
-            mustChooseUsername: true,
-          },
-        });
-
-        if (!user || !user.passwordHash) {
-          return null;
-        }
-
-        const isPasswordValid = await bcrypt.compare(
-          credentials.password as string,
-          user.passwordHash
-        );
-
-        if (!isPasswordValid) return null;
-
+        const { account } = result;
         return {
-          id: user.id,
-          name: user.name,
-          email: user.email,
-          username: user.username ?? undefined,
-          mustSetPassword: user.mustSetPassword,
-          mustChooseUsername: user.mustChooseUsername,
+          id: account.id,
+          name: account.name,
+          email: account.email,
+          username: account.username ?? undefined,
+          mustSetPassword: account.mustSetPassword,
+          mustChooseUsername: account.mustChooseUsername,
         };
       }
     })

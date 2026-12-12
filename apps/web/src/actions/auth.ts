@@ -1,6 +1,6 @@
 "use server";
 
-import { signIn, signOut, auth } from "@/auth";
+import { AccountRateLimited, signIn, signOut, auth } from "@/auth";
 import { AuthError } from "next-auth";
 import { LoginSchema } from "@aresocial/shared/validations/auth";
 import { checkRateLimit, loginRateLimit } from "@/lib/rate-limit";
@@ -45,6 +45,9 @@ export async function loginAction(formData: FormData) {
     return { success: true };
   } catch (error) {
     if (error instanceof AuthError) {
+      if (error instanceof AccountRateLimited) {
+        return { error: "Too many failed sign-ins for this account. Please try again later." };
+      }
       if (error.type === "CredentialsSignin" || error.message.includes("CredentialsSignin")) {
         return { error: "Invalid credentials" };
       }

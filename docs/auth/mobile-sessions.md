@@ -1,0 +1,107 @@
+# Mobile sign-in sessions
+
+How the mobile app signs in (#160). The web keeps using Auth.js with cookie sessions; the app uses its own tokens, built on the same account rules.
+
+## Endpoints
+
+All under `/api/v1/auth`, JSON in and out. Errors are `{ "error": { "code", "message" } }` (types in `packages/shared/src/api.ts`).
+
+| Endpoint | Body / header | Result |
+|---|---|---|
+| `POST /login` | `identifier`, `password`, `deviceName`, `platform` (`ios` / `android`) | `status: "signed_in"`, `user`, `onboarding`, `accessToken`, `accessTokenExpiresAt`, `refreshToken` |
+| `POST /refresh` | `refreshToken` | `onboarding` and a new `accessToken` and `refreshToken` |
+| `POST /logout` | `refreshToken` | 204. Ends this device's session; works with an expired access token |
+| `POST /logout-all` | `Authorization: Bearer <access token>` | 204. Ends every session of the account, web included |
+
+Error codes the app should handle: `INVALID` (400), `UNAUTHORIZED` (401: sign in again, or refresh first), `EMAIL_NOT_VERIFIED` (403), `ONBOARDING_REQUIRED` (403), `RATE_LIMITED` (429), `INTERNAL` (500).
+
+`status` leaves room for a second step: once two-factor authentication (#37) exists, login can answer with a different status and a challenge instead of tokens.
+
+## Tokens
+
+**Access token:** a JWT valid for 15 minutes (`MOBILE_AUTH_LIMITS.accessTokenMinutes`), sent as `Authorization: Bearer`.
+
+- Signed with HS256 using `MOBILE_JWT_KEYS`, never with the web's `AUTH_SECRET`.
+- Claims: `sub` (user id), `sid` (session id), `sv` (sessionVersion), `aud: "mobile"`, `iss: "aresocial"`, `iat`, `exp`. The header carries the key id (`kid`).
+- Checked for signature, key id, algorithm, issuer, audience and expiry (`apps/web/src/lib/mobile-auth/tokens.ts`).
+
+**Refresh token:** `<session id>.<32 random bytes, base64url>`.
+
+- The server stores only a SHA-256 hash of it, in `MobileSession.refreshTokenHash`. A database leak doesn't hand out working tokens.
+- **Every refresh replaces it.** The app must store the new one each time, in secure storage (`expo-secure-store`), never in plain storage or logs.
+- **Reuse ends the session.** A refresh token that names a real session but doesn't match its current hash was already used: either the app or a thief holds an old copy. The session ends (`TOKEN_REUSE`), so both copies stop working, and the event is logged with ids only.
+- Two refreshes racing with the same token count as reuse, so the app must not refresh twice at once (#162: one refresh in flight at a time).
+
+## How long sessions last
+
+Like other social apps, **a session lasts until it is ended.** There is no idle or absolute expiry. A session ends on:
+
+| Event | `revokedReason` |
+|---|---|
+| Logout from the app | `LOGOUT` |
+| Log out everywhere (also raises `sessionVersion`, which signs the web out within `AUTH_LIMITS.sessionRecheckMinutes`) | `LOGOUT_ALL` |
+| Sign out from Settings → Devices on the web | `REVOKED` |
+| Password reset or change | `PASSWORD_CHANGED` |
+| Refresh-token reuse | `TOKEN_REUSE` |
+| Account deletion | the row is deleted with the user |
+
+Because sessions don't expire, users need to see and end them: every new mobile sign-in sends an email ("New sign-in from <device>") that links to **Settings → Account → Devices**.
+
+## Every request
+
+`authenticateBearer()` (`apps/web/src/lib/services/mobile-auth.ts`) runs on every API request:
+
+1. Verifies the access token.
+2. Loads the session by primary key, with the user's `sessionVersion`.
+3. Refuses it if the session has ended, belongs to someone else, or its version doesn't match the account's (a password change ends it on the spot).
+4. Refuses with `ONBOARDING_REQUIRED` until onboarding is complete, unless the route allows it. This mirrors the web's onboarding redirects.
+
+That's one indexed lookup per request, so ending a session takes effect immediately instead of when the access token expires. A Redis cache can be added if load ever needs it.
+
+`/api/v1` reads only the `Authorization` header, never cookies, so a signed-in browser can't be used by another site to call it (no cross-site request forgery).
+
+## Shared password check
+
+`verifyPasswordLogin()` (`apps/web/src/lib/services/login.ts`) is used by both the web (`authorize()` in `auth.ts`) and the mobile login:
+
+- **No timing leak:** bcrypt runs on every attempt, against a throwaway hash when no account matches, so "no such account" takes as long as "wrong password".
+- **Per-account limit:** 10 failures per hour per account (`loginAccountRateLimit`), counted by account id, or by the identifier when no account matches, so made-up accounts behave exactly like real ones. A successful sign-in clears it.
+- **Per-IP limit:** 5 attempts per minute (`loginRateLimit`), applied by the web action and the mobile endpoint.
+- Email verification is checked only after the password is right, so it reveals nothing to someone guessing.
+
+Rate limits need Redis; without it they are skipped (same as the rest of the app).
+
+## Keys and rotation
+
+`MOBILE_JWT_KEYS` is a comma-separated list of `kid:secret` pairs:
+
+```
+MOBILE_JWT_KEYS=k2:<new secret>,k1:<old secret>
+```
+
+- The **first** key signs new tokens; the others are only accepted for checking.
+- Each secret needs at least 32 bytes and must differ from `AUTH_SECRET`. Generate one with:
+  `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`
+- Without valid keys, the mobile endpoints answer 500 and log the reason; the web is unaffected.
+
+To rotate:
+
+1. Add the new key **first**: `k2:<new>,k1:<old>`, and deploy.
+2. Wait 15 minutes: by then every access token signed with `k1` has expired.
+3. Remove `k1` and deploy.
+
+Refresh tokens don't depend on the signing key, so rotation never signs anyone out. If a key leaks, remove it at once: tokens signed with it stop working, and apps get new ones on their next refresh.
+
+## Threat model
+
+| Threat | Protection |
+|---|---|
+| Guessing a password | Per-IP and per-account limits; same answer and timing for real and made-up accounts |
+| Stolen access token | Works for at most 15 minutes, and stops at once when the session ends |
+| Stolen refresh token | Rotation: the first time either copy is used after the other, the session ends. The user also gets the new-device email when a stolen password is used to sign in |
+| Database leak | Refresh tokens are stored as hashes; access tokens are signed with keys kept outside the database |
+| Signing-key leak | Keys are separate from the web secret and can be rotated without signing users out |
+| Lost phone | Settings → Devices signs it out; a password change ends every mobile session |
+| Token in logs or URLs | Tokens travel only in the `Authorization` header and JSON bodies; logs carry session and user ids only; responses are `Cache-Control: no-store` |
+| Cross-site requests | `/api/v1` ignores cookies |
+| Untrusted device names | Control characters are stripped, length is limited, and the name is HTML-escaped in emails |

@@ -1,0 +1,43 @@
+import { z } from "zod";
+import { LoginSchema } from "./auth";
+
+/** Mobile sign-in (#160). */
+export const MOBILE_AUTH_LIMITS = {
+  /** How long an access token works. The app refreshes it before then. */
+  accessTokenMinutes: 15,
+  deviceNameMax: 64,
+  /** Refresh tokens are `<uuid>.<43 base64url characters>`; anything much longer is junk. */
+  refreshTokenMax: 128,
+} as const;
+
+export const MOBILE_PLATFORMS = ["ios", "android"] as const;
+export type MobilePlatformName = (typeof MOBILE_PLATFORMS)[number];
+
+/**
+ * The name the app reports for the device, e.g. "Pixel 8". Invisible
+ * characters are dropped; line breaks and other control characters become
+ * single spaces, so the name fits on one line in emails and settings.
+ */
+const deviceNameSchema = z
+  .string()
+  .transform((value) =>
+    value
+      .replace(/\p{Cf}/gu, "")
+      .replace(/[\p{Cc}\s]+/gu, " ")
+      .trim(),
+  )
+  .pipe(
+    z
+      .string()
+      .min(1, { message: "Device name is required" })
+      .max(MOBILE_AUTH_LIMITS.deviceNameMax, { message: "Device name is too long" }),
+  );
+
+export const MobileLoginSchema = LoginSchema.extend({
+  deviceName: deviceNameSchema,
+  platform: z.enum(MOBILE_PLATFORMS),
+});
+
+export const RefreshTokenSchema = z.object({
+  refreshToken: z.string().min(1).max(MOBILE_AUTH_LIMITS.refreshTokenMax),
+});

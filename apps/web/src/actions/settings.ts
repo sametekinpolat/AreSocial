@@ -11,6 +11,7 @@ import {
   updateProfile,
 } from "@/lib/services/settings";
 import { requestDataExport } from "@/lib/services/data-export";
+import { revokeAllMobileSessions, revokeMobileSession } from "@/lib/services/mobile-auth";
 import { toActionState, type ActionState } from "@/lib/services/result";
 
 const SIGNED_OUT: ActionState = { error: "Please log in to change your settings." };
@@ -81,5 +82,25 @@ export async function requestDataExportAction(): Promise<ActionState> {
 
   const result = await requestDataExport(userId);
   if (result.ok) revalidatePath("/settings/privacy");
+  return toActionState(result);
+}
+
+/** Settings → Devices (#160): signs one mobile device out. */
+export async function revokeMobileSessionAction(sessionId: string): Promise<ActionState> {
+  const userId = await viewerId();
+  if (!userId) return SIGNED_OUT;
+
+  const result = await revokeMobileSession(userId, sessionId);
+  revalidatePath("/settings/account");
+  return toActionState(result);
+}
+
+/** Settings → Devices (#160): signs every mobile device out. This browser stays signed in. */
+export async function revokeAllMobileSessionsAction(): Promise<ActionState> {
+  const userId = await viewerId();
+  if (!userId) return SIGNED_OUT;
+
+  const result = await revokeAllMobileSessions(userId);
+  revalidatePath("/settings/account");
   return toActionState(result);
 }

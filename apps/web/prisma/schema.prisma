@@ -190,6 +190,7 @@ model User {
 
   eventParticipations EventParticipant[]
   dataExports         DataExport[]
+  mobileSessions      MobileSession[]
 
   @@index([searchText(ops: raw("gin_trgm_ops"))], type: Gin, map: "user_search_trgm_idx")
 }
@@ -898,4 +899,48 @@ model EventParticipant {
   user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@id([eventId, userId])
+}
+
+enum MobilePlatform {
+  IOS
+  ANDROID
+}
+
+/// Why a mobile session ended (#160).
+enum MobileSessionEnd {
+  /// The app signed out.
+  LOGOUT
+  /// "Log out everywhere" from the app.
+  LOGOUT_ALL
+  /// Revoked from Settings → Devices.
+  REVOKED
+  /// A refresh token was used twice: likely stolen, so the session is ended.
+  TOKEN_REUSE
+  /// The password was reset or changed after this session started.
+  PASSWORD_CHANGED
+}
+
+/// A signed-in mobile device (#160). Lasts until it is ended (no expiry).
+/// The refresh token is `<id>.<secret>`; only a SHA-256 hash of the whole
+/// token is stored, and it changes on every refresh. Ended sessions are kept
+/// (revokedAt set) so a later use of their token can be recognised and logged.
+model MobileSession {
+  id               String            @id @default(uuid()) @db.Uuid
+  userId           String            @db.Uuid
+  refreshTokenHash String
+  /// The account's sessionVersion at sign-in; a reset or change ends the session.
+  sessionVersion   Int
+  /// Name the app reports, e.g. "Pixel 8". Shown in Settings → Devices.
+  deviceName       String
+  platform         MobilePlatform
+  createdAt        DateTime          @default(now())
+  /// Updated on every refresh (about every 15 minutes while the app is used).
+  lastUsedAt       DateTime          @default(now())
+  lastIp           String?
+  revokedAt        DateTime?
+  revokedReason    MobileSessionEnd?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt])
 }

@@ -30,14 +30,17 @@ export async function makeUser(
   });
 }
 
+/** A service result, or an API result (`/api/v1`, #160): same shape, wider error codes. */
+type AnyResult<T> = ServiceResult<T> | { ok: true; data: T } | { ok: false; code: string; error: string };
+
 /** Unwraps a successful service result, failing the test otherwise. */
-export function expectOk<T>(result: ServiceResult<T>): T {
+export function expectOk<T>(result: AnyResult<T>): T {
   if (!result.ok) expect.fail(`Expected ok, got ${result.code}: ${result.error}`);
   return result.data;
 }
 
 /** Narrows a failed service result; use with `toMatchObject({ code })`. */
-export function expectFail<T>(result: ServiceResult<T>, code: string) {
+export function expectFail<T>(result: AnyResult<T>, code: string) {
   expect(result).toMatchObject({ ok: false, code });
 }
 
