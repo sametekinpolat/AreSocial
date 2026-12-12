@@ -21,6 +21,33 @@ test.describe("posting and commenting", () => {
     await expect(page.getByRole("main").getByText("Written by the e2e suite.")).toBeVisible();
   });
 
+  test("keeps the body when Post is clicked before React has caught up with the editor (#141)", async ({ page }) => {
+    const title = `Quick post ${Date.now()}`;
+    const text = "Typed and posted straight away.";
+
+    await page.goto(`/communities/${COMMUNITY.name}`);
+    await page.getByRole("button", { name: `Share something with c/${COMMUNITY.name}` }).click();
+    await page.getByRole("textbox", { name: "Post title" }).fill(title);
+    await expect(page.getByRole("button", { name: "Post", exact: true })).toBeEnabled();
+
+    // Change the body outside a browser event, so React schedules the
+    // re-render for later, and press Post in the same task: the composer's
+    // draft state still has no body when the form submits.
+    await page.getByRole("textbox", { name: "Post body" }).evaluate((el, value) => {
+      const editor = (el as HTMLElement & { editor?: { commands: { insertContent: (v: string) => void } } }).editor;
+      if (!editor) throw new Error("No Tiptap editor on the body element.");
+      editor.commands.insertContent(value);
+      const form = el.closest("form");
+      const post = [...(form?.querySelectorAll("button[type=submit]") ?? [])].find((b) => b.textContent === "Post");
+      (post as HTMLButtonElement).click();
+    }, text);
+
+    const card = page.getByRole("article").filter({ hasText: title });
+    await expect(card).toBeVisible();
+    await card.getByRole("link", { name: title }).click();
+    await expect(page.getByRole("main").getByText(text)).toBeVisible();
+  });
+
   test("formats the body from the toolbar and embeds a link", async ({ page }) => {
     const title = `Formatted post ${Date.now()}`;
 

@@ -265,6 +265,7 @@ function CommunityComposer({
         >
           <PostEditor
             key={composer.editorKey}
+            handleRef={composer.editorRef}
             titleRef={titleRef}
             autoFocus
             onChange={composer.setDraft}

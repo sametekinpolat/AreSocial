@@ -1,4 +1,4 @@
-import { POST_LIMITS } from "@/lib/validations/post";
+import { BODY_LOST_MESSAGE, POST_LIMITS } from "@/lib/validations/post";
 import { MEDIA_LIMITS, PHOTO_UPLOADS_ENABLED, VIDEO_UPLOADS_ENABLED } from "@/lib/validations/media";
 import { normalizeHref, type RichTextDoc } from "@/lib/rich-text/schema";
 import type { UploadState } from "@/lib/media/upload-client";
@@ -59,6 +59,7 @@ export function draftProblem(draft: PostDraft, { uploads }: { uploads?: boolean 
     return `Give your post a title (at least ${POST_LIMITS.titleMin} characters).`;
   }
   if (draft.bodyLength > POST_LIMITS.bodyMax) return "Post content is too long.";
+  if (draft.bodyLength > 0 && !draft.content) return BODY_LOST_MESSAGE;
   const media = draft.media;
   if (media?.kind === "link" && !normalizeHref(media.url)) return "Enter a valid link to embed.";
   if (media?.kind === "video" && !(uploads ?? VIDEO_UPLOADS_ENABLED)) return "Video posts are coming soon.";
@@ -102,6 +103,8 @@ export function draftToFormData(draft: PostDraft, extra: Record<string, string |
   const fd = new FormData();
   fd.set("title", draft.title.trim());
   if (draft.content) fd.set("content", JSON.stringify(draft.content));
+  // Lets the server refuse a post whose body went missing on the way (#141).
+  fd.set("bodyLength", String(draft.bodyLength));
   const media = mediaPayload(draft.media);
   if (media) fd.set("media", JSON.stringify(media));
   for (const [key, value] of Object.entries(extra)) if (value !== undefined) fd.set(key, value);

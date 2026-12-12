@@ -20,6 +20,7 @@ export async function createPostAction(
     title: formData.get("title"),
     content: formData.get("content") ?? undefined,
     body: formData.get("body") ?? undefined,
+    bodyLength: formData.get("bodyLength") ?? undefined,
     media: formData.get("media") ?? undefined,
     communityId: formData.get("communityId") || undefined,
   });
@@ -35,6 +36,7 @@ export async function updatePostAction(formData: FormData): Promise<PostActionRe
     title: formData.get("title"),
     content: formData.get("content") ?? undefined,
     body: formData.get("body") ?? undefined,
+    bodyLength: formData.get("bodyLength") ?? undefined,
     // Absent: media unchanged. "null": remove it.
     media: formData.has("media") ? formData.get("media") : undefined,
   });

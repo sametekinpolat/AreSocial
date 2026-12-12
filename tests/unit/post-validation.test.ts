@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CreatePostSchema, POST_LIMITS, UpdatePostSchema } from "@/lib/validations/post";
+import { BODY_LOST_MESSAGE, CreatePostSchema, POST_LIMITS, UpdatePostSchema } from "@/lib/validations/post";
 import { MEDIA_LIMITS } from "@/lib/validations/media";
 import { moveById } from "@/hooks/use-sortable";
 import { EMPTY_DRAFT, draftProblem, draftToFormData, isDraftEmpty, type PostDraft } from "@/lib/post-draft";
@@ -73,6 +73,24 @@ describe("CreatePostSchema", () => {
   });
 });
 
+describe("lost post bodies (#141)", () => {
+  it("refuses a post whose body went missing when the editor had text", () => {
+    for (const Schema of [CreatePostSchema, UpdatePostSchema]) {
+      expect(firstMessage(Schema.safeParse({ title: "Hello", bodyLength: "94" }))).toBe(BODY_LOST_MESSAGE);
+      const empty = { type: "doc", content: [{ type: "paragraph" }] };
+      expect(firstMessage(Schema.safeParse({ title: "Hello", content: JSON.stringify(empty), bodyLength: 5 }))).toBe(BODY_LOST_MESSAGE);
+    }
+  });
+
+  it("still takes title-only posts and bodies that arrived", () => {
+    expect(CreatePostSchema.safeParse({ title: "Hello", bodyLength: "0" }).success).toBe(true);
+    expect(CreatePostSchema.safeParse({ title: "Hello" }).success).toBe(true);
+    const r = CreatePostSchema.safeParse({ title: "Hello", content: JSON.stringify(content), bodyLength: "5" });
+    expect(r.success && r.data.body).toBe("Hello");
+    expect(r.success && "bodyLength" in r.data).toBe(false);
+  });
+});
+
 describe("UpdatePostSchema", () => {
   it("leaves media alone unless it is sent, and takes null to remove it", () => {
     const parse = (media?: unknown) => UpdatePostSchema.safeParse({ title: "Edited", ...(media === undefined ? {} : { media }) });
@@ -97,6 +115,7 @@ describe("post drafts", () => {
     expect(draftProblem(photos, { uploads: false })).toMatch(/coming soon/);
     expect(draftProblem(photos, { uploads: true })).toBeNull();
     expect(draftProblem(draft({}))).toBeNull();
+    expect(draftProblem(draft({ bodyLength: 12, content: null }))).toBe(BODY_LOST_MESSAGE);
   });
 
   it("builds the FormData the server actions read", () => {
@@ -109,6 +128,8 @@ describe("post drafts", () => {
     expect(JSON.parse(String(fd.get("media")))).toEqual({ kind: "link", url: "https://example.com", preview: true });
     expect(fd.get("communityId")).toBe("c1");
     expect(fd.has("skipped")).toBe(false);
+    expect(draftToFormData(draft({ content: content as PostDraft["content"], bodyLength: 5 })).get("bodyLength")).toBe("5");
+    expect(draftToFormData(draft({})).get("bodyLength")).toBe("0");
   });
 
   it("sends photos in their current order with their captions", () => {

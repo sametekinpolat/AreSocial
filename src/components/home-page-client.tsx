@@ -217,6 +217,7 @@ function PostComposer({ joinedCommunities }: { joinedCommunities: JoinedCommunit
           >
             <PostEditor
               key={composer.editorKey}
+              handleRef={composer.editorRef}
               titleRef={titleRef}
               onChange={composer.setDraft}
               disabled={isPending}
@@ -288,6 +289,7 @@ function PostComposer({ joinedCommunities }: { joinedCommunities: JoinedCommunit
 
             <PostEditor
               key={composer.editorKey}
+              handleRef={composer.editorRef}
               layout="sheet"
               autoFocus
               onChange={composer.setDraft}

@@ -1,6 +1,6 @@
 "use client";
 
-import { startTransition, useMemo, useState, useTransition } from "react";
+import { startTransition, useMemo, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { useSession } from "next-auth/react";
 import { CalendarDays, Check, Ellipsis, Flag, MessageCircle, PenLine, Pin, Share2, X } from "lucide-react";
@@ -19,7 +19,7 @@ import { CommunityAvatar } from "@/components/community/community-avatar";
 import { CommunityTheme } from "@/components/community/community-theme";
 import { MarkdownContent } from "@/components/markdown-content";
 import { RichTextContent } from "@/components/rich-text/rich-text-content";
-import { PostEditor } from "@/components/post/editor/post-editor";
+import { PostEditor, type PostEditorHandle } from "@/components/post/editor/post-editor";
 import { PostMediaView } from "@/components/post/media/post-media";
 import { ReportSheet } from "@/components/reports/report-sheet";
 import { EMPTY_DRAFT, draftProblem, editToFormData, postMediaToDraft, type PostDraft } from "@/lib/post-draft";
@@ -107,6 +107,8 @@ export function PostCard({
   const [isReporting, setIsReporting] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [draft, setDraft] = useState<PostDraft>(EMPTY_DRAFT);
+  // Save reads the editor itself; `draft` can lag a render behind (#141).
+  const editorRef = useRef<PostEditorHandle>(null);
   // The post's media as the edit form starts with it (photos count as uploaded).
   const initialMedia = useMemo(() => postMediaToDraft(post.media), [post.media]);
   const { share, copied } = useShare();
@@ -153,12 +155,14 @@ export function PostCard({
   const handleShare = () => share({ title: post.title, path: postUrl });
 
   function handleEditSubmit() {
-    const problem = draftProblem(draft);
+    const read = editorRef.current?.readDraft();
+    const latest = read?.draft ?? draft;
+    const problem = read?.error ?? draftProblem(latest);
     if (problem) {
       setActionError(problem);
       return;
     }
-    const formData = editToFormData(draft, initialMedia, { postId: post.id });
+    const formData = editToFormData(latest, initialMedia, { postId: post.id });
 
     setIsSaving(true);
     setActionError(null);
@@ -348,6 +352,7 @@ export function PostCard({
             <PostEditor
               initial={{ title: post.title, content: post.content ?? fromPlainText(post.body ?? ""), media: initialMedia }}
               onChange={setDraft}
+              handleRef={editorRef}
               disabled={isSaving}
               autoFocus
               className="rounded-control border border-tint-line p-3 ring-4 ring-tint-softer"
