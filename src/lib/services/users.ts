@@ -3,14 +3,27 @@ import { displayName } from "@/lib/format";
 import { findPostCards, visiblePostWhere } from "@/lib/queries/post-card";
 import { hasBlocked } from "@/lib/services/blocks";
 import { getJoinedAmong } from "@/lib/services/communities";
+import { usernameSchema } from "@/lib/validations/auth";
 
 const PROFILE_PAGE_SIZE = 20;
 
-/** `true` if nobody has the username, `null` for an empty input. */
-export async function isUsernameAvailable(username: string): Promise<boolean | null> {
-  if (!username || username.trim() === "") return null;
+export type UsernameCheck =
+  | { status: "available"; username: string }
+  | { status: "taken"; username: string }
+  | { status: "invalid"; message: string };
+
+/**
+ * Whether a username can be chosen, by the same rules sign-up enforces:
+ * an invalid name is never reported as available. `null` for an empty input.
+ * The column is citext, so "Ada" and "ada" count as the same name.
+ */
+export async function checkUsername(input: string): Promise<UsernameCheck | null> {
+  if (!input || input.trim() === "") return null;
+  const parsed = usernameSchema.safeParse(input);
+  if (!parsed.success) return { status: "invalid", message: parsed.error.issues[0].message };
+  const username = parsed.data;
   const existing = await prisma.user.findUnique({ where: { username }, select: { id: true } });
-  return !existing;
+  return { status: existing ? "taken" : "available", username };
 }
 
 /** How the user is shown in composers ("u/ada"); `null` for guests. */

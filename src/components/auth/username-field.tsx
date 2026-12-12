@@ -5,49 +5,64 @@ import { AtSign, Check, Loader2, X } from "lucide-react";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { checkUsernameAvailability } from "@/actions/auth";
-import { AUTH_LIMITS } from "@/lib/validations/auth";
+import { AUTH_LIMITS, usernameSchema } from "@/lib/validations/auth";
 
-type Availability = "idle" | "checking" | "available" | "taken";
+export type UsernameAvailability =
+  | { status: "idle" | "checking" | "available" | "taken" }
+  | { status: "invalid"; message: string };
 
-/** Debounced "is this username free?" check against the server. */
-export function useUsernameAvailability(username: string, delay = 450) {
-  const [result, setResult] = useState<{ name: string; available: boolean } | null>(null);
+/** True while the name can't be submitted: taken or breaking the rules. */
+export const usernameBlocked = (a: UsernameAvailability) => a.status === "taken" || a.status === "invalid";
+
+/**
+ * Debounced "is this username free?" check. The rules are checked here first
+ * with the same schema the server uses, so a name that breaks them is never
+ * shown as available (#140); only valid names go to the server.
+ */
+export function useUsernameAvailability(username: string, delay = 450): UsernameAvailability {
+  const [result, setResult] = useState<{ name: string; status: "available" | "taken" | "invalid"; message?: string } | null>(
+    null,
+  );
   const name = username.trim();
   const checkable = name.length >= AUTH_LIMITS.usernameMin;
+  const parsed = checkable ? usernameSchema.safeParse(name) : null;
+  const ruleError = parsed && !parsed.success ? parsed.error.issues[0].message : null;
 
   useEffect(() => {
-    if (!checkable) return;
+    if (!checkable || ruleError) return;
     let cancelled = false;
     const id = setTimeout(async () => {
-      const available = await checkUsernameAvailability(name);
-      if (!cancelled) setResult({ name, available: available !== false });
+      const check = await checkUsernameAvailability(name);
+      if (cancelled || !check) return;
+      setResult(
+        check.status === "invalid"
+          ? { name, status: "invalid", message: check.message }
+          : { name, status: check.status },
+      );
     }, delay);
     return () => {
       cancelled = true;
       clearTimeout(id);
     };
-  }, [name, checkable, delay]);
+  }, [name, checkable, ruleError, delay]);
 
-  const status: Availability = !checkable
-    ? "idle"
-    : result?.name !== name
-      ? "checking"
-      : result.available
-        ? "available"
-        : "taken";
-  return status;
+  if (!checkable) return { status: "idle" };
+  if (ruleError) return { status: "invalid", message: ruleError };
+  if (result?.name !== name) return { status: "checking" };
+  if (result.status === "invalid") return { status: "invalid", message: result.message ?? "That username isn't allowed" };
+  return { status: result.status };
 }
 
 /** Username input with live availability feedback. */
 export function UsernameField({
   value,
   onChange,
-  status,
+  status: availability,
   disabled,
 }: {
   value: string;
   onChange: (value: string) => void;
-  status: Availability;
+  status: UsernameAvailability;
   disabled?: boolean;
 }) {
   return (
@@ -56,12 +71,18 @@ export function UsernameField({
       label="Username"
       count={value.length}
       max={AUTH_LIMITS.usernameMax}
-      error={status === "taken" ? "That username is taken." : undefined}
+      error={
+        availability.status === "taken"
+          ? "That username is taken."
+          : availability.status === "invalid"
+            ? `${availability.message}.`
+            : undefined
+      }
       hint={
-        status === "available" ? (
+        availability.status === "available" ? (
           <span className="font-medium text-success">u/{value.trim()} is yours if you want it.</span>
         ) : (
-          "This is how people will see you around AreSocial."
+          "Lowercase letters, numbers and underscores. This is how people will see you around AreSocial."
         )
       }
     >
@@ -78,16 +99,22 @@ export function UsernameField({
           maxLength={AUTH_LIMITS.usernameMax}
           placeholder="your_name"
           value={value}
-          onChange={(e) => onChange(e.target.value)}
+          // Usernames are lowercase: show what will be saved while typing.
+          onChange={(e) => onChange(e.target.value.toLowerCase())}
           disabled={disabled}
-          aria-invalid={status === "taken" || undefined}
-          aria-describedby={status === "taken" ? "username-error" : undefined}
+          aria-invalid={usernameBlocked(availability) || undefined}
+          aria-describedby={usernameBlocked(availability) ? "username-error" : undefined}
           className="pl-11 pr-11"
         />
         <span className="absolute right-4 top-1/2 -translate-y-1/2" aria-live="polite">
-          {status === "checking" && <Loader2 className="size-[18px] animate-spin text-fg-subtle" aria-label="Checking" />}
-          {status === "available" && <Check className="size-[18px] text-success" aria-label="Available" />}
-          {status === "taken" && <X className="size-[18px] text-danger" aria-label="Taken" />}
+          {availability.status === "checking" && <Loader2 className="size-[18px] animate-spin text-fg-subtle" aria-label="Checking" />}
+          {availability.status === "available" && <Check className="size-[18px] text-success" aria-label="Available" />}
+          {usernameBlocked(availability) && (
+            <X
+              className="size-[18px] text-danger"
+              aria-label={availability.status === "taken" ? "Taken" : "Not allowed"}
+            />
+          )}
         </span>
       </div>
     </Field>

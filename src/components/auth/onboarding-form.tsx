@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { InlineAlert } from "@/components/ui/inline-alert";
 import { Input } from "@/components/ui/input";
-import { UsernameField, useUsernameAvailability } from "@/components/auth/username-field";
+import { UsernameField, usernameBlocked, useUsernameAvailability } from "@/components/auth/username-field";
 import { completeOnboardingAction } from "@/actions/auth";
 
 /** Finish a GitHub sign-up: choose a username and confirm the email. */
@@ -19,7 +19,7 @@ export function OnboardingForm({ email }: { email: string }) {
 
   function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (availability === "taken") return;
+    if (usernameBlocked(availability)) return;
     setError(null);
     const formData = new FormData(e.currentTarget);
 
@@ -54,7 +54,7 @@ export function OnboardingForm({ email }: { email: string }) {
         />
       </Field>
 
-      <Button type="submit" size="md" disabled={isPending || availability === "taken"} className="w-full">
+      <Button type="submit" size="md" disabled={isPending || usernameBlocked(availability)} className="w-full">
         {isPending ? (
           <>
             <Loader2 className="animate-spin" /> Finishing up…

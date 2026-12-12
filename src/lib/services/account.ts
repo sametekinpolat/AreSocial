@@ -2,7 +2,8 @@ import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
 import { generateVerificationToken } from "@/lib/tokens";
 import { sendVerificationEmail } from "@/lib/mail";
-import { OnboardingSchema, RegisterSchema, SetPasswordSchema } from "@/lib/validations/auth";
+import { ChooseUsernameSchema, OnboardingSchema, RegisterSchema, SetPasswordSchema } from "@/lib/validations/auth";
+import { isUniqueViolation } from "@/lib/services/result";
 import { checkRateLimit, emailRateLimit, registerRateLimit } from "@/lib/rate-limit";
 import { passwordStrengthError } from "@/lib/password-strength";
 
@@ -13,6 +14,13 @@ import { passwordStrengthError } from "@/lib/password-strength";
  */
 
 export const BCRYPT_ROUNDS = 12;
+
+/**
+ * True if `existing` (from a lookup by username) holds `username`. Usernames
+ * are citext, so the lookup ignores case and this comparison must too.
+ */
+const sameUsername = (existing: string | null, username: string) =>
+  existing !== null && existing.toLowerCase() === username.toLowerCase();
 
 /** Looks up a sign-in identifier (email or username) for the login form's "verify first" hint. */
 export async function findLoginAccount(identifier: string) {
@@ -46,7 +54,7 @@ export async function registerUser(input: Record<string, unknown>, ip: string) {
     });
     if (existingUser) {
       if (existingUser.email === email) return { error: "Email already in use" };
-      if (existingUser.username === username) return { error: "Username already taken" };
+      if (sameUsername(existingUser.username, username)) return { error: "Username already taken" };
       return { error: "User already exists" };
     }
 
@@ -69,6 +77,8 @@ export async function registerUser(input: Record<string, unknown>, ip: string) {
       };
     }
   } catch (error) {
+    // Two sign-ups racing for the same name: the unique index decides.
+    if (isUniqueViolation(error)) return { error: "Username or email already taken" };
     console.error("Registration error:", error);
     return { error: "An error occurred during registration" };
   }
@@ -89,6 +99,12 @@ export async function completeOnboarding(userId: string, input: Record<string, u
   }
   const { email, username } = validated.data;
 
+  // Onboarding gives a username once. Without this, any signed-in account
+  // could rename itself here, though usernames can't be changed (#140).
+  const self = await prisma.user.findUnique({ where: { id: userId }, select: { username: true } });
+  if (!self) return { error: "Not authenticated." };
+  if (self.username) return { error: "Your account already has a username." };
+
   try {
     const existingUser = await prisma.user.findFirst({
       where: { OR: [{ email }, { username }], NOT: { id: userId } },
@@ -96,7 +112,7 @@ export async function completeOnboarding(userId: string, input: Record<string, u
     });
     if (existingUser) {
       if (existingUser.email === email) return { error: "Email already in use" };
-      if (existingUser.username === username) return { error: "Username already taken" };
+      if (sameUsername(existingUser.username, username)) return { error: "Username already taken" };
     }
 
     await prisma.user.update({
@@ -115,6 +131,7 @@ export async function completeOnboarding(userId: string, input: Record<string, u
       };
     }
   } catch (err) {
+    if (isUniqueViolation(err)) return { error: "Username or email already taken" };
     console.error("Onboarding error:", err);
     return { error: "Something went wrong during onboarding." };
   }
@@ -157,6 +174,30 @@ export async function setInitialPassword(userId: string, input: { password: unkn
     data: { passwordHash, mustSetPassword: false },
   });
   return { success: true };
+}
+
+/**
+ * Replaces a username that broke the rules added in #140. Only accounts the
+ * migration flagged may call this; everyone else's username can't change.
+ */
+export async function chooseUsername(userId: string, input: { username: unknown }) {
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: { mustChooseUsername: true } });
+  if (!user?.mustChooseUsername) return { error: "Not allowed." };
+
+  const validated = ChooseUsernameSchema.safeParse(input);
+  if (!validated.success) return { error: validated.error.issues[0].message };
+  const { username } = validated.data;
+
+  try {
+    await prisma.user.update({
+      where: { id: userId },
+      data: { username, mustChooseUsername: false },
+    });
+    return { success: true, username };
+  } catch (error) {
+    if (isUniqueViolation(error)) return { error: "That username is taken." };
+    throw error;
+  }
 }
 
 /** Confirms an email-verification link. */
