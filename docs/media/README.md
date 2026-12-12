@@ -32,24 +32,24 @@ Code map:
 
 | Piece | File |
 | --- | --- |
-| Limits, types, renditions (shared client/server) | `src/lib/validations/media.ts` (`MEDIA_RULES`) |
-| Env config, retention windows | `src/lib/media/config.ts` |
-| S3 calls (presign, head, read, write, delete) | `src/lib/media/storage.ts` |
-| Object key layout | `src/lib/media/keys.ts` |
-| Ticket / complete / status / profile images / cleanup | `src/lib/services/media.ts` |
-| Server actions | `src/actions/media.ts` |
-| Image validation + re-encoding (pure) | `src/lib/media/process-image.ts` |
-| Worker job (storage + DB around it) | `src/lib/media/processor.ts` |
-| Worker process | `src/workers/media-worker.ts` |
-| Browser upload + batched poller | `src/lib/media/upload-client.ts`, `src/hooks/use-media-uploads.ts` |
-| Composer photo grid (reorder, captions, retry) | `src/components/post/media/media-draft-editor.tsx`, `src/hooks/use-sortable.ts` |
-| Reader carousel + full-screen viewer | `src/components/post/media/post-media.tsx`, `src/components/post/media/photo-lightbox.tsx` |
-| Link previews: SSRF-safe fetch, page parsing, rows, worker job | `src/lib/media/safe-fetch.ts`, `link-metadata.ts`, `link-preview-store.ts`, `link-preview-fetcher.ts` |
-| Link previews: composer endpoints and polling | `src/lib/services/link-previews.ts`, `src/hooks/use-link-preview.ts` |
-| Upload quotas | `src/lib/media/config.ts` (`mediaQuota`), `createUpload` in `src/lib/services/media.ts` |
-| Blocked file hashes | `src/lib/media/blocklist.ts`, `blockMediaHash` / `unblockMediaHash` in `src/lib/services/media.ts` |
-| Security headers, CSP | `src/lib/security-headers.ts` (applied in `next.config.ts`) |
-| Pipeline health | `src/lib/media/health.ts`, `src/app/api/health/media/route.ts`, `scripts/media-health.ts` |
+| Limits, types, renditions (shared client/server) | `packages/shared/src/validations/media.ts` (`MEDIA_RULES`) |
+| Env config, retention windows | `apps/web/src/lib/media/config.ts` |
+| S3 calls (presign, head, read, write, delete) | `apps/web/src/lib/media/storage.ts` |
+| Object key layout | `apps/web/src/lib/media/keys.ts` |
+| Ticket / complete / status / profile images / cleanup | `apps/web/src/lib/services/media.ts` |
+| Server actions | `apps/web/src/actions/media.ts` |
+| Image validation + re-encoding (pure) | `apps/web/src/lib/media/process-image.ts` |
+| Worker job (storage + DB around it) | `apps/web/src/lib/media/processor.ts` |
+| Worker process | `apps/web/src/workers/media-worker.ts` |
+| Browser upload + batched poller | `apps/web/src/lib/media/upload-client.ts`, `apps/web/src/hooks/use-media-uploads.ts` |
+| Composer photo grid (reorder, captions, retry) | `apps/web/src/components/post/media/media-draft-editor.tsx`, `apps/web/src/hooks/use-sortable.ts` |
+| Reader carousel + full-screen viewer | `apps/web/src/components/post/media/post-media.tsx`, `apps/web/src/components/post/media/photo-lightbox.tsx` |
+| Link previews: SSRF-safe fetch, page parsing, rows, worker job | `apps/web/src/lib/media/safe-fetch.ts`, `link-metadata.ts`, `link-preview-store.ts`, `link-preview-fetcher.ts` |
+| Link previews: composer endpoints and polling | `apps/web/src/lib/services/link-previews.ts`, `apps/web/src/hooks/use-link-preview.ts` |
+| Upload quotas | `apps/web/src/lib/media/config.ts` (`mediaQuota`), `createUpload` in `apps/web/src/lib/services/media.ts` |
+| Blocked file hashes | `apps/web/src/lib/media/blocklist.ts`, `blockMediaHash` / `unblockMediaHash` in `apps/web/src/lib/services/media.ts` |
+| Security headers, CSP | `apps/web/src/lib/security-headers.ts` (applied in `apps/web/next.config.ts`) |
+| Pipeline health | `apps/web/src/lib/media/health.ts`, `apps/web/src/app/api/health/media/route.ts`, `apps/web/scripts/media-health.ts` |
 
 In the composer, photos are reordered by dragging their numbered handle
 (Pointer Events, so it works with touch) or with the arrow keys on it. The
@@ -83,19 +83,19 @@ photos or a preview the author removed; `null` removes the media.
 
 Posts removed by moderators can't have their media changed. Videos aren't
 editable yet (#101).
-| Bucket setup | `scripts/media-setup.ts` |
+| Bucket setup | `apps/web/scripts/media-setup.ts` |
 
 ## Running it locally
 
 1. Run any S3-compatible server in Docker on WSL and publish its API port
    (the examples assume `localhost:8333`). Create an access key for the app.
-2. Fill the `S3_*` and `MEDIA_PUBLIC_BASE_URL` variables in `.env` (see
-   `.env.example`).
-3. `npm run media:setup` creates the three buckets, the upload bucket's CORS
+2. Fill the `S3_*` and `MEDIA_PUBLIC_BASE_URL` variables in `apps/web/.env` (see
+   `apps/web/.env.example`).
+3. `pnpm media:setup` creates the three buckets, the upload bucket's CORS
    rule and 1-day expiry, and public read on the media bucket. It prints `skip`
    for anything your server doesn't support. Set those by hand.
-4. `npx prisma migrate dev` applies the media migrations.
-5. Run `npm run dev` and `npm run worker:media` side by side. Redis must be
+4. `pnpm prisma migrate dev` applies the media migrations.
+5. Run `pnpm dev` and `pnpm worker:media` side by side. Redis must be
    running, because the queue lives there.
 
 If uploads stay on "Processing", the worker isn't running or can't reach Redis.
@@ -146,7 +146,7 @@ Every upload is treated as hostile until the worker has re-encoded it.
   PhotoDNA for child-abuse material) needs an outside provider. There is
   no screen for it yet; it comes with the evidence screen.
 - **Content-Security-Policy (#102).** Every page is served with a CSP
-  built from the storage settings (`src/lib/security-headers.ts`): images
+  built from the storage settings (`apps/web/src/lib/security-headers.ts`): images
   and video only from the app, `MEDIA_PUBLIC_BASE_URL`, the storage
   endpoint (signed vault links) and GitHub avatars; uploads (`connect-src`)
   only to the storage endpoint, or `*.amazonaws.com` without one; no
@@ -196,7 +196,7 @@ which bucket its renditions are in right now.
 | global moderator removes it | `ADMINS` | global moderators only |
 | author deletes their own post (or comment) | `ADMINS` | global moderators only |
 
-`restrictMedia` (src/lib/media/access.ts) sets this in the same transaction
+`restrictMedia` (apps/web/src/lib/media/access.ts) sets this in the same transaction
 as the removal and only ever raises it, so a weaker removal later can't
 re-expose what a global moderator restricted. Post cards only load `PUBLIC`
 media. The `relocate` job then moves the renditions from the public bucket
@@ -343,7 +343,7 @@ the public bucket. Each failed check is one line in `problems`.
   answers 200 or 503 with the details. Point an uptime monitor at it;
   the monitor does the alerting. Without the variable the endpoint
   answers 404, as it does for a wrong token.
-- `npm run media:health` prints the same and exits 1 on problems, for
+- `pnpm media:health` prints the same and exits 1 on problems, for
   cron or a quick look.
 
 ## Not done yet (sub-issues of #31)

@@ -1,0 +1,30 @@
+packages:
+  - apps/*
+  - packages/*
+
+# Install scripts are blocked unless listed here. Review before adding one.
+allowBuilds:
+  '@prisma/engines': true
+  esbuild: true
+  msgpackr-extract: true
+  prisma: true
+
+# One place for versions that several packages use. Reference with `catalog:`.
+catalog:
+  "typescript": "^5"
+  "zod": "^4.3.6"
+  "@types/node": "^24"
+  "vitest": "^5.1.2"
+  "@vitest/coverage-v8": "^5.1.2"
+  "eslint": "^9"
+  "tsx": "^4.19.4"
+  "linkifyjs": "4.4.0"
+
+overrides:
+  # Audit fix: Prisma pulls in a vulnerable effect version (af280b8).
+  effect: "^3.22.6"
+
+peerDependencyRules:
+  allowedVersions:
+    # nodemailer is an optional peer of next-auth whose range lags behind; we need 10 for security fixes.
+    nodemailer: "10"
