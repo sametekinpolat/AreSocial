@@ -8,6 +8,9 @@ allowBuilds:
   esbuild: true
   msgpackr-extract: true
   prisma: true
+  # Jest's file watcher (via jest-haste-map). It ships prebuilt binaries, so its
+  # build-from-source script is not needed.
+  '@parcel/watcher': false
 
 # One place for versions that several packages use. Reference with `catalog:`.
 catalog:
