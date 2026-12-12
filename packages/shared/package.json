@@ -1,0 +1,31 @@
+{
+  "name": "@aresocial/shared",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Code shared by the web and mobile apps: schemas, limits, rich text and result types. Runs anywhere: no Next, Node built-ins, DOM or Prisma.",
+  "exports": {
+    "./validations/*": "./src/validations/*.ts",
+    "./rich-text/*": "./src/rich-text/*.ts",
+    "./reports/*": "./src/reports/*.ts",
+    "./result": "./src/result.ts"
+  },
+  "scripts": {
+    "lint": "eslint",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage"
+  },
+  "dependencies": {
+    "linkifyjs": "catalog:",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "@vitest/coverage-v8": "catalog:",
+    "eslint": "catalog:",
+    "typescript": "catalog:",
+    "typescript-eslint": "^8",
+    "vitest": "catalog:"
+  }
+}

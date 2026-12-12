@@ -25,28 +25,32 @@ jobs:
       - name: Checkout Code
         uses: actions/checkout@v6
 
+      # Uses the pnpm version pinned in package.json's packageManager.
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
       - name: Setup Node.js
         uses: actions/setup-node@v6
         with:
           # Node 20 reached end-of-life in April 2026; 24 is the current LTS.
           node-version: '24'
-          cache: 'npm'
+          cache: 'pnpm'
 
       - name: Install Dependencies
-        run: npm ci --legacy-peer-deps
+        run: pnpm install --frozen-lockfile
 
-      # The Prisma client is generated into src/generated/prisma (gitignored),
+      # The Prisma client is generated into apps/web/src/generated/prisma (gitignored),
       # so it must exist before type-checking.
       - name: Generate Prisma Client
-        run: npx prisma generate
+        run: pnpm prisma generate
 
       - name: Run Linter
-        run: npm run lint
+        run: pnpm lint
 
       - name: Type Check
-        run: npx tsc --noEmit
+        run: pnpm typecheck
 
-  # Fast tests for pure logic in src/lib (no database, no network).
+  # Fast tests for pure logic in apps/web/src/lib and packages/shared (no database, no network).
   unit-tests:
     runs-on: ubuntu-latest
     env:
@@ -55,28 +59,33 @@ jobs:
       - name: Checkout Code
         uses: actions/checkout@v6
 
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
       - name: Setup Node.js
         uses: actions/setup-node@v6
         with:
           node-version: '24'
-          cache: 'npm'
+          cache: 'pnpm'
 
       - name: Install Dependencies
-        run: npm ci --legacy-peer-deps
+        run: pnpm install --frozen-lockfile
 
       # Some modules under test import Prisma's generated types.
       - name: Generate Prisma Client
-        run: npx prisma generate
+        run: pnpm prisma generate
 
       - name: Run Unit Tests
-        run: npm run test:coverage
+        run: pnpm test:coverage
 
       - name: Upload Coverage Report
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: unit-coverage
-          path: coverage/
+          path: |
+            apps/web/coverage/
+            packages/shared/coverage/
           retention-days: 7
 
   # Services against a real Postgres and Redis, started as throwaway containers.
@@ -115,21 +124,24 @@ jobs:
       - name: Checkout Code
         uses: actions/checkout@v6
 
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
       - name: Setup Node.js
         uses: actions/setup-node@v6
         with:
           node-version: '24'
-          cache: 'npm'
+          cache: 'pnpm'
 
       - name: Install Dependencies
-        run: npm ci --legacy-peer-deps
+        run: pnpm install --frozen-lockfile
 
       - name: Generate Prisma Client
-        run: npx prisma generate
+        run: pnpm prisma generate
 
       # Global setup applies the migrations, so this also checks they run cleanly.
       - name: Run Integration Tests
-        run: npm run test:integration
+        run: pnpm test:integration
 
   # Real user flows in a browser against a production build of the app.
   e2e-tests:
@@ -167,24 +179,27 @@ jobs:
       - name: Checkout Code
         uses: actions/checkout@v6
 
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
       - name: Setup Node.js
         uses: actions/setup-node@v6
         with:
           node-version: '24'
-          cache: 'npm'
+          cache: 'pnpm'
 
       - name: Install Dependencies
-        run: npm ci --legacy-peer-deps
+        run: pnpm install --frozen-lockfile
 
       - name: Generate Prisma Client
-        run: npx prisma generate
+        run: pnpm prisma generate
 
       - name: Install Playwright Browser
-        run: npx playwright install --with-deps chromium
+        run: pnpm --filter @aresocial/web exec playwright install --with-deps chromium
 
       # Playwright migrates the database, builds and starts the app, then seeds it.
       - name: Run E2E Tests
-        run: npm run test:e2e
+        run: pnpm test:e2e
 
       - name: Upload Playwright Report
         if: failure()
@@ -192,6 +207,6 @@ jobs:
         with:
           name: playwright-report
           path: |
-            playwright-report/
-            test-results/
+            apps/web/playwright-report/
+            apps/web/test-results/
           retention-days: 7

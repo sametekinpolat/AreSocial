@@ -1,7 +1,7 @@
 # See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
 
 # dependencies
-/node_modules
+node_modules/
 /.pnp
 .pnp.*
 .yarn/*
@@ -11,18 +11,18 @@
 !.yarn/versions
 
 # testing
-/coverage
-/playwright-report/
-/test-results/
-/playwright/.auth/
+coverage/
+playwright-report/
+test-results/
+apps/web/playwright/.auth/
 
 # next.js
-/.next/
-/.next-e2e/
-/out/
+.next/
+.next-e2e/
+apps/web/out/
 
 # production
-/build
+apps/web/build/
 
 # misc
 .DS_Store
@@ -45,7 +45,7 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 
-/src/generated/prisma
+apps/web/src/generated/prisma
 
 .graphifyignore
 graphify-out/cache/
