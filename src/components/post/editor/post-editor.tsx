@@ -32,6 +32,7 @@ import { toPlainText } from "@/lib/rich-text/plain-text";
 import { POST_LIMITS } from "@/lib/validations/post";
 import { MEDIA_LIMITS, PHOTO_UPLOADS_ENABLED, VIDEO_UPLOADS_ENABLED, checkMediaFile, formatMb, type MediaKind } from "@/lib/validations/media";
 import { useMediaUploads } from "@/hooks/use-media-uploads";
+import { useAutoHeight } from "@/hooks/use-auto-height";
 import type { UploadState } from "@/lib/media/upload-client";
 import { revokeMediaDraft, type LocalMediaFile, type MediaDraft, type PostDraft } from "@/lib/post-draft";
 import { cn } from "@/lib/utils";
@@ -79,7 +80,7 @@ export type PostEditorProps = {
   bodyPlaceholder?: string;
   /** Rendered above the title (e.g. the community picker in the sheet). */
   header?: React.ReactNode;
-  titleRef?: React.Ref<HTMLInputElement>;
+  titleRef?: React.Ref<HTMLTextAreaElement>;
   /** Lets the parent read the draft straight from the editor when it submits. */
   handleRef?: React.Ref<PostEditorHandle>;
   className?: string;
@@ -116,6 +117,7 @@ export function PostEditor({
   const [title, setTitle] = useState(initial?.title ?? "");
   // Updated in the change handler itself, so readDraft never sees an old title.
   const latestTitle = useRef(title);
+  const setTitleEl = useAutoHeight(title, titleRef);
   const [body, setBody] = useState<{ content: RichTextDoc | null; length: number }>(() => ({
     content: initial?.content ?? null,
     length: toPlainText(initial?.content).length,
@@ -374,13 +376,17 @@ export function PostEditor({
   const fields = (
     <>
       {header}
-      <input
-        ref={titleRef}
+      {/* A textarea so long titles wrap like the published title; it stays one
+          logical line (Enter moves to the body, pasted line breaks become spaces). */}
+      <textarea
+        ref={setTitleEl}
+        rows={1}
         id={`${id}-title`}
         value={title}
         onChange={(e) => {
-          latestTitle.current = e.target.value;
-          setTitle(e.target.value);
+          const value = e.target.value.replace(/\s*[\r\n]+\s*/g, " ");
+          latestTitle.current = value;
+          setTitle(value);
         }}
         onFocus={() => setFocused("title")}
         onKeyDown={(e) => {
@@ -395,7 +401,7 @@ export function PostEditor({
         autoFocus={autoFocus}
         disabled={disabled}
         className={cn(
-          "w-full bg-transparent font-display font-semibold tracking-tight text-fg outline-none placeholder:text-fg-subtle disabled:opacity-60",
+          "field-sizing-content w-full resize-none overflow-hidden break-words bg-transparent font-display font-semibold leading-snug tracking-tight text-fg outline-none placeholder:text-fg-subtle disabled:opacity-60",
           isSheet ? "text-2xl" : "text-xl"
         )}
       />
@@ -429,9 +435,14 @@ export function PostEditor({
   );
 
   const toolbarRow = (
-    <div className={cn("flex items-center gap-2", isSheet ? "border-t border-line px-2 py-1.5 pb-safe" : "border-t border-line pt-2")}>
+    // When the toolbar wraps (desktop), the counter sits beside its last line, never over a button.
+    <div className={cn("flex items-end gap-2", isSheet ? "border-t border-line px-2 py-1.5 pb-safe" : "border-t border-line pt-2")}>
       {toolbar}
-      <CharCount count={body.length} max={POST_LIMITS.bodyMax} className={cn("shrink-0 pr-1", overLimit && "text-danger")} />
+      <CharCount
+        count={body.length}
+        max={POST_LIMITS.bodyMax}
+        className={cn("shrink-0 pr-1 leading-10 md:leading-9", overLimit && "text-danger")}
+      />
     </div>
   );
 

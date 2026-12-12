@@ -7,15 +7,16 @@ import { cn } from "@/lib/utils"
 
 /**
  * Formatting toolbar: groups of icon buttons split by vertical dividers.
- * Radix handles arrow-key focus between buttons. Scrolls sideways on narrow
- * screens instead of wrapping.
+ * Radix handles arrow-key focus between buttons. On phones the row scrolls
+ * sideways to stay one thumb-high; from `md` up it wraps onto a second line,
+ * so no button is ever hidden behind the edge.
  */
 function Toolbar({ className, ...props }: React.ComponentProps<typeof ToolbarPrimitive.Root>) {
   return (
     <ToolbarPrimitive.Root
       data-slot="toolbar"
       className={cn(
-        "flex min-w-0 items-center gap-1 overflow-x-auto scrollbar-none",
+        "flex min-w-0 items-center gap-1 overflow-x-auto scrollbar-none md:flex-wrap md:overflow-visible",
         // On phones the last buttons fade out, hinting that the row scrolls.
         "max-md:[mask-image:linear-gradient(to_right,black_calc(100%-2rem),transparent)] max-md:pr-6",
         className
