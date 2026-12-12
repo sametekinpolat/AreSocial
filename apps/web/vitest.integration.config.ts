@@ -25,6 +25,8 @@ export default defineConfig({
       REDIS_URL: redisUrl,
       // Signs the session-version proofs; any value works in tests.
       AUTH_SECRET: process.env.AUTH_SECRET || "integration-test-secret",
+      // Mobile token keys (#160); test-only values.
+      MOBILE_JWT_KEYS: "test-current:integration-current-key-0123456789abcdef,test-old:integration-old-key-0123456789abcdef0",
     },
     globalSetup: ["tests/integration/global-setup.ts"],
     setupFiles: ["tests/integration/setup.ts"],

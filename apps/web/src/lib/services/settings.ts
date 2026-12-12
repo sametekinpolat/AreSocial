@@ -6,6 +6,7 @@ import { checkRateLimit, emailRateLimit, loginRateLimit } from "@/lib/rate-limit
 import { BCRYPT_ROUNDS } from "@/lib/services/account";
 import { fail, guard, invalid, isUniqueViolation, ok, type ServiceResult } from "@/lib/services/result";
 import { issueSessionProof, RAISE_SESSION_VERSION } from "@/lib/services/session-version";
+import { endAllMobileSessionsArgs, listMobileSessions } from "@/lib/services/mobile-auth";
 import {
   ChangePasswordSchema,
   EmailChangeSchema,
@@ -39,7 +40,7 @@ const asTheme = (value: string | null | undefined): ThemePreference =>
 
 /** Everything the settings pages show. null when the account no longer exists. */
 export async function getAccountSettings(userId: string) {
-  const [user, pending] = await Promise.all([
+  const [user, pending, mobileDevices] = await Promise.all([
     prisma.user.findUnique({
       where: { id: userId },
       select: {
@@ -61,6 +62,7 @@ export async function getAccountSettings(userId: string) {
       where: { identifier: { startsWith: `${EMAIL_CHANGE_PREFIX}${userId}:` }, expires: { gt: new Date() } },
       select: { identifier: true },
     }),
+    listMobileSessions(userId),
   ]);
   if (!user) return null;
 
@@ -68,6 +70,7 @@ export async function getAccountSettings(userId: string) {
   return {
     ...profile,
     hasPassword: passwordHash !== null,
+    mobileDevices,
     theme: asTheme(preferences?.theme),
     linkedProviders: accounts.map((a) => a.provider),
     pendingEmail: pending ? (parseEmailChangeIdentifier(pending.identifier)?.email ?? null) : null,
@@ -215,11 +218,15 @@ export async function changePassword(
     const passwordHash = await bcrypt.hash(parsed.data.password, BCRYPT_ROUNDS);
     // Signs out every other session; the caller passes the proof to
     // update() so the session that made the change stays signed in.
-    const { sessionVersion } = await prisma.user.update({
-      where: { id: userId },
-      data: { passwordHash, ...RAISE_SESSION_VERSION },
-      select: { sessionVersion: true },
-    });
+    // Mobile sessions end at once (#160).
+    const [{ sessionVersion }] = await prisma.$transaction([
+      prisma.user.update({
+        where: { id: userId },
+        data: { passwordHash, ...RAISE_SESSION_VERSION },
+        select: { sessionVersion: true },
+      }),
+      prisma.mobileSession.updateMany(endAllMobileSessionsArgs(userId, "PASSWORD_CHANGED")),
+    ]);
     return ok("Password changed", { sessionProof: issueSessionProof(userId, sessionVersion) });
   });
 }

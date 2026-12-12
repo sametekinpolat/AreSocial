@@ -106,3 +106,31 @@ export const sendDataExportReadyEmail = async (email: string, expiresAt: Date) =
       `,
   });
 };
+
+const escapeHtml = (text: string) =>
+  text.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+
+/**
+ * A new device signed in through the mobile app (#160). The device name comes
+ * from the app, so it is escaped. Links to Settings → Devices to end it.
+ */
+export const sendNewSignInEmail = async (
+  email: string,
+  device: { name: string; platform: "IOS" | "ANDROID"; at: Date },
+) => {
+  const link = `${APP_URL}/settings/account#devices`;
+  const platform = device.platform === "IOS" ? "iOS" : "Android";
+  const name = escapeHtml(device.name);
+  await deliver({
+    to: email,
+    subject: `New sign-in from ${device.name.replace(/[\r\n]/g, " ")} - AreSocial`,
+    link,
+    html: `
+        <h2>New sign-in to your account</h2>
+        <p>Your AreSocial account was just used to sign in on <strong>${name}</strong> (${platform}) at ${device.at.toUTCString()}.</p>
+        <p>If this was you, there's nothing to do.</p>
+        <p>If it wasn't, sign that device out and change your password:</p>
+        <p><a href="${link}">Open Settings → Devices</a></p>
+      `,
+  });
+};

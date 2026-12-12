@@ -3,25 +3,33 @@
 import * as React from "react";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { KeyRound, Link2, Loader2, Mail, MailCheck } from "lucide-react";
+import { KeyRound, Link2, Loader2, LogOut, Mail, MailCheck, Smartphone } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { Field } from "@/components/ui/field";
 import { IconBadge } from "@/components/ui/icon-badge";
 import { InlineAlert } from "@/components/ui/inline-alert";
 import { Input } from "@/components/ui/input";
+import { RelativeTime } from "@/components/ui/relative-time";
 import { SectionCard } from "@/components/ui/section-card";
 import { toast } from "@/components/ui/toast";
 import { GithubIcon } from "@/components/auth/oauth-buttons";
 import { PasswordInput, PasswordStrengthMeter } from "@/components/auth/password-input";
+import { useConfirm } from "@/hooks/use-confirm";
 import { usePasswordStrength } from "@/hooks/use-password-strength";
-import { cancelEmailChangeAction, changePasswordAction, requestEmailChangeAction } from "@/actions/settings";
+import {
+  cancelEmailChangeAction,
+  changePasswordAction,
+  requestEmailChangeAction,
+  revokeAllMobileSessionsAction,
+  revokeMobileSessionAction,
+} from "@/actions/settings";
 import type { AccountSettings as AccountSettingsData } from "@/lib/services/settings";
 import { AUTH_LIMITS } from "@aresocial/shared/validations/auth";
 
 type Props = Pick<
   AccountSettingsData,
-  "username" | "name" | "email" | "emailVerified" | "pendingEmail" | "hasPassword" | "linkedProviders"
+  "username" | "name" | "email" | "emailVerified" | "pendingEmail" | "hasPassword" | "linkedProviders" | "mobileDevices"
 >;
 
 const PROVIDERS: Record<string, { label: string; icon: React.ReactNode }> = {
@@ -36,6 +44,7 @@ export function AccountSettings({ settings }: { settings: Props }) {
       <EmailCard email={settings.email} verified={settings.emailVerified !== null} pending={settings.pendingEmail} />
       <PasswordCard settings={settings} />
       <LinkedAccountsCard hasPassword={settings.hasPassword} providers={settings.linkedProviders} />
+      <DevicesCard devices={settings.mobileDevices} />
     </>
   );
 }
@@ -242,6 +251,90 @@ function LinkedAccountsCard({ hasPassword, providers }: { hasPassword: boolean; 
           </li>
         ))}
       </ul>
+    </SectionCard>
+  );
+}
+
+/* ── Devices ─────────────────────────────────────────────────────────────── */
+
+const PLATFORM_LABEL: Record<Props["mobileDevices"][number]["platform"], string> = { IOS: "iOS", ANDROID: "Android" };
+
+/**
+ * Phones signed in to the app (#160). Sessions don't expire, so this is where
+ * a lost or unknown device gets signed out. The new-sign-in email links here.
+ */
+function DevicesCard({ devices }: { devices: Props["mobileDevices"] }) {
+  const router = useRouter();
+  const [isPending, startTransition] = useTransition();
+  const [busy, setBusy] = useState<string | null>(null);
+  const { isArmed, confirm } = useConfirm();
+
+  function run(key: string, action: () => ReturnType<typeof revokeAllMobileSessionsAction>) {
+    if (!confirm(key)) return;
+    setBusy(key);
+    startTransition(async () => {
+      toast.fromResult(await action());
+      setBusy(null);
+      router.refresh();
+    });
+  }
+
+  const allArmed = isArmed("all");
+  const signOutAll =
+    devices.length > 1 ? (
+      <Button
+        variant={allArmed ? "danger" : "ghost"}
+        size="sm"
+        onClick={() => run("all", revokeAllMobileSessionsAction)}
+        disabled={isPending}
+      >
+        {busy === "all" ? <Loader2 className="animate-spin" /> : <LogOut />}
+        {allArmed ? "Tap again to sign out all" : "Sign out all"}
+      </Button>
+    ) : undefined;
+
+  return (
+    <SectionCard
+      id="devices"
+      className="scroll-mt-20"
+      icon={<Smartphone />}
+      title="Devices"
+      description="Phones signed in with the AreSocial app. If you don't recognise one, sign it out and change your password."
+      action={signOutAll}
+    >
+      {devices.length === 0 ? (
+        <p className="text-sm text-fg-muted">No phones are signed in.</p>
+      ) : (
+        <ul className="divide-y divide-line">
+          {devices.map((device) => {
+            const armed = isArmed(device.id);
+            return (
+              <li key={device.id} className="flex items-center gap-3 py-2.5 first:pt-0 last:pb-0">
+                <IconBadge tone="neutral" size="sm" className="[&_svg]:size-4">
+                  <Smartphone />
+                </IconBadge>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-semibold">{device.deviceName}</p>
+                  <p className="text-xs text-fg-muted">
+                    {PLATFORM_LABEL[device.platform]} · active <RelativeTime date={device.lastUsedAt} suffix /> · signed in{" "}
+                    <RelativeTime date={device.createdAt} suffix />
+                  </p>
+                </div>
+                <Button
+                  variant={armed ? "danger" : "ghost"}
+                  size="sm"
+                  onClick={() => run(device.id, () => revokeMobileSessionAction(device.id))}
+                  disabled={isPending}
+                  aria-label={armed ? `Tap again to sign out ${device.deviceName}` : `Sign out ${device.deviceName}`}
+                >
+                  {busy === device.id ? <Loader2 className="animate-spin" /> : <LogOut />}
+                  {armed ? "Tap again" : "Sign out"}
+                </Button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </SectionCard>
   );
 }

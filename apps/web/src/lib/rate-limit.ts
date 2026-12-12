@@ -177,6 +177,53 @@ export const searchSuggestRateLimit = new RateLimiterRedis({
   duration: 60,
 });
 
+// 10 failed sign-ins per account per hour (#160), on top of the per-IP limit,
+// so guessing one account's password from many IPs is slow too. Unknown
+// accounts are limited the same way, so the limit says nothing about which
+// accounts exist. Counts failures only (see lib/services/login.ts).
+export const loginAccountRateLimit = new RateLimiterRedis({
+  storeClient: redisClient,
+  keyPrefix: 'login-account',
+  points: 10,
+  duration: 3600,
+});
+
+/**
+ * Whether `key` has used up its points, without spending one. For limits
+ * that count failures rather than attempts. Fails open without Redis, like
+ * checkRateLimit.
+ */
+export async function isRateLimited(limiter: RateLimiterRedis, key: string): Promise<boolean> {
+  if (!(await ensureRedisReady())) return false;
+  try {
+    const res = await limiter.get(key);
+    return res !== null && res.consumedPoints >= limiter.points;
+  } catch (error) {
+    logRedisUnavailableOnce(error);
+    return false;
+  }
+}
+
+/** Counts one failure against `key`. */
+export async function recordRateLimitHit(limiter: RateLimiterRedis, key: string): Promise<void> {
+  if (!(await ensureRedisReady())) return;
+  try {
+    await limiter.penalty(key, 1);
+  } catch (error) {
+    logRedisUnavailableOnce(error);
+  }
+}
+
+/** Forgets the failures counted against `key`, e.g. after a successful sign-in. */
+export async function clearRateLimit(limiter: RateLimiterRedis, key: string): Promise<void> {
+  if (!(await ensureRedisReady())) return;
+  try {
+    await limiter.delete(key);
+  } catch (error) {
+    logRedisUnavailableOnce(error);
+  }
+}
+
 // Helper function to handle rate limits
 export async function checkRateLimit(
   limiter: RateLimiterRedis, 

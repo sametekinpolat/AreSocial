@@ -7,6 +7,7 @@ import { checkRateLimit, emailRateLimit, passwordResetRateLimit } from "@/lib/ra
 import { BCRYPT_ROUNDS } from "@/lib/services/account";
 import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
 import { RAISE_SESSION_VERSION } from "@/lib/services/session-version";
+import { endAllMobileSessionsArgs } from "@/lib/services/mobile-auth";
 import { AUTH_LIMITS, ForgotPasswordSchema, ResetPasswordSchema } from "@aresocial/shared/validations/auth";
 
 /**
@@ -147,6 +148,8 @@ export async function resetPassword(
           emailVerified: user.emailVerified ?? new Date(),
         },
       });
+      // Mobile sessions too, at once rather than on their next request (#160).
+      await tx.mobileSession.updateMany(endAllMobileSessionsArgs(user.id, "PASSWORD_CHANGED"));
       return true;
     });
     if (!used) return fail("NOT_FOUND", BAD_LINK);

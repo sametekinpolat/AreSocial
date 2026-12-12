@@ -22,6 +22,22 @@ const MOCK: AccountSettingsData = {
   theme: "system",
   linkedProviders: ["github"],
   pendingEmail: "maya.new@example.com",
+  mobileDevices: [
+    {
+      id: "00000000-0000-4000-8000-000000000001",
+      deviceName: "Pixel 8",
+      platform: "ANDROID",
+      createdAt: new Date("2025-03-02"),
+      lastUsedAt: new Date(Date.now() - 5 * 60_000),
+    },
+    {
+      id: "00000000-0000-4000-8000-000000000002",
+      deviceName: "Maya's iPhone",
+      platform: "IOS",
+      createdAt: new Date("2025-06-10"),
+      lastUsedAt: new Date(Date.now() - 3 * 86_400_000),
+    },
+  ],
 };
 
 /** Settings page with mock data (dev styleguide only; saving needs a real session). */
