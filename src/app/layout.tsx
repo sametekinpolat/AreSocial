@@ -28,6 +28,8 @@ const code = Geist_Mono({
 });
 
 export const metadata: Metadata = {
+  // Makes relative image URLs in link previews absolute.
+  metadataBase: new URL(process.env.NEXT_PUBLIC_APP_URL || process.env.AUTH_URL || "http://localhost:3000"),
   title: {
     default: "AreSocial",
     template: "%s · AreSocial",
