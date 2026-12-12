@@ -1,7 +1,7 @@
 import { memo } from "react";
 import { Pressable, Share, View } from "react-native";
 import { router } from "expo-router";
-import { ArrowBigDown, ArrowBigUp, CalendarDays, MessageCircle, Pin, Share2 } from "lucide-react-native";
+import { CalendarDays, MessageCircle, Pin, Share2 } from "lucide-react-native";
 import { resolveCommunityColor } from "@aresocial/shared/design";
 import { formatCount, postPath } from "@aresocial/shared/format";
 import type { FeedPostData, PostCardData } from "@aresocial/shared/posts";
@@ -9,9 +9,11 @@ import { PostBody } from "@/components/rich-text/rich-text";
 import { Avatar, Chip, RelativeTime, Text } from "@/components/ui";
 import { cx } from "@/lib/cx";
 import { siteUrl } from "@/lib/links";
+import { useVotePost } from "@/hooks/use-vote";
 import { CommunityTheme, useTheme } from "@/theme/theme-provider";
 import { EventTicket } from "./event-ticket";
 import { PostMediaView } from "./media";
+import { VoteControl } from "./vote-control";
 
 /**
  * Feed cards keep media posts clean, like the web: photo and video cards
@@ -127,19 +129,10 @@ function MetaRow({ post, context }: { post: FeedPostData | PostCardData; context
 /** Score, comments and share, like the web's action bar. Voting arrives with its own issue. */
 function ActionBar({ post }: { post: PostCardData }) {
   const { colors } = useTheme();
-  const score = post.upvotes - post.downvotes;
-  const voted = post.myVote === 1 ? colors.up : post.myVote === -1 ? colors.down : colors["fg-muted"];
+  const { vote, isPending } = useVotePost(post);
   return (
     <View className="-mx-1 flex-row items-center gap-2 pt-0.5">
-      <View
-        accessible
-        accessibilityLabel={`Score ${score}${post.myVote === 1 ? ", you upvoted" : post.myVote === -1 ? ", you downvoted" : ""}`}
-        className="h-10 flex-row items-center gap-1 rounded-chip bg-surface-2 px-3"
-      >
-        <ArrowBigUp size={20} color={post.myVote === 1 ? voted : colors["fg-muted"]} fill={post.myVote === 1 ? voted : "transparent"} />
-        <Text className="min-w-6 text-center font-body-semibold text-sm text-fg">{formatCount(score)}</Text>
-        <ArrowBigDown size={20} color={post.myVote === -1 ? voted : colors["fg-muted"]} fill={post.myVote === -1 ? voted : "transparent"} />
-      </View>
+      <VoteControl score={post.upvotes - post.downvotes} myVote={post.myVote} onVote={vote} disabled={isPending} />
       <View
         accessible
         accessibilityLabel={`${post.commentCount} ${post.commentCount === 1 ? "comment" : "comments"}`}

@@ -5,7 +5,8 @@ import { CreatePostSchema, UpdatePostSchema } from "@aresocial/shared/validation
 import type { PostMediaInput } from "@aresocial/shared/validations/media";
 import { findPostCards, visiblePostWhere } from "@/lib/queries/post-card";
 import { activeRestrictionWhere } from "@/lib/services/restrictions";
-import { bump, voteChange, type VoteValue } from "@/lib/services/votes";
+import { bump, setVoteChange, voteChange, type VoteValue } from "@/lib/services/votes";
+import { noBlockWith } from "@/lib/services/blocks";
 import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
 import type { FeedPostData } from "@aresocial/shared/posts";
 import type { Page } from "@aresocial/shared/api";
@@ -365,6 +366,50 @@ export async function deletePost(userId: string, postId: string): Promise<Servic
     requestMediaRelocation(hidden);
     return ok("Post deleted.");
   });
+}
+
+/**
+ * Sets the viewer's vote on a post (the API, #176): 1, -1 or 0 for none.
+ * Same counting and karma rules as `votePost`, but idempotent. Votes by one
+ * user on one post run one at a time, so a double-sent request can't count
+ * twice. Posts the viewer can't see (removed, or a block either way) are
+ * NOT_FOUND; the route turns a block by the viewer into FORBIDDEN, like GET.
+ */
+export async function setPostVote(
+  userId: string,
+  postId: string,
+  value: VoteValue | 0
+): Promise<ServiceResult<{ upvotes: number; downvotes: number; myVote: VoteValue | null }>> {
+  const post = await prisma.post.findUnique({
+    where: { id: postId, ...visiblePostWhere, user: noBlockWith(userId) },
+    select: { userId: true },
+  });
+  if (!post) return fail("NOT_FOUND", "Post not found.");
+
+  return guard("setPostVote", "Something went wrong.", () =>
+    prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`post-vote:${userId}:${postId}`}))`;
+      const key = { userId_postId: { userId, postId } };
+      const existing = await tx.postVote.findUnique({ where: key, select: { voteValue: true } });
+      const change = setVoteChange(existing?.voteValue, value);
+
+      if (change) {
+        if (change.kind === "create") await tx.postVote.create({ data: { userId, postId, voteValue: value } });
+        else if (change.kind === "update") await tx.postVote.update({ where: key, data: { voteValue: value } });
+        else await tx.postVote.delete({ where: key });
+        // Self-votes never affect karma (AC #58).
+        if (post.userId !== userId) {
+          await tx.user.update({ where: { id: post.userId }, data: { postKarma: { increment: change.karma } } });
+        }
+      }
+      const counts = await tx.post.update({
+        where: { id: postId },
+        data: change ? { upvotes: bump(change.up), downvotes: bump(change.down) } : {},
+        select: { upvotes: true, downvotes: true },
+      });
+      return ok("Vote recorded.", { ...counts, myVote: value === 0 ? null : value });
+    })
+  );
 }
 
 /** Up/down vote; voting the same way again removes the vote. */

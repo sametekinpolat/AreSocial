@@ -46,7 +46,7 @@ If the phone can't connect:
 ## What works so far
 
 - **Reading, with or without an account (#173):** the home feed (newest first, infinite scroll, pull to refresh), post pages and community pages (Posts / About, sorted new, top or controversial). Guests see a "Log in" button; sign-in opens over the current screen and returns to it.
-- Posts look like the web's: rich text (spoilers, tables, code, links that open in an in-app browser), photos with a full-screen viewer, video (loads when played), link previews and event tickets. Vote and comment counts show; voting, comments, RSVP and joining come in their own issues.
+- Posts look like the web's: rich text (spoilers, tables, code, links that open in an in-app browser), photos with a full-screen viewer, video (loads when played), link previews and event tickets. Signed-in users can vote on posts (#176); guests are asked to log in. Comment counts show; comments, RSVP and joining come in their own issues.
 - Log in with email or username, register, "check your email" with resend, and forgot password.
 - Onboarding, the same steps as the web: set a password, choose a new username, or add a username and email.
 - Email links open the **website** for now (confirming an email, resetting a password). Then log in in the app. App links come near release.

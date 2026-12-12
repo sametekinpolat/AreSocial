@@ -9,6 +9,7 @@ import type {
   MobileTokens,
   OnboardingResponse,
   Page,
+  VoteResponse,
   UsernameAvailability,
   VerificationSentResponse,
 } from "../api";
@@ -71,7 +72,7 @@ export type ApiClientOptions = {
 };
 
 type Auth = "none" | "optional" | "required";
-type RequestOptions = { method?: "GET" | "POST"; body?: unknown; query?: Record<string, string | undefined>; auth?: Auth };
+type RequestOptions = { method?: "GET" | "POST" | "PUT"; body?: unknown; query?: Record<string, string | undefined>; auth?: Auth };
 
 const NETWORK_MESSAGE = "Can't reach AreSocial. Check your connection and try again.";
 
@@ -220,6 +221,9 @@ export function createApiClient(options: ApiClientOptions) {
     feed: (cursor?: string) => request<Page<FeedPostData>>("/feed", { query: { cursor } }),
     posts: {
       get: (id: string) => request<FeedPostData>(`/posts/${encodeURIComponent(id)}`),
+      /** Sets your vote (#176): 1, -1 or 0 for none. Safe to retry. */
+      vote: (id: string, value: 1 | -1 | 0) =>
+        request<VoteResponse>(`/posts/${encodeURIComponent(id)}/vote`, { method: "PUT", body: { value }, auth: "required" }),
     },
     communities: {
       get: (name: string) => request<CommunityResponse>(`/communities/${encodeURIComponent(name)}`),

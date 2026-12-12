@@ -107,6 +107,7 @@ Paths are relative to `/api/v1`. Types are in `@aresocial/shared/api` unless not
 | `POST` | `/api/v1/me/username` | required, before onboarding | body `username` | `OnboardingResponse` and `username` | Only when `onboarding.mustChooseUsername` is true; `FORBIDDEN` otherwise. `CONFLICT` if taken |
 | `GET` | `/api/v1/feed` | optional | `?cursor=` | `Page<FeedPostData>` (`@aresocial/shared/posts`) | The home feed: every visible post, newest first |
 | `GET` | `/api/v1/posts/{id}` | optional | `id`: post UUID | `FeedPostData` | 404 if missing, removed or by someone who blocked you; 403 if you blocked the author |
+| `PUT` | `/api/v1/posts/{id}/vote` | required | body `value`: `1`, `-1` or `0` for none (`VoteBodySchema`) | `VoteResponse` | Sets your vote; never toggles, so a retry is safe. Same visibility as `GET /posts/{id}` (404 / 403). Self-votes don't change karma |
 | `GET` | `/api/v1/communities/{name}` | optional | `name`: community name | `CommunityResponse` | Header, rules, moderators, next 5 upcoming events, your role |
 | `GET` | `/api/v1/communities/{name}/posts` | optional | `?sort=new\|top\|controversial` (default `new`), `?cursor=` | `Page<FeedPostData>` | The community's posts |
 

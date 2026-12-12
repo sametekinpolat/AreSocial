@@ -1,0 +1,109 @@
+import { useEffect } from "react";
+import { Platform, Pressable, View } from "react-native";
+import * as Haptics from "expo-haptics";
+import { ArrowBigDown, ArrowBigUp, type LucideIcon } from "lucide-react-native";
+import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withSequence, withTiming } from "react-native-reanimated";
+import { mixOklab } from "@aresocial/shared/design";
+import { formatCount } from "@aresocial/shared/format";
+import { Text } from "@/components/ui";
+import type { VoteValue } from "@/lib/votes";
+import { useTheme } from "@/theme/theme-provider";
+
+/** A light tap that follows the phone's own vibration settings. */
+function tapFeedback() {
+  const done = Platform.OS === "android"
+    ? Haptics.performAndroidHapticsAsync(Haptics.AndroidHaptics.Virtual_Key)
+    : Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+  void done.catch(() => undefined);
+}
+
+/**
+ * The web's vote pill (#176): ▲ score ▼. Up glows in the up colour, down in
+ * the down colour, and the pressed arrow pops (not with reduced motion).
+ */
+export function VoteControl({
+  score,
+  myVote,
+  onVote,
+  disabled,
+}: {
+  score: number;
+  myVote: VoteValue | null;
+  onVote: (value: VoteValue) => void;
+  disabled?: boolean;
+}) {
+  const { colors } = useTheme();
+  const background =
+    myVote === 1 ? mixOklab(colors.up, 16, colors.surface) : myVote === -1 ? mixOklab(colors.down, 14, colors.surface) : colors["surface-2"];
+  const scoreColor =
+    myVote === 1 ? mixOklab(colors.up, 70, colors.fg) : myVote === -1 ? mixOklab(colors.down, 75, colors.fg) : colors.fg;
+
+  const press = (value: VoteValue) => {
+    tapFeedback();
+    onVote(value);
+  };
+
+  return (
+    <View style={{ backgroundColor: background }} className="h-10 flex-row items-center rounded-chip">
+      <VoteButton icon={ArrowBigUp} label="Upvote" active={myVote === 1} color={colors.up} onPress={() => press(1)} disabled={disabled} />
+      <Text
+        accessibilityLiveRegion="polite"
+        accessibilityLabel={`Score ${score}`}
+        style={{ color: scoreColor, fontVariant: ["tabular-nums"] }}
+        className="min-w-6 text-center font-display text-sm"
+      >
+        {formatCount(score)}
+      </Text>
+      <VoteButton icon={ArrowBigDown} label="Downvote" active={myVote === -1} color={colors.down} onPress={() => press(-1)} disabled={disabled} />
+    </View>
+  );
+}
+
+function VoteButton({
+  icon: Icon,
+  label,
+  active,
+  color,
+  onPress,
+  disabled,
+}: {
+  icon: LucideIcon;
+  label: string;
+  active: boolean;
+  color: string;
+  onPress: () => void;
+  disabled?: boolean;
+}) {
+  const { colors } = useTheme();
+  const reduced = useReducedMotion();
+  const scale = useSharedValue(1);
+  const rotate = useSharedValue(0);
+  const pop = useAnimatedStyle(() => ({ transform: [{ scale: scale.value }, { rotate: `${rotate.value}deg` }] }));
+
+  // Pops when this arrow becomes the vote, like the web's `vote-pop`.
+  useEffect(() => {
+    if (!active || reduced) return;
+    scale.set(withSequence(withTiming(1.35, { duration: 130 }), withTiming(1, { duration: 190 })));
+    rotate.set(withSequence(withTiming(-6, { duration: 130 }), withTiming(0, { duration: 190 })));
+  }, [active, reduced, scale, rotate]);
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ selected: active, disabled: !!disabled }}
+      onPress={onPress}
+      disabled={disabled}
+      hitSlop={4}
+      style={({ pressed }) => ({
+        backgroundColor: pressed ? mixOklab(color, 14, colors.surface) : "transparent",
+        opacity: disabled ? 0.4 : 1,
+      })}
+      className="size-10 items-center justify-center rounded-full"
+    >
+      <Animated.View style={pop}>
+        <Icon size={22} color={active ? color : colors["fg-muted"]} fill={active ? color : "transparent"} />
+      </Animated.View>
+    </Pressable>
+  );
+}

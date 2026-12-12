@@ -1,21 +1,15 @@
 import { Share } from "react-native";
 import { fireEvent, render, screen } from "@testing-library/react-native";
 import { router } from "expo-router";
-import { SafeAreaProvider } from "react-native-safe-area-context";
 import { PostCard } from "@/components/post/post-card";
-import { ThemeProvider } from "@/theme/theme-provider";
 import { makePost } from "./fixtures";
+import { TestProviders, testQueryClient } from "./providers";
 
 jest.mock("expo-router", () => ({ router: { push: jest.fn() } }));
 jest.mock("@/lib/config", () => ({ API_URL: "http://192.168.1.20:3000", isApiConfigured: true }));
+jest.mock("@/providers/session", () => ({ useSession: () => ({ status: "signed-out" }) }));
 
-const metrics = { frame: { x: 0, y: 0, width: 390, height: 844 }, insets: { top: 47, left: 0, right: 0, bottom: 34 } };
-const wrap = (ui: React.ReactElement) =>
-  render(
-    <SafeAreaProvider initialMetrics={metrics}>
-      <ThemeProvider scheme="light">{ui}</ThemeProvider>
-    </SafeAreaProvider>
-  );
+const wrap = (ui: React.ReactElement) => render(<TestProviders client={testQueryClient()}>{ui}</TestProviders>);
 
 describe("PostCard", () => {
   beforeEach(() => jest.mocked(router.push).mockClear());
