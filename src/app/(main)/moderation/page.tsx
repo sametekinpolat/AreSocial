@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { auth } from "@/auth";
 import Link from "next/link";
@@ -12,6 +13,8 @@ import { getPlatformReports } from "@/lib/services/reports";
 import { PlatformReports } from "@/components/moderation/platform-reports";
 
 export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = { title: "Mod tools" };
 
 export default async function GlobalModerationPage() {
   const session = await auth();

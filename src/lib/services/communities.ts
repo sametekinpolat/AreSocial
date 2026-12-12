@@ -82,6 +82,19 @@ export async function getCommunityRules(communityId: string) {
   });
 }
 
+/**
+ * What a community's page title and link preview show (#143); `null` if it
+ * doesn't exist. Public facts only, so it needs no viewer. The name comes
+ * back as stored, whatever the case of the URL.
+ */
+export async function getCommunityMeta(name: string) {
+  const community = await prisma.community.findUnique({
+    where: { name },
+    select: { name: true, description: true, _count: { select: { members: true } } },
+  });
+  return community && { name: community.name, description: community.description, memberCount: community._count.members };
+}
+
 /** Header, rules, moderators and the viewer's role for a community page; `null` if it doesn't exist. */
 export async function getCommunityOverview(name: string, viewerId: string | null) {
   const community = await prisma.community.findUnique({
