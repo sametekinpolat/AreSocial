@@ -21,7 +21,7 @@ import { ActionAlert, type ActionMessage } from "@/components/ui/inline-alert";
 import { EmptyState } from "@/components/ui/empty-state";
 import { displayName } from "@/lib/format";
 
-type Report = {
+export type ModerationReport = {
   id: string;
   status: string;
   category: ReportCategoryKey | null;
@@ -29,7 +29,11 @@ type Report = {
   platformStatus: string | null;
   customReason: string | null;
   createdAt: Date;
-  reporter: { username: string | null; email: string | null };
+  /** The reported user moderated or owned the community when it was filed. */
+  aboutModerator: boolean;
+  /** About the viewer: no actions, reporter hidden (#142). */
+  aboutYou: boolean;
+  reporter: { username: string | null; email: string | null } | null;
   reportedUser: { username: string | null; email: string | null } | null;
   post: { title: string; id: string } | null;
   comment: { body: string; id: string; post: { id: string; title: string } } | null;
@@ -41,7 +45,7 @@ type Status = "PENDING" | "RESOLVED" | "DISMISSED";
 type ReportsTabProps = {
   communityId: string;
   communityName: string;
-  reports: Report[];
+  reports: ModerationReport[];
 };
 
 const USER_ACTIONS: { value: ReportUserAction; label: string; hint: string; danger?: boolean }[] = [
@@ -128,7 +132,11 @@ export function ReportsTab({ communityId, communityName, reports: initial }: Rep
               <Item
                 key={report.id}
                 actions={
-                  report.status === "PENDING" && !isResolving ? (
+                  report.status === "PENDING" && report.aboutYou ? (
+                    <Chip tone="warning" title="Another moderator or the AreSocial team will review it.">
+                      About you · handled by others
+                    </Chip>
+                  ) : report.status === "PENDING" && !isResolving ? (
                     <>
                       <Button
                         size="sm"
@@ -240,7 +248,14 @@ export function ReportsTab({ communityId, communityName, reports: initial }: Rep
                   }}
                   extraChips={
                     report.platformStatus && (
-                      <Chip tone="tint" title="Site-wide reports are also reviewed by the AreSocial team.">
+                      <Chip
+                        tone="tint"
+                        title={
+                          report.aboutModerator
+                            ? "Reports about a moderator are also reviewed by the AreSocial team."
+                            : "Site-wide reports are also reviewed by the AreSocial team."
+                        }
+                      >
                         Also sent to AreSocial
                       </Chip>
                     )
