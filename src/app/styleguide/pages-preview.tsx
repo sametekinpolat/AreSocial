@@ -142,6 +142,7 @@ export function PostPreview({ post }: { post: PostCardData }) {
         ],
       }}
       isMember={false}
+      isOwner={false}
       currentUserId="me"
       viewerHandle="me"
       comments={[

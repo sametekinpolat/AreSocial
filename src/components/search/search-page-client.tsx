@@ -264,6 +264,7 @@ function ResultList({
               key={c.id}
               community={c}
               isMember={c.joined}
+              isOwner={c.owned}
               isLoggedIn={isLoggedIn}
               onGuestAction={onGuestAction}
             />

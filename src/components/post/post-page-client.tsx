@@ -47,6 +47,7 @@ export function PostPageClient({
   comments,
   community,
   isMember,
+  isOwner,
   currentUserId,
   viewerHandle,
 }: {
@@ -54,6 +55,7 @@ export function PostPageClient({
   comments: CommentData[];
   community: PostPageCommunity;
   isMember: boolean;
+  isOwner: boolean;
   currentUserId: string | null;
   viewerHandle: string | null;
 }) {
@@ -88,6 +90,7 @@ export function PostPageClient({
               communityName={community.name}
               membership={membership}
               isLoggedIn={isLoggedIn}
+              isOwner={isOwner}
               onGuestAction={showAuth}
               className="lg:hidden"
             />
@@ -170,6 +173,7 @@ export function PostPageClient({
                   communityName={community.name}
                   membership={membership}
                   isLoggedIn={isLoggedIn}
+                  isOwner={isOwner}
                   onGuestAction={showAuth}
                   className="flex-1"
                 />
