@@ -22,6 +22,7 @@ type Session = {
   onboarding: Onboarding | null;
   /** Why the user was signed out, when the server ended the session. */
   notice: string | null;
+  dismissNotice(): void;
   signIn(identifier: string, password: string): Promise<void>;
   signOut(): Promise<void>;
   /** Re-reads the account, for example after an onboarding step. */
@@ -98,6 +99,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       user,
       onboarding,
       notice,
+      dismissNotice: () => setNotice(null),
       async signIn(identifier, password) {
         const data = await api.auth.login({
           identifier,
@@ -109,6 +111,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         setOnboarding(data.onboarding);
         setStatus("signed-in");
         await reload();
+        // Posts read as a guest lack this account's votes and blocks: refetch them.
+        void queryClient.invalidateQueries();
       },
       async signOut() {
         try {
@@ -127,7 +131,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         reset(null);
       },
     }),
-    [status, user, onboarding, notice, reload, reset]
+    [status, user, onboarding, notice, reload, reset, queryClient]
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

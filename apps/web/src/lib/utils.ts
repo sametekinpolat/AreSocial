@@ -17,17 +17,5 @@ export function formatKarma(n: number): string {
   return `${sign}${Math.floor(abs / 100_000) / 10}m`;
 }
 
-export function slugify(text: string): string {
-  const slug = text
-    .toLowerCase()
-    .trim()
-    .replace(/[^\w\s]/g, "")
-    .replace(/\s+/g, "_")
-    .replace(/^_+|_+$/g, "");
-  return slug || "post";
-}
-
-/** Canonical URL of a post: /communities/[name]/comments/[id]/[slug]. */
-export function postPath(communityName: string, postId: string, title: string): string {
-  return `/communities/${communityName}/comments/${postId}/${slugify(title)}`;
-}
+// Shared with the mobile app (#173).
+export { postPath, slugify } from "@aresocial/shared/format";

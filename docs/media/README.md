@@ -100,6 +100,12 @@ editable yet (#101).
 
 If uploads stay on "Processing", the worker isn't running or can't reach Redis.
 
+The Expo app on a phone can't reach a store on `localhost`. In development
+builds it loads `localhost` media through the dev server instead:
+`/api/dev/media/<bucket path>` passes through files under
+`MEDIA_PUBLIC_BASE_URL` only (images and video, GET only). The route answers
+404 outside `next dev`.
+
 ## Security model
 
 Every upload is treated as hostile until the worker has re-encoded it.

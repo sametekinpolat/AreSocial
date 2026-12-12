@@ -92,13 +92,6 @@ export default function SignIn() {
           </Text>
         </Link>
       </View>
-      {__DEV__ && (
-        <Link href="/styleguide" asChild>
-          <Text variant="small" accessibilityRole="link" className="text-center">
-            Open the styleguide
-          </Text>
-        </Link>
-      )}
     </Screen>
   );
 }

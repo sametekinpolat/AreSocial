@@ -1,0 +1,162 @@
+import { memo } from "react";
+import { Pressable, Share, View } from "react-native";
+import { router } from "expo-router";
+import { ArrowBigDown, ArrowBigUp, CalendarDays, MessageCircle, Pin, Share2 } from "lucide-react-native";
+import { resolveCommunityColor } from "@aresocial/shared/design";
+import { formatCount, postPath } from "@aresocial/shared/format";
+import type { FeedPostData, PostCardData } from "@aresocial/shared/posts";
+import { PostBody } from "@/components/rich-text/rich-text";
+import { Avatar, Chip, RelativeTime, Text } from "@/components/ui";
+import { cx } from "@/lib/cx";
+import { siteUrl } from "@/lib/links";
+import { CommunityTheme, useTheme } from "@/theme/theme-provider";
+import { EventTicket } from "./event-ticket";
+import { PostMediaView } from "./media";
+
+/**
+ * Feed cards keep media posts clean, like the web: photo and video cards
+ * (and links with a preview image) show only the header and media; the body
+ * appears once the post is opened.
+ */
+function showsBodyInCard(post: PostCardData) {
+  const media = post.media;
+  if (!media) return true;
+  if (media.kind === "link") return !media.preview?.imageUrl;
+  return false;
+}
+
+export function sharePost(post: Pick<PostCardData, "id" | "title" | "communityName">) {
+  const url = siteUrl(postPath(post.communityName, post.id, post.title));
+  // iOS shares `url` as a link; Android only reads `message`.
+  void Share.share({ title: post.title, message: url, url });
+}
+
+type Context = "feed" | "community" | "detail";
+
+/**
+ * A post, like the web's PostCard (#173), in the community's colour. In the
+ * feed the meta row shows the community; in a community or on the post page
+ * it shows the author. Votes, comments, RSVP and the options menu arrive with
+ * their own issues, so their counts only show for now.
+ */
+export const PostCard = memo(function PostCard({ post, context = "feed" }: { post: FeedPostData | PostCardData; context?: Context }) {
+  const detail = context === "detail";
+  const open = detail ? undefined : () => router.push({ pathname: "/posts/[id]", params: { id: post.id } });
+
+  return (
+    <CommunityTheme
+      name={post.communityName}
+      className={cx("overflow-hidden rounded-card border", post.isPinned ? "border-tint-line bg-tint-softer" : "border-line bg-surface")}
+    >
+      {/* community colour edge */}
+      <View className="absolute inset-y-0 left-0 w-1 bg-tint opacity-80" />
+      <Pressable onPress={open} disabled={detail} className="gap-3 p-4 pl-5" accessibilityHint={detail ? undefined : "Opens the post"}>
+        <MetaRow post={post} context={context} />
+
+        {post.flair && (
+          <Chip label={post.flair.name} tone="tint" color={post.flair.colorHex} className="-mt-1" />
+        )}
+
+        {detail ? (
+          <View className="gap-3">
+            <Text accessibilityRole="header" className="font-display text-[26px] leading-8 text-fg tracking-tight">
+              {post.title}
+            </Text>
+            {post.media && <PostMediaView media={post.media} />}
+            <PostBody content={post.content} body={post.body} />
+          </View>
+        ) : (
+          <View className="gap-2.5">
+            <Text accessibilityRole="header" className="font-body-semibold text-[19px] leading-6 text-fg">
+              {post.title}
+            </Text>
+            {post.media && <PostMediaView media={post.media} />}
+            {showsBodyInCard(post) && <PostBody content={post.content} body={post.body} preview />}
+          </View>
+        )}
+
+        {post.event && (
+          <EventTicket startTime={post.event.startTime} endTime={post.event.endTime} participantCount={post.event.participantCount} />
+        )}
+
+        <ActionBar post={post} />
+      </Pressable>
+    </CommunityTheme>
+  );
+});
+
+function MetaRow({ post, context }: { post: FeedPostData | PostCardData; context: Context }) {
+  const openCommunity = () => router.push({ pathname: "/communities/[name]", params: { name: post.communityName } });
+  return (
+    <View className="flex-row items-center gap-2.5">
+      {context === "feed" ? (
+        <>
+          <Pressable onPress={openCommunity} accessibilityRole="link" accessibilityLabel={`c/${post.communityName}`}>
+            <Avatar name={post.communityName} shape="squircle" color={resolveCommunityColor(post.communityName)} />
+          </Pressable>
+          <View className="flex-1">
+            <Text onPress={openCommunity} accessibilityRole="link" numberOfLines={1} className="font-body-bold text-sm text-fg">
+              c/{post.communityName}
+            </Text>
+            <Text numberOfLines={1} className="font-body text-xs text-fg-muted">
+              u/{post.authorHandle}
+              <Text className="text-fg-subtle">{"  •  "}</Text>
+              <RelativeTime date={post.createdAt} className="font-body text-xs text-fg-muted" />
+            </Text>
+          </View>
+        </>
+      ) : (
+        <>
+          <Avatar name={post.authorHandle} />
+          <View className="flex-1">
+            <Text numberOfLines={1} className="font-body-bold text-sm text-fg">
+              u/{post.authorHandle}
+            </Text>
+            <RelativeTime date={post.createdAt} suffix numberOfLines={1} className="font-body text-xs text-fg-muted" />
+          </View>
+        </>
+      )}
+      <View className="flex-row items-center gap-1.5">
+        {post.isPinned && <Chip label="Pinned" tone="tint" icon={Pin} />}
+        {post.event && <Chip label="Event" tone="event" icon={CalendarDays} />}
+      </View>
+    </View>
+  );
+}
+
+/** Score, comments and share, like the web's action bar. Voting arrives with its own issue. */
+function ActionBar({ post }: { post: PostCardData }) {
+  const { colors } = useTheme();
+  const score = post.upvotes - post.downvotes;
+  const voted = post.myVote === 1 ? colors.up : post.myVote === -1 ? colors.down : colors["fg-muted"];
+  return (
+    <View className="-mx-1 flex-row items-center gap-2 pt-0.5">
+      <View
+        accessible
+        accessibilityLabel={`Score ${score}${post.myVote === 1 ? ", you upvoted" : post.myVote === -1 ? ", you downvoted" : ""}`}
+        className="h-10 flex-row items-center gap-1 rounded-chip bg-surface-2 px-3"
+      >
+        <ArrowBigUp size={20} color={post.myVote === 1 ? voted : colors["fg-muted"]} fill={post.myVote === 1 ? voted : "transparent"} />
+        <Text className="min-w-6 text-center font-body-semibold text-sm text-fg">{formatCount(score)}</Text>
+        <ArrowBigDown size={20} color={post.myVote === -1 ? voted : colors["fg-muted"]} fill={post.myVote === -1 ? voted : "transparent"} />
+      </View>
+      <View
+        accessible
+        accessibilityLabel={`${post.commentCount} ${post.commentCount === 1 ? "comment" : "comments"}`}
+        className="h-10 flex-row items-center gap-2 rounded-chip bg-surface-2 px-4"
+      >
+        <MessageCircle size={18} color={colors["fg-muted"]} />
+        <Text className="font-body-semibold text-sm text-fg-muted">{formatCount(post.commentCount)}</Text>
+      </View>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Share"
+        onPress={() => sharePost(post)}
+        className="ml-auto h-10 flex-row items-center gap-2 rounded-chip px-3 active:bg-surface-2"
+      >
+        <Share2 size={18} color={colors["fg-muted"]} />
+        <Text className="font-body-semibold text-sm text-fg-muted">Share</Text>
+      </Pressable>
+    </View>
+  );
+}

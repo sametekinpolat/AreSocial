@@ -1,0 +1,111 @@
+/**
+ * Display formatting shared by the web and the app: relative dates, counts,
+ * names and post links, so both say the same thing (#173).
+ */
+
+const SHORT_DATE = new Intl.DateTimeFormat("en", {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+});
+
+/** "now", "5m", "3h", "2d", or "12 Mar 2026" — compact, mobile friendly. */
+export function formatRelativeDate(input: string | Date, { suffix = true } = {}) {
+  const date = typeof input === "string" ? new Date(input) : input;
+  const diffMs = Date.now() - date.getTime();
+  const minutes = Math.floor(diffMs / 60_000);
+  const tail = suffix ? " ago" : "";
+
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes}m${tail}`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h${tail}`;
+  const days = Math.floor(hours / 24);
+  if (days < 7) return `${days}d${tail}`;
+  return SHORT_DATE.format(date);
+}
+
+/** 999 → "999", 1250 → "1.2k" */
+export function formatCount(n: number) {
+  const abs = Math.abs(n);
+  if (abs < 1000) return String(n);
+  if (abs < 1_000_000) return `${(n / 1000).toFixed(abs < 10_000 ? 1 : 0).replace(/\.0$/, "")}k`;
+  return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}m`;
+}
+
+export function initialsFrom(name: string | null | undefined) {
+  const clean = (name ?? "").replace(/^[@cu]\//, "").trim();
+  if (!clean) return "?";
+  const parts = clean.split(/[\s._-]+/).filter(Boolean);
+  const letters = parts.length > 1 ? parts[0][0] + parts[1][0] : clean.slice(0, 2);
+  return letters.toUpperCase();
+}
+
+const MONTH_YEAR = new Intl.DateTimeFormat("en", { month: "long", year: "numeric" });
+
+/** "9 Dec 2026" in the viewer's locale. */
+export function formatShortDate(input: string | Date) {
+  return SHORT_DATE.format(new Date(input));
+}
+
+/** "December 2026" in the viewer's locale. */
+export function formatMonthYear(input: string | Date) {
+  return MONTH_YEAR.format(new Date(input));
+}
+
+/**
+ * Best label for a user: username, then display name, then a stable
+ * placeholder built from the account id (`user_3f9a2c`), then `fallback`.
+ * Never derived from the email address, which is private (#161). Real
+ * generated nicknames are planned in #168.
+ */
+export function displayName(
+  user: { id?: string | null; username?: string | null; name?: string | null } | null | undefined,
+  fallback = "unknown"
+) {
+  return user?.username || user?.name || placeholderName(user?.id) || fallback;
+}
+
+/** `user_` plus the first 6 characters of the id; `null` without an id. */
+export function placeholderName(id: string | null | undefined) {
+  const prefix = id?.replace(/-/g, "").slice(0, 6);
+  return prefix ? `user_${prefix}` : null;
+}
+
+const AGE_BUCKETS = [
+  { label: "Last 24 hours", maxHours: 24 },
+  { label: "This week", maxHours: 24 * 7 },
+  { label: "This month", maxHours: 24 * 30 },
+] as const;
+
+/**
+ * Groups items into "Last 24 hours" / "This week" / "This month" / "Earlier".
+ * Uses elapsed time, not calendar days, so server and browser agree whatever
+ * their time zones. Keeps input order inside each group.
+ */
+export function groupByAge<T>(items: T[], dateOf: (item: T) => string | Date, now = Date.now()) {
+  const groups = new Map<string, T[]>();
+  for (const item of items) {
+    const d = dateOf(item);
+    const hours = (now - (typeof d === "string" ? new Date(d) : d).getTime()) / 3_600_000;
+    const label = AGE_BUCKETS.find((b) => hours < b.maxHours)?.label ?? "Earlier";
+    groups.set(label, [...(groups.get(label) ?? []), item]);
+  }
+  return [...groups].map(([label, list]) => ({ label, items: list }));
+}
+
+/** A URL-safe slug for post links: "Hello, world!" → "hello_world". */
+export function slugify(text: string): string {
+  const slug = text
+    .toLowerCase()
+    .trim()
+    .replace(/[^\w\s]/g, "")
+    .replace(/\s+/g, "_")
+    .replace(/^_+|_+$/g, "");
+  return slug || "post";
+}
+
+/** Canonical URL of a post: /communities/[name]/comments/[id]/[slug]. */
+export function postPath(communityName: string, postId: string, title: string): string {
+  return `/communities/${communityName}/comments/${postId}/${slugify(title)}`;
+}
