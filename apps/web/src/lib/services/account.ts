@@ -3,14 +3,14 @@ import { prisma } from "@/lib/prisma";
 import { generateVerificationToken } from "@/lib/tokens";
 import { sendVerificationEmail } from "@/lib/mail";
 import { ChooseUsernameSchema, OnboardingSchema, RegisterSchema, SetPasswordSchema } from "@aresocial/shared/validations/auth";
-import { isUniqueViolation } from "@/lib/services/result";
+import { fail, invalid, isUniqueViolation, ok, type ServiceResult } from "@/lib/services/result";
 import { checkRateLimit, emailRateLimit, registerRateLimit } from "@/lib/rate-limit";
 import { passwordStrengthError } from "@/lib/password-strength";
 
 /**
  * Account lifecycle outside of sign-in itself (sign-in is NextAuth's job).
- * These return the exact shapes the auth forms read, extra fields included.
- * Rate limits are keyed by the caller's IP, which the transport supplies.
+ * They return `ServiceResult`; the web's auth actions turn that into the
+ * shapes the forms read, and `/api/v1` routes into JSON. Rate limits are keyed by the caller's IP, which the transport supplies.
  */
 
 export const BCRYPT_ROUNDS = 12;
@@ -35,17 +35,23 @@ async function sendFreshVerificationEmail(email: string) {
   await sendVerificationEmail(token.identifier, token.token);
 }
 
-export async function registerUser(input: Record<string, unknown>, ip: string) {
+/** Where a verification email went, and whether sending it worked. */
+export type VerificationSent = { email: string; emailSent: boolean };
+
+/**
+ * Creates a password account and emails a verification link. No session or
+ * tokens: the user verifies, then signs in. If the email fails, the account
+ * still exists and `emailSent` is false, so the client can offer a resend.
+ */
+export async function registerUser(input: Record<string, unknown>, ip: string): Promise<ServiceResult<VerificationSent>> {
   const { success: allowed } = await checkRateLimit(registerRateLimit, ip);
-  if (!allowed) return { error: "Too many registrations from this IP. Please try again later." };
+  if (!allowed) return fail("RATE_LIMITED", "Too many registrations from this IP. Please try again later.");
 
   const validated = RegisterSchema.safeParse(input);
-  if (!validated.success) {
-    return { error: "Validation failed: " + validated.error.issues[0].message };
-  }
+  if (!validated.success) return invalid(validated.error, "Check the details you entered.", "Validation failed: ");
   const { email, username, password } = validated.data;
   const weak = passwordStrengthError(password, [username, email]);
-  if (weak) return { error: weak };
+  if (weak) return fail("INVALID", weak);
 
   try {
     const existingUser = await prisma.user.findFirst({
@@ -53,9 +59,9 @@ export async function registerUser(input: Record<string, unknown>, ip: string) {
       select: { email: true, username: true },
     });
     if (existingUser) {
-      if (existingUser.email === email) return { error: "Email already in use" };
-      if (sameUsername(existingUser.username, username)) return { error: "Username already taken" };
-      return { error: "User already exists" };
+      if (existingUser.email === email) return fail("CONFLICT", "Email already in use");
+      if (sameUsername(existingUser.username, username)) return fail("CONFLICT", "Username already taken");
+      return fail("CONFLICT", "User already exists");
     }
 
     const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
@@ -67,20 +73,18 @@ export async function registerUser(input: Record<string, unknown>, ip: string) {
 
     try {
       await sendFreshVerificationEmail(userEmail);
-      return { success: true, emailSent: true, email: userEmail };
+      return ok("Account created. Check your email to verify it.", { email: userEmail, emailSent: true });
     } catch {
-      return {
-        error:
-          "Account created but failed to send verification email. Please try logging in and requesting a new one.",
-        emailSent: false,
-        email: userEmail,
-      };
+      return ok(
+        "Account created but failed to send verification email. Please try logging in and requesting a new one.",
+        { email: userEmail, emailSent: false }
+      );
     }
   } catch (error) {
     // Two sign-ups racing for the same name: the unique index decides.
-    if (isUniqueViolation(error)) return { error: "Username or email already taken" };
+    if (isUniqueViolation(error)) return fail("CONFLICT", "Username or email already taken");
     console.error("Registration error:", error);
-    return { error: "An error occurred during registration" };
+    return fail("INTERNAL", "An error occurred during registration");
   }
 }
 
@@ -89,21 +93,23 @@ export async function registerUser(input: Record<string, unknown>, ip: string) {
  * then asks for email verification again. `userId` must come from the
  * caller's session, never from the request body.
  */
-export async function completeOnboarding(userId: string, input: Record<string, unknown>, ip: string) {
+export async function completeOnboarding(
+  userId: string,
+  input: Record<string, unknown>,
+  ip: string
+): Promise<ServiceResult<VerificationSent>> {
   const { success: allowed } = await checkRateLimit(registerRateLimit, ip);
-  if (!allowed) return { error: "Too many requests. Please try again later." };
+  if (!allowed) return fail("RATE_LIMITED", "Too many requests. Please try again later.");
 
   const validated = OnboardingSchema.safeParse(input);
-  if (!validated.success) {
-    return { error: "Validation failed: " + validated.error.issues[0].message };
-  }
+  if (!validated.success) return invalid(validated.error, "Check the details you entered.", "Validation failed: ");
   const { email, username } = validated.data;
 
   // Onboarding gives a username once. Without this, any signed-in account
   // could rename itself here, though usernames can't be changed (#140).
   const self = await prisma.user.findUnique({ where: { id: userId }, select: { username: true } });
-  if (!self) return { error: "Not authenticated." };
-  if (self.username) return { error: "Your account already has a username." };
+  if (!self) return fail("FORBIDDEN", "Not authenticated.");
+  if (self.username) return fail("FORBIDDEN", "Your account already has a username.");
 
   try {
     const existingUser = await prisma.user.findFirst({
@@ -111,8 +117,8 @@ export async function completeOnboarding(userId: string, input: Record<string, u
       select: { email: true, username: true },
     });
     if (existingUser) {
-      if (existingUser.email === email) return { error: "Email already in use" };
-      if (sameUsername(existingUser.username, username)) return { error: "Username already taken" };
+      if (existingUser.email === email) return fail("CONFLICT", "Email already in use");
+      if (sameUsername(existingUser.username, username)) return fail("CONFLICT", "Username already taken");
     }
 
     await prisma.user.update({
@@ -122,70 +128,76 @@ export async function completeOnboarding(userId: string, input: Record<string, u
 
     try {
       await sendFreshVerificationEmail(email);
-      return { success: true, email };
+      return ok("Check your email to verify it.", { email, emailSent: true });
     } catch {
-      return {
-        error:
-          "Onboarding successful but failed to send verification email. Please try logging in and requesting a new one.",
-        email,
-      };
+      return ok(
+        "Onboarding successful but failed to send verification email. Please try logging in and requesting a new one.",
+        { email, emailSent: false }
+      );
     }
   } catch (err) {
-    if (isUniqueViolation(err)) return { error: "Username or email already taken" };
+    if (isUniqueViolation(err)) return fail("CONFLICT", "Username or email already taken");
     console.error("Onboarding error:", err);
-    return { error: "Something went wrong during onboarding." };
+    return fail("INTERNAL", "Something went wrong during onboarding.");
   }
 }
 
-export async function resendVerificationEmail(email: string, ip: string) {
+const RESEND_MESSAGE = "If that account still needs verifying, a new link is on its way.";
+
+/**
+ * Sends a fresh verification link. The answer is the same whether the
+ * address is unknown, already verified or waiting, and the email is sent in
+ * the background, so neither the reply nor its timing reveals accounts.
+ */
+export async function resendVerificationEmail(email: string, ip: string): Promise<ServiceResult> {
   const { success: allowed } = await checkRateLimit(emailRateLimit, ip);
-  if (!allowed) return { error: "Too many emails sent. Please wait before trying again." };
-  if (!email) return { error: "No email provided." };
+  if (!allowed) return fail("RATE_LIMITED", "Too many emails sent. Please wait before trying again.");
+  if (!email || typeof email !== "string") return fail("INVALID", "No email provided.");
 
-  try {
-    const existingUser = await prisma.user.findFirst({ where: { email }, select: { emailVerified: true } });
-    if (!existingUser) return { error: "User not found." };
-    if (existingUser.emailVerified) return { error: "Email is already verified." };
-
-    await sendFreshVerificationEmail(email);
-    return { success: true };
-  } catch (err) {
-    console.error("Resend error:", err);
-    return { error: "Failed to send the verification email. Please try again or check SMTP config." };
+  const existingUser = await prisma.user.findFirst({ where: { email }, select: { emailVerified: true } });
+  if (existingUser && !existingUser.emailVerified) {
+    void sendFreshVerificationEmail(email).catch((err) => console.error("Resend error:", err));
   }
+  return ok(RESEND_MESSAGE);
 }
 
 /** Sets the first real password on an account created with a temporary one. */
-export async function setInitialPassword(userId: string, input: { password: unknown; confirm: unknown }) {
+export async function setInitialPassword(
+  userId: string,
+  input: { password: unknown; confirm: unknown }
+): Promise<ServiceResult> {
   const user = await prisma.user.findUnique({
     where: { id: userId },
     select: { mustSetPassword: true, username: true, email: true, name: true },
   });
-  if (!user?.mustSetPassword) return { error: "Not allowed." };
+  if (!user?.mustSetPassword) return fail("FORBIDDEN", "Not allowed.");
 
   const validated = SetPasswordSchema.safeParse(input);
-  if (!validated.success) return { error: validated.error.issues[0].message };
+  if (!validated.success) return invalid(validated.error, "Check your new password.");
   const weak = passwordStrengthError(validated.data.password, [user.username, user.email, user.name]);
-  if (weak) return { error: weak };
+  if (weak) return fail("INVALID", weak);
 
   const passwordHash = await bcrypt.hash(validated.data.password, BCRYPT_ROUNDS);
   await prisma.user.update({
     where: { id: userId },
     data: { passwordHash, mustSetPassword: false },
   });
-  return { success: true };
+  return ok("Password saved.");
 }
 
 /**
  * Replaces a username that broke the rules added in #140. Only accounts the
  * migration flagged may call this; everyone else's username can't change.
  */
-export async function chooseUsername(userId: string, input: { username: unknown }) {
+export async function chooseUsername(
+  userId: string,
+  input: { username: unknown }
+): Promise<ServiceResult<{ username: string }>> {
   const user = await prisma.user.findUnique({ where: { id: userId }, select: { mustChooseUsername: true } });
-  if (!user?.mustChooseUsername) return { error: "Not allowed." };
+  if (!user?.mustChooseUsername) return fail("FORBIDDEN", "Not allowed.");
 
   const validated = ChooseUsernameSchema.safeParse(input);
-  if (!validated.success) return { error: validated.error.issues[0].message };
+  if (!validated.success) return invalid(validated.error, "Choose a valid username.");
   const { username } = validated.data;
 
   try {
@@ -193,9 +205,9 @@ export async function chooseUsername(userId: string, input: { username: unknown 
       where: { id: userId },
       data: { username, mustChooseUsername: false },
     });
-    return { success: true, username };
+    return ok("Username saved.", { username });
   } catch (error) {
-    if (isUniqueViolation(error)) return { error: "That username is taken." };
+    if (isUniqueViolation(error)) return fail("CONFLICT", "That username is taken.");
     throw error;
   }
 }

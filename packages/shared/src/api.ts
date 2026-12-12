@@ -9,8 +9,6 @@ export type ApiErrorCode =
   | ServiceErrorCode
   /** 401: missing, invalid or expired credentials or token. */
   | "UNAUTHORIZED"
-  /** 429 */
-  | "RATE_LIMITED"
   /** 403: the password was right, but the email isn't verified yet. */
   | "EMAIL_NOT_VERIFIED"
   /** 403: finish onboarding (password, username) before anything else. */
@@ -106,3 +104,23 @@ export type CommunityResponse = {
     hasModerationAccess: boolean;
   };
 };
+
+/* ── Sign-up and onboarding (#170) ────────────────────────────────────── */
+
+/** Answers that only carry text to show, such as "check your email". */
+export type MessageResponse = { message: string };
+
+/**
+ * `POST /api/v1/auth/register` and `POST /api/v1/me/onboarding`: a
+ * verification link went to `email`. No tokens: verify, then sign in. When
+ * `emailSent` is false the account exists but the email failed; offer a resend.
+ */
+export type VerificationSentResponse = { email: string; emailSent: boolean };
+
+/** `GET /api/v1/auth/username-available?username=` */
+export type UsernameAvailability =
+  | { status: "available" | "taken"; username: string }
+  | { status: "invalid"; message: string };
+
+/** `POST /api/v1/me/password` and `/me/username`: what onboarding still needs. */
+export type OnboardingResponse = { onboarding: Onboarding };

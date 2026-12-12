@@ -11,6 +11,7 @@ export type ServiceErrorCode =
   | "FORBIDDEN" // 403 — signed in, but not allowed
   | "NOT_FOUND" // 404
   | "CONFLICT" // 409 — duplicate, already done, wrong state
+  | "RATE_LIMITED" // 429 — too many attempts; try again later
   | "INTERNAL"; // 500 — unexpected failure (already logged)
 
 export type ServiceOk<T> = { ok: true; message: string; data: T };

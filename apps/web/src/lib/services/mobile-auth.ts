@@ -306,6 +306,18 @@ export async function revokeMobileSession(userId: string, sessionId: unknown): P
   return count > 0 ? ok("Device signed out.") : fail("NOT_FOUND", "That device isn't signed in.");
 }
 
+/**
+ * Ends one session as if its device signed out (`LOGOUT`). Used after
+ * onboarding changes the email: like the web, the account must verify it and
+ * sign in again (#170).
+ */
+export async function signOutMobileSession(userId: string, sessionId: string): Promise<void> {
+  await prisma.mobileSession.updateMany({
+    where: { id: sessionId, userId, revokedAt: null },
+    data: { revokedAt: new Date(), revokedReason: "LOGOUT" },
+  });
+}
+
 export async function revokeAllMobileSessions(userId: string): Promise<ServiceResult> {
   const { count } = await endAllMobileSessions(userId, "REVOKED");
   return ok(count === 1 ? "1 device signed out." : `${count} devices signed out.`);

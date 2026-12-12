@@ -368,7 +368,7 @@ async function countAll(ctx: Context): Promise<SearchCounts> {
  */
 export async function search(params: SearchParams, viewer: SearchViewer): Promise<ServiceResult<SearchResults>> {
   const { success: allowed } = await checkRateLimit(searchRateLimit, viewer.viewerId ?? viewer.ip);
-  if (!allowed) return fail("CONFLICT", "You're searching very fast. Please wait a moment and try again.");
+  if (!allowed) return fail("RATE_LIMITED", "You're searching very fast. Please wait a moment and try again.");
 
   const { ctx, community } = await buildContext(params, viewer.viewerId);
   const base = { query: params.q, sort: params.sort, page: params.page, community: community && { name: community.name } };
@@ -415,7 +415,7 @@ export async function searchSuggestions(
   viewer: SearchViewer
 ): Promise<ServiceResult<SearchSuggestions>> {
   const { success: allowed } = await checkRateLimit(searchSuggestRateLimit, viewer.viewerId ?? viewer.ip);
-  if (!allowed) return fail("CONFLICT", "You're searching very fast. Please wait a moment and try again.");
+  if (!allowed) return fail("RATE_LIMITED", "You're searching very fast. Please wait a moment and try again.");
 
   const { ctx } = await buildContext(params, viewer.viewerId);
   if (!ctx) return ok("", NO_SUGGESTIONS);

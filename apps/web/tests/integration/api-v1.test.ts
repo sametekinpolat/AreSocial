@@ -1,5 +1,3 @@
-import bcrypt from "bcryptjs";
-import Redis from "ioredis";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
@@ -17,56 +15,13 @@ import { POST as loginRoute } from "@/app/api/v1/auth/login/route";
 import { POST as logoutRoute } from "@/app/api/v1/auth/logout/route";
 import type { ApiError, CommunityResponse, MeResponse, MobileLoginResponse, Page } from "@aresocial/shared/api";
 import type { FeedPostData } from "@aresocial/shared/posts";
-import { expectOk, join, makeCommunity, makeModerator, makeUser } from "./factories";
+import { expectOk, join, makeCommunity, makeModerator } from "./factories";
+import { PASSWORD, ctx, errorCode, freshIp, json, makeAppUser, redisAvailable, request, tokenFor, type Call } from "./api-helpers";
 
 /**
  * The HTTP API (#161): the withApi wrapper, cursor pagination and the first
  * read endpoints, called the way Next.js calls route handlers.
  */
-
-const PASSWORD = "api-Password-for-tests-1";
-
-/** A fresh IP per request, so the general per-IP limit only matters where a test wants it. */
-const freshIp = () => `10.161.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250) + 1}`;
-
-type Call = { token?: string; query?: Record<string, string>; params?: Record<string, string>; ip?: string };
-
-function request(path: string, { token, query, ip }: Call = {}, init: RequestInit = {}) {
-  const url = new URL(`http://localhost${path}`);
-  for (const [k, v] of Object.entries(query ?? {})) url.searchParams.set(k, v);
-  const headers = new Headers(init.headers);
-  headers.set("x-forwarded-for", ip ?? freshIp());
-  if (token) headers.set("authorization", `Bearer ${token}`);
-  return new Request(url, { ...init, headers });
-}
-
-const ctx = (params: Record<string, string> = {}) => ({ params: Promise.resolve(params) });
-
-async function json<T>(response: Response, status: number): Promise<T> {
-  const body = response.status === 204 ? null : await response.json();
-  expect(response.status, JSON.stringify(body)).toBe(status);
-  expect(response.headers.get("cache-control")).toBe("no-store");
-  return body as T;
-}
-
-async function errorCode(response: Response, status: number) {
-  return (await json<ApiError>(response, status)).error.code;
-}
-
-/** Signs a user in through the login route and returns the access token. */
-async function tokenFor(user: { email: string | null }) {
-  const response = await loginRoute(
-    request("/api/v1/auth/login", {}, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ identifier: user.email, password: PASSWORD, deviceName: "Test phone", platform: "ios" }),
-    })
-  );
-  return (await json<MobileLoginResponse>(response, 200)).accessToken;
-}
-
-const makeAppUser = async (overrides: Parameters<typeof makeUser>[0] = {}) =>
-  makeUser({ ...overrides, passwordHash: await bcrypt.hash(PASSWORD, 4) });
 
 /** Visible posts straight in the database, oldest first, a second apart. */
 async function makePosts(author: { id: string }, community: { id: string }, count: number, start = Date.now() - 86_400_000) {
@@ -424,19 +379,6 @@ describe("GET /api/v1/communities/{name}/posts", () => {
 });
 
 /* ── General rate limit (Redis) ──────────────────────────────────────────── */
-
-async function redisAvailable() {
-  const redis = new Redis(process.env.REDIS_URL!, { lazyConnect: true, maxRetriesPerRequest: 1, enableOfflineQueue: false });
-  try {
-    await redis.connect();
-    await redis.ping();
-    return true;
-  } catch {
-    return false;
-  } finally {
-    redis.disconnect();
-  }
-}
 
 const hasRedis = await redisAvailable();
 if (!hasRedis && process.env.REQUIRE_REDIS) throw new Error("REQUIRE_REDIS is set but Redis is unreachable.");

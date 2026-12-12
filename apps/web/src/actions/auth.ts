@@ -12,7 +12,9 @@ import {
   resendVerificationEmail,
   setInitialPassword,
 } from "@/lib/services/account";
+import type { VerificationSent } from "@/lib/services/account";
 import { requestPasswordReset, resetPassword } from "@/lib/services/password-reset";
+import type { ServiceResult } from "@/lib/services/result";
 import { checkUsername } from "@/lib/services/users";
 import { getRequestIp } from "@/lib/request-ip";
 
@@ -90,12 +92,26 @@ export async function checkUsernameAvailability(username: string) {
   return checkUsername(username);
 }
 
+/**
+ * The shape the auth forms read: `error` to show, plus any data. When an
+ * account was created but its email failed, `email` and `error` are both set.
+ */
+type FormResult<T> = { success?: true; error?: string } & Partial<T>;
+
+/** Verification results: a created account whose email failed still has an `error` to show. */
+function toVerificationForm(result: ServiceResult<VerificationSent>): FormResult<VerificationSent> {
+  if (!result.ok) return { error: result.error };
+  const { email, emailSent } = result.data;
+  return emailSent ? { success: true, email, emailSent } : { error: result.message, email, emailSent };
+}
+
 export async function resendVerificationEmailAction(email: string) {
-  return resendVerificationEmail(email, await getIp());
+  const result = await resendVerificationEmail(email, await getIp());
+  return result.ok ? { success: true as const } : { error: result.error };
 }
 
 export async function registerAction(formData: FormData) {
-  return registerUser(Object.fromEntries(formData.entries()), await getIp());
+  return toVerificationForm(await registerUser(Object.fromEntries(formData.entries()), await getIp()));
 }
 
 export async function completeOnboardingAction(formData: FormData) {
@@ -103,24 +119,26 @@ export async function completeOnboardingAction(formData: FormData) {
   const session = await auth();
   if (!session?.user?.id) return { error: "Not authenticated." };
 
-  return completeOnboarding(session.user.id, Object.fromEntries(formData.entries()), await getIp());
+  return toVerificationForm(await completeOnboarding(session.user.id, Object.fromEntries(formData.entries()), await getIp()));
 }
 
 export async function chooseUsernameAction(formData: FormData) {
   const session = await auth();
   if (!session?.user?.id) return { error: "Not authenticated." };
 
-  return chooseUsername(session.user.id, { username: formData.get("username") });
+  const result = await chooseUsername(session.user.id, { username: formData.get("username") });
+  return result.ok ? { success: true as const, username: result.data.username } : { error: result.error };
 }
 
 export async function setPasswordAction(formData: FormData) {
   const session = await auth();
   if (!session?.user?.id) return { error: "Not authenticated." };
 
-  return setInitialPassword(session.user.id, {
+  const result = await setInitialPassword(session.user.id, {
     password: formData.get("password"),
     confirm: formData.get("confirm"),
   });
+  return result.ok ? { success: true as const } : { error: result.error };
 }
 
 export async function requestPasswordResetAction(formData: FormData) {

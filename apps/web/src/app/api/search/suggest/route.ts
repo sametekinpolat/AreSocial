@@ -12,7 +12,8 @@ const STATUS: Record<ServiceErrorCode, number> = {
   INVALID: 400,
   FORBIDDEN: 403,
   NOT_FOUND: 404,
-  CONFLICT: 429, // the service's only conflict here is its rate limit
+  CONFLICT: 409,
+  RATE_LIMITED: 429,
   INTERNAL: 500,
 };
 
@@ -35,7 +36,7 @@ export async function GET(request: NextRequest) {
       ip: await getRequestIp(),
     });
     if (!result.ok) {
-      const headers = result.code === "CONFLICT" ? { ...PRIVATE, "Retry-After": "60" } : PRIVATE;
+      const headers = result.code === "RATE_LIMITED" ? { ...PRIVATE, "Retry-After": "60" } : PRIVATE;
       return Response.json({ error: result.error }, { status: STATUS[result.code], headers });
     }
     return Response.json(result.data, { headers: PRIVATE });

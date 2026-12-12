@@ -24,7 +24,7 @@ export async function requestLinkPreview(userId: string, rawUrl: unknown): Promi
   const url = normalizeLinkUrl(rawUrl);
   if (!url) return fail("INVALID", "Enter a valid http(s) link.");
   const limit = await checkRateLimit(linkPreviewRateLimit, userId);
-  if (!limit.success) return fail("CONFLICT", "Too many link previews. Try again in a few minutes.");
+  if (!limit.success) return fail("RATE_LIMITED", "Too many link previews. Try again in a few minutes.");
   return ok("Preview requested.", toLinkPreviewState(await ensureLinkPreview(url)));
 }
 

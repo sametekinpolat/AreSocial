@@ -91,7 +91,7 @@ export async function createUpload(userId: string, input: unknown): Promise<Serv
   }
 
   const { success } = await checkRateLimit(uploadRateLimit, userId);
-  if (!success) return fail("CONFLICT", "You're uploading too fast. Please wait a few minutes.");
+  if (!success) return fail("RATE_LIMITED", "You're uploading too fast. Please wait a few minutes.");
 
   const inFlight = await prisma.media.count({ where: { userId, status: { in: IN_FLIGHT } } });
   if (inFlight >= MAX_IN_FLIGHT_UPLOADS) {

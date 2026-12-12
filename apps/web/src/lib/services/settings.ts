@@ -130,7 +130,7 @@ export async function requestEmailChange(userId: string, input: { email: unknown
   if (taken) return fail("CONFLICT", "That email is already in use.");
 
   const { success: allowed } = await checkRateLimit(emailRateLimit, `email-change:${userId}`);
-  if (!allowed) return fail("CONFLICT", "We just sent a link. Please wait a few minutes before trying again.");
+  if (!allowed) return fail("RATE_LIMITED", "We just sent a link. Please wait a few minutes before trying again.");
 
   return guard("requestEmailChange", "Couldn't send the confirmation email. Please try again.", async () => {
     const token = crypto.randomUUID();
@@ -206,7 +206,7 @@ export async function changePassword(
 
   // Same budget as sign-in, so this can't be used to guess the current password.
   const { success: allowed } = await checkRateLimit(loginRateLimit, `password-change:${userId}`);
-  if (!allowed) return fail("CONFLICT", "Too many attempts. Please wait a minute and try again.");
+  if (!allowed) return fail("RATE_LIMITED", "Too many attempts. Please wait a minute and try again.");
 
   const matches = await bcrypt.compare(parsed.data.currentPassword, user.passwordHash);
   if (!matches) return fail("INVALID", "Your current password is incorrect.");
