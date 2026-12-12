@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { EditorContent, useEditor, useEditorState, type Editor } from "@tiptap/react";
 import {
   Bold,
@@ -38,6 +38,28 @@ import { cn } from "@/lib/utils";
 
 type Field = "title" | "body";
 
+/**
+ * Reads the editor directly. A composer submits what this returns rather than
+ * the draft it got through `onChange`: that copy arrives a render later, so a
+ * Post pressed before React catches up would send a stale body (#141).
+ */
+export type PostEditorHandle = {
+  readDraft: () => { draft: PostDraft; error: string | null };
+};
+
+type BodyRead = { content: RichTextDoc | null; length: number; error: null } | { error: string };
+
+/** The body as the server will see it: sanitized, with its plain-text length. */
+function readBody(editor: Editor): BodyRead {
+  // Same checks as the server, so limits show up while typing.
+  try {
+    const content = sanitizeRichText(editor.getJSON());
+    return { content, length: toPlainText(content).length, error: null };
+  } catch (error) {
+    return { error: error instanceof RichTextError ? error.message : "Post content is not valid." };
+  }
+}
+
 export type PostEditorProps = {
   /** Starting values; change `key` on the editor to start over. */
   initial?: Partial<Pick<PostDraft, "title" | "content" | "media">>;
@@ -58,6 +80,8 @@ export type PostEditorProps = {
   /** Rendered above the title (e.g. the community picker in the sheet). */
   header?: React.ReactNode;
   titleRef?: React.Ref<HTMLInputElement>;
+  /** Lets the parent read the draft straight from the editor when it submits. */
+  handleRef?: React.Ref<PostEditorHandle>;
   className?: string;
 };
 
@@ -85,10 +109,13 @@ export function PostEditor({
   bodyPlaceholder = "Body text (optional)",
   header,
   titleRef,
+  handleRef,
   className,
 }: PostEditorProps) {
   const id = useId();
   const [title, setTitle] = useState(initial?.title ?? "");
+  // Updated in the change handler itself, so readDraft never sees an old title.
+  const latestTitle = useRef(title);
   const [body, setBody] = useState<{ content: RichTextDoc | null; length: number }>(() => ({
     content: initial?.content ?? null,
     length: toPlainText(initial?.content).length,
@@ -134,16 +161,26 @@ export function PostEditor({
     },
     onFocus: () => setFocused("body"),
     onUpdate: ({ editor }) => {
-      // Same checks as the server, so limits show up while typing.
-      try {
-        const content = sanitizeRichText(editor.getJSON());
-        setBody({ content, length: toPlainText(content).length });
-        setBodyError(null);
-      } catch (error) {
-        setBodyError(error instanceof RichTextError ? error.message : "Post content is not valid.");
-      }
+      const read = readBody(editor);
+      if (read.error === null) setBody({ content: read.content, length: read.length });
+      setBodyError(read.error);
     },
   });
+
+  useImperativeHandle(handleRef, () => ({
+    readDraft() {
+      // Before the editor exists (it renders after mount) the state is all there is.
+      const read: BodyRead =
+        editor && !editor.isDestroyed
+          ? readBody(editor)
+          : bodyError !== null
+            ? { error: bodyError }
+            : { ...body, error: null };
+      const base = { title: latestTitle.current, media: mediaRef.current };
+      if (read.error !== null) return { draft: { ...base, content: null, bodyLength: 0 }, error: read.error };
+      return { draft: { ...base, content: read.content, bodyLength: read.length }, error: null };
+    },
+  }));
 
   useEffect(() => {
     editor?.setEditable(!disabled);
@@ -341,7 +378,10 @@ export function PostEditor({
         ref={titleRef}
         id={`${id}-title`}
         value={title}
-        onChange={(e) => setTitle(e.target.value)}
+        onChange={(e) => {
+          latestTitle.current = e.target.value;
+          setTitle(e.target.value);
+        }}
         onFocus={() => setFocused("title")}
         onKeyDown={(e) => {
           if (e.key === "Enter") {

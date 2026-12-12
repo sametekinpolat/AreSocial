@@ -11,6 +11,12 @@ export const POST_LIMITS = {
   bodyMax: 2000,
 } as const;
 
+/**
+ * The client said its body had text, but no text arrived. Refused rather than
+ * saved as a title-only post, so nothing the author wrote is lost (#141).
+ */
+export const BODY_LOST_MESSAGE = "The text of your post didn't come through. Please try posting again.";
+
 export const COMMENT_LIMITS = {
   bodyMax: 10000,
 } as const;
@@ -41,10 +47,12 @@ const TitleSchema = z
 const BodyFields = {
   content: z.unknown().optional(),
   body: z.unknown().optional(),
+  /** Plain-text length the editor showed; checked against what arrived. */
+  bodyLength: z.coerce.number().int().min(0).optional(),
 };
 
 function toBody(
-  input: { content?: unknown; body?: unknown },
+  input: { content?: unknown; body?: unknown; bodyLength?: number },
   ctx: z.RefinementCtx
 ): { content: RichTextDoc | null; body: string } {
   let content: RichTextDoc | null = null;
@@ -69,6 +77,9 @@ function toBody(
     // Report it on the field the client actually sent.
     const field = rawContent !== null && rawContent !== undefined ? "content" : "body";
     ctx.addIssue({ code: "custom", path: [field], message: "Post content is too long." });
+  }
+  if ((input.bodyLength ?? 0) > 0 && body.length === 0) {
+    ctx.addIssue({ code: "custom", path: ["content"], message: BODY_LOST_MESSAGE });
   }
   return { content, body };
 }

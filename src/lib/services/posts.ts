@@ -114,6 +114,8 @@ export type CreatePostInput = {
   title: unknown;
   content?: unknown;
   body?: unknown;
+  /** The body's plain-text length on the client; see BODY_LOST_MESSAGE. */
+  bodyLength?: unknown;
   media?: unknown;
   communityId?: unknown;
 };
@@ -236,7 +238,7 @@ async function linkPreviewIdFor(media: PostMediaInput | null | undefined): Promi
 export async function updatePost(
   userId: string,
   postId: string,
-  input: { title: unknown; content?: unknown; body?: unknown; media?: unknown }
+  input: { title: unknown; content?: unknown; body?: unknown; bodyLength?: unknown; media?: unknown }
 ): Promise<ServiceResult> {
   // Same order as before: a missing id wins over invalid fields.
   if (!postId) return fail("NOT_FOUND", "Post could not be found.");
