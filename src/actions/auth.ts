@@ -5,6 +5,7 @@ import { AuthError } from "next-auth";
 import { LoginSchema } from "@/lib/validations/auth";
 import { checkRateLimit, loginRateLimit } from "@/lib/rate-limit";
 import {
+  chooseUsername,
   completeOnboarding,
   findLoginAccount,
   registerUser,
@@ -12,7 +13,7 @@ import {
   setInitialPassword,
 } from "@/lib/services/account";
 import { requestPasswordReset, resetPassword } from "@/lib/services/password-reset";
-import { isUsernameAvailable } from "@/lib/services/users";
+import { checkUsername } from "@/lib/services/users";
 import { getRequestIp } from "@/lib/request-ip";
 
 const getIp = getRequestIp;
@@ -83,7 +84,7 @@ export async function logoutAction() {
 }
 
 export async function checkUsernameAvailability(username: string) {
-  return isUsernameAvailable(username);
+  return checkUsername(username);
 }
 
 export async function resendVerificationEmailAction(email: string) {
@@ -100,6 +101,13 @@ export async function completeOnboardingAction(formData: FormData) {
   if (!session?.user?.id) return { error: "Not authenticated." };
 
   return completeOnboarding(session.user.id, Object.fromEntries(formData.entries()), await getIp());
+}
+
+export async function chooseUsernameAction(formData: FormData) {
+  const session = await auth();
+  if (!session?.user?.id) return { error: "Not authenticated." };
+
+  return chooseUsername(session.user.id, { username: formData.get("username") });
 }
 
 export async function setPasswordAction(formData: FormData) {

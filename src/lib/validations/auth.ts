@@ -4,6 +4,8 @@ import { z } from "zod";
 export const AUTH_LIMITS = {
   usernameMin: 2,
   usernameMax: 30,
+  /** Lowercase letters, numbers and underscores; capitals are lowercased first. */
+  usernamePattern: /^[a-z0-9_]+$/,
   passwordMin: 8,
   /** Accounts created with a temporary password must pick a longer one. */
   provisionedPasswordMin: 12,
@@ -31,14 +33,59 @@ export const passwordSchema = (min: number) =>
     .min(min, { message: `Password must be at least ${min} characters long` })
     .max(AUTH_LIMITS.passwordMax, { message: "Password is too long" });
 
-const usernameSchema = z
+/**
+ * Names nobody may sign up with, so no one can pose as the team. Compared
+ * after lowercasing. Existing accounts that already hold one keep it.
+ */
+export const RESERVED_USERNAMES: ReadonlySet<string> = new Set([
+  "admin",
+  "administrator",
+  "aresocial",
+  "mod",
+  "mods",
+  "moderator",
+  "moderators",
+  "staff",
+  "support",
+  "help",
+  "team",
+  "official",
+  "system",
+  "root",
+  "security",
+  "abuse",
+  "legal",
+  "privacy",
+  "null",
+  "undefined",
+  "deleted",
+  "anonymous",
+  "me",
+  "settings",
+]);
+
+/** How a username is stored and compared: trimmed and lowercase. */
+export const normalizeUsername = (value: string) => value.trim().toLowerCase();
+
+/**
+ * The one username rule (#140), shared by sign-up, onboarding, choosing a
+ * new username and the availability check. Capitals are lowercased rather
+ * than refused.
+ */
+export const usernameSchema = z
   .string()
-  .trim()
-  .min(AUTH_LIMITS.usernameMin, { message: `Username must be at least ${AUTH_LIMITS.usernameMin} characters long` })
-  .max(AUTH_LIMITS.usernameMax, { message: `Username cannot exceed ${AUTH_LIMITS.usernameMax} characters` });
+  .transform(normalizeUsername)
+  .pipe(
+    z
+      .string()
+      .min(AUTH_LIMITS.usernameMin, { message: `Username must be at least ${AUTH_LIMITS.usernameMin} characters long` })
+      .max(AUTH_LIMITS.usernameMax, { message: `Username cannot exceed ${AUTH_LIMITS.usernameMax} characters` })
+      .regex(AUTH_LIMITS.usernamePattern, { message: "Use only letters, numbers and underscores" })
+      .refine((name) => !RESERVED_USERNAMES.has(name), { message: "That username is reserved" }),
+  );
 
 export const LoginSchema = z.object({
-  identifier: z.string().min(1, { message: "Email or username is required" }),
+  identifier: z.string().trim().min(1, { message: "Email or username is required" }),
   password: z.string().min(1, { message: "Password is required" }),
 });
 
@@ -58,6 +105,8 @@ export const OnboardingSchema = z.object({
   email: z.string().email({ message: "Invalid email structure" }),
   username: usernameSchema,
 });
+
+export const ChooseUsernameSchema = z.object({ username: usernameSchema });
 
 export const SetPasswordSchema = z
   .object({

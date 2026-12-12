@@ -1,5 +1,5 @@
 import { expect, logIn, test } from "./fixtures";
-import { E2E_PASSWORD, PROVISIONED, USERS } from "./data";
+import { E2E_PASSWORD, PROVISIONED, RENAME_REQUIRED, USERS } from "./data";
 import { verificationTokenFor } from "./db";
 
 test.describe("authentication", () => {
@@ -33,6 +33,51 @@ test.describe("authentication", () => {
 
     await expect(page).toHaveURL(/\/$/);
     await expect(page.getByRole("main").getByText(`Hey ${PROVISIONED.username}`)).toBeVisible();
+  });
+
+  test("signs in by username whatever its case (#140)", async ({ page }) => {
+    await logIn(page, USERS.member.username.toUpperCase());
+    await expect(page.getByRole("main").getByText(`Hey ${USERS.member.username}`)).toBeVisible();
+  });
+
+  test("refuses a username that breaks the rules and never calls it available (#140)", async ({ page }) => {
+    await page.goto("/register");
+    const username = page.getByLabel("Username");
+
+    // Capitals are lowercased as they are typed.
+    await username.fill("Explorer One!");
+    await expect(username).toHaveValue("explorer one!");
+    await expect(page.getByText("Use only letters, numbers and underscores.")).toBeVisible();
+    await expect(page.getByText(/is yours if you want it/)).toHaveCount(0);
+
+    await username.fill("admin");
+    await expect(page.getByText("That username is reserved.")).toBeVisible();
+
+    await page.getByLabel("Email").fill("rules@e2e.test");
+    await page.getByLabel("Password", { exact: true }).fill(E2E_PASSWORD);
+    await page.getByLabel("Confirm password").fill(E2E_PASSWORD);
+    await expect(page.getByRole("button", { name: "Create account" })).toBeDisabled();
+  });
+
+  test("an account with an old invalid username must choose a new one (#140)", async ({ page }) => {
+    const newName = `explorer_${Date.now().toString(36)}`;
+
+    await page.goto("/login");
+    await page.getByLabel("Email or username").fill(RENAME_REQUIRED.email);
+    await page.getByLabel("Password", { exact: true }).fill(E2E_PASSWORD);
+    await page.getByRole("button", { name: "Log in" }).click();
+    await expect(page).toHaveURL(/\/onboarding\/username$/);
+
+    // Every other page sends the account back here until it has a new name.
+    await page.goto("/settings/profile");
+    await expect(page).toHaveURL(/\/onboarding\/username$/);
+
+    await page.getByLabel("Username").fill(newName);
+    await expect(page.getByText(`u/${newName} is yours if you want it.`)).toBeVisible();
+    await page.getByRole("button", { name: "Save username" }).click();
+
+    await expect(page).toHaveURL(/\/$/);
+    await expect(page.getByRole("main").getByText(`Hey ${newName}`)).toBeVisible();
   });
 
   test("registers, verifies the email and signs in", async ({ page }) => {

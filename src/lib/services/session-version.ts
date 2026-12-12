@@ -77,7 +77,7 @@ export async function checkSessionToken(token: JWT, event: JwtEvent): Promise<JW
 
   const fresh = await prisma.user.findUnique({
     where: { id: token.id },
-    select: { name: true, email: true, image: true, sessionVersion: true },
+    select: { name: true, email: true, image: true, username: true, mustChooseUsername: true, sessionVersion: true },
   });
   if (!fresh) return null;
 
@@ -88,6 +88,10 @@ export async function checkSessionToken(token: JWT, event: JwtEvent): Promise<JW
   }
   token.sessionVersion = fresh.sessionVersion;
   token.checkedAt = now;
+  // Sessions from before #140 learn here that their username must change,
+  // and a newly chosen one reaches the token on the next update().
+  token.mustChooseUsername = fresh.mustChooseUsername;
+  if (fresh.username) token.username = fresh.username;
 
   // After a settings change the client calls update(); refresh the identity
   // fields from the database rather than trusting the payload.

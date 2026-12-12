@@ -50,6 +50,8 @@ describe("createCommunity", () => {
     expectOk(await createCommunity(owner.id, { name: "arel", description: "", isNsfw: false }));
 
     expectFail(await createCommunity(owner.id, { name: "arel", description: "", isNsfw: false }), "CONFLICT");
+    // Names are unique ignoring case (#140).
+    expectFail(await createCommunity(owner.id, { name: "AREL", description: "", isNsfw: false }), "CONFLICT");
     expectFail(await createCommunity(owner.id, { name: "bad name", description: "", isNsfw: false }), "INVALID");
     expectFail(
       await createCommunity(owner.id, { name: "x".repeat(COMMUNITY_LIMITS.nameMax + 1), description: "", isNsfw: false }),

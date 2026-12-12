@@ -14,11 +14,15 @@ import type { ServiceResult } from "@/lib/services/result";
 let seq = 0;
 const next = () => `${Date.now().toString(36)}${(seq++).toString(36)}`;
 
-export async function makeUser(overrides: { username?: string; email?: string; passwordHash?: string | null } = {}) {
+export async function makeUser(
+  overrides: { username?: string | null; email?: string; passwordHash?: string | null; mustChooseUsername?: boolean } = {},
+) {
   const id = next();
   return prisma.user.create({
     data: {
-      username: overrides.username ?? `user_${id}`,
+      // `null` makes an account that hasn't finished onboarding.
+      username: overrides.username === undefined ? `user_${id}` : overrides.username,
+      mustChooseUsername: overrides.mustChooseUsername ?? false,
       email: overrides.email ?? `user_${id}@example.test`,
       emailVerified: new Date(),
       passwordHash: overrides.passwordHash ?? null,

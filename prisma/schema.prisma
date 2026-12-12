@@ -118,25 +118,30 @@ enum InviteStatus {
 //AUTH.JS & CORE USER PROFILES
 
 model User {
-  id              String               @id @default(uuid()) @db.Uuid
-  name            String?
-  username        String?              @unique
-  email           String?              @unique
-  emailVerified   DateTime?
-  image           String?
-  passwordHash    String?
-  mustSetPassword Boolean              @default(false)
+  id                 String               @id @default(uuid()) @db.Uuid
+  name               String?
+  /// Lowercase a–z, 0–9 and _ (see usernameSchema). citext, so uniqueness
+  /// and lookups ignore case (#140).
+  username           String?              @unique @db.Citext
+  email              String?              @unique
+  emailVerified      DateTime?
+  image              String?
+  passwordHash       String?
+  mustSetPassword    Boolean              @default(false)
+  /// Set on accounts whose username broke the rules added in #140; they must
+  /// choose a new one at /onboarding/username before using the app.
+  mustChooseUsername Boolean              @default(false)
   /// Normalised username + display name for search (#123). Kept up to date
   /// by a database trigger; never written by the app.
-  searchText      Unsupported("text")?
+  searchText         Unsupported("text")?
   /// Raised when the password is reset or changed; JWTs carrying an older
   /// value stop giving a session (see lib/services/session-version.ts).
-  sessionVersion  Int                  @default(0)
-  karmaScore      Int                  @default(0) // Kept for legacy; use postKarma + commentKarma for display
-  postKarma       Int                  @default(0)
-  commentKarma    Int                  @default(0)
-  bannerImageUrl  String?
-  createdAt       DateTime             @default(now())
+  sessionVersion     Int                  @default(0)
+  karmaScore         Int                  @default(0) // Kept for legacy; use postKarma + commentKarma for display
+  postKarma          Int                  @default(0)
+  commentKarma       Int                  @default(0)
+  bannerImageUrl     String?
+  createdAt          DateTime             @default(now())
 
   // Auth.js Relations
   accounts Account[]
@@ -246,7 +251,8 @@ model GlobalModerator {
 
 model Community {
   id            String               @id @default(uuid()) @db.Uuid
-  name          String               @unique
+  /// citext: unique and looked up ignoring case, shown as typed (#140).
+  name          String               @unique @db.Citext
   description   String?
   ownerId       String               @db.Uuid
   isUserProfile Boolean              @default(false)

@@ -24,6 +24,11 @@ export const authConfig = {
         return Response.redirect(new URL('/onboarding/set-password', nextUrl));
       }
 
+      // Usernames that broke the rules added in #140 must be replaced first.
+      if (isLoggedIn && auth.user.mustChooseUsername && !isOnboardingRoute) {
+        return Response.redirect(new URL('/onboarding/username', nextUrl));
+      }
+
       // If logged in but no username (meaning they haven't finished onboarding)
       // Force them to onboarding.
       if (isLoggedIn && !auth.user.username && !isOnboardingRoute) {
@@ -37,6 +42,7 @@ export const authConfig = {
         token.id = user.id;
         token.username = user.username;
         token.mustSetPassword = user.mustSetPassword;
+        token.mustChooseUsername = user.mustChooseUsername;
       }
       if (trigger === "update") {
         if (session?.username) token.username = session.username;
@@ -49,6 +55,7 @@ export const authConfig = {
         session.user.id = token.id as string;
         session.user.username = token.username as string | undefined;
         session.user.mustSetPassword = token.mustSetPassword as boolean | undefined;
+        session.user.mustChooseUsername = token.mustChooseUsername as boolean | undefined;
       }
       return session;
     }

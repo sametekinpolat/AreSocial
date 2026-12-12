@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { sendVerificationEmail } from "@/lib/mail";
 import {
+  chooseUsername,
   completeOnboarding,
   findLoginAccount,
   registerUser,
@@ -39,6 +40,21 @@ describe("registerUser", () => {
     expect(await register({ username: "someone_else" })).toEqual({ error: "Email already in use" });
     expect(await register({ email: "other@example.test" })).toEqual({ error: "Username already taken" });
     expect(await prisma.user.count()).toBe(1);
+  });
+
+  it("stores usernames lowercase and refuses names that differ only in case (#140)", async () => {
+    expect(await register({ username: "Ada" })).toMatchObject({ success: true });
+    expect(await prisma.user.findUniqueOrThrow({ where: { email: "ada@example.test" } })).toMatchObject({ username: "ada" });
+
+    expect(await register({ email: "other@example.test", username: "ADA" })).toEqual({ error: "Username already taken" });
+    expect(await prisma.user.count()).toBe(1);
+  });
+
+  it("refuses usernames that break the rules, and reserved names (#140)", async () => {
+    for (const username of ["Explorer One!", "ada.k", "ayşe", "a", "admin", "AreSocial"]) {
+      expect((await register({ username })).error).toMatch(/^Validation failed/);
+    }
+    expect(await prisma.user.count()).toBe(0);
   });
 
   it("refuses invalid input and guessable passwords", async () => {
@@ -99,6 +115,7 @@ describe("findLoginAccount", () => {
   it("finds the account by email or username", async () => {
     const user = await makeUser({ username: "ada", email: "ada@example.test" });
     expect(await findLoginAccount("ada")).toMatchObject({ email: user.email });
+    expect(await findLoginAccount("ADA")).toMatchObject({ email: user.email });
     expect(await findLoginAccount("ada@example.test")).toMatchObject({ email: user.email });
     expect(await findLoginAccount("nobody")).toBeNull();
   });
@@ -106,7 +123,7 @@ describe("findLoginAccount", () => {
 
 describe("completeOnboarding", () => {
   it("sets email and username, and asks to verify again", async () => {
-    const user = await makeUser();
+    const user = await makeUser({ username: null });
 
     expect(await completeOnboarding(user.id, { email: "new@example.test", username: "newname" }, ip())).toEqual({
       success: true,
@@ -122,7 +139,7 @@ describe("completeOnboarding", () => {
 
   it("refuses details another account already uses", async () => {
     await makeUser({ username: "taken", email: "taken@example.test" });
-    const user = await makeUser();
+    const user = await makeUser({ username: null });
 
     expect(await completeOnboarding(user.id, { email: "taken@example.test", username: "free" }, ip())).toEqual({
       error: "Email already in use",
@@ -130,6 +147,46 @@ describe("completeOnboarding", () => {
     expect(await completeOnboarding(user.id, { email: "free@example.test", username: "taken" }, ip())).toEqual({
       error: "Username already taken",
     });
+    expect(await completeOnboarding(user.id, { email: "free@example.test", username: "TAKEN" }, ip())).toEqual({
+      error: "Username already taken",
+    });
+  });
+
+  it("can't rename an account that already has a username (#140)", async () => {
+    const user = await makeUser({ username: "ada" });
+    expect(await completeOnboarding(user.id, { email: "new@example.test", username: "newname" }, ip())).toEqual({
+      error: "Your account already has a username.",
+    });
+    expect(await prisma.user.findUniqueOrThrow({ where: { id: user.id } })).toMatchObject({ username: "ada" });
+  });
+});
+
+describe("chooseUsername (#140)", () => {
+  it("replaces a flagged username and clears the flag", async () => {
+    const user = await makeUser({ username: "Explorer One!", mustChooseUsername: true });
+
+    expect(await chooseUsername(user.id, { username: "Explorer_One" })).toEqual({ success: true, username: "explorer_one" });
+    expect(await prisma.user.findUniqueOrThrow({ where: { id: user.id } })).toMatchObject({
+      username: "explorer_one",
+      mustChooseUsername: false,
+    });
+    // Once is enough: the flag is gone.
+    expect(await chooseUsername(user.id, { username: "another_one" })).toEqual({ error: "Not allowed." });
+  });
+
+  it("only works for flagged accounts", async () => {
+    const user = await makeUser({ username: "ada" });
+    expect(await chooseUsername(user.id, { username: "grace" })).toEqual({ error: "Not allowed." });
+  });
+
+  it("refuses taken, invalid and reserved names", async () => {
+    await makeUser({ username: "taken" });
+    const user = await makeUser({ username: "Bad Name", mustChooseUsername: true });
+
+    expect(await chooseUsername(user.id, { username: "Taken" })).toEqual({ error: "That username is taken." });
+    expect((await chooseUsername(user.id, { username: "still bad" })).error).toBeTruthy();
+    expect(await chooseUsername(user.id, { username: "support" })).toEqual({ error: "That username is reserved" });
+    expect(await prisma.user.findUniqueOrThrow({ where: { id: user.id } })).toMatchObject({ mustChooseUsername: true });
   });
 });
 
