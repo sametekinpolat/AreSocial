@@ -9,6 +9,7 @@ import {
   type RichTextDoc,
 } from "@/lib/rich-text/schema";
 import { fromPlainText, toPlainText } from "@/lib/rich-text/plain-text";
+import { autolinkDoc } from "@/lib/rich-text/autolink";
 
 const text = (t: string, marks?: unknown[]) => ({ type: "text", text: t, ...(marks ? { marks } : {}) });
 const para = (...content: unknown[]) => ({ type: "paragraph", content });
@@ -193,5 +194,45 @@ describe("fromPlainText", () => {
 
   it("round-trips through toPlainText", () => {
     expect(toPlainText(fromPlainText("a\nb"))).toBe("a\n\nb");
+  });
+});
+
+describe("autolinkDoc (#148)", () => {
+  const link = (href: string) => ({ type: "link", attrs: { href } });
+
+  it("links a URL at the end of a paragraph, with no space after it", () => {
+    const out = autolinkDoc(doc(para(text("Notes: https://example.com/ds-notes"))) as RichTextDoc);
+    expect(out.content[0]).toEqual(
+      para(text("Notes: "), text("https://example.com/ds-notes", [link("https://example.com/ds-notes")]))
+    );
+  });
+
+  it("adds https to bare domains and keeps the other marks", () => {
+    const out = autolinkDoc(doc(para(text("see www.example.com now", [{ type: "bold" }]))) as RichTextDoc);
+    expect(out.content[0]).toEqual(
+      para(
+        text("see ", [{ type: "bold" }]),
+        text("www.example.com", [{ type: "bold" }, link("https://www.example.com")]),
+        text(" now", [{ type: "bold" }])
+      )
+    );
+  });
+
+  it("leaves code, existing links, emails and unsafe schemes alone", () => {
+    const input = doc(
+      para(text("https://a.example", [{ type: "code" }]), text("x", [link("https://b.example")])),
+      { type: "codeBlock", attrs: { language: null }, content: [text("https://c.example")] },
+      para(text("mail me@example.com or javascript:alert(1)"))
+    ) as RichTextDoc;
+    expect(autolinkDoc(input)).toEqual(input);
+  });
+
+  it("reaches text inside lists and tables", () => {
+    const input = doc({
+      type: "bulletList",
+      content: [{ type: "listItem", content: [para(text("https://example.com"))] }],
+    }) as RichTextDoc;
+    const item = autolinkDoc(input).content[0] as { content: { content: { content: unknown[] }[] }[] };
+    expect(item.content[0].content[0].content[0]).toEqual(text("https://example.com", [link("https://example.com")]));
   });
 });

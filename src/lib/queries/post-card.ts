@@ -7,6 +7,7 @@ import { toLinkPreview } from "@/lib/media/link-preview-store";
 import { publicMediaUrl } from "@/lib/media/config";
 import type { FeedPostData, PostMedia } from "@/lib/services/types";
 import type { RichTextDoc } from "@/lib/rich-text/schema";
+import { autolinkDoc } from "@/lib/rich-text/autolink";
 
 /** Matches no user; keeps per-viewer relation filters valid for guests. */
 export const NO_USER = "00000000-0000-0000-0000-000000000000";
@@ -72,8 +73,9 @@ export function toPostCardData(p: PostCardRow): FeedPostData {
     id: p.id,
     title: p.title,
     body: p.body,
-    // Sanitized before it was stored (validations/post.ts).
-    content: (p.content as RichTextDoc | null) ?? null,
+    // Sanitized before it was stored (validations/post.ts). Autolinked again so
+    // posts stored before autolinking existed get clickable URLs too.
+    content: p.content ? autolinkDoc(p.content as RichTextDoc) : null,
     media: toPostMedia(p),
     createdAt: p.createdAt.toISOString(),
     upvotes: p.upvotes,
