@@ -17,6 +17,7 @@ import {
   makeComment,
   makeCommunity,
   makeGlobalModerator,
+  makeModerator,
   makePost,
   makeUser,
 } from "./factories";
@@ -102,7 +103,7 @@ describe("site-wide reports", () => {
       status: "PENDING",
       platformStatus: "PENDING",
     });
-    expect((await getModerationPanel(s.community.id)).reports).toHaveLength(1);
+    expect((await getModerationPanel(s.community.id, s.globalMod.id)).reports).toHaveLength(1);
     expect(expectOk(await getPlatformReports(s.globalMod.id))).toHaveLength(1);
   });
 
@@ -127,7 +128,7 @@ describe("site-wide reports", () => {
     expect(reports.every((r) => r.communityId === null && r.platformStatus === "PENDING")).toBe(true);
     // The profile's owner is the reported user: they must not see these.
     const profile = await prisma.community.findFirstOrThrow({ where: { isUserProfile: true } });
-    expect((await getModerationPanel(profile.id)).reports).toEqual([]);
+    expect((await getModerationPanel(profile.id, s.globalMod.id)).reports).toEqual([]);
     expect(expectOk(await getPlatformReports(s.globalMod.id))).toHaveLength(2);
   });
 
@@ -311,5 +312,105 @@ describe("the global moderators' queue", () => {
         }),
       }),
     ]);
+  });
+});
+
+describe("reports about moderators (#142)", () => {
+  /** setup() plus a co-moderator with every permission, and a post by the owner. */
+  async function withStaff() {
+    const s = await setup();
+    const coMod = await makeUser({ username: "comod" });
+    await makeModerator(coMod, s.community, { canManagePosts: true, canRestrictUsers: true });
+    const ownerPost = await makePost(s.owner, s.community, "Owner's post");
+    return { ...s, coMod, ownerPost };
+  }
+
+  it("also go to the global moderators, even for a community rule", async () => {
+    const s = await withStaff();
+    expectOk(await reportPost(s.reporter.id, s.ownerPost.id, ruleReport(s.rule.id)));
+
+    expect(await prisma.report.findFirstOrThrow()).toMatchObject({
+      aboutModerator: true,
+      status: "PENDING",
+      platformStatus: "PENDING",
+    });
+    expect(expectOk(await getPlatformReports(s.globalMod.id))).toEqual([
+      expect.objectContaining({ aboutModerator: true, rule: { title: "Be kind" }, aboutYou: false }),
+    ]);
+  });
+
+  it("are flagged for co-moderators' content too, but not for ordinary members", async () => {
+    const s = await withStaff();
+    const coModPost = await makePost(s.coMod, s.community, "Co-mod post");
+
+    expectOk(await reportPost(s.reporter.id, coModPost.id, ruleReport(s.rule.id)));
+    expectOk(await reportPost(s.reporter.id, s.post.id, ruleReport(s.rule.id)));
+
+    const reports = await prisma.report.findMany({ select: { postId: true, aboutModerator: true, platformStatus: true } });
+    expect(reports).toEqual(
+      expect.arrayContaining([
+        { postId: coModPost.id, aboutModerator: true, platformStatus: "PENDING" },
+        { postId: s.post.id, aboutModerator: false, platformStatus: null },
+      ])
+    );
+  });
+
+  it("can't be resolved, dismissed or acted on by the reported moderator", async () => {
+    const s = await withStaff();
+    expectOk(await reportPost(s.reporter.id, s.ownerPost.id, ruleReport(s.rule.id)));
+    const report = await prisma.report.findFirstOrThrow();
+
+    expectFail(await reviewReport(s.owner.id, report.id, s.community.id, "dismiss"), "FORBIDDEN");
+    expectFail(await reviewReport(s.owner.id, report.id, s.community.id, "resolve"), "FORBIDDEN");
+    expectFail(await resolveReportWithAction(s.owner.id, report.id, s.community.id, "none"), "FORBIDDEN");
+    expectFail(await resolveReportWithAction(s.owner.id, report.id, s.community.id, "ban"), "FORBIDDEN");
+
+    expect(await prisma.report.findUniqueOrThrow({ where: { id: report.id } })).toMatchObject({ status: "PENDING" });
+    expect(await prisma.post.findUniqueOrThrow({ where: { id: s.ownerPost.id } })).toMatchObject({ isDeleted: false });
+    expect(await prisma.communityRestriction.count()).toBe(0);
+  });
+
+  it("can be handled by another moderator of the community", async () => {
+    const s = await withStaff();
+    expectOk(await reportPost(s.reporter.id, s.ownerPost.id, ruleReport(s.rule.id)));
+    const report = await prisma.report.findFirstOrThrow();
+
+    expectOk(await reviewReport(s.coMod.id, report.id, s.community.id, "dismiss"));
+    // The community's decision doesn't close the global moderators' copy.
+    expect(await prisma.report.findUniqueOrThrow({ where: { id: report.id } })).toMatchObject({
+      status: "DISMISSED",
+      platformStatus: "PENDING",
+    });
+  });
+
+  it("show the reported moderator the report, but not who filed it", async () => {
+    const s = await withStaff();
+    expectOk(await reportPost(s.reporter.id, s.ownerPost.id, ruleReport(s.rule.id)));
+
+    const ownerView = (await getModerationPanel(s.community.id, s.owner.id)).reports;
+    expect(ownerView).toEqual([expect.objectContaining({ aboutYou: true, reporter: null })]);
+
+    const coModView = (await getModerationPanel(s.community.id, s.coMod.id)).reports;
+    expect(coModView).toEqual([expect.objectContaining({ aboutYou: false, reporter: { username: "reporter", email: expect.any(String) } })]);
+  });
+
+  it("about a global moderator go to the other global moderators", async () => {
+    const s = await setup();
+    const otherGlobal = await makeUser({ username: "global2" });
+    await makeGlobalModerator(otherGlobal);
+    await join(s.globalMod, s.community);
+    const post = await makePost(s.globalMod, s.community, "Global mod's post");
+    expectOk(await reportPost(s.reporter.id, post.id, HATE));
+    const report = await prisma.report.findFirstOrThrow();
+
+    expect(expectOk(await getPlatformReports(s.globalMod.id))).toEqual([
+      expect.objectContaining({ aboutYou: true, reporter: null }),
+    ]);
+    expectFail(await reviewPlatformReport(s.globalMod.id, report.id, "dismiss"), "FORBIDDEN");
+    expectFail(await reviewPlatformReport(s.globalMod.id, report.id, "remove"), "FORBIDDEN");
+    // Global moderators can moderate any community, so the community queue refuses them too.
+    expectFail(await reviewReport(s.globalMod.id, report.id, s.community.id, "dismiss"), "FORBIDDEN");
+
+    expectOk(await reviewPlatformReport(otherGlobal.id, report.id, "resolve"));
   });
 });

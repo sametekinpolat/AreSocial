@@ -286,7 +286,7 @@ describe("reports", () => {
     const w = await reported();
     const quiet = await makeCommunity(w.owner, "quiet");
 
-    const panel = await getModerationPanel(w.community.id);
+    const panel = await getModerationPanel(w.community.id, w.owner.id);
     expect(panel.reports).toEqual([expect.objectContaining({ id: w.report.id, status: "PENDING" })]);
     expect(panel.moderators).toHaveLength(6);
 
