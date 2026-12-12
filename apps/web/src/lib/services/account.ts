@@ -5,7 +5,7 @@ import { sendVerificationEmail } from "@/lib/mail";
 import { ChooseUsernameSchema, OnboardingSchema, RegisterSchema, SetPasswordSchema } from "@aresocial/shared/validations/auth";
 import { fail, invalid, isUniqueViolation, ok, type ServiceResult } from "@/lib/services/result";
 import { checkRateLimit, emailRateLimit, registerRateLimit } from "@/lib/rate-limit";
-import { passwordStrengthError } from "@/lib/password-strength";
+import { passwordStrengthError } from "@aresocial/shared/password-strength";
 
 /**
  * Account lifecycle outside of sign-in itself (sign-in is NextAuth's job).

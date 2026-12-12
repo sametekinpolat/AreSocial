@@ -1,0 +1,134 @@
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Platform } from "react-native";
+import * as Device from "expo-device";
+import { useQueryClient } from "@tanstack/react-query";
+import type { MeResponse, Onboarding } from "@aresocial/shared/api";
+import { ApiRequestError } from "@aresocial/shared/client";
+import { MOBILE_AUTH_LIMITS } from "@aresocial/shared/validations/mobile-auth";
+import { api, onSignedOut } from "@/lib/api";
+import { secureTokens } from "@/lib/secure-tokens";
+
+/**
+ * Who is signed in, and what onboarding still needs (#162). The root layout
+ * shows the sign-in, onboarding or main screens from `status` and
+ * `onboarding`, like the web's route guards.
+ */
+
+export type SessionStatus = "loading" | "signed-out" | "signed-in" | "offline";
+
+type Session = {
+  status: SessionStatus;
+  user: MeResponse["user"] | null;
+  onboarding: Onboarding | null;
+  /** Why the user was signed out, when the server ended the session. */
+  notice: string | null;
+  signIn(identifier: string, password: string): Promise<void>;
+  signOut(): Promise<void>;
+  /** Re-reads the account, for example after an onboarding step. */
+  reload(): Promise<void>;
+  setOnboarding(onboarding: Onboarding): void;
+  /** Forgets the local session without calling the server (it already ended it). */
+  forget(): Promise<void>;
+};
+
+const SessionContext = createContext<Session | null>(null);
+
+export function useSession(): Session {
+  const session = useContext(SessionContext);
+  if (!session) throw new Error("useSession must be used inside <SessionProvider>");
+  return session;
+}
+
+/** "Maya's iPhone", trimmed to what the server accepts. */
+function deviceName() {
+  const name = Device.deviceName || Device.modelName || (Platform.OS === "ios" ? "iPhone" : "Android phone");
+  return name.slice(0, MOBILE_AUTH_LIMITS.deviceNameMax);
+}
+
+export function SessionProvider({ children }: { children: ReactNode }) {
+  const queryClient = useQueryClient();
+  const [status, setStatus] = useState<SessionStatus>("loading");
+  const [user, setUser] = useState<MeResponse["user"] | null>(null);
+  const [onboarding, setOnboarding] = useState<Onboarding | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const reset = useCallback(
+    (message: string | null) => {
+      setUser(null);
+      setOnboarding(null);
+      setNotice(message);
+      setStatus("signed-out");
+      queryClient.clear();
+    },
+    [queryClient]
+  );
+
+  const reload = useCallback(async () => {
+    if (!(await secureTokens.get())) return reset(null);
+    try {
+      const me = await api.me.get();
+      setUser(me.user);
+      setOnboarding(me.onboarding);
+      setStatus("signed-in");
+    } catch (error) {
+      if (error instanceof ApiRequestError && error.code === "NETWORK") setStatus("offline");
+      else if (error instanceof ApiRequestError && error.code === "UNAUTHORIZED") reset(null);
+      else setStatus("offline");
+    }
+  }, [reset]);
+
+  // Restore the saved session once, then follow the client's sign-outs.
+  useEffect(() => {
+    let alive = true;
+    void secureTokens.get().then((saved) => {
+      if (!alive) return;
+      if (saved) void reload();
+      else reset(null);
+    });
+    const unsubscribe = onSignedOut(() => reset("You've been signed out. Please sign in again."));
+    return () => {
+      alive = false;
+      unsubscribe();
+    };
+  }, [reload, reset]);
+
+  const value = useMemo<Session>(
+    () => ({
+      status,
+      user,
+      onboarding,
+      notice,
+      async signIn(identifier, password) {
+        const data = await api.auth.login({
+          identifier,
+          password,
+          deviceName: deviceName(),
+          platform: Platform.OS === "ios" ? "ios" : "android",
+        });
+        setNotice(null);
+        setOnboarding(data.onboarding);
+        setStatus("signed-in");
+        await reload();
+      },
+      async signOut() {
+        try {
+          await api.auth.logout();
+        } catch {
+          // Offline: the local session is gone anyway. The server session
+          // stays listed under Settings → Devices on the web, where it can be
+          // signed out.
+        }
+        reset(null);
+      },
+      reload,
+      setOnboarding,
+      async forget() {
+        await secureTokens.clear();
+        reset(null);
+      },
+    }),
+    [status, user, onboarding, notice, reload, reset]
+  );
+
+  return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
+}

@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
 import { sendPasswordResetEmail } from "@/lib/mail";
-import { passwordStrengthError } from "@/lib/password-strength";
+import { passwordStrengthError } from "@aresocial/shared/password-strength";
 import { checkRateLimit, emailRateLimit, passwordResetRateLimit } from "@/lib/rate-limit";
 import { BCRYPT_ROUNDS } from "@/lib/services/account";
 import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/result";

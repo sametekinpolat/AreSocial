@@ -10,7 +10,10 @@
     "./reports/*": "./src/reports/*.ts",
     "./result": "./src/result.ts",
     "./api": "./src/api.ts",
-    "./posts": "./src/posts.ts"
+    "./posts": "./src/posts.ts",
+    "./design": "./src/design/index.ts",
+    "./client": "./src/client/index.ts",
+    "./password-strength": "./src/password-strength.ts"
   },
   "scripts": {
     "lint": "eslint",
@@ -20,7 +23,10 @@
   },
   "dependencies": {
     "linkifyjs": "catalog:",
-    "zod": "catalog:"
+    "zod": "catalog:",
+    "@zxcvbn-ts/core": "^4.3.0",
+    "@zxcvbn-ts/language-common": "^4.2.0",
+    "@zxcvbn-ts/language-en": "^4.1.2"
   },
   "devDependencies": {
     "@types/node": "catalog:",

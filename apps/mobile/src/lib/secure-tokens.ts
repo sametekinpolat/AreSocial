@@ -1,0 +1,40 @@
+import * as SecureStore from "expo-secure-store";
+import type { StoredTokens, TokenStore } from "@aresocial/shared/client";
+
+/**
+ * Tokens live only in the device's secure storage (Keychain on iOS,
+ * Keystore-backed storage on Android), never in AsyncStorage, state that is
+ * persisted elsewhere, or logs (#162).
+ */
+const KEY = "aresocial.session";
+
+const OPTIONS: SecureStore.SecureStoreOptions = {
+  // Readable after the first unlock, so a refresh can run in the background.
+  keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY,
+};
+
+function isStoredTokens(value: unknown): value is StoredTokens {
+  const v = value as Partial<StoredTokens> | null;
+  return (
+    typeof v?.accessToken === "string" && typeof v.refreshToken === "string" && typeof v.accessTokenExpiresAt === "string"
+  );
+}
+
+export const secureTokens: TokenStore = {
+  async get() {
+    const raw = await SecureStore.getItemAsync(KEY, OPTIONS);
+    if (!raw) return null;
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      return isStoredTokens(parsed) ? parsed : null;
+    } catch {
+      return null;
+    }
+  },
+  async set(tokens) {
+    await SecureStore.setItemAsync(KEY, JSON.stringify(tokens), OPTIONS);
+  },
+  async clear() {
+    await SecureStore.deleteItemAsync(KEY, OPTIONS);
+  },
+};

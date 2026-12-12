@@ -8,6 +8,9 @@ allowBuilds:
   esbuild: true
   msgpackr-extract: true
   prisma: true
+  # Jest's file watcher (via jest-haste-map). It ships prebuilt binaries, so its
+  # build-from-source script is not needed.
+  '@parcel/watcher': false
 
 # One place for versions that several packages use. Reference with `catalog:`.
 catalog:
@@ -19,6 +22,17 @@ catalog:
   "eslint": "^9"
   "tsx": "^4.19.4"
   "linkifyjs": "4.4.0"
+
+minimumReleaseAgeExclude:
+  - "@expo/cli@58.1.25"
+  - "@expo/metro-config@58.0.27"
+  - "@expo/metro-file-map@58.0.10"
+  - "@expo/router-server@58.0.27"
+  - babel-preset-expo@58.0.30
+  - expo-file-system@58.0.18
+  - expo-modules-core@58.2.2
+  - expo@58.1.3
+  - expo-router@58.1.0
 
 overrides:
   # Audit fix: Prisma pulls in a vulnerable effect version (af280b8).

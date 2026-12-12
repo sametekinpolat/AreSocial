@@ -1,0 +1,232 @@
+import type {
+  ApiError,
+  ApiErrorCode,
+  CommunityResponse,
+  MeResponse,
+  MessageResponse,
+  MobileLoginResponse,
+  MobileRefreshResponse,
+  MobileTokens,
+  OnboardingResponse,
+  Page,
+  UsernameAvailability,
+  VerificationSentResponse,
+} from "../api";
+import type { FeedPostData } from "../posts";
+import type { CommunityPostSort } from "../validations/api";
+
+/**
+ * Typed client for `/api/v1` (#162), used by the mobile app. Every method
+ * matches a row of `docs/api/README.md` and returns the shared types.
+ *
+ * Tokens: the client reads and writes them through `TokenStore` (the app
+ * backs it with secure storage). It refreshes shortly before the access
+ * token expires, and once more on a 401. Only one refresh runs at a time,
+ * because the server treats two refreshes with the same token as theft. If
+ * the refresh is refused, the tokens are cleared and `onSignedOut` runs.
+ * Network failures never sign anyone out.
+ */
+
+export type StoredTokens = MobileTokens;
+
+/**
+ * The part of `fetch` the client needs. Declared here because this package
+ * leaves out DOM types on purpose; the global `fetch` of browsers, Node and
+ * React Native fits it.
+ */
+export type FetchResponse = { status: number; ok: boolean; json(): Promise<unknown> };
+export type FetchLike = (
+  url: string,
+  init: { method: string; headers: Record<string, string>; body?: string }
+) => Promise<FetchResponse>;
+
+export interface TokenStore {
+  get(): Promise<StoredTokens | null>;
+  set(tokens: StoredTokens): Promise<void>;
+  clear(): Promise<void>;
+}
+
+/** A failed request: `code` is stable (branch on it), `message` can be shown as is. */
+export class ApiRequestError extends Error {
+  constructor(
+    readonly code: ApiErrorCode | "NETWORK",
+    message: string,
+    readonly status: number
+  ) {
+    super(message);
+    this.name = "ApiRequestError";
+  }
+}
+
+export type ApiClientOptions = {
+  /** Origin of the web app, such as `http://192.168.1.20:3000`. */
+  baseUrl: string;
+  tokens: TokenStore;
+  /** Runs when the session ends on the server (refresh refused). */
+  onSignedOut?: () => void;
+  fetch?: FetchLike;
+  /** Refresh this long before the access token expires. Default 60 s. */
+  refreshEarlyMs?: number;
+  now?: () => number;
+};
+
+type Auth = "none" | "optional" | "required";
+type RequestOptions = { method?: "GET" | "POST"; body?: unknown; query?: Record<string, string | undefined>; auth?: Auth };
+
+const NETWORK_MESSAGE = "Can't reach AreSocial. Check your connection and try again.";
+
+export function createApiClient(options: ApiClientOptions) {
+  const doFetch = options.fetch ?? (globalThis as unknown as { fetch: FetchLike }).fetch;
+  const now = options.now ?? Date.now;
+  const early = options.refreshEarlyMs ?? 60_000;
+  const base = options.baseUrl.replace(/\/+$/, "");
+  let refreshing: Promise<StoredTokens | null> | null = null;
+
+  async function send(path: string, { method = "GET", body, query }: RequestOptions, accessToken?: string) {
+    const search = Object.entries(query ?? {})
+      .filter((entry): entry is [string, string] => entry[1] !== undefined)
+      .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
+      .join("&");
+    const url = `${base}/api/v1${path}${search ? `?${search}` : ""}`;
+    const headers: Record<string, string> = { accept: "application/json" };
+    if (body !== undefined) headers["content-type"] = "application/json";
+    if (accessToken) headers.authorization = `Bearer ${accessToken}`;
+    try {
+      return await doFetch(url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+    } catch {
+      throw new ApiRequestError("NETWORK", NETWORK_MESSAGE, 0);
+    }
+  }
+
+  async function read<T>(response: FetchResponse): Promise<T> {
+    if (response.status === 204) return undefined as T;
+    let payload: unknown;
+    try {
+      payload = await response.json();
+    } catch {
+      throw new ApiRequestError("INTERNAL", "Something went wrong on our side. Please try again.", response.status);
+    }
+    if (!response.ok) {
+      const error = (payload as Partial<ApiError>)?.error;
+      throw new ApiRequestError(error?.code ?? "INTERNAL", error?.message ?? "Something went wrong.", response.status);
+    }
+    return payload as T;
+  }
+
+  async function signOutLocally() {
+    await options.tokens.clear();
+    options.onSignedOut?.();
+  }
+
+  /** One refresh at a time; everyone waiting shares its result. */
+  function refresh(): Promise<StoredTokens | null> {
+    refreshing ??= (async () => {
+      const current = await options.tokens.get();
+      if (!current) return null;
+      const response = await send("/auth/refresh", { method: "POST", body: { refreshToken: current.refreshToken } });
+      if (response.status === 401 || response.status === 400) {
+        await signOutLocally();
+        return null;
+      }
+      const data = await read<MobileRefreshResponse>(response);
+      const tokens = {
+        accessToken: data.accessToken,
+        accessTokenExpiresAt: data.accessTokenExpiresAt,
+        refreshToken: data.refreshToken,
+      };
+      await options.tokens.set(tokens);
+      return tokens;
+    })().finally(() => {
+      refreshing = null;
+    });
+    return refreshing;
+  }
+
+  /** A usable access token, refreshing first if it is about to expire. */
+  async function accessToken(): Promise<string | null> {
+    if (refreshing) return (await refreshing)?.accessToken ?? null;
+    const tokens = await options.tokens.get();
+    if (!tokens) return null;
+    if (Date.parse(tokens.accessTokenExpiresAt) - early <= now()) return (await refresh())?.accessToken ?? null;
+    return tokens.accessToken;
+  }
+
+  async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
+    const auth = opts.auth ?? "optional";
+    if (auth === "none") return read<T>(await send(path, opts));
+
+    const token = await accessToken();
+    if (!token && auth === "required") throw new ApiRequestError("UNAUTHORIZED", "Sign in to continue.", 401);
+    let response = await send(path, opts, token ?? undefined);
+    if (response.status === 401 && token) {
+      // Expired early or revoked: refresh once and retry once.
+      const fresh = await refresh();
+      if (!fresh) throw new ApiRequestError("UNAUTHORIZED", "You've been signed out. Please sign in again.", 401);
+      response = await send(path, opts, fresh.accessToken);
+    }
+    return read<T>(response);
+  }
+
+  const post = <T>(path: string, body: unknown, auth: Auth) => request<T>(path, { method: "POST", body, auth });
+
+  return {
+    auth: {
+      /** Signs in and stores the tokens. */
+      async login(input: { identifier: string; password: string; deviceName: string; platform: "ios" | "android" }) {
+        const data = await post<MobileLoginResponse>("/auth/login", input, "none");
+        await options.tokens.set({
+          accessToken: data.accessToken,
+          accessTokenExpiresAt: data.accessTokenExpiresAt,
+          refreshToken: data.refreshToken,
+        });
+        return data;
+      },
+      register: (input: { email: string; username: string; password: string; confirmPassword: string }) =>
+        post<VerificationSentResponse>("/auth/register", input, "none"),
+      resendVerification: (email: string) => post<MessageResponse>("/auth/resend-verification", { email }, "none"),
+      forgotPassword: (email: string) => post<MessageResponse>("/auth/forgot-password", { email }, "none"),
+      usernameAvailable: (username: string) =>
+        request<UsernameAvailability>("/auth/username-available", { query: { username }, auth: "none" }),
+      /** Ends this device's session. Clears local tokens even if the server can't be reached. */
+      async logout() {
+        const tokens = await options.tokens.get();
+        try {
+          if (tokens) await post<void>("/auth/logout", { refreshToken: tokens.refreshToken }, "none");
+        } finally {
+          await options.tokens.clear();
+        }
+      },
+      /** Ends every session of the account, web included. */
+      async logoutEverywhere() {
+        try {
+          await request<void>("/auth/logout-all", { method: "POST", auth: "required" });
+        } finally {
+          await options.tokens.clear();
+        }
+      },
+    },
+    me: {
+      get: () => request<MeResponse>("/me", { auth: "required" }),
+      setPassword: (input: { password: string; confirm: string }) => post<OnboardingResponse>("/me/password", input, "required"),
+      chooseUsername: (username: string) =>
+        post<OnboardingResponse & { username: string }>("/me/username", { username }, "required"),
+      /** Sets email and username. The server ends the session: clear tokens and ask to verify. */
+      async completeOnboarding(input: { email: string; username: string }) {
+        const data = await post<VerificationSentResponse>("/me/onboarding", input, "required");
+        await options.tokens.clear();
+        return data;
+      },
+    },
+    feed: (cursor?: string) => request<Page<FeedPostData>>("/feed", { query: { cursor } }),
+    posts: {
+      get: (id: string) => request<FeedPostData>(`/posts/${encodeURIComponent(id)}`),
+    },
+    communities: {
+      get: (name: string) => request<CommunityResponse>(`/communities/${encodeURIComponent(name)}`),
+      posts: (name: string, sort: CommunityPostSort = "new", cursor?: string) =>
+        request<Page<FeedPostData>>(`/communities/${encodeURIComponent(name)}/posts`, { query: { sort, cursor } }),
+    },
+  };
+}
+
+export type ApiClient = ReturnType<typeof createApiClient>;

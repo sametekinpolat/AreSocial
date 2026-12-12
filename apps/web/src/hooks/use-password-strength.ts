@@ -2,13 +2,13 @@
 
 import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import { AUTH_LIMITS } from "@aresocial/shared/validations/auth";
-import type { PasswordStrength } from "@/lib/password-strength";
+import type { PasswordStrength } from "@aresocial/shared/password-strength";
 
-type StrengthModule = typeof import("@/lib/password-strength");
+type StrengthModule = typeof import("@aresocial/shared/password-strength");
 
 // zxcvbn's dictionaries are large: load them once, on demand, in their own chunk.
 let loader: Promise<StrengthModule> | null = null;
-const loadStrength = () => (loader ??= import("@/lib/password-strength"));
+const loadStrength = () => (loader ??= import("@aresocial/shared/password-strength"));
 
 export type PasswordStrengthState = {
   /** null while the estimator loads or the password is empty. */
