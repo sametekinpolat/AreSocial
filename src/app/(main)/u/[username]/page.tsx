@@ -1,3 +1,5 @@
+import { cache } from "react";
+import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { auth } from "@/auth";
 import { UserX } from "lucide-react";
@@ -10,9 +12,22 @@ export const dynamic = "force-dynamic";
 
 type Params = Promise<{ username: string }>;
 
-export async function generateMetadata({ params }: { params: Params }) {
-  const { username } = await params;
-  return { title: `u/${username}` };
+// Shared by the metadata and the page: one query per request.
+const findUser = cache(findProfileUser);
+
+/** "u/ada · AreSocial", and a link preview with the display name and avatar (#143). */
+export async function generateMetadata({ params }: { params: Params }): Promise<Metadata> {
+  const user = await findUser((await params).username);
+  if (!user?.username) return { title: "User not found" };
+  const title = `u/${user.username}`;
+  const description = user.name ? `${user.name} on AreSocial` : "On AreSocial";
+  const images = user.image ? [{ url: user.image, alt: title }] : undefined;
+  return {
+    title,
+    description,
+    openGraph: { type: "profile", siteName: "AreSocial", title, description, username: user.username, images },
+    twitter: { card: "summary", title, description, images: user.image ? [user.image] : undefined },
+  };
 }
 
 export default async function UserProfilePage({ params }: { params: Params }) {
@@ -21,7 +36,7 @@ export default async function UserProfilePage({ params }: { params: Params }) {
   // Look the user up before reading the session: calling notFound() after
   // auth() leaves the streamed response hanging in dev (React "already
   // flushed boundaries" error), so keep the cheap existence check first.
-  const user = await findProfileUser(username);
+  const user = await findUser(username);
   if (!user) notFound();
 
   const session = await auth();

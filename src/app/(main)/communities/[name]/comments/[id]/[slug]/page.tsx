@@ -21,7 +21,7 @@ export async function generateMetadata({ params }: { params: Params }): Promise<
   const { id } = await params;
   const session = await auth();
   const post = await findPost(id, session?.user?.id ?? null);
-  return post ? { title: `${post.title} · c/${post.communityName}` } : {};
+  return { title: post ? `${post.title} · c/${post.communityName}` : "Post not found" };
 }
 
 export default async function PostPage({ params }: { params: Params }) {

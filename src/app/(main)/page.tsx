@@ -1,9 +1,12 @@
+import type { Metadata } from "next";
 import { auth } from "@/auth";
 import { HomePageClient } from "@/components/home-page-client";
 import { getHomeFeed } from "@/lib/services/posts";
 import { getUserCommunities } from "@/lib/services/communities";
 
 export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = { title: "Home" };
 
 export default async function HomePage() {
   const session = await auth();
