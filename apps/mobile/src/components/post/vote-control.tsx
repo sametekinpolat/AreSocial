@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { Platform, Pressable, View } from "react-native";
+import { Pressable, View } from "react-native";
 import * as Haptics from "expo-haptics";
 import { ArrowBigDown, ArrowBigUp, type LucideIcon } from "lucide-react-native";
 import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withSequence, withTiming } from "react-native-reanimated";
@@ -9,12 +9,13 @@ import { Text } from "@/components/ui";
 import type { VoteValue } from "@/lib/votes";
 import { useTheme } from "@/theme/theme-provider";
 
-/** A light tap that follows the phone's own vibration settings. */
+/**
+ * A light tap. iOS skips it when System Haptics is off. On Android it uses
+ * the vibration motor directly, so it works even with touch feedback off
+ * (Android's touch-feedback haptics did nothing on a test phone in Expo Go).
+ */
 function tapFeedback() {
-  const done = Platform.OS === "android"
-    ? Haptics.performAndroidHapticsAsync(Haptics.AndroidHaptics.Virtual_Key)
-    : Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-  void done.catch(() => undefined);
+  void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
 }
 
 /**

@@ -44,9 +44,7 @@ jest.mock("react-native-reanimated", () => {
 /** Vibration is native: record calls instead (#176). */
 jest.mock("expo-haptics", () => ({
   impactAsync: jest.fn(async () => undefined),
-  performAndroidHapticsAsync: jest.fn(async () => undefined),
   ImpactFeedbackStyle: { Light: "light" },
-  AndroidHaptics: { Virtual_Key: "virtual-key" },
 }));
 
 /** The in-app browser and the video player are native: record calls instead. */
