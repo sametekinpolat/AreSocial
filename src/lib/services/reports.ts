@@ -19,8 +19,12 @@ import { REPORT_LIMITS, ReportInputSchema, type ReportInput } from "@/lib/valida
  * - site-wide category with no community (a profile, or a post on someone's
  *   own profile): the global moderators only.
  *
+ * Reports about the community's own owner or moderators (#142) also go to
+ * the global moderators, whatever the reason, so someone independent always
+ * sees them. The reported moderator can't resolve, dismiss or act on them.
+ *
  * The reporter is shown to whoever reviews the report, never to the
- * reported user.
+ * reported user, even when that user is a moderator who can see the report.
  */
 
 export type ReportTarget =
@@ -82,6 +86,19 @@ async function resolveTarget(target: ReportTarget): Promise<ServiceResult<Resolv
   }
 }
 
+/** Owns or moderates the community, so can't review reports about themself neutrally. */
+async function isCommunityStaff(communityId: string, userId: string) {
+  const [owned, moderator] = await Promise.all([
+    prisma.community.count({ where: { id: communityId, ownerId: userId } }),
+    prisma.communityModerator.count({ where: { communityId, userId } }),
+  ]);
+  return owned + moderator > 0;
+}
+
+/** Refusal for reviewing a report about yourself (#142). */
+export const ownReportError = () =>
+  fail("FORBIDDEN", "This report is about you, so another moderator or the AreSocial team will handle it.");
+
 const selfReportError = (target: ReportTarget) =>
   fail("INVALID", target.kind === "user" ? "You can't report yourself." : `You can't report your own ${NOUN[target.kind]}.`);
 
@@ -119,6 +136,9 @@ export async function createReport(
     if (!rule) return fail("INVALID", `That isn't one of c/${community.name}'s rules.`);
   }
 
+  // Reports about a moderator also reach the global moderators (#142).
+  const aboutModerator = community ? await isCommunityStaff(community.id, reportedUserId) : false;
+
   const open = await prisma.report.findFirst({
     where: { reporterId, ...itemWhere(resolved.data), ...OPEN },
     select: { id: true },
@@ -140,11 +160,12 @@ export async function createReport(
         category: isRule ? null : category,
         categoryDetail: isRule ? null : (detail ?? null),
         customReason: note || null,
-        platformStatus: isRule ? null : ReportStatus.PENDING,
+        platformStatus: isRule && !aboutModerator ? null : ReportStatus.PENDING,
+        aboutModerator,
       },
     });
     return ok(
-      isRule ? "Report sent to the community's moderators." : "Report sent. Thanks for keeping AreSocial safe.",
+      isRule && !aboutModerator ? "Report sent to the community's moderators." : "Report sent. Thanks for keeping AreSocial safe.",
       { duplicate: false }
     );
   });
@@ -193,7 +214,11 @@ async function requireGlobalModerator(userId: string) {
 
 export type PlatformStatusFilter = "PENDING" | "RESOLVED" | "DISMISSED";
 
-/** Site-wide reports, newest first. Global moderators only. */
+/**
+ * Site-wide reports and reports about a community's moderators, newest
+ * first. Global moderators only. A report about the viewer comes without
+ * its reporter, and can't be acted on (#142).
+ */
 export async function getPlatformReports(userId: string) {
   if (!(await requireGlobalModerator(userId))) return fail("FORBIDDEN", "Only global moderators can see this.");
 
@@ -208,8 +233,11 @@ export async function getPlatformReports(userId: string) {
       customReason: true,
       status: true,
       platformStatus: true,
+      aboutModerator: true,
+      reportedUserId: true,
       createdAt: true,
       community: { select: { name: true } },
+      rule: { select: { title: true } },
       reporter: { select: { username: true, email: true } },
       reportedUser: { select: { username: true, email: true } },
       post: { select: { id: true, title: true, isDeleted: true, community: { select: { name: true } } } },
@@ -223,7 +251,13 @@ export async function getPlatformReports(userId: string) {
       },
     },
   });
-  return ok("", reports.map((r) => ({ ...r, platformStatus: r.platformStatus! })));
+  return ok(
+    "",
+    reports.map(({ reportedUserId, reporter, ...r }) => {
+      const aboutYou = reportedUserId === userId;
+      return { ...r, platformStatus: r.platformStatus!, aboutYou, reporter: aboutYou ? null : reporter };
+    })
+  );
 }
 
 export type PlatformReport = Extract<Awaited<ReturnType<typeof getPlatformReports>>, { ok: true }>["data"][number];
@@ -248,6 +282,7 @@ export async function reviewPlatformReport(
     select: { platformStatus: true, communityId: true, reportedUserId: true, postId: true, commentId: true },
   });
   if (!report || report.platformStatus === null) return fail("NOT_FOUND", "Report not found.");
+  if (report.reportedUserId === userId) return ownReportError();
   if (report.platformStatus !== ReportStatus.PENDING) return fail("CONFLICT", "This report has already been reviewed.");
   if (decision === "remove" && !report.postId && !report.commentId) {
     return fail("INVALID", "There's no post or comment to remove in this report.");

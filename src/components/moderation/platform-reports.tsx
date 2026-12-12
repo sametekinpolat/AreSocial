@@ -22,9 +22,17 @@ function communityChip(report: PlatformReport) {
   if (!report.community) return <Chip tone="neutral">No community</Chip>;
   const label = { PENDING: "pending", RESOLVED: "resolved", DISMISSED: "dismissed" }[report.status];
   return (
-    <Chip tone={report.status === "DISMISSED" ? "warning" : "neutral"}>
-      c/{report.community.name}: {label}
-    </Chip>
+    <>
+      <Chip tone={report.status === "DISMISSED" ? "warning" : "neutral"}>
+        c/{report.community.name}: {label}
+      </Chip>
+      {/* Why a community-rule report is here, and why its community status alone isn't enough (#142). */}
+      {report.aboutModerator && (
+        <Chip tone="warning" title="The reported user owns or moderates this community.">
+          About a moderator
+        </Chip>
+      )}
+    </>
   );
 }
 
@@ -101,7 +109,11 @@ export function PlatformReports({ reports: initial }: { reports: PlatformReport[
               <Item
                 key={report.id}
                 actions={
-                  report.platformStatus === "PENDING" ? (
+                  report.platformStatus === "PENDING" && report.aboutYou ? (
+                    <Chip tone="warning" title="Another global moderator will review it.">
+                      About you · handled by others
+                    </Chip>
+                  ) : report.platformStatus === "PENDING" ? (
                     <>
                       {canRemove && (
                         <Button
@@ -137,7 +149,6 @@ export function PlatformReports({ reports: initial }: { reports: PlatformReport[
                 <ReportSummary
                   report={{
                     ...report,
-                    rule: null,
                     post: report.post && { ...report.post, communityName: report.post.community.name },
                     comment: report.comment && {
                       ...report.comment,

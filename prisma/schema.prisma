@@ -598,8 +598,13 @@ model Report {
   /// The community moderators' decision. Unused when communityId is null.
   status         ReportStatus    @default(PENDING)
   /// The global moderators' decision, kept apart so a community moderator
-  /// can't close a site-wide report. Null for community-rule reports.
+  /// can't close a site-wide report. Null for community-rule reports, unless
+  /// the report is about a moderator (see aboutModerator).
   platformStatus ReportStatus?
+  /// The reported user owned or moderated the community when the report was
+  /// filed (#142). Such reports also go to the global moderators, and the
+  /// reported user can't act on them or see who filed them.
+  aboutModerator Boolean         @default(false)
   createdAt      DateTime        @default(now())
 
   reporter     User           @relation("Reporter", fields: [reporterId], references: [id])

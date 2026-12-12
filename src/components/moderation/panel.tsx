@@ -9,8 +9,7 @@ import { StatTile } from "@/components/ui/stat-tile";
 import type { Tone } from "@/components/ui/tones";
 import { CommunityAvatar } from "@/components/community/community-avatar";
 import { CommunityTheme } from "@/components/community/community-theme";
-import { ReportsTab } from "./reports-tab";
-import type { ReportCategoryKey } from "@/lib/reports/categories";
+import { ReportsTab, type ModerationReport } from "./reports-tab";
 import { PostsTab } from "./posts-tab";
 import { CommentsTab } from "./comments-tab";
 import { RestrictionsTab } from "./restrictions-tab";
@@ -20,21 +19,6 @@ import { GovernanceTab } from "./governance-tab";
 import type { ModerationContext } from "@/lib/moderation/permissions";
 
 // ─── Types mirrored from server page queries ──────────────────────────────────
-
-type Report = {
-  id: string;
-  status: string;
-  category: ReportCategoryKey | null;
-  categoryDetail: string | null;
-  platformStatus: string | null;
-  customReason: string | null;
-  createdAt: Date;
-  reporter: { username: string | null; email: string | null };
-  reportedUser: { username: string | null; email: string | null } | null;
-  post: { title: string; id: string } | null;
-  comment: { body: string; id: string; post: { id: string; title: string } } | null;
-  rule: { title: string } | null;
-};
 
 type Post = {
   id: string;
@@ -95,7 +79,7 @@ type Moderator = {
 type PanelProps = {
   community: { id: string; name: string; status: string; ownerId: string };
   ctx: ModerationContext;
-  reports: Report[];
+  reports: ModerationReport[];
   posts: Post[];
   comments: Comment[];
   restrictions: Restriction[];
