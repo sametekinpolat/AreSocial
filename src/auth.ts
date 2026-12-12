@@ -123,7 +123,7 @@ export const { handlers, signIn, signOut, auth, unstable_update } = NextAuth({
 
         const identifier = credentials.identifier as string;
         
-        // Find user by either email or username
+        // Find user by either email or username (citext: any case matches).
         const user = await prisma.user.findFirst({
           where: {
             OR: [
@@ -138,6 +138,7 @@ export const { handlers, signIn, signOut, auth, unstable_update } = NextAuth({
             username: true,
             passwordHash: true,
             mustSetPassword: true,
+            mustChooseUsername: true,
           },
         });
 
@@ -158,6 +159,7 @@ export const { handlers, signIn, signOut, auth, unstable_update } = NextAuth({
           email: user.email,
           username: user.username ?? undefined,
           mustSetPassword: user.mustSetPassword,
+          mustChooseUsername: user.mustChooseUsername,
         };
       }
     })
@@ -177,7 +179,7 @@ export const { handlers, signIn, signOut, auth, unstable_update } = NextAuth({
     async signIn({ user, account }) {
       const dbUser = await prisma.user.findUnique({
         where: { id: user.id },
-        select: { emailVerified: true, email: true, mustSetPassword: true },
+        select: { emailVerified: true, email: true, mustSetPassword: true, mustChooseUsername: true },
       });
 
       // If the user's email is unverified, block them or redirect based on their provider.
@@ -194,6 +196,9 @@ export const { handlers, signIn, signOut, auth, unstable_update } = NextAuth({
       // user object — stamp it here so the jwt callback can write it into the token.
       if (dbUser?.mustSetPassword) {
         user.mustSetPassword = true;
+      }
+      if (dbUser?.mustChooseUsername) {
+        user.mustChooseUsername = true;
       }
 
       return true;

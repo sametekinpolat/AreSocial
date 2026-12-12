@@ -24,6 +24,12 @@ export type UserKey = keyof typeof USERS;
  */
 export const PROVISIONED = { username: "e2e_provisioned", email: "provisioned@e2e.test", name: "Pia Provisioned" };
 
+/**
+ * Has a username from before the rules in #140 ("Explorer One!"), so it must
+ * choose a new one after signing in. Kept out of USERS for the same reason.
+ */
+export const RENAME_REQUIRED = { username: "E2E Explorer!", email: "explorer@e2e.test", name: "Ezra Explorer" };
+
 export const COMMUNITY = { name: "e2e_club", description: "Seeded community for e2e tests" };
 export const WELCOME_POST = { title: "Welcome to e2e_club", body: "Seeded post for e2e tests." };
 
