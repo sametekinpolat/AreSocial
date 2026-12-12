@@ -2,7 +2,7 @@ import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
 import { createCommunity } from "@/lib/services/communities";
 import { createPost } from "@/lib/services/posts";
-import { COMMUNITY, E2E_PASSWORD, USERS, WELCOME_POST } from "./data";
+import { COMMUNITY, E2E_PASSWORD, PROVISIONED, USERS, WELCOME_POST } from "./data";
 
 /**
  * Resets the e2e database to a known state. Run by Playwright's global
@@ -12,8 +12,9 @@ async function main() {
   const [{ db }] = await prisma.$queryRaw<{ db: string }[]>`SELECT current_database() AS db`;
   if (!/test|e2e/i.test(db)) throw new Error(`Refusing to reset database "${db}".`);
 
+  // The evidence access log can't be emptied (append-only trigger); tests tell rows apart by actor.
   const tables = await prisma.$queryRaw<{ tablename: string }[]>`
-    SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename <> '_prisma_migrations'`;
+    SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename NOT IN ('_prisma_migrations', 'EvidenceAccessLog')`;
   const list = tables.map((t) => `"public"."${t.tablename}"`).join(", ");
   if (list) await prisma.$executeRawUnsafe(`TRUNCATE TABLE ${list} RESTART IDENTITY CASCADE`);
 
@@ -26,6 +27,11 @@ async function main() {
       ])
     )
   ) as Record<keyof typeof USERS, { id: string }>;
+
+  await prisma.globalModerator.create({ data: { userId: users.admin.id, permissions: {} } });
+  await prisma.user.create({
+    data: { ...PROVISIONED, passwordHash, emailVerified: new Date(), mustSetPassword: true },
+  });
 
   const created = await createCommunity(users.owner.id, { ...COMMUNITY, isNsfw: false });
   if (!created.ok) throw new Error(created.error);

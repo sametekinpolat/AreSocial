@@ -143,6 +143,40 @@ export const emailRateLimit = new RateLimiterRedis({
   duration: 300,
 });
 
+// Password-reset requests (#36): 5 per 15 minutes per IP. Each address can
+// also get only one email per 5 minutes (emailRateLimit, keyed by address).
+export const passwordResetRateLimit = new RateLimiterRedis({
+  storeClient: redisClient,
+  keyPrefix: 'password_reset',
+  points: 5,
+  duration: 900,
+});
+
+// Reports (#113): 10 per 10 minutes per user, so one account can't flood
+// the moderators. Repeating a pending report doesn't count.
+export const reportRateLimit = new RateLimiterRedis({
+  storeClient: redisClient,
+  keyPrefix: 'report',
+  points: 10,
+  duration: 600,
+});
+
+// Search (#123): 60 searches a minute per user (or IP when logged out). The
+// quick search asks on every pause in typing, so it gets more.
+export const searchRateLimit = new RateLimiterRedis({
+  storeClient: redisClient,
+  keyPrefix: 'search',
+  points: 60,
+  duration: 60,
+});
+
+export const searchSuggestRateLimit = new RateLimiterRedis({
+  storeClient: redisClient,
+  keyPrefix: 'search_suggest',
+  points: 120,
+  duration: 60,
+});
+
 // Helper function to handle rate limits
 export async function checkRateLimit(
   limiter: RateLimiterRedis, 

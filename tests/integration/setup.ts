@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 vi.mock("@/lib/mail", () => ({
   sendVerificationEmail: vi.fn(async () => {}),
   sendEmailChangeEmail: vi.fn(async () => {}),
+  sendPasswordResetEmail: vi.fn(async () => {}),
 }));
 
 let tables: string | null = null;
@@ -12,9 +13,10 @@ let tables: string | null = null;
 /** Every test starts from an empty database (migrations table excepted). */
 beforeEach(async () => {
   if (tables === null) {
+    // The evidence access log can't be emptied (append-only trigger); tests tell rows apart by actor.
     const rows = await prisma.$queryRaw<{ tablename: string }[]>`
       SELECT tablename FROM pg_tables
-      WHERE schemaname = 'public' AND tablename <> '_prisma_migrations'`;
+      WHERE schemaname = 'public' AND tablename NOT IN ('_prisma_migrations', 'EvidenceAccessLog')`;
     tables = rows.map((r) => `"public"."${r.tablename}"`).join(", ");
   }
   if (tables) await prisma.$executeRawUnsafe(`TRUNCATE TABLE ${tables} RESTART IDENTITY CASCADE`);

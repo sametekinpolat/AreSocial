@@ -79,7 +79,7 @@ async function writeModLog(
 async function findPendingReport(reportId: string, communityId: string) {
   const report = await prisma.report.findUnique({
     where: { id: reportId },
-    select: { status: true, communityId: true, reportedUserId: true, commentId: true },
+    select: { status: true, communityId: true, reportedUserId: true, commentId: true, postId: true },
   });
   if (!report) return fail("NOT_FOUND", "Report not found.");
   if (report.communityId !== communityId) return fail("INVALID", "Report does not belong to this community.");
@@ -110,12 +110,15 @@ export async function getModerationPanel(communityId: string) {
       select: {
         id: true,
         status: true,
+        category: true,
+        categoryDetail: true,
+        platformStatus: true,
         customReason: true,
         createdAt: true,
         reporter: { select: { username: true, email: true } },
         reportedUser: { select: { username: true, email: true } },
         post: { select: { id: true, title: true } },
-        comment: { select: { id: true, body: true } },
+        comment: { select: { id: true, body: true, post: { select: { id: true, title: true } } } },
         rule: { select: { title: true } },
       },
     }),
@@ -278,8 +281,9 @@ const MUTE_DAYS: Partial<Record<ReportUserAction, number>> = { mute_1d: 1, mute_
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
- * Resolves a report: removes the reported comment (if any) and optionally
- * mutes or bans the reported user.
+ * Resolves a report: removes the reported post or comment (if any) and
+ * optionally mutes or bans the reported user. Other pending reports about
+ * the removed post or comment are resolved with it.
  */
 export async function resolveReportWithAction(
   userId: string,
@@ -297,6 +301,9 @@ export async function resolveReportWithAction(
 
   const report = await findPendingReport(reportId, communityId);
   if (isFail(report)) return report;
+  if (report.postId && !ctx.canManagePosts) {
+    return fail("FORBIDDEN", "You don't have permission to remove posts. Dismiss the report or ask another moderator.");
+  }
 
   const isBan = userAction === "ban";
   const restrictionType = isBan ? RestrictionType.BAN : RestrictionType.MUTE;
@@ -318,7 +325,33 @@ export async function resolveReportWithAction(
     await prisma.$transaction(async (tx) => {
       await tx.report.update({ where: { id: reportId }, data: { status: ReportStatus.RESOLVED } });
 
+      if (report.postId) {
+        // Already removed (by the author or another moderator): nothing more to hide.
+        const { count } = await tx.post.updateMany({
+          where: { id: report.postId, isDeleted: false },
+          data: { status: PostStatus.REMOVED, isDeleted: true },
+        });
+        if (count > 0) {
+          hidden += await restrictMedia(tx, { postId: report.postId }, removalAccess(ctx));
+          await writeModLog(tx, {
+            communityId,
+            moderatorId: userId,
+            action: ModActionType.REMOVE_POST,
+            targetPostId: report.postId,
+            details: { reason: reason ?? null, via: "report_resolve" },
+          });
+        }
+        await tx.report.updateMany({
+          where: { postId: report.postId, status: ReportStatus.PENDING },
+          data: { status: ReportStatus.RESOLVED },
+        });
+      }
+
       if (report.commentId) {
+        await tx.report.updateMany({
+          where: { commentId: report.commentId, status: ReportStatus.PENDING },
+          data: { status: ReportStatus.RESOLVED },
+        });
         await tx.comment.update({
           where: { id: report.commentId },
           data: { isDeleted: true, removedByMod: true },

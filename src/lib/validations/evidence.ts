@@ -1,0 +1,62 @@
+import { z } from "zod";
+import { SHA256_PATTERN } from "@/lib/validations/media";
+
+/** Shared by the evidence screen and its services (#103). */
+export const EVIDENCE_LIMITS = {
+  queryMax: 300,
+  reasonMin: 3,
+  reasonMax: 500,
+  /** Search results; narrow the search to see older ones. */
+  results: 100,
+  blockedFiles: 200,
+  logPageSize: 50,
+} as const;
+
+/** Everything a global moderator can do with evidence; each is written to the access log. */
+export const EVIDENCE_ACTIONS = [
+  "SEARCH",
+  "VIEW_FILE",
+  "VIEW_REMOVED_MEDIA",
+  "LEGAL_HOLD",
+  "LEGAL_HOLD_RELEASE",
+  "BLOCK_FILE",
+  "UNBLOCK_FILE",
+] as const;
+export type EvidenceActionName = (typeof EVIDENCE_ACTIONS)[number];
+
+const reason = (what: string) =>
+  z
+    .string()
+    .trim()
+    .min(EVIDENCE_LIMITS.reasonMin, `Give a reason for ${what}.`)
+    .max(EVIDENCE_LIMITS.reasonMax, `Keep the reason under ${EVIDENCE_LIMITS.reasonMax} characters.`);
+
+/** A free-text search ("u/name", an email, a post link, a file hash or an id) or exact filters. */
+export const EvidenceSearchSchema = z
+  .object({
+    q: z.string().trim().max(EVIDENCE_LIMITS.queryMax).optional(),
+    userId: z.uuid().optional(),
+    postId: z.uuid().optional(),
+    sha256: z.string().trim().toLowerCase().regex(SHA256_PATTERN).optional(),
+  })
+  .refine((s) => s.q || s.userId || s.postId || s.sha256, "Type a username, an email, a post link or a file hash.");
+
+export const LegalHoldSchema = z.discriminatedUnion("hold", [
+  z.object({ evidenceId: z.uuid(), hold: z.literal(true), reason: reason("the legal hold") }),
+  z.object({ evidenceId: z.uuid(), hold: z.literal(false) }),
+]);
+
+export const BlockHashSchema = z
+  .object({
+    sha256: z.string().trim().toLowerCase().regex(SHA256_PATTERN, "That isn't a SHA-256 file hash.").optional(),
+    evidenceId: z.uuid().optional(),
+    reason: reason("blocking the file"),
+  })
+  .refine((b) => b.sha256 || b.evidenceId, "Give a file hash or an evidence record.");
+
+export const EvidenceLogQuerySchema = z.object({
+  actorId: z.uuid().optional(),
+  action: z.enum(EVIDENCE_ACTIONS).optional(),
+  /** The id of the last entry already shown. */
+  cursor: z.uuid().optional(),
+});

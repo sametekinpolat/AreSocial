@@ -3,7 +3,7 @@
 import { startTransition, useMemo, useState, useTransition } from "react";
 import Link from "next/link";
 import { useSession } from "next-auth/react";
-import { CalendarDays, Check, Ellipsis, MessageCircle, PenLine, Pin, Share2, X } from "lucide-react";
+import { CalendarDays, Check, Ellipsis, Flag, MessageCircle, PenLine, Pin, Share2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Avatar } from "@/components/ui/avatar";
 import { Chip } from "@/components/ui/chip";
@@ -21,6 +21,7 @@ import { MarkdownContent } from "@/components/markdown-content";
 import { RichTextContent } from "@/components/rich-text/rich-text-content";
 import { PostEditor } from "@/components/post/editor/post-editor";
 import { PostMediaView } from "@/components/post/media/post-media";
+import { ReportSheet } from "@/components/reports/report-sheet";
 import { EMPTY_DRAFT, draftProblem, editToFormData, postMediaToDraft, type PostDraft } from "@/lib/post-draft";
 import { fromPlainText } from "@/lib/rich-text/plain-text";
 import { VoteControl, useOptimisticVote } from "@/components/post/vote-control";
@@ -34,6 +35,8 @@ import { useShare } from "@/hooks/use-share";
 import { toast } from "@/components/ui/toast";
 
 import type { PostCardData } from "@/lib/services/types";
+import type { HighlightSegment } from "@/lib/search/query";
+import { HighlightedText } from "@/components/ui/highlighted-text";
 
 export type { PostCardData, PostEventInfo } from "@/lib/services/types";
 
@@ -80,6 +83,7 @@ export function PostCard({
   index = 0,
   onGuestAction,
   onDeleted,
+  highlight,
 }: {
   post: PostCardData;
   context?: "feed" | "community";
@@ -88,6 +92,8 @@ export function PostCard({
   onGuestAction?: () => void;
   /** Called after the author deletes the post. */
   onDeleted?: () => void;
+  /** Search results (#124): matched words in the title, and the matching part of the body. */
+  highlight?: { title: HighlightSegment[]; snippet: HighlightSegment[] | null };
 }) {
   const isDetail = variant === "detail";
   const { data: session } = useSession();
@@ -98,6 +104,7 @@ export function PostCard({
   const [isEditing, setIsEditing] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [isReporting, setIsReporting] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [draft, setDraft] = useState<PostDraft>(EMPTY_DRAFT);
   // The post's media as the edit form starts with it (photos count as uploaded).
@@ -273,6 +280,34 @@ export function PostCard({
             )}
           </div>
 
+          {!isOwner && (isLoggedIn || guestCanTrigger) && (
+            <>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="ghost" size="icon-sm" aria-label="Post options" className="-mr-2">
+                    <Ellipsis className="size-5" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem
+                    variant="destructive"
+                    onClick={() => (isLoggedIn ? setIsReporting(true) : onGuestAction?.())}
+                  >
+                    <Flag /> Report post
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+              {isLoggedIn && (
+                <ReportSheet
+                  open={isReporting}
+                  onOpenChange={setIsReporting}
+                  target={{ kind: "post", postId: post.id }}
+                  subject="this post"
+                />
+              )}
+            </>
+          )}
+
           {isOwner && !isEditing && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -347,11 +382,17 @@ export function PostCard({
           <div className="space-y-2.5">
             <Link href={postUrl} className="block">
               <h3 className="text-[1.2rem] font-semibold leading-snug text-fg [text-wrap:pretty]">
-                {post.title}
+                {highlight ? <HighlightedText segments={highlight.title} /> : post.title}
               </h3>
             </Link>
             {post.media && <PostMediaView media={post.media} viewer={photoViewer} />}
-            {showsBodyInCard(post) && (post.content || post.body) && (
+            {highlight?.snippet ? (
+              <Link href={postUrl} className="block" tabIndex={-1}>
+                <p className="line-clamp-3 text-[15px] leading-relaxed text-fg-muted">
+                  <HighlightedText segments={highlight.snippet} />
+                </p>
+              </Link>
+            ) : showsBodyInCard(post) && (post.content || post.body) && (
               <Link href={postUrl} className="block" tabIndex={-1}>
                 <PostBody post={post} preview className="line-clamp-3 text-[15px] leading-relaxed text-fg-muted" />
               </Link>

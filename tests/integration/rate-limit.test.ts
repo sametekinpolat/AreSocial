@@ -2,6 +2,12 @@ import Redis from "ioredis";
 import { describe, expect, it } from "vitest";
 import { registerUser, resendVerificationEmail } from "@/lib/services/account";
 import { checkRateLimit, loginRateLimit } from "@/lib/rate-limit";
+import { sendPasswordResetEmail } from "@/lib/mail";
+import { requestPasswordReset } from "@/lib/services/password-reset";
+import { reportUser } from "@/lib/services/reports";
+import { makeUser } from "./factories";
+import { search } from "@/lib/services/search";
+import { parseSearchParams } from "@/lib/validations/search";
 
 /**
  * Rate limits need Redis. Locally they are skipped when it isn't running;
@@ -41,6 +47,42 @@ describe.skipIf(!hasRedis)("rate limits (Redis)", () => {
     expect(await resendVerificationEmail("ghost@example.test", ip)).toEqual({
       error: "Too many emails sent. Please wait before trying again.",
     });
+  });
+
+  it("allows 5 password-reset requests per IP per 15 minutes", async () => {
+    const ip = "203.0.113.10";
+    const attempt = () => requestPasswordReset({ email: "ghost@example.test" }, ip);
+
+    for (let i = 0; i < 5; i++) expect((await attempt()).ok).toBe(true);
+    expect(await attempt()).toMatchObject({ ok: false, code: "CONFLICT" });
+  });
+
+  it("sends one reset email per address per 5 minutes, without saying so", async () => {
+    const user = await makeUser();
+    const first = await requestPasswordReset({ email: user.email }, "203.0.113.11");
+    const second = await requestPasswordReset({ email: user.email }, "203.0.113.12");
+
+    // The second answer is the same, so it doesn't reveal that the account exists.
+    expect(second).toEqual(first);
+    expect(sendPasswordResetEmail).toHaveBeenCalledTimes(1);
+  });
+
+  it("allows 10 reports per user per 10 minutes", async () => {
+    const reporter = await makeUser();
+    const targets = await Promise.all(Array.from({ length: 11 }, () => makeUser()));
+    const report = (i: number) => reportUser(reporter.id, targets[i].id, { category: "SPAM" });
+
+    for (let i = 0; i < 10; i++) expect((await report(i)).ok).toBe(true);
+    expect(await report(10)).toMatchObject({ ok: false, code: "CONFLICT" });
+    // Repeating an open report isn't refused by the limit.
+    expect(await report(0)).toMatchObject({ ok: true, data: { duplicate: true } });
+  });
+
+  it("allows 60 searches per minute per IP when logged out", async () => {
+    const viewer = { viewerId: null, ip: "203.0.113.20" };
+    const params = parseSearchParams({ q: "chess" });
+    for (let i = 0; i < 60; i++) expect((await search(params, viewer)).ok).toBe(true);
+    expect(await search(params, viewer)).toMatchObject({ ok: false, code: "CONFLICT" });
   });
 
   it("allows 5 login attempts per key per minute", async () => {

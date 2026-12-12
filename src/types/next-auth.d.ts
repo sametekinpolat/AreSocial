@@ -21,5 +21,9 @@ declare module "next-auth/jwt" {
     id?: string;
     username?: string;
     mustSetPassword?: boolean;
+    /** The account's sessionVersion this token was issued or last confirmed for. */
+    sessionVersion?: number;
+    /** When sessionVersion was last compared with the database (ms). */
+    checkedAt?: number;
   }
 }

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowRight, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -66,6 +67,12 @@ export function LoginForm({ callbackUrl }: { callbackUrl: string }) {
             aria-invalid={!!error || undefined}
           />
         </Field>
+
+        <p className="-mt-2 text-right text-sm">
+          <Link href="/forgot-password" className="font-semibold text-tint-text hover:underline">
+            Forgot your password?
+          </Link>
+        </p>
 
         <Button type="submit" size="md" disabled={isPending} className="w-full">
           {isPending ? (

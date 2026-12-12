@@ -13,21 +13,26 @@ import { Chip } from "@/components/ui/chip";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
-import { MetaDot, ItemMeta, Item, ItemList, Quote } from "@/components/ui/item-list";
+import type { ReportCategoryKey } from "@/lib/reports/categories";
+import { ReportSummary } from "./report-summary";
+import { Item, ItemList } from "@/components/ui/item-list";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { ActionAlert, type ActionMessage } from "@/components/ui/inline-alert";
 import { EmptyState } from "@/components/ui/empty-state";
-import { displayName, formatShortDate } from "@/lib/format";
+import { displayName } from "@/lib/format";
 
 type Report = {
   id: string;
   status: string;
+  category: ReportCategoryKey | null;
+  categoryDetail: string | null;
+  platformStatus: string | null;
   customReason: string | null;
   createdAt: Date;
   reporter: { username: string | null; email: string | null };
   reportedUser: { username: string | null; email: string | null } | null;
   post: { title: string; id: string } | null;
-  comment: { body: string; id: string } | null;
+  comment: { body: string; id: string; post: { id: string; title: string } } | null;
   rule: { title: string } | null;
 };
 
@@ -35,6 +40,7 @@ type Status = "PENDING" | "RESOLVED" | "DISMISSED";
 
 type ReportsTabProps = {
   communityId: string;
+  communityName: string;
   reports: Report[];
 };
 
@@ -48,7 +54,7 @@ const USER_ACTIONS: { value: ReportUserAction; label: string; hint: string; dang
 
 const STATUS_LABEL: Record<Status, string> = { PENDING: "Pending", RESOLVED: "Resolved", DISMISSED: "Dismissed" };
 
-export function ReportsTab({ communityId, reports: initial }: ReportsTabProps) {
+export function ReportsTab({ communityId, communityName, reports: initial }: ReportsTabProps) {
   const [reports, setReports] = useState(initial);
   const [statusFilter, setStatusFilter] = useState<Status>("PENDING");
   const [message, setMessage] = useState<ActionMessage>(null);
@@ -117,7 +123,6 @@ export function ReportsTab({ communityId, reports: initial }: ReportsTabProps) {
           {displayed.map((report) => {
             const isResolving = resolving?.reportId === report.id;
             const reportedName = displayName(report.reportedUser, "Unknown user");
-            const kind = report.comment ? "Comment" : report.post ? "Post" : report.reportedUser ? "User" : "Unknown";
 
             return (
               <Item
@@ -160,6 +165,11 @@ export function ReportsTab({ communityId, reports: initial }: ReportsTabProps) {
                       <p className="text-sm font-semibold">
                         Action against <span className="text-tint-text">{reportedName}</span>
                       </p>
+                      {(report.post || report.comment) && (
+                        <p className="text-xs text-fg-muted">
+                          Resolving removes the reported {report.post ? "post" : "comment"}.
+                        </p>
+                      )}
                       <div role="radiogroup" aria-label="Action" className="grid grid-cols-2 gap-2 sm:grid-cols-5">
                         {USER_ACTIONS.map((opt) => {
                           const checked = resolving.action === opt.value;
@@ -181,7 +191,9 @@ export function ReportsTab({ communityId, reports: initial }: ReportsTabProps) {
                               )}
                             >
                               <span className={cn("block text-sm font-semibold", opt.danger && "text-danger")}>{opt.label}</span>
-                              <span className="block text-xs text-fg-subtle">{opt.hint}</span>
+                              <span className="block text-xs text-fg-subtle">
+                                {opt.value === "none" && (report.post || report.comment) ? "Remove it, nothing more" : opt.hint}
+                              </span>
                             </button>
                           );
                         })}
@@ -217,31 +229,23 @@ export function ReportsTab({ communityId, reports: initial }: ReportsTabProps) {
                   ) : null
                 }
               >
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <Chip tone={kind === "User" ? "warning" : "outline"}>{kind}</Chip>
-                  {report.rule && <Chip tone="danger">{report.rule.title}</Chip>}
-                </div>
-                {report.comment ? (
-                  <p className="mt-2 whitespace-pre-wrap break-words rounded-control bg-surface-2 px-3 py-2 text-sm">
-                    {report.comment.body}
-                  </p>
-                ) : report.post ? (
-                  <p className="mt-2 font-semibold leading-snug">{report.post.title}</p>
-                ) : (
-                  <p className="mt-2 font-semibold">{reportedName}</p>
-                )}
-                {report.customReason && <Quote>{report.customReason}</Quote>}
-                <ItemMeta>
-                  {report.comment && (
-                    <>
-                      <span>by {reportedName}</span>
-                      <MetaDot />
-                    </>
-                  )}
-                  <span>reported by {displayName(report.reporter)}</span>
-                  <MetaDot />
-                  <span>{formatShortDate(report.createdAt)}</span>
-                </ItemMeta>
+                <ReportSummary
+                  report={{
+                    ...report,
+                    post: report.post && { ...report.post, communityName },
+                    comment: report.comment && {
+                      ...report.comment,
+                      post: { ...report.comment.post, communityName },
+                    },
+                  }}
+                  extraChips={
+                    report.platformStatus && (
+                      <Chip tone="tint" title="Site-wide reports are also reviewed by the AreSocial team.">
+                        Also sent to AreSocial
+                      </Chip>
+                    )
+                  }
+                />
               </Item>
             );
           })}

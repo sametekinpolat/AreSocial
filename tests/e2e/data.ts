@@ -11,9 +11,18 @@ export const USERS = {
   member: { username: "e2e_member", email: "member@e2e.test", name: "Max Member" },
   /** Not in COMMUNITY. */
   outsider: { username: "e2e_outsider", email: "outsider@e2e.test", name: "Oscar Outsider" },
+  /** Global moderator (platform admin). */
+  admin: { username: "e2e_admin", email: "admin@e2e.test", name: "Ada Admin" },
 } as const;
 
 export type UserKey = keyof typeof USERS;
+
+/**
+ * Provisioned with a temporary password, like the seeded admin: must set a
+ * new one before anything else. Kept out of USERS because auth.setup logs
+ * those in, and signing in here sends the account to set-password.
+ */
+export const PROVISIONED = { username: "e2e_provisioned", email: "provisioned@e2e.test", name: "Pia Provisioned" };
 
 export const COMMUNITY = { name: "e2e_club", description: "Seeded community for e2e tests" };
 export const WELCOME_POST = { title: "Welcome to e2e_club", body: "Seeded post for e2e tests." };

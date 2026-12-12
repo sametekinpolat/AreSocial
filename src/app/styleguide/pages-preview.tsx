@@ -75,6 +75,7 @@ export function ProfilePreview({ posts }: { posts: PostCardData[] }) {
         createdAt: new Date(Date.UTC(2025, 8, 14)).toISOString(),
       }}
       isOwnProfile={false}
+      viewerHasBlocked={false}
       viewerJoinedIds={["c0"]}
       stats={{ posts: posts.length, comments: 2, communities: 2 }}
       posts={posts}
@@ -122,6 +123,7 @@ export function PostPreview({ post }: { post: PostCardData }) {
     myVote: null,
     isSaved: false,
     isHidden: false,
+    isUnavailable: false,
     ...extra,
   });
 

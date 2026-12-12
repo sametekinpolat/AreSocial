@@ -1,5 +1,5 @@
 import { expect, logIn, test } from "./fixtures";
-import { E2E_PASSWORD, USERS } from "./data";
+import { E2E_PASSWORD, PROVISIONED, USERS } from "./data";
 import { verificationTokenFor } from "./db";
 
 test.describe("authentication", () => {
@@ -21,6 +21,20 @@ test.describe("authentication", () => {
     await expect(page).toHaveURL(/\/login/);
   });
 
+  test("a provisioned account sets its password and lands on the feed (#134)", async ({ page }) => {
+    const newPassword = "Kumru-Lantern-47-Orbit!";
+
+    await logIn(page, PROVISIONED.username);
+    await expect(page).toHaveURL(/\/onboarding\/set-password$/);
+
+    await page.getByLabel("New password").fill(newPassword);
+    await page.getByLabel("Confirm password").fill(newPassword);
+    await page.getByRole("button", { name: "Save password" }).click();
+
+    await expect(page).toHaveURL(/\/$/);
+    await expect(page.getByRole("main").getByText(`Hey ${PROVISIONED.username}`)).toBeVisible();
+  });
+
   test("registers, verifies the email and signs in", async ({ page }) => {
     const username = `e2e_new_${Date.now().toString(36)}`;
     const email = `${username}@e2e.test`;
@@ -39,6 +53,6 @@ test.describe("authentication", () => {
 
     await page.goto(`/verify?token=${await verificationTokenFor(email)}`);
     await logIn(page, username);
-    await expect(page.getByText(`Hey ${username}`)).toBeVisible();
+    await expect(page.getByRole("main").getByText(`Hey ${username}`)).toBeVisible();
   });
 });

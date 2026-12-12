@@ -18,7 +18,7 @@ test.describe("posting and commenting", () => {
     await card.getByRole("link", { name: title }).click();
 
     await expect(page.getByRole("heading", { name: title, level: 1 })).toBeVisible();
-    await expect(page.getByText("Written by the e2e suite.")).toBeVisible();
+    await expect(page.getByRole("main").getByText("Written by the e2e suite.")).toBeVisible();
   });
 
   test("formats the body from the toolbar and embeds a link", async ({ page }) => {
@@ -58,7 +58,7 @@ test.describe("posting and commenting", () => {
     await page.getByRole("textbox", { name: "Comment" }).fill(body);
     await page.getByRole("button", { name: "Comment", exact: true }).click();
 
-    await expect(page.getByText(body)).toBeVisible();
+    await expect(page.getByRole("main").getByText(body)).toBeVisible();
 
     const ownerContext = await browser.newContext(as("owner"));
     const ownerPage = await ownerContext.newPage();

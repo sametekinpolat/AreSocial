@@ -12,7 +12,7 @@ import { prisma } from "@/lib/prisma";
  * is a separate, provider-based step; see docs/media).
  */
 
-export const SHA256_PATTERN = /^[0-9a-f]{64}$/;
+export { SHA256_PATTERN } from "@/lib/validations/media";
 
 export function sha256Of(bytes: Buffer): string {
   return createHash("sha256").update(bytes).digest("hex");

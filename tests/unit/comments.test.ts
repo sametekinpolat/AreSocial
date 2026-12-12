@@ -20,6 +20,7 @@ function comment(overrides: Partial<CommentData> = {}): CommentData {
     myVote: null,
     isSaved: false,
     isHidden: false,
+    isUnavailable: false,
     ...overrides,
   };
 }

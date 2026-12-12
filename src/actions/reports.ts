@@ -1,0 +1,44 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { auth } from "@/auth";
+import {
+  createReport,
+  getReportOptions,
+  reviewPlatformReport,
+  type PlatformDecision,
+  type ReportOptions,
+  type ReportTarget,
+} from "@/lib/services/reports";
+import type { ReportInput } from "@/lib/validations/report";
+
+/** Reports (#113). The reporter or reviewer always comes from the session. */
+
+export async function getReportOptionsAction(target: ReportTarget): Promise<{ error: string } | ReportOptions> {
+  const session = await auth();
+  if (!session?.user?.id) return { error: "You must be logged in to report." };
+  const result = await getReportOptions(session.user.id, target);
+  return result.ok ? result.data : { error: result.error };
+}
+
+export async function reportAction(
+  target: ReportTarget,
+  input: ReportInput
+): Promise<{ error: string } | { success: string; duplicate: boolean }> {
+  const session = await auth();
+  if (!session?.user?.id) return { error: "You must be logged in to report." };
+  const result = await createReport(session.user.id, target, input);
+  return result.ok ? { success: result.message, duplicate: result.data.duplicate } : { error: result.error };
+}
+
+export async function reviewPlatformReportAction(
+  reportId: string,
+  decision: PlatformDecision
+): Promise<{ error?: string; success?: string }> {
+  const session = await auth();
+  if (!session?.user?.id) return { error: "Not authenticated." };
+  const result = await reviewPlatformReport(session.user.id, reportId, decision);
+  if (!result.ok) return { error: result.error };
+  revalidatePath("/moderation");
+  return { success: result.message };
+}

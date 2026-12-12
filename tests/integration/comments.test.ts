@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { prisma } from "@/lib/prisma";
+import { reportComment } from "@/lib/services/reports";
 import {
   createComment,
   deleteComment,
   editComment,
   getPostComments,
-  reportComment,
   toggleSaveComment,
   voteComment,
 } from "@/lib/services/comments";
@@ -162,7 +162,7 @@ describe("saving, reporting and blocking", () => {
     const { author, commenter, community, post } = await setup();
     const comment = await makeComment(commenter, post);
 
-    expectOk(await reportComment(author.id, comment.id, "  spam  "));
+    expectOk(await reportComment(author.id, comment.id, { category: "SPAM", note: "  spam  " }));
 
     expect(await prisma.report.findMany()).toEqual([
       expect.objectContaining({
@@ -170,8 +170,10 @@ describe("saving, reporting and blocking", () => {
         reportedUserId: commenter.id,
         communityId: community.id,
         commentId: comment.id,
+        category: "SPAM",
         customReason: "spam",
         status: "PENDING",
+        platformStatus: "PENDING",
       }),
     ]);
   });

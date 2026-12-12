@@ -8,7 +8,9 @@ import {
   CalendarDays,
   Check,
   Crown,
+  Ellipsis,
   FileText,
+  Flag,
   Info,
   MessageCircle,
   PenLine,
@@ -19,8 +21,17 @@ import {
   Users,
 } from "lucide-react";
 import { AuthPrompt } from "@/components/auth/auth-prompt";
+import { BlockButton } from "@/components/blocks/block-button";
+import { BlockedNotice } from "@/components/blocks/blocked-notice";
 import { Avatar } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { ReportSheet } from "@/components/reports/report-sheet";
 import { Chip } from "@/components/ui/chip";
 import { Cover } from "@/components/ui/cover";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -63,6 +74,8 @@ type ProfileComment = {
 type UserProfileClientProps = {
   user: ProfileUser;
   isOwnProfile: boolean;
+  /** The viewer blocked this user: posts and comments are replaced by a notice. */
+  viewerHasBlocked: boolean;
   /** Communities (from this profile) the viewer has joined. */
   viewerJoinedIds: string[];
   stats: { posts: number; comments: number; communities: number };
@@ -158,6 +171,7 @@ function CommentList({ comments }: { comments: ProfileComment[] }) {
 export function UserProfileClient({
   user,
   isOwnProfile,
+  viewerHasBlocked,
   viewerJoinedIds,
   stats,
   posts,
@@ -167,6 +181,7 @@ export function UserProfileClient({
 }: UserProfileClientProps) {
   const { status } = useSession();
   const isLoggedIn = status === "authenticated";
+  const [isReporting, setIsReporting] = useState(false);
   const [tab, setTab] = useState<Tab>("posts");
   const [showAuthPrompt, setShowAuthPrompt] = useState(false);
   const { share, copied } = useShare();
@@ -219,6 +234,9 @@ export function UserProfileClient({
                   </Button>
                 </>
               )}
+              {isLoggedIn && !isOwnProfile && (
+                <BlockButton userId={user.id} handle={user.username} blocked={viewerHasBlocked} />
+              )}
               <Button
                 variant="outline"
                 size="sm"
@@ -227,6 +245,28 @@ export function UserProfileClient({
                 {copied ? <Check /> : <Share2 />}
                 {copied ? "Copied" : "Share"}
               </Button>
+              {isLoggedIn && !isOwnProfile && (
+                <>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button variant="ghost" size="icon-sm" aria-label="More options">
+                        <Ellipsis className="size-5" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      <DropdownMenuItem variant="destructive" onClick={() => setIsReporting(true)}>
+                        <Flag /> Report u/{user.username}
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                  <ReportSheet
+                    open={isReporting}
+                    onOpenChange={setIsReporting}
+                    target={{ kind: "user", userId: user.id }}
+                    subject={`u/${user.username}`}
+                  />
+                </>
+              )}
             </div>
           </div>
 
@@ -280,7 +320,12 @@ export function UserProfileClient({
               />
             </div>
 
+            {viewerHasBlocked && (tab === "posts" || tab === "comments") && (
+              <BlockedNotice userId={user.id} handle={user.username} />
+            )}
+
             {tab === "posts" &&
+              !viewerHasBlocked &&
               (posts.length === 0 ? (
                 <EmptyState
                   icon={<FileText />}
@@ -311,6 +356,7 @@ export function UserProfileClient({
               ))}
 
             {tab === "comments" &&
+              !viewerHasBlocked &&
               (comments.length === 0 ? (
                 <EmptyState icon={<MessageCircle />} title={`${who} commented yet`} />
               ) : (

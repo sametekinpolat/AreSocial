@@ -1,6 +1,8 @@
 import { prisma } from "@/lib/prisma";
 import { postPath } from "@/lib/utils";
 import { displayName } from "@/lib/format";
+import type { Prisma } from "@/generated/prisma/client";
+import { noBlockWith } from "@/lib/services/blocks";
 
 /** Longest reply / mention excerpt sent to the client. */
 const EXCERPT_MAX = 280;
@@ -24,10 +26,25 @@ export type SerializedNotification = {
   href: string | null;
 };
 
+/**
+ * The user's notifications, minus any about someone they blocked or who
+ * blocked them (#89): sent by that person, or about their post. Filtered
+ * when read rather than deleted, so they come back if the block is undone.
+ */
+function visibleNotificationWhere(userId: string) {
+  return {
+    userId,
+    AND: [
+      { OR: [{ actorId: null }, { actor: noBlockWith(userId) }] },
+      { OR: [{ postId: null }, { post: { user: noBlockWith(userId) } }] },
+    ],
+  } satisfies Prisma.NotificationWhereInput;
+}
+
 /** The user's latest notifications, newest first, with a link for each. */
 export async function listNotifications(userId: string): Promise<SerializedNotification[]> {
   const notifications = await prisma.notification.findMany({
-    where: { userId },
+    where: visibleNotificationWhere(userId),
     orderBy: { createdAt: "desc" },
     take: LIST_LIMIT,
     include: {
@@ -73,7 +90,7 @@ export async function listNotifications(userId: string): Promise<SerializedNotif
 }
 
 export async function countUnreadNotifications(userId: string): Promise<number> {
-  return prisma.notification.count({ where: { userId, isRead: false } });
+  return prisma.notification.count({ where: { ...visibleNotificationWhere(userId), isRead: false } });
 }
 
 /** Marks one of the user's notifications read; other users' ids are ignored. */

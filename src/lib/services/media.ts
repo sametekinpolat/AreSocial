@@ -35,8 +35,9 @@ import {
 } from "@/lib/media/storage";
 import { getModerationContext } from "@/lib/moderation/permissions";
 import { enqueueProcessMedia } from "@/lib/media/queue";
-import { SHA256_PATTERN } from "@/lib/media/blocklist";
-import { requestMediaRelocation } from "@/lib/media/access";
+import { recordEvidenceAccess } from "@/lib/services/evidence";
+
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
  * Upload lifecycle, as the client drives it:
@@ -329,6 +330,15 @@ export async function getRemovedPostMedia(
       select: { id: true, purpose: true, variants: true, altText: true, access: true, location: true },
     });
     const visible = media.filter((m) => canSee(m.access, ctx));
+    // Admin-only photos are evidence-grade: a global moderator seeing them is logged first (#103).
+    const adminOnly = visible.filter((m) => m.access === MediaAccess.ADMINS);
+    if (adminOnly.length) {
+      await recordEvidenceAccess(prisma, userId, {
+        action: "VIEW_REMOVED_MEDIA",
+        targetPostId: postId,
+        details: { mediaIds: adminOnly.map((m) => m.id) },
+      });
+    }
     const items = await Promise.all(
       visible.flatMap((m) => {
         const variant = displayVariant(m.purpose as MediaPurpose, m.variants);
@@ -349,179 +359,10 @@ export async function getRemovedPostMedia(
   });
 }
 
-// ─── Evidence (global moderators only) ───────────────────────────────────────
-
-export type EvidenceRecord = {
-  id: string;
-  purpose: string;
-  postId: string | null;
-  commentId: string | null;
-  uploader: { id: string; username: string | null; email: string | null; deleted: boolean };
-  sha256: string | null;
-  accessAtDeletion: MediaAccess;
-  uploadedAt: Date;
-  deletedAt: Date;
-  /** When it will be erased; `null` while on legal hold. */
-  expiresAt: Date | null;
-  legalHold: boolean;
-  legalHoldReason: string | null;
-  /** Signed URL of the display rendition, once it is in the vault. */
-  url: string | null;
-};
-
-const EvidenceQuerySchema = z
-  .object({
-    userId: z.uuid().optional(),
-    postId: z.uuid().optional(),
-    sha256: z.string().regex(/^[0-9a-f]{64}$/).optional(),
-  })
-  .refine((q) => q.userId || q.postId || q.sha256, "Give a user, a post or a file hash.");
-
-const DAY_MS = 24 * 60 * 60 * 1000;
-
-async function isGlobalModerator(userId: string): Promise<boolean> {
-  return (await prisma.globalModerator.count({ where: { userId } })) > 0;
-}
-
-/**
- * Deleted media kept as evidence, looked up by uploader, post or file hash.
- * Global moderators only; everyone else gets "not found".
- */
-export async function findMediaEvidence(userId: string, query: unknown): Promise<ServiceResult<EvidenceRecord[]>> {
-  if (!(await isGlobalModerator(userId))) return fail("NOT_FOUND", "Not found.");
-  const parsed = EvidenceQuerySchema.safeParse(query);
-  if (!parsed.success) return invalid(parsed.error, "Search is not valid.");
-
-  return guard("findMediaEvidence", "Evidence could not be loaded.", async () => {
-    const rows = await prisma.mediaEvidence.findMany({ where: parsed.data, orderBy: { deletedAt: "desc" }, take: 100 });
-    const ids = [...new Set(rows.map((r) => r.userId))];
-    const [live, deleted] = await Promise.all([
-      prisma.user.findMany({ where: { id: { in: ids } }, select: { id: true, username: true, email: true } }),
-      prisma.deletedAccount.findMany({ where: { id: { in: ids } }, select: { id: true, username: true, email: true } }),
-    ]);
-    const retentionMs = evidenceRetentionDays() * DAY_MS;
-    const records = await Promise.all(
-      rows.map(async (r): Promise<EvidenceRecord> => {
-        const user = live.find((u) => u.id === r.userId);
-        const gone = deleted.find((u) => u.id === r.userId);
-        const variant = displayVariant(r.purpose as MediaPurpose, r.variants);
-        return {
-          id: r.id,
-          purpose: r.purpose,
-          postId: r.postId,
-          commentId: r.commentId,
-          uploader: {
-            id: r.userId,
-            username: user?.username ?? gone?.username ?? null,
-            email: user?.email ?? gone?.email ?? null,
-            deleted: !user,
-          },
-          sha256: r.sha256,
-          accessAtDeletion: r.access,
-          uploadedAt: r.uploadedAt,
-          deletedAt: r.deletedAt,
-          expiresAt: r.legalHold ? null : new Date(r.deletedAt.getTime() + retentionMs),
-          legalHold: r.legalHold,
-          legalHoldReason: r.legalHoldReason,
-          url: variant && r.archivedAt ? await presignGet("VAULT", variant.key) : null,
-        };
-      })
-    );
-    return ok("Evidence loaded.", records);
-  });
-}
-
-const LegalHoldSchema = z.object({
-  evidenceId: z.uuid(),
-  hold: z.boolean(),
-  reason: z.string().trim().max(500).optional(),
-});
-
-/**
- * Puts evidence (and the deleted account it came from, if any) on legal
- * hold so it is never erased, or releases it. Global moderators only.
- */
-export async function setEvidenceLegalHold(userId: string, input: unknown): Promise<ServiceResult> {
-  if (!(await isGlobalModerator(userId))) return fail("NOT_FOUND", "Not found.");
-  const parsed = LegalHoldSchema.safeParse(input);
-  if (!parsed.success) return invalid(parsed.error, "Legal hold is not valid.");
-  const { evidenceId, hold, reason } = parsed.data;
-  if (hold && !reason) return fail("INVALID", "Give a reason for the legal hold.");
-
-  const evidence = await prisma.mediaEvidence.findUnique({ where: { id: evidenceId }, select: { userId: true } });
-  if (!evidence) return fail("NOT_FOUND", "Evidence not found.");
-
-  return guard("setEvidenceLegalHold", "Legal hold could not be changed.", async () => {
-    await prisma.mediaEvidence.update({
-      where: { id: evidenceId },
-      data: { legalHold: hold, legalHoldReason: hold ? reason : null },
-    });
-    return ok(hold ? "Evidence is on legal hold." : "Legal hold released.");
-  });
-}
-
-// ─── Blocked files (#102) ────────────────────────────────────────────────────
-
-const BlockHashSchema = z
-  .object({
-    sha256: z.string().trim().toLowerCase().regex(SHA256_PATTERN, "That isn't a SHA-256 file hash.").optional(),
-    evidenceId: z.uuid().optional(),
-    reason: z.string().trim().min(3, "Give a reason for blocking the file.").max(500),
-  })
-  .refine((b) => b.sha256 || b.evidenceId, "Give a file hash or an evidence record.");
-
-/**
- * Blocks a file from ever being uploaded again, by its hash or by an
- * evidence record's hash, and hides every copy already posted (access
- * ADMINS; the worker moves them into the vault). Global moderators only.
- */
-export async function blockMediaHash(userId: string, input: unknown): Promise<ServiceResult<{ sha256: string; hidden: number }>> {
-  if (!(await isGlobalModerator(userId))) return fail("NOT_FOUND", "Not found.");
-  const parsed = BlockHashSchema.safeParse(input);
-  if (!parsed.success) return invalid(parsed.error, "Block is not valid.");
-  const { evidenceId, reason } = parsed.data;
-
-  let sha256 = parsed.data.sha256;
-  if (!sha256 && evidenceId) {
-    const evidence = await prisma.mediaEvidence.findUnique({ where: { id: evidenceId }, select: { sha256: true } });
-    if (!evidence) return fail("NOT_FOUND", "Evidence not found.");
-    if (!evidence.sha256) return fail("INVALID", "That evidence has no file hash.");
-    sha256 = evidence.sha256;
-  }
-  const hash = sha256!;
-
-  return guard("blockMediaHash", "The file could not be blocked.", async () => {
-    const hidden = await prisma.$transaction(async (tx) => {
-      await tx.blockedMediaHash.upsert({
-        where: { sha256: hash },
-        create: { sha256: hash, reason, blockedById: userId },
-        update: { reason },
-      });
-      const { count } = await tx.media.updateMany({
-        where: { sha256: hash, access: { not: MediaAccess.ADMINS } },
-        data: { access: MediaAccess.ADMINS },
-      });
-      return count;
-    });
-    requestMediaRelocation(hidden);
-    return ok(hidden ? `File blocked. ${hidden} posted ${hidden === 1 ? "copy was" : "copies were"} hidden.` : "File blocked.", {
-      sha256: hash,
-      hidden,
-    });
-  });
-}
-
-/** Lets a file be uploaded again. Copies hidden by the block stay hidden. Global moderators only. */
-export async function unblockMediaHash(userId: string, sha256: unknown): Promise<ServiceResult> {
-  if (!(await isGlobalModerator(userId))) return fail("NOT_FOUND", "Not found.");
-  if (typeof sha256 !== "string" || !SHA256_PATTERN.test(sha256)) return fail("INVALID", "That isn't a SHA-256 file hash.");
-  return guard("unblockMediaHash", "The file could not be unblocked.", async () => {
-    const { count } = await prisma.blockedMediaHash.deleteMany({ where: { sha256 } });
-    return count ? ok("File unblocked.") : fail("NOT_FOUND", "That file isn't blocked.");
-  });
-}
-
 // ─── Storage lifecycle (run by the worker on a schedule) ─────────────────────
+//
+// Evidence search, legal holds and the blocked-file list are in
+// services/evidence.ts.
 //
 // Objects are never deleted next to a row delete. Deleting a Media row, by
 // any path (cleanup below, a replaced avatar, or a cascade from a deleted
