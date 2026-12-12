@@ -34,7 +34,7 @@ test.describe("search page", () => {
 
   test("searches inside one community and can widen the search", async ({ page }) => {
     await page.goto(`/search?q=welcome&community=${COMMUNITY.name}`);
-    await expect(page.getByText(`in c/${COMMUNITY.name}`)).toBeVisible();
+    await expect(page.getByRole("main").getByText(`in c/${COMMUNITY.name}`)).toBeVisible();
     await expect(page.getByRole("link", { name: WELCOME_POST.title })).toBeVisible();
 
     await page.getByRole("link", { name: `Search everywhere, not only in c/${COMMUNITY.name}` }).click();
@@ -44,13 +44,13 @@ test.describe("search page", () => {
 
   test("submits a new search and explains empty results", async ({ page }) => {
     await page.goto("/search");
-    await expect(page.getByText("What are you looking for?")).toBeVisible();
+    await expect(page.getByRole("main").getByText("What are you looking for?")).toBeVisible();
 
     // The header has its own search field; use the one on the page.
     const box = page.getByRole("main").getByRole("searchbox");
     await box.fill("zzqxnothingmatches");
     await box.press("Enter");
     await expect(page).toHaveURL(/q=zzqxnothingmatches/);
-    await expect(page.getByText("No results")).toBeVisible();
+    await expect(page.getByRole("main").getByText("No results")).toBeVisible();
   });
 });
