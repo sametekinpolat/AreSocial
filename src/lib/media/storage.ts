@@ -9,6 +9,8 @@ import {
   PutObjectCommand,
   S3Client,
 } from "@aws-sdk/client-s3";
+import { createReadStream } from "node:fs";
+import { stat } from "node:fs/promises";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { getMediaConfig, PRIVATE_URL_TTL_SECONDS, UPLOAD_URL_TTL_SECONDS, type MediaStorageConfig } from "@/lib/media/config";
 
@@ -92,10 +94,15 @@ export class SourceTooLargeError extends Error {}
  * even if the store holds more (defence in depth for the signed length).
  */
 export async function readUpload(key: string, maxBytes: number): Promise<Buffer | null> {
+  return readObject("UPLOAD", key, maxBytes);
+}
+
+/** Reads any object into memory, up to `maxBytes`; `null` if it isn't there. */
+export async function readObject(kind: BucketKind, key: string, maxBytes: number): Promise<Buffer | null> {
   const { config, s3 } = clients();
   let body;
   try {
-    const res = await s3.send(new GetObjectCommand({ Bucket: config.uploadBucket, Key: key }));
+    const res = await s3.send(new GetObjectCommand({ Bucket: bucketName(config, kind), Key: key }));
     if ((res.ContentLength ?? 0) > maxBytes) throw new SourceTooLargeError();
     body = res.Body;
   } catch (error) {
@@ -115,6 +122,25 @@ export async function readUpload(key: string, maxBytes: number): Promise<Buffer 
     chunks.push(Buffer.from(chunk));
   }
   return Buffer.concat(chunks, total);
+}
+
+/**
+ * Uploads a local file into a private bucket (data exports, #157). Served
+ * only through presignDownload, as an attachment.
+ */
+export async function putPrivateFile(kind: Exclude<BucketKind, "MEDIA">, key: string, path: string, contentType: string) {
+  const { config, s3 } = clients();
+  const { size } = await stat(path);
+  await s3.send(
+    new PutObjectCommand({
+      Bucket: bucketName(config, kind),
+      Key: key,
+      Body: createReadStream(path),
+      ContentType: contentType,
+      ContentLength: size,
+      CacheControl: "private, no-store",
+    })
+  );
 }
 
 /** Writes a processed rendition. Keys are unique per upload, so it can be cached forever. */
@@ -201,6 +227,20 @@ export async function presignGet(kind: BucketKind, key: string): Promise<string>
   return getSignedUrl(presigner, new GetObjectCommand({ Bucket: bucketName(config, kind), Key: key }), {
     expiresIn: PRIVATE_URL_TTL_SECONDS,
   });
+}
+
+/**
+ * A short-lived GET URL that downloads a private object under `fileName`
+ * (data exports, #157). Only issued to the owner after a permission check.
+ */
+export async function presignDownload(kind: BucketKind, key: string, fileName: string): Promise<string> {
+  const { config, presigner } = clients();
+  const command = new GetObjectCommand({
+    Bucket: bucketName(config, kind),
+    Key: key,
+    ResponseContentDisposition: `attachment; filename="${fileName.replace(/[^\w.-]/g, "_")}"`,
+  });
+  return getSignedUrl(presigner, command, { expiresIn: PRIVATE_URL_TTL_SECONDS });
 }
 
 export type StoredObject = { key: string; lastModified: Date | null };

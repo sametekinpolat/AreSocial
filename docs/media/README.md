@@ -169,7 +169,7 @@ Every upload is treated as hostile until the worker has re-encoded it.
 | --- | --- | --- | --- |
 | `S3_UPLOAD_BUCKET` | `uploads/<userId>/<mediaId>` | private, PUT through presigned URL only | deleted after processing; bucket lifecycle expires leftovers after 1 day |
 | `S3_MEDIA_BUCKET` | `posts/<mediaId>/{sm,md,lg}.webp`, `avatars/<mediaId>/…`, `banners/<mediaId>/…`; link previews under `links/<previewId>/<version>/{sm,md}.webp` | public GET, no listing | while the media is PUBLIC; a preview image until the preview is refreshed |
-| `S3_VAULT_BUCKET` | same keys as the media bucket | private; 5-minute signed GET URLs after a permission check | hidden media while its row exists; evidence until the retention period ends |
+| `S3_VAULT_BUCKET` | same keys as the media bucket; data exports under `exports/<exportId>.zip` (#157) | private; 5-minute signed GET URLs after a permission check | hidden media while its row exists; evidence until the retention period ends; exports for 7 days |
 
 Renditions (`MEDIA_RULES`):
 
@@ -253,6 +253,8 @@ All are BullMQ job schedulers, upserted by every worker:
 | `purge` | 1 min | `archiveEvidence` moves new evidence into the vault, then `purgeDeletedMedia` deletes queued objects. A storage error leaves the queue for the next run |
 | `expire` | 24 h | `expireEvidence`: erases evidence and deleted-account records past the retention period, unless on legal hold |
 | `link-preview` | on request | `fetchLinkPreview`: fetches a link's page and image (see Link previews) |
+| `data-export` | on request | `buildDataExport` (#157): writes a user's "Download your data" ZIP into the vault and emails them. Over `DATA_EXPORT_MAX_MB` or `DATA_EXPORT_TIMEOUT_MINUTES` it fails without retrying |
+| `data-export-expire` | 1 h | `expireDataExports`: deletes export ZIPs past their 7 days, and fails requests stuck in PENDING |
 | `reconcile` | 24 h | `reconcileMediaStorage`: deletes objects older than 24 h with no owner: uploads and public renditions without a Media row, vault objects without a Media or evidence row. Keys not in the `keys.ts` layout are never touched |
 
 `reconcile` is the safety net for objects that never got an outbox entry

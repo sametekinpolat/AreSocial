@@ -1,0 +1,428 @@
+import { prisma } from "@/lib/prisma";
+import { postPath } from "@/lib/utils";
+import { parseVariants, type MediaVariant } from "@/lib/media/keys";
+import { MEDIA_FOLDER, type ExportFileName } from "@/lib/data-export/files";
+
+/**
+ * Gathers everything a data export (#157) contains for one user. Only rows
+ * that belong to the user are read; other people appear by username only,
+ * and never as reporters of the user or as the moderator who restricted them.
+ */
+
+const APP_URL = (process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000").replace(/\/+$/, "");
+
+const postUrl = (p: { id: string; title: string; community: { name: string } }) =>
+  `${APP_URL}${postPath(p.community.name, p.id, p.title)}`;
+
+const vote = (value: number) => (value > 0 ? "up" : "down");
+
+/** A photo to copy into the ZIP: the largest rendition, from wherever it lives now. */
+export type ExportMediaFile = { path: string; bucket: "MEDIA" | "VAULT"; key: string };
+
+export type CollectedExport = {
+  files: Record<ExportFileName, unknown>;
+  media: ExportMediaFile[];
+};
+
+function largest(variants: unknown): MediaVariant | null {
+  const all = Object.values(parseVariants(variants)).filter((v): v is MediaVariant => !!v?.key);
+  return all.sort((a, b) => b.width * b.height - a.width * a.height)[0] ?? null;
+}
+
+function extension(key: string): string {
+  const match = /\.([a-z0-9]+)$/i.exec(key);
+  return match ? match[1].toLowerCase() : "bin";
+}
+
+/** `null` if the user doesn't exist. */
+export async function collectUserData(userId: string): Promise<CollectedExport | null> {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: {
+      id: true,
+      username: true,
+      name: true,
+      email: true,
+      emailVerified: true,
+      image: true,
+      bannerImageUrl: true,
+      passwordHash: true,
+      karmaScore: true,
+      postKarma: true,
+      commentKarma: true,
+      createdAt: true,
+      preferences: { select: { interfaceLanguage: true, theme: true, doNotTranslate: true } },
+      globalMod: { select: { promotedAt: true, permissions: true } },
+      accounts: { select: { provider: true } },
+    },
+  });
+  if (!user) return null;
+
+  const community = { select: { name: true } } as const;
+  const postRef = { select: { id: true, title: true, community } } as const;
+
+  const [
+    posts,
+    comments,
+    postVotes,
+    commentVotes,
+    savedPosts,
+    savedComments,
+    memberships,
+    moderations,
+    owned,
+    invitesSent,
+    invitesReceived,
+    blocks,
+    reports,
+    restrictions,
+    notifications,
+    events,
+    messagesSent,
+    messagesReceived,
+    media,
+  ] = await Promise.all([
+    prisma.post.findMany({
+      where: { userId },
+      orderBy: { createdAt: "asc" },
+      select: {
+        id: true,
+        title: true,
+        body: true,
+        content: true,
+        linkUrl: true,
+        status: true,
+        isDeleted: true,
+        isNsfw: true,
+        isSpoiler: true,
+        isPinned: true,
+        upvotes: true,
+        downvotes: true,
+        createdAt: true,
+        updatedAt: true,
+        community,
+        flair: { select: { name: true } },
+        editHistory: {
+          orderBy: { changedAt: "asc" },
+          select: { previousTitle: true, previousBody: true, previousLinkUrl: true, changedAt: true },
+        },
+        media: { where: { userId, status: "READY" }, orderBy: { position: "asc" }, select: { id: true } },
+      },
+    }),
+    prisma.comment.findMany({
+      where: { userId },
+      orderBy: { createdAt: "asc" },
+      select: {
+        id: true,
+        parentCommentId: true,
+        body: true,
+        isDeleted: true,
+        removedByMod: true,
+        isPinned: true,
+        upvotes: true,
+        downvotes: true,
+        createdAt: true,
+        updatedAt: true,
+        post: postRef,
+        editHistory: { orderBy: { changedAt: "asc" }, select: { previousBody: true, changedAt: true } },
+        media: { where: { userId, status: "READY" }, select: { id: true } },
+      },
+    }),
+    prisma.postVote.findMany({ where: { userId }, select: { voteValue: true, post: postRef } }),
+    prisma.commentVote.findMany({
+      where: { userId },
+      select: { voteValue: true, comment: { select: { id: true, post: postRef } } },
+    }),
+    prisma.savedPost.findMany({ where: { userId }, orderBy: { savedAt: "asc" }, select: { savedAt: true, post: postRef } }),
+    prisma.savedComment.findMany({
+      where: { userId },
+      orderBy: { savedAt: "asc" },
+      select: { savedAt: true, comment: { select: { id: true, post: postRef } } },
+    }),
+    prisma.communityMember.findMany({ where: { userId }, orderBy: { joinedAt: "asc" }, select: { joinedAt: true, community } }),
+    prisma.communityModerator.findMany({
+      where: { userId },
+      orderBy: { assignedAt: "asc" },
+      select: { assignedAt: true, canManageSettings: true, canManagePosts: true, canRestrictUsers: true, community },
+    }),
+    prisma.community.findMany({
+      where: { ownerId: userId },
+      orderBy: { createdAt: "asc" },
+      select: { name: true, isUserProfile: true, status: true, createdAt: true },
+    }),
+    prisma.communityInvite.findMany({
+      where: { inviterId: userId },
+      orderBy: { createdAt: "asc" },
+      select: { status: true, createdAt: true, community, invitee: { select: { username: true } } },
+    }),
+    prisma.communityInvite.findMany({
+      where: { inviteeId: userId },
+      orderBy: { createdAt: "asc" },
+      select: { status: true, createdAt: true, community, inviter: { select: { username: true } } },
+    }),
+    prisma.userBlock.findMany({
+      where: { blockerId: userId },
+      orderBy: { createdAt: "asc" },
+      select: { createdAt: true, blocked: { select: { username: true } } },
+    }),
+    prisma.report.findMany({
+      where: { reporterId: userId },
+      orderBy: { createdAt: "asc" },
+      select: {
+        id: true,
+        createdAt: true,
+        postId: true,
+        commentId: true,
+        category: true,
+        categoryDetail: true,
+        customReason: true,
+        status: true,
+        platformStatus: true,
+        community,
+        rule: { select: { title: true } },
+        reportedUser: { select: { username: true } },
+      },
+    }),
+    prisma.communityRestriction.findMany({
+      where: { userId },
+      orderBy: { createdAt: "asc" },
+      // Never the moderator: the AC keeps who restricted the user private.
+      select: { type: true, reason: true, expiresAt: true, createdAt: true, community },
+    }),
+    prisma.notification.findMany({
+      where: { userId },
+      orderBy: { createdAt: "asc" },
+      select: {
+        type: true,
+        postId: true,
+        commentId: true,
+        isRead: true,
+        createdAt: true,
+        actor: { select: { username: true } },
+      },
+    }),
+    prisma.eventParticipant.findMany({
+      where: { userId },
+      orderBy: { joinedAt: "asc" },
+      select: {
+        joinedAt: true,
+        event: { select: { id: true, title: true, startTime: true, endTime: true, community } },
+      },
+    }),
+    prisma.directMessage.findMany({
+      where: { senderId: userId },
+      orderBy: { sentAt: "asc" },
+      select: { content: true, sentAt: true, isRead: true, deletedBySender: true, receiver: { select: { username: true } } },
+    }),
+    prisma.directMessage.findMany({
+      where: { receiverId: userId },
+      orderBy: { sentAt: "asc" },
+      select: { content: true, sentAt: true, isRead: true, deletedByReceiver: true, sender: { select: { username: true } } },
+    }),
+    prisma.media.findMany({
+      where: { userId, status: "READY" },
+      orderBy: { uploadedAt: "asc" },
+      select: {
+        id: true,
+        purpose: true,
+        postId: true,
+        commentId: true,
+        caption: true,
+        altText: true,
+        variants: true,
+        sha256: true,
+        location: true,
+        uploadedAt: true,
+        attachedAt: true,
+      },
+    }),
+  ]);
+
+  // Files a global moderator blocked (#102) are listed but never handed out again.
+  const hashes = media.flatMap((m) => (m.sha256 ? [m.sha256] : []));
+  const blocked = new Set(
+    hashes.length
+      ? (await prisma.blockedMediaHash.findMany({ where: { sha256: { in: hashes } }, select: { sha256: true } })).map(
+          (b) => b.sha256
+        )
+      : []
+  );
+
+  const mediaFiles: ExportMediaFile[] = [];
+  const mediaPath = new Map<string, string | null>();
+  for (const m of media) {
+    const variant = largest(m.variants);
+    const path = variant && !(m.sha256 && blocked.has(m.sha256)) ? `${MEDIA_FOLDER}/${m.id}.${extension(variant.key)}` : null;
+    mediaPath.set(m.id, path);
+    if (path && variant) mediaFiles.push({ path, bucket: m.location === "VAULT" ? "VAULT" : "MEDIA", key: variant.key });
+  }
+  const filesOf = (items: { id: string }[]) => items.map((m) => mediaPath.get(m.id) ?? null).filter(Boolean);
+
+  const files: Record<ExportFileName, unknown> = {
+    "profile.json": {
+      id: user.id,
+      username: user.username,
+      name: user.name,
+      email: user.email,
+      emailVerifiedAt: user.emailVerified,
+      joinedAt: user.createdAt,
+      karma: { total: user.karmaScore, posts: user.postKarma, comments: user.commentKarma },
+      profilePicture: user.image,
+      banner: user.bannerImageUrl,
+      preferences: user.preferences,
+      globalModerator: user.globalMod ? { since: user.globalMod.promotedAt, permissions: user.globalMod.permissions } : null,
+    },
+    "sign-in-methods.json": {
+      password: Boolean(user.passwordHash),
+      providers: [...new Set(user.accounts.map((a) => a.provider))],
+    },
+    "posts.json": posts.map((p) => ({
+      id: p.id,
+      url: postUrl(p),
+      community: p.community.name,
+      title: p.title,
+      text: p.body,
+      content: p.content,
+      link: p.linkUrl,
+      flair: p.flair?.name ?? null,
+      status: p.status,
+      deletedByYou: p.isDeleted,
+      nsfw: p.isNsfw,
+      spoiler: p.isSpoiler,
+      pinned: p.isPinned,
+      upvotes: p.upvotes,
+      downvotes: p.downvotes,
+      createdAt: p.createdAt,
+      updatedAt: p.updatedAt,
+      earlierVersions: p.editHistory.map((h) => ({
+        title: h.previousTitle,
+        text: h.previousBody,
+        link: h.previousLinkUrl,
+        replacedAt: h.changedAt,
+      })),
+      photos: filesOf(p.media),
+    })),
+    "comments.json": comments.map((c) => ({
+      id: c.id,
+      post: { id: c.post.id, title: c.post.title, url: postUrl(c.post) },
+      replyTo: c.parentCommentId,
+      text: c.body,
+      deletedByYou: c.isDeleted,
+      removedByModerator: c.removedByMod,
+      pinned: c.isPinned,
+      upvotes: c.upvotes,
+      downvotes: c.downvotes,
+      createdAt: c.createdAt,
+      updatedAt: c.updatedAt,
+      earlierVersions: c.editHistory.map((h) => ({ text: h.previousBody, replacedAt: h.changedAt })),
+      photos: filesOf(c.media),
+    })),
+    "votes.json": {
+      posts: postVotes.map((v) => ({ postId: v.post.id, title: v.post.title, url: postUrl(v.post), vote: vote(v.voteValue) })),
+      comments: commentVotes.map((v) => ({
+        commentId: v.comment.id,
+        post: { id: v.comment.post.id, title: v.comment.post.title, url: postUrl(v.comment.post) },
+        vote: vote(v.voteValue),
+      })),
+    },
+    "saved.json": {
+      posts: savedPosts.map((s) => ({ postId: s.post.id, title: s.post.title, url: postUrl(s.post), savedAt: s.savedAt })),
+      comments: savedComments.map((s) => ({
+        commentId: s.comment.id,
+        post: { id: s.comment.post.id, title: s.comment.post.title, url: postUrl(s.comment.post) },
+        savedAt: s.savedAt,
+      })),
+    },
+    "communities.json": {
+      memberOf: memberships.map((m) => ({ community: m.community.name, joinedAt: m.joinedAt })),
+      moderatorOf: moderations.map((m) => ({
+        community: m.community.name,
+        since: m.assignedAt,
+        permissions: {
+          manageSettings: m.canManageSettings,
+          managePosts: m.canManagePosts,
+          restrictUsers: m.canRestrictUsers,
+        },
+      })),
+      owned: owned.map((c) => ({ community: c.name, profileCommunity: c.isUserProfile, status: c.status, createdAt: c.createdAt })),
+    },
+    "invites.json": {
+      sent: invitesSent.map((i) => ({ community: i.community.name, to: i.invitee.username, status: i.status, sentAt: i.createdAt })),
+      received: invitesReceived.map((i) => ({
+        community: i.community.name,
+        from: i.inviter.username,
+        status: i.status,
+        receivedAt: i.createdAt,
+      })),
+    },
+    "blocks.json": blocks.map((b) => ({ username: b.blocked.username, blockedAt: b.createdAt })),
+    "reports.json": reports.map((r) => ({
+      id: r.id,
+      filedAt: r.createdAt,
+      community: r.community?.name ?? null,
+      about: {
+        postId: r.postId,
+        commentId: r.commentId,
+        username: r.reportedUser?.username ?? null,
+      },
+      reason: r.category ?? null,
+      reasonDetail: r.categoryDetail,
+      communityRule: r.rule?.title ?? null,
+      yourWords: r.customReason,
+      status: r.status,
+      platformStatus: r.platformStatus,
+    })),
+    "restrictions.json": restrictions.map((r) => ({
+      community: r.community.name,
+      type: r.type,
+      reason: r.reason,
+      from: r.createdAt,
+      until: r.expiresAt,
+    })),
+    "notifications.json": notifications.map((n) => ({
+      type: n.type,
+      from: n.actor?.username ?? null,
+      postId: n.postId,
+      commentId: n.commentId,
+      read: n.isRead,
+      createdAt: n.createdAt,
+    })),
+    "events.json": events.map((e) => ({
+      eventId: e.event.id,
+      title: e.event.title,
+      community: e.event.community.name,
+      startsAt: e.event.startTime,
+      endsAt: e.event.endTime,
+      signedUpAt: e.joinedAt,
+    })),
+    "messages.json": {
+      sent: messagesSent.map((m) => ({
+        to: m.receiver.username,
+        text: m.content,
+        sentAt: m.sentAt,
+        read: m.isRead,
+        deletedByYou: m.deletedBySender,
+      })),
+      received: messagesReceived.map((m) => ({
+        from: m.sender.username,
+        text: m.content,
+        sentAt: m.sentAt,
+        read: m.isRead,
+        deletedByYou: m.deletedByReceiver,
+      })),
+    },
+    "media.json": media.map((m) => ({
+      id: m.id,
+      file: mediaPath.get(m.id) ?? null,
+      purpose: m.purpose,
+      postId: m.postId,
+      commentId: m.commentId,
+      caption: m.caption,
+      altText: m.altText,
+      uploadedAt: m.uploadedAt,
+      usedAt: m.attachedAt,
+    })),
+  };
+
+  return { files, media: mediaFiles };
+}

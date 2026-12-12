@@ -116,8 +116,9 @@ export function mediaQuota() {
   };
 }
 
-/** "2 GB", "500 MB": for limit messages. */
+/** "2 GB", "500 MB", "84 KB": for limit messages and download sizes. */
 export function formatBytes(bytes: number): string {
+  if (bytes < MB) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
   return bytes >= 1024 * MB ? `${+(bytes / (1024 * MB)).toFixed(1)} GB` : `${Math.round(bytes / MB)} MB`;
 }
 

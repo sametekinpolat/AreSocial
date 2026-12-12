@@ -10,6 +10,7 @@ import {
   updatePreferences,
   updateProfile,
 } from "@/lib/services/settings";
+import { requestDataExport } from "@/lib/services/data-export";
 import { toActionState, type ActionState } from "@/lib/services/result";
 
 const SIGNED_OUT: ActionState = { error: "Please log in to change your settings." };
@@ -70,5 +71,15 @@ export async function changePasswordAction(formData: FormData): Promise<ActionSt
       console.error("changePasswordAction: session refresh failed", error)
     );
   }
+  return toActionState(result);
+}
+
+/** "Download your data" (#157): queues a new export. */
+export async function requestDataExportAction(): Promise<ActionState> {
+  const userId = await viewerId();
+  if (!userId) return SIGNED_OUT;
+
+  const result = await requestDataExport(userId);
+  if (result.ok) revalidatePath("/settings/privacy");
   return toActionState(result);
 }

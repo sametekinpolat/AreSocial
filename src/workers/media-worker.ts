@@ -10,7 +10,14 @@
  */
 import sharp from "sharp";
 import { UnrecoverableError, Worker, type Job } from "bullmq";
-import { MEDIA_QUEUE, mediaQueue, redisConnection, type LinkPreviewJob, type ProcessMediaJob } from "@/lib/media/queue";
+import {
+  MEDIA_QUEUE,
+  mediaQueue,
+  redisConnection,
+  type DataExportJob,
+  type LinkPreviewJob,
+  type ProcessMediaJob,
+} from "@/lib/media/queue";
 import { failLinkPreview, fetchLinkPreview } from "@/lib/media/link-preview-fetcher";
 import { failMedia, processMedia } from "@/lib/media/processor";
 import {
@@ -21,6 +28,7 @@ import {
   reconcileMediaStorage,
   relocateMedia,
 } from "@/lib/services/media";
+import { buildDataExport, expireDataExports, failDataExport } from "@/lib/services/data-export";
 import { getMediaConfig } from "@/lib/media/config";
 import { isScannerEnabled } from "@/lib/media/clamav";
 import { prisma } from "@/lib/prisma";
@@ -56,6 +64,10 @@ const worker = new Worker(
         return expireEvidence();
       case "reconcile":
         return reconcileMediaStorage();
+      case "data-export":
+        return buildDataExport((job.data as DataExportJob).exportId);
+      case "data-export-expire":
+        return expireDataExports();
       default:
         throw new UnrecoverableError(`Unknown media job: ${job.name}`);
     }
@@ -73,6 +85,9 @@ worker.on("failed", async (job, error) => {
   if (job.name === "link-preview" && outOfRetries) {
     await failLinkPreview((job.data as LinkPreviewJob).previewId).catch(() => {});
   }
+  if (job.name === "data-export" && outOfRetries) {
+    await failDataExport((job.data as DataExportJob).exportId).catch(() => {});
+  }
 });
 
 worker.on("error", (error) => console.error("media worker error", error));
@@ -88,6 +103,8 @@ await mediaQueue().upsertJobScheduler("media-purge", { every: 60 * 1000 }, { nam
 await mediaQueue().upsertJobScheduler("media-expire", { every: 24 * HOUR }, { name: "expire" });
 // Safety net for objects whose row is gone without an outbox entry.
 await mediaQueue().upsertJobScheduler("media-reconcile", { every: 24 * HOUR }, { name: "reconcile" });
+// Deletes "Download your data" ZIPs past their expiry (#157).
+await mediaQueue().upsertJobScheduler("data-export-expire", { every: HOUR }, { name: "data-export-expire" });
 
 console.log(
   `media worker ready: concurrency ${concurrency}, antivirus ${isScannerEnabled() ? "on" : "off"}`

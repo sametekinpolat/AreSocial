@@ -1,0 +1,243 @@
+import { randomUUID } from "node:crypto";
+import { rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { UnrecoverableError } from "bullmq";
+import { prisma } from "@/lib/prisma";
+import { DataExportStatus } from "@/generated/prisma/client";
+import { enqueueDataExport } from "@/lib/media/queue";
+import { deleteObjects, presignDownload, putPrivateFile, readObject } from "@/lib/media/storage";
+import { sendDataExportReadyEmail } from "@/lib/mail";
+import { collectUserData } from "@/lib/data-export/collect";
+import { DATA_EXPORT_LIMITS, dataExportJobLimits, dataExportKey } from "@/lib/data-export/config";
+import { exportReadme } from "@/lib/data-export/files";
+import { ZipTooLargeError, ZipWriter } from "@/lib/data-export/zip";
+import { fail, guard, ok, type ServiceResult } from "@/lib/services/result";
+
+/**
+ * "Download your data" (#157). The web app records a request and queues it;
+ * the media worker builds the ZIP into the vault bucket and emails the user.
+ * Only the owner, signed in, can get a download link, and the file is
+ * deleted after DATA_EXPORT_LIMITS.keepMs.
+ */
+
+export type DataExportView = {
+  id: string;
+  status: DataExportStatus;
+  requestedAt: Date;
+  readyAt: Date | null;
+  expiresAt: Date | null;
+  sizeBytes: number | null;
+  failureReason: string | null;
+};
+
+export type DataExportState = {
+  /** The newest request, or null if there was none. */
+  latest: DataExportView | null;
+  /** When the next request is allowed; null means now. */
+  nextRequestAt: Date | null;
+};
+
+const viewSelect = {
+  id: true,
+  status: true,
+  requestedAt: true,
+  readyAt: true,
+  expiresAt: true,
+  sizeBytes: true,
+  failureReason: true,
+} as const;
+
+function nextRequestAt(latest: { requestedAt: Date } | null, now: Date): Date | null {
+  if (!latest) return null;
+  const next = new Date(latest.requestedAt.getTime() + DATA_EXPORT_LIMITS.requestEveryMs);
+  return next > now ? next : null;
+}
+
+function toView(row: {
+  id: string;
+  status: DataExportStatus;
+  requestedAt: Date;
+  readyAt: Date | null;
+  expiresAt: Date | null;
+  sizeBytes: bigint | null;
+  failureReason: string | null;
+}): DataExportView {
+  return { ...row, sizeBytes: row.sizeBytes === null ? null : Number(row.sizeBytes) };
+}
+
+/** What Settings → Privacy shows. */
+export async function getDataExportState(userId: string, now = new Date()): Promise<DataExportState> {
+  const latest = await prisma.dataExport.findFirst({
+    where: { userId },
+    orderBy: { requestedAt: "desc" },
+    select: viewSelect,
+  });
+  return { latest: latest && toView(latest), nextRequestAt: nextRequestAt(latest, now) };
+}
+
+/** Starts a new export, once per DATA_EXPORT_LIMITS.requestEveryMs. */
+export async function requestDataExport(userId: string, now = new Date()): Promise<ServiceResult<{ id: string }>> {
+  return guard("requestDataExport", "Something went wrong. Please try again.", async () => {
+    const created = await prisma.$transaction(async (tx) => {
+      // One request at a time per user, so a double click can't slip past the limit.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`data-export:${userId}`}))`;
+      const latest = await tx.dataExport.findFirst({
+        where: { userId },
+        orderBy: { requestedAt: "desc" },
+        select: { requestedAt: true },
+      });
+      const next = nextRequestAt(latest, now);
+      if (next) return { next };
+      const row = await tx.dataExport.create({ data: { userId, requestedAt: now }, select: { id: true } });
+      return { id: row.id };
+    });
+
+    if ("next" in created) {
+      return fail("CONFLICT", `You can ask for a new copy after ${created.next!.toUTCString()}.`);
+    }
+
+    try {
+      await enqueueDataExport(created.id);
+    } catch (error) {
+      // Without a job the request would wait forever and block new ones.
+      await prisma.dataExport.delete({ where: { id: created.id } }).catch(() => {});
+      throw error;
+    }
+    return ok("We're preparing your data. We'll email you when it's ready.", { id: created.id });
+  });
+}
+
+/** A short-lived link to the owner's newest ready export. */
+export async function getDataExportDownloadUrl(userId: string, now = new Date()): Promise<ServiceResult<{ url: string }>> {
+  const row = await prisma.dataExport.findFirst({
+    where: { userId, status: DataExportStatus.READY, expiresAt: { gt: now }, objectKey: { not: null } },
+    orderBy: { requestedAt: "desc" },
+    select: { objectKey: true, readyAt: true },
+  });
+  if (!row?.objectKey) return fail("NOT_FOUND", "There is no download ready. Ask for a new copy of your data.");
+
+  return guard("getDataExportDownloadUrl", "Couldn't start the download. Please try again.", async () => {
+    const day = (row.readyAt ?? now).toISOString().slice(0, 10);
+    const url = await presignDownload("VAULT", row.objectKey!, `aresocial-data-${day}.zip`);
+    return ok("Download ready.", { url });
+  });
+}
+
+const FAILURE = {
+  TOO_LARGE: "Your data is larger than we can put in one download. Please contact us and we'll send it another way.",
+  TIMEOUT: "Preparing your data took too long. Please try again later.",
+  ERROR: "Something went wrong while preparing your data. Please try again later.",
+} as const;
+
+class ExportTimeoutError extends Error {}
+
+/**
+ * Worker job: builds the ZIP for one request. Safe to run again: anything
+ * but a PENDING request is left alone. Size and time limits fail the request
+ * for good; other errors are thrown so the queue retries.
+ */
+export async function buildDataExport(exportId: string, now = new Date()): Promise<{ status: string; bytes?: number }> {
+  const request = await prisma.dataExport.findUnique({
+    where: { id: exportId },
+    select: { id: true, userId: true, status: true },
+  });
+  if (!request || request.status !== DataExportStatus.PENDING) return { status: "skipped" };
+
+  const limits = dataExportJobLimits();
+  const deadline = Date.now() + limits.timeoutMs;
+  const checkTime = () => {
+    if (Date.now() > deadline) throw new ExportTimeoutError();
+  };
+
+  const path = join(tmpdir(), `aresocial-export-${exportId}-${randomUUID()}.zip`);
+  let zip: ZipWriter | null = null;
+  try {
+    const data = await collectUserData(request.userId);
+    if (!data) return { status: "skipped" };
+    checkTime();
+
+    zip = await ZipWriter.create(path, limits.maxBytes, now);
+    await zip.add("README.md", Buffer.from(exportReadme(now), "utf8"));
+    for (const [name, value] of Object.entries(data.files)) {
+      await zip.add(name, Buffer.from(JSON.stringify(value, null, 2), "utf8"));
+      checkTime();
+    }
+    for (const file of data.media) {
+      // A rendition gone from storage (cleanup race) is skipped, not fatal.
+      const body = await readObject(file.bucket, file.key, DATA_EXPORT_LIMITS.maxMediaFileBytes);
+      if (body) await zip.add(file.path, body, { compress: false });
+      checkTime();
+    }
+    const bytes = await zip.finish();
+    zip = null;
+
+    const key = dataExportKey(exportId);
+    await putPrivateFile("VAULT", key, path, "application/zip");
+
+    const readyAt = new Date();
+    const expiresAt = new Date(readyAt.getTime() + DATA_EXPORT_LIMITS.keepMs);
+    const updated = await prisma.dataExport.updateMany({
+      where: { id: exportId, status: DataExportStatus.PENDING },
+      data: { status: DataExportStatus.READY, objectKey: key, sizeBytes: BigInt(bytes), readyAt, expiresAt },
+    });
+    if (updated.count === 0) {
+      // The request (or the account) went away while we worked.
+      await deleteObjects("VAULT", [key]);
+      return { status: "discarded" };
+    }
+
+    const user = await prisma.user.findUnique({ where: { id: request.userId }, select: { email: true } });
+    if (user?.email) await sendDataExportReadyEmail(user.email, expiresAt);
+    return { status: "ready", bytes };
+  } catch (error) {
+    if (error instanceof ZipTooLargeError || error instanceof ExportTimeoutError) {
+      const reason = error instanceof ZipTooLargeError ? FAILURE.TOO_LARGE : FAILURE.TIMEOUT;
+      console.error(`data export ${exportId} failed: ${error instanceof ZipTooLargeError ? "too large" : "timed out"}`);
+      await failDataExport(exportId, reason);
+      throw new UnrecoverableError(reason);
+    }
+    throw error;
+  } finally {
+    await zip?.abort();
+    await rm(path, { force: true });
+  }
+}
+
+/** Marks a request failed (out of retries, or over a limit). */
+export async function failDataExport(exportId: string, reason: string = FAILURE.ERROR) {
+  await prisma.dataExport.updateMany({
+    where: { id: exportId, status: DataExportStatus.PENDING },
+    data: { status: DataExportStatus.FAILED, failureReason: reason },
+  });
+}
+
+/**
+ * Scheduled: deletes ZIPs past their expiry, and fails requests stuck in
+ * PENDING well past the time limit (a worker that died without retrying).
+ */
+export async function expireDataExports(now = new Date()): Promise<{ expired: number; failed: number }> {
+  const due = await prisma.dataExport.findMany({
+    where: { status: DataExportStatus.READY, expiresAt: { lte: now } },
+    select: { id: true, objectKey: true },
+  });
+  const keys = due.flatMap((d) => (d.objectKey ? [d.objectKey] : []));
+  await deleteObjects("VAULT", keys);
+  const expired = due.length
+    ? (
+        await prisma.dataExport.updateMany({
+          where: { id: { in: due.map((d) => d.id) } },
+          data: { status: DataExportStatus.EXPIRED, objectKey: null },
+        })
+      ).count
+    : 0;
+
+  const stuckBefore = new Date(now.getTime() - 2 * dataExportJobLimits().timeoutMs - 60 * 60 * 1000);
+  const failed = (
+    await prisma.dataExport.updateMany({
+      where: { status: DataExportStatus.PENDING, requestedAt: { lt: stuckBefore } },
+      data: { status: DataExportStatus.FAILED, failureReason: FAILURE.ERROR },
+    })
+  ).count;
+  return { expired, failed };
+}

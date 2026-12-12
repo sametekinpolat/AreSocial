@@ -41,6 +41,19 @@ export function SettingsPreview() {
             { id: "b1", username: "loud.neighbour", handle: "loud.neighbour", name: null, image: null, blockedAt: new Date(Date.UTC(2026, 11, 1)).toISOString() },
             { id: "b2", username: null, handle: "spam_bot", name: "Spam Bot", image: null, blockedAt: new Date(Date.UTC(2026, 10, 3)).toISOString() },
           ]}
+          dataExport={{
+            latest: {
+              id: "e1",
+              status: "READY",
+              requestedAt: new Date(Date.UTC(2026, 11, 10, 9)),
+              readyAt: new Date(Date.UTC(2026, 11, 10, 9, 4)),
+              expiresAt: new Date(Date.UTC(2026, 11, 17, 9, 4)),
+              sizeBytes: 48 * 1024 * 1024,
+              failureReason: null,
+            },
+            nextRequestAt: null,
+          }}
+          exportSize="48 MB"
         />
       )}
     </SettingsShell>

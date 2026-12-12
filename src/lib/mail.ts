@@ -85,3 +85,24 @@ export const sendPasswordResetEmail = async (email: string, token: string, ttlMi
       `,
   });
 };
+
+/**
+ * "Download your data" is ready (#157). Links to the settings page, never to
+ * the file: downloading needs a signed-in session.
+ */
+export const sendDataExportReadyEmail = async (email: string, expiresAt: Date) => {
+  const link = `${APP_URL}/settings/privacy`;
+  const until = expiresAt.toUTCString();
+  await deliver({
+    to: email,
+    subject: "Your data is ready to download - AreSocial",
+    link,
+    html: `
+        <h2>Your data is ready</h2>
+        <p>The copy of your AreSocial data you asked for is ready. Sign in and open Settings → Privacy to download it.</p>
+        <p><a href="${link}">Open Settings → Privacy</a></p>
+        <p>The download is available until ${until}. After that it is deleted, and you can ask for a new copy.</p>
+        <p>If you didn't ask for this, change your password: someone else may be signed in to your account.</p>
+      `,
+  });
+};
