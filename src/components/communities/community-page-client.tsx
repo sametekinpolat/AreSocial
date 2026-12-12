@@ -213,7 +213,7 @@ function CommunityComposer({
   ref?: React.Ref<ComposerHandle>;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const titleRef = useRef<HTMLInputElement>(null);
+  const titleRef = useRef<HTMLTextAreaElement>(null);
   const { data: session } = useSession();
   const [isExpanded, setIsExpanded] = useState(false);
   const composer = usePostComposer();

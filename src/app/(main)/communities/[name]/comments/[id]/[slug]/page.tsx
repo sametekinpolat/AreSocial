@@ -59,6 +59,7 @@ export default async function PostPage({ params }: { params: Params }) {
       comments={comments}
       community={summary.community}
       isMember={summary.viewerIsMember}
+      isOwner={summary.viewerIsOwner}
       currentUserId={viewerId}
       viewerHandle={viewerHandle}
     />

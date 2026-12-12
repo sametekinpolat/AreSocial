@@ -155,6 +155,7 @@ export async function getCommunitySummary(name: string, viewerId: string | null)
       name: true,
       description: true,
       createdAt: true,
+      ownerId: true,
       _count: { select: { members: true } },
       rules: {
         orderBy: { displayOrder: "asc" },
@@ -173,6 +174,8 @@ export async function getCommunitySummary(name: string, viewerId: string | null)
       rules: community.rules,
     },
     viewerIsMember: community.members.length > 0,
+    // The owner can't leave (see leaveCommunity), so they get no Leave button.
+    viewerIsOwner: !!viewerId && community.ownerId === viewerId,
   };
 }
 

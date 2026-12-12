@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { RichTextError, sanitizeRichText, type RichTextDoc } from "@/lib/rich-text/schema";
+import { autolinkDoc } from "@/lib/rich-text/autolink";
 import { fromPlainText, toPlainText } from "@/lib/rich-text/plain-text";
 import { PostMediaInputSchema, type PostMediaInput } from "@/lib/validations/media";
 
@@ -71,6 +72,8 @@ function toBody(
   } else if (typeof input.body === "string") {
     content = fromPlainText(input.body.trim());
   }
+  // Bare URLs become links even when no space followed them in the editor.
+  if (content) content = autolinkDoc(content);
 
   const body = toPlainText(content);
   if (body.length > POST_LIMITS.bodyMax) {

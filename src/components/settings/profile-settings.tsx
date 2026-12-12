@@ -43,8 +43,8 @@ export function ProfileSettings({ settings }: { settings: ProfileSettingsData })
             <span suppressHydrationWarning>{formatMonthYear(settings.createdAt)}</span>
           </ReadOnlyRow>
           <ReadOnlyRow label="Karma">
-            {formatKarma(settings.postKarma + settings.commentKarma)}
-            <span className="ml-1.5 font-normal text-fg-subtle">
+            {formatKarma(settings.postKarma + settings.commentKarma)}{" "}
+            <span className="font-normal text-fg-subtle">
               ({formatKarma(settings.postKarma)} post · {formatKarma(settings.commentKarma)} comment)
             </span>
           </ReadOnlyRow>

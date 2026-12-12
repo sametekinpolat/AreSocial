@@ -90,7 +90,7 @@ function PostComposer({ joinedCommunities }: { joinedCommunities: JoinedCommunit
   const { data: session } = useSession();
   const router = useRouter();
   const composerRef = useRef<HTMLDivElement>(null);
-  const titleRef = useRef<HTMLInputElement>(null);
+  const titleRef = useRef<HTMLTextAreaElement>(null);
   const [isExpanded, setIsExpanded] = useState(false);
   const [isMobileComposerOpen, setIsMobileComposerOpen] = useState(false);
   const [isMobileViewport, setIsMobileViewport] = useState(false);

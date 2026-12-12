@@ -28,6 +28,7 @@ export type CommunityCardData = {
 export function CommunityCard({
   community,
   isMember = false,
+  isOwner = false,
   isLoggedIn,
   onGuestAction,
   preview,
@@ -35,6 +36,8 @@ export function CommunityCard({
 }: {
   community: CommunityCardData;
   isMember?: boolean;
+  /** The viewer owns it: shows "Owner" instead of a Leave button. */
+  isOwner?: boolean;
   isLoggedIn: boolean;
   /** Called instead of joining when logged out. */
   onGuestAction?: () => void;
@@ -65,6 +68,7 @@ export function CommunityCard({
               communityName={community.name}
               membership={membership}
               isLoggedIn={isLoggedIn}
+              isOwner={isOwner}
               onGuestAction={onGuestAction}
               className="relative z-10"
             />

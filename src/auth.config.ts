@@ -1,4 +1,5 @@
 import type { NextAuthConfig } from "next-auth";
+import { safeCallbackUrl } from "@/lib/auth-redirect";
 
 export const authConfig = {
   pages: {
@@ -14,7 +15,8 @@ export const authConfig = {
 
       if (isAuthRoute) {
         if (isLoggedIn) {
-          return Response.redirect(new URL('/', nextUrl));
+          // Already signed in (e.g. a link was followed while the session loaded): go where they meant to.
+          return Response.redirect(new URL(safeCallbackUrl(nextUrl.searchParams.get('callbackUrl')), nextUrl));
         }
         return true;
       }

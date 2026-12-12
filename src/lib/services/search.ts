@@ -54,6 +54,8 @@ export type CommunitySearchHit = {
   postCount: number;
   createdAt: string;
   joined: boolean;
+  /** The viewer owns it, so it shows "Owner" instead of a Leave button. */
+  owned: boolean;
 };
 
 export type UserSearchHit = {
@@ -294,6 +296,7 @@ async function communityHits(ctx: Context, ids: string[]): Promise<CommunitySear
     postCount: c._count.posts,
     createdAt: c.createdAt.toISOString(),
     joined: joinedIds.has(c.id),
+    owned: !!ctx.viewerId && c.ownerId === ctx.viewerId,
   }));
 }
 

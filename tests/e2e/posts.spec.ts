@@ -77,6 +77,29 @@ test.describe("posting and commenting", () => {
     await expect(page.getByRole("link", { name: /https:\/\/example\.org\/route/ })).toHaveAttribute("target", "_blank");
   });
 
+  test("turns a URL typed in the body into a link, even at the very end (#148)", async ({ page }) => {
+    const title = `Autolink post ${Date.now()}`;
+    const url = "https://example.com/ds-notes";
+
+    await page.goto(`/communities/${COMMUNITY.name}`);
+    await page.getByRole("button", { name: `Share something with c/${COMMUNITY.name}` }).click();
+    await page.getByRole("textbox", { name: "Post title" }).fill(title);
+    // No space after the URL, so the editor's own autolink never fires.
+    await page.getByRole("textbox", { name: "Post body" }).fill(`Notes are here: ${url}`);
+    await page.getByRole("button", { name: "Post", exact: true }).click();
+
+    // Feed cards are one big link, so the URL shows in link colour but isn't a nested <a>.
+    const card = page.getByRole("article").filter({ hasText: title });
+    await expect(card.getByText(url, { exact: true })).toHaveClass(/text-tint-text/);
+    await card.getByRole("link", { name: title }).click();
+
+    const link = page.getByRole("main").locator(`a[href="${url}"]`);
+    await expect(link).toContainText(url);
+    await expect(link).toHaveAttribute("href", url);
+    await expect(link).toHaveAttribute("target", "_blank");
+    await expect(link).toHaveAttribute("rel", "noopener noreferrer nofollow ugc");
+  });
+
   test("comments on a post, and the author is notified", async ({ page, browser }) => {
     const body = `Nice welcome! ${Date.now()}`;
 

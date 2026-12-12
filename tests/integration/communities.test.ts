@@ -4,6 +4,7 @@ import {
   addRule,
   createCommunity,
   getCommunityOverview,
+  getCommunitySummary,
   getRulesSettings,
   getUserCommunities,
   joinCommunity,
@@ -74,10 +75,27 @@ describe("membership", () => {
     expect(await getUserCommunities(user.id)).toEqual([]);
   });
 
-  it("does not let the owner leave", async () => {
+  it("does not let the owner leave, and says to transfer ownership first (#148)", async () => {
     const owner = await makeUser();
     const community = await makeCommunity(owner);
-    expectFail(await leaveCommunity(owner.id, community.id), "CONFLICT");
+    const result = await leaveCommunity(owner.id, community.id);
+    expectFail(result, "CONFLICT");
+    expect(result.ok ? "" : result.error).toMatch(/transfer ownership/i);
+    const membership = await prisma.communityMember.findUnique({
+      where: { userId_communityId: { userId: owner.id, communityId: community.id } },
+    });
+    expect(membership).not.toBeNull();
+  });
+
+  it("tells the sidebar who owns the community, so the owner gets no Leave button (#148)", async () => {
+    const owner = await makeUser();
+    const member = await makeUser();
+    const community = await makeCommunity(owner);
+    await join(member, community);
+
+    expect(await getCommunitySummary(community.name, owner.id)).toMatchObject({ viewerIsMember: true, viewerIsOwner: true });
+    expect(await getCommunitySummary(community.name, member.id)).toMatchObject({ viewerIsMember: true, viewerIsOwner: false });
+    expect(await getCommunitySummary(community.name, null)).toMatchObject({ viewerIsMember: false, viewerIsOwner: false });
   });
 
   it("lists real communities only, with the viewer's joined ones", async () => {
