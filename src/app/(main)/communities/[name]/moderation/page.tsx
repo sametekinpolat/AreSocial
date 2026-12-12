@@ -26,7 +26,7 @@ export default async function CommunityModerationPage({ params }: { params: Para
   const ctx = await getModerationContext(session.user.id, community.id);
   if (!ctx.hasAnyAccess) redirect(`/communities/${name}`);
 
-  const panel = await getModerationPanel(community.id);
+  const panel = await getModerationPanel(community.id, session.user.id);
 
   return (
     <ModerationPanel
