@@ -56,7 +56,7 @@ export default function CheckEmail() {
           {wait > 0 ? `Resend in ${wait}s` : "Resend email"}
         </Button>
       </SectionCard>
-      <Button block size="lg" onPress={() => router.replace("/")}>
+      <Button block size="lg" onPress={() => router.replace("/login")}>
         {"I've confirmed it, log in"}
       </Button>
       <Text variant="small" className="text-center">

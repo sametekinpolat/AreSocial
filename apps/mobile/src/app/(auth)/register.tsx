@@ -89,7 +89,7 @@ export default function Register() {
       </View>
       <View className="flex-row justify-center gap-1">
         <Text variant="muted">Already have an account?</Text>
-        <Link href="/" asChild>
+        <Link href="/login" replace asChild>
           <Text variant="link" accessibilityRole="link">
             Log in
           </Text>

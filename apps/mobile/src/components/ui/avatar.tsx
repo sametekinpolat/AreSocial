@@ -1,24 +1,61 @@
-import { Image, View } from "react-native";
+import { View } from "react-native";
+import { Image } from "expo-image";
 import { colorFromString, readableForeground } from "@aresocial/shared/design";
+import { initialsFrom } from "@aresocial/shared/format";
 import { cx } from "@/lib/cx";
+import { mediaUrl } from "@/lib/media";
 import { Text } from "./text";
 
-const SIZES = { sm: { box: "size-8", text: "text-xs" }, md: { box: "size-10", text: "text-sm" }, lg: { box: "size-16", text: "text-xl" } };
+const SIZES = {
+  sm: { box: "size-8", text: "text-xs", squircle: "rounded-[10px]" },
+  md: { box: "size-10", text: "text-sm", squircle: "rounded-[12px]" },
+  lg: { box: "size-16", text: "text-xl", squircle: "rounded-[20px]" },
+  xl: { box: "size-20", text: "text-2xl", squircle: "rounded-[24px]" },
+};
 
-/** A photo, or initials on the person's stable colour (the same colour as on the web). */
-export function Avatar({ name, uri, size = "md" }: { name: string; uri?: string | null; size?: keyof typeof SIZES }) {
+/**
+ * A photo, or initials on a stable colour (the same colour as on the web).
+ * People are round; communities are squircles in their own colour.
+ */
+export function Avatar({
+  name,
+  uri,
+  size = "md",
+  shape = "circle",
+  color,
+  className,
+}: {
+  name: string;
+  uri?: string | null;
+  size?: keyof typeof SIZES;
+  shape?: "circle" | "squircle";
+  /** Background behind the initials; defaults to the name's stable colour. */
+  color?: string;
+  className?: string;
+}) {
   const s = SIZES[size];
-  if (uri) return <Image source={{ uri }} accessibilityLabel={name} className={cx("rounded-chip bg-surface-2", s.box)} />;
-  const background = colorFromString(name);
-  const initials = name.replace(/^u\//, "").slice(0, 2).toUpperCase();
+  const radius = shape === "circle" ? "rounded-chip" : s.squircle;
+  if (uri) {
+    return (
+      <Image
+        source={{ uri: mediaUrl(uri) }}
+        accessibilityLabel={name}
+        contentFit="cover"
+        className={cx("bg-surface-2", s.box, radius, className)}
+        style={{ overflow: "hidden" }}
+      />
+    );
+  }
+  const background = color ?? colorFromString(name);
   return (
     <View
+      accessible
       accessibilityLabel={name}
-      className={cx("items-center justify-center rounded-chip", s.box)}
+      className={cx("items-center justify-center", s.box, radius, className)}
       style={{ backgroundColor: background }}
     >
       <Text className={cx("font-body-bold", s.text)} style={{ color: readableForeground(background) }}>
-        {initials}
+        {initialsFrom(name)}
       </Text>
     </View>
   );

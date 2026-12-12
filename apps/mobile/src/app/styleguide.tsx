@@ -39,7 +39,7 @@ export default function Styleguide() {
         <Kit />
         <Text variant="heading">Community tints</Text>
         {COMMUNITY_SWATCHES.slice(1, 4).map((color) => (
-          <CommunityTheme key={color} name="preview" color={color} style={{ flex: 0 }}>
+          <CommunityTheme key={color} name="preview" color={color}>
             <Card className="flex-row flex-wrap gap-2">
               <Button size="sm">Join</Button>
               <Button size="sm" variant="soft">

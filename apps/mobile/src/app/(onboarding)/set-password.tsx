@@ -30,7 +30,7 @@ export default function SetPassword() {
     try {
       const { onboarding } = await api.me.setPassword({ password, confirm });
       setOnboarding(onboarding);
-      if (!onboarding.complete) router.replace("/");
+      if (!onboarding.complete) router.replace("/onboarding");
     } catch (e) {
       setError(errorMessage(e));
     } finally {

@@ -14,18 +14,35 @@ jest.mock("expo-secure-store", () => {
  * Reanimated is native, and its own mock (4.7) still loads the native module.
  * This stand-in covers what the kit uses: values apply at once, no animation.
  */
+jest.mock("react-native-worklets", () => ({ scheduleOnRN: (fn: (...args: unknown[]) => void, ...args: unknown[]) => fn(...args) }));
 jest.mock("react-native-reanimated", () => {
   const { View } = require("react-native");
   const layout = { duration: () => layout, delay: () => layout };
   return {
     __esModule: true,
-    default: { View },
+    default: { View, createAnimatedComponent: <T,>(component: T) => component },
+    createAnimatedComponent: <T,>(component: T) => component,
     useSharedValue: (value: unknown) => ({ value }),
     useAnimatedStyle: (fn: () => object) => fn(),
     useReducedMotion: () => false,
+    // Used by the gesture library (pinch to zoom); gestures never fire in tests.
+    useEvent: () => () => undefined,
+    useHandler: () => ({ context: {}, doDependenciesDiffer: false, useWeb: false }),
+    useComposedEventHandler: () => () => undefined,
+    isSharedValue: () => false,
     withTiming: (value: unknown) => value,
     withRepeat: (value: unknown) => value,
     FadeInDown: layout,
     FadeOutDown: layout,
   };
+});
+
+/** The in-app browser and the video player are native: record calls instead. */
+jest.mock("expo-web-browser", () => ({
+  openBrowserAsync: jest.fn(async () => ({ type: "opened" })),
+  WebBrowserPresentationStyle: { PAGE_SHEET: "pageSheet" },
+}));
+jest.mock("expo-video", () => {
+  const { View } = require("react-native");
+  return { useVideoPlayer: jest.fn(() => ({ play: jest.fn() })), VideoView: View };
 });

@@ -45,18 +45,22 @@ If the phone can't connect:
 
 ## What works so far
 
+- **Reading, with or without an account (#173):** the home feed (newest first, infinite scroll, pull to refresh), post pages and community pages (Posts / About, sorted new, top or controversial). Guests see a "Log in" button; sign-in opens over the current screen and returns to it.
+- Posts look like the web's: rich text (spoilers, tables, code, links that open in an in-app browser), photos with a full-screen viewer, video (loads when played), link previews and event tickets. Vote and comment counts show; voting, comments, RSVP and joining come in their own issues.
 - Log in with email or username, register, "check your email" with resend, and forgot password.
 - Onboarding, the same steps as the web: set a password, choose a new username, or add a username and email.
 - Email links open the **website** for now (confirming an email, resetting a password). Then log in in the app. App links come near release.
 - Light and dark mode follow the phone's setting. Community colours work like on the web (`<CommunityTheme>`).
-- In development builds, the sign-in and home screens link to a **styleguide** with every kit component.
+- In development builds, the account sheet (tap your avatar on the feed) links to a **styleguide** with every kit component.
 
 ## How it fits together
 
 | Path | What it is |
 | --- | --- |
-| `src/app/` | Screens (Expo Router). `_layout.tsx` picks the group from the session: `(auth)`, `(onboarding)` or `(app)`, or `offline`. |
+| `src/app/` | Screens (Expo Router). `_layout.tsx` shows the groups the session allows (`src/lib/routing.ts`): `(app)` for reading, `(auth)` as a modal while signed out, `(onboarding)`, or `offline`. |
 | `src/components/ui/` | The native UI kit. Screens are built only from it. |
+| `src/components/post/`, `src/components/rich-text/` | Post card, media, event ticket, the infinite post list, and the native rich-text renderer. |
+| `src/hooks/use-posts.ts` | Feed, post and community queries (TanStack Query, API cursors). |
 | `src/theme/` | `ThemeProvider` and `CommunityTheme`: theme colours from `@aresocial/shared/design`, applied as NativeWind CSS variables. |
 | `src/providers/session.tsx` | Who is signed in, and which onboarding step is due. |
 | `src/lib/secure-tokens.ts` | Session tokens, stored only in the device's secure storage. |

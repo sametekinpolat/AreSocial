@@ -13,7 +13,8 @@
     "./posts": "./src/posts.ts",
     "./design": "./src/design/index.ts",
     "./client": "./src/client/index.ts",
-    "./password-strength": "./src/password-strength.ts"
+    "./password-strength": "./src/password-strength.ts",
+    "./format": "./src/format.ts"
   },
   "scripts": {
     "lint": "eslint",

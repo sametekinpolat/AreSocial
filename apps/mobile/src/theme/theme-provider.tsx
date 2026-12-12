@@ -29,14 +29,18 @@ function ThemeScope({ scheme, tint, style, ...props }: { scheme: ColorScheme; ti
   const value = useMemo(() => ({ scheme, colors: themeColors(scheme, tint) }), [scheme, tint]);
   return (
     <ThemeContext.Provider value={value}>
-      <View style={[cssVars(value.colors), { flex: 1 }, style]} {...props} />
+      <View style={[cssVars(value.colors), style]} {...props} />
     </ThemeContext.Provider>
   );
 }
 
 export function ThemeProvider({ children, scheme }: { children: ReactNode; scheme?: ColorScheme }) {
   const device = useColorScheme();
-  return <ThemeScope scheme={scheme ?? (device === "dark" ? "dark" : "light")}>{children}</ThemeScope>;
+  return (
+    <ThemeScope scheme={scheme ?? (device === "dark" ? "dark" : "light")} style={{ flex: 1 }}>
+      {children}
+    </ThemeScope>
+  );
 }
 
 /** Scopes a community's colour: everything tinted inside follows it. */

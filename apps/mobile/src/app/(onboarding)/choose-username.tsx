@@ -27,7 +27,7 @@ export default function ChooseUsername() {
       const { onboarding } = await api.me.chooseUsername(username.trim());
       setOnboarding(onboarding);
       await reload();
-      if (!onboarding.complete) router.replace("/");
+      if (!onboarding.complete) router.replace("/onboarding");
     } catch (e) {
       setError(errorMessage(e));
     } finally {

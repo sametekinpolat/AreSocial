@@ -35,8 +35,15 @@ export default {
         "body-medium": ["Figtree_500Medium"],
         "body-semibold": ["Figtree_600SemiBold"],
         "body-bold": ["Figtree_700Bold"],
+        // Real italic faces: iOS doesn't slant a custom font by itself.
+        "body-italic": ["Figtree_400Regular_Italic"],
+        "body-medium-italic": ["Figtree_500Medium_Italic"],
+        "body-semibold-italic": ["Figtree_600SemiBold_Italic"],
+        "body-bold-italic": ["Figtree_700Bold_Italic"],
         display: ["BricolageGrotesque_700Bold"],
         "display-semibold": ["BricolageGrotesque_600SemiBold"],
+        // The web's code face (Geist Mono).
+        mono: ["GeistMono_400Regular"],
       },
     },
   },

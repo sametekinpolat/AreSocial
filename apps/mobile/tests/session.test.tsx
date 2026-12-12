@@ -34,7 +34,7 @@ function Probe() {
 }
 const mount = () =>
   render(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { gcTime: Infinity } } })}>
       <SessionProvider>
         <Probe />
       </SessionProvider>
