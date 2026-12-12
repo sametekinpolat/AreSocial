@@ -1,15 +1,31 @@
 import { describe, expect, it } from "vitest";
 import { deleteComment } from "@/lib/services/comments";
 import { deletePost } from "@/lib/services/posts";
-import { findProfileUser, getUserProfile, getViewerHandle, isUsernameAvailable } from "@/lib/services/users";
+import { checkUsername, findProfileUser, getUserProfile, getViewerHandle } from "@/lib/services/users";
 import { join, makeComment, makeCommunity, makeModerator, makePost, makeUser } from "./factories";
 
 describe("users", () => {
   it("checks username availability", async () => {
     await makeUser({ username: "ada" });
-    expect(await isUsernameAvailable("ada")).toBe(false);
-    expect(await isUsernameAvailable("grace")).toBe(true);
-    expect(await isUsernameAvailable("  ")).toBeNull();
+    expect(await checkUsername("ada")).toEqual({ status: "taken", username: "ada" });
+    expect(await checkUsername("grace")).toEqual({ status: "available", username: "grace" });
+    expect(await checkUsername("  ")).toBeNull();
+  });
+
+  it("ignores case when checking availability (#140)", async () => {
+    await makeUser({ username: "ada" });
+    expect(await checkUsername("ADA")).toEqual({ status: "taken", username: "ada" });
+    expect(await checkUsername("Grace")).toEqual({ status: "available", username: "grace" });
+  });
+
+  it("never reports a name that breaks the rules as available (#140)", async () => {
+    expect(await checkUsername("Explorer One!")).toEqual({ status: "invalid", message: expect.any(String) });
+    expect(await checkUsername("admin")).toEqual({ status: "invalid", message: "That username is reserved" });
+  });
+
+  it("finds profiles whatever the case of the link (#140)", async () => {
+    await makeUser({ username: "ada" });
+    expect(await findProfileUser("ADA")).toMatchObject({ username: "ada" });
   });
 
   it("returns the viewer's handle", async () => {

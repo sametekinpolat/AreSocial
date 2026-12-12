@@ -46,6 +46,17 @@ describe("checkSessionToken", () => {
     expect(await checkSessionToken({ ...token }, { signedIn: false, now })).not.toBeNull();
   });
 
+  it("picks up a forced username change and the new name on recheck (#140)", async () => {
+    const user = await makeUser({ username: "Bad Name", mustChooseUsername: true });
+    const token = await signedInToken(user.id);
+
+    expect(await later(token)).toMatchObject({ mustChooseUsername: true });
+
+    await prisma.user.update({ where: { id: user.id }, data: { username: "good_name", mustChooseUsername: false } });
+    const updated = await checkSessionToken({ ...token }, { signedIn: false, trigger: "update", session: {} });
+    expect(updated).toMatchObject({ username: "good_name", mustChooseUsername: false });
+  });
+
   it("ends the session of a deleted account", async () => {
     const user = await makePasswordUser();
     const token = await signedInToken(user.id);
