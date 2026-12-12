@@ -1,4 +1,4 @@
-import { renderHook, waitFor } from "@testing-library/react-native";
+import { act, renderHook, waitFor } from "@testing-library/react-native";
 import { api } from "@/lib/api";
 import { useUsernameAvailability } from "@/hooks/use-username-availability";
 
@@ -16,11 +16,14 @@ describe("useUsernameAvailability", () => {
   });
 
   it("asks the server about a valid name", async () => {
-    check.mockResolvedValue({ status: "taken", username: "ada" });
+    // The answer waits for the test, so "checking" can't be skipped on a slow machine.
+    let answer!: (value: { status: "taken"; username: string }) => void;
+    check.mockReturnValue(new Promise((resolve) => (answer = resolve)));
     const { result } = await renderHook(() => useUsernameAvailability("ada", 0));
     expect(result.current.status).toBe("checking");
+    await waitFor(() => expect(check).toHaveBeenCalledWith("ada"));
+    await act(async () => answer({ status: "taken", username: "ada" }));
     await waitFor(() => expect(result.current.status).toBe("taken"));
-    expect(check).toHaveBeenCalledWith("ada");
   });
 
   it("lets the server decide on submit when it can't be reached", async () => {
