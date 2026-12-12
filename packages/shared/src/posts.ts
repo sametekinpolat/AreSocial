@@ -1,10 +1,10 @@
 /**
- * Data shapes the services hand to clients (web pages today, the mobile app
- * later). Plain JSON — dates are ISO strings — and free of Prisma or React
+ * Post shapes the services hand to clients (web pages and the mobile API).
+ * Plain JSON — dates are ISO strings — and free of Prisma or React
  * imports so any client can share them.
  */
 
-import type { RichTextDoc } from "@aresocial/shared/rich-text/schema";
+import type { RichTextDoc } from "./rich-text/schema";
 
 export type PostEventInfo = {
   id: string;

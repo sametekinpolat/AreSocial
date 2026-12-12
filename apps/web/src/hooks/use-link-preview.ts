@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { getLinkPreviewAction, requestLinkPreviewAction } from "@/actions/media";
-import type { LinkPreview } from "@/lib/services/types";
+import type { LinkPreview } from "@aresocial/shared/posts";
 
 export type LinkPreviewLookup =
   | { status: "idle" }

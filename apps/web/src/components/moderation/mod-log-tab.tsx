@@ -31,8 +31,8 @@ type ModLogEntry = {
   action: string;
   details: unknown;
   createdAt: Date;
-  moderator: { username: string | null; email: string | null };
-  targetUser: { username: string | null; email: string | null } | null;
+  moderator: { id: string; username: string | null };
+  targetUser: { id: string; username: string | null } | null;
   targetPost: { title: string } | null;
   targetComment: { body: string } | null;
 };

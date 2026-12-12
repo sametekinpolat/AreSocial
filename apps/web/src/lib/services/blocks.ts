@@ -39,7 +39,7 @@ export async function blockUser(blockerId: string, input: { userId: unknown }): 
 
   const target = await prisma.user.findUnique({
     where: { id: userId },
-    select: { username: true, name: true, email: true },
+    select: { id: true, username: true, name: true },
   });
   if (!target) return fail("NOT_FOUND", "That user doesn't exist.");
   const handle = `u/${displayName(target, "user")}`;
@@ -74,7 +74,7 @@ export async function listBlockedUsers(blockerId: string): Promise<BlockedUser[]
     take: BLOCK_LIMITS.listMax,
     select: {
       createdAt: true,
-      blocked: { select: { id: true, username: true, name: true, email: true, image: true } },
+      blocked: { select: { id: true, username: true, name: true, image: true } },
     },
   });
   return rows.map(({ createdAt, blocked }) => ({

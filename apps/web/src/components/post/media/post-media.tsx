@@ -7,7 +7,7 @@ import { Chip } from "@/components/ui/chip";
 import { IconBadge } from "@/components/ui/icon-badge";
 import { cn } from "@/lib/utils";
 import { PhotoLightbox, type PhotoViewerPost } from "@/components/post/media/photo-lightbox";
-import type { LinkPreview, PostMedia, PostPhoto, PostVideo } from "@/lib/services/types";
+import type { LinkPreview, PostMedia, PostPhoto, PostVideo } from "@aresocial/shared/posts";
 
 /*
  * Reader-side media for post cards and the post page. Photos are WebP

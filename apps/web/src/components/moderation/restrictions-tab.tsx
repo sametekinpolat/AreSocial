@@ -25,8 +25,8 @@ type Restriction = {
   reason: string | null;
   expiresAt: Date | null;
   createdAt: Date;
-  user: { id: string; username: string | null; email: string | null };
-  moderator: { username: string | null; email: string | null };
+  user: { id: string; username: string | null };
+  moderator: { id: string; username: string | null };
 };
 
 type RestrictionsTabProps = {

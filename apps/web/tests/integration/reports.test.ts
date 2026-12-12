@@ -391,7 +391,7 @@ describe("reports about moderators (#142)", () => {
     expect(ownerView).toEqual([expect.objectContaining({ aboutYou: true, reporter: null })]);
 
     const coModView = (await getModerationPanel(s.community.id, s.coMod.id)).reports;
-    expect(coModView).toEqual([expect.objectContaining({ aboutYou: false, reporter: { username: "reporter", email: expect.any(String) } })]);
+    expect(coModView).toEqual([expect.objectContaining({ aboutYou: false, reporter: { id: s.reporter.id, username: "reporter" } })]);
   });
 
   it("about a global moderator go to the other global moderators", async () => {

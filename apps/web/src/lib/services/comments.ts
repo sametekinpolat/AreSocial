@@ -45,7 +45,7 @@ export async function getPostComments(postId: string, viewerId: string | null): 
         parentCommentId: true,
         userId: true,
         user: {
-          select: { username: true, name: true, email: true, postKarma: true, commentKarma: true },
+          select: { id: true, username: true, name: true, postKarma: true, commentKarma: true },
         },
         votes: { where: { userId: viewer }, select: { voteValue: true } },
         saves: { where: { userId: viewer }, select: { savedAt: true } },

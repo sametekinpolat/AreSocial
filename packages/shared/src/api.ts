@@ -42,3 +42,67 @@ export type MobileUser = { id: string; username: string | null; name: string | n
 export type MobileLoginResponse = { status: "signed_in"; user: MobileUser; onboarding: Onboarding } & MobileTokens;
 
 export type MobileRefreshResponse = MobileTokens & { onboarding: Onboarding };
+
+/**
+ * One batch of a list, for infinite scroll. Pass `nextCursor` back as
+ * `?cursor=` to get the next batch; `null` means there is nothing more.
+ * Cursors are opaque: don't build or change them.
+ */
+export type Page<T> = { items: T[]; nextCursor: string | null };
+
+/* ── Read endpoints (#161) ─────────────────────────────────────────────── */
+
+/** `GET /api/v1/me`: the signed-in account. Works before onboarding is done. */
+export type MeResponse = {
+  user: {
+    id: string;
+    username: string | null;
+    name: string | null;
+    /** Your own email; never sent for other people. */
+    email: string | null;
+    image: string | null;
+    postKarma: number;
+    commentKarma: number;
+    createdAt: string;
+  };
+  onboarding: Onboarding;
+};
+
+export type CommunityRule = { id: string; title: string; description: string | null; displayOrder: number };
+
+export type CommunityModerator = { userId: string; handle: string; image: string | null };
+
+export type CommunityEvent = {
+  id: string;
+  title: string;
+  description: string | null;
+  startTime: string;
+  endTime: string;
+  postId: string | null;
+  participantCount: number;
+  isParticipating: boolean;
+};
+
+/** `GET /api/v1/communities/{name}`: what the community page shows above its posts. */
+export type CommunityResponse = {
+  community: {
+    id: string;
+    name: string;
+    description: string | null;
+    isNsfw: boolean;
+    ownerId: string;
+    memberCount: number;
+    rules: CommunityRule[];
+    createdAt: string;
+  };
+  moderators: CommunityModerator[];
+  /** The next upcoming events, soonest first. */
+  events: CommunityEvent[];
+  /** The viewer's place in the community; all `false` for guests. */
+  viewer: {
+    isMember: boolean;
+    canManageSettings: boolean;
+    canManagePosts: boolean;
+    hasModerationAccess: boolean;
+  };
+};

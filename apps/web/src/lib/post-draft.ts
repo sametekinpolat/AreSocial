@@ -2,7 +2,7 @@ import { BODY_LOST_MESSAGE, POST_LIMITS } from "@aresocial/shared/validations/po
 import { MEDIA_LIMITS, PHOTO_UPLOADS_ENABLED, VIDEO_UPLOADS_ENABLED } from "@aresocial/shared/validations/media";
 import { normalizeHref, type RichTextDoc } from "@aresocial/shared/rich-text/schema";
 import type { UploadState } from "@/lib/media/upload-client";
-import type { LinkPreview, PostMedia } from "@/lib/services/types";
+import type { LinkPreview, PostMedia } from "@aresocial/shared/posts";
 
 /**
  * What a composer holds before a post is sent. Shared by the home and

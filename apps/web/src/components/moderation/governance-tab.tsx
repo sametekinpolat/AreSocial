@@ -31,7 +31,7 @@ type Perms = { canManageSettings: boolean; canManagePosts: boolean; canRestrictU
 
 type Moderator = Perms & {
   userId: string;
-  user: { username: string | null; email: string | null };
+  user: { id: string; username: string | null };
 };
 
 type GovernanceTabProps = {

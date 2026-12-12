@@ -3,7 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { isMediaConfigured, publicMediaUrl } from "@/lib/media/config";
 import { displayVariant } from "@/lib/media/keys";
 import { LINK_PREVIEW_IMAGE_RULE } from "@aresocial/shared/validations/media";
-import type { LinkPreview } from "@/lib/services/types";
+import type { LinkPreview } from "@aresocial/shared/posts";
 
 /*
  * Link preview rows (#104), shared by every post that embeds the same URL.

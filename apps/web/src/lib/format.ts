@@ -48,12 +48,23 @@ export function formatMonthYear(input: string | Date) {
   return MONTH_YEAR.format(new Date(input));
 }
 
-/** Best label for a user: username, then email, then the fallback. */
+/**
+ * Best label for a user: username, then display name, then a stable
+ * placeholder built from the account id (`user_3f9a2c`), then `fallback`.
+ * Never derived from the email address, which is private (#161). Real
+ * generated nicknames are planned in #168.
+ */
 export function displayName(
-  user: { username?: string | null; name?: string | null; email?: string | null } | null | undefined,
+  user: { id?: string | null; username?: string | null; name?: string | null } | null | undefined,
   fallback = "unknown"
 ) {
-  return user?.username || user?.name || user?.email?.split("@")[0] || fallback;
+  return user?.username || user?.name || placeholderName(user?.id) || fallback;
+}
+
+/** `user_` plus the first 6 characters of the id; `null` without an id. */
+export function placeholderName(id: string | null | undefined) {
+  const prefix = id?.replace(/-/g, "").slice(0, 6);
+  return prefix ? `user_${prefix}` : null;
 }
 
 const AGE_BUCKETS = [

@@ -77,10 +77,17 @@ describe("initialsFrom", () => {
 });
 
 describe("displayName", () => {
-  it("prefers username, then name, then the email local part", () => {
-    expect(displayName({ username: "ada", name: "Ada", email: "a@x.io" })).toBe("ada");
-    expect(displayName({ name: "Ada", email: "a@x.io" })).toBe("Ada");
-    expect(displayName({ email: "lovelace@x.io" })).toBe("lovelace");
+  it("prefers username, then name, then a placeholder from the id", () => {
+    const id = "3f9a2c71-0000-4000-8000-000000000000";
+    expect(displayName({ id, username: "ada", name: "Ada" })).toBe("ada");
+    expect(displayName({ id, name: "Ada" })).toBe("Ada");
+    expect(displayName({ id })).toBe("user_3f9a2c");
+  });
+
+  it("never derives a name from an email address (#161)", () => {
+    const withEmail = { id: "3f9a2c71-0000-4000-8000-000000000000", email: "lovelace@x.io" };
+    expect(displayName(withEmail)).toBe("user_3f9a2c");
+    expect(displayName({ email: "lovelace@x.io" } as object)).toBe("unknown");
   });
 
   it("uses the fallback when nothing is known", () => {

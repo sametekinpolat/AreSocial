@@ -48,7 +48,7 @@ export async function listNotifications(userId: string): Promise<SerializedNotif
     orderBy: { createdAt: "desc" },
     take: LIST_LIMIT,
     include: {
-      actor: { select: { username: true, name: true, email: true } },
+      actor: { select: { id: true, username: true, name: true } },
       post: { select: { id: true, title: true, community: { select: { name: true } } } },
       comment: { select: { id: true, body: true, isDeleted: true } },
       invite: { select: { id: true, status: true, community: { select: { name: true } } } },

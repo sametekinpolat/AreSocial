@@ -95,6 +95,12 @@ export async function getCommunityMeta(name: string) {
   return community && { name: community.name, description: community.description, memberCount: community._count.members };
 }
 
+/** A community's id from its name; `null` if there is none. */
+export async function getCommunityId(name: string): Promise<string | null> {
+  const community = await prisma.community.findUnique({ where: { name }, select: { id: true } });
+  return community?.id ?? null;
+}
+
 /** Header, rules, moderators and the viewer's role for a community page; `null` if it doesn't exist. */
 export async function getCommunityOverview(name: string, viewerId: string | null) {
   const community = await prisma.community.findUnique({

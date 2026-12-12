@@ -1,0 +1,34 @@
+import { z } from "zod";
+import { COMMUNITY_LIMITS } from "./community";
+
+/** Limits of the HTTP API (`/api/v1`). */
+export const API_LIMITS = {
+  /** Longest cursor the API accepts; real ones are far shorter. */
+  cursorMax: 256,
+} as const;
+
+export const COMMUNITY_POST_SORTS = ["new", "top", "controversial"] as const;
+export type CommunityPostSort = (typeof COMMUNITY_POST_SORTS)[number];
+
+const cursor = z
+  .string()
+  .max(API_LIMITS.cursorMax, "That page link is not valid.")
+  .regex(/^[A-Za-z0-9_-]+$/, "That page link is not valid.")
+  .optional();
+
+/** `?cursor=` of any paginated list. */
+export const PageQuerySchema = z.object({ cursor });
+
+/** `GET /api/v1/communities/{name}/posts?sort=&cursor=` */
+export const CommunityPostsQuerySchema = z.object({
+  sort: z.enum(COMMUNITY_POST_SORTS).default("new"),
+  cursor,
+});
+
+/** `{id}` of `/api/v1/posts/{id}`. Anything that isn't a post id is a 404. */
+export const PostParamsSchema = z.object({ id: z.uuid() });
+
+/** `{name}` of `/api/v1/communities/{name}`. */
+export const CommunityParamsSchema = z.object({
+  name: z.string().min(COMMUNITY_LIMITS.nameMin).max(COMMUNITY_LIMITS.nameMax).regex(COMMUNITY_LIMITS.namePattern),
+});

@@ -5,7 +5,7 @@ import { noBlockWith } from "@/lib/services/blocks";
 import { displayVariant, srcSet } from "@/lib/media/keys";
 import { toLinkPreview } from "@/lib/media/link-preview-store";
 import { publicMediaUrl } from "@/lib/media/config";
-import type { FeedPostData, PostMedia } from "@/lib/services/types";
+import type { FeedPostData, PostMedia } from "@aresocial/shared/posts";
 import type { RichTextDoc } from "@aresocial/shared/rich-text/schema";
 import { autolinkDoc } from "@aresocial/shared/rich-text/autolink";
 
@@ -16,7 +16,7 @@ export const NO_USER = "00000000-0000-0000-0000-000000000000";
 export function postCardInclude(viewerId?: string | null) {
   const viewer = viewerId || NO_USER;
   return {
-    user: { select: { id: true, username: true, name: true, email: true } },
+    user: { select: { id: true, username: true, name: true } },
     community: { select: { name: true } },
     flair: { select: { name: true, colorHex: true } },
     // Only processed, public uploads, in gallery order. Hidden media is only

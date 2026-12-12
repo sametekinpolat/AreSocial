@@ -5,7 +5,7 @@
 import type { RichTextBlock, RichTextDoc, RichTextInline, RichTextMark, RichTextText } from "@aresocial/shared/rich-text/schema";
 import { toPlainText } from "@aresocial/shared/rich-text/plain-text";
 import type { LocalMediaFile } from "@/lib/post-draft";
-import type { PostPhoto } from "@/lib/services/types";
+import type { PostPhoto } from "@aresocial/shared/posts";
 
 type Inline = string | RichTextInline;
 const inl = (parts: Inline[]): RichTextInline[] => parts.map((p) => (typeof p === "string" ? { type: "text", text: p } : p));

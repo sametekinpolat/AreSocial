@@ -249,6 +249,16 @@ export async function checkRateLimit(
 }
 
 
+// The HTTP API (#161): 300 requests a minute per signed-in user, or per IP
+// for guests. Plenty for scrolling and tapping around; scraping scripts hit
+// it. Per-action limits (login, reports, uploads...) still apply on top.
+export const apiRateLimit = new RateLimiterRedis({
+  storeClient: redisClient,
+  keyPrefix: 'api',
+  points: 300,
+  duration: 60,
+});
+
 // Media upload tickets: 60 per 10 minutes per user (a full 20-photo post
 // plus retries fits easily; scripted bulk uploading does not).
 export const uploadRateLimit = new RateLimiterRedis({

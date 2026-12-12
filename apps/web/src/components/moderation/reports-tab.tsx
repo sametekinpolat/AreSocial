@@ -33,8 +33,8 @@ export type ModerationReport = {
   aboutModerator: boolean;
   /** About the viewer: no actions, reporter hidden (#142). */
   aboutYou: boolean;
-  reporter: { username: string | null; email: string | null } | null;
-  reportedUser: { username: string | null; email: string | null } | null;
+  reporter: { id: string; username: string | null } | null;
+  reportedUser: { id: string; username: string | null } | null;
   post: { title: string; id: string } | null;
   comment: { body: string; id: string; post: { id: string; title: string } } | null;
   rule: { title: string } | null;
