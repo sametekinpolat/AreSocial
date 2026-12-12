@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { COMMUNITY_LIMITS } from "./community";
+import { AUTH_LIMITS } from "./auth";
 
 /** Limits of the HTTP API (`/api/v1`). */
 export const API_LIMITS = {
@@ -31,4 +32,12 @@ export const PostParamsSchema = z.object({ id: z.uuid() });
 /** `{name}` of `/api/v1/communities/{name}`. */
 export const CommunityParamsSchema = z.object({
   name: z.string().min(COMMUNITY_LIMITS.nameMin).max(COMMUNITY_LIMITS.nameMax).regex(COMMUNITY_LIMITS.namePattern),
+});
+
+/** Any JSON object; the service validates the fields itself. */
+export const JsonObjectSchema = z.record(z.string(), z.unknown());
+
+/** `GET /api/v1/auth/username-available?username=` */
+export const UsernameQuerySchema = z.object({
+  username: z.string().trim().min(1, "Enter a username.").max(AUTH_LIMITS.usernameMax * 2, "That username is too long."),
 });

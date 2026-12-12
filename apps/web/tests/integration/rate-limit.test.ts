@@ -34,17 +34,23 @@ describe.skipIf(!hasRedis)("rate limits (Redis)", () => {
     const ip = "203.0.113.7";
     const attempt = () => registerUser({}, ip); // invalid input still spends an attempt
 
-    for (let i = 0; i < 3; i++) expect((await attempt()).error).toMatch(/^Validation failed/);
-    expect(await attempt()).toEqual({ error: "Too many registrations from this IP. Please try again later." });
+    for (let i = 0; i < 3; i++) expect(await attempt()).toMatchObject({ ok: false, code: "INVALID", error: expect.stringMatching(/^Validation failed/) });
+    expect(await attempt()).toMatchObject({
+      ok: false,
+      code: "RATE_LIMITED",
+      error: "Too many registrations from this IP. Please try again later.",
+    });
 
     // Another IP is unaffected.
-    expect((await registerUser({}, "203.0.113.8")).error).toMatch(/^Validation failed/);
+    expect(await registerUser({}, "203.0.113.8")).toMatchObject({ ok: false, code: "INVALID" });
   });
 
   it("allows one verification resend per IP per 5 minutes", async () => {
     const ip = "203.0.113.9";
-    expect(await resendVerificationEmail("ghost@example.test", ip)).toEqual({ error: "User not found." });
-    expect(await resendVerificationEmail("ghost@example.test", ip)).toEqual({
+    expect(await resendVerificationEmail("ghost@example.test", ip)).toMatchObject({ ok: true });
+    expect(await resendVerificationEmail("ghost@example.test", ip)).toMatchObject({
+      ok: false,
+      code: "RATE_LIMITED",
       error: "Too many emails sent. Please wait before trying again.",
     });
   });
@@ -54,7 +60,7 @@ describe.skipIf(!hasRedis)("rate limits (Redis)", () => {
     const attempt = () => requestPasswordReset({ email: "ghost@example.test" }, ip);
 
     for (let i = 0; i < 5; i++) expect((await attempt()).ok).toBe(true);
-    expect(await attempt()).toMatchObject({ ok: false, code: "CONFLICT" });
+    expect(await attempt()).toMatchObject({ ok: false, code: "RATE_LIMITED" });
   });
 
   it("sends one reset email per address per 5 minutes, without saying so", async () => {
@@ -73,7 +79,7 @@ describe.skipIf(!hasRedis)("rate limits (Redis)", () => {
     const report = (i: number) => reportUser(reporter.id, targets[i].id, { category: "SPAM" });
 
     for (let i = 0; i < 10; i++) expect((await report(i)).ok).toBe(true);
-    expect(await report(10)).toMatchObject({ ok: false, code: "CONFLICT" });
+    expect(await report(10)).toMatchObject({ ok: false, code: "RATE_LIMITED" });
     // Repeating an open report isn't refused by the limit.
     expect(await report(0)).toMatchObject({ ok: true, data: { duplicate: true } });
   });
@@ -82,7 +88,7 @@ describe.skipIf(!hasRedis)("rate limits (Redis)", () => {
     const viewer = { viewerId: null, ip: "203.0.113.20" };
     const params = parseSearchParams({ q: "chess" });
     for (let i = 0; i < 60; i++) expect((await search(params, viewer)).ok).toBe(true);
-    expect(await search(params, viewer)).toMatchObject({ ok: false, code: "CONFLICT" });
+    expect(await search(params, viewer)).toMatchObject({ ok: false, code: "RATE_LIMITED" });
   });
 
   it("allows 5 login attempts per key per minute", async () => {

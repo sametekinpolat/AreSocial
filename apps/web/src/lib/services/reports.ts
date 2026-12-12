@@ -146,7 +146,7 @@ export async function createReport(
   if (open) return ok("You already reported this. It's being reviewed.", { duplicate: true });
 
   const { success: allowed } = await checkRateLimit(reportRateLimit, reporterId);
-  if (!allowed) return fail("CONFLICT", "You've sent a lot of reports. Please wait a few minutes and try again.");
+  if (!allowed) return fail("RATE_LIMITED", "You've sent a lot of reports. Please wait a few minutes and try again.");
 
   return guard("createReport", "Couldn't send the report. Please try again.", async () => {
     await prisma.report.create({

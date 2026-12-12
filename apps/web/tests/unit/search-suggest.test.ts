@@ -97,7 +97,7 @@ describe("GET /api/search/suggest", () => {
 
   it("turns the rate limit into a 429", async () => {
     auth.mockResolvedValue(null);
-    searchSuggestions.mockResolvedValue({ ok: false, code: "CONFLICT", error: "Slow down" });
+    searchSuggestions.mockResolvedValue({ ok: false, code: "RATE_LIMITED", error: "Slow down" });
     const res = await GET(request("?q=chess"));
     expect(res.status).toBe(429);
     expect(res.headers.get("retry-after")).toBeTruthy();

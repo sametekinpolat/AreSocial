@@ -52,7 +52,7 @@ export async function requestPasswordReset(input: { email: unknown }, ip: string
   if (!parsed.success) return invalid(parsed.error, "Enter a valid email address.");
 
   const { success: allowed } = await checkRateLimit(passwordResetRateLimit, ip);
-  if (!allowed) return fail("CONFLICT", "Too many requests. Please wait a few minutes and try again.");
+  if (!allowed) return fail("RATE_LIMITED", "Too many requests. Please wait a few minutes and try again.");
 
   const user = await findAccountByEmail(parsed.data.email);
   if (!user?.email) return ok(SENT_MESSAGE);

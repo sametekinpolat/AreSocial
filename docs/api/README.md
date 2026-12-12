@@ -31,7 +31,15 @@ On a 401 for an expired token, refresh once and retry. If the refresh fails too,
 
 Reads are **optional** where the web lets guests read. Anything that changes data is **required**.
 
-**Onboarding.** A signed-in account that hasn't finished onboarding (set a password, choose a username) gets `403 ONBOARDING_REQUIRED` everywhere except routes marked "before onboarding" below. `GET /me` and the login response say what is missing (`onboarding`).
+**Onboarding.** A signed-in account that hasn't finished onboarding (set a password, choose a username) gets `403 ONBOARDING_REQUIRED` everywhere except routes marked "before onboarding" below. `GET /me` and the login response say what is missing (`onboarding`):
+
+| Flag | What to show | Route |
+|---|---|---|
+| `mustSetPassword` | Set a password | `POST /me/password` |
+| `mustChooseUsername` | Choose a new username | `POST /me/username` |
+| `needsUsername` | Enter email and username | `POST /me/onboarding` (then verify and log in again) |
+
+**Sign-up.** `POST /auth/register` sends a verification email and returns no tokens. Once the link is opened (on the website, for now), log in with `POST /auth/login`. Logging in before that gets `403 EMAIL_NOT_VERIFIED`; offer `POST /auth/resend-verification`.
 
 ### Errors
 
@@ -89,7 +97,14 @@ Paths are relative to `/api/v1`. Types are in `@aresocial/shared/api` unless not
 | `POST` | `/api/v1/auth/refresh` | none | body `refreshToken` | `MobileRefreshResponse` | Store the new refresh token every time |
 | `POST` | `/api/v1/auth/logout` | none | body `refreshToken` | 204 | Ends this device's session |
 | `POST` | `/api/v1/auth/logout-all` | required, before onboarding | — | 204 | Ends every session of the account, web included |
+| `POST` | `/api/v1/auth/register` | none | body `email`, `username`, `password`, `confirmPassword` (`RegisterSchema`) | 201 `VerificationSentResponse` | No tokens: verify the email, then log in. `emailSent: false` means offer a resend. 3 per IP per 10 minutes. `CONFLICT` if the email or username is taken |
+| `POST` | `/api/v1/auth/resend-verification` | none | body `email` | `MessageResponse` | Same answer whether or not the account exists or is verified. 1 per IP per 5 minutes |
+| `POST` | `/api/v1/auth/forgot-password` | none | body `email` | `MessageResponse` | Same answer whether or not the account exists. The emailed link opens the website for now |
+| `GET` | `/api/v1/auth/username-available` | none | `?username=` | `UsernameAvailability` | For live checks while typing; `invalid` carries the rule's message |
 | `GET` | `/api/v1/me` | required, before onboarding | — | `MeResponse` | Your profile basics, own email and `onboarding` |
+| `POST` | `/api/v1/me/onboarding` | required, before onboarding | body `email`, `username` (`OnboardingSchema`) | `VerificationSentResponse` | For accounts with no username yet. **Ends this session**: verify the new email, then log in again |
+| `POST` | `/api/v1/me/password` | required, before onboarding | body `password`, `confirm` (`SetPasswordSchema`) | `OnboardingResponse` | Only when `onboarding.mustSetPassword` is true; `FORBIDDEN` otherwise |
+| `POST` | `/api/v1/me/username` | required, before onboarding | body `username` | `OnboardingResponse` and `username` | Only when `onboarding.mustChooseUsername` is true; `FORBIDDEN` otherwise. `CONFLICT` if taken |
 | `GET` | `/api/v1/feed` | optional | `?cursor=` | `Page<FeedPostData>` (`@aresocial/shared/posts`) | The home feed: every visible post, newest first |
 | `GET` | `/api/v1/posts/{id}` | optional | `id`: post UUID | `FeedPostData` | 404 if missing, removed or by someone who blocked you; 403 if you blocked the author |
 | `GET` | `/api/v1/communities/{name}` | optional | `name`: community name | `CommunityResponse` | Header, rules, moderators, next 5 upcoming events, your role |

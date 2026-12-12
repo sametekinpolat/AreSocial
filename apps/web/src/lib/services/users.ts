@@ -173,3 +173,8 @@ export async function getMe(userId: string) {
     onboarding: onboardingOf({ username: user.username, mustSetPassword, mustChooseUsername }),
   };
 }
+
+/** What onboarding still needs for this account; `null` if it no longer exists. */
+export async function currentOnboarding(userId: string) {
+  return (await getMe(userId))?.onboarding ?? null;
+}
