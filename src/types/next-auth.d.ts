@@ -6,6 +6,7 @@ declare module "next-auth" {
       id: string;
       username?: string;
       mustSetPassword?: boolean;
+      mustChooseUsername?: boolean;
     } & DefaultSession["user"];
   }
 
@@ -13,6 +14,7 @@ declare module "next-auth" {
     id: string;
     username?: string;
     mustSetPassword?: boolean;
+    mustChooseUsername?: boolean;
   }
 }
 
@@ -21,6 +23,8 @@ declare module "next-auth/jwt" {
     id?: string;
     username?: string;
     mustSetPassword?: boolean;
+    /** The username broke the rules added in #140; refreshed from the database. */
+    mustChooseUsername?: boolean;
     /** The account's sessionVersion this token was issued or last confirmed for. */
     sessionVersion?: number;
     /** When sessionVersion was last compared with the database (ms). */
