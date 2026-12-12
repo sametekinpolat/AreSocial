@@ -128,6 +128,17 @@ describe("createApiClient", () => {
     await expect(api.me.get()).rejects.toMatchObject({ code: "UNAUTHORIZED" });
   });
 
+  it("sets a post vote with PUT and the access token", async () => {
+    const store = memoryStore(tokens(1));
+    const { fetch, calls } = server({
+      "PUT /posts/p1/vote": () => ({ status: 200, body: { upvotes: 3, downvotes: 0, myVote: 1 } }),
+    });
+    const { api } = client(store, fetch);
+    await expect(api.posts.vote("p1", 1)).resolves.toEqual({ upvotes: 3, downvotes: 0, myVote: 1 });
+    expect(calls[0]).toMatchObject({ key: "PUT /posts/p1/vote", auth: "Bearer access-1", body: { value: 1 } });
+    await expect(client(memoryStore(), fetch).api.posts.vote("p1", 0)).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+  });
+
   it("clears local tokens on logout even if the server can't be reached", async () => {
     const store = memoryStore(tokens(1));
     const fetch: FetchLike = vi.fn(async () => {

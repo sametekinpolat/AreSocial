@@ -34,6 +34,15 @@ export const CommunityParamsSchema = z.object({
   name: z.string().min(COMMUNITY_LIMITS.nameMin).max(COMMUNITY_LIMITS.nameMax).regex(COMMUNITY_LIMITS.namePattern),
 });
 
+/**
+ * Body of `PUT /api/v1/posts/{id}/vote` (#176). Sets the vote rather than
+ * toggling it, so a retried request can't undo it: 1 up, -1 down, 0 none.
+ */
+export const VoteBodySchema = z.object({
+  value: z.union([z.literal(1), z.literal(-1), z.literal(0)], { error: "Vote with 1, -1 or 0." }),
+});
+export type VoteBody = z.infer<typeof VoteBodySchema>;
+
 /** Any JSON object; the service validates the fields itself. */
 export const JsonObjectSchema = z.record(z.string(), z.unknown());
 

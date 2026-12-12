@@ -20,7 +20,17 @@ export const communityKeys = {
   detail: (name: string) => ["community", name] as const,
 };
 
-const nextCursor = (last: Page<FeedPostData>) => last.nextCursor ?? undefined;
+/**
+ * The next page's cursor. Stops at a cursor this list already loaded: a
+ * misbehaving response would otherwise make the list ask again at once,
+ * over and over, until the API's rate limit stopped it.
+ */
+export const nextCursor = (
+  last: Page<FeedPostData>,
+  _pages: Page<FeedPostData>[],
+  _lastParam: string | undefined,
+  params: (string | undefined)[]
+) => (last.nextCursor && !params.includes(last.nextCursor) ? last.nextCursor : undefined);
 
 export function useFeed() {
   return useInfiniteQuery({

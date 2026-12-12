@@ -1,15 +1,16 @@
 import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react-native";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { QueryClient } from "@tanstack/react-query";
 import { Sparkles } from "lucide-react-native";
 import { ApiRequestError } from "@aresocial/shared/client";
 import { PostList } from "@/components/post/post-list";
-import { flattenPages, useFeed } from "@/hooks/use-posts";
+import { flattenPages, nextCursor, useFeed } from "@/hooks/use-posts";
 import { api } from "@/lib/api";
-import { ThemeProvider } from "@/theme/theme-provider";
+import { TestProviders, testQueryClient } from "./providers";
 import { makePost } from "./fixtures";
 
 jest.mock("expo-router", () => ({ router: { push: jest.fn() } }));
 jest.mock("@/lib/api", () => ({ api: { feed: jest.fn() } }));
+jest.mock("@/providers/session", () => ({ useSession: () => ({ status: "signed-out" }) }));
 const feed = jest.mocked(api.feed);
 
 const page1 = { items: [makePost({ id: "a", title: "First" }), makePost({ id: "b", title: "Second" })], nextCursor: "c1" };
@@ -28,21 +29,27 @@ const page2 = { items: [makePost({ id: "b", title: "Second" }), makePost({ id: "
 // One query cache per test, shared by every render in it.
 let client: QueryClient;
 function wrapper({ children }: { children: React.ReactNode }) {
-  return (
-    <QueryClientProvider client={client}>
-      <ThemeProvider scheme="light">{children}</ThemeProvider>
-    </QueryClientProvider>
-  );
+  return <TestProviders client={client}>{children}</TestProviders>;
 }
 
 function Feed() {
   return <PostList query={useFeed()} context="feed" empty={{ icon: Sparkles, title: "It's quiet in here", description: "Nothing yet." }} />;
 }
 
+describe("nextCursor", () => {
+  const page = (cursor: string | null) => ({ items: [], nextCursor: cursor });
+  it("follows new cursors and stops at the end or at one already loaded", () => {
+    expect(nextCursor(page("c2"), [], "c1", [undefined, "c1"])).toBe("c2");
+    expect(nextCursor(page(null), [], "c1", [undefined, "c1"])).toBeUndefined();
+    expect(nextCursor(page("c1"), [], "c1", [undefined, "c1"])).toBeUndefined();
+    expect(nextCursor(page("c1"), [], "c2", [undefined, "c1", "c2"])).toBeUndefined();
+  });
+});
+
 describe("feed paging", () => {
   beforeEach(() => {
     feed.mockReset();
-    client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
+    client = testQueryClient();
   });
 
   it("follows the cursor to the next page, without repeating posts", async () => {

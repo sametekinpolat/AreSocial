@@ -22,7 +22,10 @@ jest.mock("react-native-reanimated", () => {
     __esModule: true,
     default: { View, createAnimatedComponent: <T,>(component: T) => component },
     createAnimatedComponent: <T,>(component: T) => component,
-    useSharedValue: (value: unknown) => ({ value }),
+    useSharedValue: (value: unknown) => {
+      const shared = { value, set: (next: unknown) => void (shared.value = next), get: () => shared.value };
+      return shared;
+    },
     useAnimatedStyle: (fn: () => object) => fn(),
     useReducedMotion: () => false,
     // Used by the gesture library (pinch to zoom); gestures never fire in tests.
@@ -32,10 +35,17 @@ jest.mock("react-native-reanimated", () => {
     isSharedValue: () => false,
     withTiming: (value: unknown) => value,
     withRepeat: (value: unknown) => value,
+    withSequence: (...values: unknown[]) => values.at(-1),
     FadeInDown: layout,
     FadeOutDown: layout,
   };
 });
+
+/** Vibration is native: record calls instead (#176). */
+jest.mock("expo-haptics", () => ({
+  impactAsync: jest.fn(async () => undefined),
+  ImpactFeedbackStyle: { Light: "light" },
+}));
 
 /** The in-app browser and the video player are native: record calls instead. */
 jest.mock("expo-web-browser", () => ({

@@ -110,6 +110,9 @@ export type CommunityResponse = {
 /** Answers that only carry text to show, such as "check your email". */
 export type MessageResponse = { message: string };
 
+/** `PUT /api/v1/posts/{id}/vote` (#176): the post's counts after the vote. */
+export type VoteResponse = { upvotes: number; downvotes: number; myVote: 1 | -1 | null };
+
 /**
  * `POST /api/v1/auth/register` and `POST /api/v1/me/onboarding`: a
  * verification link went to `email`. No tokens: verify, then sign in. When

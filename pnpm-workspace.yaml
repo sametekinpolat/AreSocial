@@ -42,3 +42,7 @@ peerDependencyRules:
   allowedVersions:
     # nodemailer is an optional peer of next-auth whose range lags behind; we need 10 for security fixes.
     nodemailer: "10"
+
+permissions:
+  dotenv:
+    skills: false
