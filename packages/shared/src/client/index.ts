@@ -9,10 +9,12 @@ import type {
   MobileTokens,
   OnboardingResponse,
   Page,
+  SaveResponse,
   VoteResponse,
   UsernameAvailability,
   VerificationSentResponse,
 } from "../api";
+import type { CommentData } from "../comments";
 import type { FeedPostData } from "../posts";
 import type { CommunityPostSort } from "../validations/api";
 
@@ -72,7 +74,7 @@ export type ApiClientOptions = {
 };
 
 type Auth = "none" | "optional" | "required";
-type RequestOptions = { method?: "GET" | "POST" | "PUT"; body?: unknown; query?: Record<string, string | undefined>; auth?: Auth };
+type RequestOptions = { method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"; body?: unknown; query?: Record<string, string | undefined>; auth?: Auth };
 
 const NETWORK_MESSAGE = "Can't reach AreSocial. Check your connection and try again.";
 
@@ -224,6 +226,22 @@ export function createApiClient(options: ApiClientOptions) {
       /** Sets your vote (#176): 1, -1 or 0 for none. Safe to retry. */
       vote: (id: string, value: 1 | -1 | 0) =>
         request<VoteResponse>(`/posts/${encodeURIComponent(id)}/vote`, { method: "PUT", body: { value }, auth: "required" }),
+      /** A post's comments, flat and oldest first (#178). */
+      comments: (id: string) => request<CommentData[]>(`/posts/${encodeURIComponent(id)}/comments`),
+      /** Adds a comment, or a reply with `parentCommentId`. */
+      comment: (id: string, input: { body: string; parentCommentId?: string }) =>
+        post<CommentData>(`/posts/${encodeURIComponent(id)}/comments`, input, "required"),
+    },
+    comments: {
+      edit: (id: string, body: string) =>
+        request<CommentData>(`/comments/${encodeURIComponent(id)}`, { method: "PATCH", body: { body }, auth: "required" }),
+      delete: (id: string) => request<void>(`/comments/${encodeURIComponent(id)}`, { method: "DELETE", auth: "required" }),
+      /** Sets your vote: 1, -1 or 0 for none. Safe to retry. */
+      vote: (id: string, value: 1 | -1 | 0) =>
+        request<VoteResponse>(`/comments/${encodeURIComponent(id)}/vote`, { method: "PUT", body: { value }, auth: "required" }),
+      /** Sets whether the comment is saved. Safe to retry. */
+      save: (id: string, saved: boolean) =>
+        request<SaveResponse>(`/comments/${encodeURIComponent(id)}/save`, { method: "PUT", body: { saved }, auth: "required" }),
     },
     communities: {
       get: (name: string) => request<CommunityResponse>(`/communities/${encodeURIComponent(name)}`),

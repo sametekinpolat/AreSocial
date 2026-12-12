@@ -6,6 +6,7 @@ import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withSeque
 import { mixOklab } from "@aresocial/shared/design";
 import { formatCount } from "@aresocial/shared/format";
 import { Text } from "@/components/ui";
+import { cx } from "@/lib/cx";
 import type { VoteValue } from "@/lib/votes";
 import { useTheme } from "@/theme/theme-provider";
 
@@ -27,11 +28,14 @@ export function VoteControl({
   myVote,
   onVote,
   disabled,
+  size = "md",
 }: {
   score: number;
   myVote: VoteValue | null;
   onVote: (value: VoteValue) => void;
   disabled?: boolean;
+  /** `sm` for comments, like the web's. */
+  size?: "sm" | "md";
 }) {
   const { colors } = useTheme();
   const background =
@@ -45,8 +49,8 @@ export function VoteControl({
   };
 
   return (
-    <View style={{ backgroundColor: background }} className="h-10 flex-row items-center rounded-chip">
-      <VoteButton icon={ArrowBigUp} label="Upvote" active={myVote === 1} color={colors.up} onPress={() => press(1)} disabled={disabled} />
+    <View style={{ backgroundColor: background }} className={cx("flex-row items-center rounded-chip", size === "sm" ? "h-8" : "h-10")}>
+      <VoteButton icon={ArrowBigUp} label="Upvote" active={myVote === 1} color={colors.up} onPress={() => press(1)} disabled={disabled} size={size} />
       <Text
         accessibilityLiveRegion="polite"
         accessibilityLabel={`Score ${score}`}
@@ -55,7 +59,7 @@ export function VoteControl({
       >
         {formatCount(score)}
       </Text>
-      <VoteButton icon={ArrowBigDown} label="Downvote" active={myVote === -1} color={colors.down} onPress={() => press(-1)} disabled={disabled} />
+      <VoteButton icon={ArrowBigDown} label="Downvote" active={myVote === -1} color={colors.down} onPress={() => press(-1)} disabled={disabled} size={size} />
     </View>
   );
 }
@@ -67,6 +71,7 @@ function VoteButton({
   color,
   onPress,
   disabled,
+  size,
 }: {
   icon: LucideIcon;
   label: string;
@@ -74,6 +79,7 @@ function VoteButton({
   color: string;
   onPress: () => void;
   disabled?: boolean;
+  size: "sm" | "md";
 }) {
   const { colors } = useTheme();
   const reduced = useReducedMotion();
@@ -100,10 +106,10 @@ function VoteButton({
         backgroundColor: pressed ? mixOklab(color, 14, colors.surface) : "transparent",
         opacity: disabled ? 0.4 : 1,
       })}
-      className="size-10 items-center justify-center rounded-full"
+      className={cx("items-center justify-center rounded-full", size === "sm" ? "size-8" : "size-10")}
     >
       <Animated.View style={pop}>
-        <Icon size={22} color={active ? color : colors["fg-muted"]} fill={active ? color : "transparent"} />
+        <Icon size={size === "sm" ? 18 : 22} color={active ? color : colors["fg-muted"]} fill={active ? color : "transparent"} />
       </Animated.View>
     </Pressable>
   );

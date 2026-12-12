@@ -43,6 +43,24 @@ export const VoteBodySchema = z.object({
 });
 export type VoteBody = z.infer<typeof VoteBodySchema>;
 
+/** `{id}` of `/api/v1/comments/{id}` (#178). */
+export const CommentParamsSchema = z.object({ id: z.uuid() });
+
+/**
+ * Body of `POST /api/v1/posts/{id}/comments` (#178). `body` is checked by
+ * the comment rules (`CommentBodySchema`) so the message matches the web.
+ */
+export const CreateCommentBodySchema = z.object({
+  body: z.unknown(),
+  parentCommentId: z.uuid({ error: "That comment doesn't exist." }).optional(),
+});
+
+/** Body of `PATCH /api/v1/comments/{id}` (#178). */
+export const EditCommentBodySchema = z.object({ body: z.unknown() });
+
+/** Body of `PUT /api/v1/comments/{id}/save` (#178): sets, never toggles. */
+export const SaveBodySchema = z.object({ saved: z.boolean({ error: "Send saved: true or false." }) });
+
 /** Any JSON object; the service validates the fields itself. */
 export const JsonObjectSchema = z.record(z.string(), z.unknown());
 

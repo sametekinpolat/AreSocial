@@ -4,9 +4,9 @@ import { CommentBodySchema } from "@aresocial/shared/validations/post";
 import { displayName } from "@/lib/format";
 import { NO_USER, visiblePostWhere } from "@/lib/queries/post-card";
 import type { CommentData } from "@/lib/comments";
-import { isBlockedBetween } from "@/lib/services/blocks";
+import { isBlockedBetween, noBlockWith } from "@/lib/services/blocks";
 import { activeRestrictionWhere } from "@/lib/services/restrictions";
-import { bump, voteChange, type VoteValue } from "@/lib/services/votes";
+import { bump, setVoteChange, voteChange, type VoteValue } from "@/lib/services/votes";
 import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
 import { requestMediaRelocation, restrictMedia } from "@/lib/media/access";
 
@@ -24,84 +24,119 @@ function toLocation(c: Prisma.CommentGetPayload<{ select: typeof locationSelect 
 
 // ─── Reads ────────────────────────────────────────────────────────────────────
 
+const commentSelect = (viewer: string) =>
+  ({
+    id: true,
+    body: true,
+    isPinned: true,
+    isDeleted: true,
+    removedByMod: true,
+    upvotes: true,
+    downvotes: true,
+    createdAt: true,
+    parentCommentId: true,
+    userId: true,
+    user: { select: { id: true, username: true, name: true, postKarma: true, commentKarma: true } },
+    votes: { where: { userId: viewer }, select: { voteValue: true } },
+    saves: { where: { userId: viewer }, select: { savedAt: true } },
+  }) satisfies Prisma.CommentSelect;
+
+type CommentRow = Prisma.CommentGetPayload<{ select: ReturnType<typeof commentSelect> }>;
+
+/** Who the viewer blocked, and who blocked the viewer. */
+async function blocksOf(viewerId: string | null) {
+  const rows = viewerId
+    ? await prisma.userBlock.findMany({
+        where: { OR: [{ blockerId: viewerId }, { blockedId: viewerId }] },
+        select: { blockerId: true, blockedId: true },
+      })
+    : [];
+  return {
+    blocked: new Set(rows.filter((b) => b.blockerId === viewerId).map((b) => b.blockedId)),
+    blockedBy: new Set(rows.filter((b) => b.blockedId === viewerId).map((b) => b.blockerId)),
+  };
+}
+
+/**
+ * One comment as the viewer may see it. Blocked by the viewer: hidden, but
+ * they may reveal it. Blocked the viewer: unavailable (#89). Deleted or
+ * removed: no text, author or votes (#178), so the page's data can't tell
+ * who wrote it. Both are sent without text, author or votes.
+ */
+function toCommentData(c: CommentRow, blocks: Awaited<ReturnType<typeof blocksOf>>): CommentData {
+  const base = {
+    id: c.id,
+    isPinned: c.isPinned,
+    isDeleted: c.isDeleted,
+    removedByMod: c.removedByMod,
+    createdAt: c.createdAt.toISOString(),
+    parentCommentId: c.parentCommentId,
+  };
+  const unavailable = blocks.blockedBy.has(c.userId);
+  if (unavailable || c.isDeleted) {
+    return {
+      ...base,
+      body: null,
+      upvotes: 0,
+      downvotes: 0,
+      authorId: "",
+      authorHandle: unavailable ? "unavailable" : "deleted",
+      authorKarma: 0,
+      myVote: null,
+      isSaved: false,
+      isHidden: false,
+      isUnavailable: unavailable,
+    };
+  }
+  return {
+    ...base,
+    body: c.body,
+    upvotes: c.upvotes,
+    downvotes: c.downvotes,
+    authorId: c.userId,
+    authorHandle: displayName(c.user, "deleted"),
+    authorKarma: c.user.postKarma + c.user.commentKarma,
+    myVote: (c.votes[0]?.voteValue ?? null) as 1 | -1 | null,
+    isSaved: c.saves.length > 0,
+    isHidden: blocks.blocked.has(c.userId),
+    isUnavailable: false,
+  };
+}
+
 /**
  * Every comment on a post, flat and oldest first, with the viewer's vote,
  * save and block state. Build the reply tree with `buildCommentTree`.
  */
 export async function getPostComments(postId: string, viewerId: string | null): Promise<CommentData[]> {
-  const viewer = viewerId ?? NO_USER;
-  const [rows, blocked] = await Promise.all([
-    prisma.comment.findMany({
-      where: { postId },
-      select: {
-        id: true,
-        body: true,
-        isPinned: true,
-        isDeleted: true,
-        removedByMod: true,
-        upvotes: true,
-        downvotes: true,
-        createdAt: true,
-        parentCommentId: true,
-        userId: true,
-        user: {
-          select: { id: true, username: true, name: true, postKarma: true, commentKarma: true },
-        },
-        votes: { where: { userId: viewer }, select: { voteValue: true } },
-        saves: { where: { userId: viewer }, select: { savedAt: true } },
-      },
-      orderBy: { createdAt: "asc" },
-    }),
-    viewerId
-      ? prisma.userBlock.findMany({
-          where: { OR: [{ blockerId: viewerId }, { blockedId: viewerId }] },
-          select: { blockerId: true, blockedId: true },
-        })
-      : Promise.resolve([]),
+  const [rows, blocks] = await Promise.all([
+    prisma.comment.findMany({ where: { postId }, select: commentSelect(viewerId ?? NO_USER), orderBy: { createdAt: "asc" } }),
+    blocksOf(viewerId),
   ]);
+  return rows.map((c) => toCommentData(c, blocks));
+}
 
-  // Blocked by the viewer: hidden, but they may reveal it. Blocked the
-  // viewer: unavailable, sent without its text, votes or author (#89).
-  const blockedIds = new Set(blocked.filter((b) => b.blockerId === viewerId).map((b) => b.blockedId));
-  const blockedByIds = new Set(blocked.filter((b) => b.blockedId === viewerId).map((b) => b.blockerId));
+/** One comment as `getPostComments` shapes it; `null` if it doesn't exist. */
+export async function getComment(commentId: string, viewerId: string | null): Promise<CommentData | null> {
+  const [row, blocks] = await Promise.all([
+    prisma.comment.findUnique({ where: { id: commentId }, select: commentSelect(viewerId ?? NO_USER) }),
+    blocksOf(viewerId),
+  ]);
+  return row ? toCommentData(row, blocks) : null;
+}
 
-  return rows.map((c): CommentData => {
-    const base = {
-      id: c.id,
-      isPinned: c.isPinned,
-      isDeleted: c.isDeleted,
-      removedByMod: c.removedByMod,
-      createdAt: c.createdAt.toISOString(),
-      parentCommentId: c.parentCommentId,
-    };
-    if (blockedByIds.has(c.userId)) {
-      return {
-        ...base,
-        body: null,
-        upvotes: 0,
-        downvotes: 0,
-        authorId: "",
-        authorHandle: "unavailable",
-        authorKarma: 0,
-        myVote: null,
-        isSaved: false,
-        isHidden: false,
-        isUnavailable: true,
-      };
-    }
-    return {
-      ...base,
-      body: c.isDeleted ? null : c.body,
-      upvotes: c.upvotes,
-      downvotes: c.downvotes,
-      authorId: c.userId,
-      authorHandle: displayName(c.user, "deleted"),
-      authorKarma: c.user.postKarma + c.user.commentKarma,
-      myVote: (c.votes[0]?.voteValue ?? null) as 1 | -1 | null,
-      isSaved: c.saves.length > 0,
-      isHidden: blockedIds.has(c.userId),
-      isUnavailable: false,
-    };
+/**
+ * A live comment the user may act on (vote, save): not deleted, on a post
+ * they can see, and no block either way with its author or the post's.
+ */
+function findReachableComment(userId: string, commentId: string) {
+  return prisma.comment.findFirst({
+    where: {
+      id: commentId,
+      isDeleted: false,
+      user: noBlockWith(userId),
+      post: { ...visiblePostWhere, user: noBlockWith(userId) },
+    },
+    select: { userId: true, ...locationSelect },
   });
 }
 
@@ -250,10 +285,7 @@ export async function voteComment(
   commentId: string,
   value: VoteValue
 ): Promise<ServiceResult<CommentLocation>> {
-  const comment = await prisma.comment.findUnique({
-    where: { id: commentId, isDeleted: false },
-    select: { userId: true, ...locationSelect },
-  });
+  const comment = await findReachableComment(userId, commentId);
   if (!comment) return fail("NOT_FOUND", "Comment not found.");
 
   const key = { userId_commentId: { userId, commentId } };
@@ -292,10 +324,7 @@ export async function toggleSaveComment(
   userId: string,
   commentId: string
 ): Promise<ServiceResult<{ saved: boolean }>> {
-  const comment = await prisma.comment.findUnique({
-    where: { id: commentId, isDeleted: false },
-    select: { id: true },
-  });
+  const comment = await findReachableComment(userId, commentId);
   if (!comment) return fail("NOT_FOUND", "Comment not found.");
 
   const key = { userId_commentId: { userId, commentId } };
@@ -308,5 +337,62 @@ export async function toggleSaveComment(
     }
     await prisma.savedComment.create({ data: { userId, commentId } });
     return ok("Comment saved.", { saved: true });
+  });
+}
+
+// ─── API (#178): set, never toggle ───────────────────────────────────────────
+
+/**
+ * Sets the user's vote on a comment: 1, -1 or 0 for none. Same rules as
+ * `voteComment`, but idempotent; one user's votes on one comment run one at
+ * a time, so a double-sent request can't count twice.
+ */
+export async function setCommentVote(
+  userId: string,
+  commentId: string,
+  value: VoteValue | 0
+): Promise<ServiceResult<{ upvotes: number; downvotes: number; myVote: VoteValue | null }>> {
+  const comment = await findReachableComment(userId, commentId);
+  if (!comment) return fail("NOT_FOUND", "Comment not found.");
+
+  return guard("setCommentVote", "Something went wrong.", () =>
+    prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`comment-vote:${userId}:${commentId}`}))`;
+      const key = { userId_commentId: { userId, commentId } };
+      const existing = await tx.commentVote.findUnique({ where: key, select: { voteValue: true } });
+      const change = setVoteChange(existing?.voteValue, value);
+
+      if (change) {
+        if (change.kind === "create") await tx.commentVote.create({ data: { userId, commentId, voteValue: value } });
+        else if (change.kind === "update") await tx.commentVote.update({ where: key, data: { voteValue: value } });
+        else await tx.commentVote.delete({ where: key });
+        // Self-votes never affect karma (AC #58).
+        if (comment.userId !== userId) {
+          await tx.user.update({ where: { id: comment.userId }, data: { commentKarma: { increment: change.karma } } });
+        }
+      }
+      const counts = await tx.comment.update({
+        where: { id: commentId },
+        data: change ? { upvotes: bump(change.up), downvotes: bump(change.down) } : {},
+        select: { upvotes: true, downvotes: true },
+      });
+      return ok("Vote recorded.", { ...counts, myVote: value === 0 ? null : value });
+    })
+  );
+}
+
+/** Saves or unsaves a comment; sending the same value twice changes nothing. */
+export async function setCommentSaved(
+  userId: string,
+  commentId: string,
+  saved: boolean
+): Promise<ServiceResult<{ saved: boolean }>> {
+  const comment = await findReachableComment(userId, commentId);
+  if (!comment) return fail("NOT_FOUND", "Comment not found.");
+
+  return guard("setCommentSaved", "Something went wrong.", async () => {
+    if (saved) await prisma.savedComment.createMany({ data: [{ userId, commentId }], skipDuplicates: true });
+    else await prisma.savedComment.deleteMany({ where: { userId, commentId } });
+    return ok(saved ? "Comment saved." : "Comment unsaved.", { saved });
   });
 }

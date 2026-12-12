@@ -132,6 +132,20 @@ export async function getBlockedPostAuthor(postId: string, viewerId: string | nu
   return post ? { id: post.user.id, handle: displayName(post.user, "user") } : null;
 }
 
+/**
+ * Whether the viewer may see a post, like `GET /posts/{id}`: "blocked" when
+ * the viewer blocked its author (they may unblock), "missing" when it's
+ * gone, removed, or its author blocked the viewer.
+ */
+export async function postAccess(postId: string, viewerId: string | null): Promise<"visible" | "blocked" | "missing"> {
+  const visible = await prisma.post.findFirst({
+    where: { id: postId, ...visiblePostWhere, ...(viewerId ? { user: noBlockWith(viewerId) } : {}) },
+    select: { id: true },
+  });
+  if (visible) return "visible";
+  return (await getBlockedPostAuthor(postId, viewerId)) ? "blocked" : "missing";
+}
+
 /** Just enough of a visible post to build its canonical URL. */
 export async function getPostLocation(postId: string) {
   return prisma.post.findUnique({

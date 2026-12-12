@@ -1,82 +1,218 @@
-import { Pressable, RefreshControl, ScrollView, View } from "react-native";
+import { useEffect, useRef, useState } from "react";
+import { FlatList, Pressable, RefreshControl, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Stack, router, useLocalSearchParams } from "expo-router";
-import { CloudOff, FileX, UserX } from "lucide-react-native";
+import { Clock, CloudOff, FileX, Flame, History, MessageCircle, UserX } from "lucide-react-native";
+import { buildCommentTree, type CommentData, type CommentSort } from "@aresocial/shared/comments";
 import { resolveCommunityColor } from "@aresocial/shared/design";
+import { formatCount, postPath } from "@aresocial/shared/format";
+import type { FeedPostData } from "@aresocial/shared/posts";
+import { CommentBar, type ComposerMode } from "@/components/comments/comment-bar";
+import { CommentItem, type CommentThreadContext } from "@/components/comments/comment-item";
 import { PostCard } from "@/components/post/post-card";
-import { Avatar, Button, EmptyState, Skeleton, Text } from "@/components/ui";
+import { Avatar, Button, Chip, EmptyState, SegmentedControl, Skeleton, Text } from "@/components/ui";
+import { useComments } from "@/hooks/use-comments";
 import { usePost } from "@/hooks/use-posts";
+import { commentRows, type CommentRow } from "@/lib/comment-rows";
 import { errorMessage, isApiError } from "@/lib/errors";
+import { useKeyboardHeight } from "@/lib/keyboard";
+import { siteUrl } from "@/lib/links";
+import { useSession } from "@/providers/session";
 import { useTheme } from "@/theme/theme-provider";
 
+const SORTS = [
+  { value: "best", label: "Best", icon: Flame },
+  { value: "new", label: "New", icon: Clock },
+  { value: "old", label: "Old", icon: History },
+] as const satisfies readonly { value: CommentSort; label: string; icon: typeof Flame }[];
+
 /**
- * A post's page (#173). Opens at once from a list's copy of the post, then
- * refreshes. Missing, removed and blocked posts get the web's messages.
+ * A post's page (#173) with its comments (#178). Opens at once from a list's
+ * copy of the post, then refreshes. Missing, removed and blocked posts get
+ * the web's messages. The comment bar stays above the keyboard.
  */
 export default function PostScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { colors } = useTheme();
   const post = usePost(id);
   const title = post.data ? `c/${post.data.communityName}` : "Post";
 
   return (
     <>
       <Stack.Screen options={{ title }} />
-      <ScrollView
-        contentContainerClassName="gap-3 p-3 pb-10"
+      {post.data ? (
+        <PostWithComments post={post.data} refreshing={post.isRefetching && !post.isPlaceholderData} onRefresh={() => void post.refetch()} />
+      ) : (
+        <View className="flex-1 bg-canvas p-3">
+          {post.isPending ? (
+            <View accessibilityLabel="Loading post" className="gap-3 rounded-card border border-line bg-surface p-4">
+              <Skeleton className="h-4 w-1/3" />
+              <Skeleton className="h-7 w-4/5" />
+              <Skeleton className="h-4 w-full" />
+              <Skeleton className="h-4 w-full" />
+              <Skeleton className="h-4 w-2/3" />
+            </View>
+          ) : isApiError(post.error, "NOT_FOUND") ? (
+            <EmptyState
+              icon={FileX}
+              title="This post doesn't exist or was removed"
+              description="It may have been deleted by its author or removed by a moderator."
+            />
+          ) : isApiError(post.error, "FORBIDDEN") ? (
+            <EmptyState icon={UserX} tone="neutral" title="You blocked this post's author" description={errorMessage(post.error)} />
+          ) : (
+            <EmptyState
+              icon={CloudOff}
+              tone="danger"
+              title="Couldn't load this post"
+              description={errorMessage(post.error)}
+              action={<Button onPress={() => void post.refetch()}>Try again</Button>}
+            />
+          )}
+        </View>
+      )}
+    </>
+  );
+}
+
+function PostWithComments({ post, refreshing, onRefresh }: { post: FeedPostData; refreshing: boolean; onRefresh: () => void }) {
+  const { colors } = useTheme();
+  const { user } = useSession();
+  const insets = useSafeAreaInsets();
+  const comments = useComments(post.id);
+  const list = useRef<FlatList<CommentRow>>(null);
+  const [sort, setSort] = useState<CommentSort>("best");
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
+  const [mode, setMode] = useState<ComposerMode>({ kind: "new" });
+  const scrollTo = useRef<string | null>(null);
+
+  const tree = buildCommentTree(comments.data ?? [], sort);
+  const rows = commentRows(tree, collapsed);
+  const visibleCount = (comments.data ?? []).filter((c) => !c.isDeleted).length;
+
+  const ctx: CommentThreadContext = {
+    postId: post.id,
+    postAuthorId: post.authorId,
+    viewerId: user?.id ?? null,
+    postUrl: siteUrl(postPath(post.communityName, post.id, post.title)),
+    collapsed,
+    onToggleCollapse: (cid: string) =>
+      setCollapsed((prev) => {
+        const next = new Set(prev);
+        if (!next.delete(cid)) next.add(cid);
+        return next;
+      }),
+    onReply: (parent: CommentData) => setMode({ kind: "reply", parent }),
+    onEdit: (comment: CommentData) => setMode({ kind: "edit", comment }),
+  };
+
+  // A sent comment is scrolled into view once it's in the list.
+  const sent = (comment: CommentData) => {
+    setMode({ kind: "new" });
+    scrollTo.current = comment.id;
+  };
+  useEffect(() => {
+    const index = scrollTo.current ? rows.findIndex((r) => r.node.id === scrollTo.current) : -1;
+    if (index < 0) return;
+    scrollTo.current = null;
+    list.current?.scrollToIndex({ index, viewPosition: 0.3, animated: true });
+  }, [rows]);
+
+  // Lifts the bar above the keyboard, minus whatever the window already gave up for it.
+  const keyboard = useKeyboardHeight();
+  const [heights, setHeights] = useState({ full: 0, now: 0 });
+  const shrunk = Math.max(0, heights.full - heights.now);
+  const below = keyboard > 0 ? Math.max(0, keyboard - shrunk) : insets.bottom;
+
+  const header = (
+    <View className="gap-3 p-3">
+      <Pressable
+        accessibilityRole="link"
+        accessibilityLabel={`Open c/${post.communityName}`}
+        onPress={() => router.push({ pathname: "/communities/[name]", params: { name: post.communityName } })}
+        className="flex-row items-center gap-2.5 rounded-control px-1 py-1 active:bg-surface-2"
+      >
+        <Avatar name={post.communityName} shape="squircle" size="sm" color={resolveCommunityColor(post.communityName)} />
+        <Text className="font-body-bold text-sm text-fg">c/{post.communityName}</Text>
+      </Pressable>
+      <PostCard post={post} context="detail" />
+      <View className="flex-row flex-wrap items-center justify-between gap-3 pt-2">
+        <View className="flex-row items-center gap-2">
+          <Text variant="title" accessibilityRole="header" className="text-xl">
+            Comments
+          </Text>
+          {comments.data && <Chip label={formatCount(visibleCount)} tone="tint" accessibilityLabel={`${visibleCount} comments`} />}
+        </View>
+        {tree.length > 1 && <SegmentedControl label="Sort comments" options={SORTS} value={sort} onChange={setSort} />}
+      </View>
+    </View>
+  );
+
+  const empty = comments.isPending ? (
+    <View accessibilityLabel="Loading comments" className="gap-4 px-3 pt-2">
+      {[0, 1, 2].map((i) => (
+        <View key={i} className="flex-row gap-2.5">
+          <Skeleton className="size-8 rounded-full" />
+          <View className="flex-1 gap-2">
+            <Skeleton className="h-3.5 w-1/3" />
+            <Skeleton className="h-4 w-full" />
+            <Skeleton className="h-4 w-2/3" />
+          </View>
+        </View>
+      ))}
+    </View>
+  ) : comments.isError ? (
+    <EmptyState
+      icon={CloudOff}
+      tone="danger"
+      title="Couldn't load comments"
+      description={errorMessage(comments.error)}
+      action={<Button onPress={() => void comments.refetch()}>Try again</Button>}
+    />
+  ) : (
+    <EmptyState icon={MessageCircle} title="No comments yet" description="Start the conversation — first replies set the tone." />
+  );
+
+  return (
+    <View
+      className="flex-1 bg-canvas"
+      onLayout={(e) => {
+        const now = e.nativeEvent.layout.height;
+        setHeights((h) => ({ full: keyboard > 0 ? h.full || now : Math.max(h.full, now), now }));
+      }}
+    >
+      <FlatList
+        ref={list}
+        data={rows}
+        keyExtractor={(row) => row.node.id}
+        renderItem={({ item }) => <CommentItem row={item} ctx={ctx} />}
+        ListHeaderComponent={header}
+        ListEmptyComponent={empty}
+        ListFooterComponent={<View className="h-6" />}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="interactive"
+        onScrollToIndexFailed={() => list.current?.scrollToEnd({ animated: true })}
         refreshControl={
           <RefreshControl
-            refreshing={post.isRefetching && !post.isPlaceholderData}
-            onRefresh={() => void post.refetch()}
+            refreshing={refreshing || (comments.isRefetching && !comments.isPending)}
+            onRefresh={() => {
+              onRefresh();
+              void comments.refetch();
+            }}
             tintColor={colors["fg-subtle"]}
             colors={[colors.tint]}
             progressBackgroundColor={colors.surface}
           />
         }
-      >
-        {post.data ? (
-          <>
-            <Pressable
-              accessibilityRole="link"
-              accessibilityLabel={`Open c/${post.data.communityName}`}
-              onPress={() => router.push({ pathname: "/communities/[name]", params: { name: post.data.communityName } })}
-              className="flex-row items-center gap-2.5 rounded-control px-1 py-1 active:bg-surface-2"
-            >
-              <Avatar
-                name={post.data.communityName}
-                shape="squircle"
-                size="sm"
-                color={resolveCommunityColor(post.data.communityName)}
-              />
-              <Text className="font-body-bold text-sm text-fg">c/{post.data.communityName}</Text>
-            </Pressable>
-            <PostCard post={post.data} context="detail" />
-          </>
-        ) : post.isPending ? (
-          <View accessibilityLabel="Loading post" className="gap-3 rounded-card border border-line bg-surface p-4">
-            <Skeleton className="h-4 w-1/3" />
-            <Skeleton className="h-7 w-4/5" />
-            <Skeleton className="h-4 w-full" />
-            <Skeleton className="h-4 w-full" />
-            <Skeleton className="h-4 w-2/3" />
-          </View>
-        ) : isApiError(post.error, "NOT_FOUND") ? (
-          <EmptyState
-            icon={FileX}
-            title="This post doesn't exist or was removed"
-            description="It may have been deleted by its author or removed by a moderator."
-          />
-        ) : isApiError(post.error, "FORBIDDEN") ? (
-          <EmptyState icon={UserX} tone="neutral" title="You blocked this post's author" description={errorMessage(post.error)} />
-        ) : (
-          <EmptyState
-            icon={CloudOff}
-            tone="danger"
-            title="Couldn't load this post"
-            description={errorMessage(post.error)}
-            action={<Button onPress={() => void post.refetch()}>Try again</Button>}
-          />
-        )}
-      </ScrollView>
-    </>
+      />
+      <View style={{ paddingBottom: below }} className="bg-surface">
+        <CommentBar
+          key={mode.kind === "reply" ? `reply:${mode.parent.id}` : mode.kind === "edit" ? `edit:${mode.comment.id}` : "new"}
+          postId={post.id}
+          mode={mode}
+          onCancel={() => setMode({ kind: "new" })}
+          onSent={sent}
+        />
+      </View>
+    </View>
   );
 }

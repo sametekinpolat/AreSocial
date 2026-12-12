@@ -74,7 +74,7 @@
       "<rootDir>/tests/setup.ts"
     ],
     "transformIgnorePatterns": [
-      "node_modules/(?!(\\.pnpm|((jest-)?react-native|@react-native(-community)?)|expo(nent)?|@expo(nent)?/.*|@expo-google-fonts/.*|expo-router|react-navigation|@react-navigation/.*|nativewind|react-native-css-interop|lucide-react-native|@shopify/flash-list|@aresocial/.*))"
+      "node_modules/(?!(\\.pnpm|((jest-)?react-native|@react-native(-community)?)|expo(nent)?|@expo(nent)?/.*|@expo-google-fonts/.*|expo-router|react-navigation|@react-navigation/.*|nativewind|react-native-css-interop|lucide-react-native|@shopify/flash-list|@aresocial/.*|mdast-util-.*|micromark.*|unist-util-.*|decode-named-character-reference|character-entities.*|character-reference-invalid|devlop|ccount|markdown-table|escape-string-regexp|longest-streak|zwitch|trim-lines|vfile.*|is-plain-obj))"
     ]
   }
 }

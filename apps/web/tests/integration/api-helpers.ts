@@ -31,6 +31,10 @@ export const postJson = (path: string, body: unknown, call: Call = {}) =>
 export const putJson = (path: string, body: unknown, call: Call = {}) =>
   request(path, call, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 
+/** A JSON PATCH request. */
+export const patchJson = (path: string, body: unknown, call: Call = {}) =>
+  request(path, call, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+
 export const ctx = (params: Record<string, string> = {}) => ({ params: Promise.resolve(params) });
 
 export async function json<T>(response: Response, status: number): Promise<T> {

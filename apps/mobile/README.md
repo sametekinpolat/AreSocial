@@ -46,7 +46,8 @@ If the phone can't connect:
 ## What works so far
 
 - **Reading, with or without an account (#173):** the home feed (newest first, infinite scroll, pull to refresh), post pages and community pages (Posts / About, sorted new, top or controversial). Guests see a "Log in" button; sign-in opens over the current screen and returns to it.
-- Posts look like the web's: rich text (spoilers, tables, code, links that open in an in-app browser), photos with a full-screen viewer, video (loads when played), link previews and event tickets. Signed-in users can vote on posts (#176); guests are asked to log in. Comment counts show; comments, RSVP and joining come in their own issues.
+- Posts look like the web's: rich text (spoilers, tables, code, links that open in an in-app browser), photos with a full-screen viewer, video (loads when played), link previews and event tickets. Signed-in users can vote on posts (#176); guests are asked to log in. RSVP and joining come in their own issues.
+- **Comments (#178):** threads like the web's (two indent levels, then "replying to"; tap a thread line to collapse it), sorted Best / New / Old with pinned first, and Markdown shown as rich text. Signed-in users comment and reply from a bar above the keyboard, edit and delete their own comments (the phone asks before deleting), vote on and save comments. Deleted, removed and blocked comments use the web's wording.
 - Log in with email or username, register, "check your email" with resend, and forgot password.
 - Onboarding, the same steps as the web: set a password, choose a new username, or add a username and email.
 - Email links open the **website** for now (confirming an email, resetting a password). Then log in in the app. App links come near release.
@@ -61,6 +62,7 @@ If the phone can't connect:
 | `src/components/ui/` | The native UI kit. Screens are built only from it. |
 | `src/components/post/`, `src/components/rich-text/` | Post card, media, event ticket, the infinite post list, and the native rich-text renderer. |
 | `src/hooks/use-posts.ts` | Feed, post and community queries (TanStack Query, API cursors). |
+| `src/components/comments/`, `src/hooks/use-comments.ts` | The comment thread, the comment bar, and their queries and writes. `src/lib/comment-rows.ts` turns the reply tree into list rows. |
 | `src/theme/` | `ThemeProvider` and `CommunityTheme`: theme colours from `@aresocial/shared/design`, applied as NativeWind CSS variables. |
 | `src/providers/session.tsx` | Who is signed in, and which onboarding step is due. |
 | `src/lib/secure-tokens.ts` | Session tokens, stored only in the device's secure storage. |

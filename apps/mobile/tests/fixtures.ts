@@ -1,3 +1,4 @@
+import type { CommentData } from "@aresocial/shared/comments";
 import type { FeedPostData } from "@aresocial/shared/posts";
 
 /** A post as the API returns it, with overrides. */
@@ -20,6 +21,28 @@ export function makePost(overrides: Partial<FeedPostData> = {}): FeedPostData {
     isPinned: false,
     flair: null,
     event: null,
+    ...overrides,
+  };
+}
+
+export function makeComment(overrides: Partial<CommentData> = {}): CommentData {
+  return {
+    id: "c1",
+    body: "Nice post.",
+    isPinned: false,
+    isDeleted: false,
+    removedByMod: false,
+    upvotes: 1,
+    downvotes: 0,
+    createdAt: "2026-12-01T10:00:00.000Z",
+    parentCommentId: null,
+    authorId: "u-ada",
+    authorHandle: "ada",
+    authorKarma: 10,
+    myVote: null,
+    isSaved: false,
+    isHidden: false,
+    isUnavailable: false,
     ...overrides,
   };
 }

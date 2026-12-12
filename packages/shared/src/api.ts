@@ -113,6 +113,9 @@ export type MessageResponse = { message: string };
 /** `PUT /api/v1/posts/{id}/vote` (#176): the post's counts after the vote. */
 export type VoteResponse = { upvotes: number; downvotes: number; myVote: 1 | -1 | null };
 
+/** `PUT /api/v1/comments/{id}/save` (#178). */
+export type SaveResponse = { saved: boolean };
+
 /**
  * `POST /api/v1/auth/register` and `POST /api/v1/me/onboarding`: a
  * verification link went to `email`. No tokens: verify, then sign in. When
