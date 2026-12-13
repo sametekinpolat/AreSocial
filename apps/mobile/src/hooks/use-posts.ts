@@ -16,6 +16,15 @@ export const postKeys = {
   post: (id: string) => ["post", id] as const,
 };
 
+/** Changes a post in every cached copy: feed, community lists and its page. */
+export function patchCachedPost(queryClient: QueryClient, id: string, patch: (post: FeedPostData) => FeedPostData) {
+  const apply = (post: FeedPostData) => (post.id === id ? patch(post) : post);
+  queryClient.setQueriesData<InfiniteData<Page<FeedPostData>>>({ queryKey: ["posts"] }, (data) =>
+    data ? { ...data, pages: data.pages.map((page) => ({ ...page, items: page.items.map(apply) })) } : data
+  );
+  queryClient.setQueryData<FeedPostData>(postKeys.post(id), (post) => (post ? apply(post) : post));
+}
+
 export const communityKeys = {
   detail: (name: string) => ["community", name] as const,
 };

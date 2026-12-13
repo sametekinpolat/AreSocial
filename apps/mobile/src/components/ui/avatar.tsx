@@ -7,6 +7,7 @@ import { mediaUrl } from "@/lib/media";
 import { Text } from "./text";
 
 const SIZES = {
+  xs: { box: "size-6", text: "text-[10px]", squircle: "rounded-[8px]" },
   sm: { box: "size-8", text: "text-xs", squircle: "rounded-[10px]" },
   md: { box: "size-10", text: "text-sm", squircle: "rounded-[12px]" },
   lg: { box: "size-16", text: "text-xl", squircle: "rounded-[20px]" },

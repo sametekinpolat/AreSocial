@@ -1,0 +1,37 @@
+import type { CommentNode } from "@aresocial/shared/comments";
+
+/** Reply levels that indent on a phone, like the web's MAX_INDENT.phone. */
+export const MAX_INDENT = 2;
+
+export type CommentRow = {
+  node: CommentNode;
+  /** Indent level, 0 to MAX_INDENT. */
+  depth: number;
+  /** The comments whose thread line runs beside this row, outermost first; tapping one collapses it. */
+  lines: string[];
+  /** Set where replies stop indenting: who this one answers. */
+  replyingTo?: string;
+  /** Can be collapsed: has replies and still indents them. */
+  collapsible: boolean;
+};
+
+/**
+ * The reply tree as list rows, like the web's thread: replies indent up to
+ * MAX_INDENT, then stay in their parent's column with "replying to". A
+ * collapsed comment's replies are left out.
+ */
+export function commentRows(roots: CommentNode[], collapsed: ReadonlySet<string>): CommentRow[] {
+  const rows: CommentRow[] = [];
+  const walk = (nodes: CommentNode[], depth: number, lines: string[], replyingTo?: string) => {
+    for (const node of nodes) {
+      const flatten = depth >= MAX_INDENT;
+      const collapsible = node.replies.length > 0 && !flatten;
+      rows.push({ node, depth, lines, replyingTo, collapsible });
+      if (!node.replies.length || (collapsible && collapsed.has(node.id))) continue;
+      if (flatten) walk(node.replies, depth, lines, node.authorHandle);
+      else walk(node.replies, depth + 1, [...lines, node.id]);
+    }
+  };
+  walk(roots, 0, []);
+  return rows;
+}

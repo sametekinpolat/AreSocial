@@ -108,6 +108,12 @@ Paths are relative to `/api/v1`. Types are in `@aresocial/shared/api` unless not
 | `GET` | `/api/v1/feed` | optional | `?cursor=` | `Page<FeedPostData>` (`@aresocial/shared/posts`) | The home feed: every visible post, newest first |
 | `GET` | `/api/v1/posts/{id}` | optional | `id`: post UUID | `FeedPostData` | 404 if missing, removed or by someone who blocked you; 403 if you blocked the author |
 | `PUT` | `/api/v1/posts/{id}/vote` | required | body `value`: `1`, `-1` or `0` for none (`VoteBodySchema`) | `VoteResponse` | Sets your vote; never toggles, so a retry is safe. Same visibility as `GET /posts/{id}` (404 / 403). Self-votes don't change karma |
+| `GET` | `/api/v1/posts/{id}/comments` | optional | `id`: post UUID | `CommentData[]` (`@aresocial/shared/comments`) | Flat, oldest first; build the tree with `buildCommentTree`. Same 404 / 403 as the post. Deleted or removed comments carry no text, author or votes; comments by someone who blocked you are `isUnavailable` |
+| `POST` | `/api/v1/posts/{id}/comments` | required | body `body`, optional `parentCommentId` (`CreateCommentBodySchema`; text rules `CommentBodySchema`) | 201 `CommentData` | `FORBIDDEN` if you're banned or muted in the community, or either of you blocked the post's or parent's author. Notifies the parent's (or post's) author |
+| `PATCH` | `/api/v1/comments/{id}` | required | body `body` | `CommentData` | Your own comments only (`FORBIDDEN` otherwise). Keeps the old text in the edit history |
+| `DELETE` | `/api/v1/comments/{id}` | required | — | 204 | Your own comments only. It then shows as deleted |
+| `PUT` | `/api/v1/comments/{id}/vote` | required | body `value`: `1`, `-1` or `0` (`VoteBodySchema`) | `VoteResponse` | Sets your vote; safe to retry. 404 for deleted comments, hidden posts and blocks either way. Self-votes don't change karma |
+| `PUT` | `/api/v1/comments/{id}/save` | required | body `saved`: boolean (`SaveBodySchema`) | `SaveResponse` | Sets rather than toggles. Same 404s as voting |
 | `GET` | `/api/v1/communities/{name}` | optional | `name`: community name | `CommunityResponse` | Header, rules, moderators, next 5 upcoming events, your role |
 | `GET` | `/api/v1/communities/{name}/posts` | optional | `?sort=new\|top\|controversial` (default `new`), `?cursor=` | `Page<FeedPostData>` | The community's posts |
 

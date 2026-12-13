@@ -1,0 +1,40 @@
+import { buildCommentTree, type CommentData } from "@aresocial/shared/comments";
+import { commentRows } from "@/lib/comment-rows";
+import { makeComment } from "./fixtures";
+
+/** a → b → c → d (each replying to the last), plus a top-level e. */
+const chain: CommentData[] = [
+  makeComment({ id: "a", authorHandle: "ada" }),
+  makeComment({ id: "b", parentCommentId: "a", authorHandle: "bo" }),
+  makeComment({ id: "c", parentCommentId: "b", authorHandle: "cy" }),
+  makeComment({ id: "d", parentCommentId: "c", authorHandle: "di" }),
+  makeComment({ id: "e", authorHandle: "ed", createdAt: "2026-12-01T12:00:00.000Z" }),
+];
+
+describe("commentRows", () => {
+  it("indents two levels, then keeps replies in their parent's column with replying to", () => {
+    const rows = commentRows(buildCommentTree(chain, "old"), new Set());
+    expect(rows.map((r) => [r.node.id, r.depth, r.lines, r.replyingTo ?? null, r.collapsible])).toEqual([
+      ["a", 0, [], null, true],
+      ["b", 1, ["a"], null, true],
+      ["c", 2, ["a", "b"], null, false],
+      ["d", 2, ["a", "b"], "cy", false],
+      ["e", 0, [], null, false],
+    ]);
+  });
+
+  it("leaves out a collapsed comment's replies", () => {
+    const rows = commentRows(buildCommentTree(chain, "old"), new Set(["b"]));
+    expect(rows.map((r) => r.node.id)).toEqual(["a", "b", "e"]);
+    expect(rows[1].node.descendantCount).toBe(2);
+  });
+
+  it("puts pinned comments first and sorts each level", () => {
+    const list = [
+      makeComment({ id: "low", upvotes: 1 }),
+      makeComment({ id: "high", upvotes: 9 }),
+      makeComment({ id: "pinned", upvotes: 0, isPinned: true }),
+    ];
+    expect(commentRows(buildCommentTree(list, "best"), new Set()).map((r) => r.node.id)).toEqual(["pinned", "high", "low"]);
+  });
+});

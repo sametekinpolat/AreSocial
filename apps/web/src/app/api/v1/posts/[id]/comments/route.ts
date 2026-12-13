@@ -1,0 +1,38 @@
+import type { CommentData } from "@aresocial/shared/comments";
+import { CreateCommentBodySchema, PostParamsSchema } from "@aresocial/shared/validations/api";
+import { apiFail, apiOk, type ApiResult } from "@/lib/api/respond";
+import { withApi } from "@/lib/api/with-api";
+import { createComment, getComment, getPostComments } from "@/lib/services/comments";
+import { postAccess } from "@/lib/services/posts";
+
+const NOT_FOUND = "This post doesn't exist or was removed.";
+const BLOCKED = "You blocked the author of this post. Unblock them to see it.";
+
+/**
+ * A post's comments (#178): flat and oldest first, like the web's post page;
+ * build the tree with `buildCommentTree`. Same visibility as the post.
+ * Deleted and removed comments carry no text, author or votes.
+ */
+export const GET = withApi(
+  { auth: "optional", params: PostParamsSchema },
+  async ({ viewerId, params }): Promise<ApiResult<CommentData[]>> => {
+    const access = await postAccess(params.id, viewerId);
+    if (access === "blocked") return apiFail("FORBIDDEN", BLOCKED);
+    if (access === "missing") return apiFail("NOT_FOUND", NOT_FOUND);
+    return apiOk(await getPostComments(params.id, viewerId));
+  }
+);
+
+/**
+ * Adds a comment or a reply (#178). Body: `body`, optional `parentCommentId`.
+ * Same rules as the web: bans and mutes, blocks either way, `COMMENT_LIMITS`.
+ */
+export const POST = withApi(
+  { auth: "required", params: PostParamsSchema, body: CreateCommentBodySchema, okStatus: 201 },
+  async ({ viewerId, params, body }): Promise<ApiResult<CommentData>> => {
+    const result = await createComment(viewerId, { postId: params.id, body: body.body, parentCommentId: body.parentCommentId });
+    if (!result.ok) return result;
+    const comment = await getComment(result.data.commentId, viewerId);
+    return comment ? apiOk(comment) : apiFail("INTERNAL", "Something went wrong.");
+  }
+);

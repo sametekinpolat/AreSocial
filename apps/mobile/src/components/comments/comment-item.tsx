@@ -1,0 +1,204 @@
+import { memo, useMemo, useState } from "react";
+import { Alert, Pressable, Share, View } from "react-native";
+import { Bookmark, BookmarkCheck, EyeOff, Minus, MoreHorizontal, PenLine, Pin, Plus, Reply, Share2, Trash2 } from "lucide-react-native";
+import type { CommentData } from "@aresocial/shared/comments";
+import { markdownToDoc } from "@aresocial/shared/rich-text/markdown";
+import { VoteControl } from "@/components/post/vote-control";
+import { RichText } from "@/components/rich-text/rich-text";
+import { Avatar, Button, Chip, RelativeTime, Sheet, Text } from "@/components/ui";
+import { useDeleteComment, useSaveComment, useSignedIn, useVoteComment } from "@/hooks/use-comments";
+import type { CommentRow } from "@/lib/comment-rows";
+import { cx } from "@/lib/cx";
+import { useTheme } from "@/theme/theme-provider";
+
+export type CommentThreadContext = {
+  postId: string;
+  postAuthorId: string;
+  viewerId: string | null;
+  /** Link to the post on the website, for Share. */
+  postUrl: string;
+  collapsed: ReadonlySet<string>;
+  onToggleCollapse: (id: string) => void;
+  onReply: (comment: CommentData) => void;
+  onEdit: (comment: CommentData) => void;
+};
+
+/**
+ * One comment in the thread (#178), like the web's CommentItem: thread lines
+ * for the replies it sits in (tap one to collapse that thread), avatar,
+ * header, Markdown body and actions. Deleted, removed, unavailable and
+ * blocked comments get the web's wording.
+ */
+export const CommentItem = memo(function CommentItem({ row, ctx }: { row: CommentRow; ctx: CommentThreadContext }) {
+  const { node, depth, lines, replyingTo, collapsible } = row;
+  const { colors } = useTheme();
+  const [revealed, setRevealed] = useState(false);
+  const collapsed = collapsible && ctx.collapsed.has(node.id);
+  const hidden = node.isHidden && !revealed;
+  const gone = node.isDeleted || node.isUnavailable;
+  const isReply = depth > 0;
+  const goneLabel = node.isUnavailable ? "Comment unavailable" : node.removedByMod ? "Removed by moderators" : "Deleted comment";
+
+  return (
+    <View className="flex-row px-3">
+      {lines.map((id) => (
+        <Pressable
+          key={id}
+          accessibilityRole="button"
+          accessibilityLabel="Collapse thread"
+          onPress={() => ctx.onToggleCollapse(id)}
+          hitSlop={{ left: 4, right: 4 }}
+          className="w-6 items-center"
+        >
+          <View className="w-0.5 flex-1 rounded-full bg-line" />
+        </Pressable>
+      ))}
+      <View className={cx("flex-1 flex-row pt-3", isReply ? "gap-2" : "gap-2.5")}>
+        <View className={cx("items-center", isReply ? "w-6" : "w-8")}>
+          {gone || hidden ? (
+            <View className={cx("items-center justify-center rounded-full bg-surface-2", isReply ? "size-6" : "size-8")}>
+              {hidden || node.isUnavailable ? (
+                <EyeOff size={isReply ? 14 : 16} color={colors["fg-subtle"]} />
+              ) : (
+                <Trash2 size={isReply ? 14 : 16} color={colors["fg-subtle"]} />
+              )}
+            </View>
+          ) : (
+            <Avatar name={node.authorHandle} size={isReply ? "xs" : "sm"} />
+          )}
+          {collapsible && !collapsed && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Collapse thread"
+              onPress={() => ctx.onToggleCollapse(node.id)}
+              className="mt-1.5 w-full flex-1 items-center"
+            >
+              <View className="w-0.5 flex-1 rounded-full bg-line" />
+            </Pressable>
+          )}
+        </View>
+
+        <View className="min-w-0 flex-1 pb-1">
+          <View className={cx("flex-row flex-wrap items-center gap-x-2 gap-y-1", isReply ? "min-h-6" : "min-h-8")}>
+            {gone ? (
+              <Text className="font-body-semibold text-sm text-fg-subtle">{goneLabel}</Text>
+            ) : hidden ? (
+              <Text className="font-body-semibold text-sm text-fg-subtle">Comment from someone you blocked</Text>
+            ) : (
+              <>
+                <Text className="font-body-bold text-sm text-fg">u/{node.authorHandle}</Text>
+                {node.authorId === ctx.postAuthorId && <Chip label="OP" tone="tint" />}
+                {node.authorId === ctx.viewerId && node.authorId !== ctx.postAuthorId && <Chip label="You" />}
+                {node.isPinned && <Chip label="Pinned" tone="tint" icon={Pin} />}
+              </>
+            )}
+            <RelativeTime date={node.createdAt} className="text-xs text-fg-subtle" />
+            {replyingTo && <Text className="text-xs text-fg-subtle">· replying to u/{replyingTo}</Text>}
+            {hidden && (
+              <Button size="sm" variant="ghost" onPress={() => setRevealed(true)} accessibilityHint="Shows the comment">
+                Show
+              </Button>
+            )}
+            {collapsed && (
+              <Chip
+                label={`${node.descendantCount} ${node.descendantCount === 1 ? "reply" : "replies"}`}
+                tone="tint"
+                icon={Plus}
+                onPress={() => ctx.onToggleCollapse(node.id)}
+                accessibilityRole="button"
+                accessibilityHint="Shows the replies"
+                className="ml-auto"
+              />
+            )}
+          </View>
+          {!collapsed && !hidden && !gone && <CommentBody comment={node} collapsible={collapsible} ctx={ctx} />}
+        </View>
+      </View>
+    </View>
+  );
+});
+
+function CommentBody({ comment, collapsible, ctx }: { comment: CommentData; collapsible: boolean; ctx: CommentThreadContext }) {
+  const { colors } = useTheme();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const doc = useMemo(() => markdownToDoc(comment.body ?? ""), [comment.body]);
+  const { vote, isPending: isVoting } = useVoteComment(ctx.postId, comment);
+  const { toggle: toggleSave } = useSaveComment(ctx.postId, comment);
+  const remove = useDeleteComment(ctx.postId);
+  const signedIn = useSignedIn();
+  const isOwn = !!ctx.viewerId && comment.authorId === ctx.viewerId;
+
+  const confirmDelete = () =>
+    Alert.alert("Delete comment?", "This can't be undone.", [
+      { text: "Cancel", style: "cancel" },
+      { text: "Delete", style: "destructive", onPress: () => remove.mutate(comment.id) },
+    ]);
+  const fromMenu = (action: () => void) => () => {
+    setMenuOpen(false);
+    action();
+  };
+
+  return (
+    <View className="gap-1.5">
+      <RichText doc={doc} />
+      <View className="-ml-2 flex-row items-center gap-1">
+        <VoteControl score={comment.upvotes - comment.downvotes} myVote={comment.myVote} onVote={vote} disabled={isVoting} size="sm" />
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Reply to u/${comment.authorHandle}`}
+          onPress={signedIn(() => ctx.onReply(comment))}
+          className="h-8 flex-row items-center gap-1.5 rounded-chip px-2.5 active:bg-surface-2"
+        >
+          <Reply size={16} color={colors["fg-muted"]} />
+          <Text className="font-body-semibold text-sm text-fg-muted">Reply</Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={comment.isSaved ? "Unsave comment" : "Save comment"}
+          accessibilityState={{ selected: comment.isSaved }}
+          onPress={toggleSave}
+          className="size-8 items-center justify-center rounded-full active:bg-surface-2"
+        >
+          {comment.isSaved ? <BookmarkCheck size={17} color={colors["tint-text"]} /> : <Bookmark size={17} color={colors["fg-muted"]} />}
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="More actions"
+          onPress={() => setMenuOpen(true)}
+          className="size-8 items-center justify-center rounded-full active:bg-surface-2"
+        >
+          <MoreHorizontal size={18} color={colors["fg-muted"]} />
+        </Pressable>
+      </View>
+
+      <Sheet open={menuOpen} onClose={() => setMenuOpen(false)} title="Comment">
+        <View className="gap-1">
+          <MenuItem icon={Share2} label="Share" onPress={fromMenu(() => void Share.share({ message: ctx.postUrl, url: ctx.postUrl }))} />
+          {collapsible && <MenuItem icon={Minus} label="Collapse thread" onPress={fromMenu(() => ctx.onToggleCollapse(comment.id))} />}
+          {isOwn && <MenuItem icon={PenLine} label="Edit" onPress={fromMenu(() => ctx.onEdit(comment))} />}
+          {isOwn && <MenuItem icon={Trash2} label="Delete" danger onPress={fromMenu(confirmDelete)} />}
+        </View>
+      </Sheet>
+    </View>
+  );
+}
+
+function MenuItem({
+  icon: Icon,
+  label,
+  onPress,
+  danger,
+}: {
+  icon: typeof Share2;
+  label: string;
+  onPress: () => void;
+  danger?: boolean;
+}) {
+  const { colors } = useTheme();
+  return (
+    <Pressable accessibilityRole="button" onPress={onPress} className="h-12 flex-row items-center gap-3 rounded-control px-2 active:bg-surface-2">
+      <Icon size={20} color={danger ? colors.danger : colors["fg-muted"]} />
+      <Text className={cx("font-body-semibold text-[15px]", danger ? "text-danger" : "text-fg")}>{label}</Text>
+    </Pressable>
+  );
+}
