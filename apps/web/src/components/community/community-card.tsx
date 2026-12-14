@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { ShieldAlert, Users } from "lucide-react";
+import { Lock, ShieldAlert, Users } from "lucide-react";
 import { Chip } from "@/components/ui/chip";
 import { Cover } from "@/components/ui/cover";
 import { CommunityAvatar } from "@/components/community/community-avatar";
@@ -17,6 +17,8 @@ export type CommunityCardData = {
   description: string | null;
   memberCount: number;
   isNsfw?: boolean;
+  /** Closed (#196): nobody can join, so non-members get no Join button. */
+  isClosed?: boolean;
   /** Moderator-chosen colour; falls back to one derived from the name. */
   color?: string | null;
 };
@@ -63,7 +65,7 @@ export function CommunityCard({
       <div className="flex flex-1 flex-col px-4 pb-4">
         <div className="-mt-7 flex items-end justify-between gap-2">
           <CommunityAvatar name={community.name} color={community.color} size="lg" className="ring-4 ring-surface" />
-          {!preview && (
+          {!preview && !(community.isClosed && !membership.isMember) && (
             <JoinButton
               communityName={community.name}
               membership={membership}
@@ -95,6 +97,11 @@ export function CommunityCard({
           <Chip tone="tint">
             <Users /> {formatCount(memberCount)} {memberCount === 1 ? "member" : "members"}
           </Chip>
+          {community.isClosed && (
+            <Chip>
+              <Lock /> Closed
+            </Chip>
+          )}
           {community.isNsfw && (
             <Chip tone="danger">
               <ShieldAlert /> NSFW

@@ -1,18 +1,20 @@
 import bcrypt from "bcryptjs";
 import { describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
-import { sendVerificationEmail } from "@/lib/mail";
+import { sendSignUpAttemptEmail, sendVerificationEmail } from "@/lib/mail";
+import { hashEmailToken } from "@/lib/tokens";
 import {
   chooseUsername,
   completeOnboarding,
   findLoginAccount,
+  deleteStaleUnverifiedAccounts,
   registerUser,
   resendVerificationEmail,
   setInitialPassword,
   verifyEmailToken,
 } from "@/lib/services/account";
 import { AUTH_LIMITS } from "@aresocial/shared/validations/auth";
-import { makeUser } from "./factories";
+import { expectOk, makeUser } from "./factories";
 
 const STRONG = "correct-Horse-battery-staple-91";
 
@@ -38,11 +40,65 @@ describe("registerUser", () => {
     expect(await prisma.verificationToken.count({ where: { identifier: "ada@example.test" } })).toBe(1);
   });
 
-  it("refuses taken emails and usernames", async () => {
+  it("refuses taken usernames", async () => {
     await register();
-    expect(await register({ username: "someone_else" })).toMatchObject({ ok: false, error: "Email already in use" });
     expect(await register({ email: "other@example.test" })).toMatchObject({ ok: false, error: "Username already taken" });
     expect(await prisma.user.count()).toBe(1);
+  });
+
+  it("answers a verified account's email like a new one, and tells its owner instead (#213)", async () => {
+    const owner = await makeUser({ email: "owner@example.test" });
+    const fresh = expectOk(await register({ email: "nobody@example.test", username: "nobody" }));
+    const taken = await register({ email: "owner@example.test", username: "intruder" });
+
+    expect(taken).toEqual({ ok: true, message: expect.any(String), data: { ...fresh, email: "owner@example.test" } });
+    expect(taken.ok && taken.message).toBe("Account created. Check your email to verify it.");
+    expect(sendSignUpAttemptEmail).toHaveBeenCalledWith("owner@example.test");
+    expect(sendVerificationEmail).not.toHaveBeenCalledWith("owner@example.test", expect.anything());
+    // The existing account is untouched and no second one was made.
+    expect(await prisma.user.findUniqueOrThrow({ where: { email: "owner@example.test" } })).toMatchObject({ id: owner.id });
+    expect(await prisma.user.count({ where: { username: "intruder" } })).toBe(0);
+  });
+
+  it("hands an unverified sign-up's email to the next sign-up (#213)", async () => {
+    await register({ username: "squatter" });
+    const firstToken = vi.mocked(sendVerificationEmail).mock.lastCall![1];
+
+    expect(await register({ username: "real_ada" })).toMatchObject({ ok: true, data: { email: "ada@example.test" } });
+    expect(await prisma.user.findUniqueOrThrow({ where: { email: "ada@example.test" } })).toMatchObject({ username: "real_ada" });
+    expect(await prisma.user.count({ where: { username: "squatter" } })).toBe(0);
+    // The first link no longer works; the new one does.
+    expect(await verifyEmailToken(firstToken)).toMatchObject({ ok: false });
+    expect(await verifyEmailToken(vi.mocked(sendVerificationEmail).mock.lastCall![1])).toEqual({ ok: true });
+  });
+
+  it("lets the same person sign up again before verifying, keeping their username", async () => {
+    await register();
+    expect(await register()).toMatchObject({ ok: true });
+    expect(await prisma.user.count()).toBe(1);
+  });
+
+  it("frees the email and username of sign-ups unverified for 7 days (#213)", async () => {
+    await register();
+    const verified = await makeUser({ email: "kept@example.test" });
+    await prisma.user.updateMany({ data: { createdAt: new Date(Date.now() - 8 * 86_400_000) } });
+
+    expect(await deleteStaleUnverifiedAccounts()).toBe(1);
+    expect(await prisma.user.findMany({ select: { id: true } })).toEqual([{ id: verified.id }]);
+    expect(await register({ email: "other@example.test" })).toMatchObject({ ok: true });
+  });
+
+  it("keeps unverified accounts linked to GitHub, and recent sign-ups", async () => {
+    await register();
+    const oauth = await makeUser({ email: "gh@example.test" });
+    await prisma.user.update({ where: { id: oauth.id }, data: { emailVerified: null } });
+    await prisma.account.create({
+      data: { userId: oauth.id, type: "oauth", provider: "github", providerAccountId: "42" },
+    });
+    await prisma.user.update({ where: { id: oauth.id }, data: { createdAt: new Date(Date.now() - 30 * 86_400_000) } });
+
+    expect(await deleteStaleUnverifiedAccounts()).toBe(0);
+    expect(await prisma.user.count()).toBe(2);
   });
 
   it("stores usernames lowercase and refuses names that differ only in case (#140)", async () => {
@@ -94,7 +150,7 @@ describe("email verification", () => {
   it("rejects expired tokens", async () => {
     await register();
     const token = vi.mocked(sendVerificationEmail).mock.lastCall![1];
-    await prisma.verificationToken.update({ where: { token }, data: { expires: new Date(Date.now() - 1000) } });
+    await prisma.verificationToken.update({ where: { token: hashEmailToken(token) }, data: { expires: new Date(Date.now() - 1000) } });
 
     expect(await verifyEmailToken(token)).toEqual({ ok: false, error: expect.stringMatching(/expired/) });
   });
@@ -108,7 +164,7 @@ describe("email verification", () => {
     await vi.waitFor(() => expect(sendVerificationEmail).toHaveBeenCalledTimes(2));
     const second = vi.mocked(sendVerificationEmail).mock.lastCall![1];
     expect(second).not.toBe(first);
-    expect(await prisma.verificationToken.findMany({ select: { token: true } })).toEqual([{ token: second }]);
+    expect(await prisma.verificationToken.findMany({ select: { token: true } })).toEqual([{ token: hashEmailToken(second) }]);
   });
 
   it("answers the same for unknown, verified and waiting accounts, and only emails the waiting one", async () => {
@@ -219,5 +275,34 @@ describe("setInitialPassword", () => {
     const updated = await prisma.user.findUniqueOrThrow({ where: { id: user.id } });
     expect(updated.mustSetPassword).toBe(false);
     expect(await bcrypt.compare(longPassword, updated.passwordHash!)).toBe(true);
+  });
+});
+
+describe("stored tokens (#213)", () => {
+  it("keeps only a hash of 32 random bytes for sign-up links", async () => {
+    await register();
+    const token = vi.mocked(sendVerificationEmail).mock.lastCall![1];
+    expect(Buffer.from(token, "base64url")).toHaveLength(32);
+
+    const rows = await prisma.verificationToken.findMany();
+    expect(rows).toEqual([expect.objectContaining({ identifier: "ada@example.test", token: hashEmailToken(token) })]);
+    // The stored value is not a working link.
+    expect(await verifyEmailToken(rows[0].token)).toMatchObject({ ok: false });
+  });
+
+  it("clears expired tokens of any kind when a new one is made", async () => {
+    const past = new Date(Date.now() - 1000);
+    await prisma.verificationToken.createMany({
+      data: [
+        { identifier: "old@example.test", token: "a", expires: past },
+        { identifier: "email-change:x:y@example.test", token: "b", expires: past },
+        { identifier: "live@example.test", token: "c", expires: new Date(Date.now() + 60_000) },
+      ],
+    });
+    await register();
+    expect((await prisma.verificationToken.findMany({ select: { identifier: true } })).map((r) => r.identifier).sort()).toEqual([
+      "ada@example.test",
+      "live@example.test",
+    ]);
   });
 });

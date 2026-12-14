@@ -1,7 +1,15 @@
 import Redis from "ioredis";
 import { describe, expect, it } from "vitest";
 import { registerUser, resendVerificationEmail } from "@/lib/services/account";
-import { checkRateLimit, loginRateLimit } from "@/lib/rate-limit";
+import {
+  __forceRedisDownForTests,
+  checkRateLimit,
+  clearRateLimit,
+  isRateLimited,
+  loginAccountRateLimit,
+  loginRateLimit,
+  recordRateLimitHit,
+} from "@/lib/rate-limit";
 import { sendPasswordResetEmail } from "@/lib/mail";
 import { requestPasswordReset } from "@/lib/services/password-reset";
 import { reportUser } from "@/lib/services/reports";
@@ -95,5 +103,34 @@ describe.skipIf(!hasRedis)("rate limits (Redis)", () => {
     const key = "login-test-key";
     for (let i = 0; i < 5; i++) expect(await checkRateLimit(loginRateLimit, key)).toEqual({ success: true });
     expect(await checkRateLimit(loginRateLimit, key)).toEqual({ success: false });
+  });
+});
+
+describe("rate limits without Redis (#199)", () => {
+  it("keep counting in memory instead of switching off", async () => {
+    __forceRedisDownForTests(true);
+    try {
+      const key = `redis-down-${Date.now()}`;
+      for (let i = 0; i < 5; i++) expect(await checkRateLimit(loginRateLimit, key)).toEqual({ success: true });
+      expect(await checkRateLimit(loginRateLimit, key)).toEqual({ success: false });
+      // Another key is unaffected.
+      expect(await checkRateLimit(loginRateLimit, `${key}-other`)).toEqual({ success: true });
+    } finally {
+      __forceRedisDownForTests(false);
+    }
+  });
+
+  it("keep the per-account failed sign-in limit (#160)", async () => {
+    __forceRedisDownForTests(true);
+    try {
+      const key = `acct-down-${Date.now()}`;
+      expect(await isRateLimited(loginAccountRateLimit, key)).toBe(false);
+      for (let i = 0; i < 10; i++) await recordRateLimitHit(loginAccountRateLimit, key);
+      expect(await isRateLimited(loginAccountRateLimit, key)).toBe(true);
+      await clearRateLimit(loginAccountRateLimit, key);
+      expect(await isRateLimited(loginAccountRateLimit, key)).toBe(false);
+    } finally {
+      __forceRedisDownForTests(false);
+    }
   });
 });

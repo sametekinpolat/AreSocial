@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { auth } from "@/auth";
+import { limitAction } from "@/lib/action-limits";
 import { blockUser, unblockUser } from "@/lib/services/blocks";
 import { toActionState, type ActionState } from "@/lib/services/result";
 
@@ -17,6 +18,8 @@ async function viewerId() {
 export async function blockUserAction(userId: string): Promise<ActionState> {
   const blockerId = await viewerId();
   if (!blockerId) return SIGNED_OUT;
+  const limited = await limitAction("block", blockerId);
+  if (limited) return toActionState(limited);
 
   const result = await blockUser(blockerId, { userId });
   if (result.ok) revalidatePath("/", "layout");
@@ -26,6 +29,8 @@ export async function blockUserAction(userId: string): Promise<ActionState> {
 export async function unblockUserAction(userId: string): Promise<ActionState> {
   const blockerId = await viewerId();
   if (!blockerId) return SIGNED_OUT;
+  const limited = await limitAction("block", blockerId);
+  if (limited) return toActionState(limited);
 
   const result = await unblockUser(blockerId, { userId });
   if (result.ok) revalidatePath("/", "layout");

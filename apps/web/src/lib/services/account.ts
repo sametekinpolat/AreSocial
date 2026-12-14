@@ -1,7 +1,7 @@
 import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
-import { generateVerificationToken } from "@/lib/tokens";
-import { sendVerificationEmail } from "@/lib/mail";
+import { generateVerificationToken, hashEmailToken } from "@/lib/tokens";
+import { sendSignUpAttemptEmail, sendVerificationEmail } from "@/lib/mail";
 import { ChooseUsernameSchema, OnboardingSchema, RegisterSchema, SetPasswordSchema } from "@aresocial/shared/validations/auth";
 import { fail, invalid, isUniqueViolation, ok, type ServiceResult } from "@/lib/services/result";
 import { checkRateLimit, emailRateLimit, registerRateLimit } from "@/lib/rate-limit";
@@ -38,10 +38,38 @@ async function sendFreshVerificationEmail(email: string) {
 /** Where a verification email went, and whether sending it worked. */
 export type VerificationSent = { email: string; emailSent: boolean };
 
+/** Unverified sign-ups give their email and username back after this long (#213). */
+export const UNVERIFIED_ACCOUNT_TTL_DAYS = 7;
+
+/**
+ * An account that only a sign-up made and nobody verified: a password, no
+ * verified email, no linked OAuth account. It can't sign in, so it holds no
+ * content; deleting it frees its email and username.
+ */
+const unverifiedSignUp = { emailVerified: null, passwordHash: { not: null }, accounts: { none: {} } } as const;
+
+/** Deletes unverified sign-ups older than UNVERIFIED_ACCOUNT_TTL_DAYS. */
+export async function deleteStaleUnverifiedAccounts(now = Date.now()): Promise<number> {
+  const cutoff = new Date(now - UNVERIFIED_ACCOUNT_TTL_DAYS * 86_400_000);
+  const { count } = await prisma.user.deleteMany({ where: { ...unverifiedSignUp, createdAt: { lt: cutoff } } });
+  return count;
+}
+
+const SIGN_UP_SENT = "Account created. Check your email to verify it.";
+
 /**
  * Creates a password account and emails a verification link. No session or
  * tokens: the user verifies, then signs in. If the email fails, the account
  * still exists and `emailSent` is false, so the client can offer a resend.
+ *
+ * Emails are never refused as taken (#213), so registration doesn't tell
+ * anyone which addresses have accounts:
+ * - an address held by a verified account gets the same answer, and its
+ *   owner gets a "someone tried to sign up" note instead of a link;
+ * - an address held by an unverified sign-up is handed to the new one
+ *   (the old one is deleted), so nobody can squat someone else's email.
+ *   Whoever owns the inbox is the only one who can finish either.
+ * Usernames are public, so a taken one is still refused.
  */
 export async function registerUser(input: Record<string, unknown>, ip: string): Promise<ServiceResult<VerificationSent>> {
   const { success: allowed } = await checkRateLimit(registerRateLimit, ip);
@@ -54,26 +82,32 @@ export async function registerUser(input: Record<string, unknown>, ip: string): 
   if (weak) return fail("INVALID", weak);
 
   try {
-    const existingUser = await prisma.user.findFirst({
-      where: { OR: [{ email }, { username }] },
-      select: { email: true, username: true },
-    });
-    if (existingUser) {
-      if (existingUser.email === email) return fail("CONFLICT", "Email already in use");
-      if (sameUsername(existingUser.username, username)) return fail("CONFLICT", "Username already taken");
-      return fail("CONFLICT", "User already exists");
+    await deleteStaleUnverifiedAccounts().catch((error) => console.error("Unverified account cleanup failed:", error));
+
+    // Hashed before any lookup, so every answer takes about as long.
+    const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
+
+    const byUsername = await prisma.user.findFirst({ where: { username }, select: { email: true } });
+    if (byUsername && byUsername.email !== email) return fail("CONFLICT", "Username already taken");
+
+    const byEmail = await prisma.user.findUnique({ where: { email }, select: { id: true, emailVerified: true } });
+    if (byEmail?.emailVerified) {
+      // Awaited like the verification email below, so both answers take
+      // about as long.
+      await sendSignUpAttemptEmail(email).catch((err) => console.error("Sign-up attempt email failed:", err));
+      return ok(SIGN_UP_SENT, { email, emailSent: true });
     }
 
-    const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
-    const user = await prisma.user.create({
-      data: { email, username, passwordHash },
-      select: { email: true },
+    const userEmail = await prisma.$transaction(async (tx) => {
+      // An unverified sign-up for this address gives way (see above).
+      if (byEmail) await tx.user.deleteMany({ where: { id: byEmail.id, ...unverifiedSignUp } });
+      const user = await tx.user.create({ data: { email, username, passwordHash }, select: { email: true } });
+      return user.email!;
     });
-    const userEmail = user.email!;
 
     try {
       await sendFreshVerificationEmail(userEmail);
-      return ok("Account created. Check your email to verify it.", { email: userEmail, emailSent: true });
+      return ok(SIGN_UP_SENT, { email: userEmail, emailSent: true });
     } catch {
       return ok(
         "Account created but failed to send verification email. Please try logging in and requesting a new one.",
@@ -81,7 +115,8 @@ export async function registerUser(input: Record<string, unknown>, ip: string): 
       );
     }
   } catch (error) {
-    // Two sign-ups racing for the same name: the unique index decides.
+    // Two sign-ups racing for the same name, or an unverified OAuth account
+    // holding the email: the unique index decides.
     if (isUniqueViolation(error)) return fail("CONFLICT", "Username or email already taken");
     console.error("Registration error:", error);
     return fail("INTERNAL", "An error occurred during registration");
@@ -218,7 +253,9 @@ export async function verifyEmailToken(
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   if (!token) return { ok: false, error: "Invalid or missing verification token." };
 
-  const existingToken = await prisma.verificationToken.findFirst({ where: { token } });
+  // Only the hash is stored (#213).
+  const hash = hashEmailToken(token);
+  const existingToken = await prisma.verificationToken.findUnique({ where: { token: hash } });
   if (!existingToken) return { ok: false, error: "Verification token is invalid or has expired." };
   if (existingToken.expires.getTime() < Date.now()) {
     return { ok: false, error: "This link has expired. Log in to request a new one." };
@@ -232,7 +269,7 @@ export async function verifyEmailToken(
 
   await prisma.$transaction([
     prisma.user.update({ where: { id: user.id }, data: { emailVerified: new Date() } }),
-    prisma.verificationToken.delete({ where: { token } }),
+    prisma.verificationToken.delete({ where: { token: hash } }),
   ]);
   return { ok: true };
 }

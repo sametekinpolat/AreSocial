@@ -13,56 +13,62 @@ const firstMessage = (r: { success: boolean; error?: { issues: { message: string
 
 describe("CreatePostSchema", () => {
   it("accepts editor JSON as a string (FormData) and derives the plain text body", () => {
-    const r = CreatePostSchema.safeParse({ title: "  Hello  ", content: JSON.stringify(content) });
-    expect(r.success && r.data).toEqual({ title: "Hello", content, body: "Hello", media: null, communityId: undefined });
+    const r = CreatePostSchema.safeParse({ communityId: "c1", title: "  Hello  ", content: JSON.stringify(content) });
+    expect(r.success && r.data).toEqual({ title: "Hello", content, body: "Hello", media: null, communityId: "c1" });
+  });
+
+  it("needs a community (#195)", () => {
+    for (const communityId of [undefined, "", "   "]) {
+      expect(firstMessage(CreatePostSchema.safeParse({ title: "Hello", communityId }))).toBe("Pick a community to post in.");
+    }
   });
 
   it("accepts the JSON object itself", () => {
-    const r = CreatePostSchema.safeParse({ title: "Hello", content });
+    const r = CreatePostSchema.safeParse({ communityId: "c1", title: "Hello", content });
     expect(r.success && r.data.body).toBe("Hello");
   });
 
   it("wraps plain text from clients without the editor", () => {
-    const r = CreatePostSchema.safeParse({ title: "Hello", body: " World\nagain " });
+    const r = CreatePostSchema.safeParse({ communityId: "c1", title: "Hello", body: " World\nagain " });
     expect(r.success && r.data.content?.content).toHaveLength(2);
     expect(r.success && r.data.body).toBe("World\n\nagain");
   });
 
   it("allows a title-only post", () => {
-    const r = CreatePostSchema.safeParse({ title: "Just a title" });
+    const r = CreatePostSchema.safeParse({ communityId: "c1", title: "Just a title" });
     expect(r.success && r.data).toMatchObject({ content: null, body: "", media: null });
   });
 
   it("rejects broken JSON, bad documents and over-long bodies", () => {
-    expect(firstMessage(CreatePostSchema.safeParse({ title: "Hello", content: "{nope" }))).toBe("Post content is not valid.");
-    expect(firstMessage(CreatePostSchema.safeParse({ title: "Hello", content: { type: "paragraph" } }))).toBe("Post content is not valid.");
+    expect(firstMessage(CreatePostSchema.safeParse({ communityId: "c1", title: "Hello", content: "{nope" }))).toBe("Post content is not valid.");
+    expect(firstMessage(CreatePostSchema.safeParse({ communityId: "c1", title: "Hello", content: { type: "paragraph" } }))).toBe("Post content is not valid.");
     const long = { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "x".repeat(POST_LIMITS.bodyMax + 1) }] }] };
-    expect(firstMessage(CreatePostSchema.safeParse({ title: "Hello", content: long }))).toBe("Post content is too long.");
+    expect(firstMessage(CreatePostSchema.safeParse({ communityId: "c1", title: "Hello", content: long }))).toBe("Post content is too long.");
   });
 
   it("validates the title as before", () => {
-    expect(CreatePostSchema.safeParse({ title: "hi" }).success).toBe(false);
+    expect(CreatePostSchema.safeParse({ communityId: "c1", title: "hi" }).success).toBe(false);
   });
 
   it("normalises link embeds and rejects unsafe ones", () => {
-    const ok = CreatePostSchema.safeParse({ title: "Hello", media: JSON.stringify({ kind: "link", url: "example.com/a" }) });
+    const ok = CreatePostSchema.safeParse({ communityId: "c1", title: "Hello", media: JSON.stringify({ kind: "link", url: "example.com/a" }) });
     expect(ok.success && ok.data.media).toEqual({ kind: "link", url: "https://example.com/a" });
 
-    const bad = CreatePostSchema.safeParse({ title: "Hello", media: { kind: "link", url: "javascript:alert(1)" } });
+    const bad = CreatePostSchema.safeParse({ communityId: "c1", title: "Hello", media: { kind: "link", url: "javascript:alert(1)" } });
     expect(firstMessage(bad)).toBe("Enter a valid http(s) link.");
   });
 
   it("checks photo and video upload ids", () => {
     const ids = Array.from({ length: MEDIA_LIMITS.photosMax + 1 }, (_, n) => uuid(n));
-    expect(CreatePostSchema.safeParse({ title: "Hello", media: { kind: "photos", uploadIds: ids.slice(0, 2) } }).success).toBe(true);
-    expect(CreatePostSchema.safeParse({ title: "Hello", media: { kind: "photos", uploadIds: ids } }).success).toBe(false);
-    expect(CreatePostSchema.safeParse({ title: "Hello", media: { kind: "video", uploadId: "nope" } }).success).toBe(false);
-    expect(CreatePostSchema.safeParse({ title: "Hello", media: { kind: "gif" } }).success).toBe(false);
+    expect(CreatePostSchema.safeParse({ communityId: "c1", title: "Hello", media: { kind: "photos", uploadIds: ids.slice(0, 2) } }).success).toBe(true);
+    expect(CreatePostSchema.safeParse({ communityId: "c1", title: "Hello", media: { kind: "photos", uploadIds: ids } }).success).toBe(false);
+    expect(CreatePostSchema.safeParse({ communityId: "c1", title: "Hello", media: { kind: "video", uploadId: "nope" } }).success).toBe(false);
+    expect(CreatePostSchema.safeParse({ communityId: "c1", title: "Hello", media: { kind: "gif" } }).success).toBe(false);
   });
 
   it("takes one optional caption per photo, trimmed and capped at 180", () => {
     const ids = [uuid(1), uuid(2)];
-    const parse = (captions: unknown) => CreatePostSchema.safeParse({ title: "Hello", media: { kind: "photos", uploadIds: ids, captions } });
+    const parse = (captions: unknown) => CreatePostSchema.safeParse({ communityId: "c1", title: "Hello", media: { kind: "photos", uploadIds: ids, captions } });
     const ok = parse(["  A dog on a beach ", ""]);
     expect(ok.success && ok.data.media).toEqual({ kind: "photos", uploadIds: ids, captions: ["A dog on a beach", ""] });
     expect(parse(undefined).success).toBe(true);
@@ -76,16 +82,16 @@ describe("CreatePostSchema", () => {
 describe("lost post bodies (#141)", () => {
   it("refuses a post whose body went missing when the editor had text", () => {
     for (const Schema of [CreatePostSchema, UpdatePostSchema]) {
-      expect(firstMessage(Schema.safeParse({ title: "Hello", bodyLength: "94" }))).toBe(BODY_LOST_MESSAGE);
+      expect(firstMessage(Schema.safeParse({ communityId: "c1", title: "Hello", bodyLength: "94" }))).toBe(BODY_LOST_MESSAGE);
       const empty = { type: "doc", content: [{ type: "paragraph" }] };
-      expect(firstMessage(Schema.safeParse({ title: "Hello", content: JSON.stringify(empty), bodyLength: 5 }))).toBe(BODY_LOST_MESSAGE);
+      expect(firstMessage(Schema.safeParse({ communityId: "c1", title: "Hello", content: JSON.stringify(empty), bodyLength: 5 }))).toBe(BODY_LOST_MESSAGE);
     }
   });
 
   it("still takes title-only posts and bodies that arrived", () => {
-    expect(CreatePostSchema.safeParse({ title: "Hello", bodyLength: "0" }).success).toBe(true);
-    expect(CreatePostSchema.safeParse({ title: "Hello" }).success).toBe(true);
-    const r = CreatePostSchema.safeParse({ title: "Hello", content: JSON.stringify(content), bodyLength: "5" });
+    expect(CreatePostSchema.safeParse({ communityId: "c1", title: "Hello", bodyLength: "0" }).success).toBe(true);
+    expect(CreatePostSchema.safeParse({ communityId: "c1", title: "Hello" }).success).toBe(true);
+    const r = CreatePostSchema.safeParse({ communityId: "c1", title: "Hello", content: JSON.stringify(content), bodyLength: "5" });
     expect(r.success && r.data.body).toBe("Hello");
     expect(r.success && "bodyLength" in r.data).toBe(false);
   });

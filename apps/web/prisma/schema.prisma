@@ -316,6 +316,10 @@ model CommunityInvite {
   // Pending-invite check and a user's invites.
   @@index([communityId, inviteeId, status])
   @@index([inviteeId])
+
+  // One pending invite per person and community (#212); sendInvite
+  // relies on it when two invites are sent at once.
+  @@unique([communityId, inviteeId], map: "CommunityInvite_one_pending_key", where: raw("status = 'PENDING'"))
 }
 
 // MEMBERSHIPS, MODERATION, RESTRICTIONS

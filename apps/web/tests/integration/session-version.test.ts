@@ -57,6 +57,39 @@ describe("checkSessionToken", () => {
     expect(updated).toMatchObject({ username: "good_name", mustChooseUsername: false });
   });
 
+  it("ignores username and mustSetPassword in an update() payload (#198)", async () => {
+    const user = await makeUser({ username: null });
+    await prisma.user.update({ where: { id: user.id }, data: { mustSetPassword: true } });
+    const token = await signedInToken(user.id);
+    token.mustSetPassword = true;
+
+    const updated = await checkSessionToken(
+      { ...token },
+      { signedIn: false, trigger: "update", session: { username: "someone_else", mustSetPassword: false } }
+    );
+    expect(updated).not.toBeNull();
+    expect(updated!.username).toBeUndefined();
+    expect(updated!.mustSetPassword).toBe(true);
+  });
+
+  it("clears mustSetPassword on update() once the account has set a password (#198)", async () => {
+    const user = await makeUser();
+    await prisma.user.update({ where: { id: user.id }, data: { mustSetPassword: true } });
+    const token = await signedInToken(user.id);
+    token.mustSetPassword = true;
+
+    await prisma.user.update({ where: { id: user.id }, data: { mustSetPassword: false } });
+    const updated = await checkSessionToken({ ...token }, { signedIn: false, trigger: "update", session: {} });
+    expect(updated).toMatchObject({ mustSetPassword: false });
+  });
+
+  it("drops a username the token holds but the account does not (#198)", async () => {
+    const user = await makeUser({ username: null });
+    const token = await signedInToken(user.id);
+    token.username = "forged_name";
+    expect((await later(token))!.username).toBeUndefined();
+  });
+
   it("ends the session of a deleted account", async () => {
     const user = await makePasswordUser();
     const token = await signedInToken(user.id);

@@ -1,6 +1,7 @@
 import bcrypt from "bcryptjs";
 import { describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
+import { hashEmailToken } from "@/lib/tokens";
 import { sendEmailChangeEmail } from "@/lib/mail";
 import {
   cancelEmailChange,
@@ -91,7 +92,7 @@ describe("email change", () => {
     expectOk(await requestEmailChange(user.id, { email: "later@example.test" }));
     const token = lastEmailToken();
 
-    await prisma.verificationToken.update({ where: { token }, data: { expires: new Date(Date.now() - 1000) } });
+    await prisma.verificationToken.update({ where: { token: hashEmailToken(token) }, data: { expires: new Date(Date.now() - 1000) } });
     expectFail(await confirmEmailChange(token), "INVALID");
     expect(await prisma.verificationToken.count()).toBe(0);
 
@@ -102,9 +103,20 @@ describe("email change", () => {
     expect((await getAccountSettings(user.id))?.pendingEmail).toBeNull();
   });
 
+  it("stores only a hash of the link's token (#213)", async () => {
+    const user = await makeUser();
+    expectOk(await requestEmailChange(user.id, { email: "hashed@example.test" }));
+    const token = lastEmailToken();
+    expect(Buffer.from(token, "base64url")).toHaveLength(32);
+    const row = await prisma.verificationToken.findFirstOrThrow();
+    expect(row.token).toBe(hashEmailToken(token));
+    // The stored hash itself is not a working link.
+    expectFail(await confirmEmailChange(row.token), "NOT_FOUND");
+  });
+
   it("does not accept sign-up verification tokens as email-change links", async () => {
     await prisma.verificationToken.create({
-      data: { identifier: "someone@example.test", token: "signup-token", expires: new Date(Date.now() + 60_000) },
+      data: { identifier: "someone@example.test", token: hashEmailToken("signup-token"), expires: new Date(Date.now() + 60_000) },
     });
     expectFail(await confirmEmailChange("signup-token"), "NOT_FOUND");
     expectFail(await confirmEmailChange(undefined), "INVALID");

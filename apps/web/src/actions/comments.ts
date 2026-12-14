@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { auth } from "@/auth";
+import { limitAction } from "@/lib/action-limits";
 import { postPath } from "@/lib/utils";
 import {
   createComment,
@@ -31,12 +32,16 @@ export async function createCommentAction(
 ): Promise<CommentActionResult> {
   const session = await auth();
   if (!session?.user?.id) return { error: "You must be logged in to comment." };
+  const limited = await limitAction("comment", session.user.id);
+  if (limited) return toActionState(limited);
   return refreshPost(await createComment(session.user.id, { postId, body, parentCommentId }));
 }
 
 export async function editCommentAction(commentId: string, body: string): Promise<CommentActionResult> {
   const session = await auth();
   if (!session?.user?.id) return { error: "You must be logged in." };
+  const limited = await limitAction("comment", session.user.id);
+  if (limited) return toActionState(limited);
   return refreshPost(await editComment(session.user.id, commentId, body));
 }
 
@@ -49,6 +54,8 @@ export async function deleteCommentAction(commentId: string): Promise<CommentAct
 export async function voteCommentAction(commentId: string, voteValue: 1 | -1): Promise<CommentActionResult> {
   const session = await auth();
   if (!session?.user?.id) return { error: "You must be logged in to vote." };
+  const limited = await limitAction("vote", session.user.id);
+  if (limited) return toActionState(limited);
   return refreshPost(await voteComment(session.user.id, commentId, voteValue));
 }
 
@@ -57,6 +64,8 @@ export async function saveCommentAction(
 ): Promise<CommentActionResult & { saved?: boolean }> {
   const session = await auth();
   if (!session?.user?.id) return { error: "You must be logged in to save." };
+  const limited = await limitAction("save", session.user.id);
+  if (limited) return toActionState(limited);
 
   const result = await toggleSaveComment(session.user.id, commentId);
   return result.ok ? { success: result.message, saved: result.data.saved } : { error: result.error };

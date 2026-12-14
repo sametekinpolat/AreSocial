@@ -12,7 +12,7 @@ import { createEvent } from "@/lib/services/events";
  * notifies the members, like the web.
  */
 export const POST = withApi(
-  { auth: "required", params: CommunityParamsSchema, body: JsonObjectSchema, okStatus: 201 },
+  { auth: "required", limit: "event", params: CommunityParamsSchema, body: JsonObjectSchema, okStatus: 201 },
   async ({ viewerId, params, body }): Promise<ApiResult<CreateEventResponse>> => {
     const community = await getCommunityIdByName(params.name);
     if (!community) return apiFail("NOT_FOUND", "This community doesn't exist.");

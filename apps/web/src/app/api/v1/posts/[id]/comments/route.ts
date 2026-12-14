@@ -28,7 +28,7 @@ export const GET = withApi(
  * Same rules as the web: bans and mutes, blocks either way, `COMMENT_LIMITS`.
  */
 export const POST = withApi(
-  { auth: "required", params: PostParamsSchema, body: CreateCommentBodySchema, okStatus: 201 },
+  { auth: "required", limit: "comment", params: PostParamsSchema, body: CreateCommentBodySchema, okStatus: 201 },
   async ({ viewerId, params, body }): Promise<ApiResult<CommentData>> => {
     const result = await createComment(viewerId, { postId: params.id, body: body.body, parentCommentId: body.parentCommentId });
     if (!result.ok) return result;

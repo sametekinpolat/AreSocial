@@ -39,17 +39,16 @@ export const authConfig = {
 
       return true;
     },
-    async jwt({ token, user, trigger, session }) {
+    async jwt({ token, user }) {
       if (user) {
         token.id = user.id;
         token.username = user.username;
         token.mustSetPassword = user.mustSetPassword;
         token.mustChooseUsername = user.mustChooseUsername;
       }
-      if (trigger === "update") {
-        if (session?.username) token.username = session.username;
-        if (session?.mustSetPassword !== undefined) token.mustSetPassword = session.mustSetPassword;
-      }
+      // Nothing is read from an update() payload here: the browser writes it
+      // (#198). checkSessionToken (auth.ts, Node only) reloads username,
+      // mustSetPassword and mustChooseUsername from the database instead.
       return token;
     },
     async session({ session, token }) {

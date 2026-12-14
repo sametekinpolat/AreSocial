@@ -9,6 +9,6 @@ import { setRsvp } from "@/lib/services/events";
  * sets rather than toggles, so a retry is safe. `CONFLICT` once it has ended.
  */
 export const PUT = withApi(
-  { auth: "required", params: EventParamsSchema, body: RsvpBodySchema },
+  { auth: "required", limit: "rsvp", params: EventParamsSchema, body: RsvpBodySchema },
   async ({ viewerId, params, body }): Promise<ApiResult<RsvpResponse>> => setRsvp(viewerId, params.id, body.going)
 );

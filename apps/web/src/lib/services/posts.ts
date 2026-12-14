@@ -4,7 +4,7 @@ import { Prisma, PostStatus } from "@/generated/prisma/client";
 import { CreatePostSchema, UpdatePostSchema } from "@aresocial/shared/validations/post";
 import type { PostMediaInput } from "@aresocial/shared/validations/media";
 import { MAX_PINNED_POSTS, activePinWhere, findPostCards, visiblePostWhere } from "@/lib/queries/post-card";
-import { activeRestrictionWhere } from "@/lib/services/restrictions";
+import { closedFail, isBannedFrom, isClosed } from "@/lib/services/community-access";
 import { bump, setVoteChange, voteChange, type VoteValue } from "@/lib/services/votes";
 import { noBlockWith } from "@/lib/services/blocks";
 import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
@@ -203,25 +203,6 @@ export async function getPostLocation(postId: string) {
 
 // ─── Writes ───────────────────────────────────────────────────────────────────
 
-/** Fallback community for posts made without picking one. */
-async function getOrCreateDemoCommunity(userId: string) {
-  const existingCommunity = await prisma.community.findFirst({
-    where: { isUserProfile: false },
-    orderBy: { createdAt: "asc" },
-    select: { id: true },
-  });
-  if (existingCommunity) return existingCommunity;
-
-  return prisma.community.create({
-    data: {
-      name: "demo-feed",
-      description: "Temporary community used for initial posting.",
-      ownerId: userId,
-    },
-    select: { id: true },
-  });
-}
-
 /**
  * `content` is the editor's JSON document (object or JSON string); `body` is
  * accepted as plain text from clients without the editor. `media` is one
@@ -234,7 +215,7 @@ export type CreatePostInput = {
   /** The body's plain-text length on the client; see BODY_LOST_MESSAGE. */
   bodyLength?: unknown;
   media?: unknown;
-  communityId?: unknown;
+  communityId: unknown;
 };
 
 /** Prisma needs DbNull, not null, to clear a JSON column. */
@@ -259,23 +240,14 @@ export async function createPost(
   }
 
   return guard("createPost", "Something went wrong while saving the post.", async () => {
-    let community: { id: string };
-    if (communityId) {
-      const membership = await prisma.communityMember.findUnique({
-        where: { userId_communityId: { userId, communityId } },
-        select: { communityId: true },
-      });
-      if (!membership) return fail("FORBIDDEN", "You are not a member of that community.");
-      community = { id: communityId };
-    } else {
-      community = await getOrCreateDemoCommunity(userId);
-    }
-
-    const ban = await prisma.communityRestriction.findFirst({
-      where: { communityId: community.id, userId, type: "BAN", ...activeRestrictionWhere() },
-      select: { id: true },
+    // Only where the author is a member (#195): there is no fallback community.
+    const membership = await prisma.communityMember.findUnique({
+      where: { userId_communityId: { userId, communityId } },
+      select: { community: { select: { status: true } } },
     });
-    if (ban) return fail("FORBIDDEN", "You are banned from this community.");
+    if (!membership) return fail("FORBIDDEN", "You are not a member of that community.");
+    if (isClosed(membership.community.status)) return closedFail();
+    if (await isBannedFrom(userId, communityId)) return fail("FORBIDDEN", "You are banned from this community.");
 
     // Link preview (#104): shared per URL and fetched by the worker. Posting
     // never waits for it or fails because of it.
@@ -286,12 +258,6 @@ export async function createPost(
     let post: { id: string };
     try {
       post = await prisma.$transaction(async (tx) => {
-        await tx.communityMember.upsert({
-          where: { userId_communityId: { userId, communityId: community.id } },
-          update: {},
-          create: { userId, communityId: community.id },
-        });
-
         const created = await tx.post.create({
           data: {
             title,
@@ -300,7 +266,7 @@ export async function createPost(
             linkUrl: media?.kind === "link" ? media.url : null,
             linkPreviewId,
             status: PostStatus.PUBLISHED,
-            communityId: community.id,
+            communityId,
             userId,
             upvotes: 1, // author self-vote
           },
@@ -327,10 +293,12 @@ async function findOwnPost(userId: string, postId: string, verb: "edit" | "delet
   if (!postId) return fail("NOT_FOUND", "Post could not be found.");
   const post = await prisma.post.findUnique({
     where: { id: postId },
-    select: { userId: true, isDeleted: true },
+    select: { userId: true, isDeleted: true, community: { select: { status: true } } },
   });
   if (!post || post.isDeleted) return fail("NOT_FOUND", "Post could not be found.");
   if (post.userId !== userId) return fail("FORBIDDEN", `You are not allowed to ${verb} this post.`);
+  // Deleting your own post still works in a closed community (#196); editing doesn't.
+  if (verb === "edit" && isClosed(post.community.status)) return closedFail();
   return null;
 }
 
@@ -443,9 +411,10 @@ export async function setPostVote(
 ): Promise<ServiceResult<{ upvotes: number; downvotes: number; myVote: VoteValue | null }>> {
   const post = await prisma.post.findUnique({
     where: { id: postId, ...visiblePostWhere, user: noBlockWith(userId) },
-    select: { userId: true },
+    select: { userId: true, community: { select: { status: true } } },
   });
   if (!post) return fail("NOT_FOUND", "Post not found.");
+  if (isClosed(post.community.status)) return closedFail();
 
   return guard("setPostVote", "Something went wrong.", () =>
     prisma.$transaction(async (tx) => {
@@ -481,9 +450,10 @@ export async function votePost(
 ): Promise<ServiceResult<{ communityName: string; title: string }>> {
   const post = await prisma.post.findUnique({
     where: { id: postId, ...visiblePostWhere },
-    select: { userId: true, title: true, community: { select: { name: true } } },
+    select: { userId: true, title: true, community: { select: { name: true, status: true } } },
   });
   if (!post) return fail("NOT_FOUND", "Post not found.");
+  if (isClosed(post.community.status)) return closedFail();
 
   const existing = await prisma.postVote.findUnique({
     where: { userId_postId: { userId, postId } },

@@ -11,7 +11,7 @@ import { normalizeUsername } from "@/lib/username";
  * The invitee gets a notification.
  */
 export const POST = withApi(
-  { auth: "required", params: CommunityParamsSchema, body: InviteBodySchema, okStatus: 201 },
+  { auth: "required", limit: "invite", params: CommunityParamsSchema, body: InviteBodySchema, okStatus: 201 },
   async ({ viewerId, params, body }): Promise<ApiResult<MessageResponse>> => {
     const community = await getCommunityIdByName(params.name);
     if (!community) return apiFail("NOT_FOUND", "This community doesn't exist.");
