@@ -3,10 +3,11 @@ import { Pressable, View } from "react-native";
 import { Redirect, Stack } from "expo-router";
 import { Bookmark, BookmarkCheck, CloudOff } from "lucide-react-native";
 import { handleLabel } from "@aresocial/shared/format";
+import type { FeedPostData } from "@aresocial/shared/posts";
 import { CommentSummaryCard } from "@/components/comments/comment-summary-card";
 import { PostList } from "@/components/post/post-list";
 import { Button, EmptyState, InlineAlert, SegmentedControl, Skeleton, Text } from "@/components/ui";
-import { useSavedComments, useSavedPosts, useUnsaveComment } from "@/hooks/use-saved";
+import { savedKeys, useSavedComments, useSavedPosts, useUnsaveComment } from "@/hooks/use-saved";
 import { errorMessage } from "@/lib/errors";
 import { useSession } from "@/providers/session";
 import { useTheme } from "@/theme/theme-provider";
@@ -17,6 +18,9 @@ type Tab = "posts" | "comments";
  * Your saved posts and comments (#108), like the web's /saved. Only you can
  * see it. A post you unsave here drops out of the list at once.
  */
+/** Posts unsaved from this list stay hidden until it reloads. Stable, so the list doesn't re-filter on every render. */
+const isUnsaved = (post: FeedPostData) => !post.isSaved;
+
 export default function SavedScreen() {
   const { status } = useSession();
   const [tab, setTab] = useState<Tab>("posts");
@@ -29,8 +33,9 @@ export default function SavedScreen() {
       <Stack.Screen options={{ title: "Saved" }} />
       <PostList
         query={posts}
+        queryKey={savedKeys.posts}
         context="feed"
-        hide={(post) => !post.isSaved}
+        hide={isUnsaved}
         header={
           <View className="gap-3 pb-3">
             <Text variant="muted">{"Only you can see what you've saved."}</Text>
