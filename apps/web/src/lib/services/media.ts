@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { UploadStatus, UploadTicket } from "@aresocial/shared/api";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { MediaAccess, MediaBucket, MediaStatus, MediaType, Prisma } from "@/generated/prisma/client";
@@ -53,23 +54,8 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  * as not found, never as forbidden, so ids can't be probed.
  */
 
-export type UploadTicket = {
-  id: string;
-  uploadUrl: string;
-  /** Headers the PUT must send exactly as given (they are signed). */
-  headers: Record<string, string>;
-  expiresIn: number;
-};
-
-export type UploadStatus = {
-  id: string;
-  status: "pending" | "processing" | "ready" | "failed";
-  /** Display rendition, once ready. */
-  url: string | null;
-  width: number | null;
-  height: number | null;
-  error: string | null;
-};
+// Shared with the app, which calls these through `/api/v1/media/uploads` (#180).
+export type { UploadStatus, UploadTicket } from "@aresocial/shared/api";
 
 const IN_FLIGHT: MediaStatus[] = [MediaStatus.PENDING, MediaStatus.PROCESSING];
 

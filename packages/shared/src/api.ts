@@ -1,4 +1,5 @@
 import type { ServiceErrorCode } from "./result";
+import type { LinkPreview } from "./posts";
 
 /**
  * Shapes of the HTTP API that the mobile app calls (`/api/v1`). Errors always
@@ -130,3 +131,38 @@ export type UsernameAvailability =
 
 /** `POST /api/v1/me/password` and `/me/username`: what onboarding still needs. */
 export type OnboardingResponse = { onboarding: Onboarding };
+
+/* ── Posting (#180) ───────────────────────────────────────────────────── */
+
+/** `GET /api/v1/me/communities`: where you can post, most recently joined first. */
+export type JoinedCommunity = { id: string; name: string };
+
+/**
+ * `POST /api/v1/media/uploads`: where to `PUT` the file. Send `headers`
+ * exactly as given (they are signed), then call `.../{id}/complete`.
+ */
+export type UploadTicket = {
+  id: string;
+  uploadUrl: string;
+  /** Headers the PUT must send exactly as given (they are signed). */
+  headers: Record<string, string>;
+  expiresIn: number;
+};
+
+/** An upload's progress: `.../complete` and `GET /api/v1/media/uploads?ids=`. */
+export type UploadStatus = {
+  id: string;
+  status: "pending" | "processing" | "ready" | "failed";
+  /** Display rendition, once ready. */
+  url: string | null;
+  width: number | null;
+  height: number | null;
+  error: string | null;
+};
+
+/** `POST /api/v1/link-previews` and `GET .../{id}`: poll until it isn't pending. */
+export type LinkPreviewState = {
+  id: string;
+  status: "pending" | "ready" | "failed";
+  preview: LinkPreview | null;
+};

@@ -1,4 +1,5 @@
 import { LinkPreviewStatus, Prisma } from "@/generated/prisma/client";
+import type { LinkPreviewState } from "@aresocial/shared/api";
 import { prisma } from "@/lib/prisma";
 import { isMediaConfigured, publicMediaUrl } from "@/lib/media/config";
 import { displayVariant } from "@/lib/media/keys";
@@ -34,11 +35,8 @@ export const linkPreviewSelect = {
 
 type Row = Prisma.LinkPreviewGetPayload<{ select: typeof linkPreviewSelect }>;
 
-export type LinkPreviewState = {
-  id: string;
-  status: "pending" | "ready" | "failed";
-  preview: LinkPreview | null;
-};
+// Shared with the app, which polls `/api/v1/link-previews` (#180).
+export type { LinkPreviewState } from "@aresocial/shared/api";
 
 /** What readers see: only READY previews, image through the public bucket. */
 export function toLinkPreview(row: Pick<Row, "status" | "title" | "siteName" | "imageVariants"> | null): LinkPreview | null {
