@@ -6,6 +6,7 @@ import { NO_USER, visiblePostWhere } from "@/lib/queries/post-card";
 import type { CommentData } from "@/lib/comments";
 import { isBlockedBetween, noBlockWith } from "@/lib/services/blocks";
 import { activeRestrictionWhere } from "@/lib/services/restrictions";
+import { closedFail, isClosed } from "@/lib/services/community-access";
 import { bump, setVoteChange, voteChange, type VoteValue } from "@/lib/services/votes";
 import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
 import { requestMediaRelocation, restrictMedia } from "@/lib/media/access";
@@ -138,7 +139,7 @@ function findReachableComment(userId: string, commentId: string) {
       user: noBlockWith(userId),
       post: { ...visiblePostWhere, user: noBlockWith(userId) },
     },
-    select: { userId: true, ...locationSelect },
+    select: { userId: true, ...locationSelect, post: { select: { title: true, community: { select: { name: true, status: true } } } } },
   });
 }
 
@@ -154,9 +155,10 @@ export async function createComment(
 
   const post = await prisma.post.findUnique({
     where: { id: postId, ...visiblePostWhere },
-    select: { title: true, userId: true, community: { select: { id: true, name: true } } },
+    select: { title: true, userId: true, community: { select: { id: true, name: true, status: true } } },
   });
   if (!post) return fail("NOT_FOUND", "Post not found.");
+  if (isClosed(post.community.status)) return closedFail();
 
   const restriction = await prisma.communityRestriction.findFirst({
     where: { communityId: post.community.id, userId, ...activeRestrictionWhere() },
@@ -237,10 +239,17 @@ export async function createComment(
 async function findOwnComment(userId: string, commentId: string, verb: "edit" | "delete") {
   const comment = await prisma.comment.findUnique({
     where: { id: commentId, isDeleted: false },
-    select: { userId: true, body: true, ...locationSelect },
+    select: {
+      userId: true,
+      body: true,
+      ...locationSelect,
+      post: { select: { title: true, community: { select: { name: true, status: true } } } },
+    },
   });
   if (!comment) return fail("NOT_FOUND", "Comment not found.");
   if (comment.userId !== userId) return fail("FORBIDDEN", `You cannot ${verb} this comment.`);
+  // Deleting your own comment still works in a closed community (#196); editing doesn't.
+  if (verb === "edit" && isClosed(comment.post.community.status)) return closedFail();
   return comment;
 }
 
@@ -289,6 +298,7 @@ export async function voteComment(
 ): Promise<ServiceResult<CommentLocation>> {
   const comment = await findReachableComment(userId, commentId);
   if (!comment) return fail("NOT_FOUND", "Comment not found.");
+  if (isClosed(comment.post.community.status)) return closedFail();
 
   const key = { userId_commentId: { userId, commentId } };
   const existing = await prisma.commentVote.findUnique({ where: key, select: { voteValue: true } });
@@ -356,6 +366,7 @@ export async function setCommentVote(
 ): Promise<ServiceResult<{ upvotes: number; downvotes: number; myVote: VoteValue | null }>> {
   const comment = await findReachableComment(userId, commentId);
   if (!comment) return fail("NOT_FOUND", "Comment not found.");
+  if (isClosed(comment.post.community.status)) return closedFail();
 
   return guard("setCommentVote", "Something went wrong.", () =>
     prisma.$transaction(async (tx) => {

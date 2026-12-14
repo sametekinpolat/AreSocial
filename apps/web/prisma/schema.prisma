@@ -4,8 +4,9 @@
 // Get a free hosted Postgres database in seconds: `npx create-db`
 
 generator client {
-  provider = "prisma-client"
-  output   = "../src/generated/prisma"
+  provider        = "prisma-client"
+  output          = "../src/generated/prisma"
+  previewFeatures = ["partialIndexes"]
 }
 
 datasource db {
@@ -308,6 +309,10 @@ model CommunityInvite {
   inviter       User           @relation("Inviter", fields: [inviterId], references: [id])
   invitee       User           @relation("Invitee", fields: [inviteeId], references: [id], onDelete: Cascade)
   notifications Notification[]
+
+  // One pending invite per person and community (#212); sendInvite
+  // relies on it when two invites are sent at once.
+  @@unique([communityId, inviteeId], map: "CommunityInvite_one_pending_key", where: raw("status = 'PENDING'"))
 }
 
 // MEMBERSHIPS, MODERATION, RESTRICTIONS

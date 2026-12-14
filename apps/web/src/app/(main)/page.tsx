@@ -14,7 +14,7 @@ export default async function HomePage() {
 
   const [feedPosts, joinedCommunities] = await Promise.all([
     getHomeFeed(viewerId),
-    viewerId ? getUserCommunities(viewerId) : Promise.resolve([]),
+    viewerId ? getUserCommunities(viewerId, undefined, { postable: true }) : Promise.resolve([]),
   ]);
 
   return <HomePageClient posts={feedPosts} joinedCommunities={joinedCommunities} />;

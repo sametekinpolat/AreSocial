@@ -13,7 +13,10 @@ import {
   reorderRules,
   respondToInvite,
   sendInvite,
+  setMembership,
+  INVITE_COOLDOWN_DAYS,
 } from "@/lib/services/communities";
+import { blockUser } from "@/lib/services/blocks";
 import { COMMUNITY_LIMITS } from "@aresocial/shared/validations/community";
 import {
   expectFail,
@@ -267,5 +270,84 @@ describe("invites", () => {
     await join(outsider, community);
     expectFail(await invite(invitee.id, outsider.username!), "FORBIDDEN");
     expectFail(await invite(owner.id, outsider.username!), "CONFLICT");
+  });
+});
+
+describe("invite and join abuse (#212)", () => {
+  async function setup() {
+    const owner = await makeUser();
+    const invitee = await makeUser();
+    const community = await makeCommunity(owner);
+    const invite = (inviterId: string = owner.id) =>
+      sendInvite(inviterId, { communityId: community.id, communityName: community.name, inviteeUsername: invitee.username! });
+    const ban = (userId: string) =>
+      prisma.communityRestriction.create({ data: { communityId: community.id, userId, moderatorId: owner.id, type: "BAN" } });
+    return { owner, invitee, community, invite, ban };
+  }
+
+  it("refuses invites across a block, either way", async () => {
+    const { owner, invitee, invite } = await setup();
+    expectOk(await blockUser(invitee.id, { userId: owner.id }));
+    expect(await invite()).toMatchObject({ ok: false, code: "FORBIDDEN", error: "You can't invite this user to this community." });
+
+    await prisma.userBlock.deleteMany();
+    expectOk(await blockUser(owner.id, { userId: invitee.id }));
+    expectFail(await invite(), "FORBIDDEN");
+    expect(await prisma.notification.count()).toBe(0);
+  });
+
+  it("refuses inviting someone banned from the community, with the same message", async () => {
+    const { invitee, invite, ban } = await setup();
+    await ban(invitee.id);
+    expect(await invite()).toMatchObject({ ok: false, code: "FORBIDDEN", error: "You can't invite this user to this community." });
+  });
+
+  it("waits after a declined invite before the community can ask again", async () => {
+    const { invitee, invite } = await setup();
+    expectOk(await invite());
+    const sent = await prisma.communityInvite.findFirstOrThrow();
+    expectOk(await respondToInvite(invitee.id, sent.id, false));
+
+    expectFail(await invite(), "CONFLICT");
+
+    const longAgo = new Date(Date.now() - (INVITE_COOLDOWN_DAYS + 1) * 86_400_000);
+    await prisma.$executeRaw`UPDATE "CommunityInvite" SET "updatedAt" = ${longAgo} WHERE id = ${sent.id}::uuid`;
+    expectOk(await invite());
+  });
+
+  it("keeps one pending invite when two are sent at once", async () => {
+    const { owner, community, invite } = await setup();
+    const member = await makeUser();
+    await join(member, community);
+
+    const results = await Promise.all([invite(owner.id), invite(member.id), invite(owner.id)]);
+    expect(results.filter((r) => r.ok)).toHaveLength(1);
+    expect(results.filter((r) => !r.ok).every((r) => !r.ok && r.code === "CONFLICT")).toBe(true);
+    expect(await prisma.communityInvite.count({ where: { status: "PENDING" } })).toBe(1);
+    expect(await prisma.notification.count()).toBe(1);
+  });
+
+  it("doesn't let an invite get around a ban", async () => {
+    const { invitee, invite, ban } = await setup();
+    expectOk(await invite());
+    const sent = await prisma.communityInvite.findFirstOrThrow();
+    await ban(invitee.id);
+
+    expect(await respondToInvite(invitee.id, sent.id, true)).toMatchObject({ ok: false, code: "FORBIDDEN", error: "You are banned from this community." });
+    expect(await prisma.communityMember.count({ where: { userId: invitee.id } })).toBe(0);
+  });
+
+  it("checks bans and profile communities on every way of joining", async () => {
+    const { invitee, community, ban } = await setup();
+    await ban(invitee.id);
+    expectFail(await joinCommunity(invitee.id, community.id), "FORBIDDEN");
+    expectFail(await setMembership(invitee.id, community.id, true), "FORBIDDEN");
+
+    const profile = await prisma.community.findFirstOrThrow({ where: { isUserProfile: true } }).catch(() => null);
+    const hidden =
+      profile ??
+      (await prisma.community.create({ data: { name: "u_profile_x", ownerId: invitee.id, isUserProfile: true }, select: { id: true } }));
+    expectFail(await joinCommunity((await makeUser()).id, hidden.id), "NOT_FOUND");
+    expectFail(await joinCommunity(invitee.id, "00000000-0000-0000-0000-000000000000"), "NOT_FOUND");
   });
 });

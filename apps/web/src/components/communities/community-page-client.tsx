@@ -21,6 +21,7 @@ import {
   ShieldCheck,
   TrendingUp,
   Users,
+  Lock,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Avatar } from "@/components/ui/avatar";
@@ -89,6 +90,8 @@ type CommunityInfo = {
   memberCount: number;
   rules: Rule[];
   createdAt: string;
+  /** Closed communities (#196) are read-only. */
+  isClosed: boolean;
 };
 
 type CommunityPageClientProps = {
@@ -161,6 +164,12 @@ function MembershipActions({
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
+    );
+  } else if (community.isClosed) {
+    membership = (
+      <Chip size="md" className="h-11 px-4">
+        <Lock /> Closed
+      </Chip>
     );
   } else {
     membership = (
@@ -329,8 +338,10 @@ function EventsPanel({
   communityName,
   currentUserId,
   onGuestAction,
+  isClosed,
 }: {
   events: CommunityEvent[];
+  isClosed: boolean;
   canManagePosts: boolean;
   communityId: string;
   communityName: string;
@@ -367,7 +378,9 @@ function EventsPanel({
     });
   }
 
-  if (events.length === 0 && !canManagePosts) return null;
+  // Closed: no new events or RSVPs (#196).
+  const canSchedule = canManagePosts && !isClosed;
+  if (events.length === 0 && !canSchedule) return null;
 
   return (
     <SectionCard
@@ -375,14 +388,14 @@ function EventsPanel({
       icon={<CalendarDays />}
       iconTone="event"
       action={
-        canManagePosts ? (
+        canSchedule ? (
           <Button size="xs" variant={showCreateForm ? "ghost" : "soft"} onClick={() => setShowCreateForm((v) => !v)}>
             {showCreateForm ? "Cancel" : (<><Plus /> Schedule</>)}
           </Button>
         ) : null
       }
     >
-      {showCreateForm && (
+      {showCreateForm && canSchedule && (
         <div className="mb-4 rounded-card bg-surface-2 p-4">
           <CreateEventForm
             communityId={communityId}
@@ -428,16 +441,18 @@ function EventsPanel({
                 ) : (
                   info
                 )}
-                <Button
-                  size="xs"
-                  variant={event.isParticipating ? "outline" : "event"}
-                  onClick={() => handleRsvp(event.id)}
-                  disabled={isPending}
-                  aria-pressed={event.isParticipating}
-                >
-                  {event.isParticipating ? <Check /> : null}
-                  {event.isParticipating ? "Going" : "RSVP"}
-                </Button>
+                {!isClosed && (
+                  <Button
+                    size="xs"
+                    variant={event.isParticipating ? "outline" : "event"}
+                    onClick={() => handleRsvp(event.id)}
+                    disabled={isPending}
+                    aria-pressed={event.isParticipating}
+                  >
+                    {event.isParticipating ? <Check /> : null}
+                    {event.isParticipating ? "Going" : "RSVP"}
+                  </Button>
+                )}
               </li>
             );
           })}
@@ -485,6 +500,7 @@ function AboutColumn({
         communityName={community.name}
         currentUserId={currentUserId}
         onGuestAction={onGuestAction}
+        isClosed={community.isClosed}
       />
 
       <CommunityRulesCard rules={community.rules} />
@@ -551,6 +567,7 @@ export function CommunityPageClient({
   // The global + button posts into this community.
   useComposeRequest(() => {
     setMobileTab("posts");
+    if (community.isClosed) return;
     if (!isLoggedIn) {
       openAuthPrompt();
       return;
@@ -585,7 +602,7 @@ export function CommunityPageClient({
       moderators={moderators}
       events={events}
       canManagePosts={canManagePosts}
-      canInvite={isLoggedIn && memberState}
+      canInvite={isLoggedIn && memberState && !community.isClosed}
       currentUserId={currentUserId}
       onGuestAction={openAuthPrompt}
     />
@@ -637,6 +654,16 @@ export function CommunityPageClient({
 
           <MembershipActions {...membershipProps} className="mt-4 sm:hidden" />
 
+          {community.isClosed && (
+            <p
+              role="status"
+              className="mt-4 flex items-start gap-2 rounded-card border border-line bg-surface-2 p-4 text-sm font-medium text-fg-muted"
+            >
+              <Lock className="mt-0.5 size-4 shrink-0" />
+              This community is closed. You can still read its posts, but nothing new can be added.
+            </p>
+          )}
+
         </header>
 
         {/* ── Mobile: Posts / About switch ── */}
@@ -657,7 +684,7 @@ export function CommunityPageClient({
           <div className={cn("flex min-w-0 flex-col gap-4", mobileTab !== "posts" && "max-lg:hidden")}>
             <SortTabs currentSort={currentSort} />
 
-            {isLoggedIn && memberState ? (
+            {community.isClosed ? null : isLoggedIn && memberState ? (
               <CommunityComposer ref={composerRef} communityId={community.id} communityName={community.name} />
             ) : (
               <div

@@ -67,16 +67,25 @@ describe("createPost", () => {
     expectFail(await createPost(owner.id, { title, body: "", communityId: community.id }), "INVALID");
   });
 
-  it("falls back to the oldest community and joins the author to it", async () => {
+  it("needs a community: there is no fallback and no silent join (#195)", async () => {
     const owner = await makeUser();
-    const oldest = await makeCommunity(owner);
     await makeCommunity(owner);
     const author = await makeUser();
 
-    const { postId } = expectOk(await createPost(author.id, { title: "No community picked", body: "" }));
+    for (const communityId of [undefined, "", "  "]) {
+      expectFail(await createPost(author.id, { title: "No community picked", body: "", communityId }), "INVALID");
+    }
+    expect(await prisma.post.count()).toBe(0);
+    expect(await prisma.communityMember.count({ where: { userId: author.id } })).toBe(0);
+  });
 
-    expect((await prisma.post.findUniqueOrThrow({ where: { id: postId } })).communityId).toBe(oldest.id);
-    expect(await prisma.communityMember.count({ where: { userId: author.id, communityId: oldest.id } })).toBe(1);
+  it("refuses communities the author hasn't joined, without joining them", async () => {
+    const owner = await makeUser();
+    const community = await makeCommunity(owner);
+    const author = await makeUser();
+
+    expectFail(await createPost(author.id, { title: "Not a member", body: "", communityId: community.id }), "FORBIDDEN");
+    expect(await prisma.communityMember.count({ where: { userId: author.id } })).toBe(0);
   });
 });
 

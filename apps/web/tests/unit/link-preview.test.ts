@@ -124,7 +124,7 @@ describe("text and charset helpers", () => {
 
 describe("link embed input", () => {
   it("keeps the preview flag and caps the link length", () => {
-    const parse = (media: unknown) => CreatePostSchema.safeParse({ title: "Hello", media });
+    const parse = (media: unknown) => CreatePostSchema.safeParse({ communityId: "c1", title: "Hello", media });
     const off = parse({ kind: "link", url: "https://example.com", preview: false });
     expect(off.success && off.data.media).toEqual({ kind: "link", url: "https://example.com", preview: false });
     expect(parse({ kind: "link", url: `https://example.com/${"a".repeat(2100)}` }).success).toBe(false);

@@ -10,6 +10,7 @@ import {
   CloudOff,
   Crown,
   Flame,
+  Lock,
   LogOut,
   MessageCircle,
   Plus,
@@ -49,7 +50,7 @@ import { useRsvp } from "@/hooks/use-events";
 import { useCommunity, useCommunityPosts } from "@/hooks/use-posts";
 import { errorMessage, isApiError } from "@/lib/errors";
 import { useSession } from "@/providers/session";
-import { CommunityTheme } from "@/theme/theme-provider";
+import { CommunityTheme, useTheme } from "@/theme/theme-provider";
 
 const SORTS = [
   { value: "new", label: "New", icon: Clock3 },
@@ -87,8 +88,14 @@ export default function CommunityScreen() {
               {tab === "posts" && (
                 <>
                   <SegmentedControl label="Sort posts" value={sort} onChange={setSort} options={SORTS} />
-                  <JoinCallout data={community.data} />
-                  {community.data.viewer.isMember && <ComposePrompt community={community.data.community.name} />}
+                  {community.data.community.isClosed ? (
+                    <ClosedNotice />
+                  ) : (
+                    <>
+                      <JoinCallout data={community.data} />
+                      {community.data.viewer.isMember && <ComposePrompt community={community.data.community.name} />}
+                    </>
+                  )}
                 </>
               )}
             </View>
@@ -150,6 +157,7 @@ function CommunityHeader({ data }: { data: CommunityResponse }) {
           label={`${formatCount(community.memberCount)} ${community.memberCount === 1 ? "member" : "members"}`}
         />
         {events.length > 0 && <Chip tone="event" icon={CalendarDays} label={`${events.length} upcoming`} />}
+        {community.isClosed && <Chip icon={Lock} label="Closed" />}
         {community.isNsfw && <Chip tone="danger" icon={ShieldAlert} label="NSFW" />}
       </View>
       {community.description && <Text className="mt-3 font-body text-[15px] leading-6 text-fg-muted">{community.description}</Text>}
@@ -170,6 +178,8 @@ function MembershipButton({ data, isOwner }: { data: CommunityResponse; isOwner:
   const [leaveOpen, setLeaveOpen] = useState(false);
 
   if (isOwner) return <Chip tone="tint" selected icon={Crown} label="Owner" accessibilityLabel={`You own c/${community.name}`} />;
+  // Closed (#196): nobody can join; members can still leave.
+  if (!viewer.isMember && community.isClosed) return null;
   if (!viewer.isMember) {
     return (
       <Button icon={Plus} onPress={() => setMember(true)} disabled={isPending} accessibilityLabel={`Join c/${community.name}`}>
@@ -206,6 +216,19 @@ function MembershipButton({ data, isOwner }: { data: CommunityResponse; isOwner:
         </Button>
       </Sheet>
     </>
+  );
+}
+
+/** Instead of the Join box and composer in a closed community (#196), like the web's banner. */
+function ClosedNotice() {
+  const { colors } = useTheme();
+  return (
+    <View accessibilityRole="text" className="flex-row items-start gap-2 rounded-card border border-line bg-surface-2 p-4">
+      <Lock size={16} color={colors["fg-muted"]} style={{ marginTop: 2 }} />
+      <Text className="flex-1 font-body-medium text-sm text-fg-muted">
+        This community is closed. You can still read its posts, but nothing new can be added.
+      </Text>
+    </View>
   );
 }
 
@@ -253,7 +276,7 @@ function About({ data }: { data: CommunityResponse }) {
           title="Upcoming events"
           icon={CalendarDays}
           action={
-            viewer.canManagePosts ? (
+            viewer.canManagePosts && !community.isClosed ? (
               <Button
                 variant="soft"
                 size="sm"
@@ -271,7 +294,7 @@ function About({ data }: { data: CommunityResponse }) {
           ) : (
             <View className="-mx-2 gap-1">
               {events.map((event) => (
-                <EventRow key={event.id} event={event} />
+                <EventRow key={event.id} event={event} isClosed={community.isClosed} />
               ))}
             </View>
           )}
@@ -312,13 +335,13 @@ function About({ data }: { data: CommunityResponse }) {
         </SectionCard>
       )}
 
-      {status === "signed-in" && viewer.isMember && <InviteCard name={community.name} />}
+      {status === "signed-in" && viewer.isMember && !community.isClosed && <InviteCard name={community.name} />}
     </View>
   );
 }
 
 /** One upcoming event: opens its announcement post, with RSVP beside it (#163). */
-function EventRow({ event }: { event: CommunityEvent }) {
+function EventRow({ event, isClosed }: { event: CommunityEvent; isClosed: boolean }) {
   const { toggle, isPending } = useRsvp(event);
   const start = new Date(event.startTime);
   const open = event.postId ? () => router.push({ pathname: "/posts/[id]", params: { id: event.postId! } }) : undefined;
@@ -343,17 +366,20 @@ function EventRow({ event }: { event: CommunityEvent }) {
           </Text>
         </View>
       </Pressable>
-      <Button
-        size="sm"
-        variant={event.isParticipating ? "outline" : "event"}
-        icon={event.isParticipating ? CalendarCheck : undefined}
-        onPress={toggle}
-        disabled={isPending}
-        accessibilityState={{ selected: event.isParticipating, disabled: isPending }}
-        accessibilityLabel={event.isParticipating ? `Going to ${event.title}. Tap to cancel your RSVP` : `RSVP to ${event.title}`}
-      >
-        {event.isParticipating ? "Going" : "RSVP"}
-      </Button>
+      {/* Closed (#196): no RSVPs. */}
+      {!isClosed && (
+        <Button
+          size="sm"
+          variant={event.isParticipating ? "outline" : "event"}
+          icon={event.isParticipating ? CalendarCheck : undefined}
+          onPress={toggle}
+          disabled={isPending}
+          accessibilityState={{ selected: event.isParticipating, disabled: isPending }}
+          accessibilityLabel={event.isParticipating ? `Going to ${event.title}. Tap to cancel your RSVP` : `RSVP to ${event.title}`}
+        >
+          {event.isParticipating ? "Going" : "RSVP"}
+        </Button>
+      )}
     </View>
   );
 }

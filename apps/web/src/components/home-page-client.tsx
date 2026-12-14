@@ -167,11 +167,15 @@ function PostComposer({ joinedCommunities }: { joinedCommunities: JoinedCommunit
   }, [isExpanded, isMobileViewport, isEmpty]);
 
   function submitPost(options?: { closeMobileComposer?: boolean }) {
-    if (joinedCommunities.length > 0 && !selectedCommunity) {
-      setStatus({ type: "error", text: "Pick a community to post in." });
+    // Every post goes to a community the author picked (#195).
+    if (!selectedCommunity) {
+      setStatus({
+        type: "error",
+        text: joinedCommunities.length > 0 ? "Pick a community to post in." : "Join a community to post.",
+      });
       return;
     }
-    composer.submit({ communityId: selectedCommunity?.id }, () => {
+    composer.submit({ communityId: selectedCommunity.id }, () => {
       if (options?.closeMobileComposer) setIsMobileComposerOpen(false);
       else setIsExpanded(false);
     });
@@ -181,7 +185,9 @@ function PostComposer({ joinedCommunities }: { joinedCommunities: JoinedCommunit
 
   const handle = session.user.username || session.user.name || "you";
   const messageBlock = <ActionAlert message={composer.status} />;
-  const { isPending, canSubmit } = composer;
+  const { isPending } = composer;
+  // Nowhere to post yet: keep Post disabled rather than let it fail.
+  const canSubmit = composer.canSubmit && joinedCommunities.length > 0;
 
   return (
     <>
@@ -232,7 +238,7 @@ function PostComposer({ joinedCommunities }: { joinedCommunities: JoinedCommunit
                   onSelect={setSelectedCommunity}
                 />
               ) : (
-                <span />
+                <JoinToPost />
               )}
               <div className="flex items-center gap-2">
                 <Button
@@ -297,13 +303,15 @@ function PostComposer({ joinedCommunities }: { joinedCommunities: JoinedCommunit
               titlePlaceholder="Give it a title"
               header={
                 <>
-                  {joinedCommunities.length > 0 && (
+                  {joinedCommunities.length > 0 ? (
                     <CommunityPicker
                       block
                       communities={joinedCommunities}
                       selected={selectedCommunity}
                       onSelect={setSelectedCommunity}
                     />
+                  ) : (
+                    <JoinToPost />
                   )}
                   {messageBlock}
                 </>
@@ -313,6 +321,18 @@ function PostComposer({ joinedCommunities }: { joinedCommunities: JoinedCommunit
         </div>
       )}
     </>
+  );
+}
+
+/** Shown instead of the community picker before the user has joined anywhere (#195). */
+function JoinToPost() {
+  return (
+    <p className="text-sm text-fg-muted">
+      <Link href="/communities" className="font-semibold text-tint-text underline-offset-2 hover:underline">
+        Join a community
+      </Link>{" "}
+      to post.
+    </p>
   );
 }
 
