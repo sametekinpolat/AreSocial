@@ -63,7 +63,11 @@ function openTag(m: RichTextMark): string {
 const closeTag = (m: RichTextMark) =>
   ({ bold: "</b>", italic: "</i>", strike: "</s>", code: "</code>", link: "</a>", spoiler: "</span>", superscript: "</span>" })[m.type];
 
-/** Inline content as editor HTML. Hard breaks can't live inside a line, so they become spaces. */
+/**
+ * Inline content as one line of editor HTML. A line can't hold a hard break,
+ * so here it becomes a space: for headings and list items, where a new line
+ * would mean a new block. Paragraphs and quotes use `inlineLines`.
+ */
 function inlineHtml(nodes: RichTextInline[] | undefined, plain = false): string {
   return (nodes ?? [])
     .map((n) => {
@@ -74,11 +78,21 @@ function inlineHtml(nodes: RichTextInline[] | undefined, plain = false): string 
     .join("");
 }
 
+/** Inline content split at its hard breaks: each break starts a new line, as it reads on the web. */
+function inlineLines(nodes: RichTextInline[] | undefined): string[] {
+  const lines: RichTextInline[][] = [[]];
+  for (const n of nodes ?? []) {
+    if (n.type === "hardBreak") lines.push([]);
+    else lines[lines.length - 1].push(n);
+  }
+  return lines.map((l) => inlineHtml(l));
+}
+
 /** A block's lines of inline HTML, for places that hold lines (list items, quotes). */
 function blockLines(b: RichTextBlock): string[] {
   switch (b.type) {
     case "paragraph":
-      return [inlineHtml(b.content)];
+      return inlineLines(b.content);
     case "heading":
       return [inlineHtml(b.content, true)];
     case "codeBlock":
@@ -87,7 +101,8 @@ function blockLines(b: RichTextBlock): string[] {
       return b.content.flatMap(blockLines);
     case "bulletList":
     case "orderedList":
-      return b.content.flatMap((item) => item.content.flatMap(blockLines));
+      // One line per item part: a hard break stays inside its item as a space.
+      return b.content.flatMap((item) => item.content.flatMap((part) => (part.type === "paragraph" ? [inlineHtml(part.content)] : blockLines(part))));
     case "table":
       return [];
   }
@@ -98,7 +113,7 @@ const line = (html: string) => (html ? `<p>${html}</p>` : "<br>");
 function blockHtml(b: RichTextBlock): string {
   switch (b.type) {
     case "paragraph":
-      return line(inlineHtml(b.content));
+      return inlineLines(b.content).map(line).join("\n");
     case "heading":
       // Headings stand alone: no other formatting inside them.
       return `<h${BODY_HEADING_LEVEL}>${inlineHtml(b.content, true)}</h${BODY_HEADING_LEVEL}>`;
@@ -110,7 +125,7 @@ function blockHtml(b: RichTextBlock): string {
     case "orderedList": {
       // One level of items: nested lists and extra paragraphs become items of their own.
       const tag = b.type === "bulletList" ? "ul" : "ol";
-      const items = b.content.flatMap((item) => item.content.flatMap(blockLines));
+      const items = blockLines(b);
       return `<${tag}>\n${items.map((i) => `<li>${i}</li>`).join("\n")}\n</${tag}>`;
     }
     case "table":

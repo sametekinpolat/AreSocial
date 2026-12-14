@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import { useState } from "react";
 import { Pressable, Text } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
-import { SPOILER_STYLE, EDITOR_SAMPLE_DOC } from "@aresocial/shared/rich-text/editor";
+import { SPOILER_STYLE, EDITOR_SAMPLE_DOC, joinEditorParts, splitForEditor } from "@aresocial/shared/rich-text/editor";
 import type { RichTextDoc } from "@aresocial/shared/rich-text/schema";
 import { EditorToolbar } from "@/components/editor/editor-toolbar";
 import { RichTextEditor } from "@/components/editor/rich-text-editor";
@@ -205,13 +205,24 @@ describe("native editor", () => {
     await wrap(<Harness initial={EDITOR_SAMPLE_DOC} />);
     expect(fields()).toHaveLength(2);
     expect(screen.getByText("Tables can be edited on the web.")).toBeTruthy();
-    expect(doc()).toEqual(EDITOR_SAMPLE_DOC);
+    // Everything comes back; the line break as a new line (the editor has lines, not breaks).
+    expect(doc()).toEqual(joinEditorParts(splitForEditor(EDITOR_SAMPLE_DOC)));
+    expect(doc()!.content.at(-1)).toEqual({ type: "paragraph", content: [{ type: "text", text: "The organisers" }] });
   });
 
   it("opens the test screen with the sample and a length counter", async () => {
     await wrap(<EditorSpike />);
     expect(fields()).toHaveLength(2);
     expect(screen.getByText(/\/ 2[.,]000/)).toBeTruthy();
+  });
+
+  it("loads a long post just under the limit, for checking typing speed", async () => {
+    await wrap(<EditorSpike />);
+    await press("Long post");
+    const [count] = String(screen.getByText(/\/ 2[.,]000/).props.children.join("")).split(" / ");
+    const length = Number(count.replace(/[.,]/g, ""));
+    expect(length).toBeGreaterThan(1800);
+    expect(length).toBeLessThanOrEqual(2000);
   });
 });
 

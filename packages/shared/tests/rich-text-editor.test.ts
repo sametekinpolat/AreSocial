@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { sanitizeRichText, type RichTextDoc } from "../src/rich-text/schema";
 import {
   EDITOR_SAMPLE_DOC,
+  PARITY_COVERAGE,
   SPOILER_STYLE,
   docToEditorHtml,
   editorHtmlToBlocks,
@@ -18,8 +19,26 @@ const t = (text: string, marks?: { type: string; attrs?: { href: string } }[]) =
 const p = (...content: ReturnType<typeof t>[]) => (content.length ? { type: "paragraph", content } : { type: "paragraph" });
 
 describe("editor HTML", () => {
-  it("round-trips a post that uses every tool", () => {
-    expect(joinEditorParts(splitForEditor(EDITOR_SAMPLE_DOC))).toEqual(EDITOR_SAMPLE_DOC);
+  it("round-trips a post that uses every tool; a line break comes back as a new line", () => {
+    // The editor has lines, not breaks inside one: "a⏎b" in a paragraph saves as two lines.
+    const saved = EDITOR_SAMPLE_DOC.content.flatMap((b): RichTextDoc["content"] =>
+      b.type === "paragraph" && b.content?.some((n) => n.type === "hardBreak")
+        ? ([p(t("See you there!")), p(t("The organisers"))] as RichTextDoc["content"])
+        : [b]
+    );
+    expect(joinEditorParts(splitForEditor(EDITOR_SAMPLE_DOC))).toEqual({ type: "doc", content: saved });
+  });
+
+  it("keeps a line break inside a list item or heading as a space", () => {
+    const br = { type: "hardBreak" } as const;
+    const html = docToEditorHtml([
+      { type: "heading", attrs: { level: 2 }, content: [t("a"), br, t("b")] },
+      { type: "bulletList", content: [{ type: "listItem", content: [{ type: "paragraph", content: [t("c"), br, t("d")] }] }] },
+      { type: "blockquote", content: [{ type: "paragraph", content: [t("e"), br, t("f")] }] },
+    ] as never);
+    expect(html).toContain("<h2>a b</h2>");
+    expect(html).toContain("<li>c d</li>");
+    expect(html).toContain("<p>e</p>\n<p>f</p>");
   });
 
   it("saves documents the server accepts unchanged", () => {
@@ -124,7 +143,8 @@ describe("editor HTML", () => {
       ],
     } as RichTextDoc;
     expect(joinEditorParts(splitForEditor(old)).content).toEqual([
-      p(t("one two")),
+      p(t("one")),
+      p(t("two")),
       { type: "bulletList", content: [{ type: "listItem", content: [p(t("outer"))] }, { type: "listItem", content: [p(t("inner"))] }] },
       { type: "orderedList", attrs: { start: 1 }, content: [{ type: "listItem", content: [p(t("five"))] }] },
     ]);
@@ -138,5 +158,25 @@ describe("editor HTML", () => {
 
   it("drops empty lines left at the end", () => {
     expect(joinEditorParts([{ kind: "html", html: "<html>\n<p>hi</p>\n<br>\n<br>\n</html>" }]).content).toEqual([p(t("hi"))]);
+  });
+});
+
+describe("parity document", () => {
+  /** Every node type and mark the document uses. */
+  function used(node: { type: string; content?: unknown[]; marks?: { type: string }[] }, out = { nodes: new Set<string>(), marks: new Set<string>() }) {
+    out.nodes.add(node.type);
+    for (const m of node.marks ?? []) out.marks.add(m.type);
+    for (const child of (node.content ?? []) as (typeof node)[]) used(child, out);
+    return out;
+  }
+
+  it("uses every block, inline node and mark the rich text supports", () => {
+    const { nodes, marks } = used(EDITOR_SAMPLE_DOC);
+    expect([...PARITY_COVERAGE.nodes].filter((t) => !nodes.has(t))).toEqual([]);
+    expect([...PARITY_COVERAGE.marks].filter((t) => !marks.has(t))).toEqual([]);
+  });
+
+  it("is already clean: sanitizing changes nothing", () => {
+    expect(sanitizeRichText(EDITOR_SAMPLE_DOC)).toEqual(EDITOR_SAMPLE_DOC);
   });
 });

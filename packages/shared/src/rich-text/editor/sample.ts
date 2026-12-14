@@ -1,8 +1,10 @@
-import type { RichTextDoc } from "../schema";
+import { MARK_TYPES, type MarkType, type RichTextDoc, type RichTextNode } from "../schema";
 
 /**
- * A post using every tool on the toolbar, as the web saves it (#180). The
- * editor tests round-trip it, and the app's editor test screen opens it.
+ * The parity document (#180): a post using every mark and block the rich
+ * text supports, as the web saves it. The editor tests round-trip it, the
+ * app and the web each render it and check every piece, and the app's
+ * editor test screen opens it. `PARITY_COVERAGE` keeps it complete.
  */
 export const EDITOR_SAMPLE_DOC: RichTextDoc = {
   type: "doc",
@@ -70,6 +72,36 @@ export const EDITOR_SAMPLE_DOC: RichTextDoc = {
         },
       ],
     },
-    { type: "paragraph", content: [{ type: "text", text: "See you there!" }] },
+    {
+      type: "paragraph",
+      content: [{ type: "text", text: "See you there!" }, { type: "hardBreak" }, { type: "text", text: "The organisers" }],
+    },
   ],
+};
+
+/**
+ * Every node type, kept in step with the schema by the compiler: a new type
+ * fails the build here until it's listed, and then the parity test until the
+ * document uses it.
+ */
+const EVERY_NODE: Record<RichTextNode["type"], true> = {
+  doc: true,
+  paragraph: true,
+  heading: true,
+  codeBlock: true,
+  bulletList: true,
+  orderedList: true,
+  listItem: true,
+  blockquote: true,
+  table: true,
+  tableRow: true,
+  tableHeader: true,
+  tableCell: true,
+  text: true,
+  hardBreak: true,
+};
+
+export const PARITY_COVERAGE: { nodes: RichTextNode["type"][]; marks: readonly MarkType[] } = {
+  nodes: Object.keys(EVERY_NODE) as RichTextNode["type"][],
+  marks: MARK_TYPES,
 };
