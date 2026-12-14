@@ -1,0 +1,67 @@
+import { useState } from "react";
+import { Alert, Pressable } from "react-native";
+import { router } from "expo-router";
+import { Ellipsis, PenLine, Trash2 } from "lucide-react-native";
+import type { PostCardData } from "@aresocial/shared/posts";
+import { MenuItem, Sheet, useToast } from "@/components/ui";
+import { useDeletePost } from "@/hooks/use-composer";
+import { errorMessage } from "@/lib/errors";
+import { useSession } from "@/providers/session";
+import { useTheme } from "@/theme/theme-provider";
+
+/**
+ * "Post options" for the author (#180), like the web's menu on their own
+ * posts: Edit post opens the composer, Delete post asks first. Nothing for
+ * anyone else. `onDeleted` runs once the post is gone (the post page leaves).
+ */
+export function PostOptions({ post, onDeleted }: { post: Pick<PostCardData, "id" | "authorId">; onDeleted?: () => void }) {
+  const { status, user } = useSession();
+  const { colors } = useTheme();
+  const toast = useToast();
+  const remove = useDeletePost();
+  const [open, setOpen] = useState(false);
+  if (status !== "signed-in" || user?.id !== post.authorId) return null;
+
+  const edit = () => {
+    setOpen(false);
+    router.push({ pathname: "/compose", params: { edit: post.id } });
+  };
+  // The same words as the web's confirmation.
+  const confirmDelete = () => {
+    setOpen(false);
+    Alert.alert("Delete post?", "This can't be undone.", [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: "Delete",
+        style: "destructive",
+        onPress: () =>
+          remove.mutate(post.id, {
+            onSuccess: () => {
+              toast("Post deleted", "success");
+              onDeleted?.();
+            },
+            onError: (e) => toast(errorMessage(e), "danger"),
+          }),
+      },
+    ]);
+  };
+
+  return (
+    <>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Post options"
+        disabled={remove.isPending}
+        onPress={() => setOpen(true)}
+        hitSlop={8}
+        className="-mr-2 size-9 items-center justify-center rounded-full active:bg-surface-2"
+      >
+        <Ellipsis size={20} color={colors["fg-muted"]} />
+      </Pressable>
+      <Sheet open={open} onClose={() => setOpen(false)} title="Post options">
+        <MenuItem icon={PenLine} label="Edit post" onPress={edit} />
+        <MenuItem icon={Trash2} label="Delete post" danger onPress={confirmDelete} />
+      </Sheet>
+    </>
+  );
+}

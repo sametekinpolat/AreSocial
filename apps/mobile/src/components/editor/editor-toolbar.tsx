@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import type { EnrichedTextInputInstance } from "react-native-enriched-html";
 import {
@@ -27,13 +27,26 @@ import type { RichTextEditorController } from "./use-rich-text-editor";
  * Bold · Italic · Strikethrough · Heading | Link · Bullet list · Numbered list |
  * Spoiler · Quote · Code · Code block.
  *
+ * A screen can put its own tools first (`leading`), like the composer's
+ * media group, built from `ToolButton` and `Separator`.
+ *
  * Each button is the native field's own toggle: with nothing selected it
  * arms the style for what's typed next, with text selected it styles that
  * text, natively and at once. Headings and code blocks take no other
  * formatting. Superscript and tables aren't offered in the app; posts that
  * have them still show them. The media group belongs to the composer.
  */
-export function EditorToolbar({ editor, disabled = false }: { editor: RichTextEditorController; disabled?: boolean }) {
+export function EditorToolbar({
+  editor,
+  disabled = false,
+  leading,
+}: {
+  editor: RichTextEditorController;
+  /** Turns the formatting tools off, e.g. while the title has focus. */
+  disabled?: boolean;
+  /** Tools before the formatting ones: the composer's media group. */
+  leading?: ReactNode;
+}) {
   const s = editor.styles;
   const [linkOpen, setLinkOpen] = useState(false);
   const off = disabled || !editor.focused;
@@ -58,6 +71,12 @@ export function EditorToolbar({ editor, disabled = false }: { editor: RichTextEd
         accessibilityLabel="Formatting"
         contentContainerClassName="items-center gap-0.5 px-1"
       >
+        {leading && (
+          <>
+            {leading}
+            <Separator />
+          </>
+        )}
         <ToolButton label="Bold" icon={Bold} active={!!s?.bold.isActive} disabled={noMarks || !!s?.bold.isBlocking} onPress={run((i) => i.toggleBold())} />
         <ToolButton label="Italic" icon={Italic} active={!!s?.italic.isActive} disabled={noMarks || !!s?.italic.isBlocking} onPress={run((i) => i.toggleItalic())} />
         <ToolButton
@@ -95,28 +114,31 @@ export function EditorToolbar({ editor, disabled = false }: { editor: RichTextEd
   );
 }
 
-function Separator() {
+export function Separator() {
   return <View className="mx-1 h-6 w-px bg-line" />;
 }
 
-function ToolButton({
+export function ToolButton({
   label,
   icon: Icon,
   active,
   disabled,
   onPress,
+  badge,
 }: {
   label: string;
   icon: LucideIcon;
   active: boolean;
   disabled: boolean;
   onPress: () => void;
+  /** A short note on the button, like the web's "Soon" on Video. */
+  badge?: string;
 }) {
   const { colors } = useTheme();
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={label}
+      accessibilityLabel={badge ? `${label} (${badge})` : label}
       accessibilityState={{ selected: active, disabled }}
       disabled={disabled}
       onPress={onPress}
@@ -126,6 +148,9 @@ function ToolButton({
       {({ pressed }) => (
         <View className={cx("absolute inset-0 items-center justify-center rounded-control", pressed && !active && "bg-surface-2")}>
           <Icon size={18} color={active ? colors["tint-text"] : colors["fg-muted"]} />
+          {badge && (
+            <Text className="absolute -bottom-0.5 font-body-semibold text-[8px] uppercase tracking-wide text-fg-muted">{badge}</Text>
+          )}
         </View>
       )}
     </Pressable>

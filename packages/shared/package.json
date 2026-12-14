@@ -16,7 +16,8 @@
     "./client": "./src/client/index.ts",
     "./password-strength": "./src/password-strength.ts",
     "./format": "./src/format.ts",
-    "./comments": "./src/comments.ts"
+    "./comments": "./src/comments.ts",
+    "./composer": "./src/composer/index.ts"
   },
   "scripts": {
     "lint": "eslint",

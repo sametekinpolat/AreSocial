@@ -3,17 +3,9 @@
 import { useEffect, useRef, useState } from "react";
 import { getLinkPreviewAction, requestLinkPreviewAction } from "@/actions/media";
 import type { LinkPreview } from "@aresocial/shared/posts";
+import { LINK_PREVIEW_DEBOUNCE_MS, lookupLinkPreview, type LinkPreviewLookup } from "@aresocial/shared/composer";
 
-export type LinkPreviewLookup =
-  | { status: "idle" }
-  | { status: "loading" }
-  | { status: "ready"; preview: LinkPreview }
-  /** No preview for this link (failed, blocked, nothing to show, or signed out). */
-  | { status: "none" };
-
-const DEBOUNCE_MS = 600;
-/** Poll delays while the worker fetches; about 25 seconds in all. */
-const POLL_DELAYS = [700, 1000, 1000, 1500, 1500, 2000, 2000, 3000, 3000, 3000, 3000, 3000];
+export type { LinkPreviewLookup };
 
 /**
  * Asks the server for a link's preview once typing pauses, then polls until
@@ -42,19 +34,15 @@ export function useLinkPreview(url: string | null, onResult?: (preview: LinkPrev
 
     timer = setTimeout(async () => {
       settle({ status: "loading" });
-      try {
-        let res = await requestLinkPreviewAction(url);
-        for (let i = 0; !cancelled && res.ok && res.data.status === "pending" && i < POLL_DELAYS.length; i++) {
-          await wait(POLL_DELAYS[i]);
-          if (cancelled) return;
-          res = await getLinkPreviewAction(res.data.id);
-        }
-        if (!res.ok || res.data.status !== "ready" || !res.data.preview) return settle({ status: "none" });
-        settle({ status: "ready", preview: res.data.preview });
-      } catch {
-        settle({ status: "none" });
-      }
-    }, DEBOUNCE_MS);
+      settle(
+        await lookupLinkPreview(url, {
+          request: async (u) => unwrapPreview(await requestLinkPreviewAction(u)),
+          get: async (id) => unwrapPreview(await getLinkPreviewAction(id)),
+          wait,
+          cancelled: () => cancelled,
+        })
+      );
+    }, LINK_PREVIEW_DEBOUNCE_MS);
 
     return () => {
       cancelled = true;
@@ -64,4 +52,9 @@ export function useLinkPreview(url: string | null, onResult?: (preview: LinkPrev
 
   if (!url) return { status: "idle" };
   return lookup?.url === url ? lookup.result : { status: "loading" };
+}
+
+function unwrapPreview<T>(result: { ok: true; data: T } | { ok: false; error: string }): T {
+  if (!result.ok) throw new Error(result.error);
+  return result.data;
 }

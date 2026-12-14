@@ -23,7 +23,12 @@ import type {
   VoteResponse,
   UsernameAvailability,
   VerificationSentResponse,
+  LinkPreviewState,
+  UploadStatus,
+  UploadTicket,
 } from "../api";
+import type { PostPayload } from "../composer/draft";
+import type { MediaPurpose } from "../validations/media";
 import type { CommentData } from "../comments";
 import type { FeedPostData } from "../posts";
 import type { CommunityPostSort } from "../validations/api";
@@ -244,6 +249,12 @@ export function createApiClient(options: ApiClientOptions) {
     feed: (cursor?: string) => request<Page<FeedPostData>>("/feed", { query: { cursor } }),
     posts: {
       get: (id: string) => request<FeedPostData>(`/posts/${encodeURIComponent(id)}`),
+      /** Creates a post (#180); build the body with `draftPayload`. */
+      create: (input: PostPayload & { communityId: string }) => post<FeedPostData>("/posts", input, "required"),
+      /** Edits your own post; build the body with `editPayload` (media only when it changed). */
+      edit: (id: string, input: PostPayload) =>
+        request<FeedPostData>(`/posts/${encodeURIComponent(id)}`, { method: "PATCH", body: input, auth: "required" }),
+      delete: (id: string) => request<void>(`/posts/${encodeURIComponent(id)}`, { method: "DELETE", auth: "required" }),
       /** Sets your vote (#176): 1, -1 or 0 for none. Safe to retry. */
       vote: (id: string, value: 1 | -1 | 0) =>
         request<VoteResponse>(`/posts/${encodeURIComponent(id)}/vote`, { method: "PUT", body: { value }, auth: "required" }),
@@ -266,6 +277,19 @@ export function createApiClient(options: ApiClientOptions) {
       /** Sets whether the comment is saved. Safe to retry. */
       save: (id: string, saved: boolean) =>
         request<SaveResponse>(`/comments/${encodeURIComponent(id)}/save`, { method: "PUT", body: { saved }, auth: "required" }),
+    },
+    media: {
+      /** Starts an upload: `PUT` the bytes to the ticket's `uploadUrl`, then `complete`. */
+      createUpload: (input: { purpose: MediaPurpose; mimeType: string; size: number }) =>
+        post<UploadTicket>("/media/uploads", input, "required"),
+      complete: (id: string) =>
+        request<UploadStatus>(`/media/uploads/${encodeURIComponent(id)}/complete`, { method: "POST", auth: "required" }),
+      /** Every upload's status in one request. */
+      statuses: (ids: string[]) => request<UploadStatus[]>("/media/uploads", { query: { ids: ids.join(",") }, auth: "required" }),
+    },
+    linkPreviews: {
+      request: (url: string) => post<LinkPreviewState>("/link-previews", { url }, "required"),
+      get: (id: string) => request<LinkPreviewState>(`/link-previews/${encodeURIComponent(id)}`, { auth: "required" }),
     },
     communities: {
       /** The directory, with your membership (#163). */
