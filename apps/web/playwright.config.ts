@@ -52,6 +52,9 @@ export default defineConfig({
       AUTH_TRUST_HOST: "true",
       AUTH_URL: BASE_URL,
       NEXT_PUBLIC_APP_URL: BASE_URL,
+      // Seeded photos need a public media address to render (#109). The files
+      // don't exist; the cards and the viewer only need their URLs.
+      MEDIA_PUBLIC_BASE_URL: "https://media.e2e.test",
       // Empty SMTP settings win over .env, so no real email is ever sent.
       SMTP_HOST: "",
       SMTP_PORT: "",

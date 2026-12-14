@@ -51,5 +51,10 @@ export function useVotePost(post: Pick<FeedPostData, "id" | "upvotes" | "downvot
     mutation.mutate({ next: nextVote(previous, pressed), previous });
   }
 
-  return { vote, isPending: mutation.isPending };
+  /** Double-tap (#109): only ever adds an upvote, never removes one. */
+  const upvote = () => {
+    if (post.myVote !== 1) vote(1);
+  };
+
+  return { vote, upvote, isPending: mutation.isPending };
 }

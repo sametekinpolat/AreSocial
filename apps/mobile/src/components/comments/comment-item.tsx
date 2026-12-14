@@ -5,6 +5,7 @@ import type { CommentData } from "@aresocial/shared/comments";
 import { handleLabel } from "@aresocial/shared/format";
 import { markdownToDoc } from "@aresocial/shared/rich-text/markdown";
 import { VoteControl } from "@/components/post/vote-control";
+import { DoubleTapUpvote } from "@/components/post/double-tap-upvote";
 import { RichText } from "@/components/rich-text/rich-text";
 import { UserName } from "@/components/user/user-name";
 import { Avatar, Button, Chip, MenuItem, RelativeTime, Sheet, Text } from "@/components/ui";
@@ -124,7 +125,7 @@ function CommentBody({ comment, collapsible, ctx }: { comment: CommentData; coll
   const { colors } = useTheme();
   const [menuOpen, setMenuOpen] = useState(false);
   const doc = useMemo(() => markdownToDoc(comment.body ?? ""), [comment.body]);
-  const { vote, isPending: isVoting } = useVoteComment(ctx.postId, comment);
+  const { vote, upvote, isPending: isVoting } = useVoteComment(ctx.postId, comment);
   const { toggle: toggleSave } = useSaveComment(ctx.postId, comment);
   const remove = useDeleteComment(ctx.postId);
   const signedIn = useSignedIn();
@@ -142,7 +143,10 @@ function CommentBody({ comment, collapsible, ctx }: { comment: CommentData; coll
 
   return (
     <View className="gap-1.5">
-      <RichText doc={doc} />
+      {/* Double-tap the text to upvote (#109); a single tap on it does nothing, so no wait. */}
+      <DoubleTapUpvote onUpvote={upvote} testID={`comment-${comment.id}`}>
+        <RichText doc={doc} />
+      </DoubleTapUpvote>
       <View className="-ml-2 flex-row items-center gap-1">
         <VoteControl score={comment.upvotes - comment.downvotes} myVote={comment.myVote} onVote={vote} disabled={isVoting} size="sm" />
         <Pressable

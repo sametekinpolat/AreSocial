@@ -32,5 +32,7 @@ export const RENAME_REQUIRED = { username: "E2E Explorer!", email: "explorer@e2e
 
 export const COMMUNITY = { name: "e2e_club", description: "Seeded community for e2e tests" };
 export const WELCOME_POST = { title: "Welcome to e2e_club", body: "Seeded post for e2e tests." };
+/** A post with one photo (#109). The photo's file isn't stored, only its row. */
+export const PHOTO_POST = { title: "A photo from e2e_club", body: "Seeded photo post.", alt: "Seeded whiteboard photo" };
 
 export const storageStatePath = (user: UserKey) => `playwright/.auth/${user}.json`;

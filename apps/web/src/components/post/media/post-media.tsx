@@ -7,6 +7,7 @@ import { Chip } from "@/components/ui/chip";
 import { IconBadge } from "@/components/ui/icon-badge";
 import { cn } from "@/lib/utils";
 import { PhotoLightbox, type PhotoViewerPost } from "@/components/post/media/photo-lightbox";
+import { useDoubleTapUpvote } from "@/components/post/double-tap-upvote";
 import type { LinkPreview, PostMedia, PostPhoto, PostVideo } from "@aresocial/shared/posts";
 
 /*
@@ -22,15 +23,18 @@ export function PostMediaView({
   media,
   className,
   viewer,
+  onUpvote,
 }: {
   media: PostMedia;
   className?: string;
   /** Post details for the full-screen photo viewer (author, votes, comments). */
   viewer?: PhotoViewerPost;
+  /** Double-clicking or double-tapping a photo upvotes the post (#109). Videos and links already act on the first click. */
+  onUpvote?: () => void;
 }) {
   switch (media.kind) {
     case "photos":
-      return <PhotoCarousel photos={media.photos} className={className} viewer={viewer} />;
+      return <PhotoCarousel photos={media.photos} className={className} viewer={viewer} onUpvote={onUpvote} />;
     case "video":
       return <PostVideoPlayer video={media.video} className={className} />;
     case "link":
@@ -44,16 +48,19 @@ export function PostMediaView({
  * Swipeable photo strip (scroll-snap). Arrows appear only when there is a
  * photo in that direction; a counter and dots show the position. The
  * current photo's caption sits under it. Clicking a photo opens it full
- * screen (PhotoLightbox).
+ * screen (PhotoLightbox). With `onUpvote`, a double-click or double-tap
+ * upvotes instead (#109), so a single click waits a moment for a second one.
  */
 export function PhotoCarousel({
   photos,
   className,
   viewer,
+  onUpvote,
 }: {
   photos: PostPhoto[];
   className?: string;
   viewer?: PhotoViewerPost;
+  onUpvote?: () => void;
 }) {
   const trackRef = useRef<HTMLDivElement>(null);
   const [index, setIndex] = useState(0);
@@ -99,16 +106,7 @@ export function PhotoCarousel({
               aria-label={`${i + 1} of ${count}`}
               className="relative size-full shrink-0 snap-center overflow-hidden"
             >
-              <button
-                type="button"
-                aria-label={`View photo ${i + 1} full screen`}
-                onClick={() => setFullScreenAt(i)}
-                className="group/photo absolute inset-0 z-[1] cursor-zoom-in focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-ring"
-              >
-                <span className="pointer-events-none absolute bottom-3 left-3 flex size-8 items-center justify-center rounded-full bg-overlay text-white opacity-0 backdrop-blur-md transition-opacity group-hover/photo:opacity-100 group-focus-visible/photo:opacity-100 [&_svg]:size-4">
-                  <Maximize2 aria-hidden />
-                </span>
-              </button>
+              <PhotoButton index={i} onOpen={() => setFullScreenAt(i)} onUpvote={onUpvote} />
               {/* Soft backdrop from the photo itself, so any aspect ratio fills the frame. */}
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={photo.url} alt="" aria-hidden className="absolute inset-0 size-full scale-110 object-cover opacity-40 blur-2xl" />
@@ -176,6 +174,25 @@ export function PhotoCarousel({
         />
       )}
     </div>
+  );
+}
+
+/** The photo's click target: opens it full screen, or upvotes on a double-click (#109). */
+function PhotoButton({ index, onOpen, onUpvote }: { index: number; onOpen: () => void; onUpvote?: () => void }) {
+  const { onTap, burst } = useDoubleTapUpvote({ onUpvote: onUpvote ?? (() => undefined), onSingleTap: onOpen });
+  return (
+    <button
+      type="button"
+      aria-label={`View photo ${index + 1} full screen`}
+      onClick={onUpvote ? onTap : onOpen}
+      // No double-tap zoom on phones, and no word selection on double-click.
+      className="group/photo absolute inset-0 z-[1] cursor-zoom-in touch-manipulation select-none focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-ring"
+    >
+      <span className="pointer-events-none absolute bottom-3 left-3 flex size-8 items-center justify-center rounded-full bg-overlay text-white opacity-0 backdrop-blur-md transition-opacity group-hover/photo:opacity-100 group-focus-visible/photo:opacity-100 [&_svg]:size-4">
+        <Maximize2 aria-hidden />
+      </span>
+      {burst}
+    </button>
   );
 }
 
