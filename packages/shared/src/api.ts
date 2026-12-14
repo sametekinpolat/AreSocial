@@ -69,7 +69,8 @@ export type MeResponse = {
 
 export type CommunityRule = { id: string; title: string; description: string | null; displayOrder: number };
 
-export type CommunityModerator = { userId: string; handle: string; image: string | null };
+/** `username` is `null` for accounts without one: then `handle` is a display name, not a link. */
+export type CommunityModerator = { userId: string; handle: string; username: string | null; image: string | null };
 
 export type CommunityEvent = {
   id: string;
@@ -131,6 +132,38 @@ export type UsernameAvailability =
 
 /** `POST /api/v1/me/password` and `/me/username`: what onboarding still needs. */
 export type OnboardingResponse = { onboarding: Onboarding };
+
+/* ── Communities and events ───────────────────────────────────────────── */
+
+/** One row of `GET /api/v1/communities`, with the viewer's membership. */
+export type CommunityListItem = {
+  id: string;
+  name: string;
+  description: string | null;
+  isNsfw: boolean;
+  memberCount: number;
+  postCount: number;
+  createdAt: string;
+  /** Always `false` for guests. */
+  isMember: boolean;
+  /** The owner can't leave, so show "Owner" instead of a Leave button. */
+  isOwner: boolean;
+};
+
+/** `GET /api/v1/communities`: the directory, newest first (the 60 the web shows). */
+export type CommunitiesResponse = { communities: CommunityListItem[] };
+
+/** `POST /api/v1/communities`: the new community's name, as stored. */
+export type CreateCommunityResponse = { name: string };
+
+/** `PUT /api/v1/communities/{name}/membership`. */
+export type MembershipResponse = { isMember: boolean; memberCount: number };
+
+/** `POST /api/v1/communities/{name}/events`: the event and its pinned announcement post. */
+export type CreateEventResponse = { eventId: string; postId: string };
+
+/** `PUT /api/v1/events/{id}/rsvp`. */
+export type RsvpResponse = { going: boolean; participantCount: number };
 
 /* ── Posting (#180) ───────────────────────────────────────────────────── */
 

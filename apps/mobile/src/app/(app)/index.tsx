@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Pressable, View } from "react-native";
 import { Link, router } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { LogOut, Palette, PenLine, Sparkles, X } from "lucide-react-native";
+import { LogOut, Palette, PenLine, Sparkles, UsersRound, X } from "lucide-react-native";
 import { PostList } from "@/components/post/post-list";
 import { Avatar, Button, InlineAlert, Sheet, Text } from "@/components/ui";
 import { useFeed } from "@/hooks/use-posts";
@@ -46,17 +46,18 @@ function DismissButton({ onPress }: { onPress: () => void }) {
   );
 }
 
-/** Brand on the left; "Log in" for guests or the account button on the right. */
+/** Brand on the left; Communities, then "Log in" for guests or the account button, on the right. */
 function FeedHeader() {
   const { status, user, signOut } = useSession();
   const [accountOpen, setAccountOpen] = useState(false);
   const handle = user?.username ? `u/${user.username}` : "Your account";
 
   return (
-    <View className="h-14 flex-row items-center justify-between px-4">
-      <Text accessibilityRole="header" className="font-display text-2xl text-tint-text tracking-tight">
+    <View className="h-14 flex-row items-center gap-3 px-4">
+      <Text accessibilityRole="header" className="flex-1 font-display text-2xl text-tint-text tracking-tight">
         aresocial
       </Text>
+      <CommunitiesButton />
       {status === "signed-in" ? (
         <>
           <Pressable accessibilityRole="button" accessibilityLabel="Account" onPress={() => setAccountOpen(true)} hitSlop={6}>
@@ -97,5 +98,21 @@ function FeedHeader() {
         </Button>
       )}
     </View>
+  );
+}
+
+/** Opens the community directory (#163). */
+function CommunitiesButton() {
+  const { colors } = useTheme();
+  return (
+    <Pressable
+      accessibilityRole="link"
+      accessibilityLabel="Communities"
+      onPress={() => router.push("/communities")}
+      hitSlop={6}
+      className="size-10 items-center justify-center rounded-chip bg-surface-2 active:opacity-70"
+    >
+      <UsersRound size={20} color={colors.fg} />
+    </Pressable>
   );
 }

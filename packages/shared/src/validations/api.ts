@@ -87,3 +87,19 @@ export const LinkPreviewParamsSchema = z.object({ id: z.uuid() });
 export const UsernameQuerySchema = z.object({
   username: z.string().trim().min(1, "Enter a username.").max(AUTH_LIMITS.usernameMax * 2, "That username is too long."),
 });
+
+/* ── Communities and events ───────────────────────────────────────────── */
+
+/** Body of `PUT /api/v1/communities/{name}/membership`: sets, never toggles. */
+export const MembershipBodySchema = z.object({ member: z.boolean({ error: "Send member: true or false." }) });
+
+/** Body of `POST /api/v1/communities/{name}/invites`. */
+export const InviteBodySchema = z.object({
+  username: z.string({ error: "Enter a username." }).trim().min(1, "Enter a username.").max(AUTH_LIMITS.usernameMax * 2, "That username is too long."),
+});
+
+/** `{id}` of `/api/v1/events/{id}`. */
+export const EventParamsSchema = z.object({ id: z.uuid() });
+
+/** Body of `PUT /api/v1/events/{id}/rsvp`: sets, never toggles. */
+export const RsvpBodySchema = z.object({ going: z.boolean({ error: "Send going: true or false." }) });

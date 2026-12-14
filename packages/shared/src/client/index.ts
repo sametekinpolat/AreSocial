@@ -1,7 +1,12 @@
 import type {
   ApiError,
   ApiErrorCode,
+  CommunitiesResponse,
   CommunityResponse,
+  CreateCommunityResponse,
+  CreateEventResponse,
+  MembershipResponse,
+  RsvpResponse,
   MeResponse,
   MessageResponse,
   MobileLoginResponse,
@@ -244,9 +249,30 @@ export function createApiClient(options: ApiClientOptions) {
         request<SaveResponse>(`/comments/${encodeURIComponent(id)}/save`, { method: "PUT", body: { saved }, auth: "required" }),
     },
     communities: {
+      /** The directory, with your membership (#163). */
+      list: () => request<CommunitiesResponse>("/communities"),
+      create: (input: { name: string; description?: string; isNsfw?: boolean }) =>
+        post<CreateCommunityResponse>("/communities", input, "required"),
       get: (name: string) => request<CommunityResponse>(`/communities/${encodeURIComponent(name)}`),
       posts: (name: string, sort: CommunityPostSort = "new", cursor?: string) =>
         request<Page<FeedPostData>>(`/communities/${encodeURIComponent(name)}/posts`, { query: { sort, cursor } }),
+      /** Joins (`true`) or leaves (`false`). Safe to retry. */
+      setMembership: (name: string, member: boolean) =>
+        request<MembershipResponse>(`/communities/${encodeURIComponent(name)}/membership`, {
+          method: "PUT",
+          body: { member },
+          auth: "required",
+        }),
+      invite: (name: string, username: string) =>
+        post<MessageResponse>(`/communities/${encodeURIComponent(name)}/invites`, { username }, "required"),
+      /** Schedules an event (moderators); times are ISO strings. */
+      createEvent: (name: string, input: { title: string; description?: string; startTime: string; endTime: string }) =>
+        post<CreateEventResponse>(`/communities/${encodeURIComponent(name)}/events`, input, "required"),
+    },
+    events: {
+      /** Sets whether you're going. Safe to retry. */
+      rsvp: (id: string, going: boolean) =>
+        request<RsvpResponse>(`/events/${encodeURIComponent(id)}/rsvp`, { method: "PUT", body: { going }, auth: "required" }),
     },
   };
 }

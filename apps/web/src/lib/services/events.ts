@@ -50,7 +50,7 @@ export async function createEvent(
     startTime: unknown;
     endTime: unknown;
   }
-): Promise<ServiceResult<{ eventId: string; communityName: string }>> {
+): Promise<ServiceResult<{ eventId: string; postId: string; communityName: string }>> {
   const validated = CreateEventSchema.safeParse(input);
   if (!validated.success) return invalid(validated.error, "Event could not be created.");
   const { communityId, communityName, title, description } = validated.data;
@@ -111,10 +111,10 @@ export async function createEvent(
         });
       }
 
-      return created;
+      return { id: created.id, postId: post.id };
     });
 
-    return ok("Event created and announcement post published.", { eventId: event.id, communityName });
+    return ok("Event created and announcement post published.", { eventId: event.id, postId: event.postId, communityName });
   });
 }
 
@@ -140,5 +140,30 @@ export async function toggleRsvp(
       await prisma.eventParticipant.create({ data: { eventId, userId } });
     }
     return ok(existing ? "RSVP removed." : "You're going!", { going: !existing, post: event.post });
+  });
+}
+
+/**
+ * Sets whether the user is going, for the API (#163). Unlike `toggleRsvp`
+ * a retry can't undo it. Ended events can't change either way.
+ */
+export async function setRsvp(
+  userId: string,
+  eventId: string,
+  going: boolean
+): Promise<ServiceResult<{ going: boolean; participantCount: number }>> {
+  const event = await prisma.event.findUnique({ where: { id: eventId }, select: { endTime: true } });
+  if (!event) return fail("NOT_FOUND", "This event doesn't exist.");
+  if (new Date() > event.endTime) return fail("CONFLICT", "This event has already ended.");
+
+  return guard("setRsvp", "Something went wrong.", async () => {
+    const key = { eventId_userId: { eventId, userId } };
+    if (going) {
+      await prisma.eventParticipant.upsert({ where: key, update: {}, create: { eventId, userId } });
+    } else {
+      await prisma.eventParticipant.deleteMany({ where: { eventId, userId } });
+    }
+    const participantCount = await prisma.eventParticipant.count({ where: { eventId } });
+    return ok(going ? "You're going!" : "RSVP removed.", { going, participantCount });
   });
 }
