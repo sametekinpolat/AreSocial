@@ -4,11 +4,12 @@ import { router } from "expo-router";
 import { CalendarDays, MessageCircle, Pin, Share2 } from "lucide-react-native";
 import { resolveCommunityColor } from "@aresocial/shared/design";
 import { formatCount, postPath } from "@aresocial/shared/format";
-import type { FeedPostData, PostCardData } from "@aresocial/shared/posts";
+import type { FeedPostData, PostCardData, PostEventInfo } from "@aresocial/shared/posts";
 import { PostBody } from "@/components/rich-text/rich-text";
 import { Avatar, Chip, RelativeTime, Text } from "@/components/ui";
 import { cx } from "@/lib/cx";
 import { siteUrl } from "@/lib/links";
+import { useRsvp } from "@/hooks/use-events";
 import { useVotePost } from "@/hooks/use-vote";
 import { CommunityTheme, useTheme } from "@/theme/theme-provider";
 import { EventTicket } from "./event-ticket";
@@ -38,8 +39,7 @@ type Context = "feed" | "community" | "detail";
 /**
  * A post, like the web's PostCard (#173), in the community's colour. In the
  * feed the meta row shows the community; in a community or on the post page
- * it shows the author. Votes, comments, RSVP and the options menu arrive with
- * their own issues, so their counts only show for now.
+ * it shows the author. Votes and RSVPs work here; comments open the post.
  */
 export const PostCard = memo(function PostCard({ post, context = "feed" }: { post: FeedPostData | PostCardData; context?: Context }) {
   const detail = context === "detail";
@@ -77,15 +77,28 @@ export const PostCard = memo(function PostCard({ post, context = "feed" }: { pos
           </View>
         )}
 
-        {post.event && (
-          <EventTicket startTime={post.event.startTime} endTime={post.event.endTime} participantCount={post.event.participantCount} />
-        )}
+        {post.event && <PostEvent event={post.event} />}
 
         <ActionBar post={post} />
       </Pressable>
     </CommunityTheme>
   );
 });
+
+/** The event ticket with a working RSVP (#163). */
+function PostEvent({ event }: { event: PostEventInfo }) {
+  const { toggle, isPending } = useRsvp(event);
+  return (
+    <EventTicket
+      startTime={event.startTime}
+      endTime={event.endTime}
+      participantCount={event.participantCount}
+      isParticipating={event.isParticipating}
+      onRsvp={toggle}
+      disabled={isPending}
+    />
+  );
+}
 
 function MetaRow({ post, context }: { post: FeedPostData | PostCardData; context: Context }) {
   const openCommunity = () => router.push({ pathname: "/communities/[name]", params: { name: post.communityName } });

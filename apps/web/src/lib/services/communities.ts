@@ -44,6 +44,7 @@ export async function listCommunities(viewerId: string | null) {
       name: c.name,
       description: c.description,
       isNsfw: c.isNsfw,
+      ownerId: c.ownerId,
       memberCount: c._count.members,
       postCount: c._count.posts,
       createdAt: c.createdAt.toISOString(),
@@ -140,6 +141,7 @@ export async function getCommunityOverview(name: string, viewerId: string | null
     moderators: moderators.map((m) => ({
       userId: m.userId,
       handle: m.user.username || m.user.name || "moderator",
+      username: m.user.username,
       image: m.user.image,
     })),
     viewer: {
@@ -268,6 +270,37 @@ export async function leaveCommunity(userId: string, communityId: string): Promi
       where: { userId_communityId: { userId, communityId } },
     });
     return ok("You have left the community.");
+  });
+}
+
+/**
+ * Joins or leaves, for the API (#163). Sets rather than toggles, so a retry
+ * is safe: joining twice or leaving when not a member just answers the
+ * current state. Same rule as `leaveCommunity`: the owner can't leave.
+ */
+export async function setMembership(
+  userId: string,
+  communityId: string,
+  member: boolean
+): Promise<ServiceResult<{ isMember: boolean; memberCount: number }>> {
+  const community = await prisma.community.findUnique({
+    where: { id: communityId },
+    select: { ownerId: true, isUserProfile: true },
+  });
+  if (!community || community.isUserProfile) return fail("NOT_FOUND", "This community doesn't exist.");
+  if (!member && community.ownerId === userId) {
+    return fail("CONFLICT", "You cannot leave a community you own. Transfer ownership or delete it first.");
+  }
+
+  return guard("setMembership", "Something went wrong. Please try again.", async () => {
+    const key = { userId_communityId: { userId, communityId } };
+    if (member) {
+      await prisma.communityMember.upsert({ where: key, update: {}, create: { userId, communityId } });
+    } else {
+      await prisma.communityMember.deleteMany({ where: { userId, communityId } });
+    }
+    const memberCount = await prisma.communityMember.count({ where: { communityId } });
+    return ok(member ? "You have joined the community." : "You have left the community.", { isMember: member, memberCount });
   });
 }
 

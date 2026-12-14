@@ -123,7 +123,13 @@ Paths are relative to `/api/v1`. Types are in `@aresocial/shared/api` unless not
 | `GET` | `/api/v1/media/uploads` | required | `?ids=a,b` (up to `MEDIA_LIMITS.photosMax`) | `UploadStatus[]` | One status check for every photo in the composer; poll until each is `ready` or `failed`. Other people's ids are left out |
 | `POST` | `/api/v1/link-previews` | required | body `url` | `LinkPreviewState` | http(s) links only. Shared per link and fetched in the background; poll `GET .../{id}` while `pending`. Posting never waits for it. Link preview rate limit as on the web |
 | `GET` | `/api/v1/link-previews/{id}` | required | `id`: preview UUID | `LinkPreviewState` | For polling |
+| `GET` | `/api/v1/communities` | optional | — | `CommunitiesResponse` | The directory: the 60 newest communities, with your `isMember` and `isOwner` (both `false` for guests). Not paginated yet, like the web |
+| `POST` | `/api/v1/communities` | required | body `name`, optional `description`, `isNsfw` (`CreateCommunitySchema`) | 201 `CreateCommunityResponse` | You become its owner, first member and moderator. `CONFLICT` if the name is taken |
 | `GET` | `/api/v1/communities/{name}` | optional | `name`: community name | `CommunityResponse` | Header, rules, moderators, next 5 upcoming events, your role |
+| `PUT` | `/api/v1/communities/{name}/membership` | required | body `member`: boolean (`MembershipBodySchema`) | `MembershipResponse` | Joins or leaves; sets rather than toggles, so a retry is safe. `CONFLICT` if the owner tries to leave |
+| `POST` | `/api/v1/communities/{name}/invites` | required | body `username` (`InviteBodySchema`) | 201 `MessageResponse` | Members only (`FORBIDDEN` otherwise). 404 if no such user; `CONFLICT` if they're a member or already invited. Notifies them |
+| `POST` | `/api/v1/communities/{name}/events` | required | body `title`, optional `description`, `startTime`, `endTime` as ISO times (`CreateEventSchema`) | 201 `CreateEventResponse` | Moderators who can manage posts only (`FORBIDDEN` otherwise). Publishes a pinned announcement post and notifies the members |
+| `PUT` | `/api/v1/events/{id}/rsvp` | required | body `going`: boolean (`RsvpBodySchema`) | `RsvpResponse` | Sets rather than toggles; safe to retry. `CONFLICT` once the event has ended |
 | `GET` | `/api/v1/communities/{name}/posts` | optional | `?sort=new\|top\|controversial` (default `new`), `?cursor=` | `Page<FeedPostData>` | The community's posts |
 
 ## Adding an endpoint
