@@ -213,6 +213,12 @@ export type ProfileComment = {
   communityName: string;
 };
 
+/** A comment in your Saved list (#108): a profile comment plus who wrote it. */
+export type SavedCommentItem = ProfileComment & {
+  authorHandle: string;
+  authorUsername: string | null;
+};
+
 /** A community in a profile's Communities tab. */
 export type ProfileCommunity = {
   id: string;

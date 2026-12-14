@@ -1,7 +1,7 @@
 import { memo, type ReactNode } from "react";
 import { Pressable, Share, View } from "react-native";
 import { router } from "expo-router";
-import { CalendarDays, MessageCircle, Pin, Share2 } from "lucide-react-native";
+import { Bookmark, BookmarkCheck, CalendarDays, MessageCircle, Pin, Share2 } from "lucide-react-native";
 import { resolveCommunityColor } from "@aresocial/shared/design";
 import { formatCount, handleLabel, postPath } from "@aresocial/shared/format";
 import type { FeedPostData, PostCardData, PostEventInfo } from "@aresocial/shared/posts";
@@ -12,6 +12,7 @@ import { cx } from "@/lib/cx";
 import type { VoteValue } from "@/lib/votes";
 import { siteUrl } from "@/lib/links";
 import { useRsvp } from "@/hooks/use-events";
+import { useSavePost } from "@/hooks/use-saved";
 import { useVotePost } from "@/hooks/use-vote";
 import { CommunityTheme, useTheme } from "@/theme/theme-provider";
 import { DoubleTapUpvote } from "./double-tap-upvote";
@@ -163,9 +164,10 @@ function MetaRow({ post, context }: { post: FeedPostData | PostCardData; context
   );
 }
 
-/** Score, comments and share, like the web's action bar. */
+/** Score, comments, save and share, like the web's action bar. */
 function ActionBar({ post, onVote, voting }: { post: PostCardData; onVote: (value: VoteValue) => void; voting: boolean }) {
   const { colors } = useTheme();
+  const save = useSavePost(post);
   return (
     <View className="-mx-1 flex-row items-center gap-2 pt-0.5">
       <VoteControl score={post.upvotes - post.downvotes} myVote={post.myVote} onVote={onVote} disabled={voting} />
@@ -179,9 +181,22 @@ function ActionBar({ post, onVote, voting }: { post: PostCardData; onVote: (valu
       </View>
       <Pressable
         accessibilityRole="button"
+        accessibilityLabel={post.isSaved ? "Unsave post" : "Save post"}
+        accessibilityState={{ selected: post.isSaved, disabled: save.isPending }}
+        onPress={save.toggle}
+        disabled={save.isPending}
+        className="ml-auto h-10 flex-row items-center gap-2 rounded-chip px-3 active:bg-surface-2"
+      >
+        {post.isSaved ? <BookmarkCheck size={18} color={colors["tint-text"]} /> : <Bookmark size={18} color={colors["fg-muted"]} />}
+        <Text className={cx("font-body-semibold text-sm", post.isSaved ? "text-tint-text" : "text-fg-muted")}>
+          {post.isSaved ? "Saved" : "Save"}
+        </Text>
+      </Pressable>
+      <Pressable
+        accessibilityRole="button"
         accessibilityLabel="Share"
         onPress={() => sharePost(post)}
-        className="ml-auto h-10 flex-row items-center gap-2 rounded-chip px-3 active:bg-surface-2"
+        className="h-10 flex-row items-center gap-2 rounded-chip px-3 active:bg-surface-2"
       >
         <Share2 size={18} color={colors["fg-muted"]} />
         <Text className="font-body-semibold text-sm text-fg-muted">Share</Text>

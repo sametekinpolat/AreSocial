@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { auth } from "@/auth";
 import { postPath } from "@/lib/utils";
 import { createPost, deletePost, updatePost, votePost } from "@/lib/services/posts";
+import { setPostSaved } from "@/lib/services/saved";
 import { toActionState, type ActionState } from "@/lib/services/result";
 
 export type CreatePostState = ActionState;
@@ -64,4 +65,14 @@ export async function votePostAction(postId: string, voteValue: 1 | -1): Promise
     revalidatePath(postPath(communityName, postId, title));
   }
   return toActionState(result);
+}
+
+/** Saves or unsaves a post (#108). Sets rather than toggles, so a retry is safe. */
+export async function savePostAction(postId: string, saved: boolean): Promise<PostActionResult & { saved?: boolean }> {
+  const session = await auth();
+  if (!session?.user?.id) return { error: "You must be logged in to save." };
+
+  const result = await setPostSaved(session.user.id, postId, saved);
+  if (result.ok) revalidatePath("/saved");
+  return result.ok ? { success: result.message, saved: result.data.saved } : { error: result.error };
 }

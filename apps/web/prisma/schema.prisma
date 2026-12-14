@@ -568,6 +568,8 @@ model SavedPost {
   post Post @relation(fields: [postId], references: [id], onDelete: Cascade)
 
   @@id([userId, postId])
+  /// The Saved list, newest first (#108).
+  @@index([userId, savedAt(sort: Desc)])
 }
 
 model SavedComment {
@@ -579,6 +581,8 @@ model SavedComment {
   comment Comment @relation(fields: [commentId], references: [id], onDelete: Cascade)
 
   @@id([userId, commentId])
+  /// The Saved list, newest first (#108).
+  @@index([userId, savedAt(sort: Desc)])
 }
 
 model Report {

@@ -1,0 +1,62 @@
+import type { ReactNode } from "react";
+import { Pressable, View } from "react-native";
+import { router } from "expo-router";
+import { ArrowBigUp } from "lucide-react-native";
+import type { ProfileComment } from "@aresocial/shared/api";
+import { resolveCommunityColor } from "@aresocial/shared/design";
+import { formatCount } from "@aresocial/shared/format";
+import { Avatar, RelativeTime, Text } from "@/components/ui";
+import { cx } from "@/lib/cx";
+import { useTheme } from "@/theme/theme-provider";
+
+/**
+ * A comment shown away from its thread, with the post it's on: a profile's
+ * Comments tab (#163) and the Saved list (#108). Tapping it opens the post.
+ * `author` adds who wrote it; `action` sits at the top right.
+ */
+export function CommentSummaryCard({
+  comment,
+  author,
+  action,
+}: {
+  comment: ProfileComment;
+  author?: string;
+  action?: ReactNode;
+}) {
+  const { colors } = useTheme();
+  const open = () => router.push({ pathname: "/posts/[id]", params: { id: comment.postId } });
+  return (
+    <Pressable
+      accessibilityRole="link"
+      accessibilityHint="Opens the post"
+      onPress={open}
+      className="gap-1.5 rounded-card border border-line bg-surface p-4 active:bg-surface-2"
+    >
+      <View className="flex-row items-center gap-2">
+        <Avatar name={comment.communityName} size="xs" shape="squircle" color={resolveCommunityColor(comment.communityName)} />
+        <Text numberOfLines={1} className="flex-shrink font-body-semibold text-xs text-fg-muted">
+          c/{comment.communityName}
+        </Text>
+        {author && (
+          <Text numberOfLines={1} className="flex-shrink font-body text-xs text-fg-subtle">
+            {author}
+          </Text>
+        )}
+        <RelativeTime date={comment.createdAt} className="font-body text-xs text-fg-subtle" />
+        {action && <View className="-my-2 -mr-2 ml-auto">{action}</View>}
+      </View>
+      <Text numberOfLines={2} className="font-body-semibold text-sm text-fg-muted">
+        on “{comment.postTitle}”
+      </Text>
+      <Text numberOfLines={4} className="font-body text-[15px] leading-6 text-fg">
+        {comment.body}
+      </Text>
+      <View className="flex-row items-center gap-0.5">
+        <ArrowBigUp size={16} color={comment.score < 0 ? colors.danger : colors["fg-muted"]} />
+        <Text className={cx("font-body-semibold text-xs", comment.score < 0 ? "text-danger" : "text-fg-muted")}>
+          {formatCount(comment.score)}
+        </Text>
+      </View>
+    </Pressable>
+  );
+}

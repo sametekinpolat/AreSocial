@@ -3,7 +3,7 @@
 import { startTransition, useMemo, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { useSession } from "next-auth/react";
-import { CalendarDays, Check, Ellipsis, Flag, MessageCircle, PenLine, Pin, Share2, X } from "lucide-react";
+import { Bookmark, BookmarkCheck, CalendarDays, Check, Ellipsis, Flag, MessageCircle, PenLine, Pin, Share2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Avatar } from "@/components/ui/avatar";
 import { Chip } from "@/components/ui/chip";
@@ -28,13 +28,14 @@ import { fromPlainText } from "@aresocial/shared/rich-text/plain-text";
 import { VoteControl, useOptimisticVote } from "@/components/post/vote-control";
 import { DoubleTapText } from "@/components/post/double-tap-upvote";
 import { EventTicket, announceRsvp } from "@/components/post/event-ticket";
-import { deletePostAction, updatePostAction, votePostAction } from "@/actions/posts";
+import { deletePostAction, savePostAction, updatePostAction, votePostAction } from "@/actions/posts";
 import { rsvpEventAction } from "@/actions/events";
-import { slugify } from "@/lib/utils";
+import { cn, slugify } from "@/lib/utils";
 import { formatCount } from "@/lib/format";
 import { UserLink } from "@/components/user/user-link";
 import { InlineAlert } from "@/components/ui/inline-alert";
 import { useShare } from "@/hooks/use-share";
+import { useOptimisticSave } from "@/hooks/use-optimistic-save";
 import { toast } from "@/components/ui/toast";
 
 import type { PostCardData } from "@aresocial/shared/posts";
@@ -86,6 +87,7 @@ export function PostCard({
   index = 0,
   onGuestAction,
   onDeleted,
+  onSavedChange,
   highlight,
 }: {
   post: PostCardData;
@@ -95,6 +97,8 @@ export function PostCard({
   onGuestAction?: () => void;
   /** Called after the author deletes the post. */
   onDeleted?: () => void;
+  /** Called after the viewer saves or unsaves the post (#108). */
+  onSavedChange?: (saved: boolean) => void;
   /** Search results (#124): matched words in the title, and the matching part of the body. */
   highlight?: { title: HighlightSegment[]; snippet: HighlightSegment[] | null };
 }) {
@@ -122,6 +126,16 @@ export function PostCard({
     downvotes: post.downvotes,
     myVote: post.myVote,
     send: (value) => votePostAction(post.id, value),
+  });
+
+  const {
+    saved,
+    toggle: toggleSave,
+    isPending: isSavingPost,
+  } = useOptimisticSave({
+    isSaved: post.isSaved,
+    send: (next) => savePostAction(post.id, next),
+    onChange: onSavedChange,
   });
 
   const postUrl = `/communities/${post.communityName}/comments/${post.id}/${slugify(post.title)}`;
@@ -159,6 +173,14 @@ export function PostCard({
       if (result.error) setEventState(prev);
       announceRsvp(result, prev.isParticipating);
     });
+  }
+
+  function handleSave() {
+    if (!isLoggedIn) {
+      onGuestAction?.();
+      return;
+    }
+    toggleSave();
   }
 
   const handleShare = () => share({ title: post.title, path: postUrl });
@@ -468,8 +490,21 @@ export function PostCard({
           </Link>
           <button
             type="button"
+            onClick={handleSave}
+            disabled={isSavingPost || (!isLoggedIn && !guestCanTrigger)}
+            aria-pressed={saved}
+            className={cn(
+              "ml-auto flex h-10 items-center gap-2 rounded-chip px-3 text-sm font-semibold transition-colors hover:bg-surface-2 disabled:opacity-60",
+              saved ? "text-tint-text" : "text-fg-muted hover:text-fg"
+            )}
+          >
+            {saved ? <BookmarkCheck className="size-[18px]" /> : <Bookmark className="size-[18px]" />}
+            <span className="sr-only sm:not-sr-only">{saved ? "Saved" : "Save"}</span>
+          </button>
+          <button
+            type="button"
             onClick={handleShare}
-            className="ml-auto flex h-10 items-center gap-2 rounded-chip px-3 text-sm font-semibold text-fg-muted transition-colors hover:bg-surface-2 hover:text-fg"
+            className="flex h-10 items-center gap-2 rounded-chip px-3 text-sm font-semibold text-fg-muted transition-colors hover:bg-surface-2 hover:text-fg"
           >
             {copied ? <Check className="size-[18px] text-success" /> : <Share2 className="size-[18px]" />}
             <span className="hidden sm:inline">{copied ? "Copied" : "Share"}</span>
