@@ -21,6 +21,37 @@ test.describe("posting and commenting", () => {
     await expect(page.getByRole("main").getByText("Written by the e2e suite.")).toBeVisible();
   });
 
+  test("asks before deleting a post, then leaves for the community (#180)", async ({ page }) => {
+    const title = `Doomed post ${Date.now()}`;
+
+    await page.goto(`/communities/${COMMUNITY.name}`);
+    await page.getByRole("button", { name: `Share something with c/${COMMUNITY.name}` }).click();
+    await page.getByRole("textbox", { name: "Post title" }).fill(title);
+    await page.getByRole("button", { name: "Post", exact: true }).click();
+    await page.getByRole("article").filter({ hasText: title }).getByRole("link", { name: title }).click();
+    await expect(page.getByRole("heading", { name: title, level: 1 })).toBeVisible();
+
+    const deletePost = async () => {
+      await page.getByRole("button", { name: "Post options" }).click();
+      await page.getByRole("menuitem", { name: "Delete post" }).click();
+    };
+    const confirm = page.getByRole("dialog", { name: "Delete post?" });
+
+    // Cancel keeps the post.
+    await deletePost();
+    await expect(confirm.getByText("This can't be undone.")).toBeVisible();
+    await confirm.getByRole("button", { name: "Cancel" }).click();
+    await expect(confirm).toBeHidden();
+    await expect(page.getByRole("heading", { name: title, level: 1 })).toBeVisible();
+
+    // Delete removes it and goes to the community.
+    await deletePost();
+    await confirm.getByRole("button", { name: "Delete", exact: true }).click();
+    await expect(page.getByText("Post deleted")).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`/communities/${COMMUNITY.name}`));
+    await expect(page.getByRole("article").filter({ hasText: title })).toHaveCount(0);
+  });
+
   test("keeps the body when Post is clicked before React has caught up with the editor (#141)", async ({ page }) => {
     const title = `Quick post ${Date.now()}`;
     const text = "Typed and posted straight away.";
