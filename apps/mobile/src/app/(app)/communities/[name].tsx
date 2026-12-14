@@ -25,6 +25,7 @@ import type { CommunityEvent, CommunityResponse } from "@aresocial/shared/api";
 import { resolveCommunityColor } from "@aresocial/shared/design";
 import { formatCount, formatMonthYear } from "@aresocial/shared/format";
 import type { CommunityPostSort } from "@aresocial/shared/validations/api";
+import { ComposePrompt } from "@/components/composer/compose-prompt";
 import { PostList } from "@/components/post/post-list";
 import {
   Avatar,
@@ -87,6 +88,7 @@ export default function CommunityScreen() {
                 <>
                   <SegmentedControl label="Sort posts" value={sort} onChange={setSort} options={SORTS} />
                   <JoinCallout data={community.data} />
+                  {community.data.viewer.isMember && <ComposePrompt community={community.data.community.name} />}
                 </>
               )}
             </View>

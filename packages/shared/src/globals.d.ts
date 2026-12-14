@@ -9,3 +9,13 @@ declare class URL {
   readonly protocol: string;
   readonly hostname: string;
 }
+
+/**
+ * `AbortSignal` and the timers are also built into every runtime the
+ * composer runs in (browsers, React Native). Only what it uses is declared.
+ */
+interface AbortSignal {
+  readonly aborted: boolean;
+  addEventListener(type: "abort", listener: () => void, options?: { once?: boolean }): void;
+}
+declare function setTimeout(handler: () => void, ms?: number): unknown;

@@ -22,6 +22,8 @@ export default function AppLayout() {
         }}
       >
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+        {/* The composer (#180) has its own Close · New post · Post bar. */}
+        <Stack.Screen name="compose" options={{ headerShown: false, presentation: "fullScreenModal", animation: "slide_from_bottom" }} />
       </Stack>
     </AppShell>
   );
