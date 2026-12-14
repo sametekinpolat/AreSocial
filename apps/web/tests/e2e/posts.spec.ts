@@ -1,5 +1,5 @@
 import { as, expect, test } from "./fixtures";
-import { COMMUNITY, WELCOME_POST } from "./data";
+import { COMMUNITY, PHOTO_POST, WELCOME_POST } from "./data";
 
 test.describe("posting and commenting", () => {
   test.use(as("member"));
@@ -129,5 +129,59 @@ test.describe("posting and commenting", () => {
 
     await card.getByRole("button", { name: "Upvote" }).click();
     await expect(card.getByRole("button", { name: "Upvote" })).toHaveAttribute("aria-pressed", "false");
+  });
+
+  test("double-clicking a photo upvotes once, and a second double-click leaves the vote (#109)", async ({ page }) => {
+    await page.goto(`/communities/${COMMUNITY.name}`);
+    const card = page.getByRole("article").filter({ hasText: PHOTO_POST.title });
+    const upvote = card.getByRole("button", { name: "Upvote" });
+    const photo = card.getByRole("button", { name: "View photo 1 full screen" });
+    await expect(upvote).toHaveAttribute("aria-pressed", "false");
+
+    await photo.dblclick();
+    await expect(upvote).toHaveAttribute("aria-pressed", "true");
+    // A double-click doesn't open the viewer.
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+
+    await photo.dblclick();
+    await expect(upvote).toHaveAttribute("aria-pressed", "true");
+    await page.reload();
+    await expect(card.getByRole("button", { name: "Upvote" })).toHaveAttribute("aria-pressed", "true");
+
+    // A single click still opens the photo full screen.
+    await card.getByRole("button", { name: "View photo 1 full screen" }).click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+  });
+
+  test.describe("on a touch screen", () => {
+    test.use({ hasTouch: true });
+
+    test("double-tapping a text post's text upvotes it once (#109)", async ({ page }) => {
+      const title = `Tap post ${Date.now()}`;
+      await page.goto(`/communities/${COMMUNITY.name}`);
+      await page.getByRole("button", { name: `Share something with c/${COMMUNITY.name}` }).click();
+      await page.getByRole("textbox", { name: "Post title" }).fill(title);
+      await page.getByRole("textbox", { name: "Post body" }).fill("Double-tap this text.");
+      await page.getByRole("button", { name: "Post", exact: true }).click();
+      await page.getByRole("article").filter({ hasText: title }).getByRole("link", { name: title }).click();
+      await expect(page.getByRole("heading", { name: title, level: 1 })).toBeVisible();
+
+      const upvote = page.getByRole("main").getByRole("button", { name: "Upvote" }).first();
+      const box = (await page.getByRole("main").getByText("Double-tap this text.").boundingBox())!;
+      const doubleTap = async () => {
+        await page.touchscreen.tap(box.x + 20, box.y + box.height / 2);
+        await page.touchscreen.tap(box.x + 20, box.y + box.height / 2);
+      };
+
+      // Authors start with their own upvote: take it back first.
+      await expect(upvote).toHaveAttribute("aria-pressed", "true");
+      await upvote.click();
+      await expect(upvote).toHaveAttribute("aria-pressed", "false");
+      await doubleTap();
+      await expect(upvote).toHaveAttribute("aria-pressed", "true");
+      await doubleTap();
+      await page.reload();
+      await expect(page.getByRole("main").getByRole("button", { name: "Upvote" }).first()).toHaveAttribute("aria-pressed", "true");
+    });
   });
 });

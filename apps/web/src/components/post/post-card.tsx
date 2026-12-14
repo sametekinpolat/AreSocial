@@ -25,6 +25,7 @@ import { ReportSheet } from "@/components/reports/report-sheet";
 import { EMPTY_DRAFT, draftProblem, editToFormData, postMediaToDraft, type PostDraft } from "@/lib/post-draft";
 import { fromPlainText } from "@aresocial/shared/rich-text/plain-text";
 import { VoteControl, useOptimisticVote } from "@/components/post/vote-control";
+import { DoubleTapText } from "@/components/post/double-tap-upvote";
 import { EventTicket, announceRsvp } from "@/components/post/event-ticket";
 import { deletePostAction, updatePostAction, votePostAction } from "@/actions/posts";
 import { rsvpEventAction } from "@/actions/events";
@@ -130,6 +131,11 @@ export function PostCard({
       return;
     }
     vote(value);
+  }
+
+  /** Double-tap (#109): only ever adds an upvote, never removes one. */
+  function handleUpvote() {
+    if (myVote !== 1) handleVote(1);
   }
 
   function handleRsvp() {
@@ -379,8 +385,15 @@ export function PostCard({
             <h1 className="font-display text-[1.6rem] font-bold leading-tight tracking-tight text-fg [text-wrap:balance] sm:text-3xl">
               {post.title}
             </h1>
-            {post.media && <PostMediaView media={post.media} viewer={photoViewer} />}
-            <PostBody post={post} className="text-[15px] leading-relaxed text-fg sm:text-base" />
+            {post.media && <PostMediaView media={post.media} viewer={photoViewer} onUpvote={handleUpvote} />}
+            {post.media ? (
+              <PostBody post={post} className="text-[15px] leading-relaxed text-fg sm:text-base" />
+            ) : (
+              // A text post's text: double-tap with a finger to upvote (#109).
+              <DoubleTapText onUpvote={handleUpvote}>
+                <PostBody post={post} className="text-[15px] leading-relaxed text-fg sm:text-base" />
+              </DoubleTapText>
+            )}
           </div>
         ) : (
           <div className="space-y-2.5">
@@ -389,7 +402,7 @@ export function PostCard({
                 {highlight ? <HighlightedText segments={highlight.title} /> : post.title}
               </h3>
             </Link>
-            {post.media && <PostMediaView media={post.media} viewer={photoViewer} />}
+            {post.media && <PostMediaView media={post.media} viewer={photoViewer} onUpvote={handleUpvote} />}
             {highlight?.snippet ? (
               <Link href={postUrl} className="block" tabIndex={-1}>
                 <p className="line-clamp-3 text-[15px] leading-relaxed text-fg-muted">

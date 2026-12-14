@@ -15,7 +15,7 @@ import { useTheme } from "@/theme/theme-provider";
  * the vibration motor directly, so it works even with touch feedback off
  * (Android's touch-feedback haptics did nothing on a test phone in Expo Go).
  */
-function tapFeedback() {
+export function tapFeedback() {
   void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
 }
 

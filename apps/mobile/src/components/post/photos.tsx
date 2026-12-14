@@ -9,6 +9,7 @@ import { Text } from "@/components/ui";
 import { cx } from "@/lib/cx";
 import { mediaUrl } from "@/lib/media";
 import { ThemeProvider, useTheme } from "@/theme/theme-provider";
+import { DoubleTapUpvote } from "./double-tap-upvote";
 import { ZoomableImage } from "./zoomable-image";
 
 /** `srcSet` ("url 480w, url 960w") as expo-image sources, so it picks the size that fits. */
@@ -26,9 +27,9 @@ const altOf = (photo: PostPhoto, i: number, count: number) => photo.alt || photo
 /**
  * Swipeable photos, like the web's carousel: a counter and dots show the
  * position, the current caption sits under it, and a tap opens the
- * full-screen viewer.
+ * full-screen viewer. A double-tap upvotes the post instead (#109).
  */
-export function PhotoCarousel({ photos }: { photos: PostPhoto[] }) {
+export function PhotoCarousel({ photos, onUpvote }: { photos: PostPhoto[]; onUpvote: () => void }) {
   const [width, setWidth] = useState(0);
   const [index, setIndex] = useState(0);
   const [viewerAt, setViewerAt] = useState<number | null>(null);
@@ -51,16 +52,19 @@ export function PhotoCarousel({ photos }: { photos: PostPhoto[] }) {
             keyExtractor={(p) => p.id}
             onMomentumScrollEnd={(e) => setIndex(Math.round(e.nativeEvent.contentOffset.x / width))}
             renderItem={({ item, index: i }) => (
-              <Pressable
+              <DoubleTapUpvote
+                accessible
                 accessibilityRole="imagebutton"
                 accessibilityLabel={`${altOf(item, i, count)}. Opens full screen`}
-                onPress={() => setViewerAt(i)}
+                onSingleTap={() => setViewerAt(i)}
+                onUpvote={onUpvote}
+                testID={`photo-${item.id}`}
                 style={{ width, height: "100%" }}
               >
                 {/* Soft backdrop from the photo itself, so any shape fills the frame. */}
                 <Image source={photoSources(item)} blurRadius={24} contentFit="cover" style={{ position: "absolute", inset: 0, opacity: 0.4 }} />
                 <Image source={photoSources(item)} contentFit="contain" transition={150} style={{ flex: 1 }} />
-              </Pressable>
+              </DoubleTapUpvote>
             )}
           />
         )}

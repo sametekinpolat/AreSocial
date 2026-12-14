@@ -114,7 +114,12 @@ export function useVoteComment(postId: string, comment: CommentData) {
       mutation.mutate({ next: nextVote(previous, pressed), previous });
     })();
 
-  return { vote, isPending: mutation.isPending };
+  /** Double-tap (#109): only ever adds an upvote, never removes one. */
+  const upvote = () => {
+    if (comment.myVote !== 1) vote(1);
+  };
+
+  return { vote, upvote, isPending: mutation.isPending };
 }
 
 /** Saving a comment: instant, with the web's toasts; rolled back on failure. */

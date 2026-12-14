@@ -1,4 +1,4 @@
-import { memo } from "react";
+import { memo, type ReactNode } from "react";
 import { Pressable, Share, View } from "react-native";
 import { router } from "expo-router";
 import { CalendarDays, MessageCircle, Pin, Share2 } from "lucide-react-native";
@@ -9,10 +9,12 @@ import { PostBody } from "@/components/rich-text/rich-text";
 import { UserName, openProfile } from "@/components/user/user-name";
 import { Avatar, Chip, RelativeTime, Text } from "@/components/ui";
 import { cx } from "@/lib/cx";
+import type { VoteValue } from "@/lib/votes";
 import { siteUrl } from "@/lib/links";
 import { useRsvp } from "@/hooks/use-events";
 import { useVotePost } from "@/hooks/use-vote";
 import { CommunityTheme, useTheme } from "@/theme/theme-provider";
+import { DoubleTapUpvote } from "./double-tap-upvote";
 import { EventTicket } from "./event-ticket";
 import { PostMediaView } from "./media";
 import { VoteControl } from "./vote-control";
@@ -41,10 +43,21 @@ type Context = "feed" | "community" | "detail";
  * A post, like the web's PostCard (#173), in the community's colour. In the
  * feed the meta row shows the community; in a community or on the post page
  * it shows the author. Votes and RSVPs work here; comments open the post.
+ * Double-tapping the photos, or a text post's text, upvotes it (#109).
  */
 export const PostCard = memo(function PostCard({ post, context = "feed" }: { post: FeedPostData | PostCardData; context?: Context }) {
   const detail = context === "detail";
   const open = detail ? undefined : () => router.push({ pathname: "/posts/[id]", params: { id: post.id } });
+  const { vote, upvote, isPending } = useVotePost(post);
+  // Only a text post's text: under photos or a link, the text isn't the post's face.
+  const textBody = (body: ReactNode) =>
+    post.media ? (
+      body
+    ) : (
+      <DoubleTapUpvote onUpvote={upvote} onSingleTap={open} testID={`post-text-${post.id}`}>
+        {body}
+      </DoubleTapUpvote>
+    );
 
   return (
     <CommunityTheme
@@ -65,22 +78,22 @@ export const PostCard = memo(function PostCard({ post, context = "feed" }: { pos
             <Text accessibilityRole="header" className="font-display text-[26px] leading-8 text-fg tracking-tight">
               {post.title}
             </Text>
-            {post.media && <PostMediaView media={post.media} />}
-            <PostBody content={post.content} body={post.body} />
+            {post.media && <PostMediaView media={post.media} onUpvote={upvote} />}
+            {textBody(<PostBody content={post.content} body={post.body} />)}
           </View>
         ) : (
           <View className="gap-2.5">
             <Text accessibilityRole="header" className="font-body-semibold text-[19px] leading-6 text-fg">
               {post.title}
             </Text>
-            {post.media && <PostMediaView media={post.media} />}
-            {showsBodyInCard(post) && <PostBody content={post.content} body={post.body} preview />}
+            {post.media && <PostMediaView media={post.media} onUpvote={upvote} />}
+            {showsBodyInCard(post) && textBody(<PostBody content={post.content} body={post.body} preview />)}
           </View>
         )}
 
         {post.event && <PostEvent event={post.event} />}
 
-        <ActionBar post={post} />
+        <ActionBar post={post} onVote={vote} voting={isPending} />
       </Pressable>
     </CommunityTheme>
   );
@@ -147,13 +160,12 @@ function MetaRow({ post, context }: { post: FeedPostData | PostCardData; context
   );
 }
 
-/** Score, comments and share, like the web's action bar. Voting arrives with its own issue. */
-function ActionBar({ post }: { post: PostCardData }) {
+/** Score, comments and share, like the web's action bar. */
+function ActionBar({ post, onVote, voting }: { post: PostCardData; onVote: (value: VoteValue) => void; voting: boolean }) {
   const { colors } = useTheme();
-  const { vote, isPending } = useVotePost(post);
   return (
     <View className="-mx-1 flex-row items-center gap-2 pt-0.5">
-      <VoteControl score={post.upvotes - post.downvotes} myVote={post.myVote} onVote={vote} disabled={isPending} />
+      <VoteControl score={post.upvotes - post.downvotes} myVote={post.myVote} onVote={onVote} disabled={voting} />
       <View
         accessible
         accessibilityLabel={`${post.commentCount} ${post.commentCount === 1 ? "comment" : "comments"}`}

@@ -30,6 +30,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { MarkdownContent } from "@/components/markdown-content";
 import { VoteControl, useOptimisticVote } from "@/components/post/vote-control";
+import { DoubleTapText } from "@/components/post/double-tap-upvote";
 import { CommentComposer } from "@/components/comments/comment-composer";
 import { useConfirm } from "@/hooks/use-confirm";
 import { useShare } from "@/hooks/use-share";
@@ -278,7 +279,10 @@ function CommentBody({ node, onCollapse }: { node: CommentNode; onCollapse?: () 
           </div>
         </form>
       ) : (
-        <MarkdownContent content={body} className="mt-0.5 text-[15px] text-fg" />
+        // Double-tap with a finger to upvote (#109); a mouse double-click still selects.
+        <DoubleTapText onUpvote={() => (!viewerId ? onGuestAction() : myVote !== 1 && vote(1))}>
+          <MarkdownContent content={body} className="mt-0.5 text-[15px] text-fg" />
+        </DoubleTapText>
       )}
 
       <ReportSheet
