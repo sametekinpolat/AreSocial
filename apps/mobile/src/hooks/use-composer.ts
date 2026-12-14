@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
+import type { Page } from "@aresocial/shared/api";
 import {
   isAbort,
   LINK_PREVIEW_DEBOUNCE_MS,
@@ -9,14 +10,14 @@ import {
   type PostPayload,
   type UploadState,
 } from "@aresocial/shared/composer";
-import type { LinkPreview } from "@aresocial/shared/posts";
+import type { FeedPostData, LinkPreview } from "@aresocial/shared/posts";
 import { api } from "@/lib/api";
 import { uploader, type PickedFile } from "@/lib/uploads";
 import { useSession } from "@/providers/session";
 import { myCommunitiesKey } from "./use-my-communities";
-import { postKeys } from "./use-posts";
+import { patchCachedPost, postKeys } from "./use-posts";
 
-/** The composer's server side (#180): where you can post, posting, uploads and link previews. */
+/** The composer's server side (#180): where you can post, posting, editing, deleting, uploads and link previews. */
 
 /** Every community you joined, for the picker: the sidebar's query, without its cap. */
 export function useJoinedCommunities() {
@@ -33,6 +34,29 @@ export function useSubmitPost() {
       queryClient.setQueryData(postKeys.post(post.id), post);
       void queryClient.invalidateQueries({ queryKey: postKeys.feed });
       void queryClient.invalidateQueries({ queryKey: ["posts", "community", post.communityName] });
+    },
+  });
+}
+
+/** Editing your own post: the saved post replaces every cached copy (feed, lists, its page). */
+export function useEditPost(id: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: PostPayload) => api.posts.edit(id, input),
+    onSuccess: (post) => patchCachedPost(queryClient, id, () => post),
+  });
+}
+
+/** Deleting your own post: it leaves every cached list at once, and its page's cache. */
+export function useDeletePost() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.posts.delete(id),
+    onSuccess: (_, id) => {
+      queryClient.setQueriesData<InfiniteData<Page<FeedPostData>>>({ queryKey: ["posts"] }, (data) =>
+        data ? { ...data, pages: data.pages.map((page) => ({ ...page, items: page.items.filter((p) => p.id !== id) })) } : data
+      );
+      queryClient.removeQueries({ queryKey: postKeys.post(id), exact: true });
     },
   });
 }

@@ -8,7 +8,7 @@ import { VoteControl } from "@/components/post/vote-control";
 import { DoubleTapUpvote } from "@/components/post/double-tap-upvote";
 import { RichText } from "@/components/rich-text/rich-text";
 import { UserName } from "@/components/user/user-name";
-import { Avatar, Button, Chip, RelativeTime, Sheet, Text } from "@/components/ui";
+import { Avatar, Button, Chip, MenuItem, RelativeTime, Sheet, Text } from "@/components/ui";
 import { useDeleteComment, useSaveComment, useSignedIn, useVoteComment } from "@/hooks/use-comments";
 import type { CommentRow } from "@/lib/comment-rows";
 import { cx } from "@/lib/cx";
@@ -186,25 +186,5 @@ function CommentBody({ comment, collapsible, ctx }: { comment: CommentData; coll
         </View>
       </Sheet>
     </View>
-  );
-}
-
-function MenuItem({
-  icon: Icon,
-  label,
-  onPress,
-  danger,
-}: {
-  icon: typeof Share2;
-  label: string;
-  onPress: () => void;
-  danger?: boolean;
-}) {
-  const { colors } = useTheme();
-  return (
-    <Pressable accessibilityRole="button" onPress={onPress} className="h-12 flex-row items-center gap-3 rounded-control px-2 active:bg-surface-2">
-      <Icon size={20} color={danger ? colors.danger : colors["fg-muted"]} />
-      <Text className={cx("font-body-semibold text-[15px]", danger ? "text-danger" : "text-fg")}>{label}</Text>
-    </Pressable>
   );
 }

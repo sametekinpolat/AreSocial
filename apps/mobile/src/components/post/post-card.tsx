@@ -17,6 +17,7 @@ import { CommunityTheme, useTheme } from "@/theme/theme-provider";
 import { DoubleTapUpvote } from "./double-tap-upvote";
 import { EventTicket } from "./event-ticket";
 import { PostMediaView } from "./media";
+import { PostOptions } from "./post-options";
 import { VoteControl } from "./vote-control";
 
 /**
@@ -155,6 +156,8 @@ function MetaRow({ post, context }: { post: FeedPostData | PostCardData; context
       <View className="flex-row items-center gap-1.5">
         {post.isPinned && <Chip label="Pinned" tone="tint" icon={Pin} />}
         {post.event && <Chip label="Event" tone="event" icon={CalendarDays} />}
+        {/* On its own page, a deleted post leaves the screen. */}
+        <PostOptions post={post} onDeleted={context === "detail" ? () => router.back() : undefined} />
       </View>
     </View>
   );

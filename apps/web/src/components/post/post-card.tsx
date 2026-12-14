@@ -19,6 +19,7 @@ import { CommunityAvatar } from "@/components/community/community-avatar";
 import { CommunityTheme } from "@/components/community/community-theme";
 import { MarkdownContent } from "@/components/markdown-content";
 import { RichTextContent } from "@/components/rich-text/rich-text-content";
+import { ConfirmSheet } from "@/components/confirm-sheet";
 import { PostEditor, type PostEditorHandle } from "@/components/post/editor/post-editor";
 import { PostMediaView } from "@/components/post/media/post-media";
 import { ReportSheet } from "@/components/reports/report-sheet";
@@ -104,6 +105,7 @@ export function PostCard({
   const [isRsvping, startRsvpTransition] = useTransition();
   const [eventState, setEventState] = useState(post.event);
   const [isEditing, setIsEditing] = useState(false);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [isReporting, setIsReporting] = useState(false);
@@ -197,9 +199,12 @@ export function PostCard({
       const result = await deletePostAction(formData);
       setIsDeleting(false);
       if (result.error) {
+        // Close the sheet so the card's error shows.
+        setConfirmingDelete(false);
         setActionError(result.error);
         return;
       }
+      setConfirmingDelete(false);
       toast.success("Post deleted");
       onDeleted?.();
     });
@@ -334,11 +339,24 @@ export function PostCard({
                   <PenLine /> Edit post
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
-                <DropdownMenuItem variant="destructive" onClick={handleDelete} disabled={isDeleting}>
-                  <X /> {isDeleting ? "Deleting…" : "Delete post"}
+                <DropdownMenuItem variant="destructive" onClick={() => setConfirmingDelete(true)} disabled={isDeleting}>
+                  <X /> Delete post
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
+          )}
+          {isOwner && (
+            // The same words as the app's confirmation (#180).
+            <ConfirmSheet
+              open={confirmingDelete}
+              onOpenChange={setConfirmingDelete}
+              title="Delete post?"
+              description="This can't be undone."
+              confirmLabel="Delete"
+              pendingLabel="Deleting…"
+              pending={isDeleting}
+              onConfirm={handleDelete}
+            />
           )}
         </div>
 
