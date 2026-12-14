@@ -103,3 +103,12 @@ export const EventParamsSchema = z.object({ id: z.uuid() });
 
 /** Body of `PUT /api/v1/events/{id}/rsvp`: sets, never toggles. */
 export const RsvpBodySchema = z.object({ going: z.boolean({ error: "Send going: true or false." }) });
+
+/**
+ * `{username}` of `/api/v1/users/{username}` (#163). Loose on purpose: older
+ * accounts may hold names that break today's rules (#140) and must still
+ * open. Anything that matches no one is a 404.
+ */
+export const UserParamsSchema = z.object({
+  username: z.string().trim().min(1).max(AUTH_LIMITS.usernameMax * 2),
+});

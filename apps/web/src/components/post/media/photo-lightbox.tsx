@@ -10,6 +10,7 @@ import { Chip } from "@/components/ui/chip";
 import { RelativeTime } from "@/components/ui/relative-time";
 import { VoteControl, type VoteValue } from "@/components/post/vote-control";
 import { formatCount } from "@/lib/format";
+import { UserLink } from "@/components/user/user-link";
 import { cn } from "@/lib/utils";
 import type { PostPhoto } from "@aresocial/shared/posts";
 
@@ -20,6 +21,7 @@ import type { PostPhoto } from "@aresocial/shared/posts";
 export type PhotoViewerPost = {
   title: string;
   authorHandle: string;
+  authorUsername: string | null;
   communityName: string;
   createdAt: string | Date;
   score: number;
@@ -144,13 +146,16 @@ export function PhotoLightbox({
           >
             {post && (
               <div className={cn("flex min-w-0 items-center gap-2.5", chrome && "pointer-events-auto")}>
-                <Link href={`/u/${post.authorHandle}`} onClick={close} className="shrink-0">
+                <UserLink username={post.authorUsername} label={post.authorHandle} onClick={close} className="shrink-0">
                   <Avatar name={post.authorHandle} size="md" />
-                </Link>
+                </UserLink>
                 <div className="min-w-0 leading-tight">
-                  <Link href={`/u/${post.authorHandle}`} onClick={close} className="block truncate text-sm font-bold hover:underline">
-                    u/{post.authorHandle}
-                  </Link>
+                  <UserLink
+                    username={post.authorUsername}
+                    label={post.authorHandle}
+                    onClick={close}
+                    className="block truncate text-sm font-bold hover:underline"
+                  />
                   <p className="truncate text-xs text-fg-muted">
                     <Link href={`/communities/${post.communityName}`} onClick={close} className="hover:text-fg">
                       c/{post.communityName}

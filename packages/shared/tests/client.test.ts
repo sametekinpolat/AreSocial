@@ -128,6 +128,22 @@ describe("createApiClient", () => {
     await expect(api.me.get()).rejects.toMatchObject({ code: "UNAUTHORIZED" });
   });
 
+  it("reads profiles as a guest and updates your own with PATCH (#163)", async () => {
+    const { fetch, calls } = server({
+      "GET /users/ada/comments": () => ({ status: 200, body: { items: [], nextCursor: null } }),
+      "PATCH /me/profile": () => ({ status: 200, body: { user: { id: "u1", username: "ada", name: "Ada" } } }),
+    });
+    const guest = client(memoryStore(), fetch).api;
+    await guest.users.comments("ada", "c_1");
+    expect(calls[0].auth).toBeUndefined();
+    expect(vi.mocked(fetch).mock.calls[0][0]).toBe("https://api.test/api/v1/users/ada/comments?cursor=c_1");
+    await expect(guest.me.updateProfile({ name: "Ada" })).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+
+    const { api } = client(memoryStore(tokens(1)), fetch);
+    await expect(api.me.updateProfile({ name: "Ada" })).resolves.toEqual({ user: { id: "u1", username: "ada", name: "Ada" } });
+    expect(calls.at(-1)).toMatchObject({ body: { name: "Ada" } });
+  });
+
   it("sets a post vote with PUT and the access token", async () => {
     const store = memoryStore(tokens(1));
     const { fetch, calls } = server({

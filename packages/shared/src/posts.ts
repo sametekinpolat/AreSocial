@@ -59,7 +59,10 @@ export type PostCardData = {
   myVote: 1 | -1 | null;
   commentCount: number;
   communityName: string;
+  /** How to show the author: username, display name or generated nickname (#168). */
   authorHandle: string;
+  /** The author's username, for "u/" and the profile link; `null` if they have none yet (#168). */
+  authorUsername: string | null;
   authorId: string;
   isPinned?: boolean;
   flair?: { name: string; colorHex: string | null } | null;

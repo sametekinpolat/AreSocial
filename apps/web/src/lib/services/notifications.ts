@@ -14,6 +14,8 @@ export type SerializedNotification = {
   isRead: boolean;
   createdAt: string;
   actorHandle: string | null;
+  /** For "u/"; `null` when the actor has no username (#183). */
+  actorUsername: string | null;
   postId: string | null;
   postTitle: string | null;
   communityName: string | null;
@@ -76,6 +78,7 @@ export async function listNotifications(userId: string): Promise<SerializedNotif
       isRead: n.isRead,
       createdAt: n.createdAt.toISOString(),
       actorHandle: n.actor ? displayName(n.actor, "someone") : null,
+      actorUsername: n.actor?.username ?? null,
       postId,
       postTitle,
       communityName,

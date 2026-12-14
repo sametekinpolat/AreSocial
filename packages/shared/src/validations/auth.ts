@@ -64,6 +64,13 @@ export const RESERVED_USERNAMES: ReadonlySet<string> = new Set([
   "settings",
 ]);
 
+/**
+ * Names shaped like the placeholder shown for accounts without a username
+ * (`user_` + 6 hex characters, see `placeholderName`), so no one can pass
+ * for such an account.
+ */
+export const PLACEHOLDER_USERNAME = /^user_[0-9a-f]{6}$/;
+
 /** How a username is stored and compared: trimmed and lowercase. */
 export const normalizeUsername = (value: string) => value.trim().toLowerCase();
 
@@ -81,7 +88,9 @@ export const usernameSchema = z
       .min(AUTH_LIMITS.usernameMin, { message: `Username must be at least ${AUTH_LIMITS.usernameMin} characters long` })
       .max(AUTH_LIMITS.usernameMax, { message: `Username cannot exceed ${AUTH_LIMITS.usernameMax} characters` })
       .regex(AUTH_LIMITS.usernamePattern, { message: "Use only letters, numbers and underscores" })
-      .refine((name) => !RESERVED_USERNAMES.has(name), { message: "That username is reserved" }),
+      .refine((name) => !RESERVED_USERNAMES.has(name) && !PLACEHOLDER_USERNAME.test(name), {
+        message: "That username is reserved",
+      }),
   );
 
 export const LoginSchema = z.object({

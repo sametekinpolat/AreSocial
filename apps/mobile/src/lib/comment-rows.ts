@@ -1,4 +1,5 @@
 import type { CommentNode } from "@aresocial/shared/comments";
+import { handleLabel } from "@aresocial/shared/format";
 
 /** Reply levels that indent on a phone, like the web's MAX_INDENT.phone. */
 export const MAX_INDENT = 2;
@@ -28,7 +29,7 @@ export function commentRows(roots: CommentNode[], collapsed: ReadonlySet<string>
       const collapsible = node.replies.length > 0 && !flatten;
       rows.push({ node, depth, lines, replyingTo, collapsible });
       if (!node.replies.length || (collapsible && collapsed.has(node.id))) continue;
-      if (flatten) walk(node.replies, depth, lines, node.authorHandle);
+      if (flatten) walk(node.replies, depth, lines, handleLabel(node.authorHandle, node.authorUsername));
       else walk(node.replies, depth + 1, [...lines, node.id]);
     }
   };

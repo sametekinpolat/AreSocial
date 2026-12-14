@@ -15,7 +15,7 @@ import { SectionCard } from "@/components/ui/section-card";
 import { toast } from "@/components/ui/toast";
 import { useBlock } from "@/hooks/use-block";
 import { requestDataExportAction } from "@/actions/settings";
-import { formatShortDate } from "@/lib/format";
+import { formatShortDate, handleLabel } from "@/lib/format";
 import type { BlockedUser } from "@/lib/services/blocks";
 import type { DataExportState } from "@/lib/services/data-export";
 
@@ -161,7 +161,7 @@ function BlockedUsersCard({ blocked }: { blocked: BlockedUser[] }) {
 
 function BlockedRow({ user }: { user: BlockedUser }) {
   const { unblock, isPending } = useBlock(user.id, user.handle);
-  const handle = `u/${user.handle}`;
+  const handle = handleLabel(user.handle, user.username);
 
   return (
     <Item

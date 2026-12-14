@@ -30,6 +30,7 @@ import { deletePostAction, updatePostAction, votePostAction } from "@/actions/po
 import { rsvpEventAction } from "@/actions/events";
 import { slugify } from "@/lib/utils";
 import { formatCount } from "@/lib/format";
+import { UserLink } from "@/components/user/user-link";
 import { InlineAlert } from "@/components/ui/inline-alert";
 import { useShare } from "@/hooks/use-share";
 import { toast } from "@/components/ui/toast";
@@ -204,6 +205,7 @@ export function PostCard({
   const photoViewer = {
     title: post.title,
     authorHandle: post.authorHandle,
+    authorUsername: post.authorUsername,
     communityName: post.communityName,
     createdAt: post.createdAt,
     score,
@@ -244,9 +246,7 @@ export function PostCard({
                   c/{post.communityName}
                 </Link>
                 <p className="truncate text-xs text-fg-muted">
-                  <Link href={`/u/${post.authorHandle}`} className="hover:text-fg">
-                    u/{post.authorHandle}
-                  </Link>
+                  <UserLink username={post.authorUsername} label={post.authorHandle} className="hover:text-fg" />
                   <span className="mx-1.5 text-fg-subtle">•</span>
                   <RelativeTime date={post.createdAt} />
                 </p>
@@ -254,16 +254,15 @@ export function PostCard({
             </>
           ) : (
             <>
-              <Link href={`/u/${post.authorHandle}`} className="shrink-0">
+              <UserLink username={post.authorUsername} label={post.authorHandle} className="shrink-0">
                 <Avatar name={post.authorHandle} size="md" />
-              </Link>
+              </UserLink>
               <div className="min-w-0 flex-1 leading-tight">
-                <Link
-                  href={`/u/${post.authorHandle}`}
+                <UserLink
+                  username={post.authorUsername}
+                  label={post.authorHandle}
                   className="block truncate text-sm font-bold hover:text-tint-text"
-                >
-                  u/{post.authorHandle}
-                </Link>
+                />
                 <p className="truncate text-xs text-fg-muted">
                   <RelativeTime date={post.createdAt} suffix />
                 </p>

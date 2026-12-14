@@ -2,9 +2,11 @@ import { memo, useMemo, useState } from "react";
 import { Alert, Pressable, Share, View } from "react-native";
 import { Bookmark, BookmarkCheck, EyeOff, Minus, MoreHorizontal, PenLine, Pin, Plus, Reply, Share2, Trash2 } from "lucide-react-native";
 import type { CommentData } from "@aresocial/shared/comments";
+import { handleLabel } from "@aresocial/shared/format";
 import { markdownToDoc } from "@aresocial/shared/rich-text/markdown";
 import { VoteControl } from "@/components/post/vote-control";
 import { RichText } from "@/components/rich-text/rich-text";
+import { UserName } from "@/components/user/user-name";
 import { Avatar, Button, Chip, RelativeTime, Sheet, Text } from "@/components/ui";
 import { useDeleteComment, useSaveComment, useSignedIn, useVoteComment } from "@/hooks/use-comments";
 import type { CommentRow } from "@/lib/comment-rows";
@@ -86,14 +88,14 @@ export const CommentItem = memo(function CommentItem({ row, ctx }: { row: Commen
               <Text className="font-body-semibold text-sm text-fg-subtle">Comment from someone you blocked</Text>
             ) : (
               <>
-                <Text className="font-body-bold text-sm text-fg">u/{node.authorHandle}</Text>
+                <UserName username={node.authorUsername} label={node.authorHandle} className="font-body-bold text-sm text-fg" />
                 {node.authorId === ctx.postAuthorId && <Chip label="OP" tone="tint" />}
                 {node.authorId === ctx.viewerId && node.authorId !== ctx.postAuthorId && <Chip label="You" />}
                 {node.isPinned && <Chip label="Pinned" tone="tint" icon={Pin} />}
               </>
             )}
             <RelativeTime date={node.createdAt} className="text-xs text-fg-subtle" />
-            {replyingTo && <Text className="text-xs text-fg-subtle">· replying to u/{replyingTo}</Text>}
+            {replyingTo && <Text className="text-xs text-fg-subtle">· replying to {replyingTo}</Text>}
             {hidden && (
               <Button size="sm" variant="ghost" onPress={() => setRevealed(true)} accessibilityHint="Shows the comment">
                 Show
@@ -145,7 +147,7 @@ function CommentBody({ comment, collapsible, ctx }: { comment: CommentData; coll
         <VoteControl score={comment.upvotes - comment.downvotes} myVote={comment.myVote} onVote={vote} disabled={isVoting} size="sm" />
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={`Reply to u/${comment.authorHandle}`}
+          accessibilityLabel={`Reply to ${handleLabel(comment.authorHandle, comment.authorUsername)}`}
           onPress={signedIn(() => ctx.onReply(comment))}
           className="h-8 flex-row items-center gap-1.5 rounded-chip px-2.5 active:bg-surface-2"
         >
