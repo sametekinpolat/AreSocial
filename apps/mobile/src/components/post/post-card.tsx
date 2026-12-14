@@ -1,4 +1,4 @@
-import { memo, type ReactNode } from "react";
+import { memo } from "react";
 import { Pressable, Share, View } from "react-native";
 import { router } from "expo-router";
 import { Bookmark, BookmarkCheck, CalendarDays, MessageCircle, Pin, Share2 } from "lucide-react-native";
@@ -15,7 +15,7 @@ import { useRsvp } from "@/hooks/use-events";
 import { useSavePost } from "@/hooks/use-saved";
 import { useVotePost } from "@/hooks/use-vote";
 import { CommunityTheme, useTheme } from "@/theme/theme-provider";
-import { DoubleTapUpvote } from "./double-tap-upvote";
+import { useDoubleTapPress } from "./double-tap-upvote";
 import { EventTicket } from "./event-ticket";
 import { PostMediaView } from "./media";
 import { PostOptions } from "./post-options";
@@ -45,21 +45,14 @@ type Context = "feed" | "community" | "detail";
  * A post, like the web's PostCard (#173), in the community's colour. In the
  * feed the meta row shows the community; in a community or on the post page
  * it shows the author. Votes and RSVPs work here; comments open the post.
- * Double-tapping the photos, or a text post's text, upvotes it (#109).
+ * Double-tapping anywhere on it upvotes it, except on its buttons, names
+ * and links (#109); photos handle their own double-tap.
  */
 export const PostCard = memo(function PostCard({ post, context = "feed" }: { post: FeedPostData | PostCardData; context?: Context }) {
   const detail = context === "detail";
   const open = detail ? undefined : () => router.push({ pathname: "/posts/[id]", params: { id: post.id } });
   const { vote, upvote, isPending } = useVotePost(post);
-  // Only a text post's text: under photos or a link, the text isn't the post's face.
-  const textBody = (body: ReactNode) =>
-    post.media ? (
-      body
-    ) : (
-      <DoubleTapUpvote onUpvote={upvote} onSingleTap={open} testID={`post-text-${post.id}`}>
-        {body}
-      </DoubleTapUpvote>
-    );
+  const doubleTap = useDoubleTapPress({ onDouble: upvote, onSingle: open });
 
   return (
     <CommunityTheme
@@ -68,7 +61,15 @@ export const PostCard = memo(function PostCard({ post, context = "feed" }: { pos
     >
       {/* community colour edge */}
       <View className="absolute inset-y-0 left-0 w-1 bg-tint opacity-80" />
-      <Pressable onPress={open} disabled={detail} className="gap-3 p-4 pl-5" accessibilityHint={detail ? undefined : "Opens the post"}>
+      <Pressable
+        ref={doubleTap.ref}
+        onPressIn={doubleTap.onPressIn}
+        onPress={doubleTap.onPress}
+        // On its own page the card isn't a button for screen readers: it only takes double-taps.
+        accessible={!detail}
+        className="gap-3 p-4 pl-5"
+        accessibilityHint={detail ? undefined : "Opens the post"}
+      >
         <MetaRow post={post} context={context} />
 
         {post.flair && (
@@ -81,7 +82,7 @@ export const PostCard = memo(function PostCard({ post, context = "feed" }: { pos
               {post.title}
             </Text>
             {post.media && <PostMediaView media={post.media} onUpvote={upvote} />}
-            {textBody(<PostBody content={post.content} body={post.body} />)}
+            <PostBody content={post.content} body={post.body} />
           </View>
         ) : (
           <View className="gap-2.5">
@@ -89,13 +90,14 @@ export const PostCard = memo(function PostCard({ post, context = "feed" }: { pos
               {post.title}
             </Text>
             {post.media && <PostMediaView media={post.media} onUpvote={upvote} />}
-            {showsBodyInCard(post) && textBody(<PostBody content={post.content} body={post.body} preview />)}
+            {showsBodyInCard(post) && <PostBody content={post.content} body={post.body} preview />}
           </View>
         )}
 
         {post.event && <PostEvent event={post.event} />}
 
         <ActionBar post={post} onVote={vote} voting={isPending} />
+        {doubleTap.burst}
       </Pressable>
     </CommunityTheme>
   );

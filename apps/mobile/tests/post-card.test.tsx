@@ -1,5 +1,5 @@
 import { Share } from "react-native";
-import { fireEvent, render, screen } from "@testing-library/react-native";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import { router } from "expo-router";
 import { PostCard } from "@/components/post/post-card";
 import { makePost } from "./fixtures";
@@ -27,7 +27,8 @@ describe("PostCard", () => {
   it("opens the post, or the community from its name", async () => {
     await wrap(<PostCard post={makePost()} />);
     await fireEvent.press(screen.getByText("Study group tonight"));
-    expect(router.push).toHaveBeenCalledWith({ pathname: "/posts/[id]", params: { id: makePost().id } });
+    // It waits a moment for a possible double-tap (#109).
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith({ pathname: "/posts/[id]", params: { id: makePost().id } }));
     await fireEvent.press(screen.getByText("c/cs_students"));
     expect(router.push).toHaveBeenCalledWith({ pathname: "/communities/[name]", params: { name: "cs_students" } });
   });
