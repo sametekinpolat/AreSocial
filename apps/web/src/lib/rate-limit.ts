@@ -1,4 +1,4 @@
-import { RateLimiterRedis } from 'rate-limiter-flexible';
+import { RateLimiterAbstract, RateLimiterMemory, RateLimiterRedis, RateLimiterRes } from 'rate-limiter-flexible';
 import Redis, { RedisOptions } from 'ioredis';
 
 function buildRedisOptions(): RedisOptions {
@@ -42,18 +42,36 @@ function buildRedisOptions(): RedisOptions {
 
 const redisClient = new Redis(buildRedisOptions());
 let redisReady = false;
-let loggedRedisUnavailable = false;
+/** When Redis was last found unreachable; null while it works. */
+let redisDownSince: number | null = null;
+/** While Redis is down, wait for it at most this often, not on every request. */
+const REDIS_RETRY_MS = 5_000;
+let lastRedisAttempt = 0;
 
 function getErrorMessage(reason: unknown) {
   if (reason instanceof Error) return reason.message;
   return String(reason);
 }
 
-function logRedisUnavailableOnce(reason?: unknown) {
-  if (!loggedRedisUnavailable) {
+/**
+ * Redis is unreachable: every limit falls back to a per-process memory
+ * limiter (#199), so brute-force protection stays on, but each server
+ * process now counts on its own. Logged as an error once per outage so
+ * monitoring that watches error logs picks it up.
+ */
+function markRedisDown(reason?: unknown) {
+  if (redisDownSince === null) {
+    redisDownSince = Date.now();
     const suffix = reason ? ` Reason: ${getErrorMessage(reason)}` : '';
-    console.warn(`WARNING: Rate limiting skipped because local Redis is offline or unreachable.${suffix}`);
-    loggedRedisUnavailable = true;
+    console.error(`ERROR: Redis is unreachable; rate limits fall back to per-process memory limits.${suffix}`);
+  }
+}
+
+function markRedisUp() {
+  if (redisDownSince !== null) {
+    const seconds = Math.round((Date.now() - redisDownSince) / 1000);
+    console.info(`Redis is reachable again after ${seconds}s; rate limits use Redis.`);
+    redisDownSince = null;
   }
 }
 
@@ -63,7 +81,7 @@ redisClient.on('error', () => {
 
 redisClient.on('ready', () => {
   redisReady = true;
-  loggedRedisUnavailable = false;
+  markRedisUp();
 });
 
 redisClient.on('close', () => {
@@ -72,6 +90,8 @@ redisClient.on('close', () => {
 
 async function ensureRedisReady() {
   if (redisReady) return true;
+  if (redisDownSince !== null && Date.now() - lastRedisAttempt < REDIS_RETRY_MS) return false;
+  lastRedisAttempt = Date.now();
 
   try {
     if (redisClient.status === 'wait') {
@@ -109,17 +129,54 @@ async function ensureRedisReady() {
 
     await redisClient.ping();
     redisReady = true;
-    loggedRedisUnavailable = false;
+    markRedisUp();
     return true;
   } catch (error) {
-    logRedisUnavailableOnce(error);
+    markRedisDown(error);
     return false;
   }
 }
 
+/**
+ * A Redis limiter with an in-memory twin of the same size. The twin answers
+ * when Redis can't, so limits never switch off (#199). rate-limiter-flexible
+ * also uses it by itself when a Redis call fails midway.
+ */
+function makeLimiter(opts: {
+  keyPrefix: string;
+  points: number;
+  duration: number;
+  inMemoryBlockOnConsumed?: number;
+}): RateLimiterRedis {
+  const { keyPrefix, points, duration } = opts;
+  const memory = new RateLimiterMemory({ keyPrefix, points, duration });
+  const limiter = new RateLimiterRedis({ ...opts, storeClient: redisClient, insuranceLimiter: memory });
+  memoryTwins.set(limiter, memory);
+  return limiter;
+}
+
+const memoryTwins = new WeakMap<RateLimiterRedis, RateLimiterMemory>();
+
+/** The limiter to ask right now: the Redis one, or its memory twin while Redis is down. */
+async function activeLimiter(limiter: RateLimiterRedis): Promise<RateLimiterAbstract> {
+  if (await ensureRedisReady()) return limiter;
+  return memoryTwins.get(limiter) ?? limiter;
+}
+
+/** For tests: pretend Redis is down (true) or let it be found again (false). */
+export function __forceRedisDownForTests(down: boolean) {
+  if (down) {
+    redisReady = false;
+    markRedisDown('forced by test');
+    lastRedisAttempt = Date.now() + 365 * 24 * 3600_000;
+  } else {
+    lastRedisAttempt = 0;
+    redisDownSince = null;
+  }
+}
+
 // Allow 5 login attempts per 1 minute
-export const loginRateLimit = new RateLimiterRedis({
-  storeClient: redisClient,
+export const loginRateLimit = makeLimiter({
   keyPrefix: 'login',
   points: 5,
   duration: 60, 
@@ -127,8 +184,7 @@ export const loginRateLimit = new RateLimiterRedis({
 });
 
 // Allow 3 registration attempts per 10 minutes
-export const registerRateLimit = new RateLimiterRedis({
-  storeClient: redisClient,
+export const registerRateLimit = makeLimiter({
   keyPrefix: 'register',
   points: 3,
   duration: 600, // 10 minutes
@@ -136,8 +192,7 @@ export const registerRateLimit = new RateLimiterRedis({
 });
 
 // Allow 1 resend verification email per 5 minutes
-export const emailRateLimit = new RateLimiterRedis({
-  storeClient: redisClient,
+export const emailRateLimit = makeLimiter({
   keyPrefix: 'email_resend',
   points: 1,
   duration: 300,
@@ -145,8 +200,7 @@ export const emailRateLimit = new RateLimiterRedis({
 
 // Password-reset requests (#36): 5 per 15 minutes per IP. Each address can
 // also get only one email per 5 minutes (emailRateLimit, keyed by address).
-export const passwordResetRateLimit = new RateLimiterRedis({
-  storeClient: redisClient,
+export const passwordResetRateLimit = makeLimiter({
   keyPrefix: 'password_reset',
   points: 5,
   duration: 900,
@@ -154,8 +208,7 @@ export const passwordResetRateLimit = new RateLimiterRedis({
 
 // Reports (#113): 10 per 10 minutes per user, so one account can't flood
 // the moderators. Repeating a pending report doesn't count.
-export const reportRateLimit = new RateLimiterRedis({
-  storeClient: redisClient,
+export const reportRateLimit = makeLimiter({
   keyPrefix: 'report',
   points: 10,
   duration: 600,
@@ -163,15 +216,13 @@ export const reportRateLimit = new RateLimiterRedis({
 
 // Search (#123): 60 searches a minute per user (or IP when logged out). The
 // quick search asks on every pause in typing, so it gets more.
-export const searchRateLimit = new RateLimiterRedis({
-  storeClient: redisClient,
+export const searchRateLimit = makeLimiter({
   keyPrefix: 'search',
   points: 60,
   duration: 60,
 });
 
-export const searchSuggestRateLimit = new RateLimiterRedis({
-  storeClient: redisClient,
+export const searchSuggestRateLimit = makeLimiter({
   keyPrefix: 'search_suggest',
   points: 120,
   duration: 60,
@@ -181,8 +232,7 @@ export const searchSuggestRateLimit = new RateLimiterRedis({
 // so guessing one account's password from many IPs is slow too. Unknown
 // accounts are limited the same way, so the limit says nothing about which
 // accounts exist. Counts failures only (see lib/services/login.ts).
-export const loginAccountRateLimit = new RateLimiterRedis({
-  storeClient: redisClient,
+export const loginAccountRateLimit = makeLimiter({
   keyPrefix: 'login-account',
   points: 10,
   duration: 3600,
@@ -190,70 +240,61 @@ export const loginAccountRateLimit = new RateLimiterRedis({
 
 /**
  * Whether `key` has used up its points, without spending one. For limits
- * that count failures rather than attempts. Fails open without Redis, like
- * checkRateLimit.
+ * that count failures rather than attempts. Without Redis it asks the
+ * memory twin (#199).
  */
 export async function isRateLimited(limiter: RateLimiterRedis, key: string): Promise<boolean> {
-  if (!(await ensureRedisReady())) return false;
   try {
-    const res = await limiter.get(key);
+    const res = await (await activeLimiter(limiter)).get(key);
     return res !== null && res.consumedPoints >= limiter.points;
   } catch (error) {
-    logRedisUnavailableOnce(error);
+    markRedisDown(error);
     return false;
   }
 }
 
 /** Counts one failure against `key`. */
 export async function recordRateLimitHit(limiter: RateLimiterRedis, key: string): Promise<void> {
-  if (!(await ensureRedisReady())) return;
   try {
-    await limiter.penalty(key, 1);
+    await (await activeLimiter(limiter)).penalty(key, 1);
   } catch (error) {
-    logRedisUnavailableOnce(error);
+    markRedisDown(error);
   }
 }
 
 /** Forgets the failures counted against `key`, e.g. after a successful sign-in. */
 export async function clearRateLimit(limiter: RateLimiterRedis, key: string): Promise<void> {
-  if (!(await ensureRedisReady())) return;
   try {
-    await limiter.delete(key);
+    await (await activeLimiter(limiter)).delete(key);
+    // Also forget what the memory twin counted during an outage.
+    await memoryTwins.get(limiter)?.delete(key);
   } catch (error) {
-    logRedisUnavailableOnce(error);
+    markRedisDown(error);
   }
 }
 
-// Helper function to handle rate limits
-export async function checkRateLimit(
-  limiter: RateLimiterRedis, 
-  identifier: string
-) {
-  const isRedisAvailable = await ensureRedisReady();
-  if (!isRedisAvailable) {
-    return { success: true };
-  }
-
+/**
+ * Spends one point of `limiter` for `identifier`. `success: false` means
+ * the limit is used up. Without Redis the memory twin decides, so limits
+ * stay on during an outage (#199).
+ */
+export async function checkRateLimit(limiter: RateLimiterRedis, identifier: string): Promise<{ success: boolean }> {
   try {
-    await limiter.consume(identifier, 1);
+    await (await activeLimiter(limiter)).consume(identifier, 1);
     return { success: true };
   } catch (rejection) {
-    
-    if (rejection instanceof Error) {
-      logRedisUnavailableOnce();
-      return { success: true }; 
-    }
-    // Rate limit hit
-    return { success: false };
+    if (rejection instanceof RateLimiterRes) return { success: false };
+    // Neither Redis nor the memory twin could answer: a bug, not abuse.
+    // Let the request through rather than lock everyone out.
+    markRedisDown(rejection);
+    return { success: true };
   }
 }
-
 
 // The HTTP API (#161): 300 requests a minute per signed-in user, or per IP
 // for guests. Plenty for scrolling and tapping around; scraping scripts hit
 // it. Per-action limits (login, reports, uploads...) still apply on top.
-export const apiRateLimit = new RateLimiterRedis({
-  storeClient: redisClient,
+export const apiRateLimit = makeLimiter({
   keyPrefix: 'api',
   points: 300,
   duration: 60,
@@ -261,8 +302,7 @@ export const apiRateLimit = new RateLimiterRedis({
 
 // Media upload tickets: 60 per 10 minutes per user (a full 20-photo post
 // plus retries fits easily; scripted bulk uploading does not).
-export const uploadRateLimit = new RateLimiterRedis({
-  storeClient: redisClient,
+export const uploadRateLimit = makeLimiter({
   keyPrefix: 'media_upload',
   points: 60,
   duration: 600,
@@ -270,8 +310,7 @@ export const uploadRateLimit = new RateLimiterRedis({
 
 // Link previews (#104): 30 per 10 minutes per user. Each one makes the
 // worker fetch an outside page, so scripted probing stays slow.
-export const linkPreviewRateLimit = new RateLimiterRedis({
-  storeClient: redisClient,
+export const linkPreviewRateLimit = makeLimiter({
   keyPrefix: 'link_preview',
   points: 30,
   duration: 600,
