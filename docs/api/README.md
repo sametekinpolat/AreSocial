@@ -103,6 +103,8 @@ Paths are relative to `/api/v1`. Types are in `@aresocial/shared/api` unless not
 | `GET` | `/api/v1/auth/username-available` | none | `?username=` | `UsernameAvailability` | For live checks while typing; `invalid` carries the rule's message |
 | `GET` | `/api/v1/me` | required, before onboarding | — | `MeResponse` | Your profile basics, own email and `onboarding` |
 | `GET` | `/api/v1/me/communities` | required | — | `JoinedCommunity[]` | Communities you joined, most recently joined first: the composer's picker |
+| `GET` | `/api/v1/me/saved/posts` | required | query `cursor` | `Page<FeedPostData>` | Your saved posts, newest saved first (#108). Private: only ever your own. Removed, deleted and blocked posts drop out |
+| `GET` | `/api/v1/me/saved/comments` | required | query `cursor` | `Page<SavedCommentItem>` | Your saved comments, newest saved first, with the post and who wrote them (#108). Same rules as saved posts |
 | `POST` | `/api/v1/me/onboarding` | required, before onboarding | body `email`, `username` (`OnboardingSchema`) | `VerificationSentResponse` | For accounts with no username yet. **Ends this session**: verify the new email, then log in again |
 | `POST` | `/api/v1/me/password` | required, before onboarding | body `password`, `confirm` (`SetPasswordSchema`) | `OnboardingResponse` | Only when `onboarding.mustSetPassword` is true; `FORBIDDEN` otherwise |
 | `POST` | `/api/v1/me/username` | required, before onboarding | body `username` | `OnboardingResponse` and `username` | Only when `onboarding.mustChooseUsername` is true; `FORBIDDEN` otherwise. `CONFLICT` if taken |
@@ -116,6 +118,7 @@ Paths are relative to `/api/v1`. Types are in `@aresocial/shared/api` unless not
 | `DELETE` | `/api/v1/posts/{id}` | required | — | 204 | Your own posts only |
 | `GET` | `/api/v1/posts/{id}` | optional | `id`: post UUID | `FeedPostData` | 404 if missing, removed or by someone who blocked you; 403 if you blocked the author |
 | `PUT` | `/api/v1/posts/{id}/vote` | required | body `value`: `1`, `-1` or `0` for none (`VoteBodySchema`) | `VoteResponse` | Sets your vote; never toggles, so a retry is safe. Same visibility as `GET /posts/{id}` (404 / 403). Self-votes don't change karma |
+| `PUT` | `/api/v1/posts/{id}/save` | required | body `saved`: boolean (`SaveBodySchema`) | `SaveResponse` | Saves or unsaves a post (#108). Sets rather than toggles, so a retry is safe. Same visibility as voting (404 / 403). Posts carry `isSaved` for the viewer |
 | `GET` | `/api/v1/posts/{id}/comments` | optional | `id`: post UUID | `CommentData[]` (`@aresocial/shared/comments`) | Flat, oldest first; build the tree with `buildCommentTree`. Same 404 / 403 as the post. Deleted or removed comments carry no text, author or votes; comments by someone who blocked you are `isUnavailable` |
 | `POST` | `/api/v1/posts/{id}/comments` | required | body `body`, optional `parentCommentId` (`CreateCommentBodySchema`; text rules `CommentBodySchema`) | 201 `CommentData` | `FORBIDDEN` if you're banned or muted in the community, or either of you blocked the post's or parent's author. Notifies the parent's (or post's) author |
 | `PATCH` | `/api/v1/comments/{id}` | required | body `body` | `CommentData` | Your own comments only (`FORBIDDEN` otherwise). Keeps the old text in the edit history |

@@ -130,4 +130,25 @@ test.describe("posting and commenting", () => {
     await card.getByRole("button", { name: "Upvote" }).click();
     await expect(card.getByRole("button", { name: "Upvote" })).toHaveAttribute("aria-pressed", "false");
   });
+
+  test("saves a post, finds it on the Saved page, and unsaves it there (#108)", async ({ page }) => {
+    await page.goto(`/communities/${COMMUNITY.name}`);
+    const card = page.getByRole("article").filter({ hasText: WELCOME_POST.title });
+    await card.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(card.getByRole("button", { name: "Saved", exact: true })).toHaveAttribute("aria-pressed", "true");
+
+    await page.getByRole("button", { name: "Account menu" }).click();
+    await page.getByRole("menuitem", { name: "Saved" }).click();
+    await expect(page).toHaveURL(/\/saved$/);
+    await expect(page.getByRole("heading", { name: "Saved", level: 1 })).toBeVisible();
+
+    const saved = page.getByRole("article").filter({ hasText: WELCOME_POST.title });
+    await expect(saved).toBeVisible();
+    await saved.getByRole("button", { name: "Saved", exact: true }).click();
+    await expect(saved).toHaveCount(0);
+    await expect(page.getByText("No saved posts yet")).toBeVisible();
+
+    await page.reload();
+    await expect(page.getByText("No saved posts yet")).toBeVisible();
+  });
 });

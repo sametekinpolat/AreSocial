@@ -28,6 +28,7 @@ export function postCardInclude(viewerId?: string | null) {
     },
     linkPreview: { select: { status: true, title: true, siteName: true, imageVariants: true } },
     votes: { where: { userId: viewer }, select: { voteValue: true } },
+    saves: { where: { userId: viewer }, select: { userId: true } },
     _count: { select: { comments: { where: { isDeleted: false } } } },
     event: {
       select: {
@@ -81,6 +82,7 @@ export function toPostCardData(p: PostCardRow): FeedPostData {
     upvotes: p.upvotes,
     downvotes: p.downvotes,
     myVote: (p.votes[0]?.voteValue ?? null) as 1 | -1 | null,
+    isSaved: p.saves.length > 0,
     commentCount: p._count.comments,
     communityName: p.community.name,
     authorId: p.userId,

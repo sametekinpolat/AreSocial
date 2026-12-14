@@ -21,7 +21,7 @@ function buildMockPosts(): FeedPostData[] {
   const now = Date.now();
   const hour = 3_600_000;
   const iso = (offset: number) => new Date(now + offset).toISOString();
-  const base = { upvotes: 0, downvotes: 0, myVote: null, commentCount: 0, event: null, media: null } as const;
+  const base = { upvotes: 0, downvotes: 0, myVote: null, isSaved: false, commentCount: 0, event: null, media: null } as const;
 
   return [
     {

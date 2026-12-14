@@ -17,6 +17,7 @@ import type {
   Page,
   ProfileComment,
   SaveResponse,
+  SavedCommentItem,
   UpdateProfileResponse,
   UserProfileResponse,
   VoteResponse,
@@ -233,6 +234,12 @@ export function createApiClient(options: ApiClientOptions) {
       /** Sets your display name; an empty one clears it (#163). */
       updateProfile: (input: { name: string }) =>
         request<UpdateProfileResponse>("/me/profile", { method: "PATCH", body: input, auth: "required" }),
+      /** Your Saved list (#108), newest saved first. Only you can read it. */
+      saved: {
+        posts: (cursor?: string) => request<Page<FeedPostData>>("/me/saved/posts", { query: { cursor }, auth: "required" }),
+        comments: (cursor?: string) =>
+          request<Page<SavedCommentItem>>("/me/saved/comments", { query: { cursor }, auth: "required" }),
+      },
     },
     feed: (cursor?: string) => request<Page<FeedPostData>>("/feed", { query: { cursor } }),
     posts: {
@@ -240,6 +247,9 @@ export function createApiClient(options: ApiClientOptions) {
       /** Sets your vote (#176): 1, -1 or 0 for none. Safe to retry. */
       vote: (id: string, value: 1 | -1 | 0) =>
         request<VoteResponse>(`/posts/${encodeURIComponent(id)}/vote`, { method: "PUT", body: { value }, auth: "required" }),
+      /** Sets whether the post is saved (#108). Safe to retry. */
+      save: (id: string, saved: boolean) =>
+        request<SaveResponse>(`/posts/${encodeURIComponent(id)}/save`, { method: "PUT", body: { saved }, auth: "required" }),
       /** A post's comments, flat and oldest first (#178). */
       comments: (id: string) => request<CommentData[]>(`/posts/${encodeURIComponent(id)}/comments`),
       /** Adds a comment, or a reply with `parentCommentId`. */

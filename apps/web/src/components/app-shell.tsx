@@ -13,6 +13,7 @@ import {
   Settings,
   Menu,
   Plus,
+  Bookmark,
   User,
   type LucideIcon,
 } from "lucide-react";
@@ -159,6 +160,11 @@ function UserMenu() {
             </Link>
           </DropdownMenuItem>
         )}
+        <DropdownMenuItem asChild>
+          <Link href="/saved">
+            <Bookmark /> Saved
+          </Link>
+        </DropdownMenuItem>
         <DropdownMenuItem asChild>
           <Link href="/settings">
             <Settings /> Settings

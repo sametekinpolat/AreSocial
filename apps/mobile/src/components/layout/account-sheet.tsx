@@ -1,18 +1,21 @@
 import { router } from "expo-router";
-import { LogOut, Palette, PenLine } from "lucide-react-native";
+import { Bookmark, LogOut, Palette, PenLine } from "lucide-react-native";
 import { Button, Sheet, Text } from "@/components/ui";
 import { useSession } from "@/providers/session";
 
 /** The account menu behind the avatar in the top bar. */
 export function AccountSheet({ open, onClose, title }: { open: boolean; onClose: () => void; title: string }) {
   const { signOut } = useSession();
-  const go = (href: "/styleguide" | "/editor-spike") => {
+  const go = (href: "/saved" | "/styleguide" | "/editor-spike") => {
     onClose();
     router.push(href);
   };
   return (
     <Sheet open={open} onClose={onClose} title={title}>
       <Text variant="muted">This phone is listed under Settings → Devices on the web, where you can sign it out remotely.</Text>
+      <Button block variant="soft" icon={Bookmark} onPress={() => go("/saved")}>
+        Saved
+      </Button>
       {__DEV__ && (
         <Button block variant="soft" icon={Palette} onPress={() => go("/styleguide")}>
           Open the styleguide
