@@ -2,25 +2,49 @@ import { useState } from "react";
 import { Pressable, View } from "react-native";
 import { Stack, router, useLocalSearchParams } from "expo-router";
 import {
+  CalendarCheck,
   CalendarDays,
+  CalendarPlus,
+  Check,
   Clock3,
   CloudOff,
   Crown,
   Flame,
+  LogOut,
   MessageCircle,
+  Plus,
   ScrollText,
   ShieldAlert,
   ShieldCheck,
   TrendingUp,
+  UserPlus,
   Users,
   UsersRound,
 } from "lucide-react-native";
-import type { CommunityResponse } from "@aresocial/shared/api";
+import type { CommunityEvent, CommunityResponse } from "@aresocial/shared/api";
 import { resolveCommunityColor } from "@aresocial/shared/design";
 import { formatCount, formatMonthYear } from "@aresocial/shared/format";
 import type { CommunityPostSort } from "@aresocial/shared/validations/api";
 import { PostList } from "@/components/post/post-list";
-import { Avatar, Button, Card, Chip, EmptyState, Screen, SectionCard, SegmentedControl, Skeleton, Text } from "@/components/ui";
+import {
+  Avatar,
+  Button,
+  Card,
+  Chip,
+  EmptyState,
+  InlineAlert,
+  Input,
+  Screen,
+  SectionCard,
+  SegmentedControl,
+  Sheet,
+  Skeleton,
+  Text,
+  useToast,
+} from "@/components/ui";
+import { UserName } from "@/components/user/user-name";
+import { useInvite, useMembership } from "@/hooks/use-communities";
+import { useRsvp } from "@/hooks/use-events";
 import { useCommunity, useCommunityPosts } from "@/hooks/use-posts";
 import { errorMessage, isApiError } from "@/lib/errors";
 import { useSession } from "@/providers/session";
@@ -62,7 +86,7 @@ export default function CommunityScreen() {
               {tab === "posts" && (
                 <>
                   <SegmentedControl label="Sort posts" value={sort} onChange={setSort} options={SORTS} />
-                  <GuestCallout name={name} />
+                  <JoinCallout data={community.data} />
                 </>
               )}
             </View>
@@ -106,6 +130,8 @@ export default function CommunityScreen() {
 
 function CommunityHeader({ data }: { data: CommunityResponse }) {
   const { community, events } = data;
+  const { status, user } = useSession();
+  const isOwner = status === "signed-in" && user?.id === community.ownerId;
   return (
     <View>
       <View className="h-24 rounded-card bg-tint opacity-90" />
@@ -125,20 +151,80 @@ function CommunityHeader({ data }: { data: CommunityResponse }) {
         {community.isNsfw && <Chip tone="danger" icon={ShieldAlert} label="NSFW" />}
       </View>
       {community.description && <Text className="mt-3 font-body text-[15px] leading-6 text-fg-muted">{community.description}</Text>}
+      <View className="mt-4 flex-row">
+        <MembershipButton data={data} isOwner={isOwner} />
+      </View>
     </View>
   );
 }
 
-/** Guests see the web's "Log in to post, vote and RSVP." Joining comes with the communities issue. */
-function GuestCallout({ name }: { name: string }) {
+/**
+ * Join, or "Joined" with a sheet to leave, like the web's dropdown (#163).
+ * The owner can't leave, so they see an "Owner" badge.
+ */
+function MembershipButton({ data, isOwner }: { data: CommunityResponse; isOwner: boolean }) {
+  const { community, viewer } = data;
+  const { setMember, isPending } = useMembership(community.name, { isMember: viewer.isMember, memberCount: community.memberCount });
+  const [leaveOpen, setLeaveOpen] = useState(false);
+
+  if (isOwner) return <Chip tone="tint" selected icon={Crown} label="Owner" accessibilityLabel={`You own c/${community.name}`} />;
+  if (!viewer.isMember) {
+    return (
+      <Button icon={Plus} onPress={() => setMember(true)} disabled={isPending} accessibilityLabel={`Join c/${community.name}`}>
+        Join
+      </Button>
+    );
+  }
+  return (
+    <>
+      <Button
+        variant="soft"
+        icon={Check}
+        onPress={() => setLeaveOpen(true)}
+        disabled={isPending}
+        accessibilityHint="Shows the option to leave"
+      >
+        Joined
+      </Button>
+      <Sheet open={leaveOpen} onClose={() => setLeaveOpen(false)} title={`Leave c/${community.name}?`}>
+        <Text variant="muted">Its posts stay readable, and you can join again any time.</Text>
+        <Button
+          block
+          variant="danger"
+          icon={LogOut}
+          onPress={() => {
+            setLeaveOpen(false);
+            setMember(false);
+          }}
+        >
+          {`Leave c/${community.name}`}
+        </Button>
+        <Button block variant="ghost" onPress={() => setLeaveOpen(false)}>
+          Cancel
+        </Button>
+      </Sheet>
+    </>
+  );
+}
+
+/**
+ * Above the posts, like the web: guests see "Log in to post, vote and RSVP.",
+ * signed-in non-members a Join box. Members see nothing until the composer (#180).
+ */
+function JoinCallout({ data }: { data: CommunityResponse }) {
   const { status } = useSession();
-  if (status === "signed-in") return null;
+  const { community, viewer } = data;
+  const { setMember, isPending } = useMembership(community.name, { isMember: viewer.isMember, memberCount: community.memberCount });
+  const signedIn = status === "signed-in";
+  if (signedIn && viewer.isMember) return null;
   return (
     <View className="flex-row items-center gap-3 rounded-card border border-tint-line bg-tint-softer p-4">
-      <Avatar name={name} shape="squircle" color={resolveCommunityColor(name)} />
-      <Text className="flex-1 font-body-medium text-sm text-fg">Log in to post, vote and RSVP.</Text>
-      <Button size="sm" onPress={() => router.push("/login")}>
-        Log in
+      <Avatar name={community.name} shape="squircle" color={resolveCommunityColor(community.name)} />
+      <Text className="flex-1 font-body-medium text-sm text-fg">
+        {signedIn ? `Join c/${community.name} to start posting.` : "Log in to post, vote and RSVP."}
+      </Text>
+      <Button size="sm" disabled={isPending} onPress={signedIn ? () => setMember(true) : () => router.push("/login")}>
+        {signedIn ? "Join" : "Log in"}
       </Button>
     </View>
   );
@@ -148,7 +234,8 @@ const SHORT_MONTH = new Intl.DateTimeFormat("en", { month: "short" });
 const TIME = new Intl.DateTimeFormat("en", { hour: "2-digit", minute: "2-digit" });
 
 function About({ data }: { data: CommunityResponse }) {
-  const { community, moderators, events } = data;
+  const { community, moderators, events, viewer } = data;
+  const { status } = useSession();
   return (
     <View className="gap-4">
       <SectionCard title={`About c/${community.name}`}>
@@ -159,38 +246,33 @@ function About({ data }: { data: CommunityResponse }) {
         </View>
       </SectionCard>
 
-      {events.length > 0 && (
-        <SectionCard title="Upcoming events" icon={CalendarDays}>
-          <View className="-mx-2 gap-1">
-            {events.map((event) => {
-              const start = new Date(event.startTime);
-              const open = event.postId
-                ? () => router.push({ pathname: "/posts/[id]", params: { id: event.postId! } })
-                : undefined;
-              return (
-                <Pressable
-                  key={event.id}
-                  onPress={open}
-                  disabled={!open}
-                  accessibilityRole={open ? "link" : undefined}
-                  className="flex-row items-center gap-3 rounded-[14px] p-2 active:bg-surface-2"
-                >
-                  <View className="w-11 items-center rounded-[11px] bg-event py-1">
-                    <Text className="font-body-bold text-[10px] uppercase text-event-fg">{SHORT_MONTH.format(start)}</Text>
-                    <Text className="font-display text-lg leading-5 text-event-fg">{start.getDate()}</Text>
-                  </View>
-                  <View className="flex-1">
-                    <Text numberOfLines={2} className="font-body-semibold text-sm text-fg">
-                      {event.title}
-                    </Text>
-                    <Text className="mt-0.5 font-body text-xs text-fg-muted">
-                      {TIME.format(start)} · {event.participantCount} going
-                    </Text>
-                  </View>
-                </Pressable>
-              );
-            })}
-          </View>
+      {(events.length > 0 || viewer.canManagePosts) && (
+        <SectionCard
+          title="Upcoming events"
+          icon={CalendarDays}
+          action={
+            viewer.canManagePosts ? (
+              <Button
+                variant="soft"
+                size="sm"
+                icon={CalendarPlus}
+                accessibilityLabel="Schedule an event"
+                onPress={() => router.push({ pathname: "/schedule-event", params: { name: community.name } })}
+              >
+                Schedule
+              </Button>
+            ) : undefined
+          }
+        >
+          {events.length === 0 ? (
+            <Text variant="small">No upcoming events yet.</Text>
+          ) : (
+            <View className="-mx-2 gap-1">
+              {events.map((event) => (
+                <EventRow key={event.id} event={event} />
+              ))}
+            </View>
+          )}
         </SectionCard>
       )}
 
@@ -219,7 +301,7 @@ function About({ data }: { data: CommunityResponse }) {
               <View key={mod.userId} className="flex-row items-center gap-3">
                 <Avatar name={mod.handle} uri={mod.image} size="sm" />
                 <Text numberOfLines={1} className="flex-1 font-body-semibold text-sm text-fg">
-                  u/{mod.handle}
+                  <UserName username={mod.username} label={mod.handle} className="font-body-semibold text-sm text-fg" />
                 </Text>
                 {mod.userId === community.ownerId && <Chip tone="tint" icon={Crown} label="Owner" />}
               </View>
@@ -227,7 +309,93 @@ function About({ data }: { data: CommunityResponse }) {
           </View>
         </SectionCard>
       )}
+
+      {status === "signed-in" && viewer.isMember && <InviteCard name={community.name} />}
     </View>
+  );
+}
+
+/** One upcoming event: opens its announcement post, with RSVP beside it (#163). */
+function EventRow({ event }: { event: CommunityEvent }) {
+  const { toggle, isPending } = useRsvp(event);
+  const start = new Date(event.startTime);
+  const open = event.postId ? () => router.push({ pathname: "/posts/[id]", params: { id: event.postId! } }) : undefined;
+  return (
+    <View className="flex-row items-center gap-3 rounded-[14px] p-2">
+      <Pressable
+        onPress={open}
+        disabled={!open}
+        accessibilityRole={open ? "link" : undefined}
+        className="flex-1 flex-row items-center gap-3 active:opacity-70"
+      >
+        <View className="w-11 items-center rounded-[11px] bg-event py-1">
+          <Text className="font-body-bold text-[10px] uppercase text-event-fg">{SHORT_MONTH.format(start)}</Text>
+          <Text className="font-display text-lg leading-5 text-event-fg">{start.getDate()}</Text>
+        </View>
+        <View className="flex-1">
+          <Text numberOfLines={2} className="font-body-semibold text-sm text-fg">
+            {event.title}
+          </Text>
+          <Text className="mt-0.5 font-body text-xs text-fg-muted">
+            {TIME.format(start)} · {event.participantCount} going
+          </Text>
+        </View>
+      </Pressable>
+      <Button
+        size="sm"
+        variant={event.isParticipating ? "outline" : "event"}
+        icon={event.isParticipating ? CalendarCheck : undefined}
+        onPress={toggle}
+        disabled={isPending}
+        accessibilityState={{ selected: event.isParticipating, disabled: isPending }}
+        accessibilityLabel={event.isParticipating ? `Going to ${event.title}. Tap to cancel your RSVP` : `RSVP to ${event.title}`}
+      >
+        {event.isParticipating ? "Going" : "RSVP"}
+      </Button>
+    </View>
+  );
+}
+
+/** Members invite people by username, like the web's About column. */
+function InviteCard({ name }: { name: string }) {
+  const [username, setUsername] = useState("");
+  const invite = useInvite(name);
+  const toast = useToast();
+
+  function submit() {
+    if (!username.trim() || invite.isPending) return;
+    invite.mutate(username.trim(), {
+      onSuccess: ({ message }) => {
+        toast(message, "success");
+        setUsername("");
+      },
+    });
+  }
+
+  return (
+    <SectionCard title="Invite someone" icon={UserPlus}>
+      <View className="flex-row gap-2">
+        <Input
+          className="flex-1"
+          value={username}
+          onChangeText={(text) => {
+            setUsername(text);
+            if (invite.isError) invite.reset();
+          }}
+          placeholder="username"
+          accessibilityLabel="Username to invite"
+          autoCapitalize="none"
+          autoCorrect={false}
+          returnKeyType="send"
+          onSubmitEditing={submit}
+          editable={!invite.isPending}
+        />
+        <Button className="h-12" loading={invite.isPending} disabled={!username.trim()} onPress={submit}>
+          Invite
+        </Button>
+      </View>
+      {invite.isError && <InlineAlert tone="danger">{errorMessage(invite.error)}</InlineAlert>}
+    </SectionCard>
   );
 }
 

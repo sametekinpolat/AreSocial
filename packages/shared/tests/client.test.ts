@@ -155,6 +155,47 @@ describe("createApiClient", () => {
     await expect(client(memoryStore(), fetch).api.posts.vote("p1", 0)).rejects.toMatchObject({ code: "UNAUTHORIZED" });
   });
 
+  it("calls the community and event routes (#163) with the right method, path and body", async () => {
+    const store = memoryStore(tokens(1));
+    const { fetch, calls } = server({
+      "GET /communities": () => ({ status: 200, body: { communities: [] } }),
+      "POST /communities": () => ({ status: 201, body: { name: "Chess" } }),
+      "PUT /communities/c%2Fx/membership": () => ({ status: 200, body: { isMember: true, memberCount: 2 } }),
+      "POST /communities/chess/invites": () => ({ status: 201, body: { message: "Invite sent to ada." } }),
+      "POST /communities/chess/events": () => ({ status: 201, body: { eventId: "e1", postId: "p1" } }),
+      "PUT /events/e1/rsvp": () => ({ status: 200, body: { going: false, participantCount: 0 } }),
+    });
+    const { api } = client(store, fetch);
+
+    await expect(api.communities.list()).resolves.toEqual({ communities: [] });
+    await expect(api.communities.create({ name: "Chess", description: "Blitz" })).resolves.toEqual({ name: "Chess" });
+    await expect(api.communities.setMembership("c/x", true)).resolves.toEqual({ isMember: true, memberCount: 2 });
+    await api.communities.invite("chess", "ada");
+    const times = { startTime: inMinutes(60), endTime: inMinutes(120) };
+    await expect(api.communities.createEvent("chess", { title: "Night", ...times })).resolves.toEqual({ eventId: "e1", postId: "p1" });
+    await expect(api.events.rsvp("e1", false)).resolves.toEqual({ going: false, participantCount: 0 });
+
+    expect(calls).toEqual([
+      { key: "GET /communities", auth: "Bearer access-1", body: undefined },
+      { key: "POST /communities", auth: "Bearer access-1", body: { name: "Chess", description: "Blitz" } },
+      { key: "PUT /communities/c%2Fx/membership", auth: "Bearer access-1", body: { member: true } },
+      { key: "POST /communities/chess/invites", auth: "Bearer access-1", body: { username: "ada" } },
+      { key: "POST /communities/chess/events", auth: "Bearer access-1", body: { title: "Night", ...times } },
+      { key: "PUT /events/e1/rsvp", auth: "Bearer access-1", body: { going: false } },
+    ]);
+  });
+
+  it("lists communities as a guest, but needs a token to join or RSVP", async () => {
+    const { fetch, calls } = server({ "GET /communities": () => ({ status: 200, body: { communities: [] } }) });
+    const { api } = client(memoryStore(), fetch);
+    await api.communities.list();
+    expect(calls[0].auth).toBeUndefined();
+    await expect(api.communities.setMembership("chess", true)).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    await expect(api.events.rsvp("e1", true)).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    await expect(api.communities.create({ name: "Chess" })).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    expect(calls).toHaveLength(1);
+  });
+
   it("clears local tokens on logout even if the server can't be reached", async () => {
     const store = memoryStore(tokens(1));
     const fetch: FetchLike = vi.fn(async () => {
