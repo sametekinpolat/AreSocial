@@ -30,7 +30,7 @@ export const GET = withApi(
  * Every edit keeps what the post said before. Answers with the post.
  */
 export const PATCH = withApi(
-  { auth: "required", params: PostParamsSchema, body: JsonObjectSchema, ...POST_BODY_LIMIT },
+  { auth: "required", limit: "postEdit", params: PostParamsSchema, body: JsonObjectSchema, ...POST_BODY_LIMIT },
   async ({ viewerId, params, body }): Promise<ApiResult<FeedPostData>> => {
     const result = await updatePost(viewerId, params.id, {
       title: body.title,

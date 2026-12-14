@@ -1,3 +1,4 @@
+import { createHash, randomBytes } from "node:crypto";
 import { Pool } from "pg";
 import { loadEnv } from "vite";
 import { E2E, resolveTestEnv } from "../integration/test-env";
@@ -19,8 +20,17 @@ export async function one<T>(sql: string, params: unknown[] = []): Promise<T> {
   return row;
 }
 
+/**
+ * A working verification link token for `email`. The database keeps only a
+ * hash of the emailed token (#213), so this swaps in the hash of a new one
+ * and returns that, as if the email had carried it.
+ */
 export async function verificationTokenFor(email: string) {
-  return (await one<{ token: string }>(`SELECT token FROM "VerificationToken" WHERE identifier = $1`, [email])).token;
+  const token = randomBytes(32).toString("base64url");
+  const hash = createHash("sha256").update(token).digest("hex");
+  const rows = await query(`UPDATE "VerificationToken" SET token = $2 WHERE identifier = $1 RETURNING identifier`, [email, hash]);
+  if (rows.length !== 1) throw new Error(`Expected one verification token for ${email}, found ${rows.length}`);
+  return token;
 }
 
 export const idOf = async (table: "User" | "Community", column: "username" | "name", value: string) =>

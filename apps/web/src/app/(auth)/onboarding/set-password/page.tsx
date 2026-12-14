@@ -40,11 +40,13 @@ export default function SetPasswordPage() {
         setError(result.error);
         return;
       }
-      // Clear mustSetPassword from the JWT. update() never throws: it returns
+      // Clear mustSetPassword from the JWT: update() re-reads the account
+      // (session-version.ts), which setPasswordAction has just changed; the
+      // payload itself is ignored (#198). update() never throws: it returns
       // null (or nothing while the session is still loading) on failure. Then
       // sign out so the next sign-in gets a fresh token, or the route guard
       // would send the user back here.
-      const updated = await update({ mustSetPassword: false });
+      const updated = await update({});
       if (!updated?.user || updated.user.mustSetPassword) {
         await signOut({ callbackUrl: "/login" });
         return;

@@ -9,6 +9,6 @@ import { setCommentSaved } from "@/lib/services/comments";
  * than toggles. Deleted comments, hidden posts and blocks either way are 404.
  */
 export const PUT = withApi(
-  { auth: "required", params: CommentParamsSchema, body: SaveBodySchema },
+  { auth: "required", limit: "save", params: CommentParamsSchema, body: SaveBodySchema },
   async ({ viewerId, params, body }): Promise<ApiResult<SaveResponse>> => setCommentSaved(viewerId, params.id, body.saved)
 );

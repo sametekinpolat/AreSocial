@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { auth } from "@/auth";
+import { limitAction } from "@/lib/action-limits";
 import {
   addRule,
   createCommunity,
@@ -20,6 +21,8 @@ type CommunityActionResult = ActionState;
 export async function createCommunityAction(formData: FormData): Promise<CommunityActionResult> {
   const session = await auth();
   if (!session?.user?.id) return { error: "Please log in before creating a community." };
+  const limited = await limitAction("community", session.user.id);
+  if (limited) return toActionState(limited);
 
   const result = await createCommunity(session.user.id, {
     name: formData.get("name"),
@@ -38,6 +41,8 @@ export async function joinCommunityAction(
 ): Promise<CommunityActionResult> {
   const session = await auth();
   if (!session?.user?.id) return { error: "Please log in to join a community." };
+  const limited = await limitAction("membership", session.user.id);
+  if (limited) return toActionState(limited);
 
   const result = await joinCommunity(session.user.id, communityId);
   if (result.ok) revalidatePath(`/communities/${communityName}`);
@@ -50,6 +55,8 @@ export async function leaveCommunityAction(
 ): Promise<CommunityActionResult> {
   const session = await auth();
   if (!session?.user?.id) return { error: "Please log in to leave a community." };
+  const limited = await limitAction("membership", session.user.id);
+  if (limited) return toActionState(limited);
 
   const result = await leaveCommunity(session.user.id, communityId);
   if (result.ok) revalidatePath(`/communities/${communityName}`);
@@ -95,6 +102,8 @@ export async function reorderRulesAction(
 export async function sendInviteAction(formData: FormData): Promise<CommunityActionResult> {
   const session = await auth();
   if (!session?.user?.id) return { error: "Please log in to invite users." };
+  const limited = await limitAction("invite", session.user.id);
+  if (limited) return toActionState(limited);
 
   const result = await sendInvite(session.user.id, {
     communityId: formData.get("communityId"),
@@ -111,6 +120,8 @@ export async function respondToInviteAction(
 ): Promise<CommunityActionResult> {
   const session = await auth();
   if (!session?.user?.id) return { error: "Please log in to respond to invites." };
+  const limited = await limitAction("membership", session.user.id);
+  if (limited) return toActionState(limited);
 
   const result = await respondToInvite(session.user.id, inviteId, accept);
   // Layout too: the sidebar lists the communities you belong to.

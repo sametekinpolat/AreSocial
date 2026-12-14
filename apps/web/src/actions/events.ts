@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { auth } from "@/auth";
+import { limitAction } from "@/lib/action-limits";
 import { postPath } from "@/lib/utils";
 import { createEvent, toggleRsvp } from "@/lib/services/events";
 import { toActionState, type ActionState } from "@/lib/services/result";
@@ -11,6 +12,8 @@ type EventActionResult = ActionState & { eventId?: string };
 export async function createEventAction(formData: FormData): Promise<EventActionResult> {
   const session = await auth();
   if (!session?.user?.id) return { error: "Please log in to create events." };
+  const limited = await limitAction("event", session.user.id);
+  if (limited) return toActionState(limited);
 
   const result = await createEvent(session.user.id, {
     communityId: formData.get("communityId"),
@@ -29,6 +32,8 @@ export async function createEventAction(formData: FormData): Promise<EventAction
 export async function rsvpEventAction(eventId: string, communityName: string): Promise<EventActionResult> {
   const session = await auth();
   if (!session?.user?.id) return { error: "Please log in to RSVP." };
+  const limited = await limitAction("rsvp", session.user.id);
+  if (limited) return toActionState(limited);
 
   const result = await toggleRsvp(session.user.id, eventId);
   if (result.ok) {

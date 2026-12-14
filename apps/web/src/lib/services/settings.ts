@@ -1,5 +1,6 @@
 import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
+import { deleteExpiredTokens, hashEmailToken, newEmailToken } from "@/lib/tokens";
 import { sendEmailChangeEmail } from "@/lib/mail";
 import { passwordStrengthError } from "@aresocial/shared/password-strength";
 import { checkRateLimit, emailRateLimit, loginRateLimit } from "@/lib/rate-limit";
@@ -141,14 +142,16 @@ export async function requestEmailChange(userId: string, input: { email: unknown
   if (!allowed) return fail("RATE_LIMITED", "We just sent a link. Please wait a few minutes before trying again.");
 
   return guard("requestEmailChange", "Couldn't send the confirmation email. Please try again.", async () => {
-    const token = crypto.randomUUID();
+    // Stored hashed, like every emailed token (#213).
+    const token = newEmailToken();
+    await deleteExpiredTokens();
     await prisma.$transaction([
       // Only the latest request counts.
       prisma.verificationToken.deleteMany({ where: { identifier: { startsWith: `${EMAIL_CHANGE_PREFIX}${userId}:` } } }),
       prisma.verificationToken.create({
         data: {
           identifier: emailChangeIdentifier(userId, email),
-          token,
+          token: hashEmailToken(token),
           expires: new Date(Date.now() + SETTINGS_LIMITS.emailChangeTtlMs),
         },
       }),
@@ -171,11 +174,12 @@ export async function cancelEmailChange(userId: string): Promise<ServiceResult> 
 export async function confirmEmailChange(token: string | undefined): Promise<ServiceResult<{ email: string }>> {
   if (!token) return fail("INVALID", "This link is missing its token.");
 
-  const row = await prisma.verificationToken.findUnique({ where: { token } });
+  const hash = hashEmailToken(token);
+  const row = await prisma.verificationToken.findUnique({ where: { token: hash } });
   const target = row ? parseEmailChangeIdentifier(row.identifier) : null;
   if (!row || !target) return fail("NOT_FOUND", "This link is invalid or was already used.");
   if (row.expires.getTime() < Date.now()) {
-    await prisma.verificationToken.delete({ where: { token } }).catch(() => {});
+    await prisma.verificationToken.delete({ where: { token: hash } }).catch(() => {});
     return fail("INVALID", "This link has expired. Request a new one from your settings.");
   }
 
@@ -186,7 +190,7 @@ export async function confirmEmailChange(token: string | undefined): Promise<Ser
           where: { id: target.userId },
           data: { email: target.email, emailVerified: new Date() },
         }),
-        prisma.verificationToken.delete({ where: { token } }),
+        prisma.verificationToken.delete({ where: { token: hash } }),
       ]);
     } catch (error) {
       if (isUniqueViolation(error)) return fail("CONFLICT", "That email was taken by another account in the meantime.");

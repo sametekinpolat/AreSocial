@@ -10,7 +10,7 @@ import { getBlockedPostAuthor, setPostVote } from "@/lib/services/posts";
  * someone the viewer blocked is a 403, anything else they can't see a 404.
  */
 export const PUT = withApi(
-  { auth: "required", params: PostParamsSchema, body: VoteBodySchema },
+  { auth: "required", limit: "vote", params: PostParamsSchema, body: VoteBodySchema },
   async ({ viewerId, params, body }): Promise<ApiResult<VoteResponse>> => {
     const result = await setPostVote(viewerId, params.id, body.value);
     if (!result.ok && result.code === "NOT_FOUND") {

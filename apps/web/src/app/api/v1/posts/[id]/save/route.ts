@@ -11,7 +11,7 @@ import { setPostSaved } from "@/lib/services/saved";
  * by someone the viewer blocked is a 403, anything else they can't see a 404.
  */
 export const PUT = withApi(
-  { auth: "required", params: PostParamsSchema, body: SaveBodySchema },
+  { auth: "required", limit: "save", params: PostParamsSchema, body: SaveBodySchema },
   async ({ viewerId, params, body }): Promise<ApiResult<SaveResponse>> => {
     const result = await setPostSaved(viewerId, params.id, body.saved);
     if (!result.ok && result.code === "NOT_FOUND") {

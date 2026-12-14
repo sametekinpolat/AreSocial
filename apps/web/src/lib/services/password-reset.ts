@@ -1,6 +1,6 @@
-import { createHash, randomBytes } from "node:crypto";
 import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
+import { deleteExpiredTokens, hashEmailToken as hashToken, newEmailToken } from "@/lib/tokens";
 import { sendPasswordResetEmail } from "@/lib/mail";
 import { passwordStrengthError } from "@aresocial/shared/password-strength";
 import { checkRateLimit, emailRateLimit, passwordResetRateLimit } from "@/lib/rate-limit";
@@ -22,7 +22,6 @@ import { AUTH_LIMITS, ForgotPasswordSchema, ResetPasswordSchema } from "@aresoci
 
 const RESET_PREFIX = "password-reset:";
 const resetIdentifier = (userId: string) => `${RESET_PREFIX}${userId}`;
-const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
 
 /** The same answer whether or not the address has an account. */
 const SENT_MESSAGE = "If an account uses that email, we sent it a link to reset the password.";
@@ -63,7 +62,8 @@ export async function requestPasswordReset(input: { email: unknown }, ip: string
   if (!mailAllowed) return ok(SENT_MESSAGE);
 
   return guard("requestPasswordReset", "Couldn't send the email. Please try again.", async () => {
-    const token = randomBytes(32).toString("base64url");
+    const token = newEmailToken();
+    await deleteExpiredTokens();
     await prisma.$transaction([
       // Only the latest link works.
       prisma.verificationToken.deleteMany({ where: { identifier: resetIdentifier(user.id) } }),

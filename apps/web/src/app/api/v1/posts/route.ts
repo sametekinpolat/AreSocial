@@ -15,7 +15,7 @@ import { createPost, getPost } from "@/lib/services/posts";
  * Same rules and messages as the web (`createPost`). Answers with the post.
  */
 export const POST = withApi(
-  { auth: "required", body: JsonObjectSchema, okStatus: 201, ...POST_BODY_LIMIT },
+  { auth: "required", limit: "post", body: JsonObjectSchema, okStatus: 201, ...POST_BODY_LIMIT },
   async ({ viewerId, body }): Promise<ApiResult<FeedPostData>> => {
     const result = await createPost(viewerId, {
       title: body.title,
