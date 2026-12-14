@@ -4,6 +4,7 @@ import { Stack, router } from "expo-router";
 import { Image } from "expo-image";
 import {
   ArrowBigUp,
+  Bookmark,
   CalendarDays,
   CloudOff,
   Crown,
@@ -18,9 +19,10 @@ import {
   Users,
   type LucideIcon,
 } from "lucide-react-native";
-import type { ProfileComment, UserProfileResponse } from "@aresocial/shared/api";
+import type { UserProfileResponse } from "@aresocial/shared/api";
 import { resolveCommunityColor } from "@aresocial/shared/design";
 import { formatCount, formatKarma, formatMonthYear } from "@aresocial/shared/format";
+import { CommentSummaryCard } from "@/components/comments/comment-summary-card";
 import { PostList } from "@/components/post/post-list";
 import {
   Avatar,
@@ -29,7 +31,6 @@ import {
   Chip,
   EmptyState,
   InlineAlert,
-  RelativeTime,
   Screen,
   SectionCard,
   SegmentedControl,
@@ -151,6 +152,11 @@ function ProfileHeader({ data, onTab }: { data: UserProfileResponse; onTab: (tab
               Edit profile
             </Button>
           )}
+          {isOwnProfile && (
+            <Button size="sm" variant="outline" icon={Bookmark} onPress={() => router.push("/saved")} accessibilityLabel="Saved">
+              Saved
+            </Button>
+          )}
           <Button size="sm" variant="outline" icon={Share2} onPress={() => shareProfile(user.username)} accessibilityLabel="Share profile">
             Share
           </Button>
@@ -241,7 +247,7 @@ function Comments({ data }: { data: UserProfileResponse }) {
   return (
     <View className="gap-3">
       {items.map((comment) => (
-        <CommentCard key={comment.id} comment={comment} />
+        <CommentSummaryCard key={comment.id} comment={comment} />
       ))}
       {comments.isError && <InlineAlert tone="danger">{errorMessage(comments.error)}</InlineAlert>}
       {comments.hasNextPage && (
@@ -250,39 +256,6 @@ function Comments({ data }: { data: UserProfileResponse }) {
         </Button>
       )}
     </View>
-  );
-}
-
-function CommentCard({ comment }: { comment: ProfileComment }) {
-  const { colors } = useTheme();
-  const open = () => router.push({ pathname: "/posts/[id]", params: { id: comment.postId } });
-  return (
-    <Pressable
-      accessibilityRole="link"
-      accessibilityHint="Opens the post"
-      onPress={open}
-      className="gap-1.5 rounded-card border border-line bg-surface p-4 active:bg-surface-2"
-    >
-      <View className="flex-row items-center gap-2">
-        <Avatar name={comment.communityName} size="xs" shape="squircle" color={resolveCommunityColor(comment.communityName)} />
-        <Text numberOfLines={1} className="flex-shrink font-body-semibold text-xs text-fg-muted">
-          c/{comment.communityName}
-        </Text>
-        <RelativeTime date={comment.createdAt} className="font-body text-xs text-fg-subtle" />
-      </View>
-      <Text numberOfLines={2} className="font-body-semibold text-sm text-fg-muted">
-        on “{comment.postTitle}”
-      </Text>
-      <Text numberOfLines={4} className="font-body text-[15px] leading-6 text-fg">
-        {comment.body}
-      </Text>
-      <View className="flex-row items-center gap-0.5">
-        <ArrowBigUp size={16} color={comment.score < 0 ? colors.danger : colors["fg-muted"]} />
-        <Text className={cx("font-body-semibold text-xs", comment.score < 0 ? "text-danger" : "text-fg-muted")}>
-          {formatCount(comment.score)}
-        </Text>
-      </View>
-    </Pressable>
   );
 }
 

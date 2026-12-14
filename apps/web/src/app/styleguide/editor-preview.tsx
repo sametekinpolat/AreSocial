@@ -109,6 +109,7 @@ const BASE_POST: FeedPostData = {
   upvotes: 1,
   downvotes: 0,
   myVote: 1,
+  isSaved: false,
   commentCount: 0,
   communityName: "runners",
   authorName: "You",

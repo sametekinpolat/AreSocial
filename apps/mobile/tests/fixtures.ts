@@ -13,6 +13,7 @@ export function makePost(overrides: Partial<FeedPostData> = {}): FeedPostData {
     upvotes: 12,
     downvotes: 2,
     myVote: null,
+    isSaved: false,
     commentCount: 4,
     communityName: "cs_students",
     authorHandle: "maya",
