@@ -10,7 +10,7 @@ Request and response types live in `@aresocial/shared` (`packages/shared/src/api
 
 ### Requests and responses
 
-- JSON in and out. Request bodies are JSON objects of at most 16 KB.
+- JSON in and out. Request bodies are JSON objects of at most 16 KB, measured in bytes; creating or editing a post (`POST /posts`, `PATCH /posts/{id}`) allows 128 KB. A bigger body is refused with `400 INVALID` and a message saying it is too large (for posts: "Your post is too long…"). The server stops reading at the limit, also for chunked bodies.
 - Times are ISO 8601 strings in UTC.
 - Every response has `Cache-Control: no-store`.
 - Every route is built with `withApi()` (`apps/web/src/lib/api/with-api.ts`). It handles authentication, onboarding, the rate limit, input validation and errors, so a route only calls a service.

@@ -3,7 +3,8 @@ import type { QueryClient } from "@tanstack/react-query";
 import { Sparkles } from "lucide-react-native";
 import { ApiRequestError } from "@aresocial/shared/client";
 import { PostList } from "@/components/post/post-list";
-import { flattenPages, nextCursor, useFeed } from "@/hooks/use-posts";
+import { itemType } from "@/components/post/post-list";
+import { flattenPages, MAX_LIST_PAGES, nextCursor, postKeys, refreshFromTop, useFeed } from "@/hooks/use-posts";
 import { api } from "@/lib/api";
 import { TestProviders, testQueryClient } from "./providers";
 import { makePost } from "./fixtures";
@@ -33,7 +34,7 @@ function wrapper({ children }: { children: React.ReactNode }) {
 }
 
 function Feed() {
-  return <PostList query={useFeed()} context="feed" empty={{ icon: Sparkles, title: "It's quiet in here", description: "Nothing yet." }} />;
+  return <PostList query={useFeed()} queryKey={postKeys.feed} context="feed" empty={{ icon: Sparkles, title: "It's quiet in here", description: "Nothing yet." }} />;
 }
 
 describe("nextCursor", () => {
@@ -62,6 +63,58 @@ describe("feed paging", () => {
     expect(feed).toHaveBeenLastCalledWith("c1");
     await waitFor(() => expect(flattenPages(result.current.data).map((p) => p.title)).toEqual(["First", "Second", "Third"]));
     expect(result.current.hasNextPage).toBe(false);
+  });
+
+  it("keeps at most MAX_LIST_PAGES pages and can load dropped ones again (#209)", async () => {
+    const pageAt = (cursor: string | undefined) => {
+      const n = cursor ? Number(cursor.slice(1)) : 0;
+      return { items: [makePost({ id: `p${n}`, title: `Post ${n}` })], nextCursor: `c${n + 1}` };
+    };
+    feed.mockImplementation(async (cursor) => pageAt(cursor));
+    const { result } = await renderHook(useFeedForTest, { wrapper });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    for (let i = 0; i < MAX_LIST_PAGES + 2; i++) {
+      await act(async () => void (await result.current.fetchNextPage()));
+      await waitFor(() => expect(feed).toHaveBeenLastCalledWith(`c${i + 1}`));
+      await waitFor(() => expect(result.current.isFetchingNextPage).toBe(false));
+    }
+
+    await waitFor(() => expect(result.current.data?.pages).toHaveLength(MAX_LIST_PAGES));
+    const titles = flattenPages(result.current.data).map((p) => p.title);
+    expect(titles[0]).toBe("Post 3");
+    expect(titles.at(-1)).toBe(`Post ${MAX_LIST_PAGES + 2}`);
+
+    // Scrolling back up loads the page above the first kept one.
+    expect(result.current.hasPreviousPage).toBe(true);
+    await act(async () => void (await result.current.fetchPreviousPage()));
+    expect(feed).toHaveBeenLastCalledWith("c2");
+    await waitFor(() => expect(flattenPages(result.current.data)[0].title).toBe("Post 2"));
+    expect(result.current.data?.pages).toHaveLength(MAX_LIST_PAGES);
+  });
+
+  it("pull to refresh asks for the top page once, however many pages are loaded (#209)", async () => {
+    feed.mockImplementation(async (cursor) => (cursor === "c1" ? { ...page2, nextCursor: "c2" } : cursor === "c2" ? { items: [], nextCursor: null } : page1));
+    const { result } = await renderHook(useFeedForTest, { wrapper });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    for (const pages of [2, 3]) {
+      await act(async () => void (await result.current.fetchNextPage()));
+      await waitFor(() => expect(result.current.data?.pages).toHaveLength(pages));
+    }
+    feed.mockClear();
+    feed.mockResolvedValue({ items: [makePost({ id: "n", title: "Newest" }), ...page1.items], nextCursor: "c1" });
+
+    await act(async () => void (await refreshFromTop(client, postKeys.feed)));
+    expect(feed).toHaveBeenCalledTimes(1);
+    expect(feed).toHaveBeenCalledWith(undefined);
+    await waitFor(() => expect(result.current.data?.pages).toHaveLength(1));
+    expect(flattenPages(result.current.data)[0].title).toBe("Newest");
+    expect(result.current.hasPreviousPage).toBe(false);
+  });
+
+  it("gives each kind of card its own recycled cells", () => {
+    expect(itemType(makePost())).toBe("text");
+    expect(itemType(makePost({ media: { kind: "photos", photos: [] } }))).toBe("photos");
+    expect(itemType(makePost({ media: { kind: "link", url: "https://x.y", preview: null } }))).toBe("link");
   });
 
   it("reloads from the top on refresh", async () => {

@@ -36,17 +36,69 @@ export function respond<T>(result: ApiResult<T>, okStatus = 200): Response {
   return Response.json(body, { status: API_STATUS[result.code], headers });
 }
 
-/** Request bodies are small JSON objects; anything bigger or not JSON is refused. */
-const MAX_BODY_BYTES = 16 * 1024;
+/**
+ * Request bodies are small JSON objects; anything bigger or not JSON is
+ * refused. Routes that take more (posts: rich text with links) pass their
+ * own limit to `withApi` (#211).
+ */
+export const MAX_BODY_BYTES = 16 * 1024;
 
-export async function readJson(request: Request): Promise<unknown> {
-  const length = Number(request.headers.get("content-length") ?? 0);
-  if (length > MAX_BODY_BYTES) return undefined;
+/**
+ * Creating or editing a post (#211): `POST_LIMITS.bodyMax` counts plain
+ * text, but the rich-text JSON also carries structure and link addresses,
+ * so a valid post can be far bigger than 16 KB on the wire.
+ */
+export const POST_BODY_LIMIT = {
+  maxBodyBytes: 128 * 1024,
+  tooLargeMessage: "Your post is too long. Shorten it or remove some links or formatting.",
+} as const;
+
+export type JsonBody = { ok: true; json: unknown } | { ok: false; reason: "too-large" | "invalid" };
+
+/**
+ * Reads a JSON body of at most `maxBytes` bytes (#211). It stops reading as
+ * soon as the limit is passed, so a body sent without `Content-Length`
+ * (chunked) can't make the server buffer more than the limit, and it counts
+ * bytes, not UTF-16 code units.
+ */
+export async function readJsonBody(request: Request, maxBytes = MAX_BODY_BYTES): Promise<JsonBody> {
+  const declared = request.headers.get("content-length");
+  if (declared !== null && Number(declared) > maxBytes) return { ok: false, reason: "too-large" };
+  if (!request.body) return { ok: false, reason: "invalid" };
+
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
   try {
-    const text = await request.text();
-    if (text.length > MAX_BODY_BYTES) return undefined;
-    return JSON.parse(text);
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > maxBytes) {
+        await reader.cancel().catch(() => {});
+        return { ok: false, reason: "too-large" };
+      }
+      chunks.push(value);
+    }
   } catch {
-    return undefined;
+    return { ok: false, reason: "invalid" };
   }
+
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  try {
+    return { ok: true, json: JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)) };
+  } catch {
+    return { ok: false, reason: "invalid" };
+  }
+}
+
+/** The JSON body, or `undefined` if it is missing, too big or not JSON. */
+export async function readJson(request: Request, maxBytes = MAX_BODY_BYTES): Promise<unknown> {
+  const body = await readJsonBody(request, maxBytes);
+  return body.ok ? body.json : undefined;
 }

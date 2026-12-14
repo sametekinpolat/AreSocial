@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { apiFail, apiOk, readJson, respond } from "@/lib/api/respond";
+import { apiFail, apiOk, MAX_BODY_BYTES, readJson, readJsonBody, respond } from "@/lib/api/respond";
 
 /** `/api/v1` responses (#160). */
 describe("respond", () => {
@@ -47,5 +47,36 @@ describe("readJson", () => {
     expect(await readJson(post("not json"))).toBeUndefined();
     expect(await readJson(post(JSON.stringify({ a: "x".repeat(20_000) })))).toBeUndefined();
     expect(await readJson(post("{}", { "content-length": "999999" }))).toBeUndefined();
+  });
+
+  it("measures bytes, not characters (#211)", async () => {
+    // 6,000 three-byte characters: 18,000 bytes, but only 6,000 UTF-16 units.
+    const wide = JSON.stringify({ a: "€".repeat(6_000) });
+    expect(wide.length).toBeLessThan(MAX_BODY_BYTES);
+    expect(await readJsonBody(post(wide))).toEqual({ ok: false, reason: "too-large" });
+    expect(await readJsonBody(post(wide), 32 * 1024)).toEqual({ ok: true, json: { a: "€".repeat(6_000) } });
+  });
+
+  it("stops reading a chunked body at the limit (#211)", async () => {
+    let pulled = 0;
+    const chunk = new TextEncoder().encode("x".repeat(4096));
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulled++;
+        if (pulled > 1000) controller.close();
+        else controller.enqueue(chunk);
+      },
+    });
+    const request = new Request("http://localhost/", { method: "POST", body: stream, duplex: "half" } as RequestInit);
+    expect(request.headers.get("content-length")).toBeNull();
+    expect(await readJsonBody(request)).toEqual({ ok: false, reason: "too-large" });
+    // 16 KB is four or five 4 KB chunks; the other ~995 are never read.
+    expect(pulled).toBeLessThan(10);
+  });
+
+  it("tells a too-large body apart from one that isn't JSON (#211)", async () => {
+    expect(await readJsonBody(post("{"))).toEqual({ ok: false, reason: "invalid" });
+    expect(await readJsonBody(new Request("http://localhost/", { method: "POST" }))).toEqual({ ok: false, reason: "invalid" });
+    expect(await readJsonBody(post("{}", { "content-length": "999999" }))).toEqual({ ok: false, reason: "too-large" });
   });
 });

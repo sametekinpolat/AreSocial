@@ -10,6 +10,9 @@ import { GET as communitiesRoute } from "@/app/api/v1/me/communities/route";
 import type { JoinedCommunity, LinkPreviewState, UploadStatus, UploadTicket } from "@aresocial/shared/api";
 import type { FeedPostData } from "@aresocial/shared/posts";
 import { BODY_LOST_MESSAGE } from "@aresocial/shared/validations/post";
+import { toPlainText } from "@aresocial/shared/rich-text/plain-text";
+import type { RichTextDoc } from "@aresocial/shared/rich-text/schema";
+import { MAX_BODY_BYTES, POST_BODY_LIMIT } from "@/lib/api/respond";
 import { join, makeCommunity, makeImageUpload, makePost } from "./factories";
 import { ctx, errorCode, json, makeAppUser, patchJson, postJson, request, tokenFor } from "./api-helpers";
 
@@ -97,6 +100,44 @@ describe("POST /api/v1/posts", () => {
     expect(
       await errorCode(await create({ title: "Not mine", communityId: community.id, media: { kind: "photos", uploadIds: [stranger.id] } }, token), 400)
     ).toBe("INVALID");
+  });
+});
+
+describe("post body size (#211)", () => {
+  /** A short post whose links carry long addresses: valid, but far over 16 KB of JSON. */
+  const linkHeavy = (links: number) => ({
+    type: "doc",
+    content: [
+      {
+        type: "paragraph",
+        content: Array.from({ length: links }, (_, i) => ({
+          type: "text",
+          text: `source ${i} `,
+          marks: [{ type: "link", attrs: { href: `https://example.com/${"a".repeat(1500)}?n=${i}` } }],
+        })),
+      },
+    ],
+  });
+
+  it("accepts a valid post bigger than the general 16 KB limit, when created and when edited", async () => {
+    const { community, token } = await setup();
+    const content = linkHeavy(40);
+    const bodyLength = toPlainText(content as RichTextDoc).length;
+    expect(JSON.stringify(content).length).toBeGreaterThan(MAX_BODY_BYTES * 3);
+
+    const post = await json<FeedPostData>(await create({ title: "Reading list", content, bodyLength, communityId: community.id }, token), 201);
+    expect(post.body).toContain("source 39");
+    const edited = await json<FeedPostData>(await edit(post.id, { title: "Reading list v2", content, bodyLength }, token), 200);
+    expect(edited.title).toBe("Reading list v2");
+  });
+
+  it("refuses a body over the post limit with a message that says why", async () => {
+    const { community, token } = await setup();
+    const content = linkHeavy(100);
+    expect(JSON.stringify(content).length).toBeGreaterThan(POST_BODY_LIMIT.maxBodyBytes);
+    const response = await create({ title: "Too much", content, bodyLength: 900, communityId: community.id }, token);
+    const body = await json<{ error: { code: string; message: string } }>(response, 400);
+    expect(body.error).toEqual({ code: "INVALID", message: POST_BODY_LIMIT.tooLargeMessage });
   });
 });
 
