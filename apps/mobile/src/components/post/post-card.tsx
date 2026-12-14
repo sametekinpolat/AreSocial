@@ -52,7 +52,7 @@ export const PostCard = memo(function PostCard({ post, context = "feed" }: { pos
   const detail = context === "detail";
   const open = detail ? undefined : () => router.push({ pathname: "/posts/[id]", params: { id: post.id } });
   const { vote, upvote, isPending } = useVotePost(post);
-  const doubleTap = useDoubleTapPress({ onDouble: upvote, onSingle: open });
+  const { ref: cardRef, onPressIn, onPress, burst } = useDoubleTapPress({ onDouble: upvote, onSingle: open });
 
   return (
     <CommunityTheme
@@ -62,9 +62,9 @@ export const PostCard = memo(function PostCard({ post, context = "feed" }: { pos
       {/* community colour edge */}
       <View className="absolute inset-y-0 left-0 w-1 bg-tint opacity-80" />
       <Pressable
-        ref={doubleTap.ref}
-        onPressIn={doubleTap.onPressIn}
-        onPress={doubleTap.onPress}
+        ref={cardRef}
+        onPressIn={onPressIn}
+        onPress={onPress}
         // On its own page the card isn't a button for screen readers: it only takes double-taps.
         accessible={!detail}
         className="gap-3 p-4 pl-5"
@@ -97,7 +97,7 @@ export const PostCard = memo(function PostCard({ post, context = "feed" }: { pos
         {post.event && <PostEvent event={post.event} />}
 
         <ActionBar post={post} onVote={vote} voting={isPending} />
-        {doubleTap.burst}
+        {burst}
       </Pressable>
     </CommunityTheme>
   );
