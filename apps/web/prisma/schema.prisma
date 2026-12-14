@@ -4,8 +4,9 @@
 // Get a free hosted Postgres database in seconds: `npx create-db`
 
 generator client {
-  provider = "prisma-client"
-  output   = "../src/generated/prisma"
+  provider        = "prisma-client"
+  output          = "../src/generated/prisma"
+  previewFeatures = ["partialIndexes"]
 }
 
 datasource db {
@@ -212,6 +213,7 @@ model Account {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([provider, providerAccountId])
+  @@index([userId])
 }
 
 model Session {
@@ -221,6 +223,8 @@ model Session {
   expires      DateTime
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
 }
 
 model VerificationToken {
@@ -308,6 +312,10 @@ model CommunityInvite {
   inviter       User           @relation("Inviter", fields: [inviterId], references: [id])
   invitee       User           @relation("Invitee", fields: [inviteeId], references: [id], onDelete: Cascade)
   notifications Notification[]
+
+  // Pending-invite check and a user's invites.
+  @@index([communityId, inviteeId, status])
+  @@index([inviteeId])
 }
 
 // MEMBERSHIPS, MODERATION, RESTRICTIONS
@@ -321,6 +329,8 @@ model CommunityMember {
   community Community @relation(fields: [communityId], references: [id], onDelete: Cascade)
 
   @@id([userId, communityId])
+  // Member lists and counts look rows up by community; the PK starts with userId.
+  @@index([communityId])
 }
 
 model CommunityModerator {
@@ -336,6 +346,7 @@ model CommunityModerator {
   eventsCreated Event[]
 
   @@id([userId, communityId]) // Allows the composite reference for Events
+  @@index([communityId])
 }
 
 model CommunityRestriction {
@@ -387,6 +398,8 @@ model UserBlock {
   blocked User @relation("Blocked", fields: [blockedId], references: [id], onDelete: Cascade)
 
   @@id([blockerId, blockedId])
+  // "Who blocked me" (noBlockWith, blocksOf).
+  @@index([blockedId])
 }
 
 // POSTS, COMMENTS, FLAIRS & HISTORY
@@ -447,6 +460,12 @@ model Post {
   event         Event?
 
   @@index([communityId, status, isDeleted])
+  // Feed orders (#197): home (new), community (new/top/controversial), profile.
+  @@index([createdAt(sort: Desc), id(sort: Desc)], map: "Post_visible_createdAt_id_idx", where: raw("status = 'PUBLISHED' AND NOT \"isDeleted\""))
+  @@index([communityId, createdAt(sort: Desc), id(sort: Desc)])
+  @@index([communityId, upvotes(sort: Desc), id(sort: Desc)])
+  @@index([communityId, downvotes(sort: Desc), id(sort: Desc)])
+  @@index([userId, createdAt(sort: Desc)])
   @@index([linkPreviewId])
   @@index([searchVector], type: Gin, map: "post_search_idx")
 }
@@ -512,6 +531,8 @@ model Comment {
   modLogs       ModLog[]
 
   @@index([postId, isDeleted])
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([parentCommentId])
 }
 
 model PostEditHistory {
@@ -524,6 +545,8 @@ model PostEditHistory {
   changedAt       DateTime @default(now())
 
   post Post @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@index([postId])
 }
 
 model CommentEditHistory {
@@ -533,6 +556,8 @@ model CommentEditHistory {
   changedAt    DateTime @default(now())
 
   comment Comment @relation(fields: [commentId], references: [id], onDelete: Cascade)
+
+  @@index([commentId])
 }
 
 // VOTES, SAVES, REPORTS
@@ -546,6 +571,8 @@ model PostVote {
   post Post @relation(fields: [postId], references: [id], onDelete: Cascade)
 
   @@id([userId, postId])
+  // Cascades and per-post lookups; the PK starts with userId.
+  @@index([postId])
 }
 
 model CommentVote {
@@ -557,6 +584,7 @@ model CommentVote {
   comment Comment @relation(fields: [commentId], references: [id], onDelete: Cascade)
 
   @@id([userId, commentId])
+  @@index([commentId])
 }
 
 model SavedPost {
@@ -570,6 +598,7 @@ model SavedPost {
   @@id([userId, postId])
   /// The Saved list, newest first (#108).
   @@index([userId, savedAt(sort: Desc)])
+  @@index([postId])
 }
 
 model SavedComment {
@@ -583,6 +612,7 @@ model SavedComment {
   @@id([userId, commentId])
   /// The Saved list, newest first (#108).
   @@index([userId, savedAt(sort: Desc)])
+  @@index([commentId])
 }
 
 model Report {
@@ -660,6 +690,14 @@ model Notification {
   post    Post?            @relation(fields: [postId], references: [id], onDelete: Cascade)
   comment Comment?         @relation(fields: [commentId], references: [id], onDelete: Cascade)
   invite  CommunityInvite? @relation(fields: [inviteId], references: [id], onDelete: Cascade)
+
+  // Unread badge on every page and the notifications list.
+  @@index([userId, isRead, createdAt(sort: Desc)])
+  @@index([userId, createdAt(sort: Desc)])
+  // Cascades when a post, comment or invite is deleted.
+  @@index([postId])
+  @@index([commentId])
+  @@index([inviteId])
 }
 
 model Media {
@@ -892,6 +930,9 @@ model Event {
   creatorMod   CommunityModerator @relation(fields: [creatorId, communityId], references: [userId, communityId])
   post         Post?              @relation(fields: [postId], references: [id])
   participants EventParticipant[]
+
+  // Upcoming events per community.
+  @@index([communityId, endTime])
 }
 
 model EventParticipant {
@@ -903,6 +944,7 @@ model EventParticipant {
   user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@id([eventId, userId])
+  @@index([userId])
 }
 
 enum MobilePlatform {
