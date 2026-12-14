@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { ToastProvider } from "@/components/ui";
 import { ThemeProvider } from "@/theme/theme-provider";
@@ -13,12 +14,14 @@ const metrics = { frame: { x: 0, y: 0, width: 390, height: 844 }, insets: { top:
 /** The app's providers around a screen or component, minus the session (mock `@/providers/session`). */
 export function TestProviders({ client, children, scheme = "light" }: { client: QueryClient; children: ReactNode; scheme?: "light" | "dark" }) {
   return (
-    <SafeAreaProvider initialMetrics={metrics}>
-      <QueryClientProvider client={client}>
-        <ThemeProvider scheme={scheme}>
-          <ToastProvider>{children}</ToastProvider>
-        </ThemeProvider>
-      </QueryClientProvider>
-    </SafeAreaProvider>
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <SafeAreaProvider initialMetrics={metrics}>
+        <QueryClientProvider client={client}>
+          <ThemeProvider scheme={scheme}>
+            <ToastProvider>{children}</ToastProvider>
+          </ThemeProvider>
+        </QueryClientProvider>
+      </SafeAreaProvider>
+    </GestureHandlerRootView>
   );
 }

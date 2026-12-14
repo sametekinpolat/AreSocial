@@ -10,11 +10,15 @@ import { mediaUrl } from "@/lib/media";
 import { useTheme } from "@/theme/theme-provider";
 import { PhotoCarousel } from "./photos";
 
-/** A post's media, like the web's PostMediaView: photos, a video or a link. */
-export function PostMediaView({ media }: { media: PostMedia }) {
+/**
+ * A post's media, like the web's PostMediaView: photos, a video or a link.
+ * Double-tapping photos upvotes the post (#109); a video or link already
+ * does something on the first tap, so they don't.
+ */
+export function PostMediaView({ media, onUpvote }: { media: PostMedia; onUpvote: () => void }) {
   switch (media.kind) {
     case "photos":
-      return media.photos.length ? <PhotoCarousel photos={media.photos} /> : null;
+      return media.photos.length ? <PhotoCarousel photos={media.photos} onUpvote={onUpvote} /> : null;
     case "video":
       return <PostVideoPlayer video={media.video} />;
     case "link":
