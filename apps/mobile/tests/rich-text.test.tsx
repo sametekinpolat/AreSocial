@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react-native";
 import * as WebBrowser from "expo-web-browser";
 import { Pressable } from "react-native";
+import { EDITOR_SAMPLE_DOC } from "@aresocial/shared/rich-text/editor";
 import type { RichTextDoc } from "@aresocial/shared/rich-text/schema";
 import { PostBody, RichText } from "@/components/rich-text/rich-text";
 import { ThemeProvider } from "@/theme/theme-provider";
@@ -39,6 +40,34 @@ const doc = {
     },
   ],
 } as RichTextDoc;
+
+/** The classes a piece of text was styled with (NativeWind keeps them on the element in tests). */
+const classes = (t: string | RegExp) => String(screen.getByText(t).props.className ?? "");
+
+describe("parity document (#180)", () => {
+  // The same document the web's renderer test checks, piece by piece.
+  it("shows every mark and block the web shows", async () => {
+    await wrap(<RichText doc={EDITOR_SAMPLE_DOC} />);
+    expect(screen.getByRole("header", { name: "Study group this week" })).toBeOnTheScreen();
+    expect(classes("Thursday")).toContain("font-body-bold");
+    expect(classes("5 pm")).toContain("italic");
+    expect(classes("B2")).toContain("line-through");
+    expect(screen.getByText("ʳᵈ")).toBeOnTheScreen(); // superscript, raised
+    expect(screen.getAllByRole("link")).toHaveLength(1);
+    expect(screen.getByText(/the doc/)).toBeOnTheScreen();
+    expect(screen.queryByText("42")).toBeNull(); // spoiler, hidden
+    expect(screen.getByRole("button", { name: "Spoiler, double tap to reveal" })).toBeOnTheScreen();
+    expect(classes("npm test")).toContain("font-mono");
+    expect(screen.getByText("Bring the slides")).toBeOnTheScreen();
+    expect(screen.getAllByText("•")).toHaveLength(2);
+    expect(screen.getByText("1.")).toBeOnTheScreen();
+    expect(screen.getByText("Practice beats talent")).toBeOnTheScreen();
+    expect(screen.getByText("const a = 1;\nconst b = 2;")).toBeOnTheScreen();
+    expect(screen.getByText("Name")).toBeOnTheScreen();
+    expect(screen.getByText("Ada")).toBeOnTheScreen();
+    expect(screen.getByText("See you there!\nThe organisers")).toBeOnTheScreen(); // line break
+  });
+});
 
 describe("RichText", () => {
   beforeEach(() => jest.mocked(WebBrowser.openBrowserAsync).mockClear());
