@@ -30,7 +30,8 @@ Error codes the app should handle: `INVALID` (400), `UNAUTHORIZED` (401: sign in
 - The server stores only a SHA-256 hash of it, in `MobileSession.refreshTokenHash`. A database leak doesn't hand out working tokens.
 - **Every refresh replaces it.** The app must store the new one each time, in secure storage (`expo-secure-store`), never in plain storage or logs.
 - **Reuse ends the session.** A refresh token that names a real session but doesn't match its current hash was already used: either the app or a thief holds an old copy. The session ends (`TOKEN_REUSE`), so both copies stop working, and the event is logged with ids only.
-- Two refreshes racing with the same token count as reuse, so the app must not refresh twice at once (#162: one refresh in flight at a time).
+- **Except a retry after a lost reply (#208).** Mobile networks lose replies: the server rotates the token, the answer never arrives (a tunnel, the app suspended, or killed before secure storage finished writing), and the app comes back with the token it sent. The session keeps the hash of the token the current one replaced (`previousRefreshTokenHash`, `rotatedAt`), and that token is accepted **once**, within `REFRESH_REUSE_GRACE_MS` (24 hours), and only while the current token has never been used (a normal refresh moves "previous" on). It gets a fresh pair, and the token it replaced stops working. If a thief is the one retrying, the app's own token no longer matches, so its next refresh ends the session as `TOKEN_REUSE`: theft is still caught, one step later, and the thief gets at most one 15-minute access token. Any older token is reuse as before.
+- Two refreshes racing with the same token: the first wins, and the second is read again and passes as that one-time retry, so a duplicate refresh from the app doesn't sign it out. The app still sends one refresh at a time (#162).
 
 ## How long sessions last
 

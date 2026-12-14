@@ -2,7 +2,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tansta
 import type { ProfileComment } from "@aresocial/shared/api";
 import { api } from "@/lib/api";
 import { useSession } from "@/providers/session";
-import { nextCursor } from "./use-posts";
+import { nextCursor, postListOptions } from "./use-posts";
 
 /**
  * Profiles (#163). A profile's posts live under the `["posts"]` key like
@@ -21,9 +21,7 @@ export function useProfile(username: string) {
 export function useProfilePosts(username: string, enabled = true) {
   return useInfiniteQuery({
     queryKey: profileKeys.posts(username),
-    queryFn: ({ pageParam }) => api.users.posts(username, pageParam),
-    initialPageParam: undefined as string | undefined,
-    getNextPageParam: nextCursor,
+    ...postListOptions((cursor) => api.users.posts(username, cursor)),
     enabled,
   });
 }

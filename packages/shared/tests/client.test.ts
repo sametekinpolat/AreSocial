@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { ApiRequestError, createApiClient, type FetchLike, type StoredTokens, type TokenStore } from "../src/client";
+import { ApiRequestError, cachedTokenStore, createApiClient, type FetchLike, type StoredTokens, type TokenStore } from "../src/client";
 
 /** The API client's token handling (#162), against a fake server. */
 
@@ -203,5 +203,103 @@ describe("createApiClient", () => {
     });
     await expect(client(store, fetch).api.auth.logout()).rejects.toMatchObject({ code: "NETWORK" });
     expect(store.value).toBeNull();
+  });
+
+  describe("staying signed in on bad connections (#208)", () => {
+    it("keeps the tokens when the refresh fails with anything but 401", async () => {
+      for (const failure of [error(400, "INVALID"), error(429, "RATE_LIMITED"), error(500, "INTERNAL")]) {
+        const store = memoryStore(tokens(1, 0));
+        const { fetch } = server({ "POST /auth/refresh": () => failure });
+        const { api, onSignedOut } = client(store, fetch);
+        await expect(api.me.get()).rejects.toBeInstanceOf(ApiRequestError);
+        expect(store.value?.refreshToken).toBe("refresh-1");
+        expect(onSignedOut).not.toHaveBeenCalled();
+      }
+    });
+
+    it("gives up on a request that hangs, and aborts it", async () => {
+      vi.useFakeTimers();
+      try {
+        let signal: AbortSignal | undefined;
+        const fetch: FetchLike = vi.fn((_url, init) => {
+          signal = init.signal;
+          return new Promise<never>(() => {});
+        });
+        const store = memoryStore(tokens(1));
+        const api = createApiClient({ baseUrl: "https://api.test", tokens: store, fetch, now: () => NOW, timeoutMs: 5_000 });
+        const pending = api.feed().catch((e: unknown) => e);
+        await vi.advanceTimersByTimeAsync(4_999);
+        expect(signal?.aborted).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(await pending).toMatchObject({ code: "NETWORK", status: 0 });
+        expect(signal?.aborted).toBe(true);
+        expect(store.value?.refreshToken).toBe("refresh-1");
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("a hanging refresh frees the requests waiting on it", async () => {
+      vi.useFakeTimers();
+      try {
+        const fetch: FetchLike = vi.fn(() => new Promise<never>(() => {}));
+        const store = memoryStore(tokens(1, 0));
+        const api = createApiClient({ baseUrl: "https://api.test", tokens: store, fetch, now: () => NOW, timeoutMs: 5_000 });
+        const waiting = Promise.all([api.feed().catch((e: unknown) => e), api.feed().catch((e: unknown) => e)]);
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(await waiting).toEqual([expect.objectContaining({ code: "NETWORK" }), expect.objectContaining({ code: "NETWORK" })]);
+        expect(fetch).toHaveBeenCalledTimes(1);
+        expect(store.value?.refreshToken).toBe("refresh-1");
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+});
+
+describe("cachedTokenStore (#208)", () => {
+  function counted(initial: StoredTokens | null) {
+    const inner = memoryStore(initial);
+    const get = vi.fn(inner.get);
+    return { inner, get, store: cachedTokenStore({ ...inner, get }) };
+  }
+
+  it("reads the persisted copy once", async () => {
+    const { get, store } = counted(tokens(1));
+    const [a, b] = await Promise.all([store.get(), store.get()]);
+    expect(a).toEqual(tokens(1));
+    expect(b).toEqual(tokens(1));
+    await store.get();
+    expect(get).toHaveBeenCalledOnce();
+  });
+
+  it("writes through and answers with what was written", async () => {
+    const { inner, get, store } = counted(null);
+    await store.set(tokens(2));
+    expect(inner.value).toEqual(tokens(2));
+    expect(await store.get()).toEqual(tokens(2));
+    await store.clear();
+    expect(inner.value).toBeNull();
+    expect(await store.get()).toBeNull();
+    expect(get).not.toHaveBeenCalled();
+  });
+
+  it("keeps memory unchanged when the persisted write fails", async () => {
+    const inner = memoryStore(tokens(1));
+    const store = cachedTokenStore({ ...inner, set: async () => Promise.reject(new Error("keychain locked")) });
+    expect(await store.get()).toEqual(tokens(1));
+    await expect(store.set(tokens(2))).rejects.toThrow("keychain locked");
+    expect(await store.get()).toEqual(tokens(1));
+  });
+
+  it("doesn't let a slow first read overwrite a newer write", async () => {
+    let finishRead!: (t: StoredTokens | null) => void;
+    const inner = memoryStore(tokens(1));
+    const store = cachedTokenStore({ ...inner, get: () => new Promise((resolve) => (finishRead = resolve)) });
+    const first = store.get();
+    await store.set(tokens(2));
+    finishRead(tokens(1));
+    expect(await first).toEqual(tokens(2));
+    expect(await store.get()).toEqual(tokens(2));
   });
 });

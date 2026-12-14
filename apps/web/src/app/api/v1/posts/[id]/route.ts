@@ -1,6 +1,6 @@
 import type { FeedPostData } from "@aresocial/shared/posts";
 import { JsonObjectSchema, PostParamsSchema } from "@aresocial/shared/validations/api";
-import { apiFail, apiOk, type ApiResult } from "@/lib/api/respond";
+import { apiFail, apiOk, POST_BODY_LIMIT, type ApiResult } from "@/lib/api/respond";
 import { withApi } from "@/lib/api/with-api";
 import { deletePost, getBlockedPostAuthor, getPost, updatePost } from "@/lib/services/posts";
 
@@ -30,7 +30,7 @@ export const GET = withApi(
  * Every edit keeps what the post said before. Answers with the post.
  */
 export const PATCH = withApi(
-  { auth: "required", limit: "postEdit", params: PostParamsSchema, body: JsonObjectSchema },
+  { auth: "required", limit: "postEdit", params: PostParamsSchema, body: JsonObjectSchema, ...POST_BODY_LIMIT },
   async ({ viewerId, params, body }): Promise<ApiResult<FeedPostData>> => {
     const result = await updatePost(viewerId, params.id, {
       title: body.title,

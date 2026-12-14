@@ -184,6 +184,48 @@ test.describe("posting and commenting", () => {
     await expect(page.getByRole("dialog")).toBeVisible();
   });
 
+  test("double-clicking a card's empty space upvotes it; double-clicking its text selects instead (#109)", async ({ page }) => {
+    const title = `Empty space post ${Date.now()}`;
+    await page.goto(`/communities/${COMMUNITY.name}`);
+    await page.getByRole("button", { name: `Share something with c/${COMMUNITY.name}` }).click();
+    await page.getByRole("textbox", { name: "Post title" }).fill(title);
+    await page.getByRole("textbox", { name: "Post body" }).fill("Select these words.");
+    await page.getByRole("button", { name: "Post", exact: true }).click();
+
+    // In the feed: the gap in the action bar, between the comments link and Share.
+    const card = page.getByRole("article").filter({ hasText: title });
+    const upvote = card.getByRole("button", { name: "Upvote" });
+    const gap = async (scope: typeof card) => {
+      const comments = (await scope.getByRole("link", { name: /comments/ }).first().boundingBox())!;
+      const share = (await scope.getByRole("button", { name: "Share" }).boundingBox())!;
+      return { x: (comments.x + comments.width + share.x) / 2, y: share.y + share.height / 2 };
+    };
+    // Authors start with their own upvote: take it back first.
+    await upvote.click();
+    await expect(upvote).toHaveAttribute("aria-pressed", "false");
+    const spot = await gap(card);
+    await page.mouse.dblclick(spot.x, spot.y);
+    await expect(upvote).toHaveAttribute("aria-pressed", "true");
+    await page.mouse.dblclick(spot.x, spot.y);
+    await expect(upvote).toHaveAttribute("aria-pressed", "true");
+
+    // On its page, a double-click on the text selects a word and doesn't vote.
+    await card.getByRole("link", { name: title }).click();
+    await expect(page.getByRole("heading", { name: title, level: 1 })).toBeVisible();
+    const post = page.getByRole("article").first();
+    const pageUpvote = post.getByRole("button", { name: "Upvote" });
+    await pageUpvote.click();
+    await expect(pageUpvote).toHaveAttribute("aria-pressed", "false");
+    await post.getByText("Select these words.").dblclick({ position: { x: 12, y: 10 } });
+    await expect.poll(() => page.evaluate(() => window.getSelection()?.toString().trim())).toBeTruthy();
+    await page.waitForTimeout(300);
+    await expect(pageUpvote).toHaveAttribute("aria-pressed", "false");
+
+    const pageSpot = await gap(post);
+    await page.mouse.dblclick(pageSpot.x, pageSpot.y);
+    await expect(pageUpvote).toHaveAttribute("aria-pressed", "true");
+  });
+
   test.describe("on a touch screen", () => {
     test.use({ hasTouch: true });
 

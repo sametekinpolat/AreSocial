@@ -5,7 +5,7 @@ import { ComposePrompt } from "@/components/composer/compose-prompt";
 import { TopBar } from "@/components/layout/top-bar";
 import { PostList } from "@/components/post/post-list";
 import { InlineAlert } from "@/components/ui";
-import { useFeed } from "@/hooks/use-posts";
+import { postKeys, useFeed } from "@/hooks/use-posts";
 import { useSession } from "@/providers/session";
 import { useTheme } from "@/theme/theme-provider";
 
@@ -26,6 +26,7 @@ export default function Home() {
       )}
       <PostList
         query={feed}
+        queryKey={postKeys.feed}
         context="feed"
         header={
           <View className="pb-3">

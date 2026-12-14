@@ -26,7 +26,7 @@ import { ReportSheet } from "@/components/reports/report-sheet";
 import { EMPTY_DRAFT, draftProblem, editToFormData, postMediaToDraft, type PostDraft } from "@/lib/post-draft";
 import { fromPlainText } from "@aresocial/shared/rich-text/plain-text";
 import { VoteControl, useOptimisticVote } from "@/components/post/vote-control";
-import { DoubleTapText } from "@/components/post/double-tap-upvote";
+import { useCardDoubleTap } from "@/components/post/double-tap-upvote";
 import { EventTicket, announceRsvp } from "@/components/post/event-ticket";
 import { deletePostAction, savePostAction, updatePostAction, votePostAction } from "@/actions/posts";
 import { rsvpEventAction } from "@/actions/events";
@@ -154,6 +154,9 @@ export function PostCard({
     if (myVote !== 1) handleVote(1);
   }
 
+  // Double-click or double-tap the card's empty space to upvote (#109).
+  const cardDoubleTap = useCardDoubleTap({ onUpvote: handleUpvote, disabled: isEditing });
+
   function handleRsvp() {
     if (!isLoggedIn) {
       onGuestAction?.();
@@ -263,7 +266,7 @@ export function PostCard({
       {/* community colour edge */}
       <span aria-hidden className="absolute inset-y-0 left-0 w-1 bg-tint opacity-80" />
 
-      <div className="flex flex-col gap-3 p-4 pl-5 sm:p-5 sm:pl-6">
+      <div {...cardDoubleTap.handlers} className="relative flex touch-manipulation flex-col gap-3 p-4 pl-5 sm:p-5 sm:pl-6">
         {/* Meta row */}
         <div className="flex items-center gap-2.5">
           {context === "feed" ? (
@@ -426,14 +429,7 @@ export function PostCard({
               {post.title}
             </h1>
             {post.media && <PostMediaView media={post.media} viewer={photoViewer} onUpvote={handleUpvote} />}
-            {post.media ? (
-              <PostBody post={post} className="text-[15px] leading-relaxed text-fg sm:text-base" />
-            ) : (
-              // A text post's text: double-tap with a finger to upvote (#109).
-              <DoubleTapText onUpvote={handleUpvote}>
-                <PostBody post={post} className="text-[15px] leading-relaxed text-fg sm:text-base" />
-              </DoubleTapText>
-            )}
+            <PostBody post={post} className="text-[15px] leading-relaxed text-fg sm:text-base" />
           </div>
         ) : (
           <div className="space-y-2.5">
@@ -510,6 +506,7 @@ export function PostCard({
             <span className="hidden sm:inline">{copied ? "Copied" : "Share"}</span>
           </button>
         </div>
+        {cardDoubleTap.burst}
       </div>
     </CommunityTheme>
   );

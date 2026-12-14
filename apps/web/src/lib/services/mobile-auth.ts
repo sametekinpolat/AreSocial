@@ -126,9 +126,34 @@ export async function mobileLogin(input: unknown, ip: string): Promise<ApiResult
 /* ── Refresh ─────────────────────────────────────────────────────────────── */
 
 /**
+ * How long the refresh token just replaced still works, once (#208). Mobile
+ * networks lose replies: the server rotates the token, the reply never
+ * arrives (tunnel, app suspended, killed before secure storage finished
+ * writing), and the app comes back with the old token. Without this, that
+ * looks exactly like theft and signs the user out.
+ *
+ * It stays safe because only the token immediately before the current one
+ * qualifies, only while the current one has never been used (using it moves
+ * "previous" on), and only once. If a thief uses it, the app's own token
+ * stops matching and its next refresh ends the session as `TOKEN_REUSE`.
+ */
+export const REFRESH_REUSE_GRACE_MS = 24 * 60 * 60 * 1000;
+
+function isLostReplyRetry(
+  presented: string,
+  session: { previousRefreshTokenHash: string | null; rotatedAt: Date | null },
+  now: Date
+) {
+  if (!session.previousRefreshTokenHash || !session.rotatedAt) return false;
+  if (now.getTime() - session.rotatedAt.getTime() > REFRESH_REUSE_GRACE_MS) return false;
+  return refreshTokenMatches(presented, session.previousRefreshTokenHash);
+}
+
+/**
  * Swaps a refresh token for a new access token and a new refresh token. A
  * token that doesn't match its session's current hash was already used: the
- * session ends, because either the app or a thief holds a stolen copy.
+ * session ends, because either the app or a thief holds a stolen copy. The
+ * one exception is a retry after a lost reply (`REFRESH_REUSE_GRACE_MS`).
  */
 export async function mobileRefresh(input: unknown, ip: string): Promise<ApiResult<MobileRefreshResponse>> {
   return guardConfig(async () => {
@@ -137,50 +162,83 @@ export async function mobileRefresh(input: unknown, ip: string): Promise<ApiResu
     const sessionId = presented ? refreshTokenSession(presented) : null;
     if (!presented || !sessionId) return apiFail("UNAUTHORIZED", SIGNED_OUT);
 
-    const session = await prisma.mobileSession.findUnique({
-      where: { id: sessionId },
-      select: {
-        userId: true,
-        refreshTokenHash: true,
-        sessionVersion: true,
-        revokedAt: true,
-        user: { select: { sessionVersion: true, username: true, mustSetPassword: true, mustChooseUsername: true } },
-      },
-    });
-    if (!session) return apiFail("UNAUTHORIZED", SIGNED_OUT);
+    return refreshSession(presented, sessionId, ip, false);
+  });
+}
 
-    if (session.revokedAt) {
-      console.warn(`[mobile-auth] refresh attempted on ended session ${sessionId} of user ${session.userId}`);
-      return apiFail("UNAUTHORIZED", SIGNED_OUT);
-    }
-    if (!refreshTokenMatches(presented, session.refreshTokenHash)) {
-      await endSession(sessionId, session.userId, "TOKEN_REUSE");
-      return apiFail("UNAUTHORIZED", SIGNED_OUT);
-    }
-    if (session.sessionVersion !== session.user.sessionVersion) {
-      await endSession(sessionId, session.userId, "PASSWORD_CHANGED");
-      return apiFail("UNAUTHORIZED", SIGNED_OUT);
-    }
+async function refreshSession(
+  presented: string,
+  sessionId: string,
+  ip: string,
+  raced: boolean
+): Promise<ApiResult<MobileRefreshResponse>> {
+  const session = await prisma.mobileSession.findUnique({
+    where: { id: sessionId },
+    select: {
+      userId: true,
+      refreshTokenHash: true,
+      previousRefreshTokenHash: true,
+      rotatedAt: true,
+      sessionVersion: true,
+      revokedAt: true,
+      user: { select: { sessionVersion: true, username: true, mustSetPassword: true, mustChooseUsername: true } },
+    },
+  });
+  if (!session) return apiFail("UNAUTHORIZED", SIGNED_OUT);
 
-    const access = await signAccessToken({ userId: session.userId, sessionId, sessionVersion: session.sessionVersion });
-    const refreshToken = newRefreshToken(sessionId);
-    // Only the holder of the current hash wins; a second refresh racing with
-    // the same token finds nothing to update and is treated as reuse.
-    const { count } = await prisma.mobileSession.updateMany({
-      where: { id: sessionId, refreshTokenHash: session.refreshTokenHash, revokedAt: null },
-      data: { refreshTokenHash: hashRefreshToken(refreshToken), lastUsedAt: new Date(), lastIp: ip },
-    });
-    if (count === 0) {
-      await endSession(sessionId, session.userId, "TOKEN_REUSE");
-      return apiFail("UNAUTHORIZED", SIGNED_OUT);
-    }
+  if (session.revokedAt) {
+    console.warn(`[mobile-auth] refresh attempted on ended session ${sessionId} of user ${session.userId}`);
+    return apiFail("UNAUTHORIZED", SIGNED_OUT);
+  }
+  const now = new Date();
+  const current = refreshTokenMatches(presented, session.refreshTokenHash);
+  const lostReply = !current && isLostReplyRetry(presented, session, now);
+  if (!current && !lostReply) {
+    await endSession(sessionId, session.userId, "TOKEN_REUSE");
+    return apiFail("UNAUTHORIZED", SIGNED_OUT);
+  }
+  if (session.sessionVersion !== session.user.sessionVersion) {
+    await endSession(sessionId, session.userId, "PASSWORD_CHANGED");
+    return apiFail("UNAUTHORIZED", SIGNED_OUT);
+  }
 
-    return apiOk({
-      onboarding: onboardingOf(session.user),
-      accessToken: access.token,
-      accessTokenExpiresAt: access.expiresAt.toISOString(),
-      refreshToken,
-    });
+  const access = await signAccessToken({ userId: session.userId, sessionId, sessionVersion: session.sessionVersion });
+  const refreshToken = newRefreshToken(sessionId);
+  // Only the holder of the hashes read above wins. A normal refresh
+  // remembers the token it replaces; the lost-reply retry clears it, so it
+  // works once.
+  const { count } = await prisma.mobileSession.updateMany({
+    where: {
+      id: sessionId,
+      refreshTokenHash: session.refreshTokenHash,
+      previousRefreshTokenHash: session.previousRefreshTokenHash,
+      revokedAt: null,
+    },
+    data: {
+      refreshTokenHash: hashRefreshToken(refreshToken),
+      previousRefreshTokenHash: lostReply ? null : session.refreshTokenHash,
+      rotatedAt: now,
+      lastUsedAt: now,
+      lastIp: ip,
+    },
+  });
+  if (count === 0) {
+    // Another refresh changed the row first. Read it again once: if that
+    // was this app's own duplicate refresh, the token is now the previous
+    // one and passes as a retry; otherwise it is reuse.
+    if (!raced) return refreshSession(presented, sessionId, ip, true);
+    await endSession(sessionId, session.userId, "TOKEN_REUSE");
+    return apiFail("UNAUTHORIZED", SIGNED_OUT);
+  }
+  if (lostReply) {
+    console.info(`[mobile-auth] session ${sessionId} of user ${session.userId} retried a refresh within the grace window`);
+  }
+
+  return apiOk({
+    onboarding: onboardingOf(session.user),
+    accessToken: access.token,
+    accessTokenExpiresAt: access.expiresAt.toISOString(),
+    refreshToken,
   });
 }
 
