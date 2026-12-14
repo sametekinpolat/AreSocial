@@ -315,3 +315,34 @@ export const linkPreviewRateLimit = makeLimiter({
   points: 30,
   duration: 600,
 });
+
+// Per-user limits on writing actions (#200), shared by the web's server
+// actions and /api/v1 (see lib/action-limits.ts). Sized so that people
+// using the app never notice them, and scripts flooding feeds,
+// notifications or karma do.
+export const actionRateLimits = {
+  /** New posts. */
+  post: makeLimiter({ keyPrefix: 'act_post', points: 10, duration: 600 }),
+  /** Post edits. */
+  postEdit: makeLimiter({ keyPrefix: 'act_post_edit', points: 30, duration: 600 }),
+  /** New comments and comment edits. */
+  comment: makeLimiter({ keyPrefix: 'act_comment', points: 30, duration: 300 }),
+  /** Post and comment votes, including changing or removing one. */
+  vote: makeLimiter({ keyPrefix: 'act_vote', points: 120, duration: 60 }),
+  /** Saving and unsaving posts and comments. */
+  save: makeLimiter({ keyPrefix: 'act_save', points: 120, duration: 60 }),
+  /** New communities: each also creates member and moderator rows. */
+  community: makeLimiter({ keyPrefix: 'act_community', points: 3, duration: 86_400 }),
+  /** Community invites: each one notifies the invitee (#212). */
+  invite: makeLimiter({ keyPrefix: 'act_invite', points: 20, duration: 3600 }),
+  /** Joining, leaving, and answering invites. */
+  membership: makeLimiter({ keyPrefix: 'act_membership', points: 30, duration: 600 }),
+  /** New events. */
+  event: makeLimiter({ keyPrefix: 'act_event', points: 10, duration: 3600 }),
+  /** Event RSVPs. */
+  rsvp: makeLimiter({ keyPrefix: 'act_rsvp', points: 60, duration: 600 }),
+  /** Blocking and unblocking. */
+  block: makeLimiter({ keyPrefix: 'act_block', points: 30, duration: 600 }),
+} as const;
+
+export type ActionLimit = keyof typeof actionRateLimits;

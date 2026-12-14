@@ -1,7 +1,8 @@
 import type { z } from "zod";
 import type { ApiErrorCode } from "@aresocial/shared/api";
 import { apiFail, readJson, respond, type ApiResult } from "@/lib/api/respond";
-import { apiRateLimit, checkRateLimit } from "@/lib/rate-limit";
+import { limitAction } from "@/lib/action-limits";
+import { apiRateLimit, checkRateLimit, type ActionLimit } from "@/lib/rate-limit";
 import { ipFromHeaders } from "@/lib/request-ip";
 import { authenticateBearer, type MobileAuth } from "@/lib/services/mobile-auth";
 
@@ -15,7 +16,8 @@ import { authenticateBearer, type MobileAuth } from "@/lib/services/mobile-auth"
  *    is read (the sign-in routes).
  * 2. The onboarding check: signed-in accounts must finish onboarding first,
  *    unless the route allows it (`allowIncompleteOnboarding`).
- * 3. The general rate limit: per user when signed in, per IP otherwise.
+ * 3. The general rate limit: per user when signed in, per IP otherwise,
+ *    then the route's own per-user limit (`limit`, #200) for signed-in users.
  * 4. Validation of path params, query and body with shared Zod schemas.
  * 5. The handler. It returns a `ServiceResult` or `ApiResult`, which becomes
  *    the JSON response; failure codes map to HTTP statuses (`API_STATUS`).
@@ -34,6 +36,8 @@ export type ApiOptions<A extends AuthMode, P, Q, B> = {
   params?: Schema<P>;
   query?: Schema<Q>;
   body?: Schema<B>;
+  /** A per-user action limit (#200), shared with the web's server actions. */
+  limit?: ActionLimit;
   /** Status of a successful response; 204 sends no body. Default 200. */
   okStatus?: number;
 };
@@ -85,6 +89,10 @@ async function run<A extends AuthMode, P, Q, B, T>(
   // 3. General rate limit.
   const limit = await checkRateLimit(apiRateLimit, viewer ? `user:${viewer.userId}` : `ip:${ip}`);
   if (!limit.success) return apiFail("RATE_LIMITED", "Too many requests. Please slow down and try again in a minute.");
+  if (options.limit && viewer) {
+    const refused = await limitAction(options.limit, viewer.userId);
+    if (refused) return refused;
+  }
 
   // 4. Input.
   let params = undefined as P;

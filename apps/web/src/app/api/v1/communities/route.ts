@@ -23,7 +23,7 @@ export const GET = withApi({ auth: "optional" }, async ({ viewerId }): Promise<A
  * member and moderator. `CONFLICT` if the name is taken.
  */
 export const POST = withApi(
-  { auth: "required", body: JsonObjectSchema, okStatus: 201 },
+  { auth: "required", limit: "community", body: JsonObjectSchema, okStatus: 201 },
   async ({ viewerId, body }): Promise<ApiResult<CreateCommunityResponse>> =>
     createCommunity(viewerId, { name: body.name, description: body.description, isNsfw: body.isNsfw ?? false })
 );
