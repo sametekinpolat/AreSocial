@@ -10,6 +10,7 @@ export * from "./relative-time";
 export * from "./screen";
 export * from "./segmented-control";
 export * from "./sheet";
+export * from "./side-sheet";
 export * from "./skeleton";
 export * from "./text";
 export * from "./toast";

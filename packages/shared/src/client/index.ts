@@ -5,6 +5,7 @@ import type {
   CommunityResponse,
   CreateCommunityResponse,
   CreateEventResponse,
+  JoinedCommunity,
   MembershipResponse,
   RsvpResponse,
   MeResponse,
@@ -218,6 +219,8 @@ export function createApiClient(options: ApiClientOptions) {
     },
     me: {
       get: () => request<MeResponse>("/me", { auth: "required" }),
+      /** Communities you've joined, most recently joined first: the sidebar's "My communities". */
+      communities: () => request<JoinedCommunity[]>("/me/communities", { auth: "required" }),
       setPassword: (input: { password: string; confirm: string }) => post<OnboardingResponse>("/me/password", input, "required"),
       chooseUsername: (username: string) =>
         post<OnboardingResponse & { username: string }>("/me/username", { username }, "required"),

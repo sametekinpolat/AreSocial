@@ -6,6 +6,7 @@ import { useToast } from "@/components/ui";
 import { api } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
 import { useSession } from "@/providers/session";
+import { myCommunitiesKey } from "./use-my-communities";
 import { communityKeys } from "./use-posts";
 
 /**
@@ -59,6 +60,8 @@ export function useMembership(name: string, current: MembershipResponse) {
       // The home feed and post lists don't depend on membership today, but
       // the composer (#180) will: refresh what's cached for this community.
       void queryClient.invalidateQueries({ queryKey: communityKeys.detail(name) });
+      // The sidebar's "My communities".
+      void queryClient.invalidateQueries({ queryKey: myCommunitiesKey });
     },
     onError: (error, { previous }) => {
       setCachedMembership(queryClient, name, previous);

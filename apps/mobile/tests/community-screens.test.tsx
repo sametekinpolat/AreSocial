@@ -3,7 +3,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { router, useLocalSearchParams } from "expo-router";
 import { ApiRequestError } from "@aresocial/shared/client";
 import type { CommunitiesResponse, CommunityListItem, CommunityResponse } from "@aresocial/shared/api";
-import CommunitiesScreen from "@/app/(app)/communities/index";
+import CommunitiesScreen from "@/app/(app)/(tabs)/communities";
 import CommunityScreen from "@/app/(app)/communities/[name]";
 import CreateCommunityScreen from "@/app/(app)/create-community";
 import ScheduleEventScreen from "@/app/(app)/schedule-event";
@@ -20,6 +20,8 @@ jest.mock("expo-router", () => ({
   useLocalSearchParams: jest.fn(() => ({ name: "cs_students" })),
   Stack: { Screen: () => null },
 }));
+// The directory is a tab: its top bar is covered by app-shell.test.tsx.
+jest.mock("@/components/layout/top-bar", () => ({ TopBar: () => null }));
 jest.mock("@/lib/config", () => ({ API_URL: "http://192.168.1.20:3000", isApiConfigured: true }));
 jest.mock("@/lib/api", () => ({
   api: {

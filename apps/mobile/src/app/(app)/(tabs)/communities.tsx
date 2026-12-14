@@ -1,8 +1,10 @@
 import { useMemo, useState } from "react";
 import { FlatList, Pressable, RefreshControl, View } from "react-native";
-import { Stack, router } from "expo-router";
+import { router } from "expo-router";
+import { SafeAreaView } from "react-native-safe-area-context";
 import { Clock3, CloudOff, Compass, Flame, Plus, Search, Sparkles, UserCheck } from "lucide-react-native";
 import { CommunityCard } from "@/components/community/community-card";
+import { TopBar } from "@/components/layout/top-bar";
 import { Button, EmptyState, Input, SegmentedControl, Skeleton, Text } from "@/components/ui";
 import { useCommunities } from "@/hooks/use-communities";
 import { errorMessage } from "@/lib/errors";
@@ -68,8 +70,8 @@ export default function CommunitiesScreen() {
   );
 
   return (
-    <>
-      <Stack.Screen options={{ title: "Communities" }} />
+    <SafeAreaView edges={["top"]} className="flex-1 bg-canvas">
+      <TopBar />
       {directory.isPending ? (
         <View accessibilityLabel="Loading communities" className="gap-3 p-3">
           {header}
@@ -136,6 +138,6 @@ export default function CommunitiesScreen() {
           }
         />
       )}
-    </>
+    </SafeAreaView>
   );
 }
