@@ -6,6 +6,7 @@
   "description": "Code shared by the web and mobile apps: schemas, limits, rich text and result types. Runs anywhere: no Next, Node built-ins, DOM or Prisma.",
   "exports": {
     "./validations/*": "./src/validations/*.ts",
+    "./rich-text/editor": "./src/rich-text/editor/index.ts",
     "./rich-text/*": "./src/rich-text/*.ts",
     "./reports/*": "./src/reports/*.ts",
     "./result": "./src/result.ts",

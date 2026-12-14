@@ -4,6 +4,7 @@ import { Stack } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
+import { KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -53,17 +54,19 @@ export default function RootLayout() {
   if (!fontsLoaded) return null;
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
-      <SafeAreaProvider>
-        <QueryClientProvider client={queryClient}>
-          <ThemeProvider>
-            <SessionProvider>
-              <ToastProvider>
-                <RootNavigator />
-              </ToastProvider>
-            </SessionProvider>
-          </ThemeProvider>
-        </QueryClientProvider>
-      </SafeAreaProvider>
+      <KeyboardProvider>
+        <SafeAreaProvider>
+          <QueryClientProvider client={queryClient}>
+            <ThemeProvider>
+              <SessionProvider>
+                <ToastProvider>
+                  <RootNavigator />
+                </ToastProvider>
+              </SessionProvider>
+            </ThemeProvider>
+          </QueryClientProvider>
+        </SafeAreaProvider>
+      </KeyboardProvider>
     </GestureHandlerRootView>
   );
 }
@@ -96,6 +99,7 @@ function RootNavigator() {
         </Stack.Protected>
         <Stack.Protected guard={__DEV__}>
           <Stack.Screen name="styleguide" options={{ headerShown: true, title: "Styleguide", presentation: "modal" }} />
+          <Stack.Screen name="editor-spike" options={{ headerShown: true, title: "Editor test" }} />
         </Stack.Protected>
       </Stack>
     </>

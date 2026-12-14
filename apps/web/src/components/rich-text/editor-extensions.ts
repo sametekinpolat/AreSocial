@@ -1,4 +1,5 @@
 import { Mark, mergeAttributes, type Extensions } from "@tiptap/core";
+import Heading from "@tiptap/extension-heading";
 import StarterKit from "@tiptap/starter-kit";
 import Superscript from "@tiptap/extension-superscript";
 import { Table, TableCell, TableHeader, TableRow } from "@tiptap/extension-table";
@@ -39,7 +40,7 @@ export const SpoilerMark = Mark.create({
 export function postBodyExtensions({ placeholder }: { placeholder: string }): Extensions {
   return [
     StarterKit.configure({
-      heading: { levels: [BODY_HEADING_LEVEL] },
+      heading: false,
       horizontalRule: false,
       underline: false,
       link: {
@@ -52,6 +53,8 @@ export function postBodyExtensions({ placeholder }: { placeholder: string }): Ex
         HTMLAttributes: { rel: "noopener noreferrer nofollow ugc", target: "_blank" },
       },
     }),
+    // Headings stand alone: no bold, links or other marks inside them, like the app's editor (#180).
+    Heading.extend({ marks: "" }).configure({ levels: [BODY_HEADING_LEVEL] }),
     Superscript,
     SpoilerMark,
     Table.configure({ resizable: false, renderWrapper: true }),
