@@ -1,7 +1,7 @@
 import { memo } from "react";
 import { Pressable, View } from "react-native";
 import { router } from "expo-router";
-import { Check, Crown, ShieldAlert, Users } from "lucide-react-native";
+import { Check, Crown, Lock, ShieldAlert, Users } from "lucide-react-native";
 import type { CommunityListItem } from "@aresocial/shared/api";
 import { resolveCommunityColor } from "@aresocial/shared/design";
 import { formatCount } from "@aresocial/shared/format";
@@ -32,6 +32,9 @@ export const CommunityCard = memo(function CommunityCard({ community }: { commun
               <Chip tone="tint" selected icon={Crown} label="Owner" />
             ) : community.isMember ? (
               <Chip tone="tint" icon={Check} label="Joined" />
+            ) : community.isClosed ? (
+              // Closed (#196): nobody can join.
+              <Chip icon={Lock} label="Closed" />
             ) : (
               <Button size="sm" disabled={isPending} onPress={() => setMember(true)} accessibilityLabel={`Join c/${community.name}`}>
                 Join

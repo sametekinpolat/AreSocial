@@ -105,6 +105,7 @@ export function StyleguideClient({ posts: mockPosts }: { posts: Posts }) {
             isNsfw: false,
             ownerId: "u1",
             memberCount: 1240,
+            isClosed: false,
             createdAt: new Date(Date.UTC(2025, 2, 1)).toISOString(),
             rules: [
               { id: "r1", title: "Be kind to every pace", description: "Nobody gets left behind. Encourage, don't judge.", displayOrder: 1 },

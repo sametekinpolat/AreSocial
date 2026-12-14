@@ -94,6 +94,8 @@ export type CommunityResponse = {
     memberCount: number;
     rules: CommunityRule[];
     createdAt: string;
+    /** Closed (#196): readable, but no new posts, comments, votes, members, events or RSVPs. */
+    isClosed: boolean;
   };
   moderators: CommunityModerator[];
   /** The next upcoming events, soonest first. */
@@ -144,6 +146,8 @@ export type CommunityListItem = {
   memberCount: number;
   postCount: number;
   createdAt: string;
+  /** Closed (#196): read-only, and nobody can join. */
+  isClosed: boolean;
   /** Always `false` for guests. */
   isMember: boolean;
   /** The owner can't leave, so show "Owner" instead of a Leave button. */
@@ -167,7 +171,7 @@ export type RsvpResponse = { going: boolean; participantCount: number };
 
 /* ── Posting (#180) ───────────────────────────────────────────────────── */
 
-/** `GET /api/v1/me/communities`: where you can post, most recently joined first. */
+/** `GET /api/v1/me/communities`: where you can post (joined and not closed), most recently joined first. */
 export type JoinedCommunity = { id: string; name: string };
 
 /**
