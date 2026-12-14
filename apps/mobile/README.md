@@ -8,7 +8,13 @@ For now the app runs only in **Expo Go**, with no store builds. EAS builds come 
 
 You need the web dev server running on your computer and the phone on the **same Wi-Fi network**.
 
-1. Install **Expo Go** from the App Store or Google Play.
+1. Install a **development build** of the app. Expo Go can't run it: the post editor and the photo picker are native modules. With Android Studio installed and the phone plugged in (USB debugging on), from `apps/mobile`:
+
+   ```powershell
+   pnpm android
+   ```
+
+   This builds the app and installs it. Rebuild only after adding or updating a native package; JavaScript changes just need a reload. (A build without a phone: `cd android; ./gradlew assembleDebug`, then install `android/app/build/outputs/apk/debug/app-debug.apk`.)
 2. Start the web app from the repository root (it serves the API):
 
    ```powershell
@@ -27,13 +33,20 @@ You need the web dev server running on your computer and the phone on the **same
    ```
 
    `localhost` doesn't work: on the phone it means the phone itself.
-5. Start the app:
+5. Start the app's dev server, then open the app on the phone:
 
    ```powershell
    pnpm --filter @aresocial/mobile start
    ```
 
-6. Scan the QR code: with the Camera app on iOS, or from inside Expo Go on Android.
+### Checking speed
+
+Debug builds are slow on purpose: native code isn't optimised and JavaScript runs in dev mode. Holding delete in the editor, for example, lags there and not in a real build. To judge how fast something feels, use the optimised build with the dev server in production mode (developer tools and the dev-only screens are off):
+
+```powershell
+pnpm --filter @aresocial/mobile android:fast
+pnpm --filter @aresocial/mobile start:fast
+```
 
 If the phone can't connect:
 

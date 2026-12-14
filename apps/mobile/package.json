@@ -54,7 +54,9 @@
   },
   "scripts": {
     "start": "expo start",
+    "start:fast": "expo start --dev-client --no-dev --minify",
     "android": "expo run:android",
+    "android:fast": "expo run:android --variant debugOptimized",
     "ios": "expo run:ios",
     "lint": "expo lint",
     "typecheck": "tsc --noEmit",
