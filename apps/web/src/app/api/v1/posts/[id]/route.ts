@@ -1,8 +1,8 @@
 import type { FeedPostData } from "@aresocial/shared/posts";
-import { PostParamsSchema } from "@aresocial/shared/validations/api";
+import { JsonObjectSchema, PostParamsSchema } from "@aresocial/shared/validations/api";
 import { apiFail, apiOk, type ApiResult } from "@/lib/api/respond";
 import { withApi } from "@/lib/api/with-api";
-import { getBlockedPostAuthor, getPost } from "@/lib/services/posts";
+import { deletePost, getBlockedPostAuthor, getPost, updatePost } from "@/lib/services/posts";
 
 const NOT_FOUND = "This post doesn't exist or was removed.";
 
@@ -21,4 +21,32 @@ export const GET = withApi(
     }
     return apiFail("NOT_FOUND", NOT_FOUND);
   }
+);
+
+/**
+ * Edits your own post (#180): `title` and the body (`content` with
+ * `bodyLength`, as for creating). `media` changes the media: a link, the
+ * full photo list, or `null` for none; leave it out to keep it as it is.
+ * Every edit keeps what the post said before. Answers with the post.
+ */
+export const PATCH = withApi(
+  { auth: "required", params: PostParamsSchema, body: JsonObjectSchema },
+  async ({ viewerId, params, body }): Promise<ApiResult<FeedPostData>> => {
+    const result = await updatePost(viewerId, params.id, {
+      title: body.title,
+      content: body.content,
+      body: body.body,
+      bodyLength: body.bodyLength,
+      media: "media" in body ? body.media : undefined,
+    });
+    if (!result.ok) return result;
+    const post = await getPost(params.id, viewerId);
+    return post ? apiOk(post) : apiFail("INTERNAL", "Something went wrong.");
+  }
+);
+
+/** Deletes your own post (#180). */
+export const DELETE = withApi(
+  { auth: "required", params: PostParamsSchema, okStatus: 204 },
+  async ({ viewerId, params }) => deletePost(viewerId, params.id)
 );

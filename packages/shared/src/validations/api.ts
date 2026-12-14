@@ -64,6 +64,25 @@ export const SaveBodySchema = z.object({ saved: z.boolean({ error: "Send saved: 
 /** Any JSON object; the service validates the fields itself. */
 export const JsonObjectSchema = z.record(z.string(), z.unknown());
 
+/** `{id}` of `/api/v1/media/uploads/{id}/complete` (#180). */
+export const UploadParamsSchema = z.object({ id: z.uuid() });
+
+/**
+ * `GET /api/v1/media/uploads?ids=a,b` (#180): one status check for every
+ * photo in the composer. The media rules check the ids themselves.
+ */
+export const UploadStatusQuerySchema = z.object({
+  ids: z
+    .string({ error: "Send the upload ids as ids=a,b." })
+    .transform((v) => v.split(",").map((id) => id.trim()).filter(Boolean)),
+});
+
+/** Body of `POST /api/v1/link-previews` (#180). The link rules check `url`. */
+export const LinkPreviewBodySchema = z.object({ url: z.unknown() });
+
+/** `{id}` of `/api/v1/link-previews/{id}` (#180). */
+export const LinkPreviewParamsSchema = z.object({ id: z.uuid() });
+
 /** `GET /api/v1/auth/username-available?username=` */
 export const UsernameQuerySchema = z.object({
   username: z.string().trim().min(1, "Enter a username.").max(AUTH_LIMITS.usernameMax * 2, "That username is too long."),
