@@ -81,6 +81,11 @@ export function useRichTextEditor(initial?: RichTextDoc | null) {
       // Kept after blur: the link sheet takes focus, and its result goes back to this input.
       onFocus: () => setFocused(key),
     }),
+    /** Puts the caret in the body (the first text part), e.g. after the title. */
+    focusBody: () => {
+      const first = pieces.find((p) => p.kind === "html");
+      if (first) inputs.current.get(first.key)?.current?.focus();
+    },
     /** The input with the caret (or the last one that had it), for toolbar commands. */
     input: () => (focused ? inputs.current.get(focused)?.current : null) ?? null,
     selection: () => selection.current,

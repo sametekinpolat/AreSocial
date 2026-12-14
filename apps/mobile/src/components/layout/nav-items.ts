@@ -1,7 +1,6 @@
 import { useCallback } from "react";
-import { router } from "expo-router";
+import { router, usePathname } from "expo-router";
 import { Bell, Compass, Home, User, type LucideIcon } from "lucide-react-native";
-import { useToast } from "@/components/ui";
 import { useSession } from "@/providers/session";
 
 /**
@@ -38,14 +37,15 @@ export const TAB_HREF = {
 
 /**
  * The global "Create post" action (sidebar button and the raised tab).
- * Guests log in first, as on the web. The app's composer screen is still
- * being built (#180), so for now members are told it's on its way.
+ * Guests log in first, as on the web. Members get the composer (#180),
+ * with the community already picked when they're on its page.
  */
 export function useCreatePost() {
   const { status } = useSession();
-  const toast = useToast();
+  const pathname = usePathname();
   return useCallback(() => {
-    if (status !== "signed-in") router.push("/login");
-    else toast("Posting from the app is coming soon. Use the website for now.");
-  }, [status, toast]);
+    if (status !== "signed-in") return router.push("/login");
+    const community = /^\/communities\/([^/]+)$/.exec(pathname)?.[1];
+    router.push(community ? { pathname: "/compose", params: { community: decodeURIComponent(community) } } : "/compose");
+  }, [status, pathname]);
 }

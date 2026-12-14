@@ -20,7 +20,8 @@
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "package": "com.aresocial.app"
     },
     "web": {
       "favicon": "./assets/favicon.png"
@@ -32,7 +33,15 @@
       "expo-splash-screen",
       "expo-image",
       "expo-video",
-      "expo-web-browser"
+      "expo-web-browser",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "AreSocial uses your photos so you can add them to posts.",
+          "cameraPermission": "AreSocial uses the camera so you can take photos for posts.",
+          "microphonePermission": false
+        }
+      ]
     ],
     "scheme": "aresocial",
     "experiments": {

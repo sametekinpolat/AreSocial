@@ -1,0 +1,217 @@
+import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react-native";
+import { Alert } from "react-native";
+import type { QueryClient } from "@tanstack/react-query";
+import { router, usePreventRemove } from "expo-router";
+import { ApiRequestError } from "@aresocial/shared/client";
+import ComposeScreen from "@/app/(app)/compose";
+import { ComposePrompt } from "@/components/composer/compose-prompt";
+import { useCreatePost } from "@/components/layout/nav-items";
+import { api } from "@/lib/api";
+import { pickPhotos, uploader } from "@/lib/uploads";
+import { TestProviders, testQueryClient } from "./providers";
+import { makePost } from "./fixtures";
+
+const mockParams: { community?: string } = {};
+const mockDispatch = jest.fn();
+const mockPath = { current: "/" };
+jest.mock("expo-router", () => ({
+  router: { back: jest.fn(), push: jest.fn(), replace: jest.fn() },
+  useLocalSearchParams: () => mockParams,
+  useNavigation: () => ({ dispatch: mockDispatch }),
+  usePreventRemove: jest.fn(),
+  usePathname: () => mockPath.current,
+}));
+jest.mock("@/lib/api", () => ({
+  api: {
+    me: { communities: jest.fn() },
+    posts: { create: jest.fn() },
+    linkPreviews: { request: jest.fn(), get: jest.fn() },
+  },
+}));
+jest.mock("@/lib/uploads", () => ({ uploader: { upload: jest.fn() }, pickPhotos: jest.fn() }));
+const mockSession = { status: "signed-in", user: { username: "ada", image: null } };
+jest.mock("@/providers/session", () => ({ useSession: () => mockSession }));
+
+const communities = jest.mocked(api.me.communities);
+const create = jest.mocked(api.posts.create);
+const upload = jest.mocked(uploader.upload);
+const pick = jest.mocked(pickPhotos);
+const preventRemove = jest.mocked(usePreventRemove);
+
+let client: QueryClient;
+const renderComposer = () => render(<TestProviders client={client}>{<ComposeScreen />}</TestProviders>);
+const button = (name: string | RegExp) => screen.getByRole("button", { name });
+
+/** The body field: the user types, then the editor reads it on Post. */
+async function typeBody(html: string) {
+  const field = screen.getAllByTestId("editor-text")[0];
+  (field.props.editorApi as { html?: string }).html = html;
+  await act(async () => field.props.onChangeText({ nativeEvent: { value: "" } }));
+}
+/** Whether leaving now would ask first, and what asking does. */
+const guard = () => preventRemove.mock.lastCall!;
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  client = testQueryClient();
+  mockSession.status = "signed-in";
+  delete mockParams.community;
+  communities.mockResolvedValue([
+    { id: "c-study", name: "study" },
+    { id: "c-art", name: "art" },
+  ]);
+  create.mockResolvedValue(makePost({ id: "new", communityName: "study" }));
+});
+
+describe("composer", () => {
+  it("posts to the community it was opened from, then closes", async () => {
+    mockParams.community = "study";
+    await renderComposer();
+    expect(await screen.findByText("c/study")).toBeTruthy();
+
+    await fireEvent.changeText(screen.getByLabelText("Post title"), "Exam tips\nfor Friday");
+    await typeBody("<html>\n<p>Bring <b>coffee</b></p>\n</html>");
+    await fireEvent.press(button("Post"));
+
+    await waitFor(() => expect(create).toHaveBeenCalled());
+    expect(create).toHaveBeenCalledWith({
+      communityId: "c-study",
+      title: "Exam tips for Friday",
+      bodyLength: 12,
+      content: {
+        type: "doc",
+        content: [{ type: "paragraph", content: [{ type: "text", text: "Bring " }, { type: "text", text: "coffee", marks: [{ type: "bold" }] }] }],
+      },
+    });
+    expect(await screen.findByText("Your post is now live in the feed.")).toBeTruthy();
+    await waitFor(() => expect(router.back).toHaveBeenCalled());
+  });
+
+  it("asks for a community, and lets you pick one you joined", async () => {
+    await renderComposer();
+    await fireEvent.changeText(await screen.findByLabelText("Post title"), "Hello all");
+    await fireEvent.press(button("Post"));
+    expect(screen.getByText("Pick a community to post in.")).toBeTruthy();
+    expect(create).not.toHaveBeenCalled();
+
+    await fireEvent.press(button("Choose community"));
+    await fireEvent.press(screen.getByText("c/art"));
+    await fireEvent.press(button("Post"));
+    await waitFor(() => expect(create).toHaveBeenCalledWith(expect.objectContaining({ communityId: "c-art", title: "Hello all" })));
+  });
+
+  it("waits for a real title", async () => {
+    mockParams.community = "study";
+    await renderComposer();
+    await fireEvent.changeText(await screen.findByLabelText("Post title"), "Hi");
+    expect(button("Post").props.accessibilityState).toMatchObject({ disabled: true });
+  });
+
+  it("says why posting failed and keeps the draft", async () => {
+    mockParams.community = "study";
+    create.mockRejectedValue(new ApiRequestError("RATE_LIMITED", "You're posting too fast.", 429));
+    await renderComposer();
+    await fireEvent.changeText(await screen.findByLabelText("Post title"), "Exam tips");
+    await fireEvent.press(button("Post"));
+    expect(await screen.findByText("You're posting too fast.")).toBeTruthy();
+    expect(screen.getByLabelText("Post title").props.value).toBe("Exam tips");
+    expect(router.back).not.toHaveBeenCalled();
+  });
+
+  it("uploads photos as they're picked and posts them once ready", async () => {
+    mockParams.community = "study";
+    let finish!: (v: { mediaId: string; url: string }) => void;
+    upload.mockImplementation((_file, _purpose, options) => {
+      options?.onState?.({ status: "uploading", progress: 0.4 });
+      return new Promise((resolve) => (finish = resolve));
+    });
+    pick.mockResolvedValue({
+      files: [
+        { uri: "file:///a.jpg", name: "a.jpg", type: "image/jpeg", size: 1000 },
+        { uri: "file:///b.pdf", name: "b.pdf", type: "application/pdf", size: 1000 },
+      ],
+    });
+    await renderComposer();
+    await fireEvent.changeText(await screen.findByLabelText("Post title"), "Sunset");
+    await fireEvent.press(button("Photo"));
+    await act(async () => fireEvent.press(button("Choose from library")));
+
+    expect(pick).toHaveBeenCalledWith("library", 20);
+    expect(screen.getByText("Some files were skipped (photos only, up to 15 MB each).")).toBeTruthy();
+    expect(upload).toHaveBeenCalledTimes(1);
+    expect(screen.getByLabelText("Photo 1: uploading, 40%")).toBeTruthy();
+    // Posting waits for the upload.
+    expect(button("Post").props.accessibilityState).toMatchObject({ disabled: true });
+    // One media kind per post.
+    expect(button("Link embed").props.accessibilityState).toMatchObject({ disabled: true });
+
+    await act(async () => finish({ mediaId: "m-1", url: "https://cdn/a.jpg" }));
+    await fireEvent.press(button("Post"));
+    await waitFor(() =>
+      expect(create).toHaveBeenCalledWith(expect.objectContaining({ media: { kind: "photos", uploadIds: ["m-1"], captions: [""] } }))
+    );
+  });
+
+  it("asks before throwing a draft away", async () => {
+    jest.spyOn(Alert, "alert");
+    mockParams.community = "study";
+    await renderComposer();
+    await screen.findByLabelText("Post title");
+    expect(guard()[0]).toBe(false); // nothing written: leaves at once
+
+    await fireEvent.changeText(screen.getByLabelText("Post title"), "Half a thought");
+    expect(guard()[0]).toBe(true);
+    const action = { type: "GO_BACK" };
+    await act(async () => guard()[1]!({ data: { action } } as never));
+    expect(Alert.alert).toHaveBeenCalledWith("Discard this post?", "What you wrote won't be saved.", expect.any(Array));
+
+    const discard = jest.mocked(Alert.alert).mock.lastCall![2]!.find((b) => b.text === "Discard")!;
+    await act(async () => discard.onPress!());
+    expect(guard()[0]).toBe(false);
+    expect(mockDispatch).toHaveBeenCalledWith(action);
+  });
+
+  it("explains when you haven't joined a community yet", async () => {
+    communities.mockResolvedValue([]);
+    await renderComposer();
+    expect(await screen.findByText("Join a community first")).toBeTruthy();
+  });
+});
+
+describe("compose prompt", () => {
+  const renderPrompt = (community?: string) => render(<TestProviders client={client}>{<ComposePrompt community={community} />}</TestProviders>);
+
+  it("opens the composer, with the community when on its page", async () => {
+    await renderPrompt("study");
+    await fireEvent.press(button("Write a post in c/study"));
+    expect(router.push).toHaveBeenCalledWith({ pathname: "/compose", params: { community: "study" } });
+  });
+
+  it("is hidden from guests", async () => {
+    mockSession.status = "signed-out";
+    await renderPrompt();
+    expect(screen.queryByText("What's on your mind?")).toBeNull();
+  });
+});
+
+describe("create post action", () => {
+  const press = async () => {
+    const { result } = await renderHook(useCreatePost, { wrapper: ({ children }) => <TestProviders client={client}>{children}</TestProviders> });
+    await act(async () => void result.current());
+  };
+
+  it("opens the composer, with the community when on its page", async () => {
+    mockPath.current = "/";
+    await press();
+    expect(router.push).toHaveBeenLastCalledWith("/compose");
+    mockPath.current = "/communities/study";
+    await press();
+    expect(router.push).toHaveBeenLastCalledWith({ pathname: "/compose", params: { community: "study" } });
+  });
+
+  it("sends guests to log in", async () => {
+    mockSession.status = "signed-out";
+    await press();
+    expect(router.push).toHaveBeenCalledWith("/login");
+  });
+});
