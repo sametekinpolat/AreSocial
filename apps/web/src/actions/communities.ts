@@ -5,6 +5,8 @@ import { auth } from "@/auth";
 import {
   addRule,
   createCommunity,
+  listCommunitiesPage,
+  type CommunityDirectorySort,
   joinCommunity,
   leaveCommunity,
   reorderRules,
@@ -28,6 +30,13 @@ export async function createCommunityAction(formData: FormData): Promise<Communi
   });
   if (result.ok) revalidatePath("/communities");
   return toActionState(result);
+}
+
+/** The next page of the directory (#207). Guests can browse too. */
+export async function loadCommunitiesAction(sort: CommunityDirectorySort, cursor: string) {
+  const session = await auth();
+  const result = await listCommunitiesPage(session?.user?.id ?? null, sort, cursor);
+  return result.ok ? { page: result.data } : { error: result.error };
 }
 
 // ─── Story 3: Join / Leave Community ─────────────────────────────────────────

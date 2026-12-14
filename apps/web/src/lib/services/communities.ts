@@ -3,6 +3,10 @@ import { InviteStatus, NotificationType } from "@/generated/prisma/client";
 import { AddRuleSchema, CreateCommunitySchema, InviteUserSchema } from "@aresocial/shared/validations/community";
 import { getModerationContext } from "@/lib/moderation/permissions";
 import { NO_USER } from "@/lib/queries/post-card";
+import type { Prisma } from "@/generated/prisma/client";
+import type { CommunityListItem, Page } from "@aresocial/shared/api";
+import { COMMUNITY_DIRECTORY_SORTS, type CommunityDirectorySort } from "@aresocial/shared/validations/api";
+import { decodeCursor, encodeCursor, type Cursor } from "@/lib/pagination";
 import { fail, guard, invalid, isUniqueViolation, ok, type ServiceResult } from "@/lib/services/result";
 
 // ─── Reads ────────────────────────────────────────────────────────────────────
@@ -21,36 +25,94 @@ export async function getUserCommunities(userId: string, limit?: number) {
   return memberships.map((m) => m.community);
 }
 
-/** Directory listing, newest first, plus which ones the viewer has joined. */
-export async function listCommunities(viewerId: string | null) {
-  const [communities, memberships] = await Promise.all([
-    prisma.community.findMany({
-      where: realCommunity,
-      include: { _count: { select: { members: true, posts: true } } },
-      orderBy: { createdAt: "desc" },
-      take: 60,
-    }),
-    viewerId
-      ? prisma.communityMember.findMany({
-          where: { userId: viewerId, community: realCommunity },
-          select: { communityId: true },
-        })
-      : Promise.resolve([]),
-  ]);
+/** Communities per directory page (#207). */
+export const DIRECTORY_PAGE_SIZE = 60;
 
+export { COMMUNITY_DIRECTORY_SORTS, type CommunityDirectorySort };
+
+const directorySelect = {
+  id: true,
+  name: true,
+  description: true,
+  isNsfw: true,
+  ownerId: true,
+  memberCount: true,
+  postCount: true,
+  createdAt: true,
+} satisfies Prisma.CommunitySelect;
+
+type DirectoryRow = Prisma.CommunityGetPayload<{ select: typeof directorySelect }>;
+
+function toListItem(c: DirectoryRow, viewerId: string | null, joined: Set<string>): CommunityListItem {
   return {
-    communities: communities.map((c) => ({
-      id: c.id,
-      name: c.name,
-      description: c.description,
-      isNsfw: c.isNsfw,
-      ownerId: c.ownerId,
-      memberCount: c._count.members,
-      postCount: c._count.posts,
-      createdAt: c.createdAt.toISOString(),
-    })),
-    joinedIds: memberships.map((m) => m.communityId),
+    id: c.id,
+    name: c.name,
+    description: c.description,
+    isNsfw: c.isNsfw,
+    memberCount: c.memberCount,
+    postCount: c.postCount,
+    createdAt: c.createdAt.toISOString(),
+    isMember: joined.has(c.id),
+    isOwner: viewerId !== null && c.ownerId === viewerId,
   };
+}
+
+const DIRECTORY_ORDER = {
+  new: [{ createdAt: "desc" }, { id: "desc" }],
+  popular: [{ memberCount: "desc" }, { id: "desc" }],
+} satisfies Record<CommunityDirectorySort, Prisma.CommunityOrderByWithRelationInput[]>;
+
+function afterDirectoryCursor(sort: CommunityDirectorySort, cursor: Cursor): Prisma.CommunityWhereInput | null {
+  if (sort === "new") {
+    const at = typeof cursor.value === "string" ? new Date(cursor.value) : null;
+    if (!at || Number.isNaN(at.getTime())) return null;
+    return { OR: [{ createdAt: { lt: at } }, { createdAt: at, id: { lt: cursor.id } }] };
+  }
+  if (typeof cursor.value !== "number") return null;
+  return { OR: [{ memberCount: { lt: cursor.value } }, { memberCount: cursor.value, id: { lt: cursor.id } }] };
+}
+
+/**
+ * One page of the directory (#207), newest or most members first, with the
+ * viewer's membership. Counts come from columns kept by triggers, so a page
+ * costs one indexed query however big the communities are.
+ */
+export async function listCommunitiesPage(
+  viewerId: string | null,
+  sort: CommunityDirectorySort = "new",
+  rawCursor?: string | null
+): Promise<ServiceResult<Page<CommunityListItem>>> {
+  const scope = `communities:${sort}`;
+  const cursor = decodeCursor(rawCursor, scope);
+  if (cursor === "invalid") return fail("INVALID", "That page link is not valid. Reload and try again.");
+  const after = cursor ? afterDirectoryCursor(sort, cursor) : {};
+  if (!after) return fail("INVALID", "That page link is not valid. Reload and try again.");
+
+  const rows = await prisma.community.findMany({
+    where: { AND: [realCommunity, after] },
+    select: directorySelect,
+    orderBy: DIRECTORY_ORDER[sort],
+    take: DIRECTORY_PAGE_SIZE + 1,
+  });
+  const page = rows.slice(0, DIRECTORY_PAGE_SIZE);
+  const joined = new Set(viewerId ? await getJoinedAmong(viewerId, page.map((c) => c.id)) : []);
+  const last = page.at(-1);
+  const nextCursor =
+    rows.length > DIRECTORY_PAGE_SIZE && last
+      ? encodeCursor({ scope, value: sort === "new" ? last.createdAt.toISOString() : last.memberCount, id: last.id })
+      : null;
+  return ok("", { items: page.map((c) => toListItem(c, viewerId, joined)), nextCursor });
+}
+
+/** Every community the viewer joined, shaped like directory rows: the directory's Joined tab. */
+export async function listJoinedCommunities(viewerId: string): Promise<CommunityListItem[]> {
+  const memberships = await prisma.communityMember.findMany({
+    where: { userId: viewerId, community: realCommunity },
+    orderBy: { joinedAt: "desc" },
+    select: { community: { select: directorySelect } },
+  });
+  const joined = new Set(memberships.map((m) => m.community.id));
+  return memberships.map((m) => toListItem(m.community, viewerId, joined));
 }
 
 export async function getCommunityIdByName(name: string) {
@@ -91,9 +153,9 @@ export async function getCommunityRules(communityId: string) {
 export async function getCommunityMeta(name: string) {
   const community = await prisma.community.findUnique({
     where: { name },
-    select: { name: true, description: true, _count: { select: { members: true } } },
+    select: { name: true, description: true, memberCount: true },
   });
-  return community && { name: community.name, description: community.description, memberCount: community._count.members };
+  return community && { name: community.name, description: community.description, memberCount: community.memberCount };
 }
 
 /** A community's id from its name; `null` if there is none. */
@@ -108,7 +170,6 @@ export async function getCommunityOverview(name: string, viewerId: string | null
     where: { name },
     include: {
       rules: { orderBy: { displayOrder: "asc" } },
-      _count: { select: { members: true } },
     },
   });
   if (!community) return null;
@@ -129,7 +190,7 @@ export async function getCommunityOverview(name: string, viewerId: string | null
       description: community.description,
       isNsfw: community.isNsfw,
       ownerId: community.ownerId,
-      memberCount: community._count.members,
+      memberCount: community.memberCount,
       rules: community.rules.map((r) => ({
         id: r.id,
         title: r.title,
@@ -164,7 +225,7 @@ export async function getCommunitySummary(name: string, viewerId: string | null)
       description: true,
       createdAt: true,
       ownerId: true,
-      _count: { select: { members: true } },
+      memberCount: true,
       rules: {
         orderBy: { displayOrder: "asc" },
         select: { id: true, title: true, description: true },
@@ -178,7 +239,7 @@ export async function getCommunitySummary(name: string, viewerId: string | null)
       name: community.name,
       description: community.description,
       createdAt: community.createdAt.toISOString(),
-      memberCount: community._count.members,
+      memberCount: community.memberCount,
       rules: community.rules,
     },
     viewerIsMember: community.members.length > 0,
@@ -299,7 +360,7 @@ export async function setMembership(
     } else {
       await prisma.communityMember.deleteMany({ where: { userId, communityId } });
     }
-    const memberCount = await prisma.communityMember.count({ where: { communityId } });
+    const { memberCount } = await prisma.community.findUniqueOrThrow({ where: { id: communityId }, select: { memberCount: true } });
     return ok(member ? "You have joined the community." : "You have left the community.", { isMember: member, memberCount });
   });
 }
