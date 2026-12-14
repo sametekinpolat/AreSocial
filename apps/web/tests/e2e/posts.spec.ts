@@ -47,7 +47,7 @@ test.describe("posting and commenting", () => {
     // Delete removes it and goes to the community.
     await deletePost();
     await confirm.getByRole("button", { name: "Delete", exact: true }).click();
-    await expect(page.getByText("Post deleted")).toBeVisible();
+    await expect(page.getByText("Post deleted", { exact: true })).toBeVisible();
     await expect(page).toHaveURL(new RegExp(`/communities/${COMMUNITY.name}`));
     await expect(page.getByRole("article").filter({ hasText: title })).toHaveCount(0);
   });
