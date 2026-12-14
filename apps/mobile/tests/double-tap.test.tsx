@@ -7,6 +7,7 @@ import { fireGestureHandler, getByGestureTestId } from "react-native-gesture-han
 import type { CommentData } from "@aresocial/shared/comments";
 import type { FeedPostData } from "@aresocial/shared/posts";
 import PostScreen from "@/app/(app)/posts/[id]";
+import { DOUBLE_TAP_MS } from "@/components/post/double-tap-upvote";
 import { PostCard } from "@/components/post/post-card";
 import { commentKeys } from "@/hooks/use-comments";
 import { postKeys } from "@/hooks/use-posts";
@@ -64,38 +65,56 @@ beforeEach(() => {
   jest.mocked(Haptics.impactAsync).mockClear();
 });
 
+/** Taps on a card's text or empty space: press in and release, `times` times in a row. */
+const cardTap = async (target: ReturnType<typeof screen.getByText>, times = 2) => {
+  for (let i = 0; i < times; i++) {
+    await fireEvent(target, "pressIn");
+    await fireEvent.press(target, { nativeEvent: { pageX: 40, pageY: 30 } });
+  }
+};
+
 describe("double-tap to upvote a post (#109)", () => {
-  it("upvotes a text post once; a second double-tap changes nothing", async () => {
+  it("upvotes once from anywhere on the card; a second double-tap changes nothing", async () => {
     jest.mocked(api.posts.vote).mockResolvedValue({ upvotes: 6, downvotes: 2, myVote: 1 });
     await renderCard(makePost({ id: "p1", upvotes: 5, downvotes: 2, myVote: null }));
 
-    await tap("post-text-p1");
+    await cardTap(screen.getByText("Bring your notes."));
     expect(api.posts.vote).toHaveBeenCalledWith("p1", 1);
     expect(Haptics.impactAsync).toHaveBeenCalled();
-    expect(screen.getByTestId("upvote-burst", { includeHiddenElements: true })).toBeOnTheScreen();
     expect(await screen.findByLabelText("Score 4")).toBeOnTheScreen();
     await waitFor(() => expect(screen.getByRole("button", { name: "Upvote" })).toBeEnabled());
 
-    await tap("post-text-p1");
+    await cardTap(screen.getByText("Study group tonight"));
     expect(api.posts.vote).toHaveBeenCalledTimes(1);
     expect(cachedPost()).toMatchObject({ upvotes: 6, myVote: 1 });
-    // A double-tap never opens the post.
+    // A double-tap never opens the post, even after the wait.
+    await new Promise((resolve) => setTimeout(resolve, DOUBLE_TAP_MS + 50));
     expect(router.push).not.toHaveBeenCalled();
   });
 
   it("switches a downvote to an upvote", async () => {
     jest.mocked(api.posts.vote).mockResolvedValue({ upvotes: 6, downvotes: 2, myVote: 1 });
     await renderCard(makePost({ id: "p1", upvotes: 5, downvotes: 3, myVote: -1 }));
-    await tap("post-text-p1");
+    await cardTap(screen.getByText("Study group tonight"));
     expect(api.posts.vote).toHaveBeenCalledWith("p1", 1);
     expect(cachedPost()).toMatchObject({ upvotes: 6, downvotes: 2, myVote: 1 });
   });
 
-  it("opens the post after a single tap on a feed card's text", async () => {
+  it("opens the post after a single tap, once the double-tap wait is over", async () => {
     await renderCard(makePost({ id: "p1" }));
-    await tap("post-text-p1-single");
-    expect(router.push).toHaveBeenCalledWith({ pathname: "/posts/[id]", params: { id: "p1" } });
+    await cardTap(screen.getByText("Study group tonight"), 1);
+    expect(router.push).not.toHaveBeenCalled();
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith({ pathname: "/posts/[id]", params: { id: "p1" } }));
     expect(api.posts.vote).not.toHaveBeenCalled();
+  });
+
+  it("leaves the card's buttons alone", async () => {
+    jest.mocked(api.posts.vote).mockResolvedValue({ upvotes: 5, downvotes: 3, myVote: -1 });
+    await renderCard(makePost({ id: "p1", upvotes: 5, downvotes: 2, myVote: null }));
+    await fireEvent.press(screen.getByRole("button", { name: "Downvote" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Downvote" }));
+    // Only the button's own votes: down, then back to none.
+    expect(jest.mocked(api.posts.vote).mock.calls.map(([, v]) => v)).not.toContain(1);
   });
 
   it("upvotes from a photo, and a single tap still opens the viewer", async () => {
@@ -106,23 +125,33 @@ describe("double-tap to upvote a post (#109)", () => {
 
     await tap("photo-ph1");
     expect(api.posts.vote).toHaveBeenCalledWith("p1", 1);
+    expect(screen.getByTestId("upvote-burst", { includeHiddenElements: true })).toBeOnTheScreen();
     expect(screen.queryByText("1 of 1")).toBeNull();
 
     await tap("photo-ph1-single");
     expect(screen.getAllByHintText("Pinch or double tap to zoom")).toHaveLength(1);
   });
 
-  it("upvotes on the post page too", async () => {
+  it("upvotes from the rest of a photo card", async () => {
+    jest.mocked(api.posts.vote).mockResolvedValue({ upvotes: 6, downvotes: 2, myVote: 1 });
+    const photo = { id: "ph1", url: "https://cdn.example.com/1.jpg", alt: "A whiteboard", width: 800, height: 600 };
+    await renderCard(makePost({ id: "p1", myVote: null, media: { kind: "photos", photos: [photo] } }));
+    await cardTap(screen.getByText("Study group tonight"));
+    expect(api.posts.vote).toHaveBeenCalledWith("p1", 1);
+  });
+
+  it("upvotes on the post page too, where a single tap does nothing", async () => {
     jest.mocked(api.posts.vote).mockResolvedValue({ upvotes: 6, downvotes: 2, myVote: 1 });
     await renderCard(makePost({ id: "p1", upvotes: 5, downvotes: 2, myVote: null }), "detail");
-    await tap("post-text-p1");
+    await cardTap(screen.getByText("Bring your notes."));
     expect(api.posts.vote).toHaveBeenCalledWith("p1", 1);
+    expect(router.push).not.toHaveBeenCalled();
   });
 
   it("asks guests to log in instead of voting", async () => {
     signedIn(false);
     await renderCard(makePost({ id: "p1", myVote: null }));
-    await tap("post-text-p1");
+    await cardTap(screen.getByText("Study group tonight"));
     expect(router.push).toHaveBeenCalledWith("/login");
     expect(api.posts.vote).not.toHaveBeenCalled();
   });
