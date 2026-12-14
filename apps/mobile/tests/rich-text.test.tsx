@@ -164,8 +164,47 @@ describe("RichText", () => {
     expect(screen.getByText(/Read/)).toHaveProp("numberOfLines", 3);
   });
 
-  it("shows older Markdown-only posts as plain text", async () => {
-    await wrap(<PostBody content={null} body="**old** post" />);
-    expect(screen.getByText("**old** post")).toBeOnTheScreen();
+  describe("Markdown bodies (#214)", () => {
+    const event = [
+      "# Study night",
+      "",
+      "**Start:** Dec 14, 18:00",
+      "",
+      "- [ ] bring notes",
+      "- [x] book the room",
+      "",
+      "[Room map](https://example.com/map) and [bad](javascript:alert(1))",
+    ].join("\n");
+
+    it("formats Markdown like the web instead of showing the symbols", async () => {
+      await wrap(<PostBody content={null} body={event} />);
+      expect(screen.queryByText(/\*\*Start/)).toBeNull();
+      expect(screen.queryByText(/# Study/)).toBeNull();
+      expect(screen.getByText("Study night")).toBeOnTheScreen();
+      expect(screen.getByText("Start:")).toBeOnTheScreen();
+      expect(screen.getByText(/☐ bring notes/)).toBeOnTheScreen();
+      expect(screen.getByText(/☑ book the room/)).toBeOnTheScreen();
+      // Only the http link opens; the javascript: one stays text.
+      expect(screen.getAllByRole("link")).toHaveLength(1);
+      await fireEvent.press(screen.getByText(/Room map/));
+      expect(WebBrowser.openBrowserAsync).toHaveBeenCalledWith("https://example.com/map", expect.anything());
+    });
+
+    it("previews Markdown as one clamped paragraph without symbols", async () => {
+      await wrap(<PostBody content={null} body={"**old** post"} preview />);
+      expect(screen.queryByText(/\*\*/)).toBeNull();
+      expect(screen.getByText(/post/)).toHaveProp("numberOfLines", 3);
+    });
+
+    it("prefers the rich-text document when a post has both", async () => {
+      await wrap(<PostBody content={doc as RichTextDoc} body="**ignored**" />);
+      expect(screen.getByText("Week 3")).toBeOnTheScreen();
+      expect(screen.queryByText("ignored")).toBeNull();
+    });
+
+    it("renders nothing for a post with no body", async () => {
+      await wrap(<PostBody content={null} body={null} />);
+      expect(screen.queryAllByText(/./)).toHaveLength(0);
+    });
   });
 });

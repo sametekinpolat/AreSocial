@@ -5,7 +5,7 @@ import { useToast } from "@/components/ui";
 import { api } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
 import { useSignedIn } from "./use-comments";
-import { nextCursor, patchCachedPost } from "./use-posts";
+import { nextCursor, patchCachedPost, postListOptions } from "./use-posts";
 
 /**
  * Your Saved list (#108), like the web's /saved. Saved posts live under the
@@ -20,9 +20,7 @@ export const savedKeys = {
 export function useSavedPosts(enabled = true) {
   return useInfiniteQuery({
     queryKey: savedKeys.posts,
-    queryFn: ({ pageParam }) => api.me.saved.posts(pageParam),
-    initialPageParam: undefined as string | undefined,
-    getNextPageParam: nextCursor,
+    ...postListOptions((cursor) => api.me.saved.posts(cursor)),
     enabled,
   });
 }

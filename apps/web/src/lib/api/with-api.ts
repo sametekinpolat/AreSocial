@@ -1,6 +1,6 @@
 import type { z } from "zod";
 import type { ApiErrorCode } from "@aresocial/shared/api";
-import { apiFail, readJson, respond, type ApiResult } from "@/lib/api/respond";
+import { apiFail, MAX_BODY_BYTES, readJsonBody, respond, type ApiResult } from "@/lib/api/respond";
 import { apiRateLimit, checkRateLimit } from "@/lib/rate-limit";
 import { ipFromHeaders } from "@/lib/request-ip";
 import { authenticateBearer, type MobileAuth } from "@/lib/services/mobile-auth";
@@ -34,6 +34,13 @@ export type ApiOptions<A extends AuthMode, P, Q, B> = {
   params?: Schema<P>;
   query?: Schema<Q>;
   body?: Schema<B>;
+  /**
+   * Largest body accepted, in bytes. Default `MAX_BODY_BYTES` (16 KB); a
+   * bigger body is refused with `tooLargeMessage` (#211).
+   */
+  maxBodyBytes?: number;
+  /** Shown when the body is over `maxBodyBytes`. */
+  tooLargeMessage?: string;
   /** Status of a successful response; 204 sends no body. Default 200. */
   okStatus?: number;
 };
@@ -101,9 +108,13 @@ async function run<A extends AuthMode, P, Q, B, T>(
   }
   let body = undefined as B;
   if (options.body) {
-    const json = await readJson(request);
-    if (json === undefined) return apiFail("INVALID", "The request body must be a JSON object.");
-    const parsed = options.body.safeParse(json);
+    const read = await readJsonBody(request, options.maxBodyBytes ?? MAX_BODY_BYTES);
+    if (!read.ok) {
+      return read.reason === "too-large"
+        ? apiFail("INVALID", options.tooLargeMessage ?? "The request is too large.")
+        : apiFail("INVALID", "The request body must be a JSON object.");
+    }
+    const parsed = options.body.safeParse(read.json);
     if (!parsed.success) return apiFail("INVALID", firstIssue(parsed.error));
     body = parsed.data;
   }

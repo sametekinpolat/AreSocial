@@ -1,6 +1,7 @@
-import { createContext, Fragment, useContext, useState, type ReactNode } from "react";
+import { createContext, Fragment, useContext, useMemo, useState, type ReactNode } from "react";
 import { ScrollView, Text as RNText, View } from "react-native";
 import { inlineRuns, type InlinePart } from "@aresocial/shared/rich-text/inline-runs";
+import { markdownToDoc } from "@aresocial/shared/rich-text/markdown";
 import type { RichTextBlock, RichTextDoc, RichTextInline, RichTextMark } from "@aresocial/shared/rich-text/schema";
 import { Text } from "@/components/ui";
 import { cx } from "@/lib/cx";
@@ -358,8 +359,9 @@ function PreviewBlock({ block }: { block: RichTextBlock }): ReactNode {
 }
 
 /**
- * A post's body: rich text, or the plain text of older Markdown-only posts
- * (written before the editor), which the app doesn't parse.
+ * A post's body: its rich-text document, or its Markdown `body` (older posts,
+ * event announcements, clients without the editor) parsed into the same
+ * document with the web's parser, so both apps format it alike (#214).
  */
 export function PostBody({
   content,
@@ -372,14 +374,8 @@ export function PostBody({
   preview?: boolean;
   className?: string;
 }) {
-  if (content) return <RichText doc={content} preview={preview} className={className} />;
-  if (!body) return null;
-  return (
-    <Text
-      numberOfLines={preview ? 3 : undefined}
-      className={cx("font-body text-[15px] leading-6", preview ? "text-fg-muted" : "text-fg", className)}
-    >
-      {body}
-    </Text>
-  );
+  const parsed = useMemo(() => (content || !body ? null : markdownToDoc(body)), [content, body]);
+  const doc = content ?? parsed;
+  if (!doc) return null;
+  return <RichText doc={doc} preview={preview} className={className} />;
 }

@@ -37,7 +37,7 @@ import {
   Skeleton,
   Text,
 } from "@/components/ui";
-import { useProfile, useProfileComments, useProfilePosts } from "@/hooks/use-profile";
+import { profileKeys, useProfile, useProfileComments, useProfilePosts } from "@/hooks/use-profile";
 import { cx } from "@/lib/cx";
 import { errorMessage, isApiError } from "@/lib/errors";
 import { siteUrl } from "@/lib/links";
@@ -62,6 +62,7 @@ export function ProfileView({ username }: { username: string }) {
       {profile.data ? (
         <PostList
           query={posts}
+          queryKey={profileKeys.posts(username)}
           context="feed"
           header={
             <View className="gap-4 pb-3">

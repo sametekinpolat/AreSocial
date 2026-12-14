@@ -1,12 +1,12 @@
-import type { ReactElement } from "react";
+import { useCallback, useMemo, useState, type ReactElement } from "react";
 import { ActivityIndicator, RefreshControl, View } from "react-native";
 import { FlashList } from "@shopify/flash-list";
-import type { UseInfiniteQueryResult, InfiniteData } from "@tanstack/react-query";
+import { useQueryClient, type InfiniteData, type QueryKey, type UseInfiniteQueryResult } from "@tanstack/react-query";
 import { CloudOff, type LucideIcon } from "lucide-react-native";
 import type { Page } from "@aresocial/shared/api";
 import type { FeedPostData } from "@aresocial/shared/posts";
 import { Button, EmptyState, InlineAlert, Skeleton, Text } from "@/components/ui";
-import { flattenPages } from "@/hooks/use-posts";
+import { flattenPages, refreshFromTop } from "@/hooks/use-posts";
 import { errorMessage } from "@/lib/errors";
 import { useTheme } from "@/theme/theme-provider";
 import { PostCard } from "./post-card";
@@ -15,9 +15,15 @@ import { PostCard } from "./post-card";
  * An infinite list of posts (#173): the next page loads near the end, pull to
  * refresh reloads from the top, and loading, empty and error states use the
  * kit. Shared by the home feed and community pages.
+ *
+ * Memory and data use (#209): the query keeps at most `MAX_LIST_PAGES`
+ * pages; pages dropped above load again when you scroll back up. Pull to
+ * refresh reloads only the top page, and its spinner shows only for a pull,
+ * not for background refetches.
  */
 export function PostList({
   query,
+  queryKey,
   context,
   header,
   empty,
@@ -25,6 +31,8 @@ export function PostList({
   hide,
 }: {
   query: UseInfiniteQueryResult<InfiniteData<Page<FeedPostData>>>;
+  /** The query's key, so pull to refresh can trim it to the top page. */
+  queryKey: QueryKey;
   context: "feed" | "community";
   header?: ReactElement;
   empty: { icon: LucideIcon; title: string; description: string };
@@ -34,16 +42,28 @@ export function PostList({
   hide?: (post: FeedPostData) => boolean;
 }) {
   const { colors } = useTheme();
-  const all = flattenPages(query.data);
-  const posts = hide ? all.filter((post) => !hide(post)) : all;
+  const queryClient = useQueryClient();
+  const [pullRefreshing, setPullRefreshing] = useState(false);
+  const all = useMemo(() => flattenPages(query.data), [query.data]);
+  const posts = useMemo(() => (hide ? all.filter((post) => !hide(post)) : all), [all, hide]);
+  const renderItem = useCallback(({ item }: { item: FeedPostData }) => <PostCard post={item} context={context} />, [context]);
+  const onRefresh = useCallback(async () => {
+    setPullRefreshing(true);
+    try {
+      await refreshFromTop(queryClient, queryKey);
+    } finally {
+      setPullRefreshing(false);
+    }
+  }, [queryClient, queryKey]);
   const firstLoad = query.isPending;
   const failed = query.isError && posts.length === 0;
 
   return (
     <FlashList
       data={footer ? [] : posts}
-      keyExtractor={(post) => post.id}
-      renderItem={({ item }) => <PostCard post={item} context={context} />}
+      keyExtractor={keyOf}
+      getItemType={itemType}
+      renderItem={renderItem}
       ItemSeparatorComponent={Gap}
       contentContainerStyle={{ padding: 12, paddingBottom: 32 }}
       ListHeaderComponent={header}
@@ -63,14 +83,18 @@ export function PostList({
         )
       }
       ListFooterComponent={footer ?? <ListFooter query={query} hasPosts={posts.length > 0} />}
+      onStartReachedThreshold={0.6}
+      onStartReached={() => {
+        if (!footer && query.hasPreviousPage && !query.isFetchingPreviousPage) void query.fetchPreviousPage();
+      }}
       onEndReachedThreshold={0.6}
       onEndReached={() => {
         if (!footer && query.hasNextPage && !query.isFetchingNextPage && !query.isError) void query.fetchNextPage();
       }}
       refreshControl={
         <RefreshControl
-          refreshing={query.isRefetching && !query.isFetchingNextPage}
-          onRefresh={() => void query.refetch()}
+          refreshing={pullRefreshing}
+          onRefresh={() => void onRefresh()}
           tintColor={colors["fg-subtle"]}
           colors={[colors.tint]}
           progressBackgroundColor={colors.surface}
@@ -81,6 +105,14 @@ export function PostList({
 }
 
 const Gap = () => <View className="h-3" />;
+
+const keyOf = (post: FeedPostData) => post.id;
+
+/**
+ * Cards of one kind share recycled cells, so a photo card isn't re-measured
+ * into a text card's cell and back while scrolling.
+ */
+export const itemType = (post: FeedPostData) => (post.event ? "event" : (post.media?.kind ?? "text"));
 
 function ListFooter({
   query,

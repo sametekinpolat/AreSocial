@@ -1,6 +1,6 @@
 import type { FeedPostData } from "@aresocial/shared/posts";
 import { JsonObjectSchema } from "@aresocial/shared/validations/api";
-import { apiFail, apiOk, type ApiResult } from "@/lib/api/respond";
+import { apiFail, apiOk, POST_BODY_LIMIT, type ApiResult } from "@/lib/api/respond";
 import { withApi } from "@/lib/api/with-api";
 import { createPost, getPost } from "@/lib/services/posts";
 
@@ -15,7 +15,7 @@ import { createPost, getPost } from "@/lib/services/posts";
  * Same rules and messages as the web (`createPost`). Answers with the post.
  */
 export const POST = withApi(
-  { auth: "required", body: JsonObjectSchema, okStatus: 201 },
+  { auth: "required", body: JsonObjectSchema, okStatus: 201, ...POST_BODY_LIMIT },
   async ({ viewerId, body }): Promise<ApiResult<FeedPostData>> => {
     const result = await createPost(viewerId, {
       title: body.title,

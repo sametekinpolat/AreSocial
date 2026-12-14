@@ -12,6 +12,7 @@ import {
   mobileLogout,
   mobileLogoutEverywhere,
   mobileRefresh,
+  REFRESH_REUSE_GRACE_MS,
   revokeAllMobileSessions,
   revokeMobileSession,
 } from "@/lib/services/mobile-auth";
@@ -239,11 +240,13 @@ describe("mobileRefresh", () => {
     expect(after.lastUsedAt.getTime()).toBeGreaterThanOrEqual(before.lastUsedAt.getTime());
   });
 
-  it("ends the session when an old refresh token is used again", async () => {
+  it("ends the session when an older refresh token is used again", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const first = await signIn(await makePasswordUser());
-    const next = expectOk(await mobileRefresh({ refreshToken: first.refreshToken }, ip()));
+    const second = expectOk(await mobileRefresh({ refreshToken: first.refreshToken }, ip()));
+    const next = expectOk(await mobileRefresh({ refreshToken: second.refreshToken }, ip()));
 
+    // Two rotations old: not a lost reply, so it's treated as theft.
     expectFail(await mobileRefresh({ refreshToken: first.refreshToken }, ip()), "UNAUTHORIZED");
     const row = await sessionRow(sessionIdOf(first.refreshToken));
     expect(row.revokedReason).toBe("TOKEN_REUSE");
@@ -259,15 +262,87 @@ describe("mobileRefresh", () => {
     expect(logged).not.toContain(next.refreshToken.split(".")[1]);
   });
 
-  it("lets only one of two refreshes with the same token win", async () => {
+  describe("a lost refresh reply (#208)", () => {
+    it("accepts the token just replaced, so the app stays signed in", async () => {
+      vi.spyOn(console, "info").mockImplementation(() => {});
+      const first = await signIn(await makePasswordUser());
+      // The server rotates, but the reply never reaches the app.
+      expectOk(await mobileRefresh({ refreshToken: first.refreshToken }, ip()));
+
+      const retry = expectOk(await mobileRefresh({ refreshToken: first.refreshToken }, ip()));
+      expectOk(await authAs(retry.accessToken));
+      const row = await sessionRow(sessionIdOf(first.refreshToken));
+      expect(row.revokedAt).toBeNull();
+      expect(row.refreshTokenHash).toBe(hashRefreshToken(retry.refreshToken));
+
+      // The chain goes on as normal from the retry's token.
+      expectOk(await mobileRefresh({ refreshToken: retry.refreshToken }, ip()));
+    });
+
+    it("accepts it only once", async () => {
+      vi.spyOn(console, "info").mockImplementation(() => {});
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      const first = await signIn(await makePasswordUser());
+      expectOk(await mobileRefresh({ refreshToken: first.refreshToken }, ip()));
+      expectOk(await mobileRefresh({ refreshToken: first.refreshToken }, ip()));
+
+      expectFail(await mobileRefresh({ refreshToken: first.refreshToken }, ip()), "UNAUTHORIZED");
+      expect((await sessionRow(sessionIdOf(first.refreshToken))).revokedReason).toBe("TOKEN_REUSE");
+    });
+
+    it("accepts it only within the grace window", async () => {
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      const first = await signIn(await makePasswordUser());
+      expectOk(await mobileRefresh({ refreshToken: first.refreshToken }, ip()));
+      const id = sessionIdOf(first.refreshToken);
+      await prisma.mobileSession.update({
+        where: { id },
+        data: { rotatedAt: new Date(Date.now() - REFRESH_REUSE_GRACE_MS - 60_000) },
+      });
+
+      expectFail(await mobileRefresh({ refreshToken: first.refreshToken }, ip()), "UNAUTHORIZED");
+      expect((await sessionRow(id)).revokedReason).toBe("TOKEN_REUSE");
+    });
+
+    it("still catches a thief: whoever comes second ends the session", async () => {
+      vi.spyOn(console, "info").mockImplementation(() => {});
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      const stolen = await signIn(await makePasswordUser());
+      // The app refreshes normally; then the thief uses the stolen copy.
+      const app = expectOk(await mobileRefresh({ refreshToken: stolen.refreshToken }, ip()));
+      const thief = expectOk(await mobileRefresh({ refreshToken: stolen.refreshToken }, ip()));
+
+      // The app's next refresh no longer matches: the session ends for both.
+      expectFail(await mobileRefresh({ refreshToken: app.refreshToken }, ip()), "UNAUTHORIZED");
+      expect((await sessionRow(sessionIdOf(stolen.refreshToken))).revokedReason).toBe("TOKEN_REUSE");
+      expectFail(await mobileRefresh({ refreshToken: thief.refreshToken }, ip()), "UNAUTHORIZED");
+      expectFail(await authAs(thief.accessToken), "UNAUTHORIZED");
+    });
+
+    it("doesn't outlive a password change", async () => {
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      const user = await makePasswordUser();
+      const first = await signIn(user);
+      expectOk(await mobileRefresh({ refreshToken: first.refreshToken }, ip()));
+      await prisma.user.update({ where: { id: user.id }, data: { sessionVersion: { increment: 1 } } });
+
+      expectFail(await mobileRefresh({ refreshToken: first.refreshToken }, ip()), "UNAUTHORIZED");
+      expect((await sessionRow(sessionIdOf(first.refreshToken))).revokedReason).toBe("PASSWORD_CHANGED");
+    });
+  });
+
+  it("leaves at most one working token when two refreshes with the same token race", async () => {
+    vi.spyOn(console, "info").mockImplementation(() => {});
     vi.spyOn(console, "warn").mockImplementation(() => {});
     const first = await signIn(await makePasswordUser());
     const results = await Promise.all([
       mobileRefresh({ refreshToken: first.refreshToken }, ip()),
       mobileRefresh({ refreshToken: first.refreshToken }, ip()),
     ]);
-    expect(results.filter((r) => r.ok).length).toBeLessThanOrEqual(1);
-    expect((await sessionRow(sessionIdOf(first.refreshToken))).revokedReason).toBe("TOKEN_REUSE");
+    const row = await sessionRow(sessionIdOf(first.refreshToken));
+    const live = results.filter((r) => r.ok && hashRefreshToken(r.data.refreshToken) === row.refreshTokenHash);
+    // Either the second was taken as a lost-reply retry (one live token) or as reuse (session ended).
+    expect(live.length).toBe(row.revokedAt ? 0 : 1);
   });
 
   it("refuses junk and unknown tokens", async () => {

@@ -1,4 +1,4 @@
-import { useInfiniteQuery, useQuery, useQueryClient, type InfiniteData, type QueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, useQueryClient, type InfiniteData, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import type { Page } from "@aresocial/shared/api";
 import type { CommunityPostSort } from "@aresocial/shared/validations/api";
 import type { FeedPostData } from "@aresocial/shared/posts";
@@ -41,21 +41,58 @@ export const nextCursor = <T = FeedPostData>(
   params: (string | undefined)[]
 ) => (last.nextCursor && !params.includes(last.nextCursor) ? last.nextCursor : undefined);
 
+/**
+ * The most pages a post list keeps (#209). Past this, the page furthest from
+ * the one being loaded is dropped, and loads again if you scroll back to it.
+ * It bounds both memory and how many requests a background refetch makes.
+ */
+export const MAX_LIST_PAGES = 8;
+
+/**
+ * A post list's page param: the cursors from the top of the list down to
+ * this page (`[]` is the first page). The API only hands out next cursors,
+ * so keeping the path is how a dropped page above can be loaded again.
+ */
+export type CursorPath = string[];
+
+/**
+ * Options for a post list as an infinite query: cursor paging both ways and
+ * at most `MAX_LIST_PAGES` pages in memory. Spread into `useInfiniteQuery`.
+ */
+export function postListOptions(fetchPage: (cursor?: string) => Promise<Page<FeedPostData>>) {
+  return {
+    queryFn: ({ pageParam }: { pageParam: CursorPath }) => fetchPage(pageParam.at(-1)),
+    initialPageParam: [] as CursorPath,
+    getNextPageParam: (last: Page<FeedPostData>, _pages: Page<FeedPostData>[], lastParam: CursorPath) =>
+      // A cursor already on the path would loop; see `nextCursor`.
+      last.nextCursor && !lastParam.includes(last.nextCursor) ? [...lastParam, last.nextCursor] : undefined,
+    getPreviousPageParam: (_first: Page<FeedPostData>, _pages: Page<FeedPostData>[], firstParam: CursorPath) =>
+      firstParam.length ? firstParam.slice(0, -1) : undefined,
+    maxPages: MAX_LIST_PAGES,
+  };
+}
+
+/**
+ * Pull to refresh (#209): keeps only the first loaded page, relabelled as
+ * the top of the list, so the refetch that follows is one request instead
+ * of one per loaded page, one after another. The page stays on screen
+ * until the fresh top page replaces it.
+ */
+export async function refreshFromTop(queryClient: QueryClient, queryKey: QueryKey) {
+  queryClient.setQueryData<InfiniteData<Page<FeedPostData>, CursorPath>>(queryKey, (data) =>
+    data && data.pages.length ? { pages: data.pages.slice(0, 1), pageParams: [[]] } : data
+  );
+  await queryClient.refetchQueries({ queryKey, exact: true });
+}
+
 export function useFeed() {
-  return useInfiniteQuery({
-    queryKey: postKeys.feed,
-    queryFn: ({ pageParam }) => api.feed(pageParam),
-    initialPageParam: undefined as string | undefined,
-    getNextPageParam: nextCursor,
-  });
+  return useInfiniteQuery({ queryKey: postKeys.feed, ...postListOptions((cursor) => api.feed(cursor)) });
 }
 
 export function useCommunityPosts(name: string, sort: CommunityPostSort) {
   return useInfiniteQuery({
     queryKey: postKeys.community(name, sort),
-    queryFn: ({ pageParam }) => api.communities.posts(name, sort, pageParam),
-    initialPageParam: undefined as string | undefined,
-    getNextPageParam: nextCursor,
+    ...postListOptions((cursor) => api.communities.posts(name, sort, cursor)),
   });
 }
 

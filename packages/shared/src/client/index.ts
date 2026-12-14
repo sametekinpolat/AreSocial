@@ -41,8 +41,12 @@ import type { CommunityPostSort } from "../validations/api";
  * backs it with secure storage). It refreshes shortly before the access
  * token expires, and once more on a 401. Only one refresh runs at a time,
  * because the server treats two refreshes with the same token as theft. If
- * the refresh is refused, the tokens are cleared and `onSignedOut` runs.
- * Network failures never sign anyone out.
+ * the server refuses the refresh (401), the tokens are cleared and
+ * `onSignedOut` runs. Nothing else signs anyone out: network failures,
+ * timeouts and other errors leave the tokens alone (#208).
+ *
+ * Every request gives up after `timeoutMs`, so a dead connection can't hold
+ * the refresh, and every request waiting on it, for minutes.
  */
 
 export type StoredTokens = MobileTokens;
@@ -55,13 +59,56 @@ export type StoredTokens = MobileTokens;
 export type FetchResponse = { status: number; ok: boolean; json(): Promise<unknown> };
 export type FetchLike = (
   url: string,
-  init: { method: string; headers: Record<string, string>; body?: string }
+  init: { method: string; headers: Record<string, string>; body?: string; signal?: AbortSignal }
 ) => Promise<FetchResponse>;
 
 export interface TokenStore {
   get(): Promise<StoredTokens | null>;
   set(tokens: StoredTokens): Promise<void>;
   clear(): Promise<void>;
+}
+
+/**
+ * Keeps the tokens in memory after the first read (#208), so requests don't
+ * call the Keychain/Keystore each time; `store` stays the persisted copy.
+ * Writes go to the store first, so memory never holds tokens the store
+ * refused. Use the returned store everywhere the app touches tokens.
+ */
+export function cachedTokenStore(store: TokenStore): TokenStore {
+  let cached: StoredTokens | null | undefined;
+  let loading: Promise<StoredTokens | null> | null = null;
+  // Bumped on every write, so a slow first read can't overwrite newer tokens.
+  let version = 0;
+  return {
+    async get() {
+      if (cached !== undefined) return cached;
+      if (!loading) {
+        const started = version;
+        loading = store.get().then(
+          (tokens) => {
+            if (version === started) cached = tokens;
+            loading = null;
+            return cached !== undefined ? cached : tokens;
+          },
+          (error: unknown) => {
+            loading = null;
+            throw error;
+          }
+        );
+      }
+      return loading;
+    },
+    async set(tokens) {
+      version++;
+      await store.set(tokens);
+      cached = tokens;
+    },
+    async clear() {
+      version++;
+      cached = null;
+      await store.clear();
+    },
+  };
 }
 
 /** A failed request: `code` is stable (branch on it), `message` can be shown as is. */
@@ -85,6 +132,8 @@ export type ApiClientOptions = {
   fetch?: FetchLike;
   /** Refresh this long before the access token expires. Default 60 s. */
   refreshEarlyMs?: number;
+  /** Give up on a request after this long. Default 15 s. */
+  timeoutMs?: number;
   now?: () => number;
 };
 
@@ -92,11 +141,14 @@ type Auth = "none" | "optional" | "required";
 type RequestOptions = { method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"; body?: unknown; query?: Record<string, string | undefined>; auth?: Auth };
 
 const NETWORK_MESSAGE = "Can't reach AreSocial. Check your connection and try again.";
+const TIMEOUT_MESSAGE = "AreSocial is taking too long to answer. Check your connection and try again.";
+
 
 export function createApiClient(options: ApiClientOptions) {
   const doFetch = options.fetch ?? (globalThis as unknown as { fetch: FetchLike }).fetch;
   const now = options.now ?? Date.now;
   const early = options.refreshEarlyMs ?? 60_000;
+  const timeoutMs = options.timeoutMs ?? 15_000;
   const base = options.baseUrl.replace(/\/+$/, "");
   let refreshing: Promise<StoredTokens | null> | null = null;
 
@@ -109,10 +161,27 @@ export function createApiClient(options: ApiClientOptions) {
     const headers: Record<string, string> = { accept: "application/json" };
     if (body !== undefined) headers["content-type"] = "application/json";
     if (accessToken) headers.authorization = `Bearer ${accessToken}`;
-    try {
-      return await doFetch(url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
-    } catch {
+    const controller = typeof AbortController === "function" ? new AbortController() : null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timedOut = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        controller?.abort();
+        reject(new ApiRequestError("NETWORK", TIMEOUT_MESSAGE, 0));
+      }, timeoutMs);
+    });
+    const fetching = doFetch(url, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+      ...(controller ? { signal: controller.signal } : {}),
+    }).catch(() => {
       throw new ApiRequestError("NETWORK", NETWORK_MESSAGE, 0);
+    });
+    try {
+      // The race also covers a fetch that ignores the signal.
+      return await Promise.race([fetching, timedOut]);
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -142,7 +211,9 @@ export function createApiClient(options: ApiClientOptions) {
       const current = await options.tokens.get();
       if (!current) return null;
       const response = await send("/auth/refresh", { method: "POST", body: { refreshToken: current.refreshToken } });
-      if (response.status === 401 || response.status === 400) {
+      // Only a 401 means the session is over. Anything else (a 400, 429 or
+      // 5xx) throws below and keeps the tokens for the next try (#208).
+      if (response.status === 401) {
         await signOutLocally();
         return null;
       }
