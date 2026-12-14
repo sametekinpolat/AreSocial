@@ -3,7 +3,7 @@ import { toPlainText } from "../plain-text";
 import { joinEditorParts, type EditorPart } from "./html";
 
 export * from "./html";
-export { EDITOR_SAMPLE_DOC } from "./sample";
+export { EDITOR_SAMPLE_DOC, PARITY_COVERAGE } from "./sample";
 
 export type EditorRead = { content: RichTextDoc | null; length: number; error: null } | { content: null; length: 0; error: string };
 

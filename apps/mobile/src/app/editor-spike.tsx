@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { View } from "react-native";
 import { EDITOR_SAMPLE_DOC } from "@aresocial/shared/rich-text/editor";
+import type { RichTextBlock, RichTextDoc } from "@aresocial/shared/rich-text/schema";
 import { POST_LIMITS } from "@aresocial/shared/validations/post";
 import { EditorLayout } from "@/components/editor/editor-layout";
 import { EditorToolbar } from "@/components/editor/editor-toolbar";
@@ -11,6 +12,33 @@ import { Button, InlineAlert, SegmentedControl, Text } from "@/components/ui";
 import { cx } from "@/lib/cx";
 
 type View_ = "edit" | "preview" | "json";
+
+/**
+ * A post just under the length limit, with formatting throughout, for
+ * checking that typing keeps up and the toolbar stays put on a phone (#180).
+ */
+function longPost(): RichTextDoc {
+  const sentence = "Typing at the end of a long post should feel as quick as typing in a short one. ";
+  const blocks: RichTextBlock[] = [];
+  let length = 0;
+  for (let i = 1; length + 2 * sentence.length + 40 < POST_LIMITS.bodyMax; i++) {
+    blocks.push({ type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: `Part ${i}` }] });
+    blocks.push({
+      type: "paragraph",
+      content: [
+        { type: "text", text: sentence },
+        { type: "text", text: "Bold words, ", marks: [{ type: "bold" }] },
+        { type: "text", text: "a link", marks: [{ type: "link", attrs: { href: "https://example.com" } }] },
+        { type: "text", text: " and " },
+        { type: "text", text: "a spoiler", marks: [{ type: "spoiler" }] },
+        { type: "text", text: ". " + sentence },
+      ],
+    });
+    blocks.push({ type: "bulletList", content: [{ type: "listItem", content: [{ type: "paragraph", content: [{ type: "text", text: `Point ${i}` }] }] }] });
+    length += 2 * sentence.length + 40 + `Part ${i}Point ${i}`.length;
+  }
+  return { type: "doc", content: blocks };
+}
 
 /**
  * The native editor spike (#180), dev builds only: write with the editor,
@@ -40,6 +68,9 @@ export default function EditorSpike() {
       <View className="flex-row gap-2">
         <Button size="sm" variant="soft" onPress={() => editor.reset(EDITOR_SAMPLE_DOC)}>
           Load sample
+        </Button>
+        <Button size="sm" variant="soft" onPress={() => editor.reset(longPost())}>
+          Long post
         </Button>
         <Button size="sm" variant="outline" onPress={() => editor.reset(null)}>
           Clear

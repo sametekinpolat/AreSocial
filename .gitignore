@@ -48,7 +48,10 @@ next-env.d.ts
 apps/web/src/generated/prisma
 
 .graphifyignore
-graphify-out/cache/
+# The code graph is built on each machine (`graphify update .`, kept current by
+# `graphify hook install`), never committed: every branch rebuilt it whole, so
+# parallel PRs always conflicted on it.
+graphify-out/
 .graphify*
 cost.json
 
@@ -56,5 +59,3 @@ cost.json
 .claude/settings.local.json
 .claude/*.graphify-bak
 
-# graphify local snapshots
-graphify-out/20*/
