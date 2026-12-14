@@ -22,6 +22,7 @@ export function PostList({
   header,
   empty,
   footer,
+  hide,
 }: {
   query: UseInfiniteQueryResult<InfiniteData<Page<FeedPostData>>>;
   context: "feed" | "community";
@@ -29,9 +30,12 @@ export function PostList({
   empty: { icon: LucideIcon; title: string; description: string };
   /** Replaces the list's own footer, e.g. a community's About section. */
   footer?: ReactElement;
+  /** Leaves matching posts out, e.g. ones unsaved from the Saved list (#108). */
+  hide?: (post: FeedPostData) => boolean;
 }) {
   const { colors } = useTheme();
-  const posts = flattenPages(query.data);
+  const all = flattenPages(query.data);
+  const posts = hide ? all.filter((post) => !hide(post)) : all;
   const firstLoad = query.isPending;
   const failed = query.isError && posts.length === 0;
 

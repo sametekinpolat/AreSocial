@@ -57,6 +57,8 @@ export type PostCardData = {
   upvotes: number;
   downvotes: number;
   myVote: 1 | -1 | null;
+  /** Whether the viewer saved the post (#108); `false` for guests. */
+  isSaved: boolean;
   commentCount: number;
   communityName: string;
   /** How to show the author: username, display name or generated nickname (#168). */

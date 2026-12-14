@@ -160,6 +160,19 @@ export function NotificationsLoading() {
   );
 }
 
+export function SavedLoading() {
+  return (
+    <LoadingRegion label="Loading saved items" className="mx-auto max-w-2xl px-4 pb-12 pt-4 sm:px-6 md:pt-8">
+      <PageHeaderSkeleton />
+      <div className="mb-4 flex gap-2">
+        <Skeleton className="h-10 w-24 rounded-chip" />
+        <Skeleton className="h-10 w-28 rounded-chip" />
+      </div>
+      <FeedSkeleton />
+    </LoadingRegion>
+  );
+}
+
 export function ModerationLoading() {
   return (
     <LoadingRegion label="Loading moderation tools" className="mx-auto w-full max-w-4xl px-4 py-5 sm:py-8">
