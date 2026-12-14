@@ -19,3 +19,9 @@ interface AbortSignal {
   addEventListener(type: "abort", listener: () => void, options?: { once?: boolean }): void;
 }
 declare function setTimeout(handler: () => void, ms?: number): unknown;
+declare function clearTimeout(id: unknown): void;
+/** The API client (#208) aborts requests that take too long. */
+declare class AbortController {
+  readonly signal: AbortSignal;
+  abort(): void;
+}

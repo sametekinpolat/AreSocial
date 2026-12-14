@@ -929,20 +929,25 @@ enum MobileSessionEnd {
 /// token is stored, and it changes on every refresh. Ended sessions are kept
 /// (revokedAt set) so a later use of their token can be recognised and logged.
 model MobileSession {
-  id               String            @id @default(uuid()) @db.Uuid
-  userId           String            @db.Uuid
-  refreshTokenHash String
+  id                       String            @id @default(uuid()) @db.Uuid
+  userId                   String            @db.Uuid
+  refreshTokenHash         String
+  /// Hash of the refresh token the current one replaced, and when (#208). A
+  /// refresh whose reply was lost can present it once, within
+  /// REFRESH_REUSE_GRACE_MS, without ending the session. Cleared once used.
+  previousRefreshTokenHash String?
+  rotatedAt                DateTime?
   /// The account's sessionVersion at sign-in; a reset or change ends the session.
-  sessionVersion   Int
+  sessionVersion           Int
   /// Name the app reports, e.g. "Pixel 8". Shown in Settings → Devices.
-  deviceName       String
-  platform         MobilePlatform
-  createdAt        DateTime          @default(now())
+  deviceName               String
+  platform                 MobilePlatform
+  createdAt                DateTime          @default(now())
   /// Updated on every refresh (about every 15 minutes while the app is used).
-  lastUsedAt       DateTime          @default(now())
-  lastIp           String?
-  revokedAt        DateTime?
-  revokedReason    MobileSessionEnd?
+  lastUsedAt               DateTime          @default(now())
+  lastIp                   String?
+  revokedAt                DateTime?
+  revokedReason            MobileSessionEnd?
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
