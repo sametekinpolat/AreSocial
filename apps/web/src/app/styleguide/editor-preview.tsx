@@ -113,6 +113,7 @@ const BASE_POST: FeedPostData = {
   communityName: "runners",
   authorName: "You",
   authorHandle: "you",
+  authorUsername: "you",
   authorId: "me",
   event: null,
 };

@@ -85,7 +85,7 @@ Lists come in batches:
 
 ### Privacy
 
-Responses carry only what the web shows. Other people's email addresses are never sent, and names are never derived from them: an account without a username or name shows as `user_` plus the start of its id (generated nicknames: #168).
+Responses carry only what the web shows. Other people's email addresses are never sent, and names are never derived from them: an account without a username or name shows as `user_` plus the start of its id. Post and comment authors carry `authorUsername`, `null` without a username: show "u/" and link to the profile only when it is set.
 
 ## Reference
 
@@ -106,6 +106,10 @@ Paths are relative to `/api/v1`. Types are in `@aresocial/shared/api` unless not
 | `POST` | `/api/v1/me/onboarding` | required, before onboarding | body `email`, `username` (`OnboardingSchema`) | `VerificationSentResponse` | For accounts with no username yet. **Ends this session**: verify the new email, then log in again |
 | `POST` | `/api/v1/me/password` | required, before onboarding | body `password`, `confirm` (`SetPasswordSchema`) | `OnboardingResponse` | Only when `onboarding.mustSetPassword` is true; `FORBIDDEN` otherwise |
 | `POST` | `/api/v1/me/username` | required, before onboarding | body `username` | `OnboardingResponse` and `username` | Only when `onboarding.mustChooseUsername` is true; `FORBIDDEN` otherwise. `CONFLICT` if taken |
+| `PATCH` | `/api/v1/me/profile` | required | body `name` (`ProfileSettingsSchema`; empty clears it) | `UpdateProfileResponse` | Your display name, like the web's profile settings. Avatar and banner uploads come with mobile media upload (#180) |
+| `GET` | `/api/v1/users/{username}` | optional | `username` | `UserProfileResponse` | Header, karma, stats, communities (with `viewerIsMember`) and moderated communities. 404 if there's no such account or they blocked you. `viewerHasBlocked` if you blocked them |
+| `GET` | `/api/v1/users/{username}/posts` | optional | `?cursor=` | `Page<FeedPostData>` | Their visible posts, newest first. Empty if you blocked them; 404 as above |
+| `GET` | `/api/v1/users/{username}/comments` | optional | `?cursor=` | `Page<ProfileComment>` | Their comments on visible posts, newest first, without deleted ones. Empty if you blocked them; 404 as above |
 | `GET` | `/api/v1/feed` | optional | `?cursor=` | `Page<FeedPostData>` (`@aresocial/shared/posts`) | The home feed: every visible post, newest first |
 | `POST` | `/api/v1/posts` | required | body `title`, `communityId`, `content` (a `RichTextDoc`) with `bodyLength`, optional `media`: `{ kind: "link", url }` or `{ kind: "photos", uploadIds }` (`CreatePostSchema`) | 201 `FeedPostData` | Same rules and messages as the web: a community you joined, not banned there, ready photos of your own. A `bodyLength` above 0 with no text is refused (`BODY_LOST_MESSAGE`). Video is "coming soon" |
 | `PATCH` | `/api/v1/posts/{id}` | required | body `title`, `content` with `bodyLength`; `media` (link, the full photo list, or `null`) only to change it (`UpdatePostSchema`) | `FeedPostData` | Your own posts only (`FORBIDDEN` otherwise). Leave `media` out to keep it. Keeps what the post said before in its edit history |

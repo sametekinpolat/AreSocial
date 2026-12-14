@@ -6,6 +6,7 @@ import {
   formatRelativeDate,
   formatShortDate,
   groupByAge,
+  handleLabel,
   initialsFrom,
 } from "@/lib/format";
 
@@ -93,6 +94,14 @@ describe("displayName", () => {
   it("uses the fallback when nothing is known", () => {
     expect(displayName(null)).toBe("unknown");
     expect(displayName({}, "deleted")).toBe("deleted");
+  });
+});
+
+describe("handleLabel", () => {
+  it("prefixes u/ only for a username", () => {
+    expect(handleLabel("ada", "ada")).toBe("u/ada");
+    expect(handleLabel("Ada Lovelace", null)).toBe("Ada Lovelace");
+    expect(handleLabel("user_3f9a2c", null)).toBe("user_3f9a2c");
   });
 });
 

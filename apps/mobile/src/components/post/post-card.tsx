@@ -3,9 +3,10 @@ import { Pressable, Share, View } from "react-native";
 import { router } from "expo-router";
 import { CalendarDays, MessageCircle, Pin, Share2 } from "lucide-react-native";
 import { resolveCommunityColor } from "@aresocial/shared/design";
-import { formatCount, postPath } from "@aresocial/shared/format";
+import { formatCount, handleLabel, postPath } from "@aresocial/shared/format";
 import type { FeedPostData, PostCardData, PostEventInfo } from "@aresocial/shared/posts";
 import { PostBody } from "@/components/rich-text/rich-text";
+import { UserName, openProfile } from "@/components/user/user-name";
 import { Avatar, Chip, RelativeTime, Text } from "@/components/ui";
 import { cx } from "@/lib/cx";
 import { siteUrl } from "@/lib/links";
@@ -114,7 +115,7 @@ function MetaRow({ post, context }: { post: FeedPostData | PostCardData; context
               c/{post.communityName}
             </Text>
             <Text numberOfLines={1} className="font-body text-xs text-fg-muted">
-              u/{post.authorHandle}
+              <UserName username={post.authorUsername} label={post.authorHandle} className="font-body text-xs text-fg-muted" />
               <Text className="text-fg-subtle">{"  •  "}</Text>
               <RelativeTime date={post.createdAt} className="font-body text-xs text-fg-muted" />
             </Text>
@@ -122,10 +123,17 @@ function MetaRow({ post, context }: { post: FeedPostData | PostCardData; context
         </>
       ) : (
         <>
-          <Avatar name={post.authorHandle} />
+          <Pressable
+            onPress={post.authorUsername ? () => openProfile(post.authorUsername!) : undefined}
+            disabled={!post.authorUsername}
+            accessibilityRole={post.authorUsername ? "link" : undefined}
+            accessibilityLabel={handleLabel(post.authorHandle, post.authorUsername)}
+          >
+            <Avatar name={post.authorHandle} />
+          </Pressable>
           <View className="flex-1">
             <Text numberOfLines={1} className="font-body-bold text-sm text-fg">
-              u/{post.authorHandle}
+              <UserName username={post.authorUsername} label={post.authorHandle} className="font-body-bold text-sm text-fg" />
             </Text>
             <RelativeTime date={post.createdAt} suffix numberOfLines={1} className="font-body text-xs text-fg-muted" />
           </View>

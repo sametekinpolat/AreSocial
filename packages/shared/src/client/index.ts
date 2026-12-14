@@ -15,7 +15,10 @@ import type {
   MobileTokens,
   OnboardingResponse,
   Page,
+  ProfileComment,
   SaveResponse,
+  UpdateProfileResponse,
+  UserProfileResponse,
   VoteResponse,
   UsernameAvailability,
   VerificationSentResponse,
@@ -227,6 +230,9 @@ export function createApiClient(options: ApiClientOptions) {
         await options.tokens.clear();
         return data;
       },
+      /** Sets your display name; an empty one clears it (#163). */
+      updateProfile: (input: { name: string }) =>
+        request<UpdateProfileResponse>("/me/profile", { method: "PATCH", body: input, auth: "required" }),
     },
     feed: (cursor?: string) => request<Page<FeedPostData>>("/feed", { query: { cursor } }),
     posts: {
@@ -276,6 +282,14 @@ export function createApiClient(options: ApiClientOptions) {
       /** Sets whether you're going. Safe to retry. */
       rsvp: (id: string, going: boolean) =>
         request<RsvpResponse>(`/events/${encodeURIComponent(id)}/rsvp`, { method: "PUT", body: { going }, auth: "required" }),
+    },
+    /** Profiles (#163). */
+    users: {
+      get: (username: string) => request<UserProfileResponse>(`/users/${encodeURIComponent(username)}`),
+      posts: (username: string, cursor?: string) =>
+        request<Page<FeedPostData>>(`/users/${encodeURIComponent(username)}/posts`, { query: { cursor } }),
+      comments: (username: string, cursor?: string) =>
+        request<Page<ProfileComment>>(`/users/${encodeURIComponent(username)}/comments`, { query: { cursor } }),
     },
   };
 }

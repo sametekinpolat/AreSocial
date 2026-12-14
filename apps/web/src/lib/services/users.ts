@@ -1,7 +1,13 @@
 import { prisma } from "@/lib/prisma";
+import type { Prisma } from "@/generated/prisma/client";
 import { displayName } from "@/lib/format";
+import { decodeCursor, encodeCursor } from "@/lib/pagination";
 import { findPostCards, visiblePostWhere } from "@/lib/queries/post-card";
-import { hasBlocked } from "@/lib/services/blocks";
+import { hasBlocked, isBlockedBy } from "@/lib/services/blocks";
+import { getUserPostsPage } from "@/lib/services/posts";
+import { fail, ok, type ServiceResult } from "@/lib/services/result";
+import type { Page, ProfileComment, UserProfileResponse } from "@aresocial/shared/api";
+import type { FeedPostData } from "@aresocial/shared/posts";
 import { getJoinedAmong } from "@/lib/services/communities";
 import { onboardingOf } from "@/lib/services/mobile-auth";
 import { usernameSchema } from "@aresocial/shared/validations/auth";
@@ -56,35 +62,39 @@ export async function findProfileUser(username: string) {
 
 export type ProfileUser = NonNullable<Awaited<ReturnType<typeof findProfileUser>>>;
 
-/** Everything the profile page shows about `user` (from `findProfileUser`). */
-export async function getUserProfile(user: ProfileUser, viewerId: string | null) {
-  const visibleComment = { userId: user.id, isDeleted: false, post: visiblePostWhere };
+/** A comment on a profile: visible, not deleted, on a visible post. */
+const visibleCommentsOf = (userId: string) => ({ userId, isDeleted: false, post: visiblePostWhere });
 
-  const [viewerHasBlocked, posts, comments, postCount, commentCount, memberships, moderations] = await Promise.all([
+const profileCommentSelect = {
+  id: true,
+  body: true,
+  upvotes: true,
+  downvotes: true,
+  createdAt: true,
+  post: { select: { id: true, title: true, community: { select: { name: true } } } },
+} satisfies Prisma.CommentSelect;
+
+function toProfileComment(c: Prisma.CommentGetPayload<{ select: typeof profileCommentSelect }>): ProfileComment {
+  return {
+    id: c.id,
+    body: c.body,
+    score: c.upvotes - c.downvotes,
+    createdAt: c.createdAt.toISOString(),
+    postId: c.post.id,
+    postTitle: c.post.title,
+    communityName: c.post.community.name,
+  };
+}
+
+/**
+ * A profile's header, stats, communities and moderated communities: what
+ * the web page and `GET /api/v1/users/{username}` share (#163).
+ */
+export async function getProfileOverview(user: ProfileUser, viewerId: string | null) {
+  const [viewerHasBlocked, postCount, commentCount, memberships, moderations] = await Promise.all([
     hasBlocked(viewerId, user.id),
-    findPostCards(
-      {
-        where: { userId: user.id, ...visiblePostWhere },
-        orderBy: { createdAt: "desc" },
-        take: PROFILE_PAGE_SIZE,
-      },
-      viewerId
-    ),
-    prisma.comment.findMany({
-      where: visibleComment,
-      orderBy: { createdAt: "desc" },
-      take: PROFILE_PAGE_SIZE,
-      select: {
-        id: true,
-        body: true,
-        upvotes: true,
-        downvotes: true,
-        createdAt: true,
-        post: { select: { id: true, title: true, community: { select: { name: true } } } },
-      },
-    }),
     prisma.post.count({ where: { userId: user.id, ...visiblePostWhere } }),
-    prisma.comment.count({ where: visibleComment }),
+    prisma.comment.count({ where: visibleCommentsOf(user.id) }),
     prisma.communityMember.findMany({
       where: { userId: user.id, community: { isUserProfile: false } },
       orderBy: { joinedAt: "desc" },
@@ -112,7 +122,7 @@ export async function getUserProfile(user: ProfileUser, viewerId: string | null)
   return {
     user: {
       id: user.id,
-      username: user.username ?? user.name ?? "unknown",
+      username: user.username ?? displayName(user),
       displayName: user.name,
       image: user.image,
       bannerImageUrl: user.bannerImageUrl,
@@ -125,16 +135,6 @@ export async function getUserProfile(user: ProfileUser, viewerId: string | null)
     viewerHasBlocked,
     viewerJoinedIds,
     stats: { posts: postCount, comments: commentCount, communities: memberships.length },
-    posts,
-    comments: (viewerHasBlocked ? [] : comments).map((c) => ({
-      id: c.id,
-      body: c.body,
-      score: c.upvotes - c.downvotes,
-      createdAt: c.createdAt.toISOString(),
-      postId: c.post.id,
-      postTitle: c.post.title,
-      communityName: c.post.community.name,
-    })),
     communities: memberships.map(({ community: c }) => ({
       id: c.id,
       name: c.name,
@@ -147,6 +147,123 @@ export async function getUserProfile(user: ProfileUser, viewerId: string | null)
       role: m.community.ownerId === user.id ? ("owner" as const) : ("moderator" as const),
     })),
   };
+}
+
+/** Everything the profile page shows about `user` (from `findProfileUser`). */
+export async function getUserProfile(user: ProfileUser, viewerId: string | null) {
+  const [overview, posts, comments] = await Promise.all([
+    getProfileOverview(user, viewerId),
+    findPostCards(
+      {
+        where: { userId: user.id, ...visiblePostWhere },
+        orderBy: { createdAt: "desc" },
+        take: PROFILE_PAGE_SIZE,
+      },
+      viewerId
+    ),
+    prisma.comment.findMany({
+      where: visibleCommentsOf(user.id),
+      orderBy: { createdAt: "desc" },
+      take: PROFILE_PAGE_SIZE,
+      select: profileCommentSelect,
+    }),
+  ]);
+  return {
+    ...overview,
+    posts,
+    comments: (overview.viewerHasBlocked ? [] : comments).map(toProfileComment),
+  };
+}
+
+/**
+ * The profile `username` names, as the viewer may see it, for the API:
+ * `null` when there's no such account or its owner blocked the viewer (the
+ * web says "This account isn't available"; the API answers 404).
+ */
+async function visibleProfileUser(username: string, viewerId: string | null) {
+  const user = await findProfileUser(username);
+  if (!user || (await isBlockedBy(viewerId, user.id))) return null;
+  return user;
+}
+
+const PROFILE_NOT_FOUND = "This account doesn't exist or isn't available.";
+
+/** `GET /api/v1/users/{username}` (#163). */
+export async function getProfileForApi(
+  username: string,
+  viewerId: string | null
+): Promise<ServiceResult<UserProfileResponse>> {
+  const user = await visibleProfileUser(username, viewerId);
+  if (!user) return fail("NOT_FOUND", PROFILE_NOT_FOUND);
+  const { user: u, isOwnProfile, viewerHasBlocked, viewerJoinedIds, stats, communities, moderates } =
+    await getProfileOverview(user, viewerId);
+  const joined = new Set(viewerJoinedIds);
+  return ok("Profile loaded.", {
+    user: {
+      id: u.id,
+      username: u.username,
+      name: u.displayName,
+      image: u.image,
+      bannerImageUrl: u.bannerImageUrl,
+      postKarma: u.postKarma,
+      commentKarma: u.commentKarma,
+      createdAt: u.createdAt,
+    },
+    isOwnProfile,
+    viewerHasBlocked,
+    stats,
+    communities: communities.map((c) => ({ ...c, viewerIsMember: joined.has(c.id) })),
+    moderates,
+  });
+}
+
+/**
+ * `GET /api/v1/users/{username}/posts` (#163): newest first, in pages. Empty
+ * when the viewer blocked them, like the web.
+ */
+export async function getProfilePostsPage(
+  username: string,
+  viewerId: string | null,
+  cursor?: string | null
+): Promise<ServiceResult<Page<FeedPostData>>> {
+  const user = await visibleProfileUser(username, viewerId);
+  if (!user) return fail("NOT_FOUND", PROFILE_NOT_FOUND);
+  if (await hasBlocked(viewerId, user.id)) return ok("Posts loaded.", { items: [], nextCursor: null });
+  return getUserPostsPage(user.id, viewerId, cursor);
+}
+
+/** `GET /api/v1/users/{username}/comments` (#163): newest first, in pages. */
+export async function getProfileCommentsPage(
+  username: string,
+  viewerId: string | null,
+  rawCursor?: string | null
+): Promise<ServiceResult<Page<ProfileComment>>> {
+  const user = await visibleProfileUser(username, viewerId);
+  if (!user) return fail("NOT_FOUND", PROFILE_NOT_FOUND);
+  if (await hasBlocked(viewerId, user.id)) return ok("Comments loaded.", { items: [], nextCursor: null });
+
+  const scope = `user-comments:${user.id}`;
+  const cursor = decodeCursor(rawCursor, scope);
+  const invalidCursor = fail("INVALID", "That page link is not valid. Reload the profile and try again.");
+  if (cursor === "invalid") return invalidCursor;
+  const at = cursor && typeof cursor.value === "string" ? new Date(cursor.value) : null;
+  if (cursor && (!at || Number.isNaN(at.getTime()))) return invalidCursor;
+  const rows = await prisma.comment.findMany({
+    where: {
+      AND: [
+        visibleCommentsOf(user.id),
+        at && cursor ? { OR: [{ createdAt: { lt: at } }, { createdAt: at, id: { lt: cursor.id } }] } : {},
+      ],
+    },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    take: PROFILE_PAGE_SIZE + 1,
+    select: profileCommentSelect,
+  });
+  const items = rows.slice(0, PROFILE_PAGE_SIZE).map(toProfileComment);
+  const last = items.at(-1);
+  const nextCursor =
+    rows.length > PROFILE_PAGE_SIZE && last ? encodeCursor({ scope, value: last.createdAt, id: last.id }) : null;
+  return ok("Comments loaded.", { items, nextCursor });
 }
 
 /** The signed-in account for `GET /api/v1/me` (#161); `null` if it no longer exists. */

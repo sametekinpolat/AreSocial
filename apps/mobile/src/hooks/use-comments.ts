@@ -65,6 +65,7 @@ export const asDeleted = (c: CommentData): CommentData => ({
   downvotes: 0,
   authorId: "",
   authorHandle: "deleted",
+  authorUsername: null,
   authorKarma: 0,
   myVote: null,
   isSaved: false,
