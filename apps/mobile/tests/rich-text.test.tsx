@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react-native";
 import * as WebBrowser from "expo-web-browser";
+import { Pressable } from "react-native";
 import type { RichTextDoc } from "@aresocial/shared/rich-text/schema";
 import { PostBody, RichText } from "@/components/rich-text/rich-text";
 import { ThemeProvider } from "@/theme/theme-provider";
@@ -71,8 +72,61 @@ describe("RichText", () => {
   it("hides spoilers until tapped", async () => {
     await wrap(<RichText doc={doc} />);
     expect(screen.queryByText("they win")).toBeNull();
-    await fireEvent.press(screen.getByRole("button", { name: "Spoiler, double tap to reveal" }));
+    const hidden = screen.getByRole("button", { name: "Spoiler, double tap to reveal" });
+    expect(hidden).toBeCollapsed();
+    await fireEvent.press(hidden);
     expect(screen.getByText("they win")).toBeOnTheScreen();
+  });
+
+  describe("hiding again (#174)", () => {
+    const spoilerDoc = (...content: ReturnType<typeof text>[]) =>
+      ({ type: "doc", content: [{ type: "paragraph", content }] }) as RichTextDoc;
+    const reveal = () => fireEvent.press(screen.getByRole("button", { name: "Spoiler, double tap to reveal" }));
+
+    it("hides a shown spoiler when tapped again", async () => {
+      await wrap(<RichText doc={spoilerDoc(text("they win", [{ type: "spoiler" }]))} />);
+      await reveal();
+      const shown = screen.getByRole("button", { name: "they win" });
+      expect(shown).toBeExpanded();
+      expect(shown).toHaveProp("accessibilityHint", "Double tap to hide");
+      await fireEvent.press(shown);
+      expect(screen.queryByText("they win")).toBeNull();
+      expect(screen.getByRole("button", { name: "Spoiler, double tap to reveal" })).toBeOnTheScreen();
+    });
+
+    it("treats neighbouring spoiler text with different marks as one spoiler", async () => {
+      await wrap(<RichText doc={spoilerDoc(text("bold", [{ type: "bold" }, { type: "spoiler" }]), text(" plain", [{ type: "spoiler" }]))} />);
+      expect(screen.getAllByRole("button")).toHaveLength(1);
+      await reveal();
+      expect(screen.getByText("bold")).toBeOnTheScreen();
+      expect(screen.getByText(/plain/)).toBeOnTheScreen();
+      await fireEvent.press(screen.getByText("bold"));
+      expect(screen.queryByText("bold")).toBeNull();
+      expect(screen.queryByText(/plain/)).toBeNull();
+    });
+
+    it("opens the link instead of hiding a shown spoiler inside a link", async () => {
+      const href = "https://example.com/ending";
+      await wrap(<RichText doc={spoilerDoc(text("the ending", [{ type: "spoiler" }, { type: "link", attrs: { href } }]))} />);
+      await reveal();
+      expect(screen.queryByRole("button")).toBeNull();
+      await fireEvent.press(screen.getByText("the ending"));
+      expect(screen.getByText("the ending")).toBeOnTheScreen();
+      expect(WebBrowser.openBrowserAsync).toHaveBeenCalledWith(href, expect.any(Object));
+    });
+
+    it("hides again in feed previews without opening the post", async () => {
+      const open = jest.fn();
+      await wrap(
+        <Pressable onPress={open}>
+          <RichText doc={spoilerDoc(text("they win", [{ type: "spoiler" }]))} preview />
+        </Pressable>
+      );
+      await reveal();
+      await fireEvent.press(screen.getByText("they win"));
+      expect(screen.queryByText("they win")).toBeNull();
+      expect(open).not.toHaveBeenCalled();
+    });
   });
 
   it("previews as one clamped paragraph with no links", async () => {

@@ -4,6 +4,7 @@ import { Fragment } from "react";
 import { ArrowUpRight } from "lucide-react";
 import { Spoiler } from "@/components/rich-text/spoiler";
 import { cn } from "@/lib/utils";
+import { inlineRuns, type InlinePart } from "@aresocial/shared/rich-text/inline-runs";
 import type {
   RichTextBlock,
   RichTextDoc,
@@ -84,21 +85,26 @@ export function InlineLink({ href, children }: { href: string; children: React.R
   );
 }
 
-// Marks wrap from the outside in; a link always ends up outermost so the
-// arrow sits after all the styled text.
-const MARK_ORDER: RichTextMark["type"][] = ["code", "superscript", "strike", "italic", "bold", "spoiler", "link"];
-
+// Marks wrap from the inside out, so a link always ends up outermost and the
+// arrow sits after all the styled text. Neighbouring spoiler text is one
+// spoiler (see inlineRuns).
 function Inline({ nodes, preview = false }: { nodes?: RichTextInline[]; preview?: boolean }) {
-  return (
-    <>
-      {(nodes ?? []).map((n, i) => {
-        if (n.type === "hardBreak") return preview ? " " : <br key={i} />;
-        const marks = [...(n.marks ?? [])].sort((a, b) => MARK_ORDER.indexOf(a.type) - MARK_ORDER.indexOf(b.type));
-        const content = marks.reduce<React.ReactNode>((acc, m) => applyMark(m, acc, preview), n.text);
-        return <Fragment key={i}>{content}</Fragment>;
-      })}
-    </>
-  );
+  return inlineRuns(nodes).map((run, i) => {
+    if (run.type !== "spoiler") return <Fragment key={i}>{part(run, preview)}</Fragment>;
+    const spoiler = (
+      <Spoiler inLink={!!run.link && !preview}>
+        {run.parts.map((p, j) => (
+          <Fragment key={j}>{part(p, preview)}</Fragment>
+        ))}
+      </Spoiler>
+    );
+    return <Fragment key={i}>{run.link ? applyMark(run.link, spoiler, preview) : spoiler}</Fragment>;
+  });
+}
+
+function part(p: InlinePart, preview: boolean): React.ReactNode {
+  if (p.type === "hardBreak") return preview ? " " : <br />;
+  return p.marks.reduce<React.ReactNode>((acc, m) => applyMark(m, acc, preview), p.text);
 }
 
 /* ── Blocks ─────────────────────────────────────────────────────────────── */
