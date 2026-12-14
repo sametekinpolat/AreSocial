@@ -97,6 +97,36 @@ function Part({ part, preview }: { part: InlinePart; preview: boolean }) {
   return part.marks.reduce<ReactNode>((acc, m) => <Mark mark={m} preview={preview}>{acc}</Mark>, part.text);
 }
 
+/* Raised characters, so "x2" with a superscript 2 reads as x², the way the web's <sup> shows it. */
+const SUPERSCRIPT: Record<string, string> = {
+  "0": "⁰", "1": "¹", "2": "²", "3": "³", "4": "⁴", "5": "⁵", "6": "⁶", "7": "⁷", "8": "⁸", "9": "⁹",
+  "+": "⁺", "-": "⁻", "−": "⁻", "=": "⁼", "(": "⁽", ")": "⁾", " ": " ",
+  a: "ᵃ", b: "ᵇ", c: "ᶜ", d: "ᵈ", e: "ᵉ", f: "ᶠ", g: "ᵍ", h: "ʰ", i: "ⁱ", j: "ʲ", k: "ᵏ", l: "ˡ", m: "ᵐ",
+  n: "ⁿ", o: "ᵒ", p: "ᵖ", r: "ʳ", s: "ˢ", t: "ᵗ", u: "ᵘ", v: "ᵛ", w: "ʷ", x: "ˣ", y: "ʸ", z: "ᶻ",
+};
+
+/** The text as raised characters, or null when one of them has no raised form. */
+export function toSuperscript(text: string): string | null {
+  let out = "";
+  for (const ch of text) {
+    const up = SUPERSCRIPT[ch];
+    if (up === undefined) return null;
+    out += up;
+  }
+  return out;
+}
+
+/**
+ * Text inside a line can't be moved up in React Native, so superscript uses
+ * the raised characters Unicode has (digits, signs, most small letters).
+ * Anything else (capitals, a styled run) falls back to smaller text.
+ */
+function Superscript({ children }: { children: ReactNode }) {
+  const raised = typeof children === "string" ? toSuperscript(children) : null;
+  if (raised) return <RNText>{raised}</RNText>;
+  return <RNText className="text-[11px]">{children}</RNText>;
+}
+
 function Mark({ mark, preview, children }: { mark: RichTextMark; preview: boolean; children: ReactNode }) {
   switch (mark.type) {
     case "bold":
@@ -110,7 +140,7 @@ function Mark({ mark, preview, children }: { mark: RichTextMark; preview: boolea
     case "strike":
       return <RNText className="text-fg-subtle line-through">{children}</RNText>;
     case "superscript":
-      return <RNText className="text-[11px]">{children}</RNText>;
+      return <Superscript>{children}</Superscript>;
     case "code":
       return <RNText className="bg-surface-2 font-mono text-[13px]">{children}</RNText>;
     case "spoiler":

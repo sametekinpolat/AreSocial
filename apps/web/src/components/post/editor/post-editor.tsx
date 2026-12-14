@@ -296,6 +296,8 @@ export function PostEditor({
 
   // Body-only formatting is off while the Header is being edited.
   const bodyToolsDisabled = disabled || !editor || focused === "title";
+  // Headings and code blocks take no inline formatting, like the app's editor (#180).
+  const markToolsDisabled = bodyToolsDisabled || !!marks?.heading || !!marks?.codeBlock;
   const run = (fn: (e: Editor) => void) => () => {
     if (editor) fn(editor);
   };
@@ -339,25 +341,25 @@ export function PostEditor({
       )}
 
       <ToolbarGroup aria-label="Text style">
-        <ToolbarButton label="Bold" icon={<Bold />} active={marks?.bold} disabled={bodyToolsDisabled} onClick={run((e) => e.chain().focus().toggleBold().run())} />
-        <ToolbarButton label="Italic" icon={<Italic />} active={marks?.italic} disabled={bodyToolsDisabled} onClick={run((e) => e.chain().focus().toggleItalic().run())} />
-        <ToolbarButton label="Strikethrough" icon={<Strikethrough />} active={marks?.strike} disabled={bodyToolsDisabled} onClick={run((e) => e.chain().focus().toggleStrike().run())} />
-        <ToolbarButton label="Superscript" icon={<Superscript />} active={marks?.superscript} disabled={bodyToolsDisabled} onClick={run((e) => e.chain().focus().toggleSuperscript().run())} />
+        <ToolbarButton label="Bold" icon={<Bold />} active={marks?.bold} disabled={markToolsDisabled} onClick={run((e) => e.chain().focus().toggleBold().run())} />
+        <ToolbarButton label="Italic" icon={<Italic />} active={marks?.italic} disabled={markToolsDisabled} onClick={run((e) => e.chain().focus().toggleItalic().run())} />
+        <ToolbarButton label="Strikethrough" icon={<Strikethrough />} active={marks?.strike} disabled={markToolsDisabled} onClick={run((e) => e.chain().focus().toggleStrike().run())} />
+        <ToolbarButton label="Superscript" icon={<Superscript />} active={marks?.superscript} disabled={markToolsDisabled} onClick={run((e) => e.chain().focus().toggleSuperscript().run())} />
         <ToolbarButton label="Heading" icon={<Heading />} active={marks?.heading} disabled={bodyToolsDisabled} onClick={run((e) => e.chain().focus().toggleHeading({ level: BODY_HEADING_LEVEL }).run())} />
       </ToolbarGroup>
       <ToolbarSeparator />
 
       <ToolbarGroup aria-label="Links and lists">
-        <LinkPopover editor={editor} active={!!marks?.link} disabled={bodyToolsDisabled} />
+        <LinkPopover editor={editor} active={!!marks?.link} disabled={markToolsDisabled} />
         <ToolbarButton label="Bullet list" icon={<List />} active={marks?.bulletList} disabled={bodyToolsDisabled} onClick={run((e) => e.chain().focus().toggleBulletList().run())} />
         <ToolbarButton label="Numbered list" icon={<ListOrdered />} active={marks?.orderedList} disabled={bodyToolsDisabled} onClick={run((e) => e.chain().focus().toggleOrderedList().run())} />
       </ToolbarGroup>
       <ToolbarSeparator />
 
       <ToolbarGroup aria-label="Blocks">
-        <ToolbarButton label="Spoiler" icon={<EyeOff />} active={marks?.spoiler} disabled={bodyToolsDisabled} onClick={run((e) => e.chain().focus().toggleSpoiler().run())} />
+        <ToolbarButton label="Spoiler" icon={<EyeOff />} active={marks?.spoiler} disabled={markToolsDisabled} onClick={run((e) => e.chain().focus().toggleSpoiler().run())} />
         <ToolbarButton label="Quote" icon={<Quote />} active={marks?.blockquote} disabled={bodyToolsDisabled} onClick={run((e) => e.chain().focus().toggleBlockquote().run())} />
-        <ToolbarButton label="Code" icon={<Code />} active={marks?.code} disabled={bodyToolsDisabled} onClick={run((e) => e.chain().focus().toggleCode().run())} />
+        <ToolbarButton label="Code" icon={<Code />} active={marks?.code} disabled={markToolsDisabled} onClick={run((e) => e.chain().focus().toggleCode().run())} />
         <ToolbarButton label="Code block" icon={<SquareCode />} active={marks?.codeBlock} disabled={bodyToolsDisabled} onClick={run((e) => e.chain().focus().toggleCodeBlock().run())} />
         <ToolbarButton
           label="Table"
