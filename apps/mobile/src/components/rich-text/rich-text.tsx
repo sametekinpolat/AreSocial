@@ -1,5 +1,6 @@
 import { createContext, Fragment, useContext, useState, type ReactNode } from "react";
 import { ScrollView, Text as RNText, View } from "react-native";
+import { inlineRuns, type InlinePart } from "@aresocial/shared/rich-text/inline-runs";
 import type { RichTextBlock, RichTextDoc, RichTextInline, RichTextMark } from "@aresocial/shared/rich-text/schema";
 import { Text } from "@/components/ui";
 import { cx } from "@/lib/cx";
@@ -65,19 +66,35 @@ function Weighted({ weight, className, children }: { weight: Weight; className?:
 }
 
 // Marks wrap from the inside out, like the web, so a link is outermost.
-const MARK_ORDER: RichTextMark["type"][] = ["code", "superscript", "strike", "italic", "bold", "spoiler", "link"];
-
+// Neighbouring spoiler text is one spoiler (see inlineRuns).
 function Inline({ nodes, preview = false }: { nodes?: RichTextInline[]; preview?: boolean }) {
-  return (
-    <>
-      {(nodes ?? []).map((n, i) => {
-        if (n.type === "hardBreak") return <Fragment key={i}>{preview ? " " : "\n"}</Fragment>;
-        const marks = [...(n.marks ?? [])].sort((a, b) => MARK_ORDER.indexOf(a.type) - MARK_ORDER.indexOf(b.type));
-        const content = marks.reduce<ReactNode>((acc, m) => <Mark mark={m} preview={preview}>{acc}</Mark>, n.text);
-        return <Fragment key={i}>{content}</Fragment>;
-      })}
-    </>
-  );
+  return inlineRuns(nodes).map((run, i) => {
+    if (run.type !== "spoiler") return <Part key={i} part={run} preview={preview} />;
+    const { link } = run;
+    const spoiler = (
+      <Spoiler inLink={!!link && !preview && isWebLink(link.attrs.href)}>
+        {run.parts.map((p, j) => (
+          <Part key={j} part={p} preview={preview} />
+        ))}
+      </Spoiler>
+    );
+    return (
+      <Fragment key={i}>
+        {link ? (
+          <Mark mark={link} preview={preview}>
+            {spoiler}
+          </Mark>
+        ) : (
+          spoiler
+        )}
+      </Fragment>
+    );
+  });
+}
+
+function Part({ part, preview }: { part: InlinePart; preview: boolean }) {
+  if (part.type === "hardBreak") return preview ? " " : "\n";
+  return part.marks.reduce<ReactNode>((acc, m) => <Mark mark={m} preview={preview}>{acc}</Mark>, part.text);
 }
 
 function Mark({ mark, preview, children }: { mark: RichTextMark; preview: boolean; children: ReactNode }) {
@@ -138,16 +155,34 @@ function InlineLink({ href, preview, children }: { href: string; preview: boolea
  * blur inline in React Native, so instead of blurred text the bar shows an
  * italic "spoiler" in the blur's colour. Nothing of the hidden text shows,
  * and screen readers hear "Spoiler" instead of it.
+ *
+ * Tapping a shown spoiler hides it again (#174), except inside a link: there
+ * the tap opens the link, or a link that's all spoiler could never open.
  */
-export function Spoiler({ children }: { children: ReactNode }) {
+export function Spoiler({ children, inLink = false }: { children: ReactNode; inLink?: boolean }) {
   const [revealed, setRevealed] = useState(false);
   const [pressed, setPressed] = useState(false);
   const italic = useItalic();
-  if (revealed) return <RNText className="bg-surface-2">{children}</RNText>;
+  if (revealed && inLink) return <RNText className="bg-surface-2">{children}</RNText>;
+  if (revealed) {
+    return (
+      <RNText
+        accessibilityRole="button"
+        accessibilityState={{ expanded: true }}
+        accessibilityHint="Double tap to hide"
+        onPress={() => setRevealed(false)}
+        suppressHighlighting
+        className="bg-surface-2"
+      >
+        {children}
+      </RNText>
+    );
+  }
   return (
     <RNText
       accessibilityRole="button"
       accessibilityLabel="Spoiler, double tap to reveal"
+      accessibilityState={{ expanded: false }}
       onPress={() => setRevealed(true)}
       onPressIn={() => setPressed(true)}
       onPressOut={() => setPressed(false)}
