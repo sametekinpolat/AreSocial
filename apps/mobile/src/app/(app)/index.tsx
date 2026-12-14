@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Pressable, View } from "react-native";
 import { Link, router } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { LogOut, Palette, Sparkles, X } from "lucide-react-native";
+import { LogOut, Palette, PenLine, Sparkles, X } from "lucide-react-native";
 import { PostList } from "@/components/post/post-list";
 import { Avatar, Button, InlineAlert, Sheet, Text } from "@/components/ui";
 import { useFeed } from "@/hooks/use-posts";
@@ -68,6 +68,13 @@ function FeedHeader() {
               <Link href="/styleguide" asChild onPress={() => setAccountOpen(false)}>
                 <Button block variant="soft" icon={Palette}>
                   Open the styleguide
+                </Button>
+              </Link>
+            )}
+            {__DEV__ && (
+              <Link href="/editor-spike" asChild onPress={() => setAccountOpen(false)}>
+                <Button block variant="soft" icon={PenLine}>
+                  Open the editor test
                 </Button>
               </Link>
             )}
