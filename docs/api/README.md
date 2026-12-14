@@ -81,6 +81,9 @@ Lists come in batches:
 
 - **General:** 300 requests a minute per signed-in user, or per IP address for guests. Normal scrolling stays far below it.
 - **Per action:** some actions have their own, stricter limits on top. For example, login allows 5 attempts a minute per IP and 10 failures an hour per account.
+- **Writing (#200):** per user, shared with the website, so the app and the site draw on one budget: posts 10 per 10 minutes, post edits 30 per 10 minutes, comments and comment edits 30 per 5 minutes, votes 120 a minute, saves 120 a minute, communities 3 a day, invites 20 an hour, joins/leaves 30 per 10 minutes, events 10 an hour, RSVPs 60 per 10 minutes, blocks 30 per 10 minutes. Defined in `actionRateLimits` (`lib/rate-limit.ts`).
+- **Client IP:** per-IP limits use the `X-Forwarded-For` entry `TRUSTED_PROXY_HOPS` from the right (default 1), so a client can't pick its own address (#199).
+- **Without Redis:** limits fall back to per-process memory counters instead of switching off (#199).
 - Over a limit: `429 RATE_LIMITED`.
 
 ### Privacy
