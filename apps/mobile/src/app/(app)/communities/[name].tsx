@@ -46,7 +46,7 @@ import {
 import { UserName } from "@/components/user/user-name";
 import { useInvite, useMembership } from "@/hooks/use-communities";
 import { useRsvp } from "@/hooks/use-events";
-import { useCommunity, useCommunityPosts } from "@/hooks/use-posts";
+import { postKeys, useCommunity, useCommunityPosts } from "@/hooks/use-posts";
 import { errorMessage, isApiError } from "@/lib/errors";
 import { useSession } from "@/providers/session";
 import { CommunityTheme } from "@/theme/theme-provider";
@@ -71,6 +71,7 @@ export default function CommunityScreen() {
       {community.data ? (
         <PostList
           query={posts}
+          queryKey={postKeys.community(name, sort)}
           context="community"
           header={
             <View className="gap-4 pb-3">
