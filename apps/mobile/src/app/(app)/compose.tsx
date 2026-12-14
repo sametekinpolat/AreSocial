@@ -2,9 +2,21 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Alert, Pressable, TextInput, View } from "react-native";
 import { router, useLocalSearchParams, useNavigation, usePreventRemove } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { Camera, Clapperboard, Globe, ImagePlus, Users, X } from "lucide-react-native";
+import { Camera, Clapperboard, FileX, Globe, ImagePlus, Users, X } from "lucide-react-native";
 import type { JoinedCommunity } from "@aresocial/shared/api";
-import { draftPayload, draftProblem, isDraftEmpty, type MediaDraft, type PostDraft, type UploadState } from "@aresocial/shared/composer";
+import {
+  draftPayload,
+  draftProblem,
+  editPayload,
+  isDraftEmpty,
+  mediaPayload,
+  postMediaToDraft,
+  type MediaDraft,
+  type PostDraft,
+  type UploadState,
+} from "@aresocial/shared/composer";
+import type { FeedPostData } from "@aresocial/shared/posts";
+import { fromPlainText } from "@aresocial/shared/rich-text/plain-text";
 import { POST_LIMITS } from "@aresocial/shared/validations/post";
 import {
   MEDIA_LIMITS,
@@ -21,7 +33,8 @@ import { EditorToolbar, ToolButton } from "@/components/editor/editor-toolbar";
 import { RichTextEditor } from "@/components/editor/rich-text-editor";
 import { useRichTextEditor } from "@/components/editor/use-rich-text-editor";
 import { Button, EmptyState, InlineAlert, Sheet, Skeleton, Text, useToast } from "@/components/ui";
-import { useSubmitPost, useJoinedCommunities, usePhotoUploads } from "@/hooks/use-composer";
+import { useEditPost, useJoinedCommunities, usePhotoUploads, useSubmitPost } from "@/hooks/use-composer";
+import { usePost } from "@/hooks/use-posts";
 import { cx } from "@/lib/cx";
 import { errorMessage } from "@/lib/errors";
 import { pickPhotos, type PickedFile } from "@/lib/uploads";
@@ -36,12 +49,18 @@ const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).sli
  * The full-screen composer (#180), laid out like the web's mobile "sheet"
  * composer: Close · New post · Post on top, then the community, the title,
  * the body and the post's media, with the toolbar riding on the keyboard.
- * `?community=name` preselects a community (from its page). Drafts aren't
- * kept, like the web; leaving with something written asks first.
+ * `?community=name` preselects a community (from its page); `?edit=id`
+ * edits your own post instead. Drafts aren't kept, like the web; leaving
+ * with something unsaved asks first.
  */
 export default function ComposeScreen() {
+  const params = useLocalSearchParams<{ community?: string; edit?: string }>();
+  if (params.edit) return <EditPost id={params.edit} />;
+  return <NewPost community={params.community} />;
+}
+
+function NewPost({ community }: { community?: string }) {
   const { status } = useSession();
-  const params = useLocalSearchParams<{ community?: string }>();
   const communities = useJoinedCommunities();
 
   // Guests can't post: the sign-in screen instead.
@@ -50,15 +69,7 @@ export default function ComposeScreen() {
   }, [status]);
   if (status !== "signed-in") return null;
 
-  if (communities.isPending) {
-    return (
-      <SafeAreaView edges={["top"]} className="flex-1 gap-3 bg-canvas p-4" accessibilityLabel="Loading the composer">
-        <Skeleton className="h-12 w-full rounded-chip" />
-        <Skeleton className="h-8 w-2/3" />
-        <Skeleton className="h-40 w-full" />
-      </SafeAreaView>
-    );
-  }
+  if (communities.isPending) return <ComposerSkeleton />;
   if (communities.isError || !communities.data?.length) {
     return (
       <SafeAreaView edges={["top", "bottom"]} className="flex-1 bg-canvas">
@@ -80,11 +91,56 @@ export default function ComposeScreen() {
     );
   }
 
-  const preselected = communities.data.find((c) => c.name === params.community) ?? null;
+  const preselected = communities.data.find((c) => c.name === community) ?? null;
   return <Composer communities={communities.data} preselected={preselected} />;
 }
 
-function CloseBar({ onClose, children }: { onClose: () => void; children?: ReactNode }) {
+/** Editing your own post, like the web's inline editor: its title, body and media. */
+function EditPost({ id }: { id: string }) {
+  const { status, user } = useSession();
+  const post = usePost(id);
+
+  useEffect(() => {
+    if (status !== "signed-in") router.replace("/login");
+  }, [status]);
+  if (status !== "signed-in") return null;
+
+  if (post.isPending) return <ComposerSkeleton />;
+  if (!post.data || post.data.authorId !== user?.id) {
+    return (
+      <SafeAreaView edges={["top", "bottom"]} className="flex-1 bg-canvas">
+        <CloseBar title="Edit post" onClose={() => router.back()} />
+        <View className="flex-1 justify-center p-6">
+          {post.isError && !post.data ? (
+            <EmptyState
+              tone="danger"
+              icon={FileX}
+              title="Couldn't load this post"
+              description={errorMessage(post.error)}
+              action={<Button onPress={() => void post.refetch()}>Try again</Button>}
+            />
+          ) : (
+            <EmptyState icon={FileX} title="You can only edit your own posts" />
+          )}
+        </View>
+      </SafeAreaView>
+    );
+  }
+  const community = { id: "", name: post.data.communityName };
+  return <Composer communities={[community]} preselected={community} editing={post.data} />;
+}
+
+function ComposerSkeleton() {
+  return (
+    <SafeAreaView edges={["top"]} className="flex-1 gap-3 bg-canvas p-4" accessibilityLabel="Loading the composer">
+      <Skeleton className="h-12 w-full rounded-chip" />
+      <Skeleton className="h-8 w-2/3" />
+      <Skeleton className="h-40 w-full" />
+    </SafeAreaView>
+  );
+}
+
+function CloseBar({ title = "New post", onClose, children }: { title?: string; onClose: () => void; children?: ReactNode }) {
   const { colors } = useTheme();
   return (
     <View className="h-14 flex-row items-center justify-between border-b border-line px-2">
@@ -92,37 +148,55 @@ function CloseBar({ onClose, children }: { onClose: () => void; children?: React
         <X size={24} color={colors.fg} />
       </Pressable>
       <Text accessibilityRole="header" className="font-display text-lg text-fg">
-        New post
+        {title}
       </Text>
       <View className="min-w-11 items-end pr-1">{children}</View>
     </View>
   );
 }
 
-function Composer({ communities, preselected }: { communities: JoinedCommunity[]; preselected: JoinedCommunity | null }) {
+function Composer({
+  communities,
+  preselected,
+  editing,
+}: {
+  communities: JoinedCommunity[];
+  preselected: JoinedCommunity | null;
+  /** The post being edited; posts a new one when left out. */
+  editing?: FeedPostData;
+}) {
   const toast = useToast();
   const navigation = useNavigation();
-  const editor = useRichTextEditor(null);
+  // What the post had when editing began: its body (older posts are plain text) and media.
+  const [initialMedia] = useState(() => (editing ? postMediaToDraft<PickedFile>(editing.media) : null));
+  const editor = useRichTextEditor(editing ? (editing.content ?? fromPlainText(editing.body ?? "")) : null);
   const create = useSubmitPost();
+  const edit = useEditPost(editing?.id ?? "");
   const [community, setCommunity] = useState<JoinedCommunity | null>(preselected);
-  const [title, setTitle] = useState("");
-  const [titleFocused, setTitleFocused] = useState(true);
-  const [media, setMedia] = useState<Media | null>(null);
+  const [title, setTitle] = useState(editing?.title ?? "");
+  const [titleFocused, setTitleFocused] = useState(!editing);
+  const [media, setMedia] = useState<Media | null>(initialMedia);
   const [error, setError] = useState<string | null>(null);
   const [photoSourceOpen, setPhotoSourceOpen] = useState(false);
   /** Set when leaving for good (posted, or discard confirmed): then nothing asks. */
   const [exit, setExit] = useState<{ action?: Parameters<typeof navigation.dispatch>[0] } | null>(null);
 
-  const pending = create.isPending;
+  const pending = create.isPending || edit.isPending;
   const draft: PostDraft<PickedFile> = { title, content: editor.read.content, bodyLength: editor.read.length, media };
   const problem = editor.read.error ?? draftProblem(draft);
-  const empty = isDraftEmpty(draft);
+  // A new post asks before closing once anything is written; an edit, once anything changed.
+  const snapshot = (d: PostDraft<PickedFile>) => JSON.stringify([d.title.trim(), d.content, mediaPayload(d.media)]);
+  const [unchanged] = useState(() => snapshot(draft));
+  const unsaved = editing ? snapshot(draft) !== unchanged : !isDraftEmpty(draft);
 
   /* ── Leaving ─────────────────────────────────────────────────────── */
 
   // Back button, swipe and Close all ask before throwing a draft away.
-  usePreventRemove(!empty && !exit, ({ data }) => {
-    Alert.alert("Discard this post?", "What you wrote won't be saved.", [
+  usePreventRemove(unsaved && !exit, ({ data }) => {
+    const [heading, message] = editing
+      ? ["Discard your changes?", "Your edits won't be saved."]
+      : ["Discard this post?", "What you wrote won't be saved."];
+    Alert.alert(heading, message, [
       { text: "Keep editing", style: "cancel" },
       {
         text: "Discard",
@@ -206,6 +280,16 @@ function Composer({ communities, preselected }: { communities: JoinedCommunity[]
     const why = draftProblem(latest);
     if (why) return setError(why);
     setError(null);
+    if (editing) {
+      edit.mutate(editPayload(latest, initialMedia), {
+        onSuccess: () => {
+          toast("Post updated", "success");
+          setExit({});
+        },
+        onError: (e) => setError(errorMessage(e)),
+      });
+      return;
+    }
     create.mutate(
       { ...draftPayload(latest), communityId: community.id },
       {
@@ -249,9 +333,9 @@ function Composer({ communities, preselected }: { communities: JoinedCommunity[]
 
   return (
     <SafeAreaView edges={["top"]} className="flex-1 bg-canvas">
-      <CloseBar onClose={() => router.back()}>
+      <CloseBar title={editing ? "Edit post" : "New post"} onClose={() => router.back()}>
         <Button size="sm" loading={pending} disabled={pending || !!problem} onPress={() => void submit()}>
-          {pending ? "Posting…" : "Post"}
+          {editing ? (pending ? "Saving…" : "Save") : pending ? "Posting…" : "Post"}
         </Button>
       </CloseBar>
       <EditorLayout
@@ -270,7 +354,8 @@ function Composer({ communities, preselected }: { communities: JoinedCommunity[]
           </View>
         }
       >
-        <CommunityPicker communities={communities} selected={community} onSelect={setCommunity} disabled={pending} />
+        {/* A post stays in its community: shown, not changeable, while editing. */}
+        <CommunityPicker communities={communities} selected={community} onSelect={setCommunity} disabled={pending || !!editing} />
         {error && <InlineAlert tone="danger">{error}</InlineAlert>}
         <TitleInput
           value={title}
@@ -279,6 +364,7 @@ function Composer({ communities, preselected }: { communities: JoinedCommunity[]
           onFocus={() => setTitleFocused(true)}
           onBlur={() => setTitleFocused(false)}
           onSubmit={() => editor.focusBody()}
+          autoFocus={!editing}
         />
         <View pointerEvents={pending ? "none" : "auto"} className={cx(pending && "opacity-60")}>
           <RichTextEditor editor={editor} />
@@ -318,6 +404,7 @@ function TitleInput({
   onFocus,
   onBlur,
   onSubmit,
+  autoFocus,
 }: {
   value: string;
   onChange: (value: string) => void;
@@ -325,6 +412,7 @@ function TitleInput({
   onFocus: () => void;
   onBlur: () => void;
   onSubmit: () => void;
+  autoFocus: boolean;
 }) {
   const { colors } = useTheme();
   return (
@@ -340,7 +428,7 @@ function TitleInput({
       submitBehavior="submit"
       returnKeyType="next"
       onSubmitEditing={onSubmit}
-      autoFocus
+      autoFocus={autoFocus}
       editable={editable}
       onFocus={onFocus}
       onBlur={onBlur}
