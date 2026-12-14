@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/prisma";
-import { InviteStatus, NotificationType } from "@/generated/prisma/client";
+import { CommunityStatus, InviteStatus, NotificationType } from "@/generated/prisma/client";
 import { AddRuleSchema, CreateCommunitySchema, InviteUserSchema } from "@aresocial/shared/validations/community";
 import { getModerationContext } from "@/lib/moderation/permissions";
 import { NO_USER } from "@/lib/queries/post-card";
@@ -8,16 +8,22 @@ import type { CommunityListItem, Page } from "@aresocial/shared/api";
 import { COMMUNITY_DIRECTORY_SORTS, type CommunityDirectorySort } from "@aresocial/shared/validations/api";
 import { decodeCursor, encodeCursor, type Cursor } from "@/lib/pagination";
 import { fail, guard, invalid, isUniqueViolation, ok, type ServiceResult } from "@/lib/services/result";
+import { isBlockedBetween } from "@/lib/services/blocks";
+import { closedFail, isBannedFrom, isClosed, joinProblem } from "@/lib/services/community-access";
 
 // ─── Reads ────────────────────────────────────────────────────────────────────
 
 /** Real communities only — every user also has a hidden profile community. */
 const realCommunity = { isUserProfile: false } as const;
 
-/** Communities the user belongs to, most recently joined first. */
-export async function getUserCommunities(userId: string, limit?: number) {
+/**
+ * Communities the user belongs to, most recently joined first. `postable`
+ * leaves out closed ones (#196): the composer's picker and the API's
+ * `/me/communities` only offer places a post can go.
+ */
+export async function getUserCommunities(userId: string, limit?: number, { postable = false }: { postable?: boolean } = {}) {
   const memberships = await prisma.communityMember.findMany({
-    where: { userId, community: realCommunity },
+    where: { userId, community: postable ? { ...realCommunity, status: CommunityStatus.ACTIVE } : realCommunity },
     select: { community: { select: { id: true, name: true } } },
     orderBy: { joinedAt: "desc" },
     take: limit,
@@ -38,6 +44,7 @@ const directorySelect = {
   ownerId: true,
   memberCount: true,
   postCount: true,
+  status: true,
   createdAt: true,
 } satisfies Prisma.CommunitySelect;
 
@@ -51,6 +58,7 @@ function toListItem(c: DirectoryRow, viewerId: string | null, joined: Set<string
     isNsfw: c.isNsfw,
     memberCount: c.memberCount,
     postCount: c.postCount,
+    isClosed: isClosed(c.status),
     createdAt: c.createdAt.toISOString(),
     isMember: joined.has(c.id),
     isOwner: viewerId !== null && c.ownerId === viewerId,
@@ -191,6 +199,7 @@ export async function getCommunityOverview(name: string, viewerId: string | null
       isNsfw: community.isNsfw,
       ownerId: community.ownerId,
       memberCount: community.memberCount,
+      isClosed: isClosed(community.status),
       rules: community.rules.map((r) => ({
         id: r.id,
         title: r.title,
@@ -306,6 +315,8 @@ export async function createCommunity(
 }
 
 export async function joinCommunity(userId: string, communityId: string): Promise<ServiceResult> {
+  const problem = await joinProblem(userId, communityId);
+  if (problem) return problem;
   try {
     await prisma.communityMember.create({ data: { userId, communityId } });
     return ok("You have joined the community.");
@@ -351,6 +362,12 @@ export async function setMembership(
   if (!community || community.isUserProfile) return fail("NOT_FOUND", "This community doesn't exist.");
   if (!member && community.ownerId === userId) {
     return fail("CONFLICT", "You cannot leave a community you own. Transfer ownership or delete it first.");
+  }
+  // Same checks as joining on the web and accepting an invite (#212). Already
+  // a member: answer the current state, so a retry stays safe.
+  if (member && !(await isMember(userId, communityId))) {
+    const problem = await joinProblem(userId, communityId);
+    if (problem) return problem;
   }
 
   return guard("setMembership", "Something went wrong. Please try again.", async () => {
@@ -424,34 +441,64 @@ export async function sendInvite(
   if (!invitee) return fail("NOT_FOUND", "User not found.");
   if (invitee.id === inviterId) return fail("INVALID", "You cannot invite yourself.");
 
-  const [inviterIsMember, inviteeIsMember, pendingInvite] = await Promise.all([
+  const [inviterIsMember, inviteeIsMember, pendingInvite, blocked, community] = await Promise.all([
     isMember(inviterId, communityId),
     isMember(invitee.id, communityId),
     prisma.communityInvite.findFirst({
       where: { communityId, inviteeId: invitee.id, status: InviteStatus.PENDING },
       select: { id: true },
     }),
+    isBlockedBetween(inviterId, invitee.id),
+    prisma.community.findUnique({ where: { id: communityId }, select: { status: true, isUserProfile: true } }),
   ]);
+  if (!community || community.isUserProfile) return fail("NOT_FOUND", "Community not found.");
   if (!inviterIsMember) return fail("FORBIDDEN", "You must be a member to invite others.");
+  if (isClosed(community.status)) return closedFail();
   if (inviteeIsMember) return fail("CONFLICT", "This user is already a member.");
   if (pendingInvite) return fail("CONFLICT", "An invite is already pending for this user.");
+  // #212: no invites across a block (either way) or to someone banned here.
+  // One message for both, so the inviter learns nothing about either.
+  if (blocked || (await isBannedFrom(invitee.id, communityId))) {
+    return fail("FORBIDDEN", "You can't invite this user to this community.");
+  }
+  // After a "no", the same community can't ask again for a while.
+  const declinedRecently = await prisma.communityInvite.findFirst({
+    where: {
+      communityId,
+      inviteeId: invitee.id,
+      status: InviteStatus.REJECTED,
+      updatedAt: { gt: new Date(Date.now() - INVITE_COOLDOWN_DAYS * 86_400_000) },
+    },
+    select: { id: true },
+  });
+  if (declinedRecently) {
+    return fail("CONFLICT", `This user declined an invite recently. You can invite them again after ${INVITE_COOLDOWN_DAYS} days.`);
+  }
 
   return guard("sendInvite", "Something went wrong while sending the invite.", async () => {
-    await prisma.$transaction(async (tx) => {
-      const invite = await tx.communityInvite.create({
-        data: { communityId, inviterId, inviteeId: invitee.id, status: InviteStatus.PENDING },
-        select: { id: true },
-      });
-      await tx.notification.create({
-        data: {
-          userId: invitee.id,
-          actorId: inviterId,
-          type: NotificationType.COMMUNITY_INVITE,
-          inviteId: invite.id,
-        },
-      });
-    });
+    try {
+      await createInvite(communityId, inviterId, invitee.id);
+    } catch (error) {
+      // Two invites sent at once: the partial unique index lets only one through.
+      if (isUniqueViolation(error)) return fail("CONFLICT", "An invite is already pending for this user.");
+      throw error;
+    }
     return ok(`Invite sent to ${inviteeUsername}.`, { communityName });
+  });
+}
+
+/** Days after a declined invite before the same community can invite again (#212). */
+export const INVITE_COOLDOWN_DAYS = 14;
+
+function createInvite(communityId: string, inviterId: string, inviteeId: string) {
+  return prisma.$transaction(async (tx) => {
+    const invite = await tx.communityInvite.create({
+      data: { communityId, inviterId, inviteeId, status: InviteStatus.PENDING },
+      select: { id: true },
+    });
+    await tx.notification.create({
+      data: { userId: inviteeId, actorId: inviterId, type: NotificationType.COMMUNITY_INVITE, inviteId: invite.id },
+    });
   });
 }
 
@@ -468,6 +515,12 @@ export async function respondToInvite(
   if (invite.inviteeId !== userId) return fail("FORBIDDEN", "Unauthorized.");
   if (invite.status !== InviteStatus.PENDING) {
     return fail("CONFLICT", "This invite has already been responded to.");
+  }
+
+  // Accepting is joining: same checks (#212), so an invite can't get around a ban or a closed community.
+  if (accept) {
+    const problem = await joinProblem(userId, invite.communityId);
+    if (problem) return problem;
   }
 
   return guard("respondToInvite", "Something went wrong while responding to the invite.", async () => {

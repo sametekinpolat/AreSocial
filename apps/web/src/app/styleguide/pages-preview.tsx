@@ -45,6 +45,7 @@ export function CommunitiesPreview() {
     createdAt: new Date(base - i * 9 * 86_400_000).toISOString(),
     isMember: i === 0 || i === 3,
     isOwner: false,
+    isClosed: false,
   }));
   return (
     <>

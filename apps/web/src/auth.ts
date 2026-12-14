@@ -8,103 +8,12 @@ import { authConfig } from "@/auth.config";
 import { checkSessionToken } from "@/lib/services/session-version";
 import { verifyPasswordLogin } from "@/lib/services/login";
 import { LoginSchema } from "@aresocial/shared/validations/auth";
-import https from "node:https";
+import { githubIPv4Fetch, githubUserinfoRequest } from "@/lib/github-fetch";
 
 /** Too many failed sign-ins for this account (#160). `code` reaches loginAction. */
 export class AccountRateLimited extends CredentialsSignin {
   code = "rate_limited";
 }
-
-const originalFetch = globalThis.fetch.bind(globalThis);
-let githubFetchPatched = false;
-
-async function githubIPv4Fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
-  const request = new Request(input, init);
-  const url = new URL(request.url);
-
-  if (url.protocol !== "https:") {
-    return originalFetch(request);
-  }
-
-  const bodyBuffer = request.method === "GET" || request.method === "HEAD"
-    ? undefined
-    : Buffer.from(await request.arrayBuffer());
-
-  const outgoingHeaders: Record<string, string> = {};
-  request.headers.forEach((value, key) => {
-    outgoingHeaders[key] = value;
-  });
-
-  if (!outgoingHeaders["user-agent"]) {
-    outgoingHeaders["user-agent"] = "next-auth";
-  }
-
-  return new Promise((resolve, reject) => {
-    const req = https.request(
-      {
-        protocol: url.protocol,
-        hostname: url.hostname,
-        port: url.port ? Number(url.port) : 443,
-        path: `${url.pathname}${url.search}`,
-        method: request.method,
-        headers: outgoingHeaders,
-        family: 4,
-        timeout: 20000,
-      },
-      (res) => {
-        const chunks: Buffer[] = [];
-        res.on("data", (chunk) => chunks.push(Buffer.from(chunk)));
-        res.on("end", () => {
-          const headers = new Headers();
-          for (const [key, value] of Object.entries(res.headers)) {
-            if (Array.isArray(value)) {
-              headers.set(key, value.join(", "));
-            } else if (typeof value === "string") {
-              headers.set(key, value);
-            }
-          }
-
-          resolve(
-            new Response(Buffer.concat(chunks), {
-              status: res.statusCode ?? 500,
-              statusText: res.statusMessage ?? "",
-              headers,
-            })
-          );
-        });
-      }
-    );
-
-    req.on("timeout", () => {
-      req.destroy(new Error("GitHub OAuth request timed out over IPv4 transport"));
-    });
-    req.on("error", reject);
-
-    if (bodyBuffer) {
-      req.write(bodyBuffer);
-    }
-    req.end();
-  });
-}
-
-function installGithubFetchPatch() {
-  if (githubFetchPatched) return;
-  githubFetchPatched = true;
-
-  globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
-    const request = new Request(input, init);
-    const url = new URL(request.url);
-    const isGithubHost = url.hostname === "github.com" || url.hostname === "api.github.com";
-
-    if (isGithubHost) {
-      return githubIPv4Fetch(request);
-    }
-
-    return originalFetch(request);
-  };
-}
-
-installGithubFetchPatch();
 
 export const { handlers, signIn, signOut, auth, unstable_update } = NextAuth({
   ...authConfig,
@@ -114,7 +23,10 @@ export const { handlers, signIn, signOut, auth, unstable_update } = NextAuth({
     GitHubProvider({
       clientId: process.env.AUTH_GITHUB_ID,
       clientSecret: process.env.AUTH_GITHUB_SECRET,
+      // Only GitHub sign-in goes over this IPv4 fetch; the rest of the
+      // server keeps the normal fetch (#210).
       [customFetch]: githubIPv4Fetch,
+      userinfo: { url: "https://api.github.com/user", request: githubUserinfoRequest },
     }),
     CredentialsProvider({
       name: "Credentials",

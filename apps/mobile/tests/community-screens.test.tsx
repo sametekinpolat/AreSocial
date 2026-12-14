@@ -50,6 +50,7 @@ function item(overrides: Partial<CommunityListItem>): CommunityListItem {
     name: "c",
     description: null,
     isNsfw: false,
+    isClosed: false,
     memberCount: 1,
     postCount: 0,
     createdAt: "2026-11-01T10:00:00.000Z",
@@ -66,6 +67,7 @@ function community(overrides: { viewer?: Partial<CommunityResponse["viewer"]>; e
       name: "cs_students",
       description: "Computer science",
       isNsfw: false,
+      isClosed: false,
       ownerId: "u-owner",
       memberCount: 10,
       rules: [],
@@ -169,6 +171,39 @@ describe("the community page", () => {
     await wrap(<CommunityScreen />);
     expect(await screen.findByLabelText("You own c/cs_students")).toBeOnTheScreen();
     expect(screen.queryByRole("button", { name: "Joined" })).toBeNull();
+  });
+
+  it("shows a closed community as read-only: no Join, composer, RSVP, scheduling or invites (#196)", async () => {
+    const start = new Date(Date.now() + 86_400_000).toISOString();
+    const closed = community({
+      viewer: { isMember: true, canManagePosts: true },
+      events: [
+        { id: "e1", title: "Study night", description: null, startTime: start, endTime: start, postId: "p1", participantCount: 2, isParticipating: false },
+      ],
+    });
+    mocked.communities.get.mockResolvedValue({ ...closed, community: { ...closed.community, isClosed: true } });
+    await wrap(<CommunityScreen />);
+
+    expect(await screen.findByText(/This community is closed/)).toBeOnTheScreen();
+    expect(screen.getByText("Closed")).toBeOnTheScreen();
+    expect(screen.queryByText(/to start posting/)).toBeNull();
+    // Members can still leave.
+    expect(screen.getByRole("button", { name: "Joined" })).toBeOnTheScreen();
+
+    await fireEvent.press(screen.getByText("About"));
+    expect(screen.getByText("Study night")).toBeOnTheScreen();
+    expect(screen.queryByRole("button", { name: "Schedule an event" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "RSVP to Study night" })).toBeNull();
+    expect(screen.queryByText(/Invite/)).toBeNull();
+  });
+
+  it("offers no Join to non-members of a closed community", async () => {
+    const closed = community();
+    mocked.communities.get.mockResolvedValue({ ...closed, community: { ...closed.community, isClosed: true } });
+    await wrap(<CommunityScreen />);
+    expect(await screen.findByText(/This community is closed/)).toBeOnTheScreen();
+    expect(screen.queryByRole("button", { name: "Join c/cs_students" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Join" })).toBeNull();
   });
 
   it("asks guests to log in from the callout", async () => {

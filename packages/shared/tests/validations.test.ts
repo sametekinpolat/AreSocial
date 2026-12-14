@@ -150,13 +150,14 @@ describe("CreateEventSchema", () => {
 
 describe("post schemas", () => {
   it("defaults the body to an empty string", () => {
-    expect(CreatePostSchema.parse({ title: "Hello" }).body).toBe("");
+    expect(CreatePostSchema.parse({ communityId: UUID, title: "Hello" }).body).toBe("");
   });
 
   it("enforces POST_LIMITS", () => {
-    expect(firstIssue(CreatePostSchema, { title: str(POST_LIMITS.titleMin - 1) })).toMatch(/^title:/);
-    expect(firstIssue(CreatePostSchema, { title: str(POST_LIMITS.titleMax + 1) })).toMatch(/^title:/);
-    expect(firstIssue(CreatePostSchema, { title: "Hello", body: str(POST_LIMITS.bodyMax + 1) })).toMatch(/^body:/);
+    expect(firstIssue(CreatePostSchema, { communityId: UUID, title: str(POST_LIMITS.titleMin - 1) })).toMatch(/^title:/);
+    expect(firstIssue(CreatePostSchema, { communityId: UUID, title: str(POST_LIMITS.titleMax + 1) })).toMatch(/^title:/);
+    expect(firstIssue(CreatePostSchema, { communityId: UUID, title: "Hello", body: str(POST_LIMITS.bodyMax + 1) })).toMatch(/^body:/);
+    expect(firstIssue(CreatePostSchema, { title: "Hello" })).toMatch(/^communityId: Pick a community/);
   });
 
   it("enforces COMMENT_LIMITS and rejects blank comments", () => {

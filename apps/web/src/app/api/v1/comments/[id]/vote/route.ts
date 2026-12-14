@@ -9,6 +9,6 @@ import { setCommentVote } from "@/lib/services/comments";
  * Idempotent. Deleted comments, hidden posts and blocks either way are 404.
  */
 export const PUT = withApi(
-  { auth: "required", params: CommentParamsSchema, body: VoteBodySchema },
+  { auth: "required", limit: "vote", params: CommentParamsSchema, body: VoteBodySchema },
   async ({ viewerId, params, body }): Promise<ApiResult<VoteResponse>> => setCommentVote(viewerId, params.id, body.value)
 );

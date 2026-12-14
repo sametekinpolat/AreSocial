@@ -22,6 +22,7 @@ function makeCommunity(overrides: Partial<CommunityListItem> = {}): CommunityLis
     name: "cs_students",
     description: "Computer science",
     isNsfw: false,
+    isClosed: false,
     memberCount: 10,
     postCount: 3,
     createdAt: "2026-11-01T10:00:00.000Z",

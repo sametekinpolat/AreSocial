@@ -6,7 +6,7 @@ import { deleteComment, editComment, getComment } from "@/lib/services/comments"
 
 /** Edits your own comment (#178). Body: `body`. Keeps the old text in the edit history. */
 export const PATCH = withApi(
-  { auth: "required", params: CommentParamsSchema, body: EditCommentBodySchema },
+  { auth: "required", limit: "comment", params: CommentParamsSchema, body: EditCommentBodySchema },
   async ({ viewerId, params, body }): Promise<ApiResult<CommentData>> => {
     const result = await editComment(viewerId, params.id, body.body);
     if (!result.ok) return result;

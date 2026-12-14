@@ -92,7 +92,8 @@ export const CreatePostSchema = z
     title: TitleSchema,
     ...BodyFields,
     media: z.unknown().optional(),
-    communityId: z.string().optional(),
+    // Required (#195): a post always goes where its author chose.
+    communityId: z.string({ error: "Pick a community to post in." }).trim().min(1, "Pick a community to post in."),
   })
   .transform((input, ctx) => {
     const { content, body } = toBody(input, ctx);

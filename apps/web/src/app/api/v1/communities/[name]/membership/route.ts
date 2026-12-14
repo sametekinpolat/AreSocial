@@ -9,7 +9,7 @@ import { getCommunityId, setMembership } from "@/lib/services/communities";
  * rather than toggles, so a retry is safe. The owner can't leave (`CONFLICT`).
  */
 export const PUT = withApi(
-  { auth: "required", params: CommunityParamsSchema, body: MembershipBodySchema },
+  { auth: "required", limit: "membership", params: CommunityParamsSchema, body: MembershipBodySchema },
   async ({ viewerId, params, body }): Promise<ApiResult<MembershipResponse>> => {
     const communityId = await getCommunityId(params.name);
     if (!communityId) return apiFail("NOT_FOUND", "This community doesn't exist.");
