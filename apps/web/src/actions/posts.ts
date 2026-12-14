@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { auth } from "@/auth";
 import { postPath } from "@/lib/utils";
-import { createPost, deletePost, updatePost, votePost } from "@/lib/services/posts";
+import { createPost, deletePost, getOwnPostBody, updatePost, votePost } from "@/lib/services/posts";
 import { setPostSaved } from "@/lib/services/saved";
 import { toActionState, type ActionState } from "@/lib/services/result";
 
@@ -75,4 +75,12 @@ export async function savePostAction(postId: string, saved: boolean): Promise<Po
   const result = await setPostSaved(session.user.id, postId, saved);
   if (result.ok) revalidatePath("/saved");
   return result.ok ? { success: result.message, saved: result.data.saved } : { error: result.error };
+}
+
+/** The full body of your own post, to edit it from a feed card (#206). */
+export async function getPostBodyAction(postId: string) {
+  const session = await auth();
+  if (!session?.user?.id) return { error: "Please log in before editing a post." };
+  const result = await getOwnPostBody(session.user.id, postId);
+  return result.ok ? result.data : { error: result.error };
 }

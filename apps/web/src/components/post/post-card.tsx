@@ -28,7 +28,7 @@ import { fromPlainText } from "@aresocial/shared/rich-text/plain-text";
 import { VoteControl, useOptimisticVote } from "@/components/post/vote-control";
 import { useCardDoubleTap } from "@/components/post/double-tap-upvote";
 import { EventTicket, announceRsvp } from "@/components/post/event-ticket";
-import { deletePostAction, savePostAction, updatePostAction, votePostAction } from "@/actions/posts";
+import { deletePostAction, getPostBodyAction, savePostAction, updatePostAction, votePostAction } from "@/actions/posts";
 import { rsvpEventAction } from "@/actions/events";
 import { cn, slugify } from "@/lib/utils";
 import { formatCount } from "@/lib/format";
@@ -49,6 +49,8 @@ export type { PostCardData, PostEventInfo } from "@aresocial/shared/posts";
  * before the editor only have Markdown in `body`, which still renders.
  */
 function PostBody({ post, preview, className }: { post: PostCardData; preview?: boolean; className?: string }) {
+  // Lists send only the excerpt (#206); cards show it as plain text.
+  if (preview && !post.content && !post.body) return post.excerpt ? <p className={className}>{post.excerpt}</p> : null;
   if (post.content) return <RichTextContent doc={post.content} preview={preview} className={className} />;
   if (post.body) return <MarkdownContent content={post.body} preview={preview} className={className} />;
   return null;
@@ -115,6 +117,29 @@ export function PostCard({
   const [isReporting, setIsReporting] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [draft, setDraft] = useState<PostDraft>(EMPTY_DRAFT);
+  // Feed cards carry only an excerpt (#206): editing loads the full body first.
+  const [fullBody, setFullBody] = useState<Pick<PostCardData, "content" | "body"> | null>(null);
+  const [isLoadingEdit, setIsLoadingEdit] = useState(false);
+  const editBody = fullBody ?? post;
+
+  function startEditing() {
+    setActionError(null);
+    if (post.content || post.body || !post.excerpt || fullBody) {
+      setIsEditing(true);
+      return;
+    }
+    setIsLoadingEdit(true);
+    startTransition(async () => {
+      const result = await getPostBodyAction(post.id);
+      setIsLoadingEdit(false);
+      if ("error" in result) {
+        setActionError(result.error ?? "Couldn't load the post.");
+        return;
+      }
+      setFullBody(result);
+      setIsEditing(true);
+    });
+  }
   // Save reads the editor itself; `draft` can lag a render behind (#141).
   const editorRef = useRef<PostEditorHandle>(null);
   // The post's media as the edit form starts with it (photos count as uploaded).
@@ -209,6 +234,7 @@ export function PostCard({
         return;
       }
       setIsEditing(false);
+      setFullBody(null);
       toast.success("Post updated");
     });
   }
@@ -355,12 +381,7 @@ export function PostCard({
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
-                <DropdownMenuItem
-                  onClick={() => {
-                    setActionError(null);
-                    setIsEditing(true);
-                  }}
-                >
+                <DropdownMenuItem onClick={startEditing} disabled={isLoadingEdit}>
                   <PenLine /> Edit post
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
@@ -398,7 +419,7 @@ export function PostCard({
         {isEditing ? (
           <div className="space-y-3">
             <PostEditor
-              initial={{ title: post.title, content: post.content ?? fromPlainText(post.body ?? ""), media: initialMedia }}
+              initial={{ title: post.title, content: editBody.content ?? fromPlainText(editBody.body ?? ""), media: initialMedia }}
               onChange={setDraft}
               handleRef={editorRef}
               disabled={isSaving}
@@ -445,7 +466,7 @@ export function PostCard({
                   <HighlightedText segments={highlight.snippet} />
                 </p>
               </Link>
-            ) : showsBodyInCard(post) && (post.content || post.body) && (
+            ) : showsBodyInCard(post) && (post.content || post.body || post.excerpt) && (
               <Link href={postUrl} className="block" tabIndex={-1}>
                 <PostBody post={post} preview className="line-clamp-3 text-[15px] leading-relaxed text-fg-muted" />
               </Link>

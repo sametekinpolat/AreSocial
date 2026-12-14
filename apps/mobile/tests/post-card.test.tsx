@@ -24,6 +24,11 @@ describe("PostCard", () => {
     expect(screen.getByLabelText("4 comments")).toBeOnTheScreen();
   });
 
+  it("shows a list's plain-text excerpt when the full body isn't sent (#206)", async () => {
+    await wrap(<PostCard post={makePost({ content: null, body: null, excerpt: "Only the start of a long post…" })} />);
+    expect(screen.getByText("Only the start of a long post…")).toBeOnTheScreen();
+  });
+
   it("opens the post, or the community from its name", async () => {
     await wrap(<PostCard post={makePost()} />);
     await fireEvent.press(screen.getByText("Study group tonight"));

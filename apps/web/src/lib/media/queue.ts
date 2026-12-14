@@ -11,6 +11,7 @@ export const MEDIA_QUEUE = "media";
 export type ProcessMediaJob = { mediaId: string };
 export type LinkPreviewJob = { previewId: string };
 export type DataExportJob = { exportId: string };
+export type EventNotifyJob = { eventId: string };
 export type MediaJobName =
   | "process"
   | "link-preview"
@@ -20,7 +21,8 @@ export type MediaJobName =
   | "expire"
   | "reconcile"
   | "data-export"
-  | "data-export-expire";
+  | "data-export-expire"
+  | "event-notify";
 
 export function redisConnection(): ConnectionOptions {
   return {
@@ -71,4 +73,12 @@ export async function enqueueRelocateMedia() {
  */
 export async function enqueueDataExport(exportId: string) {
   await mediaQueue().add("data-export", { exportId } satisfies DataExportJob, { jobId: `data-export-${exportId}` });
+}
+
+/**
+ * Notifies a new event's community members in batches (#204). The job id is
+ * the event id, so it is queued once; a retry skips members already notified.
+ */
+export async function enqueueEventNotifications(eventId: string) {
+  await mediaQueue().add("event-notify", { eventId } satisfies EventNotifyJob, { jobId: `event-notify-${eventId}` });
 }

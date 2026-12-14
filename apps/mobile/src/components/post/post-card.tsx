@@ -82,7 +82,12 @@ export const PostCard = memo(function PostCard({ post, context = "feed" }: { pos
               {post.title}
             </Text>
             {post.media && <PostMediaView media={post.media} onUpvote={upvote} />}
-            <PostBody content={post.content} body={post.body} />
+            {post.content || post.body ? (
+              <PostBody content={post.content} body={post.body} />
+            ) : (
+              // Shown from a list's cached card while the full post loads (#206).
+              !!post.excerpt && <Text className="font-body text-[15px] leading-6 text-fg">{post.excerpt}</Text>
+            )}
           </View>
         ) : (
           <View className="gap-2.5">
@@ -90,7 +95,17 @@ export const PostCard = memo(function PostCard({ post, context = "feed" }: { pos
               {post.title}
             </Text>
             {post.media && <PostMediaView media={post.media} onUpvote={upvote} />}
-            {showsBodyInCard(post) && <PostBody content={post.content} body={post.body} preview />}
+            {/* Lists send a plain-text excerpt, not the whole document (#206). */}
+            {showsBodyInCard(post) &&
+              (post.content || post.body ? (
+                <PostBody content={post.content} body={post.body} preview />
+              ) : (
+                !!post.excerpt && (
+                  <Text numberOfLines={3} className="font-body text-[15px] leading-6 text-fg-muted">
+                    {post.excerpt}
+                  </Text>
+                )
+              ))}
           </View>
         )}
 
