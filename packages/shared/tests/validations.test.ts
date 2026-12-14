@@ -50,6 +50,13 @@ describe("auth schemas", () => {
     expect(firstIssue(RegisterSchema, { ...register, password: long, confirmPassword: long })).toMatch(/^password:/);
   });
 
+  it("reserves names shaped like the placeholder for accounts without a username", () => {
+    expect(firstIssue(RegisterSchema, { ...register, username: "user_3f9a2c" })).toBe("username: That username is reserved");
+    expect(firstIssue(RegisterSchema, { ...register, username: "User_3F9A2C" })).toBe("username: That username is reserved");
+    expect(firstIssue(RegisterSchema, { ...register, username: "user_3f9a2c1" })).toBeNull();
+    expect(firstIssue(RegisterSchema, { ...register, username: "user_ada" })).toBeNull();
+  });
+
   it("trims the username before checking length", () => {
     expect(firstIssue(RegisterSchema, { ...register, username: ` ${str(AUTH_LIMITS.usernameMin - 1)} ` })).toMatch(
       /^username:/

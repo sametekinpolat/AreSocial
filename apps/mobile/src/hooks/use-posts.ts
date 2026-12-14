@@ -34,9 +34,9 @@ export const communityKeys = {
  * misbehaving response would otherwise make the list ask again at once,
  * over and over, until the API's rate limit stopped it.
  */
-export const nextCursor = (
-  last: Page<FeedPostData>,
-  _pages: Page<FeedPostData>[],
+export const nextCursor = <T = FeedPostData>(
+  last: Page<T>,
+  _pages: Page<T>[],
   _lastParam: string | undefined,
   params: (string | undefined)[]
 ) => (last.nextCursor && !params.includes(last.nextCursor) ? last.nextCursor : undefined);

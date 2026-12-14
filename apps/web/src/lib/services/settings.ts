@@ -87,13 +87,21 @@ export async function getThemePreference(userId: string): Promise<ThemePreferenc
 
 // ─── Profile & preferences ───────────────────────────────────────────────────
 
-export async function updateProfile(userId: string, input: { name: unknown }): Promise<ServiceResult> {
+/** Saves the display name (empty clears it); returns the account's names after the change. */
+export async function updateProfile(
+  userId: string,
+  input: { name: unknown }
+): Promise<ServiceResult<{ user: { id: string; username: string | null; name: string | null } }>> {
   const parsed = ProfileSettingsSchema.safeParse(input);
   if (!parsed.success) return invalid(parsed.error, "Check your profile details.");
 
   return guard("updateProfile", "Couldn't save your profile. Please try again.", async () => {
-    await prisma.user.update({ where: { id: userId }, data: { name: parsed.data.name } });
-    return ok("Profile saved");
+    const user = await prisma.user.update({
+      where: { id: userId },
+      data: { name: parsed.data.name },
+      select: { id: true, username: true, name: true },
+    });
+    return ok("Profile saved", { user });
   });
 }
 

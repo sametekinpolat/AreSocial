@@ -1,0 +1,176 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
+import type { QueryClient } from "@tanstack/react-query";
+import { router } from "expo-router";
+import type { UserProfileResponse } from "@aresocial/shared/api";
+import { ApiRequestError } from "@aresocial/shared/client";
+import EditProfileScreen from "@/app/(app)/edit-profile";
+import ProfileScreen from "@/app/(app)/u/[username]";
+import { PostCard } from "@/components/post/post-card";
+import { api } from "@/lib/api";
+import { useSession } from "@/providers/session";
+import { makePost } from "./fixtures";
+import { TestProviders, testQueryClient } from "./providers";
+
+jest.mock("expo-router", () => ({
+  router: { push: jest.fn(), back: jest.fn(), canGoBack: () => true },
+  useLocalSearchParams: () => ({ username: "ada" }),
+  Stack: { Screen: () => null },
+  Redirect: ({ href }: { href: string }) => {
+    const { Text } = jest.requireActual("react-native");
+    return <Text>{`redirect:${href}`}</Text>;
+  },
+}));
+jest.mock("@/lib/config", () => ({ API_URL: "http://192.168.1.20:3000", isApiConfigured: true }));
+jest.mock("@/lib/api", () => ({
+  api: {
+    users: { get: jest.fn(), posts: jest.fn(), comments: jest.fn() },
+    me: { updateProfile: jest.fn() },
+    posts: { vote: jest.fn() },
+  },
+}));
+jest.mock("@/providers/session", () => ({ useSession: jest.fn() }));
+
+const reload = jest.fn(async () => {});
+const signedIn = (user: { id: string; username: string | null; name: string | null } | null) =>
+  jest.mocked(useSession).mockReturnValue({
+    status: user ? "signed-in" : "signed-out",
+    user: user ? { ...user, image: null } : null,
+    reload,
+  } as unknown as ReturnType<typeof useSession>);
+
+function makeProfile(overrides: Partial<UserProfileResponse> = {}): UserProfileResponse {
+  return {
+    user: {
+      id: "u-ada",
+      username: "ada",
+      name: "Ada Lovelace",
+      image: null,
+      bannerImageUrl: null,
+      postKarma: 1200,
+      commentKarma: 300,
+      createdAt: "2026-03-01T10:00:00.000Z",
+    },
+    isOwnProfile: false,
+    viewerHasBlocked: false,
+    stats: { posts: 1, comments: 1, communities: 1 },
+    communities: [{ id: "c1", name: "cs_students", description: "CS at uni", isNsfw: false, memberCount: 42, viewerIsMember: true }],
+    moderates: [{ name: "cs_students", role: "owner" }],
+    ...overrides,
+  };
+}
+
+let client: QueryClient;
+const wrap = (ui: React.ReactElement) => render(<TestProviders client={client}>{ui}</TestProviders>);
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  client = testQueryClient();
+  signedIn(null);
+  jest.mocked(api.users.get).mockResolvedValue(makeProfile());
+  jest.mocked(api.users.posts).mockResolvedValue({ items: [makePost({ title: "Engines and looms", authorHandle: "ada" })], nextCursor: null });
+  jest.mocked(api.users.comments).mockResolvedValue({
+    items: [
+      { id: "k1", body: "Notes on the engine", score: 5, createdAt: "2026-12-01T10:00:00.000Z", postId: "p9", postTitle: "Analytical", communityName: "cs_students" },
+    ],
+    nextCursor: "next",
+  });
+});
+
+describe("profile screen", () => {
+  it("shows the header, stats and posts", async () => {
+    await wrap(<ProfileScreen />);
+    expect(await screen.findByText("Ada Lovelace")).toBeOnTheScreen();
+    expect(screen.getAllByText("u/ada")[0]).toBeOnTheScreen();
+    expect(screen.getByText("Joined March 2026")).toBeOnTheScreen();
+    expect(await screen.findByText("Engines and looms")).toBeOnTheScreen();
+    expect(screen.queryByRole("button", { name: "Edit profile" })).toBeNull();
+    expect(api.users.posts).toHaveBeenCalledWith("ada", undefined);
+  });
+
+  it("pages through comments and opens their post", async () => {
+    await wrap(<ProfileScreen />);
+    await screen.findByText("Ada Lovelace");
+    await fireEvent.press(screen.getByRole("tab", { name: "Comments" }));
+    expect(await screen.findByText("Notes on the engine")).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole("button", { name: "Show more comments" }));
+    await waitFor(() => expect(api.users.comments).toHaveBeenLastCalledWith("ada", "next"));
+    await fireEvent.press(screen.getAllByRole("link", { name: /Notes on the engine/ })[0]);
+    expect(router.push).toHaveBeenCalledWith({ pathname: "/posts/[id]", params: { id: "p9" } });
+  });
+
+  it("lists communities and karma with the moderated communities", async () => {
+    await wrap(<ProfileScreen />);
+    await screen.findByText("Ada Lovelace");
+    await fireEvent.press(screen.getByRole("tab", { name: "Communities" }));
+    expect(screen.getByText("Joined")).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole("tab", { name: "About" }));
+    expect(screen.getByText("1.5k")).toBeOnTheScreen();
+    expect(screen.getByText("Owner")).toBeOnTheScreen();
+  });
+
+  it("offers Edit profile on your own profile", async () => {
+    signedIn({ id: "u-ada", username: "ada", name: "Ada Lovelace" });
+    jest.mocked(api.users.get).mockResolvedValue(makeProfile({ isOwnProfile: true }));
+    await wrap(<ProfileScreen />);
+    await fireEvent.press(await screen.findByRole("button", { name: "Edit profile" }));
+    expect(router.push).toHaveBeenCalledWith("/edit-profile");
+    expect(screen.getByText("That's you")).toBeOnTheScreen();
+  });
+
+  it("hides posts and comments of someone you blocked", async () => {
+    jest.mocked(api.users.get).mockResolvedValue(makeProfile({ viewerHasBlocked: true }));
+    await wrap(<ProfileScreen />);
+    expect(await screen.findByText(/You blocked u\/ada/)).toBeOnTheScreen();
+    expect(api.users.posts).not.toHaveBeenCalled();
+  });
+
+  it("says the account isn't available on a 404", async () => {
+    jest.mocked(api.users.get).mockRejectedValue(new ApiRequestError("NOT_FOUND", "Gone.", 404));
+    await wrap(<ProfileScreen />);
+    expect(await screen.findByText("This account isn't available")).toBeOnTheScreen();
+  });
+});
+
+describe("author names (#183)", () => {
+  it("opens the profile from u/name", async () => {
+    await wrap(<PostCard post={makePost({ authorHandle: "maya" })} context="community" />);
+    await fireEvent.press(screen.getAllByRole("link", { name: "u/maya" })[0]);
+    expect(router.push).toHaveBeenCalledWith({ pathname: "/u/[username]", params: { username: "maya" } });
+  });
+
+  it("shows a fallback name without u/ or a link", async () => {
+    await wrap(<PostCard post={makePost({ authorHandle: "user_3f9a2c", authorUsername: null })} context="community" />);
+    expect(screen.getByText("user_3f9a2c")).toBeOnTheScreen();
+    expect(screen.queryByText(/u\/user_3f9a2c/)).toBeNull();
+    expect(screen.queryByRole("link", { name: "user_3f9a2c" })).toBeNull();
+  });
+});
+
+describe("edit profile", () => {
+  it("saves the display name and goes back", async () => {
+    signedIn({ id: "u-ada", username: "ada", name: "Ada" });
+    jest.mocked(api.me.updateProfile).mockResolvedValue({ user: { id: "u-ada", username: "ada", name: "Ada Lovelace" } });
+    await wrap(<EditProfileScreen />);
+    const save = screen.getByRole("button", { name: "Save" });
+    expect(save).toBeDisabled();
+    await fireEvent.changeText(screen.getByLabelText("Display name"), "  Ada Lovelace ");
+    await fireEvent.press(save);
+    await waitFor(() => expect(api.me.updateProfile).toHaveBeenCalledWith({ name: "Ada Lovelace" }));
+    await waitFor(() => expect(router.back).toHaveBeenCalled());
+    expect(reload).toHaveBeenCalled();
+  });
+
+  it("shows the server's error", async () => {
+    signedIn({ id: "u-ada", username: "ada", name: null });
+    jest.mocked(api.me.updateProfile).mockRejectedValue(new ApiRequestError("INVALID", "Display name cannot exceed 50 characters", 400));
+    await wrap(<EditProfileScreen />);
+    await fireEvent.changeText(screen.getByLabelText("Display name"), "Ada");
+    await fireEvent.press(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Display name cannot exceed 50 characters")).toBeOnTheScreen();
+  });
+
+  it("sends guests to sign in", async () => {
+    await wrap(<EditProfileScreen />);
+    expect(screen.getByText("redirect:/login")).toBeOnTheScreen();
+  });
+});

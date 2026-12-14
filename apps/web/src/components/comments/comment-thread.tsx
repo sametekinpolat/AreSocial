@@ -1,7 +1,6 @@
 "use client";
 
 import { createContext, useContext, useState, useTransition } from "react";
-import Link from "next/link";
 import {
   Bookmark,
   BookmarkCheck,
@@ -45,7 +44,8 @@ import {
 import type { CommentNode } from "@/lib/comments";
 import { COMMENT_LIMITS } from "@aresocial/shared/validations/post";
 import { ReportSheet } from "@/components/reports/report-sheet";
-import { formatCount } from "@/lib/format";
+import { formatCount, handleLabel } from "@/lib/format";
+import { UserLink } from "@/components/user/user-link";
 import { cn } from "@/lib/utils";
 
 /** Reply levels that indent; deeper replies stay in their parent's column. */
@@ -92,7 +92,7 @@ function CommentItem({ node, depth, replyingTo }: { node: CommentNode; depth: nu
   const isReply = depth > 0;
   const childDepth = flatten ? depth : depth + 1;
   const replies = node.replies.map((r) => (
-    <CommentItem key={r.id} node={r} depth={childDepth} replyingTo={flatten ? node.authorHandle : undefined} />
+    <CommentItem key={r.id} node={r} depth={childDepth} replyingTo={flatten ? handleLabel(node.authorHandle, node.authorUsername) : undefined} />
   ));
 
   const hidden = node.isHidden && !revealed;
@@ -113,9 +113,13 @@ function CommentItem({ node, depth, replyingTo }: { node: CommentNode; depth: nu
               {hidden || node.isUnavailable ? <EyeOff className="size-4" /> : <Trash2 className="size-4" />}
             </span>
           ) : (
-            <Link href={`/u/${node.authorHandle}`} aria-label={`u/${node.authorHandle}`}>
+            <UserLink
+              username={node.authorUsername}
+              label={node.authorHandle}
+              aria-label={handleLabel(node.authorHandle, node.authorUsername)}
+            >
               <Avatar name={node.authorHandle} size={isReply ? "xs" : "sm"} />
-            </Link>
+            </UserLink>
           )}
           {hasReplies && !collapsed && !flatten && (
             <button
@@ -144,13 +148,12 @@ function CommentItem({ node, depth, replyingTo }: { node: CommentNode; depth: nu
               <span className="font-semibold text-fg-subtle">Comment from someone you blocked</span>
             ) : (
               <>
-                <Link
-                  href={`/u/${node.authorHandle}`}
+                <UserLink
+                  username={node.authorUsername}
+                  label={node.authorHandle}
                   title={`${formatCount(node.authorKarma)} karma`}
                   className="font-bold hover:text-tint-text"
-                >
-                  u/{node.authorHandle}
-                </Link>
+                />
                 {node.authorId === postAuthorId && <Chip tone="tint">OP</Chip>}
                 {node.authorId === viewerId && node.authorId !== postAuthorId && <Chip>You</Chip>}
                 {node.isPinned && (
@@ -163,7 +166,7 @@ function CommentItem({ node, depth, replyingTo }: { node: CommentNode; depth: nu
             <span className="text-xs text-fg-subtle">
               <RelativeTime date={node.createdAt} suffix />
             </span>
-            {replyingTo && <span className="text-xs text-fg-subtle">· replying to u/{replyingTo}</span>}
+            {replyingTo && <span className="text-xs text-fg-subtle">· replying to {replyingTo}</span>}
             {hidden && (
               <Button type="button" variant="ghost" size="xs" onClick={() => setRevealed(true)}>
                 Show

@@ -130,3 +130,55 @@ export type UsernameAvailability =
 
 /** `POST /api/v1/me/password` and `/me/username`: what onboarding still needs. */
 export type OnboardingResponse = { onboarding: Onboarding };
+
+/* ── Profiles (#163) ──────────────────────────────────────────────────── */
+
+/** A comment in a profile's Comments tab, with the post it's on. */
+export type ProfileComment = {
+  id: string;
+  body: string;
+  score: number;
+  createdAt: string;
+  postId: string;
+  postTitle: string;
+  communityName: string;
+};
+
+/** A community in a profile's Communities tab. */
+export type ProfileCommunity = {
+  id: string;
+  name: string;
+  description: string | null;
+  isNsfw: boolean;
+  memberCount: number;
+  /** Whether the viewer is a member; `false` for guests. */
+  viewerIsMember: boolean;
+};
+
+/**
+ * `GET /api/v1/users/{username}`: a profile's header, stats, communities and
+ * the communities they moderate. Posts and comments come in pages from
+ * `/posts` and `/comments`.
+ */
+export type UserProfileResponse = {
+  user: {
+    id: string;
+    username: string;
+    /** Display name; `null` when they haven't set one. */
+    name: string | null;
+    image: string | null;
+    bannerImageUrl: string | null;
+    postKarma: number;
+    commentKarma: number;
+    createdAt: string;
+  };
+  isOwnProfile: boolean;
+  /** You blocked them: their posts and comments aren't sent. */
+  viewerHasBlocked: boolean;
+  stats: { posts: number; comments: number; communities: number };
+  communities: ProfileCommunity[];
+  moderates: { name: string; role: "owner" | "moderator" }[];
+};
+
+/** `PATCH /api/v1/me/profile`: your profile after the change. */
+export type UpdateProfileResponse = { user: { id: string; username: string | null; name: string | null } };

@@ -85,6 +85,7 @@ export function toPostCardData(p: PostCardRow): FeedPostData {
     communityName: p.community.name,
     authorId: p.userId,
     authorHandle: displayName(p.user, "anonymous"),
+    authorUsername: p.user.username,
     authorName: p.user.name || displayName(p.user, "Anonymous"),
     isPinned: p.isPinned,
     flair: p.flair ? { name: p.flair.name, colorHex: p.flair.colorHex } : null,

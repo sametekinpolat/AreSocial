@@ -25,6 +25,18 @@ export function formatRelativeDate(input: string | Date, { suffix = true } = {})
   return SHORT_DATE.format(date);
 }
 
+/**
+ * Formats a karma number for display.
+ * 999 → "999"  |  1250 → "1.2k"  |  15400 → "15.4k"  |  1500000 → "1.5m"
+ */
+export function formatKarma(n: number): string {
+  const sign = n < 0 ? "-" : "";
+  const abs = Math.abs(n);
+  if (abs < 1_000) return String(n);
+  if (abs < 1_000_000) return `${sign}${Math.floor(abs / 100) / 10}k`;
+  return `${sign}${Math.floor(abs / 100_000) / 10}m`;
+}
+
 /** 999 → "999", 1250 → "1.2k" */
 export function formatCount(n: number) {
   const abs = Math.abs(n);
@@ -56,8 +68,10 @@ export function formatMonthYear(input: string | Date) {
 /**
  * Best label for a user: username, then display name, then a stable
  * placeholder built from the account id (`user_3f9a2c`), then `fallback`.
- * Never derived from the email address, which is private (#161). Real
- * generated nicknames are planned in #168.
+ * Never derived from the email address, which is private (#161).
+ *
+ * Only a username is a handle: show "u/" and link to the profile only when
+ * the user has one (see `handleLabel`).
  */
 export function displayName(
   user: { id?: string | null; username?: string | null; name?: string | null } | null | undefined,
@@ -70,6 +84,11 @@ export function displayName(
 export function placeholderName(id: string | null | undefined) {
   const prefix = id?.replace(/-/g, "").slice(0, 6);
   return prefix ? `user_${prefix}` : null;
+}
+
+/** "u/ada" for a username; the label as is otherwise (a display name or nickname). */
+export function handleLabel(label: string, username: string | null | undefined) {
+  return username ? `u/${username}` : label;
 }
 
 const AGE_BUCKETS = [

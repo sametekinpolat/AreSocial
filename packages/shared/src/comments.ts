@@ -15,7 +15,10 @@ export type CommentData = {
   createdAt: string;
   parentCommentId: string | null;
   authorId: string;
+  /** How to show the author: username, display name or generated nickname (#168). */
   authorHandle: string;
+  /** For "u/" and the profile link; `null` without a username, or when no author is sent. */
+  authorUsername: string | null;
   authorKarma: number;
   myVote: 1 | -1 | null;
   isSaved: boolean;

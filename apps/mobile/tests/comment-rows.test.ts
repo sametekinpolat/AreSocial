@@ -18,7 +18,7 @@ describe("commentRows", () => {
       ["a", 0, [], null, true],
       ["b", 1, ["a"], null, true],
       ["c", 2, ["a", "b"], null, false],
-      ["d", 2, ["a", "b"], "cy", false],
+      ["d", 2, ["a", "b"], "u/cy", false],
       ["e", 0, [], null, false],
     ]);
   });
@@ -36,5 +36,17 @@ describe("commentRows", () => {
       makeComment({ id: "pinned", upvotes: 0, isPinned: true }),
     ];
     expect(commentRows(buildCommentTree(list, "best"), new Set()).map((r) => r.node.id)).toEqual(["pinned", "high", "low"]);
+  });
+});
+
+describe("replying to someone without a username (#183)", () => {
+  it("names them without u/", () => {
+    const list = [
+      makeComment({ id: "a" }),
+      makeComment({ id: "b", parentCommentId: "a" }),
+      makeComment({ id: "c", parentCommentId: "b", authorHandle: "user_3f9a2c", authorUsername: null }),
+      makeComment({ id: "d", parentCommentId: "c" }),
+    ];
+    expect(commentRows(buildCommentTree(list, "old"), new Set()).at(-1)?.replyingTo).toBe("user_3f9a2c");
   });
 });

@@ -1,6 +1,6 @@
 import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
-import { displayName } from "@/lib/format";
+import { displayName, handleLabel } from "@/lib/format";
 import { fail, guard, invalid, isUniqueViolation, ok, type ServiceResult } from "@/lib/services/result";
 import { BLOCK_LIMITS, BlockTargetSchema } from "@aresocial/shared/validations/blocks";
 
@@ -42,7 +42,7 @@ export async function blockUser(blockerId: string, input: { userId: unknown }): 
     select: { id: true, username: true, name: true },
   });
   if (!target) return fail("NOT_FOUND", "That user doesn't exist.");
-  const handle = `u/${displayName(target, "user")}`;
+  const handle = handleLabel(displayName(target, "user"), target.username);
 
   return guard("blockUser", "Couldn't block this user. Please try again.", async () => {
     try {

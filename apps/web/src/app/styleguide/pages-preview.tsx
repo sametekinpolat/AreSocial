@@ -119,6 +119,7 @@ export function PostPreview({ post }: { post: PostCardData }) {
     parentCommentId: parent,
     authorId: author,
     authorHandle: author,
+    authorUsername: author,
     authorKarma: up * 13,
     myVote: null,
     isSaved: false,
@@ -181,6 +182,7 @@ export function NotificationsPreview() {
     excerpt: null,
     href: null,
     ...extra,
+    actorUsername: extra.actorUsername ?? extra.actorHandle ?? null,
   });
   const post = { postId: "p1", postTitle: "Who's up for a sunrise run along the coast this Saturday?", communityName: "runners", href: "/styleguide" };
 

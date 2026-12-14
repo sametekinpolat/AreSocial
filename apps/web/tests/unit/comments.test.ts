@@ -16,6 +16,7 @@ function comment(overrides: Partial<CommentData> = {}): CommentData {
     parentCommentId: null,
     authorId: "u1",
     authorHandle: "ada",
+    authorUsername: "ada",
     authorKarma: 0,
     myVote: null,
     isSaved: false,

@@ -60,7 +60,8 @@ async function feedPage(
   where: Prisma.PostWhereInput,
   sort: CommunityPostSort,
   rawCursor: string | null | undefined,
-  viewerId: string | null
+  viewerId: string | null,
+  { pinnedFirst = true }: { pinnedFirst?: boolean } = {}
 ): Promise<ServiceResult<Page<FeedPostData>>> {
   const cursor = decodeCursor(rawCursor, scope);
   if (cursor === "invalid") return fail("INVALID", INVALID_CURSOR);
@@ -69,8 +70,13 @@ async function feedPage(
 
   const orderBy = sortOrder(sort);
   const [pinned, rows] = await Promise.all([
-    cursor ? [] : findPostCards({ where: { ...where, isPinned: true }, orderBy, take: FEED_PAGE_SIZE }, viewerId),
-    findPostCards({ where: { AND: [{ ...where, isPinned: false }, after] }, orderBy, take: FEED_PAGE_SIZE + 1 }, viewerId),
+    cursor || !pinnedFirst
+      ? []
+      : findPostCards({ where: { ...where, isPinned: true }, orderBy, take: FEED_PAGE_SIZE }, viewerId),
+    findPostCards(
+      { where: { AND: [pinnedFirst ? { ...where, isPinned: false } : where, after] }, orderBy, take: FEED_PAGE_SIZE + 1 },
+      viewerId
+    ),
   ]);
   const items = rows.slice(0, FEED_PAGE_SIZE);
   const last = items.at(-1);
@@ -91,6 +97,14 @@ export async function getHomeFeed(viewerId: string | null): Promise<FeedPostData
 
 export function parseCommunityPostSort(raw: string | undefined): CommunityPostSort {
   return COMMUNITY_POST_SORTS.includes(raw as CommunityPostSort) ? (raw as CommunityPostSort) : "new";
+}
+
+/**
+ * Someone's posts on their profile, newest first, one batch at a time. Pins
+ * belong to communities, so they get no special place here.
+ */
+export function getUserPostsPage(userId: string, viewerId: string | null, cursor?: string | null) {
+  return feedPage(`user:${userId}`, { userId, ...visiblePostWhere }, "new", cursor, viewerId, { pinnedFirst: false });
 }
 
 /** A community's posts in `sort` order, one batch at a time. */

@@ -37,3 +37,10 @@ describe("usernameSchema (#140)", () => {
     }
   });
 });
+
+describe("placeholder-shaped usernames (#183)", () => {
+  it("reserves user_ plus 6 hex characters, the placeholder of accounts without a username", () => {
+    for (const name of ["user_3f9a2c", "USER_ABCDEF", "user_000000"]) expect(message(name)).toBe("That username is reserved");
+    for (const name of ["user_3f9a2", "user_3f9a2c7", "user_ghijkl", "user_42"]) expect(parse(name).success).toBe(true);
+  });
+});

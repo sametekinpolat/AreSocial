@@ -3,6 +3,7 @@ import { Pressable, TextInput, View } from "react-native";
 import { router } from "expo-router";
 import { MessageCircle, Send, X } from "lucide-react-native";
 import type { CommentData } from "@aresocial/shared/comments";
+import { handleLabel } from "@aresocial/shared/format";
 import { COMMENT_LIMITS } from "@aresocial/shared/validations/post";
 import { InlineAlert, Input, Text } from "@/components/ui";
 import { useAddComment, useEditComment } from "@/hooks/use-comments";
@@ -78,7 +79,7 @@ export function CommentBar({
     onCancel();
   };
 
-  const context = mode.kind === "reply" ? `Replying to u/${mode.parent.authorHandle}` : mode.kind === "edit" ? "Editing comment" : null;
+  const context = mode.kind === "reply" ? `Replying to ${handleLabel(mode.parent.authorHandle, mode.parent.authorUsername)}` : mode.kind === "edit" ? "Editing comment" : null;
 
   return (
     <View className="gap-2 border-t border-line bg-surface px-3 pb-2 pt-2">

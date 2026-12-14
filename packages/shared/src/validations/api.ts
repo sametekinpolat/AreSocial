@@ -68,3 +68,12 @@ export const JsonObjectSchema = z.record(z.string(), z.unknown());
 export const UsernameQuerySchema = z.object({
   username: z.string().trim().min(1, "Enter a username.").max(AUTH_LIMITS.usernameMax * 2, "That username is too long."),
 });
+
+/**
+ * `{username}` of `/api/v1/users/{username}` (#163). Loose on purpose: older
+ * accounts may hold names that break today's rules (#140) and must still
+ * open. Anything that matches no one is a 404.
+ */
+export const UserParamsSchema = z.object({
+  username: z.string().trim().min(1).max(AUTH_LIMITS.usernameMax * 2),
+});

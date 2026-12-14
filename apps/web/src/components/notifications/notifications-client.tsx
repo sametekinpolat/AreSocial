@@ -30,7 +30,7 @@ import { CommunityAvatar } from "@/components/community/community-avatar";
 import { MarkdownContent } from "@/components/markdown-content";
 import { markAllReadAction, markReadAction, type SerializedNotification } from "@/actions/notifications";
 import { respondToInviteAction } from "@/actions/communities";
-import { groupByAge } from "@/lib/format";
+import { groupByAge, handleLabel } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 type Notification = SerializedNotification;
@@ -234,7 +234,7 @@ function NotificationItem({
 }
 
 function Message({ n }: { n: Notification }) {
-  const actor = n.actorHandle ? <strong className="font-bold">u/{n.actorHandle}</strong> : "Someone";
+  const actor = n.actorHandle ? <strong className="font-bold">{handleLabel(n.actorHandle, n.actorUsername)}</strong> : "Someone";
   const title = n.postTitle && <span className="font-semibold">“{n.postTitle}”</span>;
   const community = (name: string | null) => <strong className="font-bold">c/{name ?? "a community"}</strong>;
 
