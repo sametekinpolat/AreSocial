@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 // Emails are captured, not sent; tests read the token from the mock's calls.
 vi.mock("@/lib/mail", () => ({
   sendVerificationEmail: vi.fn(async () => {}),
+  sendSignUpAttemptEmail: vi.fn(async () => {}),
   sendEmailChangeEmail: vi.fn(async () => {}),
   sendPasswordResetEmail: vi.fn(async () => {}),
   sendDataExportReadyEmail: vi.fn(async () => {}),

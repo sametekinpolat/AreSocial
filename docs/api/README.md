@@ -97,7 +97,7 @@ Paths are relative to `/api/v1`. Types are in `@aresocial/shared/api` unless not
 | `POST` | `/api/v1/auth/refresh` | none | body `refreshToken` | `MobileRefreshResponse` | Store the new refresh token every time |
 | `POST` | `/api/v1/auth/logout` | none | body `refreshToken` | 204 | Ends this device's session |
 | `POST` | `/api/v1/auth/logout-all` | required, before onboarding | — | 204 | Ends every session of the account, web included |
-| `POST` | `/api/v1/auth/register` | none | body `email`, `username`, `password`, `confirmPassword` (`RegisterSchema`) | 201 `VerificationSentResponse` | No tokens: verify the email, then log in. `emailSent: false` means offer a resend. 3 per IP per 10 minutes. `CONFLICT` if the email or username is taken |
+| `POST` | `/api/v1/auth/register` | none | body `email`, `username`, `password`, `confirmPassword` (`RegisterSchema`) | 201 `VerificationSentResponse` | No tokens: verify the email, then log in. `emailSent: false` means offer a resend. 3 per IP per 10 minutes. `CONFLICT` if the username is taken. An email that already has an account gets the same 201 (its owner is emailed instead), so the answer never reveals accounts (#213) |
 | `POST` | `/api/v1/auth/resend-verification` | none | body `email` | `MessageResponse` | Same answer whether or not the account exists or is verified. 1 per IP per 5 minutes |
 | `POST` | `/api/v1/auth/forgot-password` | none | body `email` | `MessageResponse` | Same answer whether or not the account exists. The emailed link opens the website for now |
 | `GET` | `/api/v1/auth/username-available` | none | `?username=` | `UsernameAvailability` | For live checks while typing; `invalid` carries the rule's message |

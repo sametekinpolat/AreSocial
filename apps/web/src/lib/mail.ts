@@ -54,6 +54,26 @@ export const sendVerificationEmail = async (email: string, token: string) => {
   });
 };
 
+/**
+ * Someone tried to register with an address that already has an account
+ * (#213). Registration answers the same either way, so the owner hears about
+ * it here instead of the stranger learning the account exists.
+ */
+export const sendSignUpAttemptEmail = async (email: string) => {
+  const link = `${APP_URL}/forgot-password`;
+  await deliver({
+    to: email,
+    subject: "Someone tried to sign up with your email - AreSocial",
+    link,
+    html: `
+        <h2>You already have an account</h2>
+        <p>Someone just tried to create a new AreSocial account with this email address, which already has one.</p>
+        <p>If that was you, sign in instead. Forgot your password? <a href="${link}">Reset it here</a>.</p>
+        <p>If it wasn't you, you can ignore this email: nothing changed on your account.</p>
+      `,
+  });
+};
+
 /** Sent to the *new* address when someone changes their account email. */
 export const sendEmailChangeEmail = async (email: string, token: string) => {
   const link = `${APP_URL}/confirm-email?token=${token}`;

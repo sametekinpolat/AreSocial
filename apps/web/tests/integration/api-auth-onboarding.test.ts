@@ -72,7 +72,7 @@ describe("POST /api/v1/auth/register", () => {
     await json(await attempt(), 200);
   });
 
-  it("answers 400 for bad input and 409 for a taken email or username", async () => {
+  it("answers 400 for bad input and 409 for a taken username, but never says an email is taken (#213)", async () => {
     expect(await errorCode(await register({ email: "nope", username: "ada", password: STRONG, confirmPassword: STRONG }), 400)).toBe(
       "INVALID"
     );
@@ -81,8 +81,9 @@ describe("POST /api/v1/auth/register", () => {
     expect(await errorCode(notJson, 400)).toBe("INVALID");
 
     await json(await signUp("ada@example.test", "ada"), 201);
-    expect(await errorCode(await signUp("ada@example.test", "other"), 409)).toBe("CONFLICT");
     expect(await errorCode(await signUp("other@example.test", "ADA"), 409)).toBe("CONFLICT");
+    // Same email, new username: the unverified sign-up gives way to the new one.
+    await json(await signUp("ada@example.test", "other"), 201);
   });
 });
 
