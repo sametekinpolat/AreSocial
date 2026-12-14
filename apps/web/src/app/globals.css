@@ -377,11 +377,20 @@
 
   --animate-vote-pop: vote-pop 320ms var(--e-pop);
   --animate-rise: rise 360ms var(--e-out) both;
+  --animate-upvote-burst: upvote-burst 650ms var(--e-out) both;
 
   @keyframes vote-pop {
     0% { transform: scale(1); }
     40% { transform: scale(1.35) rotate(-6deg); }
     100% { transform: scale(1); }
+  }
+  /* Double-tap to upvote (#109): pops, rises and fades. */
+  @keyframes upvote-burst {
+    0% { opacity: 0; transform: scale(0.4); }
+    25% { opacity: 1; transform: scale(1.2); }
+    45% { transform: scale(1) translateY(-6px); }
+    70% { opacity: 1; }
+    100% { opacity: 0; transform: scale(1) translateY(-28px); }
   }
   @keyframes rise {
     from { opacity: 0; transform: translateY(8px); }

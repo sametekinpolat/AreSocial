@@ -2,7 +2,7 @@ import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
 import { createCommunity } from "@/lib/services/communities";
 import { createPost } from "@/lib/services/posts";
-import { COMMUNITY, E2E_PASSWORD, PROVISIONED, RENAME_REQUIRED, USERS, WELCOME_POST } from "./data";
+import { COMMUNITY, E2E_PASSWORD, PHOTO_POST, PROVISIONED, RENAME_REQUIRED, USERS, WELCOME_POST } from "./data";
 
 /**
  * Resets the e2e database to a known state. Run by Playwright's global
@@ -43,6 +43,28 @@ async function main() {
 
   const post = await createPost(users.owner.id, { ...WELCOME_POST, communityId: community.id });
   if (!post.ok) throw new Error(post.error);
+
+  // A processed photo, as the media worker leaves it.
+  const photoPost = await createPost(users.owner.id, { title: PHOTO_POST.title, body: PHOTO_POST.body, communityId: community.id });
+  if (!photoPost.ok) throw new Error(photoPost.error);
+  await prisma.media.create({
+    data: {
+      userId: users.owner.id,
+      postId: photoPost.data.postId,
+      type: "IMAGE",
+      purpose: "POST_IMAGE",
+      status: "READY",
+      sourceKey: "e2e/photo-source",
+      declaredMime: "image/webp",
+      declaredSize: 1,
+      width: 800,
+      height: 600,
+      altText: PHOTO_POST.alt,
+      variants: { lg: { key: "e2e/photo-lg.webp", width: 800, height: 600, bytes: 1, mime: "image/webp" } },
+      processedAt: new Date(),
+      attachedAt: new Date(),
+    },
+  });
 }
 
 main()

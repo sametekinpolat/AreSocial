@@ -48,7 +48,8 @@ describe("PostCard", () => {
     ];
     await wrap(<PostCard post={makePost({ media: { kind: "photos", photos } })} />);
     await fireEvent(screen.getByLabelText("2 photos"), "layout", { nativeEvent: { layout: { width: 320, height: 240 } } });
-    await fireEvent.press(screen.getByLabelText("A whiteboard. Opens full screen"));
+    // Screen readers open it at once (a finger's single tap waits for a double-tap, #109).
+    await fireEvent(screen.getByLabelText("A whiteboard. Opens full screen"), "accessibilityAction", { nativeEvent: { actionName: "activate" } });
     expect(screen.getByText("1 of 2")).toBeOnTheScreen();
     expect(screen.getAllByHintText("Pinch or double tap to zoom")).toHaveLength(2);
     await fireEvent.press(screen.getByRole("button", { name: "Close photo" }));
