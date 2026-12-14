@@ -31,7 +31,7 @@ import type { PostPayload } from "../composer/draft";
 import type { MediaPurpose } from "../validations/media";
 import type { CommentData } from "../comments";
 import type { FeedPostData } from "../posts";
-import type { CommunityPostSort } from "../validations/api";
+import type { CommunityDirectorySort, CommunityPostSort } from "../validations/api";
 
 /**
  * Typed client for `/api/v1` (#162), used by the mobile app. Every method
@@ -363,8 +363,9 @@ export function createApiClient(options: ApiClientOptions) {
       get: (id: string) => request<LinkPreviewState>(`/link-previews/${encodeURIComponent(id)}`, { auth: "required" }),
     },
     communities: {
-      /** The directory, with your membership (#163). */
-      list: () => request<CommunitiesResponse>("/communities"),
+      /** The directory, with your membership (#163): newest or most members first, a page at a time (#207). */
+      list: (sort: CommunityDirectorySort = "new", cursor?: string) =>
+        request<CommunitiesResponse>("/communities", { query: { sort, cursor } }),
       create: (input: { name: string; description?: string; isNsfw?: boolean }) =>
         post<CreateCommunityResponse>("/communities", input, "required"),
       get: (name: string) => request<CommunityResponse>(`/communities/${encodeURIComponent(name)}`),

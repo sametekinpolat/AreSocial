@@ -26,6 +26,15 @@ export const CommunityPostsQuerySchema = z.object({
   cursor,
 });
 
+export const COMMUNITY_DIRECTORY_SORTS = ["new", "popular"] as const;
+export type CommunityDirectorySort = (typeof COMMUNITY_DIRECTORY_SORTS)[number];
+
+/** `GET /api/v1/communities?sort=&cursor=` (#207): newest or most members first, a page at a time. */
+export const CommunitiesQuerySchema = z.object({
+  sort: z.enum(COMMUNITY_DIRECTORY_SORTS).default("new"),
+  cursor,
+});
+
 /** `{id}` of `/api/v1/posts/{id}`. Anything that isn't a post id is a 404. */
 export const PostParamsSchema = z.object({ id: z.uuid() });
 

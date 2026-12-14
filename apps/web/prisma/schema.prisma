@@ -265,6 +265,10 @@ model Community {
   linkedUserId  String?              @unique @db.Uuid
   isNsfw        Boolean              @default(false)
   status        CommunityStatus      @default(ACTIVE)
+  /// Members, kept by a database trigger on CommunityMember (#207); never written by the app.
+  memberCount   Int                  @default(0)
+  /// Visible posts (published, not deleted), kept by a database trigger on Post (#207).
+  postCount     Int                  @default(0)
   /// Normalised name + description for search (#123). Kept up to date by a
   /// database trigger; never written by the app.
   searchText    Unsupported("text")?
@@ -285,6 +289,9 @@ model Community {
   events       Event[]
 
   @@index([searchText(ops: raw("gin_trgm_ops"))], type: Gin, map: "community_search_trgm_idx")
+  // Directory orders (#207): newest and most members.
+  @@index([createdAt(sort: Desc), id(sort: Desc)])
+  @@index([memberCount(sort: Desc), id(sort: Desc)])
 }
 
 model CommunityRule {

@@ -8,7 +8,7 @@ import {
   getUserCommunities,
   joinCommunity,
   leaveCommunity,
-  listCommunities,
+  listCommunitiesPage,
   respondToInvite,
   sendInvite,
   setMembership,
@@ -114,7 +114,7 @@ describe("closed communities are read-only (#196)", () => {
     const { owner, member, community } = await closedCommunity();
 
     expect((await getCommunityOverview(community.name, member.id))?.community.isClosed).toBe(true);
-    expect((await listCommunities(null)).communities.find((c) => c.id === community.id)?.isClosed).toBe(true);
+    expect(expectOk(await listCommunitiesPage(null)).items.find((c) => c.id === community.id)?.isClosed).toBe(true);
     expect(await getUserCommunities(member.id)).toEqual([{ id: community.id, name: community.name }]);
     expect(await getUserCommunities(member.id, undefined, { postable: true })).toEqual([]);
 

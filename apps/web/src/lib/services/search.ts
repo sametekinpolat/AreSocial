@@ -247,7 +247,8 @@ function communitiesFrom(ctx: Context) {
       AND ${termsMatch(Prisma.sql`c."searchText"`, ctx.likeTerms)}`;
 }
 
-const MEMBERS = Prisma.sql`(SELECT count(*) FROM "CommunityMember" m WHERE m."communityId" = c.id)`;
+/** Member count, kept by a trigger (#207). */
+const MEMBERS = Prisma.sql`c."memberCount"`;
 
 function communityOrder(ctx: Context, sort: SearchSort) {
   switch (sort) {
@@ -277,7 +278,6 @@ async function communityHits(ctx: Context, ids: string[]): Promise<CommunitySear
   const [rows, joined] = await Promise.all([
     prisma.community.findMany({
       where: { id: { in: ids } },
-      include: { _count: { select: { members: true, posts: true } } },
     }),
     ctx.viewerId
       ? prisma.communityMember.findMany({
@@ -292,8 +292,8 @@ async function communityHits(ctx: Context, ids: string[]): Promise<CommunitySear
     name: c.name,
     description: c.description,
     isNsfw: c.isNsfw,
-    memberCount: c._count.members,
-    postCount: c._count.posts,
+    memberCount: c.memberCount,
+    postCount: c.postCount,
     createdAt: c.createdAt.toISOString(),
     joined: joinedIds.has(c.id),
     owned: !!ctx.viewerId && c.ownerId === ctx.viewerId,

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, useTransition } from "react";
 import { Clock, Compass, Flame, Plus, Search, Sparkles, UserCheck, X } from "lucide-react";
 import { useSession } from "next-auth/react";
 import { AuthPrompt } from "@/components/auth/auth-prompt";
@@ -10,28 +10,29 @@ import { Input } from "@/components/ui/input";
 import { PageHeader } from "@/components/ui/page-header";
 import { SegmentedControl, type SegmentedOption } from "@/components/ui/segmented-control";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { CommunityCard, type CommunityCardData } from "@/components/community/community-card";
+import { CommunityCard } from "@/components/community/community-card";
+import { loadCommunitiesAction } from "@/actions/communities";
+import type { CommunityListItem, Page } from "@aresocial/shared/api";
+import type { CommunityDirectorySort } from "@aresocial/shared/validations/api";
 import { CreateCommunityForm, toCommunityName } from "@/components/communities/create-community-form";
 import { useMediaQuery } from "@/hooks/use-media-query";
 
-type CommunityItem = CommunityCardData & {
-  postCount: number;
-  createdAt: string;
-};
+type View = CommunityDirectorySort | "joined";
+type DirectoryPage = Page<CommunityListItem>;
 
-type View = "popular" | "new" | "joined";
+const byMembers = (a: CommunityListItem, b: CommunityListItem) => b.memberCount - a.memberCount || b.postCount - a.postCount;
 
-const SORTERS: Record<Exclude<View, "joined">, (a: CommunityItem, b: CommunityItem) => number> = {
-  popular: (a, b) => b.memberCount - a.memberCount || b.postCount - a.postCount,
-  new: (a, b) => b.createdAt.localeCompare(a.createdAt),
-};
-
+/**
+ * The directory (#207). Popular and New are ordered by the server and load
+ * a page at a time; Joined lists every community the viewer is in. Search
+ * filters what is loaded; the site search covers the rest.
+ */
 export function CommunitiesPageClient({
-  communities,
-  joinedIds,
+  initial,
+  joined: joinedList,
 }: {
-  communities: CommunityItem[];
-  joinedIds: string[];
+  initial: Record<CommunityDirectorySort, DirectoryPage>;
+  joined: CommunityListItem[];
 }) {
   const { status } = useSession();
   const isLoggedIn = status === "authenticated";
@@ -43,16 +44,36 @@ export function CommunitiesPageClient({
   const [createName, setCreateName] = useState("");
   const [showAuthPrompt, setShowAuthPrompt] = useState(false);
 
-  const joined = useMemo(() => new Set(joinedIds), [joinedIds]);
+  const [pages, setPages] = useState(initial);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [isLoading, startLoading] = useTransition();
+  const joined = useMemo(() => new Set(joinedList.map((c) => c.id)), [joinedList]);
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const matches = communities.filter(
-      (c) => !q || c.name.toLowerCase().includes(q) || c.description?.toLowerCase().includes(q)
-    );
-    if (view === "joined") return matches.filter((c) => joined.has(c.id)).sort(SORTERS.popular);
-    return [...matches].sort(SORTERS[view]);
-  }, [communities, joined, query, view]);
+    const list = view === "joined" ? [...joinedList].sort(byMembers) : pages[view].items;
+    return list.filter((c) => !q || c.name.toLowerCase().includes(q) || c.description?.toLowerCase().includes(q));
+  }, [joinedList, pages, query, view]);
+
+  const nextCursor = view === "joined" ? null : pages[view].nextCursor;
+
+  function loadMore() {
+    if (view === "joined" || !nextCursor) return;
+    const sort = view;
+    setLoadError(null);
+    startLoading(async () => {
+      const result = await loadCommunitiesAction(sort, nextCursor);
+      if ("error" in result) {
+        setLoadError(result.error ?? "Couldn't load more communities.");
+        return;
+      }
+      const { page } = result;
+      setPages((p) => {
+        const seen = new Set(p[sort].items.map((c) => c.id));
+        return { ...p, [sort]: { items: [...p[sort].items, ...page.items.filter((c) => !seen.has(c.id))], nextCursor: page.nextCursor } };
+      });
+    });
+  }
 
   const views: SegmentedOption<View>[] = [
     { value: "popular", label: "Popular", icon: Flame },
@@ -165,11 +186,21 @@ export function CommunitiesPageClient({
             <CommunityCard
               key={c.id}
               community={c}
-              isMember={joined.has(c.id)}
+              isMember={joined.has(c.id) || c.isMember}
+              isOwner={c.isOwner}
               isLoggedIn={isLoggedIn}
               onGuestAction={() => setShowAuthPrompt(true)}
             />
           ))}
+        </div>
+      )}
+
+      {nextCursor && !query && visible.length > 0 && (
+        <div className="mt-6 flex flex-col items-center gap-2">
+          {loadError && <p className="text-sm text-danger">{loadError}</p>}
+          <Button variant="soft" onClick={loadMore} disabled={isLoading}>
+            {isLoading ? "Loading…" : "Load more"}
+          </Button>
         </div>
       )}
 
