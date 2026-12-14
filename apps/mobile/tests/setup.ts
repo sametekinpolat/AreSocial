@@ -56,3 +56,9 @@ jest.mock("expo-video", () => {
   const { View } = require("react-native");
   return { useVideoPlayer: jest.fn(() => ({ play: jest.fn() })), VideoView: View };
 });
+
+/** The keyboard controller is native; its own Jest mock reports a closed keyboard. */
+jest.mock("react-native-keyboard-controller", () => require("react-native-keyboard-controller/jest"));
+
+// The native rich-text input has no JS fallback (see the mock for what it does instead).
+jest.mock("react-native-enriched-html", () => require("./mocks/enriched-html"));
