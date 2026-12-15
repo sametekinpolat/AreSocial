@@ -7,7 +7,7 @@ import { DELETE as deleteRoute, PATCH as editRoute } from "@/app/api/v1/comments
 import { PUT as voteRoute } from "@/app/api/v1/comments/[id]/vote/route";
 import { PUT as saveRoute } from "@/app/api/v1/comments/[id]/save/route";
 import type { SaveResponse, VoteResponse } from "@aresocial/shared/api";
-import type { CommentData } from "@aresocial/shared/comments";
+import type { CommentData, CommentsPage } from "@aresocial/shared/comments";
 import { COMMENT_LIMITS } from "@aresocial/shared/validations/post";
 import { expectFail, expectOk, makeComment, makeCommunity, makePost } from "./factories";
 import { ctx, errorCode, json, makeAppUser, patchJson, postJson, putJson, request, tokenFor } from "./api-helpers";
@@ -35,7 +35,7 @@ describe("GET /api/v1/posts/{id}/comments", () => {
     const { author, viewer, post } = await setup();
     const first = await makeComment(author, post, "First");
     const reply = await makeComment(viewer, post, "Reply", first.id);
-    const comments = await json<CommentData[]>(await list(post.id), 200);
+    const { items: comments } = await json<CommentsPage>(await list(post.id), 200);
     expect(comments.map((c) => [c.id, c.parentCommentId, c.body])).toEqual([
       [first.id, null, "First"],
       [reply.id, first.id, "Reply"],
@@ -53,7 +53,7 @@ describe("GET /api/v1/posts/{id}/comments", () => {
     for (const viewerToken of [undefined, token]) {
       const response = await list(post.id, viewerToken);
       const text = await response.clone().text();
-      const comments = await json<CommentData[]>(response, 200);
+      const { items: comments } = await json<CommentsPage>(response, 200);
       for (const c of comments) {
         expect(c).toMatchObject({ body: null, authorId: "", authorHandle: "deleted", upvotes: 0, downvotes: 0, myVote: null });
       }
@@ -62,7 +62,7 @@ describe("GET /api/v1/posts/{id}/comments", () => {
       expect(text).not.toContain(viewer.username!);
     }
     // The web's post page gets the same data.
-    expect((await getPostComments(post.id, author.id)).every((c) => c.authorId === "")).toBe(true);
+    expect(expectOk(await getPostComments(post.id, author.id)).items.every((c) => c.authorId === "")).toBe(true);
   });
 
   it("has the post's visibility: 404 when missing or removed, 403 if you blocked the author", async () => {
@@ -84,7 +84,7 @@ describe("GET /api/v1/posts/{id}/comments", () => {
     expectOk(await blockUser(viewer.id, { userId: blocked.id }));
     void author;
 
-    const comments = await json<CommentData[]>(await list(post.id, token), 200);
+    const { items: comments } = await json<CommentsPage>(await list(post.id, token), 200);
     expect(comments.find((c) => c.id === theirs.id)).toMatchObject({ isUnavailable: true, body: null, authorId: "" });
     expect(comments.find((c) => c.id === hidden.id)).toMatchObject({ isHidden: true, body: "From someone I blocked" });
   });
@@ -181,7 +181,7 @@ describe("PUT /api/v1/comments/{id}/vote and /save", () => {
     expect(await json<SaveResponse>(await save(theirs.id, true, token), 200)).toEqual({ saved: true });
     expect(await json<SaveResponse>(await save(theirs.id, true, token), 200)).toEqual({ saved: true });
     expect(await prisma.savedComment.count({ where: { userId: viewer.id } })).toBe(1);
-    expect((await json<CommentData[]>(await list(post.id, token), 200))[0].isSaved).toBe(true);
+    expect((await json<CommentsPage>(await list(post.id, token), 200)).items[0].isSaved).toBe(true);
     expect(await json<SaveResponse>(await save(theirs.id, false, token), 200)).toEqual({ saved: false });
     expect(await json<SaveResponse>(await save(theirs.id, false, token), 200)).toEqual({ saved: false });
     expect(await errorCode(await save(theirs.id, "yes", token), 400)).toBe("INVALID");

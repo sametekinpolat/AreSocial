@@ -14,23 +14,33 @@ export type CommentRow = {
   replyingTo?: string;
   /** Can be collapsed: has replies and still indents them. */
   collapsible: boolean;
+  /** A "Show N more replies" row for `node`'s replies not loaded yet (#205), not the comment itself. */
+  more?: true;
 };
+
+/** List key of a row. */
+export const rowKey = (row: CommentRow) => (row.more ? `more:${row.node.id}` : row.node.id);
 
 /**
  * The reply tree as list rows, like the web's thread: replies indent up to
  * MAX_INDENT, then stay in their parent's column with "replying to". A
- * collapsed comment's replies are left out.
+ * collapsed comment's replies are left out. Replies not loaded yet get a
+ * "more" row after the loaded ones (#205).
  */
 export function commentRows(roots: CommentNode[], collapsed: ReadonlySet<string>): CommentRow[] {
   const rows: CommentRow[] = [];
   const walk = (nodes: CommentNode[], depth: number, lines: string[], replyingTo?: string) => {
     for (const node of nodes) {
       const flatten = depth >= MAX_INDENT;
-      const collapsible = node.replies.length > 0 && !flatten;
+      const collapsible = (node.replies.length > 0 || node.moreReplies > 0) && !flatten;
       rows.push({ node, depth, lines, replyingTo, collapsible });
-      if (!node.replies.length || (collapsible && collapsed.has(node.id))) continue;
-      if (flatten) walk(node.replies, depth, lines, handleLabel(node.authorHandle, node.authorUsername));
-      else walk(node.replies, depth + 1, [...lines, node.id]);
+      if (collapsible && collapsed.has(node.id)) continue;
+      const childDepth = flatten ? depth : depth + 1;
+      const childLines = flatten ? lines : [...lines, node.id];
+      if (node.replies.length) {
+        walk(node.replies, childDepth, childLines, flatten ? handleLabel(node.authorHandle, node.authorUsername) : undefined);
+      }
+      if (node.moreReplies > 0) rows.push({ node, depth: childDepth, lines: childLines, collapsible: false, more: true });
     }
   };
   walk(roots, 0, []);

@@ -9,7 +9,7 @@ import { PATCH as patchProfile } from "@/app/api/v1/me/profile/route";
 import { GET as getPostComments } from "@/app/api/v1/posts/[id]/comments/route";
 import { GET as getPostRoute } from "@/app/api/v1/posts/[id]/route";
 import type { Page, ProfileComment, UpdateProfileResponse, UserProfileResponse } from "@aresocial/shared/api";
-import type { CommentData } from "@aresocial/shared/comments";
+import type { CommentsPage } from "@aresocial/shared/comments";
 import type { FeedPostData } from "@aresocial/shared/posts";
 import { expectOk, join, makeComment, makeCommunity, makeModerator, makePost } from "./factories";
 import { ctx, errorCode, json, makeAppUser, patchJson, request, tokenFor } from "./api-helpers";
@@ -166,7 +166,7 @@ describe("author usernames (#183)", () => {
 
     const p = await json<FeedPostData>(await getPostRoute(request(`/api/v1/posts/${post.id}`), ctx({ id: post.id })), 200);
     expect(p).toMatchObject({ authorHandle: "Ada Lovelace", authorUsername: null });
-    const list = await json<CommentData[]>(await getPostComments(request(`/api/v1/posts/${post.id}/comments`), ctx({ id: post.id })), 200);
+    const { items: list } = await json<CommentsPage>(await getPostComments(request(`/api/v1/posts/${post.id}/comments`), ctx({ id: post.id })), 200);
     expect(list.find((c) => c.id === comment.id)).toMatchObject({ authorHandle: "Ada Lovelace", authorUsername: null });
   });
 });

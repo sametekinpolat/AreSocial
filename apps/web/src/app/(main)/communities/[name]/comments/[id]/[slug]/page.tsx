@@ -46,12 +46,13 @@ export default async function PostPage({ params }: { params: Params }) {
     );
   }
 
-  const [summary, comments, viewerHandle] = await Promise.all([
+  const [summary, page, viewerHandle] = await Promise.all([
     getCommunitySummary(post.communityName, viewerId),
     getPostComments(post.id, viewerId),
     getViewerHandle(viewerId),
   ]);
   if (!summary) notFound();
+  const comments = page.ok ? page.data : { items: [], nextCursor: null };
 
   return (
     <PostPageClient

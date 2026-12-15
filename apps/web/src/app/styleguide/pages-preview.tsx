@@ -132,6 +132,7 @@ export function PostPreview({ post }: { post: PostCardData }) {
     isSaved: false,
     isHidden: false,
     isUnavailable: false,
+    replyCount: 0,
     ...extra,
   });
 
@@ -153,18 +154,21 @@ export function PostPreview({ post }: { post: PostCardData }) {
       isOwner={false}
       currentUserId="me"
       viewerHandle="me"
-      comments={[
-        c("k1", null, "mod_ana", "Pinned: please RSVP so we know how many coffees to order ☕", 31, 5, { isPinned: true }),
-        c("k2", null, "lena.r", "Count me in! Is the lighthouse loop paved the whole way?", 18, 4),
-        c("k3", "k2", post.authorHandle, "Yes, paved — only the last 200 m is gravel.", 12, 3.5, { authorId: post.authorId }),
-        c("k4", "k3", "lena.r", "Perfect, my road shoes it is.", 6, 3),
-        c("k5", "k4", "me", "Same here. **See you there!**", 4, 2.5, { myVote: 1, isSaved: true }),
-        c("k6", "k5", "tomas", "Bring a headlamp, it's still dark at 6:30.", 3, 2),
-        c("k7", "k6", "lena.r", "Good call, packing one now.", 2, 1.5),
-        c("k8", null, "x", "", 0, 3.2, { isDeleted: true, body: null }),
-        c("k9", "k8", "tomas", "Whatever that was, I'm in too 😄", 5, 3),
-        c("k10", null, "spammy", "buy my shoes", 0, 1, { isHidden: true }),
-      ]}
+      comments={{
+        nextCursor: null,
+        items: [
+          c("k1", null, "mod_ana", "Pinned: please RSVP so we know how many coffees to order ☕", 31, 5, { isPinned: true }),
+          c("k2", null, "lena.r", "Count me in! Is the lighthouse loop paved the whole way?", 18, 4),
+          c("k3", "k2", post.authorHandle, "Yes, paved — only the last 200 m is gravel.", 12, 3.5, { authorId: post.authorId }),
+          c("k4", "k3", "lena.r", "Perfect, my road shoes it is.", 6, 3),
+          c("k5", "k4", "me", "Same here. **See you there!**", 4, 2.5, { myVote: 1, isSaved: true }),
+          c("k6", "k5", "tomas", "Bring a headlamp, it's still dark at 6:30.", 3, 2),
+          c("k7", "k6", "lena.r", "Good call, packing one now.", 2, 1.5),
+          c("k8", null, "x", "", 0, 3.2, { isDeleted: true, body: null }),
+          c("k9", "k8", "tomas", "Whatever that was, I'm in too 😄", 5, 3),
+          c("k10", null, "spammy", "buy my shoes", 0, 1, { isHidden: true }),
+        ],
+      }}
     />
   );
 }

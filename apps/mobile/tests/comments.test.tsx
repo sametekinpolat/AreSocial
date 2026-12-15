@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react-nativ
 import type { QueryClient } from "@tanstack/react-query";
 import { router } from "expo-router";
 import { ApiRequestError } from "@aresocial/shared/client";
-import type { CommentData } from "@aresocial/shared/comments";
+import type { CommentData, CommentList } from "@aresocial/shared/comments";
 import PostScreen from "@/app/(app)/posts/[id]";
 import { commentKeys } from "@/hooks/use-comments";
 import { postKeys } from "@/hooks/use-posts";
@@ -21,7 +21,7 @@ jest.mock("@/lib/config", () => ({ API_URL: "http://192.168.1.20:3000", isApiCon
 jest.mock("@/lib/api", () => ({
   api: {
     posts: { get: jest.fn(), comments: jest.fn(), comment: jest.fn(), vote: jest.fn() },
-    comments: { edit: jest.fn(), delete: jest.fn(), vote: jest.fn(), save: jest.fn() },
+    comments: { edit: jest.fn(), delete: jest.fn(), vote: jest.fn(), save: jest.fn(), replies: jest.fn() },
   },
 }));
 jest.mock("@/providers/session", () => ({ useSession: jest.fn() }));
@@ -44,7 +44,7 @@ const renderPost = () =>
   );
 const signedIn = (yes: boolean) =>
   jest.mocked(useSession).mockReturnValue({ status: yes ? "signed-in" : "signed-out", user: yes ? { id: ME } : null } as ReturnType<typeof useSession>);
-const cachedComment = (id: string) => client.getQueryData<CommentData[]>(commentKeys.list("p1"))!.find((c) => c.id === id)!;
+const cachedComment = (id: string) => client.getQueryData<CommentList>(commentKeys.list("p1"))!.items.find((c) => c.id === id)!;
 const commentCount = () => client.getQueryData<typeof post>(postKeys.post("p1"))!.commentCount;
 
 beforeEach(() => {
@@ -52,7 +52,7 @@ beforeEach(() => {
   client = testQueryClient();
   client.setQueryData(postKeys.post("p1"), post);
   jest.mocked(api.posts.get).mockResolvedValue(post);
-  jest.mocked(api.posts.comments).mockResolvedValue(thread);
+  jest.mocked(api.posts.comments).mockResolvedValue({ items: thread, nextCursor: null });
   signedIn(true);
 });
 
@@ -188,7 +188,7 @@ describe("post comments", () => {
   });
 
   it("shows the empty state and the error state with retry", async () => {
-    jest.mocked(api.posts.comments).mockRejectedValueOnce(new ApiRequestError("NETWORK", "offline", 0)).mockResolvedValue([]);
+    jest.mocked(api.posts.comments).mockRejectedValueOnce(new ApiRequestError("NETWORK", "offline", 0)).mockResolvedValue({ items: [], nextCursor: null });
     await renderPost();
     expect(await screen.findByText("Couldn't load comments")).toBeOnTheScreen();
     await fireEvent.press(screen.getByRole("button", { name: "Try again" }));
@@ -196,3 +196,30 @@ describe("post comments", () => {
   });
 });
 
+
+describe("comment pages (#205)", () => {
+  it("loads more replies to a comment, after the last one it has", async () => {
+    jest.mocked(api.posts.comments).mockResolvedValue({ items: [{ ...thread[0], replyCount: 3 }, thread[1]], nextCursor: null });
+    jest
+      .mocked(api.comments.replies)
+      .mockResolvedValue({ items: [makeComment({ id: "c", parentCommentId: "a", body: "Late reply", createdAt: "2026-12-01T13:00:00.000Z" })] });
+    await renderPost();
+    await fireEvent.press(await screen.findByRole("button", { name: "Show 2 more replies" }));
+    expect(api.comments.replies).toHaveBeenCalledWith("a", "b");
+    expect(await screen.findByText("Late reply")).toBeOnTheScreen();
+    expect(screen.getByRole("button", { name: "Show 1 more reply" })).toBeOnTheScreen();
+  });
+
+  it("loads the next page of comments in the same sort", async () => {
+    jest
+      .mocked(api.posts.comments)
+      .mockResolvedValueOnce({ items: [thread[0]], nextCursor: "next" })
+      .mockResolvedValueOnce({ items: [makeComment({ id: "z", body: "Page two" })], nextCursor: null });
+    await renderPost();
+    await fireEvent.press(await screen.findByRole("button", { name: "Load more comments" }));
+    expect(api.posts.comments).toHaveBeenLastCalledWith("p1", "best", "next");
+    expect(await screen.findByText("Page two")).toBeOnTheScreen();
+    expect(screen.getByText("Welcome")).toBeOnTheScreen();
+    expect(screen.queryByRole("button", { name: "Load more comments" })).toBeNull();
+  });
+});

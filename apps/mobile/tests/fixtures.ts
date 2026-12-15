@@ -47,6 +47,7 @@ export function makeComment(overrides: Partial<CommentData> = {}): CommentData {
     isSaved: false,
     isHidden: false,
     isUnavailable: false,
+    replyCount: 0,
     ...overrides,
   };
 }

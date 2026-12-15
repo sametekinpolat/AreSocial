@@ -11,9 +11,9 @@ import { CommentBar, type ComposerMode } from "@/components/comments/comment-bar
 import { CommentItem, type CommentThreadContext } from "@/components/comments/comment-item";
 import { PostCard } from "@/components/post/post-card";
 import { Avatar, Button, Chip, EmptyState, SegmentedControl, Skeleton, Text } from "@/components/ui";
-import { useComments } from "@/hooks/use-comments";
+import { useComments, useMoreComments, useMoreReplies } from "@/hooks/use-comments";
 import { usePost } from "@/hooks/use-posts";
-import { commentRows, type CommentRow } from "@/lib/comment-rows";
+import { commentRows, rowKey, type CommentRow } from "@/lib/comment-rows";
 import { errorMessage, isApiError } from "@/lib/errors";
 import { useKeyboardHeight } from "@/lib/keyboard";
 import { siteUrl } from "@/lib/links";
@@ -78,16 +78,19 @@ function PostWithComments({ post, refreshing, onRefresh }: { post: FeedPostData;
   const { colors } = useTheme();
   const { user } = useSession();
   const insets = useSafeAreaInsets();
-  const comments = useComments(post.id);
-  const list = useRef<FlatList<CommentRow>>(null);
   const [sort, setSort] = useState<CommentSort>("best");
+  const comments = useComments(post.id, sort);
+  const moreComments = useMoreComments(post.id, sort);
+  const moreReplies = useMoreReplies(post.id, sort);
+  const list = useRef<FlatList<CommentRow>>(null);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const [mode, setMode] = useState<ComposerMode>({ kind: "new" });
   const scrollTo = useRef<string | null>(null);
 
-  const tree = buildCommentTree(comments.data ?? [], sort);
+  const tree = buildCommentTree(comments.data?.items ?? [], sort);
   const rows = commentRows(tree, collapsed);
-  const visibleCount = (comments.data ?? []).filter((c) => !c.isDeleted).length;
+  const visibleCount = post.commentCount;
+  const nextCursor = comments.data?.nextCursor;
 
   const ctx: CommentThreadContext = {
     postId: post.id,
@@ -103,6 +106,10 @@ function PostWithComments({ post, refreshing, onRefresh }: { post: FeedPostData;
       }),
     onReply: (parent: CommentData) => setMode({ kind: "reply", parent }),
     onEdit: (comment: CommentData) => setMode({ kind: "edit", comment }),
+    onMoreReplies: (id: string) => {
+      if (!moreReplies.isPending) moreReplies.mutate(id);
+    },
+    loadingReplies: moreReplies.isPending ? (moreReplies.variables ?? null) : null,
   };
 
   // A sent comment is scrolled into view once it's in the list.
@@ -183,11 +190,28 @@ function PostWithComments({ post, refreshing, onRefresh }: { post: FeedPostData;
       <FlatList
         ref={list}
         data={rows}
-        keyExtractor={(row) => row.node.id}
+        keyExtractor={rowKey}
         renderItem={({ item }) => <CommentItem row={item} ctx={ctx} />}
         ListHeaderComponent={header}
         ListEmptyComponent={empty}
-        ListFooterComponent={<View className="h-6" />}
+        ListFooterComponent={
+          nextCursor ? (
+            <View className="items-center px-3 pb-6 pt-3">
+              <Button
+                variant="soft"
+                size="sm"
+                loading={moreComments.isPending}
+                onPress={() => {
+                  if (!moreComments.isPending) moreComments.mutate(nextCursor);
+                }}
+              >
+                Load more comments
+              </Button>
+            </View>
+          ) : (
+            <View className="h-6" />
+          )
+        }
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="interactive"
         onScrollToIndexFailed={() => list.current?.scrollToEnd({ animated: true })}

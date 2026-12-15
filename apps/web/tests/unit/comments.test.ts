@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildCommentTree, type CommentData } from "@/lib/comments";
+import { addSentComment, buildCommentTree, commentList, mergeComments, repliesAfter, type CommentData } from "@/lib/comments";
 
 let seq = 0;
 function comment(overrides: Partial<CommentData> = {}): CommentData {
@@ -22,6 +22,7 @@ function comment(overrides: Partial<CommentData> = {}): CommentData {
     isSaved: false,
     isHidden: false,
     isUnavailable: false,
+    replyCount: 0,
     ...overrides,
   };
 }
@@ -83,5 +84,32 @@ describe("buildCommentTree", () => {
     const copy = structuredClone(input);
     buildCommentTree(input, "new");
     expect(input).toEqual(copy);
+  });
+});
+
+describe("loaded comment lists (#205)", () => {
+  it("counts the replies not loaded yet", () => {
+    const root = comment({ replyCount: 4 });
+    const reply = comment({ parentCommentId: root.id });
+    const [node] = buildCommentTree([root, reply], "old");
+    expect(node.moreReplies).toBe(3);
+    expect(node.replies[0].moreReplies).toBe(0);
+  });
+
+  it("merges newer copies in, keeping the larger reply count", () => {
+    const a = comment({ upvotes: 1, replyCount: 3 });
+    const merged = mergeComments([a], [{ ...a, upvotes: 5, replyCount: 2 }, comment()]);
+    expect(merged).toHaveLength(2);
+    expect(merged[0]).toMatchObject({ upvotes: 5, replyCount: 3 });
+  });
+
+  it("counts a sent reply on its parent and never carries on from it", () => {
+    const root = comment({ replyCount: 3 });
+    const loaded = comment({ parentCommentId: root.id });
+    let list = commentList({ items: [root, loaded], nextCursor: null });
+    list = addSentComment(list, comment({ parentCommentId: root.id }));
+    expect(list.items[0].replyCount).toBe(4);
+    expect(repliesAfter(list, root.id)).toBe(loaded.id);
+    expect(buildCommentTree(list.items, "old")[0].moreReplies).toBe(2);
   });
 });
