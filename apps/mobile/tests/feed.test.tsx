@@ -75,11 +75,14 @@ describe("feed paging", () => {
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     for (let i = 0; i < MAX_LIST_PAGES + 2; i++) {
       await act(async () => void (await result.current.fetchNextPage()));
-      await waitFor(() => expect(feed).toHaveBeenLastCalledWith(`c${i + 1}`));
-      await waitFor(() => expect(result.current.isFetchingNextPage).toBe(false));
+      expect(feed).toHaveBeenLastCalledWith(`c${i + 1}`);
+      // Wait for the render that shows the new page: the fetch can finish a
+      // render before `result.current` has it, and reading the list then
+      // sees the previous pages (a flaky failure on CI).
+      await waitFor(() => expect(flattenPages(result.current.data).at(-1)?.title).toBe(`Post ${i + 1}`));
     }
 
-    await waitFor(() => expect(result.current.data?.pages).toHaveLength(MAX_LIST_PAGES));
+    expect(result.current.data?.pages).toHaveLength(MAX_LIST_PAGES);
     const titles = flattenPages(result.current.data).map((p) => p.title);
     expect(titles[0]).toBe("Post 3");
     expect(titles.at(-1)).toBe(`Post ${MAX_LIST_PAGES + 2}`);
