@@ -1,0 +1,213 @@
+name: Deploy staging
+
+# Continuous delivery to the staging server (#249, docs/deployment.md).
+# - Every push to main deploys once the CI Pipeline has passed on it.
+# - Run it by hand to redeploy, to roll back (give an existing image tag),
+#   or to add the demo content.
+# - Pull requests that touch the images only build them, as a check.
+on:
+  workflow_run:
+    workflows: ["CI Pipeline"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Image tag to deploy (a commit SHA). Empty: build and deploy main."
+        required: false
+        default: ""
+      seed_demo:
+        description: "Add the demo content after deploying (safe to repeat)"
+        type: boolean
+        default: false
+  pull_request:
+    branches: [main, development]
+    paths:
+      - "deploy/**"
+      - ".dockerignore"
+      - "apps/web/next.config.ts"
+      - ".github/workflows/deploy.yaml"
+
+permissions:
+  contents: read
+
+# One deploy at a time, and never cancel one halfway.
+concurrency:
+  group: deploy-staging
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io/${{ github.repository_owner }}
+
+jobs:
+  build:
+    # workflow_run: only a green CI run for a push to main in this repository
+    # (a fork's PR from a branch named "main" must never deploy).
+    if: >-
+      github.event_name == 'pull_request' ||
+      (github.event_name == 'workflow_dispatch' && inputs.tag == '') ||
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          # The build number is the commit count.
+          fetch-depth: 0
+
+      - name: Work out version, build number and tag
+        id: version
+        run: |
+          version=$(node -p "require('./package.json').version")
+          build=$(git rev-list --count HEAD)
+          commit=$(git rev-parse --short=7 HEAD)
+          {
+            echo "version=$version"
+            echo "build=$build"
+            echo "commit=$commit"
+            echo "tag=$(git rev-parse HEAD)"
+          } >> "$GITHUB_OUTPUT"
+          echo "AreSocial $version ($build · $commit)" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build web image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/Dockerfile
+          target: web
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: |
+            ${{ env.REGISTRY }}/aresocial-web:${{ steps.version.outputs.tag }}
+            ${{ env.REGISTRY }}/aresocial-web:${{ steps.version.outputs.version }}-${{ steps.version.outputs.build }}
+          # Public values only: they end up in the image and the page headers.
+          build-args: |
+            NEXT_PUBLIC_APP_URL=${{ vars.STAGING_APP_URL }}
+            MEDIA_PUBLIC_BASE_URL=${{ vars.STAGING_MEDIA_BASE_URL }}
+            S3_PUBLIC_ENDPOINT=${{ vars.STAGING_S3_PUBLIC_ENDPOINT }}
+            SITE_NOINDEX=1
+            APP_VERSION=${{ steps.version.outputs.version }}
+            APP_BUILD=${{ steps.version.outputs.build }}
+            APP_COMMIT=${{ steps.version.outputs.commit }}
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,scope=web,mode=max
+
+      - name: Build worker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/Dockerfile
+          target: worker
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: |
+            ${{ env.REGISTRY }}/aresocial-worker:${{ steps.version.outputs.tag }}
+            ${{ env.REGISTRY }}/aresocial-worker:${{ steps.version.outputs.version }}-${{ steps.version.outputs.build }}
+          build-args: |
+            APP_VERSION=${{ steps.version.outputs.version }}
+            APP_BUILD=${{ steps.version.outputs.build }}
+            APP_COMMIT=${{ steps.version.outputs.commit }}
+          cache-from: type=gha,scope=worker
+          cache-to: type=gha,scope=worker,mode=max
+
+  deploy:
+    needs: build
+    # Also runs for a rollback by tag, where build is skipped.
+    if: >-
+      always() && github.event_name != 'pull_request' &&
+      (needs.build.result == 'success' ||
+       (needs.build.result == 'skipped' && github.event_name == 'workflow_dispatch' && inputs.tag != ''))
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: staging
+      url: ${{ vars.STAGING_APP_URL }}
+    permissions:
+      contents: read
+      packages: read
+    env:
+      TAG: ${{ needs.build.outputs.tag || inputs.tag }}
+      SEED: ${{ inputs.seed_demo && '--seed' || '' }}
+    steps:
+      - name: Checkout the server files
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          sparse-checkout: deploy
+
+      # Host, user and key are secrets, so the public logs never show them.
+      - name: Set up SSH
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.STAGING_SSH_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.STAGING_SSH_KNOWN_HOSTS }}
+          SSH_HOST: ${{ secrets.STAGING_SSH_HOST }}
+          SSH_USER: ${{ secrets.STAGING_SSH_USER }}
+          SSH_PORT: ${{ secrets.STAGING_SSH_PORT }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/id_deploy
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/id_deploy ~/.ssh/known_hosts
+          cat > ~/.ssh/config <<CONFIG
+          Host staging
+            HostName $SSH_HOST
+            User $SSH_USER
+            Port ${SSH_PORT:-22}
+            IdentityFile ~/.ssh/id_deploy
+            IdentitiesOnly yes
+            StrictHostKeyChecking yes
+            LogLevel ERROR
+          CONFIG
+
+      - name: Copy the server files
+        run: |
+          tar -C deploy -cz docker-compose.yml deploy.sh backup scripts .env.staging.example backup.env.example \
+            | ssh staging 'mkdir -p /opt/aresocial && tar -C /opt/aresocial -xz && chmod +x /opt/aresocial/deploy.sh /opt/aresocial/scripts/*.sh'
+
+      # The job's own token, valid only while it runs, lets the server pull
+      # the images; it is removed again at the end.
+      - name: Log the server in to GHCR
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+        run: printf '%s' "$TOKEN" | ssh staging "docker login ghcr.io -u '$ACTOR' --password-stdin" > /dev/null
+
+      - name: Deploy
+        run: ssh staging "/opt/aresocial/deploy.sh '$TAG' $SEED"
+
+      - name: Log the server out of GHCR
+        if: always()
+        run: ssh staging "docker logout ghcr.io" > /dev/null || true
+
+      - name: Check the public site
+        env:
+          APP_URL: ${{ vars.STAGING_APP_URL }}
+        run: |
+          for i in $(seq 1 12); do
+            body=$(curl -fsS "$APP_URL/api/health" || true)
+            if echo "$body" | grep -q "\"commit\":\"${TAG:0:7}\""; then
+              echo "Live: $body" | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "The public site doesn't serve ${TAG:0:7}: $body"
+          exit 1

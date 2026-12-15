@@ -69,5 +69,9 @@ export function securityHeaders(env: Env = process.env): Header[] {
   if (env.NODE_ENV === "production") {
     headers.push({ key: "Strict-Transport-Security", value: "max-age=31536000; includeSubDomains" });
   }
+  // Staging and the closed beta stay out of search engines (#249).
+  if (env.SITE_NOINDEX === "1") {
+    headers.push({ key: "X-Robots-Tag", value: "noindex, nofollow" });
+  }
   return headers;
 }

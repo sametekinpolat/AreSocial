@@ -10,6 +10,8 @@ import { verifyPasswordLogin } from "@/lib/services/login";
 import { LoginSchema } from "@aresocial/shared/validations/auth";
 import { onProviderLinked } from "@/lib/services/sign-in-methods";
 import { signInAfterVerification } from "@/lib/services/signup-proof";
+import type { Adapter } from "next-auth/adapters";
+import { BETA_CLOSED_MESSAGE, isBetaAllowed } from "@/lib/beta-access";
 import { githubIPv4Fetch, githubUserinfoRequest } from "@/lib/github-fetch";
 
 /** Too many failed sign-ins for this account (#160). `code` reaches loginAction. */
@@ -17,9 +19,25 @@ export class AccountRateLimited extends CredentialsSignin {
   code = "rate_limited";
 }
 
+/**
+ * Closed beta (#249): a first GitHub sign-in creates its account here, so it
+ * needs an invitation like email sign-up (registerUser) does. Connecting
+ * GitHub to an existing account creates no user and isn't affected.
+ */
+function betaAdapter(adapter: Adapter): Adapter {
+  const createUser = adapter.createUser!;
+  return {
+    ...adapter,
+    createUser(user) {
+      if (!isBetaAllowed(user.email)) throw new Error(BETA_CLOSED_MESSAGE);
+      return createUser(user);
+    },
+  };
+}
+
 export const { handlers, signIn, signOut, auth, unstable_update } = NextAuth({
   ...authConfig,
-  adapter: PrismaAdapter(prisma),
+  adapter: betaAdapter(PrismaAdapter(prisma)),
   session: { strategy: "jwt" },
   providers: [
     GitHubProvider({

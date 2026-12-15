@@ -1,6 +1,7 @@
 import { router } from "expo-router";
 import { Ban, Bookmark, LogOut, Palette, PenLine, Trash2 } from "lucide-react-native";
 import { Button, Sheet, Text } from "@/components/ui";
+import { BUILD_LABEL } from "@/lib/config";
 import { useSession } from "@/providers/session";
 
 /** The account menu behind the avatar in the top bar. */
@@ -43,6 +44,9 @@ export function AccountSheet({ open, onClose, title }: { open: boolean; onClose:
       <Button block variant="ghost" icon={Trash2} onPress={() => go("/delete-account")}>
         Delete account
       </Button>
+      <Text variant="small" className="text-center">
+        AreSocial {BUILD_LABEL}
+      </Text>
     </Sheet>
   );
 }

@@ -6,7 +6,6 @@
       "ios",
       "android"
     ],
-    "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
@@ -41,7 +40,8 @@
           "cameraPermission": "AreSocial uses the camera so you can take photos for posts.",
           "microphonePermission": false
         }
-      ]
+      ],
+      "./plugins/with-release-signing"
     ],
     "scheme": "aresocial",
     "experiments": {

@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# Deploys one image tag on the server (#249). Run by the GitHub deploy
+# workflow over SSH, or by hand from /opt/aresocial:
+#   ./deploy.sh <tag>            deploy (or roll back to) that tag
+#   ./deploy.sh <tag> --seed     and add the demo content afterwards
+#
+# Order: pull, start the databases, migrate (a failure stops here and the
+# running version keeps serving), start the new web and worker, check
+# health. If the health check fails, the previous tag is put back.
+# Migrations are not undone by a rollback, so they must keep working with
+# the previous version (add first, remove in a later release).
+set -euo pipefail
+cd "$(dirname "$0")"
+
+TAG="${1:?usage: deploy.sh <tag> [--seed]}"
+SEED="${2:-}"
+STATE_FILE=.deployed-tag
+PREVIOUS="$(cat "$STATE_FILE" 2>/dev/null || true)"
+
+compose() { docker compose "$@"; }
+log() { echo "[deploy $(date +%H:%M:%S)] $*"; }
+
+# Waits up to 2 minutes for the app to answer healthy from inside the network.
+healthy() {
+  local check='
+    const base = "http://127.0.0.1:3000";
+    const token = process.env.MEDIA_HEALTH_TOKEN;
+    const get = (path, headers = {}) => fetch(base + path, { headers }).then(async (r) => [r.status, await r.text()]);
+    (async () => {
+      const [status, body] = await get("/api/health");
+      if (status !== 200) throw new Error("/api/health " + status + " " + body);
+      if (token) {
+        const [mStatus, mBody] = await get("/api/health/media", { authorization: "Bearer " + token });
+        if (mStatus !== 200) throw new Error("/api/health/media " + mStatus + " " + mBody);
+      }
+      console.log(body);
+    })().catch((e) => { console.error(e.message); process.exit(1); });'
+  for _ in $(seq 1 24); do
+    if compose exec -T web node -e "$check"; then return 0; fi
+    sleep 5
+  done
+  return 1
+}
+
+log "deploying $TAG (running: ${PREVIOUS:-nothing})"
+export IMAGE_TAG="$TAG"
+
+log "pulling images"
+compose --profile jobs pull web worker jobs
+
+log "starting databases, storage, antivirus and the tunnel"
+compose up -d --wait postgres redis
+# On the very first start clamd needs a few minutes to download its
+# signatures; uploads in that window fail their scan and must be retried.
+compose up -d seaweedfs clamav cloudflared
+
+log "running migrations"
+if ! compose run --rm jobs; then
+  log "migrations FAILED: nothing else changed, ${PREVIOUS:-the old version} keeps running"
+  exit 1
+fi
+
+log "starting web and worker"
+compose up -d web worker
+
+if ! healthy; then
+  log "health check FAILED"
+  compose logs --tail=50 web worker || true
+  if [ -n "$PREVIOUS" ]; then
+    log "rolling back to $PREVIOUS"
+    IMAGE_TAG="$PREVIOUS" compose up -d web worker
+    IMAGE_TAG="$PREVIOUS" healthy || log "the previous version isn't healthy either"
+  fi
+  exit 1
+fi
+
+echo "$TAG" > "$STATE_FILE"
+[ -n "$PREVIOUS" ] && [ "$PREVIOUS" != "$TAG" ] && echo "$PREVIOUS" > .previous-tag
+
+log "starting backups"
+compose up -d --build backup
+
+if [ "$SEED" = "--seed" ]; then
+  log "adding demo content"
+  compose run --rm jobs node --import tsx prisma/seed-demo.ts
+fi
+
+# Keep the running and the previous tag, remove older app images.
+keep="$TAG ${PREVIOUS:-}"
+docker images --format '{{.Repository}}:{{.Tag}}' \
+  | grep -E '/aresocial-(web|worker):' \
+  | while read -r image; do
+      case " $keep " in *" ${image##*:} "*) ;; *) docker rmi "$image" >/dev/null 2>&1 || true ;; esac
+    done
+
+log "done: $TAG is live"

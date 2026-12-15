@@ -20,10 +20,13 @@ export type SettingsSection = (typeof SETTINGS_SECTIONS)[number]["value"];
 export function SettingsShell({
   section,
   onSectionChange,
+  footer,
   children,
 }: {
   section: SettingsSection;
   onSectionChange: (section: SettingsSection) => void;
+  /** Small print under the cards, e.g. which build is running. */
+  footer?: React.ReactNode;
   children: React.ReactNode;
 }) {
   return (
@@ -47,18 +50,19 @@ export function SettingsShell({
         />
       </div>
       <div className="space-y-4">{children}</div>
+      {footer && <p className="mt-8 text-center text-xs text-fg-subtle">{footer}</p>}
     </div>
   );
 }
 
 /** SettingsShell driven by the URL: each section is its own route. */
-export function RoutedSettingsShell({ children }: { children: React.ReactNode }) {
+export function RoutedSettingsShell({ footer, children }: { footer?: React.ReactNode; children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const current = SETTINGS_SECTIONS.find((s) => pathname.startsWith(`/settings/${s.value}`))?.value ?? "profile";
 
   return (
-    <SettingsShell section={current} onSectionChange={(s) => router.push(`/settings/${s}`)}>
+    <SettingsShell section={current} onSectionChange={(s) => router.push(`/settings/${s}`)} footer={footer}>
       {children}
     </SettingsShell>
   );

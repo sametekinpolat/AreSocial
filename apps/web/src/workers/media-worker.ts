@@ -9,6 +9,7 @@
  * parses untrusted files and fetches user-given links (link previews).
  */
 import sharp from "sharp";
+import { checkDeployEnv } from "@/lib/deploy-env";
 import { UnrecoverableError, Worker, type Job } from "bullmq";
 import {
   MEDIA_QUEUE,
@@ -43,6 +44,9 @@ getMediaConfig();
 
 // libvips: no cross-job cache (memory stays flat), and let concurrency come
 // from the job count rather than every job grabbing every core.
+// A deployed worker stops here when a setting is missing (#249).
+checkDeployEnv();
+
 sharp.cache(false);
 sharp.concurrency(Math.max(1, Number(process.env.MEDIA_SHARP_THREADS || 2)));
 

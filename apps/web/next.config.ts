@@ -10,6 +10,9 @@ const workspaceRoot = path.join(appRoot, "../..");
 const nextConfig: NextConfig = {
   // The e2e tests build into their own folder so they never clash with `next dev`.
   distDir: process.env.NEXT_DIST_DIR || ".next",
+  // The Docker image (deploy/Dockerfile) ships the self-contained server
+  // only; local runs and the e2e build keep `next start` (#249).
+  output: process.env.NEXT_OUTPUT === "standalone" ? "standalone" : undefined,
   // BullMQ loads its Redis Lua scripts from files next to its own code at
   // runtime, so it must be required from node_modules, never bundled.
   serverExternalPackages: ["bullmq"],
