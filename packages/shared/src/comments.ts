@@ -1,6 +1,11 @@
 /**
  * Comments as the web's post page and the API (`GET /posts/{id}/comments`)
  * send them, and the reply tree both clients build from them (#178).
+ *
+ * Comments come a page at a time (#205): a page of top-level comments with
+ * the first few replies of each thread, then "Show N more replies" loads the
+ * rest of one comment's replies. Both clients keep what they loaded in a
+ * `CommentList` and build the tree from its items.
  */
 
 /** Comment as the post page receives it from the server. */
@@ -26,9 +31,27 @@ export type CommentData = {
   isHidden: boolean;
   /** Written by someone who blocked the viewer: no text or author is sent (#89). */
   isUnavailable: boolean;
+  /** Direct replies on the server, loaded or not (#205). */
+  replyCount: number;
 };
 
-export type CommentNode = CommentData & { replies: CommentNode[]; descendantCount: number };
+export type CommentNode = CommentData & {
+  replies: CommentNode[];
+  /** Loaded replies, at every depth below this comment. */
+  descendantCount: number;
+  /** Direct replies not loaded yet: what "Show N more replies" loads. */
+  moreReplies: number;
+};
+
+/** Top-level comments per page (#205). */
+export const COMMENT_PAGE_SIZE = 50;
+/** Direct replies per "Show more replies" (#205). */
+export const REPLY_PAGE_SIZE = 20;
+
+/** One page of a post's top-level comments, with the first replies of each thread (#205). */
+export type CommentsPage = { items: CommentData[]; nextCursor: string | null };
+/** More replies to one comment, with their first replies (#205). */
+export type CommentReplies = { items: CommentData[] };
 
 export const COMMENT_SORTS = ["best", "new", "old"] as const;
 export type CommentSort = (typeof COMMENT_SORTS)[number];
@@ -48,7 +71,7 @@ const COMPARE: Record<CommentSort, (a: CommentData, b: CommentData) => number> =
  */
 export function buildCommentTree(comments: CommentData[], sort: CommentSort): CommentNode[] {
   const nodes = new Map<string, CommentNode>();
-  for (const c of comments) nodes.set(c.id, { ...c, replies: [], descendantCount: 0 });
+  for (const c of comments) nodes.set(c.id, { ...c, replies: [], descendantCount: 0, moreReplies: 0 });
 
   const roots: CommentNode[] = [];
   for (const node of nodes.values()) {
@@ -61,8 +84,74 @@ export function buildCommentTree(comments: CommentData[], sort: CommentSort): Co
     for (const n of list) {
       order(n.replies, false);
       n.descendantCount = n.replies.reduce((sum, r) => sum + 1 + r.descendantCount, 0);
+      n.moreReplies = Math.max(0, n.replyCount - n.replies.length);
     }
   };
   order(roots, true);
   return roots;
+}
+
+// ─── What a client has loaded (#205) ─────────────────────────────────────────
+
+/**
+ * The comments a client has loaded for one post: the pages of top-level
+ * comments, the replies it asked for, and the comments the viewer wrote
+ * here (`sent`), which arrive out of order.
+ */
+export type CommentList = { items: CommentData[]; nextCursor: string | null; sent: string[] };
+
+export const commentList = (page: CommentsPage): CommentList => ({ ...page, sent: [] });
+
+/**
+ * `items` with `more` added; a comment in both takes `more`'s copy, which is
+ * newer. Reply counts only grow on a client, so the larger one stays.
+ */
+export function mergeComments(items: CommentData[], more: CommentData[]): CommentData[] {
+  const byId = new Map(items.map((c) => [c.id, c]));
+  for (const c of more) {
+    const old = byId.get(c.id);
+    byId.set(c.id, old ? { ...c, replyCount: Math.max(c.replyCount, old.replyCount) } : c);
+  }
+  return [...byId.values()];
+}
+
+/** The next page of top-level comments joins the list. */
+export const addCommentsPage = (list: CommentList, page: CommentsPage): CommentList => ({
+  ...list,
+  items: mergeComments(list.items, page.items),
+  nextCursor: page.nextCursor,
+});
+
+/** Replies loaded with "Show more replies" join the list. */
+export const addReplies = (list: CommentList, replies: CommentData[]): CommentList => ({
+  ...list,
+  items: mergeComments(list.items, replies),
+});
+
+/** A comment the viewer just wrote: it joins the list, and its parent counts one more reply. */
+export function addSentComment(list: CommentList, comment: CommentData): CommentList {
+  const items = list.items.map((c) => (c.id === comment.parentCommentId ? { ...c, replyCount: c.replyCount + 1 } : c));
+  return { ...list, items: mergeComments(items, [comment]), sent: [...list.sent, comment.id] };
+}
+
+/** One comment changed (vote, save, edit, delete). */
+export const patchComment = (list: CommentList, id: string, patch: (c: CommentData) => CommentData): CommentList => ({
+  ...list,
+  items: list.items.map((c) => (c.id === id ? patch(c) : c)),
+});
+
+/**
+ * Where "Show more replies" carries on for `parentId`: the newest reply
+ * loaded from the server. Replies come oldest first, so those are the ones
+ * after it; replies the viewer just wrote are skipped, as they are newer
+ * than the ones still missing.
+ */
+export function repliesAfter(list: CommentList, parentId: string): string | undefined {
+  const sent = new Set(list.sent);
+  let last: CommentData | undefined;
+  for (const c of list.items) {
+    if (c.parentCommentId !== parentId || sent.has(c.id)) continue;
+    if (!last || c.createdAt > last.createdAt || (c.createdAt === last.createdAt && c.id > last.id)) last = c;
+  }
+  return last?.id;
 }

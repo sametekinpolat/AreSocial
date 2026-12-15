@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { COMMUNITY_LIMITS } from "./community";
 import { AUTH_LIMITS } from "./auth";
+import { COMMENT_SORTS } from "../comments";
 
 /** Limits of the HTTP API (`/api/v1`). */
 export const API_LIMITS = {
@@ -54,6 +55,15 @@ export type VoteBody = z.infer<typeof VoteBodySchema>;
 
 /** `{id}` of `/api/v1/comments/{id}` (#178). */
 export const CommentParamsSchema = z.object({ id: z.uuid() });
+
+/** `GET /api/v1/posts/{id}/comments?sort=&cursor=` (#205): top-level comments a page at a time. */
+export const CommentsQuerySchema = z.object({
+  sort: z.enum(COMMENT_SORTS).default("best"),
+  cursor,
+});
+
+/** `GET /api/v1/comments/{id}/replies?after=` (#205): the replies after the reply `after`. */
+export const RepliesQuerySchema = z.object({ after: z.uuid({ error: "That page link is not valid." }).optional() });
 
 /**
  * Body of `POST /api/v1/posts/{id}/comments` (#178). `body` is checked by

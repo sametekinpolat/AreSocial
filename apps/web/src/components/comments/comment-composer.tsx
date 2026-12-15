@@ -8,6 +8,7 @@ import { CharCount } from "@/components/ui/field";
 import { InlineAlert } from "@/components/ui/inline-alert";
 import { Avatar } from "@/components/ui/avatar";
 import { createCommentAction } from "@/actions/comments";
+import type { CommentData } from "@/lib/comments";
 import { toast } from "@/components/ui/toast";
 import { COMMENT_LIMITS } from "@aresocial/shared/validations/post";
 import { cn } from "@/lib/utils";
@@ -22,6 +23,7 @@ export function CommentComposer({
   viewerHandle,
   onGuestAction,
   onDone,
+  onSent,
   autoFocus,
   className,
 }: {
@@ -32,6 +34,8 @@ export function CommentComposer({
   onGuestAction: () => void;
   /** Reply posted or cancelled. */
   onDone?: () => void;
+  /** The new comment, to show in place (#205). */
+  onSent?: (comment: CommentData) => void;
   autoFocus?: boolean;
   className?: string;
 }) {
@@ -68,6 +72,7 @@ export function CommentComposer({
         setError(result.error);
         return;
       }
+      if (result.comment) onSent?.(result.comment);
       setBody("");
       setFocused(false);
       toast.success(isReply ? "Reply posted" : "Comment posted");

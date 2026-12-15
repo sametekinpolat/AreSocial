@@ -543,7 +543,9 @@ model Comment {
 
   @@index([postId, isDeleted])
   @@index([userId, createdAt(sort: Desc)])
-  @@index([parentCommentId])
+  // Comment pages (#205): a post's top-level comments, and one comment's replies, oldest first.
+  @@index([postId, createdAt, id], map: "Comment_top_level_idx", where: raw("\"parentCommentId\" IS NULL"))
+  @@index([parentCommentId, createdAt, id])
 }
 
 model PostEditHistory {

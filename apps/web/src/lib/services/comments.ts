@@ -1,14 +1,23 @@
 import { prisma } from "@/lib/prisma";
-import { NotificationType, type Prisma } from "@/generated/prisma/client";
+import { NotificationType, Prisma } from "@/generated/prisma/client";
 import { CommentBodySchema } from "@aresocial/shared/validations/post";
 import { displayName } from "@/lib/format";
 import { NO_USER, visiblePostWhere } from "@/lib/queries/post-card";
-import type { CommentData } from "@/lib/comments";
+import {
+  COMMENT_PAGE_SIZE,
+  REPLY_PAGE_SIZE,
+  type CommentData,
+  type CommentReplies,
+  type CommentSort,
+  type CommentsPage,
+} from "@/lib/comments";
+import { decodeCursor, encodeCursor } from "@/lib/pagination";
 import { isBlockedBetween, noBlockWith } from "@/lib/services/blocks";
 import { activeRestrictionWhere } from "@/lib/services/restrictions";
 import { closedFail, isClosed } from "@/lib/services/community-access";
 import { bump, setVoteChange, voteChange, type VoteValue } from "@/lib/services/votes";
 import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
+import { postAccess } from "@/lib/services/posts";
 import { requestMediaRelocation, restrictMedia } from "@/lib/media/access";
 
 /** Where a comment lives, so callers can refresh or link to its post. */
@@ -64,9 +73,10 @@ async function blocksOf(viewerId: string | null) {
  * removed: no text, author or votes (#178), so the page's data can't tell
  * who wrote it. Both are sent without text, author or votes.
  */
-function toCommentData(c: CommentRow, blocks: Awaited<ReturnType<typeof blocksOf>>): CommentData {
+function toCommentData(c: CommentRow, blocks: Awaited<ReturnType<typeof blocksOf>>, replyCount: number): CommentData {
   const base = {
     id: c.id,
+    replyCount,
     isPinned: c.isPinned,
     isDeleted: c.isDeleted,
     removedByMod: c.removedByMod,
@@ -106,25 +116,160 @@ function toCommentData(c: CommentRow, blocks: Awaited<ReturnType<typeof blocksOf
   };
 }
 
+// Comment pages (#205). A page holds top-level comments in the viewer's sort,
+// plus the first REPLY_PREVIEW replies of each, and of each of those, down
+// PREVIEW_DEPTH levels and PREVIEW_BUDGET comments at most. Every comment
+// says how many direct replies it has, so the clients can offer the rest.
+
+/** Replies loaded under each comment of a page. */
+const REPLY_PREVIEW = 5;
+/** Reply levels loaded below a page's comments. */
+const PREVIEW_DEPTH = 4;
+/** Replies loaded with one page, at most. */
+const PREVIEW_BUDGET = 300;
+
+/** What a page of top-level comments is ordered by, as SQL. */
+const SCORE = Prisma.sql`CASE WHEN "isDeleted" THEN 0 ELSE upvotes - downvotes END`;
+
 /**
- * Every comment on a post, flat and oldest first, with the viewer's vote,
- * save and block state. Build the reply tree with `buildCommentTree`.
+ * One page of top-level comments, as ids, in `sort` order: best (score,
+ * then oldest), new or old. Ties break on id, so the cursor is exact.
+ * Pinned comments come first, on the first page only.
  */
-export async function getPostComments(postId: string, viewerId: string | null): Promise<CommentData[]> {
-  const [rows, blocks] = await Promise.all([
-    prisma.comment.findMany({ where: { postId }, select: commentSelect(viewerId ?? NO_USER), orderBy: { createdAt: "asc" } }),
-    blocksOf(viewerId),
-  ]);
-  return rows.map((c) => toCommentData(c, blocks));
+async function topLevelIds(postId: string, sort: CommentSort, after: { value: string | number; id: string } | null) {
+  const where = Prisma.sql`"postId" = ${postId}::uuid AND "parentCommentId" IS NULL AND NOT "isPinned"`;
+  type Row = { id: string; score: number; createdAt: Date };
+  const take = COMMENT_PAGE_SIZE + 1;
+  let rows: Row[];
+  if (sort === "best") {
+    const [score, at] = after ? String(after.value).split("|") : [];
+    const keyset = after
+      ? Prisma.sql`AND (${SCORE} < ${Number(score)}::int OR (${SCORE} = ${Number(score)}::int AND ("createdAt", id) > (${at}::timestamp, ${after.id}::uuid)))`
+      : Prisma.empty;
+    rows = await prisma.$queryRaw<Row[]>`
+      SELECT id, ${SCORE} AS score, "createdAt" FROM "Comment" WHERE ${where} ${keyset}
+      ORDER BY score DESC, "createdAt", id LIMIT ${take}`;
+  } else if (sort === "new") {
+    const keyset = after ? Prisma.sql`AND ("createdAt", id) < (${String(after.value)}::timestamp, ${after.id}::uuid)` : Prisma.empty;
+    rows = await prisma.$queryRaw<Row[]>`
+      SELECT id, 0 AS score, "createdAt" FROM "Comment" WHERE ${where} ${keyset}
+      ORDER BY "createdAt" DESC, id DESC LIMIT ${take}`;
+  } else {
+    const keyset = after ? Prisma.sql`AND ("createdAt", id) > (${String(after.value)}::timestamp, ${after.id}::uuid)` : Prisma.empty;
+    rows = await prisma.$queryRaw<Row[]>`
+      SELECT id, 0 AS score, "createdAt" FROM "Comment" WHERE ${where} ${keyset}
+      ORDER BY "createdAt", id LIMIT ${take}`;
+  }
+  const page = rows.slice(0, COMMENT_PAGE_SIZE);
+  const last = rows.length > COMMENT_PAGE_SIZE ? page.at(-1) : undefined;
+  const value = last && (sort === "best" ? `${last.score}|${last.createdAt.toISOString()}` : last.createdAt.toISOString());
+  return { ids: page.map((r) => r.id), last: last && value !== undefined ? { value, id: last.id } : null };
 }
 
-/** One comment as `getPostComments` shapes it; `null` if it doesn't exist. */
-export async function getComment(commentId: string, viewerId: string | null): Promise<CommentData | null> {
-  const [row, blocks] = await Promise.all([
-    prisma.comment.findUnique({ where: { id: commentId }, select: commentSelect(viewerId ?? NO_USER) }),
+/** Up to `perParent` replies of each comment, oldest first, `limit` in all (the first replies of each come first). */
+async function firstReplyIds(parentIds: string[], perParent: number, limit: number): Promise<string[]> {
+  if (!parentIds.length || limit <= 0) return [];
+  const rows = await prisma.$queryRaw<{ id: string }[]>`
+    SELECT id FROM (
+      SELECT id, row_number() OVER (PARTITION BY "parentCommentId" ORDER BY "createdAt", id) AS n
+      FROM "Comment" WHERE "parentCommentId" = ANY(${parentIds}::uuid[])
+    ) r WHERE n <= ${perParent} ORDER BY n LIMIT ${limit}`;
+  return rows.map((r) => r.id);
+}
+
+/** `ids` with their first replies, as `CommentData` with reply counts, in `ids` order then replies. */
+async function loadThreads(ids: string[], viewerId: string | null): Promise<CommentData[]> {
+  const all = [...ids];
+  let level = ids;
+  for (let depth = 0; depth < PREVIEW_DEPTH && level.length; depth++) {
+    level = await firstReplyIds(level, REPLY_PREVIEW, PREVIEW_BUDGET - (all.length - ids.length));
+    all.push(...level);
+  }
+  if (!all.length) return [];
+  const [rows, counts, blocks] = await Promise.all([
+    prisma.comment.findMany({ where: { id: { in: all } }, select: commentSelect(viewerId ?? NO_USER) }),
+    prisma.comment.groupBy({ by: ["parentCommentId"], where: { parentCommentId: { in: all } }, _count: { _all: true } }),
     blocksOf(viewerId),
   ]);
-  return row ? toCommentData(row, blocks) : null;
+  const replyCount = new Map(counts.map((c) => [c.parentCommentId, c._count._all]));
+  const byId = new Map(rows.map((c) => [c.id, c]));
+  return all.flatMap((id) => {
+    const row = byId.get(id);
+    return row ? [toCommentData(row, blocks, replyCount.get(id) ?? 0)] : [];
+  });
+}
+
+/**
+ * One page of a post's comments (#205): COMMENT_PAGE_SIZE top-level comments
+ * in `sort` order, with the first replies of each thread, flat. Build the
+ * tree with `buildCommentTree`. The caller checks the viewer may see the post.
+ */
+export async function getPostComments(
+  postId: string,
+  viewerId: string | null,
+  { sort = "best", cursor }: { sort?: CommentSort; cursor?: string | null } = {}
+): Promise<ServiceResult<CommentsPage>> {
+  const after = decodeCursor(cursor, `comments:${postId}:${sort}`);
+  if (after === "invalid") return fail("INVALID", "That page link is not valid.");
+  const [page, pinned] = await Promise.all([
+    topLevelIds(postId, sort, after),
+    after
+      ? []
+      : prisma.comment.findMany({
+          where: { postId, parentCommentId: null, isPinned: true },
+          orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+          take: COMMENT_PAGE_SIZE,
+          select: { id: true },
+        }),
+  ]);
+  const items = await loadThreads([...pinned.map((p) => p.id), ...page.ids], viewerId);
+  const nextCursor = page.last ? encodeCursor({ scope: `comments:${postId}:${sort}`, ...page.last }) : null;
+  return ok("", { items, nextCursor });
+}
+
+const REPLIES_NOT_FOUND = "This comment doesn't exist or was removed.";
+
+/**
+ * More replies to a comment (#205): REPLY_PAGE_SIZE of them, oldest first,
+ * after the reply `afterId` (or from the first), with their first replies.
+ * Same visibility as the comment's post.
+ */
+export async function getCommentReplies(
+  parentId: string,
+  viewerId: string | null,
+  afterId?: string
+): Promise<ServiceResult<CommentReplies>> {
+  const parent = await prisma.comment.findUnique({ where: { id: parentId }, select: { postId: true } });
+  if (!parent) return fail("NOT_FOUND", REPLIES_NOT_FOUND);
+  const access = await postAccess(parent.postId, viewerId);
+  if (access === "blocked") return fail("FORBIDDEN", "You blocked the author of this post. Unblock them to see it.");
+  if (access === "missing") return fail("NOT_FOUND", REPLIES_NOT_FOUND);
+  const after = afterId
+    ? await prisma.comment.findFirst({ where: { id: afterId, parentCommentId: parentId }, select: { id: true, createdAt: true } })
+    : null;
+  if (afterId && !after) return fail("INVALID", "That page link is not valid.");
+  const replies = await prisma.comment.findMany({
+    where: {
+      parentCommentId: parentId,
+      ...(after && {
+        OR: [{ createdAt: { gt: after.createdAt } }, { createdAt: after.createdAt, id: { gt: after.id } }],
+      }),
+    },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    take: REPLY_PAGE_SIZE,
+    select: { id: true },
+  });
+  return ok("", { items: await loadThreads(replies.map((r) => r.id), viewerId) });
+}
+
+/** One comment as a comment page shapes it; `null` if it doesn't exist. */
+export async function getComment(commentId: string, viewerId: string | null): Promise<CommentData | null> {
+  const [row, blocks, replyCount] = await Promise.all([
+    prisma.comment.findUnique({ where: { id: commentId }, select: commentSelect(viewerId ?? NO_USER) }),
+    blocksOf(viewerId),
+    prisma.comment.count({ where: { parentCommentId: commentId } }),
+  ]);
+  return row ? toCommentData(row, blocks, replyCount) : null;
 }
 
 /**

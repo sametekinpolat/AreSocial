@@ -29,7 +29,7 @@ import type {
 } from "../api";
 import type { PostPayload } from "../composer/draft";
 import type { MediaPurpose } from "../validations/media";
-import type { CommentData } from "../comments";
+import type { CommentData, CommentReplies, CommentSort, CommentsPage } from "../comments";
 import type { FeedPostData } from "../posts";
 import type { CommunityDirectorySort, CommunityPostSort } from "../validations/api";
 
@@ -332,13 +332,20 @@ export function createApiClient(options: ApiClientOptions) {
       /** Sets whether the post is saved (#108). Safe to retry. */
       save: (id: string, saved: boolean) =>
         request<SaveResponse>(`/posts/${encodeURIComponent(id)}/save`, { method: "PUT", body: { saved }, auth: "required" }),
-      /** A post's comments, flat and oldest first (#178). */
-      comments: (id: string) => request<CommentData[]>(`/posts/${encodeURIComponent(id)}/comments`),
+      /**
+       * A page of a post's top-level comments in `sort` order, with the first
+       * replies of each thread (#205). Pass `nextCursor` back for the next page.
+       */
+      comments: (id: string, sort: CommentSort, cursor?: string) =>
+        request<CommentsPage>(`/posts/${encodeURIComponent(id)}/comments`, { query: { sort, cursor } }),
       /** Adds a comment, or a reply with `parentCommentId`. */
       comment: (id: string, input: { body: string; parentCommentId?: string }) =>
         post<CommentData>(`/posts/${encodeURIComponent(id)}/comments`, input, "required"),
     },
     comments: {
+      /** More replies to a comment, oldest first, after the reply `after` (#205). */
+      replies: (id: string, after?: string) =>
+        request<CommentReplies>(`/comments/${encodeURIComponent(id)}/replies`, { query: { after } }),
       edit: (id: string, body: string) =>
         request<CommentData>(`/comments/${encodeURIComponent(id)}`, { method: "PATCH", body: { body }, auth: "required" }),
       delete: (id: string) => request<void>(`/comments/${encodeURIComponent(id)}`, { method: "DELETE", auth: "required" }),

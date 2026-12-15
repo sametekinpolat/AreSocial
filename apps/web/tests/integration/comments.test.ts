@@ -122,7 +122,7 @@ describe("editComment / deleteComment", () => {
     expectFail(await deleteComment(author.id, comment.id), "FORBIDDEN");
     expectOk(await deleteComment(commenter.id, comment.id));
 
-    const [shown] = await getPostComments(post.id, null);
+    const [shown] = expectOk(await getPostComments(post.id, null)).items;
     expect(shown).toMatchObject({ id: comment.id, isDeleted: true, body: null });
     expectFail(await editComment(commenter.id, comment.id, "Undo"), "NOT_FOUND");
   });
@@ -154,7 +154,7 @@ describe("saving, reporting and blocking", () => {
     const comment = await makeComment(commenter, post);
 
     expect(expectOk(await toggleSaveComment(author.id, comment.id))).toEqual({ saved: true });
-    expect((await getPostComments(post.id, author.id))[0].isSaved).toBe(true);
+    expect(expectOk(await getPostComments(post.id, author.id)).items[0].isSaved).toBe(true);
     expect(expectOk(await toggleSaveComment(author.id, comment.id))).toEqual({ saved: false });
   });
 
@@ -183,7 +183,7 @@ describe("saving, reporting and blocking", () => {
     await makeComment(commenter, post);
     await prisma.userBlock.create({ data: { blockerId: author.id, blockedId: commenter.id } });
 
-    expect((await getPostComments(post.id, author.id))[0].isHidden).toBe(true);
-    expect((await getPostComments(post.id, null))[0].isHidden).toBe(false);
+    expect(expectOk(await getPostComments(post.id, author.id)).items[0].isHidden).toBe(true);
+    expect(expectOk(await getPostComments(post.id, null)).items[0].isHidden).toBe(false);
   });
 });

@@ -50,7 +50,16 @@ describe("hot query indexes (#197)", () => {
       `SELECT id FROM "Event" WHERE "communityId" = $1::uuid AND "endTime" > now()`,
       "Event_communityId_endTime_idx",
     ],
-    ["replies to a comment", `SELECT id FROM "Comment" WHERE "parentCommentId" = $1::uuid`, "Comment_parentCommentId_idx"],
+    [
+      "replies to a comment, oldest first",
+      `SELECT id FROM "Comment" WHERE "parentCommentId" = $1::uuid ORDER BY "createdAt", id LIMIT 20`,
+      "Comment_parentCommentId_createdAt_id_idx",
+    ],
+    [
+      "a post's top-level comments, oldest first",
+      `SELECT id FROM "Comment" WHERE "postId" = $1::uuid AND "parentCommentId" IS NULL ORDER BY "createdAt", id LIMIT 50`,
+      "Comment_top_level_idx",
+    ],
   ])("%s uses an index", async (_name, sql, index) => {
     const params = sql.includes("$1") ? [someId] : [];
     expect(await plan(sql, ...params)).toContain(index);

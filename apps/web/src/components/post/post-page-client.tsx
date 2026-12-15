@@ -19,7 +19,8 @@ import { PostCard, type PostCardData } from "@/components/post/post-card";
 import { CommentComposer } from "@/components/comments/comment-composer";
 import { CommentThread } from "@/components/comments/comment-thread";
 import { useMembership } from "@/hooks/use-membership";
-import { buildCommentTree, type CommentData, type CommentSort } from "@/lib/comments";
+import { buildCommentTree, type CommentSort, type CommentsPage } from "@/lib/comments";
+import { useCommentList } from "@/hooks/use-comment-list";
 import { formatCount, formatMonthYear } from "@/lib/format";
 import { slugify } from "@/lib/utils";
 
@@ -44,7 +45,7 @@ const SORT_OPTIONS = [
  */
 export function PostPageClient({
   post,
-  comments,
+  comments: initialComments,
   community,
   isMember,
   isOwner,
@@ -52,7 +53,8 @@ export function PostPageClient({
   viewerHandle,
 }: {
   post: PostCardData;
-  comments: CommentData[];
+  /** The first page of comments (#205). */
+  comments: CommentsPage;
   community: PostPageCommunity;
   isMember: boolean;
   isOwner: boolean;
@@ -61,15 +63,16 @@ export function PostPageClient({
 }) {
   const router = useRouter();
   const [authOpen, setAuthOpen] = useState(false);
-  const [sort, setSort] = useState<CommentSort>("best");
+  const comments = useCommentList(post.id, initialComments);
+  const { list, sort } = comments;
   const membership = useMembership(community, isMember);
-  const tree = useMemo(() => buildCommentTree(comments, sort), [comments, sort]);
+  const tree = useMemo(() => buildCommentTree(list.items, sort), [list.items, sort]);
 
   const isLoggedIn = !!currentUserId;
   const showAuth = () => setAuthOpen(true);
   const communityHref = `/communities/${community.name}`;
   const postPath = `${communityHref}/comments/${post.id}/${slugify(post.title)}`;
-  const visibleCount = comments.filter((c) => !c.isDeleted).length;
+  const visibleCount = post.commentCount;
   const memberCount = community.memberCount + Number(membership.isMember) - Number(isMember);
 
   return (
@@ -117,13 +120,18 @@ export function PostPageClient({
                   aria-label="Sort comments"
                   options={SORT_OPTIONS}
                   value={sort}
-                  onChange={setSort}
+                  onChange={comments.setSort}
                   variant="ghost"
                 />
               )}
             </div>
 
-            <CommentComposer postId={post.id} viewerHandle={viewerHandle} onGuestAction={showAuth} />
+            <CommentComposer
+              postId={post.id}
+              viewerHandle={viewerHandle}
+              onGuestAction={showAuth}
+              onSent={comments.addSent}
+            />
 
             {tree.length > 0 ? (
               <div className="rounded-card border border-line bg-surface px-3 pb-3 shadow-card sm:px-4">
@@ -135,7 +143,18 @@ export function PostPageClient({
                   viewerId={currentUserId}
                   viewerHandle={viewerHandle}
                   onGuestAction={showAuth}
+                  onSent={comments.addSent}
+                  onDeleted={comments.markDeleted}
+                  onMoreReplies={comments.loadReplies}
+                  loadingReplies={comments.loadingReplies}
                 />
+                {list.nextCursor && (
+                  <div className="flex justify-center pt-3">
+                    <Button type="button" variant="soft" size="sm" disabled={comments.isLoading} onClick={comments.loadMore}>
+                      {comments.isLoading ? "Loading…" : "Load more comments"}
+                    </Button>
+                  </div>
+                )}
               </div>
             ) : (
               <EmptyState
