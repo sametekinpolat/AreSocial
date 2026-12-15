@@ -7,6 +7,10 @@ declare module "next-auth" {
       username?: string;
       mustSetPassword?: boolean;
       mustChooseUsername?: boolean;
+      /** ISO time of the final deletion, while the account waits for it (#144). */
+      deletionScheduledAt?: string;
+      /** When this session signed in with a linked provider (ms), for confirming deletion (#144). */
+      oauthSignedInAt?: number;
     } & DefaultSession["user"];
   }
 
@@ -29,5 +33,9 @@ declare module "next-auth/jwt" {
     sessionVersion?: number;
     /** When sessionVersion was last compared with the database (ms). */
     checkedAt?: number;
+    /** ISO time of the final deletion while one is pending (#144); refreshed from the database. */
+    deletionScheduledAt?: string;
+    /** When this session signed in with a linked provider (ms); unset for passwords. */
+    oauthSignedInAt?: number;
   }
 }

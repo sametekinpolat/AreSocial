@@ -13,7 +13,9 @@ export type ApiErrorCode =
   /** 403: the password was right, but the email isn't verified yet. */
   | "EMAIL_NOT_VERIFIED"
   /** 403: finish onboarding (password, username) before anything else. */
-  | "ONBOARDING_REQUIRED";
+  | "ONBOARDING_REQUIRED"
+  /** 403: the account is waiting for deletion; only cancelling or signing out works (#144). */
+  | "ACCOUNT_DELETION_PENDING";
 
 export type ApiError = { error: { code: ApiErrorCode; message: string } };
 
@@ -65,7 +67,30 @@ export type MeResponse = {
     createdAt: string;
   };
   onboarding: Onboarding;
+  /** Set while the account waits for deletion (#144): show only the cancel screen. */
+  deletion: AccountDeletionStatus | null;
 };
+
+/** A pending account deletion (#144). */
+export type AccountDeletionStatus = { scheduledAt: string; removesContent: boolean };
+
+/** `GET /api/v1/me/deletion`: what deleting the account would do. */
+export type DeletionPlanResponse = {
+  username: string | null;
+  hasPassword: boolean;
+  communities: {
+    id: string;
+    name: string;
+    newOwner: { id: string; username: string | null } | null;
+    via: "moderator" | "member" | "closed";
+  }[];
+  isGlobalModerator: boolean;
+  isLastGlobalModerator: boolean;
+  scheduledAt: string | null;
+};
+
+/** `POST /api/v1/me/deletion`: when the account will be deleted. Every session has ended. */
+export type DeletionScheduledResponse = { scheduledAt: string; message: string };
 
 export type CommunityRule = { id: string; title: string; description: string | null; displayOrder: number };
 

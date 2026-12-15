@@ -14,6 +14,8 @@ export function openReport(kind: ReportTargetKind, id: string, subject: string) 
  * `close` shuts the sheet first, so the alert or the form isn't under it.
  * `onBlock` comes from `useBlockActions` in the component that owns the
  * sheet: the sheet's content unmounts when it closes, before a block ends.
+ * No Block row without an author id: an account waiting for deletion (#144)
+ * shows as [deleted], and its id isn't sent.
  */
 export function SafetyMenuItems({
   kind,
@@ -39,15 +41,17 @@ export function SafetyMenuItems({
           openReport(kind, id, `this ${kind}`);
         }}
       />
-      <MenuItem
-        icon={Ban}
-        label={`Block ${author.handle}`}
-        danger
-        onPress={() => {
-          close();
-          onBlock();
-        }}
-      />
+      {author.id ? (
+        <MenuItem
+          icon={Ban}
+          label={`Block ${author.handle}`}
+          danger
+          onPress={() => {
+            close();
+            onBlock();
+          }}
+        />
+      ) : null}
     </>
   );
 }

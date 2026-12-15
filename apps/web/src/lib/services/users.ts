@@ -2,7 +2,8 @@ import { prisma } from "@/lib/prisma";
 import type { Prisma } from "@/generated/prisma/client";
 import { displayName } from "@/lib/format";
 import { decodeCursor, encodeCursor } from "@/lib/pagination";
-import { findPostCards, visiblePostWhere } from "@/lib/queries/post-card";
+import { findPostCards, visibleCommentWhere, visiblePostWhere } from "@/lib/queries/post-card";
+import { ACCOUNT_BEING_DELETED } from "@aresocial/shared/validations/account-deletion";
 import { hasBlocked, isBlockedBy } from "@/lib/services/blocks";
 import { getUserPostsPage } from "@/lib/services/posts";
 import { fail, ok, type ServiceResult } from "@/lib/services/result";
@@ -56,6 +57,8 @@ export async function findProfileUser(username: string) {
       postKarma: true,
       commentKarma: true,
       createdAt: true,
+      // #144: waiting for deletion. The profile shows only a placeholder.
+      deletionScheduledAt: true,
     },
   });
 }
@@ -63,7 +66,8 @@ export async function findProfileUser(username: string) {
 export type ProfileUser = NonNullable<Awaited<ReturnType<typeof findProfileUser>>>;
 
 /** A comment on a profile: visible, not deleted, on a visible post. */
-const visibleCommentsOf = (userId: string) => ({ userId, isDeleted: false, post: visiblePostWhere });
+const visibleCommentsOf = (userId: string) =>
+  ({ userId, ...visibleCommentWhere, post: visiblePostWhere }) satisfies Prisma.CommentWhereInput;
 
 const profileCommentSelect = {
   id: true,
@@ -180,10 +184,15 @@ export async function getUserProfile(user: ProfileUser, viewerId: string | null)
  * `null` when there's no such account or its owner blocked the viewer (the
  * web says "This account isn't available"; the API answers 404).
  */
-async function visibleProfileUser(username: string, viewerId: string | null) {
+async function visibleProfileUser(
+  username: string,
+  viewerId: string | null
+): Promise<ServiceResult<ProfileUser>> {
   const user = await findProfileUser(username);
-  if (!user || (await isBlockedBy(viewerId, user.id))) return null;
-  return user;
+  if (!user || (await isBlockedBy(viewerId, user.id))) return fail("NOT_FOUND", PROFILE_NOT_FOUND);
+  // #144: same 404, with the message clients show as "being deleted".
+  if (user.deletionScheduledAt) return fail("NOT_FOUND", ACCOUNT_BEING_DELETED);
+  return ok("", user);
 }
 
 const PROFILE_NOT_FOUND = "This account doesn't exist or isn't available.";
@@ -193,8 +202,9 @@ export async function getProfileForApi(
   username: string,
   viewerId: string | null
 ): Promise<ServiceResult<UserProfileResponse>> {
-  const user = await visibleProfileUser(username, viewerId);
-  if (!user) return fail("NOT_FOUND", PROFILE_NOT_FOUND);
+  const found = await visibleProfileUser(username, viewerId);
+  if (!found.ok) return found;
+  const user = found.data;
   const { user: u, isOwnProfile, viewerHasBlocked, viewerJoinedIds, stats, communities, moderates } =
     await getProfileOverview(user, viewerId);
   const joined = new Set(viewerJoinedIds);
@@ -226,8 +236,9 @@ export async function getProfilePostsPage(
   viewerId: string | null,
   cursor?: string | null
 ): Promise<ServiceResult<Page<FeedPostData>>> {
-  const user = await visibleProfileUser(username, viewerId);
-  if (!user) return fail("NOT_FOUND", PROFILE_NOT_FOUND);
+  const found = await visibleProfileUser(username, viewerId);
+  if (!found.ok) return found;
+  const user = found.data;
   if (await hasBlocked(viewerId, user.id)) return ok("Posts loaded.", { items: [], nextCursor: null });
   return getUserPostsPage(user.id, viewerId, cursor);
 }
@@ -238,8 +249,9 @@ export async function getProfileCommentsPage(
   viewerId: string | null,
   rawCursor?: string | null
 ): Promise<ServiceResult<Page<ProfileComment>>> {
-  const user = await visibleProfileUser(username, viewerId);
-  if (!user) return fail("NOT_FOUND", PROFILE_NOT_FOUND);
+  const found = await visibleProfileUser(username, viewerId);
+  if (!found.ok) return found;
+  const user = found.data;
   if (await hasBlocked(viewerId, user.id)) return ok("Comments loaded.", { items: [], nextCursor: null });
 
   const scope = `user-comments:${user.id}`;

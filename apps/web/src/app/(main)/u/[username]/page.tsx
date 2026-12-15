@@ -7,6 +7,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { UserProfileClient } from "@/components/user-profile-client";
 import { isBlockedBy } from "@/lib/services/blocks";
 import { findProfileUser, getUserProfile } from "@/lib/services/users";
+import { ACCOUNT_BEING_DELETED } from "@aresocial/shared/validations/account-deletion";
 
 export const dynamic = "force-dynamic";
 
@@ -19,6 +20,7 @@ const findUser = cache(findProfileUser);
 export async function generateMetadata({ params }: { params: Params }): Promise<Metadata> {
   const user = await findUser((await params).username);
   if (!user?.username) return { title: "User not found" };
+  if (user.deletionScheduledAt) return { title: `u/${user.username}`, robots: { index: false } };
   const title = `u/${user.username}`;
   const description = user.name ? `${user.name} on AreSocial` : "On AreSocial";
   const images = user.image ? [{ url: user.image, alt: title }] : undefined;
@@ -38,6 +40,15 @@ export default async function UserProfilePage({ params }: { params: Params }) {
   // flushed boundaries" error), so keep the cheap existence check first.
   const user = await findUser(username);
   if (!user) notFound();
+
+  // Waiting for deletion (#144): a placeholder, nothing about them.
+  if (user.deletionScheduledAt) {
+    return (
+      <div className="mx-auto w-full max-w-[720px] px-3 py-10 md:px-6">
+        <EmptyState icon={<UserX />} title={ACCOUNT_BEING_DELETED} />
+      </div>
+    );
+  }
 
   const session = await auth();
   const viewerId = session?.user?.id ?? null;

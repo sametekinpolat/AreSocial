@@ -101,6 +101,8 @@ enum ModActionType {
   REOPEN_COMMUNITY
   DELETE_COMMUNITY
   TRANSFER_COMMUNITY_OWNERSHIP
+  /// A global moderator gave up the role (account deletion, #144).
+  GLOBAL_MODERATOR_STEP_DOWN
   RESOLVE_REPORT
   DISMISS_REPORT
 }
@@ -143,6 +145,11 @@ model User {
   commentKarma       Int                  @default(0)
   bannerImageUrl     String?
   createdAt          DateTime             @default(now())
+  /// Account deletion requested (#144): the final deletion runs after this
+  /// time. Null when no deletion is pending; cancelling clears it.
+  deletionScheduledAt    DateTime?
+  /// The user chose "Also remove my posts and comments" when requesting.
+  deletionRemovesContent Boolean   @default(false)
 
   // Auth.js Relations
   accounts Account[]
@@ -194,6 +201,7 @@ model User {
   mobileSessions      MobileSession[]
 
   @@index([searchText(ops: raw("gin_trgm_ops"))], type: Gin, map: "user_search_trgm_idx")
+  @@index([deletionScheduledAt], where: raw("\"deletionScheduledAt\" IS NOT NULL"))
 }
 
 model Account {
@@ -978,6 +986,8 @@ enum MobileSessionEnd {
   TOKEN_REUSE
   /// The password was reset or changed after this session started.
   PASSWORD_CHANGED
+  /// The account asked to be deleted (#144).
+  ACCOUNT_DELETION
 }
 
 /// A signed-in mobile device (#160). Lasts until it is ended (no expiry).

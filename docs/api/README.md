@@ -58,6 +58,7 @@ Every error looks like this:
 | `FORBIDDEN` | 403 | Signed in, but not allowed |
 | `EMAIL_NOT_VERIFIED` | 403 | Login: verify the email address first |
 | `ONBOARDING_REQUIRED` | 403 | Finish onboarding first |
+| `ACCOUNT_DELETION_PENDING` | 403 | The account is waiting for deletion (#144). Only `GET /me`, `DELETE /me/deletion` and signing out work; show the cancel screen |
 | `NOT_FOUND` | 404 | It doesn't exist, or you can't see it. A path that can't be valid (for example a post id that isn't a UUID) is also a 404 |
 | `CONFLICT` | 409 | It clashes with the current state |
 | `RATE_LIMITED` | 429 | Too many requests; wait and retry |
@@ -104,7 +105,7 @@ Paths are relative to `/api/v1`. Types are in `@aresocial/shared/api` unless not
 | `POST` | `/api/v1/auth/resend-verification` | none | body `email` | `MessageResponse` | Same answer whether or not the account exists or is verified. 1 per IP per 5 minutes |
 | `POST` | `/api/v1/auth/forgot-password` | none | body `email` | `MessageResponse` | Same answer whether or not the account exists. The emailed link opens the website for now |
 | `GET` | `/api/v1/auth/username-available` | none | `?username=` | `UsernameAvailability` | For live checks while typing; `invalid` carries the rule's message |
-| `GET` | `/api/v1/me` | required, before onboarding | — | `MeResponse` | Your profile basics, own email and `onboarding` |
+| `GET` | `/api/v1/me` | required, before onboarding, while deletion is pending | — | `MeResponse` | Your profile basics, own email, `onboarding`, and `deletion` (`{ scheduledAt, removesContent }` or `null`, #144) |
 | `GET` | `/api/v1/me/communities` | required | — | `JoinedCommunity[]` | Communities you joined, most recently joined first: the composer's picker |
 | `GET` | `/api/v1/me/saved/posts` | required | query `cursor` | `Page<FeedPostData>` | Your saved posts, newest saved first (#108). Private: only ever your own. Removed, deleted and blocked posts drop out |
 | `GET` | `/api/v1/me/saved/comments` | required | query `cursor` | `Page<SavedCommentItem>` | Your saved comments, newest saved first, with the post and who wrote them (#108). Same rules as saved posts |
@@ -113,6 +114,9 @@ Paths are relative to `/api/v1`. Types are in `@aresocial/shared/api` unless not
 | `POST` | `/api/v1/me/notifications/{id}/read` | required | — | 204 | Marks one read. Safe to retry; other people's ids change nothing |
 | `POST` | `/api/v1/me/notifications/read-all` | required | — | 204 | Marks all read |
 | `PUT` | `/api/v1/invites/{id}` | required | body `accept`: boolean (`InviteAnswerBodySchema`) | `InviteResponse` | Accept (join) or decline an invite sent to you. Accepting has the join rules (bans, closed communities). `CONFLICT` once answered, `FORBIDDEN` for someone else's. Join/leave rate limit |
+| `GET` | `/api/v1/me/deletion` | required | — | `DeletionPlanResponse` | What deleting the account would do (#144): owned communities and who gets them (longest-serving moderator, else longest-standing member, else it closes), the global moderator role. `isLastGlobalModerator` means the request will be refused |
+| `POST` | `/api/v1/me/deletion` | required | body `confirmUsername`, `password`, `removeContent` (`DeletionRequestSchema`) | `DeletionScheduledResponse` | Schedules deletion in 30 days, hands over communities, steps down from global moderator and **ends every session**, this one included. `FORBIDDEN` for accounts without a password (they delete on the website) and for the last global moderator. Wrong password: `INVALID`, with the sign-in rate limit |
+| `DELETE` | `/api/v1/me/deletion` | required, while deletion is pending | — | `MessageResponse` | Cancels a pending deletion. Ownership and the global moderator role are not given back |
 | `GET` | `/api/v1/me/blocks` | required | — | `BlockedUserItem[]` | People you blocked (#89), newest first. For the app's Blocked people list |
 | `PUT` | `/api/v1/me/blocks/{userId}` | required | body `blocked`: boolean (`BlockBodySchema`) | `BlockResponse` | Blocks or unblocks (#163). Sets rather than toggles, so a retry is safe. Shares the web's block rate limit. `INVALID` for yourself, 404 for no such user. They're never told |
 | `POST` | `/api/v1/me/onboarding` | required, before onboarding | body `email`, `username` (`OnboardingSchema`) | `VerificationSentResponse` | For accounts with no username yet. **Ends this session**: verify the new email, then log in again |
@@ -121,7 +125,7 @@ Paths are relative to `/api/v1`. Types are in `@aresocial/shared/api` unless not
 | `PATCH` | `/api/v1/me/profile` | required | body `name` (`ProfileSettingsSchema`; empty clears it) | `UpdateProfileResponse` | Your display name, like the web's profile settings. Avatar and banner uploads come with mobile media upload (#180) |
 | `GET` | `/api/v1/reports/options` | required | `?kind=post\|comment\|user&id=` (`ReportOptionsQuerySchema`) | `ReportOptionsResponse` | What the report form offers (#163): the community and its rules, or `null`. Site-wide categories come from `REPORT_CATEGORIES`. `INVALID` for your own content |
 | `POST` | `/api/v1/reports` | required | body `kind`, `id`, `category`, optional `ruleId`, `detail`, `note` (`ReportBodySchema`; checked with `ReportInputSchema`) | 201 `ReportResponse` | Reports a post, comment or user, like the web's form (#113). `duplicate: true` if your earlier report about it is still open. Has the web's report rate limit |
-| `GET` | `/api/v1/users/{username}` | optional | `username` | `UserProfileResponse` | Header, karma, stats, communities (with `viewerIsMember`) and moderated communities. 404 if there's no such account or they blocked you. `viewerHasBlocked` if you blocked them |
+| `GET` | `/api/v1/users/{username}` | optional | `username` | `UserProfileResponse` | Header, karma, stats, communities (with `viewerIsMember`) and moderated communities. 404 if there's no such account or they blocked you; 404 with the message `ACCOUNT_BEING_DELETED` (shared constant) while the account waits for deletion (#144), shown as "This account is being deleted". `viewerHasBlocked` if you blocked them |
 | `GET` | `/api/v1/users/{username}/posts` | optional | `?cursor=` | `Page<FeedPostData>` | Their visible posts, newest first. Empty if you blocked them; 404 as above |
 | `GET` | `/api/v1/users/{username}/comments` | optional | `?cursor=` | `Page<ProfileComment>` | Their comments on visible posts, newest first, without deleted ones. Empty if you blocked them; 404 as above |
 | `GET` | `/api/v1/feed` | optional | `?cursor=` | `Page<FeedPostData>` (`@aresocial/shared/posts`) | The home feed: every visible post, newest first |
@@ -151,6 +155,8 @@ Paths are relative to `/api/v1`. Types are in `@aresocial/shared/api` unless not
 | `POST` | `/api/v1/communities/{name}/events` | required | body `title`, optional `description`, `startTime`, `endTime` as ISO times (`CreateEventSchema`) | 201 `CreateEventResponse` | Moderators who can manage posts only (`FORBIDDEN` otherwise). Publishes a pinned announcement post and notifies the members |
 | `PUT` | `/api/v1/events/{id}/rsvp` | required | body `going`: boolean (`RsvpBodySchema`) | `RsvpResponse` | Sets rather than toggles; safe to retry. `CONFLICT` once the event has ended |
 | `GET` | `/api/v1/communities/{name}/posts` | optional | `?sort=new\|top\|controversial` (default `new`), `?cursor=` | `Page<FeedPostData>` | The community's posts |
+
+While an account waits for deletion (#144), every read shows its content without the author: posts and comments come with `authorHandle: "[deleted]"`, `authorUsername: null` and `authorId: ""` (offer no profile link and no Block). If the account chose to remove its content, its posts are gone (404 on a direct link) and its comments come as deleted ones (`isDeleted: true`, no body). The account is left out of user search and moderator lists, and can't be invited.
 
 ## Adding an endpoint
 

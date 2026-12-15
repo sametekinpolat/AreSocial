@@ -10,6 +10,7 @@ import { decodeCursor, encodeCursor, type Cursor } from "@/lib/pagination";
 import { fail, guard, invalid, isUniqueViolation, ok, type ServiceResult } from "@/lib/services/result";
 import { isBlockedBetween } from "@/lib/services/blocks";
 import { closedFail, isBannedFrom, isClosed, joinProblem } from "@/lib/services/community-access";
+import { listedUserWhere } from "@/lib/queries/account-visibility";
 
 // ─── Reads ────────────────────────────────────────────────────────────────────
 
@@ -186,7 +187,8 @@ export async function getCommunityOverview(name: string, viewerId: string | null
     viewerId ? isMember(viewerId, community.id) : Promise.resolve(false),
     viewerId ? getModerationContext(viewerId, community.id) : Promise.resolve(null),
     prisma.communityModerator.findMany({
-      where: { communityId: community.id },
+      // Moderators waiting for deletion (#144) aren't listed.
+      where: { communityId: community.id, user: listedUserWhere },
       include: { user: { select: { id: true, username: true, name: true, image: true } } },
     }),
   ]);
@@ -434,8 +436,9 @@ export async function sendInvite(
   if (!validated.success) return invalid(validated.error, "Invite could not be sent.");
   const { communityId, communityName, inviteeUsername } = validated.data;
 
-  const invitee = await prisma.user.findUnique({
-    where: { username: inviteeUsername },
+  // Accounts waiting for deletion (#144) can't be invited: "not found" too.
+  const invitee = await prisma.user.findFirst({
+    where: { username: inviteeUsername, ...listedUserWhere },
     select: { id: true },
   });
   if (!invitee) return fail("NOT_FOUND", "User not found.");

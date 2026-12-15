@@ -2,7 +2,8 @@ import { prisma } from "@/lib/prisma";
 import { NotificationType, Prisma } from "@/generated/prisma/client";
 import { CommentBodySchema } from "@aresocial/shared/validations/post";
 import { displayName } from "@/lib/format";
-import { NO_USER, visiblePostWhere } from "@/lib/queries/post-card";
+import { NO_USER, visibleCommentWhere, visiblePostWhere } from "@/lib/queries/post-card";
+import { DELETED_AUTHOR, authorState, authorStateSelect } from "@/lib/queries/account-visibility";
 import {
   COMMENT_PAGE_SIZE,
   REPLY_PAGE_SIZE,
@@ -46,7 +47,7 @@ const commentSelect = (viewer: string) =>
     createdAt: true,
     parentCommentId: true,
     userId: true,
-    user: { select: { id: true, username: true, name: true, postKarma: true, commentKarma: true } },
+    user: { select: { id: true, username: true, name: true, postKarma: true, commentKarma: true, ...authorStateSelect } },
     votes: { where: { userId: viewer }, select: { voteValue: true } },
     saves: { where: { userId: viewer }, select: { savedAt: true } },
   }) satisfies Prisma.CommentSelect;
@@ -84,9 +85,13 @@ function toCommentData(c: CommentRow, blocks: Awaited<ReturnType<typeof blocksOf
     parentCommentId: c.parentCommentId,
   };
   const unavailable = blocks.blockedBy.has(c.userId);
-  if (unavailable || c.isDeleted) {
+  // An account waiting for deletion (#144): removed comments show like
+  // deleted ones; kept ones lose their author's name, link and karma.
+  const author = authorState(c.user);
+  if (unavailable || c.isDeleted || author === "removed") {
     return {
       ...base,
+      isDeleted: true,
       body: null,
       upvotes: 0,
       downvotes: 0,
@@ -100,15 +105,16 @@ function toCommentData(c: CommentRow, blocks: Awaited<ReturnType<typeof blocksOf
       isUnavailable: unavailable,
     };
   }
+  const hidden = author === "hidden";
   return {
     ...base,
     body: c.body,
     upvotes: c.upvotes,
     downvotes: c.downvotes,
-    authorId: c.userId,
-    authorHandle: displayName(c.user, "deleted"),
-    authorUsername: c.user.username,
-    authorKarma: c.user.postKarma + c.user.commentKarma,
+    authorId: hidden ? "" : c.userId,
+    authorHandle: hidden ? DELETED_AUTHOR : displayName(c.user, "deleted"),
+    authorUsername: hidden ? null : c.user.username,
+    authorKarma: hidden ? 0 : c.user.postKarma + c.user.commentKarma,
     myVote: (c.votes[0]?.voteValue ?? null) as 1 | -1 | null,
     isSaved: c.saves.length > 0,
     isHidden: blocks.blocked.has(c.userId),
@@ -280,7 +286,7 @@ function findReachableComment(userId: string, commentId: string) {
   return prisma.comment.findFirst({
     where: {
       id: commentId,
-      isDeleted: false,
+      ...visibleCommentWhere,
       user: noBlockWith(userId),
       post: { ...visiblePostWhere, user: noBlockWith(userId) },
     },
