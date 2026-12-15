@@ -89,6 +89,36 @@ export const REPORT_CATEGORIES = {
     label: "Something illegal",
     description: "Selling drugs or weapons, fraud, or other illegal activity.",
   },
+  // Academic reasons (#145). Moderators cite the description as the rule
+  // until AreSocial's own rules are written (#114).
+  ACADEMIC_MISCONDUCT: {
+    label: "Cheating or academic misconduct",
+    description:
+      "Leaked exam questions or answers, sharing answers during an exam, or graded work shared to copy. Old exams shared for practice are fine.",
+    followUp: {
+      question: "What kind?",
+      options: [
+        { value: "LEAKED_EXAM", label: "Leaked exam" },
+        { value: "CHEATING_DURING_EXAM", label: "Cheating during an exam" },
+        { value: "WORK_TO_COPY", label: "Work shared to copy" },
+      ],
+    },
+  },
+  SELLING_ACADEMIC_WORK: {
+    label: "Selling assignments or theses",
+    description: "Offers to write or sell assignments, projects or theses for someone else.",
+  },
+  COPYRIGHT: {
+    label: "Copyright",
+    description: "Course materials, slides or textbooks shared without the owner's permission.",
+    followUp: {
+      question: "Whose work is it?",
+      options: [
+        { value: "ME", label: "Mine" },
+        { value: "SOMEONE_ELSE", label: "Someone else's" },
+      ],
+    },
+  },
   OTHER: {
     label: "Other",
     description: "Something else that breaks AreSocial's rules. Tell us what's wrong.",
@@ -105,7 +135,13 @@ export const REPORT_CATEGORY_KEYS = Object.keys(REPORT_CATEGORIES) as [ReportCat
  * Reports moderators hear about at once, one alert each, instead of in the
  * grouped "N reports waiting" alert (#146).
  */
-export const URGENT_REPORT_CATEGORIES: readonly ReportCategoryKey[] = ["VIOLENCE", "SELF_HARM", "SEXUAL_CONTENT"];
+export const URGENT_REPORT_CATEGORIES: readonly ReportCategoryKey[] = [
+  "VIOLENCE",
+  "SELF_HARM",
+  "SEXUAL_CONTENT",
+  // A leaked exam spreads within hours (#145).
+  "ACADEMIC_MISCONDUCT",
+];
 
 export const isUrgentReportCategory = (category: string | null | undefined): boolean =>
   !!category && (URGENT_REPORT_CATEGORIES as readonly string[]).includes(category);

@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { z } from "zod";
 import { ReportCategory } from "@/generated/prisma/enums";
-import { describeDetail, REPORT_CATEGORIES, REPORT_CATEGORY_KEYS } from "@aresocial/shared/reports/categories";
+import {
+  describeDetail,
+  isUrgentReportCategory,
+  REPORT_CATEGORIES,
+  REPORT_CATEGORY_KEYS,
+} from "@aresocial/shared/reports/categories";
 import { REPORT_LIMITS, ReportInputSchema } from "@aresocial/shared/validations/report";
 
 const UUID = "3f2504e0-4f89-41d3-9a0c-0305e82c3301";
@@ -37,6 +42,18 @@ describe("report categories", () => {
     expect(describeDetail("HARASSMENT", "UNKNOWN")).toBeNull();
     expect(describeDetail("HATE", null)).toBeNull();
   });
+
+  // #145: academic reasons are site-wide (they reach the global moderators,
+  // which every category but a community rule does), and only academic
+  // misconduct alerts moderators at once.
+  it("route the academic reasons", () => {
+    expect(REPORT_CATEGORY_KEYS).toEqual(expect.arrayContaining(["ACADEMIC_MISCONDUCT", "SELLING_ACADEMIC_WORK", "COPYRIGHT"]));
+    expect(isUrgentReportCategory("ACADEMIC_MISCONDUCT")).toBe(true);
+    expect(isUrgentReportCategory("SELLING_ACADEMIC_WORK")).toBe(false);
+    expect(isUrgentReportCategory("COPYRIGHT")).toBe(false);
+    expect(describeDetail("ACADEMIC_MISCONDUCT", "LEAKED_EXAM")).toBe("What kind? Leaked exam");
+    expect(describeDetail("COPYRIGHT", "ME")).toBe("Whose work is it? Mine");
+  });
 });
 
 describe("ReportInputSchema", () => {
@@ -46,6 +63,9 @@ describe("ReportInputSchema", () => {
     expect(firstIssue(ReportInputSchema, { category: "HARASSMENT", detail: "SOMEONE_ELSE" })).toBeNull();
     expect(firstIssue(ReportInputSchema, { category: "IMPERSONATION", detail: "ORGANIZATION" })).toBeNull();
     expect(firstIssue(ReportInputSchema, { category: "OTHER", note: "Selling exam answers" })).toBeNull();
+    expect(firstIssue(ReportInputSchema, { category: "ACADEMIC_MISCONDUCT", detail: "WORK_TO_COPY" })).toBeNull();
+    expect(firstIssue(ReportInputSchema, { category: "SELLING_ACADEMIC_WORK" })).toBeNull();
+    expect(firstIssue(ReportInputSchema, { category: "COPYRIGHT", detail: "SOMEONE_ELSE" })).toBeNull();
   });
 
   it("refuses missing rules, missing or unknown answers, and mixed-up fields", () => {
@@ -56,6 +76,8 @@ describe("ReportInputSchema", () => {
     expect(firstIssue(ReportInputSchema, { category: "HARASSMENT" })).toMatch(/^detail:/);
     expect(firstIssue(ReportInputSchema, { category: "HARASSMENT", detail: "ORGANIZATION" })).toMatch(/^detail:/);
     expect(firstIssue(ReportInputSchema, { category: "SPAM", detail: "ME" })).toMatch(/^detail:/);
+    expect(firstIssue(ReportInputSchema, { category: "ACADEMIC_MISCONDUCT" })).toMatch(/^detail:/);
+    expect(firstIssue(ReportInputSchema, { category: "COPYRIGHT", detail: "LEAKED_EXAM" })).toMatch(/^detail:/);
     expect(firstIssue(ReportInputSchema, { category: "OTHER" })).toMatch(/^note:/);
     expect(firstIssue(ReportInputSchema, { category: "OTHER", note: "   " })).toMatch(/^note:/);
     expect(firstIssue(ReportInputSchema, { category: "SPAM", note: "a".repeat(REPORT_LIMITS.noteMax + 1) })).toMatch(
