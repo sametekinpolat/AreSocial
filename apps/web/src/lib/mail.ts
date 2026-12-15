@@ -154,3 +154,26 @@ export const sendNewSignInEmail = async (
       `,
   });
 };
+
+/**
+ * A sign-in method was added to or removed from the account (#147): a
+ * connected provider, or a password. Links to Settings so an unexpected
+ * change can be undone.
+ */
+export const sendSignInMethodEmail = async (email: string, change: { change: "added" | "removed"; method: string }) => {
+  const link = `${APP_URL}/settings/account#sign-in-methods`;
+  const method = escapeHtml(change.method);
+  const verb = change.change === "added" ? "added to" : "removed from";
+  await deliver({
+    to: email,
+    subject: `${change.method} was ${verb} your account - AreSocial`,
+    link,
+    html: `
+        <h2>Your sign-in methods changed</h2>
+        <p><strong>${method}</strong> was just ${verb} your AreSocial account.</p>
+        <p>If this was you, there's nothing to do.</p>
+        <p>If it wasn't, review your sign-in methods and change your password:</p>
+        <p><a href="${link}">Open Settings → Account</a></p>
+      `,
+  });
+};

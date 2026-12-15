@@ -9,6 +9,7 @@ vi.mock("@/lib/mail", () => ({
   sendPasswordResetEmail: vi.fn(async () => {}),
   sendDataExportReadyEmail: vi.fn(async () => {}),
   sendNewSignInEmail: vi.fn(async () => {}),
+  sendSignInMethodEmail: vi.fn(async () => {}),
 }));
 
 let tables: string | null = null;

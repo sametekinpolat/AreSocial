@@ -13,11 +13,11 @@ import { OAuthButtons } from "@/components/auth/oauth-buttons";
 import { useFinishSignIn } from "@/hooks/use-finish-sign-in";
 import { loginAction } from "@/actions/auth";
 
-export function LoginForm({ callbackUrl }: { callbackUrl: string }) {
+export function LoginForm({ callbackUrl, initialError = null }: { callbackUrl: string; initialError?: string | null }) {
   const router = useRouter();
   const finish = useFinishSignIn();
   const [isPending, startTransition] = useTransition();
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(initialError);
 
   function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();

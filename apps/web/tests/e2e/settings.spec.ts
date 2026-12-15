@@ -58,4 +58,42 @@ test.describe("settings", () => {
     await expect(card.getByRole("button", { name: "Request a new copy" })).toBeDisabled();
     await expect(card).toContainText("You can ask for a new copy after");
   });
+
+  test("connects and disconnects GitHub, keeping a way to sign in (#147)", async ({ page }) => {
+    const userId = await idOf("User", "username", USERS.outsider.username);
+    await query(`DELETE FROM "Account" WHERE "userId" = $1`, [userId]);
+
+    // Connect starts GitHub's sign-in; the test stops the browser there.
+    await page.route("https://github.com/**", (route) => route.fulfill({ status: 200, body: "mock GitHub" }));
+    await page.goto("/settings/account");
+    const card = page.locator("#sign-in-methods");
+    await expect(card.getByText("Email & password")).toBeVisible();
+    const toGitHub = page.waitForRequest((r) => r.url().startsWith("https://github.com/login/oauth/authorize"));
+    await card.getByRole("button", { name: "Connect GitHub", exact: true }).click();
+    const authorize = new URL((await toGitHub).url());
+    expect(authorize.searchParams.get("client_id")).toBe("e2e-github-client-id");
+
+    // As if GitHub came back and Auth.js linked the account.
+    await query(
+      `INSERT INTO "Account" (id, "userId", type, provider, "providerAccountId") VALUES (gen_random_uuid(), $1, 'oauth', 'github', $2)`,
+      [userId, `e2e-${Date.now()}`]
+    );
+    await page.goto("/settings/account?connected=1");
+    await expect(card.getByText("Connected. You can now sign in with it too.")).toBeVisible();
+    await expect(card.getByRole("button", { name: "Connect GitHub", exact: true })).toHaveCount(0);
+
+    // A password is left, so GitHub can be disconnected (with a second tap).
+    await card.getByRole("button", { name: "Disconnect GitHub" }).click();
+    await card.getByRole("button", { name: "Tap again to disconnect GitHub" }).click();
+    await expect(toast(page, "GitHub disconnected.")).toBeVisible();
+    await expect(card.getByRole("button", { name: "Connect GitHub", exact: true })).toBeVisible();
+    expect(await query(`SELECT 1 FROM "Account" WHERE "userId" = $1`, [userId])).toHaveLength(0);
+  });
+
+  test("explains a GitHub account that belongs to someone else (#147)", async ({ page }) => {
+    // Where Auth.js sends a failed link.
+    await page.goto("/login?error=OAuthAccountNotLinked");
+    await expect(page).toHaveURL(/\/settings\/account\?signInError=OAuthAccountNotLinked#sign-in-methods$/);
+    await expect(page.getByText("already connected to a different AreSocial account")).toBeVisible();
+  });
 });

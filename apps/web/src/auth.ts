@@ -8,6 +8,7 @@ import { authConfig } from "@/auth.config";
 import { checkSessionToken } from "@/lib/services/session-version";
 import { verifyPasswordLogin } from "@/lib/services/login";
 import { LoginSchema } from "@aresocial/shared/validations/auth";
+import { onProviderLinked } from "@/lib/services/sign-in-methods";
 import { githubIPv4Fetch, githubUserinfoRequest } from "@/lib/github-fetch";
 
 /** Too many failed sign-ins for this account (#160). `code` reaches loginAction. */
@@ -57,6 +58,13 @@ export const { handlers, signIn, signOut, auth, unstable_update } = NextAuth({
       }
     })
   ],
+  events: {
+    // Connecting a provider in Settings (#147); also runs on OAuth sign-up,
+    // where onProviderLinked sends nothing.
+    async linkAccount({ user, account }) {
+      if (user.id) await onProviderLinked(user.id, account.provider).catch((error) => console.error("linkAccount:", error));
+    },
+  },
   callbacks: {
     ...authConfig.callbacks,
     async jwt(params) {

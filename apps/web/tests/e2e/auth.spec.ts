@@ -31,6 +31,11 @@ test.describe("authentication", () => {
     });
   }
 
+  test("explains a provider sign-in whose email already has an account (#147)", async ({ page }) => {
+    await page.goto("/login?error=OAuthAccountNotLinked");
+    await expect(page.getByText("An account with that email already exists.")).toBeVisible();
+  });
+
   test("rejects a wrong password", async ({ page }) => {
     await logIn(page, USERS.member.username, "not-the-right-password");
     await expect(page.getByText("Invalid credentials")).toBeVisible();
