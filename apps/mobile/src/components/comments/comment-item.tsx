@@ -6,9 +6,11 @@ import { handleLabel } from "@aresocial/shared/format";
 import { markdownToDoc } from "@aresocial/shared/rich-text/markdown";
 import { VoteControl } from "@/components/post/vote-control";
 import { DoubleTapUpvote } from "@/components/post/double-tap-upvote";
+import { SafetyMenuItems } from "@/components/safety/safety-menu-items";
 import { RichText } from "@/components/rich-text/rich-text";
 import { UserName } from "@/components/user/user-name";
 import { Avatar, Button, Chip, MenuItem, RelativeTime, Sheet, Text } from "@/components/ui";
+import { useBlockActions } from "@/hooks/use-blocks";
 import { useDeleteComment, useSaveComment, useSignedIn, useVoteComment } from "@/hooks/use-comments";
 import type { CommentRow } from "@/lib/comment-rows";
 import { cx } from "@/lib/cx";
@@ -128,6 +130,8 @@ function CommentBody({ comment, collapsible, ctx }: { comment: CommentData; coll
   const { vote, upvote, isPending: isVoting } = useVoteComment(ctx.postId, comment);
   const { toggle: toggleSave } = useSaveComment(ctx.postId, comment);
   const remove = useDeleteComment(ctx.postId);
+  const { confirmBlock } = useBlockActions();
+  const authorHandle = handleLabel(comment.authorHandle, comment.authorUsername);
   const signedIn = useSignedIn();
   const isOwn = !!ctx.viewerId && comment.authorId === ctx.viewerId;
 
@@ -183,6 +187,15 @@ function CommentBody({ comment, collapsible, ctx }: { comment: CommentData; coll
           {collapsible && <MenuItem icon={Minus} label="Collapse thread" onPress={fromMenu(() => ctx.onToggleCollapse(comment.id))} />}
           {isOwn && <MenuItem icon={PenLine} label="Edit" onPress={fromMenu(() => ctx.onEdit(comment))} />}
           {isOwn && <MenuItem icon={Trash2} label="Delete" danger onPress={fromMenu(confirmDelete)} />}
+          {!isOwn && !!ctx.viewerId && (
+            <SafetyMenuItems
+              kind="comment"
+              id={comment.id}
+              author={{ id: comment.authorId, handle: authorHandle }}
+              close={() => setMenuOpen(false)}
+              onBlock={() => confirmBlock(comment.authorId, authorHandle)}
+            />
+          )}
         </View>
       </Sheet>
     </View>

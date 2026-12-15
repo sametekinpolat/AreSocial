@@ -118,8 +118,17 @@ describe("editing a post", () => {
 });
 
 describe("post options", () => {
-  it("are only for the author", async () => {
-    await wrap(<PostOptions post={{ ...photoPost, authorId: "u-maya" }} />);
+  it("offer Edit and Delete only to the author", async () => {
+    await wrap(<PostOptions post={{ ...photoPost, authorId: "u-maya", authorUsername: "maya" }} />);
+    await fireEvent.press(button("Post options"));
+    expect(screen.queryByRole("button", { name: "Edit post" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Delete post" })).toBeNull();
+    expect(button("Report post")).toBeTruthy();
+  });
+
+  it("are hidden from guests", async () => {
+    mockSession.status = "signed-out";
+    await wrap(<PostOptions post={photoPost} />);
     expect(screen.queryByRole("button", { name: "Post options" })).toBeNull();
   });
 

@@ -26,7 +26,13 @@ import type {
   LinkPreviewState,
   UploadStatus,
   UploadTicket,
+  BlockResponse,
+  BlockedUserItem,
+  ReportOptionsResponse,
+  ReportResponse,
+  ReportTargetRef,
 } from "../api";
+import type { ReportInput } from "../validations/report";
 import type { PostPayload } from "../composer/draft";
 import type { MediaPurpose } from "../validations/media";
 import type { CommentData } from "../comments";
@@ -316,6 +322,13 @@ export function createApiClient(options: ApiClientOptions) {
         comments: (cursor?: string) =>
           request<Page<SavedCommentItem>>("/me/saved/comments", { query: { cursor }, auth: "required" }),
       },
+      /** People you blocked (#89), newest first. */
+      blocks: {
+        list: () => request<BlockedUserItem[]>("/me/blocks", { auth: "required" }),
+        /** Blocks (`true`) or unblocks (`false`) a user. Safe to retry. */
+        set: (userId: string, blocked: boolean) =>
+          request<BlockResponse>(`/me/blocks/${encodeURIComponent(userId)}`, { method: "PUT", body: { blocked }, auth: "required" }),
+      },
     },
     feed: (cursor?: string) => request<Page<FeedPostData>>("/feed", { query: { cursor } }),
     posts: {
@@ -387,6 +400,15 @@ export function createApiClient(options: ApiClientOptions) {
       /** Sets whether you're going. Safe to retry. */
       rsvp: (id: string, going: boolean) =>
         request<RsvpResponse>(`/events/${encodeURIComponent(id)}/rsvp`, { method: "PUT", body: { going }, auth: "required" }),
+    },
+    /** Reports (#113) on posts, comments and users. */
+    reports: {
+      /** What the form can offer: the community's rules, if any. */
+      options: (target: ReportTargetRef) =>
+        request<ReportOptionsResponse>("/reports/options", { query: { kind: target.kind, id: target.id }, auth: "required" }),
+      /** Files a report. Repeating one that is still open changes nothing (`duplicate`). */
+      create: (target: ReportTargetRef, input: ReportInput) =>
+        post<ReportResponse>("/reports", { kind: target.kind, id: target.id, ...input }, "required"),
     },
     /** Profiles (#163). */
     users: {
