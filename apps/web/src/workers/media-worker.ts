@@ -15,6 +15,7 @@ import {
   mediaQueue,
   redisConnection,
   type DataExportJob,
+  type EventNotifyJob,
   type LinkPreviewJob,
   type ProcessMediaJob,
 } from "@/lib/media/queue";
@@ -29,6 +30,7 @@ import {
   relocateMedia,
 } from "@/lib/services/media";
 import { buildDataExport, expireDataExports, failDataExport } from "@/lib/services/data-export";
+import { notifyEventMembers } from "@/lib/services/events";
 import { getMediaConfig } from "@/lib/media/config";
 import { isScannerEnabled } from "@/lib/media/clamav";
 import { prisma } from "@/lib/prisma";
@@ -68,6 +70,8 @@ const worker = new Worker(
         return buildDataExport((job.data as DataExportJob).exportId);
       case "data-export-expire":
         return expireDataExports();
+      case "event-notify":
+        return notifyEventMembers((job.data as EventNotifyJob).eventId);
       default:
         throw new UnrecoverableError(`Unknown media job: ${job.name}`);
     }
