@@ -1,4 +1,4 @@
-import { as, expect, test, toast } from "./fixtures";
+import { as, expect, test, toast, visible } from "./fixtures";
 import { USERS } from "./data";
 import { idOf, query } from "./db";
 
@@ -66,11 +66,16 @@ test.describe("settings", () => {
     // Connect starts GitHub's sign-in; the test stops the browser there.
     await page.route("https://github.com/**", (route) => route.fulfill({ status: 200, body: "mock GitHub" }));
     await page.goto("/settings/account");
-    const card = page.locator("#sign-in-methods");
+    // Right after a load, React can still hold a hidden copy of the streamed
+    // page (`<div hidden id="S:0">`) next to the shown one, so pick the shown card.
+    const card = visible(page.locator("#sign-in-methods"));
     await expect(card.getByText("Email & password")).toBeVisible();
-    const toGitHub = page.waitForRequest((r) => r.url().startsWith("https://github.com/login/oauth/authorize"));
     await card.getByRole("button", { name: "Connect GitHub", exact: true }).click();
-    const authorize = new URL((await toGitHub).url());
+    // Wait until the page itself is on GitHub, not only for a request to it:
+    // the action's redirect can be fetched before the browser navigates, and
+    // a navigation still on its way would cut off the page.goto below.
+    await page.waitForURL((url) => url.href.startsWith("https://github.com/login/oauth/authorize"));
+    const authorize = new URL(page.url());
     expect(authorize.searchParams.get("client_id")).toBe("e2e-github-client-id");
 
     // As if GitHub came back and Auth.js linked the account.
@@ -94,6 +99,6 @@ test.describe("settings", () => {
     // Where Auth.js sends a failed link.
     await page.goto("/login?error=OAuthAccountNotLinked");
     await expect(page).toHaveURL(/\/settings\/account\?signInError=OAuthAccountNotLinked#sign-in-methods$/);
-    await expect(page.getByText("already connected to a different AreSocial account")).toBeVisible();
+    await expect(visible(page.getByText("already connected to a different AreSocial account"))).toBeVisible();
   });
 });
