@@ -1,9 +1,10 @@
 import { useMemo, useState } from "react";
 import { Pressable, View } from "react-native";
 import { router } from "expo-router";
-import { AtSign, Bell, BellRing, CalendarDays, Check, CheckCheck, CloudOff, Mail, MessageCircle, UserPlus, type LucideIcon } from "lucide-react-native";
+import { AtSign, Bell, BellRing, CalendarDays, Check, CheckCheck, CloudOff, Flag, Mail, MessageCircle, ShieldAlert, UserPlus, type LucideIcon } from "lucide-react-native";
 import type { AppNotification } from "@aresocial/shared/api";
 import { handleLabel } from "@aresocial/shared/format";
+import { REPORT_CATEGORIES, type ReportCategoryKey } from "@aresocial/shared/reports/categories";
 import { markdownToDoc } from "@aresocial/shared/rich-text/markdown";
 import { RichText } from "@/components/rich-text/rich-text";
 import { Avatar, Button, Chip, EmptyState, InlineAlert, RelativeTime, SegmentedControl, Skeleton, Text, useToast } from "@/components/ui";
@@ -22,6 +23,8 @@ const KINDS: Record<Kind, { icon: LucideIcon; label: string }> = {
   COMMUNITY_INVITE: { icon: UserPlus, label: "Invite" },
   COMMUNITY_EVENT: { icon: CalendarDays, label: "Event" },
   DIRECT_MESSAGE: { icon: Mail, label: "Message" },
+  REPORTS: { icon: Flag, label: "Reports" },
+  URGENT_REPORT: { icon: ShieldAlert, label: "Urgent report" },
 };
 
 /** The sentence for a notification, in the web's words. */
@@ -39,10 +42,29 @@ export function notificationText(n: AppNotification) {
       return `New event in c/${n.communityName ?? "a community"}${title ? `: ${title}` : ""}`;
     case "DIRECT_MESSAGE":
       return `${actor} sent you a message`;
+    case "REPORTS": {
+      // #146: counted when the list loads; handled in Mod tools on the website.
+      const where = n.siteWide ? "site-wide" : `in c/${n.communityName ?? "a community"}`;
+      const count = n.reportCount ?? 0;
+      if (count === 0) return `No reports waiting ${where} anymore`;
+      return `${count} ${count === 1 ? "report" : "reports"} waiting ${where}`;
+    }
+    case "URGENT_REPORT": {
+      const where = n.siteWide ? "for the AreSocial team" : `in c/${n.communityName ?? "a community"}`;
+      const category = reportCategoryLabel(n.reportCategory);
+      return `Urgent report ${where}${category ? `: ${category}` : ""}`;
+    }
   }
 }
 
-/** Where tapping a notification goes: its post, or the community. */
+function reportCategoryLabel(category: string | null): string | null {
+  return category && category in REPORT_CATEGORIES ? REPORT_CATEGORIES[category as ReportCategoryKey].label : null;
+}
+
+/**
+ * Where tapping a notification goes: its post, or the community. Report
+ * alerts open the community; its reports are handled on the website.
+ */
 function open(n: AppNotification) {
   if (n.postId) return router.push({ pathname: "/posts/[id]", params: { id: n.postId } });
   const community = n.inviteCommunityName ?? n.communityName;

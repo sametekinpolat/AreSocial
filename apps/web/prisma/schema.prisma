@@ -71,6 +71,11 @@ enum NotificationType {
   DIRECT_MESSAGE
   COMMUNITY_INVITE
   COMMUNITY_EVENT
+  /// Reports waiting for a moderator (#146), one unread alert per community
+  /// (communityId), or site-wide for global moderators (communityId null).
+  REPORTS
+  /// One urgent report (#146): threats, self-harm, sexual content without consent.
+  URGENT_REPORT
 }
 
 enum PostStatus {
@@ -289,16 +294,17 @@ model Community {
   owner      User  @relation("CommunityOwner", fields: [ownerId], references: [id])
   linkedUser User? @relation("UserLinkedCommunity", fields: [linkedUserId], references: [id], onDelete: Cascade)
 
-  rules        CommunityRule[]
-  invites      CommunityInvite[]
-  members      CommunityMember[]
-  moderators   CommunityModerator[]
-  restrictions CommunityRestriction[]
-  modLogs      ModLog[]
-  flairs       PostFlair[]
-  posts        Post[]
-  reports      Report[]
-  events       Event[]
+  rules         CommunityRule[]
+  invites       CommunityInvite[]
+  members       CommunityMember[]
+  moderators    CommunityModerator[]
+  restrictions  CommunityRestriction[]
+  modLogs       ModLog[]
+  flairs        PostFlair[]
+  posts         Post[]
+  reports       Report[]
+  notifications Notification[]
+  events        Event[]
 
   @@index([searchText(ops: raw("gin_trgm_ops"))], type: Gin, map: "community_search_trgm_idx")
   // Directory orders (#207): newest and most members.
@@ -669,12 +675,13 @@ model Report {
   aboutModerator Boolean         @default(false)
   createdAt      DateTime        @default(now())
 
-  reporter     User           @relation("Reporter", fields: [reporterId], references: [id])
-  community    Community?     @relation(fields: [communityId], references: [id], onDelete: Cascade)
-  reportedUser User?          @relation("ReportedUser", fields: [reportedUserId], references: [id])
-  post         Post?          @relation(fields: [postId], references: [id])
-  comment      Comment?       @relation(fields: [commentId], references: [id])
-  rule         CommunityRule? @relation(fields: [ruleId], references: [id])
+  reporter      User           @relation("Reporter", fields: [reporterId], references: [id])
+  community     Community?     @relation(fields: [communityId], references: [id], onDelete: Cascade)
+  reportedUser  User?          @relation("ReportedUser", fields: [reportedUserId], references: [id])
+  post          Post?          @relation(fields: [postId], references: [id])
+  comment       Comment?       @relation(fields: [commentId], references: [id])
+  rule          CommunityRule? @relation(fields: [ruleId], references: [id])
+  notifications Notification[]
 
   @@index([status])
   @@index([communityId])
@@ -701,21 +708,28 @@ enum ReportCategory {
 // -----------------------------------------------------------------------------
 
 model Notification {
-  id        String           @id @default(uuid()) @db.Uuid
-  userId    String           @db.Uuid
-  actorId   String?          @db.Uuid
-  type      NotificationType
-  postId    String?          @db.Uuid
-  commentId String?          @db.Uuid
-  inviteId  String?          @db.Uuid
-  isRead    Boolean          @default(false)
-  createdAt DateTime         @default(now())
+  id          String           @id @default(uuid()) @db.Uuid
+  userId      String           @db.Uuid
+  actorId     String?          @db.Uuid
+  type        NotificationType
+  postId      String?          @db.Uuid
+  commentId   String?          @db.Uuid
+  inviteId    String?          @db.Uuid
+  /// REPORTS / URGENT_REPORT (#146): the community whose moderators are told;
+  /// null for the global moderators' site-wide alerts.
+  communityId String?          @db.Uuid
+  /// URGENT_REPORT: the report itself.
+  reportId    String?          @db.Uuid
+  isRead      Boolean          @default(false)
+  createdAt   DateTime         @default(now())
 
-  user    User             @relation("UserNotification", fields: [userId], references: [id], onDelete: Cascade)
-  actor   User?            @relation("NotificationActor", fields: [actorId], references: [id])
-  post    Post?            @relation(fields: [postId], references: [id], onDelete: Cascade)
-  comment Comment?         @relation(fields: [commentId], references: [id], onDelete: Cascade)
-  invite  CommunityInvite? @relation(fields: [inviteId], references: [id], onDelete: Cascade)
+  user      User             @relation("UserNotification", fields: [userId], references: [id], onDelete: Cascade)
+  actor     User?            @relation("NotificationActor", fields: [actorId], references: [id])
+  post      Post?            @relation(fields: [postId], references: [id], onDelete: Cascade)
+  comment   Comment?         @relation(fields: [commentId], references: [id], onDelete: Cascade)
+  invite    CommunityInvite? @relation(fields: [inviteId], references: [id], onDelete: Cascade)
+  community Community?       @relation(fields: [communityId], references: [id], onDelete: Cascade)
+  report    Report?          @relation(fields: [reportId], references: [id], onDelete: Cascade)
 
   // Unread badge on every page and the notifications list.
   @@index([userId, isRead, createdAt(sort: Desc)])
@@ -724,6 +738,8 @@ model Notification {
   @@index([postId])
   @@index([commentId])
   @@index([inviteId])
+  @@index([communityId])
+  @@index([reportId])
 }
 
 model Media {

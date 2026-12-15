@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { settleAlerts } from "@/lib/services/report-alerts";
 import {
   CommunityStatus,
   MediaStatus,
@@ -284,6 +285,7 @@ export async function reviewReport(
         details: { reportId },
       });
     });
+    await settleAlerts(communityId);
     return ok(resolve ? "Report resolved." : "Report dismissed.", { communityName: ctx.communityName });
   });
 }
@@ -415,6 +417,7 @@ export async function resolveReportWithAction(
     });
 
     requestMediaRelocation(hidden);
+    await settleAlerts(communityId);
     const message = !restricting
       ? "Report resolved."
       : isBan

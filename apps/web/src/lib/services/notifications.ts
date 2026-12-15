@@ -4,6 +4,7 @@ import { displayName } from "@/lib/format";
 import { DELETED_AUTHOR, authorState, authorStateSelect } from "@/lib/queries/account-visibility";
 import type { Prisma } from "@/generated/prisma/client";
 import { noBlockWith } from "@/lib/services/blocks";
+import { waitingReportCounts } from "@/lib/services/report-alerts";
 
 /** Longest reply / mention excerpt sent to the client. */
 const EXCERPT_MAX = 280;
@@ -11,7 +12,7 @@ const LIST_LIMIT = 50;
 
 export type SerializedNotification = {
   id: string;
-  type: "REPLY" | "MENTION" | "DIRECT_MESSAGE" | "COMMUNITY_INVITE" | "COMMUNITY_EVENT";
+  type: "REPLY" | "MENTION" | "DIRECT_MESSAGE" | "COMMUNITY_INVITE" | "COMMUNITY_EVENT" | "REPORTS" | "URGENT_REPORT";
   isRead: boolean;
   createdAt: string;
   actorHandle: string | null;
@@ -26,6 +27,12 @@ export type SerializedNotification = {
   inviteStatus: "PENDING" | "ACCEPTED" | "REJECTED" | null;
   /** Start of the reply / mention text, if any. */
   excerpt: string | null;
+  /** REPORTS (#146): reports still waiting for the viewer there, read now. */
+  reportCount: number | null;
+  /** URGENT_REPORT (#146): the report's category, e.g. "VIOLENCE". Never who reported. */
+  reportCategory: string | null;
+  /** REPORTS / URGENT_REPORT: false for a community's alerts, true for site-wide ones. */
+  siteWide: boolean;
   href: string | null;
 };
 
@@ -55,13 +62,18 @@ export async function listNotifications(userId: string): Promise<SerializedNotif
       post: { select: { id: true, title: true, community: { select: { name: true } } } },
       comment: { select: { id: true, body: true, isDeleted: true, user: { select: authorStateSelect } } },
       invite: { select: { id: true, status: true, community: { select: { name: true } } } },
+      community: { select: { name: true } },
+      report: { select: { category: true } },
     },
   });
+  const reportAlerts = notifications.filter((n) => n.type === "REPORTS").map((n) => n.communityId);
+  const waiting = reportAlerts.length ? await waitingReportCounts(userId, reportAlerts) : new Map<string | null, number>();
 
   return notifications.map((n) => {
     const postId = n.post?.id ?? null;
     const postTitle = n.post?.title ?? null;
-    const communityName = n.post?.community?.name ?? null;
+    const communityName = n.post?.community?.name ?? n.community?.name ?? null;
+    const isReportAlert = n.type === "REPORTS" || n.type === "URGENT_REPORT";
     const commentId = n.comment?.id ?? null;
     const inviteCommunityName = n.invite?.community?.name ?? null;
 
@@ -72,6 +84,8 @@ export async function listNotifications(userId: string): Promise<SerializedNotif
     } else if (inviteCommunityName) {
       href = `/communities/${inviteCommunityName}`;
     }
+    // Report alerts open the reports queue they're about.
+    if (isReportAlert) href = n.communityId ? `/communities/${communityName}/moderation` : "/moderation";
 
     return {
       id: n.id,
@@ -92,6 +106,9 @@ export async function listNotifications(userId: string): Promise<SerializedNotif
         n.comment && !n.comment.isDeleted && authorState(n.comment.user) !== "removed"
           ? n.comment.body.slice(0, EXCERPT_MAX)
           : null,
+      reportCount: n.type === "REPORTS" ? (waiting.get(n.communityId) ?? 0) : null,
+      reportCategory: n.report?.category ?? null,
+      siteWide: isReportAlert && !n.communityId,
       href,
     };
   });
