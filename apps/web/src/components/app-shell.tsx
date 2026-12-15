@@ -20,6 +20,7 @@ import {
 import { cn } from "@/lib/utils";
 import { loginHref } from "@/lib/auth-redirect";
 import { COMPOSE_FALLBACK_HREF, hasComposeListener, requestCompose } from "@/lib/compose";
+import { useUnreadNotifications } from "@/hooks/use-unread-notifications";
 import { Logo } from "@/components/brand/logo";
 import { Avatar } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -341,8 +342,9 @@ type AppShellProps = {
   children: React.ReactNode;
 };
 
-export function AppShell({ userCommunities, unreadNotifications = 0, children }: AppShellProps) {
+export function AppShell({ userCommunities, unreadNotifications: initialUnread = 0, children }: AppShellProps) {
   const { data: session, status } = useSession();
+  const unreadNotifications = useUnreadNotifications(initialUnread, status === "authenticated");
   const items = buildNavItems(unreadNotifications, session?.user?.username);
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   const [isSheetOpen, setIsSheetOpen] = useState(false);
