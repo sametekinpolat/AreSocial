@@ -2,7 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { postPath } from "@/lib/utils";
 import { displayName } from "@/lib/format";
 import { DELETED_AUTHOR, authorState, authorStateSelect } from "@/lib/queries/account-visibility";
-import type { Prisma } from "@/generated/prisma/client";
+import { NotificationType, type Prisma } from "@/generated/prisma/client";
 import { noBlockWith } from "@/lib/services/blocks";
 import { waitingReportCounts } from "@/lib/services/report-alerts";
 
@@ -139,4 +139,36 @@ export async function markNotificationRead(userId: string, id: string): Promise<
 
 export async function markAllNotificationsRead(userId: string): Promise<void> {
   await prisma.notification.updateMany({ where: { userId, isRead: false }, data: { isRead: true } });
+}
+
+/** How long notifications are kept: NOTIFICATION_RETENTION_DAYS, 90 by default. */
+export function notificationRetentionDays(): number {
+  const days = Number(process.env.NOTIFICATION_RETENTION_DAYS);
+  return Number.isFinite(days) && days > 0 ? days : 90;
+}
+
+const PRUNE_BATCH = 5_000;
+
+/**
+ * Deletes notifications older than the retention period (#62), read or
+ * not, in batches until none are left. Unread report alerts (#146) stay
+ * however old they are: they stand for reports still waiting, and
+ * `settleReportAlerts` marks them read once handled. Runs daily in the
+ * media worker.
+ */
+export async function pruneOldNotifications(now = new Date()): Promise<number> {
+  const cutoff = new Date(now.getTime() - notificationRetentionDays() * 24 * 60 * 60 * 1000);
+  const where: Prisma.NotificationWhereInput = {
+    createdAt: { lt: cutoff },
+    NOT: { isRead: false, type: { in: [NotificationType.REPORTS, NotificationType.URGENT_REPORT] } },
+  };
+  let pruned = 0;
+  for (;;) {
+    const batch = await prisma.notification.findMany({ where, select: { id: true }, take: PRUNE_BATCH });
+    if (!batch.length) break;
+    const { count } = await prisma.notification.deleteMany({ where: { id: { in: batch.map((n) => n.id) } } });
+    pruned += count;
+    if (batch.length < PRUNE_BATCH) break;
+  }
+  return pruned;
 }

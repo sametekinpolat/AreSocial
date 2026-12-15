@@ -32,6 +32,7 @@ import {
 } from "@/lib/services/media";
 import { buildDataExport, expireDataExports, failDataExport } from "@/lib/services/data-export";
 import { notifyEventMembers } from "@/lib/services/events";
+import { pruneOldNotifications } from "@/lib/services/notifications";
 import { finalizeDueAccountDeletions } from "@/lib/services/account-deletion-final";
 import { getMediaConfig } from "@/lib/media/config";
 import { isScannerEnabled } from "@/lib/media/clamav";
@@ -76,6 +77,8 @@ const worker = new Worker(
         return expireDataExports();
       case "account-deletion":
         return finalizeDueAccountDeletions();
+      case "notifications-prune":
+        return { pruned: await pruneOldNotifications() };
       case "event-notify":
         return notifyEventMembers((job.data as EventNotifyJob).eventId);
       default:
@@ -117,6 +120,8 @@ await mediaQueue().upsertJobScheduler("media-reconcile", { every: 24 * HOUR }, {
 await mediaQueue().upsertJobScheduler("data-export-expire", { every: HOUR }, { name: "data-export-expire" });
 // Deletes link previews no post has used for 30 days, with their images (#104).
 await mediaQueue().upsertJobScheduler("link-preview-prune", { every: 24 * HOUR }, { name: "link-preview-prune" });
+// Deletes notifications past NOTIFICATION_RETENTION_DAYS (#62).
+await mediaQueue().upsertJobScheduler("notifications-prune", { every: 24 * HOUR }, { name: "notifications-prune" });
 // Final deletion of accounts past their 30-day grace period (#144). An
 // account that fails is retried on the next run.
 await mediaQueue().upsertJobScheduler("account-deletion", { every: 24 * HOUR }, { name: "account-deletion" });

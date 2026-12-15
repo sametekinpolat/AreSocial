@@ -7,6 +7,7 @@ import {
   listNotifications,
   markAllNotificationsRead,
   markNotificationRead,
+  pruneOldNotifications,
 } from "@/lib/services/notifications";
 import { postPath } from "@/lib/utils";
 import { expectOk, makeComment, makeCommunity, makePost, makeUser } from "./factories";
@@ -73,5 +74,35 @@ describe("notifications", () => {
     await markAllNotificationsRead(author.id);
     expect(await countUnreadNotifications(author.id)).toBe(0);
     expect(await prisma.notification.count({ where: { isRead: true } })).toBe(2);
+  });
+
+  it("prunes notifications past the retention period, but keeps unread report alerts (#62)", async () => {
+    const user = await makeUser();
+    const community = await makeCommunity(user);
+    const DAY = 86_400_000;
+    const at = (days: number) => new Date(Date.now() - days * DAY);
+    const make = (type: "REPLY" | "REPORTS" | "URGENT_REPORT", days: number, isRead = false) =>
+      prisma.notification.create({
+        data: { userId: user.id, type, isRead, createdAt: at(days), ...(type === "REPLY" ? {} : { communityId: community.id }) },
+      });
+
+    const recent = await make("REPLY", 89);
+    await make("REPLY", 91);
+    await make("REPLY", 400, true);
+    const waiting = await make("REPORTS", 200);
+    const urgent = await make("URGENT_REPORT", 200);
+    await make("REPORTS", 200, true);
+
+    expect(await pruneOldNotifications()).toBe(3);
+    const left = await prisma.notification.findMany({ where: { userId: user.id }, select: { id: true } });
+    expect(left.map((n) => n.id).sort()).toEqual([recent.id, waiting.id, urgent.id].sort());
+
+    // The period comes from NOTIFICATION_RETENTION_DAYS.
+    process.env.NOTIFICATION_RETENTION_DAYS = "30";
+    try {
+      expect(await pruneOldNotifications()).toBe(1);
+    } finally {
+      delete process.env.NOTIFICATION_RETENTION_DAYS;
+    }
   });
 });
