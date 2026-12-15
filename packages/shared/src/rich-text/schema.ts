@@ -111,17 +111,18 @@ const children = (node: Obj): unknown[] => (Array.isArray(node.content) ? node.c
 /**
  * Validates untrusted editor JSON and returns a clean copy that contains only
  * allowed structure. Returns `null` for an empty document. Throws
- * `RichTextError` with a user-facing message when the input is unusable.
+ * `RichTextError` with a user-facing message when the input is unusable;
+ * `label` names the field in it ("Post content", "Comment").
  */
-export function sanitizeRichText(input: unknown): RichTextDoc | null {
+export function sanitizeRichText(input: unknown, label = "Post content"): RichTextDoc | null {
   if (input === null || input === undefined || input === "") return null;
-  if (!isObj(input) || input.type !== "doc") throw new RichTextError("Post content is not valid.");
+  if (!isObj(input) || input.type !== "doc") throw new RichTextError(`${label} is not valid.`);
 
   let nodeCount = 0;
   const count = (depth: number) => {
     nodeCount += 1;
-    if (nodeCount > RICH_TEXT_LIMITS.maxNodes) throw new RichTextError("Post content is too long.");
-    if (depth > RICH_TEXT_LIMITS.maxDepth) throw new RichTextError("Post content is nested too deeply.");
+    if (nodeCount > RICH_TEXT_LIMITS.maxNodes) throw new RichTextError(`${label} is too long.`);
+    if (depth > RICH_TEXT_LIMITS.maxDepth) throw new RichTextError(`${label} is nested too deeply.`);
   };
 
   function marks(raw: unknown, inCode: boolean): RichTextMark[] | undefined {

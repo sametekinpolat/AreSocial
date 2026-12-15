@@ -7,6 +7,7 @@ function comment(overrides: Partial<CommentData> = {}): CommentData {
   return {
     id: `c${seq}`,
     body: "text",
+    content: null,
     isPinned: false,
     isDeleted: false,
     removedByMod: false,

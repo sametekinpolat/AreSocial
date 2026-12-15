@@ -15,7 +15,7 @@ import { useComments, useMoreComments, useMoreReplies } from "@/hooks/use-commen
 import { usePost } from "@/hooks/use-posts";
 import { commentRows, rowKey, type CommentRow } from "@/lib/comment-rows";
 import { errorMessage, isApiError } from "@/lib/errors";
-import { useKeyboardHeight } from "@/lib/keyboard";
+import { KeyboardStickyView } from "react-native-keyboard-controller";
 import { siteUrl } from "@/lib/links";
 import { useSession } from "@/providers/session";
 import { useTheme } from "@/theme/theme-provider";
@@ -124,12 +124,6 @@ function PostWithComments({ post, refreshing, onRefresh }: { post: FeedPostData;
     list.current?.scrollToIndex({ index, viewPosition: 0.3, animated: true });
   }, [rows]);
 
-  // Lifts the bar above the keyboard, minus whatever the window already gave up for it.
-  const keyboard = useKeyboardHeight();
-  const [heights, setHeights] = useState({ full: 0, now: 0 });
-  const shrunk = Math.max(0, heights.full - heights.now);
-  const below = keyboard > 0 ? Math.max(0, keyboard - shrunk) : insets.bottom;
-
   const header = (
     <View className="gap-3 p-3">
       <Pressable
@@ -180,13 +174,7 @@ function PostWithComments({ post, refreshing, onRefresh }: { post: FeedPostData;
   );
 
   return (
-    <View
-      className="flex-1 bg-canvas"
-      onLayout={(e) => {
-        const now = e.nativeEvent.layout.height;
-        setHeights((h) => ({ full: keyboard > 0 ? h.full || now : Math.max(h.full, now), now }));
-      }}
-    >
+    <View className="flex-1 bg-canvas">
       <FlatList
         ref={list}
         data={rows}
@@ -228,15 +216,19 @@ function PostWithComments({ post, refreshing, onRefresh }: { post: FeedPostData;
           />
         }
       />
-      <View style={{ paddingBottom: below }} className="bg-surface">
-        <CommentBar
-          key={mode.kind === "reply" ? `reply:${mode.parent.id}` : mode.kind === "edit" ? `edit:${mode.comment.id}` : "new"}
-          postId={post.id}
-          mode={mode}
-          onCancel={() => setMode({ kind: "new" })}
-          onSent={sent}
-        />
-      </View>
+      {/* Rides on top of the keyboard like the composer's toolbar (#156), and
+          follows it as it's dragged away; at the bottom of the screen otherwise. */}
+      <KeyboardStickyView offset={{ closed: 0, opened: insets.bottom }}>
+        <View style={{ paddingBottom: insets.bottom }} className="bg-surface">
+          <CommentBar
+            key={mode.kind === "reply" ? `reply:${mode.parent.id}` : mode.kind === "edit" ? `edit:${mode.comment.id}` : "new"}
+            postId={post.id}
+            mode={mode}
+            onCancel={() => setMode({ kind: "new" })}
+            onSent={sent}
+          />
+        </View>
+      </KeyboardStickyView>
     </View>
   );
 }

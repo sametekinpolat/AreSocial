@@ -1,21 +1,26 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import dynamic from "next/dynamic";
 import { MessageCircle } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Textarea } from "@/components/ui/textarea";
-import { CharCount } from "@/components/ui/field";
 import { InlineAlert } from "@/components/ui/inline-alert";
 import { Avatar } from "@/components/ui/avatar";
 import { createCommentAction } from "@/actions/comments";
 import type { CommentData } from "@/lib/comments";
 import { toast } from "@/components/ui/toast";
-import { COMMENT_LIMITS } from "@aresocial/shared/validations/post";
+import type { RichTextDoc } from "@aresocial/shared/rich-text/schema";
 import { cn } from "@/lib/utils";
 
+/** The editor's code loads only when someone starts writing (#156). */
+export const CommentEditor = dynamic(() => import("@/components/comments/comment-editor"), {
+  ssr: false,
+  loading: () => <div className="h-[9.5rem] rounded-control bg-surface-2" />,
+});
+
 /**
- * Comment / reply box. Guests see a tappable placeholder that calls
- * `onGuestAction` instead. Replies show Cancel and close on success.
+ * Comment / reply box (#156): a compact rich-text editor. Guests see a
+ * tappable placeholder that calls `onGuestAction` instead. Replies show
+ * Cancel and close on success.
  */
 export function CommentComposer({
   postId,
@@ -39,12 +44,12 @@ export function CommentComposer({
   autoFocus?: boolean;
   className?: string;
 }) {
-  const [body, setBody] = useState("");
-  const [focused, setFocused] = useState(!!autoFocus);
+  const [open, setOpen] = useState(!!autoFocus);
+  // Remounts the editor empty after a comment is sent.
+  const [round, setRound] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
   const isReply = !!parentCommentId;
-  const max = COMMENT_LIMITS.bodyMax;
 
   if (!viewerHandle) {
     return (
@@ -62,80 +67,62 @@ export function CommentComposer({
     );
   }
 
-  function submit() {
-    const text = body.trim();
-    if (!text) return;
+  function submit(content: RichTextDoc) {
     setError(null);
     startTransition(async () => {
-      const result = await createCommentAction(postId, text, parentCommentId);
+      const result = await createCommentAction(postId, content, parentCommentId);
       if (result.error) {
         setError(result.error);
         return;
       }
       if (result.comment) onSent?.(result.comment);
-      setBody("");
-      setFocused(false);
+      setRound((r) => r + 1);
+      setOpen(false);
       toast.success(isReply ? "Reply posted" : "Comment posted");
       onDone?.();
     });
   }
 
-  const expanded = focused || body.length > 0 || isReply;
+  const placeholder = isReply ? "Write a reply…" : "Add a comment…";
 
   return (
-    <form
-      className={cn("flex gap-3", className)}
-      onSubmit={(e) => {
-        e.preventDefault();
-        submit();
-      }}
-    >
+    <div className={cn("flex gap-3", className)}>
       {!isReply && <Avatar name={viewerHandle} size="sm" className="mt-1 hidden sm:flex" />}
       <div className="min-w-0 flex-1 space-y-2">
-        <Textarea
-          value={body}
-          onChange={(e) => setBody(e.target.value)}
-          onFocus={() => setFocused(true)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) submit();
-            if (e.key === "Escape" && isReply) onDone?.();
-          }}
-          placeholder={isReply ? "Write a reply…" : "Add a comment…"}
-          aria-label={isReply ? "Reply" : "Comment"}
-          disabled={isPending}
-          autoFocus={autoFocus}
-          maxLength={max}
-          className={cn("transition-[min-height] duration-200", expanded ? "min-h-24" : "min-h-12")}
-        />
-        {error && <InlineAlert tone="danger">{error}</InlineAlert>}
-        {expanded && (
-          <div className="flex items-center gap-2">
-            <span className="hidden text-xs text-fg-subtle sm:inline">Markdown supported</span>
-            {body.length > max * 0.8 && <CharCount count={body.length} max={max} />}
-            <div className="ml-auto flex gap-2">
-              {(isReply || body.length > 0) && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  disabled={isPending}
-                  onClick={() => {
-                    setBody("");
-                    setFocused(false);
-                    setError(null);
-                    onDone?.();
-                  }}
-                >
-                  Cancel
-                </Button>
-              )}
-              <Button type="submit" size="sm" disabled={isPending || !body.trim()}>
-                {isPending ? "Posting…" : isReply ? "Reply" : "Comment"}
-              </Button>
-            </div>
-          </div>
+        {open || isReply ? (
+          <CommentEditor
+            key={round}
+            placeholder={placeholder}
+            label={isReply ? "Reply" : "Comment"}
+            submitLabel={isReply ? "Reply" : "Comment"}
+            pendingLabel="Posting…"
+            pending={isPending}
+            onSubmit={submit}
+            onCancel={() => {
+              setOpen(false);
+              setError(null);
+              onDone?.();
+            }}
+          />
+        ) : (
+          // Looks like the box; the editor (and its code) loads on the first click or focus.
+          <EditorPlaceholder label={placeholder} onOpen={() => setOpen(true)} />
         )}
+        {error && <InlineAlert tone="danger">{error}</InlineAlert>}
       </div>
-    </form>
+    </div>
+  );
+}
+
+function EditorPlaceholder({ label, onOpen }: { label: string; onOpen: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      onFocus={onOpen}
+      className="flex h-12 w-full items-center rounded-control bg-surface-2 px-4 text-left text-base text-fg-subtle transition-colors hover:bg-surface-3"
+    >
+      {label}
+    </button>
   );
 }

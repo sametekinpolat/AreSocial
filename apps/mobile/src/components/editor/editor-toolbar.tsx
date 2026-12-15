@@ -35,13 +35,17 @@ import type { RichTextEditorController } from "./use-rich-text-editor";
  * text, natively and at once. Headings and code blocks take no other
  * formatting. Superscript and tables aren't offered in the app; posts that
  * have them still show them. The media group belongs to the composer.
+ * Comments (#156) leave out Heading (`headings={false}`).
  */
 export function EditorToolbar({
   editor,
   disabled = false,
   leading,
+  headings = true,
 }: {
   editor: RichTextEditorController;
+  /** Offer Heading; comments have none (#156). */
+  headings?: boolean;
   /** Turns the formatting tools off, e.g. while the title has focus. */
   disabled?: boolean;
   /** Tools before the formatting ones: the composer's media group. */
@@ -86,7 +90,7 @@ export function EditorToolbar({
           disabled={noMarks || !!s?.strikeThrough.isBlocking}
           onPress={run((i) => i.toggleStrikeThrough())}
         />
-        <ToolButton label="Heading" icon={Heading} active={heading} disabled={off} onPress={run((i) => i.toggleH2())} />
+        {headings && <ToolButton label="Heading" icon={Heading} active={heading} disabled={off} onPress={run((i) => i.toggleH2())} />}
         <Separator />
         <ToolButton label="Link" icon={LinkIcon} active={!!s?.link.isActive} disabled={noMarks || !!s?.link.isBlocking} onPress={() => setLinkOpen(true)} />
         <ToolButton label="Bullet list" icon={List} active={!!s?.unorderedList.isActive} disabled={off} onPress={run((i) => i.toggleUnorderedList())} />

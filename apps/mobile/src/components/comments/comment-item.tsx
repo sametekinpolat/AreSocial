@@ -3,7 +3,7 @@ import { Alert, Pressable, Share, View } from "react-native";
 import { Bookmark, BookmarkCheck, EyeOff, Minus, MoreHorizontal, PenLine, Pin, Plus, Reply, Share2, Trash2 } from "lucide-react-native";
 import type { CommentData } from "@aresocial/shared/comments";
 import { handleLabel } from "@aresocial/shared/format";
-import { markdownToDoc } from "@aresocial/shared/rich-text/markdown";
+import { commentDoc } from "@aresocial/shared/rich-text/comment";
 import { VoteControl } from "@/components/post/vote-control";
 import { DoubleTapUpvote } from "@/components/post/double-tap-upvote";
 import { SafetyMenuItems } from "@/components/safety/safety-menu-items";
@@ -171,7 +171,8 @@ function Comment({ row, ctx }: { row: CommentRow; ctx: CommentThreadContext }) {
 function CommentBody({ comment, collapsible, ctx }: { comment: CommentData; collapsible: boolean; ctx: CommentThreadContext }) {
   const { colors } = useTheme();
   const [menuOpen, setMenuOpen] = useState(false);
-  const doc = useMemo(() => markdownToDoc(comment.body ?? ""), [comment.body]);
+  // The comment's document, or the Markdown of comments from before the editor (#156).
+  const doc = useMemo(() => commentDoc(comment), [comment]);
   const { vote, upvote, isPending: isVoting } = useVoteComment(ctx.postId, comment);
   const { toggle: toggleSave } = useSaveComment(ctx.postId, comment);
   const remove = useDeleteComment(ctx.postId);

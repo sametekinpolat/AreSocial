@@ -1,9 +1,10 @@
 import { Alert } from "react-native";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import type { QueryClient } from "@tanstack/react-query";
 import { router } from "expo-router";
 import { ApiRequestError } from "@aresocial/shared/client";
 import type { CommentData, CommentList } from "@aresocial/shared/comments";
+import type { RichTextDoc } from "@aresocial/shared/rich-text/schema";
 import PostScreen from "@/app/(app)/posts/[id]";
 import { commentKeys } from "@/hooks/use-comments";
 import { postKeys } from "@/hooks/use-posts";
@@ -28,6 +29,17 @@ jest.mock("@/providers/session", () => ({ useSession: jest.fn() }));
 
 const ME = "u-me";
 const post = makePost({ id: "p1", authorId: "u-op", commentCount: 3 });
+const text = (t: string, marks?: { type: string }[]) => (marks ? { type: "text", text: t, marks } : { type: "text", text: t });
+const p = (...content: object[]) => ({ type: "paragraph", content });
+const doc = (...content: object[]) => ({ type: "doc", content }) as RichTextDoc;
+
+/** The comment field (a native rich-text input): the user types, then the bar reads it on Send. */
+async function typeInto(label: string, html: string) {
+  const field = screen.getByLabelText(label);
+  (field.props.editorApi as { html?: string }).html = html;
+  await act(async () => field.props.onChangeText({ nativeEvent: { value: "" } }));
+}
+
 const thread: CommentData[] = [
   makeComment({ id: "a", authorId: "u-op", authorHandle: "host", body: "**Welcome** everyone" }),
   makeComment({ id: "b", parentCommentId: "a", authorId: ME, authorHandle: "me", body: "Thanks!" }),
@@ -88,10 +100,13 @@ describe("post comments", () => {
     await renderPost();
     await fireEvent.press(await screen.findByRole("button", { name: "Reply to u/host" }));
     expect(screen.getByText("Replying to u/host")).toBeOnTheScreen();
-    await fireEvent.changeText(screen.getByLabelText("Reply"), "  Glad to be here ");
+    await typeInto("Reply", "<html>\n<p>Glad to be <b>here</b></p>\n</html>");
     await fireEvent.press(screen.getByRole("button", { name: "Send comment" }));
 
-    expect(api.posts.comment).toHaveBeenCalledWith("p1", { body: "Glad to be here", parentCommentId: "a" });
+    expect(api.posts.comment).toHaveBeenCalledWith("p1", {
+      content: doc(p(text("Glad to be "), text("here", [{ type: "bold" }]))),
+      parentCommentId: "a",
+    });
     expect(await screen.findByText("Glad to be here")).toBeOnTheScreen();
     expect(screen.queryByText("Replying to u/host")).toBeNull();
     expect(commentCount()).toBe(4);
@@ -100,23 +115,26 @@ describe("post comments", () => {
   it("shows why a comment was refused, in the bar", async () => {
     jest.mocked(api.posts.comment).mockRejectedValue(new ApiRequestError("FORBIDDEN", "You are muted in this community and cannot comment.", 403));
     await renderPost();
-    await fireEvent.changeText(await screen.findByLabelText("Comment"), "Hello");
+    await screen.findByLabelText("Comment");
+    await typeInto("Comment", "<html>\n<p>Hello</p>\n</html>");
     await fireEvent.press(screen.getByRole("button", { name: "Send comment" }));
     expect(await screen.findByText("You are muted in this community and cannot comment.")).toBeOnTheScreen();
-    expect(screen.getByLabelText("Comment")).toHaveDisplayValue("Hello");
+    // What was written stays in the field.
+    expect(screen.getByLabelText("Comment").props.editorApi.html).toContain("Hello");
   });
 
   it("edits your own comment from its menu", async () => {
-    jest.mocked(api.comments.edit).mockResolvedValue({ ...thread[1], body: "Thanks a lot!" });
+    jest.mocked(api.comments.edit).mockResolvedValue({ ...thread[1], body: "Thanks a lot!", content: doc(p(text("Thanks a lot!"))) });
     await renderPost();
     await screen.findByText("Thanks!");
     await fireEvent.press(screen.getAllByRole("button", { name: "More actions" })[1]);
     await fireEvent.press(screen.getByRole("button", { name: "Edit" }));
     expect(screen.getByText("Editing comment")).toBeOnTheScreen();
-    expect(screen.getByLabelText("Edit comment")).toHaveDisplayValue("Thanks!");
-    await fireEvent.changeText(screen.getByLabelText("Edit comment"), "Thanks a lot!");
+    // The older Markdown comment opens converted in the editor (#156).
+    expect(screen.getByLabelText("Edit comment").props.defaultValue).toContain("Thanks!");
+    await typeInto("Edit comment", "<html>\n<p>Thanks a lot!</p>\n</html>");
     await fireEvent.press(screen.getByRole("button", { name: "Save changes" }));
-    expect(api.comments.edit).toHaveBeenCalledWith("b", "Thanks a lot!");
+    expect(api.comments.edit).toHaveBeenCalledWith("b", doc(p(text("Thanks a lot!"))));
     expect(await screen.findByText("Thanks a lot!")).toBeOnTheScreen();
   });
 

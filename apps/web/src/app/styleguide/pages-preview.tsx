@@ -122,6 +122,7 @@ export function PostPreview({ post }: { post: PostCardData }) {
   ): CommentData => ({
     id,
     body,
+    content: null,
     isPinned: false,
     isDeleted: false,
     removedByMod: false,

@@ -4,11 +4,11 @@ import { apiFail, apiOk, type ApiResult } from "@/lib/api/respond";
 import { withApi } from "@/lib/api/with-api";
 import { deleteComment, editComment, getComment } from "@/lib/services/comments";
 
-/** Edits your own comment (#178). Body: `body`. Keeps the old text in the edit history. */
+/** Edits your own comment (#178). Body: `content` (#156) or Markdown `body`. Keeps the old version in the edit history. */
 export const PATCH = withApi(
   { auth: "required", limit: "comment", params: CommentParamsSchema, body: EditCommentBodySchema },
   async ({ viewerId, params, body }): Promise<ApiResult<CommentData>> => {
-    const result = await editComment(viewerId, params.id, body.body);
+    const result = await editComment(viewerId, params.id, body);
     if (!result.ok) return result;
     const comment = await getComment(params.id, viewerId);
     return comment ? apiOk(comment) : apiFail("INTERNAL", "Something went wrong.");

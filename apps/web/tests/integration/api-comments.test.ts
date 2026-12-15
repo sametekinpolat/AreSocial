@@ -101,12 +101,24 @@ describe("POST /api/v1/posts/{id}/comments", () => {
     expect(reply.parentCommentId).toBe(top.id);
     expect(await prisma.notification.count({ where: { userId: author.id, type: "REPLY" } })).toBe(1);
     expect(await prisma.notification.count({ where: { userId: viewer.id, type: "REPLY", commentId: reply.id } })).toBe(1);
+    // The app sends the comment editor's document (#156).
+    const content = { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Rich", marks: [{ type: "italic" }] }] }] };
+    const rich = await json<CommentData>(await create(post.id, { content }, token), 201);
+    expect(rich).toMatchObject({ body: "Rich", content });
   });
 
   it("answers 401 to guests and 400 for empty, too long or malformed input", async () => {
     const { post, token } = await setup();
     expect(await errorCode(await create(post.id, { body: "Hi" }), 401)).toBe("UNAUTHORIZED");
-    for (const body of [{ body: "   " }, { body: "x".repeat(COMMENT_LIMITS.bodyMax + 1) }, { body: 42 }, { body: "Hi", parentCommentId: "nope" }]) {
+    const longDoc = { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "x".repeat(COMMENT_LIMITS.bodyMax + 1) }] }] };
+    for (const body of [
+      { body: "   " },
+      { body: "x".repeat(COMMENT_LIMITS.bodyMax + 1) },
+      { content: longDoc },
+      { content: { type: "nope" } },
+      { body: 42 },
+      { body: "Hi", parentCommentId: "nope" },
+    ]) {
       expect(await errorCode(await create(post.id, body, token), 400)).toBe("INVALID");
     }
   });

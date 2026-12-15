@@ -27,6 +27,8 @@ export function useRichTextEditor(initial?: RichTextDoc | null) {
   const latest = useRef<Record<string, string>>({});
   const inputs = useRef(new Map<string, RefObject<EnrichedTextInputInstance | null>>());
   const [focused, setFocused] = useState<string | null>(null);
+  // Typed since the last read: `read` is a pause behind until the next one.
+  const [typing, setTyping] = useState(false);
   const [styles, setStyles] = useState<OnChangeStateEvent | null>(null);
   const selection = useRef<OnChangeSelectionEvent>({ start: 0, end: 0, text: "" });
   const link = useRef<OnLinkDetected | null>(null);
@@ -47,6 +49,7 @@ export function useRichTextEditor(initial?: RichTextDoc | null) {
     dirty.current.clear();
     const fetched = await Promise.all(keys.map(async (k) => [k, await inputs.current.get(k)?.current?.getHTML()] as const));
     const changed = Object.fromEntries(fetched.filter((e): e is readonly [string, string] => typeof e[1] === "string"));
+    setTyping(false);
     if (Object.keys(changed).length) {
       latest.current = { ...latest.current, ...changed };
       setHtml(latest.current);
@@ -58,6 +61,8 @@ export function useRichTextEditor(initial?: RichTextDoc | null) {
     generation,
     pieces,
     read,
+    /** Something was typed that `read` doesn't include yet (`flush()` gets it). */
+    typing,
     focused,
     styles,
     /** Wires one text part's native input to the editor. */
@@ -65,6 +70,7 @@ export function useRichTextEditor(initial?: RichTextDoc | null) {
       ref: refFor(inputs.current, key),
       onChangeText: () => {
         dirty.current.add(key);
+        setTyping(true);
         clearTimer(timer);
         timer.current = setTimeout(() => void collect(), READ_DELAY_MS);
       },
@@ -105,6 +111,7 @@ export function useRichTextEditor(initial?: RichTextDoc | null) {
       setPieces(keyed(splitForEditor(doc), next));
       setFocused(null);
       setStyles(null);
+      setTyping(false);
     },
   };
 }

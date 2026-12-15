@@ -20,7 +20,6 @@ import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { InlineAlert } from "@/components/ui/inline-alert";
 import { RelativeTime } from "@/components/ui/relative-time";
-import { Textarea } from "@/components/ui/textarea";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -28,10 +27,10 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { MarkdownContent } from "@/components/markdown-content";
+import { RichTextContent } from "@/components/rich-text/rich-text-content";
 import { VoteControl, useOptimisticVote } from "@/components/post/vote-control";
 import { DoubleTapText } from "@/components/post/double-tap-upvote";
-import { CommentComposer } from "@/components/comments/comment-composer";
+import { CommentComposer, CommentEditor } from "@/components/comments/comment-composer";
 import { useConfirm } from "@/hooks/use-confirm";
 import { useShare } from "@/hooks/use-share";
 import { toast } from "@/components/ui/toast";
@@ -43,7 +42,7 @@ import {
   voteCommentAction,
 } from "@/actions/comments";
 import type { CommentData, CommentNode } from "@/lib/comments";
-import { COMMENT_LIMITS } from "@aresocial/shared/validations/post";
+import { commentDoc } from "@aresocial/shared/rich-text/comment";
 import { ReportSheet } from "@/components/reports/report-sheet";
 import { formatCount, handleLabel } from "@/lib/format";
 import { UserBadge } from "@/components/ui/user-badge";
@@ -235,8 +234,8 @@ function CommentBody({ node, onCollapse }: { node: CommentNode; onCollapse?: () 
   const isOwn = viewerId === node.authorId;
   const [mode, setMode] = useState<"idle" | "reply" | "edit">("idle");
   const [isReporting, setIsReporting] = useState(false);
-  const [body, setBody] = useState(node.body ?? "");
-  const [draft, setDraft] = useState(body);
+  // Older comments are Markdown; they open converted in the editor (#156).
+  const [doc, setDoc] = useState(() => commentDoc(node));
   const [isSaved, setIsSaved] = useState(node.isSaved);
   const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
@@ -280,42 +279,30 @@ function CommentBody({ node, onCollapse }: { node: CommentNode; onCollapse?: () 
     // Container: narrow (deeply nested) comments compact their action row.
     <div className="@container">
       {mode === "edit" ? (
-        <form
-          className="mt-2 space-y-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            const text = draft.trim();
-            run(
-              () => editCommentAction(node.id, text),
-              () => {
-                setBody(text);
-                setMode("idle");
-              }
-            );
-          }}
-        >
-          <Textarea
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            autoFocus
-            aria-label="Edit comment"
-            disabled={isPending}
-            maxLength={COMMENT_LIMITS.bodyMax}
-            className="min-h-24"
+        <div className="mt-2">
+          <CommentEditor
+            initial={doc}
+            placeholder="Edit your comment…"
+            label="Edit comment"
+            submitLabel="Save"
+            pendingLabel="Saving…"
+            pending={isPending}
+            onSubmit={(content) =>
+              run(
+                () => editCommentAction(node.id, content),
+                () => {
+                  setDoc(content);
+                  setMode("idle");
+                }
+              )
+            }
+            onCancel={() => setMode("idle")}
           />
-          <div className="flex justify-end gap-2">
-            <Button type="button" variant="ghost" size="sm" disabled={isPending} onClick={() => setMode("idle")}>
-              Cancel
-            </Button>
-            <Button type="submit" size="sm" disabled={isPending || !draft.trim()}>
-              {isPending ? "Saving…" : "Save"}
-            </Button>
-          </div>
-        </form>
+        </div>
       ) : (
         // Double-tap with a finger to upvote (#109); a mouse double-click still selects.
         <DoubleTapText onUpvote={() => (!viewerId ? onGuestAction() : myVote !== 1 && vote(1))}>
-          <MarkdownContent content={body} className="mt-0.5 text-[15px] text-fg" />
+          <RichTextContent doc={doc} className="mt-0.5 text-[15px] text-fg" />
         </DoubleTapText>
       )}
 
@@ -378,7 +365,6 @@ function CommentBody({ node, onCollapse }: { node: CommentNode; onCollapse?: () 
                   <DropdownMenuSeparator />
                   <DropdownMenuItem
                     onSelect={() => {
-                      setDraft(body);
                       setError(null);
                       setMode("edit");
                     }}

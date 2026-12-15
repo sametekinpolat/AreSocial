@@ -9,11 +9,15 @@
  */
 
 import type { BadgeDisplay } from "./badges";
+import type { RichTextDoc } from "./rich-text/schema";
 
 /** Comment as the post page receives it from the server. */
 export type CommentData = {
   id: string;
+  /** Plain text; Markdown for comments from before the editor (#156). Render `commentDoc` instead. */
   body: string | null;
+  /** The comment's document (#156); `null` for older comments and for ones not shown. */
+  content: RichTextDoc | null;
   isPinned: boolean;
   isDeleted: boolean;
   removedByMod: boolean;

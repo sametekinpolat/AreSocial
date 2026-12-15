@@ -43,6 +43,7 @@ import type { PostPayload } from "../composer/draft";
 import type { MediaPurpose } from "../validations/media";
 import type { CommentData, CommentReplies, CommentSort, CommentsPage } from "../comments";
 import type { FeedPostData } from "../posts";
+import type { RichTextDoc } from "../rich-text/schema";
 import type { CommunityDirectorySort, CommunityPostSort } from "../validations/api";
 
 /**
@@ -380,15 +381,16 @@ export function createApiClient(options: ApiClientOptions) {
       comments: (id: string, sort: CommentSort, cursor?: string) =>
         request<CommentsPage>(`/posts/${encodeURIComponent(id)}/comments`, { query: { sort, cursor } }),
       /** Adds a comment, or a reply with `parentCommentId`. */
-      comment: (id: string, input: { body: string; parentCommentId?: string }) =>
+      /** Adds a comment or reply (#156): the comment editor's document. */
+      comment: (id: string, input: { content: RichTextDoc; parentCommentId?: string }) =>
         post<CommentData>(`/posts/${encodeURIComponent(id)}/comments`, input, "required"),
     },
     comments: {
       /** More replies to a comment, oldest first, after the reply `after` (#205). */
       replies: (id: string, after?: string) =>
         request<CommentReplies>(`/comments/${encodeURIComponent(id)}/replies`, { query: { after } }),
-      edit: (id: string, body: string) =>
-        request<CommentData>(`/comments/${encodeURIComponent(id)}`, { method: "PATCH", body: { body }, auth: "required" }),
+      edit: (id: string, content: RichTextDoc) =>
+        request<CommentData>(`/comments/${encodeURIComponent(id)}`, { method: "PATCH", body: { content }, auth: "required" }),
       delete: (id: string) => request<void>(`/comments/${encodeURIComponent(id)}`, { method: "DELETE", auth: "required" }),
       /** Sets your vote: 1, -1 or 0 for none. Safe to retry. */
       vote: (id: string, value: 1 | -1 | 0) =>

@@ -2,6 +2,8 @@ import { z } from "zod";
 import { RichTextError, sanitizeRichText, type RichTextDoc } from "../rich-text/schema";
 import { autolinkDoc } from "../rich-text/autolink";
 import { fromPlainText, toPlainText } from "../rich-text/plain-text";
+import { markdownToDoc } from "../rich-text/markdown";
+import { toCommentDoc } from "../rich-text/comment";
 import { PostMediaInputSchema, type PostMediaInput } from "./media";
 
 /** Shared with composers and edit forms so UI limits never drift from validation. */
@@ -19,7 +21,8 @@ export const POST_LIMITS = {
 export const BODY_LOST_MESSAGE = "The text of your post didn't come through. Please try posting again.";
 
 export const COMMENT_LIMITS = {
-  bodyMax: 10000,
+  /** Counted on the comment's plain text, like posts (#156). */
+  bodyMax: 300,
 } as const;
 
 /** FormData sends JSON as a string; other clients may send the object itself. */
@@ -121,10 +124,34 @@ export const UpdatePostSchema = z
   .object({ title: TitleSchema, ...BodyFields, media: z.unknown().optional() })
   .transform((input, ctx) => ({ title: input.title, ...toBody(input, ctx), media: parseMedia(input.media, ctx) }));
 
-export const CommentBodySchema = z.object({
-  body: z
-    .string()
-    .trim()
-    .min(1, "Comment cannot be empty.")
-    .max(COMMENT_LIMITS.bodyMax, "Comment is too long."),
-});
+/**
+ * A comment (#156). `content` is the comment editor's document; `body` is
+ * Markdown from clients without the editor (older app builds), converted to a
+ * document. Either way it is reduced to the comment subset, and `body`
+ * becomes the plain text derived from it, which search and notifications read.
+ */
+export const CommentBodySchema = z
+  .object({ content: z.unknown().optional(), body: z.unknown().optional() })
+  .transform((input, ctx): { content: RichTextDoc; body: string } => {
+    const rawContent = parseJsonField(input.content, ctx, "Comment");
+    let content: RichTextDoc | null = null;
+    try {
+      if (rawContent !== null && rawContent !== undefined) content = sanitizeRichText(rawContent, "Comment");
+      else if (typeof input.body === "string" && input.body.trim()) content = sanitizeRichText(markdownToDoc(input.body.trim()), "Comment");
+    } catch (error) {
+      ctx.addIssue({ code: "custom", path: ["content"], message: error instanceof RichTextError ? error.message : "Comment is not valid." });
+      return z.NEVER;
+    }
+    const field = rawContent !== null && rawContent !== undefined ? "content" : "body";
+    if (content) content = autolinkDoc(toCommentDoc(content));
+    const body = toPlainText(content);
+    if (!content || !body) {
+      ctx.addIssue({ code: "custom", path: [field], message: "Comment cannot be empty." });
+      return z.NEVER;
+    }
+    if (body.length > COMMENT_LIMITS.bodyMax) {
+      ctx.addIssue({ code: "custom", path: [field], message: `Comments can be at most ${COMMENT_LIMITS.bodyMax} characters.` });
+      return z.NEVER;
+    }
+    return { content, body };
+  });

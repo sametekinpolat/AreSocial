@@ -33,14 +33,14 @@ function refreshPost(result: ServiceResult<CommentLocation>): CommentActionResul
 /** Adds a comment; the new comment comes back, so the page can show it in place (#205). */
 export async function createCommentAction(
   postId: string,
-  body: string,
+  content: unknown,
   parentCommentId?: string
 ): Promise<CommentActionResult & { comment?: CommentData }> {
   const session = await auth();
   if (!session?.user?.id) return { error: "You must be logged in to comment." };
   const limited = await limitAction("comment", session.user.id);
   if (limited) return toActionState(limited);
-  const result = await createComment(session.user.id, { postId, body, parentCommentId });
+  const result = await createComment(session.user.id, { postId, content, parentCommentId });
   const state = refreshPost(result);
   if (!result.ok) return state;
   const comment = await getComment(result.data.commentId, session.user.id);
@@ -69,12 +69,12 @@ export async function loadRepliesAction(
   return result.ok ? { replies: result.data } : { error: result.error };
 }
 
-export async function editCommentAction(commentId: string, body: string): Promise<CommentActionResult> {
+export async function editCommentAction(commentId: string, content: unknown): Promise<CommentActionResult> {
   const session = await auth();
   if (!session?.user?.id) return { error: "You must be logged in." };
   const limited = await limitAction("comment", session.user.id);
   if (limited) return toActionState(limited);
-  return refreshPost(await editComment(session.user.id, commentId, body));
+  return refreshPost(await editComment(session.user.id, commentId, { content }));
 }
 
 export async function deleteCommentAction(commentId: string): Promise<CommentActionResult> {

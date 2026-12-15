@@ -32,6 +32,7 @@ export function makeComment(overrides: Partial<CommentData> = {}): CommentData {
   return {
     id: "c1",
     body: "Nice post.",
+    content: null,
     isPinned: false,
     isDeleted: false,
     removedByMod: false,

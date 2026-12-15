@@ -62,7 +62,7 @@ describe("closed communities are read-only (#196)", () => {
 
     expect(await createComment(owner.id, { postId: post.id, body: "Late reply" })).toMatchObject(closed);
     expect(await createComment(owner.id, { postId: post.id, body: "Reply", parentCommentId: comment.id })).toMatchObject(closed);
-    expect(await editComment(member.id, comment.id, "Edited")).toMatchObject(closed);
+    expect(await editComment(member.id, comment.id, { body: "Edited" })).toMatchObject(closed);
     expect(await setPostVote(owner.id, post.id, 1)).toMatchObject(closed);
     expect(await setCommentVote(owner.id, comment.id, -1)).toMatchObject(closed);
     expect((await prisma.post.findUniqueOrThrow({ where: { id: post.id } })).upvotes).toBe(1);

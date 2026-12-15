@@ -37,22 +37,25 @@ export const SpoilerMark = Mark.create({
  * Editor schema. It must stay in step with lib/rich-text/schema.ts: anything
  * the editor can produce has to survive `sanitizeRichText` on the server.
  */
+const starterKit = () =>
+  StarterKit.configure({
+    heading: false,
+    horizontalRule: false,
+    underline: false,
+    link: {
+      openOnClick: false,
+      autolink: true,
+      linkOnPaste: true,
+      defaultProtocol: "https",
+      protocols: ["http", "https"],
+      isAllowedUri: (url) => isSafeHref(url) && url.length <= RICH_TEXT_LIMITS.maxLinkLength,
+      HTMLAttributes: { rel: "noopener noreferrer nofollow ugc", target: "_blank" },
+    },
+  });
+
 export function postBodyExtensions({ placeholder }: { placeholder: string }): Extensions {
   return [
-    StarterKit.configure({
-      heading: false,
-      horizontalRule: false,
-      underline: false,
-      link: {
-        openOnClick: false,
-        autolink: true,
-        linkOnPaste: true,
-        defaultProtocol: "https",
-        protocols: ["http", "https"],
-        isAllowedUri: (url) => isSafeHref(url) && url.length <= RICH_TEXT_LIMITS.maxLinkLength,
-        HTMLAttributes: { rel: "noopener noreferrer nofollow ugc", target: "_blank" },
-      },
-    }),
+    starterKit(),
     // Headings stand alone: no bold, links or other marks inside them, like the app's editor (#180).
     Heading.extend({ marks: "" }).configure({ levels: [BODY_HEADING_LEVEL] }),
     Superscript,
@@ -63,4 +66,13 @@ export function postBodyExtensions({ placeholder }: { placeholder: string }): Ex
     TableCell,
     Placeholder.configure({ placeholder }),
   ];
+}
+
+/**
+ * The comment editor's schema (#156): the post editor without headings,
+ * superscript or tables (`COMMENT_MARK_TYPES` / `COMMENT_BLOCK_TYPES`).
+ * Markdown shortcuts (`**bold**`, `- `, `> `, ``` ` ```) work as you type.
+ */
+export function commentExtensions({ placeholder }: { placeholder: string }): Extensions {
+  return [starterKit(), SpoilerMark, Placeholder.configure({ placeholder })];
 }

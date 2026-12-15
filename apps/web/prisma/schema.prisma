@@ -542,7 +542,12 @@ model Comment {
   postId          String  @db.Uuid
   userId          String  @db.Uuid
   parentCommentId String? @db.Uuid
+  /// Plain text derived from `content` on the server (#156): search,
+  /// notifications and previews read it. Comments from before the editor
+  /// have no `content`, and here hold Markdown.
   body            String
+  /// The comment editor's document (`RichTextDoc`, comment subset, #156).
+  content         Json?
   isPinned        Boolean @default(false)
   upvotes         Int     @default(0)
   downvotes       Int     @default(0)
@@ -592,10 +597,12 @@ model PostEditHistory {
 }
 
 model CommentEditHistory {
-  id           String   @id @default(uuid()) @db.Uuid
-  commentId    String   @db.Uuid
-  previousBody String
-  changedAt    DateTime @default(now())
+  id              String   @id @default(uuid()) @db.Uuid
+  commentId       String   @db.Uuid
+  previousBody    String
+  /// The previous document, when the previous version had one (#156).
+  previousContent Json?
+  changedAt       DateTime @default(now())
 
   comment Comment @relation(fields: [commentId], references: [id], onDelete: Cascade)
 
