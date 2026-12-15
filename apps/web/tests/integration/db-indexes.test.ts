@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { prisma } from "@/lib/prisma";
+import { makeUser } from "./factories";
 
 /**
  * #197: the queries every page runs have an index to use. Test data is tiny,
@@ -16,12 +17,30 @@ async function plan(sql: string, ...params: unknown[]): Promise<string> {
 
 const someId = "00000000-0000-0000-0000-000000000001";
 
+/**
+ * Gives the planner realistic statistics for "Notification": a reader with
+ * many notifications, most of them read. Without them the plan depends on
+ * whatever auto-analyze last saw: with only a handful of rows, or only
+ * unread ones, the (userId, createdAt) index wins the tie. Returns the
+ * reader, so the query asks about someone the statistics know.
+ */
+async function realisticNotifications(): Promise<string> {
+  const user = await makeUser();
+  await prisma.$executeRaw`
+    INSERT INTO "Notification" (id, "userId", type, "isRead", "createdAt")
+    SELECT gen_random_uuid(), ${user.id}::uuid, 'REPLY', i % 20 <> 0, now() - i * interval '1 minute'
+    FROM generate_series(1, 2000) AS i`;
+  await prisma.$executeRawUnsafe(`ANALYZE "Notification"`);
+  return user.id;
+}
+
 describe("hot query indexes (#197)", () => {
   it.each([
     [
       "unread notification badge",
       `SELECT count(*) FROM "Notification" WHERE "userId" = $1::uuid AND "isRead" = false`,
       "Notification_userId_isRead_createdAt_idx",
+      realisticNotifications,
     ],
     [
       "comment search (#127)",
@@ -65,8 +84,9 @@ describe("hot query indexes (#197)", () => {
       `SELECT id FROM "Comment" WHERE "postId" = $1::uuid AND "parentCommentId" IS NULL ORDER BY "createdAt", id LIMIT 50`,
       "Comment_top_level_idx",
     ],
-  ])("%s uses an index", async (_name, sql, index) => {
-    const params = sql.includes("$1") ? [someId] : [];
+  ] as [string, string, string, (() => Promise<string>)?][])("%s uses an index", async (_name, sql, index, seed) => {
+    const id = (await seed?.()) ?? someId;
+    const params = sql.includes("$1") ? [id] : [];
     expect(await plan(sql, ...params)).toContain(index);
   });
 });
