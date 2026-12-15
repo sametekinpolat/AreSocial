@@ -10,10 +10,11 @@ on:
 permissions:
   contents: read
 
-# A new push to the same branch/PR cancels the run that is still going.
+# A new push to the same branch/PR cancels the run that is still going,
+# except on main, where the run ends in a deploy that must never stop halfway.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   test-and-lint:
@@ -212,3 +213,14 @@ jobs:
             apps/web/playwright-report/
             apps/web/test-results/
           retention-days: 7
+
+  # Continuous delivery (#249): a push to main that passed everything above
+  # deploys to staging. See deploy.yaml and docs/deployment.md.
+  deploy-staging:
+    needs: [test-and-lint, unit-tests, integration-tests, e2e-tests]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/deploy.yaml
+    secrets: inherit
