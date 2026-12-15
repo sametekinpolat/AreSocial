@@ -1,15 +1,14 @@
 name: Deploy staging
 
 # Continuous delivery to the staging server (#249, docs/deployment.md).
-# - Every push to main deploys once the CI Pipeline has passed on it.
-# - Run it by hand to redeploy, to roll back (give an existing image tag),
-#   or to add the demo content.
+# - Every push to main deploys: CI Pipeline (ci.yaml) calls this workflow as
+#   its last job, once every test has passed. Being part of that run keeps
+#   it on main, which the staging environment requires.
+# - Run it by hand from main to redeploy, to roll back (give an existing
+#   image tag), or to add the demo content.
 # - Pull requests that touch the images only build them, as a check.
 on:
-  workflow_run:
-    workflows: ["CI Pipeline"]
-    types: [completed]
-    branches: [main]
+  workflow_call: {}
   workflow_dispatch:
     inputs:
       tag:
@@ -31,25 +30,13 @@ on:
 permissions:
   contents: read
 
-# One deploy at a time, and never cancel one halfway.
-concurrency:
-  group: deploy-staging
-  cancel-in-progress: false
-
 env:
   REGISTRY: ghcr.io/${{ github.repository_owner }}
 
 jobs:
   build:
-    # workflow_run: only a green CI run for a push to main in this repository
-    # (a fork's PR from a branch named "main" must never deploy).
-    if: >-
-      github.event_name == 'pull_request' ||
-      (github.event_name == 'workflow_dispatch' && inputs.tag == '') ||
-      (github.event_name == 'workflow_run' &&
-       github.event.workflow_run.conclusion == 'success' &&
-       github.event.workflow_run.event == 'push' &&
-       github.event.workflow_run.head_repository.full_name == github.repository)
+    # Skipped only for a rollback by tag, whose images already exist.
+    if: github.event_name != 'workflow_dispatch' || inputs.tag == ''
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -61,7 +48,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           # The build number is the commit count.
           fetch-depth: 0
 
@@ -137,6 +123,10 @@ jobs:
        (needs.build.result == 'skipped' && github.event_name == 'workflow_dispatch' && inputs.tag != ''))
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    # One deploy at a time, and never cancel one halfway.
+    concurrency:
+      group: deploy-staging
+      cancel-in-progress: false
     environment:
       name: staging
       url: ${{ vars.STAGING_APP_URL }}
@@ -150,7 +140,6 @@ jobs:
       - name: Checkout the server files
         uses: actions/checkout@v6
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           sparse-checkout: deploy
 
       # Host, user and key are secrets, so the public logs never show them.

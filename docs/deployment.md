@@ -17,7 +17,7 @@ server, secrets and approval step.
 | Android app | Built by hand on a developer machine (`build-apk.bat`), shared privately |
 
 ```
-GitHub: merge to main → CI Pipeline → Deploy staging
+GitHub: merge to main → CI Pipeline (tests, then its deploy-staging job)
   build: images aresocial-web and aresocial-worker → ghcr.io
   deploy (over SSH): deploy.sh <commit>
     pull → migrate → start web + worker → health check → (rollback on failure)
@@ -48,8 +48,14 @@ someone was using. Images are tagged with the full commit SHA and with
 ## How a deploy works
 
 1. A pull request is merged into `main`.
-2. **CI Pipeline** runs on that commit. When it passes, **Deploy staging**
-   starts (`.github/workflows/deploy.yaml`). A failed CI never deploys.
+2. **CI Pipeline** runs on that commit. Its last job, `deploy-staging`,
+   runs only after every test has passed and calls
+   `.github/workflows/deploy.yaml`. A failed CI never deploys.
+
+   The deploy is part of the CI run on purpose: the repository's default
+   branch is `development`, and a workflow triggered *after* another one
+   (`workflow_run`) would count as running on `development`, which the
+   `staging` environment refuses.
 3. **build**: both images are built and pushed, tagged with the commit SHA.
 4. **deploy** (GitHub Environment `staging`): copies `deploy/` to the server
    and runs `deploy.sh <sha>`, which
@@ -75,14 +81,17 @@ and tables first, and remove old ones in a later release.
 
 ### Roll back
 
-Actions → **Deploy staging** → **Run workflow**, with **tag** set to the
+Actions → **Deploy staging** → **Run workflow**, choose **main** under
+"Use workflow from" (the default, `development`, is refused by the
+environment), with **tag** set to the
 commit SHA to go back to (it must have been deployed before, so its images
 exist). The previous tag is also in `/opt/aresocial/.previous-tag`, and
 `./deploy.sh <sha>` on the server does the same.
 
 ### Add the demo content
 
-Run the workflow by hand with **Add the demo content** ticked. It creates
+Run **Deploy staging** by hand from **main** with **Add the demo content**
+ticked. It creates
 three communities with a few posts, written by demo accounts that can't sign
 in. Running it again changes nothing.
 
@@ -220,10 +229,12 @@ and `chmod 600 .env`.
 
 ### 6. GitHub
 
-- Environment `staging` with the five `STAGING_SSH_*` secrets. Optionally
-  limit it to the `main` branch (Deployment branches).
-- The three `STAGING_*` variables.
-- Merge to `main`, or run **Deploy staging** by hand. The first deploy
+- Environment `staging` with the five `STAGING_SSH_*` secrets, limited to
+  the `main` branch (Deployment branches).
+- The three `STAGING_*` variables as **repository** variables (the image
+  build doesn't run in the environment, so environment variables don't
+  reach it).
+- Merge to `main`, or run **Deploy staging** by hand from `main`. The first deploy
   creates the database, runs every migration and creates the buckets.
   Then run it once more with **Add the demo content**, and create the
   admin account with `docker compose run --rm jobs ./node_modules/.bin/tsx prisma/seed.ts`
