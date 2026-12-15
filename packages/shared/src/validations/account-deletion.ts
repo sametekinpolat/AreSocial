@@ -20,3 +20,9 @@ export const DeletionRequestSchema = z.object({
 });
 
 export type DeletionRequestInput = z.input<typeof DeletionRequestSchema>;
+
+/**
+ * The profile of an account waiting for deletion: the web page's placeholder,
+ * and the message of the API's 404 for it, which the app shows the same way.
+ */
+export const ACCOUNT_BEING_DELETED = "This account is being deleted.";

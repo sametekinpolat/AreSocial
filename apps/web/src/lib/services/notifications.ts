@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { postPath } from "@/lib/utils";
 import { displayName } from "@/lib/format";
+import { DELETED_AUTHOR, authorState, authorStateSelect } from "@/lib/queries/account-visibility";
 import type { Prisma } from "@/generated/prisma/client";
 import { noBlockWith } from "@/lib/services/blocks";
 
@@ -50,9 +51,9 @@ export async function listNotifications(userId: string): Promise<SerializedNotif
     orderBy: { createdAt: "desc" },
     take: LIST_LIMIT,
     include: {
-      actor: { select: { id: true, username: true, name: true } },
+      actor: { select: { id: true, username: true, name: true, ...authorStateSelect } },
       post: { select: { id: true, title: true, community: { select: { name: true } } } },
-      comment: { select: { id: true, body: true, isDeleted: true } },
+      comment: { select: { id: true, body: true, isDeleted: true, user: { select: authorStateSelect } } },
       invite: { select: { id: true, status: true, community: { select: { name: true } } } },
     },
   });
@@ -77,8 +78,9 @@ export async function listNotifications(userId: string): Promise<SerializedNotif
       type: n.type as SerializedNotification["type"],
       isRead: n.isRead,
       createdAt: n.createdAt.toISOString(),
-      actorHandle: n.actor ? displayName(n.actor, "someone") : null,
-      actorUsername: n.actor?.username ?? null,
+      // An actor waiting for deletion (#144) shows as [deleted], with no link.
+      actorHandle: n.actor ? (authorState(n.actor) === "listed" ? displayName(n.actor, "someone") : DELETED_AUTHOR) : null,
+      actorUsername: n.actor && authorState(n.actor) === "listed" ? n.actor.username : null,
       postId,
       postTitle,
       communityName,
@@ -86,7 +88,10 @@ export async function listNotifications(userId: string): Promise<SerializedNotif
       inviteCommunityName,
       inviteId: n.invite?.id ?? null,
       inviteStatus: n.invite?.status ?? null,
-      excerpt: n.comment && !n.comment.isDeleted ? n.comment.body.slice(0, EXCERPT_MAX) : null,
+      excerpt:
+        n.comment && !n.comment.isDeleted && authorState(n.comment.user) !== "removed"
+          ? n.comment.body.slice(0, EXCERPT_MAX)
+          : null,
       href,
     };
   });

@@ -8,6 +8,7 @@ import { publicMediaUrl } from "@/lib/media/config";
 import { postExcerpt, type FeedPostData, type PostMedia } from "@aresocial/shared/posts";
 import type { RichTextDoc } from "@aresocial/shared/rich-text/schema";
 import { autolinkDoc } from "@aresocial/shared/rich-text/autolink";
+import { DELETED_AUTHOR, authorState, authorStateSelect, removesContentWhere } from "@/lib/queries/account-visibility";
 
 /** Matches no user; keeps per-viewer relation filters valid for guests. */
 export const NO_USER = "00000000-0000-0000-0000-000000000000";
@@ -16,7 +17,7 @@ export const NO_USER = "00000000-0000-0000-0000-000000000000";
 export function postCardInclude(viewerId?: string | null) {
   const viewer = viewerId || NO_USER;
   return {
-    user: { select: { id: true, username: true, name: true } },
+    user: { select: { id: true, username: true, name: true, ...authorStateSelect } },
     community: { select: { name: true } },
     flair: { select: { name: true, colorHex: true } },
     // Only processed, public uploads, in gallery order. Hidden media is only
@@ -29,7 +30,7 @@ export function postCardInclude(viewerId?: string | null) {
     linkPreview: { select: { status: true, title: true, siteName: true, imageVariants: true } },
     votes: { where: { userId: viewer }, select: { voteValue: true } },
     saves: { where: { userId: viewer }, select: { userId: true } },
-    _count: { select: { comments: { where: { isDeleted: false } } } },
+    _count: { select: { comments: { where: visibleCommentWhere } } },
     event: {
       select: {
         id: true,
@@ -44,11 +45,25 @@ export function postCardInclude(viewerId?: string | null) {
 
 export type PostCardRow = Prisma.PostGetPayload<{ include: ReturnType<typeof postCardInclude> }>;
 
-/** Visible posts only (published, not deleted). */
+/**
+ * Visible posts only: published, not deleted, and not removed with an
+ * account waiting for deletion (#144). Under `NOT`, so callers can still
+ * spread this and add their own `user` filter.
+ */
 export const visiblePostWhere = {
   status: PostStatus.PUBLISHED,
   isDeleted: false,
+  NOT: { user: removesContentWhere },
 } satisfies Prisma.PostWhereInput;
+
+/**
+ * Comments shown with their text: not deleted, and not removed with an
+ * account waiting for deletion (#144). Others show as [removed] in threads.
+ */
+export const visibleCommentWhere = {
+  isDeleted: false,
+  NOT: { user: removesContentWhere },
+} satisfies Prisma.CommentWhereInput;
 
 /** Most pinned posts a community shows on top of its feed (#202). */
 export const MAX_PINNED_POSTS = 2;
@@ -90,6 +105,8 @@ function toPostMedia(p: PostCardRow): PostMedia | null {
  * hundred KB, and cards only show three lines.
  */
 export function toPostCardData(p: PostCardRow, { full = false, now = new Date() }: { full?: boolean; now?: Date } = {}): FeedPostData {
+  // An account waiting for deletion (#144): no name, link or id on its posts.
+  const gone = authorState(p.user) !== "listed";
   return {
     id: p.id,
     title: p.title,
@@ -106,10 +123,10 @@ export function toPostCardData(p: PostCardRow, { full = false, now = new Date() 
     isSaved: p.saves.length > 0,
     commentCount: p._count.comments,
     communityName: p.community.name,
-    authorId: p.userId,
-    authorHandle: displayName(p.user, "anonymous"),
-    authorUsername: p.user.username,
-    authorName: p.user.name || displayName(p.user, "Anonymous"),
+    authorId: gone ? "" : p.userId,
+    authorHandle: gone ? DELETED_AUTHOR : displayName(p.user, "anonymous"),
+    authorUsername: gone ? null : p.user.username,
+    authorName: gone ? DELETED_AUTHOR : p.user.name || displayName(p.user, "Anonymous"),
     isPinned: isActivePin(p, now),
     flair: p.flair ? { name: p.flair.name, colorHex: p.flair.colorHex } : null,
     event: p.event

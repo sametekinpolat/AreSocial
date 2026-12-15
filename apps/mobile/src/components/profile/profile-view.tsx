@@ -47,6 +47,7 @@ import { useBlockActions } from "@/hooks/use-blocks";
 import { profileKeys, useProfile, useProfileComments, useProfilePosts } from "@/hooks/use-profile";
 import { cx } from "@/lib/cx";
 import { errorMessage, isApiError } from "@/lib/errors";
+import { ACCOUNT_BEING_DELETED } from "@aresocial/shared/validations/account-deletion";
 import { siteUrl } from "@/lib/links";
 import { useSession } from "@/providers/session";
 import { CommunityTheme, useTheme } from "@/theme/theme-provider";
@@ -106,7 +107,9 @@ export function ProfileView({ username }: { username: string }) {
         </View>
       ) : (
         <Screen>
-          {isApiError(profile.error, "NOT_FOUND") ? (
+          {isApiError(profile.error, "NOT_FOUND") && profile.error.message === ACCOUNT_BEING_DELETED ? (
+            <EmptyState icon={UserX} title={ACCOUNT_BEING_DELETED} />
+          ) : isApiError(profile.error, "NOT_FOUND") ? (
             <EmptyState
               icon={UserX}
               title="This account isn't available"
