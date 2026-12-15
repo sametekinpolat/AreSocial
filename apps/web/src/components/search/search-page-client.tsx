@@ -11,6 +11,7 @@ import {
   Clock,
   FileText,
   Flame,
+  MessageSquare,
   Search,
   SearchX,
   Sparkles,
@@ -33,6 +34,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { EmptyState } from "@/components/ui/empty-state";
 import { InlineAlert } from "@/components/ui/inline-alert";
+import { HighlightedText } from "@/components/ui/highlighted-text";
 import { Input } from "@/components/ui/input";
 import { Item, ItemList, ItemMeta, MetaDot } from "@/components/ui/item-list";
 import { PageHeader } from "@/components/ui/page-header";
@@ -40,12 +42,13 @@ import { RelativeTime } from "@/components/ui/relative-time";
 import { SegmentedControl, type SegmentedOption } from "@/components/ui/segmented-control";
 import { formatCount } from "@/lib/format";
 import { searchHref } from "@/lib/search/url";
-import type { SearchResults, UserSearchHit } from "@/lib/services/search";
+import type { CommentSearchHit, SearchResults, UserSearchHit } from "@/lib/services/search";
 import { cn } from "@/lib/utils";
-import { SEARCH_LIMITS, type SearchParams, type SearchSort, type SearchType } from "@aresocial/shared/validations/search";
+import { SEARCH_LIMITS, SEARCH_TYPES, type SearchParams, type SearchSort, type SearchType } from "@aresocial/shared/validations/search";
 
 const TYPE_LABELS: Record<SearchType, { label: string; icon: SegmentedOption<SearchType>["icon"] }> = {
   posts: { label: "Posts", icon: FileText },
+  comments: { label: "Comments", icon: MessageSquare },
   communities: { label: "Communities", icon: UsersRound },
   users: { label: "People", icon: Users },
 };
@@ -53,6 +56,7 @@ const TYPE_LABELS: Record<SearchType, { label: string; icon: SegmentedOption<Sea
 /** "Top" means something different for each type, so the label says what. */
 const SORT_LABELS: Record<SearchType, Record<SearchSort, string>> = {
   posts: { relevance: "Relevance", new: "New", top: "Top" },
+  comments: { relevance: "Relevance", new: "New", top: "Top" },
   communities: { relevance: "Relevance", new: "New", top: "Most members" },
   users: { relevance: "Relevance", new: "Newest", top: "Most karma" },
 };
@@ -93,7 +97,7 @@ export function SearchPageClient({
     go({ q });
   }
 
-  const typeOptions: SegmentedOption<SearchType>[] = (["posts", "communities", "users"] as const).map((t) => ({
+  const typeOptions: SegmentedOption<SearchType>[] = SEARCH_TYPES.map((t) => ({
     value: t,
     ...TYPE_LABELS[t],
     count: results && params.q && !tooShort ? results.counts[t] : undefined,
@@ -113,7 +117,7 @@ export function SearchPageClient({
         description={
           results && params.q && !tooShort
             ? `${formatCount(results.total)} ${results.total === 1 ? "result" : "results"} for “${params.q}”`
-            : "Find communities, people and posts."
+            : "Find posts, comments, communities and people."
         }
       />
 
@@ -217,7 +221,7 @@ export function SearchPageClient({
           <EmptyState
             icon={<Search />}
             title="What are you looking for?"
-            description="Search posts, communities and people. Accents don't matter, and the start of a word is enough."
+            description="Search posts, comments, communities and people. Accents don't matter, and the start of a word is enough."
           />
         ) : tooShort ? (
           <EmptyState
@@ -256,6 +260,14 @@ function ResultList({
           ))}
         </div>
       );
+    case "comments":
+      return (
+        <ItemList>
+          {results.items.map((comment) => (
+            <CommentRow key={comment.id} comment={comment} />
+          ))}
+        </ItemList>
+      );
     case "communities":
       return (
         <div className="grid gap-3 sm:grid-cols-2 sm:gap-4">
@@ -280,6 +292,44 @@ function ResultList({
         </ItemList>
       );
   }
+}
+
+/** A matching comment: its snippet links into the thread, with the post it's on. */
+function CommentRow({ comment }: { comment: CommentSearchHit }) {
+  const author = comment.author.username;
+  return (
+    <Item leading={<Avatar name={author ?? "deleted"} src={comment.author.image} size="sm" />}>
+      <p className="line-clamp-3 text-sm">
+        <Link href={comment.href} className="hover:underline">
+          <HighlightedText segments={comment.snippet} />
+        </Link>
+      </p>
+      <ItemMeta>
+        {author ? (
+          <Link href={`/u/${author}`} className="truncate hover:underline">
+            u/{author}
+          </Link>
+        ) : (
+          <span>[deleted]</span>
+        )}
+        <MetaDot />
+        <span className="truncate">
+          on{" "}
+          <Link href={comment.href.split("#")[0]} className="font-medium hover:underline">
+            {comment.post.title}
+          </Link>{" "}
+          in{" "}
+          <Link href={`/communities/${comment.post.communityName}`} className="hover:underline">
+            c/{comment.post.communityName}
+          </Link>
+        </span>
+        <MetaDot />
+        <span>{formatCount(comment.score)} points</span>
+        <MetaDot />
+        <RelativeTime date={comment.createdAt} suffix />
+      </ItemMeta>
+    </Item>
+  );
 }
 
 function UserRow({ user }: { user: UserSearchHit }) {
