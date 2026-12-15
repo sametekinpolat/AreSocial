@@ -4,11 +4,14 @@ import { Stack, router } from "expo-router";
 import { Image } from "expo-image";
 import {
   ArrowBigUp,
+  Ban,
   Bookmark,
   CalendarDays,
   CloudOff,
   Crown,
+  Ellipsis,
   FileText,
+  Flag,
   MessageCircle,
   PenLine,
   Settings,
@@ -24,6 +27,7 @@ import { resolveCommunityColor } from "@aresocial/shared/design";
 import { formatCount, formatKarma, formatMonthYear } from "@aresocial/shared/format";
 import { CommentSummaryCard } from "@/components/comments/comment-summary-card";
 import { PostList } from "@/components/post/post-list";
+import { openReport } from "@/components/safety/safety-menu-items";
 import {
   Avatar,
   Button,
@@ -31,16 +35,20 @@ import {
   Chip,
   EmptyState,
   InlineAlert,
+  MenuItem,
   Screen,
   SectionCard,
   SegmentedControl,
+  Sheet,
   Skeleton,
   Text,
 } from "@/components/ui";
+import { useBlockActions } from "@/hooks/use-blocks";
 import { profileKeys, useProfile, useProfileComments, useProfilePosts } from "@/hooks/use-profile";
 import { cx } from "@/lib/cx";
 import { errorMessage, isApiError } from "@/lib/errors";
 import { siteUrl } from "@/lib/links";
+import { useSession } from "@/providers/session";
 import { CommunityTheme, useTheme } from "@/theme/theme-provider";
 
 type Tab = "posts" | "comments" | "communities" | "about";
@@ -161,6 +169,7 @@ function ProfileHeader({ data, onTab }: { data: UserProfileResponse; onTab: (tab
           <Button size="sm" variant="outline" icon={Share2} onPress={() => shareProfile(user.username)} accessibilityLabel="Share profile">
             Share
           </Button>
+          {!isOwnProfile && <ProfileOptions data={data} />}
         </View>
       </View>
 
@@ -209,9 +218,10 @@ function StatTile({ icon: Icon, label, value, onPress }: { icon: LucideIcon; lab
 function TabBody({ tab, data }: { tab: Tab; data: UserProfileResponse }) {
   if ((tab === "posts" || tab === "comments") && data.viewerHasBlocked) {
     return (
-      <InlineAlert tone="warning">
-        {`You blocked u/${data.user.username}, so their posts and comments are hidden. You can unblock them on the web under Settings → Privacy.`}
-      </InlineAlert>
+      <View className="gap-3">
+        <InlineAlert tone="warning">{`You blocked u/${data.user.username}, so their posts and comments are hidden.`}</InlineAlert>
+        <UnblockButton data={data} />
+      </View>
     );
   }
   if (tab === "comments") return <Comments data={data} />;
@@ -348,4 +358,54 @@ function About({ data }: { data: UserProfileResponse }) {
 function PenLineIcon() {
   const { colors } = useTheme();
   return <PenLine size={18} color={colors["fg-muted"]} />;
+}
+
+/**
+ * Report and Block for someone else's profile (#163), behind a "…" button.
+ * Guests don't see it. Blocking asks first; unblocking doesn't.
+ */
+function ProfileOptions({ data }: { data: UserProfileResponse }) {
+  const { status } = useSession();
+  const { colors } = useTheme();
+  const { confirmBlock, unblock, isPending } = useBlockActions();
+  const [open, setOpen] = useState(false);
+  if (status !== "signed-in") return null;
+  const handle = `u/${data.user.username}`;
+  const fromMenu = (action: () => void) => () => {
+    setOpen(false);
+    action();
+  };
+  return (
+    <>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Profile options"
+        disabled={isPending}
+        onPress={() => setOpen(true)}
+        className="size-9 items-center justify-center rounded-full border border-line-strong bg-surface active:bg-surface-2"
+      >
+        <Ellipsis size={18} color={colors.fg} />
+      </Pressable>
+      <Sheet open={open} onClose={() => setOpen(false)} title={handle}>
+        <View className="gap-1">
+          <MenuItem icon={Flag} label="Report user" onPress={fromMenu(() => openReport("user", data.user.id, handle))} />
+          {data.viewerHasBlocked ? (
+            <MenuItem icon={Ban} label={`Unblock ${handle}`} onPress={fromMenu(() => unblock(data.user.id, handle))} />
+          ) : (
+            <MenuItem icon={Ban} label={`Block ${handle}`} danger onPress={fromMenu(() => confirmBlock(data.user.id, handle))} />
+          )}
+        </View>
+      </Sheet>
+    </>
+  );
+}
+
+function UnblockButton({ data }: { data: UserProfileResponse }) {
+  const { unblock, isPending } = useBlockActions();
+  const handle = `u/${data.user.username}`;
+  return (
+    <Button variant="outline" icon={Ban} loading={isPending} onPress={() => unblock(data.user.id, handle)}>
+      {`Unblock ${handle}`}
+    </Button>
+  );
 }

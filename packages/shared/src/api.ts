@@ -265,3 +265,33 @@ export type UserProfileResponse = {
 
 /** `PATCH /api/v1/me/profile`: your profile after the change. */
 export type UpdateProfileResponse = { user: { id: string; username: string | null; name: string | null } };
+
+/** What a report is about (#163). */
+export type ReportTargetKind = "post" | "comment" | "user";
+export type ReportTargetRef = { kind: ReportTargetKind; id: string };
+
+/**
+ * `GET /api/v1/reports/options`: the community whose rules the form can
+ * offer, or `null`. Site-wide categories always come from
+ * `REPORT_CATEGORIES` in `@aresocial/shared/reports/categories`.
+ */
+export type ReportOptionsResponse = {
+  community: { name: string; rules: { id: string; title: string; description: string | null }[] } | null;
+};
+
+/** `POST /api/v1/reports`: `duplicate` when you already have an open report about it. */
+export type ReportResponse = { message: string; duplicate: boolean };
+
+/** One person you blocked (#89), newest first in `GET /api/v1/me/blocks`. */
+export type BlockedUserItem = {
+  id: string;
+  /** For the profile link; null for accounts that never picked one. */
+  username: string | null;
+  handle: string;
+  name: string | null;
+  image: string | null;
+  blockedAt: string;
+};
+
+/** `PUT /api/v1/me/blocks/{userId}`: whether you block them now. */
+export type BlockResponse = { blocked: boolean; message: string };
