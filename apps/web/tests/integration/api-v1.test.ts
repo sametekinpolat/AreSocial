@@ -334,7 +334,7 @@ describe("GET /api/v1/communities/{name}", () => {
     const text = await response.clone().text();
     const body = await json<CommunityResponse>(response, 200);
     expect(body.community).toMatchObject({ id: community.id, name: community.name, memberCount: 1 });
-    expect(body.moderators).toEqual([{ userId: owner.id, handle: owner.username, username: owner.username, image: null }]);
+    expect(body.moderators).toEqual([{ userId: owner.id, handle: owner.username, username: owner.username, image: null, badge: null }]);
     expect(body.events).toMatchObject([{ title: "Study night", participantCount: 0, isParticipating: false }]);
     expect(body.viewer).toEqual({ isMember: false, canManageSettings: false, canManagePosts: false, hasModerationAccess: false });
     expect(text).not.toContain(owner.email!);

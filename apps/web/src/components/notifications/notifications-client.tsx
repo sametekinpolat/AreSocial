@@ -15,6 +15,7 @@ import {
   ShieldAlert,
   UserPlus,
   type LucideIcon,
+  BadgeMinus,
 } from "lucide-react";
 import { Avatar } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -49,6 +50,7 @@ const KINDS: Record<Kind, { icon: LucideIcon; tone: Tone; label: string; filter:
   DIRECT_MESSAGE: { icon: Mail, tone: "neutral", label: "Message", filter: "all" },
   REPORTS: { icon: Flag, tone: "warning", label: "Reports", filter: "all" },
   URGENT_REPORT: { icon: ShieldAlert, tone: "danger", label: "Urgent report", filter: "all" },
+  BADGE_REVOKED: { icon: BadgeMinus, tone: "neutral", label: "Badge", filter: "all" },
 };
 
 const FILTERS: { value: Filter; label: string; icon: LucideIcon }[] = [
@@ -273,6 +275,19 @@ function Message({ n }: { n: Notification }) {
           <strong className="font-bold text-danger">Urgent report</strong>{" "}
           {n.siteWide ? "for the AreSocial team" : <>in {community(n.communityName)}</>}
           {categoryLabel(n.reportCategory) && <>: {categoryLabel(n.reportCategory)}</>}
+        </>
+      )}
+      {n.type === "BADGE_REVOKED" && (
+        <>
+          A global moderator removed{" "}
+          {n.badgeName ? (
+            <>
+              your <strong className="font-bold">{n.badgeName}</strong> badge
+            </>
+          ) : (
+            "one of your badges"
+          )}
+          {n.note && <>: {n.note}</>}
         </>
       )}
     </p>

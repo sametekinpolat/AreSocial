@@ -46,6 +46,7 @@ import type { CommentData, CommentNode } from "@/lib/comments";
 import { COMMENT_LIMITS } from "@aresocial/shared/validations/post";
 import { ReportSheet } from "@/components/reports/report-sheet";
 import { formatCount, handleLabel } from "@/lib/format";
+import { UserBadge } from "@/components/ui/user-badge";
 import { UserLink } from "@/components/user/user-link";
 import { cn } from "@/lib/utils";
 
@@ -165,6 +166,7 @@ function CommentItem({ node, depth, replyingTo }: { node: CommentNode; depth: nu
                   title={`${formatCount(node.authorKarma)} karma`}
                   className="font-bold hover:text-tint-text"
                 />
+                {node.authorBadge && <UserBadge badge={node.authorBadge} />}
                 {node.authorId === postAuthorId && <Chip tone="tint">OP</Chip>}
                 {node.authorId === viewerId && node.authorId !== postAuthorId && <Chip>You</Chip>}
                 {node.isPinned && (

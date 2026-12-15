@@ -56,6 +56,7 @@ function makeProfile(overrides: Partial<UserProfileResponse> = {}): UserProfileR
     stats: { posts: 1, comments: 1, communities: 1 },
     communities: [{ id: "c1", name: "cs_students", description: "CS at uni", isNsfw: false, memberCount: 42, viewerIsMember: true }],
     moderates: [{ name: "cs_students", role: "owner" }],
+    badges: [],
     ...overrides,
   };
 }

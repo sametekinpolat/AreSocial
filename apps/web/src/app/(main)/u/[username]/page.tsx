@@ -7,6 +7,8 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { UserProfileClient } from "@/components/user-profile-client";
 import { isBlockedBy } from "@/lib/services/blocks";
 import { findProfileUser, getUserProfile } from "@/lib/services/users";
+import { getHeldBadges, listActiveBadges } from "@/lib/services/badges";
+import type { BadgeAdmin } from "@/components/badges/profile-badges";
 import { ACCOUNT_BEING_DELETED } from "@aresocial/shared/validations/account-deletion";
 
 export const dynamic = "force-dynamic";
@@ -62,7 +64,16 @@ export default async function UserProfilePage({ params }: { params: Params }) {
     );
   }
 
-  const profile = await getUserProfile(user, viewerId);
+  const [profile, badgeAdmin] = await Promise.all([getUserProfile(user, viewerId), getBadgeAdmin(viewerId, user.id)]);
 
-  return <UserProfileClient {...profile} />;
+  return <UserProfileClient {...profile} badgeAdmin={badgeAdmin} />;
+}
+
+/** Assign and revoke controls for global moderators (#138); `null` for everyone else. */
+async function getBadgeAdmin(viewerId: string | null, userId: string): Promise<BadgeAdmin | null> {
+  if (!viewerId) return null;
+  const held = await getHeldBadges(viewerId, userId);
+  if (!held.ok) return null;
+  const assignable = (await listActiveBadges()).filter((b): b is typeof b & { id: string } => b.id !== null);
+  return { held: held.data, assignable };
 }

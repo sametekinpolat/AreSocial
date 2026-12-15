@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { staffBadgeOf, staffBadgeSelect } from "@/lib/queries/badges";
 import { CommunityStatus, InviteStatus, NotificationType } from "@/generated/prisma/client";
 import { AddRuleSchema, CreateCommunitySchema, InviteUserSchema } from "@aresocial/shared/validations/community";
 import { getModerationContext } from "@/lib/moderation/permissions";
@@ -189,7 +190,7 @@ export async function getCommunityOverview(name: string, viewerId: string | null
     prisma.communityModerator.findMany({
       // Moderators waiting for deletion (#144) aren't listed.
       where: { communityId: community.id, user: listedUserWhere },
-      include: { user: { select: { id: true, username: true, name: true, image: true } } },
+      include: { user: { select: { id: true, username: true, name: true, image: true, ...staffBadgeSelect } } },
     }),
   ]);
 
@@ -215,6 +216,7 @@ export async function getCommunityOverview(name: string, viewerId: string | null
       handle: m.user.username || m.user.name || "moderator",
       username: m.user.username,
       image: m.user.image,
+      badge: staffBadgeOf(m.user),
     })),
     viewer: {
       isMember: member,

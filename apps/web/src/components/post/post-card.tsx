@@ -34,6 +34,7 @@ import { rsvpEventAction } from "@/actions/events";
 import { cn, slugify } from "@/lib/utils";
 import { formatCount } from "@/lib/format";
 import { UserLink } from "@/components/user/user-link";
+import { UserBadge } from "@/components/ui/user-badge";
 import { InlineAlert } from "@/components/ui/inline-alert";
 import { useShare } from "@/hooks/use-share";
 import { useOptimisticSave } from "@/hooks/use-optimistic-save";
@@ -313,6 +314,7 @@ export function PostCard({
                 </Link>
                 <p className="truncate text-xs text-fg-muted">
                   <UserLink username={post.authorUsername} label={post.authorHandle} className="hover:text-fg" />
+                  {post.authorBadge && <UserBadge badge={post.authorBadge} className="ml-1" />}
                   <span className="mx-1.5 text-fg-subtle">•</span>
                   <RelativeTime date={post.createdAt} />
                 </p>
@@ -324,11 +326,14 @@ export function PostCard({
                 <Avatar name={post.authorHandle} size="md" />
               </UserLink>
               <div className="min-w-0 flex-1 leading-tight">
-                <UserLink
-                  username={post.authorUsername}
-                  label={post.authorHandle}
-                  className="block truncate text-sm font-bold hover:text-tint-text"
-                />
+                <span className="flex min-w-0 items-center gap-1">
+                  <UserLink
+                    username={post.authorUsername}
+                    label={post.authorHandle}
+                    className="block truncate text-sm font-bold hover:text-tint-text"
+                  />
+                  {post.authorBadge && <UserBadge badge={post.authorBadge} />}
+                </span>
                 <p className="truncate text-xs text-fg-muted">
                   <RelativeTime date={post.createdAt} suffix />
                 </p>

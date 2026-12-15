@@ -168,6 +168,7 @@ const profile = (overrides: Partial<UserProfileResponse> = {}): UserProfileRespo
   stats: { posts: 0, comments: 0, communities: 0 },
   communities: [],
   moderates: [],
+  badges: [],
   ...overrides,
 });
 

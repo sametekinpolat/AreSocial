@@ -42,6 +42,7 @@ import { RelativeTime } from "@/components/ui/relative-time";
 import { SegmentedControl, type SegmentedOption } from "@/components/ui/segmented-control";
 import { formatCount } from "@/lib/format";
 import { searchHref } from "@/lib/search/url";
+import { UserBadge } from "@/components/ui/user-badge";
 import type { CommentSearchHit, SearchResults, UserSearchHit } from "@/lib/services/search";
 import { cn } from "@/lib/utils";
 import { SearchTips } from "@/components/search/search-tips";
@@ -333,9 +334,12 @@ function CommentRow({ comment }: { comment: CommentSearchHit }) {
       </p>
       <ItemMeta>
         {author ? (
-          <Link href={`/u/${author}`} className="truncate hover:underline">
-            u/{author}
-          </Link>
+          <span className="flex min-w-0 items-center gap-1">
+            <Link href={`/u/${author}`} className="truncate hover:underline">
+              u/{author}
+            </Link>
+            {comment.author.badge && <UserBadge badge={comment.author.badge} />}
+          </span>
         ) : (
           <span>[deleted]</span>
         )}
@@ -388,10 +392,11 @@ function operatorLabel(op: SearchOperator): string {
 function UserRow({ user }: { user: UserSearchHit }) {
   return (
     <Item leading={<Avatar name={user.username} src={user.image} />}>
-      <p className="truncate font-semibold">
-        <Link href={`/u/${user.username}`} className="hover:underline">
+      <p className="flex min-w-0 items-center gap-1.5 font-semibold">
+        <Link href={`/u/${user.username}`} className="truncate hover:underline">
           u/{user.username}
         </Link>
+        {user.badge && <UserBadge badge={user.badge} />}
       </p>
       <ItemMeta>
         {user.name && user.name !== user.username && (

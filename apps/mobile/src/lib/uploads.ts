@@ -2,6 +2,7 @@ import type * as ImagePickerModule from "expo-image-picker";
 import { createUploader, UploadError } from "@aresocial/shared/composer";
 import { MEDIA_LIMITS } from "@aresocial/shared/validations/media";
 import { api } from "@/lib/api";
+import { uploadUrl } from "@/lib/media";
 
 /**
  * Photo uploads in the app (#180). The flow (ticket → bytes → complete →
@@ -23,7 +24,7 @@ export const uploader = createUploader<PickedFile>({
     await new Promise<void>((resolve, reject) => {
       // XHR rather than fetch: fetch has no upload progress.
       const xhr = new XMLHttpRequest();
-      xhr.open("PUT", ticket.uploadUrl);
+      xhr.open("PUT", uploadUrl(ticket.uploadUrl));
       for (const [name, value] of Object.entries(ticket.headers)) xhr.setRequestHeader(name, value);
       xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
       xhr.onload = () =>

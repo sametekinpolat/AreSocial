@@ -9,6 +9,7 @@ import { postExcerpt, type FeedPostData, type PostMedia } from "@aresocial/share
 import type { RichTextDoc } from "@aresocial/shared/rich-text/schema";
 import { autolinkDoc } from "@aresocial/shared/rich-text/autolink";
 import { DELETED_AUTHOR, authorState, authorStateSelect, removesContentWhere } from "@/lib/queries/account-visibility";
+import { staffBadgeOf, staffBadgeSelect } from "@/lib/queries/badges";
 
 /** Matches no user; keeps per-viewer relation filters valid for guests. */
 export const NO_USER = "00000000-0000-0000-0000-000000000000";
@@ -17,7 +18,7 @@ export const NO_USER = "00000000-0000-0000-0000-000000000000";
 export function postCardInclude(viewerId?: string | null) {
   const viewer = viewerId || NO_USER;
   return {
-    user: { select: { id: true, username: true, name: true, ...authorStateSelect } },
+    user: { select: { id: true, username: true, name: true, ...authorStateSelect, ...staffBadgeSelect } },
     community: { select: { name: true } },
     flair: { select: { name: true, colorHex: true } },
     // Only processed, public uploads, in gallery order. Hidden media is only
@@ -127,6 +128,7 @@ export function toPostCardData(p: PostCardRow, { full = false, now = new Date() 
     authorHandle: gone ? DELETED_AUTHOR : displayName(p.user, "anonymous"),
     authorUsername: gone ? null : p.user.username,
     authorName: gone ? DELETED_AUTHOR : p.user.name || displayName(p.user, "Anonymous"),
+    authorBadge: gone ? null : staffBadgeOf(p.user),
     isPinned: isActivePin(p, now),
     flair: p.flair ? { name: p.flair.name, colorHex: p.flair.colorHex } : null,
     event: p.event
