@@ -26,6 +26,10 @@ export type CommentThreadContext = {
   onToggleCollapse: (id: string) => void;
   onReply: (comment: CommentData) => void;
   onEdit: (comment: CommentData) => void;
+  /** Loads more replies to a comment (#205). */
+  onMoreReplies: (id: string) => void;
+  /** The comment whose replies are loading. */
+  loadingReplies: string | null;
 };
 
 /**
@@ -35,6 +39,46 @@ export type CommentThreadContext = {
  * blocked comments get the web's wording.
  */
 export const CommentItem = memo(function CommentItem({ row, ctx }: { row: CommentRow; ctx: CommentThreadContext }) {
+  return row.more ? <MoreReplies row={row} ctx={ctx} /> : <Comment row={row} ctx={ctx} />;
+});
+
+/** "Show N more replies" under a comment's loaded replies (#205), indented like them. */
+function MoreReplies({ row, ctx }: { row: CommentRow; ctx: CommentThreadContext }) {
+  const { node, lines } = row;
+  const { colors } = useTheme();
+  const loading = ctx.loadingReplies === node.id;
+  const n = node.moreReplies;
+  return (
+    <View className="flex-row px-3">
+      {lines.map((id) => (
+        <Pressable
+          key={id}
+          accessibilityRole="button"
+          accessibilityLabel="Collapse thread"
+          onPress={() => ctx.onToggleCollapse(id)}
+          hitSlop={{ left: 4, right: 4 }}
+          className="w-6 items-center"
+        >
+          <View className="w-0.5 flex-1 rounded-full bg-line" />
+        </Pressable>
+      ))}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ disabled: loading, busy: loading }}
+        disabled={loading}
+        onPress={() => ctx.onMoreReplies(node.id)}
+        className="flex-row items-center gap-1.5 rounded-control px-2 py-2.5 active:bg-surface-2"
+      >
+        <Plus size={16} color={colors["tint-text"]} />
+        <Text className="font-body-bold text-sm text-tint-text">
+          {loading ? "Loading…" : `Show ${n} more ${n === 1 ? "reply" : "replies"}`}
+        </Text>
+      </Pressable>
+    </View>
+  );
+}
+
+function Comment({ row, ctx }: { row: CommentRow; ctx: CommentThreadContext }) {
   const { node, depth, lines, replyingTo, collapsible } = row;
   const { colors } = useTheme();
   const [revealed, setRevealed] = useState(false);
@@ -42,6 +86,7 @@ export const CommentItem = memo(function CommentItem({ row, ctx }: { row: Commen
   const hidden = node.isHidden && !revealed;
   const gone = node.isDeleted || node.isUnavailable;
   const isReply = depth > 0;
+  const replies = Math.max(node.descendantCount, node.replyCount);
   const goneLabel = node.isUnavailable ? "Comment unavailable" : node.removedByMod ? "Removed by moderators" : "Deleted comment";
 
   return (
@@ -106,7 +151,7 @@ export const CommentItem = memo(function CommentItem({ row, ctx }: { row: Commen
             )}
             {collapsed && (
               <Chip
-                label={`${node.descendantCount} ${node.descendantCount === 1 ? "reply" : "replies"}`}
+                label={`${replies} ${replies === 1 ? "reply" : "replies"}`}
                 tone="tint"
                 icon={Plus}
                 onPress={() => ctx.onToggleCollapse(node.id)}
@@ -121,7 +166,7 @@ export const CommentItem = memo(function CommentItem({ row, ctx }: { row: Commen
       </View>
     </View>
   );
-});
+}
 
 function CommentBody({ comment, collapsible, ctx }: { comment: CommentData; collapsible: boolean; ctx: CommentThreadContext }) {
   const { colors } = useTheme();

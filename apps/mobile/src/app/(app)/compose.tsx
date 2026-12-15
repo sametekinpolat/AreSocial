@@ -105,7 +105,8 @@ function EditPost({ id }: { id: string }) {
   }, [status]);
   if (status !== "signed-in") return null;
 
-  if (post.isPending) return <ComposerSkeleton />;
+  // A list's cached card has only the excerpt (#206): wait for the full post before editing it.
+  if (post.isPending || post.isPlaceholderData) return <ComposerSkeleton />;
   if (!post.data || post.data.authorId !== user?.id) {
     return (
       <SafeAreaView edges={["top", "bottom"]} className="flex-1 bg-canvas">

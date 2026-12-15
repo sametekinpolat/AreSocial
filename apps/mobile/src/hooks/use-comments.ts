@@ -1,6 +1,16 @@
-import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { router } from "expo-router";
-import type { CommentData } from "@aresocial/shared/comments";
+import {
+  addCommentsPage,
+  addReplies,
+  addSentComment,
+  commentList,
+  patchComment as patchListComment,
+  repliesAfter,
+  type CommentData,
+  type CommentList,
+  type CommentSort,
+} from "@aresocial/shared/comments";
 import { useToast } from "@/components/ui";
 import { api } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
@@ -10,18 +20,58 @@ import { patchCachedPost } from "./use-posts";
 import { announceScore } from "./use-vote";
 
 /**
- * A post's comments (#178): one flat list per post, like the web, turned
- * into a tree on screen. Writes go to the server first; votes and saves
- * change at once and roll back on failure.
+ * A post's comments (#178), a page at a time (#205): one `CommentList` per
+ * post and sort, like the web, turned into a tree on screen. "Load more"
+ * and "Show more replies" add to it. Writes go to the server first; votes
+ * and saves change at once and roll back on failure.
  */
-export const commentKeys = { list: (postId: string) => ["comments", postId] as const };
+export const commentKeys = {
+  all: (postId: string) => ["comments", postId] as const,
+  list: (postId: string, sort: CommentSort = "best") => ["comments", postId, sort] as const,
+};
 
-export function useComments(postId: string) {
-  return useQuery({ queryKey: commentKeys.list(postId), queryFn: () => api.posts.comments(postId) });
+export function useComments(postId: string, sort: CommentSort = "best") {
+  return useQuery({
+    queryKey: commentKeys.list(postId, sort),
+    queryFn: async () => commentList(await api.posts.comments(postId, sort)),
+    // Switching the sort keeps the old list on screen until the new one comes.
+    placeholderData: keepPreviousData,
+  });
+}
+
+/** Changes every cached list of the post's comments (one per sort). */
+function updateLists(queryClient: QueryClient, postId: string, update: (list: CommentList) => CommentList) {
+  queryClient.setQueriesData<CommentList>({ queryKey: commentKeys.all(postId) }, (list) => list && update(list));
 }
 
 function patchComment(queryClient: QueryClient, postId: string, id: string, patch: (c: CommentData) => CommentData) {
-  queryClient.setQueryData<CommentData[]>(commentKeys.list(postId), (list) => list?.map((c) => (c.id === id ? patch(c) : c)));
+  updateLists(queryClient, postId, (list) => patchListComment(list, id, patch));
+}
+
+/** "Load more comments": the next page of top-level comments joins the list. */
+export function useMoreComments(postId: string, sort: CommentSort) {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  return useMutation({
+    mutationFn: (cursor: string) => api.posts.comments(postId, sort, cursor),
+    onSuccess: (page) =>
+      queryClient.setQueryData<CommentList>(commentKeys.list(postId, sort), (list) => list && addCommentsPage(list, page)),
+    onError: (error) => toast(errorMessage(error), "danger"),
+  });
+}
+
+/** "Show N more replies": the next replies to one comment join the list. */
+export function useMoreReplies(postId: string, sort: CommentSort) {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  return useMutation({
+    mutationFn: (parentId: string) => {
+      const list = queryClient.getQueryData<CommentList>(commentKeys.list(postId, sort));
+      return api.comments.replies(parentId, list && repliesAfter(list, parentId));
+    },
+    onSuccess: ({ items }) => updateLists(queryClient, postId, (list) => addReplies(list, items)),
+    onError: (error) => toast(errorMessage(error), "danger"),
+  });
 }
 
 const bumpCommentCount = (queryClient: QueryClient, postId: string, by: number) =>
@@ -42,7 +92,7 @@ export function useAddComment(postId: string) {
   return useMutation({
     mutationFn: (input: { body: string; parentCommentId?: string }) => api.posts.comment(postId, input),
     onSuccess: (comment) => {
-      queryClient.setQueryData<CommentData[]>(commentKeys.list(postId), (list) => [...(list ?? []), comment]);
+      updateLists(queryClient, postId, (list) => addSentComment(list, comment));
       bumpCommentCount(queryClient, postId, 1);
     },
   });

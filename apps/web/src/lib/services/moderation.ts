@@ -14,6 +14,7 @@ import { normalizeUsername } from "@/lib/username";
 import { activeRestrictionWhere } from "@/lib/services/restrictions";
 import { fail, guard, ok, type ServiceFail, type ServiceResult } from "@/lib/services/result";
 import { ownReportError } from "@/lib/services/reports";
+import { MAX_PINNED_POSTS, activePinWhere, visiblePostWhere } from "@/lib/queries/post-card";
 
 /** Most moderation writes report back which community page changed. */
 type InCommunity = { communityName: string };
@@ -516,6 +517,15 @@ export async function setPostPinned(
   });
   if (!post || post.isDeleted) return fail("NOT_FOUND", "Post not found.");
   if (post.communityId !== communityId) return fail("INVALID", "Post does not belong to this community.");
+  // Up to MAX_PINNED_POSTS at a time (#202), so pins can't fill the first page.
+  if (pin) {
+    const pinned = await prisma.post.count({
+      where: { communityId, id: { not: postId }, ...visiblePostWhere, ...activePinWhere() },
+    });
+    if (pinned >= MAX_PINNED_POSTS) {
+      return fail("CONFLICT", `A community can pin up to ${MAX_PINNED_POSTS} posts. Unpin one first.`);
+    }
+  }
 
   return guard("setPostPinned", "Something went wrong.", async () => {
     await prisma.$transaction(async (tx) => {

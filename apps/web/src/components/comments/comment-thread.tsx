@@ -42,7 +42,7 @@ import {
   saveCommentAction,
   voteCommentAction,
 } from "@/actions/comments";
-import type { CommentNode } from "@/lib/comments";
+import type { CommentData, CommentNode } from "@/lib/comments";
 import { COMMENT_LIMITS } from "@aresocial/shared/validations/post";
 import { ReportSheet } from "@/components/reports/report-sheet";
 import { formatCount, handleLabel } from "@/lib/format";
@@ -59,6 +59,14 @@ type ThreadContext = {
   viewerId: string | null;
   viewerHandle: string | null;
   onGuestAction: () => void;
+  /** A comment or reply the viewer just wrote (#205). */
+  onSent?: (comment: CommentData) => void;
+  /** A comment the viewer just deleted. */
+  onDeleted?: (id: string) => void;
+  /** Loads more replies to a comment: "Show N more replies" (#205). */
+  onMoreReplies?: (id: string) => Promise<void>;
+  /** The comment whose replies are loading. */
+  loadingReplies?: string | null;
 };
 
 const Ctx = createContext<(ThreadContext & { maxIndent: number }) | null>(null);
@@ -89,6 +97,8 @@ function CommentItem({ node, depth, replyingTo }: { node: CommentNode; depth: nu
   const [revealed, setRevealed] = useState(false);
 
   const hasReplies = node.replies.length > 0;
+  const more = node.moreReplies > 0 && <MoreReplies node={node} />;
+  const shownReplies = Math.max(node.descendantCount, node.replyCount);
   const flatten = depth >= maxIndent;
   const isReply = depth > 0;
   const childDepth = flatten ? depth : depth + 1;
@@ -180,7 +190,7 @@ function CommentItem({ node, depth, replyingTo }: { node: CommentNode; depth: nu
                 className="ml-auto flex items-center gap-1 rounded-chip bg-tint-soft px-2.5 py-1 text-xs font-semibold text-tint-text"
               >
                 <Plus className="size-3.5" />
-                {node.descendantCount} {node.descendantCount === 1 ? "reply" : "replies"}
+                {shownReplies} {shownReplies === 1 ? "reply" : "replies"}
               </button>
             )}
           </div>
@@ -188,16 +198,38 @@ function CommentItem({ node, depth, replyingTo }: { node: CommentNode; depth: nu
           {!collapsed && !hidden && !gone && <CommentBody node={node} onCollapse={hasReplies && !flatten ? () => setCollapsed(true) : undefined} />}
 
           {!collapsed && hasReplies && !flatten && <ol>{replies}</ol>}
+          {!collapsed && !flatten && more}
         </div>
       </div>
       {!collapsed && hasReplies && flatten && <ol>{replies}</ol>}
+      {!collapsed && flatten && more}
     </li>
+  );
+}
+
+/** "Show N more replies": loads the replies not sent with the page (#205). */
+function MoreReplies({ node }: { node: CommentNode }) {
+  const { onMoreReplies, loadingReplies } = useThread();
+  if (!onMoreReplies) return null;
+  const loading = loadingReplies === node.id;
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      size="sm"
+      disabled={loading}
+      onClick={() => void onMoreReplies(node.id)}
+      className="mt-1 text-tint-text"
+    >
+      <Plus />
+      {loading ? "Loading…" : `Show ${node.moreReplies} more ${node.moreReplies === 1 ? "reply" : "replies"}`}
+    </Button>
   );
 }
 
 /** Body, actions and inline edit / report / reply forms for a live comment. */
 function CommentBody({ node, onCollapse }: { node: CommentNode; onCollapse?: () => void }) {
-  const { postId, postPath, viewerId, viewerHandle, onGuestAction } = useThread();
+  const { postId, postPath, viewerId, viewerHandle, onGuestAction, onSent, onDeleted } = useThread();
   const isOwn = viewerId === node.authorId;
   const [mode, setMode] = useState<"idle" | "reply" | "edit">("idle");
   const [isReporting, setIsReporting] = useState(false);
@@ -359,7 +391,13 @@ function CommentBody({ node, onCollapse }: { node: CommentNode; onCollapse?: () 
                         e.preventDefault();
                         return;
                       }
-                      run(() => deleteCommentAction(node.id), () => toast.success("Comment deleted"));
+                      run(
+                        () => deleteCommentAction(node.id),
+                        () => {
+                          onDeleted?.(node.id);
+                          toast.success("Comment deleted");
+                        }
+                      );
                     }}
                   >
                     <Trash2 /> {isArmed("delete") ? "Tap again to delete" : "Delete"}
@@ -385,6 +423,7 @@ function CommentBody({ node, onCollapse }: { node: CommentNode; onCollapse?: () 
           viewerHandle={viewerHandle}
           onGuestAction={onGuestAction}
           onDone={() => setMode("idle")}
+          onSent={onSent}
           autoFocus
           className="mb-2 mt-1"
         />

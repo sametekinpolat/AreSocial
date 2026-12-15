@@ -1,7 +1,9 @@
 import { prisma } from "@/lib/prisma";
-import { NotificationType, PostStatus } from "@/generated/prisma/client";
+import { NotificationType, PostStatus, Prisma } from "@/generated/prisma/client";
 import { CreateEventSchema } from "@aresocial/shared/validations/events";
-import { NO_USER } from "@/lib/queries/post-card";
+import { MAX_PINNED_POSTS, NO_USER, activePinWhere, visiblePostWhere } from "@/lib/queries/post-card";
+import { fromPlainText, toPlainText } from "@aresocial/shared/rich-text/plain-text";
+import { enqueueEventNotifications } from "@/lib/media/queue";
 import { assertCommunityOpen, closedFail, isClosed } from "@/lib/services/community-access";
 import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
 
@@ -29,17 +31,23 @@ export async function getUpcomingEvents(communityId: string, viewerId: string | 
   }));
 }
 
-function announcementBody(description: string | undefined, start: Date, end: Date) {
-  const format = (d: Date) => d.toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" });
-  const parts: string[] = [];
-  if (description) parts.push(description, "");
-  parts.push(`**Start:** ${format(start)}`, `**End:** ${format(end)}`);
-  return parts.join("\n");
+/**
+ * The announcement post's body (#203): only the description, as a rich-text
+ * document like any other post. The start and end times are not written into
+ * it: clients show them from `post.event` in the viewer's own time zone, and
+ * they stay right if the event changes.
+ */
+function announcementBody(description: string | undefined) {
+  const content = description?.trim() ? fromPlainText(description) : null;
+  return { content: content ? (content as Prisma.InputJsonValue) : Prisma.DbNull, body: content ? toPlainText(content) : null };
 }
 
 /**
- * Creates the event, a pinned announcement post (with the author's
- * self-vote) and a notification for every other member.
+ * Creates the event and its announcement post (with the author's
+ * self-vote). The post is pinned while the event is upcoming, unless the
+ * community already has MAX_PINNED_POSTS pins (#202). Members are notified
+ * in the background, in batches (#204), so a big community doesn't hold
+ * the request or the transaction.
  */
 export async function createEvent(
   userId: string,
@@ -70,15 +78,16 @@ export async function createEvent(
   const end = new Date(validated.data.endTime);
 
   return guard("createEvent", "Something went wrong while creating the event.", async () => {
+    const pins = await prisma.post.count({ where: { communityId, ...visiblePostWhere, ...activePinWhere() } });
     const event = await prisma.$transaction(async (tx) => {
       const post = await tx.post.create({
         data: {
           title: `[Event] ${title}`,
-          body: announcementBody(description, start, end),
+          ...announcementBody(description),
           status: PostStatus.PUBLISHED,
           communityId,
           userId,
-          isPinned: true,
+          isPinned: pins < MAX_PINNED_POSTS,
           upvotes: 1,
         },
         select: { id: true },
@@ -99,23 +108,9 @@ export async function createEvent(
         select: { id: true },
       });
 
-      const members = await tx.communityMember.findMany({
-        where: { communityId, userId: { not: userId } },
-        select: { userId: true },
-      });
-      if (members.length > 0) {
-        await tx.notification.createMany({
-          data: members.map((m) => ({
-            userId: m.userId,
-            actorId: userId,
-            type: NotificationType.COMMUNITY_EVENT,
-            postId: post.id,
-          })),
-        });
-      }
-
       return { id: created.id, postId: post.id };
     });
+    await queueEventNotifications(event.id);
 
     return ok("Event created and announcement post published.", { eventId: event.id, postId: event.postId, communityName });
   });
@@ -174,4 +169,71 @@ export async function setRsvp(
     const participantCount = await prisma.eventParticipant.count({ where: { eventId } });
     return ok(going ? "You're going!" : "RSVP removed.", { going, participantCount });
   });
+}
+
+// ─── Notifications (#204) ────────────────────────────────────────────────────
+
+/** Members notified per insert. */
+export const EVENT_NOTIFY_BATCH = 1_000;
+
+/**
+ * Hands the "new event" fan-out to the worker. If the queue can't be
+ * reached (Redis down, local dev without it), it runs here instead: still
+ * batched and outside the transaction, so it only costs this request time.
+ */
+async function queueEventNotifications(eventId: string) {
+  try {
+    await enqueueEventNotifications(eventId);
+  } catch (error) {
+    console.error("event notifications: queue unavailable, notifying inline", error);
+    await notifyEventMembers(eventId).catch((e) => console.error("event notifications failed", e));
+  }
+}
+
+/**
+ * Notifies every member of the event's community except its creator, in
+ * batches of EVENT_NOTIFY_BATCH by member id. Safe to run again (a retried
+ * job): members who already have this notification are skipped.
+ */
+export async function notifyEventMembers(
+  eventId: string,
+  { batchSize = EVENT_NOTIFY_BATCH }: { batchSize?: number } = {}
+): Promise<{ notified: number }> {
+  const event = await prisma.event.findUnique({
+    where: { id: eventId },
+    select: { communityId: true, creatorId: true, postId: true },
+  });
+  if (!event?.postId) return { notified: 0 };
+  const { communityId, creatorId, postId } = event;
+
+  let notified = 0;
+  let after: string | null = null;
+  for (;;) {
+    const batch: { userId: string }[] = await prisma.communityMember.findMany({
+      where: { communityId, userId: after ? { gt: after, not: creatorId } : { not: creatorId } },
+      orderBy: { userId: "asc" },
+      take: batchSize,
+      select: { userId: true },
+    });
+    if (batch.length === 0) break;
+    const ids = batch.map((m) => m.userId);
+    const done = new Set(
+      (
+        await prisma.notification.findMany({
+          where: { postId, type: NotificationType.COMMUNITY_EVENT, userId: { in: ids } },
+          select: { userId: true },
+        })
+      ).map((n) => n.userId)
+    );
+    const todo = ids.filter((id) => !done.has(id));
+    if (todo.length) {
+      const { count } = await prisma.notification.createMany({
+        data: todo.map((id) => ({ userId: id, actorId: creatorId, type: NotificationType.COMMUNITY_EVENT, postId })),
+      });
+      notified += count;
+    }
+    after = ids[ids.length - 1];
+    if (batch.length < batchSize) break;
+  }
+  return { notified };
 }

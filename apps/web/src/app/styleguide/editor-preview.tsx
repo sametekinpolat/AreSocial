@@ -104,6 +104,7 @@ const BASE_POST: FeedPostData = {
   title: "",
   body: null,
   content: null,
+  excerpt: "",
   media: null,
   createdAt: new Date().toISOString(),
   upvotes: 1,

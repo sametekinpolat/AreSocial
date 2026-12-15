@@ -60,8 +60,10 @@ export default defineConfig({
       SMTP_PORT: "",
       SMTP_USER: "",
       SMTP_PASSWORD: "",
-      AUTH_GITHUB_ID: "",
-      AUTH_GITHUB_SECRET: "",
+      // Fake GitHub keys, so "Connect GitHub" is offered (#147). Tests stop
+      // the browser at github.com; nothing is ever sent to GitHub.
+      AUTH_GITHUB_ID: "e2e-github-client-id",
+      AUTH_GITHUB_SECRET: "e2e-github-client-secret",
     },
   },
 });

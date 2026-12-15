@@ -4,7 +4,7 @@ import { router } from "expo-router";
 import * as Haptics from "expo-haptics";
 import { State } from "react-native-gesture-handler";
 import { fireGestureHandler, getByGestureTestId } from "react-native-gesture-handler/jest-utils";
-import type { CommentData } from "@aresocial/shared/comments";
+import type { CommentData, CommentList } from "@aresocial/shared/comments";
 import type { FeedPostData } from "@aresocial/shared/posts";
 import PostScreen from "@/app/(app)/posts/[id]";
 import { DOUBLE_TAP_MS } from "@/components/post/double-tap-upvote";
@@ -162,7 +162,7 @@ describe("double-tap to upvote a comment (#109)", () => {
 
   const renderThread = async (comments = [comment]) => {
     jest.mocked(api.posts.get).mockResolvedValue(makePost({ id: "p1", authorId: "u-op" }));
-    jest.mocked(api.posts.comments).mockResolvedValue(comments);
+    jest.mocked(api.posts.comments).mockResolvedValue({ items: comments, nextCursor: null });
     await render(
       <TestProviders client={client}>
         <PostScreen />
@@ -171,7 +171,7 @@ describe("double-tap to upvote a comment (#109)", () => {
     await screen.findByText("Nice one");
   };
 
-  const cachedComment = (id: string) => client.getQueryData<CommentData[]>(commentKeys.list("p1"))!.find((c) => c.id === id)!;
+  const cachedComment = (id: string) => client.getQueryData<CommentList>(commentKeys.list("p1"))!.items.find((c) => c.id === id)!;
 
   it("upvotes once; a second double-tap changes nothing", async () => {
     jest.mocked(api.comments.vote).mockResolvedValue({ upvotes: 2, downvotes: 0, myVote: 1 });

@@ -3,7 +3,7 @@ import { displayName } from "@/lib/format";
 import { Prisma, PostStatus } from "@/generated/prisma/client";
 import { CreatePostSchema, UpdatePostSchema } from "@aresocial/shared/validations/post";
 import type { PostMediaInput } from "@aresocial/shared/validations/media";
-import { findPostCards, visiblePostWhere } from "@/lib/queries/post-card";
+import { MAX_PINNED_POSTS, activePinWhere, findPostCards, visiblePostWhere } from "@/lib/queries/post-card";
 import { closedFail, isBannedFrom, isClosed } from "@/lib/services/community-access";
 import { bump, setVoteChange, type VoteValue } from "@/lib/services/votes";
 import { noBlockWith } from "@/lib/services/blocks";
@@ -19,7 +19,7 @@ import { ensureLinkPreview } from "@/lib/media/link-preview-store";
 
 // ─── Reads ────────────────────────────────────────────────────────────────────
 
-/** Posts per batch of a feed. Pinned posts come on top of the first batch. */
+/** Posts per batch of a feed. On community pages, active pins come on top of the first batch. */
 export const FEED_PAGE_SIZE = 25;
 
 export { COMMUNITY_POST_SORTS, type CommunityPostSort };
@@ -51,9 +51,11 @@ function cursorOf(scope: string, sort: CommunityPostSort, post: FeedPostData): s
 const INVALID_CURSOR = "That page link is not valid. Reload the feed and try again.";
 
 /**
- * One batch of a feed for infinite scroll. The first batch starts with the
- * pinned posts (up to a batch of them); later batches hold unpinned posts
- * only, so a pinned post never shows twice.
+ * One batch of a feed for infinite scroll. With `pinnedFirst` (community
+ * pages only, #202) the first batch starts with up to MAX_PINNED_POSTS
+ * active pins, newest first; every batch leaves those out, so they never
+ * show twice. Pins past the cap, and event announcements whose event has
+ * ended, are ordinary posts again.
  */
 async function feedPage(
   scope: string,
@@ -61,7 +63,7 @@ async function feedPage(
   sort: CommunityPostSort,
   rawCursor: string | null | undefined,
   viewerId: string | null,
-  { pinnedFirst = true }: { pinnedFirst?: boolean } = {}
+  { pinnedFirst = false }: { pinnedFirst?: boolean } = {}
 ): Promise<ServiceResult<Page<FeedPostData>>> {
   const cursor = decodeCursor(rawCursor, scope);
   if (cursor === "invalid") return fail("INVALID", INVALID_CURSOR);
@@ -69,14 +71,23 @@ async function feedPage(
   if (!after) return fail("INVALID", INVALID_CURSOR);
 
   const orderBy = sortOrder(sort);
+  const pinnedIds = pinnedFirst
+    ? (
+        await prisma.post.findMany({
+          where: { ...where, ...activePinWhere() },
+          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+          take: MAX_PINNED_POSTS,
+          select: { id: true },
+        })
+      ).map((p) => p.id)
+    : [];
+  const unpinned = pinnedIds.length ? { ...where, id: { notIn: pinnedIds } } : where;
+
   const [pinned, rows] = await Promise.all([
-    cursor || !pinnedFirst
+    cursor || pinnedIds.length === 0
       ? []
-      : findPostCards({ where: { ...where, isPinned: true }, orderBy, take: FEED_PAGE_SIZE }, viewerId),
-    findPostCards(
-      { where: { AND: [pinnedFirst ? { ...where, isPinned: false } : where, after] }, orderBy, take: FEED_PAGE_SIZE + 1 },
-      viewerId
-    ),
+      : findPostCards({ where: { id: { in: pinnedIds } }, orderBy: [{ createdAt: "desc" }, { id: "desc" }] }, viewerId),
+    findPostCards({ where: { AND: [unpinned, after] }, orderBy, take: FEED_PAGE_SIZE + 1 }, viewerId),
   ]);
   const items = rows.slice(0, FEED_PAGE_SIZE);
   const last = items.at(-1);
@@ -84,7 +95,11 @@ async function feedPage(
   return ok("Feed loaded.", { items: [...pinned, ...items], nextCursor });
 }
 
-/** Home feed: every visible post, pinned first, newest first. */
+/**
+ * Home feed: every visible post, newest first. Pins are a community
+ * moderator's choice for their own community, so they get no special place
+ * here (#202).
+ */
 export function getHomeFeedPage(viewerId: string | null, cursor?: string | null) {
   return feedPage("home", visiblePostWhere, "new", cursor, viewerId);
 }
@@ -104,7 +119,7 @@ export function parseCommunityPostSort(raw: string | undefined): CommunityPostSo
  * belong to communities, so they get no special place here.
  */
 export function getUserPostsPage(userId: string, viewerId: string | null, cursor?: string | null) {
-  return feedPage(`user:${userId}`, { userId, ...visiblePostWhere }, "new", cursor, viewerId, { pinnedFirst: false });
+  return feedPage(`user:${userId}`, { userId, ...visiblePostWhere }, "new", cursor, viewerId);
 }
 
 /** A community's posts in `sort` order, one batch at a time. */
@@ -114,7 +129,9 @@ export function getCommunityPostsPage(
   viewerId: string | null,
   cursor?: string | null
 ) {
-  return feedPage(`community:${communityId}:${sort}`, { communityId, ...visiblePostWhere }, sort, cursor, viewerId);
+  return feedPage(`community:${communityId}:${sort}`, { communityId, ...visiblePostWhere }, sort, cursor, viewerId, {
+    pinnedFirst: true,
+  });
 }
 
 /** First batch of a community's posts. */
@@ -129,7 +146,7 @@ export async function getCommunityPosts(
 
 /** One visible post, shaped for a PostCard; `null` if missing or removed. */
 export async function getPost(postId: string, viewerId: string | null): Promise<FeedPostData | null> {
-  const [post] = await findPostCards({ where: { id: postId, ...visiblePostWhere }, take: 1 }, viewerId);
+  const [post] = await findPostCards({ where: { id: postId, ...visiblePostWhere }, take: 1 }, viewerId, { full: true });
   return post ?? null;
 }
 
@@ -158,6 +175,22 @@ export async function postAccess(postId: string, viewerId: string | null): Promi
   });
   if (visible) return "visible";
   return (await getBlockedPostAuthor(postId, viewerId)) ? "blocked" : "missing";
+}
+
+/**
+ * The full body of the user's own post, for editing from a feed card:
+ * lists only carry an excerpt (#206).
+ */
+export async function getOwnPostBody(
+  userId: string,
+  postId: string
+): Promise<ServiceResult<{ content: RichTextDoc | null; body: string | null }>> {
+  const post = await prisma.post.findUnique({
+    where: { id: postId, ...visiblePostWhere },
+    select: { userId: true, content: true, body: true },
+  });
+  if (!post || post.userId !== userId) return fail("NOT_FOUND", "Post could not be found.");
+  return ok("", { content: (post.content as RichTextDoc | null) ?? null, body: post.body });
 }
 
 /** Just enough of a visible post to build its canonical URL. */

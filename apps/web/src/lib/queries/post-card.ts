@@ -5,7 +5,7 @@ import { noBlockWith } from "@/lib/services/blocks";
 import { displayVariant, srcSet } from "@/lib/media/keys";
 import { toLinkPreview } from "@/lib/media/link-preview-store";
 import { publicMediaUrl } from "@/lib/media/config";
-import type { FeedPostData, PostMedia } from "@aresocial/shared/posts";
+import { postExcerpt, type FeedPostData, type PostMedia } from "@aresocial/shared/posts";
 import type { RichTextDoc } from "@aresocial/shared/rich-text/schema";
 import { autolinkDoc } from "@aresocial/shared/rich-text/autolink";
 
@@ -50,6 +50,21 @@ export const visiblePostWhere = {
   isDeleted: false,
 } satisfies Prisma.PostWhereInput;
 
+/** Most pinned posts a community shows on top of its feed (#202). */
+export const MAX_PINNED_POSTS = 2;
+
+/**
+ * Pins that still count (#202): an event announcement stops being pinned
+ * once its event has ended, without anything having to unpin it.
+ */
+export function activePinWhere(now = new Date()): Prisma.PostWhereInput {
+  return { isPinned: true, OR: [{ event: { is: null } }, { event: { is: { endTime: { gt: now } } } }] };
+}
+
+function isActivePin(p: PostCardRow, now: Date): boolean {
+  return p.isPinned && (!p.event || p.event.endTime > now);
+}
+
 /**
  * One media kind per post: a link embed wins, then photos. Videos render
  * once video processing lands (#31 follow-up). A link shows its preview once
@@ -69,14 +84,20 @@ function toPostMedia(p: PostCardRow): PostMedia | null {
   return photos.length ? { kind: "photos", photos } : null;
 }
 
-export function toPostCardData(p: PostCardRow): FeedPostData {
+/**
+ * `full` sends the whole body (one post: its page, `GET /posts/{id}`).
+ * Lists send only an excerpt (#206): a page of long posts was several
+ * hundred KB, and cards only show three lines.
+ */
+export function toPostCardData(p: PostCardRow, { full = false, now = new Date() }: { full?: boolean; now?: Date } = {}): FeedPostData {
   return {
     id: p.id,
     title: p.title,
-    body: p.body,
+    body: full ? p.body : null,
     // Sanitized before it was stored (validations/post.ts). Autolinked again so
     // posts stored before autolinking existed get clickable URLs too.
-    content: p.content ? autolinkDoc(p.content as RichTextDoc) : null,
+    content: full && p.content ? autolinkDoc(p.content as RichTextDoc) : null,
+    excerpt: postExcerpt(p.body),
     media: toPostMedia(p),
     createdAt: p.createdAt.toISOString(),
     upvotes: p.upvotes,
@@ -89,7 +110,7 @@ export function toPostCardData(p: PostCardRow): FeedPostData {
     authorHandle: displayName(p.user, "anonymous"),
     authorUsername: p.user.username,
     authorName: p.user.name || displayName(p.user, "Anonymous"),
-    isPinned: p.isPinned,
+    isPinned: isActivePin(p, now),
     flair: p.flair ? { name: p.flair.name, colorHex: p.flair.colorHex } : null,
     event: p.event
       ? {
@@ -109,10 +130,18 @@ export function toPostCardData(p: PostCardRow): FeedPostData {
  * posts directly instead.
  */
 export async function findPostCards(
-  args: Omit<Prisma.PostFindManyArgs, "include" | "select">,
-  viewerId?: string | null
+  args: Omit<Prisma.PostFindManyArgs, "include" | "select" | "omit">,
+  viewerId?: string | null,
+  { full = false }: { full?: boolean } = {}
 ) {
   const where = viewerId ? { AND: [args.where ?? {}, { user: noBlockWith(viewerId) }] } : args.where;
-  const rows = await prisma.post.findMany({ ...args, where, include: postCardInclude(viewerId) });
-  return rows.map(toPostCardData);
+  const rows = await prisma.post.findMany({
+    ...args,
+    where,
+    include: postCardInclude(viewerId),
+    // Lists never read the editor JSON (#206).
+    omit: full ? undefined : { content: true },
+  });
+  const now = new Date();
+  return rows.map((row) => toPostCardData(row as PostCardRow, { full, now }));
 }

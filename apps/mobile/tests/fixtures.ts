@@ -8,6 +8,7 @@ export function makePost(overrides: Partial<FeedPostData> = {}): FeedPostData {
     title: "Study group tonight",
     body: "Bring your notes.",
     content: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Bring your notes." }] }] },
+    excerpt: "Bring your notes.",
     media: null,
     createdAt: new Date(Date.now() - 5 * 60_000).toISOString(),
     upvotes: 12,
@@ -46,6 +47,7 @@ export function makeComment(overrides: Partial<CommentData> = {}): CommentData {
     isSaved: false,
     isHidden: false,
     isUnavailable: false,
+    replyCount: 0,
     ...overrides,
   };
 }

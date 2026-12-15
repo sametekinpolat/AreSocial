@@ -45,13 +45,34 @@ export type PostMedia =
   | { kind: "photos"; photos: PostPhoto[] }
   | { kind: "video"; video: PostVideo };
 
+/** Longest feed-card excerpt, in characters (#206). */
+export const POST_EXCERPT_LENGTH = 300;
+
+/** The start of a plain-text body for a card: whitespace folded, cut at a word. */
+export function postExcerpt(body: string | null | undefined, max = POST_EXCERPT_LENGTH): string {
+  const text = (body ?? "").replace(/\s+/g, " ").trim();
+  if (text.length <= max) return text;
+  const cut = text.slice(0, max + 1);
+  const lastSpace = cut.lastIndexOf(" ");
+  return `${(lastSpace > max * 0.6 ? cut.slice(0, lastSpace) : text.slice(0, max)).trimEnd()}…`;
+}
+
 export type PostCardData = {
   id: string;
   title: string;
-  /** Plain text derived from `content` (search, previews, fallbacks). */
+  /**
+   * Plain text derived from `content` (search, previews, fallbacks). Only
+   * sent for one post (`GET /posts/{id}`, the post page); `null` in lists.
+   */
   body: string | null;
-  /** Rich text body; rendered by RichTextContent. */
+  /** Rich text body; rendered by RichTextContent. Only sent for one post, like `body`. */
   content: RichTextDoc | null;
+  /**
+   * The start of the body as plain text, for feed cards (#206): at most
+   * `POST_EXCERPT_LENGTH` characters, cut at a word and ending in "…" when
+   * there is more. Empty when the post has no body.
+   */
+  excerpt: string;
   media: PostMedia | null;
   createdAt: string;
   upvotes: number;

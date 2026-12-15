@@ -100,9 +100,9 @@ describe("hiding blocked users' content", () => {
     await makeComment(troll, ownPost, "rude");
     await block(viewer, troll);
 
-    const [comment] = await getPostComments(ownPost.id, viewer.id);
+    const [comment] = expectOk(await getPostComments(ownPost.id, viewer.id)).items;
     expect(comment).toMatchObject({ isHidden: true, isUnavailable: false, body: "rude" });
-    expect((await getPostComments(ownPost.id, null))[0].isHidden).toBe(false);
+    expect(expectOk(await getPostComments(ownPost.id, null)).items[0].isHidden).toBe(false);
   });
 
   it("hides the blocker's posts, comments and profile from the blocked user too", async () => {
@@ -121,7 +121,7 @@ describe("hiding blocked users' content", () => {
     expect(await getBlockedPostAuthor(ownPost.id, troll.id)).toBeNull();
 
     // The blocker's comment is sent without its text, author or votes.
-    const [comment] = await getPostComments(elsewhere.id, troll.id);
+    const [comment] = expectOk(await getPostComments(elsewhere.id, troll.id)).items;
     expect(comment).toMatchObject({
       isUnavailable: true,
       isHidden: false,
@@ -130,7 +130,7 @@ describe("hiding blocked users' content", () => {
       authorHandle: "unavailable",
       upvotes: 0,
     });
-    expect((await getPostComments(elsewhere.id, thirdParty.id))[0].isUnavailable).toBe(false);
+    expect(expectOk(await getPostComments(elsewhere.id, thirdParty.id)).items[0].isUnavailable).toBe(false);
   });
 
   it("stops comments and replies between them, both ways", async () => {

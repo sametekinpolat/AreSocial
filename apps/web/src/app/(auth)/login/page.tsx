@@ -7,12 +7,20 @@ import { safeCallbackUrl } from "@/lib/auth-redirect";
 
 export const metadata: Metadata = { title: "Log in" };
 
+/** Auth.js sends failed provider sign-ins back here with `?error=`. */
+const SIGN_IN_ERRORS: Record<string, string> = {
+  // A provider account whose email already has an AreSocial account: never
+  // merged silently (#147).
+  OAuthAccountNotLinked:
+    "An account with that email already exists. Log in with your password, then connect it in Settings → Account → Sign-in methods.",
+};
+
 export default async function LoginPage({
   searchParams,
 }: {
-  searchParams: Promise<{ callbackUrl?: string; deletion?: string }>;
+  searchParams: Promise<{ callbackUrl?: string; error?: string; deletion?: string }>;
 }) {
-  const { callbackUrl, deletion } = await searchParams;
+  const { callbackUrl, error, deletion } = await searchParams;
   const next = safeCallbackUrl(callbackUrl);
 
   return (
@@ -34,7 +42,7 @@ export default async function LoginPage({
           mind? Log in to cancel.
         </InlineAlert>
       )}
-      <LoginForm callbackUrl={next} />
+      <LoginForm callbackUrl={next} initialError={error ? (SIGN_IN_ERRORS[error] ?? null) : null} />
     </AuthShell>
   );
 }

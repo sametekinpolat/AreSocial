@@ -69,6 +69,18 @@ beforeEach(() => {
 });
 
 describe("editing a post", () => {
+  it("waits for the full post when only a list's excerpt is cached (#206)", async () => {
+    const listCard = { ...photoPost, content: null, body: null, excerpt: "Bring your notes." };
+    client.setQueryData(postKeys.feed, { pages: [{ items: [listCard], nextCursor: null }], pageParams: [undefined] });
+    let resolve!: (post: FeedPostData) => void;
+    getPost.mockReturnValue(new Promise((r) => (resolve = r)));
+    await wrap(<ComposeScreen />);
+    // Still loading: no editor that would start from an empty body.
+    expect(screen.queryByLabelText("Post title")).toBeNull();
+    await act(async () => resolve(photoPost));
+    expect((await screen.findByLabelText("Post title")).props.value).toBe("Sunset walk");
+  });
+
   it("opens with the post, in its community, and saves only what changed", async () => {
     await wrap(<ComposeScreen />);
     expect(await screen.findByText("Edit post")).toBeTruthy();
