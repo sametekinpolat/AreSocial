@@ -14,7 +14,7 @@ async function deliver({ to, subject, html, link }: { to: string; subject: strin
     console.log(`
 
 -------------------------`);
-    console.log(` Mock email "${subject}" dispatched to ${to}`);
+    console.log(' Mock email "%s" dispatched to %s', subject, to);
     console.log(` Link: ${link}`);
     console.log(`-------------------------
 
@@ -36,7 +36,8 @@ async function deliver({ to, subject, html, link }: { to: string; subject: strin
       html,
     });
   } catch (err) {
-    console.error(`Failed to send "${subject}". (Did you configure SMTP in .env?)`, err);
+    // Subjects can carry user-supplied text: pass it as an argument, never as the format string.
+    console.error('Failed to send "%s". (Did you configure SMTP in .env?)', subject, err);
   }
 }
 
