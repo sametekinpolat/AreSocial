@@ -84,7 +84,7 @@ export async function fetchLinkPreview(previewId: string, deps: LinkPreviewDeps 
     return markFailed(row.id, wasReady, "The page has no preview.");
   }
 
-  await prisma.linkPreview.update({
+  const { count } = await prisma.linkPreview.updateMany({
     where: { id: row.id },
     data: {
       status: LinkPreviewStatus.READY,
@@ -96,6 +96,11 @@ export async function fetchLinkPreview(previewId: string, deps: LinkPreviewDeps 
       fetchedAt: new Date(),
     },
   });
+  if (count === 0) {
+    // Pruned while fetching (pruneUnusedLinkPreviews): nothing points at the new image.
+    await deleteRenditions(written).catch(() => {});
+    return "skipped";
+  }
   // The old image is replaced by a new versioned key.
   const old = variantKeys(row.imageVariants).filter((k) => !written.includes(k));
   if (old.length) await deleteRenditions(old).catch((error) => console.error(`link preview ${row.id}: old image delete failed`, error));
