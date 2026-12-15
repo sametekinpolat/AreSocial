@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useTransition } from "react";
+import { useEffect, useLayoutEffect, useState, useTransition } from "react";
 import type { Page } from "@aresocial/shared/api";
 import type { ServiceResult } from "@aresocial/shared/result";
 
@@ -8,19 +8,44 @@ type Item = { id: string };
 type Loaded<T> = { items: T[]; nextCursor: string | null };
 
 /**
- * Feeds loaded past the first batch, by feed key, so going back to a feed
- * shows what was loaded before (#167). Lives for the tab's session only.
+ * Feeds loaded past the first batch, by feed key, with the reader's scroll
+ * position, so going back to a feed shows what was loaded before and where
+ * the reader was (#167). Lives for the tab's session only.
  */
-const loadedFeeds = new Map<string, Loaded<Item>>();
+const loadedFeeds = new Map<string, Loaded<Item> & { scrollY: number }>();
 
-/** When the last back/forward navigation happened. */
-let poppedAt = 0;
+/**
+ * Whether the page being shown came from Back or Forward. Any click (a
+ * link, a button that navigates) clears it, so opening a feed afresh never
+ * brings back an old list. No timers: a slow server render after Back
+ * still counts.
+ *
+ * The Navigation API's `navigate` event comes first, before the router
+ * handles the step: the router can render the cached page synchronously
+ * inside its own `popstate` listener, before ours would run. `popstate` is
+ * the fallback for browsers without it.
+ */
+let fromHistory = false;
+type TraverseEvent = Event & { navigationType?: string };
 if (typeof window !== "undefined") {
-  window.addEventListener("popstate", () => {
-    poppedAt = Date.now();
-  });
+  const navigation = (window as { navigation?: EventTarget }).navigation;
+  if (navigation) {
+    navigation.addEventListener("navigate", (event) => {
+      fromHistory = (event as TraverseEvent).navigationType === "traverse";
+    });
+  } else {
+    window.addEventListener("popstate", () => {
+      fromHistory = true;
+    });
+  }
+  document.addEventListener(
+    "click",
+    () => {
+      fromHistory = false;
+    },
+    { capture: true }
+  );
 }
-const BACK_WINDOW_MS = 3_000;
 
 /** Appends `more`, leaving out anything already shown. */
 export function appendPage<T extends Item>(items: T[], more: T[]): T[] {
@@ -59,11 +84,15 @@ export function useInfiniteFeed<T extends Item>(
   first: Page<T>,
   load: (cursor: string) => Promise<ServiceResult<Page<T>>>
 ) {
-  const [state, setState] = useState(() => {
-    const cached = loadedFeeds.get(key) as Loaded<T> | undefined;
-    const back = cached && Date.now() - poppedAt < BACK_WINDOW_MS;
-    return { key, first, ...(back ? mergeFirstPage(cached, first) : { items: first.items, nextCursor: first.nextCursor }) };
+  const [restored] = useState(() => {
+    const cached = fromHistory ? loadedFeeds.get(key) : undefined;
+    return cached ? (cached as unknown as Loaded<T> & { scrollY: number }) : null;
   });
+  const [state, setState] = useState(() => ({
+    key,
+    first,
+    ...(restored ? mergeFirstPage(restored, first) : { items: first.items, nextCursor: first.nextCursor }),
+  }));
   const [error, setError] = useState<string | null>(null);
   const [added, setAdded] = useState(0);
   const [isPending, startTransition] = useTransition();
@@ -82,9 +111,33 @@ export function useInfiniteFeed<T extends Item>(
     }
   }
 
+  // Back on a restored feed: return to where the reader was, once the
+  // restored posts are on the page and before the browser paints.
+  useLayoutEffect(() => {
+    if (restored && restored.scrollY > 0) window.scrollTo(0, restored.scrollY);
+  }, [restored]);
+
   useEffect(() => {
-    loadedFeeds.set(key, { items: state.items, nextCursor: state.nextCursor });
+    const saved = loadedFeeds.get(key);
+    loadedFeeds.set(key, { items: state.items, nextCursor: state.nextCursor, scrollY: saved?.scrollY ?? 0 });
   }, [key, state.items, state.nextCursor]);
+
+  // Remember the scroll position while this feed is on screen.
+  useEffect(() => {
+    let frame = 0;
+    const onScroll = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const saved = loadedFeeds.get(key);
+        if (saved) saved.scrollY = window.scrollY;
+      });
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("scroll", onScroll);
+    };
+  }, [key]);
 
   const more = () => {
     const cursor = current.nextCursor;
