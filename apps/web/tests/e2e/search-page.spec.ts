@@ -57,6 +57,33 @@ test.describe("search page", () => {
     }
   });
 
+  test("reads operators typed into the search, shows them as chips and explains them (#126)", async ({ page }) => {
+    await page.goto("/search");
+    await page.getByRole("searchbox", { name: "Search" }).fill(`welcome in:${COMMUNITY.name} type:communities`);
+    await page.getByRole("searchbox", { name: "Search" }).press("Enter");
+
+    // type: picks the tab, but in: keeps the search to posts and comments.
+    await expect(page.getByRole("tab", { name: /Posts/ })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("link", { name: WELCOME_POST.title })).toBeVisible();
+    const chip = page.getByRole("link", { name: `Remove in c/${COMMUNITY.name}` });
+    await expect(chip).toBeVisible();
+    await expect(page.getByRole("link", { name: "Remove only communities" })).toBeVisible();
+
+    // Removing a chip removes its operator from the query.
+    await chip.click();
+    await expect(page).toHaveURL(/q=welcome\+type%3Acommunities/);
+    await expect(page.getByRole("link", { name: `Remove in c/${COMMUNITY.name}` })).toHaveCount(0);
+    await expect(page.getByRole("tab", { name: /Communities/ })).toHaveAttribute("aria-selected", "true");
+
+    // Picking a tab replaces a typed type: operator.
+    await page.getByRole("tab", { name: /Posts/ }).click();
+    await expect(page).toHaveURL(/\/search\?q=welcome$/);
+
+    await page.getByRole("button", { name: "Search tips" }).click();
+    await expect(page.getByText("in:name")).toBeVisible();
+    await expect(page.getByText("leave out results with this word")).toBeVisible();
+  });
+
   test("searches inside one community and can widen the search", async ({ page }) => {
     await page.goto(`/search?q=welcome&community=${COMMUNITY.name}`);
     await expect(page.getByRole("main").getByText(`in c/${COMMUNITY.name}`)).toBeVisible();
