@@ -150,6 +150,10 @@ model User {
   deletionScheduledAt    DateTime?
   /// The user chose "Also remove my posts and comments" when requesting.
   deletionRemovesContent Boolean   @default(false)
+  /// The final deletion ran (#144): the row was emptied and only the id,
+  /// karma and content links remain. deletionScheduledAt stays set, so reads
+  /// keep showing the content as [deleted] (or removed).
+  deletedAt              DateTime?
 
   // Auth.js Relations
   accounts Account[]
@@ -905,6 +909,10 @@ model DeletedAccount {
   name      String?
   deletedAt DateTime @default(now())
   legalHold Boolean  @default(false)
+  /// Written by the final account deletion (#144): the username can't be
+  /// taken again while this row exists. Rows the User delete trigger writes
+  /// (for example stale unverified sign-ups) don't hold their username.
+  reservesUsername Boolean @default(false)
 
   @@index([deletedAt])
 }

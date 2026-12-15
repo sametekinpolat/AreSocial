@@ -24,10 +24,14 @@ const WEAKER: Record<RestrictedAccess, MediaAccess[]> = {
   ADMINS: [MediaAccess.PUBLIC, MediaAccess.MODERATORS],
 };
 
-/** Raises the access level of a post's or comment's media. Run it inside the removal's transaction. */
+/**
+ * Raises the access level of a post's or comment's media, or of every post
+ * and comment matched by `OR` (a whole account's, #144). Run it inside the
+ * removal's transaction.
+ */
 export async function restrictMedia(
   tx: Prisma.TransactionClient,
-  owner: { postId: string } | { commentId: string },
+  owner: { postId: string } | { commentId: string } | { OR: Prisma.MediaWhereInput[] },
   access: RestrictedAccess
 ): Promise<number> {
   const { count } = await tx.media.updateMany({ where: { ...owner, access: { in: WEAKER[access] } }, data: { access } });

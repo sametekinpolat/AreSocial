@@ -1,0 +1,147 @@
+import { MediaPurpose, PostStatus } from "@/generated/prisma/client";
+import { prisma } from "@/lib/prisma";
+import { sendAccountDeletedEmail } from "@/lib/mail";
+import { requestMediaRelocation, restrictMedia } from "@/lib/media/access";
+import { deleteObjects } from "@/lib/media/storage";
+import { resetIdentifier } from "@/lib/services/password-reset";
+import { proofIdentifier } from "@/lib/services/signup-proof";
+
+/**
+ * Deleting your account (#144), last part: the daily worker job that runs
+ * once the 30-day grace period is over.
+ *
+ * The User row is emptied, not deleted: posts, comments, votes, reports,
+ * restrictions and mod logs point at it, and deleting it would cascade into
+ * other people's threads and karma. What identified the person (name,
+ * username, email, images, password, sign-in methods) goes; the id, karma
+ * and content stay. A DeletedAccount row keeps the old username, email and
+ * name for investigations until the evidence retention period ends, and
+ * holds the username so no one can take it.
+ *
+ * `deletionScheduledAt` stays set, so reads keep showing the content the way
+ * they did during the grace period (see lib/queries/account-visibility.ts).
+ */
+
+/** Accounts finished per run, at most; the next run takes the rest. */
+const BATCH = 100;
+
+export type FinalDeletionRun = { deleted: number; failed: number };
+
+/** The worker's "account-deletion" job: every account past its grace period. */
+export async function finalizeDueAccountDeletions(now = new Date()): Promise<FinalDeletionRun> {
+  const due = await prisma.user.findMany({
+    where: { deletionScheduledAt: { lte: now }, deletedAt: null },
+    orderBy: { deletionScheduledAt: "asc" },
+    take: BATCH,
+    select: { id: true },
+  });
+  let deleted = 0;
+  let failed = 0;
+  // One account at a time, each in its own transaction: one failure doesn't
+  // hold back the others, and it's retried on the next run.
+  for (const { id } of due) {
+    try {
+      if (await finalizeAccountDeletion(id, now)) deleted++;
+    } catch (error) {
+      failed++;
+      console.error(`Final deletion of account ${id} failed`, error);
+    }
+  }
+  return { deleted, failed };
+}
+
+/**
+ * Finishes one account's deletion. `false` when there's nothing to do: not
+ * due yet, cancelled, or already done, so running it twice is safe.
+ */
+export async function finalizeAccountDeletion(userId: string, now = new Date()): Promise<boolean> {
+  const due = { id: userId, deletionScheduledAt: { lte: now }, deletedAt: null };
+  const before = await prisma.user.findFirst({
+    where: due,
+    select: { email: true, dataExports: { where: { objectKey: { not: null } }, select: { objectKey: true } } },
+  });
+  if (!before) return false;
+
+  // Files first: if this fails, nothing else has changed and the next run retries.
+  await deleteObjects(
+    "VAULT",
+    before.dataExports.flatMap((d) => (d.objectKey ? [d.objectKey] : []))
+  );
+
+  const done = await prisma.$transaction(async (tx) => {
+    // Locks the row, so a cancel or a second worker waits for this one.
+    const locked = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id FROM "User"
+      WHERE id = ${userId}::uuid AND "deletionScheduledAt" <= ${now} AND "deletedAt" IS NULL
+      FOR UPDATE`;
+    if (!locked.length) return null;
+    const user = await tx.user.findUniqueOrThrow({
+      where: { id: userId },
+      select: { username: true, email: true, name: true, deletionRemovesContent: true },
+    });
+
+    // "Also remove my posts and comments": the same as the author deleting
+    // them. Nothing is erased; photos go to the evidence vault.
+    let restricted = 0;
+    if (user.deletionRemovesContent) {
+      await tx.post.updateMany({
+        where: { userId, isDeleted: false },
+        data: { isDeleted: true, status: PostStatus.REMOVED },
+      });
+      await tx.comment.updateMany({ where: { userId, isDeleted: false }, data: { isDeleted: true } });
+      restricted = await restrictMedia(tx, { OR: [{ post: { userId } }, { comment: { userId } }] }, "ADMINS");
+    }
+
+    await tx.deletedAccount.upsert({
+      where: { id: userId },
+      create: { id: userId, username: user.username, email: user.email, name: user.name, reservesUsername: true },
+      update: { username: user.username, email: user.email, name: user.name, reservesUsername: true },
+    });
+
+    // Everything that was only about the person.
+    await tx.account.deleteMany({ where: { userId } });
+    await tx.session.deleteMany({ where: { userId } });
+    await tx.mobileSession.deleteMany({ where: { userId } });
+    // Email verification, sign-up proof and password reset links.
+    const identifiers = [resetIdentifier(userId), ...(user.email ? [user.email, proofIdentifier(user.email)] : [])];
+    await tx.verificationToken.deleteMany({ where: { identifier: { in: identifiers } } });
+    await tx.userPreference.deleteMany({ where: { userId } });
+    await tx.communityModerator.deleteMany({ where: { userId } });
+    await tx.communityMember.deleteMany({ where: { userId } });
+    await tx.communityInvite.deleteMany({ where: { OR: [{ inviterId: userId }, { inviteeId: userId }] } });
+    await tx.savedPost.deleteMany({ where: { userId } });
+    await tx.savedComment.deleteMany({ where: { userId } });
+    await tx.userBlock.deleteMany({ where: { OR: [{ blockerId: userId }, { blockedId: userId }] } });
+    await tx.notification.deleteMany({ where: { userId } });
+    await tx.eventParticipant.deleteMany({ where: { userId } });
+    await tx.dataExport.deleteMany({ where: { userId } });
+    // Avatar and banner: the Media delete trigger queues their files.
+    await tx.media.deleteMany({ where: { userId, purpose: { in: [MediaPurpose.AVATAR, MediaPurpose.BANNER] } } });
+
+    // The searchText trigger clears the search entry with the name.
+    await tx.user.update({
+      where: { id: userId },
+      data: {
+        name: null,
+        username: null,
+        email: null,
+        emailVerified: null,
+        image: null,
+        bannerImageUrl: null,
+        passwordHash: null,
+        mustSetPassword: false,
+        mustChooseUsername: false,
+        deletedAt: now,
+      },
+    });
+    return { restricted };
+  });
+  if (!done) return false;
+
+  requestMediaRelocation(done.restricted);
+  // To the old address, which is gone from the account now.
+  if (before.email) {
+    await sendAccountDeletedEmail(before.email).catch((error) => console.error("Account deleted email failed", error));
+  }
+  return true;
+}

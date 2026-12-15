@@ -211,7 +211,7 @@ export async function cancelAccountDeletion(userId: string): Promise<ServiceResu
     // Only a still-pending request is cleared, so a cancel racing the final
     // deletion job can't bring a half-deleted account back.
     const { count } = await prisma.user.updateMany({
-      where: { id: userId, deletionScheduledAt: { not: null } },
+      where: { id: userId, deletionScheduledAt: { not: null }, deletedAt: null },
       data: { deletionScheduledAt: null, deletionRemovesContent: false },
     });
     if (count > 0 && user.email) await sendAccountDeletionCancelledEmail(user.email);

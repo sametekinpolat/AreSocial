@@ -11,6 +11,7 @@ vi.mock("@/lib/mail", () => ({
   sendNewSignInEmail: vi.fn(async () => {}),
   sendAccountDeletionRequestedEmail: vi.fn(async () => {}),
   sendAccountDeletionCancelledEmail: vi.fn(async () => {}),
+  sendAccountDeletedEmail: vi.fn(async () => {}),
   sendSignInMethodEmail: vi.fn(async () => {}),
 }));
 

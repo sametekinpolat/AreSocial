@@ -194,6 +194,21 @@ export const sendAccountDeletionCancelledEmail = async (email: string) => {
   });
 };
 
+/** The final deletion ran (#144): sent to the old address just before it's cleared. */
+export const sendAccountDeletedEmail = async (email: string) => {
+  const link = `${APP_URL}/`;
+  await deliver({
+    to: email,
+    subject: "Your account has been deleted - AreSocial",
+    link,
+    html: `
+        <h2>Your account has been deleted</h2>
+        <p>As you asked, your AreSocial account is now deleted. Your profile, email address and sign-in methods are gone.</p>
+        <p>You can sign up again with this email address at any time.</p>
+      `,
+  });
+};
+
 /**
  * A sign-in method was added to or removed from the account (#147): a
  * connected provider, or a password. Links to Settings so an unexpected
