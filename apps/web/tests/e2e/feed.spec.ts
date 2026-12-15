@@ -21,6 +21,8 @@ test.describe("feed infinite scroll", () => {
       idOf("User", "username", USERS.member.username),
       idOf("Community", "name", COMMUNITY.name),
     ]);
+    // Posts from an earlier run or a retry would make the feed longer every time.
+    await query(`DELETE FROM "Post" WHERE title ~ '^Scroll [a-z0-9]+ #[0-9]{2}$'`);
     await query(
       `INSERT INTO "Post" (id, title, status, "communityId", "userId", "createdAt", "updatedAt")
        SELECT gen_random_uuid(), $1 || ' #' || lpad(i::text, 2, '0'), 'PUBLISHED', $2, $3,
