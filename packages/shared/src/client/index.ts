@@ -31,7 +31,10 @@ import type {
   ReportOptionsResponse,
   ReportResponse,
   ReportTargetRef,
+  DeletionPlanResponse,
+  DeletionScheduledResponse,
 } from "../api";
+import type { DeletionRequestInput } from "../validations/account-deletion";
 import type { ReportInput } from "../validations/report";
 import type { PostPayload } from "../composer/draft";
 import type { MediaPurpose } from "../validations/media";
@@ -321,6 +324,19 @@ export function createApiClient(options: ApiClientOptions) {
         posts: (cursor?: string) => request<Page<FeedPostData>>("/me/saved/posts", { query: { cursor }, auth: "required" }),
         comments: (cursor?: string) =>
           request<Page<SavedCommentItem>>("/me/saved/comments", { query: { cursor }, auth: "required" }),
+      },
+      /** Deleting your account (#144). */
+      deletion: {
+        /** What deleting would do: owned communities and who gets them, the global moderator role. */
+        plan: () => request<DeletionPlanResponse>("/me/deletion", { auth: "required" }),
+        /** Schedules the deletion. The server ends every session: clear the tokens afterwards. */
+        async request(input: DeletionRequestInput) {
+          const data = await post<DeletionScheduledResponse>("/me/deletion", input, "required");
+          await options.tokens.clear();
+          return data;
+        },
+        /** Cancels a pending deletion. */
+        cancel: () => request<MessageResponse>("/me/deletion", { method: "DELETE", auth: "required" }),
       },
       /** People you blocked (#89), newest first. */
       blocks: {

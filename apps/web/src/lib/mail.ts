@@ -154,3 +154,41 @@ export const sendNewSignInEmail = async (
       `,
   });
 };
+
+const longDate = (date: Date) =>
+  date.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "Europe/Istanbul" });
+
+/**
+ * The account was scheduled for deletion (#144). Says when it happens and
+ * how to cancel: signing in leads straight to "Cancel deletion".
+ */
+export const sendAccountDeletionRequestedEmail = async (email: string, scheduledAt: Date) => {
+  const link = `${APP_URL}/login`;
+  await deliver({
+    to: email,
+    subject: "Your account will be deleted - AreSocial",
+    link,
+    html: `
+        <h2>Your account is scheduled for deletion</h2>
+        <p>You asked us to delete your AreSocial account. It will be deleted for good on <strong>${longDate(scheduledAt)}</strong>.</p>
+        <p>Changed your mind? Sign in before then and choose <strong>Cancel deletion</strong>. Everything will be back as it was.</p>
+        <p><a href="${link}">Sign in to cancel</a></p>
+        <p>If you didn't ask for this, sign in and cancel, then change your password: someone else may be signed in to your account.</p>
+      `,
+  });
+};
+
+/** A pending deletion was cancelled (#144). */
+export const sendAccountDeletionCancelledEmail = async (email: string) => {
+  const link = `${APP_URL}/`;
+  await deliver({
+    to: email,
+    subject: "Your account won't be deleted - AreSocial",
+    link,
+    html: `
+        <h2>Deletion cancelled</h2>
+        <p>Your AreSocial account is no longer scheduled for deletion. Your profile, posts and comments are back as they were.</p>
+        <p>If you didn't cancel it yourself, change your password: someone else may be signed in to your account.</p>
+      `,
+  });
+};

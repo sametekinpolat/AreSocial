@@ -65,9 +65,13 @@ export async function checkSessionToken(token: JWT, event: JwtEvent): Promise<JW
   const now = event.now ?? Date.now();
 
   if (event.signedIn) {
-    const row = await prisma.user.findUnique({ where: { id: token.id }, select: { sessionVersion: true } });
+    const row = await prisma.user.findUnique({
+      where: { id: token.id },
+      select: { sessionVersion: true, deletionScheduledAt: true },
+    });
     if (!row) return null;
     token.sessionVersion = row.sessionVersion;
+    token.deletionScheduledAt = row.deletionScheduledAt?.toISOString();
     token.checkedAt = now;
     return token;
   }
@@ -85,6 +89,7 @@ export async function checkSessionToken(token: JWT, event: JwtEvent): Promise<JW
       mustSetPassword: true,
       mustChooseUsername: true,
       sessionVersion: true,
+      deletionScheduledAt: true,
     },
   });
   if (!fresh) return null;
@@ -104,6 +109,9 @@ export async function checkSessionToken(token: JWT, event: JwtEvent): Promise<JW
   token.mustChooseUsername = fresh.mustChooseUsername;
   token.mustSetPassword = fresh.mustSetPassword;
   token.username = fresh.username ?? undefined;
+  // Requesting deletion signs every session out; cancelling it calls
+  // update() from the deletion screen, which lands here (#144).
+  token.deletionScheduledAt = fresh.deletionScheduledAt?.toISOString();
 
   // After a settings change the client calls update(); refresh the identity
   // fields from the database rather than trusting the payload.

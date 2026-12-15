@@ -62,6 +62,18 @@ describe("SessionProvider", () => {
     await waitFor(() => expect(status()).toHaveTextContent("signed-in|"));
   });
 
+  it("knows when the account waits for deletion, and forgets it on sign-out (#144)", async () => {
+    await secureTokens.set(tokens);
+    const deletion = { scheduledAt: "2027-01-14T10:00:00.000Z", removesContent: true };
+    jest.mocked(api.me.get).mockResolvedValue({ ...me, deletion } as never);
+    await mount();
+    await waitFor(() => expect(status()).toHaveTextContent("signed-in|"));
+    expect(session.deletion).toEqual(deletion);
+    await act(async () => session.forget("Scheduled."));
+    expect(status()).toHaveTextContent("signed-out|Scheduled.");
+    expect(session.deletion).toBeNull();
+  });
+
   it("stays signed in, offline, when the server can't be reached", async () => {
     await secureTokens.set(tokens);
     jest.mocked(api.me.get).mockRejectedValue(new ApiRequestError("NETWORK", "offline", 0));
