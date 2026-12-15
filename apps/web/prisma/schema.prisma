@@ -537,6 +537,7 @@ model Comment {
   @@index([postId, isDeleted])
   @@index([userId, createdAt(sort: Desc)])
   @@index([parentCommentId])
+  @@index([searchVector], type: Gin, map: "comment_search_idx")
 }
 
 model PostEditHistory {
