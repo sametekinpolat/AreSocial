@@ -18,7 +18,8 @@ describe("notifications", () => {
     const replier = await makeUser({ username: "replier" });
     const community = await makeCommunity(author);
     const post = await makePost(author, community, "Exam tips");
-    const comment = await makeComment(replier, post, "x".repeat(400));
+    // Longer than the 280-character excerpt, within the comment limit.
+    const comment = await makeComment(replier, post, "x".repeat(300));
 
     const [n] = await listNotifications(author.id);
     expect(n).toMatchObject({

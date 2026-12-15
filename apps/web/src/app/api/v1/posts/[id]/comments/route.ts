@@ -27,13 +27,14 @@ export const GET = withApi(
 );
 
 /**
- * Adds a comment or a reply (#178). Body: `body`, optional `parentCommentId`.
+ * Adds a comment or a reply (#178). Body: `content` (the editor's document,
+ * #156) or Markdown `body`, optional `parentCommentId`.
  * Same rules as the web: bans and mutes, blocks either way, `COMMENT_LIMITS`.
  */
 export const POST = withApi(
   { auth: "required", limit: "comment", params: PostParamsSchema, body: CreateCommentBodySchema, okStatus: 201 },
   async ({ viewerId, params, body }): Promise<ApiResult<CommentData>> => {
-    const result = await createComment(viewerId, { postId: params.id, body: body.body, parentCommentId: body.parentCommentId });
+    const result = await createComment(viewerId, { postId: params.id, content: body.content, body: body.body, parentCommentId: body.parentCommentId });
     if (!result.ok) return result;
     const comment = await getComment(result.data.commentId, viewerId);
     return comment ? apiOk(comment) : apiFail("INTERNAL", "Something went wrong.");

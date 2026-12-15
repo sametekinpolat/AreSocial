@@ -66,16 +66,18 @@ export const CommentsQuerySchema = z.object({
 export const RepliesQuerySchema = z.object({ after: z.uuid({ error: "That page link is not valid." }).optional() });
 
 /**
- * Body of `POST /api/v1/posts/{id}/comments` (#178). `body` is checked by
- * the comment rules (`CommentBodySchema`) so the message matches the web.
+ * Body of `POST /api/v1/posts/{id}/comments` (#178). `content` (the editor's
+ * document, #156) or a Markdown `body` is checked by the comment rules
+ * (`CommentBodySchema`) so the message matches the web.
  */
 export const CreateCommentBodySchema = z.object({
-  body: z.unknown(),
+  content: z.unknown().optional(),
+  body: z.unknown().optional(),
   parentCommentId: z.uuid({ error: "That comment doesn't exist." }).optional(),
 });
 
-/** Body of `PATCH /api/v1/comments/{id}` (#178). */
-export const EditCommentBodySchema = z.object({ body: z.unknown() });
+/** Body of `PATCH /api/v1/comments/{id}` (#178), like `CreateCommentBodySchema`. */
+export const EditCommentBodySchema = z.object({ content: z.unknown().optional(), body: z.unknown().optional() });
 
 /** Body of `PUT /api/v1/comments/{id}/save` (#178): sets, never toggles. */
 export const SaveBodySchema = z.object({ saved: z.boolean({ error: "Send saved: true or false." }) });

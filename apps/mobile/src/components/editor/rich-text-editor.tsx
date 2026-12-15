@@ -14,7 +14,20 @@ import type { RichTextEditorController } from "./use-rich-text-editor";
  * are, between fields, and are saved back in place. The toolbar is separate
  * (`EditorToolbar`), so a screen can pin it to the keyboard.
  */
-export function RichTextEditor({ editor, placeholder = "Body text (optional)" }: { editor: RichTextEditorController; placeholder?: string }) {
+export function RichTextEditor({
+  editor,
+  placeholder = "Body text (optional)",
+  label = "Post body",
+  minHeight = 120,
+  maxHeight,
+}: {
+  editor: RichTextEditorController;
+  placeholder?: string;
+  label?: string;
+  minHeight?: number;
+  /** Past this height the field scrolls inside itself (the comment bar, #156). */
+  maxHeight?: number;
+}) {
   const { colors } = useTheme();
 
   // Stable objects: the native field restyles only when these really change.
@@ -31,8 +44,8 @@ export function RichTextEditor({ editor, placeholder = "Body text (optional)" }:
     [colors]
   );
   const style = useMemo(
-    () => ({ fontFamily: "Figtree_400Regular", fontSize: 15, lineHeight: 24, color: colors.fg, minHeight: 120, padding: 0 }),
-    [colors]
+    () => ({ fontFamily: "Figtree_400Regular", fontSize: 15, lineHeight: 24, color: colors.fg, minHeight, maxHeight, padding: 0 }),
+    [colors, minHeight, maxHeight]
   );
 
   return (
@@ -52,7 +65,7 @@ export function RichTextEditor({ editor, placeholder = "Body text (optional)" }:
             key={piece.key}
             ref={b.ref}
             testID="editor-text"
-            accessibilityLabel="Post body"
+            accessibilityLabel={label}
             defaultValue={piece.html}
             // The field hides it once it has text; only a body that is all text gets one.
             placeholder={editor.pieces.length === 1 && i === 0 ? placeholder : undefined}
@@ -61,7 +74,7 @@ export function RichTextEditor({ editor, placeholder = "Body text (optional)" }:
             cursorColor={colors.tint}
             htmlStyle={htmlStyle}
             style={style}
-            scrollEnabled={false}
+            scrollEnabled={maxHeight !== undefined}
             submitBehavior="newline"
             onChangeText={b.onChangeText}
             onChangeState={(e) => b.onChangeState(e.nativeEvent)}

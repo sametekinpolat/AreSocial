@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { NotificationType, Prisma } from "@/generated/prisma/client";
 import { CommentBodySchema } from "@aresocial/shared/validations/post";
+import type { RichTextDoc } from "@aresocial/shared/rich-text/schema";
 import { displayName } from "@/lib/format";
 import { NO_USER, visibleCommentWhere, visiblePostWhere } from "@/lib/queries/post-card";
 import { DELETED_AUTHOR, authorState, authorStateSelect } from "@/lib/queries/account-visibility";
@@ -40,6 +41,7 @@ const commentSelect = (viewer: string) =>
   ({
     id: true,
     body: true,
+    content: true,
     isPinned: true,
     isDeleted: true,
     removedByMod: true,
@@ -96,6 +98,7 @@ function toCommentData(c: CommentRow, blocks: Awaited<ReturnType<typeof blocksOf
       ...base,
       isDeleted: true,
       body: null,
+      content: null,
       upvotes: 0,
       downvotes: 0,
       authorId: "",
@@ -112,6 +115,7 @@ function toCommentData(c: CommentRow, blocks: Awaited<ReturnType<typeof blocksOf
   return {
     ...base,
     body: c.body,
+    content: (c.content as RichTextDoc | null) ?? null,
     upvotes: c.upvotes,
     downvotes: c.downvotes,
     authorId: hidden ? "" : c.userId,
@@ -300,12 +304,15 @@ function findReachableComment(userId: string, commentId: string) {
 
 // ─── Writes ───────────────────────────────────────────────────────────────────
 
+/** A comment's text (#156): the editor's document, or Markdown from older clients. */
+export type CommentText = { content?: unknown; body?: unknown };
+
 export async function createComment(
   userId: string,
-  input: { postId: string; body: unknown; parentCommentId?: string }
+  input: CommentText & { postId: string; parentCommentId?: string }
 ): Promise<ServiceResult<CommentLocation & { commentId: string }>> {
   const { postId, parentCommentId } = input;
-  const validated = CommentBodySchema.safeParse({ body: input.body });
+  const validated = CommentBodySchema.safeParse({ content: input.content, body: input.body });
   if (!validated.success) return invalid(validated.error, "Invalid comment.");
 
   const post = await prisma.post.findUnique({
@@ -359,6 +366,7 @@ export async function createComment(
           postId,
           userId,
           body: validated.data.body,
+          content: validated.data.content as Prisma.InputJsonValue,
           parentCommentId: parentCommentId ?? null,
           upvotes: 1, // author self-vote
         },
@@ -397,6 +405,7 @@ async function findOwnComment(userId: string, commentId: string, verb: "edit" | 
     select: {
       userId: true,
       body: true,
+      content: true,
       ...locationSelect,
       post: { select: { title: true, community: { select: { name: true, status: true } } } },
     },
@@ -411,9 +420,9 @@ async function findOwnComment(userId: string, commentId: string, verb: "edit" | 
 export async function editComment(
   userId: string,
   commentId: string,
-  body: unknown
+  text: CommentText
 ): Promise<ServiceResult<CommentLocation>> {
-  const validated = CommentBodySchema.safeParse({ body });
+  const validated = CommentBodySchema.safeParse({ content: text.content, body: text.body });
   if (!validated.success) return invalid(validated.error, "Invalid comment.");
 
   const comment = await findOwnComment(userId, commentId, "edit");
@@ -421,8 +430,10 @@ export async function editComment(
 
   return guard("editComment", "Something went wrong.", async () => {
     await prisma.$transaction([
-      prisma.commentEditHistory.create({ data: { commentId, previousBody: comment.body } }),
-      prisma.comment.update({ where: { id: commentId }, data: { body: validated.data.body } }),
+      prisma.commentEditHistory.create({
+        data: { commentId, previousBody: comment.body, previousContent: (comment.content as Prisma.InputJsonValue | null) ?? Prisma.DbNull },
+      }),
+      prisma.comment.update({ where: { id: commentId }, data: { body: validated.data.body, content: validated.data.content as Prisma.InputJsonValue } }),
     ]);
     return ok("Comment updated.", toLocation(comment));
   });

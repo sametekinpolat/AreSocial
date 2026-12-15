@@ -13,6 +13,7 @@ import {
 } from "@aresocial/shared/comments";
 import { useToast } from "@/components/ui";
 import { api } from "@/lib/api";
+import type { RichTextDoc } from "@aresocial/shared/rich-text/schema";
 import { errorMessage } from "@/lib/errors";
 import { nextVote, type VoteCounts, type VoteValue } from "@/lib/votes";
 import { useSession } from "@/providers/session";
@@ -90,7 +91,7 @@ export function useSignedIn() {
 export function useAddComment(postId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (input: { body: string; parentCommentId?: string }) => api.posts.comment(postId, input),
+    mutationFn: (input: { content: RichTextDoc; parentCommentId?: string }) => api.posts.comment(postId, input),
     onSuccess: (comment) => {
       updateLists(queryClient, postId, (list) => addSentComment(list, comment));
       bumpCommentCount(queryClient, postId, 1);
@@ -101,7 +102,7 @@ export function useAddComment(postId: string) {
 export function useEditComment(postId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, body }: { id: string; body: string }) => api.comments.edit(id, body),
+    mutationFn: ({ id, content }: { id: string; content: RichTextDoc }) => api.comments.edit(id, content),
     onSuccess: (comment) => patchComment(queryClient, postId, comment.id, () => comment),
   });
 }
@@ -110,6 +111,7 @@ export function useEditComment(postId: string) {
 export const asDeleted = (c: CommentData): CommentData => ({
   ...c,
   body: null,
+  content: null,
   isDeleted: true,
   upvotes: 0,
   downvotes: 0,

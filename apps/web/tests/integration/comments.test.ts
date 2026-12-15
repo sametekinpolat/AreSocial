@@ -28,6 +28,8 @@ describe("createComment", () => {
 
     expect(await prisma.comment.findUniqueOrThrow({ where: { id: commentId } })).toMatchObject({
       body: "Nice post",
+      // Markdown from older clients is stored as a document too (#156).
+      content: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Nice post" }] }] },
       upvotes: 1,
       parentCommentId: null,
     });
@@ -106,13 +108,45 @@ describe("editComment / deleteComment", () => {
     const { author, commenter, post } = await setup();
     const comment = await makeComment(commenter, post, "First draft");
 
-    expectFail(await editComment(author.id, comment.id, "Not mine"), "FORBIDDEN");
-    expectOk(await editComment(commenter.id, comment.id, "Second draft"));
+    expectFail(await editComment(author.id, comment.id, { body: "Not mine" }), "FORBIDDEN");
+    expectOk(await editComment(commenter.id, comment.id, { body: "Second draft" }));
 
     expect((await prisma.comment.findUniqueOrThrow({ where: { id: comment.id } })).body).toBe("Second draft");
     expect(await prisma.commentEditHistory.findMany({ where: { commentId: comment.id } })).toEqual([
       expect.objectContaining({ previousBody: "First draft" }),
     ]);
+  });
+
+  it("stores the editor's document in the comment subset, with plain text in body, and keeps the old one in history (#156)", async () => {
+    const { commenter, post } = await setup();
+    const content = {
+      type: "doc",
+      content: [
+        { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "Heads up" }] },
+        { type: "paragraph", content: [{ type: "text", text: "bold", marks: [{ type: "bold" }] }] },
+      ],
+    };
+    const { commentId } = expectOk(await createComment(commenter.id, { postId: post.id, content }));
+    const created = await prisma.comment.findUniqueOrThrow({ where: { id: commentId } });
+    expect(created.body).toBe("Heads up\n\nbold");
+    // Headings aren't part of comments: kept as a paragraph.
+    expect(created.content).toEqual({
+      type: "doc",
+      content: [
+        { type: "paragraph", content: [{ type: "text", text: "Heads up" }] },
+        { type: "paragraph", content: [{ type: "text", text: "bold", marks: [{ type: "bold" }] }] },
+      ],
+    });
+
+    const next = { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Edited" }] }] };
+    expectOk(await editComment(commenter.id, commentId, { content: next }));
+    expect(await prisma.comment.findUniqueOrThrow({ where: { id: commentId } })).toMatchObject({ body: "Edited", content: next });
+    expect(await prisma.commentEditHistory.findMany({ where: { commentId } })).toEqual([
+      expect.objectContaining({ previousBody: "Heads up\n\nbold", previousContent: created.content }),
+    ]);
+
+    const [shown] = expectOk(await getPostComments(post.id, null)).items;
+    expect(shown).toMatchObject({ body: "Edited", content: next });
   });
 
   it("hides the body of deleted comments but keeps them in the thread", async () => {
@@ -124,7 +158,7 @@ describe("editComment / deleteComment", () => {
 
     const [shown] = expectOk(await getPostComments(post.id, null)).items;
     expect(shown).toMatchObject({ id: comment.id, isDeleted: true, body: null });
-    expectFail(await editComment(commenter.id, comment.id, "Undo"), "NOT_FOUND");
+    expectFail(await editComment(commenter.id, comment.id, { body: "Undo" }), "NOT_FOUND");
   });
 });
 

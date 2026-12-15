@@ -39,7 +39,7 @@ describe("GET /api/v1/me/notifications", () => {
     expect(data.items).toHaveLength(2);
     const [inv, reply] = data.items;
     expect(inv).toMatchObject({ type: "COMMUNITY_INVITE", actorHandle: "host", inviteId, inviteCommunityName: community.name, inviteStatus: "PENDING" });
-    expect(reply).toMatchObject({ type: "REPLY", postId: post.id, postTitle: "Exam tips", commentId: comment.id, excerpt: "Good **luck**" });
+    expect(reply).toMatchObject({ type: "REPLY", postId: post.id, postTitle: "Exam tips", commentId: comment.id, excerpt: "Good luck" }); // plain text (#156)
     expect(reply).not.toHaveProperty("href");
     expect(await unread(token)).toBe(2);
   });
