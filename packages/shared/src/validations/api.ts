@@ -26,6 +26,15 @@ export const CommunityPostsQuerySchema = z.object({
   cursor,
 });
 
+export const COMMUNITY_DIRECTORY_SORTS = ["new", "popular"] as const;
+export type CommunityDirectorySort = (typeof COMMUNITY_DIRECTORY_SORTS)[number];
+
+/** `GET /api/v1/communities?sort=&cursor=` (#207): newest or most members first, a page at a time. */
+export const CommunitiesQuerySchema = z.object({
+  sort: z.enum(COMMUNITY_DIRECTORY_SORTS).default("new"),
+  cursor,
+});
+
 /** `{id}` of `/api/v1/posts/{id}`. Anything that isn't a post id is a 404. */
 export const PostParamsSchema = z.object({ id: z.uuid() });
 
@@ -112,3 +121,30 @@ export const RsvpBodySchema = z.object({ going: z.boolean({ error: "Send going: 
 export const UserParamsSchema = z.object({
   username: z.string().trim().min(1).max(AUTH_LIMITS.usernameMax * 2),
 });
+
+/** What a report is about (#163): a post, a comment or a user, by id. */
+export const ReportTargetSchema = z.object({
+  kind: z.enum(["post", "comment", "user"], { error: "Send kind: post, comment or user." }),
+  id: z.uuid({ error: "That doesn't exist." }),
+});
+
+/** `GET /api/v1/reports/options?kind=&id=`: what the report form can offer. */
+export const ReportOptionsQuerySchema = ReportTargetSchema;
+
+/**
+ * Body of `POST /api/v1/reports`: the target plus the report itself. The
+ * report's fields are checked by the service with `ReportInputSchema`, so
+ * both apps get the same messages.
+ */
+export const ReportBodySchema = ReportTargetSchema.extend({
+  category: z.string({ error: "Pick what's wrong." }),
+  ruleId: z.string().nullish(),
+  detail: z.string().nullish(),
+  note: z.string().nullish(),
+});
+
+/** `{userId}` of `/api/v1/me/blocks/{userId}`. */
+export const BlockParamsSchema = z.object({ userId: z.uuid({ error: "That user doesn't exist." }) });
+
+/** Body of `PUT /api/v1/me/blocks/{userId}`: sets, never toggles. */
+export const BlockBodySchema = z.object({ blocked: z.boolean({ error: "Send blocked: true or false." }) });

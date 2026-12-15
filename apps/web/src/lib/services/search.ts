@@ -4,6 +4,13 @@ import { findPostCards } from "@/lib/queries/post-card";
 import { checkRateLimit, searchRateLimit, searchSuggestRateLimit } from "@/lib/rate-limit";
 import { fail, ok, type ServiceResult } from "@/lib/services/result";
 import type { FeedPostData } from "@aresocial/shared/posts";
+import { postPath } from "@aresocial/shared/format";
+import {
+  lastOperator,
+  parseSearchQuery,
+  SEARCH_TIME_DAYS,
+  type SearchOperator,
+} from "@aresocial/shared/search-syntax";
 import {
   escapeLike,
   HIGHLIGHT_END,
@@ -22,11 +29,11 @@ import {
 } from "@aresocial/shared/validations/search";
 
 /**
- * Search across posts, communities and people (#54, #123).
+ * Search across posts, comments (#127), communities and people (#54, #123).
  *
  * Matching doesn't depend on the language: no stemming, every word matches
  * whole or by its beginning, and accents and case are ignored (see the
- * `20261215090000_search` migration). Posts use the full-text index;
+ * `20261215090000_search` migration). Posts and comments use full-text indexes;
  * communities and people use trigram matching on their names, which also
  * forgives small typos.
  *
@@ -37,12 +44,33 @@ import {
  *
  * SQL finds and orders the ids; the usual Prisma queries then build the
  * results, so cards look exactly like they do in feeds.
+ *
+ * Queries can carry operators (#126, `@aresocial/shared/search-syntax`):
+ * `in:` scopes like the `community` parameter; `type:` picks the tab;
+ * `by:` and `time:` narrow posts and comments (communities and people then
+ * have no results); `"phrases"` must appear as typed and `-words` must not
+ * (posts and comments; a phrase's words still match names). An operator
+ * naming a community or person that doesn't exist is searched as text.
+ * With `in:`, `by:` or `time:`, the query may have no other words: the
+ * results are then everything those operators allow.
  */
 
 export type SearchViewer = { viewerId: string | null; ip: string };
 
 export type PostSearchHit = FeedPostData & {
   highlight: { title: HighlightSegment[]; snippet: HighlightSegment[] | null };
+};
+
+export type CommentSearchHit = {
+  id: string;
+  /** The comment's text with matched words marked: a snippet for long comments. */
+  snippet: HighlightSegment[];
+  score: number;
+  createdAt: string;
+  author: { username: string | null; image: string | null };
+  post: { id: string; title: string; communityName: string };
+  /** The comment inside its thread. */
+  href: string;
 };
 
 export type CommunitySearchHit = {
@@ -77,8 +105,14 @@ export type SearchResults = {
   counts: SearchCounts;
   /** The community the search is scoped to, if any (and if it exists). */
   community: { name: string } | null;
+  /**
+   * Operators from the query that were applied, with names as stored (an
+   * `in:` or `by:` that matched nothing isn't here: it was searched as text).
+   */
+  operators: SearchOperator[];
 } & (
   | ({ type: "posts" } & Page<PostSearchHit>)
+  | ({ type: "comments" } & Page<CommentSearchHit>)
   | ({ type: "communities" } & Page<CommunitySearchHit>)
   | ({ type: "users" } & Page<UserSearchHit>)
 );
@@ -86,7 +120,14 @@ export type SearchResults = {
 /** Everything a query needs, worked out once. */
 type Context = {
   terms: string[];
-  tsQuery: string;
+  /** Null when only operators were typed: nothing to match, the filters decide. */
+  tsQuery: string | null;
+  /** Exact phrases (`"…"`) and left-out words (`-word`), posts and comments only. */
+  phrases: string[];
+  excluded: string[];
+  /** `by:` and `time:`, posts and comments only. */
+  authorId: string | null;
+  since: Date | null;
   /** Normalised in SQL; escaped for LIKE here. */
   likeTerms: string[];
   /** The whole query, for ranking names that match it. */
@@ -96,31 +137,79 @@ type Context = {
   viewerId: string | null;
 };
 
-const NO_COUNTS: SearchCounts = { posts: 0, communities: 0, users: 0 };
+const NO_COUNTS: SearchCounts = { posts: 0, comments: 0, communities: 0, users: 0 };
+
+type Built = {
+  ctx: Context | null;
+  community: { id: string; name: string } | null;
+  missingScope: boolean;
+  operators: SearchOperator[];
+  /** From a `type:` operator. */
+  type: SearchType | null;
+};
 
 async function buildContext(
   params: Pick<SearchParams, "q" | "community" | "nsfw">,
-  viewerId: string | null
-): Promise<{ ctx: Context | null; community: { id: string; name: string } | null; missingScope: boolean }> {
-  const community = params.community
+  viewerId: string | null,
+  now = Date.now()
+): Promise<Built> {
+  const parsed = parseSearchQuery(params.q);
+  const ops = parsed.operators;
+  const applied: SearchOperator[] = [];
+  /** Operators that named nothing: searched as text instead. */
+  const asText: string[] = [];
+
+  // in: wins over the community parameter.
+  const inOp = lastOperator(ops, "community");
+  const scopeName = inOp?.value ?? params.community;
+  const community = scopeName
     ? await prisma.community.findFirst({
-        where: { name: { equals: params.community, mode: "insensitive" }, isUserProfile: false },
+        where: { name: { equals: scopeName, mode: "insensitive" }, isUserProfile: false },
         select: { id: true, name: true },
       })
     : null;
-  const missingScope = Boolean(params.community && !community);
+  if (inOp) {
+    if (community) applied.push({ ...inOp, value: community.name });
+    else asText.push(inOp.token);
+  }
+  const missingScope = Boolean(!inOp && params.community && !community);
 
-  const terms = params.q.length >= SEARCH_LIMITS.queryMin ? searchTerms(params.q) : [];
-  if (!terms.length || missingScope) return { ctx: null, community, missingScope };
+  const byOp = lastOperator(ops, "author");
+  const author = byOp
+    ? await prisma.user.findFirst({ where: { username: { equals: byOp.value, mode: "insensitive" } }, select: { id: true, username: true } })
+    : null;
+  if (byOp) {
+    if (author) applied.push({ ...byOp, value: author.username! });
+    else asText.push(byOp.token);
+  }
+
+  const typeOp = lastOperator(ops, "type");
+  if (typeOp) applied.push(typeOp);
+  const timeOp = lastOperator(ops, "time");
+  if (timeOp) applied.push(timeOp);
+  const phrases = ops.filter((o) => o.kind === "phrase").map((o) => o.value);
+  const excluded = ops.filter((o) => o.kind === "exclude").map((o) => o.value);
+  applied.push(...ops.filter((o) => o.kind === "phrase" || o.kind === "exclude"));
+
+  const base = { community, missingScope, operators: applied, type: typeOp?.value ?? null };
+  if (params.q.length < SEARCH_LIMITS.queryMin || missingScope) return { ...base, ctx: null };
+
+  const terms = searchTerms([parsed.text, ...asText, ...phrases].join(" "));
+  // Operators alone are a search too ("by:ada", "in:chess time:week").
+  const filtered = Boolean((inOp && community) || author || timeOp);
+  if (!terms.length && !filtered) return { ...base, ctx: null };
 
   // Names are short: one-letter words would match nearly everything.
   const nameTerms = terms.filter((t) => t.length >= 2);
   return {
-    community,
-    missingScope,
+    ...base,
     ctx: {
       terms,
-      tsQuery: toPrefixTsQuery(terms),
+      tsQuery: terms.length ? toPrefixTsQuery(terms) : null,
+      phrases,
+      excluded,
+      authorId: author?.id ?? null,
+      since: timeOp ? new Date(now - SEARCH_TIME_DAYS[timeOp.value] * 86_400_000) : null,
       likeTerms: (nameTerms.length ? nameTerms : terms).map(escapeLike),
       phrase: escapeLike(terms.join(" ")),
       communityId: community?.id ?? null,
@@ -148,13 +237,38 @@ const pageCountFor = (total: number) =>
 
 const TS_CONFIG = Prisma.sql`'public.aresocial_search'::regconfig`;
 
+/** The query to match and rank by; empty when only operators were typed. */
+function tsQueryOf(ctx: Context) {
+  return ctx.tsQuery ? Prisma.sql`to_tsquery(${TS_CONFIG}, ${ctx.tsQuery})` : Prisma.sql`''::tsquery`;
+}
+
+/** Pieces of SQL one after another; nothing for none (Prisma.join refuses an empty list). */
+const joinSql = (parts: Prisma.Sql[]) => (parts.length ? Prisma.join(parts, " ") : Prisma.empty);
+
+/**
+ * The text match and the operators that narrow posts and comments (#126).
+ * Phrases and left-out words go through `phraseto_tsquery`, which reads plain
+ * text, so nothing typed is ever parsed as tsquery syntax.
+ */
+function textFilters(ctx: Context, vector: Prisma.Sql, userColumn: Prisma.Sql, createdColumn: Prisma.Sql) {
+  return Prisma.sql`
+    ${ctx.tsQuery ? Prisma.sql`AND ${vector} @@ s.query` : Prisma.empty}
+    ${joinSql(ctx.phrases.map((p) => Prisma.sql`AND ${vector} @@ phraseto_tsquery(${TS_CONFIG}, ${p})`))}
+    ${joinSql(ctx.excluded.map((w) => Prisma.sql`AND NOT (${vector} @@ phraseto_tsquery(${TS_CONFIG}, ${w}))`))}
+    ${ctx.authorId ? Prisma.sql`AND ${userColumn} = ${ctx.authorId}::uuid` : Prisma.empty}
+    ${ctx.since ? Prisma.sql`AND ${createdColumn} >= ${ctx.since}` : Prisma.empty}`;
+}
+
+/** Communities and people match by name only: `by:`, `time:` or no words leave nothing to find. */
+const namesSearchable = (ctx: Context) => Boolean(ctx.tsQuery) && !ctx.authorId && !ctx.since;
+
 function postsFrom(ctx: Context) {
   return Prisma.sql`
     FROM "Post" p
     JOIN "Community" c ON c.id = p."communityId"
-    CROSS JOIN LATERAL (SELECT to_tsquery(${TS_CONFIG}, ${ctx.tsQuery}) AS query) s
-    WHERE p."searchVector" @@ s.query
-      AND p.status = 'PUBLISHED' AND NOT p."isDeleted"
+    CROSS JOIN LATERAL (SELECT ${tsQueryOf(ctx)} AS query) s
+    WHERE p.status = 'PUBLISHED' AND NOT p."isDeleted"
+      ${textFilters(ctx, Prisma.sql`p."searchVector"`, Prisma.sql`p."userId"`, Prisma.sql`p."createdAt"`)}
       ${ctx.nsfw ? Prisma.empty : Prisma.sql`AND NOT p."isNsfw" AND NOT c."isNsfw"`}
       ${ctx.communityId ? Prisma.sql`AND p."communityId" = ${ctx.communityId}::uuid` : Prisma.empty}
       ${notBlocked(ctx, Prisma.sql`p."userId"`)}`;
@@ -183,7 +297,7 @@ async function postHighlights(ctx: Context, ids: string[]) {
       CASE WHEN p.body IS NULL OR p.body = '' THEN NULL
            ELSE ts_headline(${TS_CONFIG}, p.body, s.query, ${HEADLINE_BODY}) END AS snippet
     FROM "Post" p
-    CROSS JOIN LATERAL (SELECT to_tsquery(${TS_CONFIG}, ${ctx.tsQuery}) AS query) s
+    CROSS JOIN LATERAL (SELECT ${tsQueryOf(ctx)} AS query) s
     WHERE p.id IN (${Prisma.join(ids.map((id) => Prisma.sql`${id}::uuid`))})`;
   return new Map(
     rows.map((r) => [r.id, { title: parseHighlight(r.title), snippet: r.snippet ? parseHighlight(r.snippet) : null }])
@@ -212,6 +326,88 @@ async function postHits(ctx: Context, ids: string[]): Promise<PostSearchHit[]> {
   return inOrder(ids, cards).map((card) => ({
     ...card,
     highlight: highlights.get(card.id) ?? { title: [{ text: card.title, match: false }], snippet: null },
+  }));
+}
+
+// ─── Comments ────────────────────────────────────────────────────────────────
+
+/**
+ * Comments people can see in threads: not deleted, not removed by a
+ * moderator, on a visible post, and neither the comment's nor the post's
+ * author blocked either way. NSFW posts and communities only when asked for.
+ */
+function commentsFrom(ctx: Context) {
+  return Prisma.sql`
+    FROM "Comment" cm
+    JOIN "Post" p ON p.id = cm."postId"
+    JOIN "Community" c ON c.id = p."communityId"
+    CROSS JOIN LATERAL (SELECT ${tsQueryOf(ctx)} AS query) s
+    WHERE NOT cm."isDeleted" AND NOT cm."removedByMod"
+      ${textFilters(ctx, Prisma.sql`cm."searchVector"`, Prisma.sql`cm."userId"`, Prisma.sql`cm."createdAt"`)}
+      AND p.status = 'PUBLISHED' AND NOT p."isDeleted"
+      ${ctx.nsfw ? Prisma.empty : Prisma.sql`AND NOT p."isNsfw" AND NOT c."isNsfw"`}
+      ${ctx.communityId ? Prisma.sql`AND p."communityId" = ${ctx.communityId}::uuid` : Prisma.empty}
+      ${notBlocked(ctx, Prisma.sql`cm."userId"`)}
+      ${notBlocked(ctx, Prisma.sql`p."userId"`)}`;
+}
+
+const COMMENT_ORDER: Record<SearchSort, Prisma.Sql> = {
+  relevance: Prisma.sql`ts_rank_cd(cm."searchVector", s.query) DESC, (cm.upvotes - cm.downvotes) DESC, cm."createdAt" DESC, cm.id`,
+  new: Prisma.sql`cm."createdAt" DESC, cm.id`,
+  top: Prisma.sql`(cm.upvotes - cm.downvotes) DESC, cm."createdAt" DESC, cm.id`,
+};
+
+async function countComments(ctx: Context) {
+  const [row] = await prisma.$queryRaw<{ n: number }[]>`SELECT count(*)::int AS n ${commentsFrom(ctx)}`;
+  return row?.n ?? 0;
+}
+
+async function findCommentIds(ctx: Context, sort: SearchSort, limit: number, offset: number) {
+  const rows = await prisma.$queryRaw<{ id: string }[]>`
+    SELECT cm.id ${commentsFrom(ctx)}
+    ORDER BY ${COMMENT_ORDER[sort]}
+    LIMIT ${limit} OFFSET ${offset}`;
+  return rows.map((r) => r.id);
+}
+
+/** Comments up to this long are shown whole; longer ones as snippets around the matches. */
+const COMMENT_WHOLE_MAX = 280;
+
+async function commentHits(ctx: Context, ids: string[]): Promise<CommentSearchHit[]> {
+  if (!ids.length) return [];
+  const rows = await prisma.$queryRaw<
+    {
+      id: string;
+      snippet: string;
+      score: number;
+      createdAt: Date;
+      username: string | null;
+      image: string | null;
+      postId: string;
+      postTitle: string;
+      communityName: string;
+    }[]
+  >`
+    SELECT cm.id,
+      ts_headline(${TS_CONFIG}, cm.body, s.query,
+        CASE WHEN length(cm.body) <= ${COMMENT_WHOLE_MAX} THEN ${HEADLINE_TITLE} ELSE ${HEADLINE_BODY} END) AS snippet,
+      (cm.upvotes - cm.downvotes)::int AS score,
+      cm."createdAt", u.username, u.image,
+      p.id AS "postId", p.title AS "postTitle", c.name AS "communityName"
+    FROM "Comment" cm
+    JOIN "User" u ON u.id = cm."userId"
+    JOIN "Post" p ON p.id = cm."postId"
+    JOIN "Community" c ON c.id = p."communityId"
+    CROSS JOIN LATERAL (SELECT ${tsQueryOf(ctx)} AS query) s
+    WHERE cm.id IN (${Prisma.join(ids.map((id) => Prisma.sql`${id}::uuid`))})`;
+  return inOrder(ids, rows).map((r) => ({
+    id: r.id,
+    snippet: parseHighlight(r.snippet),
+    score: r.score,
+    createdAt: r.createdAt.toISOString(),
+    author: { username: r.username, image: r.image },
+    post: { id: r.postId, title: r.postTitle, communityName: r.communityName },
+    href: `${postPath(r.communityName, r.postId, r.postTitle)}#comment-${r.id}`,
   }));
 }
 
@@ -247,7 +443,8 @@ function communitiesFrom(ctx: Context) {
       AND ${termsMatch(Prisma.sql`c."searchText"`, ctx.likeTerms)}`;
 }
 
-const MEMBERS = Prisma.sql`(SELECT count(*) FROM "CommunityMember" m WHERE m."communityId" = c.id)`;
+/** Member count, kept by a trigger (#207). */
+const MEMBERS = Prisma.sql`c."memberCount"`;
 
 function communityOrder(ctx: Context, sort: SearchSort) {
   switch (sort) {
@@ -277,7 +474,6 @@ async function communityHits(ctx: Context, ids: string[]): Promise<CommunitySear
   const [rows, joined] = await Promise.all([
     prisma.community.findMany({
       where: { id: { in: ids } },
-      include: { _count: { select: { members: true, posts: true } } },
     }),
     ctx.viewerId
       ? prisma.communityMember.findMany({
@@ -292,8 +488,8 @@ async function communityHits(ctx: Context, ids: string[]): Promise<CommunitySear
     name: c.name,
     description: c.description,
     isNsfw: c.isNsfw,
-    memberCount: c._count.members,
-    postCount: c._count.posts,
+    memberCount: c.memberCount,
+    postCount: c.postCount,
     createdAt: c.createdAt.toISOString(),
     joined: joinedIds.has(c.id),
     owned: !!ctx.viewerId && c.ownerId === ctx.viewerId,
@@ -352,13 +548,15 @@ async function userHits(ids: string[]): Promise<UserSearchHit[]> {
 // ─── Entry points ────────────────────────────────────────────────────────────
 
 async function countAll(ctx: Context): Promise<SearchCounts> {
-  // A scoped search only looks at that community's posts.
-  const [posts, communities, users] = await Promise.all([
+  // A scoped search only looks at that community's posts and comments.
+  const names = !ctx.communityId && namesSearchable(ctx);
+  const [posts, comments, communities, users] = await Promise.all([
     countPosts(ctx),
-    ctx.communityId ? Promise.resolve(0) : countCommunities(ctx),
-    ctx.communityId ? Promise.resolve(0) : countUsers(ctx),
+    countComments(ctx),
+    names ? countCommunities(ctx) : Promise.resolve(0),
+    names ? countUsers(ctx) : Promise.resolve(0),
   ]);
-  return { posts, communities, users };
+  return { posts, comments, communities, users };
 }
 
 /**
@@ -370,10 +568,18 @@ export async function search(params: SearchParams, viewer: SearchViewer): Promis
   const { success: allowed } = await checkRateLimit(searchRateLimit, viewer.viewerId ?? viewer.ip);
   if (!allowed) return fail("RATE_LIMITED", "You're searching very fast. Please wait a moment and try again.");
 
-  const { ctx, community } = await buildContext(params, viewer.viewerId);
-  const base = { query: params.q, sort: params.sort, page: params.page, community: community && { name: community.name } };
-  // Communities and people aren't inside a community: a scoped search is about posts.
-  const type: SearchType = community ? "posts" : params.type;
+  const built = await buildContext(params, viewer.viewerId);
+  const { ctx, community, operators } = built;
+  const base = {
+    query: params.q,
+    sort: params.sort,
+    page: params.page,
+    community: community && { name: community.name },
+    operators,
+  };
+  // Communities and people aren't inside a community: a scoped search is about posts and comments.
+  const wanted: SearchType = built.type ?? params.type;
+  const type: SearchType = community && wanted !== "comments" ? "posts" : wanted;
 
   if (!ctx) {
     return ok("", { ...base, type, items: [], total: 0, pageCount: 1, counts: NO_COUNTS } as SearchResults);
@@ -387,6 +593,16 @@ export async function search(params: SearchParams, viewer: SearchViewer): Promis
     const ids = await findPostIds(ctx, params.sort, limit, offset);
     const [items, c] = await Promise.all([postHits(ctx, ids), counts]);
     return ok("", { ...base, type, items, total: c.posts, pageCount: pageCountFor(c.posts), counts: c });
+  }
+  if (type === "comments") {
+    const ids = await findCommentIds(ctx, params.sort, limit, offset);
+    const [items, c] = await Promise.all([commentHits(ctx, ids), counts]);
+    return ok("", { ...base, type, items, total: c.comments, pageCount: pageCountFor(c.comments), counts: c });
+  }
+  if (!namesSearchable(ctx)) {
+    // by:, time: or operators alone: no communities or people to show.
+    const c = await counts;
+    return ok("", { ...base, type, items: [], total: 0, pageCount: 1, counts: c } as SearchResults);
   }
   if (type === "communities") {
     const ids = await findCommunityIds(ctx, params.sort, limit, offset);
@@ -408,7 +624,8 @@ const NO_SUGGESTIONS: SearchSuggestions = { communities: [], users: [], posts: [
 
 /**
  * The best few of each type for the quick search in the header (#125),
- * ranked by relevance. A community scope applies to posts only.
+ * ranked by relevance. A community scope applies to posts only. Operators
+ * (#126) work here too, so the suggestions match what Enter will show.
  */
 export async function searchSuggestions(
   params: SuggestParams,
@@ -422,9 +639,10 @@ export async function searchSuggestions(
   const unscoped = { ...ctx, communityId: null };
   const { communities: nc, users: nu, posts: np } = SEARCH_LIMITS.suggest;
 
+  const names = namesSearchable(ctx);
   const [communityIds, userIds, postIds] = await Promise.all([
-    findCommunityIds(unscoped, "relevance", nc, 0),
-    findUserIds(unscoped, "relevance", nu, 0),
+    names ? findCommunityIds(unscoped, "relevance", nc, 0) : Promise.resolve([]),
+    names ? findUserIds(unscoped, "relevance", nu, 0) : Promise.resolve([]),
     findPostIds(ctx, "relevance", np, 0),
   ]);
   const [communities, users, posts, highlights] = await Promise.all([

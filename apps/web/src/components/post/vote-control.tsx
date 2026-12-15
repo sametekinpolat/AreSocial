@@ -1,16 +1,25 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
 import { ArrowBigDown, ArrowBigUp } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { formatCount } from "@/lib/format";
 import { toast } from "@/components/ui/toast";
 
-export type VoteValue = 1 | -1;
+import { applyVote, targetVote, type VoteResult, type VoteValue } from "@/lib/votes";
+
+export type { VoteResult, VoteValue };
 
 /**
- * Optimistic vote state shared by every votable thing (posts, comments).
- * `send` must resolve to `{ error }` on failure; state then rolls back.
+ * Optimistic vote state shared by every votable thing (posts, comments), #201.
+ *
+ * - Each click sends the **target** vote (1, -1 or 0 for none), never
+ *   "toggle", so a slow or repeated request can't flip the server to the
+ *   opposite of what the screen shows.
+ * - The server's answer (counts and vote as stored) replaces the guess,
+ *   but only for the latest click: an older answer arriving late is ignored.
+ * - On failure the state goes back to what it was before that click.
+ * - New props (fresh page data) replace the state when no vote is in flight.
  */
 export function useOptimisticVote({
   upvotes,
@@ -21,34 +30,33 @@ export function useOptimisticVote({
   upvotes: number;
   downvotes: number;
   myVote: VoteValue | null;
-  send: (value: VoteValue) => Promise<{ error?: string } | undefined | void>;
+  send: (value: VoteValue | 0) => Promise<{ error?: string } | VoteResult>;
 }) {
   const [state, setState] = useState({ up: upvotes, down: downvotes, mine: myVote });
+  const [synced, setSynced] = useState({ upvotes, downvotes, myVote });
   const [isPending, startTransition] = useTransition();
+  const latest = useRef(0);
 
-  function vote(value: VoteValue) {
+  // Fresh data from the server (navigation, refresh): take it unless a vote is on its way.
+  if (synced.upvotes !== upvotes || synced.downvotes !== downvotes || synced.myVote !== myVote) {
+    setSynced({ upvotes, downvotes, myVote });
+    if (!isPending) setState({ up: upvotes, down: downvotes, mine: myVote });
+  }
+
+  function vote(pressed: VoteValue) {
     const prev = state;
-    let { up, down } = prev;
-    let mine: VoteValue | null = value;
-
-    if (prev.mine === value) {
-      mine = null;
-      if (value === 1) up -= 1;
-      else down -= 1;
-    } else {
-      if (prev.mine === 1) up -= 1;
-      if (prev.mine === -1) down -= 1;
-      if (value === 1) up += 1;
-      else down += 1;
-    }
-
-    setState({ up, down, mine });
+    const target = targetVote(prev.mine, pressed);
+    setState(applyVote(prev, target));
+    const id = ++latest.current;
     startTransition(async () => {
-      const result = await send(value);
-      if (result && result.error) {
+      const result = await send(target).catch(() => ({ error: "Couldn't save your vote. Please try again." }));
+      if (id !== latest.current) return; // a newer click owns the state now
+      if ("error" in result && result.error) {
         setState(prev);
         toast.error(result.error);
+        return;
       }
+      if ("upvotes" in result) setState({ up: result.upvotes, down: result.downvotes, mine: result.myVote });
     });
   }
 

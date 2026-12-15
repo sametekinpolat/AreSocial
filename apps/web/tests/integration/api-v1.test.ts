@@ -5,7 +5,7 @@ import { withApi } from "@/lib/api/with-api";
 import { apiRateLimit } from "@/lib/rate-limit";
 import { signAccessToken } from "@/lib/mobile-auth/tokens";
 import { blockUser } from "@/lib/services/blocks";
-import { votePost } from "@/lib/services/posts";
+import { setPostVote } from "@/lib/services/posts";
 import { GET as getMe } from "@/app/api/v1/me/route";
 import { GET as getFeed } from "@/app/api/v1/feed/route";
 import { GET as getPostRoute } from "@/app/api/v1/posts/[id]/route";
@@ -265,7 +265,7 @@ describe("GET /api/v1/feed", () => {
     const community = await makeCommunity(viewer);
     const [mine] = await makePosts(viewer, community, 1);
     await makePosts(troll, community, 1);
-    expectOk(await votePost(viewer.id, mine, 1));
+    expectOk(await setPostVote(viewer.id, mine, 1));
     expectOk(await blockUser(viewer.id, { userId: troll.id }));
 
     const page = await json<Page<FeedPostData>>(await feedPage(undefined, { token: await tokenFor(viewer) }), 200);

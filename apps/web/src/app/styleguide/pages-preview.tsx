@@ -35,19 +35,26 @@ const COMMUNITIES = [
 /** Mock communities list (dev styleguide only). */
 export function CommunitiesPreview() {
   const [base] = useState(() => Date.now());
+  const items = COMMUNITIES.map((c, i) => ({
+    id: `c${i}`,
+    name: c.name,
+    description: c.description,
+    memberCount: c.members,
+    postCount: c.posts,
+    isNsfw: false,
+    createdAt: new Date(base - i * 9 * 86_400_000).toISOString(),
+    isMember: i === 0 || i === 3,
+    isOwner: false,
+    isClosed: false,
+  }));
   return (
     <>
     <CommunitiesPageClient
-      communities={COMMUNITIES.map((c, i) => ({
-        id: `c${i}`,
-        name: c.name,
-        description: c.description,
-        memberCount: c.members,
-        postCount: c.posts,
-        isNsfw: false,
-        createdAt: new Date(base - i * 9 * 86_400_000).toISOString(),
-      }))}
-      joinedIds={["c0", "c3"]}
+      initial={{
+        popular: { items: [...items].sort((a, b) => b.memberCount - a.memberCount), nextCursor: null },
+        new: { items, nextCursor: null },
+      }}
+      joined={items.filter((c) => c.isMember)}
     />
       <section className="mx-auto max-w-md px-4 pb-16">
         <h2 className="mb-3 font-display text-lg font-semibold">New community form</h2>

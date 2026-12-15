@@ -5,7 +5,7 @@ import { CreatePostSchema, UpdatePostSchema } from "@aresocial/shared/validation
 import type { PostMediaInput } from "@aresocial/shared/validations/media";
 import { findPostCards, visiblePostWhere } from "@/lib/queries/post-card";
 import { closedFail, isBannedFrom, isClosed } from "@/lib/services/community-access";
-import { bump, setVoteChange, voteChange, type VoteValue } from "@/lib/services/votes";
+import { bump, setVoteChange, type VoteValue } from "@/lib/services/votes";
 import { noBlockWith } from "@/lib/services/blocks";
 import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
 import type { FeedPostData } from "@aresocial/shared/posts";
@@ -365,10 +365,10 @@ export async function deletePost(userId: string, postId: string): Promise<Servic
 }
 
 /**
- * Sets the viewer's vote on a post (the API, #176): 1, -1 or 0 for none.
- * Same counting and karma rules as `votePost`, but idempotent. Votes by one
- * user on one post run one at a time, so a double-sent request can't count
- * twice. Posts the viewer can't see (removed, or a block either way) are
+ * Sets the viewer's vote on a post (API #176, web #201): 1, -1 or 0 for
+ * none. Idempotent: the same value twice changes nothing the second time.
+ * Votes by one user on one post run one at a time, so a double-sent request
+ * can't count twice. Posts the viewer can't see (removed, or a block either way) are
  * NOT_FOUND; the route turns a block by the viewer into FORBIDDEN, like GET.
  */
 export async function setPostVote(
@@ -407,51 +407,4 @@ export async function setPostVote(
       return ok("Vote recorded.", { ...counts, myVote: value === 0 ? null : value });
     })
   );
-}
-
-/** Up/down vote; voting the same way again removes the vote. */
-export async function votePost(
-  userId: string,
-  postId: string,
-  value: VoteValue
-): Promise<ServiceResult<{ communityName: string; title: string }>> {
-  const post = await prisma.post.findUnique({
-    where: { id: postId, ...visiblePostWhere },
-    select: { userId: true, title: true, community: { select: { name: true, status: true } } },
-  });
-  if (!post) return fail("NOT_FOUND", "Post not found.");
-  if (isClosed(post.community.status)) return closedFail();
-
-  const existing = await prisma.postVote.findUnique({
-    where: { userId_postId: { userId, postId } },
-    select: { voteValue: true },
-  });
-  const change = voteChange(existing?.voteValue, value);
-  const key = { userId_postId: { userId, postId } };
-
-  return guard("votePost", "Something went wrong.", async () => {
-    const ops: Prisma.PrismaPromise<unknown>[] = [
-      change.kind === "create"
-        ? prisma.postVote.create({ data: { userId, postId, voteValue: value } })
-        : change.kind === "update"
-          ? prisma.postVote.update({ where: key, data: { voteValue: value } })
-          : prisma.postVote.delete({ where: key }),
-      prisma.post.update({
-        where: { id: postId },
-        data: { upvotes: bump(change.up), downvotes: bump(change.down) },
-      }),
-    ];
-    // Self-votes never affect karma (AC #58).
-    if (post.userId !== userId) {
-      ops.push(
-        prisma.user.update({
-          where: { id: post.userId },
-          data: { postKarma: { increment: change.karma } },
-        })
-      );
-    }
-    await prisma.$transaction(ops);
-
-    return ok("Vote recorded.", { communityName: post.community.name, title: post.title });
-  });
 }

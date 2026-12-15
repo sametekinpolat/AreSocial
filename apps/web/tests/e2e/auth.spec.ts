@@ -1,3 +1,4 @@
+import type { Page } from "@playwright/test";
 import { expect, logIn, test, visible } from "./fixtures";
 import { E2E_PASSWORD, PROVISIONED, RENAME_REQUIRED, USERS } from "./data";
 import { verificationTokenFor } from "./db";
@@ -101,10 +102,9 @@ test.describe("authentication", () => {
     await expect(page.getByRole("main").getByText(`Hey ${newName}`)).toBeVisible();
   });
 
-  test("registers, verifies the email and signs in", async ({ page }) => {
-    const username = `e2e_new_${Date.now().toString(36)}`;
+  /** Fills in and sends the sign-up form; returns the new account's email. */
+  async function register(page: Page, username: string) {
     const email = `${username}@e2e.test`;
-
     await page.goto("/register");
     await page.getByLabel("Email").fill(email);
     await page.getByLabel("Username").fill(username);
@@ -112,13 +112,41 @@ test.describe("authentication", () => {
     await page.getByLabel("Confirm password").fill(E2E_PASSWORD);
     await page.getByRole("button", { name: "Create account" }).click();
     await expect(page).toHaveURL(/\/verify-email\?email=/);
+    return email;
+  }
+
+  test("registers, then the link in the same browser verifies and signs in (#155)", async ({ page }) => {
+    const username = `e2e_new_${Date.now().toString(36)}`;
+    const email = await register(page, username);
 
     // Unverified accounts can't sign in yet.
     await logIn(page, username);
     await expect(page).toHaveURL(/\/verify-email/);
 
     await page.goto(`/verify?token=${await verificationTokenFor(email)}`);
-    await logIn(page, username);
+    await expect(page).toHaveURL(/\/$/);
+    await expect(page.getByRole("main").getByText(`Hey ${username}`)).toBeVisible();
+  });
+
+  test("the link on another device only verifies; a scanner's visit doesn't spend it (#155)", async ({ page, browser }) => {
+    const username = `e2e_dev_${Date.now().toString(36)}`;
+    const email = await register(page, username);
+    const token = await verificationTokenFor(email);
+
+    // Another browser (or a mail scanner) opens the link first: verified, not signed in.
+    const other = await browser.newContext();
+    const otherPage = await other.newPage();
+    await otherPage.goto(`/verify?token=${token}`);
+    await expect(otherPage.getByText("Your email is confirmed. Log in to get started.")).toBeVisible();
+    await otherPage.goto(`/verify?token=${token}`);
+    await expect(otherPage.getByText("Your email was already confirmed.", { exact: false })).toBeVisible();
+    await otherPage.goto("/settings/profile");
+    await expect(otherPage).toHaveURL(/\/login/);
+    await other.close();
+
+    // The browser that registered still continues straight in.
+    await page.goto(`/verify?token=${token}`);
+    await expect(page).toHaveURL(/\/$/);
     await expect(page.getByRole("main").getByText(`Hey ${username}`)).toBeVisible();
   });
 });

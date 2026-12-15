@@ -9,7 +9,7 @@ import {
   getUserCommunities,
   joinCommunity,
   leaveCommunity,
-  listCommunities,
+  listCommunitiesPage,
   reorderRules,
   respondToInvite,
   sendInvite,
@@ -111,10 +111,10 @@ describe("membership", () => {
     });
     await join(viewer, joined);
 
-    const { communities, joinedIds } = await listCommunities(viewer.id);
-    expect(communities).toHaveLength(2);
-    expect(communities.map((c) => c.name)).not.toContain("u_profile");
-    expect(joinedIds).toEqual([joined.id]);
+    const { items } = expectOk(await listCommunitiesPage(viewer.id));
+    expect(items).toHaveLength(2);
+    expect(items.map((c) => c.name)).not.toContain("u_profile");
+    expect(items.filter((c) => c.isMember).map((c) => c.id)).toEqual([joined.id]);
   });
 
   it("reports the viewer's role on the community page", async () => {

@@ -9,6 +9,7 @@ import { checkSessionToken } from "@/lib/services/session-version";
 import { verifyPasswordLogin } from "@/lib/services/login";
 import { LoginSchema } from "@aresocial/shared/validations/auth";
 import { onProviderLinked } from "@/lib/services/sign-in-methods";
+import { signInAfterVerification } from "@/lib/services/signup-proof";
 import { githubIPv4Fetch, githubUserinfoRequest } from "@/lib/github-fetch";
 
 /** Too many failed sign-ins for this account (#160). `code` reaches loginAction. */
@@ -56,7 +57,27 @@ export const { handlers, signIn, signOut, auth, unstable_update } = NextAuth({
           mustChooseUsername: account.mustChooseUsername,
         };
       }
-    })
+    }),
+    // Opening the verification link in the browser that registered (#155).
+    // Needs both the emailed token and that browser's proof cookie; the
+    // server action on /verify supplies them (see signup-proof.ts).
+    CredentialsProvider({
+      id: "email-verification",
+      name: "Email verification",
+      credentials: { token: {}, proof: {} },
+      async authorize(credentials) {
+        const account = await signInAfterVerification(credentials?.token, credentials?.proof);
+        if (!account) return null;
+        return {
+          id: account.id,
+          name: account.name,
+          email: account.email,
+          username: account.username ?? undefined,
+          mustSetPassword: account.mustSetPassword,
+          mustChooseUsername: account.mustChooseUsername,
+        };
+      },
+    }),
   ],
   events: {
     // Connecting a provider in Settings (#147); also runs on OAuth sign-up,

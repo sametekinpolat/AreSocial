@@ -24,6 +24,11 @@ describe("hot query indexes (#197)", () => {
       "Notification_userId_isRead_createdAt_idx",
     ],
     [
+      "comment search (#127)",
+      `SELECT id FROM "Comment" WHERE "searchVector" @@ to_tsquery('public.aresocial_search', 'chess:*')`,
+      "comment_search_idx",
+    ],
+    [
       "home feed, newest first",
       `SELECT id FROM "Post" WHERE status = 'PUBLISHED' AND "isDeleted" = false ORDER BY "createdAt" DESC, id DESC LIMIT 26`,
       "Post_visible_createdAt_id_idx",

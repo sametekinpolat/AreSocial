@@ -120,12 +120,22 @@ describe("post comments", () => {
     expect(await screen.findByText("Thanks a lot!")).toBeOnTheScreen();
   });
 
-  it("offers Edit and Delete only on your own comments", async () => {
+  it("offers Edit and Delete only on your own comments, and Report and Block on others'", async () => {
     await renderPost();
     await screen.findByText("Welcome");
     await fireEvent.press(screen.getAllByRole("button", { name: "More actions" })[0]);
     expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: "Report comment" }));
+    expect(router.push).toHaveBeenCalledWith({ pathname: "/report", params: { kind: "comment", id: "a", subject: "this comment" } });
+
+    const alert = jest.spyOn(Alert, "alert");
+    await fireEvent.press(screen.getAllByRole("button", { name: "More actions" })[0]);
+    await fireEvent.press(screen.getByRole("button", { name: "Block u/host" }));
+    expect(alert.mock.lastCall![0]).toBe("Block u/host?");
+
+    await fireEvent.press(screen.getAllByRole("button", { name: "More actions" })[1]);
+    expect(screen.queryByRole("button", { name: "Report comment" })).toBeNull();
   });
 
   it("deletes after the phone's confirmation", async () => {

@@ -26,7 +26,7 @@ export function setCachedMembership(queryClient: QueryClient, name: string, stat
   const same = (n: string) => n.toLowerCase() === name.toLowerCase();
   queryClient.setQueryData<CommunitiesResponse>(directoryKey, (data) =>
     data
-      ? { communities: data.communities.map((c) => (same(c.name) ? { ...c, isMember: state.isMember, memberCount: state.memberCount } : c)) }
+      ? { ...data, communities: data.communities.map((c) => (same(c.name) ? { ...c, isMember: state.isMember, memberCount: state.memberCount } : c)) }
       : data
   );
   queryClient.setQueryData<CommunityResponse>(communityKeys.detail(name), (data) =>
