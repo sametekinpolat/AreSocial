@@ -1,0 +1,38 @@
+import type { Metadata } from "next";
+import { notFound, redirect } from "next/navigation";
+import { auth } from "@/auth";
+import { getCommunityMeta } from "@/lib/services/communities";
+import { getModerationContext } from "@/lib/moderation/permissions";
+import { getModeratedCommunity, getModerationPanel } from "@/lib/services/moderation";
+import { ModerationPanel } from "@/components/moderation/panel";
+
+export const dynamic = "force-dynamic";
+
+type Params = Promise<{ name: string }>;
+
+export async function generateMetadata({ params }: { params: Params }): Promise<Metadata> {
+  const community = await getCommunityMeta((await params).name);
+  return community ? { title: `Mod tools · c/${community.name}` } : {};
+}
+
+export default async function CommunityModerationPage({ params }: { params: Params }) {
+  const { name } = await params;
+  const session = await auth();
+  if (!session?.user?.id) redirect("/login");
+
+  const community = await getModeratedCommunity(name);
+  if (!community) notFound();
+
+  const ctx = await getModerationContext(session.user.id, community.id);
+  if (!ctx.hasAnyAccess) redirect(`/communities/${name}`);
+
+  const panel = await getModerationPanel(community.id, session.user.id);
+
+  return (
+    <ModerationPanel
+      community={{ ...community, status: community.status as string }}
+      ctx={ctx}
+      {...panel}
+    />
+  );
+}

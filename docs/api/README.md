@@ -1,0 +1,167 @@
+# HTTP API (`/api/v1`)
+
+The API the mobile app uses (#161). The web keeps using server components and server actions, with the **same services** underneath (`apps/web/src/lib/services/*`). So a rule enforced for the web, such as blocks, visibility or permissions, is enforced for the API too.
+
+Request and response types live in `@aresocial/shared` (`packages/shared/src/api.ts`, `posts.ts`, `validations/api.ts`), so the app and the server can't drift apart.
+
+> **Keep this file current.** Every route under `apps/web/src/app/api/v1` must have a row in the [reference](#reference) below, and every row must match a real route. `tests/unit/api-docs.test.ts` fails otherwise.
+
+## Conventions
+
+### Requests and responses
+
+- JSON in and out. Request bodies are JSON objects of at most 16 KB, measured in bytes; creating or editing a post (`POST /posts`, `PATCH /posts/{id}`) allows 128 KB. A bigger body is refused with `400 INVALID` and a message saying it is too large (for posts: "Your post is too long…"). The server stops reading at the limit, also for chunked bodies.
+- Times are ISO 8601 strings in UTC.
+- Every response has `Cache-Control: no-store`.
+- Every route is built with `withApi()` (`apps/web/src/lib/api/with-api.ts`). It handles authentication, onboarding, the rate limit, input validation and errors, so a route only calls a service.
+
+### Authentication
+
+Sign in through `/api/v1/auth/login` and send the access token as `Authorization: Bearer <accessToken>`. How tokens work, how long they last and how to refresh them: [docs/auth/mobile-sessions.md](../auth/mobile-sessions.md). The API reads only this header, never cookies.
+
+Each route has one of three auth modes:
+
+| Mode | Without a token | With a valid token | With a bad or expired token |
+|---|---|---|---|
+| **required** | 401 | the signed-in user | 401 |
+| **optional** | works as a guest | the signed-in user (your votes, RSVPs, membership; blocks apply) | **401**, never a silent guest view |
+| **none** | works | the token is ignored | the token is ignored |
+
+On a 401 for an expired token, refresh once and retry. If the refresh fails too, the session is over: sign in again.
+
+Reads are **optional** where the web lets guests read. Anything that changes data is **required**.
+
+**Onboarding.** A signed-in account that hasn't finished onboarding (set a password, choose a username) gets `403 ONBOARDING_REQUIRED` everywhere except routes marked "before onboarding" below. `GET /me` and the login response say what is missing (`onboarding`):
+
+| Flag | What to show | Route |
+|---|---|---|
+| `mustSetPassword` | Set a password | `POST /me/password` |
+| `mustChooseUsername` | Choose a new username | `POST /me/username` |
+| `needsUsername` | Enter email and username | `POST /me/onboarding` (then verify and log in again) |
+
+**Sign-up.** `POST /auth/register` sends a verification email and returns no tokens. Once the link is opened (on the website, for now), log in with `POST /auth/login`. Logging in before that gets `403 EMAIL_NOT_VERIFIED`; offer `POST /auth/resend-verification`.
+
+### Errors
+
+Every error looks like this:
+
+```json
+{ "error": { "code": "NOT_FOUND", "message": "This post doesn't exist or was removed." } }
+```
+
+`code` is stable: branch on it. `message` is written for people and may be shown as is.
+
+| Code | Status | Meaning |
+|---|---|---|
+| `INVALID` | 400 | The input is wrong; `message` says what |
+| `UNAUTHORIZED` | 401 | Missing, bad or expired token or credentials. Comes with `WWW-Authenticate: Bearer` |
+| `FORBIDDEN` | 403 | Signed in, but not allowed |
+| `EMAIL_NOT_VERIFIED` | 403 | Login: verify the email address first |
+| `ONBOARDING_REQUIRED` | 403 | Finish onboarding first |
+| `ACCOUNT_DELETION_PENDING` | 403 | The account is waiting for deletion (#144). Only `GET /me`, `DELETE /me/deletion` and signing out work; show the cancel screen |
+| `NOT_FOUND` | 404 | It doesn't exist, or you can't see it. A path that can't be valid (for example a post id that isn't a UUID) is also a 404 |
+| `CONFLICT` | 409 | It clashes with the current state |
+| `RATE_LIMITED` | 429 | Too many requests; wait and retry |
+| `INTERNAL` | 500 | Our fault. The details are logged on the server, never sent |
+
+### Pagination (infinite scroll)
+
+Lists come in batches:
+
+```json
+{ "items": [ ... ], "nextCursor": "eyJzIjoiaG9tZSIs..." }
+```
+
+- To load the next batch, send `nextCursor` back as `?cursor=`. `null` means there is nothing more.
+- Cursors are opaque. Don't build, change or store them for long, and don't reuse one with a different list or `sort`. A cursor that is malformed or from another list is a `400 INVALID`.
+- Pagination is by position after the last item (keyset), not by offset. **Posts added while someone scrolls never cause duplicates or skipped posts** in later batches.
+- In post feeds, the **first batch starts with the pinned posts**, which are never repeated later. Batches hold 25 unpinned posts.
+- Order: `new` is newest first; `top` is most upvoted first; `controversial` is most downvoted first. Ties break by post id, so the order is stable.
+
+### Rate limits
+
+- **General:** 300 requests a minute per signed-in user, or per IP address for guests. Normal scrolling stays far below it.
+- **Per action:** some actions have their own, stricter limits on top. For example, login allows 5 attempts a minute per IP and 10 failures an hour per account.
+- **Writing (#200):** per user, shared with the website, so the app and the site draw on one budget: posts 10 per 10 minutes, post edits 30 per 10 minutes, comments and comment edits 30 per 5 minutes, votes 120 a minute, saves 120 a minute, communities 3 a day, invites 20 an hour, joins/leaves 30 per 10 minutes, events 10 an hour, RSVPs 60 per 10 minutes, blocks 30 per 10 minutes. Defined in `actionRateLimits` (`lib/rate-limit.ts`).
+- **Client IP:** per-IP limits use the `X-Forwarded-For` entry `TRUSTED_PROXY_HOPS` from the right (default 1), so a client can't pick its own address (#199).
+- **Without Redis:** limits fall back to per-process memory counters instead of switching off (#199).
+- Over a limit: `429 RATE_LIMITED`.
+
+### Privacy
+
+Responses carry only what the web shows. Other people's email addresses are never sent, and names are never derived from them: an account without a username or name shows as `user_` plus the start of its id. Post and comment authors carry `authorUsername`, `null` without a username: show "u/" and link to the profile only when it is set.
+
+## Reference
+
+Paths are relative to `/api/v1`. Types are in `@aresocial/shared/api` unless noted.
+
+| Method | Path | Auth | Input | Response | Notes |
+|---|---|---|---|---|---|
+| `POST` | `/api/v1/auth/login` | none | body `MobileLoginSchema`: `identifier`, `password`, `deviceName`, `platform` | `MobileLoginResponse` | [Mobile sessions](../auth/mobile-sessions.md). Per-IP and per-account limits |
+| `POST` | `/api/v1/auth/refresh` | none | body `refreshToken` | `MobileRefreshResponse` | Store the new refresh token every time |
+| `POST` | `/api/v1/auth/logout` | none | body `refreshToken` | 204 | Ends this device's session |
+| `POST` | `/api/v1/auth/logout-all` | required, before onboarding | — | 204 | Ends every session of the account, web included |
+| `POST` | `/api/v1/auth/register` | none | body `email`, `username`, `password`, `confirmPassword` (`RegisterSchema`) | 201 `VerificationSentResponse` | No tokens: verify the email, then log in. `emailSent: false` means offer a resend. 3 per IP per 10 minutes. `CONFLICT` if the username is taken. An email that already has an account gets the same 201 (its owner is emailed instead), so the answer never reveals accounts (#213) |
+| `POST` | `/api/v1/auth/resend-verification` | none | body `email` | `MessageResponse` | Same answer whether or not the account exists or is verified. 1 per IP per 5 minutes |
+| `POST` | `/api/v1/auth/forgot-password` | none | body `email` | `MessageResponse` | Same answer whether or not the account exists. The emailed link opens the website for now |
+| `GET` | `/api/v1/auth/username-available` | none | `?username=` | `UsernameAvailability` | For live checks while typing; `invalid` carries the rule's message |
+| `GET` | `/api/v1/me` | required, before onboarding, while deletion is pending | — | `MeResponse` | Your profile basics, own email, `onboarding`, and `deletion` (`{ scheduledAt, removesContent }` or `null`, #144) |
+| `GET` | `/api/v1/me/communities` | required | — | `JoinedCommunity[]` | Communities you joined, most recently joined first: the composer's picker |
+| `GET` | `/api/v1/me/saved/posts` | required | query `cursor` | `Page<FeedPostData>` | Your saved posts, newest saved first (#108). Private: only ever your own. Removed, deleted and blocked posts drop out |
+| `GET` | `/api/v1/me/saved/comments` | required | query `cursor` | `Page<SavedCommentItem>` | Your saved comments, newest saved first, with the post and who wrote them (#108). Same rules as saved posts |
+| `GET` | `/api/v1/me/notifications` | required | — | `NotificationsResponse` | Your latest 50 notifications, newest first, and `unread` (#163). Same list as the web: nothing from or about someone blocked either way. Open posts by `postId` and communities by name. Moderators also get `REPORTS` ("`reportCount` reports waiting", one per community, or `siteWide` for global moderators) and `URGENT_REPORT` (one per report, with `reportCategory`) alerts (#146); they never name the reporter and are marked read once the reports are handled. `BADGE_REVOKED` (#138) carries `badgeName` (null once the badge is deleted) and the moderator's reason in `note` |
+| `GET` | `/api/v1/me/notifications/unread` | required | — | `UnreadCountResponse` | For the Alerts badge |
+| `POST` | `/api/v1/me/notifications/{id}/read` | required | — | 204 | Marks one read. Safe to retry; other people's ids change nothing |
+| `POST` | `/api/v1/me/notifications/read-all` | required | — | 204 | Marks all read |
+| `PUT` | `/api/v1/invites/{id}` | required | body `accept`: boolean (`InviteAnswerBodySchema`) | `InviteResponse` | Accept (join) or decline an invite sent to you. Accepting has the join rules (bans, closed communities). `CONFLICT` once answered, `FORBIDDEN` for someone else's. Join/leave rate limit |
+| `GET` | `/api/v1/me/deletion` | required | — | `DeletionPlanResponse` | What deleting the account would do (#144): owned communities and who gets them (longest-serving moderator, else longest-standing member, else it closes), the global moderator role. `isLastGlobalModerator` means the request will be refused |
+| `POST` | `/api/v1/me/deletion` | required | body `confirmUsername`, `password`, `removeContent` (`DeletionRequestSchema`) | `DeletionScheduledResponse` | Schedules deletion in 30 days, hands over communities, steps down from global moderator and **ends every session**, this one included. `FORBIDDEN` for accounts without a password (they delete on the website) and for the last global moderator. Wrong password: `INVALID`, with the sign-in rate limit |
+| `DELETE` | `/api/v1/me/deletion` | required, while deletion is pending | — | `MessageResponse` | Cancels a pending deletion. Ownership and the global moderator role are not given back |
+| `GET` | `/api/v1/me/blocks` | required | — | `BlockedUserItem[]` | People you blocked (#89), newest first. For the app's Blocked people list |
+| `PUT` | `/api/v1/me/blocks/{userId}` | required | body `blocked`: boolean (`BlockBodySchema`) | `BlockResponse` | Blocks or unblocks (#163). Sets rather than toggles, so a retry is safe. Shares the web's block rate limit. `INVALID` for yourself, 404 for no such user. They're never told |
+| `POST` | `/api/v1/me/onboarding` | required, before onboarding | body `email`, `username` (`OnboardingSchema`) | `VerificationSentResponse` | For accounts with no username yet. **Ends this session**: verify the new email, then log in again |
+| `POST` | `/api/v1/me/password` | required, before onboarding | body `password`, `confirm` (`SetPasswordSchema`) | `OnboardingResponse` | Only when `onboarding.mustSetPassword` is true; `FORBIDDEN` otherwise |
+| `POST` | `/api/v1/me/username` | required, before onboarding | body `username` | `OnboardingResponse` and `username` | Only when `onboarding.mustChooseUsername` is true; `FORBIDDEN` otherwise. `CONFLICT` if taken |
+| `PATCH` | `/api/v1/me/profile` | required | body `name` (`ProfileSettingsSchema`; empty clears it) | `UpdateProfileResponse` | Your display name, like the web's profile settings. Avatar and banner uploads come with mobile media upload (#180) |
+| `GET` | `/api/v1/reports/options` | required | `?kind=post\|comment\|user&id=` (`ReportOptionsQuerySchema`) | `ReportOptionsResponse` | What the report form offers (#163): the community and its rules, or `null`. Site-wide categories come from `REPORT_CATEGORIES`. `INVALID` for your own content |
+| `POST` | `/api/v1/reports` | required | body `kind`, `id`, `category`, optional `ruleId`, `detail`, `note` (`ReportBodySchema`; checked with `ReportInputSchema`) | 201 `ReportResponse` | Reports a post, comment or user, like the web's form (#113). `duplicate: true` if your earlier report about it is still open. Has the web's report rate limit |
+| `GET` | `/api/v1/users/{username}` | optional | `username` | `UserProfileResponse` | Header, karma, stats, communities (with `viewerIsMember`) and moderated communities. 404 if there's no such account or they blocked you; 404 with the message `ACCOUNT_BEING_DELETED` (shared constant) while the account waits for deletion (#144), shown as "This account is being deleted". `viewerHasBlocked` if you blocked them. `badges` (#138): staff title, global moderator and team badges, in display order |
+| `GET` | `/api/v1/users/{username}/posts` | optional | `?cursor=` | `Page<FeedPostData>` | Their visible posts, newest first. Empty if you blocked them; 404 as above |
+| `GET` | `/api/v1/users/{username}/comments` | optional | `?cursor=` | `Page<ProfileComment>` | Their comments on visible posts, newest first, without deleted ones. Empty if you blocked them; 404 as above |
+| `GET` | `/api/v1/feed` | optional | `?cursor=` | `Page<FeedPostData>` (`@aresocial/shared/posts`) | The home feed: every visible post, newest first |
+| `POST` | `/api/v1/posts` | required | body `title`, `communityId`, `content` (a `RichTextDoc`) with `bodyLength`, optional `media`: `{ kind: "link", url }` or `{ kind: "photos", uploadIds }` (`CreatePostSchema`) | 201 `FeedPostData` | Same rules and messages as the web: a community you joined, not banned there, ready photos of your own. A `bodyLength` above 0 with no text is refused (`BODY_LOST_MESSAGE`). Video is "coming soon" |
+| `PATCH` | `/api/v1/posts/{id}` | required | body `title`, `content` with `bodyLength`; `media` (link, the full photo list, or `null`) only to change it (`UpdatePostSchema`) | `FeedPostData` | Your own posts only (`FORBIDDEN` otherwise). Leave `media` out to keep it. Keeps what the post said before in its edit history |
+| `DELETE` | `/api/v1/posts/{id}` | required | — | 204 | Your own posts only |
+| `GET` | `/api/v1/posts/{id}` | optional | `id`: post UUID | `FeedPostData` | 404 if missing, removed or by someone who blocked you; 403 if you blocked the author |
+| `PUT` | `/api/v1/posts/{id}/vote` | required | body `value`: `1`, `-1` or `0` for none (`VoteBodySchema`) | `VoteResponse` | Sets your vote; never toggles, so a retry is safe. Same visibility as `GET /posts/{id}` (404 / 403). Self-votes don't change karma |
+| `PUT` | `/api/v1/posts/{id}/save` | required | body `saved`: boolean (`SaveBodySchema`) | `SaveResponse` | Saves or unsaves a post (#108). Sets rather than toggles, so a retry is safe. Same visibility as voting (404 / 403). Posts carry `isSaved` for the viewer |
+| `GET` | `/api/v1/posts/{id}/comments` | optional | `id`: post UUID; `?sort=best\|new\|old` (default `best`), `?cursor=` (`CommentsQuerySchema`) | `CommentsPage` (`@aresocial/shared/comments`) | A page of 50 top-level comments in `sort` order (pinned ones first, on the first page), each with its first 5 replies, 4 levels down and 300 replies at most, flat (#205). Build the tree with `buildCommentTree`; every comment has `replyCount`, and the tree's `moreReplies` says how many are missing. Same 404 / 403 as the post. Deleted or removed comments carry no text, author or votes; comments by someone who blocked you are `isUnavailable` |
+| `GET` | `/api/v1/comments/{id}/replies` | optional | `?after=`: the newest reply you have from the server (`repliesAfter`) | `CommentReplies` | The next 20 replies to the comment, oldest first, each with its first replies like a page (#205). `INVALID` if `after` isn't a reply to it; same 404 / 403 as the post |
+| `POST` | `/api/v1/posts/{id}/comments` | required | body `body`, optional `parentCommentId` (`CreateCommentBodySchema`; text rules `CommentBodySchema`) | 201 `CommentData` | `FORBIDDEN` if you're banned or muted in the community, or either of you blocked the post's or parent's author. Notifies the parent's (or post's) author |
+| `PATCH` | `/api/v1/comments/{id}` | required | body `body` | `CommentData` | Your own comments only (`FORBIDDEN` otherwise). Keeps the old text in the edit history |
+| `DELETE` | `/api/v1/comments/{id}` | required | — | 204 | Your own comments only. It then shows as deleted |
+| `PUT` | `/api/v1/comments/{id}/vote` | required | body `value`: `1`, `-1` or `0` (`VoteBodySchema`) | `VoteResponse` | Sets your vote; safe to retry. 404 for deleted comments, hidden posts and blocks either way. Self-votes don't change karma |
+| `PUT` | `/api/v1/comments/{id}/save` | required | body `saved`: boolean (`SaveBodySchema`) | `SaveResponse` | Sets rather than toggles. Same 404s as voting |
+| `POST` | `/api/v1/media/uploads` | required | body `purpose` (`"POST_IMAGE"`), `mimeType`, `size` (`CreateUploadSchema`) | 201 `UploadTicket` | `PUT` the file to `uploadUrl` with `headers` exactly as given, then call `.../complete`. Same types, sizes, quota and upload rate limit as the web |
+| `POST` | `/api/v1/media/uploads/{id}/complete` | required | `id`: upload UUID | `UploadStatus` | Starts processing; safe to retry. `INVALID` if the file isn't uploaded yet. Other people's uploads are 404 |
+| `GET` | `/api/v1/media/uploads` | required | `?ids=a,b` (up to `MEDIA_LIMITS.photosMax`) | `UploadStatus[]` | One status check for every photo in the composer; poll until each is `ready` or `failed`. Other people's ids are left out |
+| `POST` | `/api/v1/link-previews` | required | body `url` | `LinkPreviewState` | http(s) links only. Shared per link and fetched in the background; poll `GET .../{id}` while `pending`. Posting never waits for it. Link preview rate limit as on the web |
+| `GET` | `/api/v1/link-previews/{id}` | required | `id`: preview UUID | `LinkPreviewState` | For polling |
+| `GET` | `/api/v1/communities` | optional | — | `CommunitiesResponse` | The directory: the 60 newest communities, with your `isMember` and `isOwner` (both `false` for guests). Not paginated yet, like the web |
+| `POST` | `/api/v1/communities` | required | body `name`, optional `description`, `isNsfw` (`CreateCommunitySchema`) | 201 `CreateCommunityResponse` | You become its owner, first member and moderator. `CONFLICT` if the name is taken |
+| `GET` | `/api/v1/communities/{name}` | optional | `name`: community name | `CommunityResponse` | Header, rules, moderators, next 5 upcoming events, your role |
+| `PUT` | `/api/v1/communities/{name}/membership` | required | body `member`: boolean (`MembershipBodySchema`) | `MembershipResponse` | Joins or leaves; sets rather than toggles, so a retry is safe. `CONFLICT` if the owner tries to leave |
+| `POST` | `/api/v1/communities/{name}/invites` | required | body `username` (`InviteBodySchema`) | 201 `MessageResponse` | Members only (`FORBIDDEN` otherwise). 404 if no such user; `CONFLICT` if they're a member or already invited. Notifies them |
+| `POST` | `/api/v1/communities/{name}/events` | required | body `title`, optional `description`, `startTime`, `endTime` as ISO times (`CreateEventSchema`) | 201 `CreateEventResponse` | Moderators who can manage posts only (`FORBIDDEN` otherwise). Publishes a pinned announcement post and notifies the members |
+| `PUT` | `/api/v1/events/{id}/rsvp` | required | body `going`: boolean (`RsvpBodySchema`) | `RsvpResponse` | Sets rather than toggles; safe to retry. `CONFLICT` once the event has ended |
+| `GET` | `/api/v1/communities/{name}/posts` | optional | `?sort=new\|top\|controversial` (default `new`), `?cursor=` | `Page<FeedPostData>` | The community's posts |
+
+While an account waits for deletion (#144), every read shows its content without the author: posts and comments come with `authorHandle: "[deleted]"`, `authorUsername: null` and `authorId: ""` (offer no profile link and no Block). If the account chose to remove its content, its posts are gone (404 on a direct link) and its comments come as deleted ones (`isDeleted: true`, no body). The account is left out of user search and moderator lists, and can't be invited.
+
+## Adding an endpoint
+
+1. Put the logic in a service that returns `ServiceResult` (the web's server actions may already have one).
+2. Put the input schemas and response types in `@aresocial/shared`.
+3. Write the route with `withApi()`: choose the auth mode, and pass `params`, `query` or `body` schemas.
+4. Add its row to the reference above. The docs test fails until you do.
+5. Add integration tests: success, 401, 403, 404 and invalid input as they apply.

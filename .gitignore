@@ -1,7 +1,7 @@
 # See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
 
 # dependencies
-/node_modules
+node_modules/
 /.pnp
 .pnp.*
 .yarn/*
@@ -11,18 +11,18 @@
 !.yarn/versions
 
 # testing
-/coverage
-/playwright-report/
-/test-results/
-/playwright/.auth/
+coverage/
+playwright-report/
+test-results/
+apps/web/playwright/.auth/
 
 # next.js
-/.next/
-/.next-e2e/
-/out/
+.next/
+.next-e2e/
+apps/web/out/
 
 # production
-/build
+apps/web/build/
 
 # misc
 .DS_Store
@@ -37,6 +37,8 @@ yarn-error.log*
 # env files (can opt-in for committing if needed)
 .env*
 !.env.example
+# Public, non-secret build settings for staging APKs (#249).
+!apps/mobile/.env.staging
 
 # vercel
 .vercel
@@ -45,10 +47,13 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 
-/src/generated/prisma
+apps/web/src/generated/prisma
 
 .graphifyignore
-graphify-out/cache/
+# The code graph is built on each machine (`graphify update .`, kept current by
+# `graphify hook install`), never committed: every branch rebuilt it whole, so
+# parallel PRs always conflicted on it.
+graphify-out/
 .graphify*
 cost.json
 
@@ -56,5 +61,3 @@ cost.json
 .claude/settings.local.json
 .claude/*.graphify-bak
 
-# graphify local snapshots
-graphify-out/20*/

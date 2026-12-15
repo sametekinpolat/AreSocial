@@ -1,0 +1,152 @@
+import type { Page } from "@playwright/test";
+import { expect, logIn, test, visible } from "./fixtures";
+import { E2E_PASSWORD, PROVISIONED, RENAME_REQUIRED, USERS } from "./data";
+import { verificationTokenFor } from "./db";
+
+test.describe("authentication", () => {
+  test("sends guests from protected pages to login and back again", async ({ page }) => {
+    await page.goto("/settings/profile");
+    await expect(page).toHaveURL(/\/login\?callbackUrl=/);
+
+    await page.getByLabel("Email or username").fill(USERS.member.email);
+    await page.getByLabel("Password", { exact: true }).fill(E2E_PASSWORD);
+    await page.getByRole("button", { name: "Log in" }).click();
+
+    await expect(page).toHaveURL(/\/settings\/profile$/);
+    await expect(page.getByRole("heading", { name: "Settings", level: 1 })).toBeVisible();
+  });
+
+  for (const [label, path, landing] of [
+    ["Notifications", "/notifications", /\/notifications$/],
+    ["Profile", "/profile", new RegExp(`/u/${USERS.member.username}$`)],
+  ] as const) {
+    test(`a guest who clicks ${label} in the sidebar comes back to it after logging in (#148)`, async ({ page }) => {
+      await page.goto("/");
+      await visible(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: label })).click();
+      await expect(page).toHaveURL(`/login?callbackUrl=${encodeURIComponent(path)}`);
+
+      await page.getByLabel("Email or username").fill(USERS.member.email);
+      await page.getByLabel("Password", { exact: true }).fill(E2E_PASSWORD);
+      await page.getByRole("button", { name: "Log in" }).click();
+      await expect(page).toHaveURL(landing);
+    });
+  }
+
+  test("explains a provider sign-in whose email already has an account (#147)", async ({ page }) => {
+    await page.goto("/login?error=OAuthAccountNotLinked");
+    await expect(page.getByText("An account with that email already exists.")).toBeVisible();
+  });
+
+  test("rejects a wrong password", async ({ page }) => {
+    await logIn(page, USERS.member.username, "not-the-right-password");
+    await expect(page.getByText("Invalid credentials")).toBeVisible();
+    await expect(page).toHaveURL(/\/login/);
+  });
+
+  test("a provisioned account sets its password and lands on the feed (#134)", async ({ page }) => {
+    const newPassword = "Kumru-Lantern-47-Orbit!";
+
+    await logIn(page, PROVISIONED.username);
+    await expect(page).toHaveURL(/\/onboarding\/set-password$/);
+
+    await page.getByLabel("New password").fill(newPassword);
+    await page.getByLabel("Confirm password").fill(newPassword);
+    await page.getByRole("button", { name: "Save password" }).click();
+
+    await expect(page).toHaveURL(/\/$/);
+    await expect(page.getByRole("main").getByText(`Hey ${PROVISIONED.username}`)).toBeVisible();
+  });
+
+  test("signs in by username whatever its case (#140)", async ({ page }) => {
+    await logIn(page, USERS.member.username.toUpperCase());
+    await expect(page.getByRole("main").getByText(`Hey ${USERS.member.username}`)).toBeVisible();
+  });
+
+  test("refuses a username that breaks the rules and never calls it available (#140)", async ({ page }) => {
+    await page.goto("/register");
+    const username = page.getByLabel("Username");
+
+    // Capitals are lowercased as they are typed.
+    await username.fill("Explorer One!");
+    await expect(username).toHaveValue("explorer one!");
+    await expect(page.getByText("Use only letters, numbers and underscores.")).toBeVisible();
+    await expect(page.getByText(/is yours if you want it/)).toHaveCount(0);
+
+    await username.fill("admin");
+    await expect(page.getByText("That username is reserved.")).toBeVisible();
+
+    await page.getByLabel("Email").fill("rules@e2e.test");
+    await page.getByLabel("Password", { exact: true }).fill(E2E_PASSWORD);
+    await page.getByLabel("Confirm password").fill(E2E_PASSWORD);
+    await expect(page.getByRole("button", { name: "Create account" })).toBeDisabled();
+  });
+
+  test("an account with an old invalid username must choose a new one (#140)", async ({ page }) => {
+    const newName = `explorer_${Date.now().toString(36)}`;
+
+    await page.goto("/login");
+    await page.getByLabel("Email or username").fill(RENAME_REQUIRED.email);
+    await page.getByLabel("Password", { exact: true }).fill(E2E_PASSWORD);
+    await page.getByRole("button", { name: "Log in" }).click();
+    await expect(page).toHaveURL(/\/onboarding\/username$/);
+
+    // Every other page sends the account back here until it has a new name.
+    await page.goto("/settings/profile");
+    await expect(page).toHaveURL(/\/onboarding\/username$/);
+
+    await page.getByLabel("Username").fill(newName);
+    await expect(page.getByText(`u/${newName} is yours if you want it.`)).toBeVisible();
+    await page.getByRole("button", { name: "Save username" }).click();
+
+    await expect(page).toHaveURL(/\/$/);
+    await expect(page.getByRole("main").getByText(`Hey ${newName}`)).toBeVisible();
+  });
+
+  /** Fills in and sends the sign-up form; returns the new account's email. */
+  async function register(page: Page, username: string) {
+    const email = `${username}@e2e.test`;
+    await page.goto("/register");
+    await page.getByLabel("Email").fill(email);
+    await page.getByLabel("Username").fill(username);
+    await page.getByLabel("Password", { exact: true }).fill(E2E_PASSWORD);
+    await page.getByLabel("Confirm password").fill(E2E_PASSWORD);
+    await page.getByRole("button", { name: "Create account" }).click();
+    await expect(page).toHaveURL(/\/verify-email\?email=/);
+    return email;
+  }
+
+  test("registers, then the link in the same browser verifies and signs in (#155)", async ({ page }) => {
+    const username = `e2e_new_${Date.now().toString(36)}`;
+    const email = await register(page, username);
+
+    // Unverified accounts can't sign in yet.
+    await logIn(page, username);
+    await expect(page).toHaveURL(/\/verify-email/);
+
+    await page.goto(`/verify?token=${await verificationTokenFor(email)}`);
+    await expect(page).toHaveURL(/\/$/);
+    await expect(page.getByRole("main").getByText(`Hey ${username}`)).toBeVisible();
+  });
+
+  test("the link on another device only verifies; a scanner's visit doesn't spend it (#155)", async ({ page, browser }) => {
+    const username = `e2e_dev_${Date.now().toString(36)}`;
+    const email = await register(page, username);
+    const token = await verificationTokenFor(email);
+
+    // Another browser (or a mail scanner) opens the link first: verified, not signed in.
+    const other = await browser.newContext();
+    const otherPage = await other.newPage();
+    await otherPage.goto(`/verify?token=${token}`);
+    await expect(otherPage.getByText("Your email is confirmed. Log in to get started.")).toBeVisible();
+    await otherPage.goto(`/verify?token=${token}`);
+    await expect(otherPage.getByText("Your email was already confirmed.", { exact: false })).toBeVisible();
+    await otherPage.goto("/settings/profile");
+    await expect(otherPage).toHaveURL(/\/login/);
+    await other.close();
+
+    // The browser that registered still continues straight in.
+    await page.goto(`/verify?token=${token}`);
+    await expect(page).toHaveURL(/\/$/);
+    await expect(page.getByRole("main").getByText(`Hey ${username}`)).toBeVisible();
+  });
+});

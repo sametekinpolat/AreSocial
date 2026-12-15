@@ -1,0 +1,174 @@
+import { prisma } from "@/lib/prisma";
+import { postPath } from "@/lib/utils";
+import { displayName } from "@/lib/format";
+import { DELETED_AUTHOR, authorState, authorStateSelect } from "@/lib/queries/account-visibility";
+import { NotificationType, type Prisma } from "@/generated/prisma/client";
+import { noBlockWith } from "@/lib/services/blocks";
+import { waitingReportCounts } from "@/lib/services/report-alerts";
+
+/** Longest reply / mention excerpt sent to the client. */
+const EXCERPT_MAX = 280;
+const LIST_LIMIT = 50;
+
+export type SerializedNotification = {
+  id: string;
+  type:
+    | "REPLY"
+    | "MENTION"
+    | "DIRECT_MESSAGE"
+    | "COMMUNITY_INVITE"
+    | "COMMUNITY_EVENT"
+    | "REPORTS"
+    | "URGENT_REPORT"
+    | "BADGE_REVOKED";
+  isRead: boolean;
+  createdAt: string;
+  actorHandle: string | null;
+  /** For "u/"; `null` when the actor has no username (#183). */
+  actorUsername: string | null;
+  postId: string | null;
+  postTitle: string | null;
+  communityName: string | null;
+  commentId: string | null;
+  inviteCommunityName: string | null;
+  inviteId: string | null;
+  inviteStatus: "PENDING" | "ACCEPTED" | "REJECTED" | null;
+  /** Start of the reply / mention text, if any. */
+  excerpt: string | null;
+  /** REPORTS (#146): reports still waiting for the viewer there, read now. */
+  reportCount: number | null;
+  /** URGENT_REPORT (#146): the report's category, e.g. "VIOLENCE". Never who reported. */
+  reportCategory: string | null;
+  /** REPORTS / URGENT_REPORT: false for a community's alerts, true for site-wide ones. */
+  siteWide: boolean;
+  /** BADGE_REVOKED (#138): the badge's name (null once it's deleted) and the moderator's reason. */
+  badgeName: string | null;
+  note: string | null;
+  href: string | null;
+};
+
+/**
+ * The user's notifications, minus any about someone they blocked or who
+ * blocked them (#89): sent by that person, or about their post. Filtered
+ * when read rather than deleted, so they come back if the block is undone.
+ */
+function visibleNotificationWhere(userId: string) {
+  return {
+    userId,
+    AND: [
+      { OR: [{ actorId: null }, { actor: noBlockWith(userId) }] },
+      { OR: [{ postId: null }, { post: { user: noBlockWith(userId) } }] },
+    ],
+  } satisfies Prisma.NotificationWhereInput;
+}
+
+/** The user's latest notifications, newest first, with a link for each. */
+export async function listNotifications(userId: string): Promise<SerializedNotification[]> {
+  const notifications = await prisma.notification.findMany({
+    where: visibleNotificationWhere(userId),
+    orderBy: { createdAt: "desc" },
+    take: LIST_LIMIT,
+    include: {
+      actor: { select: { id: true, username: true, name: true, ...authorStateSelect } },
+      post: { select: { id: true, title: true, community: { select: { name: true } } } },
+      comment: { select: { id: true, body: true, isDeleted: true, user: { select: authorStateSelect } } },
+      invite: { select: { id: true, status: true, community: { select: { name: true } } } },
+      community: { select: { name: true } },
+      report: { select: { category: true } },
+      badge: { select: { name: true } },
+    },
+  });
+  const reportAlerts = notifications.filter((n) => n.type === "REPORTS").map((n) => n.communityId);
+  const waiting = reportAlerts.length ? await waitingReportCounts(userId, reportAlerts) : new Map<string | null, number>();
+
+  return notifications.map((n) => {
+    const postId = n.post?.id ?? null;
+    const postTitle = n.post?.title ?? null;
+    const communityName = n.post?.community?.name ?? n.community?.name ?? null;
+    const isReportAlert = n.type === "REPORTS" || n.type === "URGENT_REPORT";
+    const commentId = n.comment?.id ?? null;
+    const inviteCommunityName = n.invite?.community?.name ?? null;
+
+    let href: string | null = null;
+    if (postId && postTitle && communityName) {
+      href = postPath(communityName, postId, postTitle);
+      if (commentId) href += `#comment-${commentId}`;
+    } else if (inviteCommunityName) {
+      href = `/communities/${inviteCommunityName}`;
+    }
+    // Report alerts open the reports queue they're about.
+    if (isReportAlert) href = n.communityId ? `/communities/${communityName}/moderation` : "/moderation";
+
+    return {
+      id: n.id,
+      type: n.type as SerializedNotification["type"],
+      isRead: n.isRead,
+      createdAt: n.createdAt.toISOString(),
+      // An actor waiting for deletion (#144) shows as [deleted], with no link.
+      actorHandle: n.actor ? (authorState(n.actor) === "listed" ? displayName(n.actor, "someone") : DELETED_AUTHOR) : null,
+      actorUsername: n.actor && authorState(n.actor) === "listed" ? n.actor.username : null,
+      postId,
+      postTitle,
+      communityName,
+      commentId,
+      inviteCommunityName,
+      inviteId: n.invite?.id ?? null,
+      inviteStatus: n.invite?.status ?? null,
+      excerpt:
+        n.comment && !n.comment.isDeleted && authorState(n.comment.user) !== "removed"
+          ? n.comment.body.slice(0, EXCERPT_MAX)
+          : null,
+      reportCount: n.type === "REPORTS" ? (waiting.get(n.communityId) ?? 0) : null,
+      reportCategory: n.report?.category ?? null,
+      siteWide: isReportAlert && !n.communityId,
+      badgeName: n.badge?.name ?? null,
+      note: n.type === "BADGE_REVOKED" ? n.note : null,
+      href,
+    };
+  });
+}
+
+export async function countUnreadNotifications(userId: string): Promise<number> {
+  return prisma.notification.count({ where: { ...visibleNotificationWhere(userId), isRead: false } });
+}
+
+/** Marks one of the user's notifications read; other users' ids are ignored. */
+export async function markNotificationRead(userId: string, id: string): Promise<void> {
+  await prisma.notification.updateMany({ where: { id, userId }, data: { isRead: true } });
+}
+
+export async function markAllNotificationsRead(userId: string): Promise<void> {
+  await prisma.notification.updateMany({ where: { userId, isRead: false }, data: { isRead: true } });
+}
+
+/** How long notifications are kept: NOTIFICATION_RETENTION_DAYS, 90 by default. */
+export function notificationRetentionDays(): number {
+  const days = Number(process.env.NOTIFICATION_RETENTION_DAYS);
+  return Number.isFinite(days) && days > 0 ? days : 90;
+}
+
+const PRUNE_BATCH = 5_000;
+
+/**
+ * Deletes notifications older than the retention period (#62), read or
+ * not, in batches until none are left. Unread report alerts (#146) stay
+ * however old they are: they stand for reports still waiting, and
+ * `settleReportAlerts` marks them read once handled. Runs daily in the
+ * media worker.
+ */
+export async function pruneOldNotifications(now = new Date()): Promise<number> {
+  const cutoff = new Date(now.getTime() - notificationRetentionDays() * 24 * 60 * 60 * 1000);
+  const where: Prisma.NotificationWhereInput = {
+    createdAt: { lt: cutoff },
+    NOT: { isRead: false, type: { in: [NotificationType.REPORTS, NotificationType.URGENT_REPORT] } },
+  };
+  let pruned = 0;
+  for (;;) {
+    const batch = await prisma.notification.findMany({ where, select: { id: true }, take: PRUNE_BATCH });
+    if (!batch.length) break;
+    const { count } = await prisma.notification.deleteMany({ where: { id: { in: batch.map((n) => n.id) } } });
+    pruned += count;
+    if (batch.length < PRUNE_BATCH) break;
+  }
+  return pruned;
+}

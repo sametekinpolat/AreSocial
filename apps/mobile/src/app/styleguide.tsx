@@ -1,0 +1,142 @@
+import { useState } from "react";
+import { ScrollView, View } from "react-native";
+import { Heart, Palette } from "lucide-react-native";
+import { COMMUNITY_SWATCHES } from "@aresocial/shared/design";
+import {
+  Avatar,
+  Button,
+  Card,
+  Chip,
+  Field,
+  InlineAlert,
+  Input,
+  SectionCard,
+  SegmentedControl,
+  Sheet,
+  Skeleton,
+  Text,
+  useToast,
+  type ButtonVariant,
+  type Tone,
+} from "@/components/ui";
+import { CommunityTheme, ThemeProvider } from "@/theme/theme-provider";
+
+/** Every kit component in light, dark and a community tint, like the web's /styleguide (dev builds only). */
+export default function Styleguide() {
+  const [scheme, setScheme] = useState<"light" | "dark">("light");
+  return (
+    <ThemeProvider scheme={scheme}>
+      <ScrollView className="flex-1 bg-canvas" contentContainerClassName="gap-6 p-5 pb-16">
+        <SegmentedControl
+          label="Colour scheme"
+          value={scheme}
+          onChange={setScheme}
+          options={[
+            { value: "light", label: "Light" },
+            { value: "dark", label: "Dark" },
+          ]}
+        />
+        <Kit />
+        <Text variant="heading">Community tints</Text>
+        {COMMUNITY_SWATCHES.slice(1, 4).map((color) => (
+          <CommunityTheme key={color} name="preview" color={color}>
+            <Card className="flex-row flex-wrap gap-2">
+              <Button size="sm">Join</Button>
+              <Button size="sm" variant="soft">
+                Joined
+              </Button>
+              <Chip label="Flair" tone="tint" />
+              <Chip label="Selected" tone="tint" selected />
+            </Card>
+          </CommunityTheme>
+        ))}
+      </ScrollView>
+    </ThemeProvider>
+  );
+}
+
+const VARIANTS: ButtonVariant[] = ["primary", "accent", "event", "soft", "outline", "ghost", "danger", "link"];
+const TONES: Tone[] = ["neutral", "tint", "event", "success", "warning", "danger"];
+
+function Kit() {
+  const toast = useToast();
+  const [sheet, setSheet] = useState(false);
+  const [segment, setSegment] = useState<"new" | "top">("new");
+  return (
+    <View className="gap-6">
+      <View className="gap-1">
+        <Text variant="display">Display</Text>
+        <Text variant="title">Title</Text>
+        <Text variant="heading">Heading</Text>
+        <Text>Body text in Figtree.</Text>
+        <Text variant="muted">Muted text.</Text>
+        <Text variant="link">A link</Text>
+      </View>
+      <View className="flex-row flex-wrap gap-2">
+        {VARIANTS.map((v) => (
+          <Button key={v} variant={v} size="sm">
+            {v}
+          </Button>
+        ))}
+        <Button size="sm" icon={Heart}>
+          With icon
+        </Button>
+        <Button size="sm" loading>
+          Loading
+        </Button>
+        <Button size="sm" disabled>
+          Disabled
+        </Button>
+      </View>
+      <Field label="Field" hint="A hint under the input.">
+        <Input placeholder="Placeholder" />
+      </Field>
+      <Field label="Invalid field" error="Something is wrong.">
+        <Input invalid defaultValue="bad value" />
+      </Field>
+      {TONES.map((tone) => (
+        <InlineAlert key={tone} tone={tone}>{`${tone} alert`}</InlineAlert>
+      ))}
+      <View className="flex-row flex-wrap gap-2">
+        {TONES.map((tone) => (
+          <Chip key={tone} label={tone} tone={tone} />
+        ))}
+        {TONES.map((tone) => (
+          <Chip key={`${tone}-on`} label={tone} tone={tone} selected />
+        ))}
+      </View>
+      <View className="flex-row gap-3">
+        <Avatar name="u/maya" size="sm" />
+        <Avatar name="u/explorer_one" />
+        <Avatar name="u/cs_students" size="lg" />
+      </View>
+      <SegmentedControl
+        label="Sort"
+        value={segment}
+        onChange={setSegment}
+        options={[
+          { value: "new", label: "New" },
+          { value: "top", label: "Top" },
+        ]}
+      />
+      <SectionCard icon={Palette} title="Section card" description="With an icon and a description.">
+        <Skeleton className="h-4 w-3/4" />
+        <Skeleton className="h-4 w-1/2" />
+      </SectionCard>
+      <View className="flex-row gap-2">
+        <Button variant="outline" onPress={() => setSheet(true)}>
+          Open sheet
+        </Button>
+        <Button variant="soft" onPress={() => toast("Saved.", "success")}>
+          Show toast
+        </Button>
+      </View>
+      <Sheet open={sheet} onClose={() => setSheet(false)} title="A sheet">
+        <Text variant="muted">Sheets slide up from the bottom.</Text>
+        <Button block onPress={() => setSheet(false)}>
+          Done
+        </Button>
+      </Sheet>
+    </View>
+  );
+}

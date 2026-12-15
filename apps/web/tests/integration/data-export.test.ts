@@ -1,0 +1,310 @@
+import { readFile } from "node:fs/promises";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { UnrecoverableError } from "bullmq";
+import { prisma } from "@/lib/prisma";
+import { sendDataExportReadyEmail } from "@/lib/mail";
+import {
+  buildDataExport,
+  expireDataExports,
+  getDataExportDownloadUrl,
+  getDataExportState,
+  requestDataExport,
+} from "@/lib/services/data-export";
+import { DATA_EXPORT_LIMITS, dataExportKey } from "@/lib/data-export/config";
+import { EXPORT_FILES } from "@/lib/data-export/files";
+import { blockUser } from "@/lib/services/blocks";
+import { setCommentVote } from "@/lib/services/comments";
+import { setPostVote } from "@/lib/services/posts";
+import { readZip } from "../helpers/read-zip";
+import { expectFail, expectOk, join, makeComment, makeCommunity, makeImageUpload, makePost, makeUser } from "./factories";
+
+/**
+ * "Download your data" (#157) against a real database. Object storage and
+ * the queue are in-memory fakes; the ZIP is really written and read back.
+ */
+
+const store = vi.hoisted(() => ({
+  media: new Map<string, Buffer>(),
+  vault: new Map<string, Buffer>(),
+}));
+
+vi.mock("@/lib/media/storage", () => {
+  const bucket = (kind: string) => (kind === "VAULT" ? store.vault : store.media);
+  return {
+    readObject: vi.fn(async (kind: string, key: string) => bucket(kind).get(key) ?? null),
+    putPrivateFile: vi.fn(async (kind: string, key: string, path: string) => {
+      bucket(kind).set(key, await readFile(path));
+    }),
+    presignDownload: vi.fn(
+      async (kind: string, key: string, fileName: string) => `https://s3.test/${kind.toLowerCase()}/${key}?name=${fileName}`
+    ),
+    deleteObjects: vi.fn(async (kind: string, keys: string[]) => keys.forEach((k) => bucket(kind).delete(k))),
+  };
+});
+
+const enqueueDataExport = vi.hoisted(() => vi.fn(async (exportId: string) => void exportId));
+vi.mock("@/lib/media/queue", () => ({
+  enqueueDataExport,
+  enqueueProcessMedia: vi.fn(async () => {}),
+  enqueueRelocateMedia: vi.fn(async () => {}),
+  enqueueLinkPreview: vi.fn(async () => {}),
+}));
+
+beforeEach(() => {
+  store.media.clear();
+  store.vault.clear();
+  delete process.env.DATA_EXPORT_MAX_MB;
+});
+
+const HOUR = 3_600_000;
+
+/** Requests and builds an export for `userId`, returning the ZIP's files. */
+async function exportOf(userId: string) {
+  const { id } = expectOk(await requestDataExport(userId));
+  await buildDataExport(id);
+  const zip = store.vault.get(dataExportKey(id));
+  if (!zip) throw new Error("No ZIP was stored");
+  return { id, files: readZip(zip) };
+}
+
+const json = (files: Map<string, Buffer>, name: string) => JSON.parse(files.get(name)!.toString("utf8"));
+
+describe("buildDataExport", () => {
+  it("contains all of the user's data and nothing of anyone else's", async () => {
+    const alice = await makeUser({ email: "alice@example.test" });
+    const bob = await makeUser({ email: "bob-private@example.test" });
+    const club = await makeCommunity(bob);
+    await join(alice, club);
+
+    // Alice's own activity.
+    const alicePost = await makePost(alice, club, "Alice's study notes");
+    await prisma.postEditHistory.create({ data: { postId: alicePost.id, previousTitle: "Alice's first title" } });
+    const bobPost = await makePost(bob, club, "Bob's public post");
+    const aliceComment = await makeComment(alice, bobPost, "Alice replies to Bob");
+    const deletedComment = await makeComment(alice, bobPost, "Alice deleted this");
+    await prisma.comment.update({ where: { id: deletedComment.id }, data: { isDeleted: true } });
+    expectOk(await setPostVote(alice.id, bobPost.id, -1));
+    await prisma.savedPost.create({ data: { userId: alice.id, postId: bobPost.id } });
+    await prisma.userPreference.create({ data: { userId: alice.id, theme: "dark" } });
+    await prisma.report.create({
+      data: { reporterId: alice.id, communityId: club.id, postId: bobPost.id, reportedUserId: bob.id, category: "SPAM", customReason: "Alice's reason" },
+    });
+    await prisma.directMessage.create({ data: { senderId: alice.id, receiverId: bob.id, content: "Hi Bob, from Alice" } });
+    await prisma.directMessage.create({ data: { senderId: bob.id, receiverId: alice.id, content: "Hi Alice, from Bob" } });
+    const photo = await makeImageUpload(alice);
+    await prisma.media.update({ where: { id: photo.id }, data: { postId: alicePost.id, attachedAt: new Date() } });
+    const photoBytes = Buffer.from("alice-photo-bytes");
+    store.media.set(`posts/${photo.id}/lg.webp`, photoBytes);
+
+    // Things done to Alice: the report's and the restriction's authors must stay private.
+    await prisma.report.create({
+      data: { reporterId: bob.id, communityId: club.id, postId: alicePost.id, reportedUserId: alice.id, category: "SPAM", customReason: "Bob reports Alice secretly" },
+    });
+    await prisma.communityRestriction.create({
+      data: { communityId: club.id, userId: alice.id, moderatorId: bob.id, type: "MUTE", reason: "Cool down" },
+    });
+    await prisma.notification.create({ data: { userId: alice.id, actorId: bob.id, type: "REPLY", postId: alicePost.id } });
+
+    // Bob's own activity, which must not leak into Alice's export.
+    const bobOnAlice = await makeComment(bob, alicePost, "Bob's comment on Alice's post");
+    expectOk(await setCommentVote(bob.id, aliceComment.id, 1));
+    await prisma.directMessage.create({ data: { senderId: bob.id, receiverId: bob.id, content: "Bob's note to self" } });
+    const bobPhoto = await makeImageUpload(bob);
+    store.media.set(`posts/${bobPhoto.id}/lg.webp`, Buffer.from("bob-photo"));
+    // Last: once blocked, Bob can't reply to Alice.
+    expectOk(await blockUser(alice.id, { userId: bob.id }));
+
+    const { files } = await exportOf(alice.id);
+
+    expect([...files.keys()].sort()).toEqual(
+      ["README.md", ...Object.keys(EXPORT_FILES), `media/${photo.id}.webp`].sort()
+    );
+    expect(files.get(`media/${photo.id}.webp`)!.equals(photoBytes)).toBe(true);
+
+    expect(json(files, "profile.json")).toMatchObject({
+      id: alice.id,
+      email: "alice@example.test",
+      preferences: { theme: "dark" },
+      globalModerator: null,
+    });
+    const posts = json(files, "posts.json");
+    expect(posts).toHaveLength(1);
+    expect(posts[0]).toMatchObject({ id: alicePost.id, title: "Alice's study notes", photos: [`media/${photo.id}.webp`] });
+    expect(posts[0].earlierVersions[0].title).toBe("Alice's first title");
+    expect(json(files, "comments.json").map((c: { text: string; deletedByYou: boolean }) => [c.text, c.deletedByYou])).toEqual([
+      ["Alice replies to Bob", false],
+      ["Alice deleted this", true],
+    ]);
+    // Posting upvotes your own post, so Alice has two post votes.
+    expect(json(files, "votes.json").posts).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ postId: bobPost.id, vote: "down" }),
+        expect.objectContaining({ postId: alicePost.id, vote: "up" }),
+      ])
+    );
+    expect(json(files, "votes.json").posts).toHaveLength(2);
+    expect(json(files, "saved.json").posts[0]).toEqual({
+      postId: bobPost.id,
+      title: "Bob's public post",
+      url: expect.stringContaining(`/comments/${bobPost.id}/`),
+      savedAt: expect.any(String),
+    });
+    expect(json(files, "blocks.json")).toEqual([{ username: bob.username, blockedAt: expect.any(String) }]);
+    expect(json(files, "reports.json")).toEqual([expect.objectContaining({ yourWords: "Alice's reason", reason: "SPAM" })]);
+    expect(json(files, "restrictions.json")).toEqual([
+      { community: club.name, type: "MUTE", reason: "Cool down", from: expect.any(String), until: null },
+    ]);
+    expect(json(files, "messages.json")).toMatchObject({
+      sent: [{ to: bob.username, text: "Hi Bob, from Alice" }],
+      received: [{ from: bob.username, text: "Hi Alice, from Bob" }],
+    });
+    expect(json(files, "media.json")).toEqual([expect.objectContaining({ id: photo.id, file: `media/${photo.id}.webp` })]);
+
+    // Nothing of Bob's beyond his username where it gives context.
+    const everything = [...files.values()].map((b) => b.toString("utf8")).join("\n");
+    for (const secret of [
+      "bob-private@example.test",
+      bob.id,
+      "Bob reports Alice secretly",
+      bobOnAlice.body,
+      "Bob's note to self",
+      bobPhoto.id,
+      "passwordHash",
+    ]) {
+      expect(everything).not.toContain(secret);
+    }
+    // The restriction doesn't name its moderator.
+    expect(files.get("restrictions.json")!.toString()).not.toContain(bob.username!);
+  });
+
+  it("marks the request ready and emails the owner", async () => {
+    const user = await makeUser({ email: "ready@example.test" });
+    const { id } = await exportOf(user.id);
+
+    const row = await prisma.dataExport.findUniqueOrThrow({ where: { id } });
+    expect(row.status).toBe("READY");
+    expect(row.objectKey).toBe(dataExportKey(id));
+    expect(Number(row.sizeBytes)).toBe(store.vault.get(dataExportKey(id))!.byteLength);
+    expect(row.expiresAt!.getTime() - row.readyAt!.getTime()).toBe(DATA_EXPORT_LIMITS.keepMs);
+    expect(sendDataExportReadyEmail).toHaveBeenCalledWith("ready@example.test", row.expiresAt);
+  });
+
+  it("runs once: a second run of the same job does nothing", async () => {
+    const user = await makeUser();
+    const { id } = await exportOf(user.id);
+    expect(await buildDataExport(id)).toEqual({ status: "skipped" });
+    expect(sendDataExportReadyEmail).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves out files a moderator blocked", async () => {
+    const user = await makeUser();
+    const photo = await makeImageUpload(user);
+    await prisma.media.update({ where: { id: photo.id }, data: { sha256: "bad-hash" } });
+    await prisma.blockedMediaHash.create({ data: { sha256: "bad-hash", reason: "Illegal" } });
+    store.media.set(`posts/${photo.id}/lg.webp`, Buffer.from("blocked"));
+
+    const { files } = await exportOf(user.id);
+    expect([...files.keys()].some((name) => name.startsWith("media/"))).toBe(false);
+    expect(json(files, "media.json")).toEqual([expect.objectContaining({ id: photo.id, file: null })]);
+  });
+
+  it("fails for good when the archive would be too large", async () => {
+    const user = await makeUser();
+    const photo = await makeImageUpload(user);
+    store.media.set(`posts/${photo.id}/lg.webp`, Buffer.alloc(2 * 1024 * 1024, 7));
+    process.env.DATA_EXPORT_MAX_MB = "1";
+
+    const { id } = expectOk(await requestDataExport(user.id));
+    await expect(buildDataExport(id)).rejects.toBeInstanceOf(UnrecoverableError);
+
+    const row = await prisma.dataExport.findUniqueOrThrow({ where: { id } });
+    expect(row.status).toBe("FAILED");
+    expect(row.failureReason).toMatch(/larger than we can put in one download/);
+    expect(store.vault.size).toBe(0);
+    expect(sendDataExportReadyEmail).not.toHaveBeenCalled();
+  });
+});
+
+describe("requestDataExport", () => {
+  it("queues one request and allows the next only after 24 hours", async () => {
+    const user = await makeUser();
+    const first = expectOk(await requestDataExport(user.id));
+    expect(enqueueDataExport).toHaveBeenCalledWith(first.id);
+
+    const again = await requestDataExport(user.id);
+    expectFail(again, "CONFLICT");
+
+    const state = await getDataExportState(user.id);
+    expect(state.latest).toMatchObject({ id: first.id, status: "PENDING" });
+    expect(state.nextRequestAt!.getTime()).toBe(state.latest!.requestedAt.getTime() + DATA_EXPORT_LIMITS.requestEveryMs);
+
+    // A failed request still counts toward the limit.
+    await prisma.dataExport.update({ where: { id: first.id }, data: { status: "FAILED" } });
+    expectFail(await requestDataExport(user.id), "CONFLICT");
+
+    const later = new Date(Date.now() + DATA_EXPORT_LIMITS.requestEveryMs + HOUR);
+    expectOk(await requestDataExport(user.id, later));
+    expect((await getDataExportState(user.id, later)).latest!.status).toBe("PENDING");
+  });
+
+  it("lets only one of two simultaneous requests through", async () => {
+    const user = await makeUser();
+    const results = await Promise.all([requestDataExport(user.id), requestDataExport(user.id)]);
+    expect(results.filter((r) => r.ok)).toHaveLength(1);
+    expect(await prisma.dataExport.count({ where: { userId: user.id } })).toBe(1);
+  });
+
+  it("drops the request if it can't be queued, so the user isn't locked out", async () => {
+    const user = await makeUser();
+    enqueueDataExport.mockRejectedValueOnce(new Error("Redis down"));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    expectFail(await requestDataExport(user.id), "INTERNAL");
+    expect(await prisma.dataExport.count({ where: { userId: user.id } })).toBe(0);
+    expectOk(await requestDataExport(user.id));
+  });
+});
+
+describe("getDataExportDownloadUrl", () => {
+  it("gives the owner a link to a ready export, and nobody else", async () => {
+    const owner = await makeUser();
+    const other = await makeUser();
+    expectFail(await getDataExportDownloadUrl(owner.id), "NOT_FOUND");
+
+    const { id } = await exportOf(owner.id);
+    const { url } = expectOk(await getDataExportDownloadUrl(owner.id));
+    expect(url).toContain(dataExportKey(id));
+    expect(url).toMatch(/aresocial-data-\d{4}-\d{2}-\d{2}\.zip/);
+
+    expectFail(await getDataExportDownloadUrl(other.id), "NOT_FOUND");
+
+    const afterExpiry = new Date(Date.now() + DATA_EXPORT_LIMITS.keepMs + HOUR);
+    expectFail(await getDataExportDownloadUrl(owner.id, afterExpiry), "NOT_FOUND");
+  });
+});
+
+describe("expireDataExports", () => {
+  it("deletes ZIPs after 7 days and marks them expired", async () => {
+    const user = await makeUser();
+    const { id } = await exportOf(user.id);
+
+    expect(await expireDataExports()).toEqual({ expired: 0, failed: 0 });
+    expect(store.vault.has(dataExportKey(id))).toBe(true);
+
+    const afterExpiry = new Date(Date.now() + DATA_EXPORT_LIMITS.keepMs + HOUR);
+    expect(await expireDataExports(afterExpiry)).toEqual({ expired: 1, failed: 0 });
+    expect(store.vault.has(dataExportKey(id))).toBe(false);
+    const row = await prisma.dataExport.findUniqueOrThrow({ where: { id } });
+    expect(row).toMatchObject({ status: "EXPIRED", objectKey: null });
+    expect((await getDataExportState(user.id, afterExpiry)).latest!.status).toBe("EXPIRED");
+  });
+
+  it("fails requests stuck in PENDING long past the time limit", async () => {
+    const user = await makeUser();
+    const { id } = expectOk(await requestDataExport(user.id));
+
+    const muchLater = new Date(Date.now() + 3 * 24 * HOUR);
+    expect(await expireDataExports(muchLater)).toEqual({ expired: 0, failed: 1 });
+    expect((await prisma.dataExport.findUniqueOrThrow({ where: { id } })).status).toBe("FAILED");
+  });
+});

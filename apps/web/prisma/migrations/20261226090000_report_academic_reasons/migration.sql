@@ -1,0 +1,4 @@
+-- Academic report reasons (#145).
+ALTER TYPE "ReportCategory" ADD VALUE 'ACADEMIC_MISCONDUCT';
+ALTER TYPE "ReportCategory" ADD VALUE 'SELLING_ACADEMIC_WORK';
+ALTER TYPE "ReportCategory" ADD VALUE 'COPYRIGHT';

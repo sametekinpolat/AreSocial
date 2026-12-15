@@ -1,0 +1,98 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { auth } from "@/auth";
+import { limitAction } from "@/lib/action-limits";
+import { createPost, deletePost, getOwnPostBody, setPostVote, updatePost } from "@/lib/services/posts";
+import { setPostSaved } from "@/lib/services/saved";
+import { toActionState, type ActionState } from "@/lib/services/result";
+
+export type CreatePostState = ActionState;
+export type PostActionResult = ActionState;
+
+export async function createPostAction(
+  _prevState: CreatePostState,
+  formData: FormData
+): Promise<CreatePostState> {
+  const session = await auth();
+  if (!session?.user?.id) return { error: "Please log in before creating a post." };
+  const limited = await limitAction("post", session.user.id);
+  if (limited) return toActionState(limited);
+
+  const result = await createPost(session.user.id, {
+    title: formData.get("title"),
+    content: formData.get("content") ?? undefined,
+    body: formData.get("body") ?? undefined,
+    bodyLength: formData.get("bodyLength") ?? undefined,
+    media: formData.get("media") ?? undefined,
+    communityId: formData.get("communityId") || undefined,
+  });
+  if (result.ok) revalidatePath("/");
+  return toActionState(result);
+}
+
+export async function updatePostAction(formData: FormData): Promise<PostActionResult> {
+  const session = await auth();
+  if (!session?.user?.id) return { error: "Please log in before editing a post." };
+  const limited = await limitAction("postEdit", session.user.id);
+  if (limited) return toActionState(limited);
+
+  const result = await updatePost(session.user.id, String(formData.get("postId") || ""), {
+    title: formData.get("title"),
+    content: formData.get("content") ?? undefined,
+    body: formData.get("body") ?? undefined,
+    bodyLength: formData.get("bodyLength") ?? undefined,
+    // Absent: media unchanged. "null": remove it.
+    media: formData.has("media") ? formData.get("media") : undefined,
+  });
+  if (result.ok) revalidatePath("/");
+  return toActionState(result);
+}
+
+export async function deletePostAction(formData: FormData): Promise<PostActionResult> {
+  const session = await auth();
+  if (!session?.user?.id) return { error: "Please log in before deleting a post." };
+
+  const result = await deletePost(session.user.id, String(formData.get("postId") || ""));
+  if (result.ok) revalidatePath("/");
+  return toActionState(result);
+}
+
+/**
+ * Sets your vote on a post (#201): 1, -1 or 0 for none. Idempotent and
+ * locked per user and post (`setPostVote`, same as the API). Answers the
+ * stored counts; it doesn't revalidate any page, so a vote never re-runs
+ * the feed or post query. The card's optimistic state is the truth until
+ * the next navigation.
+ */
+export async function votePostAction(
+  postId: string,
+  value: 1 | -1 | 0
+): Promise<{ error: string } | { upvotes: number; downvotes: number; myVote: 1 | -1 | null }> {
+  const session = await auth();
+  if (!session?.user?.id) return { error: "You must be logged in to vote." };
+  if (value !== 1 && value !== -1 && value !== 0) return { error: "That vote isn't valid." };
+
+  const result = await setPostVote(session.user.id, postId, value);
+  return result.ok ? result.data : { error: result.error };
+}
+
+/** Saves or unsaves a post (#108). Sets rather than toggles, so a retry is safe. */
+export async function savePostAction(postId: string, saved: boolean): Promise<PostActionResult & { saved?: boolean }> {
+  const session = await auth();
+  if (!session?.user?.id) return { error: "You must be logged in to save." };
+  const limited = await limitAction("save", session.user.id);
+  if (limited) return toActionState(limited);
+
+  const result = await setPostSaved(session.user.id, postId, saved);
+  if (result.ok) revalidatePath("/saved");
+  return result.ok ? { success: result.message, saved: result.data.saved } : { error: result.error };
+}
+
+/** The full body of your own post, to edit it from a feed card (#206). */
+export async function getPostBodyAction(postId: string) {
+  const session = await auth();
+  if (!session?.user?.id) return { error: "Please log in before editing a post." };
+  const result = await getOwnPostBody(session.user.id, postId);
+  return result.ok ? result.data : { error: result.error };
+}

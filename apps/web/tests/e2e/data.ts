@@ -1,0 +1,38 @@
+/**
+ * Fixed e2e test data, shared by the seed script and the specs.
+ * These accounts exist only in the throwaway `arel_e2e` database.
+ */
+export const E2E_PASSWORD = "e2e-Correct-Horse-Battery-91";
+
+export const USERS = {
+  /** Owns COMMUNITY. */
+  owner: { username: "e2e_owner", email: "owner@e2e.test", name: "Olive Owner" },
+  /** Member of COMMUNITY, no moderation rights. */
+  member: { username: "e2e_member", email: "member@e2e.test", name: "Max Member" },
+  /** Not in COMMUNITY. */
+  outsider: { username: "e2e_outsider", email: "outsider@e2e.test", name: "Oscar Outsider" },
+  /** Global moderator (platform admin). */
+  admin: { username: "e2e_admin", email: "admin@e2e.test", name: "Ada Admin" },
+} as const;
+
+export type UserKey = keyof typeof USERS;
+
+/**
+ * Provisioned with a temporary password, like the seeded admin: must set a
+ * new one before anything else. Kept out of USERS because auth.setup logs
+ * those in, and signing in here sends the account to set-password.
+ */
+export const PROVISIONED = { username: "e2e_provisioned", email: "provisioned@e2e.test", name: "Pia Provisioned" };
+
+/**
+ * Has a username from before the rules in #140 ("Explorer One!"), so it must
+ * choose a new one after signing in. Kept out of USERS for the same reason.
+ */
+export const RENAME_REQUIRED = { username: "E2E Explorer!", email: "explorer@e2e.test", name: "Ezra Explorer" };
+
+export const COMMUNITY = { name: "e2e_club", description: "Seeded community for e2e tests" };
+export const WELCOME_POST = { title: "Welcome to e2e_club", body: "Seeded post for e2e tests." };
+/** A post with one photo (#109). The photo's file isn't stored, only its row. */
+export const PHOTO_POST = { title: "A photo from e2e_club", body: "Seeded photo post.", alt: "Seeded whiteboard photo" };
+
+export const storageStatePath = (user: UserKey) => `playwright/.auth/${user}.json`;

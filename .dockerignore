@@ -1,0 +1,20 @@
+# Keep the Docker build context small and free of secrets (#249).
+**/node_modules
+**/.next
+**/.next-e2e
+**/.env
+**/.env.*
+!**/.env.example
+**/coverage
+**/playwright-report
+**/test-results
+**/cache
+.git
+.github
+.claude
+graphify-out
+apps/mobile/*
+!apps/mobile/package.json
+docs
+deploy
+**/*.tsbuildinfo

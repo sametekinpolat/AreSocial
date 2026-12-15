@@ -1,0 +1,171 @@
+import { z } from "zod";
+import { COMMUNITY_LIMITS } from "./community";
+import { AUTH_LIMITS } from "./auth";
+import { COMMENT_SORTS } from "../comments";
+
+/** Limits of the HTTP API (`/api/v1`). */
+export const API_LIMITS = {
+  /** Longest cursor the API accepts; real ones are far shorter. */
+  cursorMax: 256,
+} as const;
+
+export const COMMUNITY_POST_SORTS = ["new", "top", "controversial"] as const;
+export type CommunityPostSort = (typeof COMMUNITY_POST_SORTS)[number];
+
+const cursor = z
+  .string()
+  .max(API_LIMITS.cursorMax, "That page link is not valid.")
+  .regex(/^[A-Za-z0-9_-]+$/, "That page link is not valid.")
+  .optional();
+
+/** `?cursor=` of any paginated list. */
+export const PageQuerySchema = z.object({ cursor });
+
+/** `GET /api/v1/communities/{name}/posts?sort=&cursor=` */
+export const CommunityPostsQuerySchema = z.object({
+  sort: z.enum(COMMUNITY_POST_SORTS).default("new"),
+  cursor,
+});
+
+export const COMMUNITY_DIRECTORY_SORTS = ["new", "popular"] as const;
+export type CommunityDirectorySort = (typeof COMMUNITY_DIRECTORY_SORTS)[number];
+
+/** `GET /api/v1/communities?sort=&cursor=` (#207): newest or most members first, a page at a time. */
+export const CommunitiesQuerySchema = z.object({
+  sort: z.enum(COMMUNITY_DIRECTORY_SORTS).default("new"),
+  cursor,
+});
+
+/** `{id}` of `/api/v1/posts/{id}`. Anything that isn't a post id is a 404. */
+export const PostParamsSchema = z.object({ id: z.uuid() });
+
+/** `{name}` of `/api/v1/communities/{name}`. */
+export const CommunityParamsSchema = z.object({
+  name: z.string().min(COMMUNITY_LIMITS.nameMin).max(COMMUNITY_LIMITS.nameMax).regex(COMMUNITY_LIMITS.namePattern),
+});
+
+/**
+ * Body of `PUT /api/v1/posts/{id}/vote` (#176). Sets the vote rather than
+ * toggling it, so a retried request can't undo it: 1 up, -1 down, 0 none.
+ */
+export const VoteBodySchema = z.object({
+  value: z.union([z.literal(1), z.literal(-1), z.literal(0)], { error: "Vote with 1, -1 or 0." }),
+});
+export type VoteBody = z.infer<typeof VoteBodySchema>;
+
+/** `{id}` of `/api/v1/comments/{id}` (#178). */
+export const CommentParamsSchema = z.object({ id: z.uuid() });
+
+/** `GET /api/v1/posts/{id}/comments?sort=&cursor=` (#205): top-level comments a page at a time. */
+export const CommentsQuerySchema = z.object({
+  sort: z.enum(COMMENT_SORTS).default("best"),
+  cursor,
+});
+
+/** `GET /api/v1/comments/{id}/replies?after=` (#205): the replies after the reply `after`. */
+export const RepliesQuerySchema = z.object({ after: z.uuid({ error: "That page link is not valid." }).optional() });
+
+/**
+ * Body of `POST /api/v1/posts/{id}/comments` (#178). `content` (the editor's
+ * document, #156) or a Markdown `body` is checked by the comment rules
+ * (`CommentBodySchema`) so the message matches the web.
+ */
+export const CreateCommentBodySchema = z.object({
+  content: z.unknown().optional(),
+  body: z.unknown().optional(),
+  parentCommentId: z.uuid({ error: "That comment doesn't exist." }).optional(),
+});
+
+/** Body of `PATCH /api/v1/comments/{id}` (#178), like `CreateCommentBodySchema`. */
+export const EditCommentBodySchema = z.object({ content: z.unknown().optional(), body: z.unknown().optional() });
+
+/** Body of `PUT /api/v1/comments/{id}/save` (#178): sets, never toggles. */
+export const SaveBodySchema = z.object({ saved: z.boolean({ error: "Send saved: true or false." }) });
+
+/** Any JSON object; the service validates the fields itself. */
+export const JsonObjectSchema = z.record(z.string(), z.unknown());
+
+/** `{id}` of `/api/v1/media/uploads/{id}/complete` (#180). */
+export const UploadParamsSchema = z.object({ id: z.uuid() });
+
+/**
+ * `GET /api/v1/media/uploads?ids=a,b` (#180): one status check for every
+ * photo in the composer. The media rules check the ids themselves.
+ */
+export const UploadStatusQuerySchema = z.object({
+  ids: z
+    .string({ error: "Send the upload ids as ids=a,b." })
+    .transform((v) => v.split(",").map((id) => id.trim()).filter(Boolean)),
+});
+
+/** Body of `POST /api/v1/link-previews` (#180). The link rules check `url`. */
+export const LinkPreviewBodySchema = z.object({ url: z.unknown() });
+
+/** `{id}` of `/api/v1/link-previews/{id}` (#180). */
+export const LinkPreviewParamsSchema = z.object({ id: z.uuid() });
+
+/** `GET /api/v1/auth/username-available?username=` */
+export const UsernameQuerySchema = z.object({
+  username: z.string().trim().min(1, "Enter a username.").max(AUTH_LIMITS.usernameMax * 2, "That username is too long."),
+});
+
+/* ── Communities and events ───────────────────────────────────────────── */
+
+/** Body of `PUT /api/v1/communities/{name}/membership`: sets, never toggles. */
+export const MembershipBodySchema = z.object({ member: z.boolean({ error: "Send member: true or false." }) });
+
+/** Body of `POST /api/v1/communities/{name}/invites`. */
+export const InviteBodySchema = z.object({
+  username: z.string({ error: "Enter a username." }).trim().min(1, "Enter a username.").max(AUTH_LIMITS.usernameMax * 2, "That username is too long."),
+});
+
+/** `{id}` of `/api/v1/events/{id}`. */
+export const EventParamsSchema = z.object({ id: z.uuid() });
+
+/** Body of `PUT /api/v1/events/{id}/rsvp`: sets, never toggles. */
+export const RsvpBodySchema = z.object({ going: z.boolean({ error: "Send going: true or false." }) });
+
+/**
+ * `{username}` of `/api/v1/users/{username}` (#163). Loose on purpose: older
+ * accounts may hold names that break today's rules (#140) and must still
+ * open. Anything that matches no one is a 404.
+ */
+export const UserParamsSchema = z.object({
+  username: z.string().trim().min(1).max(AUTH_LIMITS.usernameMax * 2),
+});
+
+/** What a report is about (#163): a post, a comment or a user, by id. */
+export const ReportTargetSchema = z.object({
+  kind: z.enum(["post", "comment", "user"], { error: "Send kind: post, comment or user." }),
+  id: z.uuid({ error: "That doesn't exist." }),
+});
+
+/** `GET /api/v1/reports/options?kind=&id=`: what the report form can offer. */
+export const ReportOptionsQuerySchema = ReportTargetSchema;
+
+/**
+ * Body of `POST /api/v1/reports`: the target plus the report itself. The
+ * report's fields are checked by the service with `ReportInputSchema`, so
+ * both apps get the same messages.
+ */
+export const ReportBodySchema = ReportTargetSchema.extend({
+  category: z.string({ error: "Pick what's wrong." }),
+  ruleId: z.string().nullish(),
+  detail: z.string().nullish(),
+  note: z.string().nullish(),
+});
+
+/** `{userId}` of `/api/v1/me/blocks/{userId}`. */
+export const BlockParamsSchema = z.object({ userId: z.uuid({ error: "That user doesn't exist." }) });
+
+/** Body of `PUT /api/v1/me/blocks/{userId}`: sets, never toggles. */
+export const BlockBodySchema = z.object({ blocked: z.boolean({ error: "Send blocked: true or false." }) });
+
+/** `{id}` of `/api/v1/me/notifications/{id}/read`. */
+export const NotificationParamsSchema = z.object({ id: z.uuid() });
+
+/** `{id}` of `/api/v1/invites/{id}`. */
+export const InviteParamsSchema = z.object({ id: z.uuid() });
+
+/** Body of `PUT /api/v1/invites/{id}`: accept (join) or decline. */
+export const InviteAnswerBodySchema = z.object({ accept: z.boolean({ error: "Send accept: true or false." }) });

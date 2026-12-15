@@ -1,0 +1,110 @@
+import "../../global.css";
+import { useEffect, useState } from "react";
+import { Stack } from "expo-router";
+import * as SplashScreen from "expo-splash-screen";
+import { StatusBar } from "expo-status-bar";
+import { GestureHandlerRootView } from "react-native-gesture-handler";
+import { KeyboardProvider } from "react-native-keyboard-controller";
+import { SafeAreaProvider } from "react-native-safe-area-context";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  useFonts,
+  Figtree_400Regular,
+  Figtree_400Regular_Italic,
+  Figtree_500Medium,
+  Figtree_500Medium_Italic,
+  Figtree_600SemiBold,
+  Figtree_600SemiBold_Italic,
+  Figtree_700Bold,
+  Figtree_700Bold_Italic,
+} from "@expo-google-fonts/figtree";
+import { BricolageGrotesque_600SemiBold, BricolageGrotesque_700Bold } from "@expo-google-fonts/bricolage-grotesque";
+import { GeistMono_400Regular } from "@expo-google-fonts/geist-mono";
+import { ToastProvider } from "@/components/ui";
+import { screenAccess } from "@/lib/routing";
+import { SessionProvider, useSession } from "@/providers/session";
+import { ThemeProvider, useTheme } from "@/theme/theme-provider";
+
+void SplashScreen.preventAutoHideAsync();
+
+/**
+ * Providers, then the screens the session allows:
+ * - (app): reading, for guests and signed-in accounts alike (#173);
+ * - (auth): sign-in and registration, a modal over the app while signed out,
+ *   so logging in returns to the screen underneath;
+ * - (onboarding): replaces everything until a signed-in account finishes it;
+ * - offline: a saved session that can't be checked yet.
+ */
+export default function RootLayout() {
+  const [fontsLoaded] = useFonts({
+    Figtree_400Regular,
+    Figtree_500Medium,
+    Figtree_600SemiBold,
+    Figtree_700Bold,
+    Figtree_400Regular_Italic,
+    Figtree_500Medium_Italic,
+    Figtree_600SemiBold_Italic,
+    Figtree_700Bold_Italic,
+    BricolageGrotesque_600SemiBold,
+    BricolageGrotesque_700Bold,
+    GeistMono_400Regular,
+  });
+  const [queryClient] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: 30_000 } } }));
+
+  if (!fontsLoaded) return null;
+  return (
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <KeyboardProvider>
+        <SafeAreaProvider>
+          <QueryClientProvider client={queryClient}>
+            <ThemeProvider>
+              <SessionProvider>
+                <ToastProvider>
+                  <RootNavigator />
+                </ToastProvider>
+              </SessionProvider>
+            </ThemeProvider>
+          </QueryClientProvider>
+        </SafeAreaProvider>
+      </KeyboardProvider>
+    </GestureHandlerRootView>
+  );
+}
+
+function RootNavigator() {
+  const { status, onboarding, deletion } = useSession();
+  const { scheme, colors } = useTheme();
+  const access = screenAccess(status, onboarding, deletion);
+
+  useEffect(() => {
+    if (status !== "loading") void SplashScreen.hideAsync();
+  }, [status]);
+
+  if (status === "loading") return null;
+  return (
+    <>
+      <StatusBar style={scheme === "dark" ? "light" : "dark"} />
+      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.canvas } }}>
+        <Stack.Protected guard={access.app}>
+          <Stack.Screen name="(app)" />
+        </Stack.Protected>
+        <Stack.Protected guard={access.auth}>
+          <Stack.Screen name="(auth)" options={{ presentation: "modal" }} />
+        </Stack.Protected>
+        <Stack.Protected guard={access.onboarding}>
+          <Stack.Screen name="(onboarding)" />
+        </Stack.Protected>
+        <Stack.Protected guard={access.deletion}>
+          <Stack.Screen name="account-deletion" />
+        </Stack.Protected>
+        <Stack.Protected guard={access.offline}>
+          <Stack.Screen name="offline" />
+        </Stack.Protected>
+        <Stack.Protected guard={__DEV__}>
+          <Stack.Screen name="styleguide" options={{ headerShown: true, title: "Styleguide", presentation: "modal" }} />
+          <Stack.Screen name="editor-spike" options={{ headerShown: true, title: "Editor test" }} />
+        </Stack.Protected>
+      </Stack>
+    </>
+  );
+}

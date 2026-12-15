@@ -1,0 +1,147 @@
+import NextAuth from "next-auth";
+import { CredentialsSignin, customFetch } from "next-auth";
+import GitHubProvider from "next-auth/providers/github";
+import CredentialsProvider from "next-auth/providers/credentials";
+import { PrismaAdapter } from "@auth/prisma-adapter";
+import { prisma } from "@/lib/prisma";
+import { authConfig } from "@/auth.config";
+import { checkSessionToken } from "@/lib/services/session-version";
+import { verifyPasswordLogin } from "@/lib/services/login";
+import { LoginSchema } from "@aresocial/shared/validations/auth";
+import { onProviderLinked } from "@/lib/services/sign-in-methods";
+import { signInAfterVerification } from "@/lib/services/signup-proof";
+import type { Adapter } from "next-auth/adapters";
+import { BETA_CLOSED_MESSAGE, isBetaAllowed } from "@/lib/beta-access";
+import { githubIPv4Fetch, githubUserinfoRequest } from "@/lib/github-fetch";
+
+/** Too many failed sign-ins for this account (#160). `code` reaches loginAction. */
+export class AccountRateLimited extends CredentialsSignin {
+  code = "rate_limited";
+}
+
+/**
+ * Closed beta (#249): a first GitHub sign-in creates its account here, so it
+ * needs an invitation like email sign-up (registerUser) does. Connecting
+ * GitHub to an existing account creates no user and isn't affected.
+ */
+function betaAdapter(adapter: Adapter): Adapter {
+  const createUser = adapter.createUser!;
+  return {
+    ...adapter,
+    createUser(user) {
+      if (!isBetaAllowed(user.email)) throw new Error(BETA_CLOSED_MESSAGE);
+      return createUser(user);
+    },
+  };
+}
+
+export const { handlers, signIn, signOut, auth, unstable_update } = NextAuth({
+  ...authConfig,
+  adapter: betaAdapter(PrismaAdapter(prisma)),
+  session: { strategy: "jwt" },
+  providers: [
+    GitHubProvider({
+      clientId: process.env.AUTH_GITHUB_ID,
+      clientSecret: process.env.AUTH_GITHUB_SECRET,
+      // Only GitHub sign-in goes over this IPv4 fetch; the rest of the
+      // server keeps the normal fetch (#210).
+      [customFetch]: githubIPv4Fetch,
+      userinfo: { url: "https://api.github.com/user", request: githubUserinfoRequest },
+    }),
+    CredentialsProvider({
+      name: "Credentials",
+      credentials: {
+        identifier: { label: "Email or Username", type: "text", placeholder: "you@example.com" },
+        password: { label: "Password", type: "password" }
+      },
+      async authorize(credentials) {
+        const parsed = LoginSchema.safeParse(credentials);
+        if (!parsed.success) return null;
+
+        // Shared with the mobile API: constant-time miss, per-account limit (#160).
+        const result = await verifyPasswordLogin(parsed.data.identifier, parsed.data.password);
+        if (!result.ok) {
+          if (result.reason === "RATE_LIMITED") throw new AccountRateLimited();
+          return null;
+        }
+
+        const { account } = result;
+        return {
+          id: account.id,
+          name: account.name,
+          email: account.email,
+          username: account.username ?? undefined,
+          mustSetPassword: account.mustSetPassword,
+          mustChooseUsername: account.mustChooseUsername,
+        };
+      }
+    }),
+    // Opening the verification link in the browser that registered (#155).
+    // Needs both the emailed token and that browser's proof cookie; the
+    // server action on /verify supplies them (see signup-proof.ts).
+    CredentialsProvider({
+      id: "email-verification",
+      name: "Email verification",
+      credentials: { token: {}, proof: {} },
+      async authorize(credentials) {
+        const account = await signInAfterVerification(credentials?.token, credentials?.proof);
+        if (!account) return null;
+        return {
+          id: account.id,
+          name: account.name,
+          email: account.email,
+          username: account.username ?? undefined,
+          mustSetPassword: account.mustSetPassword,
+          mustChooseUsername: account.mustChooseUsername,
+        };
+      },
+    }),
+  ],
+  events: {
+    // Connecting a provider in Settings (#147); also runs on OAuth sign-up,
+    // where onProviderLinked sends nothing.
+    async linkAccount({ user, account }) {
+      if (user.id) await onProviderLinked(user.id, account.provider).catch((error) => console.error("linkAccount:", error));
+    },
+  },
+  callbacks: {
+    ...authConfig.callbacks,
+    async jwt(params) {
+      const token = await authConfig.callbacks.jwt(params);
+      // Drops tokens issued before a password reset or change (Node only:
+      // the proxy runs authConfig without Prisma).
+      return checkSessionToken(token, {
+        signedIn: Boolean(params.user),
+        trigger: params.trigger,
+        session: params.session,
+      });
+    },
+    async signIn({ user, account }) {
+      const dbUser = await prisma.user.findUnique({
+        where: { id: user.id },
+        select: { emailVerified: true, email: true, mustSetPassword: true, mustChooseUsername: true },
+      });
+
+      // If the user's email is unverified, block them or redirect based on their provider.
+      // This checks regardless of whether they have a username or not, securing github users too.
+      if (dbUser && !dbUser.emailVerified) {
+          if (account?.provider === "credentials") {
+             throw new Error("AccessDenied");
+          } else {
+             return `/verify-email?email=${encodeURIComponent(dbUser.email!)}`;
+          }
+      }
+
+      // OAuth providers don't go through authorize(), so mustSetPassword won't be on the
+      // user object — stamp it here so the jwt callback can write it into the token.
+      if (dbUser?.mustSetPassword) {
+        user.mustSetPassword = true;
+      }
+      if (dbUser?.mustChooseUsername) {
+        user.mustChooseUsername = true;
+      }
+
+      return true;
+    },
+  }
+});

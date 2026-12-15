@@ -1,0 +1,51 @@
+{
+  "expo": {
+    "name": "AreSocial",
+    "slug": "aresocial",
+    "platforms": [
+      "ios",
+      "android"
+    ],
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "supportsTablet": true
+    },
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#E6F4FE",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false,
+      "package": "com.aresocial.app"
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      "expo-font",
+      "expo-splash-screen",
+      "expo-image",
+      "expo-video",
+      "expo-web-browser",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "AreSocial uses your photos so you can add them to posts.",
+          "cameraPermission": "AreSocial uses the camera so you can take photos for posts.",
+          "microphonePermission": false
+        }
+      ],
+      "./plugins/with-release-signing"
+    ],
+    "scheme": "aresocial",
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}

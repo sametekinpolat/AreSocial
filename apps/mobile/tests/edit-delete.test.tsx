@@ -1,0 +1,176 @@
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
+import { Alert, type AlertButton } from "react-native";
+import type { InfiniteData, QueryClient } from "@tanstack/react-query";
+import { router, usePreventRemove } from "expo-router";
+import type { Page } from "@aresocial/shared/api";
+import { ApiRequestError } from "@aresocial/shared/client";
+import type { FeedPostData } from "@aresocial/shared/posts";
+import ComposeScreen from "@/app/(app)/compose";
+import { PostOptions } from "@/components/post/post-options";
+import { postKeys } from "@/hooks/use-posts";
+import { api } from "@/lib/api";
+import { TestProviders, testQueryClient } from "./providers";
+import { makePost } from "./fixtures";
+
+const mockParams: { edit?: string } = {};
+jest.mock("expo-router", () => ({
+  router: { back: jest.fn(), push: jest.fn(), replace: jest.fn() },
+  useLocalSearchParams: () => mockParams,
+  useNavigation: () => ({ dispatch: jest.fn() }),
+  usePreventRemove: jest.fn(),
+  usePathname: () => "/",
+}));
+jest.mock("@/lib/api", () => ({
+  api: {
+    me: { communities: jest.fn() },
+    posts: { get: jest.fn(), create: jest.fn(), edit: jest.fn(), delete: jest.fn() },
+    linkPreviews: { request: jest.fn(), get: jest.fn() },
+  },
+}));
+jest.mock("@/lib/uploads", () => ({ uploader: { upload: jest.fn() }, pickPhotos: jest.fn() }));
+const mockSession = { status: "signed-in", user: { id: "u-ada", username: "ada", image: null } };
+jest.mock("@/providers/session", () => ({ useSession: () => mockSession }));
+
+const getPost = jest.mocked(api.posts.get);
+const editPost = jest.mocked(api.posts.edit);
+const deletePost = jest.mocked(api.posts.delete);
+const preventRemove = jest.mocked(usePreventRemove);
+
+const photoPost = makePost({
+  id: "p1",
+  title: "Sunset walk",
+  authorId: "u-ada",
+  communityName: "art",
+  media: { kind: "photos", photos: [{ id: "m1", url: "https://cdn/m1.jpg", alt: null, caption: "Pier", width: 800, height: 600 }] },
+});
+
+let client: QueryClient;
+const wrap = (ui: React.ReactElement) => render(<TestProviders client={client}>{ui}</TestProviders>);
+const button = (name: string) => screen.getByRole("button", { name });
+/** The feed's cached pages, as the lists read them. */
+const feedTitles = () =>
+  client.getQueryData<InfiniteData<Page<FeedPostData>>>(postKeys.feed)!.pages.flatMap((p) => p.items.map((i) => i.title));
+/** Presses an Alert button, as the native dialog would. */
+const pressAlert = async (text: string) => {
+  const choice = (jest.mocked(Alert.alert).mock.lastCall![2] as AlertButton[]).find((b) => b.text === text)!;
+  await act(async () => choice.onPress?.());
+};
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  jest.spyOn(Alert, "alert");
+  client = testQueryClient();
+  mockSession.status = "signed-in";
+  mockParams.edit = "p1";
+  getPost.mockResolvedValue(photoPost);
+  editPost.mockImplementation(async (_id, input) => ({ ...photoPost, title: input.title }));
+  deletePost.mockResolvedValue(undefined);
+  client.setQueryData(postKeys.feed, { pages: [{ items: [photoPost, makePost({ id: "p2", title: "Other" })], nextCursor: null }], pageParams: [undefined] });
+});
+
+describe("editing a post", () => {
+  it("waits for the full post when only a list's excerpt is cached (#206)", async () => {
+    const listCard = { ...photoPost, content: null, body: null, excerpt: "Bring your notes." };
+    client.setQueryData(postKeys.feed, { pages: [{ items: [listCard], nextCursor: null }], pageParams: [undefined] });
+    let resolve!: (post: FeedPostData) => void;
+    getPost.mockReturnValue(new Promise((r) => (resolve = r)));
+    await wrap(<ComposeScreen />);
+    // Still loading: no editor that would start from an empty body.
+    expect(screen.queryByLabelText("Post title")).toBeNull();
+    await act(async () => resolve(photoPost));
+    expect((await screen.findByLabelText("Post title")).props.value).toBe("Sunset walk");
+  });
+
+  it("opens with the post, in its community, and saves only what changed", async () => {
+    await wrap(<ComposeScreen />);
+    expect(await screen.findByText("Edit post")).toBeTruthy();
+    expect(screen.getByLabelText("Post title").props.value).toBe("Sunset walk");
+    expect(screen.getByText("c/art")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Community: c\/art/ }).props.accessibilityState).toMatchObject({ disabled: true });
+    expect(screen.getByLabelText("Edit caption of Photo 1")).toBeTruthy();
+    expect(preventRemove.mock.lastCall![0]).toBe(false); // nothing changed yet
+
+    await fireEvent.changeText(screen.getByLabelText("Post title"), "Sunset walk, day two");
+    expect(preventRemove.mock.lastCall![0]).toBe(true);
+    await fireEvent.press(button("Save"));
+
+    await waitFor(() => expect(editPost).toHaveBeenCalled());
+    const [id, input] = editPost.mock.lastCall!;
+    expect(id).toBe("p1");
+    expect(input).toMatchObject({ title: "Sunset walk, day two" });
+    // A text-only edit leaves the photos alone.
+    expect(input).not.toHaveProperty("media");
+    expect(await screen.findByText("Post updated")).toBeTruthy();
+    expect(feedTitles()[0]).toBe("Sunset walk, day two");
+    await waitFor(() => expect(router.back).toHaveBeenCalled());
+  });
+
+  it("saves media that was removed", async () => {
+    await wrap(<ComposeScreen />);
+    await fireEvent.press(await screen.findByLabelText("Remove Photo 1"));
+    await fireEvent.press(button("Save"));
+    await waitFor(() => expect(editPost).toHaveBeenCalledWith("p1", expect.objectContaining({ media: null })));
+  });
+
+  it("keeps the changes when saving fails", async () => {
+    editPost.mockRejectedValue(new ApiRequestError("INVALID", "Post content is too long.", 400));
+    await wrap(<ComposeScreen />);
+    await fireEvent.changeText(await screen.findByLabelText("Post title"), "New title");
+    await fireEvent.press(button("Save"));
+    expect(await screen.findByText("Post content is too long.")).toBeTruthy();
+    expect(screen.getByLabelText("Post title").props.value).toBe("New title");
+    expect(router.back).not.toHaveBeenCalled();
+  });
+
+  it("won't edit someone else's post", async () => {
+    getPost.mockResolvedValue({ ...photoPost, authorId: "u-maya" });
+    await wrap(<ComposeScreen />);
+    expect(await screen.findByText("You can only edit your own posts")).toBeTruthy();
+  });
+});
+
+describe("post options", () => {
+  it("offer Edit and Delete only to the author", async () => {
+    await wrap(<PostOptions post={{ ...photoPost, authorId: "u-maya", authorUsername: "maya" }} />);
+    await fireEvent.press(button("Post options"));
+    expect(screen.queryByRole("button", { name: "Edit post" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Delete post" })).toBeNull();
+    expect(button("Report post")).toBeTruthy();
+  });
+
+  it("are hidden from guests", async () => {
+    mockSession.status = "signed-out";
+    await wrap(<PostOptions post={photoPost} />);
+    expect(screen.queryByRole("button", { name: "Post options" })).toBeNull();
+  });
+
+  it("open the post in the editor", async () => {
+    await wrap(<PostOptions post={photoPost} />);
+    await fireEvent.press(button("Post options"));
+    await fireEvent.press(button("Edit post"));
+    expect(router.push).toHaveBeenCalledWith({ pathname: "/compose", params: { edit: "p1" } });
+  });
+
+  it("ask before deleting, and Cancel keeps the post", async () => {
+    await wrap(<PostOptions post={photoPost} />);
+    await fireEvent.press(button("Post options"));
+    await fireEvent.press(button("Delete post"));
+    expect(Alert.alert).toHaveBeenCalledWith("Delete post?", "This can't be undone.", expect.any(Array));
+    await pressAlert("Cancel");
+    expect(deletePost).not.toHaveBeenCalled();
+    expect(feedTitles()).toContain("Sunset walk");
+  });
+
+  it("delete the post from every list and leave its page", async () => {
+    const onDeleted = jest.fn();
+    await wrap(<PostOptions post={photoPost} onDeleted={onDeleted} />);
+    await fireEvent.press(button("Post options"));
+    await fireEvent.press(button("Delete post"));
+    await pressAlert("Delete");
+
+    expect(deletePost).toHaveBeenCalledWith("p1");
+    expect(await screen.findByText("Post deleted")).toBeTruthy();
+    expect(feedTitles()).toEqual(["Other"]);
+    expect(onDeleted).toHaveBeenCalled();
+  });
+});

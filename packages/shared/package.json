@@ -1,0 +1,49 @@
+{
+  "name": "@aresocial/shared",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Code shared by the web and mobile apps: schemas, limits, rich text and result types. Runs anywhere: no Next, Node built-ins, DOM or Prisma.",
+  "exports": {
+    "./validations/*": "./src/validations/*.ts",
+    "./rich-text/editor": "./src/rich-text/editor/index.ts",
+    "./rich-text/*": "./src/rich-text/*.ts",
+    "./reports/*": "./src/reports/*.ts",
+    "./result": "./src/result.ts",
+    "./api": "./src/api.ts",
+    "./posts": "./src/posts.ts",
+    "./design": "./src/design/index.ts",
+    "./client": "./src/client/index.ts",
+    "./password-strength": "./src/password-strength.ts",
+    "./format": "./src/format.ts",
+    "./search-syntax": "./src/search-syntax.ts",
+    "./comments": "./src/comments.ts",
+    "./badges": "./src/badges.ts",
+    "./composer": "./src/composer/index.ts"
+  },
+  "scripts": {
+    "lint": "eslint",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage"
+  },
+  "dependencies": {
+    "@zxcvbn-ts/core": "^4.3.0",
+    "@zxcvbn-ts/language-common": "^4.2.0",
+    "@zxcvbn-ts/language-en": "^4.1.2",
+    "linkifyjs": "catalog:",
+    "mdast-util-from-markdown": "^2.1.0",
+    "mdast-util-gfm": "^3.1.0",
+    "micromark-extension-gfm": "^3.0.0",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@types/mdast": "^4.0.4",
+    "@types/node": "catalog:",
+    "@vitest/coverage-v8": "catalog:",
+    "eslint": "catalog:",
+    "typescript": "catalog:",
+    "typescript-eslint": "^8",
+    "vitest": "catalog:"
+  }
+}

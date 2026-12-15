@@ -1,0 +1,468 @@
+import type {
+  ApiError,
+  ApiErrorCode,
+  CommunitiesResponse,
+  CommunityResponse,
+  CreateCommunityResponse,
+  CreateEventResponse,
+  JoinedCommunity,
+  MembershipResponse,
+  RsvpResponse,
+  MeResponse,
+  MessageResponse,
+  MobileLoginResponse,
+  MobileRefreshResponse,
+  MobileTokens,
+  OnboardingResponse,
+  Page,
+  ProfileComment,
+  SaveResponse,
+  SavedCommentItem,
+  UpdateProfileResponse,
+  UserProfileResponse,
+  VoteResponse,
+  UsernameAvailability,
+  VerificationSentResponse,
+  LinkPreviewState,
+  UploadStatus,
+  UploadTicket,
+  BlockResponse,
+  BlockedUserItem,
+  ReportOptionsResponse,
+  ReportResponse,
+  ReportTargetRef,
+  DeletionPlanResponse,
+  DeletionScheduledResponse,
+  InviteResponse,
+  NotificationsResponse,
+  UnreadCountResponse,
+} from "../api";
+import type { DeletionRequestInput } from "../validations/account-deletion";
+import type { ReportInput } from "../validations/report";
+import type { PostPayload } from "../composer/draft";
+import type { MediaPurpose } from "../validations/media";
+import type { CommentData, CommentReplies, CommentSort, CommentsPage } from "../comments";
+import type { FeedPostData } from "../posts";
+import type { RichTextDoc } from "../rich-text/schema";
+import type { CommunityDirectorySort, CommunityPostSort } from "../validations/api";
+
+/**
+ * Typed client for `/api/v1` (#162), used by the mobile app. Every method
+ * matches a row of `docs/api/README.md` and returns the shared types.
+ *
+ * Tokens: the client reads and writes them through `TokenStore` (the app
+ * backs it with secure storage). It refreshes shortly before the access
+ * token expires, and once more on a 401. Only one refresh runs at a time,
+ * because the server treats two refreshes with the same token as theft. If
+ * the server refuses the refresh (401), the tokens are cleared and
+ * `onSignedOut` runs. Nothing else signs anyone out: network failures,
+ * timeouts and other errors leave the tokens alone (#208).
+ *
+ * Every request gives up after `timeoutMs`, so a dead connection can't hold
+ * the refresh, and every request waiting on it, for minutes.
+ */
+
+export type StoredTokens = MobileTokens;
+
+/**
+ * The part of `fetch` the client needs. Declared here because this package
+ * leaves out DOM types on purpose; the global `fetch` of browsers, Node and
+ * React Native fits it.
+ */
+export type FetchResponse = { status: number; ok: boolean; json(): Promise<unknown> };
+export type FetchLike = (
+  url: string,
+  init: { method: string; headers: Record<string, string>; body?: string; signal?: AbortSignal }
+) => Promise<FetchResponse>;
+
+export interface TokenStore {
+  get(): Promise<StoredTokens | null>;
+  set(tokens: StoredTokens): Promise<void>;
+  clear(): Promise<void>;
+}
+
+/**
+ * Keeps the tokens in memory after the first read (#208), so requests don't
+ * call the Keychain/Keystore each time; `store` stays the persisted copy.
+ * Writes go to the store first, so memory never holds tokens the store
+ * refused. Use the returned store everywhere the app touches tokens.
+ */
+export function cachedTokenStore(store: TokenStore): TokenStore {
+  let cached: StoredTokens | null | undefined;
+  let loading: Promise<StoredTokens | null> | null = null;
+  // Bumped on every write, so a slow first read can't overwrite newer tokens.
+  let version = 0;
+  return {
+    async get() {
+      if (cached !== undefined) return cached;
+      if (!loading) {
+        const started = version;
+        loading = store.get().then(
+          (tokens) => {
+            if (version === started) cached = tokens;
+            loading = null;
+            return cached !== undefined ? cached : tokens;
+          },
+          (error: unknown) => {
+            loading = null;
+            throw error;
+          }
+        );
+      }
+      return loading;
+    },
+    async set(tokens) {
+      version++;
+      await store.set(tokens);
+      cached = tokens;
+    },
+    async clear() {
+      version++;
+      cached = null;
+      await store.clear();
+    },
+  };
+}
+
+/** A failed request: `code` is stable (branch on it), `message` can be shown as is. */
+export class ApiRequestError extends Error {
+  constructor(
+    readonly code: ApiErrorCode | "NETWORK",
+    message: string,
+    readonly status: number
+  ) {
+    super(message);
+    this.name = "ApiRequestError";
+  }
+}
+
+export type ApiClientOptions = {
+  /** Origin of the web app, such as `http://192.168.1.20:3000`. */
+  baseUrl: string;
+  tokens: TokenStore;
+  /** Runs when the session ends on the server (refresh refused). */
+  onSignedOut?: () => void;
+  fetch?: FetchLike;
+  /** Refresh this long before the access token expires. Default 60 s. */
+  refreshEarlyMs?: number;
+  /** Give up on a request after this long. Default 15 s. */
+  timeoutMs?: number;
+  now?: () => number;
+};
+
+type Auth = "none" | "optional" | "required";
+type RequestOptions = { method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"; body?: unknown; query?: Record<string, string | undefined>; auth?: Auth };
+
+const NETWORK_MESSAGE = "Can't reach AreSocial. Check your connection and try again.";
+const TIMEOUT_MESSAGE = "AreSocial is taking too long to answer. Check your connection and try again.";
+
+
+export function createApiClient(options: ApiClientOptions) {
+  const doFetch = options.fetch ?? (globalThis as unknown as { fetch: FetchLike }).fetch;
+  const now = options.now ?? Date.now;
+  const early = options.refreshEarlyMs ?? 60_000;
+  const timeoutMs = options.timeoutMs ?? 15_000;
+  const base = options.baseUrl.replace(/\/+$/, "");
+  let refreshing: Promise<StoredTokens | null> | null = null;
+
+  async function send(path: string, { method = "GET", body, query }: RequestOptions, accessToken?: string) {
+    const search = Object.entries(query ?? {})
+      .filter((entry): entry is [string, string] => entry[1] !== undefined)
+      .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
+      .join("&");
+    const url = `${base}/api/v1${path}${search ? `?${search}` : ""}`;
+    const headers: Record<string, string> = { accept: "application/json" };
+    if (body !== undefined) headers["content-type"] = "application/json";
+    if (accessToken) headers.authorization = `Bearer ${accessToken}`;
+    const controller = typeof AbortController === "function" ? new AbortController() : null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timedOut = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        controller?.abort();
+        reject(new ApiRequestError("NETWORK", TIMEOUT_MESSAGE, 0));
+      }, timeoutMs);
+    });
+    const fetching = doFetch(url, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+      ...(controller ? { signal: controller.signal } : {}),
+    }).catch(() => {
+      throw new ApiRequestError("NETWORK", NETWORK_MESSAGE, 0);
+    });
+    try {
+      // The race also covers a fetch that ignores the signal.
+      return await Promise.race([fetching, timedOut]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function read<T>(response: FetchResponse): Promise<T> {
+    if (response.status === 204) return undefined as T;
+    let payload: unknown;
+    try {
+      payload = await response.json();
+    } catch {
+      throw new ApiRequestError("INTERNAL", "Something went wrong on our side. Please try again.", response.status);
+    }
+    if (!response.ok) {
+      const error = (payload as Partial<ApiError>)?.error;
+      throw new ApiRequestError(error?.code ?? "INTERNAL", error?.message ?? "Something went wrong.", response.status);
+    }
+    return payload as T;
+  }
+
+  async function signOutLocally() {
+    await options.tokens.clear();
+    options.onSignedOut?.();
+  }
+
+  /** One refresh at a time; everyone waiting shares its result. */
+  function refresh(): Promise<StoredTokens | null> {
+    refreshing ??= (async () => {
+      const current = await options.tokens.get();
+      if (!current) return null;
+      const response = await send("/auth/refresh", { method: "POST", body: { refreshToken: current.refreshToken } });
+      // Only a 401 means the session is over. Anything else (a 400, 429 or
+      // 5xx) throws below and keeps the tokens for the next try (#208).
+      if (response.status === 401) {
+        await signOutLocally();
+        return null;
+      }
+      const data = await read<MobileRefreshResponse>(response);
+      const tokens = {
+        accessToken: data.accessToken,
+        accessTokenExpiresAt: data.accessTokenExpiresAt,
+        refreshToken: data.refreshToken,
+      };
+      await options.tokens.set(tokens);
+      return tokens;
+    })().finally(() => {
+      refreshing = null;
+    });
+    return refreshing;
+  }
+
+  /** A usable access token, refreshing first if it is about to expire. */
+  async function accessToken(): Promise<string | null> {
+    if (refreshing) return (await refreshing)?.accessToken ?? null;
+    const tokens = await options.tokens.get();
+    if (!tokens) return null;
+    if (Date.parse(tokens.accessTokenExpiresAt) - early <= now()) return (await refresh())?.accessToken ?? null;
+    return tokens.accessToken;
+  }
+
+  async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
+    const auth = opts.auth ?? "optional";
+    if (auth === "none") return read<T>(await send(path, opts));
+
+    const token = await accessToken();
+    if (!token && auth === "required") throw new ApiRequestError("UNAUTHORIZED", "Sign in to continue.", 401);
+    let response = await send(path, opts, token ?? undefined);
+    if (response.status === 401 && token) {
+      // Expired early or revoked: refresh once and retry once.
+      const fresh = await refresh();
+      if (!fresh) throw new ApiRequestError("UNAUTHORIZED", "You've been signed out. Please sign in again.", 401);
+      response = await send(path, opts, fresh.accessToken);
+    }
+    return read<T>(response);
+  }
+
+  const post = <T>(path: string, body: unknown, auth: Auth) => request<T>(path, { method: "POST", body, auth });
+
+  return {
+    auth: {
+      /** Signs in and stores the tokens. */
+      async login(input: { identifier: string; password: string; deviceName: string; platform: "ios" | "android" }) {
+        const data = await post<MobileLoginResponse>("/auth/login", input, "none");
+        await options.tokens.set({
+          accessToken: data.accessToken,
+          accessTokenExpiresAt: data.accessTokenExpiresAt,
+          refreshToken: data.refreshToken,
+        });
+        return data;
+      },
+      register: (input: { email: string; username: string; password: string; confirmPassword: string }) =>
+        post<VerificationSentResponse>("/auth/register", input, "none"),
+      resendVerification: (email: string) => post<MessageResponse>("/auth/resend-verification", { email }, "none"),
+      forgotPassword: (email: string) => post<MessageResponse>("/auth/forgot-password", { email }, "none"),
+      usernameAvailable: (username: string) =>
+        request<UsernameAvailability>("/auth/username-available", { query: { username }, auth: "none" }),
+      /** Ends this device's session. Clears local tokens even if the server can't be reached. */
+      async logout() {
+        const tokens = await options.tokens.get();
+        try {
+          if (tokens) await post<void>("/auth/logout", { refreshToken: tokens.refreshToken }, "none");
+        } finally {
+          await options.tokens.clear();
+        }
+      },
+      /** Ends every session of the account, web included. */
+      async logoutEverywhere() {
+        try {
+          await request<void>("/auth/logout-all", { method: "POST", auth: "required" });
+        } finally {
+          await options.tokens.clear();
+        }
+      },
+    },
+    me: {
+      get: () => request<MeResponse>("/me", { auth: "required" }),
+      /** Communities you've joined, most recently joined first: the sidebar's "My communities". */
+      communities: () => request<JoinedCommunity[]>("/me/communities", { auth: "required" }),
+      setPassword: (input: { password: string; confirm: string }) => post<OnboardingResponse>("/me/password", input, "required"),
+      chooseUsername: (username: string) =>
+        post<OnboardingResponse & { username: string }>("/me/username", { username }, "required"),
+      /** Sets email and username. The server ends the session: clear tokens and ask to verify. */
+      async completeOnboarding(input: { email: string; username: string }) {
+        const data = await post<VerificationSentResponse>("/me/onboarding", input, "required");
+        await options.tokens.clear();
+        return data;
+      },
+      /** Sets your display name; an empty one clears it (#163). */
+      updateProfile: (input: { name: string }) =>
+        request<UpdateProfileResponse>("/me/profile", { method: "PATCH", body: input, auth: "required" }),
+      /** Your Saved list (#108), newest saved first. Only you can read it. */
+      saved: {
+        posts: (cursor?: string) => request<Page<FeedPostData>>("/me/saved/posts", { query: { cursor }, auth: "required" }),
+        comments: (cursor?: string) =>
+          request<Page<SavedCommentItem>>("/me/saved/comments", { query: { cursor }, auth: "required" }),
+      },
+      /** Deleting your account (#144). */
+      deletion: {
+        /** What deleting would do: owned communities and who gets them, the global moderator role. */
+        plan: () => request<DeletionPlanResponse>("/me/deletion", { auth: "required" }),
+        /** Schedules the deletion. The server ends every session: clear the tokens afterwards. */
+        async request(input: DeletionRequestInput) {
+          const data = await post<DeletionScheduledResponse>("/me/deletion", input, "required");
+          await options.tokens.clear();
+          return data;
+        },
+        /** Cancels a pending deletion. */
+        cancel: () => request<MessageResponse>("/me/deletion", { method: "DELETE", auth: "required" }),
+      },
+      /** Your notifications (#163), the web's list. */
+      notifications: {
+        list: () => request<NotificationsResponse>("/me/notifications", { auth: "required" }),
+        unread: () => request<UnreadCountResponse>("/me/notifications/unread", { auth: "required" }),
+        /** Marks one read. Safe to retry. */
+        read: (id: string) =>
+          request<void>(`/me/notifications/${encodeURIComponent(id)}/read`, { method: "POST", auth: "required" }),
+        readAll: () => request<void>("/me/notifications/read-all", { method: "POST", auth: "required" }),
+      },
+      /** People you blocked (#89), newest first. */
+      blocks: {
+        list: () => request<BlockedUserItem[]>("/me/blocks", { auth: "required" }),
+        /** Blocks (`true`) or unblocks (`false`) a user. Safe to retry. */
+        set: (userId: string, blocked: boolean) =>
+          request<BlockResponse>(`/me/blocks/${encodeURIComponent(userId)}`, { method: "PUT", body: { blocked }, auth: "required" }),
+      },
+    },
+    feed: (cursor?: string) => request<Page<FeedPostData>>("/feed", { query: { cursor } }),
+    posts: {
+      get: (id: string) => request<FeedPostData>(`/posts/${encodeURIComponent(id)}`),
+      /** Creates a post (#180); build the body with `draftPayload`. */
+      create: (input: PostPayload & { communityId: string }) => post<FeedPostData>("/posts", input, "required"),
+      /** Edits your own post; build the body with `editPayload` (media only when it changed). */
+      edit: (id: string, input: PostPayload) =>
+        request<FeedPostData>(`/posts/${encodeURIComponent(id)}`, { method: "PATCH", body: input, auth: "required" }),
+      delete: (id: string) => request<void>(`/posts/${encodeURIComponent(id)}`, { method: "DELETE", auth: "required" }),
+      /** Sets your vote (#176): 1, -1 or 0 for none. Safe to retry. */
+      vote: (id: string, value: 1 | -1 | 0) =>
+        request<VoteResponse>(`/posts/${encodeURIComponent(id)}/vote`, { method: "PUT", body: { value }, auth: "required" }),
+      /** Sets whether the post is saved (#108). Safe to retry. */
+      save: (id: string, saved: boolean) =>
+        request<SaveResponse>(`/posts/${encodeURIComponent(id)}/save`, { method: "PUT", body: { saved }, auth: "required" }),
+      /**
+       * A page of a post's top-level comments in `sort` order, with the first
+       * replies of each thread (#205). Pass `nextCursor` back for the next page.
+       */
+      comments: (id: string, sort: CommentSort, cursor?: string) =>
+        request<CommentsPage>(`/posts/${encodeURIComponent(id)}/comments`, { query: { sort, cursor } }),
+      /** Adds a comment, or a reply with `parentCommentId`. */
+      /** Adds a comment or reply (#156): the comment editor's document. */
+      comment: (id: string, input: { content: RichTextDoc; parentCommentId?: string }) =>
+        post<CommentData>(`/posts/${encodeURIComponent(id)}/comments`, input, "required"),
+    },
+    comments: {
+      /** More replies to a comment, oldest first, after the reply `after` (#205). */
+      replies: (id: string, after?: string) =>
+        request<CommentReplies>(`/comments/${encodeURIComponent(id)}/replies`, { query: { after } }),
+      edit: (id: string, content: RichTextDoc) =>
+        request<CommentData>(`/comments/${encodeURIComponent(id)}`, { method: "PATCH", body: { content }, auth: "required" }),
+      delete: (id: string) => request<void>(`/comments/${encodeURIComponent(id)}`, { method: "DELETE", auth: "required" }),
+      /** Sets your vote: 1, -1 or 0 for none. Safe to retry. */
+      vote: (id: string, value: 1 | -1 | 0) =>
+        request<VoteResponse>(`/comments/${encodeURIComponent(id)}/vote`, { method: "PUT", body: { value }, auth: "required" }),
+      /** Sets whether the comment is saved. Safe to retry. */
+      save: (id: string, saved: boolean) =>
+        request<SaveResponse>(`/comments/${encodeURIComponent(id)}/save`, { method: "PUT", body: { saved }, auth: "required" }),
+    },
+    media: {
+      /** Starts an upload: `PUT` the bytes to the ticket's `uploadUrl`, then `complete`. */
+      createUpload: (input: { purpose: MediaPurpose; mimeType: string; size: number }) =>
+        post<UploadTicket>("/media/uploads", input, "required"),
+      complete: (id: string) =>
+        request<UploadStatus>(`/media/uploads/${encodeURIComponent(id)}/complete`, { method: "POST", auth: "required" }),
+      /** Every upload's status in one request. */
+      statuses: (ids: string[]) => request<UploadStatus[]>("/media/uploads", { query: { ids: ids.join(",") }, auth: "required" }),
+    },
+    linkPreviews: {
+      request: (url: string) => post<LinkPreviewState>("/link-previews", { url }, "required"),
+      get: (id: string) => request<LinkPreviewState>(`/link-previews/${encodeURIComponent(id)}`, { auth: "required" }),
+    },
+    communities: {
+      /** The directory, with your membership (#163): newest or most members first, a page at a time (#207). */
+      list: (sort: CommunityDirectorySort = "new", cursor?: string) =>
+        request<CommunitiesResponse>("/communities", { query: { sort, cursor } }),
+      create: (input: { name: string; description?: string; isNsfw?: boolean }) =>
+        post<CreateCommunityResponse>("/communities", input, "required"),
+      get: (name: string) => request<CommunityResponse>(`/communities/${encodeURIComponent(name)}`),
+      posts: (name: string, sort: CommunityPostSort = "new", cursor?: string) =>
+        request<Page<FeedPostData>>(`/communities/${encodeURIComponent(name)}/posts`, { query: { sort, cursor } }),
+      /** Joins (`true`) or leaves (`false`). Safe to retry. */
+      setMembership: (name: string, member: boolean) =>
+        request<MembershipResponse>(`/communities/${encodeURIComponent(name)}/membership`, {
+          method: "PUT",
+          body: { member },
+          auth: "required",
+        }),
+      invite: (name: string, username: string) =>
+        post<MessageResponse>(`/communities/${encodeURIComponent(name)}/invites`, { username }, "required"),
+      /** Schedules an event (moderators); times are ISO strings. */
+      createEvent: (name: string, input: { title: string; description?: string; startTime: string; endTime: string }) =>
+        post<CreateEventResponse>(`/communities/${encodeURIComponent(name)}/events`, input, "required"),
+    },
+    events: {
+      /** Sets whether you're going. Safe to retry. */
+      rsvp: (id: string, going: boolean) =>
+        request<RsvpResponse>(`/events/${encodeURIComponent(id)}/rsvp`, { method: "PUT", body: { going }, auth: "required" }),
+    },
+    /** Community invites sent to you (#163). */
+    invites: {
+      /** Accepts (joins) or declines. */
+      answer: (id: string, accept: boolean) =>
+        request<InviteResponse>(`/invites/${encodeURIComponent(id)}`, { method: "PUT", body: { accept }, auth: "required" }),
+    },
+    /** Reports (#113) on posts, comments and users. */
+    reports: {
+      /** What the form can offer: the community's rules, if any. */
+      options: (target: ReportTargetRef) =>
+        request<ReportOptionsResponse>("/reports/options", { query: { kind: target.kind, id: target.id }, auth: "required" }),
+      /** Files a report. Repeating one that is still open changes nothing (`duplicate`). */
+      create: (target: ReportTargetRef, input: ReportInput) =>
+        post<ReportResponse>("/reports", { kind: target.kind, id: target.id, ...input }, "required"),
+    },
+    /** Profiles (#163). */
+    users: {
+      get: (username: string) => request<UserProfileResponse>(`/users/${encodeURIComponent(username)}`),
+      posts: (username: string, cursor?: string) =>
+        request<Page<FeedPostData>>(`/users/${encodeURIComponent(username)}/posts`, { query: { cursor } }),
+      comments: (username: string, cursor?: string) =>
+        request<Page<ProfileComment>>(`/users/${encodeURIComponent(username)}/comments`, { query: { cursor } }),
+    },
+  };
+}
+
+export type ApiClient = ReturnType<typeof createApiClient>;
