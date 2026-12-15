@@ -27,7 +27,7 @@ import { VoteControl, type VoteValue } from "@/components/post/vote-control";
 import { EventTicket } from "@/components/post/event-ticket";
 import { COMMUNITY_SWATCHES } from "@/lib/theme/community-theme";
 
-type Posts = React.ComponentProps<typeof HomePageClient>["posts"];
+type Posts = React.ComponentProps<typeof HomePageClient>["feed"]["items"];
 
 const PALETTE = [
   ["Sky", "#47A0FF", "primary · links · focus"],
@@ -52,6 +52,14 @@ export function StyleguideClient({ posts: mockPosts }: { posts: Posts }) {
           : post
       ),
     [mockPosts, demoVideoUrl]
+  );
+  const homeFeed = useMemo(() => ({ items: posts, nextCursor: null }), [posts]);
+  const communityFeed = useMemo(
+    () => ({
+      items: posts.map((p, i) => ({ ...p, isPinned: i === 1, flair: i === 1 ? { name: "Guide", colorHex: "#A66BFF" } : null })),
+      nextCursor: null,
+    }),
+    [posts]
   );
 
   return (
@@ -113,7 +121,7 @@ export function StyleguideClient({ posts: mockPosts }: { posts: Posts }) {
               { id: "r3", title: "No spam or ads", description: null, displayOrder: 3 },
             ],
           }}
-          posts={posts.map((p, i) => ({ ...p, isPinned: i === 1, flair: i === 1 ? { name: "Guide", colorHex: "#A66BFF" } : null }))}
+          feed={communityFeed}
           moderators={[
             { userId: "u1", handle: "deniz.k", image: null },
             { userId: "u4", handle: "selin", image: null },
@@ -127,7 +135,7 @@ export function StyleguideClient({ posts: mockPosts }: { posts: Posts }) {
           currentUserId={null}
         />
       ) : tab === "feed" ? (
-        <HomePageClient posts={posts} joinedCommunities={[]} />
+        <HomePageClient feed={homeFeed} joinedCommunities={[]} />
       ) : (
         <div className="mx-auto max-w-[760px] space-y-12 px-4 py-8 sm:px-6">
           <header className="space-y-2">

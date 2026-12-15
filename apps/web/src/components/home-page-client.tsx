@@ -29,7 +29,11 @@ import {
 import { CommunityAvatar } from "@/components/community/community-avatar";
 import { PostCard, type PostCardData } from "@/components/post/post-card";
 import { PostEditor } from "@/components/post/editor/post-editor";
+import { FeedMore } from "@/components/post/feed-more";
 import { usePostComposer } from "@/hooks/use-post-composer";
+import { useInfiniteFeed } from "@/hooks/use-infinite-feed";
+import { loadHomeFeedAction } from "@/actions/feed";
+import type { Page } from "@aresocial/shared/api";
 import { cn, slugify } from "@/lib/utils";
 
 type JoinedCommunity = { id: string; name: string };
@@ -398,14 +402,17 @@ const SORT_OPTIONS = [
 ];
 
 export function HomePageClient({
-  posts,
+  feed,
   joinedCommunities,
 }: {
-  posts: FeedPost[];
+  /** The first batch; the rest loads as the reader scrolls (#167). */
+  feed: Page<FeedPost>;
   joinedCommunities: JoinedCommunity[];
 }) {
   const { data: session } = useSession();
   const [sort, setSort] = useState<FeedSort>("latest");
+  const list = useInfiniteFeed("home", feed, loadHomeFeedAction);
+  const posts = list.items;
 
   const visiblePosts = useMemo(() => {
     if (sort === "top") {
@@ -439,7 +446,7 @@ export function HomePageClient({
         <section className="space-y-3 sm:space-y-4" aria-label="Posts">
           {visiblePosts.length > 0 ? (
             visiblePosts.map((post, i) => (
-              <PostCard key={post.id} post={post} index={i} />
+              <PostCard key={post.id} post={post} index={i} onDeleted={() => list.remove(post.id)} />
             ))
           ) : sort === "events" ? (
             <EmptyState
@@ -459,6 +466,14 @@ export function HomePageClient({
               }
             />
           )}
+          <FeedMore
+            hasMore={list.hasMore}
+            isPending={list.isPending}
+            error={list.error}
+            added={list.added}
+            count={posts.length}
+            onMore={list.more}
+          />
         </section>
       </div>
 

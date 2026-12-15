@@ -4,7 +4,7 @@ import { auth } from "@/auth";
 import { CommunityPageClient } from "@/components/communities/community-page-client";
 import { getCommunityMeta, getCommunityOverview } from "@/lib/services/communities";
 import { formatCount } from "@/lib/format";
-import { getCommunityPosts, parseCommunityPostSort } from "@/lib/services/posts";
+import { getCommunityPostsPage, parseCommunityPostSort } from "@/lib/services/posts";
 import { getUpcomingEvents } from "@/lib/services/events";
 
 export const dynamic = "force-dynamic";
@@ -44,15 +44,15 @@ export default async function CommunityPage({
   if (!overview) notFound();
   const { community, moderators, viewer } = overview;
 
-  const [posts, events] = await Promise.all([
-    getCommunityPosts(community.id, currentSort, viewerId),
+  const [feed, events] = await Promise.all([
+    getCommunityPostsPage(community.id, currentSort, viewerId),
     getUpcomingEvents(community.id, viewerId),
   ]);
 
   return (
     <CommunityPageClient
       community={community}
-      posts={posts}
+      feed={feed.ok ? feed.data : { items: [], nextCursor: null }}
       moderators={moderators}
       events={events}
       isMember={viewer.isMember}
