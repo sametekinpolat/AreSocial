@@ -1,5 +1,6 @@
 "use client";
 
+import { GLOBAL_MODERATOR_BADGE } from "@aresocial/shared/badges";
 import { useState } from "react";
 import { CommunitiesPageClient } from "@/components/communities/communities-page-client";
 import { UserProfileClient } from "@/components/user-profile-client";
@@ -93,6 +94,10 @@ export function ProfilePreview({ posts }: { posts: PostCardData[] }) {
       communities={[
         { id: "c0", name: "runners", description: COMMUNITIES[0].description, memberCount: 1240 },
         { id: "c3", name: "photography", description: COMMUNITIES[3].description, memberCount: 2210 },
+      ]}
+      badges={[
+        { id: "b1", name: "Lecturer", description: "Verified university staff: lecturer.", icon: "book-open", color: "tint", category: "UNIVERSITY_STAFF" },
+        GLOBAL_MODERATOR_BADGE,
       ]}
       moderates={[
         { name: "runners", role: "owner" },
@@ -194,6 +199,8 @@ export function NotificationsPreview() {
     reportCount: null,
     reportCategory: null,
     siteWide: false,
+    badgeName: null,
+    note: null,
     href: null,
     ...extra,
     actorUsername: extra.actorUsername ?? extra.actorHandle ?? null,
@@ -212,6 +219,7 @@ export function NotificationsPreview() {
         n("n7", "DIRECT_MESSAGE", 24 * 40, { actorHandle: "lena.r", isRead: true }),
         n("n8", "URGENT_REPORT", 0.2, { communityName: "runners", reportCategory: "VIOLENCE", href: "/styleguide" }),
         n("n9", "REPORTS", 3, { communityName: "runners", reportCount: 3, href: "/styleguide" }),
+        n("n10", "BADGE_REVOKED", 24 * 3, { badgeName: "Lecturer", note: "You no longer teach at the university.", isRead: true }),
       ]}
     />
   );

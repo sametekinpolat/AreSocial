@@ -1,5 +1,7 @@
 "use client";
 
+import { ProfileBadges, type BadgeAdmin } from "@/components/badges/profile-badges";
+import type { BadgeDisplay } from "@aresocial/shared/badges";
 import { useState } from "react";
 import Link from "next/link";
 import { useSession } from "next-auth/react";
@@ -82,6 +84,10 @@ type UserProfileClientProps = {
   comments: ProfileComment[];
   communities: CommunityCardData[];
   moderates: { name: string; role: "owner" | "moderator" }[];
+  /** Staff title, global moderator and team badges, in display order (#138). */
+  badges: BadgeDisplay[];
+  /** Global moderators: assign and revoke. */
+  badgeAdmin?: BadgeAdmin | null;
 };
 
 type Tab = "posts" | "comments" | "communities" | "about";
@@ -177,6 +183,8 @@ export function UserProfileClient({
   comments,
   communities,
   moderates,
+  badges,
+  badgeAdmin = null,
 }: UserProfileClientProps) {
   const { status } = useSession();
   const isLoggedIn = status === "authenticated";
@@ -276,6 +284,7 @@ export function UserProfileClient({
             </span>
             {isOwnProfile && <Chip tone="tint">That&apos;s you</Chip>}
           </div>
+          <ProfileBadges userId={user.id} username={user.username} badges={badges} admin={badgeAdmin} />
 
           {/* Stats */}
           {/* Karma has its own panel (with the post/comment split), so it isn't repeated here. */}

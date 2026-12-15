@@ -37,6 +37,8 @@ import {
 import { CommunityTheme } from "@/components/community/community-theme";
 import { CommunityAvatar } from "@/components/community/community-avatar";
 import { PostCard, type PostCardData } from "@/components/post/post-card";
+import { UserBadge } from "@/components/ui/user-badge";
+import type { BadgeDisplay } from "@aresocial/shared/badges";
 import { FeedMore } from "@/components/post/feed-more";
 import { useInfiniteFeed } from "@/hooks/use-infinite-feed";
 import { loadCommunityPostsAction } from "@/actions/feed";
@@ -72,6 +74,8 @@ type Moderator = {
   userId: string;
   handle: string;
   image: string | null;
+  /** University staff title (#138). */
+  badge?: BadgeDisplay | null;
 };
 
 type CommunityEvent = {
@@ -514,19 +518,20 @@ function AboutColumn({
         <SectionCard title="Moderators" icon={<ShieldCheck />}>
           <ul className="-mx-2 space-y-0.5">
             {moderators.map((mod) => (
-              <li key={mod.userId}>
+              <li key={mod.userId} className="flex items-center gap-2 rounded-[0.9rem] pr-2 transition-colors hover:bg-surface-2">
                 <Link
                   href={`/u/${mod.handle}`}
-                  className="flex items-center gap-3 rounded-[0.9rem] p-2 text-sm font-semibold transition-colors hover:bg-surface-2"
+                  className="flex min-w-0 flex-1 items-center gap-3 p-2 text-sm font-semibold"
                 >
                   <Avatar name={mod.handle} src={mod.image} size="sm" />
-                  <span className="flex-1 truncate">u/{mod.handle}</span>
-                  {mod.userId === community.ownerId && (
-                    <Chip tone="tint">
-                      <Crown /> Owner
-                    </Chip>
-                  )}
+                  <span className="truncate">u/{mod.handle}</span>
                 </Link>
+                {mod.badge && <UserBadge badge={mod.badge} />}
+                {mod.userId === community.ownerId && (
+                  <Chip tone="tint">
+                    <Crown /> Owner
+                  </Chip>
+                )}
               </li>
             ))}
           </ul>

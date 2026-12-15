@@ -12,7 +12,15 @@ const LIST_LIMIT = 50;
 
 export type SerializedNotification = {
   id: string;
-  type: "REPLY" | "MENTION" | "DIRECT_MESSAGE" | "COMMUNITY_INVITE" | "COMMUNITY_EVENT" | "REPORTS" | "URGENT_REPORT";
+  type:
+    | "REPLY"
+    | "MENTION"
+    | "DIRECT_MESSAGE"
+    | "COMMUNITY_INVITE"
+    | "COMMUNITY_EVENT"
+    | "REPORTS"
+    | "URGENT_REPORT"
+    | "BADGE_REVOKED";
   isRead: boolean;
   createdAt: string;
   actorHandle: string | null;
@@ -33,6 +41,9 @@ export type SerializedNotification = {
   reportCategory: string | null;
   /** REPORTS / URGENT_REPORT: false for a community's alerts, true for site-wide ones. */
   siteWide: boolean;
+  /** BADGE_REVOKED (#138): the badge's name (null once it's deleted) and the moderator's reason. */
+  badgeName: string | null;
+  note: string | null;
   href: string | null;
 };
 
@@ -64,6 +75,7 @@ export async function listNotifications(userId: string): Promise<SerializedNotif
       invite: { select: { id: true, status: true, community: { select: { name: true } } } },
       community: { select: { name: true } },
       report: { select: { category: true } },
+      badge: { select: { name: true } },
     },
   });
   const reportAlerts = notifications.filter((n) => n.type === "REPORTS").map((n) => n.communityId);
@@ -109,6 +121,8 @@ export async function listNotifications(userId: string): Promise<SerializedNotif
       reportCount: n.type === "REPORTS" ? (waiting.get(n.communityId) ?? 0) : null,
       reportCategory: n.report?.category ?? null,
       siteWide: isReportAlert && !n.communityId,
+      badgeName: n.badge?.name ?? null,
+      note: n.type === "BADGE_REVOKED" ? n.note : null,
       href,
     };
   });

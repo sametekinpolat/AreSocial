@@ -8,6 +8,8 @@
  * `CommentList` and build the tree from its items.
  */
 
+import type { BadgeDisplay } from "./badges";
+
 /** Comment as the post page receives it from the server. */
 export type CommentData = {
   id: string;
@@ -25,6 +27,8 @@ export type CommentData = {
   /** For "u/" and the profile link; `null` without a username, or when no author is sent. */
   authorUsername: string | null;
   authorKarma: number;
+  /** The author's university staff title (#138), the only badge shown next to a name. */
+  authorBadge?: BadgeDisplay | null;
   myVote: 1 | -1 | null;
   isSaved: boolean;
   /** Written by someone the viewer blocked; the viewer may reveal it. */

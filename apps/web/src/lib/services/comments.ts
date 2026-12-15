@@ -4,6 +4,7 @@ import { CommentBodySchema } from "@aresocial/shared/validations/post";
 import { displayName } from "@/lib/format";
 import { NO_USER, visibleCommentWhere, visiblePostWhere } from "@/lib/queries/post-card";
 import { DELETED_AUTHOR, authorState, authorStateSelect } from "@/lib/queries/account-visibility";
+import { staffBadgeOf, staffBadgeSelect } from "@/lib/queries/badges";
 import {
   COMMENT_PAGE_SIZE,
   REPLY_PAGE_SIZE,
@@ -47,7 +48,9 @@ const commentSelect = (viewer: string) =>
     createdAt: true,
     parentCommentId: true,
     userId: true,
-    user: { select: { id: true, username: true, name: true, postKarma: true, commentKarma: true, ...authorStateSelect } },
+    user: {
+      select: { id: true, username: true, name: true, postKarma: true, commentKarma: true, ...authorStateSelect, ...staffBadgeSelect },
+    },
     votes: { where: { userId: viewer }, select: { voteValue: true } },
     saves: { where: { userId: viewer }, select: { savedAt: true } },
   }) satisfies Prisma.CommentSelect;
@@ -115,6 +118,7 @@ function toCommentData(c: CommentRow, blocks: Awaited<ReturnType<typeof blocksOf
     authorHandle: hidden ? DELETED_AUTHOR : displayName(c.user, "deleted"),
     authorUsername: hidden ? null : c.user.username,
     authorKarma: hidden ? 0 : c.user.postKarma + c.user.commentKarma,
+    authorBadge: hidden ? null : staffBadgeOf(c.user),
     myVote: (c.votes[0]?.voteValue ?? null) as 1 | -1 | null,
     isSaved: c.saves.length > 0,
     isHidden: blocks.blocked.has(c.userId),

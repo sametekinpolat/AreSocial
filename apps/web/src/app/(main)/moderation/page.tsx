@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { auth } from "@/auth";
 import Link from "next/link";
-import { Archive, ChevronRight, Flag, Shield } from "lucide-react";
+import { Archive, Award, ChevronRight, Flag, Shield } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -44,11 +44,18 @@ export default async function GlobalModerationPage() {
             {withReports !== 1 ? "ies" : "y"} with open reports
           </p>
         </div>
-        <Button asChild variant="outline" size="sm" className="ml-auto shrink-0">
-          <Link href="/moderation/evidence">
-            <Archive /> Evidence
-          </Link>
-        </Button>
+        <div className="ml-auto flex shrink-0 gap-2">
+          <Button asChild variant="outline" size="sm">
+            <Link href="/moderation/badges">
+              <Award /> Badges
+            </Link>
+          </Button>
+          <Button asChild variant="outline" size="sm">
+            <Link href="/moderation/evidence">
+              <Archive /> Evidence
+            </Link>
+          </Button>
+        </div>
       </header>
 
       <section aria-labelledby="site-wide-reports" className="mb-8 space-y-3">

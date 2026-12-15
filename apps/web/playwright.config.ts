@@ -64,6 +64,8 @@ export default defineConfig({
       // the browser at github.com; nothing is ever sent to GitHub.
       AUTH_GITHUB_ID: "e2e-github-client-id",
       AUTH_GITHUB_SECRET: "e2e-github-client-secret",
+      // Staff verification (#138) checks addresses on this domain.
+      UNIVERSITY_STAFF_EMAIL_DOMAINS: "staff.e2e.test",
     },
   },
 });
