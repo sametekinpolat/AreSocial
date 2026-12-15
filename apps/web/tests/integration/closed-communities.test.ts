@@ -1,14 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { setCommunityOpen } from "@/lib/services/moderation";
-import { createPost, deletePost, getPost, setPostVote, updatePost, votePost } from "@/lib/services/posts";
-import { createComment, deleteComment, editComment, setCommentVote, voteComment } from "@/lib/services/comments";
+import { createPost, deletePost, getPost, setPostVote, updatePost } from "@/lib/services/posts";
+import { createComment, deleteComment, editComment, setCommentVote } from "@/lib/services/comments";
 import {
   getCommunityOverview,
   getUserCommunities,
   joinCommunity,
   leaveCommunity,
-  listCommunities,
+  listCommunitiesPage,
   respondToInvite,
   sendInvite,
   setMembership,
@@ -63,9 +63,7 @@ describe("closed communities are read-only (#196)", () => {
     expect(await createComment(owner.id, { postId: post.id, body: "Late reply" })).toMatchObject(closed);
     expect(await createComment(owner.id, { postId: post.id, body: "Reply", parentCommentId: comment.id })).toMatchObject(closed);
     expect(await editComment(member.id, comment.id, "Edited")).toMatchObject(closed);
-    expect(await votePost(owner.id, post.id, 1)).toMatchObject(closed);
     expect(await setPostVote(owner.id, post.id, 1)).toMatchObject(closed);
-    expect(await voteComment(owner.id, comment.id, -1)).toMatchObject(closed);
     expect(await setCommentVote(owner.id, comment.id, -1)).toMatchObject(closed);
     expect((await prisma.post.findUniqueOrThrow({ where: { id: post.id } })).upvotes).toBe(1);
 
@@ -114,7 +112,7 @@ describe("closed communities are read-only (#196)", () => {
     const { owner, member, community } = await closedCommunity();
 
     expect((await getCommunityOverview(community.name, member.id))?.community.isClosed).toBe(true);
-    expect((await listCommunities(null)).communities.find((c) => c.id === community.id)?.isClosed).toBe(true);
+    expect(expectOk(await listCommunitiesPage(null)).items.find((c) => c.id === community.id)?.isClosed).toBe(true);
     expect(await getUserCommunities(member.id)).toEqual([{ id: community.id, name: community.name }]);
     expect(await getUserCommunities(member.id, undefined, { postable: true })).toEqual([]);
 

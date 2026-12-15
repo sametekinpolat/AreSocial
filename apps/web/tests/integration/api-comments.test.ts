@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { blockUser } from "@/lib/services/blocks";
-import { deleteComment, getPostComments, toggleSaveComment, voteComment } from "@/lib/services/comments";
+import { deleteComment, getPostComments, toggleSaveComment, setCommentVote } from "@/lib/services/comments";
 import { GET as listRoute, POST as createRoute } from "@/app/api/v1/posts/[id]/comments/route";
 import { DELETE as deleteRoute, PATCH as editRoute } from "@/app/api/v1/comments/[id]/route";
 import { PUT as voteRoute } from "@/app/api/v1/comments/[id]/vote/route";
@@ -199,12 +199,12 @@ describe("PUT /api/v1/comments/{id}/vote and /save", () => {
       expect(await errorCode(await vote(id, 1, token), 404)).toBe("NOT_FOUND");
       expect(await errorCode(await save(id, true, token), 404)).toBe("NOT_FOUND");
     }
-    expectFail(await voteComment(viewer.id, blockerComment.id, 1), "NOT_FOUND");
+    expectFail(await setCommentVote(viewer.id, blockerComment.id, 1), "NOT_FOUND");
     expectFail(await toggleSaveComment(viewer.id, blockerComment.id), "NOT_FOUND");
 
     const live = await makeComment(author, post, "On a removed post");
     await prisma.post.update({ where: { id: post.id }, data: { status: "REMOVED" } });
     expect(await errorCode(await vote(live.id, 1, token), 404)).toBe("NOT_FOUND");
-    expectFail(await voteComment(viewer.id, live.id, 1), "NOT_FOUND");
+    expectFail(await setCommentVote(viewer.id, live.id, 1), "NOT_FOUND");
   });
 });

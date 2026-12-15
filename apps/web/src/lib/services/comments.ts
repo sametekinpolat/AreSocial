@@ -7,7 +7,7 @@ import type { CommentData } from "@/lib/comments";
 import { isBlockedBetween, noBlockWith } from "@/lib/services/blocks";
 import { activeRestrictionWhere } from "@/lib/services/restrictions";
 import { closedFail, isClosed } from "@/lib/services/community-access";
-import { bump, setVoteChange, voteChange, type VoteValue } from "@/lib/services/votes";
+import { bump, setVoteChange, type VoteValue } from "@/lib/services/votes";
 import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
 import { requestMediaRelocation, restrictMedia } from "@/lib/media/access";
 
@@ -290,47 +290,6 @@ export async function deleteComment(
   });
 }
 
-/** Up/down vote; voting the same way again removes the vote. */
-export async function voteComment(
-  userId: string,
-  commentId: string,
-  value: VoteValue
-): Promise<ServiceResult<CommentLocation>> {
-  const comment = await findReachableComment(userId, commentId);
-  if (!comment) return fail("NOT_FOUND", "Comment not found.");
-  if (isClosed(comment.post.community.status)) return closedFail();
-
-  const key = { userId_commentId: { userId, commentId } };
-  const existing = await prisma.commentVote.findUnique({ where: key, select: { voteValue: true } });
-  const change = voteChange(existing?.voteValue, value);
-
-  return guard("voteComment", "Something went wrong.", async () => {
-    const ops: Prisma.PrismaPromise<unknown>[] = [
-      change.kind === "create"
-        ? prisma.commentVote.create({ data: { userId, commentId, voteValue: value } })
-        : change.kind === "update"
-          ? prisma.commentVote.update({ where: key, data: { voteValue: value } })
-          : prisma.commentVote.delete({ where: key }),
-      prisma.comment.update({
-        where: { id: commentId },
-        data: { upvotes: bump(change.up), downvotes: bump(change.down) },
-      }),
-    ];
-    // Self-votes never affect karma (AC #58).
-    if (comment.userId !== userId) {
-      ops.push(
-        prisma.user.update({
-          where: { id: comment.userId },
-          data: { commentKarma: { increment: change.karma } },
-        })
-      );
-    }
-    await prisma.$transaction(ops);
-
-    return ok("Vote recorded.", toLocation(comment));
-  });
-}
-
 /** Saves the comment, or unsaves it if already saved. */
 export async function toggleSaveComment(
   userId: string,
@@ -355,9 +314,9 @@ export async function toggleSaveComment(
 // ─── API (#178): set, never toggle ───────────────────────────────────────────
 
 /**
- * Sets the user's vote on a comment: 1, -1 or 0 for none. Same rules as
- * `voteComment`, but idempotent; one user's votes on one comment run one at
- * a time, so a double-sent request can't count twice.
+ * Sets the user's vote on a comment: 1, -1 or 0 for none. Idempotent; one
+ * user's votes on one comment run one at a time, so a double-sent request
+ * can't count twice.
  */
 export async function setCommentVote(
   userId: string,

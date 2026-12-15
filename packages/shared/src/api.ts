@@ -154,8 +154,12 @@ export type CommunityListItem = {
   isOwner: boolean;
 };
 
-/** `GET /api/v1/communities`: the directory, newest first (the 60 the web shows). */
-export type CommunitiesResponse = { communities: CommunityListItem[] };
+/**
+ * `GET /api/v1/communities?sort=&cursor=` (#207): the directory, newest
+ * (default) or most members first, 60 at a time. `nextCursor` is `null`
+ * on the last page.
+ */
+export type CommunitiesResponse = { communities: CommunityListItem[]; nextCursor: string | null };
 
 /** `POST /api/v1/communities`: the new community's name, as stored. */
 export type CreateCommunityResponse = { name: string };

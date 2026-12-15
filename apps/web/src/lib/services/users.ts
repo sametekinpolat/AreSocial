@@ -100,7 +100,7 @@ export async function getProfileOverview(user: ProfileUser, viewerId: string | n
       orderBy: { joinedAt: "desc" },
       select: {
         community: {
-          select: { id: true, name: true, description: true, isNsfw: true, _count: { select: { members: true } } },
+          select: { id: true, name: true, description: true, isNsfw: true, memberCount: true },
         },
       },
     }),
@@ -140,7 +140,7 @@ export async function getProfileOverview(user: ProfileUser, viewerId: string | n
       name: c.name,
       description: c.description,
       isNsfw: c.isNsfw,
-      memberCount: c._count.members,
+      memberCount: c.memberCount,
     })),
     moderates: moderations.map((m) => ({
       name: m.community.name,

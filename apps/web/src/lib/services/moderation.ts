@@ -240,7 +240,8 @@ export async function getPlatformModerationOverview() {
       id: true,
       name: true,
       status: true,
-      _count: { select: { reports: { where: { status: "PENDING" } }, members: true } },
+      memberCount: true,
+      _count: { select: { reports: { where: { status: "PENDING" } } } },
     },
   });
   communities.sort((a, b) => b._count.reports - a._count.reports);
@@ -249,7 +250,7 @@ export async function getPlatformModerationOverview() {
     name: c.name,
     status: c.status as string,
     pendingReports: c._count.reports,
-    memberCount: c._count.members,
+    memberCount: c.memberCount,
   }));
 }
 

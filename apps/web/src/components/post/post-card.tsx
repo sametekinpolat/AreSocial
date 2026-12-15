@@ -25,6 +25,7 @@ import { PostMediaView } from "@/components/post/media/post-media";
 import { ReportSheet } from "@/components/reports/report-sheet";
 import { EMPTY_DRAFT, draftProblem, editToFormData, postMediaToDraft, type PostDraft } from "@/lib/post-draft";
 import { fromPlainText } from "@aresocial/shared/rich-text/plain-text";
+import { autolinkDoc } from "@aresocial/shared/rich-text/autolink";
 import { VoteControl, useOptimisticVote } from "@/components/post/vote-control";
 import { useCardDoubleTap } from "@/components/post/double-tap-upvote";
 import { EventTicket, announceRsvp } from "@/components/post/event-ticket";
@@ -49,8 +50,11 @@ export type { PostCardData, PostEventInfo } from "@aresocial/shared/posts";
  * before the editor only have Markdown in `body`, which still renders.
  */
 function PostBody({ post, preview, className }: { post: PostCardData; preview?: boolean; className?: string }) {
-  // Lists send only the excerpt (#206); cards show it as plain text.
-  if (preview && !post.content && !post.body) return post.excerpt ? <p className={className}>{post.excerpt}</p> : null;
+  // Lists send only the excerpt (#206): plain text, with web addresses in link colour like the full body (#148).
+  if (preview && !post.content && !post.body) {
+    const doc = post.excerpt ? fromPlainText(post.excerpt) : null;
+    return doc ? <RichTextContent doc={autolinkDoc(doc)} preview className={className} /> : null;
+  }
   if (post.content) return <RichTextContent doc={post.content} preview={preview} className={className} />;
   if (post.body) return <MarkdownContent content={post.body} preview={preview} className={className} />;
   return null;

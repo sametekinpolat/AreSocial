@@ -3,8 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { auth } from "@/auth";
 import { limitAction } from "@/lib/action-limits";
-import { postPath } from "@/lib/utils";
-import { createPost, deletePost, getOwnPostBody, updatePost, votePost } from "@/lib/services/posts";
+import { createPost, deletePost, getOwnPostBody, setPostVote, updatePost } from "@/lib/services/posts";
 import { setPostSaved } from "@/lib/services/saved";
 import { toActionState, type ActionState } from "@/lib/services/result";
 
@@ -59,19 +58,23 @@ export async function deletePostAction(formData: FormData): Promise<PostActionRe
   return toActionState(result);
 }
 
-export async function votePostAction(postId: string, voteValue: 1 | -1): Promise<PostActionResult> {
+/**
+ * Sets your vote on a post (#201): 1, -1 or 0 for none. Idempotent and
+ * locked per user and post (`setPostVote`, same as the API). Answers the
+ * stored counts; it doesn't revalidate any page, so a vote never re-runs
+ * the feed or post query. The card's optimistic state is the truth until
+ * the next navigation.
+ */
+export async function votePostAction(
+  postId: string,
+  value: 1 | -1 | 0
+): Promise<{ error: string } | { upvotes: number; downvotes: number; myVote: 1 | -1 | null }> {
   const session = await auth();
   if (!session?.user?.id) return { error: "You must be logged in to vote." };
-  const limited = await limitAction("vote", session.user.id);
-  if (limited) return toActionState(limited);
+  if (value !== 1 && value !== -1 && value !== 0) return { error: "That vote isn't valid." };
 
-  const result = await votePost(session.user.id, postId, voteValue);
-  if (result.ok) {
-    const { communityName, title } = result.data;
-    revalidatePath(`/communities/${communityName}`);
-    revalidatePath(postPath(communityName, postId, title));
-  }
-  return toActionState(result);
+  const result = await setPostVote(session.user.id, postId, value);
+  return result.ok ? result.data : { error: result.error };
 }
 
 /** Saves or unsaves a post (#108). Sets rather than toggles, so a retry is safe. */

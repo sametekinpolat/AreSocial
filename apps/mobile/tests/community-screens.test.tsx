@@ -97,6 +97,7 @@ describe("the community directory", () => {
         item({ name: "chess", description: "Weekly blitz", memberCount: 5, isMember: true }),
         item({ name: "hiking", memberCount: 30 }),
       ],
+      nextCursor: null,
     } satisfies CommunitiesResponse);
   });
 
@@ -266,7 +267,7 @@ describe("creating a community", () => {
   it("cleans up the name, checks it, then opens the new community", async () => {
     jest.mocked(useLocalSearchParams).mockReturnValue({ name: "Board Games!" });
     mocked.communities.create.mockResolvedValue({ name: "Board_Games" });
-    client.setQueryData<CommunitiesResponse>(directoryKey, { communities: [] });
+    client.setQueryData<CommunitiesResponse>(directoryKey, { communities: [], nextCursor: null });
     await wrap(<CreateCommunityScreen />);
 
     const name = screen.getByLabelText("Name");

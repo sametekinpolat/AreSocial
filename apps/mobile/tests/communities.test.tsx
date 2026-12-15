@@ -71,7 +71,7 @@ describe("joining from a community card", () => {
 
   beforeEach(() => {
     client = testQueryClient();
-    client.setQueryData<CommunitiesResponse>(directoryKey, { communities: [community] });
+    client.setQueryData<CommunitiesResponse>(directoryKey, { communities: [community], nextCursor: null });
     client.setQueryData(communityKeys.detail("cs_students"), detail);
     setMembership.mockReset();
     jest.mocked(router.push).mockClear();

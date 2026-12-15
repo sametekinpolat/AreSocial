@@ -13,8 +13,8 @@ import {
 import { DATA_EXPORT_LIMITS, dataExportKey } from "@/lib/data-export/config";
 import { EXPORT_FILES } from "@/lib/data-export/files";
 import { blockUser } from "@/lib/services/blocks";
-import { voteComment } from "@/lib/services/comments";
-import { votePost } from "@/lib/services/posts";
+import { setCommentVote } from "@/lib/services/comments";
+import { setPostVote } from "@/lib/services/posts";
 import { readZip } from "../helpers/read-zip";
 import { expectFail, expectOk, join, makeComment, makeCommunity, makeImageUpload, makePost, makeUser } from "./factories";
 
@@ -83,7 +83,7 @@ describe("buildDataExport", () => {
     const aliceComment = await makeComment(alice, bobPost, "Alice replies to Bob");
     const deletedComment = await makeComment(alice, bobPost, "Alice deleted this");
     await prisma.comment.update({ where: { id: deletedComment.id }, data: { isDeleted: true } });
-    expectOk(await votePost(alice.id, bobPost.id, -1));
+    expectOk(await setPostVote(alice.id, bobPost.id, -1));
     await prisma.savedPost.create({ data: { userId: alice.id, postId: bobPost.id } });
     await prisma.userPreference.create({ data: { userId: alice.id, theme: "dark" } });
     await prisma.report.create({
@@ -107,7 +107,7 @@ describe("buildDataExport", () => {
 
     // Bob's own activity, which must not leak into Alice's export.
     const bobOnAlice = await makeComment(bob, alicePost, "Bob's comment on Alice's post");
-    expectOk(await voteComment(bob.id, aliceComment.id, 1));
+    expectOk(await setCommentVote(bob.id, aliceComment.id, 1));
     await prisma.directMessage.create({ data: { senderId: bob.id, receiverId: bob.id, content: "Bob's note to self" } });
     const bobPhoto = await makeImageUpload(bob);
     store.media.set(`posts/${bobPhoto.id}/lg.webp`, Buffer.from("bob-photo"));

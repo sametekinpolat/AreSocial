@@ -1,21 +1,21 @@
 import type { CommunitiesResponse, CreateCommunityResponse } from "@aresocial/shared/api";
-import { JsonObjectSchema } from "@aresocial/shared/validations/api";
+import { CommunitiesQuerySchema, JsonObjectSchema } from "@aresocial/shared/validations/api";
 import { apiOk, type ApiResult } from "@/lib/api/respond";
 import { withApi } from "@/lib/api/with-api";
-import { createCommunity, listCommunities } from "@/lib/services/communities";
+import { createCommunity, listCommunitiesPage } from "@/lib/services/communities";
 
-/** The community directory (#163): the 60 newest, like the web's, with the viewer's membership. */
-export const GET = withApi({ auth: "optional" }, async ({ viewerId }): Promise<ApiResult<CommunitiesResponse>> => {
-  const { communities, joinedIds } = await listCommunities(viewerId);
-  const joined = new Set(joinedIds);
-  return apiOk({
-    communities: communities.map(({ ownerId, ...c }) => ({
-      ...c,
-      isMember: joined.has(c.id),
-      isOwner: viewerId !== null && ownerId === viewerId,
-    })),
-  });
-});
+/**
+ * The community directory (#163), newest or most members first (`?sort=new|popular`),
+ * 60 at a time with `?cursor=` (#207), with the viewer's membership.
+ */
+export const GET = withApi(
+  { auth: "optional", query: CommunitiesQuerySchema },
+  async ({ viewerId, query }): Promise<ApiResult<CommunitiesResponse>> => {
+    const page = await listCommunitiesPage(viewerId, query.sort, query.cursor);
+    if (!page.ok) return page;
+    return apiOk({ communities: page.data.items, nextCursor: page.data.nextCursor });
+  }
+);
 
 /**
  * Creates a community (#163). Body: `name`, optional `description` and
