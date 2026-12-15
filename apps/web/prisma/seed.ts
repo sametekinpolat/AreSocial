@@ -10,7 +10,7 @@ import { PrismaClient } from "../src/generated/prisma/client";
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 const prisma = new PrismaClient({ adapter: new PrismaPg(pool) });
 
-const ADMIN_EMAIL = "sametpolat22@istanbularel.edu";
+const ADMIN_EMAIL = "sametpolat22@istanbularel.edu.tr";
 
 async function main() {
   const existing = await prisma.user.findUnique({ where: { email: ADMIN_EMAIL }, select: { id: true } });
