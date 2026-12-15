@@ -7,7 +7,7 @@ import { api } from "@/lib/api";
 import { TestProviders, testQueryClient } from "./providers";
 
 jest.mock("expo-router", () => ({ router: { push: jest.fn(), navigate: jest.fn() }, usePathname: () => "/" }));
-jest.mock("@/lib/api", () => ({ api: { me: { communities: jest.fn() } } }));
+jest.mock("@/lib/api", () => ({ api: { me: { communities: jest.fn(), notifications: { unread: jest.fn() } } } }));
 let mockStatus = "signed-out";
 jest.mock("@/providers/session", () => ({ useSession: () => ({ status: mockStatus }) }));
 const communities = jest.mocked(api.me.communities);
@@ -54,6 +54,20 @@ describe("bottom tab bar", () => {
     expect(navigateToTab).toHaveBeenCalledWith("communities-key");
     await fireEvent.press(screen.getByRole("tab", { name: "Home" }));
     expect(navigateToTab).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks guests for no unread count", async () => {
+    await renderTabBar();
+    expect(api.me.notifications.unread).not.toHaveBeenCalled();
+    expect(screen.getByRole("tab", { name: "Notifications" })).toBeTruthy();
+  });
+
+  it("shows the unread count on Alerts for members (#163)", async () => {
+    mockStatus = "signed-in";
+    jest.mocked(api.me.notifications.unread).mockResolvedValue({ unread: 3 });
+    await renderTabBar();
+    expect(await screen.findByRole("tab", { name: "Notifications, 3 unread" })).toBeTruthy();
+    expect(screen.getByText("3")).toBeTruthy();
   });
 
   it("sends guests to log in from the create button", async () => {

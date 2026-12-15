@@ -31,6 +31,9 @@ import type {
   ReportOptionsResponse,
   ReportResponse,
   ReportTargetRef,
+  InviteResponse,
+  NotificationsResponse,
+  UnreadCountResponse,
 } from "../api";
 import type { ReportInput } from "../validations/report";
 import type { PostPayload } from "../composer/draft";
@@ -322,6 +325,15 @@ export function createApiClient(options: ApiClientOptions) {
         comments: (cursor?: string) =>
           request<Page<SavedCommentItem>>("/me/saved/comments", { query: { cursor }, auth: "required" }),
       },
+      /** Your notifications (#163), the web's list. */
+      notifications: {
+        list: () => request<NotificationsResponse>("/me/notifications", { auth: "required" }),
+        unread: () => request<UnreadCountResponse>("/me/notifications/unread", { auth: "required" }),
+        /** Marks one read. Safe to retry. */
+        read: (id: string) =>
+          request<void>(`/me/notifications/${encodeURIComponent(id)}/read`, { method: "POST", auth: "required" }),
+        readAll: () => request<void>("/me/notifications/read-all", { method: "POST", auth: "required" }),
+      },
       /** People you blocked (#89), newest first. */
       blocks: {
         list: () => request<BlockedUserItem[]>("/me/blocks", { auth: "required" }),
@@ -401,6 +413,12 @@ export function createApiClient(options: ApiClientOptions) {
       /** Sets whether you're going. Safe to retry. */
       rsvp: (id: string, going: boolean) =>
         request<RsvpResponse>(`/events/${encodeURIComponent(id)}/rsvp`, { method: "PUT", body: { going }, auth: "required" }),
+    },
+    /** Community invites sent to you (#163). */
+    invites: {
+      /** Accepts (joins) or declines. */
+      answer: (id: string, accept: boolean) =>
+        request<InviteResponse>(`/invites/${encodeURIComponent(id)}`, { method: "PUT", body: { accept }, auth: "required" }),
     },
     /** Reports (#113) on posts, comments and users. */
     reports: {

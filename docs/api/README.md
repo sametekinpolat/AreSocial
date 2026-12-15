@@ -108,6 +108,11 @@ Paths are relative to `/api/v1`. Types are in `@aresocial/shared/api` unless not
 | `GET` | `/api/v1/me/communities` | required | — | `JoinedCommunity[]` | Communities you joined, most recently joined first: the composer's picker |
 | `GET` | `/api/v1/me/saved/posts` | required | query `cursor` | `Page<FeedPostData>` | Your saved posts, newest saved first (#108). Private: only ever your own. Removed, deleted and blocked posts drop out |
 | `GET` | `/api/v1/me/saved/comments` | required | query `cursor` | `Page<SavedCommentItem>` | Your saved comments, newest saved first, with the post and who wrote them (#108). Same rules as saved posts |
+| `GET` | `/api/v1/me/notifications` | required | — | `NotificationsResponse` | Your latest 50 notifications, newest first, and `unread` (#163). Same list as the web: nothing from or about someone blocked either way. Open posts by `postId` and communities by name |
+| `GET` | `/api/v1/me/notifications/unread` | required | — | `UnreadCountResponse` | For the Alerts badge |
+| `POST` | `/api/v1/me/notifications/{id}/read` | required | — | 204 | Marks one read. Safe to retry; other people's ids change nothing |
+| `POST` | `/api/v1/me/notifications/read-all` | required | — | 204 | Marks all read |
+| `PUT` | `/api/v1/invites/{id}` | required | body `accept`: boolean (`InviteAnswerBodySchema`) | `InviteResponse` | Accept (join) or decline an invite sent to you. Accepting has the join rules (bans, closed communities). `CONFLICT` once answered, `FORBIDDEN` for someone else's. Join/leave rate limit |
 | `GET` | `/api/v1/me/blocks` | required | — | `BlockedUserItem[]` | People you blocked (#89), newest first. For the app's Blocked people list |
 | `PUT` | `/api/v1/me/blocks/{userId}` | required | body `blocked`: boolean (`BlockBodySchema`) | `BlockResponse` | Blocks or unblocks (#163). Sets rather than toggles, so a retry is safe. Shares the web's block rate limit. `INVALID` for yourself, 404 for no such user. They're never told |
 | `POST` | `/api/v1/me/onboarding` | required, before onboarding | body `email`, `username` (`OnboardingSchema`) | `VerificationSentResponse` | For accounts with no username yet. **Ends this session**: verify the new email, then log in again |

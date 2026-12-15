@@ -148,3 +148,12 @@ export const BlockParamsSchema = z.object({ userId: z.uuid({ error: "That user d
 
 /** Body of `PUT /api/v1/me/blocks/{userId}`: sets, never toggles. */
 export const BlockBodySchema = z.object({ blocked: z.boolean({ error: "Send blocked: true or false." }) });
+
+/** `{id}` of `/api/v1/me/notifications/{id}/read`. */
+export const NotificationParamsSchema = z.object({ id: z.uuid() });
+
+/** `{id}` of `/api/v1/invites/{id}`. */
+export const InviteParamsSchema = z.object({ id: z.uuid() });
+
+/** Body of `PUT /api/v1/invites/{id}`: accept (join) or decline. */
+export const InviteAnswerBodySchema = z.object({ accept: z.boolean({ error: "Send accept: true or false." }) });
