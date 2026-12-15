@@ -432,3 +432,118 @@ describe("searchSuggestions", () => {
     });
   });
 });
+
+describe("search operators (#126)", () => {
+  it("in: and c: scope to a community, like the community parameter", async () => {
+    const chess = await community("chess");
+    const other = await community("other");
+    await post(chess, "Tournament this weekend");
+    await post(other, "Tournament results");
+
+    for (const q of ["in:chess tournament", "c:CHESS tournament", "tournament in:chess"]) {
+      const result = await run({ q });
+      expect(result.community, q).toEqual({ name: "chess" });
+      expect(result.operators, q).toEqual([expect.objectContaining({ kind: "community", value: "chess" })]);
+      expect(await postTitles(q), q).toEqual(["Tournament this weekend"]);
+    }
+  });
+
+  it("by: and u: keep only posts and comments by that person", async () => {
+    const c = await community("authors");
+    const ada = await makeUser({ username: "ada" });
+    const bob = await makeUser({ username: "bob" });
+    const p = await post(c, "Robots by Ada", { author: ada });
+    await post(c, "Robots by Bob", { author: bob });
+    await comment(p, "robots comment by bob", { author: bob });
+    await comment(p, "robots comment by ada", { author: ada });
+
+    expect(await postTitles("robots by:ada")).toEqual(["Robots by Ada"]);
+    expect(await postTitles("robots u:BOB")).toEqual(["Robots by Bob"]);
+    expect(await commentBodies("robots by:ada")).toEqual(["robots comment by ada"]);
+    // People and communities aren't "by" anyone.
+    expect((await run({ q: "robots by:ada" })).counts).toEqual({ posts: 1, comments: 1, communities: 0, users: 0 });
+  });
+
+  it('"phrases" need the words together and in order', async () => {
+    const c = await community("phrases");
+    await post(c, "Sicilian defence explained");
+    await post(c, "Defence of the Sicilian line");
+    await post(c, "Sicilian dragon, a defence");
+
+    expect(await postTitles('"sicilian defence"')).toEqual(["Sicilian defence explained"]);
+    // Accents ignored inside phrases too.
+    await post(c, "Öğrenci kulübü toplantısı");
+    expect(await postTitles('"ogrenci kulubu"')).toEqual(["Öğrenci kulübü toplantısı"]);
+  });
+
+  it("-word leaves out results with that word", async () => {
+    const c = await community("exclusions");
+    await post(c, "Chess opening: the gambit");
+    await post(c, "Chess opening basics");
+    const p = await post(c, "Unrelated");
+    await comment(p, "chess gambit comment");
+    await comment(p, "chess endgame comment");
+
+    expect(await postTitles("chess -gambit")).toEqual(["Chess opening basics"]);
+    expect(await commentBodies("chess -gambit")).toEqual(["chess endgame comment"]);
+  });
+
+  it("type: picks the tab", async () => {
+    await community("typed", "typed community");
+    await makeUser({ username: "typed_user" });
+    expect((await run({ q: "typed type:communities" })).type).toBe("communities");
+    expect((await run({ q: "typed type:people" })).type).toBe("users");
+    expect((await run({ q: "typed type:comments", type: "users" })).type).toBe("comments");
+  });
+
+  it("time: keeps only recent posts and comments", async () => {
+    const c = await community("recent");
+    await post(c, "Fresh news", { createdAt: new Date(Date.now() - 3600_000) });
+    await post(c, "Week old news", { createdAt: new Date(Date.now() - 5 * 86_400_000) });
+    await post(c, "Ancient news", { createdAt: new Date(Date.now() - 400 * 86_400_000) });
+
+    expect(await postTitles("news time:day")).toEqual(["Fresh news"]);
+    expect(await postTitles("news time:week", { sort: "new" })).toEqual(["Fresh news", "Week old news"]);
+    expect(await postTitles("news time:year", { sort: "new" })).toEqual(["Fresh news", "Week old news"]);
+    expect(await postTitles("news", { sort: "new" })).toHaveLength(3);
+  });
+
+  it("works with operators alone", async () => {
+    const c = await community("alone");
+    const ada = await makeUser({ username: "ada_alone" });
+    await post(c, "First by Ada", { author: ada });
+    await post(c, "Second by someone else");
+
+    expect(await postTitles("by:ada_alone")).toEqual(["First by Ada"]);
+    expect(await postTitles("in:alone", { sort: "new" })).toEqual(["First by Ada", "Second by someone else"]);
+    // Only exclusions or a type: nothing to search for.
+    expect((await run({ q: "-gambit" })).items).toEqual([]);
+    expect((await run({ q: "type:posts" })).items).toEqual([]);
+  });
+
+  it("searches an operator naming nothing as plain text, and never errors on unknown ones", async () => {
+    const c = await community("plain");
+    await post(c, "Notes in missing club");
+    await post(c, "Visit site example");
+
+    const missing = await run({ q: "in:missing notes" });
+    expect(missing.community).toBeNull();
+    expect(missing.operators).toEqual([]);
+    expect(await postTitles("in:missing notes")).toEqual(["Notes in missing club"]);
+    expect(await postTitles("by:nobody_here notes")).toEqual([]);
+    expect(await postTitles("site:example")).toEqual(["Visit site example"]);
+    // Tsquery syntax inside phrases and exclusions is just text.
+    expect(await postTitles('"notes in & | !missing" -gam&bit|')).toEqual(["Notes in missing club"]);
+  });
+
+  it("applies operators to the quick search too", async () => {
+    const c = await community("quick");
+    const ada = await makeUser({ username: "quick_ada" });
+    await post(c, "Quick post by Ada", { author: ada });
+    await post(c, "Quick post by Bob");
+
+    const suggestions = expectOk(await searchSuggestions(parseSearchParams({ q: "quick by:quick_ada" }), { viewerId: null, ip: ip() }));
+    expect(suggestions.posts.map((p) => p.title.map((s) => s.text).join(""))).toEqual(["Quick post by Ada"]);
+    expect(suggestions.communities).toEqual([]);
+  });
+});

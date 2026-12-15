@@ -44,6 +44,8 @@ import { formatCount } from "@/lib/format";
 import { searchHref } from "@/lib/search/url";
 import type { CommentSearchHit, SearchResults, UserSearchHit } from "@/lib/services/search";
 import { cn } from "@/lib/utils";
+import { SearchTips } from "@/components/search/search-tips";
+import { removeSearchToken, type SearchOperator } from "@aresocial/shared/search-syntax";
 import { SEARCH_LIMITS, SEARCH_TYPES, type SearchParams, type SearchSort, type SearchType } from "@aresocial/shared/validations/search";
 
 const TYPE_LABELS: Record<SearchType, { label: string; icon: SegmentedOption<SearchType>["icon"] }> = {
@@ -83,7 +85,11 @@ export function SearchPageClient({
   const [showAuthPrompt, setShowAuthPrompt] = useState(false);
 
   const scope = results?.community?.name ?? params.community ?? null;
-  // A scoped search is about posts (see services/search.ts).
+  const operators = results?.operators ?? [];
+  // in:name in the query: its chip is with the other operators.
+  const scopeFromQuery = operators.some((o) => o.kind === "community");
+  const typeOperator = operators.find((o) => o.kind === "type");
+  // A scoped search is about posts and comments (see services/search.ts).
   const type: SearchType = results?.type ?? (scope ? "posts" : params.type);
   const tooShort = params.q.length > 0 && params.q.length < SEARCH_LIMITS.queryMin;
 
@@ -97,7 +103,14 @@ export function SearchPageClient({
     go({ q });
   }
 
-  const typeOptions: SegmentedOption<SearchType>[] = SEARCH_TYPES.map((t) => ({
+  /** Picking a tab replaces a typed type: operator, which would otherwise win. */
+  function pickType(t: SearchType) {
+    go({ type: t, q: typeOperator ? removeSearchToken(params.q, typeOperator.token) : params.q });
+  }
+
+  const typeOptions: SegmentedOption<SearchType>[] = SEARCH_TYPES.filter(
+    (t) => !scope || t === "posts" || t === "comments"
+  ).map((t) => ({
     value: t,
     ...TYPE_LABELS[t],
     count: results && params.q && !tooShort ? results.counts[t] : undefined,
@@ -150,34 +163,44 @@ export function SearchPageClient({
           )}
         </form>
 
-        {scope && (
-          <div className="flex items-center gap-2">
-            <Chip tone="tint" size="md">
-              in c/{scope}
-              <Link
-                href={searchHref({ ...params, community: undefined, page: 1 })}
-                aria-label={`Search everywhere, not only in c/${scope}`}
-                className="-mr-1 ml-0.5 rounded-full p-0.5 hover:bg-tint-line/40"
-              >
-                <X />
-              </Link>
-            </Chip>
+        {(operators.length > 0 || (scope && !scopeFromQuery)) && (
+          <div className="flex flex-wrap items-center gap-2">
+            {operators.map((op) => (
+              <Chip key={op.token} tone="tint" size="md">
+                {operatorLabel(op)}
+                <Link
+                  href={searchHref({ ...params, q: removeSearchToken(params.q, op.token), page: 1 })}
+                  aria-label={`Remove ${operatorLabel(op)}`}
+                  className="-mr-1 ml-0.5 rounded-full p-0.5 hover:bg-tint-line/40"
+                >
+                  <X />
+                </Link>
+              </Chip>
+            ))}
+            {scope && !scopeFromQuery && (
+              <Chip tone="tint" size="md">
+                in c/{scope}
+                <Link
+                  href={searchHref({ ...params, community: undefined, page: 1 })}
+                  aria-label={`Search everywhere, not only in c/${scope}`}
+                  className="-mr-1 ml-0.5 rounded-full p-0.5 hover:bg-tint-line/40"
+                >
+                  <X />
+                </Link>
+              </Chip>
+            )}
           </div>
         )}
 
         <div className="flex items-center justify-between gap-2">
-          {scope ? (
-            <span className="text-sm font-semibold text-fg-muted">Posts</span>
-          ) : (
-            <SegmentedControl
-              aria-label="What to search"
-              options={typeOptions}
-              value={type}
-              onChange={(t) => go({ type: t })}
-              tone="tint"
-              className="min-w-0"
-            />
-          )}
+          <SegmentedControl
+            aria-label="What to search"
+            options={typeOptions}
+            value={type}
+            onChange={pickType}
+            tone="tint"
+            className="min-w-0"
+          />
 
           {/* Phones: sort in a compact menu. */}
           <DropdownMenu>
@@ -204,14 +227,18 @@ export function SearchPageClient({
           </DropdownMenu>
         </div>
 
-        <SegmentedControl
-          aria-label="Sort results"
-          options={sortOptions}
-          value={params.sort}
-          onChange={(s) => go({ sort: s })}
-          variant="ghost"
-          className="max-sm:hidden"
-        />
+        <div className="flex items-center justify-between gap-2">
+          <SegmentedControl
+            aria-label="Sort results"
+            options={sortOptions}
+            value={params.sort}
+            onChange={(s) => go({ sort: s })}
+            variant="ghost"
+            className="max-sm:hidden"
+          />
+          <span className="sm:hidden" />
+          <SearchTips />
+        </div>
       </div>
 
       <div aria-busy={isPending} className={cn("transition-opacity", isPending && "pointer-events-none opacity-60")}>
@@ -230,7 +257,7 @@ export function SearchPageClient({
             description={`Type at least ${SEARCH_LIMITS.queryMin} characters to search.`}
           />
         ) : !results || results.items.length === 0 ? (
-          <NoResults query={params.q} scope={scope} onEverywhere={() => go({ community: undefined })} />
+          <NoResults query={params.q} scope={scope} onEverywhere={() => go({ community: undefined, q: withoutScope(params.q, operators) })} />
         ) : (
           <>
             <ResultList results={results} isLoggedIn={isLoggedIn} onGuestAction={() => setShowAuthPrompt(true)} />
@@ -330,6 +357,32 @@ function CommentRow({ comment }: { comment: CommentSearchHit }) {
       </ItemMeta>
     </Item>
   );
+}
+
+const TYPE_NAMES: Record<SearchType, string> = { posts: "posts", comments: "comments", communities: "communities", users: "people" };
+
+/** The query without its in: operator, if it has one. */
+function withoutScope(q: string, operators: SearchOperator[]): string {
+  const scopeOp = operators.find((o) => o.kind === "community");
+  return scopeOp ? removeSearchToken(q, scopeOp.token) : q;
+}
+
+/** What an operator chip says. */
+function operatorLabel(op: SearchOperator): string {
+  switch (op.kind) {
+    case "community":
+      return `in c/${op.value}`;
+    case "author":
+      return `by u/${op.value}`;
+    case "phrase":
+      return `“${op.value}”`;
+    case "exclude":
+      return `without “${op.value}”`;
+    case "type":
+      return `only ${TYPE_NAMES[op.value]}`;
+    case "time":
+      return `past ${op.value}`;
+  }
 }
 
 function UserRow({ user }: { user: UserSearchHit }) {
