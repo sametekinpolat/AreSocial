@@ -4,6 +4,7 @@ import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { Plus } from "lucide-react-native";
 import { BRAND, LAYOUT } from "@aresocial/shared/design";
 import { Text } from "@/components/ui";
+import { useUnreadCount } from "@/hooks/use-notifications";
 import { cx } from "@/lib/cx";
 import { useTheme } from "@/theme/theme-provider";
 import { NAV_ITEMS, useCreatePost, type NavItem } from "./nav-items";
@@ -17,6 +18,7 @@ const CREATE_RADIUS = 21;
  * soft tinted pill with a bolder icon.
  */
 export function TabBar({ state, emitter, navigateToTab, insets }: BottomTabBarProps) {
+  const unread = useUnreadCount();
   const items = state.routes
     .map((route, index) => ({
       route,
@@ -41,6 +43,7 @@ export function TabBar({ state, emitter, navigateToTab, insets }: BottomTabBarPr
         key={route.key}
         item={item}
         focused={focused}
+        badge={item.tab === "notifications" ? unread : 0}
         onPress={onPress}
         onLongPress={() => emitter.emit({ type: "tabLongPress", target: route.key })}
       />
@@ -63,11 +66,14 @@ export function TabBar({ state, emitter, navigateToTab, insets }: BottomTabBarPr
 function TabButton({
   item: { icon: Icon, label, short },
   focused,
+  badge,
   onPress,
   onLongPress,
 }: {
   item: NavItem;
   focused: boolean;
+  /** Unread count; a dot on the icon when above 0 (#163). */
+  badge: number;
   onPress: () => void;
   onLongPress: () => void;
 }) {
@@ -75,7 +81,7 @@ function TabButton({
   return (
     <Pressable
       accessibilityRole="tab"
-      accessibilityLabel={label}
+      accessibilityLabel={badge > 0 ? `${label}, ${badge} unread` : label}
       accessibilityState={{ selected: focused }}
       onPress={onPress}
       onLongPress={onLongPress}
@@ -88,6 +94,11 @@ function TabButton({
             style={!focused && pressed ? { transform: [{ scale: 0.9 }] } : undefined}
           >
             <Icon size={22} color={focused ? colors["tint-text"] : colors["fg-muted"]} strokeWidth={focused ? 2.4 : 2} />
+            {badge > 0 && (
+              <View className="absolute right-2.5 top-0.5 min-w-4 items-center rounded-full border-2 border-surface bg-danger px-1">
+                <Text className="font-body-bold text-[9px] leading-3 text-white">{badge > 99 ? "99+" : badge}</Text>
+              </View>
+            )}
           </View>
           <Text
             numberOfLines={1}
