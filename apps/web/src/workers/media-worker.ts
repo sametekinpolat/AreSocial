@@ -20,6 +20,7 @@ import {
   type ProcessMediaJob,
 } from "@/lib/media/queue";
 import { failLinkPreview, fetchLinkPreview } from "@/lib/media/link-preview-fetcher";
+import { pruneUnusedLinkPreviews } from "@/lib/media/link-preview-store";
 import { failMedia, processMedia } from "@/lib/media/processor";
 import {
   archiveEvidence,
@@ -58,6 +59,8 @@ const worker = new Worker(
         return fetchLinkPreview((job.data as LinkPreviewJob).previewId);
       case "cleanup":
         return { removed: await cleanupMedia() };
+      case "link-preview-prune":
+        return { pruned: await pruneUnusedLinkPreviews() };
       case "relocate":
         return { moved: await relocateMedia() };
       case "purge":
@@ -112,6 +115,8 @@ await mediaQueue().upsertJobScheduler("media-expire", { every: 24 * HOUR }, { na
 await mediaQueue().upsertJobScheduler("media-reconcile", { every: 24 * HOUR }, { name: "reconcile" });
 // Deletes "Download your data" ZIPs past their expiry (#157).
 await mediaQueue().upsertJobScheduler("data-export-expire", { every: HOUR }, { name: "data-export-expire" });
+// Deletes link previews no post has used for 30 days, with their images (#104).
+await mediaQueue().upsertJobScheduler("link-preview-prune", { every: 24 * HOUR }, { name: "link-preview-prune" });
 // Final deletion of accounts past their 30-day grace period (#144). An
 // account that fails is retried on the next run.
 await mediaQueue().upsertJobScheduler("account-deletion", { every: 24 * HOUR }, { name: "account-deletion" });

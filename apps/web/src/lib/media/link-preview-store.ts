@@ -1,8 +1,8 @@
-import { LinkPreviewStatus, Prisma } from "@/generated/prisma/client";
+import { LinkPreviewStatus, MediaBucket, Prisma } from "@/generated/prisma/client";
 import type { LinkPreviewState } from "@aresocial/shared/api";
 import { prisma } from "@/lib/prisma";
 import { isMediaConfigured, publicMediaUrl } from "@/lib/media/config";
-import { displayVariant } from "@/lib/media/keys";
+import { displayVariant, variantKeys } from "@/lib/media/keys";
 import { LINK_PREVIEW_IMAGE_RULE } from "@aresocial/shared/validations/media";
 import type { LinkPreview } from "@aresocial/shared/posts";
 
@@ -103,4 +103,46 @@ export async function ensureLinkPreview(url: string): Promise<Row> {
 
 export async function findLinkPreview(id: string): Promise<Row | null> {
   return prisma.linkPreview.findUnique({ where: { id }, select: linkPreviewSelect });
+}
+
+/** How long a preview no live post links to is kept before it is pruned. */
+export const LINK_PREVIEW_UNUSED_MS = 30 * 24 * 60 * 60 * 1000;
+const PRUNE_BATCH = 500;
+
+/**
+ * Deletes previews that no post uses any more (#104), with their images.
+ * A post uses a preview until its author deletes it: posts removed by a
+ * moderator keep theirs for review. A preview is only pruned once it has
+ * also been untouched for LINK_PREVIEW_UNUSED_MS. `updatedAt` stands in for
+ * "last used": a composer or post asking for a preview older than its
+ * 7-day refresh bumps it, so a preview someone is linking to right now is
+ * never older than that. Images go to the MediaDeletion outbox in the same
+ * transaction as the row delete, so `purge` deletes them. Bounded per run.
+ */
+export async function pruneUnusedLinkPreviews(now = new Date()): Promise<number> {
+  const cutoff = new Date(now.getTime() - LINK_PREVIEW_UNUSED_MS);
+  return prisma.$transaction(async (tx) => {
+    // Checked again in the DELETE, so a post that picks the preview up meanwhile keeps it.
+    const deleted = await tx.$queryRaw<{ imageVariants: Prisma.JsonValue }[]>`
+      DELETE FROM "LinkPreview" lp
+      WHERE lp.id IN (
+        SELECT id FROM "LinkPreview" p
+        WHERE p."updatedAt" < ${cutoff}
+          AND NOT EXISTS (SELECT 1 FROM "Post" WHERE "linkPreviewId" = p.id AND NOT "isDeleted")
+        ORDER BY p."updatedAt"
+        LIMIT ${PRUNE_BATCH}
+        FOR UPDATE SKIP LOCKED
+      )
+      AND lp."updatedAt" < ${cutoff}
+      AND NOT EXISTS (SELECT 1 FROM "Post" WHERE "linkPreviewId" = lp.id AND NOT "isDeleted")
+      RETURNING lp."imageVariants"`;
+    const keys = deleted.flatMap((row) => variantKeys(row.imageVariants));
+    if (keys.length) {
+      await tx.mediaDeletion.createMany({
+        data: keys.map((key) => ({ bucket: MediaBucket.MEDIA, key })),
+        skipDuplicates: true,
+      });
+    }
+    return deleted.length;
+  });
 }
