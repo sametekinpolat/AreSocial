@@ -320,3 +320,32 @@ export type BlockedUserItem = {
 
 /** `PUT /api/v1/me/blocks/{userId}`: whether you block them now. */
 export type BlockResponse = { blocked: boolean; message: string };
+
+/** One notification (#62, #163), the same as the web's list. */
+export type AppNotification = {
+  id: string;
+  type: "REPLY" | "MENTION" | "DIRECT_MESSAGE" | "COMMUNITY_INVITE" | "COMMUNITY_EVENT";
+  isRead: boolean;
+  createdAt: string;
+  actorHandle: string | null;
+  /** For "u/"; `null` when the actor has no username (#183). */
+  actorUsername: string | null;
+  postId: string | null;
+  postTitle: string | null;
+  communityName: string | null;
+  commentId: string | null;
+  inviteCommunityName: string | null;
+  inviteId: string | null;
+  inviteStatus: "PENDING" | "ACCEPTED" | "REJECTED" | null;
+  /** Start of the reply or mention text, as Markdown. */
+  excerpt: string | null;
+};
+
+/** `GET /api/v1/me/notifications`: your latest 50, newest first, and how many are unread. */
+export type NotificationsResponse = { items: AppNotification[]; unread: number };
+
+/** `GET /api/v1/me/notifications/unread`: for the Alerts tab's badge. */
+export type UnreadCountResponse = { unread: number };
+
+/** `PUT /api/v1/invites/{id}`: the invite's status after answering. */
+export type InviteResponse = { status: "ACCEPTED" | "REJECTED"; message: string };
