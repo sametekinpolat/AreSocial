@@ -91,6 +91,22 @@ export const sendEmailChangeEmail = async (email: string, token: string) => {
   });
 };
 
+/** Staff verification (#138): sent to the staff address the user entered. */
+export const sendStaffVerificationEmail = async (email: string, token: string, title: string, ttlHours: number) => {
+  const link = `${APP_URL}/verify-staff?token=${token}`;
+  await deliver({
+    to: email,
+    subject: "Confirm your university staff email - AreSocial",
+    link,
+    html: `
+        <h2>Confirm your staff email</h2>
+        <p>Someone asked to show the title <strong>${escapeHtml(title)}</strong> on their AreSocial account, using this university staff address. If that was you, confirm it below.</p>
+        <p><a href="${link}">Confirm and show my title</a></p>
+        <p>The link expires in ${ttlHours} hours. If it wasn't you, ignore this email and nothing will change.</p>
+      `,
+  });
+};
+
 /** Password reset (#36). The token in the link is the only copy; the database keeps its hash. */
 export const sendPasswordResetEmail = async (email: string, token: string, ttlMinutes: number) => {
   const link = `${APP_URL}/reset-password?token=${token}`;

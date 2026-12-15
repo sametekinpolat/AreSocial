@@ -18,6 +18,7 @@
     "./format": "./src/format.ts",
     "./search-syntax": "./src/search-syntax.ts",
     "./comments": "./src/comments.ts",
+    "./badges": "./src/badges.ts",
     "./composer": "./src/composer/index.ts"
   },
   "scripts": {

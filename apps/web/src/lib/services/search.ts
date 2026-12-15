@@ -1,5 +1,7 @@
 import { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
+import { staffBadgeOf, staffBadgeSelect, staffBadgesFor } from "@/lib/queries/badges";
+import type { BadgeDisplay } from "@aresocial/shared/badges";
 import { findPostCards } from "@/lib/queries/post-card";
 import { checkRateLimit, searchRateLimit, searchSuggestRateLimit } from "@/lib/rate-limit";
 import { fail, ok, type ServiceResult } from "@/lib/services/result";
@@ -68,7 +70,7 @@ export type CommentSearchHit = {
   snippet: HighlightSegment[];
   score: number;
   createdAt: string;
-  author: { username: string | null; image: string | null };
+  author: { username: string | null; image: string | null; badge: BadgeDisplay | null };
   post: { id: string; title: string; communityName: string };
   /** The comment inside its thread. */
   href: string;
@@ -94,6 +96,8 @@ export type UserSearchHit = {
   image: string | null;
   karma: number;
   createdAt: string;
+  /** Their university staff title (#138), if any. */
+  badge: BadgeDisplay | null;
 };
 
 export type SearchCounts = Record<SearchType, number>;
@@ -389,6 +393,7 @@ async function commentHits(ctx: Context, ids: string[]): Promise<CommentSearchHi
       snippet: string;
       score: number;
       createdAt: Date;
+      userId: string | null;
       username: string | null;
       image: string | null;
       postId: string;
@@ -402,6 +407,7 @@ async function commentHits(ctx: Context, ids: string[]): Promise<CommentSearchHi
       (cm.upvotes - cm.downvotes)::int AS score,
       cm."createdAt",
       -- An author waiting for deletion (#144) shows as [deleted].
+      CASE WHEN u."deletionScheduledAt" IS NULL THEN u.id END AS "userId",
       CASE WHEN u."deletionScheduledAt" IS NULL THEN u.username END AS username,
       CASE WHEN u."deletionScheduledAt" IS NULL THEN u.image END AS image,
       p.id AS "postId", p.title AS "postTitle", c.name AS "communityName"
@@ -411,12 +417,13 @@ async function commentHits(ctx: Context, ids: string[]): Promise<CommentSearchHi
     JOIN "Community" c ON c.id = p."communityId"
     CROSS JOIN LATERAL (SELECT ${tsQueryOf(ctx)} AS query) s
     WHERE cm.id IN (${Prisma.join(ids.map((id) => Prisma.sql`${id}::uuid`))})`;
+  const badges = await staffBadgesFor(rows.flatMap((r) => (r.userId ? [r.userId] : [])));
   return inOrder(ids, rows).map((r) => ({
     id: r.id,
     snippet: parseHighlight(r.snippet),
     score: r.score,
     createdAt: r.createdAt.toISOString(),
-    author: { username: r.username, image: r.image },
+    author: { username: r.username, image: r.image, badge: (r.userId && badges.get(r.userId)) || null },
     post: { id: r.postId, title: r.postTitle, communityName: r.communityName },
     href: `${postPath(r.communityName, r.postId, r.postTitle)}#comment-${r.id}`,
   }));
@@ -545,7 +552,7 @@ async function findUserIds(ctx: Context, sort: SearchSort, limit: number, offset
 async function userHits(ids: string[]): Promise<UserSearchHit[]> {
   const rows = await prisma.user.findMany({
     where: { id: { in: ids } },
-    select: { id: true, username: true, name: true, image: true, postKarma: true, commentKarma: true, createdAt: true },
+    select: { id: true, username: true, name: true, image: true, postKarma: true, commentKarma: true, createdAt: true, ...staffBadgeSelect },
   });
   return inOrder(ids, rows).map((u) => ({
     id: u.id,
@@ -554,6 +561,7 @@ async function userHits(ids: string[]): Promise<UserSearchHit[]> {
     image: u.image,
     karma: u.postKarma + u.commentKarma,
     createdAt: u.createdAt.toISOString(),
+    badge: staffBadgeOf(u),
   }));
 }
 

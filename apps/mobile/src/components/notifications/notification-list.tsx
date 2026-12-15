@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { Pressable, View } from "react-native";
 import { router } from "expo-router";
-import { AtSign, Bell, BellRing, CalendarDays, Check, CheckCheck, CloudOff, Flag, Mail, MessageCircle, ShieldAlert, UserPlus, type LucideIcon } from "lucide-react-native";
+import { AtSign, BadgeMinus, Bell, BellRing, CalendarDays, Check, CheckCheck, CloudOff, Flag, Mail, MessageCircle, ShieldAlert, UserPlus, type LucideIcon } from "lucide-react-native";
 import type { AppNotification } from "@aresocial/shared/api";
 import { handleLabel } from "@aresocial/shared/format";
 import { REPORT_CATEGORIES, type ReportCategoryKey } from "@aresocial/shared/reports/categories";
@@ -25,6 +25,7 @@ const KINDS: Record<Kind, { icon: LucideIcon; label: string }> = {
   DIRECT_MESSAGE: { icon: Mail, label: "Message" },
   REPORTS: { icon: Flag, label: "Reports" },
   URGENT_REPORT: { icon: ShieldAlert, label: "Urgent report" },
+  BADGE_REVOKED: { icon: BadgeMinus, label: "Badge" },
 };
 
 /** The sentence for a notification, in the web's words. */
@@ -54,6 +55,9 @@ export function notificationText(n: AppNotification) {
       const category = reportCategoryLabel(n.reportCategory);
       return `Urgent report ${where}${category ? `: ${category}` : ""}`;
     }
+    case "BADGE_REVOKED":
+      // #138: badges are managed on the website.
+      return `A global moderator removed ${n.badgeName ? `your ${n.badgeName} badge` : "one of your badges"}${n.note ? `: ${n.note}` : ""}`;
   }
 }
 

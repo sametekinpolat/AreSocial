@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { getProfileBadges } from "@/lib/services/badges";
 import { isUsernameRetired } from "@/lib/services/retired-usernames";
 import type { Prisma } from "@/generated/prisma/client";
 import { displayName } from "@/lib/format";
@@ -96,7 +97,7 @@ function toProfileComment(c: Prisma.CommentGetPayload<{ select: typeof profileCo
  * the web page and `GET /api/v1/users/{username}` share (#163).
  */
 export async function getProfileOverview(user: ProfileUser, viewerId: string | null) {
-  const [viewerHasBlocked, postCount, commentCount, memberships, moderations] = await Promise.all([
+  const [viewerHasBlocked, postCount, commentCount, memberships, moderations, badges] = await Promise.all([
     hasBlocked(viewerId, user.id),
     prisma.post.count({ where: { userId: user.id, ...visiblePostWhere } }),
     prisma.comment.count({ where: visibleCommentsOf(user.id) }),
@@ -113,6 +114,7 @@ export async function getProfileOverview(user: ProfileUser, viewerId: string | n
       where: { userId: user.id, community: { isUserProfile: false } },
       select: { community: { select: { name: true, ownerId: true } } },
     }),
+    getProfileBadges(user.id),
   ]);
 
   // Which of these communities the viewer is in, for the Join buttons.
@@ -151,6 +153,8 @@ export async function getProfileOverview(user: ProfileUser, viewerId: string | n
       name: m.community.name,
       role: m.community.ownerId === user.id ? ("owner" as const) : ("moderator" as const),
     })),
+    /** Staff title, global moderator and team badges, in display order (#138). */
+    badges,
   };
 }
 
@@ -206,7 +210,7 @@ export async function getProfileForApi(
   const found = await visibleProfileUser(username, viewerId);
   if (!found.ok) return found;
   const user = found.data;
-  const { user: u, isOwnProfile, viewerHasBlocked, viewerJoinedIds, stats, communities, moderates } =
+  const { user: u, isOwnProfile, viewerHasBlocked, viewerJoinedIds, stats, communities, moderates, badges } =
     await getProfileOverview(user, viewerId);
   const joined = new Set(viewerJoinedIds);
   return ok("Profile loaded.", {
@@ -225,6 +229,7 @@ export async function getProfileForApi(
     stats,
     communities: communities.map((c) => ({ ...c, viewerIsMember: joined.has(c.id) })),
     moderates,
+    badges,
   });
 }
 

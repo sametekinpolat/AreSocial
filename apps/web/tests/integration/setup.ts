@@ -13,6 +13,7 @@ vi.mock("@/lib/mail", () => ({
   sendAccountDeletionCancelledEmail: vi.fn(async () => {}),
   sendAccountDeletedEmail: vi.fn(async () => {}),
   sendSignInMethodEmail: vi.fn(async () => {}),
+  sendStaffVerificationEmail: vi.fn(async () => {}),
 }));
 
 let tables: string | null = null;

@@ -46,6 +46,8 @@ const base: AppNotification = {
   reportCount: null,
   reportCategory: null,
   siteWide: false,
+  badgeName: null,
+  note: null,
 };
 const invite: AppNotification = {
   ...base,

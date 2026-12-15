@@ -83,7 +83,7 @@ describe("content kept (author shown as [deleted])", () => {
     const comments = expectOk(await search(parseSearchParams({ q: "zebracrossing", type: "comments" }), viewer(reader)));
     if (comments.type !== "comments") throw new Error(comments.type);
     expect(comments.items).toHaveLength(1);
-    expect(comments.items[0].author).toEqual({ username: null, image: null });
+    expect(comments.items[0].author).toEqual({ username: null, image: null, badge: null });
 
     // "by:" no longer finds them: it would list a [deleted] account's content.
     const byAuthor = expectOk(await search(parseSearchParams({ q: `by:${before.username}` }), viewer(reader)));

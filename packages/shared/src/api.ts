@@ -1,4 +1,5 @@
 import type { ServiceErrorCode } from "./result";
+import type { BadgeDisplay } from "./badges";
 import type { LinkPreview } from "./posts";
 
 /**
@@ -95,7 +96,7 @@ export type DeletionScheduledResponse = { scheduledAt: string; message: string }
 export type CommunityRule = { id: string; title: string; description: string | null; displayOrder: number };
 
 /** `username` is `null` for accounts without one: then `handle` is a display name, not a link. */
-export type CommunityModerator = { userId: string; handle: string; username: string | null; image: string | null };
+export type CommunityModerator = { userId: string; handle: string; username: string | null; image: string | null; badge?: BadgeDisplay | null };
 
 export type CommunityEvent = {
   id: string;
@@ -286,6 +287,8 @@ export type UserProfileResponse = {
   stats: { posts: number; comments: number; communities: number };
   communities: ProfileCommunity[];
   moderates: { name: string; role: "owner" | "moderator" }[];
+  /** Staff title, global moderator and team badges, in display order (#138). */
+  badges: BadgeDisplay[];
 };
 
 /** `PATCH /api/v1/me/profile`: your profile after the change. */
@@ -325,7 +328,15 @@ export type BlockResponse = { blocked: boolean; message: string };
 export type AppNotification = {
   id: string;
   /** REPORTS and URGENT_REPORT go to moderators only (#146). */
-  type: "REPLY" | "MENTION" | "DIRECT_MESSAGE" | "COMMUNITY_INVITE" | "COMMUNITY_EVENT" | "REPORTS" | "URGENT_REPORT";
+  type:
+    | "REPLY"
+    | "MENTION"
+    | "DIRECT_MESSAGE"
+    | "COMMUNITY_INVITE"
+    | "COMMUNITY_EVENT"
+    | "REPORTS"
+    | "URGENT_REPORT"
+    | "BADGE_REVOKED";
   isRead: boolean;
   createdAt: string;
   actorHandle: string | null;
@@ -346,6 +357,9 @@ export type AppNotification = {
   reportCategory: string | null;
   /** REPORTS / URGENT_REPORT: the global moderators' site-wide queue rather than `communityName`'s. */
   siteWide: boolean;
+  /** BADGE_REVOKED (#138): the badge's name (null once it's deleted) and the moderator's reason. */
+  badgeName: string | null;
+  note: string | null;
 };
 
 /** `GET /api/v1/me/notifications`: your latest 50, newest first, and how many are unread. */

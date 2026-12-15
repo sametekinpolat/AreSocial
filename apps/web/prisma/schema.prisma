@@ -76,6 +76,8 @@ enum NotificationType {
   REPORTS
   /// One urgent report (#146): threats, self-harm, sexual content without consent.
   URGENT_REPORT
+  /// A global moderator removed one of your badges (#138), with their reason.
+  BADGE_REVOKED
 }
 
 enum PostStatus {
@@ -110,6 +112,12 @@ enum ModActionType {
   GLOBAL_MODERATOR_STEP_DOWN
   RESOLVE_REPORT
   DISMISS_REPORT
+  /// Badges (#138), logged with communityId null.
+  CREATE_BADGE
+  UPDATE_BADGE
+  DELETE_BADGE
+  ASSIGN_BADGE
+  REVOKE_BADGE
 }
 
 enum CommunityStatus {
@@ -201,6 +209,8 @@ model User {
   blocksInitiated  UserBlock[]     @relation("Blocker")
   blocksReceived   UserBlock[]     @relation("Blocked")
   messagesSent     DirectMessage[] @relation("MessageSender")
+  badges           UserBadge[]     @relation("BadgeHolder")
+  badgesGranted    UserBadge[]     @relation("BadgeGranter")
   messagesReceived DirectMessage[] @relation("MessageReceiver")
   notifications    Notification[]  @relation("UserNotification")
   triggeredNotifs  Notification[]  @relation("NotificationActor")
@@ -720,6 +730,9 @@ model Notification {
   communityId String?          @db.Uuid
   /// URGENT_REPORT: the report itself.
   reportId    String?          @db.Uuid
+  /// BADGE_REVOKED: the badge, while it exists, and the moderator's reason.
+  badgeId     String?          @db.Uuid
+  note        String?
   isRead      Boolean          @default(false)
   createdAt   DateTime         @default(now())
 
@@ -730,6 +743,7 @@ model Notification {
   invite    CommunityInvite? @relation(fields: [inviteId], references: [id], onDelete: Cascade)
   community Community?       @relation(fields: [communityId], references: [id], onDelete: Cascade)
   report    Report?          @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  badge     Badge?           @relation(fields: [badgeId], references: [id], onDelete: SetNull)
 
   // Unread badge on every page and the notifications list.
   @@index([userId, isRead, createdAt(sort: Desc)])
@@ -1042,4 +1056,72 @@ model MobileSession {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, revokedAt])
+}
+
+// BADGES (#138)
+
+/// Display only: a badge never changes what someone can do.
+enum BadgeCategory {
+  /// Academic and administrative titles. A user holds at most one.
+  UNIVERSITY_STAFF
+  /// AreSocial roles such as "AreSocial Team". Not tied to moderation.
+  PLATFORM_TEAM
+}
+
+enum BadgeSource {
+  SELF_VERIFIED
+  MANUAL
+}
+
+/// A badge definition, managed by global moderators from /moderation/badges.
+/// The global moderator badge is derived from GlobalModerator, never stored.
+model Badge {
+  id          String        @id @default(uuid()) @db.Uuid
+  slug        String        @unique
+  name        String
+  description String
+  /// One of BADGE_ICONS (@aresocial/shared/badges).
+  icon        String
+  /// One of BADGE_COLORS: a palette tone, not a hex value.
+  color       String
+  category    BadgeCategory
+  /// Seeded badges: can be edited and retired, never deleted.
+  isSystem    Boolean       @default(false)
+  /// Retired badges can't be assigned or chosen; holders keep them.
+  active      Boolean       @default(true)
+  sortOrder   Int           @default(0)
+  createdAt   DateTime      @default(now())
+
+  holders       UserBadge[]
+  notifications Notification[]
+
+  @@index([category, sortOrder])
+}
+
+model UserBadge {
+  id            String      @id @default(uuid()) @db.Uuid
+  userId        String      @db.Uuid
+  badgeId       String      @db.Uuid
+  source        BadgeSource
+  /// Null when self-verified.
+  grantedById   String?     @db.Uuid
+  /// The staff address used to self-verify. One account per address; only
+  /// global moderators see it.
+  verifiedEmail String?     @unique
+  grantedAt     DateTime    @default(now())
+
+  user      User  @relation("BadgeHolder", fields: [userId], references: [id], onDelete: Cascade)
+  badge     Badge @relation(fields: [badgeId], references: [id], onDelete: Restrict)
+  grantedBy User? @relation("BadgeGranter", fields: [grantedById], references: [id], onDelete: SetNull)
+
+  @@unique([userId, badgeId])
+  @@index([badgeId])
+}
+
+/// Staff addresses whose badge a global moderator revoked: they can't be
+/// used for self-service verification again (#138).
+model RevokedStaffEmail {
+  email       String   @id
+  revokedAt   DateTime @default(now())
+  revokedById String?  @db.Uuid
 }
