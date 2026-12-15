@@ -7,7 +7,7 @@ import {
   editComment,
   getPostComments,
   toggleSaveComment,
-  voteComment,
+  setCommentVote,
 } from "@/lib/services/comments";
 import { COMMENT_LIMITS } from "@aresocial/shared/validations/post";
 import { expectFail, expectOk, join, makeComment, makeCommunity, makePost, makeUser } from "./factories";
@@ -128,17 +128,17 @@ describe("editComment / deleteComment", () => {
   });
 });
 
-describe("voteComment", () => {
+describe("setCommentVote (web and API, #201)", () => {
   it("moves the author's comment karma, but not for self-votes", async () => {
     const { author, commenter, post } = await setup();
     const comment = await makeComment(commenter, post);
     const karma = async () => (await prisma.user.findUniqueOrThrow({ where: { id: commenter.id } })).commentKarma;
 
-    expectOk(await voteComment(author.id, comment.id, 1));
+    expectOk(await setCommentVote(author.id, comment.id, 1));
     expect(await karma()).toBe(1);
-    expectOk(await voteComment(author.id, comment.id, -1));
+    expectOk(await setCommentVote(author.id, comment.id, -1));
     expect(await karma()).toBe(-1);
-    expectOk(await voteComment(commenter.id, comment.id, 1)); // toggles the self-vote off
+    expectOk(await setCommentVote(commenter.id, comment.id, 0)); // clears the self-vote
     expect(await karma()).toBe(-1);
 
     expect(await prisma.comment.findUniqueOrThrow({ where: { id: comment.id } })).toMatchObject({
