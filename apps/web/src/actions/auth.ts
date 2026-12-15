@@ -17,6 +17,8 @@ import { requestPasswordReset, resetPassword } from "@/lib/services/password-res
 import type { ServiceResult } from "@/lib/services/result";
 import { checkUsername } from "@/lib/services/users";
 import { getRequestIp } from "@/lib/request-ip";
+import { cookies } from "next/headers";
+import { newSignupProof, SIGNUP_PROOF_COOKIE, signupProofCookie } from "@/lib/services/signup-proof";
 
 const getIp = getRequestIp;
 
@@ -111,7 +113,13 @@ export async function resendVerificationEmailAction(email: string) {
 }
 
 export async function registerAction(formData: FormData) {
-  return toVerificationForm(await registerUser(Object.fromEntries(formData.entries()), await getIp()));
+  // Lets this browser continue straight in from the emailed link (#155).
+  // Set on every successful answer, so it doesn't reveal whether the email
+  // already had an account.
+  const signupProof = newSignupProof();
+  const result = await registerUser(Object.fromEntries(formData.entries()), await getIp(), { signupProof });
+  if (result.ok) (await cookies()).set(SIGNUP_PROOF_COOKIE, signupProof, signupProofCookie());
+  return toVerificationForm(result);
 }
 
 export async function completeOnboardingAction(formData: FormData) {
