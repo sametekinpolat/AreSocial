@@ -1,7 +1,8 @@
 import { prisma } from "@/lib/prisma";
 import { displayName } from "@/lib/format";
 import type { Prisma } from "@/generated/prisma/client";
-import { findPostCards, visiblePostWhere } from "@/lib/queries/post-card";
+import { findPostCards, visibleCommentWhere, visiblePostWhere } from "@/lib/queries/post-card";
+import { DELETED_AUTHOR, authorState, authorStateSelect } from "@/lib/queries/account-visibility";
 import { noBlockWith } from "@/lib/services/blocks";
 import { fail, guard, ok, type ServiceResult } from "@/lib/services/result";
 import { decodeCursor, encodeCursor, type Cursor } from "@/lib/pagination";
@@ -24,7 +25,7 @@ const visiblePostFor = (userId: string) =>
 
 /** A comment the viewer may see: not deleted or removed, on a post they may see. */
 const visibleCommentFor = (userId: string) =>
-  ({ isDeleted: false, user: noBlockWith(userId), post: visiblePostFor(userId) }) satisfies Prisma.CommentWhereInput;
+  ({ ...visibleCommentWhere, user: noBlockWith(userId), post: visiblePostFor(userId) }) satisfies Prisma.CommentWhereInput;
 
 // ─── Writes ───────────────────────────────────────────────────────────────────
 
@@ -116,7 +117,7 @@ export async function getSavedCommentsPage(
           upvotes: true,
           downvotes: true,
           createdAt: true,
-          user: { select: { username: true, name: true } },
+          user: { select: { username: true, name: true, ...authorStateSelect } },
           post: { select: { id: true, title: true, community: { select: { name: true } } } },
         },
       },
@@ -131,8 +132,8 @@ export async function getSavedCommentsPage(
       postId: c.post.id,
       postTitle: c.post.title,
       communityName: c.post.community.name,
-      authorHandle: displayName(c.user, "anonymous"),
-      authorUsername: c.user.username,
+      authorHandle: authorState(c.user) === "listed" ? displayName(c.user, "anonymous") : DELETED_AUTHOR,
+      authorUsername: authorState(c.user) === "listed" ? c.user.username : null,
     })
   );
   return ok("Saved comments loaded.", { items, nextCursor: nextCursorOf(rows, scope, (r) => r.commentId) });

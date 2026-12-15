@@ -66,6 +66,13 @@ describe("post options on someone else's post", () => {
     expect(router.push).toHaveBeenCalledWith({ pathname: "/report", params: { kind: "post", id: "p1", subject: "this post" } });
   });
 
+  it("offer no Block for an account being deleted (#144)", async () => {
+    await wrap(<PostOptions post={{ ...post, authorId: "", authorHandle: "[deleted]", authorUsername: null }} />);
+    await fireEvent.press(button("Post options"));
+    expect(button("Report post")).toBeOnTheScreen();
+    expect(screen.queryByRole("button", { name: /^Block/ })).toBeNull();
+  });
+
   it("block the author after asking, and leave the post page", async () => {
     const onDeleted = jest.fn();
     await wrap(<PostOptions post={post} onDeleted={onDeleted} />);
