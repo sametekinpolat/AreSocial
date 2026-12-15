@@ -1,0 +1,157 @@
+# AreSocial staging stack (#249). Lives in /opt/aresocial on the server next
+# to its .env (see .env.staging.example and docs/deployment.md). Deploys run
+# deploy.sh, which sets IMAGE_TAG; don't run `docker compose pull` for the
+# whole stack by hand, it would also update the databases' images.
+#
+# Nothing here publishes a port on the host. Traffic arrives through the
+# Cloudflare Tunnel (cloudflared), which reaches web:3000 and seaweedfs:8333
+# on this project's own network.
+
+name: aresocial
+
+x-common: &common
+  restart: unless-stopped
+  labels:
+    # The server's Watchtower must never update these: updates come only
+    # through the deploy pipeline.
+    com.centurylinklabs.watchtower.enable: "false"
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "5" }
+
+x-app: &app
+  <<: *common
+  env_file: .env
+  environment:
+    DEPLOY_ENV: staging
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+
+services:
+  web:
+    <<: *app
+    image: ${IMAGE_REPO}/aresocial-web:${IMAGE_TAG:?set by deploy.sh}
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /app/apps/web/.next/cache:uid=1000,gid=1000
+    mem_limit: 1g
+    cpus: 2
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
+  worker:
+    <<: *app
+    image: ${IMAGE_REPO}/aresocial-worker:${IMAGE_TAG:?set by deploy.sh}
+    read_only: true
+    tmpfs: [/tmp]
+    mem_limit: 1536m
+    cpus: 2
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
+  # One-off jobs, never started by `up`: migrations + bucket setup (default
+  # command), or the demo seed (`run --rm jobs node --import tsx prisma/seed-demo.ts`).
+  jobs:
+    <<: *app
+    restart: "no"
+    profiles: [jobs]
+    image: ${IMAGE_REPO}/aresocial-worker:${IMAGE_TAG:?set by deploy.sh}
+    command: ["sh", "-c", "./node_modules/.bin/prisma migrate deploy && node --import tsx scripts/media-setup.ts"]
+    mem_limit: 1g
+    depends_on:
+      postgres: { condition: service_healthy }
+      seaweedfs: { condition: service_started }
+
+  postgres:
+    <<: *common
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-aresocial}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-aresocial}
+    volumes: [postgres:/var/lib/postgresql/data]
+    mem_limit: 1g
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  redis:
+    <<: *common
+    image: redis:7-alpine
+    # BullMQ needs noeviction; appendonly keeps queued jobs across restarts.
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "256mb", "--maxmemory-policy", "noeviction"]
+    volumes: [redis:/data]
+    mem_limit: 384m
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # S3-compatible storage, the same as in development. The app's key may do
+  # everything; anonymous visitors may only read the public media bucket.
+  seaweedfs:
+    <<: *common
+    image: ${SEAWEEDFS_IMAGE:-chrislusf/seaweedfs:latest}
+    environment:
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:?set in .env}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:?set in .env}
+      S3_MEDIA_BUCKET: ${S3_MEDIA_BUCKET:?set in .env}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        cat > /tmp/s3.json <<JSON
+        {"identities": [
+          {"name": "app", "credentials": [{"accessKey": "$$S3_ACCESS_KEY_ID", "secretKey": "$$S3_SECRET_ACCESS_KEY"}],
+           "actions": ["Admin", "Read", "List", "Tagging", "Write"]},
+          {"name": "anonymous", "actions": ["Read:$$S3_MEDIA_BUCKET"]}
+        ]}
+        JSON
+        exec weed server -dir=/data -s3 -s3.port=8333 -s3.config=/tmp/s3.json -volume.max=0 -master.volumeSizeLimitMB=1024
+    volumes: [seaweedfs:/data]
+    mem_limit: 768m
+
+  clamav:
+    <<: *common
+    image: clamav/clamav:stable
+    # Signatures update by themselves (freshclam runs inside the container).
+    volumes: [clamav:/var/lib/clamav]
+    mem_limit: 2g
+
+  cloudflared:
+    <<: *common
+    image: cloudflare/cloudflared:latest
+    command: ["tunnel", "--no-autoupdate", "run"]
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:?set in .env}
+    mem_limit: 256m
+
+  # Nightly pg_dump, kept 7 days in ./backups, copied off the server when
+  # backup.env configures an rclone remote (see docs/deployment.md).
+  backup:
+    <<: *common
+    build: ./backup
+    image: aresocial-backup:local
+    environment:
+      PGHOST: postgres
+      PGUSER: ${POSTGRES_USER:-aresocial}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?set in .env}
+      PGDATABASE: ${POSTGRES_DB:-aresocial}
+    env_file:
+      - path: backup.env
+        required: false
+    volumes: [./backups:/backups]
+    mem_limit: 256m
+    depends_on:
+      postgres: { condition: service_healthy }
+
+volumes:
+  postgres:
+  redis:
+  seaweedfs:
+  clamav:

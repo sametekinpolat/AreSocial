@@ -7,6 +7,7 @@ import { ChooseUsernameSchema, OnboardingSchema, RegisterSchema, SetPasswordSche
 import { fail, invalid, isUniqueViolation, ok, type ServiceResult } from "@/lib/services/result";
 import { checkRateLimit, emailRateLimit, registerRateLimit } from "@/lib/rate-limit";
 import { passwordStrengthError } from "@aresocial/shared/password-strength";
+import { BETA_CLOSED_MESSAGE, isBetaAllowed } from "@/lib/beta-access";
 import { hasSignupProof, storeSignupProof } from "@/lib/services/signup-proof";
 
 /**
@@ -89,6 +90,7 @@ export async function registerUser(
   const validated = RegisterSchema.safeParse(input);
   if (!validated.success) return invalid(validated.error, "Check the details you entered.", "Validation failed: ");
   const { email, username, password } = validated.data;
+  if (!isBetaAllowed(email)) return fail("FORBIDDEN", BETA_CLOSED_MESSAGE);
   const weak = passwordStrengthError(password, [username, email]);
   if (weak) return fail("INVALID", weak);
 

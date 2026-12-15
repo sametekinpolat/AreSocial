@@ -1,0 +1,309 @@
+# Deployment
+
+How AreSocial reaches a server (#249, part of #32). Today there is one
+environment: **staging**, a closed beta at `https://aresocial.sametekinpolat.com`.
+Production comes later (#32) and will use the same setup with its own
+server, secrets and approval step.
+
+## Overview
+
+| What | How |
+| --- | --- |
+| Web server, media worker | Docker images built by GitHub Actions, stored in GHCR |
+| Database, queue, storage | Postgres 17, Redis 7 and SeaweedFS (S3) in the same Compose project |
+| Antivirus | ClamAV (`clamd`), signatures update themselves |
+| HTTPS and domains | Cloudflare Tunnel: no open ports, the server's IP stays hidden |
+| Backups | Nightly `pg_dump`, 7 days on the server, optional copy off it |
+| Android app | Built by hand on a developer machine (`build-apk.bat`), shared privately |
+
+```
+GitHub: merge to main → CI Pipeline → Deploy staging
+  build: images aresocial-web and aresocial-worker → ghcr.io
+  deploy (over SSH): deploy.sh <commit>
+    pull → migrate → start web + worker → health check → (rollback on failure)
+
+Visitor → Cloudflare → tunnel → cloudflared ─┬─ web:3000              aresocial.sametekinpolat.com
+                                             └─ seaweedfs:8333        aresocial-media.sametekinpolat.com
+```
+
+Everything lives in `/opt/aresocial` on the server: the files from `deploy/`
+(copied there by every deploy), the `.env` with the secrets, and `backups/`.
+The stack is its own Compose project (`aresocial`) with its own network, and
+it publishes no port on the host, so it doesn't clash with other containers
+on the same server.
+
+## Versions
+
+- **Version** (`0.4.0`): set by hand in the root `package.json`, the only
+  place for web and mobile. Run `scripts\bump-version.bat patch|minor|major`
+  and commit. It stays `0.x` until 1.0 is decided; `major` asks first.
+- **Build number** (`812`): the number of commits, counted on `main`. It only
+  goes up, needs no bumping, and becomes the Android `versionCode`.
+
+Web (under Settings), the app (account menu) and `GET /api/health` all show
+`0.4.0 (812 · abc1234)`, so a screenshot tells you exactly which commit
+someone was using. Images are tagged with the full commit SHA and with
+`<version>-<build>`.
+
+## How a deploy works
+
+1. A pull request is merged into `main`.
+2. **CI Pipeline** runs on that commit. When it passes, **Deploy staging**
+   starts (`.github/workflows/deploy.yaml`). A failed CI never deploys.
+3. **build**: both images are built and pushed, tagged with the commit SHA.
+4. **deploy** (GitHub Environment `staging`): copies `deploy/` to the server
+   and runs `deploy.sh <sha>`, which
+   - pulls the new images;
+   - starts Postgres, Redis and SeaweedFS if they aren't running;
+   - runs `prisma migrate deploy` and the bucket setup as a one-off job.
+     **If that fails, the deploy stops** and the running version keeps serving;
+   - starts the new web and worker containers;
+   - checks `/api/health` (database and Redis) and `/api/health/media`
+     (queue, workers, storage) from inside the network for up to 2 minutes.
+     **If that fails, the previous version is started again** and the deploy
+     is marked failed;
+   - removes app images older than the previous version.
+5. The workflow checks that `https://aresocial.sametekinpolat.com/api/health`
+   reports the new commit.
+
+Pull requests that change `deploy/` or the workflow build the images
+without pushing them, to catch a broken Dockerfile before it reaches `main`.
+
+**Migrations and rollbacks.** A rollback puts the old code back but not the
+old schema. Keep migrations compatible with the version before: add columns
+and tables first, and remove old ones in a later release.
+
+### Roll back
+
+Actions → **Deploy staging** → **Run workflow**, with **tag** set to the
+commit SHA to go back to (it must have been deployed before, so its images
+exist). The previous tag is also in `/opt/aresocial/.previous-tag`, and
+`./deploy.sh <sha>` on the server does the same.
+
+### Add the demo content
+
+Run the workflow by hand with **Add the demo content** ticked. It creates
+three communities with a few posts, written by demo accounts that can't sign
+in. Running it again changes nothing.
+
+### Logs and status
+
+```sh
+cd /opt/aresocial
+export IMAGE_TAG=$(cat .deployed-tag)
+docker compose ps
+docker compose logs -f --tail=100 web worker
+```
+
+## Secrets and settings
+
+| Where | What |
+| --- | --- |
+| `/opt/aresocial/.env` on the server (`chmod 600`) | Every app secret: database password, `AUTH_SECRET`, SMTP, S3 keys, tunnel token… Template: `deploy/.env.staging.example` |
+| GitHub → Settings → Environments → `staging` → secrets | `STAGING_SSH_HOST`, `STAGING_SSH_PORT` (optional), `STAGING_SSH_USER`, `STAGING_SSH_KEY`, `STAGING_SSH_KNOWN_HOSTS` |
+| GitHub → Settings → Secrets and variables → Actions → **Variables** | `STAGING_APP_URL`, `STAGING_MEDIA_BASE_URL`, `STAGING_S3_PUBLIC_ENDPOINT` (public; built into the web image) |
+
+The repository is public, and so are its Actions logs: hosts, users and keys
+are secrets so they are masked, and nothing secret goes into an image.
+
+The web server and worker run with `DEPLOY_ENV=staging` and **refuse to
+start when a required setting is missing**; the error lists them
+(`apps/web/src/lib/deploy-env.ts`).
+
+**Add or change a secret:** edit `/opt/aresocial/.env` on the server, then
+restart what reads it:
+
+```sh
+cd /opt/aresocial && export IMAGE_TAG=$(cat .deployed-tag)
+docker compose up -d --force-recreate web worker
+```
+
+A new *required* variable also goes into `deploy-env.ts`,
+`deploy/.env.staging.example` and `apps/web/.env.example`.
+
+**Public URLs** (`NEXT_PUBLIC_APP_URL`, `MEDIA_PUBLIC_BASE_URL`,
+`S3_PUBLIC_ENDPOINT`) are also fixed when the web image is built (the
+Content-Security-Policy and page metadata), which is why they are GitHub
+variables too. Change both places, then redeploy.
+
+## Closed beta
+
+- **Sign-up allowlist**: `BETA_ALLOWED_EMAILS` (addresses and `@domains`).
+  Email sign-up (web and app) and a first GitHub sign-in are refused for
+  anyone else. Existing accounts are not affected. Empty means open.
+- **Not indexed**: `SITE_NOINDEX=1` sends `X-Robots-Tag: noindex, nofollow`.
+- **APKs are never published** on GitHub: share them privately (below).
+
+## Changing the domain
+
+Every hostname comes from configuration:
+
+1. Cloudflare: add the new hostnames to the tunnel (Public Hostnames).
+2. `/opt/aresocial/.env`: `NEXT_PUBLIC_APP_URL`, `AUTH_URL`, `APP_ORIGIN`,
+   `S3_PUBLIC_ENDPOINT`, `MEDIA_PUBLIC_BASE_URL`.
+3. GitHub variables `STAGING_*` (same values), then run the deploy workflow.
+4. The GitHub OAuth app: homepage and callback URL.
+5. Brevo: verify the new sender domain if the from address changes.
+6. `apps/mobile/.env.staging`, then build a new APK. Old APKs keep calling
+   the old address, so keep it working until testers have updated.
+
+Cloudflare's free certificate covers one level below the domain
+(`*.example.com`), so use names like `app-media.example.com`, not
+`media.app.example.com`.
+
+## Server setup (once)
+
+Needs Docker Engine with the Compose plugin (v2.24 or newer).
+
+### 1. A deploy user
+
+```sh
+sudo adduser --disabled-password --gecos "" deploy
+sudo usermod -aG docker deploy
+sudo mkdir -p /opt/aresocial/backups && sudo chown -R deploy:deploy /opt/aresocial
+```
+
+On your own machine, make a key used only for deploys and allow it:
+
+```sh
+ssh-keygen -t ed25519 -f aresocial_deploy -C "github-actions-deploy" -N ""
+# Put aresocial_deploy.pub into /home/deploy/.ssh/authorized_keys on the server.
+ssh-keyscan -p 22 <server> > known_hosts   # → STAGING_SSH_KNOWN_HOSTS
+```
+
+Store `aresocial_deploy` (the private key) as `STAGING_SSH_KEY`, then delete
+it from your machine.
+
+### 2. Cloudflare Tunnel
+
+Cloudflare dashboard → Zero Trust → Networks → Tunnels → **Create a tunnel**
+(type *Cloudflared*), name it `aresocial-staging`, and copy its token into
+`CLOUDFLARE_TUNNEL_TOKEN`. Skip the install step; the stack runs
+`cloudflared` itself. Add two **Public Hostnames**:
+
+| Hostname | Service |
+| --- | --- |
+| `aresocial.sametekinpolat.com` | `http://web:3000` |
+| `aresocial-media.sametekinpolat.com` | `http://seaweedfs:8333` |
+
+Cloudflare creates the DNS records. Under the zone's **Speed / Caching**
+nothing needs changing; media files get Cloudflare's caching for free.
+
+Limits of the free plan: **request bodies over 100 MB are refused**, so
+uploads are capped below that (videos at 90 MB; larger ones would need
+multipart uploads). When a post is removed, a cached copy of its media can
+stay at Cloudflare until the cache expires (purging is #102).
+
+### 3. Email (Brevo)
+
+Brevo free plan: 300 emails a day.
+
+1. Brevo → Senders, Domains → add `sametekinpolat.com` and add the DKIM/DMARC
+   records it shows in Cloudflare DNS (DNS only, not proxied).
+2. Brevo → SMTP & API → SMTP: copy the login into `SMTP_USER` and create an
+   SMTP key for `SMTP_PASSWORD`.
+3. `SMTP_FROM_EMAIL` must use the verified domain.
+
+### 4. GitHub sign-in
+
+GitHub → Settings → Developer settings → OAuth Apps → new app with homepage
+`https://aresocial.sametekinpolat.com` and callback
+`https://aresocial.sametekinpolat.com/api/auth/callback/github`. Put its ID
+and secret into `AUTH_GITHUB_ID` and `AUTH_GITHUB_SECRET`. Use a separate app
+from the one for local development.
+
+### 5. The `.env`
+
+Copy `deploy/.env.staging.example` to `/opt/aresocial/.env` (the first
+deploy also copies it there as `.env.staging.example`), fill in every value,
+and `chmod 600 .env`.
+
+### 6. GitHub
+
+- Environment `staging` with the five `STAGING_SSH_*` secrets. Optionally
+  limit it to the `main` branch (Deployment branches).
+- The three `STAGING_*` variables.
+- Merge to `main`, or run **Deploy staging** by hand. The first deploy
+  creates the database, runs every migration and creates the buckets.
+  Then run it once more with **Add the demo content**, and create the
+  admin account with `docker compose run --rm jobs ./node_modules/.bin/tsx prisma/seed.ts`
+  (it prints a one-time password).
+
+## Backups
+
+The `backup` container dumps the database every night at 03:00 (server
+time) to `/opt/aresocial/backups/aresocial-<date>.dump` and keeps 7 days.
+
+**Off the server:** create `/opt/aresocial/backup.env` from
+`deploy/backup.env.example`. Any rclone remote works; Cloudflare R2 (10 GB
+free) fits since the domain is already there. Each backup is then copied
+there too.
+
+- Backup now (e.g. before a risky migration): `./scripts/backup-now.sh`
+- Restore: `./scripts/restore.sh backups/<file>.dump`. It stops web and
+  worker, replaces the whole database and starts them again.
+
+**Test a restore** without touching staging, into a throwaway database:
+
+```sh
+cd /opt/aresocial && export IMAGE_TAG=$(cat .deployed-tag)
+docker compose exec -T postgres createdb -U aresocial restore_test
+docker compose exec -T postgres pg_restore --no-owner -U aresocial -d restore_test < backups/<file>.dump
+docker compose exec -T postgres psql -U aresocial -d restore_test -c 'SELECT count(*) FROM "User";'
+docker compose exec -T postgres dropdb -U aresocial restore_test
+```
+
+## Android builds
+
+APKs are built by hand on a Windows machine and shared privately (closed
+beta: never as a GitHub release). There is no EAS and no over-the-air
+update, so every app change means a new APK.
+
+### One-time setup
+
+1. Android Studio (for the SDK and its Java), and the repository's
+   dependencies (`pnpm install`).
+2. Create the **upload key**. Keep the file and both passwords in your
+   password manager: if they are lost, testers must uninstall the app
+   before they can install a newer build.
+
+   ```powershell
+   keytool -genkeypair -v -storetype PKCS12 -keystore $HOME\.android\aresocial-upload.jks -alias aresocial -keyalg RSA -keysize 2048 -validity 10000
+   ```
+
+   (`keytool` is in Android Studio's `jbr\bin` folder.)
+3. Add to `%USERPROFILE%\.gradle\gradle.properties` (outside the repository):
+
+   ```properties
+   ARESOCIAL_UPLOAD_STORE_FILE=C:/Users/<you>/.android/aresocial-upload.jks
+   ARESOCIAL_UPLOAD_STORE_PASSWORD=...
+   ARESOCIAL_UPLOAD_KEY_ALIAS=aresocial
+   ARESOCIAL_UPLOAD_KEY_PASSWORD=...
+   ```
+
+The config plugin `apps/mobile/plugins/with-release-signing.js` makes
+release builds use this key; `expo prebuild` would otherwise sign them
+with the debug key.
+
+### Build
+
+Double-click `apps\mobile\scripts\build-apk.bat`. It:
+
+1. refuses unless you are on `main`, without uncommitted changes, and equal
+   to `origin/main`, so the build number matches the staging server;
+2. refuses unless the upload key is set up;
+3. runs `expo prebuild --clean` and a release build against the API in
+   `apps/mobile/.env.staging`;
+4. writes `apps\mobile\dist\aresocial-<version>-<build>.apk` and opens the
+   folder.
+
+`build-apk.bat --skip-git-checks` builds whatever is checked out, named
+`…-dev.apk`, for your own phone only.
+
+### Share
+
+Put the APK in a private Drive/OneDrive folder shared only with the testers'
+email addresses. They need to allow installing from that source once. A new
+APK installs over the old one (the build number always rises). Later, Google
+Play's internal testing track (invited testers, automatic updates) can
+replace this.

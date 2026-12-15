@@ -128,3 +128,8 @@ export function slugify(text: string): string {
 export function postPath(communityName: string, postId: string, title: string): string {
   return `/communities/${communityName}/comments/${postId}/${slugify(title)}`;
 }
+
+/** Which build is running, e.g. "0.4.0 (812 · abc1234)": version, build number, short commit (#249). */
+export function formatBuildLabel(info: { version: string; build: string | number; commit: string }): string {
+  return `${info.version} (${info.build} · ${info.commit})`;
+}

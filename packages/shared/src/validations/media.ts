@@ -61,7 +61,9 @@ export const MEDIA_RULES: Record<MediaPurpose, MediaRule> = {
   POST_VIDEO: {
     kind: "video",
     types: ["video/mp4", "video/webm", "video/quicktime"],
-    maxBytes: 250 * 1024 * 1024,
+    // One presigned PUT per file, and Cloudflare (free plan) refuses request
+    // bodies over 100 MB (#249). Going higher needs multipart uploads.
+    maxBytes: 90 * 1024 * 1024,
     maxPixels: 0,
     animated: false,
     renditions: [],
