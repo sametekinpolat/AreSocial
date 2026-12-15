@@ -162,7 +162,7 @@ describe("sorting and paging", () => {
     const first = await run({ q: "paging" });
     expect(first).toMatchObject({ total: SEARCH_LIMITS.pageSize + 5, pageCount: 2, page: 1 });
     expect(first.items).toHaveLength(SEARCH_LIMITS.pageSize);
-    expect(first.counts).toEqual({ posts: SEARCH_LIMITS.pageSize + 5, communities: 1, users: 1 });
+    expect(first.counts).toEqual({ posts: SEARCH_LIMITS.pageSize + 5, comments: 0, communities: 1, users: 1 });
 
     const second = await run({ q: "paging", page: "2" });
     expect(second.items).toHaveLength(5);
@@ -178,7 +178,7 @@ describe("sorting and paging", () => {
     expect(result.type).toBe("posts");
     expect(result.community).toEqual({ name: "chess" });
     expect(result.items.map((p) => ("title" in p ? p.title : ""))).toEqual(["Tournament this weekend"]);
-    expect(result.counts).toEqual({ posts: 1, communities: 0, users: 0 });
+    expect(result.counts).toEqual({ posts: 1, comments: 0, communities: 0, users: 0 });
 
     expect((await run({ q: "tournament", community: "missing" })).items).toEqual([]);
   });
@@ -243,6 +243,105 @@ describe("what must never show up", () => {
     await makeUser({ username: "quietuser", email: "findable.secret@example.test" });
     expect(await usernames("findable")).toEqual([]);
     expect(await usernames("quiet")).toEqual(["quietuser"]);
+  });
+});
+
+/** A comment, written directly so tests can set any field. */
+async function comment(
+  onPost: { id: string },
+  body: string,
+  extra: { author?: { id: string }; upvotes?: number; isDeleted?: boolean; removedByMod?: boolean } = {}
+) {
+  const { author, ...fields } = extra;
+  return prisma.comment.create({
+    data: {
+      body,
+      postId: onPost.id,
+      userId: author?.id ?? (await makeUser()).id,
+      createdAt: new Date(Date.now() - 60_000 * ++seq),
+      ...fields,
+    },
+  });
+}
+
+async function commentBodies(q: string, extra: Record<string, string> = {}, viewer: Viewer = null) {
+  const result = await run({ q, type: "comments", ...extra }, viewer);
+  if (result.type !== "comments") throw new Error(`expected comments, got ${result.type}`);
+  return result.items.map((c) => c.snippet.map((s) => s.text).join(""));
+}
+
+describe("comments (#127)", () => {
+  it("indexes new and edited comments, ignoring accents, and links into the thread", async () => {
+    const c = await community("dersler");
+    const p = await post(c, "Final exam help");
+    const author = await makeUser({ username: "helper" });
+    const made = await comment(p, "Öğretmen slaytları paylaştı", { author });
+
+    expect(await commentBodies("ogretmen slayt")).toEqual(["Öğretmen slaytları paylaştı"]);
+    const result = await run({ q: "ogretmen", type: "comments" });
+    if (result.type !== "comments") throw new Error("expected comments");
+    expect(result.items[0]).toMatchObject({
+      id: made.id,
+      author: { username: "helper" },
+      post: { id: p.id, title: "Final exam help", communityName: "dersler" },
+      href: expect.stringMatching(new RegExp(`^/communities/dersler/comments/${p.id}/.+#comment-${made.id}$`)),
+    });
+    expect(result.items[0].snippet.filter((s) => s.match).map((s) => s.text)).toEqual(["Öğretmen"]);
+
+    await prisma.comment.update({ where: { id: made.id }, data: { body: "Notes are on the drive" } });
+    expect(await commentBodies("ogretmen")).toEqual([]);
+    expect(await commentBodies("drive")).toEqual(["Notes are on the drive"]);
+  });
+
+  it("is counted next to the other types, and sorts by relevance, date or score", async () => {
+    const c = await community("sorting");
+    const p = await post(c, "Unrelated title");
+    await comment(p, "chess opening ideas", { upvotes: 1 });
+    await comment(p, "chess chess chess", { upvotes: 5 });
+    await comment(p, "a chess club", { upvotes: 3 });
+
+    const all = await run({ q: "chess", type: "comments" });
+    expect(all.counts).toEqual({ posts: 0, comments: 3, communities: 0, users: 0 });
+    // The comment that is all "chess" ranks first.
+    expect((await commentBodies("chess", { sort: "relevance" }))[0]).toBe("chess chess chess");
+    expect(await commentBodies("chess", { sort: "new" })).toEqual(["chess opening ideas", "chess chess chess", "a chess club"]);
+    expect(await commentBodies("chess", { sort: "top" })).toEqual(["chess chess chess", "a chess club", "chess opening ideas"]);
+  });
+
+  it("leaves out deleted and removed comments, and comments on posts that aren't visible", async () => {
+    const c = await community("hidden");
+    const visible = await post(c, "Visible");
+    await comment(visible, "secret visible");
+    await comment(visible, "secret deleted", { isDeleted: true });
+    await comment(visible, "secret removed", { removedByMod: true });
+    await comment(await post(c, "Draft", { status: "DRAFT" }), "secret on draft");
+    await comment(await post(c, "Removed", { status: "REMOVED" }), "secret on removed");
+    await comment(await post(c, "Deleted", { isDeleted: true }), "secret on deleted");
+    await comment(await post(c, "Spicy", { isNsfw: true }), "secret on nsfw");
+
+    expect(await commentBodies("secret")).toEqual(["secret visible"]);
+    expect(await commentBodies("secret", { nsfw: "1" })).toEqual(expect.arrayContaining(["secret visible", "secret on nsfw"]));
+  });
+
+  it("leaves out comments by, and on posts by, people with a block either way", async () => {
+    const c = await community("blocks");
+    const viewer = await makeUser({ username: "viewer2" });
+    const blocked = await makeUser({ username: "blocked2" });
+    const blocker = await makeUser({ username: "blocker2" });
+    await prisma.userBlock.createMany({
+      data: [
+        { blockerId: viewer.id, blockedId: blocked.id },
+        { blockerId: blocker.id, blockedId: viewer.id },
+      ],
+    });
+    const open = await post(c, "Open thread");
+    await comment(open, "lunch plans from a friend");
+    await comment(open, "lunch plans from blocked", { author: blocked });
+    await comment(open, "lunch plans from blocker", { author: blocker });
+    await comment(await post(c, "Their thread", { author: blocked }), "lunch plans on a blocked post");
+
+    expect(await commentBodies("lunch", {}, viewer)).toEqual(["lunch plans from a friend"]);
+    expect(await commentBodies("lunch")).toHaveLength(4);
   });
 });
 

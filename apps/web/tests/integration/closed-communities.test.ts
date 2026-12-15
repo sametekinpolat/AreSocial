@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { setCommunityOpen } from "@/lib/services/moderation";
-import { createPost, deletePost, getPost, setPostVote, updatePost, votePost } from "@/lib/services/posts";
-import { createComment, deleteComment, editComment, setCommentVote, voteComment } from "@/lib/services/comments";
+import { createPost, deletePost, getPost, setPostVote, updatePost } from "@/lib/services/posts";
+import { createComment, deleteComment, editComment, setCommentVote } from "@/lib/services/comments";
 import {
   getCommunityOverview,
   getUserCommunities,
@@ -16,7 +16,7 @@ import {
 import { createEvent, setRsvp, toggleRsvp } from "@/lib/services/events";
 import { setPostSaved } from "@/lib/services/saved";
 import { COMMUNITY_CLOSED_MESSAGE } from "@/lib/services/community-access";
-import { expectFail, expectOk, hoursFromNow, join, makeComment, makeCommunity, makePost, makeUser } from "./factories";
+import { expectOk, hoursFromNow, join, makeComment, makeCommunity, makePost, makeUser } from "./factories";
 
 /** A community with a post, a comment and an event, closed by its owner afterwards (#196). */
 async function closedCommunity() {
@@ -63,9 +63,7 @@ describe("closed communities are read-only (#196)", () => {
     expect(await createComment(owner.id, { postId: post.id, body: "Late reply" })).toMatchObject(closed);
     expect(await createComment(owner.id, { postId: post.id, body: "Reply", parentCommentId: comment.id })).toMatchObject(closed);
     expect(await editComment(member.id, comment.id, "Edited")).toMatchObject(closed);
-    expect(await votePost(owner.id, post.id, 1)).toMatchObject(closed);
     expect(await setPostVote(owner.id, post.id, 1)).toMatchObject(closed);
-    expect(await voteComment(owner.id, comment.id, -1)).toMatchObject(closed);
     expect(await setCommentVote(owner.id, comment.id, -1)).toMatchObject(closed);
     expect((await prisma.post.findUniqueOrThrow({ where: { id: post.id } })).upvotes).toBe(1);
 

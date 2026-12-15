@@ -7,7 +7,7 @@ import {
   getHomeFeed,
   getPost,
   updatePost,
-  votePost,
+  setPostVote,
 } from "@/lib/services/posts";
 import { POST_LIMITS } from "@aresocial/shared/validations/post";
 import { expectFail, expectOk, join, makeCommunity, makeImageUpload, makePost, makeUser } from "./factories";
@@ -357,7 +357,7 @@ describe("editing a post's media", () => {
   });
 });
 
-describe("votePost", () => {
+describe("setPostVote (web and API, #201)", () => {
   async function setup() {
     const author = await makeUser();
     const voter = await makeUser();
@@ -373,34 +373,52 @@ describe("votePost", () => {
     return { author, voter, post, state };
   }
 
-  it("creates, toggles off and flips votes, keeping counters and karma in step", async () => {
+  it("sets, clears and flips votes, keeping counters and karma in step", async () => {
     const { voter, post, state } = await setup();
 
-    expectOk(await votePost(voter.id, post.id, 1));
+    expect(expectOk(await setPostVote(voter.id, post.id, 1))).toEqual({ upvotes: 2, downvotes: 0, myVote: 1 });
     expect(await state()).toEqual({ up: 2, down: 0, karma: 1, vote: 1 });
 
-    expectOk(await votePost(voter.id, post.id, 1));
+    // The same target again changes nothing (no toggle).
+    expectOk(await setPostVote(voter.id, post.id, 1));
+    expect(await state()).toEqual({ up: 2, down: 0, karma: 1, vote: 1 });
+
+    expectOk(await setPostVote(voter.id, post.id, 0));
     expect(await state()).toEqual({ up: 1, down: 0, karma: 0, vote: null });
 
-    expectOk(await votePost(voter.id, post.id, -1));
+    expectOk(await setPostVote(voter.id, post.id, -1));
     expect(await state()).toEqual({ up: 1, down: 1, karma: -1, vote: -1 });
 
-    expectOk(await votePost(voter.id, post.id, 1));
+    expectOk(await setPostVote(voter.id, post.id, 1));
     expect(await state()).toEqual({ up: 2, down: 0, karma: 1, vote: 1 });
+  });
+
+  it("counts a double click once, however the requests interleave", async () => {
+    const { voter, post, state } = await setup();
+    const results = await Promise.all(Array.from({ length: 6 }, () => setPostVote(voter.id, post.id, 1)));
+    expect(results.every((r) => r.ok)).toBe(true);
+    expect(await state()).toEqual({ up: 2, down: 0, karma: 1, vote: 1 });
+  });
+
+  it("refuses votes across a block, either way", async () => {
+    const { author, voter, post } = await setup();
+    await prisma.userBlock.create({ data: { blockerId: author.id, blockedId: voter.id } });
+    expectFail(await setPostVote(voter.id, post.id, 1), "NOT_FOUND");
+    expect((await prisma.post.findUniqueOrThrow({ where: { id: post.id } })).upvotes).toBe(1);
   });
 
   it("never changes karma for the author's own votes", async () => {
     const { author, post } = await setup();
 
-    expectOk(await votePost(author.id, post.id, -1));
-    expectOk(await votePost(author.id, post.id, 1));
+    expectOk(await setPostVote(author.id, post.id, -1));
+    expectOk(await setPostVote(author.id, post.id, 1));
 
     expect((await prisma.user.findUniqueOrThrow({ where: { id: author.id } })).postKarma).toBe(0);
   });
 
   it("shows the viewer's own vote on post cards", async () => {
     const { voter, post } = await setup();
-    await votePost(voter.id, post.id, -1);
+    await setPostVote(voter.id, post.id, -1);
 
     expect((await getPost(post.id, voter.id))?.myVote).toBe(-1);
     expect((await getPost(post.id, null))?.myVote).toBeNull();
@@ -410,7 +428,7 @@ describe("votePost", () => {
     const { author, voter, post } = await setup();
     await deletePost(author.id, post.id);
 
-    expectFail(await votePost(voter.id, post.id, 1), "NOT_FOUND");
+    expectFail(await setPostVote(voter.id, post.id, 1), "NOT_FOUND");
   });
 });
 
@@ -422,8 +440,8 @@ describe("feeds", () => {
     const first = await makePost(owner, community, "First");
     const popular = await makePost(owner, community, "Popular");
     const pinned = await makePost(owner, community, "Pinned");
-    await votePost(voter.id, popular.id, 1);
-    await votePost(voter.id, first.id, -1);
+    await setPostVote(voter.id, popular.id, 1);
+    await setPostVote(voter.id, first.id, -1);
     await prisma.post.update({ where: { id: pinned.id }, data: { isPinned: true } });
 
     const titles = async (sort: "new" | "top" | "controversial") =>

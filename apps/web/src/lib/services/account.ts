@@ -6,6 +6,7 @@ import { ChooseUsernameSchema, OnboardingSchema, RegisterSchema, SetPasswordSche
 import { fail, invalid, isUniqueViolation, ok, type ServiceResult } from "@/lib/services/result";
 import { checkRateLimit, emailRateLimit, registerRateLimit } from "@/lib/rate-limit";
 import { passwordStrengthError } from "@aresocial/shared/password-strength";
+import { hasSignupProof, storeSignupProof } from "@/lib/services/signup-proof";
 
 /**
  * Account lifecycle outside of sign-in itself (sign-in is NextAuth's job).
@@ -62,6 +63,11 @@ const SIGN_UP_SENT = "Account created. Check your email to verify it.";
  * tokens: the user verifies, then signs in. If the email fails, the account
  * still exists and `emailSent` is false, so the client can offer a resend.
  *
+ * `signupProof` (web only) is the value of the "same browser" cookie: opening
+ * the link in that browser signs in too (#155, see signup-proof.ts). Its hash
+ * is stored only when an account is created, but the caller sets the cookie
+ * on every successful answer, so the cookie reveals nothing either.
+ *
  * Emails are never refused as taken (#213), so registration doesn't tell
  * anyone which addresses have accounts:
  * - an address held by a verified account gets the same answer, and its
@@ -71,7 +77,11 @@ const SIGN_UP_SENT = "Account created. Check your email to verify it.";
  *   Whoever owns the inbox is the only one who can finish either.
  * Usernames are public, so a taken one is still refused.
  */
-export async function registerUser(input: Record<string, unknown>, ip: string): Promise<ServiceResult<VerificationSent>> {
+export async function registerUser(
+  input: Record<string, unknown>,
+  ip: string,
+  options: { signupProof?: string } = {}
+): Promise<ServiceResult<VerificationSent>> {
   const { success: allowed } = await checkRateLimit(registerRateLimit, ip);
   if (!allowed) return fail("RATE_LIMITED", "Too many registrations from this IP. Please try again later.");
 
@@ -102,6 +112,7 @@ export async function registerUser(input: Record<string, unknown>, ip: string): 
       // An unverified sign-up for this address gives way (see above).
       if (byEmail) await tx.user.deleteMany({ where: { id: byEmail.id, ...unverifiedSignUp } });
       const user = await tx.user.create({ data: { email, username, passwordHash }, select: { email: true } });
+      if (options.signupProof) await storeSignupProof(tx, user.email!, options.signupProof);
       return user.email!;
     });
 
@@ -247,29 +258,38 @@ export async function chooseUsername(
   }
 }
 
-/** Confirms an email-verification link. */
+/**
+ * Confirms an email-verification link. `alreadyVerified` is set when the
+ * account was verified before (a second click, or a mail scanner that
+ * opened the link first), so the page can say so instead of erroring.
+ *
+ * The token is spent, except while the browser that registered can still
+ * continue straight in with it (#155): then it stays until it expires, so a
+ * scanner's visit doesn't use up the human's click.
+ */
 export async function verifyEmailToken(
   token: string | undefined
-): Promise<{ ok: true } | { ok: false; error: string }> {
+): Promise<{ ok: true; alreadyVerified?: true } | { ok: false; error: string }> {
   if (!token) return { ok: false, error: "Invalid or missing verification token." };
 
   // Only the hash is stored (#213).
   const hash = hashEmailToken(token);
   const existingToken = await prisma.verificationToken.findUnique({ where: { token: hash } });
-  if (!existingToken) return { ok: false, error: "Verification token is invalid or has expired." };
+  if (!existingToken) return { ok: false, error: "This link has already been used or has expired. Try logging in." };
   if (existingToken.expires.getTime() < Date.now()) {
     return { ok: false, error: "This link has expired. Log in to request a new one." };
   }
 
   const user = await prisma.user.findFirst({
     where: { email: existingToken.identifier },
-    select: { id: true },
+    select: { id: true, emailVerified: true },
   });
   if (!user) return { ok: false, error: "User associated with this token does not exist." };
 
+  const keepToken = await hasSignupProof(existingToken.identifier);
   await prisma.$transaction([
-    prisma.user.update({ where: { id: user.id }, data: { emailVerified: new Date() } }),
-    prisma.verificationToken.delete({ where: { token: hash } }),
+    ...(user.emailVerified ? [] : [prisma.user.update({ where: { id: user.id }, data: { emailVerified: new Date() } })]),
+    ...(keepToken ? [] : [prisma.verificationToken.delete({ where: { token: hash } })]),
   ]);
-  return { ok: true };
+  return user.emailVerified ? { ok: true, alreadyVerified: true } : { ok: true };
 }

@@ -16,7 +16,7 @@ export const SEARCH_LIMITS = {
   suggest: { communities: 3, users: 3, posts: 5 },
 } as const;
 
-export const SEARCH_TYPES = ["posts", "communities", "users"] as const;
+export const SEARCH_TYPES = ["posts", "comments", "communities", "users"] as const;
 export type SearchType = (typeof SEARCH_TYPES)[number];
 
 /** Relevance needs a query; Top means score, members or karma depending on the type. */
