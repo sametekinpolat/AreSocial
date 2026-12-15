@@ -24,7 +24,7 @@ export const SIGNUP_PROOF_COOKIE = "aresocial-signup-proof";
 /** How long the cookie and its stored hash last: as long as the link. */
 export const SIGNUP_PROOF_TTL_MS = VERIFICATION_TTL_MS;
 
-const proofIdentifier = (email: string) => `signup-proof:${email}`;
+export const proofIdentifier = (email: string) => `signup-proof:${email}`;
 
 /** A new random proof for the cookie. */
 export const newSignupProof = newEmailToken;

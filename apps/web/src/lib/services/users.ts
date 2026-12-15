@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { isUsernameRetired } from "@/lib/services/retired-usernames";
 import type { Prisma } from "@/generated/prisma/client";
 import { displayName } from "@/lib/format";
 import { decodeCursor, encodeCursor } from "@/lib/pagination";
@@ -31,7 +32,7 @@ export async function checkUsername(input: string): Promise<UsernameCheck | null
   if (!parsed.success) return { status: "invalid", message: parsed.error.issues[0].message };
   const username = parsed.data;
   const existing = await prisma.user.findUnique({ where: { username }, select: { id: true } });
-  return { status: existing ? "taken" : "available", username };
+  return { status: existing || (await isUsernameRetired(username)) ? "taken" : "available", username };
 }
 
 /** How the user is shown in composers ("u/ada"); `null` for guests. */

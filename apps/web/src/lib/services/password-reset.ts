@@ -21,7 +21,7 @@ import { AUTH_LIMITS, ForgotPasswordSchema, ResetPasswordSchema } from "@aresoci
  */
 
 const RESET_PREFIX = "password-reset:";
-const resetIdentifier = (userId: string) => `${RESET_PREFIX}${userId}`;
+export const resetIdentifier = (userId: string) => `${RESET_PREFIX}${userId}`;
 
 /** The same answer whether or not the address has an account. */
 const SENT_MESSAGE = "If an account uses that email, we sent it a link to reset the password.";

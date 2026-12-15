@@ -31,6 +31,7 @@ import {
 } from "@/lib/services/media";
 import { buildDataExport, expireDataExports, failDataExport } from "@/lib/services/data-export";
 import { notifyEventMembers } from "@/lib/services/events";
+import { finalizeDueAccountDeletions } from "@/lib/services/account-deletion-final";
 import { getMediaConfig } from "@/lib/media/config";
 import { isScannerEnabled } from "@/lib/media/clamav";
 import { prisma } from "@/lib/prisma";
@@ -70,6 +71,8 @@ const worker = new Worker(
         return buildDataExport((job.data as DataExportJob).exportId);
       case "data-export-expire":
         return expireDataExports();
+      case "account-deletion":
+        return finalizeDueAccountDeletions();
       case "event-notify":
         return notifyEventMembers((job.data as EventNotifyJob).eventId);
       default:
@@ -109,6 +112,9 @@ await mediaQueue().upsertJobScheduler("media-expire", { every: 24 * HOUR }, { na
 await mediaQueue().upsertJobScheduler("media-reconcile", { every: 24 * HOUR }, { name: "reconcile" });
 // Deletes "Download your data" ZIPs past their expiry (#157).
 await mediaQueue().upsertJobScheduler("data-export-expire", { every: HOUR }, { name: "data-export-expire" });
+// Final deletion of accounts past their 30-day grace period (#144). An
+// account that fails is retried on the next run.
+await mediaQueue().upsertJobScheduler("account-deletion", { every: 24 * HOUR }, { name: "account-deletion" });
 
 console.log(
   `media worker ready: concurrency ${concurrency}, antivirus ${isScannerEnabled() ? "on" : "off"}`

@@ -1,5 +1,6 @@
 import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
+import { isUsernameRetired } from "@/lib/services/retired-usernames";
 import { generateVerificationToken, hashEmailToken } from "@/lib/tokens";
 import { sendSignUpAttemptEmail, sendVerificationEmail } from "@/lib/mail";
 import { ChooseUsernameSchema, OnboardingSchema, RegisterSchema, SetPasswordSchema } from "@aresocial/shared/validations/auth";
@@ -47,7 +48,7 @@ export const UNVERIFIED_ACCOUNT_TTL_DAYS = 7;
  * verified email, no linked OAuth account. It can't sign in, so it holds no
  * content; deleting it frees its email and username.
  */
-const unverifiedSignUp = { emailVerified: null, passwordHash: { not: null }, accounts: { none: {} } } as const;
+const unverifiedSignUp = { emailVerified: null, passwordHash: { not: null }, accounts: { none: {} }, deletedAt: null } as const;
 
 /** Deletes unverified sign-ups older than UNVERIFIED_ACCOUNT_TTL_DAYS. */
 export async function deleteStaleUnverifiedAccounts(now = Date.now()): Promise<number> {
@@ -99,6 +100,7 @@ export async function registerUser(
 
     const byUsername = await prisma.user.findFirst({ where: { username }, select: { email: true } });
     if (byUsername && byUsername.email !== email) return fail("CONFLICT", "Username already taken");
+    if (await isUsernameRetired(username)) return fail("CONFLICT", "Username already taken");
 
     const byEmail = await prisma.user.findUnique({ where: { email }, select: { id: true, emailVerified: true } });
     if (byEmail?.emailVerified) {
@@ -166,6 +168,7 @@ export async function completeOnboarding(
       if (existingUser.email === email) return fail("CONFLICT", "Email already in use");
       if (sameUsername(existingUser.username, username)) return fail("CONFLICT", "Username already taken");
     }
+    if (await isUsernameRetired(username)) return fail("CONFLICT", "Username already taken");
 
     await prisma.user.update({
       where: { id: userId },
@@ -245,6 +248,7 @@ export async function chooseUsername(
   const validated = ChooseUsernameSchema.safeParse(input);
   if (!validated.success) return invalid(validated.error, "Choose a valid username.");
   const { username } = validated.data;
+  if (await isUsernameRetired(username)) return fail("CONFLICT", "That username is taken.");
 
   try {
     await prisma.user.update({
