@@ -1,0 +1,164 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
+import type { QueryClient } from "@tanstack/react-query";
+import { router } from "expo-router";
+import type { AppNotification, NotificationsResponse } from "@aresocial/shared/api";
+import { ApiRequestError } from "@aresocial/shared/client";
+import NotificationsTab from "@/app/(app)/(tabs)/notifications";
+import { notificationText } from "@/components/notifications/notification-list";
+import { myCommunitiesKey } from "@/hooks/use-my-communities";
+import { notificationKeys } from "@/hooks/use-notifications";
+import { api } from "@/lib/api";
+import { TestProviders, testQueryClient } from "./providers";
+
+/** The Notifications tab (#163): the web's list, read marks and invite answers. */
+
+jest.mock("expo-router", () => ({
+  router: { push: jest.fn() },
+  useFocusEffect: jest.fn(),
+  usePathname: () => "/notifications",
+}));
+jest.mock("@/components/layout/tab-screen", () => ({ TabScreen: ({ children }: { children: React.ReactNode }) => children }));
+jest.mock("@/lib/config", () => ({ API_URL: "http://192.168.1.20:3000", isApiConfigured: true }));
+jest.mock("@/lib/api", () => ({
+  api: {
+    me: { notifications: { list: jest.fn(), unread: jest.fn(), read: jest.fn(), readAll: jest.fn() } },
+    invites: { answer: jest.fn() },
+  },
+}));
+const mockSession = { status: "signed-in" };
+jest.mock("@/providers/session", () => ({ useSession: () => mockSession }));
+
+const base: AppNotification = {
+  id: "n1",
+  type: "REPLY",
+  isRead: false,
+  createdAt: new Date(Date.now() - 60_000).toISOString(),
+  actorHandle: "maya",
+  actorUsername: "maya",
+  postId: "p1",
+  postTitle: "Exam tips",
+  communityName: "cs_students",
+  commentId: "c1",
+  inviteCommunityName: null,
+  inviteId: null,
+  inviteStatus: null,
+  excerpt: "Good **luck**",
+};
+const invite: AppNotification = {
+  ...base,
+  id: "n2",
+  type: "COMMUNITY_INVITE",
+  actorHandle: "host",
+  actorUsername: "host",
+  postId: null,
+  postTitle: null,
+  communityName: null,
+  commentId: null,
+  excerpt: null,
+  inviteId: "i1",
+  inviteCommunityName: "chess",
+  inviteStatus: "PENDING",
+};
+const read: AppNotification = {
+  ...base,
+  id: "n3",
+  type: "COMMUNITY_EVENT",
+  isRead: true,
+  actorHandle: null,
+  actorUsername: null,
+  postId: null,
+  postTitle: "Spring tournament",
+  communityName: "chess",
+  excerpt: null,
+};
+
+let client: QueryClient;
+const wrap = () => render(<TestProviders client={client}><NotificationsTab /></TestProviders>);
+const response = (items: AppNotification[]): NotificationsResponse => ({ items, unread: items.filter((n) => !n.isRead).length });
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  client = testQueryClient();
+  mockSession.status = "signed-in";
+  jest.mocked(api.me.notifications.list).mockResolvedValue(response([base, invite, read]));
+  jest.mocked(api.me.notifications.read).mockResolvedValue(undefined);
+  jest.mocked(api.me.notifications.readAll).mockResolvedValue(undefined);
+  jest.mocked(api.invites.answer).mockResolvedValue({ status: "ACCEPTED", message: "You joined the community." });
+});
+
+describe("notificationText", () => {
+  it("uses the web's words", () => {
+    expect(notificationText(base)).toBe("u/maya replied in “Exam tips”");
+    expect(notificationText(invite)).toBe("u/host invited you to join c/chess");
+    expect(notificationText(read)).toBe("New event in c/chess: “Spring tournament”");
+    expect(notificationText({ ...base, type: "MENTION", postTitle: null })).toBe("u/maya mentioned you");
+  });
+});
+
+describe("the Notifications tab", () => {
+  it("lists notifications with the unread count, and opens a post, marking it read", async () => {
+    await wrap();
+    expect(await screen.findByText("2 unread")).toBeOnTheScreen();
+    expect(screen.getByText("u/maya replied in “Exam tips”")).toBeOnTheScreen();
+
+    await fireEvent.press(screen.getByRole("button", { name: /Unread\. u\/maya replied/ }));
+    expect(api.me.notifications.read).toHaveBeenCalledWith("n1");
+    expect(router.push).toHaveBeenCalledWith({ pathname: "/posts/[id]", params: { id: "p1" } });
+    expect(await screen.findByText("1 unread")).toBeOnTheScreen();
+    expect(client.getQueryData(notificationKeys.unread)).toEqual({ unread: 1 });
+  });
+
+  it("opens the community for events, without marking a read one again", async () => {
+    await wrap();
+    await fireEvent.press(await screen.findByRole("button", { name: "New event in c/chess: “Spring tournament”" }));
+    expect(router.push).toHaveBeenCalledWith({ pathname: "/communities/[name]", params: { name: "chess" } });
+    expect(api.me.notifications.read).not.toHaveBeenCalled();
+  });
+
+  it("marks all read and filters to unread", async () => {
+    await wrap();
+    await fireEvent.press(await screen.findByRole("tab", { name: /Unread/ }));
+    expect(screen.queryByText("New event in c/chess: “Spring tournament”")).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: "Mark all read" }));
+    expect(api.me.notifications.readAll).toHaveBeenCalled();
+    expect(await screen.findByText("You're all caught up")).toBeOnTheScreen();
+  });
+
+  it("accepts an invite in place, and refreshes your communities", async () => {
+    client.setQueryData(myCommunitiesKey, []);
+    await wrap();
+    await fireEvent.press(await screen.findByRole("button", { name: "Accept invite to c/chess" }));
+    await waitFor(() => expect(api.invites.answer).toHaveBeenCalledWith("i1", true));
+    expect(await screen.findByText("Joined")).toBeOnTheScreen();
+    expect(await screen.findByText("You joined c/chess")).toBeOnTheScreen();
+    expect(api.me.notifications.read).toHaveBeenCalledWith("n2");
+    expect(client.getQueryState(myCommunitiesKey)?.isInvalidated).toBe(true);
+  });
+
+  it("declines an invite", async () => {
+    jest.mocked(api.invites.answer).mockResolvedValue({ status: "REJECTED", message: "Invite declined." });
+    await wrap();
+    await fireEvent.press(await screen.findByRole("button", { name: "Decline invite to c/chess" }));
+    expect(await screen.findByText("Declined")).toBeOnTheScreen();
+  });
+
+  it("shows why an invite couldn't be accepted", async () => {
+    jest.mocked(api.invites.answer).mockRejectedValue(new ApiRequestError("FORBIDDEN", "This community is closed.", 403));
+    await wrap();
+    await fireEvent.press(await screen.findByRole("button", { name: "Accept invite to c/chess" }));
+    expect(await screen.findByText("This community is closed.")).toBeOnTheScreen();
+  });
+
+  it("has an empty state", async () => {
+    jest.mocked(api.me.notifications.list).mockResolvedValue(response([]));
+    await wrap();
+    expect(await screen.findByText("Nothing here yet")).toBeOnTheScreen();
+  });
+
+  it("asks guests to log in, without loading anything", async () => {
+    mockSession.status = "signed-out";
+    await wrap();
+    expect(screen.getByText("Log in to see your notifications")).toBeOnTheScreen();
+    expect(api.me.notifications.list).not.toHaveBeenCalled();
+  });
+});

@@ -109,11 +109,14 @@ Paths are relative to `/api/v1`. Types are in `@aresocial/shared/api` unless not
 | `GET` | `/api/v1/me/communities` | required | — | `JoinedCommunity[]` | Communities you joined, most recently joined first: the composer's picker |
 | `GET` | `/api/v1/me/saved/posts` | required | query `cursor` | `Page<FeedPostData>` | Your saved posts, newest saved first (#108). Private: only ever your own. Removed, deleted and blocked posts drop out |
 | `GET` | `/api/v1/me/saved/comments` | required | query `cursor` | `Page<SavedCommentItem>` | Your saved comments, newest saved first, with the post and who wrote them (#108). Same rules as saved posts |
+| `GET` | `/api/v1/me/notifications` | required | — | `NotificationsResponse` | Your latest 50 notifications, newest first, and `unread` (#163). Same list as the web: nothing from or about someone blocked either way. Open posts by `postId` and communities by name |
+| `GET` | `/api/v1/me/notifications/unread` | required | — | `UnreadCountResponse` | For the Alerts badge |
+| `POST` | `/api/v1/me/notifications/{id}/read` | required | — | 204 | Marks one read. Safe to retry; other people's ids change nothing |
+| `POST` | `/api/v1/me/notifications/read-all` | required | — | 204 | Marks all read |
+| `PUT` | `/api/v1/invites/{id}` | required | body `accept`: boolean (`InviteAnswerBodySchema`) | `InviteResponse` | Accept (join) or decline an invite sent to you. Accepting has the join rules (bans, closed communities). `CONFLICT` once answered, `FORBIDDEN` for someone else's. Join/leave rate limit |
 | `GET` | `/api/v1/me/deletion` | required | — | `DeletionPlanResponse` | What deleting the account would do (#144): owned communities and who gets them (longest-serving moderator, else longest-standing member, else it closes), the global moderator role. `isLastGlobalModerator` means the request will be refused |
 | `POST` | `/api/v1/me/deletion` | required | body `confirmUsername`, `password`, `removeContent` (`DeletionRequestSchema`) | `DeletionScheduledResponse` | Schedules deletion in 30 days, hands over communities, steps down from global moderator and **ends every session**, this one included. `FORBIDDEN` for accounts without a password (they delete on the website) and for the last global moderator. Wrong password: `INVALID`, with the sign-in rate limit |
 | `DELETE` | `/api/v1/me/deletion` | required, while deletion is pending | — | `MessageResponse` | Cancels a pending deletion. Ownership and the global moderator role are not given back |
-
-While an account waits for deletion (#144), every read shows its content without the author: posts and comments come with `authorHandle: "[deleted]"`, `authorUsername: null` and `authorId: ""` (offer no profile link and no Block). If the account chose to remove its content, its posts are gone (404 on a direct link) and its comments come as deleted ones (`isDeleted: true`, no body). The account is left out of user search and moderator lists, and can't be invited.
 | `GET` | `/api/v1/me/blocks` | required | — | `BlockedUserItem[]` | People you blocked (#89), newest first. For the app's Blocked people list |
 | `PUT` | `/api/v1/me/blocks/{userId}` | required | body `blocked`: boolean (`BlockBodySchema`) | `BlockResponse` | Blocks or unblocks (#163). Sets rather than toggles, so a retry is safe. Shares the web's block rate limit. `INVALID` for yourself, 404 for no such user. They're never told |
 | `POST` | `/api/v1/me/onboarding` | required, before onboarding | body `email`, `username` (`OnboardingSchema`) | `VerificationSentResponse` | For accounts with no username yet. **Ends this session**: verify the new email, then log in again |
@@ -152,6 +155,8 @@ While an account waits for deletion (#144), every read shows its content without
 | `POST` | `/api/v1/communities/{name}/events` | required | body `title`, optional `description`, `startTime`, `endTime` as ISO times (`CreateEventSchema`) | 201 `CreateEventResponse` | Moderators who can manage posts only (`FORBIDDEN` otherwise). Publishes a pinned announcement post and notifies the members |
 | `PUT` | `/api/v1/events/{id}/rsvp` | required | body `going`: boolean (`RsvpBodySchema`) | `RsvpResponse` | Sets rather than toggles; safe to retry. `CONFLICT` once the event has ended |
 | `GET` | `/api/v1/communities/{name}/posts` | optional | `?sort=new\|top\|controversial` (default `new`), `?cursor=` | `Page<FeedPostData>` | The community's posts |
+
+While an account waits for deletion (#144), every read shows its content without the author: posts and comments come with `authorHandle: "[deleted]"`, `authorUsername: null` and `authorId: ""` (offer no profile link and no Block). If the account chose to remove its content, its posts are gone (404 on a direct link) and its comments come as deleted ones (`isDeleted: true`, no body). The account is left out of user search and moderator lists, and can't be invited.
 
 ## Adding an endpoint
 

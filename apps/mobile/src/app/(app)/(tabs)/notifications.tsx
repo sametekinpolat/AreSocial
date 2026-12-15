@@ -1,20 +1,26 @@
+import { useCallback } from "react";
 import { Bell } from "lucide-react-native";
-import { router } from "expo-router";
+import { router, useFocusEffect } from "expo-router";
+import { useQueryClient } from "@tanstack/react-query";
 import { TabScreen } from "@/components/layout/tab-screen";
+import { NotificationList } from "@/components/notifications/notification-list";
 import { Button, EmptyState } from "@/components/ui";
+import { notificationKeys } from "@/hooks/use-notifications";
 import { useSession } from "@/providers/session";
 
-/** Notifications: guests are asked to log in; the list itself comes with the app's notifications work. */
+/** Notifications (#163): guests are asked to log in; the list refreshes each time the tab opens. */
 export default function Notifications() {
   const { status } = useSession();
+  const queryClient = useQueryClient();
+  useFocusEffect(
+    useCallback(() => {
+      if (status === "signed-in") void queryClient.invalidateQueries({ queryKey: notificationKeys.list });
+    }, [status, queryClient])
+  );
   return (
     <TabScreen>
       {status === "signed-in" ? (
-        <EmptyState
-          icon={Bell}
-          title="Notifications are on their way"
-          description="Replies, mentions and community news will show up here soon."
-        />
+        <NotificationList />
       ) : (
         <EmptyState
           icon={Bell}
