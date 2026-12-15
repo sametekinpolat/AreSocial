@@ -37,6 +37,10 @@ import {
 import { CommunityTheme } from "@/components/community/community-theme";
 import { CommunityAvatar } from "@/components/community/community-avatar";
 import { PostCard, type PostCardData } from "@/components/post/post-card";
+import { FeedMore } from "@/components/post/feed-more";
+import { useInfiniteFeed } from "@/hooks/use-infinite-feed";
+import { loadCommunityPostsAction } from "@/actions/feed";
+import type { Page } from "@aresocial/shared/api";
 import { AuthPrompt } from "@/components/auth/auth-prompt";
 import { InviteUserForm } from "@/components/communities/invite-user-form";
 import { CreateEventForm } from "@/components/communities/create-event-form";
@@ -96,7 +100,8 @@ type CommunityInfo = {
 
 type CommunityPageClientProps = {
   community: CommunityInfo;
-  posts: CommunityPost[];
+  /** The first batch for `currentSort`; the rest loads as the reader scrolls (#167). */
+  feed: Page<CommunityPost>;
   moderators: Moderator[];
   events: CommunityEvent[];
   isMember: boolean;
@@ -541,7 +546,7 @@ function AboutColumn({
 
 export function CommunityPageClient({
   community,
-  posts,
+  feed,
   moderators,
   events,
   isMember,
@@ -556,6 +561,10 @@ export function CommunityPageClient({
   const memberState = membership.isMember;
   const [showAuthPrompt, setShowAuthPrompt] = useState(false);
   const [mobileTab, setMobileTab] = useState<"posts" | "about">("posts");
+  const list = useInfiniteFeed(`community:${community.id}:${currentSort}`, feed, (cursor) =>
+    loadCommunityPostsAction(community.id, currentSort, cursor)
+  );
+  const posts = list.items;
 
   const isLoggedIn = !!session?.user;
   const isOwner = session?.user?.id === community.ownerId;
@@ -716,6 +725,7 @@ export function CommunityPageClient({
                   context="community"
                   index={i}
                   onGuestAction={openAuthPrompt}
+                  onDeleted={() => list.remove(post.id)}
                 />
               ))
             ) : (
@@ -725,6 +735,14 @@ export function CommunityPageClient({
                 description={`Be the first to share something with c/${community.name}.`}
               />
             )}
+            <FeedMore
+              hasMore={list.hasMore}
+              isPending={list.isPending}
+              error={list.error}
+              added={list.added}
+              count={posts.length}
+              onMore={list.more}
+            />
           </div>
 
           <aside className={cn("min-w-0", mobileTab !== "about" && "max-lg:hidden")}>
