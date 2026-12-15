@@ -195,7 +195,10 @@ async function queueEventNotifications(eventId: string) {
  * batches of EVENT_NOTIFY_BATCH by member id. Safe to run again (a retried
  * job): members who already have this notification are skipped.
  */
-export async function notifyEventMembers(eventId: string): Promise<{ notified: number }> {
+export async function notifyEventMembers(
+  eventId: string,
+  { batchSize = EVENT_NOTIFY_BATCH }: { batchSize?: number } = {}
+): Promise<{ notified: number }> {
   const event = await prisma.event.findUnique({
     where: { id: eventId },
     select: { communityId: true, creatorId: true, postId: true },
@@ -209,7 +212,7 @@ export async function notifyEventMembers(eventId: string): Promise<{ notified: n
     const batch: { userId: string }[] = await prisma.communityMember.findMany({
       where: { communityId, userId: after ? { gt: after, not: creatorId } : { not: creatorId } },
       orderBy: { userId: "asc" },
-      take: EVENT_NOTIFY_BATCH,
+      take: batchSize,
       select: { userId: true },
     });
     if (batch.length === 0) break;
@@ -230,7 +233,7 @@ export async function notifyEventMembers(eventId: string): Promise<{ notified: n
       notified += count;
     }
     after = ids[ids.length - 1];
-    if (batch.length < EVENT_NOTIFY_BATCH) break;
+    if (batch.length < batchSize) break;
   }
   return { notified };
 }

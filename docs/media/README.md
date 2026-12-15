@@ -261,6 +261,7 @@ All are BullMQ job schedulers, upserted by every worker:
 | `link-preview` | on request | `fetchLinkPreview`: fetches a link's page and image (see Link previews) |
 | `data-export` | on request | `buildDataExport` (#157): writes a user's "Download your data" ZIP into the vault and emails them. Over `DATA_EXPORT_MAX_MB` or `DATA_EXPORT_TIMEOUT_MINUTES` it fails without retrying |
 | `data-export-expire` | 1 h | `expireDataExports`: deletes export ZIPs past their 7 days, and fails requests stuck in PENDING |
+| `event-notify` | on request | `notifyEventMembers` (#204): tells a new event's community members, 1,000 per insert. Safe to retry: members already notified are skipped. If the queue is down, `createEvent` runs it in the request instead |
 | `reconcile` | 24 h | `reconcileMediaStorage`: deletes objects older than 24 h with no owner: uploads and public renditions without a Media row, vault objects without a Media or evidence row. Keys not in the `keys.ts` layout are never touched |
 
 `reconcile` is the safety net for objects that never got an outbox entry

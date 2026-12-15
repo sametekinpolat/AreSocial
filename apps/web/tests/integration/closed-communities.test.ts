@@ -16,7 +16,7 @@ import {
 import { createEvent, setRsvp, toggleRsvp } from "@/lib/services/events";
 import { setPostSaved } from "@/lib/services/saved";
 import { COMMUNITY_CLOSED_MESSAGE } from "@/lib/services/community-access";
-import { expectFail, expectOk, hoursFromNow, join, makeComment, makeCommunity, makePost, makeUser } from "./factories";
+import { expectOk, hoursFromNow, join, makeComment, makeCommunity, makePost, makeUser } from "./factories";
 
 /** A community with a post, a comment and an event, closed by its owner afterwards (#196). */
 async function closedCommunity() {

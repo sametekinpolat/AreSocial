@@ -5,11 +5,13 @@ import {
   deletePost,
   getCommunityPosts,
   getHomeFeed,
+  getOwnPostBody,
   getPost,
   updatePost,
   votePost,
 } from "@/lib/services/posts";
 import { POST_LIMITS } from "@aresocial/shared/validations/post";
+import { POST_EXCERPT_LENGTH } from "@aresocial/shared/posts";
 import { expectFail, expectOk, join, makeCommunity, makeImageUpload, makePost, makeUser } from "./factories";
 
 process.env.MEDIA_PUBLIC_BASE_URL = "https://media.test";
@@ -415,7 +417,7 @@ describe("votePost", () => {
 });
 
 describe("feeds", () => {
-  it("sorts community posts with pinned posts first", async () => {
+  it("sorts community posts with pinned posts first (community pages only)", async () => {
     const owner = await makeUser();
     const voter = await makeUser();
     const community = await makeCommunity(owner);
@@ -432,6 +434,30 @@ describe("feeds", () => {
     expect(await titles("new")).toEqual(["Pinned", "Popular", "First"]);
     expect((await titles("top")).slice(0, 2)).toEqual(["Pinned", "Popular"]);
     expect((await titles("controversial")).slice(0, 2)).toEqual(["Pinned", "First"]);
+  });
+
+  it("sends lists an excerpt, not the whole body; one post gets all of it (#206)", async () => {
+    const owner = await makeUser();
+    const community = await makeCommunity(owner);
+    const long = Array.from({ length: 120 }, (_, i) => `word${i}`).join(" ");
+    const { postId } = expectOk(await createPost(owner.id, { title: "Long read", body: long, communityId: community.id }));
+
+    const [card] = await getHomeFeed(null);
+    expect(card).toMatchObject({ id: postId, content: null, body: null });
+    expect(card.excerpt.length).toBeLessThanOrEqual(POST_EXCERPT_LENGTH + 1);
+    expect(card.excerpt).toMatch(/^word0 word1 .* word\d+…$/);
+
+    const full = await getPost(postId, null);
+    expect(full?.body).toBe(long);
+    expect(full?.content).toMatchObject({ type: "doc" });
+    expect(full?.excerpt).toBe(card.excerpt);
+  });
+
+  it("gives authors their full body back for editing from a card, and nobody else", async () => {
+    const owner = await makeUser();
+    const post = await makePost(owner, await makeCommunity(owner));
+    expect(expectOk(await getOwnPostBody(owner.id, post.id))).toMatchObject({ body: "Body", content: { type: "doc" } });
+    expectFail(await getOwnPostBody((await makeUser()).id, post.id), "NOT_FOUND");
   });
 
   it("counts only live comments on post cards", async () => {
