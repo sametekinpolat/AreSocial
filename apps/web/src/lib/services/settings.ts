@@ -1,5 +1,6 @@
 import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
+import { configuredOAuthProviders } from "@/lib/auth-providers";
 import { deleteExpiredTokens, hashEmailToken, newEmailToken } from "@/lib/tokens";
 import { sendEmailChangeEmail } from "@/lib/mail";
 import { passwordStrengthError } from "@aresocial/shared/password-strength";
@@ -73,7 +74,9 @@ export async function getAccountSettings(userId: string) {
     hasPassword: passwordHash !== null,
     mobileDevices,
     theme: asTheme(preferences?.theme),
-    linkedProviders: accounts.map((a) => a.provider),
+    linkedProviders: [...new Set(accounts.map((a) => a.provider))],
+    /** Providers this deployment offers, connected or not (#147). */
+    availableProviders: configuredOAuthProviders() as string[],
     pendingEmail: pending ? (parseEmailChangeIdentifier(pending.identifier)?.email ?? null) : null,
   };
 }

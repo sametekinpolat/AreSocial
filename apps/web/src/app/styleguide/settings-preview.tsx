@@ -21,6 +21,7 @@ const MOCK: AccountSettingsData = {
   hasPassword: true,
   theme: "system",
   linkedProviders: ["github"],
+  availableProviders: ["github"],
   pendingEmail: "maya.new@example.com",
   mobileDevices: [
     {

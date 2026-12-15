@@ -14,6 +14,16 @@ export const authConfig = {
       const isOnboardingRoute = nextUrl.pathname.startsWith('/onboarding') || nextUrl.pathname.startsWith('/verify');
 
       if (isAuthRoute) {
+        // A signed-in user only reaches /login?error=… when connecting a
+        // provider in Settings failed (#147), e.g. that GitHub account
+        // belongs to someone else. Show it there instead of dropping it.
+        const error = nextUrl.searchParams.get('error');
+        if (isLoggedIn && error && nextUrl.pathname.startsWith('/login')) {
+          const to = new URL('/settings/account', nextUrl);
+          to.searchParams.set('signInError', error);
+          to.hash = 'sign-in-methods';
+          return Response.redirect(to);
+        }
         if (isLoggedIn) {
           // Already signed in (e.g. a link was followed while the session loaded): go where they meant to.
           return Response.redirect(new URL(safeCallbackUrl(nextUrl.searchParams.get('callbackUrl')), nextUrl));
