@@ -11,6 +11,7 @@ import {
   SEARCH_TIME_DAYS,
   type SearchOperator,
 } from "@aresocial/shared/search-syntax";
+import { contentKeptSql, listedUserWhere } from "@/lib/queries/account-visibility";
 import {
   escapeLike,
   HIGHLIGHT_END,
@@ -176,7 +177,11 @@ async function buildContext(
 
   const byOp = lastOperator(ops, "author");
   const author = byOp
-    ? await prisma.user.findFirst({ where: { username: { equals: byOp.value, mode: "insensitive" } }, select: { id: true, username: true } })
+    ? await prisma.user.findFirst({
+        // Not an account waiting for deletion (#144): its content shows as [deleted].
+        where: { username: { equals: byOp.value, mode: "insensitive" }, ...listedUserWhere },
+        select: { id: true, username: true },
+      })
     : null;
   if (byOp) {
     if (author) applied.push({ ...byOp, value: author.username! });
@@ -268,6 +273,7 @@ function postsFrom(ctx: Context) {
     JOIN "Community" c ON c.id = p."communityId"
     CROSS JOIN LATERAL (SELECT ${tsQueryOf(ctx)} AS query) s
     WHERE p.status = 'PUBLISHED' AND NOT p."isDeleted"
+      AND ${contentKeptSql(Prisma.sql`p."userId"`)}
       ${textFilters(ctx, Prisma.sql`p."searchVector"`, Prisma.sql`p."userId"`, Prisma.sql`p."createdAt"`)}
       ${ctx.nsfw ? Prisma.empty : Prisma.sql`AND NOT p."isNsfw" AND NOT c."isNsfw"`}
       ${ctx.communityId ? Prisma.sql`AND p."communityId" = ${ctx.communityId}::uuid` : Prisma.empty}
@@ -343,8 +349,10 @@ function commentsFrom(ctx: Context) {
     JOIN "Community" c ON c.id = p."communityId"
     CROSS JOIN LATERAL (SELECT ${tsQueryOf(ctx)} AS query) s
     WHERE NOT cm."isDeleted" AND NOT cm."removedByMod"
+      AND ${contentKeptSql(Prisma.sql`cm."userId"`)}
       ${textFilters(ctx, Prisma.sql`cm."searchVector"`, Prisma.sql`cm."userId"`, Prisma.sql`cm."createdAt"`)}
       AND p.status = 'PUBLISHED' AND NOT p."isDeleted"
+      AND ${contentKeptSql(Prisma.sql`p."userId"`)}
       ${ctx.nsfw ? Prisma.empty : Prisma.sql`AND NOT p."isNsfw" AND NOT c."isNsfw"`}
       ${ctx.communityId ? Prisma.sql`AND p."communityId" = ${ctx.communityId}::uuid` : Prisma.empty}
       ${notBlocked(ctx, Prisma.sql`cm."userId"`)}
@@ -392,7 +400,10 @@ async function commentHits(ctx: Context, ids: string[]): Promise<CommentSearchHi
       ts_headline(${TS_CONFIG}, cm.body, s.query,
         CASE WHEN length(cm.body) <= ${COMMENT_WHOLE_MAX} THEN ${HEADLINE_TITLE} ELSE ${HEADLINE_BODY} END) AS snippet,
       (cm.upvotes - cm.downvotes)::int AS score,
-      cm."createdAt", u.username, u.image,
+      cm."createdAt",
+      -- An author waiting for deletion (#144) shows as [deleted].
+      CASE WHEN u."deletionScheduledAt" IS NULL THEN u.username END AS username,
+      CASE WHEN u."deletionScheduledAt" IS NULL THEN u.image END AS image,
       p.id AS "postId", p.title AS "postTitle", c.name AS "communityName"
     FROM "Comment" cm
     JOIN "User" u ON u.id = cm."userId"
@@ -502,6 +513,7 @@ function usersFrom(ctx: Context) {
   return Prisma.sql`
     FROM "User" u
     WHERE u.username IS NOT NULL
+      AND u."deletionScheduledAt" IS NULL
       AND ${termsMatch(Prisma.sql`u."searchText"`, ctx.likeTerms)}
       ${notBlocked(ctx, Prisma.sql`u.id`)}`;
 }

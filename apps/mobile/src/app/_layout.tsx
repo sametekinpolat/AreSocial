@@ -72,9 +72,9 @@ export default function RootLayout() {
 }
 
 function RootNavigator() {
-  const { status, onboarding } = useSession();
+  const { status, onboarding, deletion } = useSession();
   const { scheme, colors } = useTheme();
-  const access = screenAccess(status, onboarding);
+  const access = screenAccess(status, onboarding, deletion);
 
   useEffect(() => {
     if (status !== "loading") void SplashScreen.hideAsync();
@@ -93,6 +93,9 @@ function RootNavigator() {
         </Stack.Protected>
         <Stack.Protected guard={access.onboarding}>
           <Stack.Screen name="(onboarding)" />
+        </Stack.Protected>
+        <Stack.Protected guard={access.deletion}>
+          <Stack.Screen name="account-deletion" />
         </Stack.Protected>
         <Stack.Protected guard={access.offline}>
           <Stack.Screen name="offline" />

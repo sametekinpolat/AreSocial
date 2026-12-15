@@ -1,3 +1,4 @@
+import { ACCOUNT_BEING_DELETED } from "@aresocial/shared/validations/account-deletion";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import type { QueryClient } from "@tanstack/react-query";
 import { router } from "expo-router";
@@ -128,6 +129,13 @@ describe("profile screen", () => {
     jest.mocked(api.users.get).mockRejectedValue(new ApiRequestError("NOT_FOUND", "Gone.", 404));
     await wrap(<ProfileScreen />);
     expect(await screen.findByText("This account isn't available")).toBeOnTheScreen();
+  });
+
+  it("says the account is being deleted (#144)", async () => {
+    jest.mocked(api.users.get).mockRejectedValue(new ApiRequestError("NOT_FOUND", ACCOUNT_BEING_DELETED, 404));
+    await wrap(<ProfileScreen />);
+    expect(await screen.findByText(ACCOUNT_BEING_DELETED)).toBeOnTheScreen();
+    expect(screen.queryByText("This account isn't available")).toBeNull();
   });
 });
 

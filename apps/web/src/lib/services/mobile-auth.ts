@@ -300,7 +300,7 @@ export type MobileAuth = { userId: string; sessionId: string; onboarding: Onboar
  */
 export async function authenticateBearer(
   request: Request,
-  options: { allowIncompleteOnboarding?: boolean } = {},
+  options: { allowIncompleteOnboarding?: boolean; allowPendingDeletion?: boolean } = {},
 ): Promise<ApiResult<MobileAuth>> {
   return guardConfig(async () => {
     const match = /^Bearer ([\w.-]+)$/i.exec(request.headers.get("authorization") ?? "");
@@ -316,13 +316,26 @@ export async function authenticateBearer(
         userId: true,
         sessionVersion: true,
         revokedAt: true,
-        user: { select: { sessionVersion: true, username: true, mustSetPassword: true, mustChooseUsername: true } },
+        user: {
+          select: {
+            sessionVersion: true,
+            username: true,
+            mustSetPassword: true,
+            mustChooseUsername: true,
+            deletionScheduledAt: true,
+          },
+        },
       },
     });
     if (!session || session.revokedAt || session.userId !== claims.userId) return apiFail("UNAUTHORIZED", SIGNED_OUT);
     if (session.sessionVersion !== session.user.sessionVersion || claims.sessionVersion !== session.sessionVersion) {
       await endSession(claims.sessionId, session.userId, "PASSWORD_CHANGED");
       return apiFail("UNAUTHORIZED", SIGNED_OUT);
+    }
+
+    // An account waiting for deletion can only cancel it or sign out (#144).
+    if (session.user.deletionScheduledAt && !options.allowPendingDeletion) {
+      return apiFail("ACCOUNT_DELETION_PENDING", "Your account is scheduled for deletion. Cancel the deletion to use AreSocial again.");
     }
 
     const onboarding = onboardingOf(session.user);

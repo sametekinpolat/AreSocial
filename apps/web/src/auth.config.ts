@@ -31,6 +31,13 @@ export const authConfig = {
         return true;
       }
 
+      // An account waiting for deletion (#144) sees only the screen that lets
+      // it cancel or sign out.
+      const isDeletionRoute = nextUrl.pathname === '/account-deletion';
+      if (isLoggedIn && auth.user.deletionScheduledAt && !isDeletionRoute) {
+        return Response.redirect(new URL('/account-deletion', nextUrl));
+      }
+
       // Force first-time admin to set a secure password before anything else.
       if (isLoggedIn && auth.user.mustSetPassword && !isOnboardingRoute) {
         return Response.redirect(new URL('/onboarding/set-password', nextUrl));
@@ -49,9 +56,12 @@ export const authConfig = {
 
       return true;
     },
-    async jwt({ token, user }) {
+    async jwt({ token, user, account }) {
       if (user) {
         token.id = user.id;
+        // Confirming account deletion without a password needs a recent
+        // sign-in with the linked provider (#144).
+        token.oauthSignedInAt = account && account.provider !== 'credentials' ? Date.now() : undefined;
         token.username = user.username;
         token.mustSetPassword = user.mustSetPassword;
         token.mustChooseUsername = user.mustChooseUsername;
@@ -67,6 +77,8 @@ export const authConfig = {
         session.user.username = token.username as string | undefined;
         session.user.mustSetPassword = token.mustSetPassword as boolean | undefined;
         session.user.mustChooseUsername = token.mustChooseUsername as boolean | undefined;
+        session.user.deletionScheduledAt = token.deletionScheduledAt;
+        session.user.oauthSignedInAt = token.oauthSignedInAt;
       }
       return session;
     }

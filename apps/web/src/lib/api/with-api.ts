@@ -15,7 +15,8 @@ import { authenticateBearer, type MobileAuth } from "@/lib/services/mobile-auth"
  *    expired one is a 401, never a silent signed-out view. `none`: no token
  *    is read (the sign-in routes).
  * 2. The onboarding check: signed-in accounts must finish onboarding first,
- *    unless the route allows it (`allowIncompleteOnboarding`).
+ *    unless the route allows it (`allowIncompleteOnboarding`). Accounts
+ *    waiting for deletion only reach routes with `allowPendingDeletion`.
  * 3. The general rate limit: per user when signed in, per IP otherwise,
  *    then the route's own per-user limit (`limit`, #200) for signed-in users.
  * 4. Validation of path params, query and body with shared Zod schemas.
@@ -33,6 +34,8 @@ type Schema<T> = z.ZodType<T>;
 export type ApiOptions<A extends AuthMode, P, Q, B> = {
   auth: A;
   allowIncompleteOnboarding?: boolean;
+  /** Works while the account waits for deletion (#144): `GET /me`, cancelling, signing out. */
+  allowPendingDeletion?: boolean;
   params?: Schema<P>;
   query?: Schema<Q>;
   body?: Schema<B>;
@@ -88,7 +91,10 @@ async function run<A extends AuthMode, P, Q, B, T>(
   let viewer: MobileAuth | null = null;
   const sentToken = request.headers.has("authorization");
   if (options.auth === "required" || (options.auth === "optional" && sentToken)) {
-    const auth = await authenticateBearer(request, { allowIncompleteOnboarding: options.allowIncompleteOnboarding });
+    const auth = await authenticateBearer(request, {
+      allowIncompleteOnboarding: options.allowIncompleteOnboarding,
+      allowPendingDeletion: options.allowPendingDeletion,
+    });
     if (!auth.ok) return auth;
     viewer = auth.data;
   }

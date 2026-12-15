@@ -1,12 +1,12 @@
 import { router } from "expo-router";
-import { Ban, Bookmark, LogOut, Palette, PenLine } from "lucide-react-native";
+import { Ban, Bookmark, LogOut, Palette, PenLine, Trash2 } from "lucide-react-native";
 import { Button, Sheet, Text } from "@/components/ui";
 import { useSession } from "@/providers/session";
 
 /** The account menu behind the avatar in the top bar. */
 export function AccountSheet({ open, onClose, title }: { open: boolean; onClose: () => void; title: string }) {
   const { signOut } = useSession();
-  const go = (href: "/saved" | "/blocked" | "/styleguide" | "/editor-spike") => {
+  const go = (href: "/saved" | "/blocked" | "/delete-account" | "/styleguide" | "/editor-spike") => {
     onClose();
     router.push(href);
   };
@@ -39,6 +39,9 @@ export function AccountSheet({ open, onClose, title }: { open: boolean; onClose:
         }}
       >
         Sign out
+      </Button>
+      <Button block variant="ghost" icon={Trash2} onPress={() => go("/delete-account")}>
+        Delete account
       </Button>
     </Sheet>
   );

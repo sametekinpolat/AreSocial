@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import { Platform } from "react-native";
 import * as Device from "expo-device";
 import { useQueryClient } from "@tanstack/react-query";
-import type { MeResponse, Onboarding } from "@aresocial/shared/api";
+import type { AccountDeletionStatus, MeResponse, Onboarding } from "@aresocial/shared/api";
 import { ApiRequestError } from "@aresocial/shared/client";
 import { MOBILE_AUTH_LIMITS } from "@aresocial/shared/validations/mobile-auth";
 import { api, onSignedOut } from "@/lib/api";
@@ -20,6 +20,8 @@ type Session = {
   status: SessionStatus;
   user: MeResponse["user"] | null;
   onboarding: Onboarding | null;
+  /** Set while the account waits for deletion (#144): only the cancel screen shows. */
+  deletion: AccountDeletionStatus | null;
   /** Why the user was signed out, when the server ended the session. */
   notice: string | null;
   dismissNotice(): void;
@@ -28,8 +30,8 @@ type Session = {
   /** Re-reads the account, for example after an onboarding step. */
   reload(): Promise<void>;
   setOnboarding(onboarding: Onboarding): void;
-  /** Forgets the local session without calling the server (it already ended it). */
-  forget(): Promise<void>;
+  /** Forgets the local session without calling the server (it already ended it). `notice` is shown on sign-in. */
+  forget(notice?: string): Promise<void>;
 };
 
 const SessionContext = createContext<Session | null>(null);
@@ -51,12 +53,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<SessionStatus>("loading");
   const [user, setUser] = useState<MeResponse["user"] | null>(null);
   const [onboarding, setOnboarding] = useState<Onboarding | null>(null);
+  const [deletion, setDeletion] = useState<AccountDeletionStatus | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   const reset = useCallback(
     (message: string | null) => {
       setUser(null);
       setOnboarding(null);
+      setDeletion(null);
       setNotice(message);
       setStatus("signed-out");
       queryClient.clear();
@@ -70,6 +74,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       const me = await api.me.get();
       setUser(me.user);
       setOnboarding(me.onboarding);
+      setDeletion(me.deletion ?? null);
       setStatus("signed-in");
     } catch (error) {
       if (error instanceof ApiRequestError && error.code === "NETWORK") setStatus("offline");
@@ -98,6 +103,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       status,
       user,
       onboarding,
+      deletion,
       notice,
       dismissNotice: () => setNotice(null),
       async signIn(identifier, password) {
@@ -109,7 +115,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         });
         setNotice(null);
         setOnboarding(data.onboarding);
-        setStatus("signed-in");
+        // reload() signs in once it knows the account's state, so an account
+        // waiting for deletion never flashes the main screens (#144).
         await reload();
         // Posts read as a guest lack this account's votes and blocks: refetch them.
         void queryClient.invalidateQueries();
@@ -126,12 +133,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       },
       reload,
       setOnboarding,
-      async forget() {
+      async forget(message) {
         await secureTokens.clear();
-        reset(null);
+        reset(message ?? null);
       },
     }),
-    [status, user, onboarding, notice, reload, reset, queryClient]
+    [status, user, onboarding, deletion, notice, reload, reset, queryClient]
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
