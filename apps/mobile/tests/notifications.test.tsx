@@ -43,6 +43,9 @@ const base: AppNotification = {
   inviteId: null,
   inviteStatus: null,
   excerpt: "Good **luck**",
+  reportCount: null,
+  reportCategory: null,
+  siteWide: false,
 };
 const invite: AppNotification = {
   ...base,
@@ -92,6 +95,16 @@ describe("notificationText", () => {
     expect(notificationText(invite)).toBe("u/host invited you to join c/chess");
     expect(notificationText(read)).toBe("New event in c/chess: “Spring tournament”");
     expect(notificationText({ ...base, type: "MENTION", postTitle: null })).toBe("u/maya mentioned you");
+  });
+
+  it("says how many reports wait, and names urgent ones without the reporter (#146)", () => {
+    const alert = { ...base, type: "REPORTS" as const, actorHandle: null, actorUsername: null, postId: null, postTitle: null };
+    expect(notificationText({ ...alert, reportCount: 3 })).toBe("3 reports waiting in c/cs_students");
+    expect(notificationText({ ...alert, reportCount: 1, siteWide: true, communityName: null })).toBe("1 report waiting site-wide");
+    expect(notificationText({ ...alert, reportCount: 0 })).toBe("No reports waiting in c/cs_students anymore");
+    expect(notificationText({ ...alert, type: "URGENT_REPORT", reportCategory: "SELF_HARM" })).toBe(
+      "Urgent report in c/cs_students: Self-harm or suicide"
+    );
   });
 });
 

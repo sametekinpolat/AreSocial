@@ -9,8 +9,10 @@ import {
   CalendarDays,
   Check,
   CheckCheck,
+  Flag,
   Mail,
   MessageCircle,
+  ShieldAlert,
   UserPlus,
   type LucideIcon,
 } from "lucide-react";
@@ -32,6 +34,7 @@ import { markAllReadAction, markReadAction, type SerializedNotification } from "
 import { respondToInviteAction } from "@/actions/communities";
 import { groupByAge, handleLabel } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { REPORT_CATEGORIES, type ReportCategoryKey } from "@aresocial/shared/reports/categories";
 
 type Notification = SerializedNotification;
 type Kind = Notification["type"];
@@ -44,6 +47,8 @@ const KINDS: Record<Kind, { icon: LucideIcon; tone: Tone; label: string; filter:
   COMMUNITY_INVITE: { icon: UserPlus, tone: "success", label: "Invite", filter: "invites" },
   COMMUNITY_EVENT: { icon: CalendarDays, tone: "event", label: "Event", filter: "events" },
   DIRECT_MESSAGE: { icon: Mail, tone: "neutral", label: "Message", filter: "all" },
+  REPORTS: { icon: Flag, tone: "warning", label: "Reports", filter: "all" },
+  URGENT_REPORT: { icon: ShieldAlert, tone: "danger", label: "Urgent report", filter: "all" },
 };
 
 const FILTERS: { value: Filter; label: string; icon: LucideIcon }[] = [
@@ -262,8 +267,35 @@ function Message({ n }: { n: Notification }) {
         </>
       )}
       {n.type === "DIRECT_MESSAGE" && <>{actor} sent you a message</>}
+      {n.type === "REPORTS" && <ReportsWaiting n={n} community={community} />}
+      {n.type === "URGENT_REPORT" && (
+        <>
+          <strong className="font-bold text-danger">Urgent report</strong>{" "}
+          {n.siteWide ? "for the AreSocial team" : <>in {community(n.communityName)}</>}
+          {categoryLabel(n.reportCategory) && <>: {categoryLabel(n.reportCategory)}</>}
+        </>
+      )}
     </p>
   );
+}
+
+/** "3 reports waiting in c/…" (#146), counted when the list loads. */
+function ReportsWaiting({ n, community }: { n: Notification; community: (name: string | null) => React.ReactNode }) {
+  const count = n.reportCount ?? 0;
+  const where = n.siteWide ? <>site-wide</> : <>in {community(n.communityName)}</>;
+  if (count === 0) return <>No reports waiting {where} anymore</>;
+  return (
+    <>
+      <strong className="font-bold">
+        {count} {count === 1 ? "report" : "reports"}
+      </strong>{" "}
+      waiting {where}
+    </>
+  );
+}
+
+function categoryLabel(category: string | null): string | null {
+  return category && category in REPORT_CATEGORIES ? REPORT_CATEGORIES[category as ReportCategoryKey].label : null;
 }
 
 /** Accept / decline right in the list; shows the outcome afterwards. */

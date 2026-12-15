@@ -1,5 +1,6 @@
 import { MediaAccess, ModActionType, PostStatus, ReportStatus, type Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
+import { alertModerators, settleAlerts } from "@/lib/services/report-alerts";
 import { requestMediaRelocation, restrictMedia } from "@/lib/media/access";
 import { checkRateLimit, reportRateLimit } from "@/lib/rate-limit";
 import { COMMUNITY_RULE } from "@aresocial/shared/reports/categories";
@@ -149,7 +150,8 @@ export async function createReport(
   if (!allowed) return fail("RATE_LIMITED", "You've sent a lot of reports. Please wait a few minutes and try again.");
 
   return guard("createReport", "Couldn't send the report. Please try again.", async () => {
-    await prisma.report.create({
+    const report = await prisma.report.create({
+      select: { id: true, communityId: true, category: true, platformStatus: true, reporterId: true, reportedUserId: true },
       data: {
         reporterId,
         communityId: community?.id ?? null,
@@ -164,6 +166,8 @@ export async function createReport(
         aboutModerator,
       },
     });
+    // The report is saved either way; a failed alert only gets logged.
+    await alertModerators(report).catch((error) => console.error("Report alert failed", error));
     return ok(
       isRule && !aboutModerator ? "Report sent to the community's moderators." : "Report sent. Thanks for keeping AreSocial safe.",
       { duplicate: false }
@@ -321,6 +325,7 @@ export async function reviewPlatformReport(
       });
     });
     requestMediaRelocation(hidden);
+    await settleAlerts(report.communityId);
     return ok(
       decision === "remove" ? "Removed and resolved." : decision === "resolve" ? "Report resolved." : "Report dismissed."
     );

@@ -101,6 +101,15 @@ export type ReportCategoryKey = keyof typeof REPORT_CATEGORIES;
 /** In the order the form lists them; "Other" stays last. */
 export const REPORT_CATEGORY_KEYS = Object.keys(REPORT_CATEGORIES) as [ReportCategoryKey, ...ReportCategoryKey[]];
 
+/**
+ * Reports moderators hear about at once, one alert each, instead of in the
+ * grouped "N reports waiting" alert (#146).
+ */
+export const URGENT_REPORT_CATEGORIES: readonly ReportCategoryKey[] = ["VIOLENCE", "SELF_HARM", "SEXUAL_CONTENT"];
+
+export const isUrgentReportCategory = (category: string | null | undefined): boolean =>
+  !!category && (URGENT_REPORT_CATEGORIES as readonly string[]).includes(category);
+
 /** The extra choice for "breaks this community's own rules". */
 export const COMMUNITY_RULE = "COMMUNITY_RULE" as const;
 

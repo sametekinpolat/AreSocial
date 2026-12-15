@@ -299,7 +299,8 @@ export type BlockResponse = { blocked: boolean; message: string };
 /** One notification (#62, #163), the same as the web's list. */
 export type AppNotification = {
   id: string;
-  type: "REPLY" | "MENTION" | "DIRECT_MESSAGE" | "COMMUNITY_INVITE" | "COMMUNITY_EVENT";
+  /** REPORTS and URGENT_REPORT go to moderators only (#146). */
+  type: "REPLY" | "MENTION" | "DIRECT_MESSAGE" | "COMMUNITY_INVITE" | "COMMUNITY_EVENT" | "REPORTS" | "URGENT_REPORT";
   isRead: boolean;
   createdAt: string;
   actorHandle: string | null;
@@ -314,6 +315,12 @@ export type AppNotification = {
   inviteStatus: "PENDING" | "ACCEPTED" | "REJECTED" | null;
   /** Start of the reply or mention text, as Markdown. */
   excerpt: string | null;
+  /** REPORTS: how many reports still wait for you there, counted when the list loads. */
+  reportCount: number | null;
+  /** URGENT_REPORT: the report's category key, e.g. "VIOLENCE" (see REPORT_CATEGORIES). Never who reported. */
+  reportCategory: string | null;
+  /** REPORTS / URGENT_REPORT: the global moderators' site-wide queue rather than `communityName`'s. */
+  siteWide: boolean;
 };
 
 /** `GET /api/v1/me/notifications`: your latest 50, newest first, and how many are unread. */

@@ -191,6 +191,9 @@ export function NotificationsPreview() {
     inviteId: null,
     inviteStatus: null,
     excerpt: null,
+    reportCount: null,
+    reportCategory: null,
+    siteWide: false,
     href: null,
     ...extra,
     actorUsername: extra.actorUsername ?? extra.actorHandle ?? null,
@@ -207,6 +210,8 @@ export function NotificationsPreview() {
         n("n5", "COMMUNITY_INVITE", 50, { actorHandle: "kai", inviteCommunityName: "boardgames", inviteId: "i2", inviteStatus: "ACCEPTED", isRead: true }),
         n("n6", "REPLY", 24 * 12, { ...post, actorHandle: "spammy_but_long_username", isRead: true, excerpt: "Great post!" }),
         n("n7", "DIRECT_MESSAGE", 24 * 40, { actorHandle: "lena.r", isRead: true }),
+        n("n8", "URGENT_REPORT", 0.2, { communityName: "runners", reportCategory: "VIOLENCE", href: "/styleguide" }),
+        n("n9", "REPORTS", 3, { communityName: "runners", reportCount: 3, href: "/styleguide" }),
       ]}
     />
   );
