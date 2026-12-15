@@ -6,7 +6,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { prisma } from "@/lib/prisma";
 import { safeFetch, SafeFetchError } from "@/lib/media/safe-fetch";
 import { fetchLinkPreview } from "@/lib/media/link-preview-fetcher";
-import { ensureLinkPreview, toLinkPreview } from "@/lib/media/link-preview-store";
+import { ensureLinkPreview, pruneUnusedLinkPreviews, toLinkPreview } from "@/lib/media/link-preview-store";
 import { createPost, getPost } from "@/lib/services/posts";
 import { expectOk, makeCommunity, makeUser } from "./factories";
 
@@ -273,5 +273,70 @@ describe("link posts", () => {
       preview: { imageUrl: null, title: "Marathon route", siteName: null },
     });
     expect((await getPost(without.postId, owner.id))?.media).toMatchObject({ preview: null });
+  });
+});
+
+describe("pruneUnusedLinkPreviews (#104)", () => {
+  const DAY = 86_400_000;
+  const image = (id: string) => ({
+    sm: { key: `links/${id}/v1/sm.webp`, width: 320, height: 180, bytes: 1, mime: "image/webp" },
+    md: { key: `links/${id}/v1/md.webp`, width: 640, height: 360, bytes: 1, mime: "image/webp" },
+  });
+  async function preview(name: string, daysAgo: number) {
+    const row = await prisma.linkPreview.create({ data: { url: `https://example.org/${name}`, status: "READY", title: name } });
+    await prisma.linkPreview.update({ where: { id: row.id }, data: { imageVariants: image(row.id) } });
+    await prisma.$executeRaw`UPDATE "LinkPreview" SET "updatedAt" = ${new Date(Date.now() - daysAgo * DAY)} WHERE id = ${row.id}::uuid`;
+    return row;
+  }
+
+  it("deletes previews no live post uses after 30 days, and queues their images for deletion", async () => {
+    const owner = await makeUser();
+    const community = await makeCommunity(owner);
+    const linkPost = async (previewId: string, data: { status?: "REMOVED"; isDeleted?: boolean } = {}) =>
+      prisma.post.create({ data: { title: "Link", userId: owner.id, communityId: community.id, linkPreviewId: previewId, ...data } });
+
+    const unused = await preview("unused", 31);
+    const recent = await preview("recent", 29);
+    const live = await preview("live", 60);
+    const removedByMod = await preview("removed", 60);
+    const deletedByAuthor = await preview("deleted", 60);
+    await linkPost(live.id);
+    await linkPost(removedByMod.id, { status: "REMOVED" });
+    const deletedPost = await linkPost(deletedByAuthor.id, { status: "REMOVED", isDeleted: true });
+
+    expect(await pruneUnusedLinkPreviews()).toBe(2);
+
+    const left = await prisma.linkPreview.findMany({ select: { id: true } });
+    expect(left.map((r) => r.id).sort()).toEqual([recent.id, live.id, removedByMod.id].sort());
+    const queued = await prisma.mediaDeletion.findMany({ select: { bucket: true, key: true } });
+    expect(queued).toHaveLength(4);
+    expect(queued.every((d) => d.bucket === "MEDIA")).toBe(true);
+    expect(queued.map((d) => d.key).sort()).toEqual(
+      [unused.id, deletedByAuthor.id].flatMap((id) => [`links/${id}/v1/md.webp`, `links/${id}/v1/sm.webp`]).sort()
+    );
+    expect((await prisma.post.findUniqueOrThrow({ where: { id: deletedPost.id } })).linkPreviewId).toBeNull();
+
+    // Nothing more to do on the next run.
+    expect(await pruneUnusedLinkPreviews()).toBe(0);
+  });
+
+  it("keeps a preview someone links to again: asking for it after its refresh is due bumps it", async () => {
+    const old = await preview("again", 40);
+    await ensureLinkPreview(old.url);
+    expect(await pruneUnusedLinkPreviews()).toBe(0);
+    expect(await prisma.linkPreview.count({ where: { id: old.id } })).toBe(1);
+  });
+
+  it("drops the image a fetch wrote when the preview was pruned meanwhile", async () => {
+    const row = await prisma.linkPreview.create({ data: { url: `${base}/pruned` } });
+    const picture = await png();
+    routes.set("/pruned", html(`<head><title>Pruned</title><meta property="og:image" content="/pruned.png"></head>`));
+    routes.set("/pruned.png", async (_req, res) => {
+      await prisma.linkPreview.delete({ where: { id: row.id } });
+      res.writeHead(200, { "content-type": "image/png" }).end(picture);
+    });
+
+    expect(await fetchLinkPreview(row.id, { fetchOptions: local() })).toBe("skipped");
+    expect(renditions.size).toBe(0);
   });
 });

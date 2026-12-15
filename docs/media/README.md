@@ -259,6 +259,7 @@ All are BullMQ job schedulers, upserted by every worker:
 | `purge` | 1 min | `archiveEvidence` moves new evidence into the vault, then `purgeDeletedMedia` deletes queued objects. A storage error leaves the queue for the next run |
 | `expire` | 24 h | `expireEvidence`: erases evidence and deleted-account records past the retention period, unless on legal hold |
 | `link-preview` | on request | `fetchLinkPreview`: fetches a link's page and image (see Link previews) |
+| `link-preview-prune` | 24 h | `pruneUnusedLinkPreviews`: deletes previews no post uses that are untouched for 30 days, and queues their images for `purge` (see Link previews) |
 | `data-export` | on request | `buildDataExport` (#157): writes a user's "Download your data" ZIP into the vault and emails them. Over `DATA_EXPORT_MAX_MB` or `DATA_EXPORT_TIMEOUT_MINUTES` it fails without retrying |
 | `data-export-expire` | 1 h | `expireDataExports`: deletes export ZIPs past their 7 days, and fails requests stuck in PENDING |
 | `account-deletion` | 24 h | `finalizeDueAccountDeletions` (#144): empties accounts past their 30-day grace period, writes `DeletedAccount` (which holds the username), removes their content if they asked, and emails the old address. Safe to run twice; a failed account is retried on the next run |
@@ -322,8 +323,17 @@ createPost(link) ──▶ attaches the same row (never waits for it)
   after 2 minutes. Concurrent requests for a URL queue one fetch.
 - Cards show only READY previews; until then the plain link row shows.
 
-Not covered yet: removing a preview image by hand (moderation), and
-deleting preview rows no post uses any more.
+- **Pruning**: once a day, previews that no post uses and that haven't
+  been touched for 30 days are deleted, at most 500 per run, and their
+  images go to the `MediaDeletion` outbox in the same transaction. A post
+  stops using a preview when its link is edited away or its author deletes
+  it; posts removed by a moderator keep theirs, so moderators still see
+  what was posted. `updatedAt` stands in for "last used": asking for a
+  preview older than its 7-day refresh bumps it, so a preview someone is
+  linking to now is never pruned. A fetch that finishes after its row was
+  pruned deletes the image it wrote.
+
+Not covered yet: removing a preview image by hand (moderation).
 
 ## Scaling notes
 
