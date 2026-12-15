@@ -136,6 +136,8 @@ test.describe("posting and commenting", () => {
 
     await page.goto(`/communities/${COMMUNITY.name}`);
     await page.getByRole("link", { name: WELCOME_POST.title }).first().click();
+    // The comment editor loads when the box is opened (#156).
+    await page.getByRole("button", { name: "Add a comment…" }).click();
     await page.getByRole("textbox", { name: "Comment" }).fill(body);
     await page.getByRole("button", { name: "Comment", exact: true }).click();
 
