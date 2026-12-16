@@ -36,6 +36,8 @@ import type {
   InviteResponse,
   NotificationsResponse,
   UnreadCountResponse,
+  CommunitySettingsResponse,
+  ModeratorPermissionSet,
 } from "../api";
 import type { DeletionRequestInput } from "../validations/account-deletion";
 import type { ReportInput } from "../validations/report";
@@ -413,6 +415,37 @@ export function createApiClient(options: ApiClientOptions) {
       get: (id: string) => request<LinkPreviewState>(`/link-previews/${encodeURIComponent(id)}`, { auth: "required" }),
     },
     communities: {
+      /** Managing a community (#271): rules, the moderator team and its status. */
+      settings: {
+        get: (name: string) => request<CommunitySettingsResponse>(`/communities/${encodeURIComponent(name)}/settings`, { auth: "required" }),
+        addRule: (name: string, input: { title: string; description?: string }) =>
+          post<MessageResponse>(`/communities/${encodeURIComponent(name)}/rules`, input, "required"),
+        editRule: (name: string, id: string, input: { title: string; description?: string | null }) =>
+          request<MessageResponse>(`/communities/${encodeURIComponent(name)}/rules/${encodeURIComponent(id)}`, { method: "PATCH", body: input, auth: "required" }),
+        deleteRule: (name: string, id: string) =>
+          request<MessageResponse>(`/communities/${encodeURIComponent(name)}/rules/${encodeURIComponent(id)}`, { method: "DELETE", auth: "required" }),
+        /** Every rule id, first rule first. */
+        reorderRules: (name: string, ids: string[]) =>
+          request<MessageResponse>(`/communities/${encodeURIComponent(name)}/rules/order`, { method: "PUT", body: { ids }, auth: "required" }),
+        addModerator: (name: string, username: string, permissions: ModeratorPermissionSet) =>
+          post<MessageResponse>(`/communities/${encodeURIComponent(name)}/moderators`, { username, permissions }, "required"),
+        setPermissions: (name: string, userId: string, permissions: ModeratorPermissionSet) =>
+          request<MessageResponse>(`/communities/${encodeURIComponent(name)}/moderators/${encodeURIComponent(userId)}`, {
+            method: "PATCH",
+            body: { permissions },
+            auth: "required",
+          }),
+        removeModerator: (name: string, userId: string) =>
+          request<MessageResponse>(`/communities/${encodeURIComponent(name)}/moderators/${encodeURIComponent(userId)}`, { method: "DELETE", auth: "required" }),
+        /** Closes (with an optional reason) or reopens. */
+        setClosed: (name: string, closed: boolean, reason?: string) =>
+          request<MessageResponse>(`/communities/${encodeURIComponent(name)}/status`, { method: "PUT", body: { closed, reason }, auth: "required" }),
+        transfer: (name: string, username: string) =>
+          post<MessageResponse>(`/communities/${encodeURIComponent(name)}/transfer`, { username }, "required"),
+        /** Deletes the community; `confirmName` must be its name. Owner only. */
+        delete: (name: string, confirmName: string) =>
+          request<MessageResponse>(`/communities/${encodeURIComponent(name)}`, { method: "DELETE", body: { confirmName }, auth: "required" }),
+      },
       /** The directory, with your membership (#163): newest or most members first, a page at a time (#207). */
       list: (sort: CommunityDirectorySort = "new", cursor?: string) =>
         request<CommunitiesResponse>("/communities", { query: { sort, cursor } }),
