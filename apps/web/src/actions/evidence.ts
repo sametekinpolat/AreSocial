@@ -14,6 +14,14 @@ import {
   type EvidenceRecord,
 } from "@/lib/services/evidence";
 import type { ServiceResult } from "@/lib/services/result";
+import {
+  exportActivityRecords,
+  listLegalHolds,
+  lookUpActivityRecords,
+  setRecordLegalHold,
+  type ActiveLegalHold,
+  type RecordLookup,
+} from "@/lib/services/legal-records";
 
 /** Evidence screen (#103). Every service checks for a global moderator and writes the access log. */
 
@@ -52,4 +60,21 @@ export async function listBlockedFilesAction() {
 
 export async function getEvidenceLogAction(input: { actorId?: string; action?: string; cursor?: string }) {
   return run<EvidenceLogPage>((userId) => getEvidenceLog(userId, input));
+}
+
+/** Activity records (#267): reason required; every lookup and export is logged. */
+export async function lookUpActivityRecordsAction(input: { q: string; reason: string }) {
+  return run<RecordLookup>((userId) => lookUpActivityRecords(userId, input));
+}
+
+export async function exportActivityRecordsAction(input: { q: string; reason: string }) {
+  return run<{ filename: string; csv: string }>((userId) => exportActivityRecords(userId, input));
+}
+
+export async function setRecordLegalHoldAction(input: { kind: string; targetId: string; hold: boolean; reason?: string }) {
+  return run((userId) => setRecordLegalHold(userId, input));
+}
+
+export async function listLegalHoldsAction() {
+  return run<ActiveLegalHold[]>((userId) => listLegalHolds(userId));
 }

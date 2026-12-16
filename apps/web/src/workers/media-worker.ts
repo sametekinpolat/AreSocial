@@ -39,6 +39,7 @@ import { getMediaConfig } from "@/lib/media/config";
 import { isScannerEnabled } from "@/lib/media/clamav";
 import { prisma } from "@/lib/prisma";
 import { updateGeoipDatabases } from "@/lib/geoip-update";
+import { expireActivityRecords } from "@/lib/services/legal-records";
 
 // Fail fast on a missing setting instead of failing every job.
 getMediaConfig();
@@ -86,6 +87,8 @@ const worker = new Worker(
         return { pruned: await pruneOldNotifications() };
       case "geoip-update":
         return updateGeoipDatabases();
+      case "legal-records-expire":
+        return expireActivityRecords();
       case "event-notify":
         return notifyEventMembers((job.data as EventNotifyJob).eventId);
       default:
@@ -132,6 +135,8 @@ await mediaQueue().upsertJobScheduler("notifications-prune", { every: 24 * HOUR 
 // Final deletion of accounts past their 30-day grace period (#144). An
 // account that fails is retried on the next run.
 await mediaQueue().upsertJobScheduler("account-deletion", { every: 24 * HOUR }, { name: "account-deletion" });
+// Deletes activity records past LEGAL_RECORD_RETENTION_DAYS, unless on legal hold (#267).
+await mediaQueue().upsertJobScheduler("legal-records-expire", { every: 24 * HOUR }, { name: "legal-records-expire" });
 // Fresh GeoLite2 files for session locations (#266); does nothing without a MaxMind key.
 await mediaQueue().upsertJobScheduler("geoip-update", { every: 7 * 24 * HOUR }, { name: "geoip-update" });
 
