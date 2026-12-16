@@ -13,7 +13,8 @@ import { signInAfterVerification } from "@/lib/services/signup-proof";
 import type { Adapter } from "next-auth/adapters";
 import { BETA_CLOSED_MESSAGE, isBetaAllowed } from "@/lib/beta-access";
 import { githubIPv4Fetch, githubUserinfoRequest } from "@/lib/github-fetch";
-import { headers } from "next/headers";
+import { cookies, headers } from "next/headers";
+import { decode } from "next-auth/jwt";
 import { cache } from "react";
 import { ipFromHeaders } from "@/lib/request-ip";
 import {
@@ -52,6 +53,26 @@ async function requestClient(): Promise<ClientInfo> {
   } catch {
     return { ip: null, userAgent: null };
   }
+}
+
+/**
+ * The WebSession id in the browser's current session cookie, if any. Read
+ * on sign-in so connecting a provider in Settings (#147), which signs in
+ * again, keeps the browser's session row (#266).
+ */
+async function previousSid(): Promise<string | undefined> {
+  try {
+    const jar = await cookies();
+    for (const name of ["__Secure-authjs.session-token", "authjs.session-token"]) {
+      const raw = jar.get(name)?.value;
+      if (!raw) continue;
+      const token = await decode({ token: raw, secret: process.env.AUTH_SECRET!, salt: name });
+      return typeof token?.sid === "string" ? token.sid : undefined;
+    }
+  } catch {
+    // No request, or an unreadable cookie: a fresh session it is.
+  }
+  return undefined;
 }
 
 /**
@@ -143,11 +164,15 @@ export const { handlers, signIn, signOut, auth, unstable_update } = NextAuth({
       const token = await authConfig.callbacks.jwt(params);
       // Drops tokens issued before a password reset or change (Node only:
       // the proxy runs authConfig without Prisma).
+      const signedIn = Boolean(params.user);
       return checkSessionToken(token, {
-        signedIn: Boolean(params.user),
+        signedIn,
         trigger: params.trigger,
         session: params.session,
         client: await requestClient(),
+        previousSid: signedIn ? await previousSid() : undefined,
+        // Right after sign-up the account is brand new: no alert.
+        notify: params.account?.provider !== "email-verification",
         checkWebSession: (sid, userId, client) => checkWebSessionOnce(sid, userId, client.ip, client.userAgent),
       });
     },

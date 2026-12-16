@@ -3,6 +3,7 @@ import type { JWT } from "next-auth/jwt";
 import { prisma } from "@/lib/prisma";
 import { AUTH_LIMITS } from "@aresocial/shared/validations/auth";
 import { checkWebSession, startWebSession, type ClientInfo } from "@/lib/services/sessions";
+import { sendSignInAlert } from "@/lib/services/not-me";
 
 /**
  * Signs other sessions out after a password reset or change.
@@ -61,6 +62,15 @@ type JwtEvent = {
   now?: number;
   /** The request: recorded on sign-in, and as the session's latest address. */
   client?: ClientInfo;
+  /**
+   * On sign-in: the browser's session before this sign-in, if it had one.
+   * Connecting a provider in Settings signs in again (#147); the browser
+   * keeps its session instead of starting a second one, and no new sign-in
+   * email is sent.
+   */
+  previousSid?: unknown;
+  /** On sign-in: send the new sign-in email (#266). Off right after sign-up. */
+  notify?: boolean;
   /** checkWebSession, possibly memoised for the request (auth.ts). */
   checkWebSession?: typeof checkWebSession;
 };
@@ -84,7 +94,13 @@ export async function checkSessionToken(token: JWT, event: JwtEvent): Promise<JW
     token.sessionVersion = row.sessionVersion;
     token.deletionScheduledAt = row.deletionScheduledAt?.toISOString();
     token.checkedAt = now;
-    token.sid = await startWebSession(token.id, event.client ?? NO_CLIENT);
+    const client = event.client ?? NO_CLIENT;
+    if (event.previousSid && (await checkWebSession(event.previousSid, token.id, client, new Date(now)))) {
+      token.sid = event.previousSid as string;
+      return token;
+    }
+    token.sid = await startWebSession(token.id, client);
+    if (event.notify !== false) await sendSignInAlert("web", token.sid, new Date(now));
     return token;
   }
 
