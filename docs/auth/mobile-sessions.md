@@ -40,13 +40,18 @@ Like other social apps, **a session lasts until it is ended.** There is no idle 
 | Event | `revokedReason` |
 |---|---|
 | Logout from the app | `LOGOUT` |
-| Log out everywhere (also raises `sessionVersion`, which signs the web out within `AUTH_LIMITS.sessionRecheckMinutes`) | `LOGOUT_ALL` |
-| Sign out from Settings → Devices on the web | `REVOKED` |
+| Log out everywhere (also ends every web session at once, #266) | `LOGOUT_ALL` |
+| Sign out from Settings → Devices (web or app) | `REVOKED` |
+| "Sign out all" in Settings → Devices (keeps the session asking) | `LOGOUT_ALL` |
 | Password reset or change | `PASSWORD_CHANGED` |
 | Refresh-token reuse | `TOKEN_REUSE` |
-| Account deletion | the row is deleted with the user |
+| Account deletion | `ACCOUNT_DELETION`; the row is kept for the legal retention period (#266, #267) |
 
-Because sessions don't expire, users need to see and end them: every new mobile sign-in sends an email ("New sign-in from <device>") that links to **Settings → Account → Devices**.
+Ended rows are never deleted by these events: they keep the sign-in address (`signInIp`, never overwritten), the last address (`lastIp`) and its city, country and network, for the legal retention period.
+
+Browsers work the same way since #266: each web sign-in creates a `WebSession` row whose id rides in the JWT as `sid`, and every server `auth()` call looks it up by primary key (`checkWebSession` in `services/sessions.ts`), so ending a browser session works on its next request. Web sessions also end after 30 days unused. Settings → Devices lists both kinds (`listSessions`), and so does `GET /api/v1/me/sessions`.
+
+Because sessions don't expire, users need to see and end them: every new web or mobile sign-in sends an email ("New sign-in from <device>") with the place, network, IP and time, a link to **Settings → Account → Devices**, and a **"This wasn't me"** link (#266, `services/not-me.ts`). That link holds a single-use token (only its SHA-256 hash is stored on the session row) valid for 14 days. It opens `/security/not-me`, which works signed out and changes nothing until its button is pressed (mail scanners open links). The button ends every web and mobile session (`NOT_ME`), raises `sessionVersion`, spends every such link of the account and emails a password reset link. No email is sent right after sign-up, or when connecting a provider in Settings keeps the browser's session.
 
 ## Every request
 

@@ -26,6 +26,8 @@ export default defineConfig({
       // Signs the session-version proofs; any value works in tests.
       AUTH_SECRET: process.env.AUTH_SECRET || "integration-test-secret",
       // Mobile token keys (#160); test-only values.
+      // Session locations (#266) come from MaxMind's test databases.
+      GEOIP_DIR: fileURLToPath(new URL("./tests/fixtures/geoip", import.meta.url)),
       MOBILE_JWT_KEYS: "test-current:integration-current-key-0123456789abcdef,test-old:integration-old-key-0123456789abcdef0",
     },
     globalSetup: ["tests/integration/global-setup.ts"],

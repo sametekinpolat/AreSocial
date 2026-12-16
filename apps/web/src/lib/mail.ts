@@ -147,27 +147,45 @@ export const sendDataExportReadyEmail = async (email: string, expiresAt: Date) =
 const escapeHtml = (text: string) =>
   text.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
+/** Shown in the new sign-in email (#266). Labels and places come from the client and the GeoIP files, so they are escaped. */
+export type SignInAlert = {
+  /** "Chrome on Windows" or the phone's name. */
+  label: string;
+  kind: "web" | "mobile";
+  at: Date;
+  /** "Istanbul, Turkey · Turk Telekom · 88.230.10.4" (sessionOrigin). */
+  origin: string;
+  /** Raw single-use token for the "This wasn't me" link. */
+  notMeToken: string;
+  notMeDays: number;
+};
+
+const istanbulTime = (date: Date) =>
+  `${date.toLocaleString("en-GB", { dateStyle: "long", timeStyle: "short", timeZone: "Europe/Istanbul" })} (Istanbul time)`;
+
 /**
- * A new device signed in through the mobile app (#160). The device name comes
- * from the app, so it is escaped. Links to Settings → Devices to end it.
+ * Every new sign-in, web or app (#160, #266): what signed in, from where,
+ * and when. "This wasn't me" opens a confirmation page that works signed
+ * out; nothing happens until its button is pressed, because mail scanners
+ * open links.
  */
-export const sendNewSignInEmail = async (
-  email: string,
-  device: { name: string; platform: "IOS" | "ANDROID"; at: Date },
-) => {
-  const link = `${APP_URL}/settings/account#devices`;
-  const platform = device.platform === "IOS" ? "iOS" : "Android";
-  const name = escapeHtml(device.name);
+export const sendNewSignInEmail = async (email: string, alert: SignInAlert) => {
+  const devices = `${APP_URL}/settings/account#devices`;
+  const notMe = `${APP_URL}/security/not-me?token=${alert.notMeToken}`;
+  const what = alert.kind === "web" ? "a web browser" : "the AreSocial app";
   await deliver({
     to: email,
-    subject: `New sign-in from ${device.name.replace(/[\r\n]/g, " ")} - AreSocial`,
-    link,
+    subject: `New sign-in from ${alert.label.replace(/[\r\n]/g, " ")} - AreSocial`,
+    link: notMe,
     html: `
         <h2>New sign-in to your account</h2>
-        <p>Your AreSocial account was just used to sign in on <strong>${name}</strong> (${platform}) at ${device.at.toUTCString()}.</p>
-        <p>If this was you, there's nothing to do.</p>
-        <p>If it wasn't, sign that device out and change your password:</p>
-        <p><a href="${link}">Open Settings → Devices</a></p>
+        <p>Your AreSocial account was just used to sign in on ${what}:</p>
+        <p><strong>${escapeHtml(alert.label)}</strong><br>${escapeHtml(alert.origin)}<br>${istanbulTime(alert.at)}</p>
+        <p>The location is approximate: it comes from the IP address.</p>
+        <p>If this was you, there's nothing to do. You can see every sign-in in <a href="${devices}">Settings → Devices</a>.</p>
+        <p>If it wasn't, someone else may know your password:</p>
+        <p><a href="${notMe}">This wasn't me</a></p>
+        <p>That link signs your account out everywhere and sends you a link to choose a new password. It works for ${alert.notMeDays} days, even if you can't sign in.</p>
       `,
   });
 };

@@ -79,6 +79,7 @@ export const authConfig = {
         session.user.mustChooseUsername = token.mustChooseUsername as boolean | undefined;
         session.user.deletionScheduledAt = token.deletionScheduledAt;
         session.user.oauthSignedInAt = token.oauthSignedInAt;
+        session.user.sessionId = token.sid;
       }
       return session;
     }

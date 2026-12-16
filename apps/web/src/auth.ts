@@ -13,6 +13,16 @@ import { signInAfterVerification } from "@/lib/services/signup-proof";
 import type { Adapter } from "next-auth/adapters";
 import { BETA_CLOSED_MESSAGE, isBetaAllowed } from "@/lib/beta-access";
 import { githubIPv4Fetch, githubUserinfoRequest } from "@/lib/github-fetch";
+import { cookies, headers } from "next/headers";
+import { decode } from "next-auth/jwt";
+import { cache } from "react";
+import { ipFromHeaders } from "@/lib/request-ip";
+import {
+  checkWebSession,
+  endWebSession,
+  WEB_SESSION_MAX_AGE_S,
+  type ClientInfo,
+} from "@/lib/services/sessions";
 
 /** Too many failed sign-ins for this account (#160). `code` reaches loginAction. */
 export class AccountRateLimited extends CredentialsSignin {
@@ -35,10 +45,49 @@ function betaAdapter(adapter: Adapter): Adapter {
   };
 }
 
+/** The address and browser of the request auth() runs in, when there is one. */
+async function requestClient(): Promise<ClientInfo> {
+  try {
+    const h = await headers();
+    return { ip: ipFromHeaders(h), userAgent: h.get("user-agent") };
+  } catch {
+    return { ip: null, userAgent: null };
+  }
+}
+
+/**
+ * The WebSession id in the browser's current session cookie, if any. Read
+ * on sign-in so connecting a provider in Settings (#147), which signs in
+ * again, keeps the browser's session row (#266).
+ */
+async function previousSid(): Promise<string | undefined> {
+  try {
+    const jar = await cookies();
+    for (const name of ["__Secure-authjs.session-token", "authjs.session-token"]) {
+      const raw = jar.get(name)?.value;
+      if (!raw) continue;
+      const token = await decode({ token: raw, secret: process.env.AUTH_SECRET!, salt: name });
+      return typeof token?.sid === "string" ? token.sid : undefined;
+    }
+  } catch {
+    // No request, or an unreadable cookie: a fresh session it is.
+  }
+  return undefined;
+}
+
+/**
+ * One session lookup per request (#266): a page can call auth() from its
+ * layout and its components alike. cache() only memoises within a request.
+ */
+const checkWebSessionOnce = cache(
+  (sid: unknown, userId: string, ip: string | null, userAgent: string | null) =>
+    checkWebSession(sid, userId, { ip, userAgent })
+);
+
 export const { handlers, signIn, signOut, auth, unstable_update } = NextAuth({
   ...authConfig,
   adapter: betaAdapter(PrismaAdapter(prisma)),
-  session: { strategy: "jwt" },
+  session: { strategy: "jwt", maxAge: WEB_SESSION_MAX_AGE_S },
   providers: [
     GitHubProvider({
       clientId: process.env.AUTH_GITHUB_ID,
@@ -103,6 +152,11 @@ export const { handlers, signIn, signOut, auth, unstable_update } = NextAuth({
     async linkAccount({ user, account }) {
       if (user.id) await onProviderLinked(user.id, account.provider).catch((error) => console.error("linkAccount:", error));
     },
+    // Signing out ends this browser's row in Settings → Devices (#266).
+    async signOut(message) {
+      const sid = "token" in message ? message.token?.sid : undefined;
+      if (sid) await endWebSession(sid, "LOGOUT").catch((error) => console.error("signOut:", error));
+    },
   },
   callbacks: {
     ...authConfig.callbacks,
@@ -110,10 +164,16 @@ export const { handlers, signIn, signOut, auth, unstable_update } = NextAuth({
       const token = await authConfig.callbacks.jwt(params);
       // Drops tokens issued before a password reset or change (Node only:
       // the proxy runs authConfig without Prisma).
+      const signedIn = Boolean(params.user);
       return checkSessionToken(token, {
-        signedIn: Boolean(params.user),
+        signedIn,
         trigger: params.trigger,
         session: params.session,
+        client: await requestClient(),
+        previousSid: signedIn ? await previousSid() : undefined,
+        // Right after sign-up the account is brand new: no alert.
+        notify: params.account?.provider !== "email-verification",
+        checkWebSession: (sid, userId, client) => checkWebSessionOnce(sid, userId, client.ip, client.userAgent),
       });
     },
     async signIn({ user, account }) {

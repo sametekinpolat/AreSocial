@@ -68,6 +68,10 @@ ENV NODE_ENV=production \
 COPY --from=build --chown=node:node /app/apps/web/.next/standalone ./
 COPY --from=build --chown=node:node /app/apps/web/.next/static ./apps/web/.next/static
 COPY --from=build --chown=node:node /app/apps/web/public ./apps/web/public
+# Session locations (#266): the worker writes GeoLite2 files to the shared
+# geoip volume; the web server only reads them.
+ENV GEOIP_DIR=/data/geoip
+RUN mkdir -p /data/geoip && chown node:node /data/geoip
 USER node
 EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
@@ -84,6 +88,9 @@ ENV NODE_ENV=production \
     APP_BUILD=${APP_BUILD} \
     APP_COMMIT=${APP_COMMIT}
 WORKDIR /app/apps/web
+# The weekly "geoip-update" job writes here (#266): the geoip volume.
+ENV GEOIP_DIR=/data/geoip
+RUN mkdir -p /data/geoip && chown node:node /data/geoip
 # Read-only for the node user: nothing here needs writing at runtime (tsx
 # caches in /tmp).
 USER node

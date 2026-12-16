@@ -11,6 +11,8 @@ declare module "next-auth" {
       deletionScheduledAt?: string;
       /** When this session signed in with a linked provider (ms), for confirming deletion (#144). */
       oauthSignedInAt?: number;
+      /** This browser's WebSession id (#266): "This device", and the session password changes keep. */
+      sessionId?: string;
     } & DefaultSession["user"];
   }
 
@@ -37,5 +39,7 @@ declare module "next-auth/jwt" {
     deletionScheduledAt?: string;
     /** When this session signed in with a linked provider (ms); unset for passwords. */
     oauthSignedInAt?: number;
+    /** WebSession id (#266), set at sign-in. Tokens without one are refused. */
+    sid?: string;
   }
 }
