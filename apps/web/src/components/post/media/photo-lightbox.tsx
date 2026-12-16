@@ -22,6 +22,7 @@ export type PhotoViewerPost = {
   title: string;
   authorHandle: string;
   authorUsername: string | null;
+  authorImage: string | null;
   communityName: string;
   createdAt: string | Date;
   score: number;
@@ -147,7 +148,7 @@ export function PhotoLightbox({
             {post && (
               <div className={cn("flex min-w-0 items-center gap-2.5", chrome && "pointer-events-auto")}>
                 <UserLink username={post.authorUsername} label={post.authorHandle} onClick={close} className="shrink-0">
-                  <Avatar name={post.authorHandle} size="md" />
+                  <Avatar name={post.authorHandle} src={post.authorImage} size="md" />
                 </UserLink>
                 <div className="min-w-0 leading-tight">
                   <UserLink
