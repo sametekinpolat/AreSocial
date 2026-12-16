@@ -155,6 +155,24 @@ A new *required* variable also goes into `deploy-env.ts`,
 Content-Security-Policy and page metadata), which is why they are GitHub
 variables too. Change both places, then redeploy.
 
+## Session locations (#266)
+
+Settings → Devices and the new sign-in email show an approximate place and
+network for each session, looked up from its IP address in local files
+(nothing is sent to a third party). The web server reads them from the
+`geoip` volume; the worker's weekly `geoip-update` job refreshes them.
+
+- **MaxMind GeoLite2 (default, free):** create a free MaxMind account, make
+  a license key, and set `MAXMIND_ACCOUNT_ID` and `MAXMIND_LICENSE_KEY` in
+  `/opt/aresocial/.env`. The licence requires replacing old copies within 30
+  days of a release; the weekly job does that. The download redirects to
+  `*.r2.cloudflarestorage.com`, so allow it if outbound traffic is filtered.
+- **DB-IP Lite (free, no account):** download the City Lite and ASN Lite
+  MMDB files from db-ip.com monthly and copy them into the volume as
+  `GeoLite2-City.mmdb` and `GeoLite2-ASN.mmdb`. CC BY 4.0: pages that show
+  locations need a "by DB-IP" link.
+- **Neither:** everything works; every place shows as "Unknown location".
+
 ## Closed beta
 
 - **Sign-up allowlist**: `BETA_ALLOWED_EMAILS` (addresses and `@domains`).

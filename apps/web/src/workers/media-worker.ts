@@ -38,6 +38,7 @@ import { finalizeDueAccountDeletions } from "@/lib/services/account-deletion-fin
 import { getMediaConfig } from "@/lib/media/config";
 import { isScannerEnabled } from "@/lib/media/clamav";
 import { prisma } from "@/lib/prisma";
+import { updateGeoipDatabases } from "@/lib/geoip-update";
 
 // Fail fast on a missing setting instead of failing every job.
 getMediaConfig();
@@ -83,6 +84,8 @@ const worker = new Worker(
         return finalizeDueAccountDeletions();
       case "notifications-prune":
         return { pruned: await pruneOldNotifications() };
+      case "geoip-update":
+        return updateGeoipDatabases();
       case "event-notify":
         return notifyEventMembers((job.data as EventNotifyJob).eventId);
       default:
@@ -129,6 +132,8 @@ await mediaQueue().upsertJobScheduler("notifications-prune", { every: 24 * HOUR 
 // Final deletion of accounts past their 30-day grace period (#144). An
 // account that fails is retried on the next run.
 await mediaQueue().upsertJobScheduler("account-deletion", { every: 24 * HOUR }, { name: "account-deletion" });
+// Fresh GeoLite2 files for session locations (#266); does nothing without a MaxMind key.
+await mediaQueue().upsertJobScheduler("geoip-update", { every: 7 * 24 * HOUR }, { name: "geoip-update" });
 
 console.log(
   `media worker ready: concurrency ${concurrency}, antivirus ${isScannerEnabled() ? "on" : "off"}`
