@@ -169,3 +169,9 @@ export const InviteParamsSchema = z.object({ id: z.uuid() });
 
 /** Body of `PUT /api/v1/invites/{id}`: accept (join) or decline. */
 export const InviteAnswerBodySchema = z.object({ accept: z.boolean({ error: "Send accept: true or false." }) });
+
+/** `DELETE /api/v1/me/sessions/{kind}/{id}` (#266): a browser or a phone. */
+export const SessionParamsSchema = z.object({
+  kind: z.enum(["web", "mobile"], { error: "That device isn't signed in." }),
+  id: z.uuid({ error: "That device isn't signed in." }),
+});
