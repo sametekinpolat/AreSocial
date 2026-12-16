@@ -70,11 +70,10 @@ describe("mobileLogin", () => {
     expect(row.refreshTokenHash).toBe(hashRefreshToken(data.refreshToken));
     expect(row.refreshTokenHash).not.toContain(data.refreshToken.split(".")[1]);
 
-    expect(sendNewSignInEmail).toHaveBeenCalledWith(user.email, {
-      name: "Pixel 8",
-      platform: "ANDROID",
-      at: row.createdAt,
-    });
+    expect(sendNewSignInEmail).toHaveBeenCalledWith(
+      user.email,
+      expect.objectContaining({ label: "Pixel 8 (Android)", kind: "mobile", at: row.createdAt })
+    );
   });
 
   it("signs in by username too, in any case", async () => {

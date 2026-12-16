@@ -15,6 +15,7 @@ import {
 } from "@/lib/services/account";
 import type { VerificationSent } from "@/lib/services/account";
 import { requestPasswordReset, resetPassword } from "@/lib/services/password-reset";
+import { confirmNotMe } from "@/lib/services/not-me";
 import type { ServiceResult } from "@/lib/services/result";
 import { checkUsername } from "@/lib/services/users";
 import { getRequestIp } from "@/lib/request-ip";
@@ -157,4 +158,9 @@ export async function requestPasswordResetAction(formData: FormData) {
 
 export async function resetPasswordAction(token: string, formData: FormData) {
   return resetPassword(token, { password: formData.get("password"), confirm: formData.get("confirm") });
+}
+
+/** "This wasn't me" (#266): ends every session and sends a reset link. Works signed out. */
+export async function confirmNotMeAction(token: string) {
+  return confirmNotMe(token, await getRequestIp());
 }

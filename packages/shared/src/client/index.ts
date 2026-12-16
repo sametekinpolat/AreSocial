@@ -36,6 +36,8 @@ import type {
   InviteResponse,
   NotificationsResponse,
   UnreadCountResponse,
+  ModerationPanelResponse,
+  HiddenPhotosResponse,
 } from "../api";
 import type { DeletionRequestInput } from "../validations/account-deletion";
 import type { ReportInput } from "../validations/report";
@@ -45,7 +47,7 @@ import type { CommentData, CommentReplies, CommentSort, CommentsPage } from "../
 import type { FeedPostData } from "../posts";
 import type { DeviceSessionsResponse, SessionKind } from "../sessions";
 import type { RichTextDoc } from "../rich-text/schema";
-import type { CommunityDirectorySort, CommunityPostSort } from "../validations/api";
+import type { CommunityDirectorySort, CommunityPostSort, ReportUserActionKey } from "../validations/api";
 
 /**
  * Typed client for `/api/v1` (#162), used by the mobile app. Every method
@@ -155,6 +157,9 @@ type Auth = "none" | "optional" | "required";
 type RequestOptions = { method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"; body?: unknown; query?: Record<string, string | undefined>; auth?: Auth };
 
 const NETWORK_MESSAGE = "Can't reach AreSocial. Check your connection and try again.";
+/** Base of a community's moderation routes (#270). */
+const modPath = (name: string) => `/communities/${encodeURIComponent(name)}/moderation`;
+
 const TIMEOUT_MESSAGE = "AreSocial is taking too long to answer. Check your connection and try again.";
 
 
@@ -443,6 +448,34 @@ export function createApiClient(options: ApiClientOptions) {
       /** Schedules an event (moderators); times are ISO strings. */
       createEvent: (name: string, input: { title: string; description?: string; startTime: string; endTime: string }) =>
         post<CreateEventResponse>(`/communities/${encodeURIComponent(name)}/events`, input, "required"),
+      /** Community moderation (#270): the queue and the daily actions. Moderators only. */
+      moderation: {
+        /** Reports, posts, comments, bans and mutes, the mod log and your permissions. */
+        panel: (name: string) =>
+          request<ModerationPanelResponse>(`/communities/${encodeURIComponent(name)}/moderation`, { auth: "required" }),
+        /** Dismisses a pending report. */
+        dismissReport: (name: string, id: string) =>
+          post<MessageResponse>(`${modPath(name)}/reports/${encodeURIComponent(id)}`, { decision: "dismiss" }, "required"),
+        /** Resolves a report, removing what it's about, with an action against the reported user. */
+        resolveReport: (name: string, id: string, action: ReportUserActionKey, reason?: string) =>
+          post<MessageResponse>(`${modPath(name)}/reports/${encodeURIComponent(id)}`, { decision: "resolve", action, reason }, "required"),
+        removePost: (name: string, id: string, reason?: string) =>
+          post<MessageResponse>(`${modPath(name)}/posts/${encodeURIComponent(id)}/remove`, { reason }, "required"),
+        removeComment: (name: string, id: string, reason?: string) =>
+          post<MessageResponse>(`${modPath(name)}/comments/${encodeURIComponent(id)}/remove`, { reason }, "required"),
+        /** Pins or unpins. Safe to retry. */
+        setPinned: (name: string, id: string, pinned: boolean) =>
+          request<MessageResponse>(`${modPath(name)}/posts/${encodeURIComponent(id)}/pin`, { method: "PUT", body: { pinned }, auth: "required" }),
+        /** A removed post's photos: short-lived signed URLs, never cache them. */
+        hiddenPhotos: (name: string, id: string) =>
+          request<HiddenPhotosResponse>(`${modPath(name)}/posts/${encodeURIComponent(id)}/photos`, { auth: "required" }),
+        /** Mutes (for `days`, or until lifted) or bans someone by username. */
+        restrict: (name: string, input: { username: string; type: "MUTE" | "BAN"; reason?: string; days?: number }) =>
+          post<MessageResponse>(`${modPath(name)}/restrictions`, input, "required"),
+        /** Lifts a mute or ban. */
+        lift: (name: string, id: string) =>
+          request<MessageResponse>(`${modPath(name)}/restrictions/${encodeURIComponent(id)}`, { method: "DELETE", auth: "required" }),
+      },
     },
     events: {
       /** Sets whether you're going. Safe to retry. */

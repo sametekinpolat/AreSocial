@@ -72,7 +72,7 @@ beforeEach(() => {
   jest.mocked(api.users.posts).mockResolvedValue({ items: [makePost({ title: "Engines and looms", authorHandle: "ada" })], nextCursor: null });
   jest.mocked(api.users.comments).mockResolvedValue({
     items: [
-      { id: "k1", body: "Notes on the engine", score: 5, createdAt: "2026-12-01T10:00:00.000Z", postId: "p9", postTitle: "Analytical", communityName: "cs_students" },
+      { id: "k1", body: "Notes on the engine", score: 5, createdAt: "2026-12-01T10:00:00.000Z", postId: "p9", postTitle: "Analytical", communityName: "cs_students", authorImage: null },
     ],
     nextCursor: "next",
   });
