@@ -222,6 +222,7 @@ export async function getCommunityOverview(name: string, viewerId: string | null
       isMember: member,
       canManageSettings: modCtx?.canManageSettings ?? false,
       canManagePosts: modCtx?.canManagePosts ?? false,
+      canRestrictUsers: modCtx?.canRestrictUsers ?? false,
       hasModerationAccess: modCtx?.hasAnyAccess ?? false,
     },
   };

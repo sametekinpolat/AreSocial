@@ -77,6 +77,7 @@ const profileCommentSelect = {
   upvotes: true,
   downvotes: true,
   createdAt: true,
+  user: { select: { image: true } },
   post: { select: { id: true, title: true, community: { select: { name: true } } } },
 } satisfies Prisma.CommentSelect;
 
@@ -89,6 +90,8 @@ function toProfileComment(c: Prisma.CommentGetPayload<{ select: typeof profileCo
     postId: c.post.id,
     postTitle: c.post.title,
     communityName: c.post.community.name,
+    // Profiles of hidden accounts aren't served at all, so the owner is listed.
+    authorImage: c.user.image,
   };
 }
 

@@ -4,6 +4,7 @@ import { router } from "expo-router";
 import { Ellipsis, PenLine, Trash2 } from "lucide-react-native";
 import type { PostCardData } from "@aresocial/shared/posts";
 import { handleLabel } from "@aresocial/shared/format";
+import { useModMenu } from "@/components/moderation/mod-menu";
 import { SafetyMenuItems } from "@/components/safety/safety-menu-items";
 import { MenuItem, Sheet, useToast } from "@/components/ui";
 import { useBlockActions } from "@/hooks/use-blocks";
@@ -15,14 +16,15 @@ import { useTheme } from "@/theme/theme-provider";
 /**
  * "Post options" (#180, #163), like the web's post menu. On your own post:
  * Edit post opens the composer, Delete post asks first. On anyone else's:
- * Report post and Block the author. Nothing for guests. `onDeleted` runs
- * once the post is gone (the post page leaves).
+ * Report post and Block the author. Moderators also get Pin, Remove and
+ * Mute or Ban the author (#270). Nothing for guests. `onDeleted` runs once
+ * the post is gone (the post page leaves).
  */
 export function PostOptions({
   post,
   onDeleted,
 }: {
-  post: Pick<PostCardData, "id" | "authorId" | "authorHandle" | "authorUsername">;
+  post: Pick<PostCardData, "id" | "authorId" | "authorHandle" | "authorUsername" | "communityName" | "isPinned">;
   /** Runs once the post is gone, or hidden by blocking its author. */
   onDeleted?: () => void;
 }) {
@@ -32,6 +34,16 @@ export function PostOptions({
   const remove = useDeletePost();
   const { confirmBlock } = useBlockActions();
   const [open, setOpen] = useState(false);
+  const mod = useModMenu({
+    community: post.communityName,
+    kind: "post",
+    id: post.id,
+    author: { id: post.authorId, username: post.authorUsername },
+    isPinned: post.isPinned,
+    menuOpen: open,
+    closeMenu: () => setOpen(false),
+    onRemoved: onDeleted,
+  });
   if (status !== "signed-in") return null;
   const isOwn = user?.id === post.authorId;
   const authorHandle = handleLabel(post.authorHandle, post.authorUsername);
@@ -88,7 +100,9 @@ export function PostOptions({
             onBlock={() => confirmBlock(post.authorId, authorHandle, onDeleted)}
           />
         )}
+        {mod.rows}
       </Sheet>
+      {mod.sheets}
     </>
   );
 }

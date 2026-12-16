@@ -75,7 +75,7 @@ function community(overrides: { viewer?: Partial<CommunityResponse["viewer"]>; e
     },
     moderators: [],
     events: overrides.events ?? [],
-    viewer: { isMember: false, canManageSettings: false, canManagePosts: false, hasModerationAccess: false, ...overrides.viewer },
+    viewer: { isMember: false, canManageSettings: false, canManagePosts: false, canRestrictUsers: false, hasModerationAccess: false, ...overrides.viewer },
   };
 }
 

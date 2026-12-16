@@ -88,8 +88,8 @@ export function ProfilePreview({ posts }: { posts: PostCardData[] }) {
       stats={{ posts: posts.length, comments: 2, communities: 2 }}
       posts={posts}
       comments={[
-        { id: "m1", body: "Count me in! I'll bring the coffee ☕ and a spare headlamp for anyone who needs one.", score: 24, createdAt: new Date(base - 2 * 3_600_000).toISOString(), postId: "p1", postTitle: "Sunday long run — who's in?", communityName: "runners" },
-        { id: "m2", body: "Honestly the 50mm f/1.8 is still the best money you can spend.", score: -3, createdAt: new Date(base - 30 * 3_600_000).toISOString(), postId: "p2", postTitle: "First prime lens?", communityName: "photography" },
+        { id: "m1", body: "Count me in! I'll bring the coffee ☕ and a spare headlamp for anyone who needs one.", score: 24, createdAt: new Date(base - 2 * 3_600_000).toISOString(), postId: "p1", postTitle: "Sunday long run — who's in?", communityName: "runners", authorImage: null },
+        { id: "m2", body: "Honestly the 50mm f/1.8 is still the best money you can spend.", score: -3, createdAt: new Date(base - 30 * 3_600_000).toISOString(), postId: "p2", postTitle: "First prime lens?", communityName: "photography", authorImage: null },
       ]}
       communities={[
         { id: "c0", name: "runners", description: COMMUNITIES[0].description, memberCount: 1240 },
@@ -133,6 +133,7 @@ export function PostPreview({ post }: { post: PostCardData }) {
     authorId: author,
     authorHandle: author,
     authorUsername: author,
+    authorImage: null,
     authorKarma: up * 13,
     myVote: null,
     isSaved: false,
