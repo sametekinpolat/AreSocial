@@ -16,6 +16,26 @@ server, secrets and approval step.
 | Backups | Nightly `pg_dump`, 7 days on the server, optional copy off it |
 | Android app | Built by hand on a developer machine (`build-apk.bat`), shared privately |
 
+### Why this hosting, and what it costs
+
+The media worker is a long-running process, so serverless hosting is out:
+every part runs as a container on one VPS. Staging runs on an **existing
+VPS (6 vCPU, 12 GB RAM, 100 GB disk) that it shares with other services**,
+so it **adds no cost**. The stack needs about 3 GB of RAM, ClamAV included.
+Everything else is on a free plan:
+
+| Service | Plan | Limits that matter |
+| --- | --- | --- |
+| GitHub Actions, GHCR | Free for public repositories | none in practice |
+| Cloudflare (DNS, Tunnel, caching) | Free | request bodies up to 100 MB (hence the 90 MB video cap) |
+| Brevo (email) | Free | 300 emails a day |
+| Off-server backups (optional) | Cloudflare R2 free tier | 10 GB |
+| Android builds | Local machine, no EAS | none |
+
+Moving to another provider or a bigger VPS later means copying
+`/opt/aresocial` (with its `.env` and a backup) and pointing the GitHub
+secrets at the new host. Nothing in the stack depends on this provider.
+
 ```
 GitHub: merge to main → CI Pipeline (tests, then its deploy-staging job)
   build: images aresocial-web and aresocial-worker → ghcr.io

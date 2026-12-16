@@ -9,7 +9,7 @@
  * then named ...-dev.apk and is for your own phone only).
  */
 import { execFileSync, spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -86,7 +86,34 @@ console.log(`\nBuilding AreSocial ${version} (build ${build}) against ${stagingE
 // 4. A fresh native project (with our signing plugin), then the release build.
 // --no-daemon: a running Gradle daemon could keep an older environment.
 run("npx", ["expo", "prebuild", "--platform", "android", "--clean", "--no-install"], mobileDir, env);
-run(windows ? "gradlew.bat" : "./gradlew", ["assembleRelease", "--no-daemon"], path.join(mobileDir, "android"), env);
+// Native libraries build under pnpm's long node_modules paths, and the
+// Android SDK's default CMake (3.22) ships a Ninja that loops on paths that
+// long on Windows ("build.ninja still dirty"). Use the newest CMake
+// installed through the SDK Manager instead (3.30 or newer handles them).
+const sdkDir =
+  process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT || path.join(process.env.LOCALAPPDATA || homedir(), "Android", "Sdk");
+const cmakeVersions = existsSync(path.join(sdkDir, "cmake"))
+  ? readdirSync(path.join(sdkDir, "cmake"))
+      .filter((v) => /^\d+\.\d+\.\d+$/.test(v))
+      .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
+  : [];
+const newestCmake = cmakeVersions.at(-1);
+if (windows && (!newestCmake || newestCmake.localeCompare("3.30", undefined, { numeric: true }) < 0)) {
+  fail("Install CMake 3.30 or newer: Android Studio → SDK Manager → SDK Tools → CMake (tick \"Show Package Details\").");
+}
+if (newestCmake) {
+  const cmakeDir = path.join(sdkDir, "cmake", newestCmake).replaceAll("\\", "/");
+  const props = path.join(mobileDir, "android", "local.properties");
+  const known = existsSync(props) ? readFileSync(props, "utf8") : "";
+  const sdkLine = /^sdk\.dir=/m.test(known) ? "" : `sdk.dir=${sdkDir.replaceAll("\\", "/")}\n`;
+  appendFileSync(props, `\n${sdkLine}cmake.dir=${cmakeDir}\n`);
+  console.log(`Using CMake ${newestCmake}`);
+}
+
+// By full path: the Windows shell Node starts doesn't look in the current folder.
+const androidDir = path.join(mobileDir, "android");
+const gradlew = path.join(androidDir, windows ? "gradlew.bat" : "gradlew");
+run(windows ? `"${gradlew}"` : gradlew, ["assembleRelease", "--no-daemon"], androidDir, env);
 
 // 5. Copy it out under a name that says what it is.
 const apk = path.join(mobileDir, "android/app/build/outputs/apk/release/app-release.apk");
