@@ -70,6 +70,7 @@ type ProfileComment = {
   postId: string;
   postTitle: string;
   communityName: string;
+  authorImage: string | null;
 };
 
 type UserProfileClientProps = {
@@ -141,11 +142,12 @@ function ModeratesPanel({ moderates }: { moderates: UserProfileClientProps["mode
 
 // ─── Tab contents ─────────────────────────────────────────────────────────────
 
-function CommentList({ comments }: { comments: ProfileComment[] }) {
+/** The profile owner's comments, each led by their photo (#265). */
+function CommentList({ comments, author }: { comments: ProfileComment[]; author: string }) {
   return (
     <ItemList>
       {comments.map((c) => (
-        <Item key={c.id} leading={<CommunityAvatar name={c.communityName} size="sm" />}>
+        <Item key={c.id} leading={<Avatar name={author} src={c.authorImage} size="sm" />}>
           <ItemMeta className="mt-0">
             <Link href={`/communities/${c.communityName}`} className="font-semibold text-fg-muted hover:text-fg">
               c/{c.communityName}
@@ -367,7 +369,7 @@ export function UserProfileClient({
               (comments.length === 0 ? (
                 <EmptyState icon={<MessageCircle />} title={`${who} commented yet`} />
               ) : (
-                <CommentList comments={comments} />
+                <CommentList comments={comments} author={user.username} />
               ))}
 
             {tab === "communities" &&

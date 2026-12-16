@@ -273,6 +273,7 @@ export function PostCard({
     title: post.title,
     authorHandle: post.authorHandle,
     authorUsername: post.authorUsername,
+    authorImage: post.authorImage,
     communityName: post.communityName,
     createdAt: post.createdAt,
     score,
@@ -323,7 +324,7 @@ export function PostCard({
           ) : (
             <>
               <UserLink username={post.authorUsername} label={post.authorHandle} className="shrink-0">
-                <Avatar name={post.authorHandle} size="md" />
+                <Avatar name={post.authorHandle} src={post.authorImage} size="md" />
               </UserLink>
               <div className="min-w-0 flex-1 leading-tight">
                 <span className="flex min-w-0 items-center gap-1">

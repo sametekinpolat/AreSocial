@@ -161,7 +161,7 @@ function MetaRow({ post, context }: { post: FeedPostData | PostCardData; context
             accessibilityRole={post.authorUsername ? "link" : undefined}
             accessibilityLabel={handleLabel(post.authorHandle, post.authorUsername)}
           >
-            <Avatar name={post.authorHandle} />
+            <Avatar name={post.authorHandle} uri={post.authorImage} />
           </Pressable>
           <View className="flex-1">
             <Text numberOfLines={1} className="font-body-bold text-sm text-fg">
