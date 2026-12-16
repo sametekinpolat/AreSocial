@@ -1,6 +1,7 @@
 import type { ServiceErrorCode } from "./result";
 import type { BadgeDisplay } from "./badges";
-import type { LinkPreview } from "./posts";
+import type { FeedPostData, LinkPreview } from "./posts";
+import type { SearchOperator } from "./search-syntax";
 
 /**
  * Shapes of the HTTP API that the mobile app calls (`/api/v1`). Errors always
@@ -374,6 +375,74 @@ export type UnreadCountResponse = { unread: number };
 
 /** `PUT /api/v1/invites/{id}`: the invite's status after answering. */
 export type InviteResponse = { status: "ACCEPTED" | "REJECTED"; message: string };
+
+/* ── Search (#268) ────────────────────────────────────────────────────── */
+
+/** Text with the matched words marked, as the web shows it in bold. */
+export type HighlightSegment = { text: string; match: boolean };
+
+export type PostSearchHit = FeedPostData & { highlight: { title: HighlightSegment[]; snippet: HighlightSegment[] | null } };
+
+export type CommentSearchHit = {
+  id: string;
+  /** The comment's text with matched words marked: a snippet for long comments. */
+  snippet: HighlightSegment[];
+  score: number;
+  createdAt: string;
+  author: { username: string | null; image: string | null; badge: BadgeDisplay | null };
+  post: { id: string; title: string; communityName: string };
+  /** The comment inside its thread, as a web path. */
+  href: string;
+};
+
+export type CommunitySearchHit = {
+  id: string;
+  name: string;
+  description: string | null;
+  isNsfw: boolean;
+  memberCount: number;
+  postCount: number;
+  createdAt: string;
+  joined: boolean;
+  owned: boolean;
+};
+
+export type UserSearchHit = {
+  id: string;
+  username: string;
+  name: string | null;
+  image: string | null;
+  karma: number;
+  createdAt: string;
+  badge: BadgeDisplay | null;
+};
+
+type SearchPage<T> = { items: T[]; total: number; page: number; pageCount: number };
+
+/**
+ * `GET /api/v1/search`: one page of the web's search results, with counts
+ * for every type so the tabs can show them. `operators` are the `in:`,
+ * `by:`, `type:`, `time:`, phrase and `-word` parts of the query that applied.
+ */
+export type SearchResponse = {
+  query: string;
+  sort: "relevance" | "new" | "top";
+  counts: Record<"posts" | "comments" | "communities" | "users", number>;
+  community: { name: string } | null;
+  operators: SearchOperator[];
+} & (
+  | ({ type: "posts" } & SearchPage<PostSearchHit>)
+  | ({ type: "comments" } & SearchPage<CommentSearchHit>)
+  | ({ type: "communities" } & SearchPage<CommunitySearchHit>)
+  | ({ type: "users" } & SearchPage<UserSearchHit>)
+);
+
+/** `GET /api/v1/search/suggestions`: the best few of each type while typing. */
+export type SearchSuggestionsResponse = {
+  communities: { name: string; isNsfw: boolean; memberCount: number }[];
+  users: { username: string; name: string | null; image: string | null }[];
+  posts: { id: string; title: HighlightSegment[]; communityName: string }[];
+};
 
 /* ── Community moderation (#270) ──────────────────────────────────────── */
 
