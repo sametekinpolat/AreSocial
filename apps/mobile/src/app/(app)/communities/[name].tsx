@@ -15,6 +15,7 @@ import {
   MessageCircle,
   Plus,
   ScrollText,
+  Shield,
   ShieldAlert,
   ShieldCheck,
   TrendingUp,
@@ -47,6 +48,7 @@ import {
 import { UserName } from "@/components/user/user-name";
 import { useInvite, useMembership } from "@/hooks/use-communities";
 import { useRsvp } from "@/hooks/use-events";
+import { useModerationPanel } from "@/hooks/use-moderation";
 import { postKeys, useCommunity, useCommunityPosts } from "@/hooks/use-posts";
 import { errorMessage, isApiError } from "@/lib/errors";
 import { useSession } from "@/providers/session";
@@ -162,8 +164,9 @@ function CommunityHeader({ data }: { data: CommunityResponse }) {
         {community.isNsfw && <Chip tone="danger" icon={ShieldAlert} label="NSFW" />}
       </View>
       {community.description && <Text className="mt-3 font-body text-[15px] leading-6 text-fg-muted">{community.description}</Text>}
-      <View className="mt-4 flex-row">
+      <View className="mt-4 flex-row flex-wrap gap-2">
         <MembershipButton data={data} isOwner={isOwner} />
+        {data.viewer.hasModerationAccess && <ModToolsButton name={community.name} />}
       </View>
     </View>
   );
@@ -217,6 +220,22 @@ function MembershipButton({ data, isOwner }: { data: CommunityResponse; isOwner:
         </Button>
       </Sheet>
     </>
+  );
+}
+
+/** "Mod tools" for the community's moderators (#270), with the number of reports waiting. */
+function ModToolsButton({ name }: { name: string }) {
+  const panel = useModerationPanel(name);
+  const pending = panel.data?.pendingReports ?? 0;
+  return (
+    <Button
+      variant="outline"
+      icon={Shield}
+      onPress={() => router.push({ pathname: "/moderation/[name]", params: { name } })}
+      accessibilityLabel={pending > 0 ? `Mod tools, ${pending} reports waiting` : "Mod tools"}
+    >
+      {pending > 0 ? `Mod tools · ${pending}` : "Mod tools"}
+    </Button>
   );
 }
 
