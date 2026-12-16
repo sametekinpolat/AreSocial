@@ -1,3 +1,4 @@
+import { endSessionsArgs } from "@/lib/services/sessions";
 import { MediaPurpose, PostStatus } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { sendAccountDeletedEmail } from "@/lib/mail";
@@ -101,7 +102,10 @@ export async function finalizeAccountDeletion(userId: string, now = new Date()):
     // Everything that was only about the person.
     await tx.account.deleteMany({ where: { userId } });
     await tx.session.deleteMany({ where: { userId } });
-    await tx.mobileSession.deleteMany({ where: { userId } });
+    // Session records stay until the legal retention period ends (#266);
+    // they were ended when the deletion was requested, this only makes sure.
+    await tx.mobileSession.updateMany(endSessionsArgs(userId, "ACCOUNT_DELETION"));
+    await tx.webSession.updateMany(endSessionsArgs(userId, "ACCOUNT_DELETION"));
     // Email verification, sign-up proof and password reset links.
     const identifiers = [resetIdentifier(userId), ...(user.email ? [user.email, proofIdentifier(user.email)] : [])];
     await tx.verificationToken.deleteMany({ where: { identifier: { in: identifiers } } });

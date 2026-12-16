@@ -35,6 +35,8 @@ services:
     tmpfs:
       - /tmp
       - /app/apps/web/.next/cache:uid=1000,gid=1000
+    # GeoLite2 files for session locations (#266), kept fresh by the worker.
+    volumes: [geoip:/data/geoip:ro]
     mem_limit: 1g
     cpus: 2
     depends_on:
@@ -46,6 +48,7 @@ services:
     image: ${IMAGE_REPO}/aresocial-worker:${IMAGE_TAG:?set by deploy.sh}
     read_only: true
     tmpfs: [/tmp]
+    volumes: [geoip:/data/geoip]
     mem_limit: 1536m
     cpus: 2
     depends_on:
@@ -153,5 +156,6 @@ services:
 volumes:
   postgres:
   redis:
+  geoip:
   seaweedfs:
   clamav:

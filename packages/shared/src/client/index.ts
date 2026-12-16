@@ -42,6 +42,8 @@ import type {
   InviteResponse,
   NotificationsResponse,
   UnreadCountResponse,
+  SearchResponse,
+  SearchSuggestionsResponse,
   ModerationPanelResponse,
   HiddenPhotosResponse,
 } from "../api";
@@ -51,7 +53,9 @@ import type { PostPayload } from "../composer/draft";
 import type { MediaPurpose } from "../validations/media";
 import type { CommentData, CommentReplies, CommentSort, CommentsPage } from "../comments";
 import type { FeedPostData } from "../posts";
+import type { DeviceSessionsResponse, SessionKind } from "../sessions";
 import type { RichTextDoc } from "../rich-text/schema";
+import type { SearchSort, SearchType } from "../validations/search";
 import type { CommunityDirectorySort, CommunityPostSort, ReportUserActionKey } from "../validations/api";
 
 /**
@@ -395,6 +399,15 @@ export function createApiClient(options: ApiClientOptions) {
         set: (userId: string, blocked: boolean) =>
           request<BlockResponse>(`/me/blocks/${encodeURIComponent(userId)}`, { method: "PUT", body: { blocked }, auth: "required" }),
       },
+      /** Settings → Devices (#266): every browser and phone signed in, this one marked `current`. */
+      sessions: {
+        list: () => request<DeviceSessionsResponse>("/me/sessions", { auth: "required" }),
+        /** Signs one browser or phone out at once. */
+        end: (kind: SessionKind, id: string) =>
+          request<void>(`/me/sessions/${kind}/${encodeURIComponent(id)}`, { method: "DELETE", auth: "required" }),
+        /** Signs out everything except this phone. */
+        endOthers: () => request<void>("/me/sessions/sign-out-all", { method: "POST", auth: "required" }),
+      },
     },
     feed: (cursor?: string) => request<Page<FeedPostData>>("/feed", { query: { cursor } }),
     posts: {
@@ -526,6 +539,16 @@ export function createApiClient(options: ApiClientOptions) {
         request<Page<FeedPostData>>(`/users/${encodeURIComponent(username)}/posts`, { query: { cursor } }),
       comments: (username: string, cursor?: string) =>
         request<Page<ProfileComment>>(`/users/${encodeURIComponent(username)}/comments`, { query: { cursor } }),
+    },
+    /** Search (#268), the web's search page and quick search. */
+    search: {
+      /** One page (1–10) of `type` results for `q`, optionally inside one community. */
+      run: (input: { q: string; type?: SearchType; sort?: SearchSort; page?: number; community?: string }) =>
+        request<SearchResponse>("/search", {
+          query: { q: input.q, type: input.type, sort: input.sort, page: input.page?.toString(), community: input.community },
+        }),
+      /** The best few communities, people and posts while typing. */
+      suggestions: (q: string, community?: string) => request<SearchSuggestionsResponse>("/search/suggestions", { query: { q, community } }),
     },
   };
 }

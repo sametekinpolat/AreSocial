@@ -6,7 +6,8 @@ import { getAccountSettings } from "@/lib/services/settings";
 export async function loadSettings(section: string) {
   const session = await auth();
   const userId = session?.user?.id;
-  const settings = userId ? await getAccountSettings(userId) : null;
+  const sid = session?.user?.sessionId;
+  const settings = userId ? await getAccountSettings(userId, sid ? { kind: "web", id: sid } : null) : null;
   if (!settings) redirect(`/login?callbackUrl=${encodeURIComponent(`/settings/${section}`)}`);
   return settings;
 }

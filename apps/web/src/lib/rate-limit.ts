@@ -206,6 +206,13 @@ export const passwordResetRateLimit = makeLimiter({
   duration: 900,
 });
 
+// "This wasn't me" links (#266): opening and confirming, 10 per 15 minutes per IP.
+export const notMeRateLimit = makeLimiter({
+  keyPrefix: 'not_me',
+  points: 10,
+  duration: 900,
+});
+
 // Reports (#113): 10 per 10 minutes per user, so one account can't flood
 // the moderators. Repeating a pending report doesn't count.
 export const reportRateLimit = makeLimiter({
@@ -343,6 +350,8 @@ export const actionRateLimits = {
   rsvp: makeLimiter({ keyPrefix: 'act_rsvp', points: 60, duration: 600 }),
   /** Blocking and unblocking. */
   block: makeLimiter({ keyPrefix: 'act_block', points: 30, duration: 600 }),
+  /** Signing sessions out from Settings → Devices (#266). */
+  session: makeLimiter({ keyPrefix: 'act_session', points: 20, duration: 600 }),
 } as const;
 
 export type ActionLimit = keyof typeof actionRateLimits;

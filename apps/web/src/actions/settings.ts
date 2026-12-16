@@ -11,7 +11,8 @@ import {
   updateProfile,
 } from "@/lib/services/settings";
 import { requestDataExport } from "@/lib/services/data-export";
-import { revokeAllMobileSessions, revokeMobileSession } from "@/lib/services/mobile-auth";
+import { limitAction } from "@/lib/action-limits";
+import { endOtherSessions, endSession, type CurrentSession } from "@/lib/services/sessions";
 import { toActionState, type ActionState } from "@/lib/services/result";
 
 const SIGNED_OUT: ActionState = { error: "Please log in to change your settings." };
@@ -19,6 +20,14 @@ const SIGNED_OUT: ActionState = { error: "Please log in to change your settings.
 async function viewerId() {
   const session = await auth();
   return session?.user?.id ?? null;
+}
+
+/** The signed-in user and this browser's session (#266). */
+async function viewer(): Promise<{ userId: string; current: CurrentSession } | null> {
+  const session = await auth();
+  if (!session?.user?.id) return null;
+  const sid = session.user.sessionId;
+  return { userId: session.user.id, current: sid ? { kind: "web", id: sid } : null };
 }
 
 export async function updateProfileAction(formData: FormData): Promise<ActionState> {
@@ -55,14 +64,19 @@ export async function cancelEmailChangeAction(): Promise<ActionState> {
 }
 
 export async function changePasswordAction(formData: FormData): Promise<ActionState> {
-  const userId = await viewerId();
+  const session = await auth();
+  const userId = session?.user?.id;
   if (!userId) return SIGNED_OUT;
 
-  const result = await changePassword(userId, {
-    currentPassword: formData.get("currentPassword"),
-    password: formData.get("password"),
-    confirm: formData.get("confirm"),
-  });
+  const result = await changePassword(
+    userId,
+    {
+      currentPassword: formData.get("currentPassword"),
+      password: formData.get("password"),
+      confirm: formData.get("confirm"),
+    },
+    session.user.sessionId ?? null
+  );
   if (result.ok) {
     // The change signed every session out. Move this one's token to the new
     // version; the cookie is set in this action's response. The payload is
@@ -85,22 +99,26 @@ export async function requestDataExportAction(): Promise<ActionState> {
   return toActionState(result);
 }
 
-/** Settings → Devices (#160): signs one mobile device out. */
-export async function revokeMobileSessionAction(sessionId: string): Promise<ActionState> {
-  const userId = await viewerId();
-  if (!userId) return SIGNED_OUT;
+/** Settings → Devices (#266): signs one browser or phone out. */
+export async function endSessionAction(kind: string, sessionId: string): Promise<ActionState> {
+  const me = await viewer();
+  if (!me) return SIGNED_OUT;
+  const limited = await limitAction("session", me.userId);
+  if (limited) return toActionState(limited);
 
-  const result = await revokeMobileSession(userId, sessionId);
+  const result = await endSession(me.userId, kind, sessionId);
   revalidatePath("/settings/account");
   return toActionState(result);
 }
 
-/** Settings → Devices (#160): signs every mobile device out. This browser stays signed in. */
-export async function revokeAllMobileSessionsAction(): Promise<ActionState> {
-  const userId = await viewerId();
-  if (!userId) return SIGNED_OUT;
+/** Settings → Devices (#266): signs every other browser and phone out. This browser stays signed in. */
+export async function endOtherSessionsAction(): Promise<ActionState> {
+  const me = await viewer();
+  if (!me) return SIGNED_OUT;
+  const limited = await limitAction("session", me.userId);
+  if (limited) return toActionState(limited);
 
-  const result = await revokeAllMobileSessions(userId);
+  const result = await endOtherSessions(me.userId, me.current);
   revalidatePath("/settings/account");
   return toActionState(result);
 }

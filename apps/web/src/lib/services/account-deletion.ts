@@ -3,7 +3,7 @@ import { CommunityStatus, ModActionType, Prisma } from "@/generated/prisma/clien
 import { prisma } from "@/lib/prisma";
 import { sendAccountDeletionCancelledEmail, sendAccountDeletionRequestedEmail } from "@/lib/mail";
 import { checkRateLimit, loginRateLimit } from "@/lib/rate-limit";
-import { endAllMobileSessionsArgs } from "@/lib/services/mobile-auth";
+import { endSessionsArgs } from "@/lib/services/sessions";
 import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
 import { RAISE_SESSION_VERSION } from "@/lib/services/session-version";
 import { ACCOUNT_DELETION, DeletionRequestSchema } from "@aresocial/shared/validations/account-deletion";
@@ -194,7 +194,8 @@ export async function requestAccountDeletion(
         where: { id: userId },
         data: { deletionScheduledAt: scheduledAt, deletionRemovesContent: removeContent, ...RAISE_SESSION_VERSION },
       });
-      await tx.mobileSession.updateMany(endAllMobileSessionsArgs(userId, "ACCOUNT_DELETION"));
+      await tx.mobileSession.updateMany(endSessionsArgs(userId, "ACCOUNT_DELETION"));
+      await tx.webSession.updateMany(endSessionsArgs(userId, "ACCOUNT_DELETION"));
     });
     if (user.email) await sendAccountDeletionRequestedEmail(user.email, scheduledAt);
     return ok(`Your account will be deleted on ${scheduledAt.toDateString()}.`, { scheduledAt: scheduledAt.toISOString() });
