@@ -173,6 +173,32 @@ network for each session, looked up from its IP address in local files
   locations need a "by DB-IP" link.
 - **Neither:** everything works; every place shows as "Unknown location".
 
+## Activity records (#267)
+
+Every sign-up, post, post edit, comment, comment edit, upload, report,
+invite and new community writes one `ContentOrigin` row: the account, the
+IP address, the **source port**, the app (web or mobile), the session and
+the user agent. Global moderators look them up, export them and put them on
+legal hold under Moderation → Evidence → Activity records; each lookup asks
+for a reason and is written to the access log. Rows are deleted after
+`LEGAL_RECORD_RETENTION_DAYS` (default 730) by the worker's daily
+`legal-records-expire` job, unless on legal hold. See
+[docs/legal/records.md](legal/records.md).
+
+**The source port needs the proxy's help.** Under carrier-grade NAT many
+phones share one IP, so an IP alone often can't name a person; the app
+reads the port from a header (`CLIENT_PORT_HEADER`, default
+`x-client-port`) and only when `TRUSTED_PROXY_HOPS` is above 0. The proxy
+that talks to the visitor must **set** (overwrite, never append) that header:
+
+- **Cloudflare:** Rules → Transform Rules → *Modify Request Header* →
+  create a rule for all incoming requests: *Set dynamic*, header
+  `x-client-port`, value `cf.edge.client_port`. Free plans include it.
+- **nginx:** `proxy_set_header X-Client-Port $remote_port;`
+- **Caddy:** `header_up X-Client-Port {remote_port}`
+
+Without it, everything works and the port column stays empty.
+
 ## Closed beta
 
 - **Sign-up allowlist**: `BETA_ALLOWED_EMAILS` (addresses and `@domains`).
