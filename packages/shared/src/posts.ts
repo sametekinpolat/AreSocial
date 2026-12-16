@@ -88,6 +88,8 @@ export type PostCardData = {
   authorHandle: string;
   /** The author's username, for "u/" and the profile link; `null` if they have none yet (#168). */
   authorUsername: string | null;
+  /** The author's profile photo (#265); `null` without one, or when the author is hidden. */
+  authorImage: string | null;
   authorId: string;
   /** The author's university staff title (#138), the only badge shown next to a name. */
   authorBadge?: BadgeDisplay | null;

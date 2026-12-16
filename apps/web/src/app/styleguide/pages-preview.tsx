@@ -133,6 +133,7 @@ export function PostPreview({ post }: { post: PostCardData }) {
     authorId: author,
     authorHandle: author,
     authorUsername: author,
+    authorImage: null,
     authorKarma: up * 13,
     myVote: null,
     isSaved: false,

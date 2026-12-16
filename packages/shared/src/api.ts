@@ -245,6 +245,8 @@ export type ProfileComment = {
   postId: string;
   postTitle: string;
   communityName: string;
+  /** The author's profile photo (#265); `null` without one, or when the author is hidden. */
+  authorImage: string | null;
 };
 
 /** A comment in your Saved list (#108): a profile comment plus who wrote it. */

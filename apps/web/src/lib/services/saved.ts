@@ -117,14 +117,15 @@ export async function getSavedCommentsPage(
           upvotes: true,
           downvotes: true,
           createdAt: true,
-          user: { select: { username: true, name: true, ...authorStateSelect } },
+          user: { select: { username: true, name: true, image: true, ...authorStateSelect } },
           post: { select: { id: true, title: true, community: { select: { name: true } } } },
         },
       },
     },
   });
-  const items = rows.slice(0, SAVED_PAGE_SIZE).map(
-    ({ commentId, comment: c }): SavedCommentItem => ({
+  const items = rows.slice(0, SAVED_PAGE_SIZE).map(({ commentId, comment: c }): SavedCommentItem => {
+    const listed = authorState(c.user) === "listed";
+    return {
       id: commentId,
       body: c.body,
       score: c.upvotes - c.downvotes,
@@ -132,9 +133,10 @@ export async function getSavedCommentsPage(
       postId: c.post.id,
       postTitle: c.post.title,
       communityName: c.post.community.name,
-      authorHandle: authorState(c.user) === "listed" ? displayName(c.user, "anonymous") : DELETED_AUTHOR,
-      authorUsername: authorState(c.user) === "listed" ? c.user.username : null,
-    })
-  );
+      authorHandle: listed ? displayName(c.user, "anonymous") : DELETED_AUTHOR,
+      authorUsername: listed ? c.user.username : null,
+      authorImage: listed ? c.user.image : null,
+    };
+  });
   return ok("Saved comments loaded.", { items, nextCursor: nextCursorOf(rows, scope, (r) => r.commentId) });
 }

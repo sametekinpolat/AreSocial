@@ -89,7 +89,7 @@ Lists come in batches:
 
 ### Privacy
 
-Responses carry only what the web shows. Other people's email addresses are never sent, and names are never derived from them: an account without a username or name shows as `user_` plus the start of its id. Post and comment authors carry `authorUsername`, `null` without a username: show "u/" and link to the profile only when it is set.
+Responses carry only what the web shows. Other people's email addresses are never sent, and names are never derived from them: an account without a username or name shows as `user_` plus the start of its id. Post and comment authors carry `authorUsername`, `null` without a username: show "u/" and link to the profile only when it is set. They also carry `authorImage`, the URL of the author's profile photo, or `null` without one: show initials then. Profile comments and saved comments carry it too.
 
 ## Reference
 
@@ -156,7 +156,7 @@ Paths are relative to `/api/v1`. Types are in `@aresocial/shared/api` unless not
 | `PUT` | `/api/v1/events/{id}/rsvp` | required | body `going`: boolean (`RsvpBodySchema`) | `RsvpResponse` | Sets rather than toggles; safe to retry. `CONFLICT` once the event has ended |
 | `GET` | `/api/v1/communities/{name}/posts` | optional | `?sort=new\|top\|controversial` (default `new`), `?cursor=` | `Page<FeedPostData>` | The community's posts |
 
-While an account waits for deletion (#144), every read shows its content without the author: posts and comments come with `authorHandle: "[deleted]"`, `authorUsername: null` and `authorId: ""` (offer no profile link and no Block). If the account chose to remove its content, its posts are gone (404 on a direct link) and its comments come as deleted ones (`isDeleted: true`, no body). The account is left out of user search and moderator lists, and can't be invited.
+While an account waits for deletion (#144), every read shows its content without the author: posts and comments come with `authorHandle: "[deleted]"`, `authorUsername: null`, `authorImage: null` and `authorId: ""` (offer no profile link and no Block). If the account chose to remove its content, its posts are gone (404 on a direct link) and its comments come as deleted ones (`isDeleted: true`, no body). The account is left out of user search and moderator lists, and can't be invited.
 
 ## Adding an endpoint
 

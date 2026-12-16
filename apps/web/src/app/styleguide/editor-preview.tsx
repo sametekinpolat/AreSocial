@@ -116,6 +116,7 @@ const BASE_POST: FeedPostData = {
   authorName: "You",
   authorHandle: "you",
   authorUsername: "you",
+  authorImage: null,
   authorId: "me",
   event: null,
 };
