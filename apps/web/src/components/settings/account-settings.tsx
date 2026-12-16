@@ -3,7 +3,7 @@
 import * as React from "react";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { KeyRound, Link2, Loader2, LogOut, Mail, MailCheck, Smartphone } from "lucide-react";
+import { KeyRound, Link2, Loader2, LogOut, Mail, MailCheck, Monitor, Smartphone } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { Field } from "@/components/ui/field";
@@ -21,12 +21,13 @@ import {
   cancelEmailChangeAction,
   changePasswordAction,
   requestEmailChangeAction,
-  revokeAllMobileSessionsAction,
-  revokeMobileSessionAction,
+  endOtherSessionsAction,
+  endSessionAction,
 } from "@/actions/settings";
 import { addPasswordAction, connectProviderAction, disconnectProviderAction } from "@/actions/sign-in-methods";
 import type { AccountSettings as AccountSettingsData } from "@/lib/services/settings";
 import { AUTH_LIMITS } from "@aresocial/shared/validations/auth";
+import { sessionOrigin, type DeviceSession } from "@aresocial/shared/sessions";
 
 type Props = Pick<
   AccountSettingsData,
@@ -38,7 +39,7 @@ type Props = Pick<
   | "hasPassword"
   | "linkedProviders"
   | "availableProviders"
-  | "mobileDevices"
+  | "devices"
 >;
 
 const PROVIDERS: Record<string, { label: string; icon: React.ReactNode }> = {
@@ -61,7 +62,7 @@ export function AccountSettings({ settings, connect = {} }: { settings: Props; c
         available={settings.availableProviders}
         outcome={connect}
       />
-      <DevicesCard devices={settings.mobileDevices} />
+      <DevicesCard devices={settings.devices} />
     </>
   );
 }
@@ -451,19 +452,19 @@ function AddPasswordCard({ settings }: { settings: Props }) {
 
 /* ── Devices ─────────────────────────────────────────────────────────────── */
 
-const PLATFORM_LABEL: Record<Props["mobileDevices"][number]["platform"], string> = { IOS: "iOS", ANDROID: "Android" };
-
 /**
- * Phones signed in to the app (#160). Sessions don't expire, so this is where
- * a lost or unknown device gets signed out. The new-sign-in email links here.
+ * Every browser and phone signed in to the account (#160, #266), with where
+ * it was last used from (from its IP address only). Sessions only end when
+ * signed out, so this is where an unknown one gets ended; the new sign-in
+ * email links here.
  */
-function DevicesCard({ devices }: { devices: Props["mobileDevices"] }) {
+function DevicesCard({ devices }: { devices: DeviceSession[] }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [busy, setBusy] = useState<string | null>(null);
   const { isArmed, confirm } = useConfirm();
 
-  function run(key: string, action: () => ReturnType<typeof revokeAllMobileSessionsAction>) {
+  function run(key: string, action: () => ReturnType<typeof endOtherSessionsAction>) {
     if (!confirm(key)) return;
     setBusy(key);
     startTransition(async () => {
@@ -473,13 +474,14 @@ function DevicesCard({ devices }: { devices: Props["mobileDevices"] }) {
     });
   }
 
+  const others = devices.filter((device) => !device.current).length;
   const allArmed = isArmed("all");
   const signOutAll =
-    devices.length > 1 ? (
+    others > 0 ? (
       <Button
         variant={allArmed ? "danger" : "ghost"}
         size="sm"
-        onClick={() => run("all", revokeAllMobileSessionsAction)}
+        onClick={() => run("all", endOtherSessionsAction)}
         disabled={isPending}
       >
         {busy === "all" ? <Loader2 className="animate-spin" /> : <LogOut />}
@@ -493,37 +495,45 @@ function DevicesCard({ devices }: { devices: Props["mobileDevices"] }) {
       className="scroll-mt-20"
       icon={<Smartphone />}
       title="Devices"
-      description="Phones signed in with the AreSocial app. If you don't recognise one, sign it out and change your password."
+      description="Browsers and phones signed in to your account. Locations are approximate and come from the IP address. If you don't recognise one, sign it out and change your password."
       action={signOutAll}
     >
       {devices.length === 0 ? (
-        <p className="text-sm text-fg-muted">No phones are signed in.</p>
+        <p className="text-sm text-fg-muted">Nothing else is signed in.</p>
       ) : (
         <ul className="divide-y divide-line">
           {devices.map((device) => {
-            const armed = isArmed(device.id);
+            const key = `${device.kind}:${device.id}`;
+            const armed = isArmed(key);
             return (
-              <li key={device.id} className="flex items-center gap-3 py-2.5 first:pt-0 last:pb-0">
+              <li key={key} className="flex items-center gap-3 py-2.5 first:pt-0 last:pb-0">
                 <IconBadge tone="neutral" size="sm" className="[&_svg]:size-4">
-                  <Smartphone />
+                  {device.kind === "web" ? <Monitor /> : <Smartphone />}
                 </IconBadge>
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-semibold">{device.deviceName}</p>
+                  <p className="flex items-center gap-2 truncate text-sm font-semibold">
+                    <span className="truncate">{device.label}</span>
+                    {device.current && <Chip>This device</Chip>}
+                  </p>
                   <p className="text-xs text-fg-muted">
-                    {PLATFORM_LABEL[device.platform]} · active <RelativeTime date={device.lastUsedAt} suffix /> · signed in{" "}
+                    {device.kind === "mobile" && device.platform ? `${device.platform} · ` : ""}
+                    active <RelativeTime date={device.lastUsedAt} suffix /> · signed in{" "}
                     <RelativeTime date={device.createdAt} suffix />
                   </p>
+                  <p className="truncate text-xs text-fg-muted">{sessionOrigin(device)}</p>
                 </div>
-                <Button
-                  variant={armed ? "danger" : "ghost"}
-                  size="sm"
-                  onClick={() => run(device.id, () => revokeMobileSessionAction(device.id))}
-                  disabled={isPending}
-                  aria-label={armed ? `Tap again to sign out ${device.deviceName}` : `Sign out ${device.deviceName}`}
-                >
-                  {busy === device.id ? <Loader2 className="animate-spin" /> : <LogOut />}
-                  {armed ? "Tap again" : "Sign out"}
-                </Button>
+                {!device.current && (
+                  <Button
+                    variant={armed ? "danger" : "ghost"}
+                    size="sm"
+                    onClick={() => run(key, () => endSessionAction(device.kind, device.id))}
+                    disabled={isPending}
+                    aria-label={armed ? `Tap again to sign out ${device.label}` : `Sign out ${device.label}`}
+                  >
+                    {busy === key ? <Loader2 className="animate-spin" /> : <LogOut />}
+                    {armed ? "Tap again" : "Sign out"}
+                  </Button>
+                )}
               </li>
             );
           })}

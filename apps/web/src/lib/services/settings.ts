@@ -8,7 +8,7 @@ import { checkRateLimit, emailRateLimit, loginRateLimit } from "@/lib/rate-limit
 import { BCRYPT_ROUNDS } from "@/lib/services/account";
 import { fail, guard, invalid, isUniqueViolation, ok, type ServiceResult } from "@/lib/services/result";
 import { issueSessionProof, RAISE_SESSION_VERSION } from "@/lib/services/session-version";
-import { endAllMobileSessionsArgs, listMobileSessions } from "@/lib/services/mobile-auth";
+import { endSessionsArgs, listSessions, type CurrentSession } from "@/lib/services/sessions";
 import {
   ChangePasswordSchema,
   EmailChangeSchema,
@@ -41,8 +41,8 @@ const asTheme = (value: string | null | undefined): ThemePreference =>
 // ─── Reads ───────────────────────────────────────────────────────────────────
 
 /** Everything the settings pages show. null when the account no longer exists. */
-export async function getAccountSettings(userId: string) {
-  const [user, pending, mobileDevices] = await Promise.all([
+export async function getAccountSettings(userId: string, currentSession: CurrentSession = null) {
+  const [user, pending, devices] = await Promise.all([
     prisma.user.findUnique({
       where: { id: userId },
       select: {
@@ -64,7 +64,7 @@ export async function getAccountSettings(userId: string) {
       where: { identifier: { startsWith: `${EMAIL_CHANGE_PREFIX}${userId}:` }, expires: { gt: new Date() } },
       select: { identifier: true },
     }),
-    listMobileSessions(userId),
+    listSessions(userId, currentSession),
   ]);
   if (!user) return null;
 
@@ -72,7 +72,7 @@ export async function getAccountSettings(userId: string) {
   return {
     ...profile,
     hasPassword: passwordHash !== null,
-    mobileDevices,
+    devices,
     theme: asTheme(preferences?.theme),
     linkedProviders: [...new Set(accounts.map((a) => a.provider))],
     /** Providers this deployment offers, connected or not (#147). */
@@ -207,7 +207,9 @@ export async function confirmEmailChange(token: string | undefined): Promise<Ser
 
 export async function changePassword(
   userId: string,
-  input: { currentPassword: unknown; password: unknown; confirm: unknown }
+  input: { currentPassword: unknown; password: unknown; confirm: unknown },
+  /** The browser making the change stays signed in (#266). */
+  keepWebSessionId: string | null = null
 ): Promise<ServiceResult<{ sessionProof: string }>> {
   const parsed = ChangePasswordSchema.safeParse(input);
   if (!parsed.success) return invalid(parsed.error, "Check your passwords.");
@@ -233,14 +235,15 @@ export async function changePassword(
     const passwordHash = await bcrypt.hash(parsed.data.password, BCRYPT_ROUNDS);
     // Signs out every other session; the caller passes the proof to
     // update() so the session that made the change stays signed in.
-    // Mobile sessions end at once (#160).
+    // Every other web and mobile session ends at once (#160, #266).
     const [{ sessionVersion }] = await prisma.$transaction([
       prisma.user.update({
         where: { id: userId },
         data: { passwordHash, ...RAISE_SESSION_VERSION },
         select: { sessionVersion: true },
       }),
-      prisma.mobileSession.updateMany(endAllMobileSessionsArgs(userId, "PASSWORD_CHANGED")),
+      prisma.mobileSession.updateMany(endSessionsArgs(userId, "PASSWORD_CHANGED")),
+      prisma.webSession.updateMany(endSessionsArgs(userId, "PASSWORD_CHANGED", keepWebSessionId)),
     ]);
     return ok("Password changed", { sessionProof: issueSessionProof(userId, sessionVersion) });
   });

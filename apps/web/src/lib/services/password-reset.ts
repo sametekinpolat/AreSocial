@@ -7,7 +7,7 @@ import { checkRateLimit, emailRateLimit, passwordResetRateLimit } from "@/lib/ra
 import { BCRYPT_ROUNDS } from "@/lib/services/account";
 import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
 import { RAISE_SESSION_VERSION } from "@/lib/services/session-version";
-import { endAllMobileSessionsArgs } from "@/lib/services/mobile-auth";
+import { endSessionsArgs } from "@/lib/services/sessions";
 import { AUTH_LIMITS, ForgotPasswordSchema, ResetPasswordSchema } from "@aresocial/shared/validations/auth";
 
 /**
@@ -62,26 +62,33 @@ export async function requestPasswordReset(input: { email: unknown }, ip: string
   if (!mailAllowed) return ok(SENT_MESSAGE);
 
   return guard("requestPasswordReset", "Couldn't send the email. Please try again.", async () => {
-    const token = newEmailToken();
-    await deleteExpiredTokens();
-    await prisma.$transaction([
-      // Only the latest link works.
-      prisma.verificationToken.deleteMany({ where: { identifier: resetIdentifier(user.id) } }),
-      prisma.verificationToken.create({
-        data: {
-          identifier: resetIdentifier(user.id),
-          token: hashToken(token),
-          expires: new Date(Date.now() + AUTH_LIMITS.passwordResetTtlMinutes * 60_000),
-        },
-      }),
-    ]);
-    // Not awaited: waiting for SMTP would make known addresses answer slower
-    // than unknown ones. `deliver` logs its own failures.
-    void sendPasswordResetEmail(user.email!, token, AUTH_LIMITS.passwordResetTtlMinutes).catch((error) =>
-      console.error("sendPasswordResetEmail failed", error)
-    );
+    await sendPasswordResetLink({ id: user.id, email: user.email! });
     return ok(SENT_MESSAGE);
   });
+}
+
+/**
+ * Stores a fresh reset token (only the latest link works) and emails it.
+ * Also used by "This wasn't me" (#266), which skips the per-address limit.
+ */
+export async function sendPasswordResetLink(user: { id: string; email: string }): Promise<void> {
+  const token = newEmailToken();
+  await deleteExpiredTokens();
+  await prisma.$transaction([
+    prisma.verificationToken.deleteMany({ where: { identifier: resetIdentifier(user.id) } }),
+    prisma.verificationToken.create({
+      data: {
+        identifier: resetIdentifier(user.id),
+        token: hashToken(token),
+        expires: new Date(Date.now() + AUTH_LIMITS.passwordResetTtlMinutes * 60_000),
+      },
+    }),
+  ]);
+  // Not awaited: waiting for SMTP would make known addresses answer slower
+  // than unknown ones. `deliver` logs its own failures.
+  void sendPasswordResetEmail(user.email, token, AUTH_LIMITS.passwordResetTtlMinutes).catch((error) =>
+    console.error("sendPasswordResetEmail failed", error)
+  );
 }
 
 /** The account a reset token belongs to, if the token is current. */
@@ -149,7 +156,8 @@ export async function resetPassword(
         },
       });
       // Mobile sessions too, at once rather than on their next request (#160).
-      await tx.mobileSession.updateMany(endAllMobileSessionsArgs(user.id, "PASSWORD_CHANGED"));
+      await tx.mobileSession.updateMany(endSessionsArgs(user.id, "PASSWORD_CHANGED"));
+      await tx.webSession.updateMany(endSessionsArgs(user.id, "PASSWORD_CHANGED"));
       return true;
     });
     if (!used) return fail("NOT_FOUND", BAD_LINK);

@@ -1,11 +1,9 @@
 import type { MobileLoginResponse, MobileRefreshResponse, Onboarding } from "@aresocial/shared/api";
 import { MobileLoginSchema, RefreshTokenSchema } from "@aresocial/shared/validations/mobile-auth";
-import type { MobilePlatform, MobileSessionEnd } from "@/generated/prisma/enums";
+import type { MobilePlatform, SessionEnd } from "@/generated/prisma/enums";
 import { apiFail, apiOk, type ApiResult } from "@/lib/api/respond";
-import { sendNewSignInEmail } from "@/lib/mail";
 import {
   hashRefreshToken,
-  isSessionId,
   MobileAuthConfigError,
   newRefreshToken,
   newSession,
@@ -17,15 +15,17 @@ import {
 import { prisma } from "@/lib/prisma";
 import { checkRateLimit, loginRateLimit } from "@/lib/rate-limit";
 import { verifyPasswordLogin } from "@/lib/services/login";
-import { fail, ok, type ServiceResult } from "@/lib/services/result";
 import { RAISE_SESSION_VERSION } from "@/lib/services/session-version";
+import { endSessionsArgs, locationColumns } from "@/lib/services/sessions";
+import { sendSignInAlert } from "@/lib/services/not-me";
 
 /**
  * Mobile sign-in sessions (#160): see docs/auth/mobile-sessions.md.
  *
  * Sessions last until they are ended: logout, "log out everywhere", revoking
- * the device in settings, a password reset or change, deleting the account
- * (the row cascades), or a refresh token being used twice. Every API request
+ * the device in settings, a password reset or change, deleting the account,
+ * or a refresh token being used twice. Ended rows are kept for the legal
+ * retention period (#266, #267). Every API request
  * re-checks the session row, so ending one takes effect at once.
  */
 
@@ -45,11 +45,11 @@ export function onboardingOf(user: OnboardingFields): Onboarding {
 }
 
 /** Logged with ids only: tokens never reach the logs. */
-function logSessionEnd(sessionId: string, userId: string, reason: MobileSessionEnd) {
+function logSessionEnd(sessionId: string, userId: string, reason: SessionEnd) {
   console.warn(`[mobile-auth] session ${sessionId} of user ${userId} ended: ${reason}`);
 }
 
-async function endSession(sessionId: string, userId: string, reason: MobileSessionEnd) {
+async function endSession(sessionId: string, userId: string, reason: SessionEnd) {
   const { count } = await prisma.mobileSession.updateMany({
     where: { id: sessionId, revokedAt: null },
     data: { revokedAt: new Date(), revokedReason: reason },
@@ -94,7 +94,8 @@ export async function mobileLogin(input: unknown, ip: string): Promise<ApiResult
     const mobilePlatform: MobilePlatform = platform === "ios" ? "IOS" : "ANDROID";
     // Sign first: a key problem must not leave a session row behind.
     const access = await signAccessToken({ userId: account.id, sessionId, sessionVersion: account.sessionVersion });
-    const session = await prisma.mobileSession.create({
+    const location = await locationColumns(ip);
+    await prisma.mobileSession.create({
       data: {
         id: sessionId,
         userId: account.id,
@@ -102,15 +103,14 @@ export async function mobileLogin(input: unknown, ip: string): Promise<ApiResult
         sessionVersion: account.sessionVersion,
         deviceName,
         platform: mobilePlatform,
-        lastIp: ip,
+        signInIp: location.lastIp,
+        ...location,
       },
-      select: { createdAt: true },
+      select: { id: true },
     });
 
-    if (account.email) {
-      // Not awaited: a slow mail server must not slow sign-in. deliver() logs its own failures.
-      void sendNewSignInEmail(account.email, { name: deviceName, platform: mobilePlatform, at: session.createdAt });
-    }
+    // Emails the account with a "This wasn't me" link (#266); SMTP isn't awaited.
+    await sendSignInAlert("mobile", sessionId);
 
     return apiOk({
       status: "signed_in" as const,
@@ -181,6 +181,7 @@ async function refreshSession(
       rotatedAt: true,
       sessionVersion: true,
       revokedAt: true,
+      lastIp: true,
       user: { select: { sessionVersion: true, username: true, mustSetPassword: true, mustChooseUsername: true } },
     },
   });
@@ -204,6 +205,9 @@ async function refreshSession(
 
   const access = await signAccessToken({ userId: session.userId, sessionId, sessionVersion: session.sessionVersion });
   const refreshToken = newRefreshToken(sessionId);
+  // Resolve the place only when the address changed (#266).
+  const location = await locationColumns(ip);
+  const moved = location.lastIp !== null && location.lastIp !== session.lastIp;
   // Only the holder of the hashes read above wins. A normal refresh
   // remembers the token it replaces; the lost-reply retry clears it, so it
   // works once.
@@ -219,7 +223,7 @@ async function refreshSession(
       previousRefreshTokenHash: lostReply ? null : session.refreshTokenHash,
       rotatedAt: now,
       lastUsedAt: now,
-      lastIp: ip,
+      ...(moved ? location : {}),
     },
   });
   if (count === 0) {
@@ -267,25 +271,16 @@ export async function mobileLogout(input: unknown): Promise<ApiResult<null>> {
 }
 
 /**
- * "Log out everywhere": ends every mobile session and raises the account's
- * sessionVersion, which also signs out web sessions within
- * AUTH_LIMITS.sessionRecheckMinutes.
+ * "Log out everywhere": ends every web and mobile session at once (#266)
+ * and raises the account's sessionVersion.
  */
 export async function mobileLogoutEverywhere(userId: string): Promise<ApiResult<null>> {
   await prisma.$transaction([
     prisma.user.update({ where: { id: userId }, data: RAISE_SESSION_VERSION }),
-    endAllMobileSessions(userId, "LOGOUT_ALL"),
+    prisma.mobileSession.updateMany(endSessionsArgs(userId, "LOGOUT_ALL")),
+    prisma.webSession.updateMany(endSessionsArgs(userId, "LOGOUT_ALL")),
   ]);
   return apiOk(null);
-}
-
-/** `updateMany` arguments that end all of a user's mobile sessions; for use inside other transactions. */
-export function endAllMobileSessionsArgs(userId: string, reason: MobileSessionEnd) {
-  return { where: { userId, revokedAt: null }, data: { revokedAt: new Date(), revokedReason: reason } };
-}
-
-export function endAllMobileSessions(userId: string, reason: MobileSessionEnd) {
-  return prisma.mobileSession.updateMany(endAllMobileSessionsArgs(userId, reason));
 }
 
 /* ── Every API request ───────────────────────────────────────────────────── */
@@ -346,37 +341,6 @@ export async function authenticateBearer(
   });
 }
 
-/* ── Settings → Devices ──────────────────────────────────────────────────── */
-
-export type MobileDevice = {
-  id: string;
-  deviceName: string;
-  platform: MobilePlatform;
-  createdAt: Date;
-  lastUsedAt: Date;
-};
-
-/** Signed-in mobile devices, most recently used first. */
-export async function listMobileSessions(userId: string): Promise<MobileDevice[]> {
-  const user = await prisma.user.findUnique({ where: { id: userId }, select: { sessionVersion: true } });
-  if (!user) return [];
-  return prisma.mobileSession.findMany({
-    // Sessions from before a password change are over even if not yet marked.
-    where: { userId, revokedAt: null, sessionVersion: user.sessionVersion },
-    orderBy: { lastUsedAt: "desc" },
-    select: { id: true, deviceName: true, platform: true, createdAt: true, lastUsedAt: true },
-  });
-}
-
-export async function revokeMobileSession(userId: string, sessionId: unknown): Promise<ServiceResult> {
-  if (!isSessionId(sessionId)) return fail("NOT_FOUND", "That device isn't signed in.");
-  const { count } = await prisma.mobileSession.updateMany({
-    where: { id: sessionId, userId, revokedAt: null },
-    data: { revokedAt: new Date(), revokedReason: "REVOKED" },
-  });
-  return count > 0 ? ok("Device signed out.") : fail("NOT_FOUND", "That device isn't signed in.");
-}
-
 /**
  * Ends one session as if its device signed out (`LOGOUT`). Used after
  * onboarding changes the email: like the web, the account must verify it and
@@ -387,9 +351,4 @@ export async function signOutMobileSession(userId: string, sessionId: string): P
     where: { id: sessionId, userId, revokedAt: null },
     data: { revokedAt: new Date(), revokedReason: "LOGOUT" },
   });
-}
-
-export async function revokeAllMobileSessions(userId: string): Promise<ServiceResult> {
-  const { count } = await endAllMobileSessions(userId, "REVOKED");
-  return ok(count === 1 ? "1 device signed out." : `${count} devices signed out.`);
 }

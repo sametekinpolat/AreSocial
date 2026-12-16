@@ -1,4 +1,4 @@
-import { as, expect, test, toast, visible } from "./fixtures";
+import { as, expect, logIn, test, toast, visible } from "./fixtures";
 import { USERS } from "./data";
 import { idOf, query } from "./db";
 
@@ -100,5 +100,35 @@ test.describe("settings", () => {
     await page.goto("/login?error=OAuthAccountNotLinked");
     await expect(page).toHaveURL(/\/settings\/account\?signInError=OAuthAccountNotLinked#sign-in-methods$/);
     await expect(visible(page.getByText("already connected to a different AreSocial account"))).toBeVisible();
+  });
+
+  test("lists this browser and another sign-in, and signs the other one out at once (#266)", async ({ page, browser, baseURL }) => {
+    const userId = await idOf("User", "username", USERS.outsider.username);
+    // Another browser signs in as the same user.
+    const other = await browser.newContext({ baseURL, storageState: { cookies: [], origins: [] }, userAgent: "Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0" });
+    const otherPage = await other.newPage();
+    await logIn(otherPage, USERS.outsider.username);
+    await expect(otherPage).not.toHaveURL(/\/login/);
+    const [{ id: otherId }] = await query<{ id: string }>(
+      `SELECT id FROM "WebSession" WHERE "userId" = $1 AND "revokedAt" IS NULL ORDER BY "createdAt" DESC LIMIT 1`,
+      [userId]
+    );
+
+    await page.goto("/settings/account");
+    const card = visible(page.locator("#devices"));
+    await expect(card.getByText("This device")).toBeVisible();
+    const row = card.getByRole("listitem").filter({ hasText: "Firefox on Linux" });
+    await expect(row).toContainText("Unknown location");
+    await row.getByRole("button", { name: "Sign out Firefox on Linux" }).click();
+    await row.getByRole("button", { name: "Tap again to sign out Firefox on Linux" }).click();
+    await expect(toast(page, "Device signed out.")).toBeVisible();
+    await expect(card.getByText("Firefox on Linux")).toHaveCount(0);
+
+    // The other browser is signed out on its very next request.
+    await otherPage.goto("/settings/account");
+    await expect(otherPage).toHaveURL(/\/login/);
+    const [ended] = await query<{ revokedReason: string }>(`SELECT "revokedReason" FROM "WebSession" WHERE id = $1`, [otherId]);
+    expect(ended.revokedReason).toBe("REVOKED");
+    await other.close();
   });
 });

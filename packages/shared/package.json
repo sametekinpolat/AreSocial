@@ -19,7 +19,8 @@
     "./search-syntax": "./src/search-syntax.ts",
     "./comments": "./src/comments.ts",
     "./badges": "./src/badges.ts",
-    "./composer": "./src/composer/index.ts"
+    "./composer": "./src/composer/index.ts",
+    "./sessions": "./src/sessions.ts"
   },
   "scripts": {
     "lint": "eslint",

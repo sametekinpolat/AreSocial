@@ -228,6 +228,12 @@ export const DeleteCommunityBodySchema = z.object({
   confirmName: z.string({ error: "Type the community's name to confirm." }),
 });
 
+/** `DELETE /api/v1/me/sessions/{kind}/{id}` (#266): a browser or a phone. */
+export const SessionParamsSchema = z.object({
+  kind: z.enum(["web", "mobile"], { error: "That device isn't signed in." }),
+  id: z.uuid({ error: "That device isn't signed in." }),
+});
+
 /* ── Community moderation (#270) ─────────────────────────────────────── */
 
 /** `{name}/{id}` of `/api/v1/communities/{name}/moderation/{reports|posts|comments|restrictions}/{id}`. */

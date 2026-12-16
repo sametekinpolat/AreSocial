@@ -1,7 +1,8 @@
 import type { Page } from "@playwright/test";
 import { expect, logIn, test, visible } from "./fixtures";
 import { E2E_PASSWORD, PROVISIONED, RENAME_REQUIRED, USERS } from "./data";
-import { verificationTokenFor } from "./db";
+import { query, verificationTokenFor } from "./db";
+import { createHash } from "node:crypto";
 
 test.describe("authentication", () => {
   test("sends guests from protected pages to login and back again", async ({ page }) => {
@@ -148,5 +149,38 @@ test.describe("authentication", () => {
     await page.goto(`/verify?token=${token}`);
     await expect(page).toHaveURL(/\/$/);
     await expect(page.getByRole("main").getByText(`Hey ${username}`)).toBeVisible();
+  });
+
+  test("\"This wasn't me\" signs the account out everywhere from a signed-out browser (#266)", async ({ page, browser, baseURL }) => {
+    const username = `e2e_notme_${Date.now().toString(36)}`;
+    const email = await register(page, username);
+    await page.goto(`/verify?token=${await verificationTokenFor(email)}`);
+    await expect(page.getByRole("main").getByText(`Hey ${username}`)).toBeVisible();
+
+    // The emailed link's token isn't readable here, so give this session a known one.
+    const token = `e2e-not-me-${Date.now().toString(36)}-0123456789abcdef`;
+    await query(
+      `UPDATE "WebSession" SET "notMeTokenHash" = $1, "notMeExpiresAt" = now() + interval '14 days'
+       WHERE "userId" = (SELECT id FROM "User" WHERE username = $2)`,
+      [createHash("sha256").update(token).digest("hex"), username]
+    );
+
+    // Opened in another, signed-out browser: the page alone changes nothing.
+    const other = await browser.newContext({ baseURL, storageState: { cookies: [], origins: [] } });
+    const otherPage = await other.newPage();
+    await otherPage.goto(`/security/not-me?token=${token}`);
+    await expect(otherPage.getByRole("heading", { name: "Wasn't you?" })).toBeVisible();
+    await page.reload();
+    await expect(page.getByRole("main").getByText(`Hey ${username}`)).toBeVisible();
+
+    await otherPage.getByRole("button", { name: "Sign out everywhere" }).click();
+    await expect(otherPage.getByText("Every session on your account is signed out, on the web and in the app.")).toBeVisible();
+
+    await page.goto("/settings/account");
+    await expect(page).toHaveURL(/\/login/);
+    // Used up.
+    await otherPage.goto(`/security/not-me?token=${token}`);
+    await expect(otherPage.getByRole("heading", { name: "That link didn't work" })).toBeVisible();
+    await other.close();
   });
 });
