@@ -1037,6 +1037,8 @@ enum SessionEnd {
   PASSWORD_CHANGED
   /// The account asked to be deleted (#144).
   ACCOUNT_DELETION
+  /// "This wasn't me" in a new sign-in email: every session ended (#266).
+  NOT_ME
 }
 
 /// A signed-in mobile device (#160). Lasts until it is ended (no expiry).
@@ -1044,8 +1046,8 @@ enum SessionEnd {
 /// token is stored, and it changes on every refresh. Ended sessions are kept
 /// (revokedAt set) so a later use of their token can be recognised and logged.
 model MobileSession {
-  id                       String            @id @default(uuid()) @db.Uuid
-  userId                   String            @db.Uuid
+  id                       String         @id @default(uuid()) @db.Uuid
+  userId                   String         @db.Uuid
   refreshTokenHash         String
   /// Hash of the refresh token the current one replaced, and when (#208). A
   /// refresh whose reply was lost can present it once, within
@@ -1057,9 +1059,9 @@ model MobileSession {
   /// Name the app reports, e.g. "Pixel 8". Shown in Settings → Devices.
   deviceName               String
   platform                 MobilePlatform
-  createdAt                DateTime          @default(now())
+  createdAt                DateTime       @default(now())
   /// Updated on every refresh (about every 15 minutes while the app is used).
-  lastUsedAt               DateTime          @default(now())
+  lastUsedAt               DateTime       @default(now())
   lastIp                   String?
   /// The address that signed in; never overwritten (#266).
   signInIp                 String?
@@ -1068,6 +1070,10 @@ model MobileSession {
   country                  String?
   /// The network (ASN organisation) lastIp belongs to, e.g. "Turk Telekom".
   network                  String?
+  /// Hash of the single-use "This wasn't me" token in this session's
+  /// sign-in email (#266); cleared once used.
+  notMeTokenHash           String?        @unique
+  notMeExpiresAt           DateTime?
   revokedAt                DateTime?
   revokedReason            SessionEnd?
 
@@ -1085,22 +1091,26 @@ model MobileSession {
 /// The cascade only fires for never-verified sign-ups, which can't sign in:
 /// real accounts are emptied on deletion, not removed (#144).
 model WebSession {
-  id            String      @id @default(uuid()) @db.Uuid
-  userId        String      @db.Uuid
-  createdAt     DateTime    @default(now())
+  id             String      @id @default(uuid()) @db.Uuid
+  userId         String      @db.Uuid
+  createdAt      DateTime    @default(now())
   /// Updated at most every WEB_SESSION_TOUCH_MS, or when the address changes.
-  lastUsedAt    DateTime    @default(now())
+  lastUsedAt     DateTime    @default(now())
   /// The address that signed in; never overwritten.
-  signInIp      String?
-  lastIp        String?
+  signInIp       String?
+  lastIp         String?
   /// Where lastIp was, resolved locally when it was stored (lib/geoip.ts).
-  city          String?
-  country       String?
+  city           String?
+  country        String?
   /// The network (ASN organisation) lastIp belongs to.
-  network       String?
-  userAgent     String?
-  revokedAt     DateTime?
-  revokedReason SessionEnd?
+  network        String?
+  userAgent      String?
+  /// Hash of the single-use "This wasn't me" token in this session's
+  /// sign-in email (#266); cleared once used.
+  notMeTokenHash String?     @unique
+  notMeExpiresAt DateTime?
+  revokedAt      DateTime?
+  revokedReason  SessionEnd?
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 

@@ -51,7 +51,7 @@ Ended rows are never deleted by these events: they keep the sign-in address (`si
 
 Browsers work the same way since #266: each web sign-in creates a `WebSession` row whose id rides in the JWT as `sid`, and every server `auth()` call looks it up by primary key (`checkWebSession` in `services/sessions.ts`), so ending a browser session works on its next request. Web sessions also end after 30 days unused. Settings → Devices lists both kinds (`listSessions`), and so does `GET /api/v1/me/sessions`.
 
-Because sessions don't expire, users need to see and end them: every new mobile sign-in sends an email ("New sign-in from <device>") that links to **Settings → Account → Devices**.
+Because sessions don't expire, users need to see and end them: every new web or mobile sign-in sends an email ("New sign-in from <device>") with the place, network, IP and time, a link to **Settings → Account → Devices**, and a **"This wasn't me"** link (#266, `services/not-me.ts`). That link holds a single-use token (only its SHA-256 hash is stored on the session row) valid for 14 days. It opens `/security/not-me`, which works signed out and changes nothing until its button is pressed (mail scanners open links). The button ends every web and mobile session (`NOT_ME`), raises `sessionVersion`, spends every such link of the account and emails a password reset link. No email is sent right after sign-up, or when connecting a provider in Settings keeps the browser's session.
 
 ## Every request
 

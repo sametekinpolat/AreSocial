@@ -2,7 +2,6 @@ import type { MobileLoginResponse, MobileRefreshResponse, Onboarding } from "@ar
 import { MobileLoginSchema, RefreshTokenSchema } from "@aresocial/shared/validations/mobile-auth";
 import type { MobilePlatform, SessionEnd } from "@/generated/prisma/enums";
 import { apiFail, apiOk, type ApiResult } from "@/lib/api/respond";
-import { sendNewSignInEmail } from "@/lib/mail";
 import {
   hashRefreshToken,
   MobileAuthConfigError,
@@ -18,6 +17,7 @@ import { checkRateLimit, loginRateLimit } from "@/lib/rate-limit";
 import { verifyPasswordLogin } from "@/lib/services/login";
 import { RAISE_SESSION_VERSION } from "@/lib/services/session-version";
 import { endSessionsArgs, locationColumns } from "@/lib/services/sessions";
+import { sendSignInAlert } from "@/lib/services/not-me";
 
 /**
  * Mobile sign-in sessions (#160): see docs/auth/mobile-sessions.md.
@@ -95,7 +95,7 @@ export async function mobileLogin(input: unknown, ip: string): Promise<ApiResult
     // Sign first: a key problem must not leave a session row behind.
     const access = await signAccessToken({ userId: account.id, sessionId, sessionVersion: account.sessionVersion });
     const location = await locationColumns(ip);
-    const session = await prisma.mobileSession.create({
+    await prisma.mobileSession.create({
       data: {
         id: sessionId,
         userId: account.id,
@@ -106,13 +106,11 @@ export async function mobileLogin(input: unknown, ip: string): Promise<ApiResult
         signInIp: location.lastIp,
         ...location,
       },
-      select: { createdAt: true },
+      select: { id: true },
     });
 
-    if (account.email) {
-      // Not awaited: a slow mail server must not slow sign-in. deliver() logs its own failures.
-      void sendNewSignInEmail(account.email, { name: deviceName, platform: mobilePlatform, at: session.createdAt });
-    }
+    // Emails the account with a "This wasn't me" link (#266); SMTP isn't awaited.
+    await sendSignInAlert("mobile", sessionId);
 
     return apiOk({
       status: "signed_in" as const,

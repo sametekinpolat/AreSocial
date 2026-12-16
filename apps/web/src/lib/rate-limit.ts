@@ -206,6 +206,13 @@ export const passwordResetRateLimit = makeLimiter({
   duration: 900,
 });
 
+// "This wasn't me" links (#266): opening and confirming, 10 per 15 minutes per IP.
+export const notMeRateLimit = makeLimiter({
+  keyPrefix: 'not_me',
+  points: 10,
+  duration: 900,
+});
+
 // Reports (#113): 10 per 10 minutes per user, so one account can't flood
 // the moderators. Repeating a pending report doesn't count.
 export const reportRateLimit = makeLimiter({
