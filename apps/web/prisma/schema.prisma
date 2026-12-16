@@ -218,6 +218,7 @@ model User {
   eventParticipations EventParticipant[]
   dataExports         DataExport[]
   mobileSessions      MobileSession[]
+  webSessions         WebSession[]
 
   @@index([searchText(ops: raw("gin_trgm_ops"))], type: Gin, map: "user_search_trgm_idx")
   @@index([deletionScheduledAt], where: raw("\"deletionScheduledAt\" IS NOT NULL"))
@@ -1022,13 +1023,13 @@ enum MobilePlatform {
   ANDROID
 }
 
-/// Why a mobile session ended (#160).
-enum MobileSessionEnd {
-  /// The app signed out.
+/// Why a web or mobile session ended (#160, #266).
+enum SessionEnd {
+  /// The app or browser signed out.
   LOGOUT
-  /// "Log out everywhere" from the app.
+  /// "Log out everywhere" from the app, or "Sign out all" in Settings → Devices.
   LOGOUT_ALL
-  /// Revoked from Settings → Devices.
+  /// Signed out from Settings → Devices.
   REVOKED
   /// A refresh token was used twice: likely stolen, so the session is ended.
   TOKEN_REUSE
@@ -1060,12 +1061,51 @@ model MobileSession {
   /// Updated on every refresh (about every 15 minutes while the app is used).
   lastUsedAt               DateTime          @default(now())
   lastIp                   String?
+  /// The address that signed in; never overwritten (#266).
+  signInIp                 String?
+  /// Where lastIp was, resolved locally when it was stored (lib/geoip.ts).
+  city                     String?
+  country                  String?
+  /// The network (ASN organisation) lastIp belongs to, e.g. "Turk Telekom".
+  network                  String?
   revokedAt                DateTime?
-  revokedReason            MobileSessionEnd?
+  revokedReason            SessionEnd?
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, revokedAt])
+  @@index([revokedAt])
+}
+
+/// A signed-in browser (#266). Sessions are JWTs (the Credentials provider
+/// needs them); the token carries this row's id as `sid`, and every server
+/// auth() call looks the row up by primary key, so ending one signs that
+/// browser out on its next request. Ended rows are kept for the legal
+/// retention period (#267); only active ones show in Settings → Devices.
+/// The cascade only fires for never-verified sign-ups, which can't sign in:
+/// real accounts are emptied on deletion, not removed (#144).
+model WebSession {
+  id            String      @id @default(uuid()) @db.Uuid
+  userId        String      @db.Uuid
+  createdAt     DateTime    @default(now())
+  /// Updated at most every WEB_SESSION_TOUCH_MS, or when the address changes.
+  lastUsedAt    DateTime    @default(now())
+  /// The address that signed in; never overwritten.
+  signInIp      String?
+  lastIp        String?
+  /// Where lastIp was, resolved locally when it was stored (lib/geoip.ts).
+  city          String?
+  country       String?
+  /// The network (ASN organisation) lastIp belongs to.
+  network       String?
+  userAgent     String?
+  revokedAt     DateTime?
+  revokedReason SessionEnd?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt])
+  @@index([revokedAt])
 }
 
 // BADGES (#138)
