@@ -16,6 +16,7 @@ import {
   Plus,
   ScrollText,
   Settings,
+  Search,
   Shield,
   ShieldAlert,
   ShieldCheck,
@@ -30,6 +31,7 @@ import { formatCount, formatMonthYear } from "@aresocial/shared/format";
 import type { CommunityPostSort } from "@aresocial/shared/validations/api";
 import { ComposePrompt } from "@/components/composer/compose-prompt";
 import { PostList } from "@/components/post/post-list";
+import { SearchOverlay } from "@/components/search/search-overlay";
 import {
   Avatar,
   Button,
@@ -71,7 +73,7 @@ export default function CommunityScreen() {
 
   return (
     <CommunityTheme name={name} style={{ flex: 1 }}>
-      <Stack.Screen options={{ title: `c/${name}` }} />
+      <Stack.Screen options={{ title: `c/${name}`, headerRight: () => <CommunitySearchButton name={name} /> }} />
       {community.data ? (
         <PostList
           query={posts}
@@ -138,6 +140,20 @@ export default function CommunityScreen() {
         </Screen>
       )}
     </CommunityTheme>
+  );
+}
+
+/** Search from a community's page (#268): its first suggestion searches inside the community, like the web. */
+function CommunitySearchButton({ name }: { name: string }) {
+  const [open, setOpen] = useState(false);
+  const { colors } = useTheme();
+  return (
+    <>
+      <Pressable accessibilityRole="button" accessibilityLabel="Search" onPress={() => setOpen(true)} hitSlop={8} className="size-9 items-center justify-center">
+        <Search size={20} color={colors.fg} />
+      </Pressable>
+      <SearchOverlay open={open} onClose={() => setOpen(false)} community={name} />
+    </>
   );
 }
 
