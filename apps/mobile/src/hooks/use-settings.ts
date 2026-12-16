@@ -1,0 +1,126 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { DataExportResponse } from "@aresocial/shared/api";
+import { api } from "@/lib/api";
+import { uploader, type PickedFile } from "@/lib/uploads";
+import { useSession } from "@/providers/session";
+import { useThemePreference, type ThemePreference } from "@/theme/theme-provider";
+import { profileKeys } from "./use-profile";
+
+/**
+ * Settings (#269): the web's Settings → Profile, Preferences, Account and
+ * Privacy. Every change that shows elsewhere (name, photo) reloads the
+ * session's account and the lists that show it, so it appears at once.
+ */
+export const settingsKeys = {
+  all: ["me", "settings"] as const,
+  dataExport: ["me", "settings", "data-export"] as const,
+  staff: ["me", "settings", "staff"] as const,
+};
+
+export function useMySettings() {
+  return useQuery({ queryKey: settingsKeys.all, queryFn: () => api.me.settings.get() });
+}
+
+/** Reloads the account everywhere it shows: header, profile, post cards, comments. */
+function useRefreshAccount() {
+  const queryClient = useQueryClient();
+  const { reload, user } = useSession();
+  return async () => {
+    await reload();
+    await queryClient.invalidateQueries({ queryKey: settingsKeys.all, exact: true });
+    if (user?.username) await queryClient.invalidateQueries({ queryKey: profileKeys.detail(user.username) });
+    await queryClient.invalidateQueries({ queryKey: ["posts"] });
+    await queryClient.invalidateQueries({ queryKey: ["comments"] });
+  };
+}
+
+export type SaveStep = "idle" | "uploading" | "processing" | "saving";
+
+/** Uploads the picked avatar and/or banner (in parallel, like the web), then applies them. */
+export function useSaveProfileImages(onStep: (step: SaveStep) => void) {
+  const refresh = useRefreshAccount();
+  return useMutation({
+    mutationFn: async ({ avatar, banner }: { avatar: PickedFile | null; banner: PickedFile | null }) => {
+      onStep("uploading");
+      const sending = new Set<string>();
+      const onState = (key: string) => (state: { status: string }) => {
+        if (state.status === "uploading") sending.add(key);
+        else sending.delete(key);
+        if (state.status === "processing" && sending.size === 0) onStep("processing");
+      };
+      const [a, b] = await Promise.all([
+        avatar ? uploader.upload(avatar, "AVATAR", { onState: onState("avatar") }) : null,
+        banner ? uploader.upload(banner, "BANNER", { onState: onState("banner") }) : null,
+      ]);
+      onStep("saving");
+      return api.me.settings.setImages({ avatarId: a?.mediaId, bannerId: b?.mediaId });
+    },
+    onSuccess: refresh,
+    onSettled: () => onStep("idle"),
+  });
+}
+
+export function useEmailChange() {
+  const queryClient = useQueryClient();
+  const settled = () => queryClient.invalidateQueries({ queryKey: settingsKeys.all, exact: true });
+  const request = useMutation({ mutationFn: (email: string) => api.me.settings.requestEmailChange(email), onSuccess: settled });
+  const cancel = useMutation({ mutationFn: () => api.me.settings.cancelEmailChange(), onSuccess: settled });
+  return { request, cancel };
+}
+
+/** Applies the theme at once, then saves it to the account; puts the old one back if saving fails. */
+export function useSetTheme() {
+  const { preference, setPreference } = useThemePreference();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (theme: ThemePreference) => api.me.settings.setTheme(theme),
+    onMutate: (theme) => {
+      const previous = preference;
+      setPreference(theme);
+      return { previous };
+    },
+    onError: (_error, _theme, context) => context && setPreference(context.previous),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: settingsKeys.all, exact: true }),
+  });
+}
+
+/** How often the screen checks on an export that is still being prepared, like the web. */
+export const EXPORT_REFRESH_MS = 15_000;
+
+export function useDataExport() {
+  return useQuery({
+    queryKey: settingsKeys.dataExport,
+    queryFn: () => api.me.settings.dataExport.get(),
+    refetchInterval: (query) => ((query.state.data as DataExportResponse | undefined)?.latest?.status === "PENDING" ? EXPORT_REFRESH_MS : false),
+  });
+}
+
+export function useRequestDataExport() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.me.settings.dataExport.request(),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: settingsKeys.dataExport }),
+  });
+}
+
+export function useStaffVerification() {
+  return useQuery({ queryKey: settingsKeys.staff, queryFn: () => api.me.settings.staff.get() });
+}
+
+/** Verify, cancel a pending link, or change title; each refreshes the card and the profile's badges. */
+export function useStaffActions() {
+  const queryClient = useQueryClient();
+  const { user } = useSession();
+  const settled = async () => {
+    await queryClient.invalidateQueries({ queryKey: settingsKeys.staff });
+    if (user?.username) await queryClient.invalidateQueries({ queryKey: profileKeys.detail(user.username) });
+  };
+  return {
+    verify: useMutation({
+      mutationFn: (input: { badgeId: string; email: string }) => api.me.settings.staff.verify(input),
+      onSuccess: settled,
+    }),
+    cancel: useMutation({ mutationFn: () => api.me.settings.staff.cancel(), onSuccess: settled }),
+    changeTitle: useMutation({ mutationFn: (badgeId: string) => api.me.settings.staff.changeTitle(badgeId), onSuccess: settled }),
+  };
+}

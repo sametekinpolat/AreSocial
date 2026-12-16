@@ -103,3 +103,25 @@ export async function pickPhotos(source: "library" | "camera", room: number): Pr
   if (result.canceled) return { files: [] };
   return { files: await Promise.all(result.assets.map(toPicked)) };
 }
+
+/**
+ * One photo for the avatar (square) or banner (3:1) (#269), cropped in the
+ * system's editor. Permission is asked only now, when the user taps to change it.
+ */
+export async function pickProfileImage(source: "library" | "camera", purpose: "AVATAR" | "BANNER"): Promise<PickResult> {
+  const ImagePicker = await loadPicker();
+  if (!ImagePicker) return { unavailable: true };
+  const options: ImagePickerModule.ImagePickerOptions = {
+    mediaTypes: ["images"],
+    quality: 1,
+    allowsEditing: true,
+    aspect: purpose === "AVATAR" ? [1, 1] : [3, 1],
+    preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible,
+  };
+  const permission =
+    source === "camera" ? await ImagePicker.requestCameraPermissionsAsync() : await ImagePicker.requestMediaLibraryPermissionsAsync();
+  if (!permission.granted) return { denied: true };
+  const result = source === "camera" ? await ImagePicker.launchCameraAsync(options) : await ImagePicker.launchImageLibraryAsync(options);
+  if (result.canceled) return { files: [] };
+  return { files: await Promise.all(result.assets.slice(0, 1).map(toPicked)) };
+}
