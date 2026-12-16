@@ -94,6 +94,7 @@ function PostWithComments({ post, refreshing, onRefresh }: { post: FeedPostData;
 
   const ctx: CommentThreadContext = {
     postId: post.id,
+    communityName: post.communityName,
     postAuthorId: post.authorId,
     viewerId: user?.id ?? null,
     postUrl: siteUrl(postPath(post.communityName, post.id, post.title)),

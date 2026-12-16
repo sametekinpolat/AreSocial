@@ -132,6 +132,8 @@ export type CommunityResponse = {
     isMember: boolean;
     canManageSettings: boolean;
     canManagePosts: boolean;
+    /** Mute and ban (#270). */
+    canRestrictUsers: boolean;
     hasModerationAccess: boolean;
   };
 };
@@ -246,6 +248,8 @@ export type ProfileComment = {
   postId: string;
   postTitle: string;
   communityName: string;
+  /** The author's profile photo (#265); `null` without one, or when the author is hidden. */
+  authorImage: string | null;
 };
 
 /** A comment in your Saved list (#108): a profile comment plus who wrote it. */
@@ -438,4 +442,111 @@ export type SearchSuggestionsResponse = {
   communities: { name: string; isNsfw: boolean; memberCount: number }[];
   users: { username: string; name: string | null; image: string | null }[];
   posts: { id: string; title: HighlightSegment[]; communityName: string }[];
+};
+
+/* ── Community moderation (#270) ──────────────────────────────────────── */
+
+/** Someone in a moderation list; `username` is `null` for accounts without one. */
+export type ModPerson = { id: string; username: string | null };
+
+/** What the viewer may do in the community, the same checks the server makes. */
+export type ModerationPermissions = {
+  isGlobalModerator: boolean;
+  isCommunityOwner: boolean;
+  isCommunityModerator: boolean;
+  canManagePosts: boolean;
+  canRestrictUsers: boolean;
+  canManageSettings: boolean;
+  canGovernCommunity: boolean;
+};
+
+export type ModerationReportStatus = "PENDING" | "RESOLVED" | "DISMISSED";
+
+/** A report in a community's queue, as the web's Reports tab shows it. */
+export type ModerationReport = {
+  id: string;
+  status: ModerationReportStatus;
+  /** A key of REPORT_CATEGORIES, or `null` for older rule-only reports. */
+  category: string | null;
+  categoryDetail: string | null;
+  /** Set when the AreSocial team reviews it too. */
+  platformStatus: string | null;
+  /** The reported user moderated or owned the community when it was filed. */
+  aboutModerator: boolean;
+  /** About the viewer: no actions, and the reporter stays hidden (#142). */
+  aboutYou: boolean;
+  customReason: string | null;
+  createdAt: string;
+  reporter: ModPerson | null;
+  reportedUser: ModPerson | null;
+  post: { id: string; title: string } | null;
+  comment: { id: string; body: string; post: { id: string; title: string } } | null;
+  rule: { title: string } | null;
+};
+
+export type ModerationPost = {
+  id: string;
+  title: string;
+  status: string;
+  isPinned: boolean;
+  isDeleted: boolean;
+  createdAt: string;
+  user: ModPerson;
+  /** Photos and videos; a removed post's can be viewed with `…/posts/{id}/photos`. */
+  mediaCount: number;
+};
+
+export type ModerationComment = {
+  id: string;
+  body: string;
+  isDeleted: boolean;
+  createdAt: string;
+  user: ModPerson;
+  post: { id: string; title: string };
+};
+
+export type ModerationRestriction = {
+  id: string;
+  type: "MUTE" | "BAN";
+  reason: string | null;
+  /** Mutes only; `null` = until lifted. */
+  expiresAt: string | null;
+  createdAt: string;
+  user: ModPerson;
+  moderator: ModPerson;
+};
+
+export type ModLogEntry = {
+  id: string;
+  /** A ModActionType, e.g. "REMOVE_POST". */
+  action: string;
+  details: unknown;
+  createdAt: string;
+  moderator: ModPerson;
+  targetUser: ModPerson | null;
+  targetPost: { title: string } | null;
+  targetComment: { body: string } | null;
+};
+
+/**
+ * `GET /api/v1/communities/{name}/moderation`: the web's moderation panel,
+ * newest first, at most 100 of each list and 200 log entries. Lists the
+ * viewer may not act on (posts without `canManagePosts`) come empty.
+ */
+export type ModerationPanelResponse = {
+  community: { id: string; name: string; ownerId: string; isClosed: boolean };
+  permissions: ModerationPermissions;
+  pendingReports: number;
+  reports: ModerationReport[];
+  posts: ModerationPost[];
+  comments: ModerationComment[];
+  restrictions: ModerationRestriction[];
+  modLog: ModLogEntry[];
+};
+
+/** `GET …/moderation/posts/{id}/photos`: a removed post's photos as short-lived signed URLs. Don't cache them. */
+export type HiddenPhotosResponse = {
+  items: { id: string; url: string; width: number; height: number; alt: string | null }[];
+  /** Photos the viewer may not see (kept as evidence). */
+  withheld: number;
 };

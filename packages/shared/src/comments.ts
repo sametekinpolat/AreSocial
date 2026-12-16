@@ -30,6 +30,8 @@ export type CommentData = {
   authorHandle: string;
   /** For "u/" and the profile link; `null` without a username, or when no author is sent. */
   authorUsername: string | null;
+  /** The author's profile photo (#265); `null` without one, or when the author is hidden. */
+  authorImage: string | null;
   authorKarma: number;
   /** The author's university staff title (#138), the only badge shown next to a name. */
   authorBadge?: BadgeDisplay | null;

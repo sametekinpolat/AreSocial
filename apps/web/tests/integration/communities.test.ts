@@ -128,6 +128,7 @@ describe("membership", () => {
       isMember: true,
       canManagePosts: true,
       canManageSettings: false,
+      canRestrictUsers: false,
       hasModerationAccess: true,
     });
     expect(asMod?.community.memberCount).toBe(2);
