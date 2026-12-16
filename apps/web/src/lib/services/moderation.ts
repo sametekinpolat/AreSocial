@@ -669,6 +669,43 @@ export async function deleteRule(
   });
 }
 
+/**
+ * Changes a rule's title and description (#271). Same permission as adding
+ * and deleting rules; the change is logged like other settings changes.
+ */
+export async function updateRule(
+  userId: string,
+  ruleId: string,
+  communityId: string,
+  input: { title: string; description?: string | null }
+): Promise<ServiceResult<InCommunity>> {
+  const ctx = await requirePermission(userId, communityId, "canManageSettings");
+  if (isFail(ctx)) return ctx;
+
+  const title = input.title.trim();
+  const description = input.description?.trim() || null;
+  if (!title) return fail("INVALID", "Rule title is required.");
+  if (title.length > 100) return fail("INVALID", "Title is too long.");
+  if (description && description.length > 500) return fail("INVALID", "Description is too long.");
+
+  const rule = await prisma.communityRule.findUnique({ where: { id: ruleId }, select: { communityId: true } });
+  if (!rule) return fail("NOT_FOUND", "Rule not found.");
+  if (rule.communityId !== communityId) return fail("INVALID", "Rule does not belong to this community.");
+
+  return guard("updateRule", "Something went wrong.", async () => {
+    await prisma.$transaction(async (tx) => {
+      await tx.communityRule.update({ where: { id: ruleId }, data: { title, description } });
+      await writeModLog(tx, {
+        communityId,
+        moderatorId: userId,
+        action: ModActionType.UPDATE_SETTINGS,
+        details: { ruleUpdated: ruleId },
+      });
+    });
+    return ok("Rule updated.", { communityName: ctx.communityName });
+  });
+}
+
 // ─── Governance: moderator roster ────────────────────────────────────────────
 
 export type ModeratorPermissions = {
