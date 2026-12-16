@@ -73,7 +73,7 @@ export function UniversityEmailField({
 
   return (
     <div className="space-y-1.5">
-      <Field id="email" label="University email" hint={<span aria-live="polite">{hint}</span>}>
+      <Field id="email" label="Email" hint={<span aria-live="polite">{hint}</span>}>
         <Input
           id="email"
           name="email"
