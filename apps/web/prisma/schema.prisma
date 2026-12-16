@@ -836,6 +836,10 @@ enum EvidenceAction {
   LEGAL_HOLD_RELEASE
   BLOCK_FILE
   UNBLOCK_FILE
+  /// Looked up where content or an account acted from (#267): ContentOrigin and session rows.
+  RECORD_LOOKUP
+  /// Exported those records (CSV), e.g. to hand to the authorities.
+  RECORD_EXPORT
 }
 
 /// Append-only record of every look at and change to evidence (#103).
@@ -1174,4 +1178,79 @@ model RevokedStaffEmail {
   email       String   @id
   revokedAt   DateTime @default(now())
   revokedById String?  @db.Uuid
+}
+
+/// What a ContentOrigin row records (#267): actions that publish something
+/// or act on others. Votes, saves, follows and reading are never recorded.
+enum OriginAction {
+  SIGN_UP
+  POST_CREATE
+  POST_EDIT
+  COMMENT_CREATE
+  COMMENT_EDIT
+  MEDIA_UPLOAD
+  COMMUNITY_CREATE
+  REPORT_CREATE
+  INVITE_SEND
+}
+
+enum OriginClient {
+  WEB
+  MOBILE
+  /// Seed scripts and other server-side jobs: no request behind them.
+  SYSTEM
+}
+
+/// Where an action came from (#267), for legal requests: which account,
+/// session, IP and port did it, and when. Written in the same transaction
+/// as the action, which fails if this row can't be written. No foreign keys,
+/// so rows outlive deleted content and accounts (DeletedAccount says who a
+/// deleted user was). Append-only: a trigger rejects UPDATE. Deleted by the
+/// worker once LEGAL_RECORD_RETENTION_DAYS pass, unless on legal hold.
+/// Global moderators only, through the evidence screen; every lookup is
+/// logged in EvidenceAccessLog with its reason.
+model ContentOrigin {
+  id              String       @id @default(uuid()) @db.Uuid
+  action          OriginAction
+  /// The post, comment, upload, community, report or invite acted on;
+  /// the new user for SIGN_UP.
+  targetId        String       @db.Uuid
+  userId          String       @db.Uuid
+  client          OriginClient
+  webSessionId    String?      @db.Uuid
+  mobileSessionId String?      @db.Uuid
+  ip              String?
+  /// Source port, from CLIENT_PORT_HEADER behind a trusted proxy: under
+  /// carrier-grade NAT an IP alone often can't identify a person.
+  port            Int?
+  /// The browser's user agent, or the app's.
+  userAgent       String?
+  createdAt       DateTime     @default(now())
+
+  @@index([userId, createdAt])
+  @@index([targetId])
+  @@index([createdAt])
+}
+
+enum LegalHoldKind {
+  USER
+  POST
+  COMMENT
+}
+
+/// Keeps ContentOrigin and session rows past the retention period (#267),
+/// for an account-takeover or harm case (USER) or one piece of content
+/// (POST, COMMENT). Set and released by global moderators with a reason;
+/// both are logged in EvidenceAccessLog. Released holds stay as history.
+model LegalHold {
+  id            String        @id @default(uuid()) @db.Uuid
+  kind          LegalHoldKind
+  targetId      String        @db.Uuid
+  reason        String
+  setById       String        @db.Uuid
+  createdAt     DateTime      @default(now())
+  releasedAt    DateTime?
+  releasedById  String?       @db.Uuid
+
+  @@index([targetId, releasedAt])
 }
