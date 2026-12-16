@@ -78,7 +78,7 @@ export async function finalizeAccountDeletion(userId: string, now = new Date()):
     if (!locked.length) return null;
     const user = await tx.user.findUniqueOrThrow({
       where: { id: userId },
-      select: { username: true, email: true, name: true, deletionRemovesContent: true },
+      select: { username: true, email: true, universityEmail: true, name: true, deletionRemovesContent: true },
     });
 
     // "Also remove my posts and comments": the same as the author deleting
@@ -95,8 +95,23 @@ export async function finalizeAccountDeletion(userId: string, now = new Date()):
 
     await tx.deletedAccount.upsert({
       where: { id: userId },
-      create: { id: userId, username: user.username, email: user.email, name: user.name, reservesUsername: true },
-      update: { username: user.username, email: user.email, name: user.name, reservesUsername: true },
+      // The university address can't open a new account while this row is
+      // kept (#274), like the username.
+      create: {
+        id: userId,
+        username: user.username,
+        email: user.email,
+        universityEmail: user.universityEmail,
+        name: user.name,
+        reservesUsername: true,
+      },
+      update: {
+        username: user.username,
+        email: user.email,
+        universityEmail: user.universityEmail,
+        name: user.name,
+        reservesUsername: true,
+      },
     });
 
     // Everything that was only about the person.
@@ -130,6 +145,8 @@ export async function finalizeAccountDeletion(userId: string, now = new Date()):
         username: null,
         email: null,
         emailVerified: null,
+        universityEmail: null,
+        universityEmailVerifiedAt: null,
         image: null,
         bannerImageUrl: null,
         passwordHash: null,
