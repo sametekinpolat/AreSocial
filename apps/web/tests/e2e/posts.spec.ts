@@ -146,7 +146,8 @@ test.describe("posting and commenting", () => {
     const ownerContext = await browser.newContext(as("owner"));
     const ownerPage = await ownerContext.newPage();
     await ownerPage.goto("/notifications");
-    await expect(ownerPage.getByText(body.slice(0, 40))).toBeVisible();
+    // The page can hold a hidden copy of the excerpt too; only the visible one counts.
+    await expect(ownerPage.getByRole("main").getByText(body.slice(0, 40)).filter({ visible: true })).toBeVisible();
     await ownerContext.close();
   });
 
