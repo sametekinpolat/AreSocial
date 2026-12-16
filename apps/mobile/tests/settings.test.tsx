@@ -1,0 +1,288 @@
+import { Alert, Linking, type AlertButton } from "react-native";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
+import type { QueryClient } from "@tanstack/react-query";
+import type { DataExportResponse, MySettingsResponse, StaffVerificationResponse } from "@aresocial/shared/api";
+import { ApiRequestError } from "@aresocial/shared/client";
+import SettingsScreen from "@/app/(app)/settings";
+import { api } from "@/lib/api";
+import { pickProfileImage, uploader } from "@/lib/uploads";
+import { useSession } from "@/providers/session";
+import { TestProviders, testQueryClient } from "./providers";
+
+const mockParams: { section?: string } = {};
+jest.mock("expo-router", () => ({
+  router: { push: jest.fn(), back: jest.fn(), setParams: jest.fn(), canGoBack: () => true },
+  useLocalSearchParams: () => mockParams,
+  Stack: { Screen: () => null },
+  Redirect: ({ href }: { href: string }) => {
+    const { Text } = jest.requireActual("react-native");
+    return <Text>{`redirect:${href}`}</Text>;
+  },
+}));
+jest.mock("@/lib/config", () => ({ API_URL: "http://192.168.1.20:3000", isApiConfigured: true }));
+jest.mock("@/lib/links", () => ({ openLink: jest.fn(), siteUrl: (path: string) => `http://192.168.1.20:3000${path}` }));
+jest.mock("@/lib/uploads", () => ({ pickProfileImage: jest.fn(), uploader: { upload: jest.fn() } }));
+jest.mock("@/lib/api", () => ({
+  api: {
+    me: {
+      updateProfile: jest.fn(),
+      sessions: { list: jest.fn(), end: jest.fn(), endOthers: jest.fn() },
+      settings: {
+        get: jest.fn(),
+        setImages: jest.fn(),
+        requestEmailChange: jest.fn(),
+        cancelEmailChange: jest.fn(),
+        setTheme: jest.fn(),
+        dataExport: { get: jest.fn(), request: jest.fn(), download: jest.fn() },
+        staff: { get: jest.fn(), verify: jest.fn(), cancel: jest.fn(), changeTitle: jest.fn() },
+      },
+    },
+  },
+}));
+jest.mock("@/providers/session", () => ({ useSession: jest.fn() }));
+
+const reload = jest.fn(async () => {});
+const signIn = (signedIn = true) =>
+  jest.mocked(useSession).mockReturnValue({
+    status: signedIn ? "signed-in" : "signed-out",
+    user: signedIn ? { id: "u-ada", username: "ada", name: "Ada", image: null } : null,
+    reload,
+  } as unknown as ReturnType<typeof useSession>);
+
+const settings = (overrides: Partial<MySettingsResponse> = {}): MySettingsResponse => ({
+  username: "ada",
+  name: "Ada",
+  email: "ada@example.com",
+  emailVerified: true,
+  pendingEmail: null,
+  image: null,
+  bannerImageUrl: null,
+  createdAt: "2026-03-01T10:00:00.000Z",
+  postKarma: 1200,
+  commentKarma: 300,
+  hasPassword: true,
+  theme: "system",
+  ...overrides,
+});
+
+const lecturer = { id: "b-lect", name: "Lecturer", description: "", icon: "graduation-cap", color: "tint", category: "UNIVERSITY_STAFF" } as const;
+const professor = { ...lecturer, id: "b-prof", name: "Professor" } as const;
+const staff = (overrides: Partial<StaffVerificationResponse> = {}): StaffVerificationResponse => ({
+  enabled: true,
+  domains: ["uni.edu.tr"],
+  titles: [lecturer, professor],
+  current: null,
+  pending: null,
+  ...overrides,
+});
+
+let client: QueryClient;
+const open = async (section?: string) => {
+  mockParams.section = section;
+  return render(
+    <TestProviders client={client}>
+      <SettingsScreen />
+    </TestProviders>
+  );
+};
+
+/** Presses an Alert button, as the native dialog would. */
+const pressAlert = async (text: string) => {
+  const choice = (jest.mocked(Alert.alert).mock.lastCall![2] as AlertButton[]).find((b) => b.text === text)!;
+  await act(async () => choice.onPress?.());
+};
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  (jest.requireMock("expo-secure-store") as { __store: Map<string, string> }).__store.delete("aresocial.theme");
+  jest.spyOn(Alert, "alert").mockImplementation(() => {});
+  client = testQueryClient();
+  signIn();
+  jest.mocked(api.me.settings.get).mockResolvedValue(settings());
+  jest.mocked(api.me.settings.staff.get).mockResolvedValue(staff());
+  jest.mocked(api.me.settings.dataExport.get).mockResolvedValue({ latest: null, nextRequestAt: null });
+  jest.mocked(api.me.sessions.list).mockResolvedValue({ sessions: [] });
+});
+
+describe("settings: profile (#269)", () => {
+  it("shows the account info and saves the display name, refreshing the account", async () => {
+    jest.mocked(api.me.updateProfile).mockResolvedValue({ user: { id: "u-ada", username: "ada", name: "Ada Lovelace" } });
+    await open();
+    expect((await screen.findAllByText("u/ada")).length).toBeGreaterThan(0);
+    expect(screen.getByText("1.5k (1.2k post · 300 comment)")).toBeOnTheScreen();
+    await fireEvent.changeText(screen.getByLabelText("Display name"), "Ada Lovelace");
+    await fireEvent.press(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.me.updateProfile).toHaveBeenCalledWith({ name: "Ada Lovelace" }));
+    await waitFor(() => expect(reload).toHaveBeenCalled());
+  });
+
+  it("uploads a new avatar picked from the library, then applies it", async () => {
+    const photo = { uri: "file:///avatar.jpg", name: "avatar.jpg", type: "image/jpeg", size: 1000 };
+    jest.mocked(pickProfileImage).mockResolvedValue({ files: [photo] });
+    jest.mocked(uploader.upload).mockResolvedValue({ mediaId: "m-avatar", url: null });
+    jest.mocked(api.me.settings.setImages).mockResolvedValue({ image: "https://media.test/a.webp", bannerImageUrl: null, message: "Profile images updated." });
+    await open();
+    await fireEvent.press(await screen.findByRole("button", { name: "Change avatar" }));
+    await pressAlert("Choose from library");
+    expect(pickProfileImage).toHaveBeenCalledWith("library", "AVATAR");
+
+    await fireEvent.press(await screen.findByRole("button", { name: "Save images" }));
+    await waitFor(() => expect(api.me.settings.setImages).toHaveBeenCalledWith({ avatarId: "m-avatar", bannerId: undefined }));
+    expect(uploader.upload).toHaveBeenCalledWith(photo, "AVATAR", expect.anything());
+    await waitFor(() => expect(reload).toHaveBeenCalled());
+    expect(await screen.findByText("Profile images updated.")).toBeOnTheScreen();
+  });
+
+  it("refuses a photo that breaks the upload rules before uploading", async () => {
+    jest.mocked(pickProfileImage).mockResolvedValue({ files: [{ uri: "file:///big.jpg", name: "big.jpg", type: "image/jpeg", size: 500 * 1024 * 1024 }] });
+    await open();
+    await fireEvent.press(await screen.findByRole("button", { name: "Change banner" }));
+    await pressAlert("Take a photo");
+    expect(pickProfileImage).toHaveBeenCalledWith("camera", "BANNER");
+    expect(await screen.findByText(/That file is over/)).toBeOnTheScreen();
+    expect(screen.queryByRole("button", { name: "Save images" })).toBeNull();
+  });
+
+  it("sends guests to sign in", async () => {
+    signIn(false);
+    await open();
+    expect(screen.getByText("redirect:/login")).toBeOnTheScreen();
+  });
+});
+
+describe("settings: preferences (#269)", () => {
+  it("saves the theme to the account", async () => {
+    jest.mocked(api.me.settings.setTheme).mockResolvedValue({ message: "Preferences saved" });
+    await open("preferences");
+    await fireEvent.press(screen.getByRole("tab", { name: "Dark" }));
+    expect(api.me.settings.setTheme).toHaveBeenCalledWith("dark");
+    expect(screen.getByRole("tab", { name: "Dark" })).toBeSelected();
+  });
+
+  it("puts the old theme back when saving fails", async () => {
+    jest.mocked(api.me.settings.setTheme).mockRejectedValue(new ApiRequestError("INTERNAL", "Couldn't save your preferences.", 500));
+    await open("preferences");
+    await fireEvent.press(screen.getByRole("tab", { name: "Light" }));
+    expect(await screen.findByText("Couldn't save your preferences.")).toBeOnTheScreen();
+    expect(screen.getByRole("tab", { name: "Auto" })).toBeSelected();
+  });
+});
+
+describe("settings: account (#269)", () => {
+  it("sends an email change link and shows the server's errors", async () => {
+    jest
+      .mocked(api.me.settings.requestEmailChange)
+      .mockRejectedValueOnce(new ApiRequestError("CONFLICT", "That email is already in use.", 409))
+      .mockResolvedValueOnce({ message: "We sent a confirmation link to new@example.com." });
+    await open("account");
+    await fireEvent.changeText(await screen.findByLabelText("New email"), "taken@example.com");
+    await fireEvent.press(screen.getByRole("button", { name: "Send link" }));
+    expect(await screen.findByText("That email is already in use.")).toBeOnTheScreen();
+
+    await fireEvent.changeText(screen.getByLabelText("New email"), "new@example.com");
+    await fireEvent.press(screen.getByRole("button", { name: "Send link" }));
+    await waitFor(() => expect(api.me.settings.requestEmailChange).toHaveBeenLastCalledWith("new@example.com"));
+    expect(await screen.findByText("We sent a confirmation link to new@example.com.")).toBeOnTheScreen();
+  });
+
+  it("shows a pending change and cancels it", async () => {
+    jest.mocked(api.me.settings.get).mockResolvedValue(settings({ pendingEmail: "new@example.com" }));
+    jest.mocked(api.me.settings.cancelEmailChange).mockResolvedValue({ message: "Email change cancelled" });
+    await open("account");
+    expect(await screen.findByText(/Check new@example.com for a confirmation link/)).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole("button", { name: "Cancel change" }));
+    await waitFor(() => expect(api.me.settings.cancelEmailChange).toHaveBeenCalled());
+  });
+
+  it("verifies a staff title with a staff email", async () => {
+    jest.mocked(api.me.settings.staff.verify).mockResolvedValue({ granted: false, message: "We sent a confirmation link to ada@uni.edu.tr." });
+    await open("account");
+    await fireEvent.press(await screen.findByRole("button", { name: "Lecturer" }));
+    await fireEvent.changeText(screen.getByLabelText("Staff email"), "ada@uni.edu.tr");
+    await fireEvent.press(screen.getByRole("button", { name: "Verify" }));
+    await waitFor(() => expect(api.me.settings.staff.verify).toHaveBeenCalledWith({ badgeId: "b-lect", email: "ada@uni.edu.tr" }));
+    expect(await screen.findByText("We sent a confirmation link to ada@uni.edu.tr.")).toBeOnTheScreen();
+  });
+
+  it("lets a self-verified staff member change title", async () => {
+    jest.mocked(api.me.settings.staff.get).mockResolvedValue(staff({ current: { ...lecturer, selfVerified: true } }));
+    jest.mocked(api.me.settings.staff.changeTitle).mockResolvedValue({ message: "Your title is now Professor." });
+    await open("account");
+    await fireEvent.press(await screen.findByRole("button", { name: "Professor" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Save title" }));
+    await waitFor(() => expect(api.me.settings.staff.changeTitle).toHaveBeenCalledWith("b-prof"));
+  });
+});
+
+describe("settings: devices (#266, #269)", () => {
+  const device = (overrides: object) => ({
+    id: "s1",
+    kind: "mobile" as const,
+    label: "Ada's iPhone",
+    platform: "iOS",
+    createdAt: "2026-12-01T10:00:00.000Z",
+    lastUsedAt: "2026-12-16T10:00:00.000Z",
+    ip: "88.230.10.4",
+    city: "Istanbul",
+    country: "Turkey",
+    network: null,
+    current: true,
+    ...overrides,
+  });
+
+  it("lists this phone and signs another browser out after confirming", async () => {
+    jest.mocked(api.me.sessions.list).mockResolvedValue({
+      sessions: [device({}), device({ id: "w1", kind: "web", label: "Chrome on Windows", platform: "Windows", current: false })],
+    });
+    jest.mocked(api.me.sessions.end).mockResolvedValue(undefined);
+    await open("account");
+    expect(await screen.findByText("This device")).toBeOnTheScreen();
+    expect(screen.getAllByText("Istanbul, Turkey · 88.230.10.4").length).toBe(2);
+    expect(screen.queryByRole("button", { name: "Sign out Ada's iPhone" })).toBeNull();
+
+    await fireEvent.press(screen.getByRole("button", { name: "Sign out Chrome on Windows" }));
+    await pressAlert("Sign out");
+    await waitFor(() => expect(api.me.sessions.end).toHaveBeenCalledWith("web", "w1"));
+  });
+
+  it("signs out every other device", async () => {
+    jest.mocked(api.me.sessions.list).mockResolvedValue({ sessions: [device({}), device({ id: "s2", label: "Pixel", current: false })] });
+    jest.mocked(api.me.sessions.endOthers).mockResolvedValue(undefined);
+    await open("account");
+    await fireEvent.press(await screen.findByRole("button", { name: "Sign out all" }));
+    await pressAlert("Sign out all");
+    await waitFor(() => expect(api.me.sessions.endOthers).toHaveBeenCalled());
+  });
+});
+
+describe("settings: privacy (#269)", () => {
+  it("asks for a copy of your data", async () => {
+    jest.mocked(api.me.settings.dataExport.request).mockResolvedValue({ message: "We're preparing your data. We'll email you when it's ready." });
+    await open("privacy");
+    await fireEvent.press(await screen.findByRole("button", { name: "Request my data" }));
+    await waitFor(() => expect(api.me.settings.dataExport.request).toHaveBeenCalled());
+    expect(await screen.findByText("We're preparing your data. We'll email you when it's ready.")).toBeOnTheScreen();
+  });
+
+  it("downloads a ready copy through a fresh link, and waits before a new one", async () => {
+    const ready: DataExportResponse = {
+      latest: {
+        status: "READY",
+        requestedAt: "2026-12-15T10:00:00.000Z",
+        readyAt: "2026-12-15T10:05:00.000Z",
+        expiresAt: "2026-12-22T10:05:00.000Z",
+        sizeBytes: 12 * 1024 * 1024,
+        failureReason: null,
+      },
+      nextRequestAt: "2026-12-22T10:00:00.000Z",
+    };
+    jest.mocked(api.me.settings.dataExport.get).mockResolvedValue(ready);
+    jest.mocked(api.me.settings.dataExport.download).mockResolvedValue({ url: "https://s3.test/vault/data.zip" });
+    const openURL = jest.spyOn(Linking, "openURL").mockResolvedValue(undefined);
+    await open("privacy");
+    expect(await screen.findByText("Your data is ready · 12 MB")).toBeOnTheScreen();
+    expect(screen.getByRole("button", { name: "Request a new copy" })).toBeDisabled();
+    await fireEvent.press(screen.getByRole("button", { name: "Download" }));
+    await waitFor(() => expect(openURL).toHaveBeenCalledWith("https://s3.test/vault/data.zip"));
+  });
+});

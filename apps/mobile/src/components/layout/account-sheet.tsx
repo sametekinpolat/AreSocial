@@ -1,5 +1,5 @@
 import { router } from "expo-router";
-import { Ban, Bookmark, LogOut, Palette, PenLine, Trash2 } from "lucide-react-native";
+import { Ban, Bookmark, LogOut, Palette, PenLine, Settings, Trash2 } from "lucide-react-native";
 import { Button, Sheet, Text } from "@/components/ui";
 import { BUILD_LABEL } from "@/lib/config";
 import { useSession } from "@/providers/session";
@@ -7,13 +7,16 @@ import { useSession } from "@/providers/session";
 /** The account menu behind the avatar in the top bar. */
 export function AccountSheet({ open, onClose, title }: { open: boolean; onClose: () => void; title: string }) {
   const { signOut } = useSession();
-  const go = (href: "/saved" | "/blocked" | "/delete-account" | "/styleguide" | "/editor-spike") => {
+  const go = (href: "/settings" | "/saved" | "/blocked" | "/delete-account" | "/styleguide" | "/editor-spike") => {
     onClose();
     router.push(href);
   };
   return (
     <Sheet open={open} onClose={onClose} title={title}>
-      <Text variant="muted">This phone is listed under Settings → Devices on the web, where you can sign it out remotely.</Text>
+      <Text variant="muted">This phone is listed under Settings → Devices, where you can sign out your other browsers and phones.</Text>
+      <Button block variant="soft" icon={Settings} onPress={() => go("/settings")}>
+        Settings
+      </Button>
       <Button block variant="soft" icon={Bookmark} onPress={() => go("/saved")}>
         Saved
       </Button>
