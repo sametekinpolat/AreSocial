@@ -6,6 +6,7 @@ import { handleLabel } from "@aresocial/shared/format";
 import { commentDoc } from "@aresocial/shared/rich-text/comment";
 import { VoteControl } from "@/components/post/vote-control";
 import { DoubleTapUpvote } from "@/components/post/double-tap-upvote";
+import { useModMenu } from "@/components/moderation/mod-menu";
 import { SafetyMenuItems } from "@/components/safety/safety-menu-items";
 import { RichText } from "@/components/rich-text/rich-text";
 import { UserName } from "@/components/user/user-name";
@@ -18,6 +19,8 @@ import { useTheme } from "@/theme/theme-provider";
 
 export type CommentThreadContext = {
   postId: string;
+  /** For moderator actions (#270). */
+  communityName: string;
   postAuthorId: string;
   viewerId: string | null;
   /** Link to the post on the website, for Share. */
@@ -114,7 +117,7 @@ function Comment({ row, ctx }: { row: CommentRow; ctx: CommentThreadContext }) {
               )}
             </View>
           ) : (
-            <Avatar name={node.authorHandle} size={isReply ? "xs" : "sm"} />
+            <Avatar name={node.authorHandle} uri={node.authorImage} size={isReply ? "xs" : "sm"} />
           )}
           {collapsible && !collapsed && (
             <Pressable
@@ -180,6 +183,14 @@ function CommentBody({ comment, collapsible, ctx }: { comment: CommentData; coll
   const authorHandle = handleLabel(comment.authorHandle, comment.authorUsername);
   const signedIn = useSignedIn();
   const isOwn = !!ctx.viewerId && comment.authorId === ctx.viewerId;
+  const mod = useModMenu({
+    community: ctx.communityName,
+    kind: "comment",
+    id: comment.id,
+    author: { id: comment.authorId, username: comment.authorUsername },
+    menuOpen,
+    closeMenu: () => setMenuOpen(false),
+  });
 
   const confirmDelete = () =>
     Alert.alert("Delete comment?", "This can't be undone.", [
@@ -242,8 +253,10 @@ function CommentBody({ comment, collapsible, ctx }: { comment: CommentData; coll
               onBlock={() => confirmBlock(comment.authorId, authorHandle)}
             />
           )}
+          {mod.rows}
         </View>
       </Sheet>
+      {mod.sheets}
     </View>
   );
 }

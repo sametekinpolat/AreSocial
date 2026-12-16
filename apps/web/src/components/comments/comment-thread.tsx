@@ -129,7 +129,7 @@ function CommentItem({ node, depth, replyingTo }: { node: CommentNode; depth: nu
               label={node.authorHandle}
               aria-label={handleLabel(node.authorHandle, node.authorUsername)}
             >
-              <Avatar name={node.authorHandle} size={isReply ? "xs" : "sm"} />
+              <Avatar name={node.authorHandle} src={node.authorImage} size={isReply ? "xs" : "sm"} />
             </UserLink>
           )}
           {hasReplies && !collapsed && !flatten && (

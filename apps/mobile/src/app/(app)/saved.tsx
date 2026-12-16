@@ -95,6 +95,7 @@ function SavedComments() {
         <CommentSummaryCard
           key={comment.id}
           comment={comment}
+          authorName={comment.authorHandle}
           author={handleLabel(comment.authorHandle, comment.authorUsername)}
           action={
             <Pressable

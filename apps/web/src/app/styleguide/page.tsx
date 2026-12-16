@@ -38,6 +38,7 @@ function buildMockPosts(): FeedPostData[] {
       authorName: "Deniz",
       authorHandle: "deniz.k",
       authorUsername: "deniz.k",
+      authorImage: null,
       authorId: "u1",
       event: {
         id: "e1",
@@ -61,6 +62,7 @@ function buildMockPosts(): FeedPostData[] {
       authorName: "Selin",
       authorHandle: "selin",
       authorUsername: "selin",
+      authorImage: null,
       authorId: "u4",
     },
     {
@@ -81,6 +83,7 @@ function buildMockPosts(): FeedPostData[] {
       authorName: "Mira",
       authorHandle: "mira",
       authorUsername: "mira",
+      authorImage: null,
       authorId: "u2",
     },
     {
@@ -98,6 +101,7 @@ function buildMockPosts(): FeedPostData[] {
       authorName: "Can",
       authorHandle: "can_eats",
       authorUsername: "can_eats",
+      authorImage: null,
       authorId: "u3",
     },
     {
@@ -118,6 +122,7 @@ function buildMockPosts(): FeedPostData[] {
       authorName: "Mira",
       authorHandle: "mira",
       authorUsername: "mira",
+      authorImage: null,
       authorId: "u2",
     },
     {
@@ -134,6 +139,7 @@ function buildMockPosts(): FeedPostData[] {
       authorName: "Deniz",
       authorHandle: "deniz.k",
       authorUsername: "deniz.k",
+      authorImage: null,
       authorId: "u1",
     },
     {
@@ -151,6 +157,7 @@ function buildMockPosts(): FeedPostData[] {
       authorName: "Can",
       authorHandle: "can_eats",
       authorUsername: "can_eats",
+      authorImage: null,
       authorId: "u3",
     },
   ];
