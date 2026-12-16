@@ -76,7 +76,7 @@ describe("recording", () => {
     await join(other, club);
     expectOk(await web(() => reportPost(other.id, postId, { category: "SPAM" })));
     const signUp = await web(() =>
-      registerUser({ email: "new@example.test", username: "newcomer", password: PASSWORD, confirmPassword: PASSWORD }, "203.0.113.7")
+      registerUser({ email: "new@example.test", username: "newcomer", password: PASSWORD, confirmPassword: PASSWORD }, "203.0.113.207")
     );
     expect(signUp.ok).toBe(true);
 
