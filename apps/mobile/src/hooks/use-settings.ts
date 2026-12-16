@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { DataExportResponse } from "@aresocial/shared/api";
+import type { SessionKind } from "@aresocial/shared/sessions";
 import { api } from "@/lib/api";
 import { uploader, type PickedFile } from "@/lib/uploads";
 import { useSession } from "@/providers/session";
@@ -15,6 +16,7 @@ export const settingsKeys = {
   all: ["me", "settings"] as const,
   dataExport: ["me", "settings", "data-export"] as const,
   staff: ["me", "settings", "staff"] as const,
+  devices: ["me", "settings", "devices"] as const,
 };
 
 export function useMySettings() {
@@ -122,5 +124,22 @@ export function useStaffActions() {
     }),
     cancel: useMutation({ mutationFn: () => api.me.settings.staff.cancel(), onSuccess: settled }),
     changeTitle: useMutation({ mutationFn: (badgeId: string) => api.me.settings.staff.changeTitle(badgeId), onSuccess: settled }),
+  };
+}
+
+/** Settings → Devices (#266): every browser and phone signed in, this phone marked `current`. */
+export function useDevices() {
+  return useQuery({ queryKey: settingsKeys.devices, queryFn: () => api.me.sessions.list() });
+}
+
+export function useSignOutDevices() {
+  const queryClient = useQueryClient();
+  const settled = () => queryClient.invalidateQueries({ queryKey: settingsKeys.devices });
+  return {
+    one: useMutation({
+      mutationFn: (device: { kind: SessionKind; id: string }) => api.me.sessions.end(device.kind, device.id),
+      onSettled: settled,
+    }),
+    others: useMutation({ mutationFn: () => api.me.sessions.endOthers(), onSettled: settled }),
   };
 }

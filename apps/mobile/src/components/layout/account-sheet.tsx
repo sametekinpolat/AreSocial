@@ -13,7 +13,7 @@ export function AccountSheet({ open, onClose, title }: { open: boolean; onClose:
   };
   return (
     <Sheet open={open} onClose={onClose} title={title}>
-      <Text variant="muted">This phone is listed under Settings → Devices on the web, where you can sign it out remotely.</Text>
+      <Text variant="muted">This phone is listed under Settings → Devices, where you can sign out your other browsers and phones.</Text>
       <Button block variant="soft" icon={Settings} onPress={() => go("/settings")}>
         Settings
       </Button>

@@ -1,16 +1,18 @@
 import { useState } from "react";
-import { View } from "react-native";
+import { Alert, View } from "react-native";
 import { router } from "expo-router";
-import { ExternalLink, GraduationCap, KeyRound, Mail, MailCheck, Trash2 } from "lucide-react-native";
+import { ExternalLink, GraduationCap, KeyRound, LogOut, Mail, MailCheck, Monitor, Smartphone, Trash2 } from "lucide-react-native";
 import type { MySettingsResponse, StaffVerificationResponse } from "@aresocial/shared/api";
 import { BADGE_LIMITS } from "@aresocial/shared/badges";
+import { formatRelativeDate } from "@aresocial/shared/format";
+import { sessionOrigin, type DeviceSession } from "@aresocial/shared/sessions";
 import { Button, Chip, Field, InlineAlert, Input, SectionCard, Skeleton, Text, useToast } from "@/components/ui";
-import { useEmailChange, useStaffActions, useStaffVerification } from "@/hooks/use-settings";
+import { useDevices, useEmailChange, useSignOutDevices, useStaffActions, useStaffVerification } from "@/hooks/use-settings";
 import { errorMessage } from "@/lib/errors";
 import { openLink, siteUrl } from "@/lib/links";
 import { useTheme } from "@/theme/theme-provider";
 
-/** Settings → Account (#269): email, password, university staff title, delete account. */
+/** Settings → Account (#269): email, password, devices, university staff title, delete account. */
 export function AccountSection({ settings }: { settings: MySettingsResponse }) {
   const { colors } = useTheme();
   return (
@@ -21,7 +23,7 @@ export function AccountSection({ settings }: { settings: MySettingsResponse }) {
         title="Password"
         description={
           settings.hasPassword
-            ? "Changing your password signs out your other devices. For now, change it on the website; it's coming to the app with the new Devices settings."
+            ? "Changing your password signs out every other device, this phone included. Change it on the website, where that browser stays signed in."
             : "Your account signs in with a linked account. You can add a password on the website."
         }
       >
@@ -31,6 +33,7 @@ export function AccountSection({ settings }: { settings: MySettingsResponse }) {
           </Button>
         </View>
       </SectionCard>
+      <DevicesCard />
       <StaffCard />
       <SectionCard icon={Trash2} title="Delete account" description="Schedule your account for deletion. You have 30 days to change your mind.">
         <View className="flex-row justify-end">
@@ -274,6 +277,102 @@ function ChangeTitle({ current, titles }: { current: NonNullable<StaffVerificati
         <Text variant="small">A moderator gave you this title. Ask a moderator if it needs to change.</Text>
       )}
       <Text variant="small">Only moderators can remove a staff title.</Text>
+    </View>
+  );
+}
+
+/* ── Devices (#266) ──────────────────────────────────────────────────────── */
+
+const DEVICES_DESCRIPTION =
+  "Browsers and phones signed in to your account. Locations are approximate and come from the IP address. If you don't recognise one, sign it out and change your password.";
+
+function DevicesCard() {
+  const devices = useDevices();
+  const { one, others } = useSignOutDevices();
+  const toast = useToast();
+  const list = devices.data?.sessions ?? [];
+  const otherCount = list.filter((d) => !d.current).length;
+  const busy = one.isPending || others.isPending;
+
+  function signOut(device: DeviceSession) {
+    Alert.alert(`Sign out ${device.label}?`, "It will need to sign in again.", [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: "Sign out",
+        style: "destructive",
+        onPress: () =>
+          one.mutate(device, { onSuccess: () => toast("Signed out.", "success"), onError: (e) => toast(errorMessage(e), "danger") }),
+      },
+    ]);
+  }
+
+  function signOutAll() {
+    Alert.alert("Sign out all other devices?", "Every other browser and phone will need to sign in again. This phone stays signed in.", [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: "Sign out all",
+        style: "destructive",
+        onPress: () =>
+          others.mutate(undefined, { onSuccess: () => toast("Signed out everywhere else.", "success"), onError: (e) => toast(errorMessage(e), "danger") }),
+      },
+    ]);
+  }
+
+  return (
+    <SectionCard
+      icon={Smartphone}
+      title="Devices"
+      description={DEVICES_DESCRIPTION}
+      action={
+        otherCount > 0 ? (
+          <Button size="sm" variant="ghost" icon={LogOut} disabled={busy} onPress={signOutAll}>
+            Sign out all
+          </Button>
+        ) : undefined
+      }
+    >
+      {devices.data ? (
+        list.length === 0 ? (
+          <Text variant="small">Nothing else is signed in.</Text>
+        ) : (
+          list.map((device) => <DeviceRow key={`${device.kind}:${device.id}`} device={device} busy={busy} onSignOut={() => signOut(device)} />)
+        )
+      ) : devices.isPending ? (
+        <Skeleton className="h-16 w-full rounded-card" />
+      ) : (
+        <InlineAlert tone="danger">{errorMessage(devices.error)}</InlineAlert>
+      )}
+    </SectionCard>
+  );
+}
+
+function DeviceRow({ device, busy, onSignOut }: { device: DeviceSession; busy: boolean; onSignOut(): void }) {
+  const { colors } = useTheme();
+  const Icon = device.kind === "web" ? Monitor : Smartphone;
+  return (
+    <View className="flex-row items-center gap-3">
+      <View className="size-9 items-center justify-center rounded-control bg-surface-2">
+        <Icon size={16} color={colors["fg-muted"]} />
+      </View>
+      <View className="min-w-0 flex-1">
+        <View className="flex-row items-center gap-2">
+          <Text variant="label" numberOfLines={1} className="shrink">
+            {device.label}
+          </Text>
+          {device.current && <Chip label="This device" />}
+        </View>
+        <Text variant="small" numberOfLines={1}>
+          {`${device.kind === "mobile" && device.platform ? `${device.platform} · ` : ""}active ${formatRelativeDate(device.lastUsedAt)} · signed in ${formatRelativeDate(device.createdAt)}`}
+        </Text>
+        <Text variant="small" numberOfLines={1}>
+          {sessionOrigin(device)}
+        </Text>
+      </View>
+      {!device.current && (
+        <Button size="sm" variant="ghost" icon={LogOut} disabled={busy} onPress={onSignOut} accessibilityLabel={`Sign out ${device.label}`}>
+          Sign out
+        </Button>
+      )}
     </View>
   );
 }

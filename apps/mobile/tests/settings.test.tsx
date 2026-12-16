@@ -26,6 +26,7 @@ jest.mock("@/lib/api", () => ({
   api: {
     me: {
       updateProfile: jest.fn(),
+      sessions: { list: jest.fn(), end: jest.fn(), endOthers: jest.fn() },
       settings: {
         get: jest.fn(),
         setImages: jest.fn(),
@@ -100,6 +101,7 @@ beforeEach(() => {
   jest.mocked(api.me.settings.get).mockResolvedValue(settings());
   jest.mocked(api.me.settings.staff.get).mockResolvedValue(staff());
   jest.mocked(api.me.settings.dataExport.get).mockResolvedValue({ latest: null, nextRequestAt: null });
+  jest.mocked(api.me.sessions.list).mockResolvedValue({ sessions: [] });
 });
 
 describe("settings: profile (#269)", () => {
@@ -209,6 +211,47 @@ describe("settings: account (#269)", () => {
     await fireEvent.press(await screen.findByRole("button", { name: "Professor" }));
     await fireEvent.press(screen.getByRole("button", { name: "Save title" }));
     await waitFor(() => expect(api.me.settings.staff.changeTitle).toHaveBeenCalledWith("b-prof"));
+  });
+});
+
+describe("settings: devices (#266, #269)", () => {
+  const device = (overrides: object) => ({
+    id: "s1",
+    kind: "mobile" as const,
+    label: "Ada's iPhone",
+    platform: "iOS",
+    createdAt: "2026-12-01T10:00:00.000Z",
+    lastUsedAt: "2026-12-16T10:00:00.000Z",
+    ip: "88.230.10.4",
+    city: "Istanbul",
+    country: "Turkey",
+    network: null,
+    current: true,
+    ...overrides,
+  });
+
+  it("lists this phone and signs another browser out after confirming", async () => {
+    jest.mocked(api.me.sessions.list).mockResolvedValue({
+      sessions: [device({}), device({ id: "w1", kind: "web", label: "Chrome on Windows", platform: "Windows", current: false })],
+    });
+    jest.mocked(api.me.sessions.end).mockResolvedValue(undefined);
+    await open("account");
+    expect(await screen.findByText("This device")).toBeOnTheScreen();
+    expect(screen.getAllByText("Istanbul, Turkey · 88.230.10.4").length).toBe(2);
+    expect(screen.queryByRole("button", { name: "Sign out Ada's iPhone" })).toBeNull();
+
+    await fireEvent.press(screen.getByRole("button", { name: "Sign out Chrome on Windows" }));
+    await pressAlert("Sign out");
+    await waitFor(() => expect(api.me.sessions.end).toHaveBeenCalledWith("web", "w1"));
+  });
+
+  it("signs out every other device", async () => {
+    jest.mocked(api.me.sessions.list).mockResolvedValue({ sessions: [device({}), device({ id: "s2", label: "Pixel", current: false })] });
+    jest.mocked(api.me.sessions.endOthers).mockResolvedValue(undefined);
+    await open("account");
+    await fireEvent.press(await screen.findByRole("button", { name: "Sign out all" }));
+    await pressAlert("Sign out all");
+    await waitFor(() => expect(api.me.sessions.endOthers).toHaveBeenCalled());
   });
 });
 
