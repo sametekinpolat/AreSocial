@@ -155,6 +155,17 @@ Paths are relative to `/api/v1`. Types are in `@aresocial/shared/api` unless not
 | `POST` | `/api/v1/communities/{name}/events` | required | body `title`, optional `description`, `startTime`, `endTime` as ISO times (`CreateEventSchema`) | 201 `CreateEventResponse` | Moderators who can manage posts only (`FORBIDDEN` otherwise). Publishes a pinned announcement post and notifies the members |
 | `PUT` | `/api/v1/events/{id}/rsvp` | required | body `going`: boolean (`RsvpBodySchema`) | `RsvpResponse` | Sets rather than toggles; safe to retry. `CONFLICT` once the event has ended |
 | `GET` | `/api/v1/communities/{name}/posts` | optional | `?sort=new\|top\|controversial` (default `new`), `?cursor=` | `Page<FeedPostData>` | The community's posts |
+| `DELETE` | `/api/v1/communities/{name}` | required | body `confirmName`: the community's name again (`DeleteCommunityBodySchema`) | `MessageResponse` | Deletes the community with all its posts, comments and events (#271). The owner only (`FORBIDDEN` otherwise); `INVALID` if the name doesn't match |
+| `GET` | `/api/v1/communities/{name}/settings` | required | — | `CommunitySettingsResponse` | Rules, the moderator team and what you may change (#271). Moderators only (`FORBIDDEN` otherwise); `moderators` is empty unless you can manage the team |
+| `POST` | `/api/v1/communities/{name}/rules` | required | body `title`, optional `description` (`RuleBodySchema`) | 201 `MessageResponse` | Adds a rule at the end. Needs "edit rules" |
+| `PATCH` | `/api/v1/communities/{name}/rules/{id}` | required | body `title`, optional `description` (`RuleBodySchema`) | `MessageResponse` | Changes a rule. Needs "edit rules" |
+| `DELETE` | `/api/v1/communities/{name}/rules/{id}` | required | — | `MessageResponse` | Deletes a rule. Needs "edit rules" |
+| `PUT` | `/api/v1/communities/{name}/rules/order` | required | body `ids`: rule ids, first rule first (`RuleOrderBodySchema`) | `MessageResponse` | Reorders the rules. Needs "edit rules" |
+| `POST` | `/api/v1/communities/{name}/moderators` | required | body `username`, `permissions` {`canManagePosts`, `canRestrictUsers`, `canManageSettings`} (`AddModeratorBodySchema`) | 201 `MessageResponse` | Adds a member to the team. Owner or global moderator; `CONFLICT` if they haven't joined |
+| `PATCH` | `/api/v1/communities/{name}/moderators/{userId}` | required | body `permissions` (`ModeratorPermissionsBodySchema`) | `MessageResponse` | Changes a moderator's permissions. Owner or global moderator |
+| `DELETE` | `/api/v1/communities/{name}/moderators/{userId}` | required | — | `MessageResponse` | Removes a moderator; `CONFLICT` for the owner. Owner or global moderator |
+| `PUT` | `/api/v1/communities/{name}/status` | required | body `closed`: boolean, optional `reason` (`CommunityStatusBodySchema`) | `MessageResponse` | Closes or reopens. Owner or global moderator |
+| `POST` | `/api/v1/communities/{name}/transfer` | required | body `username` (`TransferBodySchema`) | `MessageResponse` | Hands the community to another member. The current owner only |
 
 While an account waits for deletion (#144), every read shows its content without the author: posts and comments come with `authorHandle: "[deleted]"`, `authorUsername: null` and `authorId: ""` (offer no profile link and no Block). If the account chose to remove its content, its posts are gone (404 on a direct link) and its comments come as deleted ones (`isDeleted: true`, no body). The account is left out of user search and moderator lists, and can't be invited.
 
