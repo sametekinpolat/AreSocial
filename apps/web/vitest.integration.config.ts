@@ -28,6 +28,9 @@ export default defineConfig({
       // Mobile token keys (#160); test-only values.
       // Session locations (#266) come from MaxMind's test databases.
       GEOIP_DIR: fileURLToPath(new URL("./tests/fixtures/geoip", import.meta.url)),
+      // University-only sign-up (#274): the test addresses count as the
+      // university's; tests about the rule set the real domains themselves.
+      UNIVERSITY_EMAIL_DOMAINS: "example.test,istanbularel.edu.tr,arel.edu.tr",
       MOBILE_JWT_KEYS: "test-current:integration-current-key-0123456789abcdef,test-old:integration-old-key-0123456789abcdef0",
     },
     globalSetup: ["tests/integration/global-setup.ts"],

@@ -207,36 +207,13 @@ describe("POST /api/v1/me/onboarding", () => {
   const onboard = (token: string | undefined, body: Record<string, unknown>) =>
     onboardingRoute(postJson("/api/v1/me/onboarding", body, { token }), ctx());
 
-  it("sets email and username, sends a verification link and ends the session", async () => {
+  it("is gone with OAuth sign-up (#274): it changes nothing and keeps the session", async () => {
     const user = await makeAppUser();
     const token = await tokenFor(user);
-    await prisma.user.update({ where: { id: user.id }, data: { username: null } });
 
-    const body = await json<VerificationSentResponse>(await onboard(token, { email: "new@example.test", username: "newname" }), 200);
-    expect(body).toEqual({ email: "new@example.test", emailSent: true });
-    expect(await prisma.user.findUniqueOrThrow({ where: { id: user.id } })).toMatchObject({
-      email: "new@example.test",
-      username: "newname",
-      emailVerified: null,
-    });
-    expect(sendVerificationEmail).toHaveBeenCalledWith("new@example.test", expect.any(String));
-
-    // Like the web: verify, then sign in again.
-    expect(await prisma.mobileSession.findFirstOrThrow({ where: { userId: user.id } })).toMatchObject({ revokedReason: "LOGOUT" });
-    expect(await errorCode(await meRoute(request("/api/v1/me", { token }), ctx()), 401)).toBe("UNAUTHORIZED");
-  });
-
-  it("refuses accounts that already have a username, taken details and missing tokens", async () => {
-    await makeUser({ username: "taken", email: "taken@example.test" });
-    const user = await makeAppUser();
-    const token = await tokenFor(user);
-    expect(await errorCode(await onboard(token, { email: "new@example.test", username: "newname" }), 403)).toBe("FORBIDDEN");
-
-    await prisma.user.update({ where: { id: user.id }, data: { username: null } });
-    expect(await errorCode(await onboard(token, { email: "taken@example.test", username: "free" }), 409)).toBe("CONFLICT");
-    expect(await errorCode(await onboard(token, { email: "nope", username: "free" }), 400)).toBe("INVALID");
-    expect(await errorCode(await onboard(undefined, { email: "new@example.test", username: "free" }), 401)).toBe("UNAUTHORIZED");
-    // Nothing changed, and the session still works.
+    expect(await errorCode(await onboard(token, { email: "new@example.test", username: "newname" }), 409)).toBe("CONFLICT");
+    expect(await errorCode(await onboard(undefined, {}), 401)).toBe("UNAUTHORIZED");
+    expect(await prisma.user.findUniqueOrThrow({ where: { id: user.id } })).toMatchObject({ email: user.email, username: user.username });
     expect(await prisma.mobileSession.count({ where: { userId: user.id, revokedAt: null } })).toBe(1);
   });
 });
