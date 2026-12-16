@@ -169,3 +169,56 @@ export const InviteParamsSchema = z.object({ id: z.uuid() });
 
 /** Body of `PUT /api/v1/invites/{id}`: accept (join) or decline. */
 export const InviteAnswerBodySchema = z.object({ accept: z.boolean({ error: "Send accept: true or false." }) });
+
+/* ── Community moderation (#270) ─────────────────────────────────────── */
+
+/** `{name}/{id}` of `/api/v1/communities/{name}/moderation/{reports|posts|comments|restrictions}/{id}`. */
+export const ModerationItemParamsSchema = CommunityParamsSchema.extend({
+  id: z.uuid({ error: "That doesn't exist." }),
+});
+
+/** A moderator's note, shown in the mod log (and to the user for mutes and bans). */
+const modReason = z
+  .string()
+  .trim()
+  .max(500, "Keep the reason under 500 characters.")
+  .optional()
+  .transform((s) => s || undefined);
+
+export const REPORT_USER_ACTIONS = ["none", "mute_1d", "mute_2d", "mute_7d", "ban"] as const;
+export type ReportUserActionKey = (typeof REPORT_USER_ACTIONS)[number];
+
+/**
+ * Body of `POST /api/v1/communities/{name}/moderation/reports/{id}`: dismiss
+ * it, or resolve it with an action against the reported user, like the web's
+ * Resolve and Dismiss. Resolving removes the reported post or comment.
+ */
+export const ReportDecisionBodySchema = z.discriminatedUnion(
+  "decision",
+  [
+    z.object({ decision: z.literal("dismiss") }),
+    z.object({
+      decision: z.literal("resolve"),
+      action: z.enum(REPORT_USER_ACTIONS, { error: "Pick an action." }).default("none"),
+      reason: modReason,
+    }),
+  ],
+  { error: "Send decision: resolve or dismiss." }
+);
+
+/** Body of `POST …/moderation/posts/{id}/remove` and `…/comments/{id}/remove`. */
+export const RemovalBodySchema = z.object({ reason: modReason });
+
+/** Body of `PUT …/moderation/posts/{id}/pin`: sets, never toggles. */
+export const PinBodySchema = z.object({ pinned: z.boolean({ error: "Send pinned: true or false." }) });
+
+/**
+ * Body of `POST /api/v1/communities/{name}/moderation/restrictions`: mute
+ * (for `days`, or until lifted without it) or ban someone by username.
+ */
+export const RestrictionBodySchema = z.object({
+  username: z.string({ error: "Enter a username." }).trim().min(1, "Enter a username.").max(64, "Enter a username."),
+  type: z.enum(["MUTE", "BAN"], { error: "Send type: MUTE or BAN." }),
+  reason: modReason,
+  days: z.number().int().min(1, "Mute for at least a day.").max(365, "Mute for at most a year.").optional(),
+});
