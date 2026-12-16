@@ -169,3 +169,61 @@ export const InviteParamsSchema = z.object({ id: z.uuid() });
 
 /** Body of `PUT /api/v1/invites/{id}`: accept (join) or decline. */
 export const InviteAnswerBodySchema = z.object({ accept: z.boolean({ error: "Send accept: true or false." }) });
+
+/* ── Community settings (#271) ───────────────────────────────────────── */
+
+/** `{name}/{id}` of `/api/v1/communities/{name}/rules/{id}`. */
+export const CommunityRuleParamsSchema = CommunityParamsSchema.extend({
+  id: z.uuid({ error: "That rule doesn't exist." }),
+});
+
+/** `{name}/{userId}` of `/api/v1/communities/{name}/moderators/{userId}`. */
+export const CommunityModeratorParamsSchema = CommunityParamsSchema.extend({
+  userId: z.uuid({ error: "That moderator doesn't exist." }),
+});
+
+/** Body of `POST` and `PATCH /api/v1/communities/{name}/rules[/{id}]`, the web's rule form. */
+export const RuleBodySchema = z.object({
+  title: z.string({ error: "Rule title is required." }).trim().min(1, "Rule title is required.").max(100, "Title is too long."),
+  description: z.string().trim().max(500, "Description is too long.").nullish(),
+});
+
+/** Body of `PUT /api/v1/communities/{name}/rules/order`: every rule id, first rule first. */
+export const RuleOrderBodySchema = z.object({
+  ids: z.array(z.uuid({ error: "That rule doesn't exist." }), { error: "Send the rule ids in order." }).max(100),
+});
+
+/** What a moderator may do: manage posts, mute and ban, edit rules. */
+export const ModeratorPermissionsSchema = z.object(
+  {
+    canManagePosts: z.boolean(),
+    canRestrictUsers: z.boolean(),
+    canManageSettings: z.boolean(),
+  },
+  { error: "Send the moderator's permissions." }
+);
+
+/** Body of `POST /api/v1/communities/{name}/moderators`: add a member to the team. */
+export const AddModeratorBodySchema = z.object({
+  username: z.string({ error: "Enter a username." }).trim().min(1, "Enter a username.").max(64, "Enter a username."),
+  permissions: ModeratorPermissionsSchema,
+});
+
+/** Body of `PATCH /api/v1/communities/{name}/moderators/{userId}`. */
+export const ModeratorPermissionsBodySchema = z.object({ permissions: ModeratorPermissionsSchema });
+
+/** Body of `PUT /api/v1/communities/{name}/status`: close (with an optional reason) or reopen. */
+export const CommunityStatusBodySchema = z.object({
+  closed: z.boolean({ error: "Send closed: true or false." }),
+  reason: z.string().trim().max(500, "Keep the reason under 500 characters.").optional().transform((s) => s || undefined),
+});
+
+/** Body of `POST /api/v1/communities/{name}/transfer`: the new owner, who must be a member. */
+export const TransferBodySchema = z.object({
+  username: z.string({ error: "Enter a username." }).trim().min(1, "Enter a username.").max(64, "Enter a username."),
+});
+
+/** Body of `DELETE /api/v1/communities/{name}`: the community's name typed again, as the web asks. */
+export const DeleteCommunityBodySchema = z.object({
+  confirmName: z.string({ error: "Type the community's name to confirm." }),
+});

@@ -370,3 +370,27 @@ export type UnreadCountResponse = { unread: number };
 
 /** `PUT /api/v1/invites/{id}`: the invite's status after answering. */
 export type InviteResponse = { status: "ACCEPTED" | "REJECTED"; message: string };
+
+/* ── Community settings (#271) ────────────────────────────────────────── */
+
+export type ModeratorPermissionSet = { canManagePosts: boolean; canRestrictUsers: boolean; canManageSettings: boolean };
+
+/** One member of the moderator team. The owner always has every permission. */
+export type TeamModerator = ModeratorPermissionSet & { userId: string; username: string | null; image: string | null; isOwner: boolean };
+
+/**
+ * `GET /api/v1/communities/{name}/settings`: the web's Rules and Team &
+ * community tabs. Moderators only. `moderators` comes empty unless the
+ * viewer can manage the team (owner or global moderator).
+ */
+export type CommunitySettingsResponse = {
+  community: { id: string; name: string; ownerId: string; isClosed: boolean };
+  permissions: {
+    isGlobalModerator: boolean;
+    isCommunityOwner: boolean;
+    canManageSettings: boolean;
+    canGovernCommunity: boolean;
+  };
+  rules: CommunityRule[];
+  moderators: TeamModerator[];
+};
