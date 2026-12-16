@@ -10,6 +10,12 @@ import type {
   RsvpResponse,
   MeResponse,
   MessageResponse,
+  MySettingsResponse,
+  ProfileImagesResponse,
+  DataExportResponse,
+  DataExportDownloadResponse,
+  StaffVerificationResponse,
+  StaffVerificationRequestResponse,
   MobileLoginResponse,
   MobileRefreshResponse,
   MobileTokens,
@@ -332,6 +338,32 @@ export function createApiClient(options: ApiClientOptions) {
       /** Sets your display name; an empty one clears it (#163). */
       updateProfile: (input: { name: string }) =>
         request<UpdateProfileResponse>("/me/profile", { method: "PATCH", body: input, auth: "required" }),
+      /** Settings (#269): the web's Settings → Profile, Account, Preferences and Privacy. */
+      settings: {
+        get: () => request<MySettingsResponse>("/me/settings", { auth: "required" }),
+        /** Sets the avatar and/or banner from finished uploads (purpose AVATAR / BANNER). */
+        setImages: (input: { avatarId?: string; bannerId?: string }) =>
+          request<ProfileImagesResponse>("/me/images", { method: "PUT", body: input, auth: "required" }),
+        /** Emails a confirmation link to the new address; nothing changes until it's opened. */
+        requestEmailChange: (email: string) => post<MessageResponse>("/me/email", { email }, "required"),
+        cancelEmailChange: () => request<MessageResponse>("/me/email", { method: "DELETE", auth: "required" }),
+        setTheme: (theme: "light" | "dark" | "system") =>
+          request<MessageResponse>("/me/preferences", { method: "PUT", body: { theme }, auth: "required" }),
+        dataExport: {
+          get: () => request<DataExportResponse>("/me/data-export", { auth: "required" }),
+          request: () => post<MessageResponse>("/me/data-export", {}, "required"),
+          /** A short-lived link to the ZIP: open it at once. */
+          download: () => request<DataExportDownloadResponse>("/me/data-export/download", { auth: "required" }),
+        },
+        staff: {
+          get: () => request<StaffVerificationResponse>("/me/staff-verification", { auth: "required" }),
+          verify: (input: { badgeId: string; email: string }) =>
+            post<StaffVerificationRequestResponse>("/me/staff-verification", input, "required"),
+          cancel: () => request<MessageResponse>("/me/staff-verification", { method: "DELETE", auth: "required" }),
+          changeTitle: (badgeId: string) =>
+            request<MessageResponse>("/me/staff-verification/title", { method: "PUT", body: { badgeId }, auth: "required" }),
+        },
+      },
       /** Your Saved list (#108), newest saved first. Only you can read it. */
       saved: {
         posts: (cursor?: string) => request<Page<FeedPostData>>("/me/saved/posts", { query: { cursor }, auth: "required" }),

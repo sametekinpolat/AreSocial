@@ -5,6 +5,7 @@ import { ApiRequestError } from "@aresocial/shared/client";
 import { api, onSignedOut } from "@/lib/api";
 import { secureTokens } from "@/lib/secure-tokens";
 import { SessionProvider, useSession } from "@/providers/session";
+import { ThemeProvider, useTheme } from "@/theme/theme-provider";
 
 jest.mock("expo-device", () => ({ deviceName: "Test phone", modelName: null }));
 jest.mock("@/lib/api", () => {
@@ -30,14 +31,22 @@ const tokens = { accessToken: "a", accessTokenExpiresAt: "2026-12-12T12:15:00.00
 let session: ReturnType<typeof useSession>;
 function Probe() {
   session = useSession();
-  return <Text testID="status">{`${session.status}|${session.notice ?? ""}`}</Text>;
+  const { scheme } = useTheme();
+  return (
+    <>
+      <Text testID="status">{`${session.status}|${session.notice ?? ""}`}</Text>
+      <Text testID="scheme">{scheme}</Text>
+    </>
+  );
 }
 const mount = () =>
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { gcTime: Infinity } } })}>
-      <SessionProvider>
-        <Probe />
-      </SessionProvider>
+      <ThemeProvider>
+        <SessionProvider>
+          <Probe />
+        </SessionProvider>
+      </ThemeProvider>
     </QueryClientProvider>
   );
 const status = () => screen.getByTestId("status");
@@ -47,6 +56,7 @@ describe("SessionProvider", () => {
     jest.mocked(api.me.get).mockReset();
     jest.mocked(api.auth.logout).mockReset();
     await secureTokens.clear();
+    (jest.requireMock("expo-secure-store") as { __store: Map<string, string> }).__store.delete("aresocial.theme");
   });
 
   it("starts signed out with no saved tokens, without calling the server", async () => {
@@ -60,6 +70,16 @@ describe("SessionProvider", () => {
     jest.mocked(api.me.get).mockResolvedValue(me as never);
     await mount();
     await waitFor(() => expect(status()).toHaveTextContent("signed-in|"));
+  });
+
+  it("opens in the theme saved to the account, and keeps it on the phone (#269)", async () => {
+    await secureTokens.set(tokens);
+    jest.mocked(api.me.get).mockResolvedValue({ ...me, preferences: { theme: "dark" } } as never);
+    await mount();
+    await waitFor(() => expect(status()).toHaveTextContent("signed-in|"));
+    expect(screen.getByTestId("scheme")).toHaveTextContent("dark");
+    const store = (jest.requireMock("expo-secure-store") as { __store: Map<string, string> }).__store;
+    await waitFor(() => expect(store.get("aresocial.theme")).toBe("dark"));
   });
 
   it("knows when the account waits for deletion, and forgets it on sign-out (#144)", async () => {

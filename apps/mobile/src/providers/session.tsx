@@ -7,6 +7,7 @@ import { ApiRequestError } from "@aresocial/shared/client";
 import { MOBILE_AUTH_LIMITS } from "@aresocial/shared/validations/mobile-auth";
 import { api, onSignedOut } from "@/lib/api";
 import { secureTokens } from "@/lib/secure-tokens";
+import { useThemePreference } from "@/theme/theme-provider";
 
 /**
  * Who is signed in, and what onboarding still needs (#162). The root layout
@@ -50,6 +51,7 @@ function deviceName() {
 
 export function SessionProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
+  const { setPreference } = useThemePreference();
   const [status, setStatus] = useState<SessionStatus>("loading");
   const [user, setUser] = useState<MeResponse["user"] | null>(null);
   const [onboarding, setOnboarding] = useState<Onboarding | null>(null);
@@ -75,13 +77,15 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       setUser(me.user);
       setOnboarding(me.onboarding);
       setDeletion(me.deletion ?? null);
+      // The theme saved to the account wins, so the web and the app agree (#269).
+      if (me.preferences) setPreference(me.preferences.theme);
       setStatus("signed-in");
     } catch (error) {
       if (error instanceof ApiRequestError && error.code === "NETWORK") setStatus("offline");
       else if (error instanceof ApiRequestError && error.code === "UNAUTHORIZED") reset(null);
       else setStatus("offline");
     }
-  }, [reset]);
+  }, [reset, setPreference]);
 
   // Restore the saved session once, then follow the client's sign-outs.
   useEffect(() => {
