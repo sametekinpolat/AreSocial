@@ -331,6 +331,20 @@ Double-click `apps\mobile\scripts\build-apk.bat`. It:
 `build-apk.bat --skip-git-checks` builds whatever is checked out, named
 `…-dev.apk`, for your own phone only.
 
+### Install on your own phone
+
+Plug the phone in over USB and double-click
+`apps\mobile\scripts\install-apk.bat`. It installs the newest APK from
+`apps\mobile\dist` and keeps the app's data (you stay signed in).
+
+- Once per phone: Settings → About phone → tap **Build number** 7 times,
+  then Developer options → **USB debugging**, and tap **Allow** when the
+  phone asks about this computer.
+- `install-apk.bat --replace`: uninstall first. Needed once if the phone has
+  a build signed with another key, such as a dev build from
+  `expo run:android`; it signs you out of the app.
+- `install-apk.bat --file <path>`: install a specific APK.
+
 ### Share
 
 Put the APK in a private Drive/OneDrive folder shared only with the testers'
