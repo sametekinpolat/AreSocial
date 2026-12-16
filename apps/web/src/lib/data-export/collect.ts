@@ -81,6 +81,7 @@ export async function collectUserData(userId: string): Promise<CollectedExport |
     messagesSent,
     messagesReceived,
     media,
+    origins,
   ] = await Promise.all([
     prisma.post.findMany({
       where: { userId },
@@ -235,6 +236,12 @@ export async function collectUserData(userId: string): Promise<CollectedExport |
         uploadedAt: true,
         attachedAt: true,
       },
+    }),
+    // The user's own activity records (#267, KVKK art. 11).
+    prisma.contentOrigin.findMany({
+      where: { userId },
+      orderBy: { createdAt: "asc" },
+      select: { action: true, targetId: true, createdAt: true, ip: true, port: true, client: true, userAgent: true },
     }),
   ]);
 
@@ -421,6 +428,15 @@ export async function collectUserData(userId: string): Promise<CollectedExport |
       altText: m.altText,
       uploadedAt: m.uploadedAt,
       usedAt: m.attachedAt,
+    })),
+    "activity-records.json": origins.map((o) => ({
+      action: o.action,
+      id: o.targetId,
+      at: o.createdAt,
+      ip: o.ip,
+      port: o.port,
+      client: o.client,
+      userAgent: o.userAgent,
     })),
   };
 
