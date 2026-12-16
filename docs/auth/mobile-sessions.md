@@ -40,11 +40,16 @@ Like other social apps, **a session lasts until it is ended.** There is no idle 
 | Event | `revokedReason` |
 |---|---|
 | Logout from the app | `LOGOUT` |
-| Log out everywhere (also raises `sessionVersion`, which signs the web out within `AUTH_LIMITS.sessionRecheckMinutes`) | `LOGOUT_ALL` |
-| Sign out from Settings → Devices on the web | `REVOKED` |
+| Log out everywhere (also ends every web session at once, #266) | `LOGOUT_ALL` |
+| Sign out from Settings → Devices (web or app) | `REVOKED` |
+| "Sign out all" in Settings → Devices (keeps the session asking) | `LOGOUT_ALL` |
 | Password reset or change | `PASSWORD_CHANGED` |
 | Refresh-token reuse | `TOKEN_REUSE` |
-| Account deletion | the row is deleted with the user |
+| Account deletion | `ACCOUNT_DELETION`; the row is kept for the legal retention period (#266, #267) |
+
+Ended rows are never deleted by these events: they keep the sign-in address (`signInIp`, never overwritten), the last address (`lastIp`) and its city, country and network, for the legal retention period.
+
+Browsers work the same way since #266: each web sign-in creates a `WebSession` row whose id rides in the JWT as `sid`, and every server `auth()` call looks it up by primary key (`checkWebSession` in `services/sessions.ts`), so ending a browser session works on its next request. Web sessions also end after 30 days unused. Settings → Devices lists both kinds (`listSessions`), and so does `GET /api/v1/me/sessions`.
 
 Because sessions don't expire, users need to see and end them: every new mobile sign-in sends an email ("New sign-in from <device>") that links to **Settings → Account → Devices**.
 

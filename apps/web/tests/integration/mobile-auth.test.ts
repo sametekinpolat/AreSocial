@@ -7,14 +7,11 @@ import { sendNewSignInEmail, sendPasswordResetEmail } from "@/lib/mail";
 import { hashRefreshToken, signAccessToken } from "@/lib/mobile-auth/tokens";
 import {
   authenticateBearer,
-  listMobileSessions,
   mobileLogin,
   mobileLogout,
   mobileLogoutEverywhere,
   mobileRefresh,
   REFRESH_REUSE_GRACE_MS,
-  revokeAllMobileSessions,
-  revokeMobileSession,
 } from "@/lib/services/mobile-auth";
 import { requestPasswordReset, resetPassword } from "@/lib/services/password-reset";
 import { changePassword } from "@/lib/services/settings";
@@ -237,6 +234,7 @@ describe("mobileRefresh", () => {
     const after = await sessionRow(sessionIdOf(first.refreshToken));
     expect(after.refreshTokenHash).toBe(hashRefreshToken(next.refreshToken));
     expect(after.lastIp).toBe("10.9.9.9");
+    expect(after.signInIp).toBe(before.signInIp);
     expect(after.lastUsedAt.getTime()).toBeGreaterThanOrEqual(before.lastUsedAt.getTime());
   });
 
@@ -420,48 +418,6 @@ describe("ending sessions", () => {
     await prisma.user.delete({ where: { id: user.id } });
     expectFail(await authAs(data.accessToken), "UNAUTHORIZED");
     expectFail(await mobileRefresh({ refreshToken: data.refreshToken }, ip()), "UNAUTHORIZED");
-  });
-});
-
-describe("Settings → Devices", () => {
-  it("lists active devices, newest use first", async () => {
-    const user = await makePasswordUser();
-    const phone = await signIn(user);
-    const tablet = expectOk(await mobileLogin({ ...loginInput(user.email), deviceName: "iPad", platform: "ios" }, ip()));
-    expectOk(await mobileLogout({ refreshToken: phone.refreshToken }));
-
-    const devices = await listMobileSessions(user.id);
-    expect(devices).toEqual([
-      expect.objectContaining({ id: sessionIdOf(tablet.refreshToken), deviceName: "iPad", platform: "IOS" }),
-    ]);
-  });
-
-  it("revokes one device, and only the owner can", async () => {
-    const user = await makePasswordUser();
-    const other = await makePasswordUser();
-    const data = await signIn(user);
-    const id = sessionIdOf(data.refreshToken);
-
-    expectFail(await revokeMobileSession(other.id, id), "NOT_FOUND");
-    expectOk(await authAs(data.accessToken));
-
-    expectOk(await revokeMobileSession(user.id, id));
-    expect((await sessionRow(id)).revokedReason).toBe("REVOKED");
-    expectFail(await authAs(data.accessToken), "UNAUTHORIZED");
-    expectFail(await revokeMobileSession(user.id, id), "NOT_FOUND");
-    expectFail(await revokeMobileSession(user.id, "not-an-id"), "NOT_FOUND");
-  });
-
-  it("revokes all devices without touching the web session version", async () => {
-    const user = await makePasswordUser();
-    const phone = await signIn(user);
-    const tablet = await signIn(user);
-
-    expect(expectOk(await revokeAllMobileSessions(user.id))).toBeUndefined();
-    expectFail(await authAs(phone.accessToken), "UNAUTHORIZED");
-    expectFail(await authAs(tablet.accessToken), "UNAUTHORIZED");
-    expect(await listMobileSessions(user.id)).toEqual([]);
-    expect((await prisma.user.findUniqueOrThrow({ where: { id: user.id } })).sessionVersion).toBe(0);
   });
 });
 

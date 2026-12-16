@@ -2,6 +2,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import type { JWT } from "next-auth/jwt";
 import { prisma } from "@/lib/prisma";
 import { AUTH_LIMITS } from "@aresocial/shared/validations/auth";
+import { checkWebSession, startWebSession, type ClientInfo } from "@/lib/services/sessions";
 
 /**
  * Signs other sessions out after a password reset or change.
@@ -16,6 +17,10 @@ import { AUTH_LIMITS } from "@aresocial/shared/validations/auth";
  * returns a short-lived proof, and the server action hands it to NextAuth's
  * `unstable_update()` so its token can move to the new version. Without the
  * proof, `update()` from an old token is refused like any other request.
+ *
+ * Each token also names its WebSession row (`sid`, #266), checked on every
+ * call rather than every few minutes: ending one browser from Settings →
+ * Devices works on its next request. Tokens without a row are refused.
  */
 
 const RECHECK_MS = AUTH_LIMITS.sessionRecheckMinutes * 60_000;
@@ -54,7 +59,13 @@ type JwtEvent = {
   /** The payload of `update()`; untrusted. Only its signed `sessionProof` is read. */
   session?: unknown;
   now?: number;
+  /** The request: recorded on sign-in, and as the session's latest address. */
+  client?: ClientInfo;
+  /** checkWebSession, possibly memoised for the request (auth.ts). */
+  checkWebSession?: typeof checkWebSession;
 };
+
+const NO_CLIENT: ClientInfo = { ip: null, userAgent: null };
 
 /**
  * Checks a token against the account. Returns the token to keep (with fresh
@@ -73,8 +84,18 @@ export async function checkSessionToken(token: JWT, event: JwtEvent): Promise<JW
     token.sessionVersion = row.sessionVersion;
     token.deletionScheduledAt = row.deletionScheduledAt?.toISOString();
     token.checkedAt = now;
+    token.sid = await startWebSession(token.id, event.client ?? NO_CLIENT);
     return token;
   }
+
+  // Every request: an ended, missing or pre-#266 session is signed out.
+  const sessionActive = await (event.checkWebSession ?? checkWebSession)(
+    token.sid,
+    token.id,
+    event.client ?? NO_CLIENT,
+    new Date(now)
+  );
+  if (!sessionActive) return null;
 
   const isUpdate = event.trigger === "update";
   if (!isUpdate && token.checkedAt !== undefined && now - token.checkedAt < RECHECK_MS) return token;

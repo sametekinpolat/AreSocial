@@ -32,9 +32,9 @@ describe("checkSessionToken", () => {
     expect(await later(token)).toMatchObject({ id: user.id, sessionVersion: 3 });
   });
 
-  it("keeps tokens issued before versions existed while the account is at 0", async () => {
+  it("refuses tokens issued before web sessions existed (#266), whatever their version", async () => {
     const user = await makePasswordUser();
-    expect(await later({ id: user.id })).toMatchObject({ id: user.id, sessionVersion: 0 });
+    expect(await later({ id: user.id })).toBeNull();
   });
 
   it("skips the database within the recheck interval", async () => {
@@ -99,15 +99,16 @@ describe("checkSessionToken", () => {
 });
 
 describe("changePassword signs other sessions out", () => {
-  const change = (userId: string) =>
-    changePassword(userId, { currentPassword: CURRENT, password: STRONG, confirm: STRONG });
+  // The settings action passes this browser's session id, so its row stays (#266).
+  const change = (userId: string, keepSid: string | null = null) =>
+    changePassword(userId, { currentPassword: CURRENT, password: STRONG, confirm: STRONG }, keepSid);
 
   it("drops tokens issued before the change, but not the one that made it", async () => {
     const user = await makePasswordUser();
     const otherDevice = await signedInToken(user.id);
     const thisDevice = await signedInToken(user.id);
 
-    const { sessionProof } = expectOk(await change(user.id));
+    const { sessionProof } = expectOk(await change(user.id, thisDevice.sid!));
 
     // The settings action passes the proof to update() for its own session.
     const kept = await checkSessionToken({ ...thisDevice }, { signedIn: false, trigger: "update", session: { sessionProof } });
