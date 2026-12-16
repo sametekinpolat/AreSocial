@@ -36,6 +36,8 @@ import type {
   InviteResponse,
   NotificationsResponse,
   UnreadCountResponse,
+  SearchResponse,
+  SearchSuggestionsResponse,
   ModerationPanelResponse,
   HiddenPhotosResponse,
 } from "../api";
@@ -46,6 +48,7 @@ import type { MediaPurpose } from "../validations/media";
 import type { CommentData, CommentReplies, CommentSort, CommentsPage } from "../comments";
 import type { FeedPostData } from "../posts";
 import type { RichTextDoc } from "../rich-text/schema";
+import type { SearchSort, SearchType } from "../validations/search";
 import type { CommunityDirectorySort, CommunityPostSort, ReportUserActionKey } from "../validations/api";
 
 /**
@@ -494,6 +497,16 @@ export function createApiClient(options: ApiClientOptions) {
         request<Page<FeedPostData>>(`/users/${encodeURIComponent(username)}/posts`, { query: { cursor } }),
       comments: (username: string, cursor?: string) =>
         request<Page<ProfileComment>>(`/users/${encodeURIComponent(username)}/comments`, { query: { cursor } }),
+    },
+    /** Search (#268), the web's search page and quick search. */
+    search: {
+      /** One page (1–10) of `type` results for `q`, optionally inside one community. */
+      run: (input: { q: string; type?: SearchType; sort?: SearchSort; page?: number; community?: string }) =>
+        request<SearchResponse>("/search", {
+          query: { q: input.q, type: input.type, sort: input.sort, page: input.page?.toString(), community: input.community },
+        }),
+      /** The best few communities, people and posts while typing. */
+      suggestions: (q: string, community?: string) => request<SearchSuggestionsResponse>("/search/suggestions", { query: { q, community } }),
     },
   };
 }
