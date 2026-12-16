@@ -8,4 +8,6 @@ export async function register() {
   checkDeployEnv();
   const { checkStaffDomainsConfig } = await import("@/lib/staff-domains");
   checkStaffDomainsConfig();
+  const { checkUniversityDomainsConfig } = await import("@/lib/university");
+  checkUniversityDomainsConfig();
 }
