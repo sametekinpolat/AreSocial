@@ -114,7 +114,7 @@ function Comment({ row, ctx }: { row: CommentRow; ctx: CommentThreadContext }) {
               )}
             </View>
           ) : (
-            <Avatar name={node.authorHandle} size={isReply ? "xs" : "sm"} />
+            <Avatar name={node.authorHandle} uri={node.authorImage} size={isReply ? "xs" : "sm"} />
           )}
           {collapsible && !collapsed && (
             <Pressable

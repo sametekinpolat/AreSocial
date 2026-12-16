@@ -261,7 +261,7 @@ function Comments({ data }: { data: UserProfileResponse }) {
   return (
     <View className="gap-3">
       {items.map((comment) => (
-        <CommentSummaryCard key={comment.id} comment={comment} />
+        <CommentSummaryCard key={comment.id} comment={comment} authorName={data.user.username} />
       ))}
       {comments.isError && <InlineAlert tone="danger">{errorMessage(comments.error)}</InlineAlert>}
       {comments.hasNextPage && (

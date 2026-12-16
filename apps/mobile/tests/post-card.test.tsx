@@ -24,6 +24,14 @@ describe("PostCard", () => {
     expect(screen.getByLabelText("4 comments")).toBeOnTheScreen();
   });
 
+  it("shows the author's profile photo outside the feed, or initials without one (#265)", async () => {
+    const { unmount } = await wrap(<PostCard post={makePost({ authorImage: "https://cdn.example.com/avatars/maya.webp" })} context="detail" />);
+    expect(screen.getByLabelText("maya").props.source).toEqual([{ uri: "https://cdn.example.com/avatars/maya.webp" }]);
+    await unmount();
+    await wrap(<PostCard post={makePost()} context="detail" />);
+    expect(screen.getByLabelText("maya")).toHaveTextContent("MA");
+  });
+
   it("shows a list's plain-text excerpt when the full body isn't sent (#206)", async () => {
     await wrap(<PostCard post={makePost({ content: null, body: null, excerpt: "Only the start of a long post…" })} />);
     expect(screen.getByText("Only the start of a long post…")).toBeOnTheScreen();

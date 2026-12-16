@@ -3,7 +3,6 @@ import { Pressable, View } from "react-native";
 import { router } from "expo-router";
 import { ArrowBigUp } from "lucide-react-native";
 import type { ProfileComment } from "@aresocial/shared/api";
-import { resolveCommunityColor } from "@aresocial/shared/design";
 import { formatCount } from "@aresocial/shared/format";
 import { Avatar, RelativeTime, Text } from "@/components/ui";
 import { cx } from "@/lib/cx";
@@ -12,14 +11,17 @@ import { useTheme } from "@/theme/theme-provider";
 /**
  * A comment shown away from its thread, with the post it's on: a profile's
  * Comments tab (#163) and the Saved list (#108). Tapping it opens the post.
+ * It leads with the author's photo (#265), or initials of `authorName`.
  * `author` adds who wrote it; `action` sits at the top right.
  */
 export function CommentSummaryCard({
   comment,
+  authorName,
   author,
   action,
 }: {
   comment: ProfileComment;
+  authorName: string;
   author?: string;
   action?: ReactNode;
 }) {
@@ -33,7 +35,7 @@ export function CommentSummaryCard({
       className="gap-1.5 rounded-card border border-line bg-surface p-4 active:bg-surface-2"
     >
       <View className="flex-row items-center gap-2">
-        <Avatar name={comment.communityName} size="xs" shape="squircle" color={resolveCommunityColor(comment.communityName)} />
+        <Avatar name={authorName} uri={comment.authorImage} size="xs" />
         <Text numberOfLines={1} className="flex-shrink font-body-semibold text-xs text-fg-muted">
           c/{comment.communityName}
         </Text>
