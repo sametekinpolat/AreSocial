@@ -83,7 +83,12 @@ const build = git("rev-list", "--count", "HEAD");
 const suffix = skipGitChecks ? "-dev" : "";
 console.log(`\nBuilding AreSocial ${version} (build ${build}) against ${stagingEnv.EXPO_PUBLIC_API_URL}`);
 
-// 4. A fresh native project (with our signing plugin), then the release build.
+// 4. Dependencies as the lockfile says: after a git pull, node_modules can
+// lag behind (a missing Babel preset fails the JS bundle late in the build).
+// Plain process.env: NODE_ENV=production would skip the dev dependencies.
+run("pnpm", ["install", "--frozen-lockfile"], repoDir);
+
+// 5. A fresh native project (with our signing plugin), then the release build.
 // --no-daemon: a running Gradle daemon could keep an older environment.
 run("npx", ["expo", "prebuild", "--platform", "android", "--clean", "--no-install"], mobileDir, env);
 // Native libraries build under pnpm's long node_modules paths, and the
