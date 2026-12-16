@@ -35,6 +35,42 @@ function extension(key: string): string {
 }
 
 /** `null` if the user doesn't exist. */
+const SESSION_EXPORT = {
+  createdAt: true,
+  lastUsedAt: true,
+  signInIp: true,
+  lastIp: true,
+  city: true,
+  country: true,
+  network: true,
+  revokedAt: true,
+  revokedReason: true,
+} as const;
+
+type SessionRow = {
+  createdAt: Date;
+  lastUsedAt: Date;
+  signInIp: string | null;
+  lastIp: string | null;
+  city: string | null;
+  country: string | null;
+  network: string | null;
+  revokedAt: Date | null;
+  revokedReason: string | null;
+};
+
+/** One sign-in for sessions.json (#266); the "This wasn't me" token hash is left out. */
+const sessionEntry = (s: SessionRow) => ({
+  signedInAt: s.createdAt,
+  lastUsedAt: s.lastUsedAt,
+  signInIp: s.signInIp,
+  lastIp: s.lastIp,
+  place: [s.city, s.country].filter(Boolean).join(", ") || null,
+  network: s.network,
+  endedAt: s.revokedAt,
+  endReason: s.revokedReason,
+});
+
 export async function collectUserData(userId: string): Promise<CollectedExport | null> {
   const user = await prisma.user.findUnique({
     where: { id: userId },
@@ -82,6 +118,8 @@ export async function collectUserData(userId: string): Promise<CollectedExport |
     messagesReceived,
     media,
     origins,
+    webSessions,
+    mobileSessions,
   ] = await Promise.all([
     prisma.post.findMany({
       where: { userId },
@@ -242,6 +280,16 @@ export async function collectUserData(userId: string): Promise<CollectedExport |
       where: { userId },
       orderBy: { createdAt: "asc" },
       select: { action: true, targetId: true, createdAt: true, ip: true, port: true, client: true, userAgent: true },
+    }),
+    prisma.webSession.findMany({
+      where: { userId },
+      orderBy: { createdAt: "asc" },
+      select: { ...SESSION_EXPORT, userAgent: true },
+    }),
+    prisma.mobileSession.findMany({
+      where: { userId },
+      orderBy: { createdAt: "asc" },
+      select: { ...SESSION_EXPORT, deviceName: true, platform: true },
     }),
   ]);
 
@@ -429,6 +477,10 @@ export async function collectUserData(userId: string): Promise<CollectedExport |
       uploadedAt: m.uploadedAt,
       usedAt: m.attachedAt,
     })),
+    "sessions.json": [
+      ...webSessions.map((s) => ({ kind: "web", ...sessionEntry(s), browser: s.userAgent })),
+      ...mobileSessions.map((s) => ({ kind: "app", ...sessionEntry(s), device: s.deviceName, platform: s.platform })),
+    ],
     "activity-records.json": origins.map((o) => ({
       action: o.action,
       id: o.targetId,
