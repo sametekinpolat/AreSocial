@@ -105,7 +105,7 @@ export function RegisterForm({ config }: { config: AppConfig }) {
       </form>
 
       <p className="text-center text-xs text-fg-subtle">
-        We'll send a link to confirm the address. You can connect GitHub or Microsoft in Settings afterwards.
+        {"We'll send a link to confirm the address. You can connect GitHub or Microsoft in Settings afterwards."}
       </p>
     </div>
   );

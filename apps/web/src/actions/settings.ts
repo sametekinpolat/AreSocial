@@ -11,7 +11,8 @@ import {
   requestMembershipChange,
   updatePreferences,
   updateProfile,
-  useUniversityAsContact,
+  // Not a React hook, whatever its name says.
+  useUniversityAsContact as setUniversityAsContact,
 } from "@/lib/services/settings";
 import { requestDataExport } from "@/lib/services/data-export";
 import { limitAction } from "@/lib/action-limits";
@@ -90,7 +91,7 @@ export async function chooseUniversityContactAction(): Promise<ActionState> {
   const userId = await viewerId();
   if (!userId) return SIGNED_OUT;
 
-  const result = await useUniversityAsContact(userId);
+  const result = await setUniversityAsContact(userId);
   if (result.ok) revalidatePath("/", "layout");
   return toActionState(result);
 }
