@@ -398,6 +398,8 @@ export type CommunitySettingsResponse = {
   };
   rules: CommunityRule[];
   moderators: TeamModerator[];
+};
+
 /* ── Search (#268) ────────────────────────────────────────────────────── */
 
 /** Text with the matched words marked, as the web shows it in bold. */
