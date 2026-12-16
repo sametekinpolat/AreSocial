@@ -23,6 +23,11 @@ const MOCK: AccountSettingsData = {
   linkedProviders: ["github"],
   availableProviders: ["github"],
   pendingEmail: "maya.new@example.com",
+  universityEmail: "maya@istanbularel.edu.tr",
+  universityEmailVerifiedAt: new Date("2025-03-02"),
+  pendingUniversityEmail: null,
+  contactIsUniversity: false,
+  onlyUniversityEmail: false,
   devices: [
     {
       id: "00000000-0000-4000-8000-000000000003",
