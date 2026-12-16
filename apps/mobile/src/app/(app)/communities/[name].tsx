@@ -15,6 +15,7 @@ import {
   MessageCircle,
   Plus,
   ScrollText,
+  Settings,
   ShieldAlert,
   ShieldCheck,
   TrendingUp,
@@ -162,8 +163,18 @@ function CommunityHeader({ data }: { data: CommunityResponse }) {
         {community.isNsfw && <Chip tone="danger" icon={ShieldAlert} label="NSFW" />}
       </View>
       {community.description && <Text className="mt-3 font-body text-[15px] leading-6 text-fg-muted">{community.description}</Text>}
-      <View className="mt-4 flex-row">
+      <View className="mt-4 flex-row flex-wrap gap-2">
         <MembershipButton data={data} isOwner={isOwner} />
+        {data.viewer.canManageSettings && (
+          <Button
+            variant="outline"
+            icon={Settings}
+            onPress={() => router.push({ pathname: "/community-settings/[name]", params: { name: community.name } })}
+            accessibilityLabel={`Settings for c/${community.name}`}
+          >
+            Settings
+          </Button>
+        )}
       </View>
     </View>
   );
