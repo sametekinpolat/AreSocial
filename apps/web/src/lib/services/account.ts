@@ -1,3 +1,4 @@
+import { recordOrigin } from "@/lib/services/content-origin";
 import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
 import { isUsernameRetired } from "@/lib/services/retired-usernames";
@@ -115,7 +116,8 @@ export async function registerUser(
     const userEmail = await prisma.$transaction(async (tx) => {
       // An unverified sign-up for this address gives way (see above).
       if (byEmail) await tx.user.deleteMany({ where: { id: byEmail.id, ...unverifiedSignUp } });
-      const user = await tx.user.create({ data: { email, username, passwordHash }, select: { email: true } });
+      const user = await tx.user.create({ data: { email, username, passwordHash }, select: { id: true, email: true } });
+      await recordOrigin(tx, "SIGN_UP", user.id, user.id);
       if (options.signupProof) await storeSignupProof(tx, user.email!, options.signupProof);
       return user.email!;
     });

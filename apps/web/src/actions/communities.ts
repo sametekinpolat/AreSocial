@@ -1,5 +1,6 @@
 "use server";
 
+import { withWebOrigin } from "@/lib/web-origin";
 import { revalidatePath } from "next/cache";
 import { auth } from "@/auth";
 import { limitAction } from "@/lib/action-limits";
@@ -26,11 +27,11 @@ export async function createCommunityAction(formData: FormData): Promise<Communi
   const limited = await limitAction("community", session.user.id);
   if (limited) return toActionState(limited);
 
-  const result = await createCommunity(session.user.id, {
+  const result = await withWebOrigin(() => createCommunity(session.user.id, {
     name: formData.get("name"),
     description: formData.get("description"),
     isNsfw: formData.get("isNsfw"),
-  });
+  }));
   if (result.ok) revalidatePath("/communities");
   return toActionState(result);
 }
@@ -114,11 +115,11 @@ export async function sendInviteAction(formData: FormData): Promise<CommunityAct
   const limited = await limitAction("invite", session.user.id);
   if (limited) return toActionState(limited);
 
-  const result = await sendInvite(session.user.id, {
+  const result = await withWebOrigin(() => sendInvite(session.user.id, {
     communityId: formData.get("communityId"),
     communityName: formData.get("communityName"),
     inviteeUsername: formData.get("inviteeUsername"),
-  });
+  }));
   if (result.ok) revalidatePath(`/communities/${result.data.communityName}`);
   return toActionState(result);
 }

@@ -2,7 +2,11 @@ import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
 import { createCommunity } from "@/lib/services/communities";
 import { createPost } from "@/lib/services/posts";
+import { setFallbackOrigin, SYSTEM_ORIGIN } from "@/lib/origin";
 import { COMMUNITY, E2E_PASSWORD, PHOTO_POST, PROVISIONED, RENAME_REQUIRED, USERS, WELCOME_POST } from "./data";
+
+// Seeded posts and communities get a ContentOrigin row like any other (#267).
+setFallbackOrigin(SYSTEM_ORIGIN);
 
 /**
  * Resets the e2e database to a known state. Run by Playwright's global

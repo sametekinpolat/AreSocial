@@ -1,5 +1,21 @@
 import { afterAll, beforeEach, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
+import { setFallbackOrigin } from "@/lib/origin";
+
+/**
+ * Services record where actions came from (#267). Routes set it per request;
+ * tests that call services directly get this one. Tests about origins set
+ * their own with runWithOrigin.
+ */
+export const TEST_ORIGIN = {
+  client: "SYSTEM",
+  webSessionId: null,
+  mobileSessionId: null,
+  ip: "192.0.2.10",
+  port: null,
+  userAgent: "integration-tests",
+} as const;
+setFallbackOrigin({ ...TEST_ORIGIN });
 
 // Emails are captured, not sent; tests read the token from the mock's calls.
 vi.mock("@/lib/mail", () => ({
