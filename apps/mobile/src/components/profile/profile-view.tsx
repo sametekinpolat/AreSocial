@@ -160,7 +160,7 @@ function ProfileHeader({ data, onTab }: { data: UserProfileResponse; onTab: (tab
         </View>
         <View className="ml-auto flex-row gap-2 pb-1">
           {isOwnProfile && (
-            <Button size="sm" variant="outline" icon={Settings} onPress={() => router.push("/edit-profile")}>
+            <Button size="sm" variant="outline" icon={Settings} onPress={() => router.push("/settings")}>
               Edit profile
             </Button>
           )}

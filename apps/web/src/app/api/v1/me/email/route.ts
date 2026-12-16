@@ -5,16 +5,20 @@ import { withApi } from "@/lib/api/with-api";
 import { getEmailAddresses } from "@/lib/services/email-addresses";
 import { cancelEmailChange, requestEmailChange } from "@/lib/services/settings";
 
-/** The account's contact and university addresses (#274). */
+/**
+ * The account's email addresses (#269, #274), as on the web's Settings → Account.
+ *
+ * - `GET`: the contact address and the university address, with pending changes.
+ * - `POST { email }`: emails a confirmation link to a new contact address.
+ *   Any domain except the university's; the account keeps its email until
+ *   the link is opened, so this session stays signed in. The university
+ *   address stays.
+ * - `DELETE`: cancels the pending change.
+ */
 export const GET = withApi({ auth: "required" }, async ({ viewerId }): Promise<ApiResult<EmailAddresses>> =>
   getEmailAddresses(viewerId)
 );
 
-/**
- * Adds a personal contact address (#274). Body: email. Any domain except
- * the university's; it becomes the contact address once its emailed link
- * is opened. The university address stays.
- */
 export const POST = withApi(
   { auth: "required", body: JsonObjectSchema },
   async ({ viewerId, body }): Promise<ApiResult<MessageResponse>> => {
@@ -23,5 +27,7 @@ export const POST = withApi(
   }
 );
 
-/** Cancels a contact address change that is waiting for its link. */
-export const DELETE = withApi({ auth: "required", okStatus: 204 }, async ({ viewerId }) => cancelEmailChange(viewerId));
+export const DELETE = withApi({ auth: "required" }, async ({ viewerId }): Promise<ApiResult<MessageResponse>> => {
+  const result = await cancelEmailChange(viewerId);
+  return result.ok ? apiOk({ message: result.message }) : result;
+});

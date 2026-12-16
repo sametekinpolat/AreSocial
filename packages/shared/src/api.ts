@@ -71,6 +71,8 @@ export type MeResponse = {
   onboarding: Onboarding;
   /** Set while the account waits for deletion (#144): show only the cancel screen. */
   deletion: AccountDeletionStatus | null;
+  /** Saved to the account (#269), so the app opens in the theme picked on the web. */
+  preferences: { theme: "light" | "dark" | "system" };
 };
 
 /** A pending account deletion (#144). */
@@ -376,6 +378,30 @@ export type UnreadCountResponse = { unread: number };
 /** `PUT /api/v1/invites/{id}`: the invite's status after answering. */
 export type InviteResponse = { status: "ACCEPTED" | "REJECTED"; message: string };
 
+/* ── Community settings (#271) ────────────────────────────────────────── */
+
+export type ModeratorPermissionSet = { canManagePosts: boolean; canRestrictUsers: boolean; canManageSettings: boolean };
+
+/** One member of the moderator team. The owner always has every permission. */
+export type TeamModerator = ModeratorPermissionSet & { userId: string; username: string | null; image: string | null; isOwner: boolean };
+
+/**
+ * `GET /api/v1/communities/{name}/settings`: the web's Rules and Team &
+ * community tabs. Moderators only. `moderators` comes empty unless the
+ * viewer can manage the team (owner or global moderator).
+ */
+export type CommunitySettingsResponse = {
+  community: { id: string; name: string; ownerId: string; isClosed: boolean };
+  permissions: {
+    isGlobalModerator: boolean;
+    isCommunityOwner: boolean;
+    canManageSettings: boolean;
+    canGovernCommunity: boolean;
+  };
+  rules: CommunityRule[];
+  moderators: TeamModerator[];
+};
+
 /* ── Search (#268) ────────────────────────────────────────────────────── */
 
 /** Text with the matched words marked, as the web shows it in bold. */
@@ -570,3 +596,56 @@ export type EmailAddresses = {
   /** Show the reminder: the university address is the only email and nothing is linked. */
   onlyUniversityEmail: boolean;
 };
+
+/* ── Settings (#269) ─────────────────────────────────────────────────────── */
+
+/** `GET /api/v1/me/settings`: what the app's Settings screens show. */
+export type MySettingsResponse = {
+  username: string | null;
+  name: string | null;
+  email: string | null;
+  emailVerified: boolean;
+  /** An email change waiting for its link to be opened. */
+  pendingEmail: string | null;
+  image: string | null;
+  bannerImageUrl: string | null;
+  createdAt: string;
+  postKarma: number;
+  commentKarma: number;
+  hasPassword: boolean;
+  /** "light", "dark" or "system"; saved to the account so the web and the app agree. */
+  theme: "light" | "dark" | "system";
+};
+
+/** `PUT /api/v1/me/images`: the profile's images after the change. */
+export type ProfileImagesResponse = { image: string | null; bannerImageUrl: string | null; message: string };
+
+/** One "Download your data" request (#157). */
+export type DataExportView = {
+  status: "PENDING" | "READY" | "EXPIRED" | "FAILED";
+  requestedAt: string;
+  readyAt: string | null;
+  expiresAt: string | null;
+  sizeBytes: number | null;
+  failureReason: string | null;
+};
+
+/** `GET /api/v1/me/data-export`: the newest request, and when a new one is allowed (null = now). */
+export type DataExportResponse = { latest: DataExportView | null; nextRequestAt: string | null };
+
+/** `GET /api/v1/me/data-export/download`: a short-lived link to the ZIP. Open it at once. */
+export type DataExportDownloadResponse = { url: string };
+
+/** `GET /api/v1/me/staff-verification` (#138): the web's "University staff" card. */
+export type StaffVerificationResponse = {
+  /** False when no staff domains are set up: only moderators assign titles. */
+  enabled: boolean;
+  domains: string[];
+  titles: BadgeDisplay[];
+  current: (BadgeDisplay & { selfVerified: boolean }) | null;
+  /** A link waiting to be opened. */
+  pending: { email: string; badgeId: string; expires: string } | null;
+};
+
+/** `POST /api/v1/me/staff-verification`: granted at once, or a link was emailed. */
+export type StaffVerificationRequestResponse = { granted: boolean; message: string };

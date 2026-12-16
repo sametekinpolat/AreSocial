@@ -11,6 +11,12 @@ import type {
   RsvpResponse,
   MeResponse,
   MessageResponse,
+  MySettingsResponse,
+  ProfileImagesResponse,
+  DataExportResponse,
+  DataExportDownloadResponse,
+  StaffVerificationResponse,
+  StaffVerificationRequestResponse,
   MobileLoginResponse,
   MobileRefreshResponse,
   MobileTokens,
@@ -37,6 +43,8 @@ import type {
   InviteResponse,
   NotificationsResponse,
   UnreadCountResponse,
+  CommunitySettingsResponse,
+  ModeratorPermissionSet,
   SearchResponse,
   SearchSuggestionsResponse,
   ModerationPanelResponse,
@@ -334,6 +342,32 @@ export function createApiClient(options: ApiClientOptions) {
       /** Sets your display name; an empty one clears it (#163). */
       updateProfile: (input: { name: string }) =>
         request<UpdateProfileResponse>("/me/profile", { method: "PATCH", body: input, auth: "required" }),
+      /** Settings (#269): the web's Settings → Profile, Account, Preferences and Privacy. */
+      settings: {
+        get: () => request<MySettingsResponse>("/me/settings", { auth: "required" }),
+        /** Sets the avatar and/or banner from finished uploads (purpose AVATAR / BANNER). */
+        setImages: (input: { avatarId?: string; bannerId?: string }) =>
+          request<ProfileImagesResponse>("/me/images", { method: "PUT", body: input, auth: "required" }),
+        /** Emails a confirmation link to the new address; nothing changes until it's opened. */
+        requestEmailChange: (email: string) => post<MessageResponse>("/me/email", { email }, "required"),
+        cancelEmailChange: () => request<MessageResponse>("/me/email", { method: "DELETE", auth: "required" }),
+        setTheme: (theme: "light" | "dark" | "system") =>
+          request<MessageResponse>("/me/preferences", { method: "PUT", body: { theme }, auth: "required" }),
+        dataExport: {
+          get: () => request<DataExportResponse>("/me/data-export", { auth: "required" }),
+          request: () => post<MessageResponse>("/me/data-export", {}, "required"),
+          /** A short-lived link to the ZIP: open it at once. */
+          download: () => request<DataExportDownloadResponse>("/me/data-export/download", { auth: "required" }),
+        },
+        staff: {
+          get: () => request<StaffVerificationResponse>("/me/staff-verification", { auth: "required" }),
+          verify: (input: { badgeId: string; email: string }) =>
+            post<StaffVerificationRequestResponse>("/me/staff-verification", input, "required"),
+          cancel: () => request<MessageResponse>("/me/staff-verification", { method: "DELETE", auth: "required" }),
+          changeTitle: (badgeId: string) =>
+            request<MessageResponse>("/me/staff-verification/title", { method: "PUT", body: { badgeId }, auth: "required" }),
+        },
+      },
       /** Your Saved list (#108), newest saved first. Only you can read it. */
       saved: {
         posts: (cursor?: string) => request<Page<FeedPostData>>("/me/saved/posts", { query: { cursor }, auth: "required" }),
@@ -383,7 +417,7 @@ export function createApiClient(options: ApiClientOptions) {
         get: () => request<EmailAddresses>("/me/email", { auth: "required" }),
         /** Emails a link to a personal address; it becomes the contact address once opened. */
         addContact: (email: string) => post<MessageResponse>("/me/email", { email }, "required"),
-        cancelContact: () => request<void>("/me/email", { method: "DELETE", auth: "required" }),
+        cancelContact: () => request<MessageResponse>("/me/email", { method: "DELETE", auth: "required" }),
         /** Makes the university address the contact address again. */
         useUniversity: () => post<EmailAddresses>("/me/email/use-university", {}, "required"),
       },
@@ -449,6 +483,37 @@ export function createApiClient(options: ApiClientOptions) {
       get: (id: string) => request<LinkPreviewState>(`/link-previews/${encodeURIComponent(id)}`, { auth: "required" }),
     },
     communities: {
+      /** Managing a community (#271): rules, the moderator team and its status. */
+      settings: {
+        get: (name: string) => request<CommunitySettingsResponse>(`/communities/${encodeURIComponent(name)}/settings`, { auth: "required" }),
+        addRule: (name: string, input: { title: string; description?: string }) =>
+          post<MessageResponse>(`/communities/${encodeURIComponent(name)}/rules`, input, "required"),
+        editRule: (name: string, id: string, input: { title: string; description?: string | null }) =>
+          request<MessageResponse>(`/communities/${encodeURIComponent(name)}/rules/${encodeURIComponent(id)}`, { method: "PATCH", body: input, auth: "required" }),
+        deleteRule: (name: string, id: string) =>
+          request<MessageResponse>(`/communities/${encodeURIComponent(name)}/rules/${encodeURIComponent(id)}`, { method: "DELETE", auth: "required" }),
+        /** Every rule id, first rule first. */
+        reorderRules: (name: string, ids: string[]) =>
+          request<MessageResponse>(`/communities/${encodeURIComponent(name)}/rules/order`, { method: "PUT", body: { ids }, auth: "required" }),
+        addModerator: (name: string, username: string, permissions: ModeratorPermissionSet) =>
+          post<MessageResponse>(`/communities/${encodeURIComponent(name)}/moderators`, { username, permissions }, "required"),
+        setPermissions: (name: string, userId: string, permissions: ModeratorPermissionSet) =>
+          request<MessageResponse>(`/communities/${encodeURIComponent(name)}/moderators/${encodeURIComponent(userId)}`, {
+            method: "PATCH",
+            body: { permissions },
+            auth: "required",
+          }),
+        removeModerator: (name: string, userId: string) =>
+          request<MessageResponse>(`/communities/${encodeURIComponent(name)}/moderators/${encodeURIComponent(userId)}`, { method: "DELETE", auth: "required" }),
+        /** Closes (with an optional reason) or reopens. */
+        setClosed: (name: string, closed: boolean, reason?: string) =>
+          request<MessageResponse>(`/communities/${encodeURIComponent(name)}/status`, { method: "PUT", body: { closed, reason }, auth: "required" }),
+        transfer: (name: string, username: string) =>
+          post<MessageResponse>(`/communities/${encodeURIComponent(name)}/transfer`, { username }, "required"),
+        /** Deletes the community; `confirmName` must be its name. Owner only. */
+        delete: (name: string, confirmName: string) =>
+          request<MessageResponse>(`/communities/${encodeURIComponent(name)}`, { method: "DELETE", body: { confirmName }, auth: "required" }),
+      },
       /** The directory, with your membership (#163): newest or most members first, a page at a time (#207). */
       list: (sort: CommunityDirectorySort = "new", cursor?: string) =>
         request<CommunitiesResponse>("/communities", { query: { sort, cursor } }),

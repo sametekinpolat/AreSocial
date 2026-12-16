@@ -4,7 +4,6 @@ import type { QueryClient } from "@tanstack/react-query";
 import { router } from "expo-router";
 import type { UserProfileResponse } from "@aresocial/shared/api";
 import { ApiRequestError } from "@aresocial/shared/client";
-import EditProfileScreen from "@/app/(app)/edit-profile";
 import ProfileScreen from "@/app/(app)/u/[username]";
 import { PostCard } from "@/components/post/post-card";
 import { api } from "@/lib/api";
@@ -115,7 +114,7 @@ describe("profile screen", () => {
     jest.mocked(api.users.get).mockResolvedValue(makeProfile({ isOwnProfile: true }));
     await wrap(<ProfileScreen />);
     await fireEvent.press(await screen.findByRole("button", { name: "Edit profile" }));
-    expect(router.push).toHaveBeenCalledWith("/edit-profile");
+    expect(router.push).toHaveBeenCalledWith("/settings");
     expect(screen.getByText("That's you")).toBeOnTheScreen();
   });
 
@@ -152,34 +151,5 @@ describe("author names (#183)", () => {
     expect(screen.getByText("user_3f9a2c")).toBeOnTheScreen();
     expect(screen.queryByText(/u\/user_3f9a2c/)).toBeNull();
     expect(screen.queryByRole("link", { name: "user_3f9a2c" })).toBeNull();
-  });
-});
-
-describe("edit profile", () => {
-  it("saves the display name and goes back", async () => {
-    signedIn({ id: "u-ada", username: "ada", name: "Ada" });
-    jest.mocked(api.me.updateProfile).mockResolvedValue({ user: { id: "u-ada", username: "ada", name: "Ada Lovelace" } });
-    await wrap(<EditProfileScreen />);
-    const save = screen.getByRole("button", { name: "Save" });
-    expect(save).toBeDisabled();
-    await fireEvent.changeText(screen.getByLabelText("Display name"), "  Ada Lovelace ");
-    await fireEvent.press(save);
-    await waitFor(() => expect(api.me.updateProfile).toHaveBeenCalledWith({ name: "Ada Lovelace" }));
-    await waitFor(() => expect(router.back).toHaveBeenCalled());
-    expect(reload).toHaveBeenCalled();
-  });
-
-  it("shows the server's error", async () => {
-    signedIn({ id: "u-ada", username: "ada", name: null });
-    jest.mocked(api.me.updateProfile).mockRejectedValue(new ApiRequestError("INVALID", "Display name cannot exceed 50 characters", 400));
-    await wrap(<EditProfileScreen />);
-    await fireEvent.changeText(screen.getByLabelText("Display name"), "Ada");
-    await fireEvent.press(screen.getByRole("button", { name: "Save" }));
-    expect(await screen.findByText("Display name cannot exceed 50 characters")).toBeOnTheScreen();
-  });
-
-  it("sends guests to sign in", async () => {
-    await wrap(<EditProfileScreen />);
-    expect(screen.getByText("redirect:/login")).toBeOnTheScreen();
   });
 });
