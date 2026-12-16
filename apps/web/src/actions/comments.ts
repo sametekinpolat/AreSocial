@@ -1,5 +1,6 @@
 "use server";
 
+import { withWebOrigin } from "@/lib/web-origin";
 import { revalidatePath } from "next/cache";
 import { auth } from "@/auth";
 import { limitAction } from "@/lib/action-limits";
@@ -40,7 +41,7 @@ export async function createCommentAction(
   if (!session?.user?.id) return { error: "You must be logged in to comment." };
   const limited = await limitAction("comment", session.user.id);
   if (limited) return toActionState(limited);
-  const result = await createComment(session.user.id, { postId, content, parentCommentId });
+  const result = await withWebOrigin(() => createComment(session.user.id, { postId, content, parentCommentId }));
   const state = refreshPost(result);
   if (!result.ok) return state;
   const comment = await getComment(result.data.commentId, session.user.id);
@@ -74,7 +75,7 @@ export async function editCommentAction(commentId: string, content: unknown): Pr
   if (!session?.user?.id) return { error: "You must be logged in." };
   const limited = await limitAction("comment", session.user.id);
   if (limited) return toActionState(limited);
-  return refreshPost(await editComment(session.user.id, commentId, { content }));
+  return refreshPost(await withWebOrigin(() => editComment(session.user.id, commentId, { content })));
 }
 
 export async function deleteCommentAction(commentId: string): Promise<CommentActionResult> {

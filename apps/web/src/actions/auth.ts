@@ -1,12 +1,12 @@
 "use server";
 
+import { withWebOrigin } from "@/lib/web-origin";
 import { AccountRateLimited, signIn, signOut, auth } from "@/auth";
 import { AuthError } from "next-auth";
 import { LoginSchema } from "@aresocial/shared/validations/auth";
 import { checkRateLimit, loginRateLimit } from "@/lib/rate-limit";
 import {
   chooseUsername,
-  completeOnboarding,
   findLoginAccount,
   registerUser,
   resendVerificationEmail,
@@ -118,17 +118,10 @@ export async function registerAction(formData: FormData) {
   // Set on every successful answer, so it doesn't reveal whether the email
   // already had an account.
   const signupProof = newSignupProof();
-  const result = await registerUser(Object.fromEntries(formData.entries()), await getIp(), { signupProof });
+  const ip = await getIp();
+  const result = await withWebOrigin(() => registerUser(Object.fromEntries(formData.entries()), ip, { signupProof }));
   if (result.ok) (await cookies()).set(SIGNUP_PROOF_COOKIE, signupProof, signupProofCookie());
   return toVerificationForm(result);
-}
-
-export async function completeOnboardingAction(formData: FormData) {
-  // The account comes from the session; any userId in the form is ignored.
-  const session = await auth();
-  if (!session?.user?.id) return { error: "Not authenticated." };
-
-  return toVerificationForm(await completeOnboarding(session.user.id, Object.fromEntries(formData.entries()), await getIp()));
 }
 
 export async function chooseUsernameAction(formData: FormData) {

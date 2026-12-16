@@ -3,8 +3,9 @@
  * comma-separated list of addresses (ada@example.com) and whole domains
  * (@uni.edu.tr). Unset or empty means everyone, as in local development.
  *
- * Checked when an account is created: email sign-up (web and mobile share
- * registerUser) and a first GitHub sign-in.
+ * Checked when an account is created, by email sign-up (web and mobile
+ * share registerUser): after the university rule (#274), and as the
+ * invitation list for addresses outside the university domains.
  */
 
 type Env = Record<string, string | undefined>;
@@ -16,6 +17,15 @@ function allowList(env: Env): string[] {
     .split(",")
     .map((entry) => entry.trim().toLowerCase())
     .filter(Boolean);
+}
+
+/**
+ * An address outside the university domains may sign up only when it is
+ * listed here (#274): the closed-beta list doubles as the invitation list.
+ * Unlike isBetaAllowed, an empty list invites nobody.
+ */
+export function isInvitedEmail(email: string | null | undefined, env: Env = process.env): boolean {
+  return allowList(env).length > 0 && isBetaAllowed(email, env);
 }
 
 export function isBetaAllowed(email: string | null | undefined, env: Env = process.env): boolean {

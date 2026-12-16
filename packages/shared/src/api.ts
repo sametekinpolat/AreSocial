@@ -577,6 +577,26 @@ export type HiddenPhotosResponse = {
   withheld: number;
 };
 
+/* ── Email addresses (#274) ───────────────────────────────────────────── */
+
+/**
+ * `GET /api/v1/me/email`: the account's addresses. `email` is the contact
+ * address (sign-in, resets, security emails); `universityEmail` proved
+ * membership and only changes to another university address.
+ */
+export type EmailAddresses = {
+  email: string | null;
+  universityEmail: string | null;
+  universityEmailVerified: boolean;
+  /** A new contact address waiting for its link. */
+  pendingEmail: string | null;
+  /** A new university address waiting for its link. */
+  pendingUniversityEmail: string | null;
+  contactIsUniversity: boolean;
+  /** Show the reminder: the university address is the only email and nothing is linked. */
+  onlyUniversityEmail: boolean;
+};
+
 /* ── Settings (#269) ─────────────────────────────────────────────────────── */
 
 /** `GET /api/v1/me/settings`: what the app's Settings screens show. */

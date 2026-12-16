@@ -1,4 +1,5 @@
 import type {
+  EmailAddresses,
   ApiError,
   ApiErrorCode,
   CommunitiesResponse,
@@ -56,6 +57,7 @@ import type { MediaPurpose } from "../validations/media";
 import type { CommentData, CommentReplies, CommentSort, CommentsPage } from "../comments";
 import type { FeedPostData } from "../posts";
 import type { DeviceSessionsResponse, SessionKind } from "../sessions";
+import type { AppConfig } from "../university";
 import type { RichTextDoc } from "../rich-text/schema";
 import type { SearchSort, SearchType } from "../validations/search";
 import type { CommunityDirectorySort, CommunityPostSort, ReportUserActionKey } from "../validations/api";
@@ -410,7 +412,23 @@ export function createApiClient(options: ApiClientOptions) {
         /** Signs out everything except this phone. */
         endOthers: () => request<void>("/me/sessions/sign-out-all", { method: "POST", auth: "required" }),
       },
+      /** Contact and university addresses (#274). */
+      email: {
+        get: () => request<EmailAddresses>("/me/email", { auth: "required" }),
+        /** Emails a link to a personal address; it becomes the contact address once opened. */
+        addContact: (email: string) => post<MessageResponse>("/me/email", { email }, "required"),
+        cancelContact: () => request<MessageResponse>("/me/email", { method: "DELETE", auth: "required" }),
+        /** Makes the university address the contact address again. */
+        useUniversity: () => post<EmailAddresses>("/me/email/use-university", {}, "required"),
+      },
+      universityEmail: {
+        /** Emails a link to another university address, e.g. student to staff. */
+        change: (email: string) => post<MessageResponse>("/me/university-email", { email }, "required"),
+        cancel: () => request<void>("/me/university-email", { method: "DELETE", auth: "required" }),
+      },
     },
+    /** Public settings (#274): university email domains for the sign-up check. */
+    config: () => request<AppConfig>("/config"),
     feed: (cursor?: string) => request<Page<FeedPostData>>("/feed", { query: { cursor } }),
     posts: {
       get: (id: string) => request<FeedPostData>(`/posts/${encodeURIComponent(id)}`),

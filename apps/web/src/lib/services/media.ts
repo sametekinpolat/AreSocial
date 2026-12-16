@@ -1,3 +1,4 @@
+import { originRow } from "@/lib/services/content-origin";
 import { randomUUID } from "node:crypto";
 import type { UploadStatus, UploadTicket } from "@aresocial/shared/api";
 import { z } from "zod";
@@ -90,17 +91,20 @@ export async function createUpload(userId: string, input: unknown): Promise<Serv
     const id = randomUUID();
     const key = sourceKey(userId, id);
     const signed = await presignUpload(key, mimeType, size);
-    await prisma.media.create({
-      data: {
-        id,
-        userId,
-        purpose,
-        type: MEDIA_RULES[purpose].kind === "video" ? MediaType.VIDEO : MediaType.IMAGE,
-        sourceKey: key,
-        declaredMime: mimeType,
-        declaredSize: size,
-      },
-    });
+    await prisma.$transaction([
+      prisma.media.create({
+        data: {
+          id,
+          userId,
+          purpose,
+          type: MEDIA_RULES[purpose].kind === "video" ? MediaType.VIDEO : MediaType.IMAGE,
+          sourceKey: key,
+          declaredMime: mimeType,
+          declaredSize: size,
+        },
+      }),
+      originRow("MEDIA_UPLOAD", id, userId),
+    ]);
     return ok("Upload ready.", { id, uploadUrl: signed.url, headers: signed.headers, expiresIn: signed.expiresIn });
   });
 }

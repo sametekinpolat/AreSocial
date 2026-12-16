@@ -97,11 +97,11 @@ describe("withApi authentication", () => {
   it("asks for onboarding first, except on routes that allow it", async () => {
     const user = await makeAppUser();
     const token = await tokenFor(user);
-    await prisma.user.update({ where: { id: user.id }, data: { username: null } });
+    await prisma.user.update({ where: { id: user.id }, data: { mustChooseUsername: true } });
 
     expect(await errorCode(await feedPage(undefined, { token }), 403)).toBe("ONBOARDING_REQUIRED");
     const me = await json<MeResponse>(await getMe(request("/api/v1/me", { token }), ctx()), 200);
-    expect(me.onboarding).toMatchObject({ needsUsername: true, complete: false });
+    expect(me.onboarding).toMatchObject({ mustChooseUsername: true, needsUsername: false, complete: false });
   });
 });
 

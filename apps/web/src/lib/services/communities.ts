@@ -1,3 +1,4 @@
+import { recordOrigin } from "@/lib/services/content-origin";
 import { prisma } from "@/lib/prisma";
 import { staffBadgeOf, staffBadgeSelect } from "@/lib/queries/badges";
 import { CommunityStatus, InviteStatus, NotificationType } from "@/generated/prisma/client";
@@ -300,6 +301,7 @@ export async function createCommunity(
         select: { id: true },
       });
       await tx.communityMember.create({ data: { userId, communityId: community.id } });
+      await recordOrigin(tx, "COMMUNITY_CREATE", community.id, userId);
       await tx.communityModerator.create({
         data: {
           userId,
@@ -502,6 +504,7 @@ function createInvite(communityId: string, inviterId: string, inviteeId: string)
       data: { communityId, inviterId, inviteeId, status: InviteStatus.PENDING },
       select: { id: true },
     });
+    await recordOrigin(tx, "INVITE_SEND", invite.id, inviterId);
     await tx.notification.create({
       data: { userId: inviteeId, actorId: inviterId, type: NotificationType.COMMUNITY_INVITE, inviteId: invite.id },
     });

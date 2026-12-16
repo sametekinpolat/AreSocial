@@ -1,5 +1,6 @@
 "use server";
 
+import { withWebOrigin } from "@/lib/web-origin";
 import { revalidatePath } from "next/cache";
 import { auth } from "@/auth";
 import { limitAction } from "@/lib/action-limits";
@@ -19,14 +20,14 @@ export async function createPostAction(
   const limited = await limitAction("post", session.user.id);
   if (limited) return toActionState(limited);
 
-  const result = await createPost(session.user.id, {
+  const result = await withWebOrigin(() => createPost(session.user.id, {
     title: formData.get("title"),
     content: formData.get("content") ?? undefined,
     body: formData.get("body") ?? undefined,
     bodyLength: formData.get("bodyLength") ?? undefined,
     media: formData.get("media") ?? undefined,
     communityId: formData.get("communityId") || undefined,
-  });
+  }));
   if (result.ok) revalidatePath("/");
   return toActionState(result);
 }
@@ -37,14 +38,14 @@ export async function updatePostAction(formData: FormData): Promise<PostActionRe
   const limited = await limitAction("postEdit", session.user.id);
   if (limited) return toActionState(limited);
 
-  const result = await updatePost(session.user.id, String(formData.get("postId") || ""), {
+  const result = await withWebOrigin(() => updatePost(session.user.id, String(formData.get("postId") || ""), {
     title: formData.get("title"),
     content: formData.get("content") ?? undefined,
     body: formData.get("body") ?? undefined,
     bodyLength: formData.get("bodyLength") ?? undefined,
     // Absent: media unchanged. "null": remove it.
     media: formData.has("media") ? formData.get("media") : undefined,
-  });
+  }));
   if (result.ok) revalidatePath("/");
   return toActionState(result);
 }

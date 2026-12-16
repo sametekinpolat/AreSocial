@@ -1,5 +1,6 @@
 "use server";
 
+import { withWebOrigin } from "@/lib/web-origin";
 import { revalidatePath } from "next/cache";
 import { auth } from "@/auth";
 import {
@@ -32,7 +33,7 @@ const SIGNED_OUT = { ok: false, error: "Please log in to upload." } as const;
 export async function createUploadAction(input: CreateUploadInput): Promise<Result<UploadTicket>> {
   const id = await userId();
   if (!id) return SIGNED_OUT;
-  const result = await createUpload(id, input);
+  const result = await withWebOrigin(() => createUpload(id, input));
   return result.ok ? { ok: true, data: result.data } : { ok: false, error: result.error };
 }
 

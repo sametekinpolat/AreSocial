@@ -1,3 +1,4 @@
+import { markSignUpProven } from "@/lib/services/membership";
 import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { hashEmailToken, newEmailToken, VERIFICATION_TTL_MS } from "@/lib/tokens";
@@ -85,7 +86,10 @@ export async function signInAfterVerification(token: unknown, proof: unknown, no
     const { count } = await tx.verificationToken.deleteMany({ where: { token: proofHash } });
     if (count !== 1) return false;
     await tx.verificationToken.deleteMany({ where: { token: tokenHash } });
-    if (!user.emailVerified) await tx.user.update({ where: { id: user.id }, data: { emailVerified: now } });
+    if (!user.emailVerified) {
+      await tx.user.update({ where: { id: user.id }, data: { emailVerified: now } });
+      await markSignUpProven(tx, user.id, now);
+    }
     return true;
   });
   if (!spent) return null;

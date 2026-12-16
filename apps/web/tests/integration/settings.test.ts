@@ -69,7 +69,7 @@ describe("email change", () => {
     expect(await getAccountSettings(user.id)).toMatchObject({ email: "old@example.test", pendingEmail: "new@example.test" });
 
     const token = lastEmailToken();
-    expect(expectOk(await confirmEmailChange(token))).toEqual({ email: "new@example.test" });
+    expect(expectOk(await confirmEmailChange(token))).toEqual({ email: "new@example.test", kind: "contact" });
 
     const settings = await getAccountSettings(user.id);
     expect(settings).toMatchObject({ email: "new@example.test", pendingEmail: null });

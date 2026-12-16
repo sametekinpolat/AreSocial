@@ -3,7 +3,7 @@ import { sendAccountDeletedEmail } from "@/lib/mail";
 import { prisma } from "@/lib/prisma";
 import { finalizeAccountDeletion, finalizeDueAccountDeletions } from "@/lib/services/account-deletion-final";
 import { cancelAccountDeletion } from "@/lib/services/account-deletion";
-import { chooseUsername, completeOnboarding, registerUser } from "@/lib/services/account";
+import { chooseUsername, registerUser } from "@/lib/services/account";
 import { checkUsername } from "@/lib/services/users";
 import { getPost } from "@/lib/services/posts";
 import { getPostComments } from "@/lib/services/comments";
@@ -173,17 +173,15 @@ describe("after the final deletion", () => {
     expect(sameEmail.ok).toBe(true);
   });
 
-  it("refuses the username in onboarding and when choosing a new one", async () => {
+  it("refuses the username at sign-up and when choosing a new one", async () => {
     const { user } = await richAccount();
     const { username } = await prisma.user.findUniqueOrThrow({ where: { id: user.id } });
     await due(user);
     await finalizeAccountDeletion(user.id);
 
-    const oauth = await makeUser({ username: null });
-    expect(await completeOnboarding(oauth.id, { email: "new@example.test", username }, ip())).toMatchObject({
-      ok: false,
-      code: "CONFLICT",
-    });
+    expect(
+      await registerUser({ email: "new@example.test", username, password: STRONG, confirmPassword: STRONG }, ip())
+    ).toMatchObject({ ok: false, code: "CONFLICT" });
     const flagged = await makeUser({ mustChooseUsername: true });
     expect(await chooseUsername(flagged.id, { username })).toMatchObject({ ok: false, code: "CONFLICT" });
   });

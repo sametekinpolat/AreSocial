@@ -1,3 +1,4 @@
+import { originRow, recordOrigin } from "@/lib/services/content-origin";
 import { prisma } from "@/lib/prisma";
 import { NotificationType, Prisma } from "@/generated/prisma/client";
 import { CommentBodySchema } from "@aresocial/shared/validations/post";
@@ -376,6 +377,7 @@ export async function createComment(
       });
 
       await tx.commentVote.create({ data: { userId, commentId: created.id, voteValue: 1 } });
+      await recordOrigin(tx, "COMMENT_CREATE", created.id, userId);
 
       if (notifyUserId) {
         await tx.notification.create({
@@ -436,6 +438,7 @@ export async function editComment(
         data: { commentId, previousBody: comment.body, previousContent: (comment.content as Prisma.InputJsonValue | null) ?? Prisma.DbNull },
       }),
       prisma.comment.update({ where: { id: commentId }, data: { body: validated.data.body, content: validated.data.content as Prisma.InputJsonValue } }),
+      originRow("COMMENT_EDIT", commentId, userId),
     ]);
     return ok("Comment updated.", toLocation(comment));
   });

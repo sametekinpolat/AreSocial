@@ -1,5 +1,6 @@
 "use server";
 
+import { withWebOrigin } from "@/lib/web-origin";
 import { revalidatePath } from "next/cache";
 import { auth } from "@/auth";
 import {
@@ -27,7 +28,7 @@ export async function reportAction(
 ): Promise<{ error: string } | { success: string; duplicate: boolean }> {
   const session = await auth();
   if (!session?.user?.id) return { error: "You must be logged in to report." };
-  const result = await createReport(session.user.id, target, input);
+  const result = await withWebOrigin(() => createReport(session.user.id, target, input));
   return result.ok ? { success: result.message, duplicate: result.data.duplicate } : { error: result.error };
 }
 

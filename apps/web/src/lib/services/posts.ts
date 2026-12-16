@@ -1,3 +1,4 @@
+import { recordOrigin } from "@/lib/services/content-origin";
 import { prisma } from "@/lib/prisma";
 import { displayName } from "@/lib/format";
 import { Prisma, PostStatus } from "@/generated/prisma/client";
@@ -274,6 +275,7 @@ export async function createPost(
         });
 
         await tx.postVote.create({ data: { userId, postId: created.id, voteValue: 1 } });
+        await recordOrigin(tx, "POST_CREATE", created.id, userId);
         if (media?.kind === "photos") {
           await attachPostImages(tx, userId, created.id, media.uploadIds, media.captions);
         }
@@ -362,6 +364,7 @@ export async function updatePost(
         await tx.postEditHistory.create({
           data: { postId, previousTitle: before.title, previousBody: before.body, previousLinkUrl: before.linkUrl },
         });
+        await recordOrigin(tx, "POST_EDIT", postId, userId);
         await tx.post.update({
           where: { id: postId },
           data: {

@@ -1,3 +1,4 @@
+import { recordOrigin } from "@/lib/services/content-origin";
 import { MediaAccess, ModActionType, PostStatus, ReportStatus, type Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { alertModerators, settleAlerts } from "@/lib/services/report-alerts";
@@ -150,21 +151,25 @@ export async function createReport(
   if (!allowed) return fail("RATE_LIMITED", "You've sent a lot of reports. Please wait a few minutes and try again.");
 
   return guard("createReport", "Couldn't send the report. Please try again.", async () => {
-    const report = await prisma.report.create({
-      select: { id: true, communityId: true, category: true, platformStatus: true, reporterId: true, reportedUserId: true },
-      data: {
-        reporterId,
-        communityId: community?.id ?? null,
-        reportedUserId,
-        postId,
-        commentId,
-        ruleId: isRule ? ruleId : null,
-        category: isRule ? null : category,
-        categoryDetail: isRule ? null : (detail ?? null),
-        customReason: note || null,
-        platformStatus: isRule && !aboutModerator ? null : ReportStatus.PENDING,
-        aboutModerator,
-      },
+    const report = await prisma.$transaction(async (tx) => {
+      const created = await tx.report.create({
+        select: { id: true, communityId: true, category: true, platformStatus: true, reporterId: true, reportedUserId: true },
+        data: {
+          reporterId,
+          communityId: community?.id ?? null,
+          reportedUserId,
+          postId,
+          commentId,
+          ruleId: isRule ? ruleId : null,
+          category: isRule ? null : category,
+          categoryDetail: isRule ? null : (detail ?? null),
+          customReason: note || null,
+          platformStatus: isRule && !aboutModerator ? null : ReportStatus.PENDING,
+          aboutModerator,
+        },
+      });
+      await recordOrigin(tx, "REPORT_CREATE", created.id, reporterId);
+      return created;
     });
     // The report is saved either way; a failed alert only gets logged.
     await alertModerators(report).catch((error) => console.error("Report alert failed", error));

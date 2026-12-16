@@ -1,6 +1,10 @@
 import { prisma } from "@/lib/prisma";
 import { createCommunity } from "@/lib/services/communities";
 import { createPost } from "@/lib/services/posts";
+import { setFallbackOrigin, SYSTEM_ORIGIN } from "@/lib/origin";
+
+// Seeded posts and communities get a ContentOrigin row like any other (#267).
+setFallbackOrigin(SYSTEM_ORIGIN);
 
 /**
  * Demo content for staging (#249): a few communities with posts, so testers

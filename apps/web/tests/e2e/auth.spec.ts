@@ -82,6 +82,36 @@ test.describe("authentication", () => {
     await expect(page.getByRole("button", { name: "Create account" })).toBeDisabled();
   });
 
+  test("checks the email as it's typed, and offers only email sign-up (#274)", async ({ page }) => {
+    await page.goto("/register");
+    const email = page.getByLabel("Email");
+    const create = page.getByRole("button", { name: "Create account" });
+    await page.getByLabel("Username").fill(`e2e_live_${Date.now().toString(36)}`);
+    await page.getByLabel("Password", { exact: true }).fill(E2E_PASSWORD);
+    await page.getByLabel("Confirm password").fill(E2E_PASSWORD);
+    // Providers never create accounts, so the page offers none.
+    await expect(page.getByRole("button", { name: /GitHub/ })).toHaveCount(0);
+
+    await email.fill("student@e2e.test");
+    await expect(page.getByText("University email", { exact: true })).toBeVisible();
+    await expect(page.getByText("Staff address: you can verify your staff title later.")).toHaveCount(0);
+
+    await email.fill("teacher@staff.e2e.test");
+    await expect(page.getByText("Staff address: you can verify your staff title later.")).toBeVisible();
+
+    // Anyone else is warned, not blocked: invited addresses can still sign up.
+    await email.fill("someone@example.org");
+    await expect(page.getByText("Not a university email. Only invited addresses can sign up with it.")).toBeVisible();
+    await expect(create).toBeEnabled();
+
+    // A typo gets a fix; a malformed address can't be sent.
+    await email.fill("studente2e.test");
+    await expect(create).toBeDisabled();
+    await page.getByRole("button", { name: "Did you mean student@e2e.test?" }).click();
+    await expect(email).toHaveValue("student@e2e.test");
+    await expect(create).toBeEnabled();
+  });
+
   test("an account with an old invalid username must choose a new one (#140)", async ({ page }) => {
     const newName = `explorer_${Date.now().toString(36)}`;
 

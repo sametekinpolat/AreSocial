@@ -117,9 +117,10 @@ describe("mobileLogin", () => {
   });
 
   it("reports onboarding that isn't finished, and the API refuses until it is", async () => {
-    const user = await makePasswordUser({ username: null });
+    const user = await makePasswordUser();
+    await prisma.user.update({ where: { id: user.id }, data: { mustSetPassword: true } });
     const data = await signIn(user);
-    expect(data.onboarding).toMatchObject({ needsUsername: true, complete: false });
+    expect(data.onboarding).toMatchObject({ mustSetPassword: true, needsUsername: false, complete: false });
 
     expectFail(await authAs(data.accessToken), "ONBOARDING_REQUIRED");
     expect(expectOk(await authAs(data.accessToken, { allowIncompleteOnboarding: true })).userId).toBe(user.id);

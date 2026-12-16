@@ -5,7 +5,6 @@ import { sendSignUpAttemptEmail, sendVerificationEmail } from "@/lib/mail";
 import { hashEmailToken } from "@/lib/tokens";
 import {
   chooseUsername,
-  completeOnboarding,
   findLoginAccount,
   deleteStaleUnverifiedAccounts,
   registerUser,
@@ -192,38 +191,6 @@ describe("findLoginAccount", () => {
     expect(await findLoginAccount("ADA")).toMatchObject({ email: user.email });
     expect(await findLoginAccount("ada@example.test")).toMatchObject({ email: user.email });
     expect(await findLoginAccount("nobody")).toBeNull();
-  });
-});
-
-describe("completeOnboarding", () => {
-  it("sets email and username, and asks to verify again", async () => {
-    const user = await makeUser({ username: null });
-
-    expect(await completeOnboarding(user.id, { email: "new@example.test", username: "newname" }, ip())).toMatchObject({
-      ok: true,
-      data: { email: "new@example.test", emailSent: true },
-    });
-    expect(await prisma.user.findUniqueOrThrow({ where: { id: user.id } })).toMatchObject({
-      email: "new@example.test",
-      username: "newname",
-      emailVerified: null,
-    });
-    expect(sendVerificationEmail).toHaveBeenCalledWith("new@example.test", expect.any(String));
-  });
-
-  it("refuses details another account already uses", async () => {
-    await makeUser({ username: "taken", email: "taken@example.test" });
-    const user = await makeUser({ username: null });
-
-    expect(await completeOnboarding(user.id, { email: "taken@example.test", username: "free" }, ip())).toMatchObject({ ok: false, error: "Email already in use" });
-    expect(await completeOnboarding(user.id, { email: "free@example.test", username: "taken" }, ip())).toMatchObject({ ok: false, error: "Username already taken" });
-    expect(await completeOnboarding(user.id, { email: "free@example.test", username: "TAKEN" }, ip())).toMatchObject({ ok: false, error: "Username already taken" });
-  });
-
-  it("can't rename an account that already has a username (#140)", async () => {
-    const user = await makeUser({ username: "ada" });
-    expect(await completeOnboarding(user.id, { email: "new@example.test", username: "newname" }, ip())).toMatchObject({ ok: false, error: "Your account already has a username." });
-    expect(await prisma.user.findUniqueOrThrow({ where: { id: user.id } })).toMatchObject({ username: "ada" });
   });
 });
 

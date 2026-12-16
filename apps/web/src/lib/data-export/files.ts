@@ -26,6 +26,10 @@ export const EXPORT_FILES = {
   "notifications.json": "Your notifications: type, who caused it (username), what it is about, and whether you read it.",
   "events.json": "Community events you signed up for.",
   "messages.json": "Direct messages you sent and received.",
+  "activity-records.json":
+    "Where your posts, comments, uploads, communities, reports, invites and sign-up came from, as kept for legal requests: the action, when, the IP address and port, and the browser or app. Kept for a limited time, then deleted. Only global moderators can look these up, with a stated reason, and only for a legal request, an account takeover or a serious harm case.",
+  "sessions.json":
+    "Every browser and app you signed in with (Settings → Devices), including ended ones: when it started and was last used, the address it signed in from and the last one seen, the approximate place and network looked up from that address, and when and why it ended. Kept for the same limited time as activity records.",
   "media.json":
     "Photos you uploaded (posts, comments, profile picture, banner), with their captions and dates. Each entry's `file` is its path in the media/ folder; it is the largest version AreSocial keeps, since the original upload is deleted after processing.",
 } as const;
