@@ -131,6 +131,8 @@ export type CommunityResponse = {
     isMember: boolean;
     canManageSettings: boolean;
     canManagePosts: boolean;
+    /** Mute and ban (#270). */
+    canRestrictUsers: boolean;
     hasModerationAccess: boolean;
   };
 };
