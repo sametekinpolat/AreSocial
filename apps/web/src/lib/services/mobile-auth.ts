@@ -35,7 +35,9 @@ const SIGNED_OUT = "Your session has ended. Please sign in again.";
 type OnboardingFields = { username: string | null; mustSetPassword: boolean; mustChooseUsername: boolean };
 
 export function onboardingOf(user: OnboardingFields): Onboarding {
-  const needsUsername = !user.username;
+  // OAuth onboarding is gone (#274): every account signs up with a username.
+  // Kept in the response for app builds that still read it.
+  const needsUsername = false;
   return {
     mustSetPassword: user.mustSetPassword,
     mustChooseUsername: user.mustChooseUsername,

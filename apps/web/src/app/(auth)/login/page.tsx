@@ -4,11 +4,14 @@ import { AuthShell } from "@/components/auth/auth-shell";
 import { LoginForm } from "@/components/auth/login-form";
 import { InlineAlert } from "@/components/ui/inline-alert";
 import { safeCallbackUrl } from "@/lib/auth-redirect";
+import { OAUTH_NOT_LINKED, OAUTH_NOT_LINKED_MESSAGE } from "@/lib/services/sign-in-methods";
 
 export const metadata: Metadata = { title: "Log in" };
 
 /** Auth.js sends failed provider sign-ins back here with `?error=`. */
 const SIGN_IN_ERRORS: Record<string, string> = {
+  // Providers never create accounts (#274).
+  [OAUTH_NOT_LINKED]: OAUTH_NOT_LINKED_MESSAGE,
   // A provider account whose email already has an AreSocial account: never
   // merged silently (#147).
   OAuthAccountNotLinked:

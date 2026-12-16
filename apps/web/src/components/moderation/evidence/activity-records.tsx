@@ -15,7 +15,7 @@ import { Field } from "@/components/ui/field";
 import { ActionAlert, type ActionMessage } from "@/components/ui/inline-alert";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import type { ActiveLegalHold, ActivityRecord, RecordLookup } from "@/lib/services/legal-records";
+import type { ActiveLegalHold, ActivityRecord, RecordLookup, SessionRecord } from "@/lib/services/legal-records";
 import { EVIDENCE_LIMITS, type LegalHoldKindName } from "@aresocial/shared/validations/evidence";
 
 const ACTION_LABEL: Record<ActivityRecord["action"], string> = {
@@ -145,7 +145,7 @@ export function ActivityRecords({ holds: initialHolds, onChanged }: { holds: Act
       <ActionAlert message={message} />
 
       {result &&
-        (result.records.length === 0 ? (
+        (result.records.length === 0 && result.sessions.length === 0 ? (
           <EmptyState
             size="sm"
             icon={<FileSearch />}
@@ -226,6 +226,7 @@ export function ActivityRecords({ holds: initialHolds, onChanged }: { holds: Act
                 </tbody>
               </table>
             </div>
+            {result.sessions.length > 0 && <SessionTable sessions={result.sessions} />}
             <p className="text-xs text-fg-muted">
               Records not on legal hold are deleted {result.retentionDays} days after they were written. A hold uses the
               reason above.
@@ -250,6 +251,59 @@ export function ActivityRecords({ holds: initialHolds, onChanged }: { holds: Act
           </ul>
         </div>
       )}
+    </div>
+  );
+}
+
+/** The account's browser and app sign-ins (#266), ended ones included. */
+function SessionTable({ sessions }: { sessions: SessionRecord[] }) {
+  return (
+    <div className="space-y-1">
+      <p className="text-sm font-semibold">Sign-ins</p>
+      <div className="overflow-x-auto rounded-lg border border-line">
+        <table className="w-full text-left text-xs">
+          <thead className="bg-surface-2 text-fg-muted">
+            <tr>
+              <th className="px-2 py-1.5 font-semibold">Signed in</th>
+              <th className="px-2 py-1.5 font-semibold">Browser or app</th>
+              <th className="px-2 py-1.5 font-semibold">Sign-in IP</th>
+              <th className="px-2 py-1.5 font-semibold">Last used</th>
+              <th className="px-2 py-1.5 font-semibold">Ended</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-line">
+            {sessions.map((s) => (
+              <tr key={s.id} className="align-top">
+                <td className="whitespace-nowrap px-2 py-1.5">{utc(s.signedInAt)}</td>
+                <td className="max-w-56 px-2 py-1.5">
+                  <span className="block truncate" title={s.client}>
+                    {s.client}
+                  </span>
+                  <span className="block font-mono text-[11px] text-fg-muted">{s.id}</span>
+                </td>
+                <td className="whitespace-nowrap px-2 py-1.5 font-mono">{s.signInIp ?? "—"}</td>
+                <td className="px-2 py-1.5">
+                  {utc(s.lastUsedAt)}
+                  <span className="block font-mono text-fg-muted">{s.lastIp ?? "—"}</span>
+                  {(s.place || s.network) && (
+                    <span className="block text-fg-muted">{[s.place, s.network].filter(Boolean).join(" · ")}</span>
+                  )}
+                </td>
+                <td className="whitespace-nowrap px-2 py-1.5">
+                  {s.endedAt ? (
+                    <>
+                      {utc(s.endedAt)}
+                      {s.endReason && <span className="block text-fg-muted">{s.endReason.toLowerCase().replace(/_/g, " ")}</span>}
+                    </>
+                  ) : (
+                    <Chip tone="success">Active</Chip>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }

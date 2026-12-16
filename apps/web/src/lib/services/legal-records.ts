@@ -38,8 +38,26 @@ export type ActivityRecord = {
   held: boolean;
 };
 
+/** A browser or app sign-in of the account looked up (#266). */
+export type SessionRecord = {
+  id: string;
+  kind: "web" | "mobile";
+  /** Browser user agent, or the app's device name and platform. */
+  client: string;
+  signedInAt: Date;
+  lastUsedAt: Date;
+  signInIp: string | null;
+  lastIp: string | null;
+  place: string | null;
+  network: string | null;
+  endedAt: Date | null;
+  endReason: string | null;
+};
+
 export type RecordLookup = {
   records: ActivityRecord[];
+  /** Sign-ins of the account, when the search named exactly one (newest first). */
+  sessions: SessionRecord[];
   /** The account looked up, when the search named exactly one. */
   userId: string | null;
   /** When unheld records are deleted: this many days after they were written. */
@@ -64,6 +82,45 @@ export async function activeHolds() {
     users: holds.filter((h) => h.kind === "USER").map((h) => h.targetId),
     content: holds.filter((h) => h.kind !== "USER").map((h) => h.targetId),
   };
+}
+
+const SESSION_FIELDS = {
+  id: true,
+  createdAt: true,
+  lastUsedAt: true,
+  signInIp: true,
+  lastIp: true,
+  city: true,
+  country: true,
+  network: true,
+  revokedAt: true,
+  revokedReason: true,
+} as const;
+
+/** All of an account's web and app sign-ins, ended ones included, newest first. */
+async function accountSessions(userId: string): Promise<SessionRecord[]> {
+  const [web, mobile] = await Promise.all([
+    prisma.webSession.findMany({ where: { userId }, select: { ...SESSION_FIELDS, userAgent: true } }),
+    prisma.mobileSession.findMany({ where: { userId }, select: { ...SESSION_FIELDS, deviceName: true, platform: true } }),
+  ]);
+  type Row = (typeof web)[number] | (typeof mobile)[number];
+  const row = (s: Row, kind: SessionRecord["kind"], client: string): SessionRecord => ({
+    id: s.id,
+    kind,
+    client,
+    signedInAt: s.createdAt,
+    lastUsedAt: s.lastUsedAt,
+    signInIp: s.signInIp,
+    lastIp: s.lastIp,
+    place: [s.city, s.country].filter(Boolean).join(", ") || null,
+    network: s.network,
+    endedAt: s.revokedAt,
+    endReason: s.revokedReason,
+  });
+  return [
+    ...web.map((s) => row(s, "web", s.userAgent ?? "Unknown browser")),
+    ...mobile.map((s) => row(s, "mobile", `${s.deviceName} (${s.platform.toLowerCase()})`)),
+  ].sort((a, b) => b.signedInAt.getTime() - a.signedInAt.getTime());
 }
 
 /** Which rows a search means, and which single account it names, if any. */
@@ -104,10 +161,11 @@ async function lookUp(
     });
     const shown = rows.slice(0, RECORD_LOOKUP_LIMIT);
     const userIds = [...new Set(shown.map((r) => r.userId))];
-    const [live, deleted, holds] = await Promise.all([
+    const [live, deleted, holds, sessions] = await Promise.all([
       prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, username: true, deletedAt: true } }),
       prisma.deletedAccount.findMany({ where: { id: { in: userIds } }, select: { id: true, username: true } }),
       activeHolds(),
+      target.userId ? accountSessions(target.userId) : Promise.resolve([]),
     ]);
     const name = (id: string) => {
       const user = live.find((u) => u.id === id);
@@ -120,13 +178,20 @@ async function lookUp(
       action,
       targetUserId: target.userId,
       targetPostId: target.postId,
-      details: { query: q, reason, found: shown.length, recordIds: shown.map((r) => r.id) },
+      details: {
+        query: q,
+        reason,
+        found: shown.length,
+        recordIds: shown.map((r) => r.id),
+        sessionIds: sessions.map((s) => s.id),
+      },
     });
 
     return ok("Records loaded.", {
       query: q,
       reason,
       userId: target.userId,
+      sessions,
       retentionDays: legalRecordRetentionDays(),
       truncated: rows.length > shown.length,
       records: shown.map((r) => ({
@@ -174,6 +239,12 @@ export async function exportActivityRecords(
     CSV_COLUMNS.join(","),
     ...records.map((r) =>
       [r.createdAt, r.action, r.targetId, r.userId, r.username, r.client, r.sessionId, r.ip, r.port, r.userAgent]
+        .map(csvCell)
+        .join(",")
+    ),
+    // Sign-ins (#266): the session id is the target; ip is the sign-in address.
+    ...result.data.sessions.map((s) =>
+      [s.signedInAt, s.kind === "web" ? "WEB_SIGN_IN" : "APP_SIGN_IN", s.id, result.data.userId, records[0]?.username ?? null, s.kind === "web" ? "WEB" : "MOBILE", s.id, s.signInIp, null, s.client]
         .map(csvCell)
         .join(",")
     ),
@@ -256,13 +327,24 @@ export async function setRecordLegalHold(actorId: string, input: unknown): Promi
 /**
  * The worker's daily "legal-records-expire" job: deletes ContentOrigin rows
  * older than the retention period, except those of a held user or about
- * held content.
+ * held content, and web and app sessions that ended that long ago, except
+ * a held user's.
  */
-export async function expireActivityRecords(now = new Date()): Promise<{ deleted: number }> {
+export async function expireActivityRecords(now = new Date()): Promise<{ deleted: number; sessionsDeleted: number }> {
   const cutoff = new Date(now.getTime() - legalRecordRetentionDays() * 86_400_000);
   const holds = await activeHolds();
   const { count } = await prisma.contentOrigin.deleteMany({
     where: { createdAt: { lt: cutoff }, userId: { notIn: holds.users }, targetId: { notIn: holds.content } },
   });
-  return { deleted: count };
+  // Sign-ins (#266) are kept as long, counted from when they ended: signed
+  // out, or last used (an idle session has long expired by then).
+  const endedBefore = {
+    userId: { notIn: holds.users },
+    OR: [{ revokedAt: { lt: cutoff } }, { revokedAt: null, lastUsedAt: { lt: cutoff } }],
+  };
+  const [web, mobile] = await Promise.all([
+    prisma.webSession.deleteMany({ where: endedBefore }),
+    prisma.mobileSession.deleteMany({ where: endedBefore }),
+  ]);
+  return { deleted: count, sessionsDeleted: web.count + mobile.count };
 }

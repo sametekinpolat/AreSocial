@@ -286,12 +286,12 @@ describe("legal hold and expiry", () => {
     expectFail(await setRecordLegalHold(admin.id, { kind: "POST", targetId: heldPost.id, hold: true, reason: "Again" }), "CONFLICT");
     expectFail(await setRecordLegalHold(admin.id, { kind: "USER", targetId: heldUser.id, hold: true, reason: "" }), "INVALID");
 
-    expect(await expireActivityRecords()).toEqual({ deleted: 1 });
+    expect(await expireActivityRecords()).toMatchObject({ deleted: 1 });
     expect((await prisma.contentOrigin.findMany()).map((r) => r.targetId).sort()).toEqual([heldUsers.targetId, heldPost.id, recent.targetId].sort());
 
     expectOk(await setRecordLegalHold(admin.id, { kind: "USER", targetId: heldUser.id, hold: false }));
     expect(expectOk(await listLegalHolds(admin.id)).map((h) => h.targetId)).toEqual([heldPost.id]);
-    expect(await expireActivityRecords()).toEqual({ deleted: 1 });
+    expect(await expireActivityRecords()).toMatchObject({ deleted: 1 });
 
     const log = await prisma.evidenceAccessLog.findMany({ where: { actorId: admin.id }, orderBy: { createdAt: "asc" } });
     expect(log.map((l) => l.action)).toEqual(["LEGAL_HOLD", "LEGAL_HOLD", "LEGAL_HOLD_RELEASE"]);
@@ -312,5 +312,66 @@ describe("data export", () => {
     const records = data!.files["activity-records.json"] as { action: string; id: string; ip: string }[];
     expect(records.map((r) => r.action).sort()).toEqual(["COMMUNITY_CREATE", "POST_CREATE"]);
     expect(records.find((r) => r.action === "POST_CREATE")).toMatchObject({ id: post.id, ip: TEST_ORIGIN.ip });
+  });
+});
+
+describe("sign-ins (#266)", () => {
+  const DAY = 86_400_000;
+  const ago = (days: number) => new Date(Date.now() - days * DAY);
+  const webSession = (userId: string, data: Record<string, unknown> = {}) =>
+    prisma.webSession.create({ data: { userId, signInIp: "203.0.113.50", lastIp: "203.0.113.51", userAgent: "Firefox", ...data } });
+
+  it("shows an account's sign-ins in the lookup and the CSV, and logs which were shown", async () => {
+    const admin = await makeUser();
+    await makeGlobalModerator(admin);
+    const user = await makeUser();
+    const ended = await webSession(user.id, { createdAt: ago(3), revokedAt: ago(1), revokedReason: "LOGOUT", city: "Ankara", country: "Türkiye" });
+    const app = await prisma.mobileSession.create({
+      data: { userId: user.id, refreshTokenHash: "h", sessionVersion: 0, deviceName: "Pixel 8", platform: "ANDROID", signInIp: "198.51.100.1" },
+    });
+
+    const found = expectOk(await lookUpActivityRecords(admin.id, { q: `u/${user.username}`, reason: "Takeover report 12" }));
+    expect(found.sessions.map((s) => [s.id, s.kind])).toEqual([
+      [app.id, "mobile"],
+      [ended.id, "web"],
+    ]);
+    expect(found.sessions[1]).toMatchObject({ client: "Firefox", signInIp: "203.0.113.50", place: "Ankara, Türkiye", endReason: "LOGOUT" });
+    expect(found.sessions[0]).toMatchObject({ client: "Pixel 8 (android)", endedAt: null });
+
+    const log = await prisma.evidenceAccessLog.findFirstOrThrow({ where: { actorId: admin.id } });
+    expect(log.details).toMatchObject({ sessionIds: [app.id, ended.id] });
+
+    const { csv } = expectOk(await exportActivityRecords(admin.id, { q: `u/${user.username}`, reason: "Takeover report 12" }));
+    expect(csv).toContain(`"WEB_SIGN_IN","${ended.id}"`);
+    expect(csv).toContain(`"APP_SIGN_IN","${app.id}"`);
+  });
+
+  it("deletes sign-ins that ended longer ago than the retention period, except a held account's", async () => {
+    const admin = await makeUser();
+    await makeGlobalModerator(admin);
+    const user = await makeUser();
+    const held = await makeUser();
+    const oldEnded = await webSession(user.id, { createdAt: ago(900), lastUsedAt: ago(800), revokedAt: ago(800) });
+    const oldIdle = await webSession(user.id, { createdAt: ago(900), lastUsedAt: ago(800) });
+    const recentEnded = await webSession(user.id, { createdAt: ago(900), lastUsedAt: ago(100), revokedAt: ago(100) });
+    const heldOld = await webSession(held.id, { createdAt: ago(900), lastUsedAt: ago(800), revokedAt: ago(800) });
+    expectOk(await setRecordLegalHold(admin.id, { kind: "USER", targetId: held.id, hold: true, reason: "Court order 9" }));
+
+    expect(await expireActivityRecords()).toMatchObject({ sessionsDeleted: 2 });
+    const left = (await prisma.webSession.findMany()).map((s) => s.id).sort();
+    expect(left).toEqual([recentEnded.id, heldOld.id].sort());
+    expect(left).not.toContain(oldEnded.id);
+    expect(left).not.toContain(oldIdle.id);
+  });
+
+  it("gives users their own sign-ins in Download your data, without the not-me token", async () => {
+    const user = await makeUser();
+    await webSession(user.id, { city: "İzmir", country: "Türkiye", network: "Turk Telekom", notMeTokenHash: "secret-hash" });
+
+    const data = await collectUserData(user.id);
+    const sessions = data!.files["sessions.json"] as Record<string, unknown>[];
+    expect(sessions).toHaveLength(1);
+    expect(sessions[0]).toMatchObject({ kind: "web", signInIp: "203.0.113.50", place: "İzmir, Türkiye", network: "Turk Telekom", browser: "Firefox" });
+    expect(JSON.stringify(sessions)).not.toContain("secret-hash");
   });
 });

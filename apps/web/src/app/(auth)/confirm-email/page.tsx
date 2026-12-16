@@ -20,7 +20,13 @@ export default async function ConfirmEmailPage(props: { searchParams: Promise<{ 
       icon={result.ok ? <MailCheck /> : <CircleAlert />}
       iconTone={result.ok ? "success" : "danger"}
       title={result.ok ? "Email updated" : "That link didn't work"}
-      description={result.ok ? `You'll sign in with ${result.data.email} from now on.` : result.error}
+      description={
+        !result.ok
+          ? result.error
+          : result.data.kind === "membership"
+            ? `Your university email is now ${result.data.email}.`
+            : `You'll sign in with ${result.data.email} from now on.`
+      }
     >
       {result.ok && session?.user && <SessionRefresh />}
       <Button asChild size="md" className="w-full">

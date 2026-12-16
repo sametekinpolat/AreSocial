@@ -4,11 +4,14 @@ import { prisma } from "@/lib/prisma";
 import { isUsernameRetired } from "@/lib/services/retired-usernames";
 import { generateVerificationToken, hashEmailToken } from "@/lib/tokens";
 import { sendSignUpAttemptEmail, sendVerificationEmail } from "@/lib/mail";
-import { ChooseUsernameSchema, OnboardingSchema, RegisterSchema, SetPasswordSchema } from "@aresocial/shared/validations/auth";
+import { ChooseUsernameSchema, RegisterSchema, SetPasswordSchema } from "@aresocial/shared/validations/auth";
 import { fail, invalid, isUniqueViolation, ok, type ServiceResult } from "@/lib/services/result";
 import { checkRateLimit, emailRateLimit, registerRateLimit } from "@/lib/rate-limit";
 import { passwordStrengthError } from "@aresocial/shared/password-strength";
-import { BETA_CLOSED_MESSAGE, isBetaAllowed } from "@/lib/beta-access";
+import { BETA_CLOSED_MESSAGE, isBetaAllowed, isInvitedEmail } from "@/lib/beta-access";
+import { markSignUpProven, universityAddressHeld } from "@/lib/services/membership";
+import { universityEmailDomains } from "@/lib/university";
+import { isUniversityEmail, universityEmailMessage } from "@aresocial/shared/university";
 import { hasSignupProof, storeSignupProof } from "@/lib/services/signup-proof";
 
 /**
@@ -18,13 +21,6 @@ import { hasSignupProof, storeSignupProof } from "@/lib/services/signup-proof";
  */
 
 export const BCRYPT_ROUNDS = 12;
-
-/**
- * True if `existing` (from a lookup by username) holds `username`. Usernames
- * are citext, so the lookup ignores case and this comparison must too.
- */
-const sameUsername = (existing: string | null, username: string) =>
-  existing !== null && existing.toLowerCase() === username.toLowerCase();
 
 /** Looks up a sign-in identifier (email or username) for the login form's "verify first" hint. */
 export async function findLoginAccount(identifier: string) {
@@ -91,6 +87,11 @@ export async function registerUser(
   const validated = RegisterSchema.safeParse(input);
   if (!validated.success) return invalid(validated.error, "Check the details you entered.", "Validation failed: ");
   const { email, username, password } = validated.data;
+  // University addresses only (#274); any other address must be invited.
+  // The closed-beta list still filters university addresses after that.
+  const domains = universityEmailDomains();
+  const university = isUniversityEmail(email, domains);
+  if (!university && !isInvitedEmail(email)) return fail("FORBIDDEN", universityEmailMessage(domains));
   if (!isBetaAllowed(email)) return fail("FORBIDDEN", BETA_CLOSED_MESSAGE);
   const weak = passwordStrengthError(password, [username, email]);
   if (weak) return fail("INVALID", weak);
@@ -106,7 +107,10 @@ export async function registerUser(
     if (await isUsernameRetired(username)) return fail("CONFLICT", "Username already taken");
 
     const byEmail = await prisma.user.findUnique({ where: { email }, select: { id: true, emailVerified: true } });
-    if (byEmail?.emailVerified) {
+    // One university address, one account (#274): one held by another
+    // membership, or kept by a deleted account, gets the same answer.
+    const held = university && (await universityAddressHeld(email, byEmail && !byEmail.emailVerified ? byEmail.id : undefined));
+    if (byEmail?.emailVerified || held) {
       // Awaited like the verification email below, so both answers take
       // about as long.
       await sendSignUpAttemptEmail(email).catch((err) => console.error("Sign-up attempt email failed:", err));
@@ -116,7 +120,10 @@ export async function registerUser(
     const userEmail = await prisma.$transaction(async (tx) => {
       // An unverified sign-up for this address gives way (see above).
       if (byEmail) await tx.user.deleteMany({ where: { id: byEmail.id, ...unverifiedSignUp } });
-      const user = await tx.user.create({ data: { email, username, passwordHash }, select: { id: true, email: true } });
+      const user = await tx.user.create({
+        data: { email, username, passwordHash, universityEmail: university ? email : null },
+        select: { id: true, email: true },
+      });
       await recordOrigin(tx, "SIGN_UP", user.id, user.id);
       if (options.signupProof) await storeSignupProof(tx, user.email!, options.signupProof);
       return user.email!;
@@ -137,61 +144,6 @@ export async function registerUser(
     if (isUniqueViolation(error)) return fail("CONFLICT", "Username or email already taken");
     console.error("Registration error:", error);
     return fail("INTERNAL", "An error occurred during registration");
-  }
-}
-
-/**
- * Sets email + username for the signed-in account (created through OAuth),
- * then asks for email verification again. `userId` must come from the
- * caller's session, never from the request body.
- */
-export async function completeOnboarding(
-  userId: string,
-  input: Record<string, unknown>,
-  ip: string
-): Promise<ServiceResult<VerificationSent>> {
-  const { success: allowed } = await checkRateLimit(registerRateLimit, ip);
-  if (!allowed) return fail("RATE_LIMITED", "Too many requests. Please try again later.");
-
-  const validated = OnboardingSchema.safeParse(input);
-  if (!validated.success) return invalid(validated.error, "Check the details you entered.", "Validation failed: ");
-  const { email, username } = validated.data;
-
-  // Onboarding gives a username once. Without this, any signed-in account
-  // could rename itself here, though usernames can't be changed (#140).
-  const self = await prisma.user.findUnique({ where: { id: userId }, select: { username: true } });
-  if (!self) return fail("FORBIDDEN", "Not authenticated.");
-  if (self.username) return fail("FORBIDDEN", "Your account already has a username.");
-
-  try {
-    const existingUser = await prisma.user.findFirst({
-      where: { OR: [{ email }, { username }], NOT: { id: userId } },
-      select: { email: true, username: true },
-    });
-    if (existingUser) {
-      if (existingUser.email === email) return fail("CONFLICT", "Email already in use");
-      if (sameUsername(existingUser.username, username)) return fail("CONFLICT", "Username already taken");
-    }
-    if (await isUsernameRetired(username)) return fail("CONFLICT", "Username already taken");
-
-    await prisma.user.update({
-      where: { id: userId },
-      data: { email, username, emailVerified: null },
-    });
-
-    try {
-      await sendFreshVerificationEmail(email);
-      return ok("Check your email to verify it.", { email, emailSent: true });
-    } catch {
-      return ok(
-        "Onboarding successful but failed to send verification email. Please try logging in and requesting a new one.",
-        { email, emailSent: false }
-      );
-    }
-  } catch (err) {
-    if (isUniqueViolation(err)) return fail("CONFLICT", "Username or email already taken");
-    console.error("Onboarding error:", err);
-    return fail("INTERNAL", "Something went wrong during onboarding.");
   }
 }
 
@@ -295,9 +247,13 @@ export async function verifyEmailToken(
   if (!user) return { ok: false, error: "User associated with this token does not exist." };
 
   const keepToken = await hasSignupProof(existingToken.identifier);
-  await prisma.$transaction([
-    ...(user.emailVerified ? [] : [prisma.user.update({ where: { id: user.id }, data: { emailVerified: new Date() } })]),
-    ...(keepToken ? [] : [prisma.verificationToken.delete({ where: { token: hash } })]),
-  ]);
+  await prisma.$transaction(async (tx) => {
+    if (!user.emailVerified) {
+      const now = new Date();
+      await tx.user.update({ where: { id: user.id }, data: { emailVerified: now } });
+      await markSignUpProven(tx, user.id, now);
+    }
+    if (!keepToken) await tx.verificationToken.delete({ where: { token: hash } });
+  });
   return user.emailVerified ? { ok: true, alreadyVerified: true } : { ok: true };
 }

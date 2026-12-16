@@ -126,8 +126,9 @@ async function grant(userId: string, badge: { id: string; name: string }, email:
 }
 
 /**
- * Starts verification. Grants the title at once when the account email is
- * verified and is the staff address; otherwise emails a link to it.
+ * Starts verification. Grants the title at once when the staff address is
+ * the account's verified email or its proven university address (#274);
+ * otherwise emails a link to it.
  */
 export async function requestStaffVerification(
   userId: string,
@@ -144,14 +145,22 @@ export async function requestStaffVerification(
   }
   const [badge, user] = await Promise.all([
     activeStaffTitle(prisma, badgeId),
-    prisma.user.findUnique({ where: { id: userId }, select: { email: true, emailVerified: true } }),
+    prisma.user.findUnique({
+      where: { id: userId },
+      select: { email: true, emailVerified: true, universityEmail: true, universityEmailVerifiedAt: true },
+    }),
   ]);
   if (!user) return fail("NOT_FOUND", "Account not found.");
   if (!badge) return fail("NOT_FOUND", "That title isn't available. Pick another.");
   const problem = await emailProblem(prisma, userId, email);
   if (problem) return fail("CONFLICT", problem);
 
-  if (user.emailVerified && user.email?.toLowerCase() === email) {
+  // Already proven: the verified contact address, or the membership
+  // address proven at sign-up (#274). Then only the title is picked.
+  const proven =
+    (user.emailVerified && user.email?.toLowerCase() === email) ||
+    (user.universityEmailVerifiedAt && user.universityEmail?.toLowerCase() === email);
+  if (proven) {
     return guard("requestStaffVerification", "Couldn't verify your title. Please try again.", async () => {
       const result = await grant(userId, badge, email);
       return result.ok ? ok(result.message, { granted: true }) : result;

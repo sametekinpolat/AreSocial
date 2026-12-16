@@ -201,9 +201,15 @@ Without it, everything works and the port column stays empty.
 
 ## Closed beta
 
-- **Sign-up allowlist**: `BETA_ALLOWED_EMAILS` (addresses and `@domains`).
-  Email sign-up (web and app) and a first GitHub sign-in are refused for
-  anyone else. Existing accounts are not affected. Empty means open.
+- **University only (#274)**: sign-up takes addresses on
+  `UNIVERSITY_EMAIL_DOMAINS` (default `istanbularel.edu.tr,arel.edu.tr`).
+  GitHub and other providers never create accounts; members connect them in
+  Settings. Test delivery to both domains before launch: some university
+  mail filters quarantine outside senders.
+- **Sign-up allowlist**: `BETA_ALLOWED_EMAILS` (addresses and `@domains`)
+  is an extra filter after the university rule, and the only way for an
+  address outside those domains to sign up. Existing accounts are not
+  affected. Empty means every university address.
 - **Not indexed**: `SITE_NOINDEX=1` sends `X-Robots-Tag: noindex, nofollow`.
 - **APKs are never published** on GitHub: share them privately (below).
 
