@@ -20,7 +20,8 @@
     "./comments": "./src/comments.ts",
     "./badges": "./src/badges.ts",
     "./composer": "./src/composer/index.ts",
-    "./sessions": "./src/sessions.ts"
+    "./sessions": "./src/sessions.ts",
+    "./university": "./src/university.ts"
   },
   "scripts": {
     "lint": "eslint",

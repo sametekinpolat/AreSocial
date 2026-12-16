@@ -100,7 +100,8 @@ export const LoginSchema = z.object({
 
 export const RegisterSchema = z
   .object({
-    email: z.string().email({ message: "Invalid email structure" }),
+    // Lower-cased: the university address is unique whatever the case (#274).
+    email: z.string().trim().toLowerCase().pipe(z.email({ message: "Invalid email structure" })),
     username: usernameSchema,
     password: passwordSchema(AUTH_LIMITS.passwordMin),
     confirmPassword: z.string(),
@@ -110,6 +111,7 @@ export const RegisterSchema = z
     path: ["confirmPassword"],
   });
 
+/** @deprecated OAuth onboarding was removed (#274); kept until the app stops sending it. */
 export const OnboardingSchema = z.object({
   email: z.string().email({ message: "Invalid email structure" }),
   username: usernameSchema,

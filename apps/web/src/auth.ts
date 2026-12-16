@@ -8,10 +8,9 @@ import { authConfig } from "@/auth.config";
 import { checkSessionToken } from "@/lib/services/session-version";
 import { verifyPasswordLogin } from "@/lib/services/login";
 import { LoginSchema } from "@aresocial/shared/validations/auth";
-import { onProviderLinked } from "@/lib/services/sign-in-methods";
+import { OAUTH_NOT_LINKED, onProviderLinked, providerSignInAllowed } from "@/lib/services/sign-in-methods";
 import { signInAfterVerification } from "@/lib/services/signup-proof";
 import type { Adapter } from "next-auth/adapters";
-import { BETA_CLOSED_MESSAGE, isBetaAllowed } from "@/lib/beta-access";
 import { githubIPv4Fetch, githubUserinfoRequest } from "@/lib/github-fetch";
 import { cookies, headers } from "next/headers";
 import { decode } from "next-auth/jwt";
@@ -30,17 +29,16 @@ export class AccountRateLimited extends CredentialsSignin {
 }
 
 /**
- * Closed beta (#249): a first GitHub sign-in creates its account here, so it
- * needs an invitation like email sign-up (registerUser) does. Connecting
- * GitHub to an existing account creates no user and isn't affected.
+ * Providers never create accounts (#274): every account signs up with its
+ * university email. The signIn callback already turns away unlinked
+ * provider sign-ins (providerSignInAllowed); this is the backstop, so no
+ * path through Auth.js can create a user. Linking in Settings creates none.
  */
-function betaAdapter(adapter: Adapter): Adapter {
-  const createUser = adapter.createUser!;
+function noAccountCreation(adapter: Adapter): Adapter {
   return {
     ...adapter,
-    createUser(user) {
-      if (!isBetaAllowed(user.email)) throw new Error(BETA_CLOSED_MESSAGE);
-      return createUser(user);
+    createUser() {
+      throw new Error("Accounts are created by signing up with a university email (#274).");
     },
   };
 }
@@ -75,6 +73,22 @@ async function previousSid(): Promise<string | undefined> {
   return undefined;
 }
 
+/** The account signed in in this browser, if any: a provider sign-in then links to it (#147). */
+async function signedInUserId(): Promise<string | null> {
+  try {
+    const jar = await cookies();
+    for (const name of ["__Secure-authjs.session-token", "authjs.session-token"]) {
+      const raw = jar.get(name)?.value;
+      if (!raw) continue;
+      const token = await decode({ token: raw, secret: process.env.AUTH_SECRET!, salt: name });
+      return typeof token?.sub === "string" ? token.sub : null;
+    }
+  } catch {
+    // No request, or an unreadable cookie: nobody is signed in.
+  }
+  return null;
+}
+
 /**
  * One session lookup per request (#266): a page can call auth() from its
  * layout and its components alike. cache() only memoises within a request.
@@ -86,7 +100,7 @@ const checkWebSessionOnce = cache(
 
 export const { handlers, signIn, signOut, auth, unstable_update } = NextAuth({
   ...authConfig,
-  adapter: betaAdapter(PrismaAdapter(prisma)),
+  adapter: noAccountCreation(PrismaAdapter(prisma)),
   session: { strategy: "jwt", maxAge: WEB_SESSION_MAX_AGE_S },
   providers: [
     GitHubProvider({
@@ -177,6 +191,17 @@ export const { handlers, signIn, signOut, auth, unstable_update } = NextAuth({
       });
     },
     async signIn({ user, account }) {
+      // Providers never create accounts (#274): an unlinked provider
+      // account signs in nobody, unless someone signed in is linking it.
+      if (account && (account.type === "oauth" || account.type === "oidc")) {
+        const allowed = await providerSignInAllowed({
+          provider: account.provider,
+          providerAccountId: account.providerAccountId,
+          signedInUserId: await signedInUserId(),
+        });
+        if (!allowed) return `/login?error=${OAUTH_NOT_LINKED}`;
+      }
+
       const dbUser = await prisma.user.findUnique({
         where: { id: user.id },
         select: { emailVerified: true, email: true, mustSetPassword: true, mustChooseUsername: true },

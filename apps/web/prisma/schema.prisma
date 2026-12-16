@@ -134,39 +134,45 @@ enum InviteStatus {
 //AUTH.JS & CORE USER PROFILES
 
 model User {
-  id                 String               @id @default(uuid()) @db.Uuid
-  name               String?
+  id                        String               @id @default(uuid()) @db.Uuid
+  name                      String?
   /// Lowercase a–z, 0–9 and _ (see usernameSchema). citext, so uniqueness
   /// and lookups ignore case (#140).
-  username           String?              @unique @db.Citext
-  email              String?              @unique
-  emailVerified      DateTime?
-  image              String?
-  passwordHash       String?
-  mustSetPassword    Boolean              @default(false)
+  username                  String?              @unique @db.Citext
+  email                     String?              @unique
+  emailVerified             DateTime?
+  /// The university address that proved membership (#274): set at sign-up,
+  /// one account per address (citext, so case doesn't matter). `email` is the
+  /// contact address: this one, or a verified personal address.
+  universityEmail           String?              @unique @db.Citext
+  /// When universityEmail was proven (its link opened). Never re-checked.
+  universityEmailVerifiedAt DateTime?
+  image                     String?
+  passwordHash              String?
+  mustSetPassword           Boolean              @default(false)
   /// Set on accounts whose username broke the rules added in #140; they must
   /// choose a new one at /onboarding/username before using the app.
-  mustChooseUsername Boolean              @default(false)
+  mustChooseUsername        Boolean              @default(false)
   /// Normalised username + display name for search (#123). Kept up to date
   /// by a database trigger; never written by the app.
-  searchText         Unsupported("text")?
+  searchText                Unsupported("text")?
   /// Raised when the password is reset or changed; JWTs carrying an older
   /// value stop giving a session (see lib/services/session-version.ts).
-  sessionVersion     Int                  @default(0)
-  karmaScore         Int                  @default(0) // Kept for legacy; use postKarma + commentKarma for display
-  postKarma          Int                  @default(0)
-  commentKarma       Int                  @default(0)
-  bannerImageUrl     String?
-  createdAt          DateTime             @default(now())
+  sessionVersion            Int                  @default(0)
+  karmaScore                Int                  @default(0) // Kept for legacy; use postKarma + commentKarma for display
+  postKarma                 Int                  @default(0)
+  commentKarma              Int                  @default(0)
+  bannerImageUrl            String?
+  createdAt                 DateTime             @default(now())
   /// Account deletion requested (#144): the final deletion runs after this
   /// time. Null when no deletion is pending; cancelling clears it.
-  deletionScheduledAt    DateTime?
+  deletionScheduledAt       DateTime?
   /// The user chose "Also remove my posts and comments" when requesting.
-  deletionRemovesContent Boolean   @default(false)
+  deletionRemovesContent    Boolean              @default(false)
   /// The final deletion ran (#144): the row was emptied and only the id,
   /// karma and content links remain. deletionScheduledAt stays set, so reads
   /// keep showing the content as [deleted] (or removed).
-  deletedAt              DateTime?
+  deletedAt                 DateTime?
 
   // Auth.js Relations
   accounts Account[]
@@ -948,18 +954,22 @@ model DataExport {
 /// evidence.
 model DeletedAccount {
   /// The former User.id.
-  id        String   @id @db.Uuid
-  username  String?
-  email     String?
-  name      String?
-  deletedAt DateTime @default(now())
-  legalHold Boolean  @default(false)
+  id               String   @id @db.Uuid
+  username         String?
+  email            String?
+  /// The membership address (#274), kept by the final deletion so it can't
+  /// open a new account while this row exists (reservesUsername rows only).
+  universityEmail  String?  @db.Citext
+  name             String?
+  deletedAt        DateTime @default(now())
+  legalHold        Boolean  @default(false)
   /// Written by the final account deletion (#144): the username can't be
   /// taken again while this row exists. Rows the User delete trigger writes
   /// (for example stale unverified sign-ups) don't hold their username.
-  reservesUsername Boolean @default(false)
+  reservesUsername Boolean  @default(false)
 
   @@index([deletedAt])
+  @@index([universityEmail])
 }
 
 /// Outbox of storage objects to delete (#103). The Media delete trigger adds
@@ -1253,14 +1263,14 @@ enum LegalHoldKind {
 /// (POST, COMMENT). Set and released by global moderators with a reason;
 /// both are logged in EvidenceAccessLog. Released holds stay as history.
 model LegalHold {
-  id            String        @id @default(uuid()) @db.Uuid
-  kind          LegalHoldKind
-  targetId      String        @db.Uuid
-  reason        String
-  setById       String        @db.Uuid
-  createdAt     DateTime      @default(now())
-  releasedAt    DateTime?
-  releasedById  String?       @db.Uuid
+  id           String        @id @default(uuid()) @db.Uuid
+  kind         LegalHoldKind
+  targetId     String        @db.Uuid
+  reason       String
+  setById      String        @db.Uuid
+  createdAt    DateTime      @default(now())
+  releasedAt   DateTime?
+  releasedById String?       @db.Uuid
 
   @@index([targetId, releasedAt])
 }

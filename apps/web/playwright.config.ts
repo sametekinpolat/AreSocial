@@ -66,6 +66,8 @@ export default defineConfig({
       AUTH_GITHUB_SECRET: "e2e-github-client-secret",
       // Staff verification (#138) checks addresses on this domain.
       UNIVERSITY_STAFF_EMAIL_DOMAINS: "staff.e2e.test",
+      // University-only sign-up (#274): e2e addresses count as the university's.
+      UNIVERSITY_EMAIL_DOMAINS: "e2e.test,staff.e2e.test",
     },
   },
 });

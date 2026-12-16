@@ -97,3 +97,28 @@ export async function addPassword(userId: string, input: { password: unknown; co
   await notify(userId, "added", "credentials");
   return ok("Password set. You can now sign in with your email or username and this password.");
 }
+
+/** Auth.js error code for a provider sign-in that belongs to no account (#274). */
+export const OAUTH_NOT_LINKED = "OAuthNotLinked";
+export const OAUTH_NOT_LINKED_MESSAGE =
+  "No AreSocial account is linked to this account. Sign up with your university email, then connect it in Settings.";
+
+/**
+ * Providers never create accounts (#274). A provider sign-in goes ahead
+ * when that provider account is already linked to an AreSocial account,
+ * or when someone is signed in (Settings → Sign-in methods links it to
+ * them). Otherwise it is refused with OAUTH_NOT_LINKED, and nothing is
+ * created.
+ */
+export async function providerSignInAllowed(input: {
+  provider: string;
+  providerAccountId: string;
+  signedInUserId: string | null;
+}): Promise<boolean> {
+  if (input.signedInUserId) return true;
+  const linked = await prisma.account.findUnique({
+    where: { provider_providerAccountId: { provider: input.provider, providerAccountId: input.providerAccountId } },
+    select: { userId: true },
+  });
+  return Boolean(linked);
+}

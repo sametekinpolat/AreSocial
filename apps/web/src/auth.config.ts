@@ -4,7 +4,6 @@ import { safeCallbackUrl } from "@/lib/auth-redirect";
 export const authConfig = {
   pages: {
     signIn: "/login",
-    newUser: "/onboarding",
   },
   providers: [], // Configured in auth.ts due to Prisma adapter constraints
   callbacks: {
@@ -46,12 +45,6 @@ export const authConfig = {
       // Usernames that broke the rules added in #140 must be replaced first.
       if (isLoggedIn && auth.user.mustChooseUsername && !isOnboardingRoute) {
         return Response.redirect(new URL('/onboarding/username', nextUrl));
-      }
-
-      // If logged in but no username (meaning they haven't finished onboarding)
-      // Force them to onboarding.
-      if (isLoggedIn && !auth.user.username && !isOnboardingRoute) {
-         return Response.redirect(new URL('/onboarding', nextUrl));
       }
 
       return true;
