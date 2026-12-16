@@ -5,10 +5,14 @@ import type { Session } from "next-auth";
 import { auth, unstable_update as updateSession } from "@/auth";
 import {
   cancelEmailChange,
+  cancelMembershipChange,
   changePassword,
   requestEmailChange,
+  requestMembershipChange,
   updatePreferences,
   updateProfile,
+  // Not a React hook, whatever its name says.
+  useUniversityAsContact as setUniversityAsContact,
 } from "@/lib/services/settings";
 import { requestDataExport } from "@/lib/services/data-export";
 import { limitAction } from "@/lib/action-limits";
@@ -60,6 +64,35 @@ export async function cancelEmailChangeAction(): Promise<ActionState> {
 
   const result = await cancelEmailChange(userId);
   if (result.ok) revalidatePath("/settings/account");
+  return toActionState(result);
+}
+
+/** A new university (membership) address, proven by a link (#274). */
+export async function requestMembershipChangeAction(formData: FormData): Promise<ActionState> {
+  const userId = await viewerId();
+  if (!userId) return SIGNED_OUT;
+
+  const result = await requestMembershipChange(userId, { email: formData.get("email") });
+  if (result.ok) revalidatePath("/settings/account");
+  return toActionState(result);
+}
+
+export async function cancelMembershipChangeAction(): Promise<ActionState> {
+  const userId = await viewerId();
+  if (!userId) return SIGNED_OUT;
+
+  const result = await cancelMembershipChange(userId);
+  if (result.ok) revalidatePath("/settings/account");
+  return toActionState(result);
+}
+
+/** Sends emails to the university address again instead of a personal one (#274). */
+export async function chooseUniversityContactAction(): Promise<ActionState> {
+  const userId = await viewerId();
+  if (!userId) return SIGNED_OUT;
+
+  const result = await setUniversityAsContact(userId);
+  if (result.ok) revalidatePath("/", "layout");
   return toActionState(result);
 }
 

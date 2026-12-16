@@ -81,7 +81,7 @@ export function SettingsPreview() {
       ) : section === "preferences" ? (
         <PreferencesSettings />
       ) : section === "account" ? (
-        <AccountSettings settings={MOCK} />
+        <AccountSettings settings={MOCK} universityDomains={["istanbularel.edu.tr", "arel.edu.tr"]} />
       ) : (
         <PrivacySettings
           blocked={[

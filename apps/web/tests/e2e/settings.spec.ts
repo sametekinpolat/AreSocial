@@ -59,6 +59,67 @@ test.describe("settings", () => {
     await expect(card).toContainText("You can ask for a new copy after");
   });
 
+  test("chooses the contact address and moves the university address (#274)", async ({ page }) => {
+    const { email } = USERS.outsider;
+    const userId = await idOf("User", "username", USERS.outsider.username);
+    const stamp = Date.now().toString(36);
+    const personal = `oscar.${stamp}@example.org`;
+    const reset = () =>
+      query(`UPDATE "User" SET email = $2::text, "universityEmail" = $2::text, "universityEmailVerifiedAt" = now() WHERE id = $1`, [
+        userId,
+        email,
+      ]);
+    const clearLinks = () => query(`DELETE FROM "VerificationToken" WHERE identifier LIKE '%:' || $1 || ':%'`, [userId]);
+    await reset();
+    await clearLinks();
+    await query(`DELETE FROM "Account" WHERE "userId" = $1`, [userId]);
+
+    try {
+      await page.goto("/settings/account");
+      const contact = page.locator("section").filter({ has: page.getByRole("heading", { name: "Contact email" }) });
+      const university = page.locator("section").filter({ has: page.getByRole("heading", { name: "University email" }) });
+
+      // The university address is the only email: a reminder, and nothing to switch back to.
+      await expect(contact).toContainText("Your university email is your only email");
+      await expect(contact.getByRole("button", { name: "Use my university email" })).toHaveCount(0);
+      await expect(university).toContainText(email);
+      await expect(university.getByText("Confirmed", { exact: true })).toBeVisible();
+
+      // Adding a personal address waits for its link.
+      await contact.getByLabel("Add a personal email").fill(personal);
+      await contact.getByRole("button", { name: "Send link" }).click();
+      await expect(contact).toContainText(`Check ${personal} for a confirmation link.`);
+      await contact.getByRole("button", { name: "Cancel change" }).click();
+      await expect(contact).not.toContainText(`Check ${personal}`);
+
+      // As if the link was opened: the personal address is the contact one, and the reminder goes.
+      await query(`UPDATE "User" SET email = $2 WHERE id = $1`, [userId, personal]);
+      await page.reload();
+      await expect(contact).toContainText(personal);
+      await expect(contact).not.toContainText("Your university email is your only email");
+      await contact.getByRole("button", { name: "Use my university email" }).click();
+      await expect(toast(page, `Emails now go to ${email}.`)).toBeVisible();
+      await expect(contact.getByText("University", { exact: true })).toBeVisible();
+
+      // Only to another university address, proven by a link.
+      await university.getByRole("button", { name: "Change to another university address" }).click();
+      const field = university.getByLabel("New university email");
+      await field.fill(personal);
+      await university.getByRole("button", { name: "Send link" }).click();
+      await expect(university.getByText(/^Use your university email/)).toBeVisible();
+      const next = `oscar.${stamp}@staff.e2e.test`;
+      await field.fill(next);
+      await university.getByRole("button", { name: "Send link" }).click();
+      await expect(university).toContainText(`Check ${next} for a confirmation link.`);
+      await university.getByRole("button", { name: "Cancel change" }).click();
+      await expect(university).not.toContainText(`Check ${next}`);
+      await expect(university).toContainText(email);
+    } finally {
+      await reset();
+      await clearLinks();
+    }
+  });
+
   test("connects and disconnects GitHub, keeping a way to sign in (#147)", async ({ page }) => {
     const userId = await idOf("User", "username", USERS.outsider.username);
     await query(`DELETE FROM "Account" WHERE "userId" = $1`, [userId]);
