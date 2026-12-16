@@ -1,12 +1,14 @@
 "use client";
 
 import { useCallback, useState } from "react";
-import { Ban, ScrollText, Search } from "lucide-react";
+import { Ban, FileClock, ScrollText, Search } from "lucide-react";
 import { getEvidenceLogAction, listBlockedFilesAction } from "@/actions/evidence";
 import { InlineAlert } from "@/components/ui/inline-alert";
 import { PageHeader } from "@/components/ui/page-header";
 import { SectionCard } from "@/components/ui/section-card";
 import type { BlockedFile, EvidenceLogPage } from "@/lib/services/evidence";
+import type { ActiveLegalHold } from "@/lib/services/legal-records";
+import { ActivityRecords } from "./activity-records";
 import { AccessLog, type LogFilter } from "./access-log";
 import { BlockedFiles } from "./blocked-files";
 import { EvidenceSearch, type EvidenceSearchResult } from "./evidence-search";
@@ -19,11 +21,14 @@ import { EvidenceSearch, type EvidenceSearchResult } from "./evidence-search";
  */
 export function EvidenceScreen({
   blocked: initialBlocked,
+  holds = [],
   log: initialLog,
   loadError,
   search,
 }: {
   blocked: BlockedFile[];
+  /** Activity-record legal holds (#267). */
+  holds?: ActiveLegalHold[];
   log: EvidenceLogPage;
   loadError: string | null;
   /** Results to start with (the styleguide preview); the page starts empty. */
@@ -69,6 +74,14 @@ export function EvidenceScreen({
         description="Search by username, email, post link, file hash or id. Deleted accounts are found too."
       >
         <EvidenceSearch onChanged={refresh} initial={search} />
+      </SectionCard>
+
+      <SectionCard
+        icon={<FileClock />}
+        title="Activity records"
+        description="Where each sign-up, post, comment, upload, report, invite and new community came from: IP, port, app and time. For legal requests only."
+      >
+        <ActivityRecords holds={holds} onChanged={() => refresh()} />
       </SectionCard>
 
       <SectionCard
