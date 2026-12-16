@@ -2,6 +2,7 @@ import type { z } from "zod";
 import type { ApiErrorCode } from "@aresocial/shared/api";
 import { apiFail, MAX_BODY_BYTES, readJsonBody, respond, type ApiResult } from "@/lib/api/respond";
 import { limitAction } from "@/lib/action-limits";
+import { originFromHeaders, runWithOrigin } from "@/lib/origin";
 import { apiRateLimit, checkRateLimit, type ActionLimit } from "@/lib/rate-limit";
 import { ipFromHeaders } from "@/lib/request-ip";
 import { authenticateBearer, type MobileAuth } from "@/lib/services/mobile-auth";
@@ -133,8 +134,9 @@ async function run<A extends AuthMode, P, Q, B, T>(
     body = parsed.data;
   }
 
-  // 5. The handler.
-  const result = await handler({
+  // 5. The handler, with the request's origin for ContentOrigin rows (#267).
+  const origin = originFromHeaders(request.headers, "MOBILE", { mobileSessionId: viewer?.sessionId });
+  const result = await runWithOrigin(origin, () => handler({
     request,
     viewer: viewer as Viewer<A>,
     viewerId: (viewer?.userId ?? null) as ApiContext<A, P, Q, B>["viewerId"],
@@ -142,7 +144,7 @@ async function run<A extends AuthMode, P, Q, B, T>(
     query,
     body,
     ip,
-  });
+  }));
   return result.ok ? { ok: true, data: result.data } : { ok: false, code: result.code, error: result.error };
 }
 
