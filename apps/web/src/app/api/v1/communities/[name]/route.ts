@@ -1,7 +1,9 @@
-import type { CommunityResponse } from "@aresocial/shared/api";
-import { CommunityParamsSchema } from "@aresocial/shared/validations/api";
+import type { CommunityResponse, MessageResponse } from "@aresocial/shared/api";
+import { CommunityParamsSchema, DeleteCommunityBodySchema } from "@aresocial/shared/validations/api";
 import { apiFail, apiOk, type ApiResult } from "@/lib/api/respond";
+import { asMessage, findModeratedCommunity } from "@/lib/api/moderation";
 import { withApi } from "@/lib/api/with-api";
+import { deleteCommunity } from "@/lib/services/moderation";
 import { getCommunityOverview } from "@/lib/services/communities";
 import { getUpcomingEvents } from "@/lib/services/events";
 
@@ -13,5 +15,19 @@ export const GET = withApi(
     if (!overview) return apiFail("NOT_FOUND", "This community doesn't exist.");
     const events = await getUpcomingEvents(overview.community.id, viewerId);
     return apiOk({ ...overview, events });
+  }
+);
+
+/**
+ * Deletes the community with all its posts, comments and events (#271). The
+ * owner only, with the name typed again as `confirmName`, like the web.
+ */
+export const DELETE = withApi(
+  { auth: "required", params: CommunityParamsSchema, body: DeleteCommunityBodySchema },
+  async ({ viewerId, params, body }): Promise<ApiResult<MessageResponse>> => {
+    const community = await findModeratedCommunity(params.name);
+    if ("ok" in community) return community;
+    if (body.confirmName.trim() !== community.name) return apiFail("INVALID", `Type ${community.name} to confirm.`);
+    return asMessage(await deleteCommunity(viewerId, community.id));
   }
 );

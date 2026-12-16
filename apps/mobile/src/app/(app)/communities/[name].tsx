@@ -15,6 +15,7 @@ import {
   MessageCircle,
   Plus,
   ScrollText,
+  Settings,
   Search,
   Shield,
   ShieldAlert,
@@ -182,6 +183,16 @@ function CommunityHeader({ data }: { data: CommunityResponse }) {
       {community.description && <Text className="mt-3 font-body text-[15px] leading-6 text-fg-muted">{community.description}</Text>}
       <View className="mt-4 flex-row flex-wrap gap-2">
         <MembershipButton data={data} isOwner={isOwner} />
+        {data.viewer.canManageSettings && (
+          <Button
+            variant="outline"
+            icon={Settings}
+            onPress={() => router.push({ pathname: "/community-settings/[name]", params: { name: community.name } })}
+            accessibilityLabel={`Settings for c/${community.name}`}
+          >
+            Settings
+          </Button>
+        )}
         {data.viewer.hasModerationAccess && <ModToolsButton name={community.name} />}
       </View>
     </View>
