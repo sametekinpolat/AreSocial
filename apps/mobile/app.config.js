@@ -26,11 +26,39 @@ const version = JSON.parse(readFileSync(path.join(__dirname, "../../package.json
 const build = Number(git("rev-list --count HEAD", "1"));
 const commit = git("rev-parse --short=7 HEAD", "local");
 
+/**
+ * App Links (#272): the site's https links open in the app. The host is the
+ * API's (the web app serves both), so only builds with an https
+ * EXPO_PUBLIC_API_URL claim it; local builds keep the aresocial:// scheme.
+ * The paths match APP_LINK_PATHS in apps/web/src/lib/app-links.ts.
+ */
+function appLinkHost() {
+  const match = /^https:\/\/([^/:?#]+)/i.exec(process.env.EXPO_PUBLIC_API_URL ?? "");
+  return match ? match[1].toLowerCase() : null;
+}
+
+const LINK_PREFIXES = ["/communities", "/posts/", "/u/", "/search", "/notifications", "/saved", "/profile", "/settings"];
+
+/** @param {string} host */
+function androidIntentFilters(host) {
+  return [
+    {
+      action: "VIEW",
+      autoVerify: true,
+      category: ["BROWSABLE", "DEFAULT"],
+      data: [{ scheme: "https", host, path: "/" }, ...LINK_PREFIXES.map((pathPrefix) => ({ scheme: "https", host, pathPrefix }))],
+    },
+  ];
+}
+
 /** @param {import("expo/config").ConfigContext} context @returns {import("expo/config").ExpoConfig} */
-module.exports = ({ config }) => ({
-  .../** @type {import("expo/config").ExpoConfig} */ (config),
-  version,
-  android: { ...config.android, versionCode: build },
-  ios: { ...config.ios, buildNumber: String(build) },
-  extra: { ...config.extra, build: { version, build, commit } },
-});
+module.exports = ({ config }) => {
+  const host = appLinkHost();
+  return {
+    .../** @type {import("expo/config").ExpoConfig} */ (config),
+    version,
+    android: { ...config.android, versionCode: build, ...(host && { intentFilters: androidIntentFilters(host) }) },
+    ios: { ...config.ios, buildNumber: String(build), ...(host && { associatedDomains: [`applinks:${host}`] }) },
+    extra: { ...config.extra, build: { version, build, commit } },
+  };
+};

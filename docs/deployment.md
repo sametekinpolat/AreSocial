@@ -395,6 +395,28 @@ Plug the phone in over USB and double-click
   `expo run:android`; it signs you out of the app.
 - `install-apk.bat --file <path>`: install a specific APK.
 
+### Open links in the app (#272)
+
+Links to the site (shared posts, profiles, emails) open in the app when
+it's installed. Android checks that the site allows it:
+
+1. Print the upload key's fingerprint:
+
+   ```powershell
+   keytool -list -v -keystore $HOME\.android\aresocial-upload.jks -alias aresocial
+   ```
+
+2. Set `ANDROID_CERT_SHA256` in the server's `.env` to the `SHA256:` value
+   (several keys: comma-separated), then redeploy. The site now serves
+   `/.well-known/assetlinks.json`; without it links open in the browser.
+3. Build the APK: builds whose `EXPO_PUBLIC_API_URL` is `https://` claim
+   that host. Check on the phone with
+   `adb shell pm get-app-links com.aresocial.app` (the host should say
+   `verified`).
+
+A dev build signed with another key won't verify; `aresocial://` links
+still work for testing. iOS: set `IOS_APP_IDS` once there is an iOS build.
+
 ### Share
 
 Put the APK in a private Drive/OneDrive folder shared only with the testers'
