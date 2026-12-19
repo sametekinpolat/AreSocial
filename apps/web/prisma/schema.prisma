@@ -1091,7 +1091,8 @@ model MobileSession {
   revokedAt                DateTime?
   revokedReason            SessionEnd?
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  pushToken PushToken?
 
   @@index([userId, revokedAt])
   @@index([revokedAt])
@@ -1273,4 +1274,22 @@ model LegalHold {
   releasedById String?       @db.Uuid
 
   @@index([targetId, releasedAt])
+}
+
+/// The Expo push token of one signed-in phone (#273). Tied to its mobile
+/// session: ending the session deletes the token (trigger in the
+/// push_tokens migration), so a signed-out or revoked device gets no pushes.
+model PushToken {
+  id              String             @id @default(uuid()) @db.Uuid
+  mobileSessionId String             @unique @db.Uuid
+  /// "ExponentPushToken[...]". One row per token: a phone that signs in again moves it.
+  token           String             @unique
+  /// Notification types this phone doesn't want pushed (Settings → Notifications).
+  mutedTypes      NotificationType[] @default([])
+  /// Notifications created after this were not pushed yet; moved on by every push run.
+  lastPushedAt    DateTime           @default(now())
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+
+  mobileSession MobileSession @relation(fields: [mobileSessionId], references: [id], onDelete: Cascade)
 }
