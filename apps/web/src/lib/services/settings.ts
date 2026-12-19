@@ -366,9 +366,12 @@ export async function useUniversityAsContact(userId: string): Promise<ServiceRes
 export async function changePassword(
   userId: string,
   input: { currentPassword: unknown; password: unknown; confirm: unknown },
-  /** The browser making the change stays signed in (#266). */
-  keepWebSessionId: string | null = null
-): Promise<ServiceResult<{ sessionProof: string }>> {
+  /**
+   * The browser or phone making the change stays signed in (#266, #269).
+   * Every other web and mobile session ends.
+   */
+  keep: { webSessionId?: string | null; mobileSessionId?: string | null } = {}
+): Promise<ServiceResult<{ sessionProof: string; sessionVersion: number }>> {
   const parsed = ChangePasswordSchema.safeParse(input);
   if (!parsed.success) return invalid(parsed.error, "Check your passwords.");
 
@@ -393,16 +396,23 @@ export async function changePassword(
     const passwordHash = await bcrypt.hash(parsed.data.password, BCRYPT_ROUNDS);
     // Signs out every other session; the caller passes the proof to
     // update() so the session that made the change stays signed in.
-    // Every other web and mobile session ends at once (#160, #266).
-    const [{ sessionVersion }] = await prisma.$transaction([
-      prisma.user.update({
+    // Every other web and mobile session ends at once (#160, #266). A
+    // phone that made the change moves to the new version, so its refresh
+    // token keeps working (#269).
+    const keepMobile = keep.mobileSessionId ?? null;
+    const sessionVersion = await prisma.$transaction(async (tx) => {
+      const { sessionVersion } = await tx.user.update({
         where: { id: userId },
         data: { passwordHash, ...RAISE_SESSION_VERSION },
         select: { sessionVersion: true },
-      }),
-      prisma.mobileSession.updateMany(endSessionsArgs(userId, "PASSWORD_CHANGED")),
-      prisma.webSession.updateMany(endSessionsArgs(userId, "PASSWORD_CHANGED", keepWebSessionId)),
-    ]);
-    return ok("Password changed", { sessionProof: issueSessionProof(userId, sessionVersion) });
+      });
+      await tx.mobileSession.updateMany(endSessionsArgs(userId, "PASSWORD_CHANGED", keepMobile));
+      await tx.webSession.updateMany(endSessionsArgs(userId, "PASSWORD_CHANGED", keep.webSessionId ?? null));
+      if (keepMobile) {
+        await tx.mobileSession.updateMany({ where: { id: keepMobile, userId, revokedAt: null }, data: { sessionVersion } });
+      }
+      return sessionVersion;
+    });
+    return ok("Password changed", { sessionProof: issueSessionProof(userId, sessionVersion), sessionVersion });
   });
 }

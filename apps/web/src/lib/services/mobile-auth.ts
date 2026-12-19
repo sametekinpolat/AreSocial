@@ -325,10 +325,14 @@ export async function authenticateBearer(
       },
     });
     if (!session || session.revokedAt || session.userId !== claims.userId) return apiFail("UNAUTHORIZED", SIGNED_OUT);
-    if (session.sessionVersion !== session.user.sessionVersion || claims.sessionVersion !== session.sessionVersion) {
+    if (session.sessionVersion !== session.user.sessionVersion) {
       await endSession(claims.sessionId, session.userId, "PASSWORD_CHANGED");
       return apiFail("UNAUTHORIZED", SIGNED_OUT);
     }
+    // A token from before this phone changed the password (#269): the
+    // session itself moved on, so only the token is stale. The app
+    // refreshes on a 401 and carries on.
+    if (claims.sessionVersion !== session.sessionVersion) return apiFail("UNAUTHORIZED", "Your session has expired.");
 
     // An account waiting for deletion can only cancel it or sign out (#144).
     if (session.user.deletionScheduledAt && !options.allowPendingDeletion) {
