@@ -36,6 +36,8 @@ jest.mock("@/lib/api", () => ({
         get: jest.fn(),
         setImages: jest.fn(),
         setTheme: jest.fn(),
+        changePassword: jest.fn(),
+        addPassword: jest.fn(),
         dataExport: { get: jest.fn(), request: jest.fn(), download: jest.fn() },
         staff: { get: jest.fn(), verify: jest.fn(), cancel: jest.fn(), changeTitle: jest.fn() },
       },
@@ -44,6 +46,9 @@ jest.mock("@/lib/api", () => ({
   },
 }));
 jest.mock("@/providers/session", () => ({ useSession: jest.fn() }));
+jest.mock("@/hooks/use-password-strength", () => ({
+  usePasswordStrength: (password: string) => ({ strength: null, tooShort: password.length < 12, acceptable: password.length >= 12 }),
+}));
 
 const reload = jest.fn(async () => {});
 const signIn = (signedIn = true) =>
@@ -259,6 +264,53 @@ describe("settings: account (#269)", () => {
     await fireEvent.press(await screen.findByRole("button", { name: "Professor" }));
     await fireEvent.press(screen.getByRole("button", { name: "Save title" }));
     await waitFor(() => expect(api.me.settings.staff.changeTitle).toHaveBeenCalledWith("b-prof"));
+  });
+});
+
+describe("settings: password (#269)", () => {
+  const STRONG = "a-Much-Stronger-passphrase-42";
+
+  it("changes the password here, shows the server's errors, and keeps this phone signed in", async () => {
+    jest
+      .mocked(api.me.settings.changePassword)
+      .mockRejectedValueOnce(new ApiRequestError("INVALID", "Your current password is incorrect.", 400))
+      .mockResolvedValueOnce({ message: "Password changed. Other devices were signed out." });
+    await open("account");
+    expect(await screen.findByText(/this phone stays signed in/)).toBeOnTheScreen();
+    const save = () => screen.getByRole("button", { name: "Change password" });
+    await fireEvent.changeText(screen.getByLabelText("Current password"), "old-password");
+    await fireEvent.changeText(screen.getByLabelText("New password"), STRONG);
+    await fireEvent.changeText(screen.getByLabelText("Confirm new password"), "different");
+    expect(screen.getByText("Passwords don't match yet.")).toBeOnTheScreen();
+    expect(save()).toBeDisabled();
+
+    await fireEvent.changeText(screen.getByLabelText("Confirm new password"), STRONG);
+    await waitFor(() => expect(save()).toBeEnabled());
+    await fireEvent.press(save());
+    expect(await screen.findByText("Your current password is incorrect.")).toBeOnTheScreen();
+
+    await fireEvent.press(save());
+    await waitFor(() =>
+      expect(api.me.settings.changePassword).toHaveBeenLastCalledWith({ currentPassword: "old-password", password: STRONG, confirm: STRONG })
+    );
+    expect(await screen.findByText("Password changed. Other devices were signed out.")).toBeOnTheScreen();
+    expect(screen.getByLabelText("Current password")).toHaveDisplayValue("");
+    expect(api.me.sessions.list).toHaveBeenCalledTimes(2);
+  });
+
+  it("sets a first password on an account without one", async () => {
+    jest.mocked(api.me.settings.get).mockResolvedValue(settings({ hasPassword: false }));
+    jest.mocked(api.me.settings.addPassword).mockResolvedValue({ message: "Password set." });
+    await open("account");
+    expect(await screen.findByText("Set a password")).toBeOnTheScreen();
+    expect(screen.queryByLabelText("Current password")).toBeNull();
+    await fireEvent.changeText(screen.getByLabelText("Password"), STRONG);
+    await fireEvent.changeText(screen.getByLabelText("Confirm password"), STRONG);
+    const save = screen.getByRole("button", { name: "Set password" });
+    await waitFor(() => expect(save).toBeEnabled());
+    await fireEvent.press(save);
+    await waitFor(() => expect(api.me.settings.addPassword).toHaveBeenCalledWith({ password: STRONG, confirm: STRONG }));
+    expect(await screen.findByText("Password set.")).toBeOnTheScreen();
   });
 });
 

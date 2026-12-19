@@ -215,7 +215,7 @@ describe("ending every session", () => {
     await phoneSignIn(user);
 
     const { sessionProof } = expectOk(
-      await changePassword(user.id, { currentPassword: PASSWORD, password: STRONG, confirm: STRONG }, here.sid!)
+      await changePassword(user.id, { currentPassword: PASSWORD, password: STRONG, confirm: STRONG }, { webSessionId: here.sid! })
     );
     expect(await visit(there)).toBeNull();
     expect((await webRow(there.sid!)).revokedReason).toBe("PASSWORD_CHANGED");

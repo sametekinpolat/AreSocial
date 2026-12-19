@@ -1,7 +1,7 @@
 /**
- * Builds a signed staging APK on this machine (#249): `build-apk.bat`, or
- * `node scripts/build-apk.mjs` from apps/mobile. Writes
- * dist/aresocial-<version>-<build>.apk.
+ * Builds a signed staging APK on this machine (#249): `build-apk.bat`,
+ * `pnpm apk:build`, or `node scripts/build-apk.mjs` from the repository root.
+ * Writes apps/mobile/dist/aresocial-<version>-<build>.apk.
  *
  * It refuses to build from anything but a clean, up-to-date main, so the
  * build number on the phone matches the one the staging server shows.
@@ -13,9 +13,11 @@ import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readF
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { androidSdkDir } from "./lib/android.mjs";
+import { readEnvFile } from "./lib/env.mjs";
 
-const mobileDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const repoDir = path.resolve(mobileDir, "../..");
+const repoDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const mobileDir = path.join(repoDir, "apps", "mobile");
 const windows = process.platform === "win32";
 const skipGitChecks = process.argv.includes("--skip-git-checks");
 
@@ -32,16 +34,6 @@ function run(command, args, cwd, env = process.env) {
   console.log(`\n> ${command} ${args.join(" ")}`);
   const result = spawnSync(command, args, { cwd, env, stdio: "inherit", shell: windows });
   if (result.status !== 0) fail(`${command} failed (exit code ${result.status}).`);
-}
-
-/** KEY=value lines; # comments and blank lines ignored. */
-function readEnvFile(file) {
-  const env = {};
-  for (const line of readFileSync(file, "utf8").split(/\r?\n/)) {
-    const match = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$/);
-    if (match) env[match[1]] = match[2];
-  }
-  return env;
 }
 
 /** Gradle properties from ~/.gradle/gradle.properties (or GRADLE_USER_HOME). */
@@ -95,8 +87,7 @@ run("npx", ["expo", "prebuild", "--platform", "android", "--clean", "--no-instal
 // Android SDK's default CMake (3.22) ships a Ninja that loops on paths that
 // long on Windows ("build.ninja still dirty"). Use the newest CMake
 // installed through the SDK Manager instead (3.30 or newer handles them).
-const sdkDir =
-  process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT || path.join(process.env.LOCALAPPDATA || homedir(), "Android", "Sdk");
+const sdkDir = androidSdkDir();
 const cmakeVersions = existsSync(path.join(sdkDir, "cmake"))
   ? readdirSync(path.join(sdkDir, "cmake"))
       .filter((v) => /^\d+\.\d+\.\d+$/.test(v))

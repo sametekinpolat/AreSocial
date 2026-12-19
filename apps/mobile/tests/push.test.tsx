@@ -113,8 +113,9 @@ describe("Settings → Push notifications (#273)", () => {
     await renderWith(<PushCard />);
     await fireEvent(await screen.findByLabelText("Push notifications on this phone"), "valueChange", false);
     await waitFor(() => expect(api.me.push.unregister).toHaveBeenCalled());
-    expect(store.get(PUSH_OFF_KEY)).toBe("1");
-    expect(screen.queryByLabelText("Push replies")).toBeNull();
+    // The off flag and the hidden type switches land after unregister resolves.
+    await waitFor(() => expect(store.get(PUSH_OFF_KEY)).toBe("1"));
+    await waitFor(() => expect(screen.queryByLabelText("Push replies")).toBeNull());
   });
 
   it("points to the phone's settings when notifications are blocked", async () => {

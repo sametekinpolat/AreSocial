@@ -108,7 +108,7 @@ export async function changePasswordAction(formData: FormData): Promise<ActionSt
       password: formData.get("password"),
       confirm: formData.get("confirm"),
     },
-    session.user.sessionId ?? null
+    { webSessionId: session.user.sessionId ?? null }
   );
   if (result.ok) {
     // The change signed every session out. Move this one's token to the new

@@ -53,6 +53,7 @@ import type {
   SearchSuggestionsResponse,
   ModerationPanelResponse,
   HiddenPhotosResponse,
+  PasswordChangedResponse,
 } from "../api";
 import type { DeletionRequestInput } from "../validations/account-deletion";
 import type { ReportInput } from "../validations/report";
@@ -365,6 +366,21 @@ export function createApiClient(options: ApiClientOptions) {
         /** Emails a confirmation link to the new address; nothing changes until it's opened. */
         requestEmailChange: (email: string) => post<MessageResponse>("/me/email", { email }, "required"),
         cancelEmailChange: () => request<MessageResponse>("/me/email", { method: "DELETE", auth: "required" }),
+        /**
+         * Changes the password (#269). Every other session ends; this one
+         * stays signed in with the new access token stored here.
+         */
+        async changePassword(input: { currentPassword: string; password: string; confirm: string }) {
+          const data = await request<PasswordChangedResponse>("/me/password", { method: "PUT", body: input, auth: "required" });
+          const current = await options.tokens.get();
+          if (current) {
+            await options.tokens.set({ ...current, accessToken: data.accessToken, accessTokenExpiresAt: data.accessTokenExpiresAt });
+          }
+          return { message: data.message };
+        },
+        /** Adds a password to an account that signs in only with a linked provider; no session ends. */
+        addPassword: (input: { password: string; confirm: string }) =>
+          post<MessageResponse>("/me/password/add", input, "required"),
         setTheme: (theme: "light" | "dark" | "system") =>
           request<MessageResponse>("/me/preferences", { method: "PUT", body: { theme }, auth: "required" }),
         dataExport: {
