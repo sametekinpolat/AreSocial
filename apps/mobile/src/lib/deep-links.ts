@@ -7,6 +7,9 @@
  * Tokens in links (email links) are never logged or stored here.
  */
 
+/** Email links with a token that the app opens itself. */
+const EMAIL_LINK_SCREENS = new Set(["verify", "reset-password", "confirm-email", "verify-staff"]);
+
 const SETTINGS_SECTIONS = new Set(["profile", "preferences", "account", "privacy"]);
 
 const seg = (value: string) => encodeURIComponent(decodeURIComponent(value));
@@ -45,6 +48,11 @@ export function appPathForWebPath(pathname: string, search = ""): string | null 
       return null;
     }
     if (parts.length === 1 && (first === "login" || first === "register" || first === "forgot-password")) return `/${first}`;
+    // Email links (#272): their own screens, which act only on a button press.
+    if (parts.length === 1 && EMAIL_LINK_SCREENS.has(first)) {
+      const token = query.get("token");
+      return token ? `/${first}?token=${encodeURIComponent(token)}` : `/${first}`;
+    }
   } catch {
     // A malformed %-escape: let the website handle it.
     return null;

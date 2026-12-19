@@ -62,6 +62,11 @@ export const APP_LINK_PATHS = [
   "/profile",
   "/settings",
   "/settings/*",
+  // Email links (#272): the app asks for a button press before using them.
+  "/verify",
+  "/reset-password",
+  "/confirm-email",
+  "/verify-staff",
 ] as const;
 
 /** `/.well-known/apple-app-site-association`, or null when no app id is set. */

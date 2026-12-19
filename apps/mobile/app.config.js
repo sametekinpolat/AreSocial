@@ -38,6 +38,8 @@ function appLinkHost() {
 }
 
 const LINK_PREFIXES = ["/communities", "/posts/", "/u/", "/search", "/notifications", "/saved", "/profile", "/settings"];
+/** Email links the app opens itself, matched exactly (`/verify` must not catch `/verify-email`). */
+const LINK_PATHS = ["/", "/verify", "/reset-password", "/confirm-email", "/verify-staff"];
 
 /** @param {string} host */
 function androidIntentFilters(host) {
@@ -46,7 +48,10 @@ function androidIntentFilters(host) {
       action: "VIEW",
       autoVerify: true,
       category: ["BROWSABLE", "DEFAULT"],
-      data: [{ scheme: "https", host, path: "/" }, ...LINK_PREFIXES.map((pathPrefix) => ({ scheme: "https", host, pathPrefix }))],
+      data: [
+        ...LINK_PATHS.map((path) => ({ scheme: "https", host, path })),
+        ...LINK_PREFIXES.map((pathPrefix) => ({ scheme: "https", host, pathPrefix })),
+      ],
     },
   ];
 }
