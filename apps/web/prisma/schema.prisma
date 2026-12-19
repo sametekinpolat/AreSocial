@@ -638,6 +638,8 @@ model PostVote {
   userId    String @db.Uuid
   postId    String @db.Uuid
   voteValue Int
+  /// When the vote was cast or last changed (#318); null for votes from before that was kept.
+  votedAt   DateTime? @default(now())
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
   post Post @relation(fields: [postId], references: [id], onDelete: Cascade)
@@ -651,6 +653,8 @@ model CommentVote {
   userId    String @db.Uuid
   commentId String @db.Uuid
   voteValue Int
+  /// When the vote was cast or last changed (#318); null for votes from before that was kept.
+  votedAt   DateTime? @default(now())
 
   user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
   comment Comment @relation(fields: [commentId], references: [id], onDelete: Cascade)

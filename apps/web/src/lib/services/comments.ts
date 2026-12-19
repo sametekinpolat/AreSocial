@@ -507,7 +507,7 @@ export async function setCommentVote(
 
       if (change) {
         if (change.kind === "create") await tx.commentVote.create({ data: { userId, commentId, voteValue: value } });
-        else if (change.kind === "update") await tx.commentVote.update({ where: key, data: { voteValue: value } });
+        else if (change.kind === "update") await tx.commentVote.update({ where: key, data: { voteValue: value, votedAt: new Date() } });
         else await tx.commentVote.delete({ where: key });
         // Self-votes never affect karma (AC #58).
         if (comment.userId !== userId) {
