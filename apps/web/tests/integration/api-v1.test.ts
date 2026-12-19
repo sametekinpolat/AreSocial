@@ -16,7 +16,7 @@ import { POST as logoutRoute } from "@/app/api/v1/auth/logout/route";
 import type { ApiError, CommunityResponse, MeResponse, MobileLoginResponse, Page } from "@aresocial/shared/api";
 import type { FeedPostData } from "@aresocial/shared/posts";
 import { expectOk, join, makeCommunity, makeModerator } from "./factories";
-import { PASSWORD, ctx, errorCode, freshIp, json, makeAppUser, redisAvailable, request, tokenFor, type Call } from "./api-helpers";
+import { PASSWORD, ctx, errorCode, json, limitTestIp, makeAppUser, redisAvailable, request, tokenFor, type Call } from "./api-helpers";
 
 /**
  * The HTTP API (#161): the withApi wrapper, cursor pagination and the first
@@ -385,7 +385,7 @@ if (!hasRedis && process.env.REQUIRE_REDIS) throw new Error("REQUIRE_REDIS is se
 
 describe.skipIf(!hasRedis)("general API rate limit (Redis)", () => {
   it("allows 300 requests a minute per IP for guests, then answers 429", async () => {
-    const ip = freshIp();
+    const ip = limitTestIp();
     await apiRateLimit.penalty(`ip:${ip}`, 299);
     await json(await feedPage(undefined, { ip }), 200);
     expect(await errorCode(await feedPage(undefined, { ip }), 429)).toBe("RATE_LIMITED");

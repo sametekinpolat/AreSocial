@@ -9,17 +9,17 @@ import { ThemeProvider, useTheme } from "@/theme/theme-provider";
 
 jest.mock("expo-device", () => ({ deviceName: "Test phone", modelName: null }));
 jest.mock("@/lib/api", () => {
-  const listeners = new Set<() => void>();
+  const listeners = new Set<(mockMessage: string) => void>();
   return {
     api: { me: { get: jest.fn() }, auth: { login: jest.fn(), logout: jest.fn() } },
-    onSignedOut: (listener: () => void) => {
+    onSignedOut: (listener: (mockMessage: string) => void) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    __signOut: () => listeners.forEach((l) => l()),
+    __signOut: (mockMessage: string) => listeners.forEach((l) => l(mockMessage)),
   };
 });
-const { __signOut } = jest.requireMock("@/lib/api") as { __signOut: () => void };
+const { __signOut } = jest.requireMock("@/lib/api") as { __signOut: (message: string) => void };
 void onSignedOut;
 
 const me = {
@@ -107,8 +107,10 @@ describe("SessionProvider", () => {
     jest.mocked(api.me.get).mockResolvedValue(me as never);
     await mount();
     await waitFor(() => expect(status()).toHaveTextContent("signed-in|"));
-    await act(async () => __signOut());
-    expect(status()).toHaveTextContent("signed-out|You've been signed out. Please sign in again.");
+    await act(async () => __signOut("You've been signed out because your password was changed. Log in again to continue."));
+    expect(status()).toHaveTextContent(
+      "signed-out|You've been signed out because your password was changed. Log in again to continue."
+    );
   });
 
   it("signs out locally even when the logout call fails offline", async () => {

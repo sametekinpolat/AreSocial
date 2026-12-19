@@ -99,6 +99,19 @@ describe("createApiClient", () => {
     await expect(api.me.get()).rejects.toMatchObject({ code: "UNAUTHORIZED", status: 401 });
     expect(store.value).toBeNull();
     expect(onSignedOut).toHaveBeenCalledOnce();
+    expect(onSignedOut).toHaveBeenCalledWith("UNAUTHORIZED");
+  });
+
+  it("passes on why the server ended the session (#303)", async () => {
+    const store = memoryStore(tokens(1));
+    const why = "You've been signed out because your password was changed. Log in again to continue.";
+    const { fetch } = server({
+      "POST /auth/refresh": () => ({ status: 401, body: { error: { code: "UNAUTHORIZED", message: why } } }),
+      "GET /me": () => error(401, "UNAUTHORIZED"),
+    });
+    const { api, onSignedOut } = client(store, fetch);
+    await expect(api.me.get()).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    expect(onSignedOut).toHaveBeenCalledWith(why);
   });
 
   it("keeps the session when the network fails", async () => {

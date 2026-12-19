@@ -1,4 +1,4 @@
-import type { DeviceSession, SessionKind } from "@aresocial/shared/sessions";
+import type { DeviceSession, SessionKind, SignedOutReason } from "@aresocial/shared/sessions";
 import type { SessionEnd } from "@/generated/prisma/enums";
 import { lookupIp } from "@/lib/geoip";
 import { prisma } from "@/lib/prisma";
@@ -85,6 +85,13 @@ export async function endWebSession(sid: unknown, reason: SessionEnd): Promise<v
   await prisma.webSession.updateMany({ where: { id: sid, revokedAt: null }, data: { revokedAt: new Date(), revokedReason: reason } });
 }
 
+/** Why a browser's session ended, for the "signed out" message (#303). Null when unknown or not this user's. */
+export async function webSessionEndReason(sid: unknown, userId: string): Promise<SignedOutReason | null> {
+  if (!isUuid(sid)) return null;
+  const row = await prisma.webSession.findUnique({ where: { id: sid }, select: { userId: true, revokedReason: true } });
+  return row && row.userId === userId ? signedOutReason(row.revokedReason) : null;
+}
+
 /* ── Both kinds ──────────────────────────────────────────────────────────── */
 
 /**
@@ -97,6 +104,20 @@ export function endSessionsArgs(userId: string, reason: SessionEnd, exceptId?: s
     where: { userId, revokedAt: null, ...(exceptId ? { id: { not: exceptId } } : {}) },
     data: { revokedAt: new Date(), revokedReason: reason },
   };
+}
+
+/** What the client is told about an ended session (#303): the reason, never where or by whom. */
+export function signedOutReason(end: SessionEnd | null | undefined): SignedOutReason | null {
+  switch (end) {
+    case "PASSWORD_CHANGED":
+      return "password_changed";
+    case "REVOKED":
+    case "LOGOUT_ALL":
+    case "NOT_ME":
+      return "signed_out_elsewhere";
+    default:
+      return null;
+  }
 }
 
 /** The session making a request: "This device", and the one "Sign out all" keeps. */
