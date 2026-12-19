@@ -4,15 +4,21 @@ import { Link, router } from "expo-router";
 import { ArrowRight } from "lucide-react-native";
 import { AUTH_LIMITS } from "@aresocial/shared/validations/auth";
 import { PasswordInput, PasswordStrengthMeter } from "@/components/auth/password-input";
+import { UniversityEmailField, emailBlocked, emailFieldState } from "@/components/auth/university-email-field";
 import { UsernameField } from "@/components/auth/username-field";
 import { AuthHeader } from "@/components/layout/auth-header";
-import { Button, Field, InlineAlert, Input, Screen, Text } from "@/components/ui";
+import { Button, Field, InlineAlert, Screen, Text } from "@/components/ui";
+import { useAppConfig } from "@/hooks/use-app-config";
 import { usePasswordStrength } from "@/hooks/use-password-strength";
 import { usernameBlocked, useUsernameAvailability } from "@/hooks/use-username-availability";
 import { api } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
 
-/** Create an account: username, email, password. Then verify the email and log in. */
+/**
+ * Create an account: username, university email, password (#274). Then
+ * verify the email and log in. The email is checked as it's typed; the
+ * server repeats every check, and only it knows who is invited.
+ */
 export default function Register() {
   const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
@@ -20,10 +26,12 @@ export default function Register() {
   const [confirm, setConfirm] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const config = useAppConfig();
+  const emailState = emailFieldState(email, config);
   const availability = useUsernameAvailability(username);
   const strength = usePasswordStrength(password, { userInputs: [username, email] });
   const mismatch = confirm.length > 0 && confirm !== password;
-  const canSubmit = !usernameBlocked(availability) && !!email.trim() && strength.acceptable && confirm === password && !pending;
+  const canSubmit = !usernameBlocked(availability) && !emailBlocked(emailState) && strength.acceptable && confirm === password && !pending;
 
   async function submit() {
     if (!canSubmit) return;
@@ -41,24 +49,11 @@ export default function Register() {
 
   return (
     <Screen>
-      <AuthHeader title="Join AreSocial" description="Pick a name, confirm your email, and you're in." />
+      <AuthHeader title="Join AreSocial" description="Sign up with your university email, confirm it, and you're in." />
       {error && <InlineAlert tone="danger">{error}</InlineAlert>}
       <View className="gap-4">
         <UsernameField value={username} onChange={setUsername} status={availability} disabled={pending} />
-        <Field label="Email" nativeID="email-label" hint="We'll send a link to confirm it's you.">
-          <Input
-            accessibilityLabelledBy="email-label"
-            value={email}
-            onChangeText={setEmail}
-            placeholder="you@example.com"
-            keyboardType="email-address"
-            autoCapitalize="none"
-            autoCorrect={false}
-            autoComplete="email"
-            textContentType="emailAddress"
-            editable={!pending}
-          />
-        </Field>
+        <UniversityEmailField value={email} onChange={setEmail} state={emailState} config={config} disabled={pending} />
         <Field label="Password" nativeID="password-label">
           <PasswordInput
             accessibilityLabelledBy="password-label"
