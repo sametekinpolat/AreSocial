@@ -14,6 +14,8 @@ export type NavItem = {
   label: string;
   /** Shorter label for the bottom bar. */
   short: string;
+  /** Hidden from guests (#305): no Notifications or Profile entry for them. */
+  membersOnly?: boolean;
 };
 
 export const NAV_ITEMS: readonly NavItem[] = [
@@ -24,9 +26,15 @@ export const NAV_ITEMS: readonly NavItem[] = [
     label: "Communities",
     short: "Communities",
   },
-  { tab: "notifications", icon: Bell, label: "Notifications", short: "Alerts" },
-  { tab: "profile", icon: User, label: "Profile", short: "Profile" },
+  { tab: "notifications", icon: Bell, label: "Notifications", short: "Alerts", membersOnly: true },
+  { tab: "profile", icon: User, label: "Profile", short: "Profile", membersOnly: true },
 ];
+
+/** The destinations this person can see: guests get Home and Communities. */
+export function useNavItems(): readonly NavItem[] {
+  const { status } = useSession();
+  return status === "signed-in" ? NAV_ITEMS : NAV_ITEMS.filter((item) => !item.membersOnly);
+}
 
 export const TAB_HREF = {
   index: "/",

@@ -5,10 +5,11 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { signOut, useSession } from "next-auth/react";
 import { LegalLinks } from "@/components/legal/legal-links";
+import type { BadgeDisplay } from "@aresocial/shared/badges";
+import { AccountDrawer } from "@/components/account-drawer";
+import { buildNavItems, type NavItem } from "@/lib/nav-items";
 import {
   Bell,
-  Compass,
-  Home,
   LogIn,
   LogOut,
   Settings,
@@ -16,7 +17,6 @@ import {
   Plus,
   Bookmark,
   User,
-  type LucideIcon,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { loginHref } from "@/lib/auth-redirect";
@@ -55,14 +55,6 @@ import {
  * Mobile: the sidebar opens as a sheet from ☰, plus a bottom tab bar.
  */
 
-type NavItem = {
-  href: string;
-  icon: LucideIcon;
-  label: string;
-  match: (pathname: string) => boolean;
-  badge?: number;
-};
-
 /**
  * Global "create post" link. If the current page has its own composer (home,
  * a community page) it opens that one, so posts land in the community you're
@@ -87,32 +79,6 @@ function CreatePostLink({
       }}
     />
   );
-}
-
-function buildNavItems(unread: number, username?: string | null): NavItem[] {
-  return [
-    { href: "/", icon: Home, label: "Home", match: (p) => p === "/" },
-    {
-      href: "/communities",
-      icon: Compass,
-      label: "Communities",
-      match: (p) => p === "/communities",
-    },
-    {
-      // Guests go to log in and come back here afterwards (#148).
-      href: username ? "/notifications" : loginHref("/notifications"),
-      icon: Bell,
-      label: "Notifications",
-      match: (p) => p.startsWith("/notifications"),
-      badge: unread,
-    },
-    {
-      href: username ? `/u/${username}` : loginHref("/profile"),
-      icon: User,
-      label: "Profile",
-      match: (p) => !!username && p.startsWith(`/u/${username}`),
-    },
-  ];
 }
 
 function Badge({ count, className }: { count: number; className?: string }) {
@@ -283,40 +249,68 @@ function useHideOnScroll() {
 }
 
 /* ── Mobile bottom tab bar ─────────────────────────────────────────────── */
-function MobileTabBar({ items }: { items: NavItem[] }) {
+/**
+ * Home, Communities, create, then Alerts and your avatar, which opens the
+ * account drawer (#305). Guests get Home, Communities, create and "Log in",
+ * which brings them back here afterwards. The same bar as the app's.
+ */
+function MobileTabBar({ items, accountBadge }: { items: NavItem[]; accountBadge?: BadgeDisplay | null }) {
   const pathname = usePathname();
+  const { data: session } = useSession();
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [left, right] = [items.slice(0, 2), items.slice(2)];
+  const tabClass = "group flex flex-1 flex-col items-center justify-center gap-1 pt-1 outline-none";
+  const pillClass = (active: boolean) =>
+    cn(
+      "relative flex h-8 w-14 items-center justify-center rounded-full transition-all duration-300 ease-pop group-focus-visible:ring-[3px] group-focus-visible:ring-ring",
+      active ? "bg-tint-soft" : "group-active:scale-90"
+    );
+  const labelClass = (active: boolean) =>
+    cn("text-[11px] font-semibold leading-none", active ? "text-fg" : "text-fg-muted");
 
-  const renderItem = ({ href, icon: Icon, label, match, badge }: NavItem) => {
+  const renderItem = (item: NavItem) => {
+    const { href, icon: Icon, label, match, badge, account } = item;
     const active = match(pathname);
+    if (account) {
+      const name = session?.user?.username || session?.user?.name || "you";
+      return (
+        <button
+          key={label}
+          type="button"
+          onClick={() => setDrawerOpen(true)}
+          aria-label="Your account"
+          aria-haspopup="dialog"
+          aria-expanded={drawerOpen}
+          className={tabClass}
+        >
+          <span className={pillClass(active)}>
+            <Avatar
+              name={name}
+              src={session?.user?.image}
+              size="xs"
+              className={cn("ring-2", active ? "ring-tint" : "ring-transparent")}
+            />
+          </span>
+          <span className={labelClass(active)}>{label}</span>
+        </button>
+      );
+    }
     const short = label === "Notifications" ? "Alerts" : label;
     return (
-      <Link
-        key={label}
-        href={href}
-        aria-current={active ? "page" : undefined}
-        aria-label={label}
-        className="group flex flex-1 flex-col items-center justify-center gap-1 pt-1"
-      >
-        <span
-          className={cn(
-            "relative flex h-8 w-14 items-center justify-center rounded-full transition-all duration-300 ease-pop",
-            active ? "bg-tint-soft" : "group-active:scale-90"
-          )}
-        >
+      <Link key={label} href={href} aria-current={active ? "page" : undefined} aria-label={label} className={tabClass}>
+        <span className={pillClass(active)}>
           <Icon
             className={cn("size-[22px] transition-colors", active ? "text-tint-text" : "text-fg-muted")}
             strokeWidth={active ? 2.4 : 2}
           />
           {badge ? <Badge count={badge} className="absolute -top-1 right-2 ring-2 ring-surface" /> : null}
         </span>
-        <span className={cn("text-[11px] font-semibold leading-none", active ? "text-fg" : "text-fg-muted")}>
-          {short}
-        </span>
+        <span className={labelClass(active)}>{short}</span>
       </Link>
     );
   };
 
+  const member = items.some((i) => i.account);
   return (
     <nav
       aria-label="Primary"
@@ -333,7 +327,16 @@ function MobileTabBar({ items }: { items: NavItem[] }) {
           </CreatePostLink>
         </div>
         {right.map(renderItem)}
+        {!member && (
+          <Link href={loginHref(pathname)} className={tabClass}>
+            <span className={pillClass(false)}>
+              <LogIn className="size-[22px] text-fg-muted" />
+            </span>
+            <span className={labelClass(false)}>Log in</span>
+          </Link>
+        )}
       </div>
+      {member && <AccountDrawer open={drawerOpen} onOpenChange={setDrawerOpen} badge={accountBadge} />}
     </nav>
   );
 }
@@ -342,13 +345,18 @@ function MobileTabBar({ items }: { items: NavItem[] }) {
 type AppShellProps = {
   userCommunities: { name: string }[];
   unreadNotifications?: number;
+  /** Your staff title, for the account drawer (#305). */
+  accountBadge?: BadgeDisplay | null;
   children: React.ReactNode;
 };
 
-export function AppShell({ userCommunities, unreadNotifications: initialUnread = 0, children }: AppShellProps) {
+export function AppShell({ userCommunities, unreadNotifications: initialUnread = 0, accountBadge, children }: AppShellProps) {
   const { data: session, status } = useSession();
   const unreadNotifications = useUnreadNotifications(initialUnread, status === "authenticated");
-  const items = buildNavItems(unreadNotifications, session?.user?.username);
+  const items = buildNavItems(
+    unreadNotifications,
+    status === "authenticated" ? { username: session?.user?.username } : null
+  );
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   const [isSheetOpen, setIsSheetOpen] = useState(false);
   const hidden = useHideOnScroll();
@@ -413,7 +421,8 @@ export function AppShell({ userCommunities, unreadNotifications: initialUnread =
           {/* Right: actions */}
           <div className="flex items-center justify-end gap-1 md:gap-2">
             <MobileQuickSearch className="md:hidden" />
-            <ModeToggle />
+            {/* On phones the theme is in the account drawer, as in the app (#305). */}
+            <ModeToggle className="hidden md:inline-flex" />
             {status === "authenticated" && (
               <Button variant="ghost" size="icon" asChild className="relative hidden md:inline-flex">
                 <Link href="/notifications" aria-label="Notifications">
@@ -424,17 +433,20 @@ export function AppShell({ userCommunities, unreadNotifications: initialUnread =
                 </Link>
               </Button>
             )}
+            {/* On phones your account and "Log in" are in the bottom bar (#305). */}
             {status === "authenticated" ? (
-              <UserMenu />
+              <div className="hidden md:block">
+                <UserMenu />
+              </div>
             ) : status === "unauthenticated" ? (
-              <Button size="sm" asChild>
+              <Button size="sm" asChild className="hidden md:inline-flex">
                 <Link href="/login">
                   <LogIn className="hidden md:block" />
                   Log in
                 </Link>
               </Button>
             ) : (
-              <span className="size-8 animate-pulse rounded-full bg-surface-2" />
+              <span className="hidden size-8 animate-pulse rounded-full bg-surface-2 md:block" />
             )}
           </div>
         </div>
@@ -459,7 +471,7 @@ export function AppShell({ userCommunities, unreadNotifications: initialUnread =
         </main>
       </div>
 
-      <MobileTabBar items={items} />
+      <MobileTabBar items={items} accountBadge={accountBadge} />
     </div>
   );
 }

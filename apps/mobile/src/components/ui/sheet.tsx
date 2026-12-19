@@ -1,4 +1,4 @@
-import { useMemo, useRef, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { Animated, Modal, PanResponder, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Text } from "./text";
@@ -26,9 +26,7 @@ export function Sheet({
   children: ReactNode;
 }) {
   const insets = useSafeAreaInsets();
-  const drag = useRef(new Animated.Value(0)).current;
-  const closeRef = useRef(onClose);
-  closeRef.current = onClose;
+  const [drag] = useState(() => new Animated.Value(0));
 
   const pan = useMemo(
     () =>
@@ -37,7 +35,7 @@ export function Sheet({
         onPanResponderMove: (_, g) => drag.setValue(Math.max(0, g.dy)),
         onPanResponderRelease: (_, g) => {
           if (g.dy > CLOSE_DISTANCE || g.vy > CLOSE_VELOCITY) {
-            closeRef.current();
+            onClose();
             drag.setValue(0);
           } else {
             Animated.spring(drag, { toValue: 0, useNativeDriver: true }).start();
@@ -45,7 +43,7 @@ export function Sheet({
         },
         onPanResponderTerminate: () => Animated.spring(drag, { toValue: 0, useNativeDriver: true }).start(),
       }),
-    [drag],
+    [drag, onClose],
   );
 
   return (

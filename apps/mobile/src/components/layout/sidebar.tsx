@@ -7,7 +7,7 @@ import { Avatar, Button, Text } from "@/components/ui";
 import { useMyCommunities } from "@/hooks/use-my-communities";
 import { cx } from "@/lib/cx";
 import { useTheme } from "@/theme/theme-provider";
-import { NAV_ITEMS, TAB_HREF, useCreatePost, type NavItem } from "./nav-items";
+import { TAB_HREF, useCreatePost, useNavItems, type NavItem } from "./nav-items";
 
 /**
  * The sidebar, as the web's (opened from ☰): the logo, "Feeds" (the main
@@ -17,6 +17,7 @@ export function SidebarContent({ onNavigate }: { onNavigate: () => void }) {
   const pathname = usePathname();
   const communities = useMyCommunities().data ?? [];
   const createPost = useCreatePost();
+  const items = useNavItems();
 
   const go = (href: Href) => {
     onNavigate();
@@ -30,7 +31,7 @@ export function SidebarContent({ onNavigate }: { onNavigate: () => void }) {
       </View>
       <ScrollView contentContainerClassName="gap-1 p-3" showsVerticalScrollIndicator={false}>
         <SectionLabel>Feeds</SectionLabel>
-        {NAV_ITEMS.map((item) => (
+        {items.map((item) => (
           <FeedLink key={item.tab} item={item} active={isActive(item, pathname)} onPress={() => go(TAB_HREF[item.tab])} />
         ))}
 
