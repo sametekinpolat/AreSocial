@@ -1,0 +1,67 @@
+name: Feature or change proposal
+description: Propose something new, or a change to how something works.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the idea. Please [search existing issues](https://github.com/sametekinpolat/AreSocial/issues?q=is%3Aissue) first.
+
+        You don't need a full design: rough is fine, and being clear about what's still open is more useful than skipping the hard parts. We'll agree on the plan in the comments, then a maintainer adds the acceptance criteria. **Please wait until the issue is assigned to you before you start coding.**
+
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: What should be possible, and for whom? One or two sentences.
+    validations:
+      required: true
+
+  - type: textarea
+    id: today
+    attributes:
+      label: How it works today
+      description: What the app does now. Mention pages, screens or files if you know them.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: What you'd change. Bullet points are fine.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Which parts does it touch?
+      multiple: true
+      options:
+        - Web app
+        - Mobile app
+        - API (/api/v1)
+        - Database
+        - Shared package
+        - Deployment or infrastructure
+        - Not sure
+
+  - type: textarea
+    id: consider
+    attributes:
+      label: Things to consider
+      description: Edge cases, security, privacy, differences between web and mobile, open questions.
+
+  - type: textarea
+    id: criteria
+    attributes:
+      label: What the acceptance criteria will need to cover
+      description: The outcomes that would show this is done.
+
+  - type: checkboxes
+    id: contribute
+    attributes:
+      label: Contributing
+      options:
+        - label: I'd like to work on this myself once the plan is agreed.

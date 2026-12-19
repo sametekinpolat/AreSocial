@@ -21,11 +21,11 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/sametekinpolat/SociArel.git"
+    "url": "git+https://github.com/sametekinpolat/AreSocial.git"
   },
   "bugs": {
-    "url": "https://github.com/sametekinpolat/SociArel/issues"
+    "url": "https://github.com/sametekinpolat/AreSocial/issues"
   },
-  "homepage": "https://github.com/sametekinpolat/SociArel#readme",
+  "homepage": "https://github.com/sametekinpolat/AreSocial#readme",
   "license": "ISC"
 }
