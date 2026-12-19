@@ -17,6 +17,7 @@ export const settingsKeys = {
   dataExport: ["me", "settings", "data-export"] as const,
   staff: ["me", "settings", "staff"] as const,
   devices: ["me", "settings", "devices"] as const,
+  email: ["me", "settings", "email"] as const,
 };
 
 export function useMySettings() {
@@ -62,12 +63,35 @@ export function useSaveProfileImages(onStep: (step: SaveStep) => void) {
   });
 }
 
-export function useEmailChange() {
+/** Contact and university addresses (#274), like the web's two cards. */
+export function useEmailAddresses() {
+  return useQuery({ queryKey: settingsKeys.email, queryFn: () => api.me.email.get() });
+}
+
+export function useEmailActions() {
   const queryClient = useQueryClient();
-  const settled = () => queryClient.invalidateQueries({ queryKey: settingsKeys.all, exact: true });
-  const request = useMutation({ mutationFn: (email: string) => api.me.settings.requestEmailChange(email), onSuccess: settled });
-  const cancel = useMutation({ mutationFn: () => api.me.settings.cancelEmailChange(), onSuccess: settled });
-  return { request, cancel };
+  const { reload } = useSession();
+  const settled = () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: settingsKeys.email }),
+      queryClient.invalidateQueries({ queryKey: settingsKeys.all, exact: true }),
+    ]);
+  return {
+    /** Emails a link to a personal address; it becomes the contact address once opened. */
+    addContact: useMutation({ mutationFn: (email: string) => api.me.email.addContact(email), onSuccess: settled }),
+    cancelContact: useMutation({ mutationFn: () => api.me.email.cancelContact(), onSuccess: settled }),
+    useUniversity: useMutation({
+      mutationFn: () => api.me.email.useUniversity(),
+      onSuccess: async (addresses) => {
+        queryClient.setQueryData(settingsKeys.email, addresses);
+        await settled();
+        // The sidebar and menus show the account's email.
+        await reload();
+      },
+    }),
+    changeUniversity: useMutation({ mutationFn: (email: string) => api.me.universityEmail.change(email), onSuccess: settled }),
+    cancelUniversity: useMutation({ mutationFn: () => api.me.universityEmail.cancel(), onSuccess: settled }),
+  };
 }
 
 /** Applies the theme at once, then saves it to the account; puts the old one back if saving fails. */
