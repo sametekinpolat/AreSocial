@@ -1,5 +1,5 @@
 blank_issues_enabled: false
 contact_links:
   - name: Contributing guide
-    url: https://github.com/sametekinpolat/SociArel/blob/development/CONTRIBUTING.md
+    url: https://github.com/sametekinpolat/AreSocial/blob/development/CONTRIBUTING.md
     about: How we work, from issue to merged pull request. Please read it before you start.

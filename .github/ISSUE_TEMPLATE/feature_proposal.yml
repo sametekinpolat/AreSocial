@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for the idea. Please [search existing issues](https://github.com/sametekinpolat/SociArel/issues?q=is%3Aissue) first.
+        Thanks for the idea. Please [search existing issues](https://github.com/sametekinpolat/AreSocial/issues?q=is%3Aissue) first.
 
         You don't need a full design: rough is fine, and being clear about what's still open is more useful than skipping the hard parts. We'll agree on the plan in the comments, then a maintainer adds the acceptance criteria. **Please wait until the issue is assigned to you before you start coding.**
 

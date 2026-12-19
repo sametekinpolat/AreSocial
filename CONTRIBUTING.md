@@ -12,10 +12,10 @@ Every change starts as an issue, including small ones. We don't merge pull reque
 
 ### Before you open one
 
-- Search [existing issues](https://github.com/sametekinpolat/SociArel/issues), open and closed. If one already covers your idea or bug, comment there instead of opening a new one.
+- Search [existing issues](https://github.com/sametekinpolat/AreSocial/issues), open and closed. If one already covers your idea or bug, comment there instead of opening a new one.
 - Check the milestones. The current focus is **Mobile 1.0**: bringing every feature to the Expo app. Work that fits the current milestone is the most likely to be picked up quickly.
 
-When you [open an issue](https://github.com/sametekinpolat/SociArel/issues/new/choose), pick one of the templates: **Bug report**, **Feature or change proposal** or **Question**. They ask for the details below.
+When you [open an issue](https://github.com/sametekinpolat/AreSocial/issues/new/choose), pick one of the templates: **Bug report**, **Feature or change proposal** or **Question**. They ask for the details below.
 
 ### Reporting a bug
 
