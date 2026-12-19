@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { signOut, useSession } from "next-auth/react";
+import { LegalLinks } from "@/components/legal/legal-links";
 import {
   Bell,
   Compass,
@@ -254,6 +255,8 @@ function SidebarContent({
           })}
         </div>
       )}
+
+      <LegalLinks className="mt-6 px-3" />
     </nav>
   );
 }

@@ -1,5 +1,6 @@
 import type { NextAuthConfig } from "next-auth";
 import { safeCallbackUrl } from "@/lib/auth-redirect";
+import { LEGAL_PAGES } from "@aresocial/shared/legal";
 
 export const authConfig = {
   pages: {
@@ -29,6 +30,10 @@ export const authConfig = {
         }
         return true;
       }
+
+      // Terms, Privacy, FAQ and About are readable by everyone, whatever the
+      // account still has to do (#307): the gates below may link to them.
+      if (LEGAL_PAGES.some((page) => nextUrl.pathname === page.path)) return true;
 
       // An account waiting for deletion (#144) sees only the screen that lets
       // it cancel or sign out.

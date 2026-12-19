@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { AuthShell } from "@/components/auth/auth-shell";
+import { LegalLinks } from "@/components/legal/legal-links";
 import { RegisterForm } from "@/components/auth/register-form";
 import { appConfig } from "@/lib/university";
 
@@ -23,6 +24,7 @@ export default function RegisterPage() {
       }
     >
       <RegisterForm config={appConfig()} />
+      <LegalLinks className="mt-6 justify-center" />
     </AuthShell>
   );
 }

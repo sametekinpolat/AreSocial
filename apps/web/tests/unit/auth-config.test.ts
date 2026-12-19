@@ -52,3 +52,23 @@ describe("authConfig authorized callback: failed Connect (#147)", () => {
     expect(res.headers.get("location")).toBe("http://localhost/settings/profile");
   });
 });
+
+describe("authConfig authorized callback: legal pages (#307)", () => {
+  const gated = (user: Record<string, unknown>, url: string) =>
+    authConfig.callbacks.authorized({
+      auth: { user: { id: "u1", ...user }, expires: "" },
+      request: { nextUrl: new URL(url) },
+    } as unknown as AuthorizedParams);
+
+  it.each(["/terms", "/privacy", "/faq", "/about"])("lets every account read %s, whatever it still has to do", (path) => {
+    for (const user of [{ mustSetPassword: true }, { mustChooseUsername: true }, { deletionScheduledAt: "2027-01-01" }]) {
+      expect(gated(user, `http://localhost${path}`)).toBe(true);
+    }
+    expect(authorized(`http://localhost${path}`, false)).toBe(true);
+  });
+
+  it("still sends the same accounts to their gate from other pages", () => {
+    expect(gated({ mustChooseUsername: true }, "http://localhost/terms-of-something")).toBeInstanceOf(Response);
+    expect(gated({ mustSetPassword: true }, "http://localhost/")).toBeInstanceOf(Response);
+  });
+});
