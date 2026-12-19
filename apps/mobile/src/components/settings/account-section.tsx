@@ -1,23 +1,24 @@
 import { useState } from "react";
 import { Alert, View } from "react-native";
 import { router } from "expo-router";
-import { ExternalLink, GraduationCap, KeyRound, LogOut, Mail, MailCheck, Monitor, Smartphone, Trash2 } from "lucide-react-native";
+import { ExternalLink, GraduationCap, KeyRound, LogOut, MailCheck, Monitor, Smartphone, Trash2 } from "lucide-react-native";
 import type { MySettingsResponse, StaffVerificationResponse } from "@aresocial/shared/api";
 import { BADGE_LIMITS } from "@aresocial/shared/badges";
 import { formatRelativeDate } from "@aresocial/shared/format";
 import { sessionOrigin, type DeviceSession } from "@aresocial/shared/sessions";
 import { Button, Chip, Field, InlineAlert, Input, SectionCard, Skeleton, Text, useToast } from "@/components/ui";
-import { useDevices, useEmailChange, useSignOutDevices, useStaffActions, useStaffVerification } from "@/hooks/use-settings";
+import { useDevices, useSignOutDevices, useStaffActions, useStaffVerification } from "@/hooks/use-settings";
 import { errorMessage } from "@/lib/errors";
 import { openLink, siteUrl } from "@/lib/links";
 import { useTheme } from "@/theme/theme-provider";
+import { EmailCards } from "./email-cards";
 
-/** Settings → Account (#269): email, password, devices, university staff title, delete account. */
+/** Settings → Account (#269): contact and university email (#274), password, devices, university staff title, delete account. */
 export function AccountSection({ settings }: { settings: MySettingsResponse }) {
   const { colors } = useTheme();
   return (
     <>
-      <EmailCard email={settings.email} verified={settings.emailVerified} pending={settings.pendingEmail} />
+      <EmailCards contactVerified={settings.emailVerified} />
       <SectionCard
         icon={KeyRound}
         title="Password"
@@ -43,83 +44,6 @@ export function AccountSection({ settings }: { settings: MySettingsResponse }) {
         </View>
       </SectionCard>
     </>
-  );
-}
-
-/* ── Email ───────────────────────────────────────────────────────────────── */
-
-function EmailCard({ email, verified, pending }: { email: string | null; verified: boolean; pending: string | null }) {
-  const { request, cancel } = useEmailChange();
-  const toast = useToast();
-  const [value, setValue] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const busy = request.isPending || cancel.isPending;
-
-  function submit() {
-    if (!value.trim() || busy) return;
-    request.mutate(value.trim(), {
-      onSuccess: (result) => {
-        setError(null);
-        setValue("");
-        toast(result.message, "success");
-      },
-      onError: (e) => setError(errorMessage(e)),
-    });
-  }
-
-  return (
-    <SectionCard icon={Mail} title="Email" description="Where we send sign-in and account emails.">
-      <View className="flex-row items-center justify-between gap-2 rounded-control bg-surface-2 px-3 py-2.5">
-        <Text variant="label" numberOfLines={1} className="shrink">
-          {email ?? "No email"}
-        </Text>
-        {email && <Chip label={verified ? "Verified" : "Not verified"} tone={verified ? "success" : "warning"} />}
-      </View>
-      {pending && (
-        <View className="gap-2">
-          <InlineAlert tone="tint">{`Check ${pending} for a confirmation link. Your current email keeps working until you open it.`}</InlineAlert>
-          <View className="flex-row justify-end">
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={busy}
-              onPress={() => cancel.mutate(undefined, { onSuccess: (r) => toast(r.message, "success"), onError: (e) => toast(errorMessage(e), "danger") })}
-            >
-              Cancel change
-            </Button>
-          </View>
-        </View>
-      )}
-      <Field
-        label={pending ? "Use a different email" : "New email"}
-        nativeID="new-email-label"
-        error={error}
-        hint="We'll send a link to the new address. Nothing changes until you open it."
-      >
-        <Input
-          accessibilityLabelledBy="new-email-label"
-          accessibilityLabel={pending ? "Use a different email" : "New email"}
-          value={value}
-          onChangeText={(text) => {
-            setValue(text);
-            setError(null);
-          }}
-          placeholder="you@example.com"
-          keyboardType="email-address"
-          autoCapitalize="none"
-          autoCorrect={false}
-          autoComplete="email"
-          returnKeyType="send"
-          onSubmitEditing={submit}
-          editable={!busy}
-        />
-      </Field>
-      <View className="flex-row justify-end">
-        <Button size="sm" icon={MailCheck} loading={request.isPending} disabled={!value.trim() || busy} onPress={submit}>
-          Send link
-        </Button>
-      </View>
-    </SectionCard>
   );
 }
 
