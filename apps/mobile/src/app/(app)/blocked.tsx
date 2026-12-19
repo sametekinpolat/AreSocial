@@ -1,5 +1,6 @@
 import { View } from "react-native";
-import { Redirect, Stack } from "expo-router";
+import { Stack } from "expo-router";
+import { SignInRequired } from "@/components/auth/sign-in-required";
 import { Ban, CloudOff, UserCheck } from "lucide-react-native";
 import type { BlockedUserItem } from "@aresocial/shared/api";
 import { formatMonthYear } from "@aresocial/shared/format";
@@ -16,7 +17,7 @@ import { useSession } from "@/providers/session";
 export default function BlockedScreen() {
   const { status } = useSession();
   const blocked = useBlockedUsers();
-  if (status !== "signed-in") return <Redirect href="/login" />;
+  if (status !== "signed-in") return <SignInRequired />;
 
   return (
     <Screen>

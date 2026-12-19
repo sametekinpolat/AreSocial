@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Switch, View } from "react-native";
-import { Redirect, Stack, router } from "expo-router";
+import { Stack, router } from "expo-router";
+import { SignInRequired } from "@/components/auth/sign-in-required";
 import { useQuery } from "@tanstack/react-query";
 import { CloudOff, Crown, Trash2, UserX } from "lucide-react-native";
 import type { DeletionPlanResponse } from "@aresocial/shared/api";
@@ -18,7 +19,7 @@ import { useTheme } from "@/theme/theme-provider";
 export default function DeleteAccountScreen() {
   const { status } = useSession();
   const plan = useQuery({ queryKey: ["me", "deletion-plan"], queryFn: () => api.me.deletion.plan(), enabled: status === "signed-in" });
-  if (status !== "signed-in") return <Redirect href="/login" />;
+  if (status !== "signed-in") return <SignInRequired />;
 
   return (
     <FormScreen>

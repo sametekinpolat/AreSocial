@@ -1,7 +1,8 @@
 import { useState, type ReactNode } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { Image } from "expo-image";
-import { Redirect, Stack, router, useLocalSearchParams } from "expo-router";
+import { Stack, router, useLocalSearchParams } from "expo-router";
+import { SignInRequired } from "@/components/auth/sign-in-required";
 import {
   Ban,
   Check,
@@ -67,7 +68,7 @@ export default function ModerationScreen() {
   const { status } = useSession();
   const panel = useModerationPanel(name);
   const [tab, setTab] = useState<Tab>("reports");
-  if (status !== "signed-in") return <Redirect href="/login" />;
+  if (status !== "signed-in") return <SignInRequired />;
 
   return (
     <CommunityTheme name={name} style={{ flex: 1 }}>

@@ -1,5 +1,6 @@
 import { View } from "react-native";
-import { Redirect, Stack, router, useLocalSearchParams } from "expo-router";
+import { Stack, router, useLocalSearchParams } from "expo-router";
+import { SignInRequired } from "@/components/auth/sign-in-required";
 import { CloudOff, Palette, ShieldCheck, UserRound, UserX } from "lucide-react-native";
 import { Button, EmptyState, Screen, SegmentedControl, Skeleton } from "@/components/ui";
 import { AccountSection } from "@/components/settings/account-section";
@@ -29,7 +30,7 @@ export default function SettingsScreen() {
   const params = useLocalSearchParams<{ section?: string }>();
   const section: Section = isSection(params.section) ? params.section : "profile";
   const settings = useMySettings();
-  if (status !== "signed-in") return <Redirect href="/login" />;
+  if (status !== "signed-in") return <SignInRequired title="Log in to see your settings" />;
 
   return (
     <Screen>

@@ -1,10 +1,9 @@
 import { useCallback } from "react";
-import { Bell } from "lucide-react-native";
-import { router, useFocusEffect } from "expo-router";
+import { useFocusEffect } from "expo-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { TabScreen } from "@/components/layout/tab-screen";
+import { SignInRequired } from "@/components/auth/sign-in-required";
 import { NotificationList } from "@/components/notifications/notification-list";
-import { Button, EmptyState } from "@/components/ui";
 import { notificationKeys } from "@/hooks/use-notifications";
 import { useSession } from "@/providers/session";
 
@@ -22,11 +21,7 @@ export default function Notifications() {
       {status === "signed-in" ? (
         <NotificationList />
       ) : (
-        <EmptyState
-          icon={Bell}
-          title="Log in to see your notifications"
-          action={<Button onPress={() => router.push("/login")}>Log in</Button>}
-        />
+        <SignInRequired bare title="Log in to see your notifications" />
       )}
     </TabScreen>
   );
