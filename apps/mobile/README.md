@@ -8,6 +8,8 @@ For now the app runs only in **Expo Go**, with no store builds. EAS builds come 
 
 You need the web dev server running on your computer and the phone on the **same Wi-Fi network**.
 
+Once the development build is on the phone (step 1), `scripts\dev.bat` in the repository root does steps 2 to 5 for you, and works over USB too: see "Develop against a phone" in [docs/monorepo.md](../../docs/monorepo.md#develop-against-a-phone).
+
 1. Install a **development build** of the app. Expo Go can't run it: the post editor and the photo picker are native modules. With Android Studio installed and the phone plugged in (USB debugging on), from `apps/mobile`:
 
    ```powershell

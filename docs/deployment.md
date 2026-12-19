@@ -368,7 +368,7 @@ with the debug key.
 
 ### Build
 
-Double-click `apps\mobile\scripts\build-apk.bat`. It:
+Double-click `scripts\build-apk.bat` (or run `pnpm apk:build`). It:
 
 1. refuses unless you are on `main`, without uncommitted changes, and equal
    to `origin/main`, so the build number matches the staging server;
@@ -383,8 +383,8 @@ Double-click `apps\mobile\scripts\build-apk.bat`. It:
 
 ### Install on your own phone
 
-Plug the phone in over USB and double-click
-`apps\mobile\scripts\install-apk.bat`. It installs the newest APK from
+Plug the phone in over USB and double-click `scripts\install-apk.bat`
+(or run `pnpm apk:install`). It installs the newest APK from
 `apps\mobile\dist` and keeps the app's data (you stay signed in).
 
 - Once per phone: Settings → About phone → tap **Build number** 7 times,
