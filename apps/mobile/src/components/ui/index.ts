@@ -15,4 +15,5 @@ export * from "./side-sheet";
 export * from "./skeleton";
 export * from "./text";
 export * from "./toast";
+export * from "./user-badge";
 export * from "./tones";

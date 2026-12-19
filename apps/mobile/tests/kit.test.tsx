@@ -1,5 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react-native";
-import { Button, Field, InlineAlert, Input } from "@/components/ui";
+import { Button, Field, InlineAlert, Input, UserBadge } from "@/components/ui";
+import { LECTURER_BADGE } from "./fixtures";
+import { TestProviders, testQueryClient } from "./providers";
 import { ThemeProvider } from "@/theme/theme-provider";
 
 const wrap = (ui: React.ReactElement) => render(<ThemeProvider scheme="light">{ui}</ThemeProvider>);
@@ -36,5 +38,28 @@ describe("kit", () => {
   it("announces alerts", async () => {
     await wrap(<InlineAlert tone="danger">Wrong password.</InlineAlert>);
     expect(screen.getByRole("alert")).toHaveTextContent("Wrong password.");
+  });
+
+  it("shows an inline badge as an icon that explains itself when pressed (#304)", async () => {
+    await render(
+      <TestProviders client={testQueryClient()}>
+        <UserBadge badge={LECTURER_BADGE} />
+      </TestProviders>
+    );
+    const badge = screen.getByRole("button", { name: "Lecturer: Verified university staff" });
+    expect(screen.queryByText("Lecturer")).toBeNull();
+    expect(screen.queryByText("Verified university staff")).toBeNull();
+    await fireEvent.press(badge);
+    expect(screen.getByRole("header", { name: "Lecturer" })).toBeOnTheScreen();
+    expect(screen.getByText("Verified university staff")).toBeOnTheScreen();
+  });
+
+  it("shows a full badge with its name (#304)", async () => {
+    await render(
+      <TestProviders client={testQueryClient()}>
+        <UserBadge badge={LECTURER_BADGE} variant="full" />
+      </TestProviders>
+    );
+    expect(screen.getByRole("button", { name: "Lecturer: Verified university staff" })).toHaveTextContent("Lecturer");
   });
 });

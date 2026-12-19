@@ -54,3 +54,6 @@ export function makeComment(overrides: Partial<CommentData> = {}): CommentData {
     ...overrides,
   };
 }
+
+/** A verified staff title (#138), as the API sends it next to names. */
+export const LECTURER_BADGE = { id: "b1", name: "Lecturer", description: "Verified university staff", icon: "graduation-cap", color: "tint", category: "UNIVERSITY_STAFF" } as const;
