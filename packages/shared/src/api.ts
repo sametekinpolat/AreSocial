@@ -159,7 +159,38 @@ export type SaveResponse = { saved: boolean };
  * verification link went to `email`. No tokens: verify, then sign in. When
  * `emailSent` is false the account exists but the email failed; offer a resend.
  */
-export type VerificationSentResponse = { email: string; emailSent: boolean };
+export type VerificationSentResponse = {
+  email: string;
+  emailSent: boolean;
+  /**
+   * `POST /api/v1/auth/register` only (#306): the app's "same device" proof,
+   * like the web's sign-up cookie. Keep it in secure storage; it is sent with
+   * the verification link opened in the app (sign in at once) and to
+   * `/auth/verification-status`. Given on every successful answer, so it
+   * reveals nothing.
+   */
+  signupProof?: string;
+};
+
+/**
+ * Whether a waiting "check your email" page can move on (#306): web
+ * `GET /verify/status`, app `POST /api/v1/auth/verification-status`.
+ * `pending` also answers a missing, wrong or expired proof, so it reveals
+ * nothing. `signed-in` (web only): this browser already has a session,
+ * because the link was opened in another tab.
+ */
+export type VerificationStatusResponse =
+  | { status: "pending" }
+  | { status: "verified"; email: string }
+  | { status: "signed-in" };
+
+/**
+ * `POST /api/v1/auth/verify-email` (#272, #306). With the sign-up proof of
+ * the device that registered, the link signs in too (`signed_in`, tokens
+ * included); otherwise it only verifies. `message` is in both, for app
+ * builds that only read it.
+ */
+export type VerifyEmailResponse = ({ status: "verified" } | MobileLoginResponse) & MessageResponse;
 
 /** `GET /api/v1/auth/username-available?username=` */
 export type UsernameAvailability =

@@ -1,6 +1,6 @@
 import { useRef, useState, type ComponentRef } from "react";
 import { View, type TextInput } from "react-native";
-import { Link, router } from "expo-router";
+import { Link, router, useLocalSearchParams } from "expo-router";
 import { ArrowRight } from "lucide-react-native";
 import { AUTH_LIMITS } from "@aresocial/shared/validations/auth";
 import { PasswordInput } from "@/components/auth/password-input";
@@ -13,7 +13,10 @@ import { useSession } from "@/providers/session";
 /** Log in with email or username and password. */
 export default function SignIn() {
   const { signIn, notice } = useSession();
-  const [identifier, setIdentifier] = useState("");
+  // From "check your email" once the email is verified (#306): only the password is left.
+  const params = useLocalSearchParams<{ email?: string; verified?: string }>();
+  const verified = params.verified === "1";
+  const [identifier, setIdentifier] = useState(params.email ?? "");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
@@ -43,6 +46,7 @@ export default function SignIn() {
         <InlineAlert tone="warning">The app has no server address. Set EXPO_PUBLIC_API_URL in apps/mobile/.env.</InlineAlert>
       )}
       {notice && !error && <InlineAlert tone="warning">{notice}</InlineAlert>}
+      {verified && !notice && !error && <InlineAlert tone="success">Your email is verified. Log in to continue.</InlineAlert>}
       {error && <InlineAlert tone="danger">{error}</InlineAlert>}
 
       <View className="gap-4">
@@ -71,6 +75,7 @@ export default function SignIn() {
             maxLength={AUTH_LIMITS.passwordMax}
             returnKeyType="go"
             onSubmitEditing={submit}
+            autoFocus={!!params.email}
             editable={!pending}
           />
         </Field>

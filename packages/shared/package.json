@@ -21,7 +21,8 @@
     "./badges": "./src/badges.ts",
     "./composer": "./src/composer/index.ts",
     "./sessions": "./src/sessions.ts",
-    "./university": "./src/university.ts"
+    "./university": "./src/university.ts",
+    "./verification-status": "./src/verification-status.ts"
   },
   "scripts": {
     "lint": "eslint",

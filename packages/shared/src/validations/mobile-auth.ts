@@ -33,6 +33,26 @@ const deviceNameSchema = z
       .max(MOBILE_AUTH_LIMITS.deviceNameMax, { message: "Device name is too long" }),
   );
 
+/**
+ * A sign-up proof (#306): 32 random bytes, base64url (43 characters).
+ * Anything much longer is junk.
+ */
+const signupProofSchema = z.string().min(1).max(128);
+
+/** `POST /api/v1/auth/verification-status` (#306). */
+export const VerificationStatusSchema = z.object({ proof: signupProofSchema });
+
+/**
+ * `POST /api/v1/auth/verify-email` (#272, #306): the link's token, and the
+ * app's sign-up proof with the device, to sign in at once.
+ */
+export const VerifyEmailLinkSchema = z.object({
+  token: z.string().min(1).max(200),
+  proof: signupProofSchema.optional(),
+  deviceName: deviceNameSchema.optional(),
+  platform: z.enum(MOBILE_PLATFORMS).optional(),
+});
+
 export const MobileLoginSchema = LoginSchema.extend({
   deviceName: deviceNameSchema,
   platform: z.enum(MOBILE_PLATFORMS),

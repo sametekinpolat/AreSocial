@@ -34,6 +34,8 @@ import type {
   VoteResponse,
   UsernameAvailability,
   VerificationSentResponse,
+  VerificationStatusResponse,
+  VerifyEmailResponse,
   LinkPreviewState,
   UploadStatus,
   UploadTicket,
@@ -296,25 +298,40 @@ export function createApiClient(options: ApiClientOptions) {
 
   const post = <T>(path: string, body: unknown, auth: Auth) => request<T>(path, { method: "POST", body, auth });
 
+  const storeSignIn = (data: MobileLoginResponse) =>
+    options.tokens.set({
+      accessToken: data.accessToken,
+      accessTokenExpiresAt: data.accessTokenExpiresAt,
+      refreshToken: data.refreshToken,
+    });
+
   return {
     auth: {
       /** Signs in and stores the tokens. */
       async login(input: { identifier: string; password: string; deviceName: string; platform: "ios" | "android" }) {
         const data = await post<MobileLoginResponse>("/auth/login", input, "none");
-        await options.tokens.set({
-          accessToken: data.accessToken,
-          accessTokenExpiresAt: data.accessTokenExpiresAt,
-          refreshToken: data.refreshToken,
-        });
+        await storeSignIn(data);
         return data;
       },
       register: (input: { email: string; username: string; password: string; confirmPassword: string }) =>
         post<VerificationSentResponse>("/auth/register", input, "none"),
+      /** Whether the sign-up that `proof` belongs to has verified its email (#306). */
+      verificationStatus: (proof: string) =>
+        post<VerificationStatusResponse>("/auth/verification-status", { proof }, "none"),
       resendVerification: (email: string) => post<MessageResponse>("/auth/resend-verification", { email }, "none"),
       forgotPassword: (email: string) => post<MessageResponse>("/auth/forgot-password", { email }, "none"),
       /** Email links opened in the app (#272). Each token is used once and never stored. */
       emailLinks: {
-        verifyEmail: (token: string) => post<MessageResponse>("/auth/verify-email", { token }, "none"),
+        /**
+         * With `device` (the sign-up proof the register call returned, #306),
+         * the link also signs in when this device registered: the tokens are
+         * stored and `status` is `signed_in`.
+         */
+        async verifyEmail(token: string, device?: { proof: string; deviceName: string; platform: "ios" | "android" }) {
+          const data = await post<VerifyEmailResponse>("/auth/verify-email", { token, ...device }, "none");
+          if (data.status === "signed_in") await storeSignIn(data);
+          return data;
+        },
         checkReset: (token: string) => request<PasswordResetLinkResponse>("/auth/reset-password", { query: { token }, auth: "none" }),
         resetPassword: (input: { token: string; password: string; confirm: string }) =>
           post<MessageResponse>("/auth/reset-password", input, "none"),

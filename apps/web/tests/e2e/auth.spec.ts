@@ -181,6 +181,39 @@ test.describe("authentication", () => {
     await expect(page.getByRole("main").getByText(`Hey ${username}`)).toBeVisible();
   });
 
+  test("the waiting tab moves on by itself when the link signs in from another tab (#306)", async ({ page, context }) => {
+    const username = `e2e_tabs_${Date.now().toString(36)}`;
+    const email = await register(page, username);
+    await expect(page.getByText("This page moves on by itself.", { exact: false })).toBeVisible();
+
+    // The link opened in a new tab of the same browser signs in there.
+    const linkTab = await context.newPage();
+    await linkTab.goto(`/verify?token=${await verificationTokenFor(email)}`);
+    await expect(linkTab.getByRole("main").getByText(`Hey ${username}`)).toBeVisible();
+
+    // The first tab hears it and follows, without a reload.
+    await expect(page).toHaveURL(/\/$/, { timeout: 15_000 });
+    await expect(page.getByRole("main").getByText(`Hey ${username}`)).toBeVisible();
+  });
+
+  test("the waiting page offers to log in when the link was opened on another device (#306)", async ({ page, browser }) => {
+    const username = `e2e_away_${Date.now().toString(36)}`;
+    const email = await register(page, username);
+
+    const other = await browser.newContext();
+    const otherPage = await other.newPage();
+    await otherPage.goto(`/verify?token=${await verificationTokenFor(email)}`);
+    await expect(otherPage.getByText("Your email is confirmed. Log in to get started.")).toBeVisible();
+    await other.close();
+
+    // Verified, but never signed in by itself: the email waits on the login form.
+    await expect(page.getByRole("heading", { name: "Your email is verified" })).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole("button", { name: "Resend email" })).toHaveCount(0);
+    await page.getByRole("link", { name: "Log in" }).click();
+    await expect(page).toHaveURL(/\/login\?email=/);
+    await expect(page.getByLabel("Email or username")).toHaveValue(email);
+  });
+
   test("\"This wasn't me\" signs the account out everywhere from a signed-out browser (#266)", async ({ page, browser, baseURL }) => {
     const username = `e2e_notme_${Date.now().toString(36)}`;
     const email = await register(page, username);

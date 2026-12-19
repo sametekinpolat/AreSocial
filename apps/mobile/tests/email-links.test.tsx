@@ -6,6 +6,7 @@ import ResetPasswordScreen from "@/app/(app)/reset-password";
 import VerifyEmailScreen from "@/app/(app)/verify";
 import VerifyStaffScreen from "@/app/(app)/verify-staff";
 import { api } from "@/lib/api";
+import { signupProofStore } from "@/lib/signup-proof";
 import { useSession } from "@/providers/session";
 import { TestProviders, testQueryClient } from "./providers";
 
@@ -35,8 +36,12 @@ jest.mock("@/hooks/use-password-strength", () => ({
 
 const reload = jest.fn(async () => {});
 const forget = jest.fn(async () => {});
+const adoptSignIn = jest.fn(async () => {});
+const device = () => ({ deviceName: "Pixel 8", platform: "android" as const });
 const session = (status: "signed-in" | "signed-out") =>
-  jest.mocked(useSession).mockReturnValue({ status, reload, forget, user: null } as unknown as ReturnType<typeof useSession>);
+  jest
+    .mocked(useSession)
+    .mockReturnValue({ status, reload, forget, adoptSignIn, device, user: null } as unknown as ReturnType<typeof useSession>);
 
 const open = (Screen: () => React.ReactElement, token?: string) => {
   mockParams.token = token;
@@ -49,21 +54,52 @@ const open = (Screen: () => React.ReactElement, token?: string) => {
 
 const STRONG = "correct-Horse-battery-staple-91";
 
-beforeEach(() => {
+beforeEach(async () => {
   jest.clearAllMocks();
+  await signupProofStore.clear();
   session("signed-out");
 });
 
 describe("email links in the app (#272)", () => {
   it("verifies an email only when the button is pressed", async () => {
-    jest.mocked(api.auth.emailLinks.verifyEmail).mockResolvedValue({ message: "Your email is verified. Log in to continue." });
+    jest.mocked(api.auth.emailLinks.verifyEmail).mockResolvedValue({ status: "verified", message: "Your email is verified. Log in to continue." });
     await open(VerifyEmailScreen, "tok-1");
     expect(api.auth.emailLinks.verifyEmail).not.toHaveBeenCalled();
     await fireEvent.press(screen.getByRole("button", { name: "Verify my email" }));
     expect(await screen.findByText("Your email is verified. Log in to continue.")).toBeOnTheScreen();
-    expect(api.auth.emailLinks.verifyEmail).toHaveBeenCalledWith("tok-1");
+    expect(api.auth.emailLinks.verifyEmail).toHaveBeenCalledWith("tok-1", undefined);
     await fireEvent.press(screen.getByRole("button", { name: "Log in" }));
     expect(router.replace).toHaveBeenCalledWith("/login");
+  });
+
+  it("signs in from the link on the phone that registered (#306)", async () => {
+    await signupProofStore.set({ email: "ada@arel.edu.tr", proof: "proof-1" });
+    const signedIn = {
+      status: "signed_in" as const,
+      message: "Your email is verified. Welcome!",
+      user: { id: "u1", username: "ada", name: null },
+      onboarding: { mustSetPassword: false, mustChooseUsername: false, needsUsername: false, complete: true },
+      accessToken: "a",
+      accessTokenExpiresAt: new Date().toISOString(),
+      refreshToken: "r",
+    };
+    jest.mocked(api.auth.emailLinks.verifyEmail).mockResolvedValue(signedIn);
+    await open(VerifyEmailScreen, "tok-1");
+    await fireEvent.press(screen.getByRole("button", { name: "Verify my email" }));
+    await waitFor(() => expect(adoptSignIn).toHaveBeenCalledWith(signedIn));
+    expect(api.auth.emailLinks.verifyEmail).toHaveBeenCalledWith("tok-1", { proof: "proof-1", deviceName: "Pixel 8", platform: "android" });
+    expect(router.replace).toHaveBeenCalledWith("/");
+  });
+
+  it("only verifies when the proof doesn't match, and fills in the email to log in (#306)", async () => {
+    await signupProofStore.set({ email: "ada@arel.edu.tr", proof: "proof-1" });
+    jest.mocked(api.auth.emailLinks.verifyEmail).mockResolvedValue({ status: "verified", message: "Your email is verified. Log in to continue." });
+    await open(VerifyEmailScreen, "tok-1");
+    await fireEvent.press(screen.getByRole("button", { name: "Verify my email" }));
+    expect(await screen.findByText("Your email is verified. Log in to continue.")).toBeOnTheScreen();
+    expect(adoptSignIn).not.toHaveBeenCalled();
+    await fireEvent.press(screen.getByRole("button", { name: "Log in" }));
+    expect(router.replace).toHaveBeenCalledWith({ pathname: "/login", params: { email: "ada@arel.edu.tr", verified: "1" } });
   });
 
   it("shows the server's error for a used link", async () => {

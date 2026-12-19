@@ -2,11 +2,12 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import { Platform } from "react-native";
 import * as Device from "expo-device";
 import { useQueryClient } from "@tanstack/react-query";
-import type { AccountDeletionStatus, MeResponse, Onboarding } from "@aresocial/shared/api";
+import type { AccountDeletionStatus, MeResponse, MobileLoginResponse, Onboarding } from "@aresocial/shared/api";
 import { ApiRequestError } from "@aresocial/shared/client";
 import { MOBILE_AUTH_LIMITS } from "@aresocial/shared/validations/mobile-auth";
 import { api, onSignedOut } from "@/lib/api";
 import { secureTokens } from "@/lib/secure-tokens";
+import { signupProofStore } from "@/lib/signup-proof";
 import { useThemePreference } from "@/theme/theme-provider";
 
 /**
@@ -27,6 +28,10 @@ type Session = {
   notice: string | null;
   dismissNotice(): void;
   signIn(identifier: string, password: string): Promise<void>;
+  /** The device info the server wants with a sign-in, e.g. from the sign-up link (#306). */
+  device(): { deviceName: string; platform: "ios" | "android" };
+  /** Takes over a sign-in the API client already stored, e.g. from the sign-up link (#306). */
+  adoptSignIn(data: MobileLoginResponse): Promise<void>;
   signOut(): Promise<void>;
   /** Re-reads the account, for example after an onboarding step. */
   reload(): Promise<void>;
@@ -48,6 +53,8 @@ function deviceName() {
   const name = Device.deviceName || Device.modelName || (Platform.OS === "ios" ? "iPhone" : "Android phone");
   return name.slice(0, MOBILE_AUTH_LIMITS.deviceNameMax);
 }
+
+const device = () => ({ deviceName: deviceName(), platform: Platform.OS === "ios" ? ("ios" as const) : ("android" as const) });
 
 export function SessionProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
@@ -102,6 +109,21 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     };
   }, [reload, reset]);
 
+  const adopt = useCallback(
+    async (data: MobileLoginResponse) => {
+      // A sign-up proof has served once anyone signs in (#306).
+      void signupProofStore.clear();
+      setNotice(null);
+      setOnboarding(data.onboarding);
+      // reload() signs in once it knows the account's state, so an account
+      // waiting for deletion never flashes the main screens (#144).
+      await reload();
+      // Posts read as a guest lack this account's votes and blocks: refetch them.
+      void queryClient.invalidateQueries();
+    },
+    [reload, queryClient]
+  );
+
   const value = useMemo<Session>(
     () => ({
       status,
@@ -111,20 +133,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       notice,
       dismissNotice: () => setNotice(null),
       async signIn(identifier, password) {
-        const data = await api.auth.login({
-          identifier,
-          password,
-          deviceName: deviceName(),
-          platform: Platform.OS === "ios" ? "ios" : "android",
-        });
-        setNotice(null);
-        setOnboarding(data.onboarding);
-        // reload() signs in once it knows the account's state, so an account
-        // waiting for deletion never flashes the main screens (#144).
-        await reload();
-        // Posts read as a guest lack this account's votes and blocks: refetch them.
-        void queryClient.invalidateQueries();
+        await adopt(await api.auth.login({ identifier, password, ...device() }));
       },
+      device,
+      adoptSignIn: adopt,
       async signOut() {
         try {
           await api.auth.logout();
@@ -142,7 +154,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         reset(message ?? null);
       },
     }),
-    [status, user, onboarding, deletion, notice, reload, reset, queryClient]
+    [status, user, onboarding, deletion, notice, reload, reset, adopt]
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

@@ -60,6 +60,8 @@ export default defineConfig({
       SMTP_PORT: "",
       SMTP_USER: "",
       SMTP_PASSWORD: "",
+      // A closed-beta list in .env (#249) would refuse every test sign-up.
+      BETA_ALLOWED_EMAILS: "",
       // Fake GitHub keys, so "Connect GitHub" is offered (#147). Tests stop
       // the browser at github.com; nothing is ever sent to GitHub.
       AUTH_GITHUB_ID: "e2e-github-client-id",
