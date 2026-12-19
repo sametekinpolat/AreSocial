@@ -7,7 +7,7 @@ body:
       value: |
         Thanks for reporting a bug. Please [search existing issues](https://github.com/sametekinpolat/AreSocial/issues?q=is%3Aissue) first: if it's already reported, add what you know there.
 
-        **Security problems don't belong here.** Report them privately, as [CONTRIBUTING.md](https://github.com/sametekinpolat/AreSocial/blob/development/CONTRIBUTING.md#reporting-a-bug) explains.
+        **Security problems don't belong here.** Email sametekinpolat@hotmail.com instead, as [CONTRIBUTING.md](https://github.com/sametekinpolat/AreSocial/blob/development/CONTRIBUTING.md#reporting-a-bug) explains.
 
   - type: textarea
     id: what-happened

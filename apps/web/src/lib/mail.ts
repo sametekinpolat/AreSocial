@@ -30,7 +30,7 @@ async function deliver({ to, subject, html, link }: { to: string; subject: strin
       auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASSWORD },
     });
     await transporter.sendMail({
-      from: process.env.SMTP_FROM_EMAIL || '"AreSocial" <noreply@arel-social.com>',
+      from: process.env.SMTP_FROM_EMAIL || '"AreSocial" <noreply@example.com>',
       to,
       subject,
       html,
