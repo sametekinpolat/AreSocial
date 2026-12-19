@@ -41,6 +41,7 @@
           "microphonePermission": false
         }
       ],
+      ["expo-notifications", { "defaultChannel": "default" }],
       "./plugins/with-release-signing"
     ],
     "scheme": "aresocial",

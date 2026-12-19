@@ -4,6 +4,7 @@ import { router, useFocusEffect } from "expo-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { TabScreen } from "@/components/layout/tab-screen";
 import { NotificationList } from "@/components/notifications/notification-list";
+import { PushPrompt } from "@/components/notifications/push-prompt";
 import { Button, EmptyState } from "@/components/ui";
 import { notificationKeys } from "@/hooks/use-notifications";
 import { useSession } from "@/providers/session";
@@ -20,7 +21,10 @@ export default function Notifications() {
   return (
     <TabScreen>
       {status === "signed-in" ? (
-        <NotificationList />
+        <>
+          <PushPrompt />
+          <NotificationList />
+        </>
       ) : (
         <EmptyState
           icon={Bell}

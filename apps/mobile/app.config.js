@@ -56,14 +56,28 @@ function androidIntentFilters(host) {
   ];
 }
 
+/**
+ * Push notifications (#273). The Expo push token needs the EAS project id
+ * (EXPO_PUBLIC_EAS_PROJECT_ID; without it the app says pushes aren't
+ * available). Android delivers them through Firebase: point
+ * GOOGLE_SERVICES_FILE at the project's google-services.json (#32).
+ */
+const easProjectId = process.env.EXPO_PUBLIC_EAS_PROJECT_ID || undefined;
+const googleServicesFile = process.env.GOOGLE_SERVICES_FILE || undefined;
+
 /** @param {import("expo/config").ConfigContext} context @returns {import("expo/config").ExpoConfig} */
 module.exports = ({ config }) => {
   const host = appLinkHost();
   return {
     .../** @type {import("expo/config").ExpoConfig} */ (config),
     version,
-    android: { ...config.android, versionCode: build, ...(host && { intentFilters: androidIntentFilters(host) }) },
+    android: {
+      ...config.android,
+      versionCode: build,
+      ...(host && { intentFilters: androidIntentFilters(host) }),
+      ...(googleServicesFile && { googleServicesFile }),
+    },
     ios: { ...config.ios, buildNumber: String(build), ...(host && { associatedDomains: [`applinks:${host}`] }) },
-    extra: { ...config.extra, build: { version, build, commit } },
+    extra: { ...config.extra, build: { version, build, commit }, ...(easProjectId && { eas: { projectId: easProjectId } }) },
   };
 };
