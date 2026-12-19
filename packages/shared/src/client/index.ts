@@ -57,6 +57,7 @@ import type {
 } from "../api";
 import type { DeletionRequestInput } from "../validations/account-deletion";
 import type { ReportInput } from "../validations/report";
+import { signedOutMessage } from "../sessions";
 import type { PostPayload } from "../composer/draft";
 import type { MediaPurpose } from "../validations/media";
 import type { CommentData, CommentReplies, CommentSort, CommentsPage } from "../comments";
@@ -162,8 +163,11 @@ export type ApiClientOptions = {
   /** Origin of the web app, such as `http://192.168.1.20:3000`. */
   baseUrl: string;
   tokens: TokenStore;
-  /** Runs when the session ends on the server (refresh refused). */
-  onSignedOut?: () => void;
+  /**
+   * Runs when the session ends on the server (refresh refused), with the
+   * server's message saying why (#303).
+   */
+  onSignedOut?: (message: string) => void;
   fetch?: FetchLike;
   /** Refresh this long before the access token expires. Default 60 s. */
   refreshEarlyMs?: number;
@@ -238,9 +242,9 @@ export function createApiClient(options: ApiClientOptions) {
     return payload as T;
   }
 
-  async function signOutLocally() {
+  async function signOutLocally(message: string) {
     await options.tokens.clear();
-    options.onSignedOut?.();
+    options.onSignedOut?.(message);
   }
 
   /** One refresh at a time; everyone waiting shares its result. */
@@ -252,7 +256,9 @@ export function createApiClient(options: ApiClientOptions) {
       // Only a 401 means the session is over. Anything else (a 400, 429 or
       // 5xx) throws below and keeps the tokens for the next try (#208).
       if (response.status === 401) {
-        await signOutLocally();
+        const payload = await response.json().catch(() => null);
+        const message = (payload as Partial<ApiError> | null)?.error?.message;
+        await signOutLocally(message ?? signedOutMessage());
         return null;
       }
       const data = await read<MobileRefreshResponse>(response);
@@ -288,7 +294,7 @@ export function createApiClient(options: ApiClientOptions) {
     if (response.status === 401 && token) {
       // Expired early or revoked: refresh once and retry once.
       const fresh = await refresh();
-      if (!fresh) throw new ApiRequestError("UNAUTHORIZED", "You've been signed out. Please sign in again.", 401);
+      if (!fresh) throw new ApiRequestError("UNAUTHORIZED", signedOutMessage(), 401);
       response = await send(path, opts, fresh.accessToken);
     }
     return read<T>(response);

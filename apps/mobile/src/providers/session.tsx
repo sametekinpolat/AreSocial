@@ -95,7 +95,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       if (saved) void reload();
       else reset(null);
     });
-    const unsubscribe = onSignedOut(() => reset("You've been signed out. Please sign in again."));
+    // The server's message says why, e.g. the password was changed (#303).
+    const unsubscribe = onSignedOut((message) => reset(message));
     return () => {
       alive = false;
       unsubscribe();

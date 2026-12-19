@@ -16,10 +16,12 @@ import { cookies, headers } from "next/headers";
 import { decode } from "next-auth/jwt";
 import { cache } from "react";
 import { ipFromHeaders } from "@/lib/request-ip";
+import { SIGNED_OUT_COOKIE, SIGNED_OUT_COOKIE_MAX_AGE_S, UNKNOWN_REASON } from "@/lib/signed-out";
 import {
   checkWebSession,
   endWebSession,
   WEB_SESSION_MAX_AGE_S,
+  webSessionEndReason,
   type ClientInfo,
 } from "@/lib/services/sessions";
 
@@ -87,6 +89,28 @@ async function signedInUserId(): Promise<string | null> {
     // No request, or an unreadable cookie: nobody is signed in.
   }
   return null;
+}
+
+/**
+ * Tells the browser its session just ended, and why (#303): the client
+ * watches for this cookie and switches to signed-out. Only server actions
+ * and route handlers can set cookies; a page render can't, and its next
+ * session refetch sets it instead.
+ */
+async function markSignedOut(sid: unknown, userId: string) {
+  try {
+    const reason = await webSessionEndReason(sid, userId);
+    const jar = await cookies();
+    jar.set(SIGNED_OUT_COOKIE, reason ?? UNKNOWN_REASON, {
+      path: "/",
+      sameSite: "lax",
+      secure: process.env.NODE_ENV === "production",
+      httpOnly: false,
+      maxAge: SIGNED_OUT_COOKIE_MAX_AGE_S,
+    });
+  } catch {
+    // A page render (cookies are read-only there) or no request at all.
+  }
 }
 
 /**
@@ -179,7 +203,7 @@ export const { handlers, signIn, signOut, auth, unstable_update } = NextAuth({
       // Drops tokens issued before a password reset or change (Node only:
       // the proxy runs authConfig without Prisma).
       const signedIn = Boolean(params.user);
-      return checkSessionToken(token, {
+      const checked = await checkSessionToken(token, {
         signedIn,
         trigger: params.trigger,
         session: params.session,
@@ -189,6 +213,9 @@ export const { handlers, signIn, signOut, auth, unstable_update } = NextAuth({
         notify: params.account?.provider !== "email-verification",
         checkWebSession: (sid, userId, client) => checkWebSessionOnce(sid, userId, client.ip, client.userAgent),
       });
+      // A session that was valid and has now ended: tell the browser (#303).
+      if (!checked && !signedIn && token.id) await markSignedOut(token.sid, token.id);
+      return checked;
     },
     async signIn({ user, account }) {
       // Providers never create accounts (#274): an unlinked provider

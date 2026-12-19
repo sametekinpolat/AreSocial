@@ -16,7 +16,8 @@ import { prisma } from "@/lib/prisma";
 import { checkRateLimit, loginRateLimit } from "@/lib/rate-limit";
 import { verifyPasswordLogin } from "@/lib/services/login";
 import { RAISE_SESSION_VERSION } from "@/lib/services/session-version";
-import { endSessionsArgs, locationColumns } from "@/lib/services/sessions";
+import { endSessionsArgs, locationColumns, signedOutReason } from "@/lib/services/sessions";
+import { signedOutMessage } from "@aresocial/shared/sessions";
 import { sendSignInAlert } from "@/lib/services/not-me";
 
 /**
@@ -30,7 +31,7 @@ import { sendSignInAlert } from "@/lib/services/not-me";
  */
 
 const INVALID_CREDENTIALS = "Invalid email/username or password.";
-const SIGNED_OUT = "Your session has ended. Please sign in again.";
+const SIGNED_OUT = signedOutMessage();
 
 type OnboardingFields = { username: string | null; mustSetPassword: boolean; mustChooseUsername: boolean };
 
@@ -183,6 +184,7 @@ async function refreshSession(
       rotatedAt: true,
       sessionVersion: true,
       revokedAt: true,
+      revokedReason: true,
       lastIp: true,
       user: { select: { sessionVersion: true, username: true, mustSetPassword: true, mustChooseUsername: true } },
     },
@@ -191,7 +193,8 @@ async function refreshSession(
 
   if (session.revokedAt) {
     console.warn(`[mobile-auth] refresh attempted on ended session ${sessionId} of user ${session.userId}`);
-    return apiFail("UNAUTHORIZED", SIGNED_OUT);
+    // The app shows this message on its login screen (#303).
+    return apiFail("UNAUTHORIZED", signedOutMessage(signedOutReason(session.revokedReason)));
   }
   const now = new Date();
   const current = refreshTokenMatches(presented, session.refreshTokenHash);
@@ -202,7 +205,7 @@ async function refreshSession(
   }
   if (session.sessionVersion !== session.user.sessionVersion) {
     await endSession(sessionId, session.userId, "PASSWORD_CHANGED");
-    return apiFail("UNAUTHORIZED", SIGNED_OUT);
+    return apiFail("UNAUTHORIZED", signedOutMessage("password_changed"));
   }
 
   const access = await signAccessToken({ userId: session.userId, sessionId, sessionVersion: session.sessionVersion });
