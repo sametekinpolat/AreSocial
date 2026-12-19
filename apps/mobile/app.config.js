@@ -78,6 +78,12 @@ module.exports = ({ config }) => {
       ...(googleServicesFile && { googleServicesFile }),
     },
     ios: { ...config.ios, buildNumber: String(build), ...(host && { associatedDomains: [`applinks:${host}`] }) },
-    extra: { ...config.extra, build: { version, build, commit }, ...(easProjectId && { eas: { projectId: easProjectId } }) },
+    extra: {
+      ...config.extra,
+      build: { version, build, commit },
+      ...(easProjectId && { eas: { projectId: easProjectId } }),
+      // Android can't get a push token without Firebase: the app hides pushes then.
+      push: { firebase: !!googleServicesFile },
+    },
   };
 };
