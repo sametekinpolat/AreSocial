@@ -2,6 +2,7 @@ import type { ServiceErrorCode } from "./result";
 import type { BadgeDisplay } from "./badges";
 import type { FeedPostData, LinkPreview } from "./posts";
 import type { SearchOperator } from "./search-syntax";
+import type { PushNotificationType } from "./validations/settings";
 
 /**
  * Shapes of the HTTP API that the mobile app calls (`/api/v1`). Errors always
@@ -649,3 +650,9 @@ export type StaffVerificationResponse = {
 
 /** `POST /api/v1/me/staff-verification`: granted at once, or a link was emailed. */
 export type StaffVerificationRequestResponse = { granted: boolean; message: string };
+
+/** `GET /api/v1/me/push-token` (#273): whether this phone gets pushes, and which types it mutes. */
+export type PushSettingsResponse = {
+  registered: boolean;
+  mutedTypes: PushNotificationType[];
+};
