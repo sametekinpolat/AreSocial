@@ -1,5 +1,11 @@
-import type { MobileLoginResponse, MobileRefreshResponse, Onboarding } from "@aresocial/shared/api";
-import { MobileLoginSchema, RefreshTokenSchema } from "@aresocial/shared/validations/mobile-auth";
+import type { z } from "zod";
+import type { MobileLoginResponse, MobileRefreshResponse, Onboarding, VerifyEmailResponse } from "@aresocial/shared/api";
+import {
+  MobileLoginSchema,
+  RefreshTokenSchema,
+  type MobilePlatformName,
+  type VerifyEmailLinkSchema,
+} from "@aresocial/shared/validations/mobile-auth";
 import type { MobilePlatform, SessionEnd } from "@/generated/prisma/enums";
 import { apiFail, apiOk, type ApiResult } from "@/lib/api/respond";
 import {
@@ -14,10 +20,12 @@ import {
 } from "@/lib/mobile-auth/tokens";
 import { prisma } from "@/lib/prisma";
 import { checkRateLimit, loginRateLimit } from "@/lib/rate-limit";
-import { verifyPasswordLogin } from "@/lib/services/login";
+import { verifyPasswordLogin, type LoginAccount } from "@/lib/services/login";
 import { RAISE_SESSION_VERSION } from "@/lib/services/session-version";
 import { endSessionsArgs, locationColumns } from "@/lib/services/sessions";
 import { sendSignInAlert } from "@/lib/services/not-me";
+import { verifyEmailToken } from "@/lib/services/account";
+import { signInAfterVerification } from "@/lib/services/signup-proof";
 
 /**
  * Mobile sign-in sessions (#160): see docs/auth/mobile-sessions.md.
@@ -91,37 +99,81 @@ export async function mobileLogin(input: unknown, ip: string): Promise<ApiResult
     }
     const { account } = login;
     if (!account.emailVerified) return apiFail("EMAIL_NOT_VERIFIED", "Please verify your email to sign in.");
+    return apiOk(await startMobileSession(account, { deviceName, platform }, ip));
+  });
+}
 
-    const { sessionId, refreshToken } = newSession();
-    const mobilePlatform: MobilePlatform = platform === "ios" ? "IOS" : "ANDROID";
-    // Sign first: a key problem must not leave a session row behind.
-    const access = await signAccessToken({ userId: account.id, sessionId, sessionVersion: account.sessionVersion });
-    const location = await locationColumns(ip);
-    await prisma.mobileSession.create({
-      data: {
-        id: sessionId,
-        userId: account.id,
-        refreshTokenHash: hashRefreshToken(refreshToken),
-        sessionVersion: account.sessionVersion,
-        deviceName,
-        platform: mobilePlatform,
-        signInIp: location.lastIp,
-        ...location,
-      },
-      select: { id: true },
-    });
+type SessionAccount = Omit<LoginAccount, "emailVerified" | "email">;
 
-    // Emails the account with a "This wasn't me" link (#266); SMTP isn't awaited.
-    await sendSignInAlert("mobile", sessionId);
+/**
+ * Opens a mobile session for an account that just proved who it is (a
+ * password, or the sign-up link with this device's proof, #306) and returns
+ * the sign-in answer. `alert: false` skips the "new sign-in" email, as the
+ * web does after verifying: the user is signing up, not signing in elsewhere.
+ */
+export async function startMobileSession(
+  account: SessionAccount,
+  device: { deviceName: string; platform: MobilePlatformName },
+  ip: string,
+  { alert = true }: { alert?: boolean } = {}
+): Promise<MobileLoginResponse> {
+  const { sessionId, refreshToken } = newSession();
+  const mobilePlatform: MobilePlatform = device.platform === "ios" ? "IOS" : "ANDROID";
+  // Sign first: a key problem must not leave a session row behind.
+  const access = await signAccessToken({ userId: account.id, sessionId, sessionVersion: account.sessionVersion });
+  const location = await locationColumns(ip);
+  await prisma.mobileSession.create({
+    data: {
+      id: sessionId,
+      userId: account.id,
+      refreshTokenHash: hashRefreshToken(refreshToken),
+      sessionVersion: account.sessionVersion,
+      deviceName: device.deviceName,
+      platform: mobilePlatform,
+      signInIp: location.lastIp,
+      ...location,
+    },
+    select: { id: true },
+  });
 
-    return apiOk({
-      status: "signed_in" as const,
-      user: { id: account.id, username: account.username, name: account.name },
-      onboarding: onboardingOf(account),
-      accessToken: access.token,
-      accessTokenExpiresAt: access.expiresAt.toISOString(),
-      refreshToken,
-    });
+  // Emails the account with a "This wasn't me" link (#266); SMTP isn't awaited.
+  if (alert) await sendSignInAlert("mobile", sessionId);
+
+  return {
+    status: "signed_in" as const,
+    user: { id: account.id, username: account.username, name: account.name },
+    onboarding: onboardingOf(account),
+    accessToken: access.token,
+    accessTokenExpiresAt: access.expiresAt.toISOString(),
+    refreshToken,
+  };
+}
+
+/* ── Sign-up link ────────────────────────────────────────────────────────── */
+
+const VERIFIED = "Your email is verified. Log in to continue.";
+const ALREADY_VERIFIED = "Your email was already verified. Log in to continue.";
+
+/**
+ * The sign-up verification link opened in the app (#272, #306). With the
+ * proof the register call gave this device, and the device's name, the link
+ * also signs in: link + proof is the web's "same browser" rule (#155), so
+ * someone who registered with another person's address is never signed in
+ * when that person clicks. Without a matching proof, it only verifies.
+ */
+export async function mobileVerifyEmail(input: z.infer<typeof VerifyEmailLinkSchema>, ip: string): Promise<ApiResult<VerifyEmailResponse>> {
+  return guardConfig<VerifyEmailResponse>(async () => {
+    const { token, proof, deviceName, platform } = input;
+    if (proof && deviceName && platform) {
+      const account = await signInAfterVerification(token, proof);
+      if (account) {
+        const session = await startMobileSession(account, { deviceName, platform }, ip, { alert: false });
+        return apiOk({ ...session, message: "Your email is verified. Welcome!" });
+      }
+    }
+    const result = await verifyEmailToken(token);
+    if (!result.ok) return apiFail("INVALID", result.error);
+    return apiOk({ status: "verified" as const, message: result.alreadyVerified ? ALREADY_VERIFIED : VERIFIED });
   });
 }
 

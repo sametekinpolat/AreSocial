@@ -13,7 +13,16 @@ import { OAuthButtons } from "@/components/auth/oauth-buttons";
 import { useFinishSignIn } from "@/hooks/use-finish-sign-in";
 import { loginAction } from "@/actions/auth";
 
-export function LoginForm({ callbackUrl, initialError = null }: { callbackUrl: string; initialError?: string | null }) {
+export function LoginForm({
+  callbackUrl,
+  initialError = null,
+  initialIdentifier,
+}: {
+  callbackUrl: string;
+  initialError?: string | null;
+  /** Prefills "Email or username", and puts the cursor in the password. */
+  initialIdentifier?: string;
+}) {
   const router = useRouter();
   const finish = useFinishSignIn();
   const [isPending, startTransition] = useTransition();
@@ -50,8 +59,9 @@ export function LoginForm({ callbackUrl, initialError = null }: { callbackUrl: s
             autoCapitalize="none"
             spellCheck={false}
             placeholder="you@example.com"
+            defaultValue={initialIdentifier}
             required
-            autoFocus
+            autoFocus={!initialIdentifier}
             disabled={isPending}
             aria-invalid={!!error || undefined}
           />
@@ -62,6 +72,7 @@ export function LoginForm({ callbackUrl, initialError = null }: { callbackUrl: s
             id="password"
             name="password"
             autoComplete="current-password"
+            autoFocus={!!initialIdentifier}
             required
             disabled={isPending}
             aria-invalid={!!error || undefined}

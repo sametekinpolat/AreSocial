@@ -62,10 +62,11 @@ const SIGN_UP_SENT = "Account created. Check your email to verify it.";
  * tokens: the user verifies, then signs in. If the email fails, the account
  * still exists and `emailSent` is false, so the client can offer a resend.
  *
- * `signupProof` (web only) is the value of the "same browser" cookie: opening
- * the link in that browser signs in too (#155, see signup-proof.ts). Its hash
- * is stored only when an account is created, but the caller sets the cookie
- * on every successful answer, so the cookie reveals nothing either.
+ * `signupProof` is the value of the web's "same browser" cookie, or the
+ * app's stored proof (#306): opening the link in that browser or app signs
+ * in too (#155, see signup-proof.ts). Its hash is stored only when an account
+ * is created, but the caller hands the proof out on every successful answer,
+ * so it reveals nothing either.
  *
  * Emails are never refused as taken (#213), so registration doesn't tell
  * anyone which addresses have accounts:

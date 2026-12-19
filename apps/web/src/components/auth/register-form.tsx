@@ -45,7 +45,9 @@ export function RegisterForm({ config }: { config: AppConfig }) {
       // An account can exist even when the email failed to send; the verify
       // screen lets people resend, so go there whenever we know the address.
       if (result?.email) {
-        router.push(`/verify-email?email=${encodeURIComponent(result.email)}${result.error ? "&sent=0" : ""}`);
+        // `signup=1`: this browser holds the sign-up proof, so the page can
+        // notice the email being verified (#306).
+        router.push(`/verify-email?email=${encodeURIComponent(result.email)}&signup=1${result.error ? "&sent=0" : ""}`);
       } else if (result?.error) {
         setError(result.error);
       }

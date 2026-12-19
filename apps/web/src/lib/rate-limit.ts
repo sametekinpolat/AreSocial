@@ -200,6 +200,15 @@ export const emailRateLimit = makeLimiter({
 
 // Password-reset requests (#36): 5 per 15 minutes per IP. Each address can
 // also get only one email per 5 minutes (emailRateLimit, keyed by address).
+// A "check your email" page asks whether the email is verified yet (#306):
+// one page polls about 70 times in 15 minutes, and a campus network shares
+// one IP, so the limit is per IP and generous.
+export const verificationStatusRateLimit = makeLimiter({
+  keyPrefix: 'verification_status',
+  points: 600,
+  duration: 600,
+});
+
 export const passwordResetRateLimit = makeLimiter({
   keyPrefix: 'password_reset',
   points: 5,

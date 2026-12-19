@@ -13,6 +13,7 @@ import { usePasswordStrength } from "@/hooks/use-password-strength";
 import { usernameBlocked, useUsernameAvailability } from "@/hooks/use-username-availability";
 import { api } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
+import { signupProofStore } from "@/lib/signup-proof";
 
 /**
  * Create an account: username, university email, password (#274). Then
@@ -39,6 +40,8 @@ export default function Register() {
     setPending(true);
     try {
       const result = await api.auth.register({ email: email.trim(), username: username.trim(), password, confirmPassword: confirm });
+      // Lets the link opened in this app sign in, and "check your email" notice it (#306).
+      if (result.signupProof) await signupProofStore.set({ email: result.email, proof: result.signupProof });
       router.replace({ pathname: "/check-email", params: { email: result.email, sent: result.emailSent ? "1" : "0" } });
     } catch (e) {
       setError(errorMessage(e));

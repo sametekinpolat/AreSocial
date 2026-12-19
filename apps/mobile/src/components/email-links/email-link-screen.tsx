@@ -21,6 +21,7 @@ export function EmailLinkScreen({
   description,
   action,
   run,
+  loginParams,
 }: {
   token: string | undefined;
   title: string;
@@ -30,6 +31,8 @@ export function EmailLinkScreen({
   action: string;
   /** Uses the link; resolves to the success message. */
   run: (token: string) => Promise<string>;
+  /** Passed to the login screen by "Log in", e.g. the email to prefill (#306). */
+  loginParams?: Record<string, string>;
 }) {
   const { status, reload } = useSession();
   const signedIn = status === "signed-in";
@@ -54,7 +57,7 @@ export function EmailLinkScreen({
   const next = signedIn ? (
     <Button onPress={() => router.replace("/settings")}>Go to settings</Button>
   ) : (
-    <Button onPress={() => router.replace("/login")}>Log in</Button>
+    <Button onPress={() => router.replace(loginParams ? { pathname: "/login", params: loginParams } : "/login")}>Log in</Button>
   );
 
   return (
