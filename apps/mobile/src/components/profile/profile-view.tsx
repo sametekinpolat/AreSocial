@@ -42,6 +42,7 @@ import {
   Sheet,
   Skeleton,
   Text,
+  UserBadge,
 } from "@/components/ui";
 import { useBlockActions } from "@/hooks/use-blocks";
 import { profileKeys, useProfile, useProfileComments, useProfilePosts } from "@/hooks/use-profile";
@@ -187,6 +188,15 @@ function ProfileHeader({ data, onTab }: { data: UserProfileResponse; onTab: (tab
         </View>
         {isOwnProfile && <Chip tone="tint" label="That's you" />}
       </View>
+
+      {data.badges.length > 0 && (
+        // #138: staff title, global moderator, team roles, in the order the API sends. Managed on the website.
+        <View accessibilityLabel="Badges" className="mt-3 flex-row flex-wrap gap-2">
+          {data.badges.map((b) => (
+            <UserBadge key={b.id ?? b.category} badge={b} variant="full" />
+          ))}
+        </View>
+      )}
 
       <View className="mt-4 flex-row gap-2">
         <StatTile icon={FileText} label="Posts" value={stats.posts} onPress={() => onTab("posts")} />

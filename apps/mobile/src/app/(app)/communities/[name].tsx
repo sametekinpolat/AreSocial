@@ -373,7 +373,7 @@ function About({ data }: { data: CommunityResponse }) {
               <View key={mod.userId} className="flex-row items-center gap-3">
                 <Avatar name={mod.handle} uri={mod.image} size="sm" />
                 <Text numberOfLines={1} className="flex-1 font-body-semibold text-sm text-fg">
-                  <UserName username={mod.username} label={mod.handle} className="font-body-semibold text-sm text-fg" />
+                  <UserName username={mod.username} label={mod.handle} badge={mod.badge} className="font-body-semibold text-sm text-fg" />
                 </Text>
                 {mod.userId === community.ownerId && <Chip tone="tint" icon={Crown} label="Owner" />}
               </View>

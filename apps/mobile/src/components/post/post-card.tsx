@@ -147,7 +147,7 @@ function MetaRow({ post, context }: { post: FeedPostData | PostCardData; context
               c/{post.communityName}
             </Text>
             <Text numberOfLines={1} className="font-body text-xs text-fg-muted">
-              <UserName username={post.authorUsername} label={post.authorHandle} className="font-body text-xs text-fg-muted" />
+              <UserName username={post.authorUsername} label={post.authorHandle} badge={post.authorBadge} className="font-body text-xs text-fg-muted" />
               <Text className="text-fg-subtle">{"  •  "}</Text>
               <RelativeTime date={post.createdAt} className="font-body text-xs text-fg-muted" />
             </Text>
@@ -165,7 +165,7 @@ function MetaRow({ post, context }: { post: FeedPostData | PostCardData; context
           </Pressable>
           <View className="flex-1">
             <Text numberOfLines={1} className="font-body-bold text-sm text-fg">
-              <UserName username={post.authorUsername} label={post.authorHandle} className="font-body-bold text-sm text-fg" />
+              <UserName username={post.authorUsername} label={post.authorHandle} badge={post.authorBadge} className="font-body-bold text-sm text-fg" />
             </Text>
             <RelativeTime date={post.createdAt} suffix numberOfLines={1} className="font-body text-xs text-fg-muted" />
           </View>

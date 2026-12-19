@@ -2,7 +2,7 @@ import { Share } from "react-native";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import { router } from "expo-router";
 import { PostCard } from "@/components/post/post-card";
-import { makePost } from "./fixtures";
+import { LECTURER_BADGE, makePost } from "./fixtures";
 import { TestProviders, testQueryClient } from "./providers";
 
 jest.mock("expo-router", () => ({ router: { push: jest.fn() } }));
@@ -94,5 +94,18 @@ describe("PostCard", () => {
     await fireEvent.press(screen.getByRole("button", { name: "Share" }));
     const url = `http://192.168.1.20:3000/communities/cs_students/comments/${makePost().id}/study_group_tonight`;
     expect(share).toHaveBeenCalledWith({ title: "Study group tonight", message: url, url });
+  });
+
+  it("shows a staff author's title next to their name, in the feed and on the post (#304)", async () => {
+    const { unmount } = await wrap(<PostCard post={makePost({ authorBadge: LECTURER_BADGE })} />);
+    expect(screen.getByRole("button", { name: "Lecturer: Verified university staff" })).toBeOnTheScreen();
+    await unmount();
+    await wrap(<PostCard post={makePost({ authorBadge: LECTURER_BADGE })} context="detail" />);
+    expect(screen.getByRole("button", { name: "Lecturer: Verified university staff" })).toBeOnTheScreen();
+  });
+
+  it("shows no badge for authors without a title", async () => {
+    await wrap(<PostCard post={makePost({ authorBadge: null })} />);
+    expect(screen.queryByTestId("user-badge")).toBeNull();
   });
 });
