@@ -1,0 +1,11 @@
+name: Question
+description: Ask something that isn't a bug report or a proposal.
+labels: ["question"]
+body:
+  - type: textarea
+    id: question
+    attributes:
+      label: Your question
+      description: What are you trying to do, and what have you tried or read so far?
+    validations:
+      required: true

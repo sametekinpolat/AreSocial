@@ -1,0 +1,64 @@
+name: Bug report
+description: Something in AreSocial doesn't work as it should.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug. Please [search existing issues](https://github.com/sametekinpolat/SociArel/issues?q=is%3Aissue) first: if it's already reported, add what you know there.
+
+        **Security problems don't belong here.** Report them privately, as [CONTRIBUTING.md](https://github.com/sametekinpolat/SociArel/blob/development/CONTRIBUTING.md#reporting-a-bug) explains.
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What went wrong? Include error messages exactly as they appeared.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: As short as you can make them.
+      placeholder: |
+        1. Sign in and open a community
+        2. Tap "New post"
+        3. …
+    validations:
+      required: true
+
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where does it happen?
+      multiple: true
+      options:
+        - Web app
+        - Mobile app (Android)
+        - Mobile app (iOS)
+        - API (/api/v1)
+        - Local development setup
+        - Not sure
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: Browser, device and version
+      description: For example "Chrome 131 on Windows", "Pixel 8, Android 15, staging APK", or the branch you ran.
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: Screenshots, logs or anything else
+      description: Remove passwords, tokens and personal data before pasting.
