@@ -37,6 +37,8 @@ yarn-error.log*
 # env files (can opt-in for committing if needed)
 .env*
 !.env.example
+# Template for the staging server's .env (#249): names and public values only.
+!deploy/.env.staging.example
 # Public, non-secret build settings for staging APKs (#249).
 !apps/mobile/.env.staging
 
