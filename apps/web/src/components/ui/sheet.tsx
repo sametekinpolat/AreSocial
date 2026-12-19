@@ -45,16 +45,42 @@ function SheetOverlay({
   )
 }
 
+/** How far down a bottom sheet must be dragged to close, as in the app's kit Sheet. */
+const SWIPE_CLOSE_PX = 80
+
 function SheetContent({
   className,
   children,
   side = "right",
   showCloseButton = true,
+  style,
   ...props
 }: React.ComponentProps<typeof SheetPrimitive.Content> & {
   side?: "top" | "right" | "bottom" | "left"
   showCloseButton?: boolean
 }) {
+  // Drag a bottom sheet down to close it (#305); a short drag springs back.
+  const closeRef = React.useRef<HTMLButtonElement>(null)
+  const dragStart = React.useRef<number | null>(null)
+  const [drag, setDrag] = React.useState(0)
+  const swipeHandlers =
+    side === "bottom"
+      ? {
+          onTouchStart: (e: React.TouchEvent<HTMLDivElement>) => {
+            // Only from the top of a scrolled list, so scrolling up still scrolls.
+            const scroller = (e.target as HTMLElement).closest("[data-sheet-scroll]")
+            dragStart.current = scroller && scroller.scrollTop > 0 ? null : e.touches[0].clientY
+          },
+          onTouchMove: (e: React.TouchEvent<HTMLDivElement>) => {
+            if (dragStart.current !== null) setDrag(Math.max(0, e.touches[0].clientY - dragStart.current))
+          },
+          onTouchEnd: () => {
+            if (drag > SWIPE_CLOSE_PX) closeRef.current?.click()
+            dragStart.current = null
+            setDrag(0)
+          },
+        }
+      : {}
   return (
     <SheetPortal>
       <SheetOverlay />
@@ -65,10 +91,15 @@ function SheetContent({
           "fixed z-50 flex flex-col gap-4 border-line bg-surface text-[15px] text-fg shadow-float transition duration-300 ease-out-soft data-[side=bottom]:inset-x-0 data-[side=bottom]:bottom-0 data-[side=bottom]:h-auto data-[side=bottom]:max-h-[88dvh] data-[side=bottom]:rounded-t-sheet data-[side=bottom]:border-t data-[side=bottom]:pb-safe data-[side=left]:rounded-e-sheet data-[side=right]:rounded-s-sheet data-[side=left]:inset-y-0 data-[side=left]:left-0 data-[side=left]:h-full data-[side=left]:w-[85%] data-[side=left]:border-e data-[side=right]:inset-y-0 data-[side=right]:right-0 data-[side=right]:h-full data-[side=right]:w-[85%] data-[side=right]:border-s data-[side=top]:inset-x-0 data-[side=top]:top-0 data-[side=top]:h-auto data-[side=top]:border-b data-[side=left]:sm:max-w-sm data-[side=right]:sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-[side=bottom]:data-open:slide-in-from-bottom-10 data-[side=left]:data-open:slide-in-from-left-10 data-[side=right]:data-open:slide-in-from-right-10 data-[side=top]:data-open:slide-in-from-top-10 data-closed:animate-out data-closed:fade-out-0 data-[side=bottom]:data-closed:slide-out-to-bottom-10 data-[side=left]:data-closed:slide-out-to-left-10 data-[side=right]:data-closed:slide-out-to-right-10 data-[side=top]:data-closed:slide-out-to-top-10",
           className
         )}
+        style={drag ? { ...style, transform: `translateY(${drag}px)`, transition: "none" } : style}
+        {...swipeHandlers}
         {...props}
       >
         {side === "bottom" && (
-          <div aria-hidden className="mx-auto mt-2.5 h-1.5 w-11 shrink-0 rounded-full bg-line-strong" />
+          <>
+            <div aria-hidden className="mx-auto mt-2.5 h-1.5 w-11 shrink-0 rounded-full bg-line-strong" />
+            <SheetPrimitive.Close ref={closeRef} tabIndex={-1} aria-hidden className="hidden" />
+          </>
         )}
         {children}
         {showCloseButton && (

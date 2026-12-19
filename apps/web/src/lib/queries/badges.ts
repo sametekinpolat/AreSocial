@@ -47,3 +47,8 @@ export async function staffBadgesFor(userIds: string[]): Promise<Map<string, Bad
   return new Map(rows.map((r) => [r.userId, toBadgeDisplay(r.badge)]));
 }
 
+
+/** One user's staff title, for the account drawer next to their own name (#305). */
+export async function getStaffBadge(userId: string): Promise<BadgeDisplay | null> {
+  return staffBadgeOf(await prisma.user.findUnique({ where: { id: userId }, select: staffBadgeSelect }));
+}
