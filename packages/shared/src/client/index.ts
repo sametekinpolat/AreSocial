@@ -12,6 +12,9 @@ import type {
   MeResponse,
   MessageResponse,
   PushSettingsResponse,
+  PasswordResetLinkResponse,
+  ConfirmEmailResponse,
+  StaffConfirmedResponse,
   MySettingsResponse,
   ProfileImagesResponse,
   DataExportResponse,
@@ -308,6 +311,15 @@ export function createApiClient(options: ApiClientOptions) {
         post<VerificationSentResponse>("/auth/register", input, "none"),
       resendVerification: (email: string) => post<MessageResponse>("/auth/resend-verification", { email }, "none"),
       forgotPassword: (email: string) => post<MessageResponse>("/auth/forgot-password", { email }, "none"),
+      /** Email links opened in the app (#272). Each token is used once and never stored. */
+      emailLinks: {
+        verifyEmail: (token: string) => post<MessageResponse>("/auth/verify-email", { token }, "none"),
+        checkReset: (token: string) => request<PasswordResetLinkResponse>("/auth/reset-password", { query: { token }, auth: "none" }),
+        resetPassword: (input: { token: string; password: string; confirm: string }) =>
+          post<MessageResponse>("/auth/reset-password", input, "none"),
+        confirmEmail: (token: string) => post<ConfirmEmailResponse>("/auth/confirm-email", { token }, "none"),
+        verifyStaff: (token: string) => post<StaffConfirmedResponse>("/auth/verify-staff", { token }, "none"),
+      },
       usernameAvailable: (username: string) =>
         request<UsernameAvailability>("/auth/username-available", { query: { username }, auth: "none" }),
       /** Ends this device's session. Clears local tokens even if the server can't be reached. */

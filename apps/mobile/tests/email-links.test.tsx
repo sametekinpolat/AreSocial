@@ -1,0 +1,110 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
+import { router } from "expo-router";
+import { ApiRequestError } from "@aresocial/shared/client";
+import ConfirmEmailScreen from "@/app/(app)/confirm-email";
+import ResetPasswordScreen from "@/app/(app)/reset-password";
+import VerifyEmailScreen from "@/app/(app)/verify";
+import VerifyStaffScreen from "@/app/(app)/verify-staff";
+import { api } from "@/lib/api";
+import { useSession } from "@/providers/session";
+import { TestProviders, testQueryClient } from "./providers";
+
+const mockParams: { token?: string } = {};
+jest.mock("expo-router", () => ({
+  router: { replace: jest.fn(), back: jest.fn() },
+  useLocalSearchParams: () => mockParams,
+  useNavigation: () => ({ getParent: () => undefined }),
+  Stack: { Screen: () => null },
+}));
+jest.mock("@/lib/api", () => ({
+  api: {
+    auth: {
+      emailLinks: { verifyEmail: jest.fn(), checkReset: jest.fn(), resetPassword: jest.fn(), confirmEmail: jest.fn(), verifyStaff: jest.fn() },
+    },
+  },
+}));
+jest.mock("@/providers/session", () => ({ useSession: jest.fn() }));
+// zxcvbn loads by dynamic import, which jest can't run: any 12+ character password passes here.
+jest.mock("@/hooks/use-password-strength", () => ({
+  usePasswordStrength: (password: string, { min = 12 }: { min?: number } = {}) => ({
+    strength: null,
+    tooShort: password.length < min,
+    acceptable: password.length >= min,
+  }),
+}));
+
+const reload = jest.fn(async () => {});
+const forget = jest.fn(async () => {});
+const session = (status: "signed-in" | "signed-out") =>
+  jest.mocked(useSession).mockReturnValue({ status, reload, forget, user: null } as unknown as ReturnType<typeof useSession>);
+
+const open = (Screen: () => React.ReactElement, token?: string) => {
+  mockParams.token = token;
+  return render(
+    <TestProviders client={testQueryClient()}>
+      <Screen />
+    </TestProviders>
+  );
+};
+
+const STRONG = "correct-Horse-battery-staple-91";
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  session("signed-out");
+});
+
+describe("email links in the app (#272)", () => {
+  it("verifies an email only when the button is pressed", async () => {
+    jest.mocked(api.auth.emailLinks.verifyEmail).mockResolvedValue({ message: "Your email is verified. Log in to continue." });
+    await open(VerifyEmailScreen, "tok-1");
+    expect(api.auth.emailLinks.verifyEmail).not.toHaveBeenCalled();
+    await fireEvent.press(screen.getByRole("button", { name: "Verify my email" }));
+    expect(await screen.findByText("Your email is verified. Log in to continue.")).toBeOnTheScreen();
+    expect(api.auth.emailLinks.verifyEmail).toHaveBeenCalledWith("tok-1");
+    await fireEvent.press(screen.getByRole("button", { name: "Log in" }));
+    expect(router.replace).toHaveBeenCalledWith("/login");
+  });
+
+  it("shows the server's error for a used link", async () => {
+    jest.mocked(api.auth.emailLinks.verifyStaff).mockRejectedValue(new ApiRequestError("NOT_FOUND", "This link is invalid or was already used.", 404));
+    await open(VerifyStaffScreen, "tok-2");
+    await fireEvent.press(screen.getByRole("button", { name: "Verify my title" }));
+    expect(await screen.findByText("This link is invalid or was already used.")).toBeOnTheScreen();
+  });
+
+  it("says when the token is missing", async () => {
+    await open(VerifyEmailScreen);
+    expect(screen.getByText("This link is missing its token.")).toBeOnTheScreen();
+  });
+
+  it("confirms an email change and refreshes a signed-in account", async () => {
+    session("signed-in");
+    jest.mocked(api.auth.emailLinks.confirmEmail).mockResolvedValue({ email: "new@example.test", kind: "contact", message: "Your email is updated" });
+    await open(ConfirmEmailScreen, "tok-3");
+    await fireEvent.press(screen.getByRole("button", { name: "Confirm email" }));
+    expect(await screen.findByText("You'll sign in with new@example.test from now on.")).toBeOnTheScreen();
+    await waitFor(() => expect(reload).toHaveBeenCalled());
+  });
+
+  it("resets the password from the link and signs this phone out", async () => {
+    session("signed-in");
+    jest.mocked(api.auth.emailLinks.checkReset).mockResolvedValue({ email: "ada@example.test", username: "ada", minLength: 12 });
+    jest.mocked(api.auth.emailLinks.resetPassword).mockResolvedValue({ message: "Your password is changed. Log in with your new password." });
+    await open(ResetPasswordScreen, "tok-4");
+    await fireEvent.changeText(await screen.findByLabelText("New password"), STRONG);
+    await fireEvent.changeText(screen.getByLabelText("Confirm password"), STRONG);
+    await fireEvent.press(screen.getByRole("button", { name: "Save new password" }));
+    expect(await screen.findByText("Your password is changed. Log in with your new password.")).toBeOnTheScreen();
+    expect(api.auth.emailLinks.resetPassword).toHaveBeenCalledWith({ token: "tok-4", password: STRONG, confirm: STRONG });
+    expect(forget).toHaveBeenCalled();
+  });
+
+  it("offers a new reset link when the link is bad", async () => {
+    jest.mocked(api.auth.emailLinks.checkReset).mockRejectedValue(new ApiRequestError("INVALID", "This link has expired.", 400));
+    await open(ResetPasswordScreen, "old");
+    expect(await screen.findByText("This link has expired.")).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole("button", { name: "Request a new link" }));
+    expect(router.replace).toHaveBeenCalledWith("/forgot-password");
+  });
+});
