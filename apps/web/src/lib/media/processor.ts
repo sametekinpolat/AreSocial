@@ -6,6 +6,7 @@ import { deleteRenditions, deleteUploads, putRendition, readUpload, SourceTooLar
 import { MediaRejectedError, processImage } from "@/lib/media/process-image";
 import { isScannerEnabled, scanBuffer } from "@/lib/media/clamav";
 import { isBlockedHash, sha256Of } from "@/lib/media/blocklist";
+import { alertMalwareBlocked } from "@/lib/services/malware-alerts";
 
 /**
  * The worker's job: one PROCESSING upload → READY renditions, or FAILED.
@@ -17,7 +18,7 @@ import { isBlockedHash, sha256Of } from "@/lib/media/blocklist";
 export async function processMedia(mediaId: string): Promise<"ready" | "rejected" | "skipped"> {
   const media = await prisma.media.findUnique({
     where: { id: mediaId },
-    select: { id: true, status: true, purpose: true, sourceKey: true },
+    select: { id: true, userId: true, status: true, purpose: true, sourceKey: true },
   });
   if (!media || media.status !== MediaStatus.PROCESSING) return "skipped";
   const purpose = media.purpose as MediaPurpose;
@@ -46,6 +47,7 @@ export async function processMedia(mediaId: string): Promise<"ready" | "rejected
       const scan = await scanBuffer(source);
       if (!scan.clean) {
         console.warn(`media ${mediaId}: rejected by antivirus (${scan.signature})`);
+        await alertMalwareBlocked(media.userId, scan.signature);
         throw new MediaRejectedError("This file was blocked by our security checks.");
       }
     }

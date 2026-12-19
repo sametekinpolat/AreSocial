@@ -60,3 +60,25 @@ export function scanBuffer(data: Buffer): Promise<ScanResult> {
     });
   });
 }
+
+/** True when clamd answers PING with PONG within a few seconds. */
+export function pingScanner(timeoutMs = 3_000): Promise<boolean> {
+  const host = process.env.CLAMAV_HOST!.trim();
+  const port = Number(process.env.CLAMAV_PORT || 3310);
+  return new Promise((resolve) => {
+    const socket = net.createConnection({ host, port });
+    let reply = "";
+    const done = (ok: boolean) => {
+      socket.destroy();
+      resolve(ok);
+    };
+    socket.setTimeout(timeoutMs, () => done(false));
+    socket.on("error", () => done(false));
+    socket.on("connect", () => socket.write("zPING\0"));
+    socket.on("data", (chunk) => {
+      reply += chunk.toString("utf8");
+      if (reply.includes("PONG")) done(true);
+    });
+    socket.on("end", () => done(reply.includes("PONG")));
+  });
+}

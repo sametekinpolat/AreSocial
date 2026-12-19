@@ -80,6 +80,10 @@ enum NotificationType {
   URGENT_REPORT
   /// A global moderator removed one of your badges (#138), with their reason.
   BADGE_REVOKED
+  /// The antivirus blocked an upload (#102). Global moderators only; the
+  /// actor is the uploader and the note the signature it matched. One unread
+  /// alert per uploader, moved back to the top by each new detection.
+  MALWARE_BLOCKED
 }
 
 enum PostStatus {
@@ -760,6 +764,7 @@ model Notification {
   /// URGENT_REPORT: the report itself.
   reportId    String?          @db.Uuid
   /// BADGE_REVOKED: the badge, while it exists, and the moderator's reason.
+  /// MALWARE_BLOCKED: the note is the antivirus signature.
   badgeId     String?          @db.Uuid
   note        String?
   isRead      Boolean          @default(false)

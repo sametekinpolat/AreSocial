@@ -352,7 +352,8 @@ export type AppNotification = {
     | "COMMUNITY_EVENT"
     | "REPORTS"
     | "URGENT_REPORT"
-    | "BADGE_REVOKED";
+    | "BADGE_REVOKED"
+    | "MALWARE_BLOCKED";
   isRead: boolean;
   createdAt: string;
   actorHandle: string | null;
@@ -373,7 +374,10 @@ export type AppNotification = {
   reportCategory: string | null;
   /** REPORTS / URGENT_REPORT: the global moderators' site-wide queue rather than `communityName`'s. */
   siteWide: boolean;
-  /** BADGE_REVOKED (#138): the badge's name (null once it's deleted) and the moderator's reason. */
+  /**
+   * BADGE_REVOKED (#138): the badge's name (null once it's deleted) and the moderator's reason.
+   * MALWARE_BLOCKED (#102, global moderators): `note` is the antivirus signature, the actor the uploader.
+   */
   badgeName: string | null;
   note: string | null;
 };

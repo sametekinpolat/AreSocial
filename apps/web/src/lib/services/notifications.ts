@@ -20,7 +20,8 @@ export type SerializedNotification = {
     | "COMMUNITY_EVENT"
     | "REPORTS"
     | "URGENT_REPORT"
-    | "BADGE_REVOKED";
+    | "BADGE_REVOKED"
+    | "MALWARE_BLOCKED";
   isRead: boolean;
   createdAt: string;
   actorHandle: string | null;
@@ -41,7 +42,10 @@ export type SerializedNotification = {
   reportCategory: string | null;
   /** REPORTS / URGENT_REPORT: false for a community's alerts, true for site-wide ones. */
   siteWide: boolean;
-  /** BADGE_REVOKED (#138): the badge's name (null once it's deleted) and the moderator's reason. */
+  /**
+   * BADGE_REVOKED (#138): the badge's name (null once it's deleted) and the moderator's reason.
+   * MALWARE_BLOCKED (#102, global moderators): `note` is the antivirus signature, the actor the uploader.
+   */
   badgeName: string | null;
   note: string | null;
   href: string | null;
@@ -98,6 +102,9 @@ export async function listNotifications(userId: string): Promise<SerializedNotif
     }
     // Report alerts open the reports queue they're about.
     if (isReportAlert) href = n.communityId ? `/communities/${communityName}/moderation` : "/moderation";
+    // Antivirus alerts open the uploader's profile, while it's listed.
+    const actorListed = n.actor && authorState(n.actor) === "listed" ? n.actor.username : null;
+    if (n.type === "MALWARE_BLOCKED") href = actorListed ? `/u/${actorListed}` : null;
 
     return {
       id: n.id,
@@ -122,7 +129,7 @@ export async function listNotifications(userId: string): Promise<SerializedNotif
       reportCategory: n.report?.category ?? null,
       siteWide: isReportAlert && !n.communityId,
       badgeName: n.badge?.name ?? null,
-      note: n.type === "BADGE_REVOKED" ? n.note : null,
+      note: n.type === "BADGE_REVOKED" || n.type === "MALWARE_BLOCKED" ? n.note : null,
       href,
     };
   });

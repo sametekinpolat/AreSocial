@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { Pressable, View } from "react-native";
 import { router } from "expo-router";
-import { AtSign, BadgeMinus, Bell, BellRing, CalendarDays, Check, CheckCheck, CloudOff, Flag, Mail, MessageCircle, ShieldAlert, UserPlus, type LucideIcon } from "lucide-react-native";
+import { AtSign, BadgeMinus, Bell, BellRing, CalendarDays, Check, CheckCheck, CloudOff, Flag, Mail, MessageCircle, ShieldAlert, ShieldX, UserPlus, type LucideIcon } from "lucide-react-native";
 import type { AppNotification } from "@aresocial/shared/api";
 import { handleLabel } from "@aresocial/shared/format";
 import { REPORT_CATEGORIES, type ReportCategoryKey } from "@aresocial/shared/reports/categories";
@@ -26,6 +26,7 @@ const KINDS: Record<Kind, { icon: LucideIcon; label: string }> = {
   REPORTS: { icon: Flag, label: "Reports" },
   URGENT_REPORT: { icon: ShieldAlert, label: "Urgent report" },
   BADGE_REVOKED: { icon: BadgeMinus, label: "Badge" },
+  MALWARE_BLOCKED: { icon: ShieldX, label: "Antivirus" },
 };
 
 /** The sentence for a notification, in the web's words. */
@@ -58,6 +59,9 @@ export function notificationText(n: AppNotification) {
     case "BADGE_REVOKED":
       // #138: badges are managed on the website.
       return `A global moderator removed ${n.badgeName ? `your ${n.badgeName} badge` : "one of your badges"}${n.note ? `: ${n.note}` : ""}`;
+    case "MALWARE_BLOCKED":
+      // #102: global moderators only; the upload was already rejected.
+      return `The antivirus blocked an upload from ${actor}${n.note ? `: ${n.note}` : ""}`;
   }
 }
 
@@ -70,6 +74,10 @@ function reportCategoryLabel(category: string | null): string | null {
  * alerts open the community; its reports are handled on the website.
  */
 function open(n: AppNotification) {
+  if (n.type === "MALWARE_BLOCKED") {
+    if (n.actorUsername) router.push({ pathname: "/u/[username]", params: { username: n.actorUsername } });
+    return;
+  }
   if (n.postId) return router.push({ pathname: "/posts/[id]", params: { id: n.postId } });
   const community = n.inviteCommunityName ?? n.communityName;
   if (community) router.push({ pathname: "/communities/[name]", params: { name: community } });

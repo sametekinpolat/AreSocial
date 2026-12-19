@@ -13,6 +13,7 @@ import {
   Mail,
   MessageCircle,
   ShieldAlert,
+  ShieldX,
   UserPlus,
   type LucideIcon,
   BadgeMinus,
@@ -51,6 +52,7 @@ const KINDS: Record<Kind, { icon: LucideIcon; tone: Tone; label: string; filter:
   REPORTS: { icon: Flag, tone: "warning", label: "Reports", filter: "all" },
   URGENT_REPORT: { icon: ShieldAlert, tone: "danger", label: "Urgent report", filter: "all" },
   BADGE_REVOKED: { icon: BadgeMinus, tone: "neutral", label: "Badge", filter: "all" },
+  MALWARE_BLOCKED: { icon: ShieldX, tone: "danger", label: "Antivirus", filter: "all" },
 };
 
 const FILTERS: { value: Filter; label: string; icon: LucideIcon }[] = [
@@ -287,6 +289,12 @@ function Message({ n }: { n: Notification }) {
           ) : (
             "one of your badges"
           )}
+          {n.note && <>: {n.note}</>}
+        </>
+      )}
+      {n.type === "MALWARE_BLOCKED" && (
+        <>
+          The antivirus blocked an upload from {actor}
           {n.note && <>: {n.note}</>}
         </>
       )}
