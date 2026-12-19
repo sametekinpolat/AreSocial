@@ -61,7 +61,7 @@ Because sessions don't expire, users need to see and end them: every new web or 
 
 1. Verifies the access token.
 2. Loads the session by primary key, with the user's `sessionVersion`.
-3. Refuses it if the session has ended, belongs to someone else, or its version doesn't match the account's (a password change ends it on the spot).
+3. Refuses it if the session has ended, belongs to someone else, or its version doesn't match the account's (a password change ends it on the spot). The phone that changed the password (`PUT /api/v1/me/password`, #269) moves to the new version instead; an access token it signed before the change is refused as expired, without ending the session, and the app refreshes.
 4. Refuses with `ONBOARDING_REQUIRED` until onboarding is complete, unless the route allows it. This mirrors the web's onboarding redirects.
 
 That's one indexed lookup per request, so ending a session takes effect immediately instead of when the access token expires. A Redis cache can be added if load ever needs it.

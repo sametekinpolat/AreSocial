@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Alert, View } from "react-native";
 import { router } from "expo-router";
-import { ExternalLink, GraduationCap, KeyRound, LogOut, MailCheck, Monitor, Smartphone, Trash2 } from "lucide-react-native";
+import { GraduationCap, LogOut, MailCheck, Monitor, Smartphone, Trash2 } from "lucide-react-native";
 import type { MySettingsResponse, StaffVerificationResponse } from "@aresocial/shared/api";
 import { BADGE_LIMITS } from "@aresocial/shared/badges";
 import { formatRelativeDate } from "@aresocial/shared/format";
@@ -9,31 +9,16 @@ import { sessionOrigin, type DeviceSession } from "@aresocial/shared/sessions";
 import { Button, Chip, Field, InlineAlert, Input, SectionCard, Skeleton, Text, useToast } from "@/components/ui";
 import { useDevices, useSignOutDevices, useStaffActions, useStaffVerification } from "@/hooks/use-settings";
 import { errorMessage } from "@/lib/errors";
-import { openLink, siteUrl } from "@/lib/links";
 import { useTheme } from "@/theme/theme-provider";
 import { EmailCards } from "./email-cards";
+import { PasswordCard } from "./password-card";
 
 /** Settings → Account (#269): contact and university email (#274), password, devices, university staff title, delete account. */
 export function AccountSection({ settings }: { settings: MySettingsResponse }) {
-  const { colors } = useTheme();
   return (
     <>
       <EmailCards contactVerified={settings.emailVerified} />
-      <SectionCard
-        icon={KeyRound}
-        title="Password"
-        description={
-          settings.hasPassword
-            ? "Changing your password signs out every other device, this phone included. Change it on the website, where that browser stays signed in."
-            : "Your account signs in with a linked account. You can add a password on the website."
-        }
-      >
-        <View className="flex-row justify-end">
-          <Button size="sm" variant="outline" icon={ExternalLink} onPress={() => void openLink(siteUrl("/settings/account"), colors)}>
-            Open on the web
-          </Button>
-        </View>
-      </SectionCard>
+      <PasswordCard settings={settings} />
       <DevicesCard />
       <StaffCard />
       <SectionCard icon={Trash2} title="Delete account" description="Schedule your account for deletion. You have 30 days to change your mind.">

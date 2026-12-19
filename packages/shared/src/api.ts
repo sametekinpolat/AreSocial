@@ -164,6 +164,12 @@ export type UsernameAvailability =
   | { status: "available" | "taken"; username: string }
   | { status: "invalid"; message: string };
 
+/**
+ * `PUT /api/v1/me/password` (#269): every other session ended. Store the new
+ * access token; the refresh token stays the same.
+ */
+export type PasswordChangedResponse = { message: string } & Pick<MobileTokens, "accessToken" | "accessTokenExpiresAt">;
+
 /** `POST /api/v1/me/password` and `/me/username`: what onboarding still needs. */
 export type OnboardingResponse = { onboarding: Onboarding };
 

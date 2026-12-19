@@ -196,6 +196,28 @@ describe("createApiClient", () => {
     expect(calls).toHaveLength(1);
   });
 
+  it("keeps this phone signed in after a password change, with the new access token (#269)", async () => {
+    const store = memoryStore(tokens(1));
+    const { fetch, calls } = server({
+      "PUT /me/password": () => ({
+        status: 200,
+        body: { message: "Password changed.", accessToken: "access-new", accessTokenExpiresAt: inMinutes(15) },
+      }),
+      "POST /me/password/add": () => ({ status: 200, body: { message: "Password set." } }),
+      "GET /me": () => ({ status: 200, body: { user: { id: "u1" } } }),
+    });
+    const { api } = client(store, fetch);
+    const input = { currentPassword: "old", password: "new-password-1", confirm: "new-password-1" };
+    await expect(api.me.settings.changePassword(input)).resolves.toEqual({ message: "Password changed." });
+    expect(calls[0]).toMatchObject({ key: "PUT /me/password", auth: "Bearer access-1", body: input });
+    expect(store.value).toMatchObject({ accessToken: "access-new", refreshToken: "refresh-1" });
+    await api.me.get();
+    expect(calls.at(-1)).toMatchObject({ key: "GET /me", auth: "Bearer access-new" });
+
+    await api.me.settings.addPassword({ password: "pw", confirm: "pw" });
+    expect(calls.at(-1)).toMatchObject({ key: "POST /me/password/add", body: { password: "pw", confirm: "pw" } });
+  });
+
   it("clears local tokens on logout even if the server can't be reached", async () => {
     const store = memoryStore(tokens(1));
     const fetch: FetchLike = vi.fn(async () => {

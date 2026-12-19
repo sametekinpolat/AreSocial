@@ -167,3 +167,27 @@ export function useSignOutDevices() {
     others: useMutation({ mutationFn: () => api.me.sessions.endOthers(), onSettled: settled }),
   };
 }
+
+/**
+ * Password (#269). Changing it ends every other session; this phone stays
+ * signed in (the client stores the new access token), so the Devices list
+ * is reloaded.
+ */
+export function usePasswordActions() {
+  const queryClient = useQueryClient();
+  const settled = () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: settingsKeys.all, exact: true }),
+      queryClient.invalidateQueries({ queryKey: settingsKeys.devices }),
+    ]);
+  return {
+    change: useMutation({
+      mutationFn: (input: { currentPassword: string; password: string; confirm: string }) => api.me.settings.changePassword(input),
+      onSuccess: settled,
+    }),
+    add: useMutation({
+      mutationFn: (input: { password: string; confirm: string }) => api.me.settings.addPassword(input),
+      onSuccess: settled,
+    }),
+  };
+}
