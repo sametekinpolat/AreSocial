@@ -1,7 +1,7 @@
 import { Alert, Linking, type AlertButton } from "react-native";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import type { QueryClient } from "@tanstack/react-query";
-import type { DataExportResponse, MySettingsResponse, StaffVerificationResponse } from "@aresocial/shared/api";
+import type { DataExportResponse, EmailAddresses, MySettingsResponse, StaffVerificationResponse } from "@aresocial/shared/api";
 import { ApiRequestError } from "@aresocial/shared/client";
 import SettingsScreen from "@/app/(app)/settings";
 import { router } from "expo-router";
@@ -30,16 +30,17 @@ jest.mock("@/lib/api", () => ({
     me: {
       updateProfile: jest.fn(),
       sessions: { list: jest.fn(), end: jest.fn(), endOthers: jest.fn() },
+      email: { get: jest.fn(), addContact: jest.fn(), cancelContact: jest.fn(), useUniversity: jest.fn() },
+      universityEmail: { change: jest.fn(), cancel: jest.fn() },
       settings: {
         get: jest.fn(),
         setImages: jest.fn(),
-        requestEmailChange: jest.fn(),
-        cancelEmailChange: jest.fn(),
         setTheme: jest.fn(),
         dataExport: { get: jest.fn(), request: jest.fn(), download: jest.fn() },
         staff: { get: jest.fn(), verify: jest.fn(), cancel: jest.fn(), changeTitle: jest.fn() },
       },
     },
+    config: jest.fn(async () => ({ universityEmailDomains: ["istanbularel.edu.tr", "arel.edu.tr"], staffEmailDomains: ["arel.edu.tr"] })),
   },
 }));
 jest.mock("@/providers/session", () => ({ useSession: jest.fn() }));
@@ -65,6 +66,17 @@ const settings = (overrides: Partial<MySettingsResponse> = {}): MySettingsRespon
   commentKarma: 300,
   hasPassword: true,
   theme: "system",
+  ...overrides,
+});
+
+const addresses = (overrides: Partial<EmailAddresses> = {}): EmailAddresses => ({
+  email: "ada@istanbularel.edu.tr",
+  universityEmail: "ada@istanbularel.edu.tr",
+  universityEmailVerified: true,
+  pendingEmail: null,
+  pendingUniversityEmail: null,
+  contactIsUniversity: true,
+  onlyUniversityEmail: true,
   ...overrides,
 });
 
@@ -105,6 +117,7 @@ beforeEach(() => {
   jest.mocked(api.me.settings.staff.get).mockResolvedValue(staff());
   jest.mocked(api.me.settings.dataExport.get).mockResolvedValue({ latest: null, nextRequestAt: null });
   jest.mocked(api.me.sessions.list).mockResolvedValue({ sessions: [] });
+  jest.mocked(api.me.email.get).mockResolvedValue(addresses());
 });
 
 describe("settings: profile (#269)", () => {
@@ -181,29 +194,52 @@ describe("settings: preferences (#269)", () => {
 });
 
 describe("settings: account (#269)", () => {
-  it("sends an email change link and shows the server's errors", async () => {
+  it("adds a personal contact email and shows the server's errors (#274)", async () => {
     jest
-      .mocked(api.me.settings.requestEmailChange)
+      .mocked(api.me.email.addContact)
       .mockRejectedValueOnce(new ApiRequestError("CONFLICT", "That email is already in use.", 409))
-      .mockResolvedValueOnce({ message: "We sent a confirmation link to new@example.com." });
+      .mockResolvedValueOnce({ message: "We sent a confirmation link to ada@example.com." });
     await open("account");
-    await fireEvent.changeText(await screen.findByLabelText("New email"), "taken@example.com");
-    await fireEvent.press(screen.getByRole("button", { name: "Send link" }));
+    expect(await screen.findByText(/only email, and it may close after you graduate/)).toBeOnTheScreen();
+    await fireEvent.changeText(screen.getByLabelText("Add a personal email"), "taken@example.com");
+    await fireEvent.press(screen.getAllByRole("button", { name: "Send link" })[0]);
     expect(await screen.findByText("That email is already in use.")).toBeOnTheScreen();
 
-    await fireEvent.changeText(screen.getByLabelText("New email"), "new@example.com");
-    await fireEvent.press(screen.getByRole("button", { name: "Send link" }));
-    await waitFor(() => expect(api.me.settings.requestEmailChange).toHaveBeenLastCalledWith("new@example.com"));
-    expect(await screen.findByText("We sent a confirmation link to new@example.com.")).toBeOnTheScreen();
+    await fireEvent.changeText(screen.getByLabelText("Add a personal email"), "ada@example.com");
+    await fireEvent.press(screen.getAllByRole("button", { name: "Send link" })[0]);
+    await waitFor(() => expect(api.me.email.addContact).toHaveBeenLastCalledWith("ada@example.com"));
+    expect(await screen.findByText("We sent a confirmation link to ada@example.com.")).toBeOnTheScreen();
   });
 
-  it("shows a pending change and cancels it", async () => {
-    jest.mocked(api.me.settings.get).mockResolvedValue(settings({ pendingEmail: "new@example.com" }));
-    jest.mocked(api.me.settings.cancelEmailChange).mockResolvedValue({ message: "Email change cancelled" });
+  it("shows a pending contact change and cancels it", async () => {
+    jest.mocked(api.me.email.get).mockResolvedValue(addresses({ pendingEmail: "ada@example.com" }));
+    jest.mocked(api.me.email.cancelContact).mockResolvedValue({ message: "Email change cancelled" });
     await open("account");
-    expect(await screen.findByText(/Check new@example.com for a confirmation link/)).toBeOnTheScreen();
+    expect(await screen.findByText(/Check ada@example.com for a confirmation link/)).toBeOnTheScreen();
     await fireEvent.press(screen.getByRole("button", { name: "Cancel change" }));
-    await waitFor(() => expect(api.me.settings.cancelEmailChange).toHaveBeenCalled());
+    await waitFor(() => expect(api.me.email.cancelContact).toHaveBeenCalled());
+  });
+
+  it("switches the contact email back to the university address", async () => {
+    const personal = addresses({ email: "ada@example.com", contactIsUniversity: false, onlyUniversityEmail: false });
+    jest.mocked(api.me.email.get).mockResolvedValue(personal);
+    jest.mocked(api.me.email.useUniversity).mockResolvedValue(addresses({ onlyUniversityEmail: false }));
+    await open("account");
+    expect(await screen.findByText("Use ada@istanbularel.edu.tr instead.")).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole("button", { name: "Use my university email" }));
+    await waitFor(() => expect(api.me.email.useUniversity).toHaveBeenCalled());
+    await waitFor(() => expect(reload).toHaveBeenCalled());
+  });
+
+  it("changes the university email to another university address", async () => {
+    jest.mocked(api.me.universityEmail.change).mockResolvedValue({ message: "We sent a confirmation link to ada@arel.edu.tr." });
+    await open("account");
+    await fireEvent.press(await screen.findByRole("button", { name: "Change to another university address" }));
+    await fireEvent.changeText(screen.getByLabelText("New university email"), "ada@arel.edu.tr");
+    const buttons = screen.getAllByRole("button", { name: "Send link" });
+    await fireEvent.press(buttons[buttons.length - 1]);
+    await waitFor(() => expect(api.me.universityEmail.change).toHaveBeenCalledWith("ada@arel.edu.tr"));
+    expect(await screen.findByText("We sent a confirmation link to ada@arel.edu.tr.")).toBeOnTheScreen();
   });
 
   it("verifies a staff title with a staff email", async () => {

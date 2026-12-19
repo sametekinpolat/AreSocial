@@ -11,6 +11,7 @@ import type {
   RsvpResponse,
   MeResponse,
   MessageResponse,
+  PushSettingsResponse,
   PasswordResetLinkResponse,
   ConfirmEmailResponse,
   StaffConfirmedResponse,
@@ -63,6 +64,7 @@ import type { DeviceSessionsResponse, SessionKind } from "../sessions";
 import type { AppConfig } from "../university";
 import type { RichTextDoc } from "../rich-text/schema";
 import type { SearchSort, SearchType } from "../validations/search";
+import type { PushNotificationType } from "../validations/settings";
 import type { CommunityDirectorySort, CommunityPostSort, ReportUserActionKey } from "../validations/api";
 
 /**
@@ -423,6 +425,14 @@ export function createApiClient(options: ApiClientOptions) {
           request<void>(`/me/sessions/${kind}/${encodeURIComponent(id)}`, { method: "DELETE", auth: "required" }),
         /** Signs out everything except this phone. */
         endOthers: () => request<void>("/me/sessions/sign-out-all", { method: "POST", auth: "required" }),
+      },
+      /** Push notifications on this phone (#273). Ending the session removes its token. */
+      push: {
+        get: () => request<PushSettingsResponse>("/me/push-token", { auth: "required" }),
+        /** Registers or replaces this phone's token; safe to repeat on every launch. Without `mutedTypes` the saved ones stay. */
+        register: (token: string, mutedTypes?: PushNotificationType[]) =>
+          post<PushSettingsResponse>("/me/push-token", { token, mutedTypes }, "required"),
+        unregister: () => request<void>("/me/push-token", { method: "DELETE", auth: "required" }),
       },
       /** Contact and university addresses (#274). */
       email: {
