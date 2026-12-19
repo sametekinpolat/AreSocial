@@ -34,7 +34,7 @@ import {
 import { buildDataExport, expireDataExports, failDataExport } from "@/lib/services/data-export";
 import { notifyEventMembers } from "@/lib/services/events";
 import { pruneOldNotifications } from "@/lib/services/notifications";
-import { sendPendingPushes } from "@/lib/services/push";
+import { pushProvider, sendPendingPushes } from "@/lib/services/push";
 import { finalizeDueAccountDeletions } from "@/lib/services/account-deletion-final";
 import { getMediaConfig } from "@/lib/media/config";
 import { isScannerEnabled } from "@/lib/media/clamav";
@@ -140,9 +140,14 @@ await mediaQueue().upsertJobScheduler("notifications-prune", { every: 24 * HOUR 
 await mediaQueue().upsertJobScheduler("account-deletion", { every: 24 * HOUR }, { name: "account-deletion" });
 // Deletes activity records past LEGAL_RECORD_RETENTION_DAYS, unless on legal hold (#267).
 await mediaQueue().upsertJobScheduler("legal-records-expire", { every: 24 * HOUR }, { name: "legal-records-expire" });
-// Fresh GeoLite2 files for session locations (#266); does nothing without a MaxMind key.
 // Push notifications (#273): what's new since each phone's last push.
-await mediaQueue().upsertJobScheduler("push-send", { every: 10 * 1000 }, { name: "push-send", opts: { attempts: 1 } });
+// Off unless PUSH_NOTIFICATIONS=expo: no push provider is chosen yet.
+if (pushProvider() === "expo") {
+  await mediaQueue().upsertJobScheduler("push-send", { every: 10 * 1000 }, { name: "push-send", opts: { attempts: 1 } });
+} else {
+  await mediaQueue().removeJobScheduler("push-send");
+}
+// Fresh GeoLite2 files for session locations (#266); does nothing without a MaxMind key.
 await mediaQueue().upsertJobScheduler("geoip-update", { every: 7 * 24 * HOUR }, { name: "geoip-update" });
 
 console.log(

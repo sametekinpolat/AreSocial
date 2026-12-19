@@ -58,6 +58,15 @@ export async function unregisterPushToken(sessionId: string): Promise<void> {
 
 /* ── Sending (worker) ────────────────────────────────────────────────────── */
 
+/**
+ * Which service sends pushes: PUSH_NOTIFICATIONS=expo, or none (the
+ * default). With none the worker never schedules "push-send", so nothing
+ * leaves the server; phones can still register, and get pushes once it's on.
+ */
+export function pushProvider(): "expo" | null {
+  return process.env.PUSH_NOTIFICATIONS?.trim().toLowerCase() === "expo" ? "expo" : null;
+}
+
 /** Notifications older than this when first seen aren't pushed: after an outage, the app's list is enough. */
 export const PUSH_MAX_AGE_MS = 60 * 60 * 1000;
 /** Expo accepts up to 100 messages a request. */
@@ -161,8 +170,10 @@ export type PushRun = { sent: number; removed: number; failed: number };
  * Expo fails, those phones keep their `lastPushedAt` and the next run tries again.
  */
 export async function sendPendingPushes(now = new Date(), send: ExpoSender = sendToExpo): Promise<PushRun> {
-  const due = await dueTokens(now);
   const run: PushRun = { sent: 0, removed: 0, failed: 0 };
+  // A run queued before pushes were turned off sends nothing.
+  if (pushProvider() !== "expo") return run;
+  const due = await dueTokens(now);
   if (!due.length) return run;
 
   const badges = new Map<string, number>();
