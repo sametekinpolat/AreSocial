@@ -128,12 +128,19 @@ Every upload is treated as hostile until the worker has re-encoded it.
 - **Decompression bombs.** Width×height is checked from the header before
   decoding, `limitInputPixels` is enforced while decoding, and animations
   are capped at 300 frames and 400 MP in total.
-- **Optional antivirus.** If `CLAMAV_HOST` is set, the original bytes are
+- **Antivirus.** If `CLAMAV_HOST` is set, the original bytes are
   scanned with clamd before processing. Scanner errors retry the job; they
-  never pass a file.
-- **Isolation.** Parsing happens only in the worker. In production, run it
-  in its own container: no inbound network, a non-root user, a read-only
-  filesystem, and CPU and memory limits.
+  never pass a file. The staging stack sets it to its `clamav` service, so
+  scanning is on there (#102). A detection rejects the upload and alerts
+  every global moderator (notification `MALWARE_BLOCKED`, with the
+  signature and a link to the uploader's profile); repeats from the same
+  account update that one unread alert instead of adding more. The health
+  check reports clamd when it stops answering.
+- **Isolation.** Parsing happens only in the worker, in its own
+  container: non-root, read-only filesystem, no capabilities, CPU and memory
+  limits, and no inbound network (the tunnel can't reach it). Postgres,
+  Redis and storage sit on internal networks with no internet access; see
+  `deploy/docker-compose.yml` and docs/deployment.md.
 - **Ownership.** Every service takes `userId` from the session. Another
   user's upload reports as "not found". An upload is attached once, through
   a conditional update inside the post's transaction.
@@ -340,13 +347,21 @@ Not covered yet: removing a preview image by hand (moderation).
 
 - The web app does only small JSON work per upload. Bandwidth goes
   browser → store and store → CDN.
-- Workers are stateless. Add processes or machines to scale, and tune
-  `MEDIA_WORKER_CONCURRENCY` and `MEDIA_SHARP_THREADS` per core count.
-- Rendition keys are unique per upload and immutable, so the CDN can cache
-  them for a long time. **But** hiding media only removes it from the
-  bucket: once a CDN is in front (#102), the `relocate` job must also purge
-  those keys from the CDN, or the cached copy stays reachable until it
-  expires.
+- Workers are stateless: they share nothing but Redis, Postgres and the
+  store, and every job is safe to run twice. On one server, run more with
+  `docker compose up -d --scale worker=2`; on another server, start the
+  worker image there with the same `.env` (reaching Postgres, Redis and the
+  store). Tune `MEDIA_WORKER_CONCURRENCY` (jobs per worker) and
+  `MEDIA_SHARP_THREADS` per core count; the scheduled jobs are registered
+  once in Redis, so extra workers don't run them twice.
+- Rendition keys are unique per upload and immutable, so the CDN caches
+  them for a long time. Hiding or deleting media removes it from the public
+  bucket, and every such removal (`deleteObjects` on the media bucket: the
+  `relocate`, evidence and purge jobs) also purges those URLs from
+  Cloudflare when `CLOUDFLARE_ZONE_ID` and `CLOUDFLARE_PURGE_TOKEN` are set
+  (`src/lib/media/cdn.ts`; purge by URL is free on every plan, 100 URLs per
+  request). Without them, or if a purge fails (it's logged, not retried),
+  a cached copy stays reachable until it expires.
 - Status polling is batched per tab and backs off from 0.8 s to 4 s.
 
 ## Health and alerts (#102)
@@ -375,9 +390,9 @@ the public bucket. Each failed check is one line in `problems`.
 - #103 is done apart from a screen for global moderators to search
   evidence and set legal holds (the services exist), and auditing who
   viewed evidence.
-- #102: quotas, the hash blocklist, security headers with a CSP, and the
-  health check are done. Left, all deployment work: the CDN on its own
-  cookieless domain serving `nosniff` (with purge on `relocate`, see
-  Scaling notes), worker container hardening, a ClamAV deployment, and
-  pointing an uptime monitor at the health endpoint. Later: nonce-based
-  scripts in the CSP, perceptual image matching.
+- #102: quotas, the hash blocklist, security headers with a CSP, the
+  health check, worker hardening, network split, ClamAV with alerts and
+  CDN purge are done. Left, on the server: the Cloudflare purge token, a
+  Cloudflare rule adding `X-Content-Type-Options: nosniff` on the media
+  domain, and pointing an uptime monitor at the health endpoint. Later:
+  nonce-based scripts in the CSP, perceptual image matching.

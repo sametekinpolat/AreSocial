@@ -33,6 +33,8 @@ import { postCardInclude } from "@/lib/queries/post-card";
 import { deleteObjects } from "@/lib/media/storage";
 import { processMedia } from "@/lib/media/processor";
 import { MAX_IN_FLIGHT_UPLOADS } from "@/lib/media/config";
+import { listNotifications } from "@/lib/services/notifications";
+import net from "node:net";
 import {
   expectFail,
   expectOk,
@@ -876,5 +878,86 @@ describe("getMediaHealth (#102)", () => {
       "1 objects are overdue for deletion.",
       "1 hidden media items are still in the public bucket.",
     ]);
+  });
+});
+
+/**
+ * A stand-in clamd (#102): answers PING with PONG, and INSTREAM with
+ * `reply` once the stream's zero-length end chunk arrives.
+ */
+async function fakeClamd(reply: string): Promise<{ port: number; close: () => Promise<void> }> {
+  const server = net.createServer((socket) => {
+    let got = Buffer.alloc(0);
+    socket.on("data", (chunk) => {
+      got = Buffer.concat([got, chunk]);
+      if (got.toString("latin1").startsWith("zPING\0")) socket.end("PONG\0");
+      else if (got.length > 13 && got.subarray(-4).equals(Buffer.alloc(4))) socket.end(`stream: ${reply}\0`);
+    });
+    socket.on("error", () => {});
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as net.AddressInfo;
+  return { port, close: () => new Promise((resolve) => server.close(() => resolve())) };
+}
+
+describe("antivirus (#102)", () => {
+  let clamd: Awaited<ReturnType<typeof fakeClamd>> | null = null;
+  beforeEach(() => Object.assign(fakeQueue, { workers: [{}], waiting: [], failed: 0 }));
+  afterEach(async () => {
+    delete process.env.CLAMAV_HOST;
+    delete process.env.CLAMAV_PORT;
+    await clamd?.close();
+    clamd = null;
+  });
+  const useClamd = async (reply: string) => {
+    clamd = await fakeClamd(reply);
+    Object.assign(process.env, { CLAMAV_HOST: "127.0.0.1", CLAMAV_PORT: String(clamd.port) });
+  };
+
+  it("rejects an infected upload and alerts each global moderator once per uploader", async () => {
+    await useClamd("Eicar-Test-Signature FOUND");
+    const [mod, otherMod, uploader] = [await makeUser(), await makeUser(), await makeUser()];
+    await makeGlobalModerator(mod);
+    await makeGlobalModerator(otherMod);
+
+    const first = await uploadThrough(uploader.id, await jpeg(400, 300));
+    expect(await processMedia(first.ticket.id)).toBe("rejected");
+    expect(await prisma.media.findUniqueOrThrow({ where: { id: first.ticket.id } })).toMatchObject({
+      status: "FAILED",
+      failureReason: "This file was blocked by our security checks.",
+    });
+    const second = await uploadThrough(uploader.id, await jpeg(500, 300));
+    expect(await processMedia(second.ticket.id)).toBe("rejected");
+
+    const alerts = await prisma.notification.findMany({ where: { type: "MALWARE_BLOCKED" } });
+    expect(alerts.map((a) => a.userId).sort()).toEqual([mod.id, otherMod.id].sort());
+    expect(alerts.every((a) => a.actorId === uploader.id && a.note === "Eicar-Test-Signature")).toBe(true);
+
+    const [shown] = await listNotifications(mod.id);
+    expect(shown).toMatchObject({ type: "MALWARE_BLOCKED", note: "Eicar-Test-Signature", href: `/u/${uploader.username}` });
+    expect(await prisma.notification.count({ where: { userId: uploader.id } })).toBe(0);
+  });
+
+  it("lets a clean file through", async () => {
+    await useClamd("OK");
+    const user = await makeUser();
+    const { ticket } = await uploadThrough(user.id, await jpeg(400, 300));
+    expect(await processMedia(ticket.id)).toBe("ready");
+    expect(await prisma.notification.count({ where: { type: "MALWARE_BLOCKED" } })).toBe(0);
+  });
+
+  it("is reported by the health check when the scanner doesn't answer", async () => {
+    await useClamd("OK");
+    expect(await getMediaHealth()).toMatchObject({ healthy: true, antivirus: { reachable: true } });
+
+    await clamd!.close();
+    clamd = null;
+    const health = await getMediaHealth();
+    expect(health).toMatchObject({ healthy: false, antivirus: { reachable: false } });
+    expect(health.problems).toContain("The antivirus scanner (ClamAV) isn't answering.");
+  });
+
+  it("is left out of the health check without CLAMAV_HOST", async () => {
+    expect(await getMediaHealth()).toMatchObject({ antivirus: null });
   });
 });

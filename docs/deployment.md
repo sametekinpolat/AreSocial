@@ -48,9 +48,22 @@ Visitor → Cloudflare → tunnel → cloudflared ─┬─ web:3000            
 
 Everything lives in `/opt/aresocial` on the server: the files from `deploy/`
 (copied there by every deploy), the `.env` with the secrets, and `backups/`.
-The stack is its own Compose project (`aresocial`) with its own network, and
+The stack is its own Compose project (`aresocial`) with its own networks, and
 it publishes no port on the host, so it doesn't clash with other containers
 on the same server.
+
+**Networks (#102).** The tunnel (`cloudflared`) shares a network only with
+`web` and `seaweedfs`. Postgres, Redis, SeaweedFS and the job runner sit on
+internal networks with no internet access; `web`, `worker`, `clamav` (for
+signature updates) and `backup` (for rclone) also have an outbound one. So
+a broken tunnel or web container can't reach more than it must, and the
+databases can't call out.
+
+**Antivirus.** The worker scans every upload with the `clamav` service
+(`CLAMAV_HOST=clamav`, set in the compose file). A deploy waits for it to
+be healthy before starting web and worker; on the very first start that
+takes a few minutes while it downloads its signatures. A detection alerts
+the global moderators in their notifications.
 
 ## Versions
 
@@ -270,8 +283,19 @@ nothing needs changing; media files get Cloudflare's caching for free.
 
 Limits of the free plan: **request bodies over 100 MB are refused**, so
 uploads are capped below that (videos at 90 MB; larger ones would need
-multipart uploads). When a post is removed, a cached copy of its media can
-stay at Cloudflare until the cache expires (purging is #102).
+multipart uploads).
+
+**Purge removed media (#102, free).** When media is hidden or deleted, the
+app asks Cloudflare to drop its cached copy. Create a token under My
+Profile → API Tokens → Create Token → Custom, with only **Zone → Cache
+Purge → Purge**, limited to the `sametekinpolat.com` zone. Put it in
+`CLOUDFLARE_PURGE_TOKEN`, and the zone's ID (zone Overview page, right
+column) in `CLOUDFLARE_ZONE_ID`. Without them nothing is purged and a cached
+copy stays until it expires.
+
+**`nosniff` on media (#102, free).** Rules → Transform Rules → Modify
+Response Header → for hostname `aresocial-media.sametekinpolat.com`, set
+`X-Content-Type-Options` to `nosniff`.
 
 ### 3. Email (Brevo)
 

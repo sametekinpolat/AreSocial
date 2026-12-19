@@ -12,6 +12,7 @@ import {
 import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import { purgeMediaFromCdn } from "@/lib/media/cdn";
 import { getMediaConfig, PRIVATE_URL_TTL_SECONDS, UPLOAD_URL_TTL_SECONDS, type MediaStorageConfig } from "@/lib/media/config";
 
 /**
@@ -175,6 +176,8 @@ export async function deleteObjects(kind: BucketKind, keys: string[]) {
       })
     );
   }
+  // Every way out of the public bucket (hide, archive, delete) ends here.
+  if (kind === "MEDIA") await purgeMediaFromCdn(keys);
 }
 
 export async function deleteUploads(keys: string[]) {
