@@ -649,3 +649,14 @@ export type StaffVerificationResponse = {
 
 /** `POST /api/v1/me/staff-verification`: granted at once, or a link was emailed. */
 export type StaffVerificationRequestResponse = { granted: boolean; message: string };
+
+/* ── Email links in the app (#272) ───────────────────────────────────── */
+
+/** `GET /api/v1/auth/reset-password?token=`: whose password the link resets. */
+export type PasswordResetLinkResponse = { email: string | null; username: string | null; minLength: number };
+
+/** `POST /api/v1/auth/confirm-email`: the address now in use. */
+export type ConfirmEmailResponse = { email: string; kind: "contact" | "membership"; message: string };
+
+/** `POST /api/v1/auth/verify-staff`: the staff title now shown. */
+export type StaffConfirmedResponse = { title: string; message: string };

@@ -34,13 +34,20 @@ describe("deep links (#272)", () => {
   });
 
   it("has no screen for unknown paths", () => {
-    for (const path of ["/moderation", "/communities/a/b", "/settings/unknown", "/security/not-me", "/verify", "/api/v1/feed"]) {
+    for (const path of ["/moderation", "/communities/a/b", "/settings/unknown", "/security/not-me", "/verify-email", "/api/v1/feed"]) {
       expect(appPathForWebPath(path)).toBeNull();
     }
   });
 
+  it("opens email links on their own screens, keeping only the token", () => {
+    expect(appPathForWebPath("/verify", "?token=a+b%2F&utm=x")).toBe("/verify?token=a%20b%2F");
+    expect(appPathForWebPath("/reset-password", "?token=t1")).toBe("/reset-password?token=t1");
+    expect(appPathForWebPath("/confirm-email", "?token=t2")).toBe("/confirm-email?token=t2");
+    expect(appPathForWebPath("/verify-staff", "")).toBe("/verify-staff");
+  });
+
   it("opens links without a screen in the in-app browser, untouched", () => {
-    const link = `${SITE}/verify-staff?token=abc123`;
+    const link = `${SITE}/security/not-me?token=abc123`;
     expect(appPathForLink(link)).toBe(`/open-link?url=${encodeURIComponent(link)}`);
   });
 
