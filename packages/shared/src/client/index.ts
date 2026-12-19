@@ -417,8 +417,8 @@ export function createApiClient(options: ApiClientOptions) {
       /** Push notifications on this phone (#273). Ending the session removes its token. */
       push: {
         get: () => request<PushSettingsResponse>("/me/push-token", { auth: "required" }),
-        /** Registers or replaces this phone's token; safe to repeat on every launch. */
-        register: (token: string, mutedTypes: PushNotificationType[] = []) =>
+        /** Registers or replaces this phone's token; safe to repeat on every launch. Without `mutedTypes` the saved ones stay. */
+        register: (token: string, mutedTypes?: PushNotificationType[]) =>
           post<PushSettingsResponse>("/me/push-token", { token, mutedTypes }, "required"),
         unregister: () => request<void>("/me/push-token", { method: "DELETE", auth: "required" }),
       },

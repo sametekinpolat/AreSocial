@@ -52,6 +52,9 @@ describe("/api/v1/me/push-token (#273)", () => {
       200
     );
     expect(updated).toEqual({ registered: true, mutedTypes: ["COMMUNITY_EVENT"] });
+    // The next launch sends the token alone: the muted types stay.
+    const relaunch = await json<PushSettingsResponse>(await registerRoute(postJson("/api/v1/me/push-token", { token: TOKEN }, { token }), ctx()), 200);
+    expect(relaunch.mutedTypes).toEqual(["COMMUNITY_EVENT"]);
     expect(await prisma.pushToken.count({ where: { token: TOKEN } })).toBe(1);
 
     const removed = await unregisterRoute(request("/api/v1/me/push-token", { token }, { method: "DELETE" }), ctx());

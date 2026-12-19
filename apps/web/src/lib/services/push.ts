@@ -40,13 +40,14 @@ export async function registerPushToken(
   return guard("registerPushToken", "Couldn't turn on notifications. Please try again.", () =>
     prisma.$transaction(async (tx) => {
       await tx.pushToken.deleteMany({ where: { token, mobileSessionId: { not: sessionId } } });
-      await tx.pushToken.upsert({
+      const row = await tx.pushToken.upsert({
         where: { mobileSessionId: sessionId },
-        create: { mobileSessionId: sessionId, token, mutedTypes },
+        create: { mobileSessionId: sessionId, token, mutedTypes: mutedTypes ?? [] },
         // A new token doesn't push the backlog: lastPushedAt stays.
-        update: { token, mutedTypes },
+        update: { token, ...(mutedTypes && { mutedTypes }) },
+        select: { mutedTypes: true },
       });
-      return ok("Notifications are on.", { registered: true, mutedTypes });
+      return ok("Notifications are on.", { registered: true, mutedTypes: row.mutedTypes as PushNotificationType[] });
     })
   );
 }

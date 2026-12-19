@@ -58,11 +58,15 @@ export const PUSH_NOTIFICATION_TYPES = [
 ] as const;
 export type PushNotificationType = (typeof PUSH_NOTIFICATION_TYPES)[number];
 
-/** `POST /api/v1/me/push-token`: this phone's Expo push token and the types it mutes. */
+/**
+ * `POST /api/v1/me/push-token`: this phone's Expo push token, and the types
+ * it mutes. Leave `mutedTypes` out to keep the saved ones (the app sends
+ * its token on every launch).
+ */
 export const PushTokenSchema = z.object({
   token: z
     .string()
     .max(200)
     .regex(/^Expo(nent)?PushToken\[[\w-]+\]$/, { message: "That isn't an Expo push token" }),
-  mutedTypes: z.array(z.enum(PUSH_NOTIFICATION_TYPES)).max(PUSH_NOTIFICATION_TYPES.length).default([]),
+  mutedTypes: z.array(z.enum(PUSH_NOTIFICATION_TYPES)).max(PUSH_NOTIFICATION_TYPES.length).optional(),
 });
