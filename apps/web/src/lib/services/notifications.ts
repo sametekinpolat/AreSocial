@@ -52,7 +52,7 @@ export type SerializedNotification = {
  * blocked them (#89): sent by that person, or about their post. Filtered
  * when read rather than deleted, so they come back if the block is undone.
  */
-function visibleNotificationWhere(userId: string) {
+export function visibleNotificationWhere(userId: string) {
   return {
     userId,
     AND: [
