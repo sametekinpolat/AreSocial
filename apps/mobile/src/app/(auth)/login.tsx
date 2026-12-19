@@ -3,6 +3,7 @@ import { View, type TextInput } from "react-native";
 import { Link, router, useLocalSearchParams } from "expo-router";
 import { ArrowRight } from "lucide-react-native";
 import { AUTH_LIMITS } from "@aresocial/shared/validations/auth";
+import { LegalLinks } from "@/components/auth/legal-links";
 import { PasswordInput } from "@/components/auth/password-input";
 import { AuthHeader } from "@/components/layout/auth-header";
 import { Button, Field, InlineAlert, Input, Screen, Text } from "@/components/ui";
@@ -97,6 +98,7 @@ export default function SignIn() {
           </Text>
         </Link>
       </View>
+      <LegalLinks />
     </Screen>
   );
 }

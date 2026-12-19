@@ -21,6 +21,7 @@
     "./badges": "./src/badges.ts",
     "./composer": "./src/composer/index.ts",
     "./sessions": "./src/sessions.ts",
+    "./legal": "./src/legal.ts",
     "./university": "./src/university.ts",
     "./verification-status": "./src/verification-status.ts"
   },

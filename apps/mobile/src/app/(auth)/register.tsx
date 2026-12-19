@@ -3,6 +3,7 @@ import { View } from "react-native";
 import { Link, router } from "expo-router";
 import { ArrowRight } from "lucide-react-native";
 import { AUTH_LIMITS } from "@aresocial/shared/validations/auth";
+import { LegalLinks } from "@/components/auth/legal-links";
 import { PasswordInput, PasswordStrengthMeter } from "@/components/auth/password-input";
 import { UniversityEmailField, emailBlocked, emailFieldState } from "@/components/auth/university-email-field";
 import { UsernameField } from "@/components/auth/username-field";
@@ -93,6 +94,7 @@ export default function Register() {
           </Text>
         </Link>
       </View>
+      <LegalLinks />
     </Screen>
   );
 }
