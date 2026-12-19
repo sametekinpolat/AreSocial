@@ -138,15 +138,13 @@ describe("buildDataExport", () => {
     // Posting upvotes your own post, so Alice has two post votes.
     expect(json(files, "votes.json").posts).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ postId: bobPost.id, vote: "down" }),
-        expect.objectContaining({ postId: alicePost.id, vote: "up" }),
+        expect.objectContaining({ post: expect.objectContaining({ id: bobPost.id }), vote: "down" }),
+        expect.objectContaining({ post: expect.objectContaining({ id: alicePost.id }), vote: "up" }),
       ])
     );
     expect(json(files, "votes.json").posts).toHaveLength(2);
     expect(json(files, "saved.json").posts[0]).toEqual({
-      postId: bobPost.id,
-      title: "Bob's public post",
-      url: expect.stringContaining(`/comments/${bobPost.id}/`),
+      post: { id: bobPost.id, url: expect.stringMatching(new RegExp(`/posts/${bobPost.id}$`)), community: club.name, createdAt: expect.any(String) },
       savedAt: expect.any(String),
     });
     expect(json(files, "blocks.json")).toEqual([{ username: bob.username, blockedAt: expect.any(String) }]);
@@ -177,6 +175,66 @@ describe("buildDataExport", () => {
     expect(files.get("restrictions.json")!.toString()).not.toContain(bob.username!);
   });
 
+
+  it("references other people's posts and comments by metadata only (#318)", async () => {
+    const alice = await makeUser();
+    const bob = await makeUser();
+    const club = await makeCommunity(bob);
+    await join(alice, club);
+
+    const bobPost = await makePost(bob, club, "Bob's secret-ish title");
+    await prisma.post.update({ where: { id: bobPost.id }, data: { body: "Bob's post body text" } });
+    const bobComment = await makeComment(bob, bobPost, "Bob's comment text");
+
+    expectOk(await setPostVote(alice.id, bobPost.id, 1));
+    expectOk(await setCommentVote(alice.id, bobComment.id, -1));
+    await prisma.savedPost.create({ data: { userId: alice.id, postId: bobPost.id } });
+    await prisma.savedComment.create({ data: { userId: alice.id, commentId: bobComment.id } });
+    await makeComment(alice, bobPost, "Alice's own reply");
+
+    const { files } = await exportOf(alice.id);
+
+    const ref = {
+      id: bobPost.id,
+      url: expect.stringMatching(new RegExp(`/posts/${bobPost.id}$`)),
+      community: club.name,
+      createdAt: bobPost.createdAt.toISOString(),
+    };
+    // Replying upvotes your own comment, so only Bob's comment is checked here.
+    const votes = json(files, "votes.json");
+    expect({ ...votes, comments: votes.comments.filter((v: { comment: { id: string } }) => v.comment.id === bobComment.id) }).toEqual({
+      posts: [{ post: ref, vote: "up", votedAt: expect.any(String) }],
+      comments: [
+        {
+          comment: { id: bobComment.id, createdAt: bobComment.createdAt.toISOString() },
+          post: ref,
+          vote: "down",
+          votedAt: expect.any(String),
+        },
+      ],
+    });
+    expect(json(files, "saved.json")).toEqual({
+      posts: [{ post: ref, savedAt: expect.any(String) }],
+      comments: [{ comment: { id: bobComment.id, createdAt: bobComment.createdAt.toISOString() }, post: ref, savedAt: expect.any(String) }],
+    });
+    // Alice's reply stays complete; the post it is on is only a reference.
+    expect(json(files, "comments.json")).toEqual([expect.objectContaining({ text: "Alice's own reply", post: ref })]);
+
+    const everything = [...files.values()].map((b) => b.toString("utf8")).join("\n");
+    for (const text of ["Bob's secret-ish title", "secret-ish", "Bob's post body text", "Bob's comment text"]) {
+      expect(everything).not.toContain(text);
+    }
+  });
+
+  it("keeps the vote time empty for votes cast before it was recorded", async () => {
+    const alice = await makeUser();
+    const post = await makePost(alice, await makeCommunity(alice));
+    await prisma.postVote.update({ where: { userId_postId: { userId: alice.id, postId: post.id } }, data: { votedAt: null } });
+
+    const { files } = await exportOf(alice.id);
+
+    expect(json(files, "votes.json").posts).toEqual([expect.objectContaining({ vote: "up", votedAt: null })]);
+  });
   it("marks the request ready and emails the owner", async () => {
     const user = await makeUser({ email: "ready@example.test" });
     const { id } = await exportOf(user.id);
