@@ -42,9 +42,11 @@ test.describe("a session ended elsewhere (#303)", () => {
     const agent = "Mozilla/5.0 (e2e-303-action) Gecko/20100101 Firefox/133.0";
     const { context, page } = await signedInBrowser(browser, baseURL, agent);
     await page.goto("/settings/profile");
+    // Typed first: any request after the session ends may be the one that
+    // notices it, and then the signed-out page has no form to fill.
+    await page.getByRole("textbox", { name: "Display name (optional)" }).fill("Oscar Ended");
     await endSession(agent, "PASSWORD_CHANGED");
 
-    await page.getByRole("textbox", { name: "Display name (optional)" }).fill("Oscar Ended");
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expectSignedOut(page, PASSWORD_CHANGED);
     await context.close();
