@@ -18,6 +18,7 @@ const mockParams: Record<string, string | undefined> = {};
 jest.mock("expo-router", () => ({
   router: { push: jest.fn(), back: jest.fn(), canGoBack: () => true },
   useLocalSearchParams: () => mockParams,
+  usePathname: () => "/report",
   Stack: { Screen: () => null },
   Redirect: ({ href }: { href: string }) => {
     const { Text } = jest.requireActual("react-native");
@@ -153,11 +154,14 @@ describe("the report form", () => {
     expect(await screen.findByText("You can't report your own post.")).toBeOnTheScreen();
   });
 
-  it("sends guests to sign in", async () => {
+  it("asks guests to log in, staying underneath the sign-in modal", async () => {
     mockSession.status = "signed-out";
     Object.assign(mockParams, { kind: "post", id: "p1" });
     await wrap(<ReportScreen />);
-    expect(screen.getByText("redirect:/login")).toBeOnTheScreen();
+    expect(screen.getByText("Log in to continue")).toBeOnTheScreen();
+    expect(router.push).not.toHaveBeenCalledWith("/login");
+    await fireEvent.press(screen.getByRole("button", { name: "Log in" }));
+    expect(router.push).toHaveBeenCalledWith("/login");
   });
 });
 

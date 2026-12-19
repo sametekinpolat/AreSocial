@@ -1,4 +1,4 @@
-import { appPathForLink, appPathForWebPath } from "@/lib/deep-links";
+import { appPathForLink, appPathForWebPath, rememberLinkTarget, takeLinkTarget } from "@/lib/deep-links";
 import { redirectSystemPath } from "@/app/+native-intent";
 
 const SITE = "https://staging.aresocial.example";
@@ -56,5 +56,14 @@ describe("deep links (#272)", () => {
     expect(appPathForLink(SITE)).toBe("/");
     expect(appPathForLink("/posts/1")).toBe("/posts/1");
     expect(redirectSystemPath({ path: `${SITE}/communities/cs`, initial: true })).toBe("/communities/cs");
+  });
+});
+
+describe("continuing a link after sign-in (#272)", () => {
+  it("remembers the last link's screen for one visit", () => {
+    rememberLinkTarget(appPathForLink("https://aresocial.test/settings/privacy"));
+    expect(takeLinkTarget("/somewhere-else")).toBe(false);
+    expect(takeLinkTarget("/settings")).toBe(true);
+    expect(takeLinkTarget("/settings")).toBe(false);
   });
 });

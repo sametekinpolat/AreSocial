@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Alert, Pressable, Switch, View } from "react-native";
-import { Redirect, Stack, router, useLocalSearchParams } from "expo-router";
+import { Stack, router, useLocalSearchParams } from "expo-router";
+import { SignInRequired } from "@/components/auth/sign-in-required";
 import {
   ArrowDown,
   ArrowUp,
@@ -36,7 +37,7 @@ export default function CommunitySettingsScreen() {
   const { name } = useLocalSearchParams<{ name: string }>();
   const { status } = useSession();
   const settings = useCommunitySettings(name);
-  if (status !== "signed-in") return <Redirect href="/login" />;
+  if (status !== "signed-in") return <SignInRequired />;
 
   return (
     <CommunityTheme name={name} style={{ flex: 1 }}>

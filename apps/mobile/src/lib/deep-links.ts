@@ -71,3 +71,21 @@ export function appPathForLink(link: string): string {
   const path = appPathForWebPath(web[1] || "/", web[2] ?? "");
   return path ?? `/open-link?url=${encodeURIComponent(link)}`;
 }
+
+/**
+ * The screen the last opened link asked for (#272). A screen that needs an
+ * account opens sign-in for it once, and stays underneath the sign-in
+ * modal, so the link continues there after logging in.
+ */
+let linkTarget: string | null = null;
+
+export function rememberLinkTarget(path: string) {
+  linkTarget = path.split("?")[0] || "/";
+}
+
+/** True once for the screen the last link opened; later visits don't open sign-in on their own. */
+export function takeLinkTarget(pathname: string): boolean {
+  if (linkTarget === null || linkTarget !== pathname) return false;
+  linkTarget = null;
+  return true;
+}

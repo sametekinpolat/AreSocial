@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Pressable, View } from "react-native";
-import { Redirect, Stack } from "expo-router";
+import { Stack } from "expo-router";
+import { SignInRequired } from "@/components/auth/sign-in-required";
 import { Bookmark, BookmarkCheck, CloudOff } from "lucide-react-native";
 import { handleLabel } from "@aresocial/shared/format";
 import type { FeedPostData } from "@aresocial/shared/posts";
@@ -26,7 +27,7 @@ export default function SavedScreen() {
   const [tab, setTab] = useState<Tab>("posts");
   const posts = useSavedPosts(status === "signed-in");
 
-  if (status !== "signed-in") return <Redirect href="/login" />;
+  if (status !== "signed-in") return <SignInRequired title="Log in to see your saved posts" />;
 
   return (
     <>
