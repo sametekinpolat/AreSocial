@@ -4,7 +4,9 @@ import type { QueryClient } from "@tanstack/react-query";
 import type { DataExportResponse, MySettingsResponse, StaffVerificationResponse } from "@aresocial/shared/api";
 import { ApiRequestError } from "@aresocial/shared/client";
 import SettingsScreen from "@/app/(app)/settings";
+import { router } from "expo-router";
 import { api } from "@/lib/api";
+import { appPathForLink, rememberLinkTarget } from "@/lib/deep-links";
 import { pickProfileImage, uploader } from "@/lib/uploads";
 import { useSession } from "@/providers/session";
 import { TestProviders, testQueryClient } from "./providers";
@@ -13,6 +15,7 @@ const mockParams: { section?: string } = {};
 jest.mock("expo-router", () => ({
   router: { push: jest.fn(), back: jest.fn(), setParams: jest.fn(), canGoBack: () => true },
   useLocalSearchParams: () => mockParams,
+  usePathname: () => "/settings",
   Stack: { Screen: () => null },
   Redirect: ({ href }: { href: string }) => {
     const { Text } = jest.requireActual("react-native");
@@ -143,10 +146,19 @@ describe("settings: profile (#269)", () => {
     expect(screen.queryByRole("button", { name: "Save images" })).toBeNull();
   });
 
-  it("sends guests to sign in", async () => {
+  it("asks guests to log in and stays here for after (#272)", async () => {
     signIn(false);
     await open();
-    expect(screen.getByText("redirect:/login")).toBeOnTheScreen();
+    expect(screen.getByText("Log in to see your settings")).toBeOnTheScreen();
+    expect(router.push).not.toHaveBeenCalled();
+  });
+
+  it("opens sign-in by itself when a link led here, once (#272)", async () => {
+    signIn(false);
+    rememberLinkTarget(appPathForLink("https://aresocial.test/settings"));
+    await open();
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/login"));
+    expect(router.push).toHaveBeenCalledTimes(1);
   });
 });
 
