@@ -5,7 +5,6 @@ import { TabScreen } from "@/components/layout/tab-screen";
 import { SignInRequired } from "@/components/auth/sign-in-required";
 import { NotificationList } from "@/components/notifications/notification-list";
 import { PushPrompt } from "@/components/notifications/push-prompt";
-import { Button, EmptyState } from "@/components/ui";
 import { notificationKeys } from "@/hooks/use-notifications";
 import { useSession } from "@/providers/session";
 
