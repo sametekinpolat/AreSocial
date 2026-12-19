@@ -1,7 +1,11 @@
+import { randomUUID } from "node:crypto";
 import { prisma } from "@/lib/prisma";
 import { settleAlerts } from "@/lib/services/report-alerts";
 import {
   CommunityStatus,
+  MediaAccess,
+  MediaBucket,
+  MediaPurpose,
   MediaStatus,
   ModActionType,
   PostStatus,
@@ -11,6 +15,7 @@ import {
 } from "@/generated/prisma/client";
 import { getModerationContext, type ModerationContext } from "@/lib/moderation/permissions";
 import { removalAccess, requestMediaRelocation, restrictMedia } from "@/lib/media/access";
+import { ensureLinkPreview } from "@/lib/media/link-preview-store";
 import { normalizeUsername } from "@/lib/username";
 import { activeRestrictionWhere } from "@/lib/services/restrictions";
 import { fail, guard, ok, type ServiceFail, type ServiceResult } from "@/lib/services/result";
@@ -142,6 +147,9 @@ export async function getModerationPanel(communityId: string, viewerId: string) 
         isPinned: true,
         isDeleted: true,
         createdAt: true,
+        linkUrl: true,
+        linkPreviewHiddenByMod: true,
+        linkPreview: { select: { imageVariants: true } },
         user: { select: { id: true, username: true } },
         _count: { select: { media: { where: { status: MediaStatus.READY } } } },
       },
@@ -209,7 +217,12 @@ export async function getModerationPanel(communityId: string, viewerId: string) 
       const aboutYou = reportedUserId === viewerId;
       return { ...r, status: r.status as string, aboutYou, reporter: aboutYou ? null : reporter };
     }),
-    posts: posts.map(({ _count, ...p }) => ({ ...p, status: p.status as string, mediaCount: _count.media })),
+    posts: posts.map(({ _count, linkPreview, ...p }) => ({
+      ...p,
+      status: p.status as string,
+      mediaCount: _count.media,
+      previewHasImage: !!linkPreview?.imageVariants,
+    })),
     comments,
     restrictions: restrictions.map((r) => ({ ...r, type: r.type as string })),
     modLogs: modLogs.map((l) => ({ ...l, action: l.action as string })),
@@ -541,6 +554,112 @@ export async function setPostPinned(
       });
     });
     return ok(pin ? "Post pinned." : "Post unpinned.", { communityName: ctx.communityName });
+  });
+}
+
+// ─── Link previews (#104) ────────────────────────────────────────────────────
+
+/**
+ * Hides or shows one post's link preview. Only this post changes: other
+ * posts with the same link keep theirs. While hidden by a moderator the
+ * author can't turn it back on; showing it again requests the preview.
+ */
+export async function setPostLinkPreviewHidden(
+  userId: string,
+  postId: string,
+  communityId: string,
+  hidden: boolean
+): Promise<ServiceResult<InCommunity>> {
+  const ctx = await requirePermission(userId, communityId, "canManagePosts");
+  if (isFail(ctx)) return ctx;
+
+  const post = await prisma.post.findUnique({
+    where: { id: postId },
+    select: { isDeleted: true, communityId: true, linkUrl: true, linkPreviewHiddenByMod: true },
+  });
+  if (!post || post.isDeleted) return fail("NOT_FOUND", "Post not found.");
+  if (post.communityId !== communityId) return fail("INVALID", "Post does not belong to this community.");
+  if (!post.linkUrl) return fail("INVALID", "This post has no link.");
+  if (post.linkPreviewHiddenByMod === hidden) {
+    return fail("CONFLICT", hidden ? "The preview is already hidden." : "The preview isn't hidden.");
+  }
+
+  return guard("setPostLinkPreviewHidden", "Something went wrong.", async () => {
+    const linkUrl = post.linkUrl!;
+    const previewId = hidden ? null : await ensureLinkPreview(linkUrl).then((row) => row.id, () => null);
+    await prisma.$transaction(async (tx) => {
+      await tx.post.update({ where: { id: postId }, data: { linkPreviewHiddenByMod: hidden, linkPreviewId: previewId } });
+      await writeModLog(tx, {
+        communityId,
+        moderatorId: userId,
+        action: hidden ? ModActionType.HIDE_LINK_PREVIEW : ModActionType.SHOW_LINK_PREVIEW,
+        targetPostId: postId,
+        details: { url: linkUrl },
+      });
+    });
+    return ok(hidden ? "Link preview hidden." : "Link preview shown.", { communityName: ctx.communityName });
+  });
+}
+
+/**
+ * Global moderators only: removes a link preview's image from every post
+ * with that link, in every community. The title and site stay. The image
+ * is kept as evidence (moved into the vault by the worker), and later
+ * refreshes of the preview never fetch an image again.
+ */
+export async function removeLinkPreviewImage(userId: string, postId: string): Promise<ServiceResult<InCommunity>> {
+  if (!(await isGlobalModerator(userId))) return fail("FORBIDDEN", "Only global moderators can remove a preview image.");
+
+  const post = await prisma.post.findUnique({
+    where: { id: postId },
+    select: {
+      isDeleted: true,
+      userId: true,
+      createdAt: true,
+      community: { select: { name: true } },
+      linkPreview: { select: { id: true, url: true, imageVariants: true, imageRemovedAt: true, fetchedAt: true, createdAt: true } },
+    },
+  });
+  if (!post || post.isDeleted) return fail("NOT_FOUND", "Post not found.");
+  const preview = post.linkPreview;
+  if (!preview) return fail("INVALID", "This post has no link preview.");
+  if (preview.imageRemovedAt || !preview.imageVariants) return fail("CONFLICT", "This preview has no image.");
+
+  return guard("removeLinkPreviewImage", "Something went wrong.", async () => {
+    const removed = await prisma.$transaction(async (tx) => {
+      // Only the holder of the image read above wins; a refresh meanwhile replaced it.
+      const { count } = await tx.linkPreview.updateMany({
+        where: { id: preview.id, imageRemovedAt: null, imageVariants: { equals: preview.imageVariants! } },
+        data: { imageVariants: Prisma.DbNull, imageRemovedAt: new Date(), imageRemovedById: userId },
+      });
+      if (!count) return false;
+      await tx.mediaEvidence.create({
+        data: {
+          id: randomUUID(),
+          userId: post.userId,
+          postId,
+          purpose: MediaPurpose.LINK_PREVIEW,
+          access: MediaAccess.ADMINS,
+          location: MediaBucket.MEDIA,
+          variants: preview.imageVariants!,
+          caption: preview.url,
+          uploadedAt: preview.fetchedAt ?? preview.createdAt,
+          attachedAt: post.createdAt,
+        },
+      });
+      await tx.modLog.create({
+        data: {
+          communityId: null,
+          moderatorId: userId,
+          action: ModActionType.REMOVE_LINK_PREVIEW_IMAGE,
+          targetPostId: postId,
+          details: { url: preview.url } as Prisma.InputJsonValue,
+        },
+      });
+      return true;
+    });
+    if (!removed) return fail("CONFLICT", "The preview changed meanwhile. Reload and try again.");
+    return ok("Preview image removed from every post with this link.", { communityName: post.community.name });
   });
 }
 

@@ -130,6 +130,7 @@ describe("membership", () => {
       canManageSettings: false,
       canRestrictUsers: false,
       hasModerationAccess: true,
+      isGlobalModerator: false,
     });
     expect(asMod?.community.memberCount).toBe(2);
     expect((await getCommunityOverview(community.name, null))?.viewer.hasModerationAccess).toBe(false);

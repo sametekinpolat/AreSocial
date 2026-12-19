@@ -142,6 +142,7 @@ function LinkEmbedField({
   let hint = "The full link is shown on your post, with a preview when the site has one.";
   if (invalid) hint = "Enter a valid http(s) link.";
   else if (lookup.status === "none") hint = "No preview for this link. Your post shows it as a plain link.";
+  else if (link.previewLocked) hint = "A moderator hid this link's preview. Your post shows the plain link.";
   else if (lookup.status === "ready" && link.noPreview) hint = "Preview removed. Your post shows the plain link.";
 
   return (
@@ -168,7 +169,7 @@ function LinkEmbedField({
         aria-invalid={invalid || undefined}
         aria-describedby={`${id}-hint`}
         // A new link starts with no preview and the preview switched on.
-        onChange={(e) => onChange({ kind: "link", url: e.target.value })}
+        onChange={(e) => onChange({ kind: "link", url: e.target.value, ...lockedPreview(link) })}
         onBlur={() => setTouched(true)}
         className="bg-surface"
       />
@@ -179,7 +180,7 @@ function LinkEmbedField({
             <Loader2 className="size-3.5 animate-spin" aria-hidden /> Getting a preview…
           </p>
         )}
-        {lookup.status === "ready" && normalized && (
+        {lookup.status === "ready" && normalized && !link.previewLocked && (
           <div className="space-y-1.5">
             {!link.noPreview && <LinkEmbed url={normalized} preview={lookup.preview} />}
             <Button
@@ -448,4 +449,9 @@ function VideoDraft({ video, onRemove, disabled }: { video: LocalMediaFile; onRe
       />
     </div>
   );
+}
+
+/** A preview a moderator hid stays off when the author edits the link (#104). */
+function lockedPreview(link: { previewLocked?: boolean }) {
+  return link.previewLocked ? { noPreview: true, previewLocked: true } : {};
 }

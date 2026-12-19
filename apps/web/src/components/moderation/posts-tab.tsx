@@ -3,8 +3,8 @@
 import { toast } from "@/components/ui/toast";
 import Link from "next/link";
 import { useState, useTransition } from "react";
-import { FileText, Images, Pin, PinOff, Trash2 } from "lucide-react";
-import { pinPostAction, removePostAction } from "@/actions/moderation";
+import { Eye, EyeOff, FileText, ImageOff, Images, Pin, PinOff, Trash2 } from "lucide-react";
+import { pinPostAction, removeLinkPreviewImageAction, removePostAction, setLinkPreviewHiddenAction } from "@/actions/moderation";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { slugify } from "@/lib/utils";
@@ -26,6 +26,10 @@ type Post = {
   createdAt: Date;
   user: { id: string; username: string | null };
   mediaCount: number;
+  linkUrl: string | null;
+  /** A moderator hid this post's link preview (#104). */
+  linkPreviewHiddenByMod: boolean;
+  previewHasImage: boolean;
 };
 
 type PostsTabProps = {
@@ -33,18 +37,21 @@ type PostsTabProps = {
   communityName: string;
   posts: Post[];
   canManagePosts: boolean;
+  /** Only global moderators can remove a preview image from every post (#104). */
+  isGlobalModerator?: boolean;
 };
 
 type Filter = "all" | "pinned" | "removed";
 
 const isRemoved = (p: Post) => p.isDeleted || p.status === "REMOVED";
 
-export function PostsTab({ communityId, communityName, posts: initial, canManagePosts }: PostsTabProps) {
+export function PostsTab({ communityId, communityName, posts: initial, canManagePosts, isGlobalModerator = false }: PostsTabProps) {
   const [posts, setPosts] = useState(initial);
   const [filter, setFilter] = useState<Filter>("all");
   const [message, setMessage] = useState<ActionMessage>(null);
   const [removingId, setRemovingId] = useState<string | null>(null);
   const [viewingId, setViewingId] = useState<string | null>(null);
+  const [removingImageId, setRemovingImageId] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
 
   if (!canManagePosts) return <NoPermission what="posts" />;
@@ -79,6 +86,29 @@ export function PostsTab({ communityId, communityName, posts: initial, canManage
       toast.success(result.success ?? (pin ? "Post pinned." : "Post unpinned."));
     });
   }
+
+  /** Runs a moderation action and applies `change` to the post when it succeeds. */
+  function run(postId: string, action: () => Promise<{ error?: string; success?: string }>, change: Partial<Post>) {
+    setMessage(null);
+    startTransition(async () => {
+      const result = await action();
+      if (result.error) {
+        setMessage({ type: "error", text: result.error });
+        return;
+      }
+      setPosts((prev) => prev.map((p) => (p.id === postId ? { ...p, ...change } : p)));
+      setRemovingImageId(null);
+      if (result.success) toast.success(result.success);
+    });
+  }
+
+  const togglePreview = (post: Post) =>
+    run(post.id, () => setLinkPreviewHiddenAction(post.id, communityId, !post.linkPreviewHiddenByMod), {
+      linkPreviewHiddenByMod: !post.linkPreviewHiddenByMod,
+    });
+
+  const removeImage = (post: Post) =>
+    run(post.id, () => removeLinkPreviewImageAction(post.id), { previewHasImage: false });
 
   return (
     <div className="space-y-4">
@@ -119,6 +149,31 @@ export function PostsTab({ communityId, communityName, posts: initial, canManage
                         {post.isPinned ? <PinOff /> : <Pin />}
                         {post.isPinned ? "Unpin" : "Pin"}
                       </Button>
+                      {post.linkUrl && (
+                        <Button
+                          size="sm"
+                          variant="soft"
+                          disabled={isPending}
+                          onClick={() => togglePreview(post)}
+                          className="max-sm:flex-1"
+                        >
+                          {post.linkPreviewHiddenByMod ? <Eye /> : <EyeOff />}
+                          {post.linkPreviewHiddenByMod ? "Show preview" : "Hide preview"}
+                        </Button>
+                      )}
+                      {isGlobalModerator && post.previewHasImage && !post.linkPreviewHiddenByMod && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={isPending}
+                          aria-expanded={removingImageId === post.id}
+                          onClick={() => setRemovingImageId(post.id)}
+                          className="max-sm:flex-1"
+                        >
+                          <ImageOff />
+                          Remove image
+                        </Button>
+                      )}
                       <Button
                         size="sm"
                         variant="ghost"
@@ -144,7 +199,22 @@ export function PostsTab({ communityId, communityName, posts: initial, canManage
                   ) : null
                 }
                 footer={
-                  viewingId === post.id ? (
+                  removingImageId === post.id ? (
+                    <div className="space-y-2 rounded-control border border-line p-3 text-sm">
+                      <p>
+                        This removes the preview image from <strong>every post with this link</strong>, in every community.
+                        The title stays, and the image is kept as evidence.
+                      </p>
+                      <div className="flex gap-2">
+                        <Button size="sm" variant="danger" disabled={isPending} onClick={() => removeImage(post)}>
+                          Remove image everywhere
+                        </Button>
+                        <Button size="sm" variant="ghost" disabled={isPending} onClick={() => setRemovingImageId(null)}>
+                          Cancel
+                        </Button>
+                      </div>
+                    </div>
+                  ) : viewingId === post.id ? (
                     <HiddenPhotos postId={post.id} />
                   ) : removingId === post.id ? (
                     <RemovalForm
@@ -173,6 +243,11 @@ export function PostsTab({ communityId, communityName, posts: initial, canManage
                     </Chip>
                   )}
                   {removed && <Chip tone="danger">Removed</Chip>}
+                  {post.linkPreviewHiddenByMod && !removed && (
+                    <Chip tone="neutral">
+                      <EyeOff /> Preview hidden
+                    </Chip>
+                  )}
                 </ItemMeta>
               </Item>
             );

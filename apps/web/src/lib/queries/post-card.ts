@@ -87,7 +87,12 @@ function isActivePin(p: PostCardRow, now: Date): boolean {
  * the worker has fetched it (#104).
  */
 function toPostMedia(p: PostCardRow): PostMedia | null {
-  if (p.linkUrl) return { kind: "link", url: p.linkUrl, preview: toLinkPreview(p.linkPreview) };
+  if (p.linkUrl) {
+    const preview = toLinkPreview(p.linkPreview);
+    return p.linkPreviewHiddenByMod
+      ? { kind: "link", url: p.linkUrl, preview: null, previewHiddenByModerator: true }
+      : { kind: "link", url: p.linkUrl, preview };
+  }
   const photos = p.media.flatMap((m) => {
     if (m.type !== MediaType.IMAGE) return [];
     const variant = displayVariant("POST_IMAGE", m.variants);

@@ -590,6 +590,19 @@ export function createApiClient(options: ApiClientOptions) {
         /** Pins or unpins. Safe to retry. */
         setPinned: (name: string, id: string, pinned: boolean) =>
           request<MessageResponse>(`${modPath(name)}/posts/${encodeURIComponent(id)}/pin`, { method: "PUT", body: { pinned }, auth: "required" }),
+        /** Hides or shows one post's link preview (#104). Safe to retry. */
+        setLinkPreviewHidden: (name: string, id: string, hidden: boolean) =>
+          request<MessageResponse>(`${modPath(name)}/posts/${encodeURIComponent(id)}/link-preview`, {
+            method: "PUT",
+            body: { hidden },
+            auth: "required",
+          }),
+        /** Global moderators: removes the preview image from every post with this link (#104). */
+        removeLinkPreviewImage: (name: string, id: string) =>
+          request<MessageResponse>(`${modPath(name)}/posts/${encodeURIComponent(id)}/link-preview/image`, {
+            method: "DELETE",
+            auth: "required",
+          }),
         /** A removed post's photos: short-lived signed URLs, never cache them. */
         hiddenPhotos: (name: string, id: string) =>
           request<HiddenPhotosResponse>(`${modPath(name)}/posts/${encodeURIComponent(id)}/photos`, { auth: "required" }),

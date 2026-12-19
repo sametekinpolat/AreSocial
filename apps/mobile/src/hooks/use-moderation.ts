@@ -61,6 +61,18 @@ export function useSetPinned(name: string) {
   return useModAction(name, ({ id, pinned }: { id: string; pinned: boolean }) => api.communities.moderation.setPinned(name, id, pinned));
 }
 
+/** Hides or shows one post's link preview (#104). */
+export function useSetLinkPreviewHidden(name: string) {
+  return useModAction(name, ({ id, hidden }: { id: string; hidden: boolean }) =>
+    api.communities.moderation.setLinkPreviewHidden(name, id, hidden)
+  );
+}
+
+/** Global moderators: removes a link preview's image from every post with that link (#104). */
+export function useRemoveLinkPreviewImage(name: string) {
+  return useModAction(name, (id: string) => api.communities.moderation.removeLinkPreviewImage(name, id));
+}
+
 export function useRestrict(name: string) {
   return useModAction(name, (input: Parameters<typeof api.communities.moderation.restrict>[1]) => api.communities.moderation.restrict(name, input), {
     refetchAll: false,

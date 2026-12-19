@@ -35,9 +35,9 @@ export function ModPreview() {
           { id: "rp4", status: "PENDING", category: null, categoryDetail: null, platformStatus: "PENDING", aboutModerator: true, aboutYou: true, customReason: "Pinned their own event over everyone else's.", createdAt: ago(8), reporter: null, reportedUser: u("you"), post: { id: "p3", title: "Saturday long run: meet at the pier" }, comment: null, rule: { title: "Be fair with pins" } },
         ]}
         posts={[
-          { id: "p1", title: "Sunday long run — who's in? 18k along the coast", status: "PUBLISHED", isPinned: true, isDeleted: false, createdAt: ago(3), user: u("deniz.k"), mediaCount: 0 },
-          { id: "p2", title: "Best budget GPS watch in 2026?", status: "PUBLISHED", isPinned: false, isDeleted: false, createdAt: ago(9), user: u("aylin"), mediaCount: 0 },
-          { id: "p9", title: "50% off running shoes — this week only!!!", status: "REMOVED", isPinned: false, isDeleted: true, createdAt: ago(30), user: u("shoe.deals"), mediaCount: 2 },
+          { id: "p1", title: "Sunday long run — who's in? 18k along the coast", status: "PUBLISHED", isPinned: true, isDeleted: false, createdAt: ago(3), user: u("deniz.k"), mediaCount: 0, linkUrl: null, linkPreviewHiddenByMod: false, previewHasImage: false },
+          { id: "p2", title: "Best budget GPS watch in 2026?", status: "PUBLISHED", isPinned: false, isDeleted: false, createdAt: ago(9), user: u("aylin"), mediaCount: 0, linkUrl: "https://example.com/gps-watches", linkPreviewHiddenByMod: false, previewHasImage: true },
+          { id: "p9", title: "50% off running shoes — this week only!!!", status: "REMOVED", isPinned: false, isDeleted: true, createdAt: ago(30), user: u("shoe.deals"), mediaCount: 2, linkUrl: null, linkPreviewHiddenByMod: false, previewHasImage: false },
         ]}
         comments={[
           { id: "cm1", body: "If you can't do sub-5 you shouldn't even call yourself a runner.", isDeleted: false, createdAt: ago(5), user: u("pace.police"), post: { id: "p1", title: "Sunday long run — who's in?" } },

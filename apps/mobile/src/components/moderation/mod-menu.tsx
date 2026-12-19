@@ -1,16 +1,18 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Ban, MicOff, Pin, PinOff, ShieldX } from "lucide-react-native";
+import { Alert } from "react-native";
+import { Ban, Eye, EyeOff, ImageOff, MicOff, Pin, PinOff, ShieldX } from "lucide-react-native";
 import { MenuItem } from "@/components/ui";
 import { communityKeys } from "@/hooks/use-posts";
-import { useRemoveContent, useRestrict, useSetPinned } from "@/hooks/use-moderation";
+import { useRemoveContent, useRemoveLinkPreviewImage, useRestrict, useSetLinkPreviewHidden, useSetPinned } from "@/hooks/use-moderation";
 import { api } from "@/lib/api";
 import { useSession } from "@/providers/session";
 import { RemovalSheet, RestrictSheet } from "./mod-sheets";
 
 /**
  * Moderator rows for a post's or comment's options sheet (#270): remove,
- * pin (posts), and mute or ban the author. Shown only to moderators with
+ * pin (posts), hide a post's link preview or, for global moderators,
+ * remove its image everywhere (#104), and mute or ban the author. Shown only to moderators with
  * the matching permission, read from the community page's data, which is
  * fetched once the menu opens. Returns the rows for the menu and the
  * sheets to render beside it: the menu's content unmounts when it closes.
@@ -21,6 +23,7 @@ export function useModMenu({
   id,
   author,
   isPinned,
+  linkPreview,
   menuOpen,
   closeMenu,
   onRemoved,
@@ -30,6 +33,8 @@ export function useModMenu({
   id: string;
   author: { id: string; username: string | null };
   isPinned?: boolean;
+  /** A link post's preview (#104): whether a moderator hid it, and whether it shows an image. */
+  linkPreview?: { hiddenByModerator: boolean; hasImage: boolean } | null;
   /** Loads the permissions only while the menu is open. */
   menuOpen: boolean;
   closeMenu: () => void;
@@ -47,9 +52,21 @@ export function useModMenu({
   const remove = useRemoveContent(community);
   const pin = useSetPinned(community);
   const restrict = useRestrict(community);
+  const previewHidden = useSetLinkPreviewHidden(community);
+  const removeImage = useRemoveLinkPreviewImage(community);
 
   const viewer = detail.data?.viewer;
   const canPosts = signedIn && !!viewer?.canManagePosts;
+  const canRemoveImage = signedIn && !!viewer?.isGlobalModerator && !!linkPreview?.hasImage && !linkPreview.hiddenByModerator;
+  const confirmRemoveImage = () =>
+    Alert.alert(
+      "Remove this preview image?",
+      "It's removed from every post with this link, in every community. The title stays, and the image is kept as evidence.",
+      [
+        { text: "Cancel", style: "cancel" },
+        { text: "Remove everywhere", style: "destructive", onPress: () => removeImage.mutate(id) },
+      ]
+    );
   const canRestrict = signedIn && !!viewer?.canRestrictUsers && !!author.username && author.id !== user?.id;
   const from = (action: () => void) => () => {
     closeMenu();
@@ -66,6 +83,14 @@ export function useModMenu({
             onPress={from(() => pin.mutate({ id, pinned: !isPinned }))}
           />
         )}
+        {canPosts && kind === "post" && linkPreview && (
+          <MenuItem
+            icon={linkPreview.hiddenByModerator ? Eye : EyeOff}
+            label={linkPreview.hiddenByModerator ? "Show link preview" : "Hide link preview"}
+            onPress={from(() => previewHidden.mutate({ id, hidden: !linkPreview.hiddenByModerator }))}
+          />
+        )}
+        {canRemoveImage && <MenuItem icon={ImageOff} label="Remove preview image everywhere" danger onPress={from(confirmRemoveImage)} />}
         {canPosts && <MenuItem icon={ShieldX} label={`Remove ${kind} as moderator`} danger onPress={from(() => setRemoving(true))} />}
         {canRestrict && <MenuItem icon={MicOff} label={`Mute u/${author.username}`} onPress={from(() => setRestricting("MUTE"))} />}
         {canRestrict && <MenuItem icon={Ban} label={`Ban u/${author.username}`} danger onPress={from(() => setRestricting("BAN"))} />}

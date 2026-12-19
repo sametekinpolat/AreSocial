@@ -43,7 +43,13 @@ export type PostVideo = {
 
 /** A post carries at most one kind of media. */
 export type PostMedia =
-  | { kind: "link"; url: string; preview: LinkPreview | null }
+  | {
+      kind: "link";
+      url: string;
+      preview: LinkPreview | null;
+      /** A moderator hid this post's preview (#104); the author can't turn it back on. */
+      previewHiddenByModerator?: boolean;
+    }
   | { kind: "photos"; photos: PostPhoto[] }
   | { kind: "video"; video: PostVideo };
 

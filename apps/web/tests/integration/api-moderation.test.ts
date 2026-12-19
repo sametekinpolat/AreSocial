@@ -4,6 +4,8 @@ import { GET as panelRoute } from "@/app/api/v1/communities/[name]/moderation/ro
 import { POST as reportRoute } from "@/app/api/v1/communities/[name]/moderation/reports/[id]/route";
 import { POST as removePostRoute } from "@/app/api/v1/communities/[name]/moderation/posts/[id]/remove/route";
 import { PUT as pinRoute } from "@/app/api/v1/communities/[name]/moderation/posts/[id]/pin/route";
+import { PUT as linkPreviewRoute } from "@/app/api/v1/communities/[name]/moderation/posts/[id]/link-preview/route";
+import { DELETE as linkPreviewImageRoute } from "@/app/api/v1/communities/[name]/moderation/posts/[id]/link-preview/image/route";
 import { GET as photosRoute } from "@/app/api/v1/communities/[name]/moderation/posts/[id]/photos/route";
 import { POST as removeCommentRoute } from "@/app/api/v1/communities/[name]/moderation/comments/[id]/remove/route";
 import { POST as restrictRoute } from "@/app/api/v1/communities/[name]/moderation/restrictions/route";
@@ -38,6 +40,10 @@ const removePost = (name: string, id: string, body: unknown, token?: string) =>
   removePostRoute(postJson(`${base(name)}/posts/${id}/remove`, body, { token }), ctx({ name, id }));
 const pin = (name: string, id: string, pinned: unknown, token?: string) =>
   pinRoute(putJson(`${base(name)}/posts/${id}/pin`, { pinned }, { token }), ctx({ name, id }));
+const hidePreview = (name: string, id: string, hidden: unknown, token?: string) =>
+  linkPreviewRoute(putJson(`${base(name)}/posts/${id}/link-preview`, { hidden }, { token }), ctx({ name, id }));
+const removePreviewImage = (name: string, id: string, token?: string) =>
+  linkPreviewImageRoute(request(`${base(name)}/posts/${id}/link-preview/image`, { token }, { method: "DELETE" }), ctx({ name, id }));
 const photos = (name: string, id: string, token?: string) =>
   photosRoute(request(`${base(name)}/posts/${id}/photos`, { token }), ctx({ name, id }));
 const removeComment = (name: string, id: string, body: unknown, token?: string) =>
@@ -181,6 +187,42 @@ describe("removing and pinning", () => {
     expect(await errorCode(await photos(community.name, post.id, await tokenFor(member)), 404)).toBe("NOT_FOUND");
     const other = await makeCommunity(owner);
     expect(await errorCode(await photos(other.name, post.id, ownerToken), 404)).toBe("NOT_FOUND");
+  });
+});
+
+describe("link previews (#104)", () => {
+  async function linkSetup() {
+    const s = await setup();
+    const preview = await prisma.linkPreview.create({
+      data: {
+        url: `https://example.org/${s.post.id}`,
+        status: "READY",
+        title: "Article",
+        imageVariants: { md: { key: `links/${s.post.id}/v1/md.webp`, width: 640, height: 360, bytes: 1, mime: "image/webp" } },
+      },
+    });
+    await prisma.post.update({ where: { id: s.post.id }, data: { linkUrl: preview.url, linkPreviewId: preview.id } });
+    return { ...s, preview };
+  }
+
+  it("hides and shows a post's preview, setting rather than toggling", async () => {
+    const { community, post, preview, member, ownerToken } = await linkSetup();
+    await json<MessageResponse>(await hidePreview(community.name, post.id, true, ownerToken), 200);
+    expect(await prisma.post.findUniqueOrThrow({ where: { id: post.id } })).toMatchObject({ linkPreviewHiddenByMod: true, linkPreviewId: null });
+    expect(await errorCode(await hidePreview(community.name, post.id, true, ownerToken), 409)).toBe("CONFLICT");
+    await json<MessageResponse>(await hidePreview(community.name, post.id, false, ownerToken), 200);
+    expect(await prisma.post.findUniqueOrThrow({ where: { id: post.id } })).toMatchObject({ linkPreviewHiddenByMod: false, linkPreviewId: preview.id });
+    expect(await errorCode(await hidePreview(community.name, post.id, "yes", ownerToken), 400)).toBe("INVALID");
+    expect(await errorCode(await hidePreview(community.name, post.id, true, await tokenFor(member)), 403)).toBe("FORBIDDEN");
+  });
+
+  it("removes a preview image only for global moderators", async () => {
+    const { community, post, preview, ownerToken } = await linkSetup();
+    expect(await errorCode(await removePreviewImage(community.name, post.id, ownerToken), 403)).toBe("FORBIDDEN");
+    const admin = await makeAppUser();
+    await makeGlobalModerator(admin);
+    await json<MessageResponse>(await removePreviewImage(community.name, post.id, await tokenFor(admin)), 200);
+    expect(await prisma.linkPreview.findUniqueOrThrow({ where: { id: preview.id } })).toMatchObject({ imageVariants: null, imageRemovedById: admin.id });
   });
 });
 
