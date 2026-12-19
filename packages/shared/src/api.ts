@@ -138,6 +138,8 @@ export type CommunityResponse = {
     /** Mute and ban (#270). */
     canRestrictUsers: boolean;
     hasModerationAccess: boolean;
+    /** Global moderators can also remove a link preview's image everywhere (#104). */
+    isGlobalModerator: boolean;
   };
 };
 

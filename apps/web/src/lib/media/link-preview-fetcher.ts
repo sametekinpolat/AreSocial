@@ -28,7 +28,7 @@ const PAGE_TYPES = ["text/html", "application/xhtml+xml"] as const;
 export async function fetchLinkPreview(previewId: string, deps: LinkPreviewDeps = {}): Promise<"ready" | "failed" | "skipped"> {
   const row = await prisma.linkPreview.findUnique({
     where: { id: previewId },
-    select: { id: true, url: true, status: true, imageVariants: true },
+    select: { id: true, url: true, status: true, imageVariants: true, imageRemovedAt: true },
   });
   if (!row) return "skipped";
   const wasReady = row.status === LinkPreviewStatus.READY;
@@ -51,7 +51,8 @@ export async function fetchLinkPreview(previewId: string, deps: LinkPreviewDeps 
 
   const written: string[] = [];
   let variants: MediaVariants | null = null;
-  if (page.imageUrl) {
+  // A global moderator removed this link's image (#104): never fetch it again.
+  if (page.imageUrl && !row.imageRemovedAt) {
     try {
       const image = await safeFetch(page.imageUrl, {
         ...deps.fetchOptions,
@@ -84,22 +85,33 @@ export async function fetchLinkPreview(previewId: string, deps: LinkPreviewDeps 
     return markFailed(row.id, wasReady, "The page has no preview.");
   }
 
-  const { count } = await prisma.linkPreview.updateMany({
-    where: { id: row.id },
-    data: {
-      status: LinkPreviewStatus.READY,
-      title: page.title,
-      description: page.description,
-      siteName: page.siteName,
-      imageVariants: variants ? (variants as Prisma.InputJsonValue) : Prisma.DbNull,
-      failureReason: null,
-      fetchedAt: new Date(),
-    },
-  });
+  const text = { status: LinkPreviewStatus.READY, title: page.title, description: page.description, siteName: page.siteName };
+  const save = (withImage: boolean) =>
+    prisma.linkPreview.updateMany({
+      // An image removed by a global moderator (#104) must not come back.
+      where: withImage ? { id: row.id, imageRemovedAt: null } : { id: row.id },
+      data: {
+        ...text,
+        ...(withImage ? { imageVariants: variants ? (variants as Prisma.InputJsonValue) : Prisma.DbNull } : {}),
+        failureReason: null,
+        fetchedAt: new Date(),
+      },
+    });
+  let { count } = await save(!row.imageRemovedAt);
+  let removedMeanwhile = false;
+  if (count === 0 && !row.imageRemovedAt) {
+    ({ count } = await save(false));
+    removedMeanwhile = count > 0;
+  }
   if (count === 0) {
     // Pruned while fetching (pruneUnusedLinkPreviews): nothing points at the new image.
     await deleteRenditions(written).catch(() => {});
     return "skipped";
+  }
+  if (removedMeanwhile) {
+    // The image read above is evidence now; only drop what this run wrote.
+    await deleteRenditions(written).catch(() => {});
+    return "ready";
   }
   // The old image is replaced by a new versioned key.
   const old = variantKeys(row.imageVariants).filter((k) => !written.includes(k));

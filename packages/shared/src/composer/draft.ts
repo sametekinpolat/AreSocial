@@ -38,6 +38,8 @@ export type MediaDraft<F = unknown> =
       preview?: LinkPreview | null;
       /** The author removed the preview: the post shows the plain link. */
       noPreview?: boolean;
+      /** A moderator hid the preview (#104): it stays off and can't be switched on. */
+      previewLocked?: boolean;
     }
   | { kind: "photos"; photos: LocalMediaFile<F>[] }
   | { kind: "video"; video: LocalMediaFile<F> };
@@ -133,7 +135,11 @@ export function editPayload(draft: PostDraft, initial: MediaDraft | null): PostP
 
 /** A posted post's media as an editable draft. Its photos count as uploaded. */
 export function postMediaToDraft<F = unknown>(media: PostMedia | null): MediaDraft<F> | null {
-  if (media?.kind === "link") return { kind: "link", url: media.url, preview: media.preview };
+  if (media?.kind === "link") {
+    return media.previewHiddenByModerator
+      ? { kind: "link", url: media.url, preview: null, noPreview: true, previewLocked: true }
+      : { kind: "link", url: media.url, preview: media.preview };
+  }
   if (media?.kind === "photos") {
     return {
       kind: "photos",

@@ -64,6 +64,12 @@ describe("post draft", () => {
     expect(editPayload(draft({ media: null }), initial).media).toBeNull();
     expect(editPayload(draft({ media: { kind: "link", url: "https://b.io" } }), initial).media).toMatchObject({ url: "https://b.io" });
   });
+
+  it("keeps a preview a moderator hid switched off and locked (#104)", () => {
+    const initial = postMediaToDraft<string>({ kind: "link", url: "https://a.io", preview: null, previewHiddenByModerator: true });
+    expect(initial).toEqual({ kind: "link", url: "https://a.io", preview: null, noPreview: true, previewLocked: true });
+    expect(editPayload(draft({ media: initial }), initial)).not.toHaveProperty("media");
+  });
 });
 
 describe("uploader", () => {

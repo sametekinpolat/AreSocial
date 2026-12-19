@@ -119,7 +119,7 @@ function community(viewer: Partial<CommunityResponse["viewer"]>): CommunityRespo
     community: { id: "c1", name: "cs_students", description: null, isNsfw: false, ownerId: "u-owner", memberCount: 3, rules: [], createdAt: "2026-01-01T00:00:00Z", isClosed: false },
     moderators: [],
     events: [],
-    viewer: { isMember: true, canManageSettings: false, canManagePosts: false, canRestrictUsers: false, hasModerationAccess: false, ...viewer },
+    viewer: { isMember: true, canManageSettings: false, canManagePosts: false, canRestrictUsers: false, hasModerationAccess: false, isGlobalModerator: false, ...viewer },
   };
 }
 

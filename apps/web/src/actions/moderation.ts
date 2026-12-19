@@ -15,6 +15,8 @@ import {
   revokeRestriction,
   setCommunityOpen,
   setPostPinned,
+  setPostLinkPreviewHidden,
+  removeLinkPreviewImage,
   transferOwnership,
   updateModeratorPermissions,
   type AssignedModerator,
@@ -112,6 +114,20 @@ export async function pinPostAction(postId: string, communityId: string, pin: bo
   const userId = await currentUserId();
   if (!userId) return NOT_SIGNED_IN;
   return refresh(await setPostPinned(userId, postId, communityId, pin), { alsoCommunity: true });
+}
+
+/** Hides or shows one post's link preview (#104). */
+export async function setLinkPreviewHiddenAction(postId: string, communityId: string, hidden: boolean): Promise<ModerationResult> {
+  const userId = await currentUserId();
+  if (!userId) return NOT_SIGNED_IN;
+  return refresh(await setPostLinkPreviewHidden(userId, postId, communityId, hidden), { alsoCommunity: true });
+}
+
+/** Global moderators: removes a link preview's image from every post with that link (#104). */
+export async function removeLinkPreviewImageAction(postId: string): Promise<ModerationResult> {
+  const userId = await currentUserId();
+  if (!userId) return NOT_SIGNED_IN;
+  return refresh(await removeLinkPreviewImage(userId, postId), { alsoCommunity: true });
 }
 
 // ─── User Restrictions ────────────────────────────────────────────────────────

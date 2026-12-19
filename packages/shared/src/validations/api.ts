@@ -276,6 +276,9 @@ export const RemovalBodySchema = z.object({ reason: modReason });
 /** Body of `PUT …/moderation/posts/{id}/pin`: sets, never toggles. */
 export const PinBodySchema = z.object({ pinned: z.boolean({ error: "Send pinned: true or false." }) });
 
+/** Body of `PUT …/moderation/posts/{id}/link-preview` (#104). */
+export const LinkPreviewHiddenBodySchema = z.object({ hidden: z.boolean({ error: "Send hidden: true or false." }) });
+
 /**
  * Body of `POST /api/v1/communities/{name}/moderation/restrictions`: mute
  * (for `days`, or until lifted without it) or ban someone by username.

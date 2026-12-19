@@ -29,6 +29,9 @@ type Post = {
   createdAt: Date;
   user: { id: string; username: string | null };
   mediaCount: number;
+  linkUrl: string | null;
+  linkPreviewHiddenByMod: boolean;
+  previewHasImage: boolean;
 };
 
 type Comment = {
@@ -168,7 +171,13 @@ export function ModerationPanel({
       <div role="tabpanel">
         {activeTab === "reports" && <ReportsTab communityId={community.id} communityName={community.name} reports={reports} />}
         {activeTab === "posts" && (
-          <PostsTab communityId={community.id} communityName={community.name} posts={posts} canManagePosts={ctx.canManagePosts} />
+          <PostsTab
+            communityId={community.id}
+            communityName={community.name}
+            posts={posts}
+            canManagePosts={ctx.canManagePosts}
+            isGlobalModerator={ctx.isGlobalModerator}
+          />
         )}
         {activeTab === "comments" && (
           <CommentsTab communityId={community.id} communityName={community.name} comments={comments} canManagePosts={ctx.canManagePosts} />

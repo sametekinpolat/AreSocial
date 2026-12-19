@@ -36,6 +36,8 @@ enum MediaPurpose {
   POST_VIDEO
   AVATAR
   BANNER
+  /// A link preview's image removed by a global moderator (#104); only ever on MediaEvidence.
+  LINK_PREVIEW
 }
 
 /// A media bucket: UPLOAD (private quarantine), MEDIA (public renditions)
@@ -118,6 +120,11 @@ enum ModActionType {
   DELETE_BADGE
   ASSIGN_BADGE
   REVOKE_BADGE
+  /// A moderator hid or showed one post's link preview (#104).
+  HIDE_LINK_PREVIEW
+  SHOW_LINK_PREVIEW
+  /// A global moderator removed a link preview's image from every post (#104), logged with communityId null.
+  REMOVE_LINK_PREVIEW_IMAGE
 }
 
 enum CommunityStatus {
@@ -355,13 +362,12 @@ model CommunityInvite {
   invitee       User           @relation("Invitee", fields: [inviteeId], references: [id], onDelete: Cascade)
   notifications Notification[]
 
-  // Pending-invite check and a user's invites.
-  @@index([communityId, inviteeId, status])
-  @@index([inviteeId])
-
   // One pending invite per person and community (#212); sendInvite
   // relies on it when two invites are sent at once.
   @@unique([communityId, inviteeId], map: "CommunityInvite_one_pending_key", where: raw("status = 'PENDING'"))
+  // Pending-invite check and a user's invites.
+  @@index([communityId, inviteeId, status])
+  @@index([inviteeId])
 }
 
 // MEMBERSHIPS, MODERATION, RESTRICTIONS
@@ -461,28 +467,30 @@ model PostFlair {
 }
 
 model Post {
-  id            String     @id @default(uuid()) @db.Uuid
-  communityId   String     @db.Uuid
-  userId        String     @db.Uuid
-  flairId       String?    @db.Uuid
-  title         String
+  id                     String     @id @default(uuid()) @db.Uuid
+  communityId            String     @db.Uuid
+  userId                 String     @db.Uuid
+  flairId                String?    @db.Uuid
+  title                  String
   /// Plain text derived from `content` on the server: search, previews,
   /// notifications and analytics read this, never the editor JSON.
-  body          String?
+  body                   String?
   /// Rich text document (editor JSON, see src/lib/rich-text). Source of truth
   /// for formatting; validated against an allow-list before it is stored.
-  content       Json?
+  content                Json?
   /// Link embed URL (one media type per post: link, photos or a video).
-  linkUrl       String?
+  linkUrl                String?
   /// Preview shown for `linkUrl` (null: none, or the author removed it).
-  linkPreviewId String?    @db.Uuid
-  status        PostStatus @default(DRAFT)
-  isNsfw        Boolean    @default(false)
-  isSpoiler     Boolean    @default(false)
-  isPinned      Boolean    @default(false)
-  upvotes       Int        @default(0)
-  downvotes     Int        @default(0)
-  isDeleted     Boolean    @default(false)
+  linkPreviewId          String?    @db.Uuid
+  /// A moderator hid the preview (#104): it stays off, and the author can't turn it back on.
+  linkPreviewHiddenByMod Boolean    @default(false)
+  status                 PostStatus @default(DRAFT)
+  isNsfw                 Boolean    @default(false)
+  isSpoiler              Boolean    @default(false)
+  isPinned               Boolean    @default(false)
+  upvotes                Int        @default(0)
+  downvotes              Int        @default(0)
+  isDeleted              Boolean    @default(false)
 
   // Requires raw SQL migration to actually index this column
   searchVector Unsupported("tsvector")?
@@ -526,20 +534,24 @@ enum LinkPreviewStatus {
 /// shared by every post that embeds the same URL. The image is re-encoded
 /// like a photo and stored under links/<id>/ in the public bucket.
 model LinkPreview {
-  id            String            @id @default(uuid()) @db.Uuid
+  id               String            @id @default(uuid()) @db.Uuid
   /// Normalized URL as the composer sends it.
-  url           String            @unique
-  status        LinkPreviewStatus @default(PENDING)
-  title         String?
-  description   String?
-  siteName      String?
+  url              String            @unique
+  status           LinkPreviewStatus @default(PENDING)
+  title            String?
+  description      String?
+  siteName         String?
   /// Renditions of the preview image (same shape as Media.variants).
-  imageVariants Json?
-  failureReason String?
+  imageVariants    Json?
+  failureReason    String?
   /// When the page was last fetched (READY or FAILED).
-  fetchedAt     DateTime?
-  createdAt     DateTime          @default(now())
-  updatedAt     DateTime          @updatedAt
+  fetchedAt        DateTime?
+  /// A global moderator removed the image for every post with this link
+  /// (#104). Kept as MediaEvidence; refreshes never bring it back.
+  imageRemovedAt   DateTime?
+  imageRemovedById String?           @db.Uuid
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
 
   posts Post[]
 }

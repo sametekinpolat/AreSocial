@@ -334,7 +334,24 @@ createPost(link) ──▶ attaches the same row (never waits for it)
   linking to now is never pruned. A fetch that finishes after its row was
   pruned deletes the image it wrote.
 
-Not covered yet: removing a preview image by hand (moderation).
+- **Moderation** (`services/moderation.ts`):
+  - *One post*: a moderator with "manage posts" can hide a post's preview
+    (`setPostLinkPreviewHidden`, `Post.linkPreviewHiddenByMod`). The post
+    shows the plain link; other posts with the link keep theirs. While it
+    is hidden the author's edits can't turn it back on (the composer says a
+    moderator hid it). Showing it again attaches the URL's preview. Both
+    are logged (`HIDE_LINK_PREVIEW`, `SHOW_LINK_PREVIEW`).
+  - *Every post*: a global moderator can remove a preview's image
+    (`removeLinkPreviewImage`). Every post with the link keeps its title and
+    loses the image. The image becomes `MediaEvidence` (purpose
+    `LINK_PREVIEW`, access `ADMINS`, `caption` = the URL, the post's author
+    as `userId`), so `purge` moves it into the vault like other removed
+    media. `LinkPreview.imageRemovedAt` stops every later refresh from
+    fetching an image, and pruning keeps such rows, so a new post with the
+    link can't bring it back. Logged as `REMOVE_LINK_PREVIEW_IMAGE` with no
+    community.
+  - A harmful link itself (phishing and the like) is handled by removing the
+    post.
 
 ## Scaling notes
 

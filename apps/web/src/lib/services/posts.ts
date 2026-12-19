@@ -338,8 +338,10 @@ export async function updatePost(
   const { title, content, body, media } = validated.data;
   const changesMedia = media !== undefined;
   if (changesMedia) {
-    const post = await prisma.post.findUniqueOrThrow({ where: { id: postId }, select: { status: true } });
+    const post = await prisma.post.findUniqueOrThrow({ where: { id: postId }, select: { status: true, linkPreviewHiddenByMod: true } });
     if (post.status !== PostStatus.PUBLISHED) return fail("FORBIDDEN", "This post was removed, so its media can't be changed.");
+    // A preview a moderator hid stays off (#104).
+    if (post.linkPreviewHiddenByMod && media?.kind === "link") media.preview = false;
   }
   if (media?.kind === "video") return fail("INVALID", "Video posts are coming soon.");
   if (media?.kind === "photos") {
