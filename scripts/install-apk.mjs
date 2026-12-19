@@ -1,6 +1,7 @@
 /**
  * Installs the newest APK from dist/ on a phone over USB (#249):
- * `install-apk.bat`, or `node scripts/install-apk.mjs` from apps/mobile.
+ * `install-apk.bat`, `pnpm apk:install`, or `node scripts/install-apk.mjs`
+ * from the repository root.
  *
  * Needs USB debugging on the phone (Settings → About phone → tap "Build
  * number" 7 times, then Developer options → USB debugging) and the phone
@@ -11,15 +12,14 @@
  *                  signed with another key (e.g. a dev build from
  *                  `expo run:android`); signs you out of the app.
  */
-import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, statSync } from "node:fs";
-import { homedir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
+import { adb as runAdb, listDevices } from "./lib/android.mjs";
 
 const PACKAGE = "com.aresocial.app";
-const mobileDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const mobileDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../apps/mobile");
 const args = process.argv.slice(2);
 const replace = args.includes("--replace");
 const fileArg = args.includes("--file") ? args[args.indexOf("--file") + 1] : undefined;
@@ -29,19 +29,10 @@ function fail(message) {
   process.exit(1);
 }
 
-/** adb from the Android SDK, or from PATH. */
-function findAdb() {
-  const sdk =
-    process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT || path.join(process.env.LOCALAPPDATA || homedir(), "Android", "Sdk");
-  const fromSdk = path.join(sdk, "platform-tools", process.platform === "win32" ? "adb.exe" : "adb");
-  return existsSync(fromSdk) ? fromSdk : "adb";
-}
-
-const adbPath = findAdb();
 function adb(...adbArgs) {
-  const result = spawnSync(adbPath, adbArgs, { encoding: "utf8" });
-  if (result.error) fail(`Can't run adb (${result.error.message}). Install "Android SDK Platform-Tools" in Android Studio's SDK Manager.`);
-  return { ok: result.status === 0, out: `${result.stdout}${result.stderr}`.trim() };
+  const result = runAdb(...adbArgs);
+  if (result.error) fail(result.error);
+  return result;
 }
 
 // 1. Which APK: the newest in dist/, unless --file says otherwise.
@@ -60,29 +51,26 @@ if (!apk) {
 if (!existsSync(apk)) fail(`No such file: ${apk}`);
 
 // 2. Which phone: exactly one, authorised.
-const devices = adb("devices", "-l")
-  .out.split(/\r?\n/)
-  .slice(1)
-  .map((line) => line.trim().split(/\s+/))
-  .filter((parts) => parts.length >= 2);
+const { devices, error } = listDevices();
+if (error) fail(error);
 if (devices.length === 0) {
   fail("No phone found. Plug it in with USB debugging on (see the top of this script) and try again.");
 }
-const unauthorised = devices.filter(([, state]) => state === "unauthorized");
-if (unauthorised.length) fail('The phone hasn\'t allowed this computer yet: unlock it and tap "Allow" on the USB debugging prompt.');
-let ready = devices.filter(([, state]) => state === "device");
-if (ready.length === 0) fail(`The phone isn't ready (${devices.map(([, s]) => s).join(", ")}). Reconnect it and try again.`);
+if (devices.some((d) => d.state === "unauthorized")) {
+  fail('The phone hasn\'t allowed this computer yet: unlock it and tap "Allow" on the USB debugging prompt.');
+}
+let ready = devices.filter((d) => d.state === "device");
+if (ready.length === 0) fail(`The phone isn't ready (${devices.map((d) => d.state).join(", ")}). Reconnect it and try again.`);
 if (ready.length > 1) {
   console.log("More than one device is connected:");
-  ready.forEach(([serial, , ...info], i) => console.log(`  ${i + 1}. ${serial} ${info.join(" ")}`));
+  ready.forEach((d, i) => console.log(`  ${i + 1}. ${d.serial} ${d.model}`));
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   const choice = Number(await rl.question("Install on which one? "));
   rl.close();
   if (!ready[choice - 1]) fail("Nothing installed.");
   ready = [ready[choice - 1]];
 }
-const [serial, , ...info] = ready[0];
-const model = info.find((i) => i.startsWith("model:"))?.slice(6) ?? serial;
+const { serial, model } = ready[0];
 
 // 3. Install, keeping the app's data.
 console.log(`\nInstalling ${path.basename(apk)} on ${model}…`);
