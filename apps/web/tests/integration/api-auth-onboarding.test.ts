@@ -52,7 +52,8 @@ const signUp = (email: string, username: string) =>
 describe("POST /api/v1/auth/register", () => {
   it("creates an unverified account, emails a link and returns no tokens", async () => {
     const body = await json<VerificationSentResponse>(await signUp("ada@example.test", "ada"), 201);
-    expect(body).toEqual({ email: "ada@example.test", emailSent: true });
+    // The sign-up proof (#306) is no token: it signs in nobody without the emailed link.
+    expect(body).toEqual({ email: "ada@example.test", emailSent: true, signupProof: expect.stringMatching(/^[\w-]{43}$/) });
     expect(JSON.stringify(body)).not.toMatch(/token/i);
     expect(await prisma.user.findUniqueOrThrow({ where: { email: "ada@example.test" } })).toMatchObject({
       username: "ada",
