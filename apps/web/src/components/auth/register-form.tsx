@@ -4,6 +4,7 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowRight, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Field } from "@/components/ui/field";
 import { InlineAlert } from "@/components/ui/inline-alert";
 import { PasswordInput, PasswordStrengthMeter } from "@/components/auth/password-input";
@@ -12,6 +13,7 @@ import { UsernameField, usernameBlocked, useUsernameAvailability } from "@/compo
 import { UniversityEmailField, emailBlocked, emailFieldState } from "@/components/auth/university-email-field";
 import { registerAction } from "@/actions/auth";
 import { AUTH_LIMITS } from "@aresocial/shared/validations/auth";
+import { PLATFORM_UPDATE_EMAILS_COPY, SIGN_UP_AGREEMENTS, type AgreementCopy } from "@aresocial/shared/legal";
 import type { AppConfig } from "@aresocial/shared/university";
 
 /**
@@ -27,6 +29,10 @@ export function RegisterForm({ config }: { config: AppConfig }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
+  const [acceptTerms, setAcceptTerms] = useState(false);
+  const [acknowledgePrivacy, setAcknowledgePrivacy] = useState(false);
+  // The agreement errors show once someone tries to submit without them.
+  const [triedSubmit, setTriedSubmit] = useState(false);
   const availability = useUsernameAvailability(username);
   const emailState = emailFieldState(email, config);
 
@@ -37,6 +43,8 @@ export function RegisterForm({ config }: { config: AppConfig }) {
   function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!canSubmit) return;
+    setTriedSubmit(true);
+    if (!acceptTerms || !acknowledgePrivacy) return;
     setError(null);
     const formData = new FormData(e.currentTarget);
 
@@ -93,6 +101,34 @@ export function RegisterForm({ config }: { config: AppConfig }) {
           />
         </Field>
 
+        <div className="space-y-3 pt-1">
+          <Checkbox
+            id="acceptTerms"
+            name="acceptTerms"
+            checked={acceptTerms}
+            onChange={(e) => setAcceptTerms(e.target.checked)}
+            disabled={isPending}
+            label={<AgreementLabel copy={SIGN_UP_AGREEMENTS.acceptTerms} />}
+            error={triedSubmit && !acceptTerms ? SIGN_UP_AGREEMENTS.acceptTerms.missing : undefined}
+          />
+          <Checkbox
+            id="acknowledgePrivacy"
+            name="acknowledgePrivacy"
+            checked={acknowledgePrivacy}
+            onChange={(e) => setAcknowledgePrivacy(e.target.checked)}
+            disabled={isPending}
+            label={<AgreementLabel copy={SIGN_UP_AGREEMENTS.acknowledgePrivacy} />}
+            error={triedSubmit && !acknowledgePrivacy ? SIGN_UP_AGREEMENTS.acknowledgePrivacy.missing : undefined}
+          />
+          <Checkbox
+            id="platformUpdateEmails"
+            name="platformUpdateEmails"
+            disabled={isPending}
+            label={PLATFORM_UPDATE_EMAILS_COPY.label}
+            hint={PLATFORM_UPDATE_EMAILS_COPY.hint}
+          />
+        </div>
+
         <Button type="submit" size="md" disabled={!canSubmit} className="w-full">
           {isPending ? (
             <>
@@ -110,5 +146,17 @@ export function RegisterForm({ config }: { config: AppConfig }) {
         {"We'll send a link to confirm the address. You can connect GitHub or Microsoft in Settings afterwards."}
       </p>
     </div>
+  );
+}
+
+/** "I agree to the Terms of Service", with the page opened in a new tab so the form keeps its input. */
+function AgreementLabel({ copy }: { copy: AgreementCopy }) {
+  return (
+    <>
+      {copy.before}
+      <a href={`/${copy.slug}`} target="_blank" rel="noopener">
+        {copy.link}
+      </a>
+    </>
   );
 }

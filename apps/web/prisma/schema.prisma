@@ -234,6 +234,8 @@ model User {
 
   eventParticipations EventParticipant[]
   dataExports         DataExport[]
+  policyAcceptances   PolicyAcceptance[]
+  preferenceChanges   PreferenceChange[]
   mobileSessions      MobileSession[]
   webSessions         WebSession[]
 
@@ -281,13 +283,53 @@ model VerificationToken {
 }
 
 model UserPreference {
-  userId            String   @id @db.Uuid
-  interfaceLanguage String   @default("en")
-  doNotTranslate    Json? // Maps to Postgres JSONB automatically
-  theme             String   @default("system")
-  updatedAt         DateTime @updatedAt
+  userId               String   @id @db.Uuid
+  interfaceLanguage    String   @default("en")
+  doNotTranslate       Json? // Maps to Postgres JSONB automatically
+  theme                String   @default("system")
+  /// "Email me about AreSocial updates" (#308): platform news, not marketing.
+  /// Off unless the user ticks it. Every change is logged in PreferenceChange.
+  platformUpdateEmails Boolean  @default(false)
+  updatedAt            DateTime @updatedAt
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+/// The policies a user agrees to (#308) and accepts again when they change (#309).
+enum PolicyKind {
+  TERMS
+  PRIVACY
+}
+
+/// Which version of the Terms or Privacy Policy a user accepted, and when
+/// (#308). Rows are only ever added, so the history is kept. Where the
+/// acceptance came from is the SIGN_UP ContentOrigin row written in the same
+/// transaction. Removed with the account by the final deletion.
+model PolicyAcceptance {
+  id         String     @id @default(uuid()) @db.Uuid
+  userId     String     @db.Uuid
+  policy     PolicyKind
+  version    String
+  acceptedAt DateTime   @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, policy, acceptedAt])
+}
+
+/// Append-only history of preference changes (#308), for "Download your
+/// data" and to show when a choice was made. `key` names the preference
+/// (see PREFERENCE_KEYS in @aresocial/shared), `value` is what it became.
+model PreferenceChange {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @db.Uuid
+  key       String
+  value     Json
+  changedAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, key, changedAt])
 }
 
 model GlobalModerator {
@@ -635,8 +677,8 @@ model CommentEditHistory {
 // VOTES, SAVES, REPORTS
 
 model PostVote {
-  userId    String @db.Uuid
-  postId    String @db.Uuid
+  userId    String    @db.Uuid
+  postId    String    @db.Uuid
   voteValue Int
   /// When the vote was cast or last changed (#318); null for votes from before that was kept.
   votedAt   DateTime? @default(now())
@@ -650,8 +692,8 @@ model PostVote {
 }
 
 model CommentVote {
-  userId    String @db.Uuid
-  commentId String @db.Uuid
+  userId    String    @db.Uuid
+  commentId String    @db.Uuid
   voteValue Int
   /// When the vote was cast or last changed (#318); null for votes from before that was kept.
   votedAt   DateTime? @default(now())

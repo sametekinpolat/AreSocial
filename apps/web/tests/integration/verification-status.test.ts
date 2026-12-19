@@ -11,7 +11,7 @@ import { POST as verifyEmailRoute } from "@/app/api/v1/auth/verify-email/route";
 import { GET as meRoute } from "@/app/api/v1/me/route";
 import { GET as webStatusRoute } from "@/app/(auth)/verify/status/route";
 import { ctx, errorCode, json, postJson, request } from "./api-helpers";
-import { makeUser } from "./factories";
+import { makeUser, AGREED } from "./factories";
 
 /** A waiting "check your email" page notices the email being verified (#306). */
 
@@ -29,14 +29,14 @@ const lastLink = () => vi.mocked(sendVerificationEmail).mock.lastCall![1];
 
 async function register(email = "ada@example.test", username = "ada") {
   const proof = newSignupProof();
-  const result = await registerUser({ email, username, password: STRONG, confirmPassword: STRONG }, ip(), { signupProof: proof });
+  const result = await registerUser({ email, username, password: STRONG, confirmPassword: STRONG, ...AGREED }, ip(), { signupProof: proof });
   expect(result.ok).toBe(true);
   return { proof, token: lastLink() };
 }
 
 const registerInApp = async (email = "ada@example.test", username = "ada") => {
   const sent = await json<VerificationSentResponse>(
-    await registerRoute(postJson("/api/v1/auth/register", { email, username, password: STRONG, confirmPassword: STRONG }), ctx()),
+    await registerRoute(postJson("/api/v1/auth/register", { email, username, password: STRONG, confirmPassword: STRONG, ...AGREED }), ctx()),
     201
   );
   return { proof: sent.signupProof!, token: lastLink() };

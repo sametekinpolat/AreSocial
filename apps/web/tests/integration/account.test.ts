@@ -13,7 +13,9 @@ import {
   verifyEmailToken,
 } from "@/lib/services/account";
 import { AUTH_LIMITS } from "@aresocial/shared/validations/auth";
-import { expectOk, makeUser } from "./factories";
+import { POLICY_VERSIONS } from "@/content/legal";
+import { SIGN_UP_AGREEMENTS } from "@aresocial/shared/legal";
+import { expectOk, makeUser, AGREED } from "./factories";
 
 const STRONG = "correct-Horse-battery-staple-91";
 
@@ -25,7 +27,7 @@ const ip = () => `10.0.${Math.floor(ipSeq / 250)}.${(ipSeq++ % 250) + 1}`;
 const errorOf = (result: { ok: true } | { ok: false; error: string }) => (result.ok ? undefined : result.error);
 
 const register = (overrides: Record<string, unknown> = {}) =>
-  registerUser({ email: "ada@example.test", username: "ada", password: STRONG, confirmPassword: STRONG, ...overrides }, ip());
+  registerUser({ email: "ada@example.test", username: "ada", password: STRONG, confirmPassword: STRONG, ...AGREED, ...overrides }, ip());
 
 describe("registerUser", () => {
   it("creates an unverified account with a bcrypt hash and emails a verification link", async () => {
@@ -37,6 +39,48 @@ describe("registerUser", () => {
 
     expect(sendVerificationEmail).toHaveBeenCalledWith("ada@example.test", expect.any(String));
     expect(await prisma.verificationToken.count({ where: { identifier: "ada@example.test" } })).toBe(1);
+  });
+
+  it("refuses a sign-up without both policy agreements (#308)", async () => {
+    expect(errorOf(await register({ acceptTerms: false }))).toBe(
+      `Validation failed: ${SIGN_UP_AGREEMENTS.acceptTerms.missing}`
+    );
+    expect(errorOf(await register({ acknowledgePrivacy: undefined }))).toBe(
+      `Validation failed: ${SIGN_UP_AGREEMENTS.acknowledgePrivacy.missing}`
+    );
+    expect(await prisma.user.count()).toBe(0);
+    expect(await prisma.policyAcceptance.count()).toBe(0);
+  });
+
+  it("records the current policy versions and the update-emails choice at sign-up (#308)", async () => {
+    expectOk(await register({ platformUpdateEmails: true }));
+    // A form posts ticked boxes as "on"; unticked ones are left out.
+    expectOk(await register({ email: "bo@example.test", username: "bo", acceptTerms: "on", acknowledgePrivacy: "on" }));
+
+    const ada = await prisma.user.findUniqueOrThrow({ where: { username: "ada" } });
+    const acceptances = await prisma.policyAcceptance.findMany({ where: { userId: ada.id }, orderBy: { policy: "asc" } });
+    expect(acceptances).toMatchObject([
+      { policy: "TERMS", version: POLICY_VERSIONS.terms },
+      { policy: "PRIVACY", version: POLICY_VERSIONS.privacy },
+    ]);
+    expect(await prisma.userPreference.findUnique({ where: { userId: ada.id } })).toMatchObject({ platformUpdateEmails: true });
+    expect(await prisma.preferenceChange.findMany({ where: { userId: ada.id } })).toMatchObject([
+      { key: "platformUpdateEmails", value: true },
+    ]);
+
+    const bo = await prisma.user.findUniqueOrThrow({ where: { username: "bo" } });
+    expect(await prisma.policyAcceptance.count({ where: { userId: bo.id } })).toBe(2);
+    expect(await prisma.userPreference.findUnique({ where: { userId: bo.id } })).toMatchObject({ platformUpdateEmails: false });
+  });
+
+  it("replaces an unverified sign-up's choices along with it (#308)", async () => {
+    expectOk(await register({ platformUpdateEmails: true }));
+    expectOk(await register({ username: "ada_two" }));
+
+    const user = await prisma.user.findUniqueOrThrow({ where: { email: "ada@example.test" } });
+    expect(user.username).toBe("ada_two");
+    expect(await prisma.policyAcceptance.count()).toBe(2);
+    expect(await prisma.preferenceChange.findMany()).toMatchObject([{ userId: user.id, value: false }]);
   });
 
   it("refuses taken usernames", async () => {

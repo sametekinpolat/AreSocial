@@ -319,7 +319,16 @@ export function createApiClient(options: ApiClientOptions) {
         await storeSignIn(data);
         return data;
       },
-      register: (input: { email: string; username: string; password: string; confirmPassword: string }) =>
+      register: (input: {
+        email: string;
+        username: string;
+        password: string;
+        confirmPassword: string;
+        /** Both required (#308): the server refuses the sign-up without them. */
+        acceptTerms: boolean;
+        acknowledgePrivacy: boolean;
+        platformUpdateEmails: boolean;
+      }) =>
         post<VerificationSentResponse>("/auth/register", input, "none"),
       /** Whether the sign-up that `proof` belongs to has verified its email (#306). */
       verificationStatus: (proof: string) =>
