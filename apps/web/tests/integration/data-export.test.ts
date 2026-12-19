@@ -86,6 +86,11 @@ describe("buildDataExport", () => {
     expectOk(await setPostVote(alice.id, bobPost.id, -1));
     await prisma.savedPost.create({ data: { userId: alice.id, postId: bobPost.id } });
     await prisma.userPreference.create({ data: { userId: alice.id, theme: "dark" } });
+    // Sign-up choices (#308), Bob's too: his must not show.
+    for (const userId of [alice.id, bob.id]) {
+      await prisma.policyAcceptance.create({ data: { userId, policy: "TERMS", version: "2026-12-01" } });
+      await prisma.preferenceChange.create({ data: { userId, key: "platformUpdateEmails", value: userId === alice.id } });
+    }
     await prisma.report.create({
       data: { reporterId: alice.id, communityId: club.id, postId: bobPost.id, reportedUserId: bob.id, category: "SPAM", customReason: "Alice's reason" },
     });
@@ -126,6 +131,10 @@ describe("buildDataExport", () => {
       email: "alice@example.test",
       preferences: { theme: "dark" },
       globalModerator: null,
+    });
+    expect(json(files, "agreements.json")).toEqual({
+      policies: [{ policy: "TERMS", version: "2026-12-01", acceptedAt: expect.any(String) }],
+      preferenceChanges: [{ preference: "platformUpdateEmails", value: true, changedAt: expect.any(String) }],
     });
     const posts = json(files, "posts.json");
     expect(posts).toHaveLength(1);

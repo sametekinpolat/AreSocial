@@ -125,6 +125,9 @@ export async function finalizeAccountDeletion(userId: string, now = new Date()):
     const identifiers = [resetIdentifier(userId), ...(user.email ? [user.email, proofIdentifier(user.email)] : [])];
     await tx.verificationToken.deleteMany({ where: { identifier: { in: identifiers } } });
     await tx.userPreference.deleteMany({ where: { userId } });
+    // Sign-up choices (#308): only about the person, and in their data export until now.
+    await tx.preferenceChange.deleteMany({ where: { userId } });
+    await tx.policyAcceptance.deleteMany({ where: { userId } });
     await tx.communityModerator.deleteMany({ where: { userId } });
     await tx.communityMember.deleteMany({ where: { userId } });
     await tx.communityInvite.deleteMany({ where: { OR: [{ inviterId: userId }, { inviteeId: userId }] } });

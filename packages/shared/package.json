@@ -22,6 +22,7 @@
     "./composer": "./src/composer/index.ts",
     "./sessions": "./src/sessions.ts",
     "./legal": "./src/legal.ts",
+    "./preferences": "./src/preferences.ts",
     "./university": "./src/university.ts",
     "./verification-status": "./src/verification-status.ts"
   },

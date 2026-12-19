@@ -11,6 +11,9 @@ import type { ServiceResult } from "@/lib/services/result";
  * production; users and moderator records are written directly.
  */
 
+/** The sign-up form's required agreements (#308), ticked. Spread into a register body. */
+export const AGREED = { acceptTerms: true, acknowledgePrivacy: true } as const;
+
 let seq = 0;
 const next = () => `${Date.now().toString(36)}${(seq++).toString(36)}`;
 

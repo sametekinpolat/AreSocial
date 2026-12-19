@@ -5,7 +5,9 @@
  */
 export const EXPORT_FILES = {
   "profile.json":
-    "Your account: id, username, display name, email and when it was verified, when you joined, karma (posts and comments), your profile picture and banner, your preferences (language, theme) and, if you are a global moderator, since when.",
+    "Your account: id, username, display name, email and when it was verified, when you joined, karma (posts and comments), your profile picture and banner, your preferences (language, theme, platform-update emails) and, if you are a global moderator, since when.",
+  "agreements.json":
+    "Which versions of the Terms of Service and Privacy Policy you accepted, and when; and every change to your email choices (such as platform-update emails), with when you made it.",
   "sign-in-methods.json":
     "How you sign in: whether a password is set, and the names of linked providers such as GitHub. Passwords and tokens are never included.",
   "posts.json":

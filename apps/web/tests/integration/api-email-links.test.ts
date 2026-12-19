@@ -20,7 +20,7 @@ import { POST as confirmEmailRoute } from "@/app/api/v1/auth/confirm-email/route
 import { POST as verifyStaffRoute } from "@/app/api/v1/auth/verify-staff/route";
 import { GET as meRoute } from "@/app/api/v1/me/route";
 import { ctx, errorCode, json, makeAppUser, postJson, request, tokenFor } from "./api-helpers";
-import { expectOk, makeGlobalModerator, makeUser } from "./factories";
+import { expectOk, makeGlobalModerator, makeUser, AGREED } from "./factories";
 
 /** Email links opened in the app (#272): each wraps the same service as the web's page. */
 
@@ -32,7 +32,7 @@ const login = (identifier: string, password: string) =>
 describe("POST /api/v1/auth/verify-email", () => {
   it("verifies a new account once, so it can sign in", async () => {
     await json<VerificationSentResponse>(
-      await registerRoute(postJson("/api/v1/auth/register", { email: "ada@example.test", username: "ada", password: STRONG, confirmPassword: STRONG }), ctx()),
+      await registerRoute(postJson("/api/v1/auth/register", { email: "ada@example.test", username: "ada", password: STRONG, confirmPassword: STRONG, ...AGREED }), ctx()),
       201
     );
     const token = lastToken(sendVerificationEmail);

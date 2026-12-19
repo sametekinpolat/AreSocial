@@ -107,7 +107,9 @@ export async function collectUserData(userId: string): Promise<CollectedExport |
       postKarma: true,
       commentKarma: true,
       createdAt: true,
-      preferences: { select: { interfaceLanguage: true, theme: true, doNotTranslate: true } },
+      preferences: { select: { interfaceLanguage: true, theme: true, doNotTranslate: true, platformUpdateEmails: true } },
+      policyAcceptances: { select: { policy: true, version: true, acceptedAt: true }, orderBy: { acceptedAt: "asc" } },
+      preferenceChanges: { select: { key: true, value: true, changedAt: true }, orderBy: { changedAt: "asc" } },
       globalMod: { select: { promotedAt: true, permissions: true } },
       accounts: { select: { provider: true } },
     },
@@ -349,6 +351,10 @@ export async function collectUserData(userId: string): Promise<CollectedExport |
       banner: user.bannerImageUrl,
       preferences: user.preferences,
       globalModerator: user.globalMod ? { since: user.globalMod.promotedAt, permissions: user.globalMod.permissions } : null,
+    },
+    "agreements.json": {
+      policies: user.policyAcceptances.map((a) => ({ policy: a.policy, version: a.version, acceptedAt: a.acceptedAt })),
+      preferenceChanges: user.preferenceChanges.map((c) => ({ preference: c.key, value: c.value, changedAt: c.changedAt })),
     },
     "sign-in-methods.json": {
       password: Boolean(user.passwordHash),

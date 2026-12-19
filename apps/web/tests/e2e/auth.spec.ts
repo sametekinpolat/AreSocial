@@ -76,7 +76,7 @@ test.describe("authentication", () => {
     await username.fill("admin");
     await expect(page.getByText("That username is reserved.")).toBeVisible();
 
-    await page.getByLabel("Email").fill("rules@e2e.test");
+    await page.getByLabel("Email", { exact: true }).fill("rules@e2e.test");
     await page.getByLabel("Password", { exact: true }).fill(E2E_PASSWORD);
     await page.getByLabel("Confirm password").fill(E2E_PASSWORD);
     await expect(page.getByRole("button", { name: "Create account" })).toBeDisabled();
@@ -84,7 +84,7 @@ test.describe("authentication", () => {
 
   test("checks the email as it's typed, and offers only email sign-up (#274)", async ({ page }) => {
     await page.goto("/register");
-    const email = page.getByLabel("Email");
+    const email = page.getByLabel("Email", { exact: true });
     const create = page.getByRole("button", { name: "Create account" });
     await page.getByLabel("Username").fill(`e2e_live_${Date.now().toString(36)}`);
     await page.getByLabel("Password", { exact: true }).fill(E2E_PASSWORD);
@@ -137,10 +137,17 @@ test.describe("authentication", () => {
   async function register(page: Page, username: string) {
     const email = `${username}@e2e.test`;
     await page.goto("/register");
-    await page.getByLabel("Email").fill(email);
+    await page.getByLabel("Email", { exact: true }).fill(email);
     await page.getByLabel("Username").fill(username);
     await page.getByLabel("Password", { exact: true }).fill(E2E_PASSWORD);
     await page.getByLabel("Confirm password").fill(E2E_PASSWORD);
+    // The policy boxes are required (#308): sending without them says why and stays.
+    await page.getByRole("button", { name: "Create account" }).click();
+    await expect(page.getByText("You need to agree to the Terms of Service to create an account.")).toBeVisible();
+    await expect(page).toHaveURL(/\/register/);
+    await page.getByRole("checkbox", { name: "I agree to the Terms of Service" }).check();
+    await page.getByRole("checkbox", { name: "I have read the Privacy Policy" }).check();
+    await expect(page.getByRole("checkbox", { name: "Email me about AreSocial updates" })).not.toBeChecked();
     await page.getByRole("button", { name: "Create account" }).click();
     await expect(page).toHaveURL(/\/verify-email\?email=/);
     return email;

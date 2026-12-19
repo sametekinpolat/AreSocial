@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { SIGN_UP_AGREEMENTS } from "../legal";
 
 /** Shared with the auth forms so hints and checks never drift from validation. */
 export const AUTH_LIMITS = {
@@ -98,6 +99,12 @@ export const LoginSchema = z.object({
   password: z.string().min(1, { message: "Password is required" }),
 });
 
+/** A checkbox: `true` from JSON, "on" or "true" from a form. Anything else is unticked. */
+const checkbox = z.preprocess((val) => val === true || val === "on" || val === "true", z.boolean());
+
+/** A checkbox that must be ticked. */
+const agreed = (message: string) => checkbox.refine((val) => val, { message });
+
 export const RegisterSchema = z
   .object({
     // Lower-cased: the university address is unique whatever the case (#274).
@@ -105,6 +112,10 @@ export const RegisterSchema = z
     username: usernameSchema,
     password: passwordSchema(AUTH_LIMITS.passwordMin),
     confirmPassword: z.string(),
+    // Required on every client (#308): the server refuses without them.
+    acceptTerms: agreed(SIGN_UP_AGREEMENTS.acceptTerms.missing),
+    acknowledgePrivacy: agreed(SIGN_UP_AGREEMENTS.acknowledgePrivacy.missing),
+    platformUpdateEmails: checkbox.optional().default(false),
   })
   .refine((data) => data.password === data.confirmPassword, {
     message: "Passwords do not match",

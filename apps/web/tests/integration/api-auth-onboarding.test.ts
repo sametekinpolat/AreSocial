@@ -32,7 +32,7 @@ import {
   signInAs,
   tokenFor,
 } from "./api-helpers";
-import { makeUser } from "./factories";
+import { makeUser, AGREED } from "./factories";
 
 /**
  * Sign-up, onboarding and password reset over the API (#170). The services
@@ -47,7 +47,7 @@ const register = (body: Record<string, unknown>, ip?: string) =>
   registerRoute(postJson("/api/v1/auth/register", body, { ip }), ctx());
 
 const signUp = (email: string, username: string) =>
-  register({ email, username, password: STRONG, confirmPassword: STRONG });
+  register({ email, username, password: STRONG, confirmPassword: STRONG, ...AGREED });
 
 describe("POST /api/v1/auth/register", () => {
   it("creates an unverified account, emails a link and returns no tokens", async () => {
@@ -62,6 +62,18 @@ describe("POST /api/v1/auth/register", () => {
     expect(sendVerificationEmail).toHaveBeenCalledWith("ada@example.test", expect.any(String));
   });
 
+  it("refuses a sign-up without the policy agreements, and records them when given (#308)", async () => {
+    const body = { email: "ada@example.test", username: "ada", password: STRONG, confirmPassword: STRONG };
+    expect(await errorCode(await register(body), 400)).toBe("INVALID");
+    expect(await errorCode(await register({ ...body, acceptTerms: true }), 400)).toBe("INVALID");
+    expect(await prisma.user.count()).toBe(0);
+
+    await json(await register({ ...body, ...AGREED, platformUpdateEmails: true }), 201);
+    const user = await prisma.user.findUniqueOrThrow({ where: { email: "ada@example.test" } });
+    expect(await prisma.policyAcceptance.count({ where: { userId: user.id } })).toBe(2);
+    expect(await prisma.userPreference.findUnique({ where: { userId: user.id } })).toMatchObject({ platformUpdateEmails: true });
+  });
+
   it("lets the account sign in only after the email is verified", async () => {
     await json(await signUp("ada@example.test", "ada"), 201);
     const login = (await import("@/app/api/v1/auth/login/route")).POST;
@@ -74,10 +86,10 @@ describe("POST /api/v1/auth/register", () => {
   });
 
   it("answers 400 for bad input and 409 for a taken username, but never says an email is taken (#213)", async () => {
-    expect(await errorCode(await register({ email: "nope", username: "ada", password: STRONG, confirmPassword: STRONG }), 400)).toBe(
+    expect(await errorCode(await register({ email: "nope", username: "ada", password: STRONG, confirmPassword: STRONG, ...AGREED }), 400)).toBe(
       "INVALID"
     );
-    expect(await errorCode(await register({ email: "a@example.test", username: "ada", password: "password123", confirmPassword: "password123" }), 400)).toBe("INVALID");
+    expect(await errorCode(await register({ email: "a@example.test", username: "ada", password: "password123", confirmPassword: "password123", ...AGREED }), 400)).toBe("INVALID");
     const notJson = await registerRoute(request("/api/v1/auth/register", {}, { method: "POST", body: "email=ada" }), ctx());
     expect(await errorCode(notJson, 400)).toBe("INVALID");
 

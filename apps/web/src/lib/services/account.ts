@@ -13,6 +13,7 @@ import { markSignUpProven, universityAddressHeld } from "@/lib/services/membersh
 import { universityEmailDomains } from "@/lib/university";
 import { isUniversityEmail, universityEmailMessage } from "@aresocial/shared/university";
 import { hasSignupProof, storeSignupProof } from "@/lib/services/signup-proof";
+import { recordSignUpChoices } from "@/lib/services/policy-acceptance";
 
 /**
  * Account lifecycle outside of sign-in itself (sign-in is NextAuth's job).
@@ -87,7 +88,7 @@ export async function registerUser(
 
   const validated = RegisterSchema.safeParse(input);
   if (!validated.success) return invalid(validated.error, "Check the details you entered.", "Validation failed: ");
-  const { email, username, password } = validated.data;
+  const { email, username, password, platformUpdateEmails } = validated.data;
   // University addresses only (#274); any other address must be invited.
   // The closed-beta list still filters university addresses after that.
   const domains = universityEmailDomains();
@@ -126,6 +127,7 @@ export async function registerUser(
         select: { id: true, email: true },
       });
       await recordOrigin(tx, "SIGN_UP", user.id, user.id);
+      await recordSignUpChoices(tx, user.id, { platformUpdateEmails });
       if (options.signupProof) await storeSignupProof(tx, user.email!, options.signupProof);
       return user.email!;
     });

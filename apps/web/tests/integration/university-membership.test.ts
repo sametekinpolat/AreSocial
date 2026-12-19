@@ -26,7 +26,7 @@ import { POST as useUniversityRoute } from "@/app/api/v1/me/email/use-university
 import { POST as membershipRoute } from "@/app/api/v1/me/university-email/route";
 import type { EmailAddresses, MessageResponse } from "@aresocial/shared/api";
 import type { AppConfig } from "@aresocial/shared/university";
-import { expectFail, expectOk, makeGlobalModerator, makeUser } from "./factories";
+import { expectFail, expectOk, makeGlobalModerator, makeUser, AGREED } from "./factories";
 import { ctx, errorCode, json, makeAppUser, postJson, request, tokenFor } from "./api-helpers";
 
 /**
@@ -39,7 +39,7 @@ const PASSWORD = "Strong-Password-For-Tests-9";
 let ipSeq = 0;
 const ip = () => `10.74.${Math.floor(ipSeq / 250)}.${(ipSeq++ % 250) + 1}`;
 const signUp = (email: string, username: string) =>
-  registerUser({ email, username, password: PASSWORD, confirmPassword: PASSWORD }, ip());
+  registerUser({ email, username, password: PASSWORD, confirmPassword: PASSWORD, ...AGREED }, ip());
 const lastLink = (mock: unknown) => {
   const calls = vi.mocked(mock as typeof sendEmailChangeEmail).mock.calls;
   return calls[calls.length - 1][1];

@@ -17,7 +17,7 @@ import {
   lookUpActivityRecords,
   setRecordLegalHold,
 } from "@/lib/services/legal-records";
-import { expectFail, expectOk, join, makeComment, makeCommunity, makeGlobalModerator, makeModerator, makePost, makeUser } from "./factories";
+import { expectFail, expectOk, join, makeComment, makeCommunity, makeGlobalModerator, makeModerator, makePost, makeUser, AGREED } from "./factories";
 import { json, makeAppUser, postJson, tokenFor } from "./api-helpers";
 import { TEST_ORIGIN } from "./setup";
 
@@ -76,7 +76,7 @@ describe("recording", () => {
     await join(other, club);
     expectOk(await web(() => reportPost(other.id, postId, { category: "SPAM" })));
     const signUp = await web(() =>
-      registerUser({ email: "new@example.test", username: "newcomer", password: PASSWORD, confirmPassword: PASSWORD }, "203.0.113.207")
+      registerUser({ email: "new@example.test", username: "newcomer", password: PASSWORD, confirmPassword: PASSWORD, ...AGREED }, "203.0.113.207")
     );
     expect(signUp.ok).toBe(true);
 
