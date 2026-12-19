@@ -23,8 +23,8 @@ import {
   PASSWORD,
   ctx,
   errorCode,
-  freshIp,
   json,
+  limitTestIp,
   makeAppUser,
   postJson,
   redisAvailable,
@@ -225,13 +225,13 @@ if (!hasRedis && process.env.REQUIRE_REDIS) throw new Error("REQUIRE_REDIS is se
 
 describe.skipIf(!hasRedis)("sign-up limits over the API (Redis)", () => {
   it("allows 3 registrations per IP per 10 minutes, then answers 429", async () => {
-    const ip = freshIp();
+    const ip = limitTestIp();
     for (let i = 0; i < 3; i++) expect(await errorCode(await register({}, ip), 400)).toBe("INVALID");
     expect(await errorCode(await register({}, ip), 429)).toBe("RATE_LIMITED");
   });
 
   it("allows one resend per IP per 5 minutes, then answers 429", async () => {
-    const ip = freshIp();
+    const ip = limitTestIp();
     const resend = () => resendRoute(postJson("/api/v1/auth/resend-verification", { email: "ghost@example.test" }, { ip }), ctx());
     await json(await resend(), 200);
     expect(await errorCode(await resend(), 429)).toBe("RATE_LIMITED");

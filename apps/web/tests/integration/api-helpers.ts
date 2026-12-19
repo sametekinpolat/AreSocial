@@ -12,6 +12,13 @@ export const PASSWORD = "api-Password-for-tests-1";
 /** A fresh IP per request, so the general per-IP limit only matters where a test wants it. */
 export const freshIp = () => `10.161.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250) + 1}`;
 
+/**
+ * An IP for a test that uses up a limit on purpose. Outside freshIp's range:
+ * an exhausted address stays blocked in Redis for the limit's window, and a
+ * later test's random freshIp() must never land on it.
+ */
+export const limitTestIp = () => `10.162.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250) + 1}`;
+
 export type Call = { token?: string; query?: Record<string, string>; ip?: string };
 
 export function request(path: string, { token, query, ip }: Call = {}, init: RequestInit = {}) {
