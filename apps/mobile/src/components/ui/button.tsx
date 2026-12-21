@@ -61,7 +61,10 @@ export function Button({
       ref={ref}
       accessibilityRole="button"
       accessibilityState={{ disabled: !!inactive, busy: !!loading }}
-      disabled={inactive}
+      // Only when inactive: Pressable's own `disabled`, even false, overrides
+      // an accessibilityState a caller passes (a button that looks disabled
+      // but explains why when tapped, like Message on profiles).
+      disabled={inactive || undefined}
       className={cx(
         "flex-row items-center justify-center rounded-chip active:opacity-80",
         v.box,

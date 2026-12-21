@@ -45,6 +45,7 @@ import {
   UserBadge,
 } from "@/components/ui";
 import { useBlockActions } from "@/hooks/use-blocks";
+import { MessageButton } from "@/components/messages/message-button";
 import { profileKeys, useProfile, useProfileComments, useProfilePosts } from "@/hooks/use-profile";
 import { cx } from "@/lib/cx";
 import { errorMessage, isApiError } from "@/lib/errors";
@@ -142,6 +143,7 @@ function shareProfile(username: string) {
 
 function ProfileHeader({ data, onTab }: { data: UserProfileResponse; onTab: (tab: Tab) => void }) {
   const { user, stats, isOwnProfile } = data;
+  const signedIn = useSession().status === "signed-in";
   const name = user.name && user.name !== user.username ? user.name : null;
   return (
     <View>
@@ -170,6 +172,8 @@ function ProfileHeader({ data, onTab }: { data: UserProfileResponse; onTab: (tab
               Saved
             </Button>
           )}
+          {/* Message (#341), next to Share; not after a block (the profile shows the Unblock button instead). */}
+          {!isOwnProfile && signedIn && !data.viewerHasBlocked && <MessageButton userId={user.id} username={user.username} />}
           <Button size="sm" variant="outline" icon={Share2} onPress={() => shareProfile(user.username)} accessibilityLabel="Share profile">
             Share
           </Button>

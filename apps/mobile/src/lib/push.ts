@@ -1,6 +1,7 @@
 import { Platform } from "react-native";
 import Constants from "expo-constants";
 import * as Device from "expo-device";
+import { isAboutOpenConversation } from "@/lib/open-conversation";
 import * as Notifications from "expo-notifications";
 import { AndroidImportance } from "expo-notifications";
 
@@ -30,10 +31,18 @@ export const pushAvailable = isPushAvailable({ isDevice: Device.isDevice, projec
 
 export type PushPermission = "granted" | "denied" | "undetermined";
 
+/**
+ * While the app is open, pushes show as a banner too, and the badge follows
+ * the server's count. A message in the conversation on screen shows no banner (#341).
+ */
+export function foregroundPresentation(data: Record<string, unknown> | undefined) {
+  const show = !isAboutOpenConversation(data);
+  return { shouldShowBanner: show, shouldShowList: show, shouldPlaySound: false, shouldSetBadge: true };
+}
+
 if (pushAvailable) {
-  // While the app is open, pushes show as a banner too; the badge follows the server's count.
   Notifications.setNotificationHandler({
-    handleNotification: async () => ({ shouldShowBanner: true, shouldShowList: true, shouldPlaySound: false, shouldSetBadge: true }),
+    handleNotification: async (notification) => foregroundPresentation(notification.request.content.data),
   });
 }
 

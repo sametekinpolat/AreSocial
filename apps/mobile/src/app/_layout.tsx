@@ -22,6 +22,7 @@ import { BricolageGrotesque_600SemiBold, BricolageGrotesque_700Bold } from "@exp
 import { GeistMono_400Regular } from "@expo-google-fonts/geist-mono";
 import { ToastProvider } from "@/components/ui";
 import { screenAccess } from "@/lib/routing";
+import { RealtimeProvider } from "@/providers/realtime";
 import { SessionProvider, useSession } from "@/providers/session";
 import { ThemeProvider, useTheme } from "@/theme/theme-provider";
 
@@ -59,9 +60,12 @@ export default function RootLayout() {
           <QueryClientProvider client={queryClient}>
             <ThemeProvider>
               <SessionProvider>
-                <ToastProvider>
-                  <RootNavigator />
-                </ToastProvider>
+                {/* One live connection for unread counts and messages (#341). */}
+                <RealtimeProvider>
+                  <ToastProvider>
+                    <RootNavigator />
+                  </ToastProvider>
+                </RealtimeProvider>
               </SessionProvider>
             </ThemeProvider>
           </QueryClientProvider>
