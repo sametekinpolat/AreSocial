@@ -174,6 +174,8 @@ test.describe("settings", () => {
     // page (`<div hidden id="S:0">`) next to the shown one, so pick the shown card.
     const card = visible(page.locator("#sign-in-methods"));
     await expect(card.getByText("Email & password")).toBeVisible();
+    // Microsoft has no keys on the e2e server, so it isn't offered (#38).
+    await expect(card.getByRole("button", { name: /Microsoft/ })).toHaveCount(0);
     await card.getByRole("button", { name: "Connect GitHub", exact: true }).click();
     // Wait until the page itself is on GitHub, not only for a request to it:
     // the action's redirect can be fetched before the browser navigates, and

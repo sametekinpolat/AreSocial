@@ -22,6 +22,13 @@ test.describe("authentication", () => {
     await expect(page.getByText("An account with that email already exists.")).toBeVisible();
   });
 
+  test("offers only the providers this deployment has keys for (#38)", async ({ page }) => {
+    // The e2e server sets GitHub's keys and not Microsoft's.
+    await page.goto("/login");
+    await expect(page.getByRole("button", { name: "Continue with GitHub" })).toBeVisible();
+    await expect(page.getByRole("button", { name: /Microsoft/ })).toHaveCount(0);
+  });
+
   test("rejects a wrong password", async ({ page }) => {
     await logIn(page, USERS.member.username, "not-the-right-password");
     await expect(page.getByText("Invalid credentials")).toBeVisible();

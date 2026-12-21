@@ -307,13 +307,43 @@ Brevo free plan: 300 emails a day.
    SMTP key for `SMTP_PASSWORD`.
 3. `SMTP_FROM_EMAIL` must use the verified domain.
 
-### 4. GitHub sign-in
+### 4. Sign-in providers (optional)
 
-GitHub → Settings → Developer settings → OAuth Apps → new app with homepage
+Members link these in Settings → Sign-in methods and then sign in with them
+(#147, #38); they never create accounts. Each one is optional: while its
+keys are empty it is hidden from the sign-in page and Settings, and the
+server refuses it. Use separate apps for local development and staging.
+
+**GitHub.** GitHub → Settings → Developer settings → OAuth Apps → new app with homepage
 `https://aresocial.sametekinpolat.com` and callback
 `https://aresocial.sametekinpolat.com/api/auth/callback/github`. Put its ID
-and secret into `AUTH_GITHUB_ID` and `AUTH_GITHUB_SECRET`. Use a separate app
-from the one for local development.
+and secret into `AUTH_GITHUB_ID` and `AUTH_GITHUB_SECRET`.
+
+**Microsoft.** In the [Azure portal](https://portal.azure.com) (any tenant
+you control; university IT isn't needed):
+
+1. Microsoft Entra ID → App registrations → New registration.
+   - Supported account types: **Accounts in any organizational directory and
+     personal Microsoft accounts** (multitenant + personal).
+   - Redirect URI: platform **Web**,
+     `https://aresocial.sametekinpolat.com/api/auth/callback/microsoft-entra-id`
+     (locally `http://localhost:3000/api/auth/callback/microsoft-entra-id`).
+2. Overview → copy the **Application (client) ID** into
+   `AUTH_MICROSOFT_ENTRA_ID_ID`.
+3. Certificates & secrets → New client secret → copy its **Value** (not its
+   ID) into `AUTH_MICROSOFT_ENTRA_ID_SECRET`.
+4. API permissions: the default `User.Read` can be removed; the app asks
+   only for `openid profile email`, which need no admin consent.
+5. Leave `AUTH_MICROSOFT_ENTRA_ID_ISSUER` unset, so any Microsoft account
+   can link.
+
+**The client secret expires** (24 months at most, often less). Put the expiry
+date in the calendar, create the new secret before it runs out, update
+`.env` and restart. An expired secret makes every Microsoft sign-in fail.
+
+If a university tenant blocks users from approving outside apps, its
+members see "Need admin approval" when they connect; they keep signing in
+with their password.
 
 ### 5. The `.env`
 

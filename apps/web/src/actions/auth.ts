@@ -1,5 +1,6 @@
 "use server";
 
+import { configuredOAuthProviders, isOAuthProvider } from "@/lib/auth-providers";
 import { withWebOrigin } from "@/lib/web-origin";
 import { AccountRateLimited, signIn, signOut, auth } from "@/auth";
 import { AuthError } from "next-auth";
@@ -83,8 +84,10 @@ export async function loginAction(formData: FormData) {
   }
 }
 
-export async function loginWithGithub() {
-  await signIn("github");
+/** "Continue with …" on the sign-in page; only providers this deployment has keys for (#38). */
+export async function loginWithProvider(provider: string) {
+  if (!isOAuthProvider(provider) || !configuredOAuthProviders().includes(provider)) return;
+  await signIn(provider);
 }
 
 export async function logoutAction() {

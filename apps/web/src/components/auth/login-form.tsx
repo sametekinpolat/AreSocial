@@ -10,6 +10,7 @@ import { InlineAlert } from "@/components/ui/inline-alert";
 import { Input } from "@/components/ui/input";
 import { PasswordInput } from "@/components/auth/password-input";
 import { OAuthButtons } from "@/components/auth/oauth-buttons";
+import type { OAuthProvider } from "@/lib/auth-providers";
 import { useFinishSignIn } from "@/hooks/use-finish-sign-in";
 import { loginAction } from "@/actions/auth";
 
@@ -17,8 +18,11 @@ export function LoginForm({
   callbackUrl,
   initialError = null,
   initialIdentifier,
+  providers,
 }: {
   callbackUrl: string;
+  /** Configured OAuth providers (#38), from the server. */
+  providers: OAuthProvider[];
   initialError?: string | null;
   /** Prefills "Email or username", and puts the cursor in the password. */
   initialIdentifier?: string;
@@ -98,7 +102,7 @@ export function LoginForm({
         </Button>
       </form>
 
-      <OAuthButtons />
+      <OAuthButtons providers={providers} />
     </div>
   );
 }
