@@ -1,6 +1,10 @@
 import { expect, test } from "./fixtures";
 import { storageStatePath, USERS } from "./data";
 import { idOf, query } from "./db";
+import type { Page } from "@playwright/test";
+
+/** The open conversation's messages; the inbox preview repeats their text. */
+const thread = (page: Page) => page.getByRole("list", { name: "Messages" });
 
 /**
  * Direct messages on the web (#340): two people in their own browsers. One
@@ -38,20 +42,23 @@ test.describe("direct messages", () => {
     await member.getByLabel("Message", { exact: true }).fill("Hi from the e2e member");
     await member.getByRole("button", { name: "Send" }).click();
     await expect(member).toHaveURL(/\/messages\/[0-9a-f-]{36}$/);
-    await expect(member.getByText("Hi from the e2e member")).toBeVisible();
+    await expect(thread(member).getByText("Hi from the e2e member", { exact: true })).toBeVisible();
 
     // It shows up in the outsider's inbox and header without a reload.
-    const row = outsider.getByRole("link", { name: new RegExp(`u/${USERS.member.username}`) });
+    // The inbox row, not the conversation header's profile link of the same name.
+    const row = outsider
+      .getByRole("region", { name: "Conversations" })
+      .getByRole("link", { name: new RegExp(`u/${USERS.member.username}`) });
     await expect(row).toBeVisible();
     await expect(outsider.locator('header a[aria-label^="Messages, 1 unread"]')).toBeVisible();
 
     // The outsider opens it and replies; the reply reaches the member live.
     await row.click();
-    await expect(outsider.getByText("Hi from the e2e member")).toBeVisible();
+    await expect(thread(outsider).getByText("Hi from the e2e member", { exact: true })).toBeVisible();
     await expect(outsider.locator('header a[aria-label="Messages"]')).toBeVisible();
     await outsider.getByLabel("Message", { exact: true }).fill("Hello back");
     await outsider.getByRole("button", { name: "Send" }).click();
-    await expect(member.getByText("Hello back")).toBeVisible();
+    await expect(thread(member).getByText("Hello back", { exact: true })).toBeVisible();
 
     // The outsider blocks the member from the conversation's menu.
     await outsider.getByRole("button", { name: "Conversation options" }).click();

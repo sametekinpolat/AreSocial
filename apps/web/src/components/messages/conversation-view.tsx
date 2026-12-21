@@ -189,7 +189,7 @@ export function ConversationView({
             {conversation.canSend.allowed ? "Say hello to start the conversation." : "No messages yet."}
           </p>
         )}
-        <ol className="flex flex-col gap-1">
+        <ol aria-label="Messages" className="flex flex-col gap-1">
           {messages.map((m, i) => (
             <Fragment key={m.id}>
               {day(i)}
