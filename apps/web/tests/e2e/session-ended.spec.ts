@@ -80,4 +80,27 @@ test.describe("a session ended elsewhere (#303)", () => {
     await expect(visible(page.getByRole("link", { name: "Log in" }))).toHaveCount(0);
     await context.close();
   });
+
+  test("a response to a request sent before the sign-out doesn't bring the session back", async ({ browser, baseURL }) => {
+    const agent = "Mozilla/5.0 (e2e-303-late) Gecko/20100101 Firefox/133.0";
+    const { context, page } = await signedInBrowser(browser, baseURL, agent);
+    const sessionCookie = (await context.cookies()).find((cookie) => cookie.name === "authjs.session-token");
+    expect(sessionCookie).toBeDefined();
+
+    // Signing out ends the session and clears the cookie...
+    await endSession(agent, "REVOKED");
+    await context.clearCookies({ name: "authjs.session-token" });
+    // ...while a link prefetch sent just before it, with the old cookie,
+    // comes back afterwards: the proxy must not write that cookie again.
+    await page.request.get("/notifications", {
+      headers: { cookie: `authjs.session-token=${sessionCookie!.value}`, RSC: "1", "Next-Router-Prefetch": "1" },
+      maxRedirects: 0,
+    });
+    expect((await context.cookies()).filter((cookie) => cookie.name.startsWith("authjs.session-token"))).toEqual([]);
+
+    // So /login stays /login instead of sending the user to / as if signed in.
+    await page.goto("/login");
+    await expect(page).toHaveURL(/\/login$/);
+    await context.close();
+  });
 });
