@@ -48,7 +48,10 @@ test.describe("a session ended elsewhere (#303)", () => {
     await endSession(agent, "PASSWORD_CHANGED");
 
     await page.getByRole("button", { name: "Save", exact: true }).click();
-    await expectSignedOut(page, PASSWORD_CHANGED);
+    // Settings need a session: signed out, the page refreshes into the log-in
+    // page, which has no shell and so no "Log in" link to look for (#330).
+    await expect(toast(page, PASSWORD_CHANGED)).toBeVisible();
+    await expect(page).toHaveURL(/\/login\?callbackUrl=%2Fsettings%2Fprofile/);
     await context.close();
   });
 
