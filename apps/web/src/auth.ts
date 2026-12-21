@@ -12,6 +12,8 @@ import { OAUTH_NOT_LINKED, onProviderLinked, providerSignInAllowed } from "@/lib
 import { signInAfterVerification } from "@/lib/services/signup-proof";
 import type { Adapter } from "next-auth/adapters";
 import { githubIPv4Fetch, githubUserinfoRequest } from "@/lib/github-fetch";
+import { microsoftProvider } from "@/lib/auth/microsoft";
+import { isProviderConfigured } from "@/lib/auth-providers";
 import { cookies, headers } from "next/headers";
 import { decode } from "next-auth/jwt";
 import { cache } from "react";
@@ -127,14 +129,21 @@ export const { handlers, signIn, signOut, auth, unstable_update } = NextAuth({
   adapter: noAccountCreation(PrismaAdapter(prisma)),
   session: { strategy: "jwt", maxAge: WEB_SESSION_MAX_AGE_S },
   providers: [
-    GitHubProvider({
-      clientId: process.env.AUTH_GITHUB_ID,
-      clientSecret: process.env.AUTH_GITHUB_SECRET,
-      // Only GitHub sign-in goes over this IPv4 fetch; the rest of the
-      // server keeps the normal fetch (#210).
-      [customFetch]: githubIPv4Fetch,
-      userinfo: { url: "https://api.github.com/user", request: githubUserinfoRequest },
-    }),
+    // OAuth providers exist only when their keys are set (#38): without
+    // them nothing can start a sign-in, and no page offers one.
+    ...(isProviderConfigured("github")
+      ? [
+          GitHubProvider({
+            clientId: process.env.AUTH_GITHUB_ID,
+            clientSecret: process.env.AUTH_GITHUB_SECRET,
+            // Only GitHub sign-in goes over this IPv4 fetch; the rest of the
+            // server keeps the normal fetch (#210).
+            [customFetch]: githubIPv4Fetch,
+            userinfo: { url: "https://api.github.com/user", request: githubUserinfoRequest },
+          }),
+        ]
+      : []),
+    ...(isProviderConfigured("microsoft-entra-id") ? [microsoftProvider()] : []),
     CredentialsProvider({
       name: "Credentials",
       credentials: {

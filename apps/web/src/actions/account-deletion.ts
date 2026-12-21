@@ -3,6 +3,7 @@
 import { redirect } from "next/navigation";
 import { auth, signIn, signOut, unstable_update } from "@/auth";
 import { cancelAccountDeletion, requestAccountDeletion } from "@/lib/services/account-deletion";
+import { linkedSignInProviders } from "@/lib/services/sign-in-methods";
 import type { DeletionRequestInput } from "@aresocial/shared/validations/account-deletion";
 
 /** Account deletion (#144). The account always comes from the session. */
@@ -19,8 +20,15 @@ export async function requestAccountDeletionAction(input: DeletionRequestInput):
 }
 
 /** Accounts without a password confirm with a fresh sign-in, then come back here. */
-export async function reauthenticateWithGithubAction() {
-  await signIn("github", { redirectTo: "/settings/account/delete" });
+export async function reauthenticateAction(provider: string): Promise<{ error: string }> {
+  const session = await auth();
+  if (!session?.user?.id) return { error: "Please sign in again." };
+  // Only a provider already linked to this account: confirming never links a new one.
+  if (!(await linkedSignInProviders(session.user.id)).some((p) => p === provider)) {
+    return { error: "That sign-in method isn't linked to your account." };
+  }
+  await signIn(provider, { redirectTo: "/settings/account/delete" });
+  return { error: "" };
 }
 
 export async function cancelAccountDeletionAction(): Promise<{ error: string }> {

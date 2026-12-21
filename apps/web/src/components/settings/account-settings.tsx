@@ -14,7 +14,8 @@ import { Input } from "@/components/ui/input";
 import { RelativeTime } from "@/components/ui/relative-time";
 import { SectionCard } from "@/components/ui/section-card";
 import { toast } from "@/components/ui/toast";
-import { GithubIcon } from "@/components/auth/oauth-buttons";
+import { ProviderIcon } from "@/components/auth/provider-icons";
+import { OAUTH_PROVIDER_INFO, isOAuthProvider } from "@/lib/auth-providers";
 import { PasswordInput, PasswordStrengthMeter } from "@/components/auth/password-input";
 import { useConfirm } from "@/hooks/use-confirm";
 import { usePasswordStrength } from "@/hooks/use-password-strength";
@@ -52,11 +53,11 @@ type Props = Pick<
   | "devices"
 >;
 
-const PROVIDERS: Record<string, { label: string; icon: React.ReactNode }> = {
-  github: { label: "GitHub", icon: <GithubIcon /> },
-};
-const providerInfo = (id: string) =>
-  PROVIDERS[id] ?? { label: id.charAt(0).toUpperCase() + id.slice(1), icon: <Link2 /> };
+/** Label and icon from the shared provider list (#38); a provider since removed from it still shows. */
+const providerInfo = (id: string): { label: string; icon: React.ReactNode } =>
+  isOAuthProvider(id)
+    ? { label: OAUTH_PROVIDER_INFO[id].label, icon: <ProviderIcon provider={id} /> }
+    : { label: id.charAt(0).toUpperCase() + id.slice(1), icon: <Link2 /> };
 
 /** From the URL after a Connect round trip (#147): `?connected=1` or `?signInError=<Auth.js code>`. */
 export type ConnectOutcome = { connected?: boolean; signInError?: string | null };
