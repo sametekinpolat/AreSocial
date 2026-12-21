@@ -429,7 +429,7 @@ Double-click `scripts\build-apk.bat` (or run `pnpm apk:build`). It:
 2. refuses unless the upload key is set up;
 3. runs `expo prebuild --clean` and a release build against the API in
    `apps/mobile/.env.staging`;
-4. writes `apps\mobile\dist\aresocial-<version>-<build>.apk` and opens the
+4. writes `apps\mobile\dist\release\aresocial-<version>-<build>.apk` and opens the
    folder.
 
 `build-apk.bat --skip-git-checks` builds whatever is checked out, named
@@ -444,7 +444,7 @@ dev app instead: double-click `scripts\build-dev-apk.bat` (or run
 1. builds the branch you're on as it is, uncommitted changes included;
 2. runs `expo prebuild --clean` and a debug build, signed with the debug
    key (no upload key needed);
-3. writes `apps\mobile\dist\aresocial-dev-<branch>-<commit>.apk` and opens
+3. writes `apps\mobile\dist\dev\aresocial-dev-<branch>-<commit>.apk` and opens
    the folder. `build-dev-apk.bat --install` installs it on the USB phone
    instead.
 
@@ -463,14 +463,15 @@ then the dev app builds without pushes and says they aren't available.
 
 Plug the phone in over USB and double-click `scripts\install-apk.bat`
 (or run `pnpm apk:install`). It installs the newest APK from
-`apps\mobile\dist` and keeps the app's data (you stay signed in).
+`apps\mobile\dist\release` and keeps the app's data (you stay signed in).
 
 - Once per phone: Settings → About phone → tap **Build number** 7 times,
   then Developer options → **USB debugging**, and tap **Allow** when the
   phone asks about this computer.
 - `install-apk.bat --replace`: uninstall first. Needed once if the phone has
   a build signed with another key; it signs you out of the app.
-- Dev app APKs (`aresocial-dev-…`) install as AreSocial Dev, next to the
+- `install-apk.bat --dev`: install the newest dev app from
+  `apps\mobile\dist\dev` instead. It installs as AreSocial Dev, next to the
   staging app.
 - `install-apk.bat --file <path>`: install a specific APK.
 

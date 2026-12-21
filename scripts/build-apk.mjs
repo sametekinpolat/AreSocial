@@ -1,7 +1,7 @@
 /**
  * Builds a signed staging APK on this machine (#249): `build-apk.bat`,
  * `pnpm apk:build`, or `node scripts/build-apk.mjs` from the repository root.
- * Writes apps/mobile/dist/aresocial-<version>-<build>.apk.
+ * Writes apps/mobile/dist/release/aresocial-<version>-<build>.apk.
  *
  * It refuses to build from anything but a clean, up-to-date main, so the
  * build number on the phone matches the one the staging server shows.
@@ -98,7 +98,7 @@ run(windows ? `"${gradlew}"` : gradlew, ["assembleRelease", "--no-daemon"], andr
 // 5. Copy it out under a name that says what it is.
 const apk = path.join(mobileDir, "android/app/build/outputs/apk/release/app-release.apk");
 if (!existsSync(apk)) fail(`The build finished, but ${apk} is missing.`);
-const distDir = path.join(mobileDir, "dist");
+const distDir = path.join(mobileDir, "dist", "release");
 mkdirSync(distDir, { recursive: true });
 const target = path.join(distDir, `aresocial-${version}-${build}${suffix}.apk`);
 copyFileSync(apk, target);

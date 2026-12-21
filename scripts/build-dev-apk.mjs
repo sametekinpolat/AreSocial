@@ -2,7 +2,7 @@
  * Builds the dev app ("AreSocial Dev") from the branch you're on, for
  * testing with Expo's dev server: `build-dev-apk.bat`, `pnpm apk:build-dev`,
  * or `node scripts/build-dev-apk.mjs` from the repository root.
- * Writes apps/mobile/dist/aresocial-dev-<branch>-<commit>.apk.
+ * Writes apps/mobile/dist/dev/aresocial-dev-<branch>-<commit>.apk.
  *
  * It's a dev client: it holds no app code of its own. Start the dev server
  * (dev.bat --no-update, or `pnpm --filter @aresocial/mobile start`) and scan
@@ -71,7 +71,7 @@ run(windows ? `"${gradlew}"` : gradlew, ["assembleDebug", "--no-daemon"], androi
 // 4. Copy it out under a name that says what it is.
 const apk = path.join(androidDir, "app/build/outputs/apk/debug/app-debug.apk");
 if (!existsSync(apk)) fail(`The build finished, but ${apk} is missing.`);
-const distDir = path.join(mobileDir, "dist");
+const distDir = path.join(mobileDir, "dist", "dev");
 mkdirSync(distDir, { recursive: true });
 const slug = branch.replace(/[^A-Za-z0-9._-]+/g, "-");
 const target = path.join(distDir, `aresocial-dev-${slug}-${commit}.apk`);

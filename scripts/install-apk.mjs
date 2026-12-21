@@ -1,5 +1,5 @@
 /**
- * Installs the newest APK from dist/ on a phone over USB (#249):
+ * Installs the newest staging APK from dist/release on a phone over USB (#249):
  * `install-apk.bat`, `pnpm apk:install`, or `node scripts/install-apk.mjs`
  * from the repository root.
  *
@@ -7,6 +7,7 @@
  * number" 7 times, then Developer options → USB debugging) and the phone
  * plugged in. Keeps the app's data: a newer APK installs over the old one.
  *
+ *   --dev          the newest dev app APK from dist/dev instead (build-dev-apk)
  *   --file <apk>   install that APK instead of the newest
  *   --replace      uninstall first. Needed once when the phone has a build
  *                  signed with another key; signs you out of the app.
@@ -23,6 +24,7 @@ import { adb as runAdb, listDevices } from "./lib/android.mjs";
 const mobileDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../apps/mobile");
 const args = process.argv.slice(2);
 const replace = args.includes("--replace");
+const devFolder = args.includes("--dev");
 const fileArg = args.includes("--file") ? args[args.indexOf("--file") + 1] : undefined;
 
 function fail(message) {
@@ -36,10 +38,10 @@ function adb(...adbArgs) {
   return result;
 }
 
-// 1. Which APK: the newest in dist/, unless --file says otherwise.
+// 1. Which APK: the newest in dist/release (dist/dev with --dev), unless --file says otherwise.
 let apk = fileArg && path.resolve(fileArg);
 if (!apk) {
-  const dist = path.join(mobileDir, "dist");
+  const dist = path.join(mobileDir, "dist", devFolder ? "dev" : "release");
   const apks = existsSync(dist)
     ? readdirSync(dist)
         .filter((f) => f.endsWith(".apk"))
@@ -47,7 +49,7 @@ if (!apk) {
         .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)
     : [];
   apk = apks[0];
-  if (!apk) fail("No APK in apps/mobile/dist yet. Build one first with build-apk.bat.");
+  if (!apk) fail(`No APK in ${dist} yet. Build one first with ${devFolder ? "build-dev-apk.bat" : "build-apk.bat"}.`);
 }
 if (!existsSync(apk)) fail(`No such file: ${apk}`);
 // The dev app (build-dev-apk.mjs) is a separate app next to the staging one.
