@@ -25,6 +25,7 @@ import { GET as addressesRoute, POST as addContactRoute } from "@/app/api/v1/me/
 import { POST as useUniversityRoute } from "@/app/api/v1/me/email/use-university/route";
 import { POST as membershipRoute } from "@/app/api/v1/me/university-email/route";
 import type { EmailAddresses, MessageResponse } from "@aresocial/shared/api";
+import { DEFAULT_UPLOAD_SWITCHES } from "@aresocial/shared/upload-switches";
 import type { AppConfig } from "@aresocial/shared/university";
 import { expectFail, expectOk, makeGlobalModerator, makeUser, AGREED } from "./factories";
 import { ctx, errorCode, json, makeAppUser, postJson, request, tokenFor } from "./api-helpers";
@@ -229,6 +230,8 @@ describe("API", () => {
     expect(await json<AppConfig>(await configRoute(request("/api/v1/config"), ctx()), 200)).toEqual({
       universityEmailDomains: ["istanbularel.edu.tr", "arel.edu.tr"],
       staffEmailDomains: ["arel.edu.tr"],
+      // The upload switches (#331), at their defaults here.
+      uploads: DEFAULT_UPLOAD_SWITCHES,
     });
   });
 

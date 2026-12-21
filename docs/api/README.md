@@ -63,6 +63,7 @@ Every error looks like this:
 | `CONFLICT` | 409 | It clashes with the current state |
 | `RATE_LIMITED` | 429 | Too many requests; wait and retry |
 | `INTERNAL` | 500 | Our fault. The details are logged on the server, never sent |
+| `UNAVAILABLE` | 503 | Turned off for now, e.g. an upload switch (#331). The message says why and can be shown as is |
 
 ### Pagination (infinite scroll)
 
@@ -102,7 +103,7 @@ Paths are relative to `/api/v1`. Types are in `@aresocial/shared/api` unless not
 | `POST` | `/api/v1/auth/logout` | none | body `refreshToken` | 204 | Ends this device's session |
 | `POST` | `/api/v1/auth/logout-all` | required, before onboarding | — | 204 | Ends every session of the account, web included |
 | `POST` | `/api/v1/auth/register` | none | body `email`, `username`, `password`, `confirmPassword` (`RegisterSchema`) | 201 `VerificationSentResponse` | No tokens: verify the email, then log in. `signupProof` is this device's proof of the sign-up (#306), given on every 201 so it reveals nothing; keep it in secure storage. `emailSent: false` means offer a resend. 3 per IP per 10 minutes. `CONFLICT` if the username is taken. **University addresses only** (#274, domains from `GET /config`); any other address gets `FORBIDDEN` with a message naming the domains unless it was invited. An email that already has an account, or a university address another account (or a deleted one) holds, gets the same 201 (its owner is emailed instead), so the answer never reveals accounts (#213) |
-| `GET` | `/api/v1/config` | none | — | `AppConfig` (`@aresocial/shared/university`) | `universityEmailDomains` and `staffEmailDomains` for the live sign-up check (#274): run `checkUniversityEmail()` on the device while typing. Advice only; the server decides on submit |
+| `GET` | `/api/v1/config` | none | — | `AppConfig` (`@aresocial/shared/university`) | `universityEmailDomains` and `staffEmailDomains` for the live sign-up check (#274): run `checkUniversityEmail()` on the device while typing. `uploads`: the photo and video upload switches (#331); show `uploadNotice()` and `uploadBadge()` from `@aresocial/shared/upload-switches`, and ask again when a screen that uploads opens. Advice only; the server decides on submit |
 | `POST` | `/api/v1/auth/resend-verification` | none | body `email` | `MessageResponse` | Same answer whether or not the account exists or is verified. 1 per IP per 5 minutes |
 | `POST` | `/api/v1/auth/forgot-password` | none | body `email` | `MessageResponse` | Same answer whether or not the account exists. The emailed link opens the app when it's installed (#272) |
 | `POST` | `/api/v1/auth/verification-status` | none | body `proof` (`VerificationStatusSchema`) | `VerificationStatusResponse` | "Check your email" polling (#306): `verified` with the email once the link was opened anywhere. A missing, wrong or expired proof answers `pending`, like a waiting sign-up, so it reveals nothing. Poll on the shared schedule (`@aresocial/shared/verification-status`) while in the foreground. 600 per IP per 10 minutes |
@@ -175,7 +176,7 @@ Paths are relative to `/api/v1`. Types are in `@aresocial/shared/api` unless not
 | `DELETE` | `/api/v1/comments/{id}` | required | — | 204 | Your own comments only. It then shows as deleted |
 | `PUT` | `/api/v1/comments/{id}/vote` | required | body `value`: `1`, `-1` or `0` (`VoteBodySchema`) | `VoteResponse` | Sets your vote; safe to retry. 404 for deleted comments, hidden posts and blocks either way. Self-votes don't change karma |
 | `PUT` | `/api/v1/comments/{id}/save` | required | body `saved`: boolean (`SaveBodySchema`) | `SaveResponse` | Sets rather than toggles. Same 404s as voting |
-| `POST` | `/api/v1/media/uploads` | required | body `purpose` (`"POST_IMAGE"`), `mimeType`, `size` (`CreateUploadSchema`) | 201 `UploadTicket` | `PUT` the file to `uploadUrl` with `headers` exactly as given, then call `.../complete`. Same types, sizes, quota and upload rate limit as the web |
+| `POST` | `/api/v1/media/uploads` | required | body `purpose` (`"POST_IMAGE"`), `mimeType`, `size` (`CreateUploadSchema`) | 201 `UploadTicket` | `PUT` the file to `uploadUrl` with `headers` exactly as given, then call `.../complete`. Same types, sizes, quota and upload rate limit as the web. `503 UNAVAILABLE` while that kind's upload switch isn't on (#331); uploads that already have a ticket may still complete |
 | `POST` | `/api/v1/media/uploads/{id}/complete` | required | `id`: upload UUID | `UploadStatus` | Starts processing; safe to retry. `INVALID` if the file isn't uploaded yet. Other people's uploads are 404 |
 | `GET` | `/api/v1/media/uploads` | required | `?ids=a,b` (up to `MEDIA_LIMITS.photosMax`) | `UploadStatus[]` | One status check for every photo in the composer; poll until each is `ready` or `failed`. Other people's ids are left out |
 | `POST` | `/api/v1/link-previews` | required | body `url` | `LinkPreviewState` | http(s) links only. Shared per link and fetched in the background; poll `GET .../{id}` while `pending`. Posting never waits for it. Link preview rate limit as on the web |

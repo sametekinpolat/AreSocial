@@ -12,7 +12,8 @@ export type ServiceErrorCode =
   | "NOT_FOUND" // 404
   | "CONFLICT" // 409 — duplicate, already done, wrong state
   | "RATE_LIMITED" // 429 — too many attempts; try again later
-  | "INTERNAL"; // 500 — unexpected failure (already logged)
+  | "INTERNAL" // 500 — unexpected failure (already logged)
+  | "UNAVAILABLE"; // 503 — turned off for now, e.g. an upload switch (#331); the message says why
 
 export type ServiceOk<T> = { ok: true; message: string; data: T };
 export type ServiceFail = { ok: false; code: ServiceErrorCode; error: string };

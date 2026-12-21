@@ -7,6 +7,8 @@ import { formatKarma, formatMonthYear } from "@aresocial/shared/format";
 import { checkMediaFile, describeTypes, formatMb } from "@aresocial/shared/validations/media";
 import { ProfileSettingsSchema, SETTINGS_LIMITS } from "@aresocial/shared/validations/settings";
 import { Avatar, Button, Field, InlineAlert, Input, SectionCard, Text, useToast } from "@/components/ui";
+import { uploadNotice } from "@aresocial/shared/upload-switches";
+import { useUploadSwitches } from "@/hooks/use-app-config";
 import { useUpdateProfile } from "@/hooks/use-profile";
 import { useSaveProfileImages, type SaveStep } from "@/hooks/use-settings";
 import { errorMessage } from "@/lib/errors";
@@ -63,6 +65,10 @@ function ImagesCard({ username, image, banner }: { username: string; image: stri
   const save = useSaveProfileImages(setStep);
   const busy = step !== "idle" || save.isPending;
   const dirty = avatar !== null || bannerPick !== null;
+  // Avatars and banners follow the photo upload switch (#331).
+  const { switches, refresh: refreshSwitches } = useUploadSwitches({ refreshOnMount: true });
+  const paused = uploadNotice(switches, "photos");
+  const locked = busy || paused !== null;
 
   async function pick(purpose: "AVATAR" | "BANNER", source: "library" | "camera") {
     const picked = await pickProfileImage(source, purpose);
@@ -96,7 +102,10 @@ function ImagesCard({ username, image, banner }: { username: string; image: stri
           setBanner(null);
           toast(result.message, "success");
         },
-        onError: (e) => setError(errorMessage(e)),
+        onError: (e) => {
+          setError(errorMessage(e));
+          refreshSwitches(); // the refusal may mean photo uploads were just paused
+        },
       }
     );
   }
@@ -116,7 +125,7 @@ function ImagesCard({ username, image, banner }: { username: string; image: stri
             <View className="h-28 bg-tint opacity-90" />
           )}
           <View className="absolute right-2 top-2">
-            <Button size="sm" variant="outline" icon={ImagePlus} disabled={busy} onPress={() => choose("BANNER")}>
+            <Button size="sm" variant="outline" icon={ImagePlus} disabled={locked} onPress={() => choose("BANNER")}>
               Change banner
             </Button>
           </View>
@@ -127,7 +136,7 @@ function ImagesCard({ username, image, banner }: { username: string; image: stri
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Change avatar"
-              disabled={busy}
+              disabled={locked}
               onPress={() => choose("AVATAR")}
               className="absolute -bottom-1 -right-1 size-8 items-center justify-center rounded-full border border-line bg-surface"
             >
@@ -139,6 +148,7 @@ function ImagesCard({ username, image, banner }: { username: string; image: stri
           </Text>
         </View>
       </View>
+      {paused && <InlineAlert>{paused}</InlineAlert>}
       {error && <InlineAlert tone="danger">{error}</InlineAlert>}
       {dirty && (
         <View className="flex-row justify-end gap-2">
@@ -154,7 +164,7 @@ function ImagesCard({ username, image, banner }: { username: string; image: stri
           >
             Discard
           </Button>
-          <Button size="sm" loading={busy} disabled={busy} onPress={submit}>
+          <Button size="sm" loading={busy} disabled={locked} onPress={submit}>
             {STEP_LABEL[step]}
           </Button>
         </View>

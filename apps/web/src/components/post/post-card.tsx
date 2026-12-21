@@ -38,6 +38,7 @@ import { UserBadge } from "@/components/ui/user-badge";
 import { InlineAlert } from "@/components/ui/inline-alert";
 import { useShare } from "@/hooks/use-share";
 import { useOptimisticSave } from "@/hooks/use-optimistic-save";
+import { useUploadSwitches } from "@/hooks/use-upload-switches";
 import { toast } from "@/components/ui/toast";
 
 import type { PostCardData } from "@aresocial/shared/posts";
@@ -147,6 +148,7 @@ export function PostCard({
   }
   // Save reads the editor itself; `draft` can lag a render behind (#141).
   const editorRef = useRef<PostEditorHandle>(null);
+  const uploadSwitches = useUploadSwitches();
   // The post's media as the edit form starts with it (photos count as uploaded).
   const initialMedia = useMemo(() => postMediaToDraft(post.media), [post.media]);
   const { share, copied } = useShare();
@@ -221,7 +223,7 @@ export function PostCard({
   function handleEditSubmit() {
     const read = editorRef.current?.readDraft();
     const latest = read?.draft ?? draft;
-    const problem = read?.error ?? draftProblem(latest);
+    const problem = read?.error ?? draftProblem(latest, { switches: uploadSwitches });
     if (problem) {
       setActionError(problem);
       return;
@@ -437,7 +439,7 @@ export function PostCard({
               className="rounded-control border border-tint-line p-3 ring-4 ring-tint-softer"
             />
             <div className="flex items-center gap-2">
-              <Button type="button" size="sm" onClick={handleEditSubmit} disabled={isSaving || !!draftProblem(draft)}>
+              <Button type="button" size="sm" onClick={handleEditSubmit} disabled={isSaving || !!draftProblem(draft, { switches: uploadSwitches })}>
                 {isSaving ? "Saving…" : "Save"}
               </Button>
               <Button

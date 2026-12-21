@@ -129,6 +129,8 @@ enum ModActionType {
   SHOW_LINK_PREVIEW
   /// A global moderator removed a link preview's image from every post (#104), logged with communityId null.
   REMOVE_LINK_PREVIEW_IMAGE
+  /// A global moderator turned photo or video uploads on, off or into maintenance (#331), logged with communityId null.
+  UPDATE_UPLOAD_SWITCH
 }
 
 enum CommunityStatus {
@@ -221,6 +223,7 @@ model User {
   receivedRestrictions CommunityRestriction[] @relation("RestrictedUser")
   modLogsActed         ModLog[]               @relation("ModWhoActed")
   modLogsTargeted      ModLog[]               @relation("TargetedUser")
+  uploadSwitchChanges  UploadSwitch[]         @relation("UploadSwitchChanger")
 
   // Interactions
   blocksInitiated  UserBlock[]     @relation("Blocker")
@@ -338,6 +341,33 @@ model GlobalModerator {
   promotedAt  DateTime @default(now())
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+/// Which uploads a switch controls (#331). PHOTOS covers post photos, avatars
+/// and banners: they share the image worker.
+enum UploadKind {
+  PHOTOS
+  VIDEO
+}
+
+enum UploadSwitchState {
+  ON
+  /// Shown but disabled, with a notice.
+  MAINTENANCE
+  OFF
+}
+
+/// Runtime switch for one kind of upload (#331), changed by global moderators
+/// on /moderation/uploads. No row means the default: photos on, video off.
+model UploadSwitch {
+  kind        UploadKind        @id
+  state       UploadSwitchState
+  /// Optional note shown with the notice, e.g. when uploads come back.
+  message     String?
+  updatedAt   DateTime          @updatedAt
+  updatedById String?           @db.Uuid
+
+  updatedBy User? @relation("UploadSwitchChanger", fields: [updatedById], references: [id], onDelete: SetNull)
 }
 
 // COMMUNITIES, RULES, INVITES

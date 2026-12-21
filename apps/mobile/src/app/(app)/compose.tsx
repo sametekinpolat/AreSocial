@@ -20,8 +20,6 @@ import { fromPlainText } from "@aresocial/shared/rich-text/plain-text";
 import { POST_LIMITS } from "@aresocial/shared/validations/post";
 import {
   MEDIA_LIMITS,
-  PHOTO_UPLOADS_ENABLED,
-  VIDEO_UPLOADS_ENABLED,
   checkMediaFile,
   formatMb,
   type MediaKind,
@@ -33,6 +31,8 @@ import { EditorToolbar, ToolButton } from "@/components/editor/editor-toolbar";
 import { RichTextEditor } from "@/components/editor/rich-text-editor";
 import { useRichTextEditor } from "@/components/editor/use-rich-text-editor";
 import { Button, EmptyState, InlineAlert, Sheet, Skeleton, Text, useToast } from "@/components/ui";
+import { UPLOAD_KINDS, uploadBadge, uploadNotice, uploadsAllowed } from "@aresocial/shared/upload-switches";
+import { useUploadSwitches } from "@/hooks/use-app-config";
 import { useEditPost, useJoinedCommunities, usePhotoUploads, useSubmitPost } from "@/hooks/use-composer";
 import { usePost } from "@/hooks/use-posts";
 import { cx } from "@/lib/cx";
@@ -182,9 +182,11 @@ function Composer({
   /** Set when leaving for good (posted, or discard confirmed): then nothing asks. */
   const [exit, setExit] = useState<{ action?: Parameters<typeof navigation.dispatch>[0] } | null>(null);
 
+  // Runtime upload switches (#331), checked again each time the composer opens.
+  const { switches, refresh: refreshSwitches } = useUploadSwitches({ refreshOnMount: true });
   const pending = create.isPending || edit.isPending;
   const draft: PostDraft<PickedFile> = { title, content: editor.read.content, bodyLength: editor.read.length, media };
-  const problem = editor.read.error ?? draftProblem(draft);
+  const problem = editor.read.error ?? draftProblem(draft, { switches });
   // A new post asks before closing once anything is written; an edit, once anything changed.
   const snapshot = (d: PostDraft<PickedFile>) => JSON.stringify([d.title.trim(), d.content, mediaPayload(d.media)]);
   const [unchanged] = useState(() => snapshot(draft));
@@ -215,15 +217,22 @@ function Composer({
 
   /* ── Media ───────────────────────────────────────────────────────── */
 
-  const uploads = usePhotoUploads((localId: string, upload: UploadState) =>
-    setMedia((prev) => (prev?.kind === "photos" ? { kind: "photos", photos: prev.photos.map((p) => (p.id === localId ? { ...p, upload } : p)) } : prev))
-  );
+  const uploads = usePhotoUploads((localId: string, upload: UploadState) => {
+    // A refusal may mean uploads were just paused (#331): show the new state.
+    if (upload.status === "failed") refreshSwitches();
+    setMedia((prev) => (prev?.kind === "photos" ? { kind: "photos", photos: prev.photos.map((p) => (p.id === localId ? { ...p, upload } : p)) } : prev));
+  });
+  // Paused kinds (and photos turned off) get a notice; video that is off just shows "Soon".
+  const uploadNotices = UPLOAD_KINDS.flatMap((kind) => {
+    const { state } = switches[kind];
+    const show = state === "maintenance" || (state === "off" && kind === "photos");
+    return show ? [{ kind, text: uploadNotice(switches, kind) }] : [];
+  });
 
   function mediaDisabled(kind: MediaKind) {
     if (pending) return true;
     if (media && media.kind !== kind) return true; // one media kind per post
-    if (kind === "photos") return !PHOTO_UPLOADS_ENABLED;
-    if (kind === "video") return !VIDEO_UPLOADS_ENABLED;
+    if (kind === "photos" || kind === "video") return !uploadsAllowed(switches, kind);
     return false;
   }
 
@@ -278,7 +287,7 @@ function Composer({
     const read = await editor.flush();
     if (read.error) return setError(read.error);
     const latest: PostDraft<PickedFile> = { title, content: read.content, bodyLength: read.length, media };
-    const why = draftProblem(latest);
+    const why = draftProblem(latest, { switches });
     if (why) return setError(why);
     setError(null);
     if (editing) {
@@ -318,7 +327,7 @@ function Composer({
         icon={ImagePlus}
         active={media?.kind === "photos"}
         disabled={mediaDisabled("photos")}
-        badge={PHOTO_UPLOADS_ENABLED ? undefined : "Soon"}
+        badge={uploadBadge(switches, "photos")}
         onPress={() => setPhotoSourceOpen(true)}
       />
       <ToolButton
@@ -326,7 +335,7 @@ function Composer({
         icon={Clapperboard}
         active={media?.kind === "video"}
         disabled={mediaDisabled("video")}
-        badge={VIDEO_UPLOADS_ENABLED ? undefined : "Soon"}
+        badge={uploadBadge(switches, "video")}
         onPress={() => {}}
       />
     </>
@@ -371,6 +380,9 @@ function Composer({
           <RichTextEditor editor={editor} />
         </View>
         {editor.read.error && <InlineAlert tone="danger">{editor.read.error}</InlineAlert>}
+        {uploadNotices.map(({ kind, text }) => (
+          <InlineAlert key={kind}>{text}</InlineAlert>
+        ))}
         {media && (
           <MediaDraftView
             media={media}
