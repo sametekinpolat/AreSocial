@@ -1,7 +1,7 @@
 import { expect, test } from "./fixtures";
 import { storageStatePath, USERS } from "./data";
 import { idOf, query } from "./db";
-import type { Page } from "@playwright/test";
+import type { BrowserContext, Page } from "@playwright/test";
 
 /** The open conversation's messages; the inbox preview repeats their text. */
 const thread = (page: Page) => page.getByRole("list", { name: "Messages" });
@@ -11,24 +11,41 @@ const thread = (page: Page) => page.getByRole("list", { name: "Messages" });
  * starts from the other's profile, the reply arrives over the live stream
  * without a reload, and after a block neither can send.
  */
-test.describe("direct messages", () => {
-  test("two people message each other, then one blocks the other", async ({ browser, baseURL }) => {
-    const [memberId, outsiderId] = await Promise.all([
-      idOf("User", "username", USERS.member.username),
-      idOf("User", "username", USERS.outsider.username),
-    ]);
-    // Start clean: no conversation or block between the two.
-    await query(
-      `DELETE FROM "Conversation" c WHERE EXISTS (SELECT 1 FROM "ConversationParticipant" p WHERE p."conversationId" = c.id AND p."userId" = $1)
-         AND EXISTS (SELECT 1 FROM "ConversationParticipant" p WHERE p."conversationId" = c.id AND p."userId" = $2)`,
-      [memberId, outsiderId]
-    );
-    await query(`DELETE FROM "UserBlock" WHERE "blockerId" IN ($1, $2) AND "blockedId" IN ($1, $2)`, [memberId, outsiderId]);
-    await query(`UPDATE "UserPreference" SET "whoCanMessage" = 'EVERYONE' WHERE "userId" = $1`, [outsiderId]);
+/**
+ * No conversation or block between the member and the outsider. Run before
+ * and after: later specs (search, feed) read the member's content as the
+ * outsider, and a block left behind would hide it.
+ */
+async function clean() {
+  const [memberId, outsiderId] = await Promise.all([
+    idOf("User", "username", USERS.member.username),
+    idOf("User", "username", USERS.outsider.username),
+  ]);
+  await query(
+    `DELETE FROM "Conversation" c WHERE EXISTS (SELECT 1 FROM "ConversationParticipant" p WHERE p."conversationId" = c.id AND p."userId" = $1)
+       AND EXISTS (SELECT 1 FROM "ConversationParticipant" p WHERE p."conversationId" = c.id AND p."userId" = $2)`,
+    [memberId, outsiderId]
+  );
+  await query(`DELETE FROM "UserBlock" WHERE "blockerId" IN ($1, $2) AND "blockedId" IN ($1, $2)`, [memberId, outsiderId]);
+  await query(`UPDATE "UserPreference" SET "whoCanMessage" = 'EVERYONE' WHERE "userId" = $1`, [outsiderId]);
+}
 
+test.describe("direct messages", () => {
+  const contexts: BrowserContext[] = [];
+  test.beforeEach(clean);
+  // Also when the test fails partway.
+  test.afterEach(async () => {
+    await Promise.all(contexts.splice(0).map((c) => c.close()));
+    await clean();
+  });
+
+  test("two people message each other, then one blocks the other", async ({ browser, baseURL }) => {
     // Each person in their own browser, both signed in by auth.setup.
-    const open = async (user: "member" | "outsider") =>
-      (await browser.newContext({ baseURL, storageState: storageStatePath(user) })).newPage();
+    const open = async (user: "member" | "outsider") => {
+      const context = await browser.newContext({ baseURL, storageState: storageStatePath(user) });
+      contexts.push(context);
+      return context.newPage();
+    };
     const [member, outsider] = await Promise.all([open("member"), open("outsider")]);
 
     // The outsider waits in their inbox.
@@ -72,8 +89,5 @@ test.describe("direct messages", () => {
     await member.reload();
     await expect(member.getByText("You can't message this person.")).toBeVisible();
     await expect(member.getByRole("button", { name: "Send" })).toHaveCount(0);
-
-    await member.context().close();
-    await outsider.context().close();
   });
 });
