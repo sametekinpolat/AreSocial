@@ -5,6 +5,8 @@ import { query } from "./db";
 
 /** Deleting your account (#144): request, the cancel screen, cancel, profile back. */
 test("requests deletion, sees only the cancel screen, cancels and gets the profile back", async ({ page, browser }) => {
+  // Two log-ins, a deletion and a cancel: more than 30s on a slow CI runner (#330).
+  test.slow();
   // An account of its own, so the seeded users stay as they are.
   const username = `e2e_leaver_${Date.now().toString(36)}`;
   const email = `${username}@e2e.test`;
