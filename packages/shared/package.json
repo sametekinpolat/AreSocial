@@ -16,6 +16,7 @@
     "./client": "./src/client/index.ts",
     "./password-strength": "./src/password-strength.ts",
     "./format": "./src/format.ts",
+    "./linkify": "./src/linkify.ts",
     "./search-syntax": "./src/search-syntax.ts",
     "./comments": "./src/comments.ts",
     "./badges": "./src/badges.ts",

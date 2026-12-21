@@ -13,6 +13,7 @@ import { toast } from "@/components/ui/toast";
 import { useConfirm } from "@/hooks/use-confirm";
 import type { PlatformDecision, PlatformReport } from "@/lib/services/reports";
 import { ReportSummary } from "./report-summary";
+import { ReportedMessageButton } from "./reported-message-sheet";
 
 type Status = "PENDING" | "RESOLVED" | "DISMISSED";
 const STATUS_LABEL: Record<Status, string> = { PENDING: "Pending", RESOLVED: "Resolved", DISMISSED: "Dismissed" };
@@ -65,7 +66,9 @@ export function PlatformReports({ reports: initial }: { reports: PlatformReport[
           if (r.id === report.id) return { ...r, platformStatus: next };
           // Removing the content settles every pending report about it.
           const sameItem =
-            (report.post && r.post?.id === report.post.id) || (report.comment && r.comment?.id === report.comment.id);
+            (report.post && r.post?.id === report.post.id) ||
+            (report.comment && r.comment?.id === report.comment.id) ||
+            (report.message && r.message?.id === report.message.id);
           if (decision === "remove" && sameItem && r.platformStatus === "PENDING") return { ...r, platformStatus: "RESOLVED" };
           return r;
         })
@@ -103,7 +106,8 @@ export function PlatformReports({ reports: initial }: { reports: PlatformReport[
         <ItemList>
           {shown.map((report) => {
             const content = report.post ?? report.comment;
-            const canRemove = !!content && !content.isDeleted;
+            // A message the sender deleted can still be removed: its text is kept for review until it expires.
+            const canRemove = report.message ? !report.message.removedAt : !!content && !content.isDeleted;
             const removeKey = `remove-${report.id}`;
             return (
               <Item
@@ -156,6 +160,7 @@ export function PlatformReports({ reports: initial }: { reports: PlatformReport[
                     },
                   }}
                   extraChips={communityChip(report)}
+                  messageAction={report.message && <ReportedMessageButton reportId={report.id} />}
                 />
               </Item>
             );

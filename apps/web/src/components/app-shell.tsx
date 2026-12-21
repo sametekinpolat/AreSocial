@@ -11,6 +11,7 @@ import { buildNavItems, type NavItem } from "@/lib/nav-items";
 import {
   Bell,
   LogIn,
+  MessageCircle,
   LogOut,
   Settings,
   Menu,
@@ -21,7 +22,7 @@ import {
 import { cn } from "@/lib/utils";
 import { loginHref } from "@/lib/auth-redirect";
 import { COMPOSE_FALLBACK_HREF, hasComposeListener, requestCompose } from "@/lib/compose";
-import { useUnreadNotifications } from "@/hooks/use-unread-notifications";
+import { useRealtime } from "@/components/realtime-provider";
 import { Logo } from "@/components/brand/logo";
 import { Avatar } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -344,15 +345,15 @@ function MobileTabBar({ items, accountBadge }: { items: NavItem[]; accountBadge?
 /* ── Shell ─────────────────────────────────────────────────────────────── */
 type AppShellProps = {
   userCommunities: { name: string }[];
-  unreadNotifications?: number;
   /** Your staff title, for the account drawer (#305). */
   accountBadge?: BadgeDisplay | null;
   children: React.ReactNode;
 };
 
-export function AppShell({ userCommunities, unreadNotifications: initialUnread = 0, accountBadge, children }: AppShellProps) {
+export function AppShell({ userCommunities, accountBadge, children }: AppShellProps) {
   const { data: session, status } = useSession();
-  const unreadNotifications = useUnreadNotifications(initialUnread, status === "authenticated");
+  const { counts } = useRealtime();
+  const unreadNotifications = counts.notifications;
   const items = buildNavItems(
     unreadNotifications,
     status === "authenticated" ? { username: session?.user?.username } : null
@@ -423,6 +424,20 @@ export function AppShell({ userCommunities, unreadNotifications: initialUnread =
             <MobileQuickSearch className="md:hidden" />
             {/* On phones the theme is in the account drawer, as in the app (#305). */}
             <ModeToggle className="hidden md:inline-flex" />
+            {/* Messages (#340): a speech bubble, apart from the bell; on phones too, in this bar. */}
+            {status === "authenticated" && (
+              <Button variant="ghost" size="icon" asChild className="relative">
+                <Link
+                  href="/messages"
+                  aria-label={counts.messages > 0 ? `Messages, ${counts.messages} unread` : "Messages"}
+                >
+                  <MessageCircle className="size-5" />
+                  {counts.messages > 0 && (
+                    <Badge count={counts.messages} className="absolute right-0.5 top-0.5 ring-2 ring-canvas" />
+                  )}
+                </Link>
+              </Button>
+            )}
             {status === "authenticated" && (
               <Button variant="ghost" size="icon" asChild className="relative hidden md:inline-flex">
                 <Link href="/notifications" aria-label="Notifications">

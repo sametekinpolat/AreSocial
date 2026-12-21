@@ -5,6 +5,7 @@ import { auth } from "@/auth";
 import { UserX } from "lucide-react";
 import { EmptyState } from "@/components/ui/empty-state";
 import { UserProfileClient } from "@/components/user-profile-client";
+import { canMessage } from "@/lib/services/messages";
 import { isBlockedBy } from "@/lib/services/blocks";
 import { findProfileUser, getUserProfile } from "@/lib/services/users";
 import { getHeldBadges, listActiveBadges } from "@/lib/services/badges";
@@ -64,9 +65,14 @@ export default async function UserProfilePage({ params }: { params: Params }) {
     );
   }
 
-  const [profile, badgeAdmin] = await Promise.all([getUserProfile(user, viewerId), getBadgeAdmin(viewerId, user.id)]);
+  const [profile, badgeAdmin, messaging] = await Promise.all([
+    getUserProfile(user, viewerId),
+    getBadgeAdmin(viewerId, user.id),
+    // The Message button (#340): whether you can, and why not.
+    viewerId && viewerId !== user.id ? canMessage(viewerId, user.id) : null,
+  ]);
 
-  return <UserProfileClient {...profile} badgeAdmin={badgeAdmin} />;
+  return <UserProfileClient {...profile} badgeAdmin={badgeAdmin} messaging={messaging} />;
 }
 
 /** Assign and revoke controls for global moderators (#138); `null` for everyone else. */

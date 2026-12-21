@@ -1,8 +1,10 @@
 import { auth } from "@/auth";
 import { AppShell } from "@/components/app-shell";
+import { RealtimeProvider } from "@/components/realtime-provider";
 import { getStaffBadge } from "@/lib/queries/badges";
 import { getUserCommunities } from "@/lib/services/communities";
 import { countUnreadNotifications } from "@/lib/services/notifications";
+import { countUnreadConversations } from "@/lib/services/messages";
 import { getThemePreference } from "@/lib/services/settings";
 import { ThemePreferenceSync } from "@/components/settings/theme-preference-sync";
 
@@ -17,23 +19,23 @@ export default async function MainLayout({
   const session = await auth();
   const userId = session?.user?.id;
 
-  const [communities, unreadNotifications, theme, accountBadge] = userId
+  const [communities, notifications, messages, theme, accountBadge] = userId
     ? await Promise.all([
         getUserCommunities(userId, SIDEBAR_COMMUNITIES),
         countUnreadNotifications(userId),
+        countUnreadConversations(userId),
         getThemePreference(userId),
         getStaffBadge(userId),
       ])
-    : [[], 0, null, null];
+    : [[], 0, 0, null, null];
 
   return (
-    <AppShell
-      userCommunities={communities.map(({ name }) => ({ name }))}
-      unreadNotifications={unreadNotifications}
-      accountBadge={accountBadge}
-    >
-      {userId && <ThemePreferenceSync userId={userId} saved={theme} />}
-      {children}
-    </AppShell>
+    // One live connection for the whole site (#340): unread counts and new messages.
+    <RealtimeProvider initial={{ messages, notifications }} enabled={!!userId}>
+      <AppShell userCommunities={communities.map(({ name }) => ({ name }))} accountBadge={accountBadge}>
+        {userId && <ThemePreferenceSync userId={userId} saved={theme} />}
+        {children}
+      </AppShell>
+    </RealtimeProvider>
   );
 }

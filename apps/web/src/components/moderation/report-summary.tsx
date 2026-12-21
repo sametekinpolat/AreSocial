@@ -20,18 +20,30 @@ export type ReportSummaryData = {
   reportedUser: Person | null;
   post: (PostRef & { isDeleted?: boolean }) | null;
   comment: { id: string; body: string; isDeleted?: boolean; post: PostRef } | null;
+  /** A direct message (#59). Its text isn't here: global moderators open it on purpose, and that's logged. */
+  message?: { id: string; createdAt: Date; deletedAt: Date | null; removedAt: Date | null } | null;
 };
 
-export function reportKind(report: Pick<ReportSummaryData, "post" | "comment" | "reportedUser">) {
+export function reportKind(report: Pick<ReportSummaryData, "post" | "comment" | "reportedUser" | "message">) {
+  if (report.message) return "Message";
   return report.comment ? "Comment" : report.post ? "Post" : report.reportedUser ? "User" : "Unknown";
 }
 
 /** Chips, the reported content with a link to it, the reporter's note and who/when. */
-export function ReportSummary({ report, extraChips }: { report: ReportSummaryData; extraChips?: React.ReactNode }) {
+export function ReportSummary({
+  report,
+  extraChips,
+  messageAction,
+}: {
+  report: ReportSummaryData;
+  extraChips?: React.ReactNode;
+  /** Message reports: the button that opens the conversation for review. */
+  messageAction?: React.ReactNode;
+}) {
   const kind = reportKind(report);
   const reportedName = displayName(report.reportedUser, "Unknown user");
   const detail = report.category ? describeDetail(report.category, report.categoryDetail) : null;
-  const removed = report.post?.isDeleted || report.comment?.isDeleted;
+  const removed = report.post?.isDeleted || report.comment?.isDeleted || !!report.message?.removedAt;
 
   return (
     <>
@@ -43,11 +55,27 @@ export function ReportSummary({ report, extraChips }: { report: ReportSummaryDat
           report.rule && <Chip tone="danger">{report.rule.title}</Chip>
         )}
         {removed && <Chip tone="neutral">Removed</Chip>}
+        {report.message?.deletedAt && !report.message.removedAt && <Chip tone="neutral">Deleted by sender</Chip>}
         {extraChips}
       </div>
       {detail && <p className="mt-1.5 text-xs font-medium text-fg-muted">{detail}</p>}
 
-      {report.comment ? (
+      {report.message ? (
+        <>
+          <p className="mt-2 text-sm">
+            A direct message from{" "}
+            {report.reportedUser?.username ? (
+              <Link href={`/u/${report.reportedUser.username}`} className="font-semibold hover:underline">
+                {reportedName}
+              </Link>
+            ) : (
+              <span className="font-semibold">{reportedName}</span>
+            )}
+            , sent {formatShortDate(report.message.createdAt)}
+          </p>
+          {messageAction}
+        </>
+      ) : report.comment ? (
         <>
           <p className="mt-2 whitespace-pre-wrap break-words rounded-control bg-surface-2 px-3 py-2 text-sm">
             {report.comment.body}

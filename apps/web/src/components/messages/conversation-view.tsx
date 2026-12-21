@@ -1,0 +1,439 @@
+"use client";
+
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, useTransition } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useSession } from "next-auth/react";
+import { ArrowLeft, Ban, Copy, Flag, MoreHorizontal, RotateCcw, Send, Trash2, User } from "lucide-react";
+import type { ConversationResponse, DirectMessage, MessageEligibility, MessagePerson, StreamEvent } from "@aresocial/shared/api";
+import { MESSAGE_LIMITS } from "@aresocial/shared/validations/messages";
+import {
+  deleteMessageAction,
+  loadConversationAction,
+  markConversationReadAction,
+  replyAction,
+  sendMessageAction,
+} from "@/actions/messages";
+import { ConfirmSheet } from "@/components/confirm-sheet";
+import { useStreamEvents } from "@/components/realtime-provider";
+import { ReportSheet } from "@/components/reports/report-sheet";
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { InlineAlert } from "@/components/ui/inline-alert";
+import { Textarea } from "@/components/ui/textarea";
+import { toast } from "@/components/ui/toast";
+import { useAutoHeight } from "@/hooks/use-auto-height";
+import { useBlock } from "@/hooks/use-block";
+import { useMediaQuery } from "@/hooks/use-media-query";
+import { cn } from "@/lib/utils";
+import { GONE_LABEL, MessageText, PersonLine, newDay, timeLabel } from "./message-parts";
+
+/**
+ * One conversation (#340): the other person, the messages (older ones load
+ * as you scroll up, new ones arrive over the live stream) and the composer.
+ * Without an `id` it's a conversation about to start, from a profile's
+ * Message button: the first message creates it.
+ */
+
+type Pending = { tempId: string; body: string; createdAt: string; failed: boolean };
+
+/** Within this many pixels of the bottom, new messages keep the view scrolled down. */
+const STICK_PX = 120;
+const LONG_PRESS_MS = 500;
+
+export function ConversationView({
+  conversation,
+  viewer,
+}: {
+  conversation: Omit<ConversationResponse, "id"> & { id: string | null };
+  /** For the styleguide; pages take it from the session. */
+  viewer?: string;
+}) {
+  const router = useRouter();
+  const { data: session } = useSession();
+  const viewerId = viewer ?? session?.user?.id ?? null;
+  const { id, other } = conversation;
+
+  const [messages, setMessages] = useState<DirectMessage[]>(conversation.messages);
+  const [cursor, setCursor] = useState(conversation.nextCursor);
+  const [pending, setPending] = useState<Pending[]>([]);
+  const [loadingOlder, startLoadingOlder] = useTransition();
+  const scroller = useRef<HTMLDivElement>(null);
+  const top = useRef<HTMLDivElement>(null);
+  /** Set before a change that should keep the view where it is (older messages added above). */
+  const keepOffset = useRef<number | null>(null);
+  const stick = useRef(true);
+
+  /* ── Read ── */
+  const readTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const markRead = () => {
+    if (!id || document.visibilityState !== "visible") return;
+    clearTimeout(readTimer.current);
+    readTimer.current = setTimeout(() => void markConversationReadAction(id), 400);
+  };
+  useEffect(() => {
+    markRead();
+    const onVisible = () => markRead();
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisible);
+      clearTimeout(readTimer.current);
+    };
+    // Once per conversation.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id]);
+
+  /* ── Live ── */
+  useStreamEvents((event: StreamEvent) => {
+    if (event.type === "message" && event.message.conversationId === id) {
+      setMessages((list) => (list.some((m) => m.id === event.message.id) ? list : [...list, event.message]));
+      if (event.message.senderId !== viewerId) markRead();
+    } else if (event.type === "message-deleted" && event.conversationId === id) {
+      setMessages((list) => list.map((m) => (m.id === event.messageId ? { ...m, state: event.state, body: null } : m)));
+    }
+  });
+
+  /* ── Scrolling ── */
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    if (keepOffset.current !== null) {
+      el.scrollTop = el.scrollHeight - keepOffset.current;
+      keepOffset.current = null;
+    } else if (stick.current) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [messages, pending]);
+
+  const onScroll = () => {
+    const el = scroller.current;
+    if (el) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < STICK_PX;
+  };
+
+  useEffect(() => {
+    const sentinel = top.current;
+    if (!id || !cursor || !sentinel) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry?.isIntersecting || loadingOlder) return;
+      startLoadingOlder(async () => {
+        const result = await loadConversationAction(id, cursor);
+        if (!result.ok) return void toast.error(result.error);
+        const el = scroller.current;
+        keepOffset.current = el ? el.scrollHeight - el.scrollTop : null;
+        setMessages((list) => [...result.data.messages.filter((m) => !list.some((o) => o.id === m.id)), ...list]);
+        setCursor(result.data.nextCursor);
+      });
+    });
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [id, cursor, loadingOlder]);
+
+  /* ── Sending ── */
+  async function deliver(item: Pending) {
+    stick.current = true;
+    const result = id ? await replyAction(id, item.body) : await sendMessageAction(other.id, item.body);
+    if (!result.ok) {
+      toast.error(result.error);
+      setPending((list) => list.map((p) => (p.tempId === item.tempId ? { ...p, failed: true } : p)));
+      return;
+    }
+    setPending((list) => list.filter((p) => p.tempId !== item.tempId));
+    if (!id) {
+      // The first message created the conversation: move to its address.
+      router.replace(`/messages/${result.data.conversationId}`);
+      router.refresh();
+      return;
+    }
+    setMessages((list) => (list.some((m) => m.id === result.data.id) ? list : [...list, result.data]));
+  }
+
+  const send = (body: string) => {
+    const item = { tempId: crypto.randomUUID(), body, createdAt: new Date().toISOString(), failed: false };
+    setPending((list) => [...list, item]);
+    void deliver(item);
+  };
+
+  const retry = (item: Pending) => {
+    setPending((list) => list.map((p) => (p.tempId === item.tempId ? { ...p, failed: false } : p)));
+    void deliver({ ...item, failed: false });
+  };
+
+  /* ── Render ── */
+  // Sent and still-sending messages, in order, for the day separators.
+  const dates = [...messages.map((m) => m.createdAt), ...pending.map((p) => p.createdAt)];
+  const day = (i: number) => {
+    const label = newDay(dates, i);
+    return (
+      label && (
+        <li className="py-2 text-center text-xs font-semibold text-fg-subtle" role="separator">
+          {label}
+        </li>
+      )
+    );
+  };
+
+  return (
+    <>
+      <ConversationHeader other={other} />
+      <div ref={scroller} onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto px-3 py-3 md:px-5">
+        <div ref={top} aria-hidden className="h-px" />
+        {loadingOlder && <p className="py-2 text-center text-xs text-fg-subtle">Loading older messages…</p>}
+        {messages.length === 0 && pending.length === 0 && (
+          <p className="py-10 text-center text-sm text-fg-muted">
+            {conversation.canSend.allowed ? "Say hello to start the conversation." : "No messages yet."}
+          </p>
+        )}
+        <ol className="flex flex-col gap-1">
+          {messages.map((m, i) => (
+            <Fragment key={m.id}>
+              {day(i)}
+              <MessageBubble message={m} mine={m.senderId === viewerId} other={other} />
+            </Fragment>
+          ))}
+          {pending.map((p, i) => (
+            <Fragment key={p.tempId}>
+              {day(messages.length + i)}
+              <li className="flex flex-col items-end">
+                <div className="max-w-[80%] rounded-2xl rounded-br-md bg-tint px-3.5 py-2 text-sm text-tint-fg opacity-70">
+                  <MessageText text={p.body} />
+                </div>
+                {p.failed ? (
+                  <button
+                    type="button"
+                    onClick={() => retry(p)}
+                    className="mt-0.5 flex items-center gap-1 text-xs font-semibold text-danger hover:underline"
+                  >
+                    <RotateCcw className="size-3" /> Not sent. Retry
+                  </button>
+                ) : (
+                  <span className="mt-0.5 text-xs text-fg-subtle">Sending…</span>
+                )}
+              </li>
+            </Fragment>
+          ))}
+        </ol>
+      </div>
+      <Composer canSend={conversation.canSend} onSend={send} />
+    </>
+  );
+}
+
+/* ── Header ──────────────────────────────────────────────────────────────── */
+
+function ConversationHeader({ other }: { other: MessagePerson }) {
+  const [reporting, setReporting] = useState(false);
+  const { block, isPending } = useBlock(other.id, other.handle);
+  return (
+    <header className="flex h-14 shrink-0 items-center gap-1 border-b border-line px-2 md:px-4">
+      <Button asChild variant="ghost" size="icon-sm" className="md:hidden">
+        <Link href="/messages" aria-label="Back to messages">
+          <ArrowLeft />
+        </Link>
+      </Button>
+      <PersonLine person={other} size="sm" link className="min-w-0 flex-1" />
+      {!other.deleted && (
+        <>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="icon-sm" aria-label="Conversation options">
+                <MoreHorizontal />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              {other.username && (
+                <DropdownMenuItem asChild>
+                  <Link href={`/u/${other.username}`}>
+                    <User /> View profile
+                  </Link>
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuItem onClick={block} disabled={isPending}>
+                <Ban /> Block u/{other.handle}
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem variant="destructive" onClick={() => setReporting(true)}>
+                <Flag /> Report u/{other.handle}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <ReportSheet
+            open={reporting}
+            onOpenChange={setReporting}
+            target={{ kind: "user", userId: other.id }}
+            subject={`u/${other.handle}`}
+          />
+        </>
+      )}
+    </header>
+  );
+}
+
+/* ── One message ─────────────────────────────────────────────────────────── */
+
+function MessageBubble({ message, mine, other }: { message: DirectMessage; mine: boolean; other: MessagePerson }) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [reporting, setReporting] = useState(false);
+  const [deleting, startDeleting] = useTransition();
+  const press = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const visible = message.state === "visible";
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(message.body ?? "");
+      toast.success("Copied");
+    } catch {
+      toast.error("Couldn't copy the message.");
+    }
+  };
+  const remove = () =>
+    startDeleting(async () => {
+      const result = await deleteMessageAction(message.id);
+      if (!result.ok) return void toast.error(result.error);
+      setConfirming(false);
+    });
+
+  // Phones: a long press opens the message's menu.
+  const touch = {
+    onPointerDown: (e: React.PointerEvent) => {
+      if (e.pointerType !== "touch" || !visible) return;
+      press.current = setTimeout(() => setMenuOpen(true), LONG_PRESS_MS);
+    },
+    onPointerUp: () => clearTimeout(press.current),
+    onPointerMove: () => clearTimeout(press.current),
+    onPointerCancel: () => clearTimeout(press.current),
+  };
+
+  return (
+    <li className={cn("group flex items-center gap-1", mine ? "flex-row-reverse" : "flex-row")}>
+      <div
+        {...touch}
+        className={cn(
+          "max-w-[80%] select-text rounded-2xl px-3.5 py-2 text-sm",
+          mine ? "rounded-br-md bg-tint text-tint-fg" : "rounded-bl-md bg-surface-2 text-fg",
+          !visible && "bg-transparent italic text-fg-subtle ring-1 ring-line"
+        )}
+      >
+        {visible ? <MessageText text={message.body ?? ""} /> : <p>{GONE_LABEL[message.state as "deleted" | "removed"]}</p>}
+        <time dateTime={message.createdAt} className={cn("mt-0.5 block text-[11px] opacity-70", mine && "text-right")}>
+          {timeLabel(message.createdAt)}
+        </time>
+      </div>
+      {visible && (
+        <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
+          <DropdownMenuTrigger asChild>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Message options"
+              className="opacity-0 focus-visible:opacity-100 group-hover:opacity-100 aria-expanded:opacity-100 [@media(hover:none)]:hidden"
+            >
+              <MoreHorizontal />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align={mine ? "end" : "start"}>
+            <DropdownMenuItem onClick={copy}>
+              <Copy /> Copy text
+            </DropdownMenuItem>
+            {mine ? (
+              <DropdownMenuItem variant="destructive" onClick={() => setConfirming(true)}>
+                <Trash2 /> Delete
+              </DropdownMenuItem>
+            ) : (
+              <DropdownMenuItem variant="destructive" onClick={() => setReporting(true)}>
+                <Flag /> Report message
+              </DropdownMenuItem>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+      {mine ? (
+        <ConfirmSheet
+          open={confirming}
+          onOpenChange={setConfirming}
+          title="Delete this message?"
+          description="It disappears for both of you and shows as “Message deleted”."
+          confirmLabel="Delete"
+          pendingLabel="Deleting…"
+          pending={deleting}
+          onConfirm={remove}
+        />
+      ) : (
+        <ReportSheet
+          open={reporting}
+          onOpenChange={setReporting}
+          target={{ kind: "message", messageId: message.id }}
+          subject={`this message from u/${other.handle}`}
+        />
+      )}
+    </li>
+  );
+}
+
+/* ── Composer ────────────────────────────────────────────────────────────── */
+
+function Composer({ canSend, onSend }: { canSend: MessageEligibility; onSend: (body: string) => void }) {
+  const [text, setText] = useState("");
+  const ref = useAutoHeight(text);
+  // Desktop: Enter sends, Shift+Enter is a new line. Phones: Enter is a new line.
+  const enterSends = useMediaQuery("(hover: hover) and (pointer: fine)");
+  const left = MESSAGE_LIMITS.bodyMax - text.length;
+  const ready = text.trim().length > 0 && left >= 0;
+
+  if (!canSend.allowed) {
+    return (
+      <div className="shrink-0 border-t border-line p-3">
+        <InlineAlert tone="info">{canSend.reason ?? "You can't send messages here."}</InlineAlert>
+      </div>
+    );
+  }
+
+  const submit = () => {
+    if (!ready) return;
+    onSend(text.trim());
+    setText("");
+    ref.current?.focus();
+  };
+
+  return (
+    <form
+      className="flex shrink-0 items-end gap-2 border-t border-line p-3 pb-[calc(0.75rem+var(--safe-bottom))] md:pb-3"
+      onSubmit={(e) => {
+        e.preventDefault();
+        submit();
+      }}
+    >
+      <div className="min-w-0 flex-1">
+        <Textarea
+          ref={ref}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (enterSends && e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              submit();
+            }
+          }}
+          rows={1}
+          placeholder="Write a message"
+          aria-label="Message"
+          className="field-sizing-content max-h-40 min-h-10 resize-none"
+        />
+        {left < 200 && (
+          <p className={cn("mt-1 text-right text-xs", left < 0 ? "text-danger" : "text-fg-subtle")} aria-live="polite">
+            {left < 0 ? `${-left} characters over the limit` : `${left} characters left`}
+          </p>
+        )}
+      </div>
+      <Button type="submit" size="icon" disabled={!ready} aria-label="Send">
+        <Send />
+      </Button>
+    </form>
+  );
+}
