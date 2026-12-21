@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { signalUnread } from "@/lib/realtime/bus";
 import { NotificationType, PostStatus, Prisma } from "@/generated/prisma/client";
 import { CreateEventSchema } from "@aresocial/shared/validations/events";
 import { MAX_PINNED_POSTS, NO_USER, activePinWhere, visiblePostWhere } from "@/lib/queries/post-card";
@@ -231,6 +232,7 @@ export async function notifyEventMembers(
         data: todo.map((id) => ({ userId: id, actorId: creatorId, type: NotificationType.COMMUNITY_EVENT, postId })),
       });
       notified += count;
+      await signalUnread(todo);
     }
     after = ids[ids.length - 1];
     if (batch.length < batchSize) break;

@@ -136,7 +136,7 @@ export const UserParamsSchema = z.object({
 
 /** What a report is about (#163): a post, a comment or a user, by id. */
 export const ReportTargetSchema = z.object({
-  kind: z.enum(["post", "comment", "user"], { error: "Send kind: post, comment or user." }),
+  kind: z.enum(["post", "comment", "user", "message"], { error: "Send kind: post, comment, user or message." }),
   id: z.uuid({ error: "That doesn't exist." }),
 });
 

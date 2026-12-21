@@ -28,6 +28,7 @@ const ACTION_LABEL: Record<ActivityRecord["action"], string> = {
   COMMUNITY_CREATE: "Created a community",
   REPORT_CREATE: "Sent a report",
   INVITE_SEND: "Sent an invite",
+  MESSAGE_SEND: "Sent a direct message",
 };
 
 const HOLD_KIND: Partial<Record<ActivityRecord["action"], LegalHoldKindName>> = {

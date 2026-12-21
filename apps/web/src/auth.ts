@@ -58,9 +58,10 @@ async function requestClient(): Promise<ClientInfo> {
 /**
  * The WebSession id in the browser's current session cookie, if any. Read
  * on sign-in so connecting a provider in Settings (#147), which signs in
- * again, keeps the browser's session row (#266).
+ * again, keeps the browser's session row (#266), and by the live event
+ * stream (#59), which checks that row again while it stays open.
  */
-async function previousSid(): Promise<string | undefined> {
+export async function previousSid(): Promise<string | undefined> {
   try {
     const jar = await cookies();
     for (const name of ["__Secure-authjs.session-token", "authjs.session-token"]) {

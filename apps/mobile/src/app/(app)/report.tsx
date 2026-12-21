@@ -20,7 +20,7 @@ import { errorMessage } from "@/lib/errors";
 import { useSession } from "@/providers/session";
 import { useTheme } from "@/theme/theme-provider";
 
-const TITLE = { post: "Report post", comment: "Report comment", user: "Report user" } as const;
+const TITLE = { post: "Report post", comment: "Report comment", user: "Report user", message: "Report message" } as const;
 const KINDS: readonly string[] = ["post", "comment", "user"];
 
 type Choice = typeof COMMUNITY_RULE | ReportCategoryKey;

@@ -10,5 +10,7 @@ export function reportTarget({ kind, id }: ReportTargetRef): ReportTarget {
       return { kind, commentId: id };
     case "user":
       return { kind, userId: id };
+    case "message":
+      return { kind, messageId: id };
   }
 }

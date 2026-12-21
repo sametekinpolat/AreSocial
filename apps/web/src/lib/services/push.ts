@@ -14,7 +14,7 @@ import { guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
  *
  * Push text goes through Expo, Google and Apple, so it never carries names,
  * titles, community names or comment text: only what kind of thing
- * happened, and a link made of ids (`/posts/{id}`) or `/notifications`.
+ * happened, and a link made of ids (`/posts/{id}`, `/messages/{id}`) or `/notifications`.
  */
 
 /* ── This phone's token (API) ────────────────────────────────────────────── */
@@ -88,7 +88,7 @@ export type ExpoMessage = {
   to: string;
   title: string;
   body: string;
-  /** `url` is a path the app opens like a link (#272): `/posts/{id}` or `/notifications`. */
+  /** `url` is a path the app opens like a link (#272): `/posts/{id}`, `/messages/{id}` or `/notifications`. */
   data: { url: string };
   badge: number;
   sound: "default";
@@ -153,13 +153,22 @@ async function messageFor(due: Due, now: Date, badge: number): Promise<ExpoMessa
   };
   const [count, latest] = await Promise.all([
     prisma.notification.count({ where }),
-    prisma.notification.findFirst({ where, orderBy: { createdAt: "desc" }, select: { type: true, postId: true } }),
+    prisma.notification.findFirst({
+      where,
+      orderBy: { createdAt: "desc" },
+      select: { type: true, postId: true, conversationId: true },
+    }),
   ]);
   if (!latest) return null;
   const base = { to: due.token, badge, sound: "default", priority: "high", channelId: "default" } as const;
   if (count > 1) return { ...base, title: "AreSocial", body: `${count} new notifications`, data: { url: "/notifications" } };
-  // Ids only: a post's web link has its title in the slug.
-  const url = latest.postId ? `/posts/${latest.postId}` : "/notifications";
+  // Ids only: a post's web link has its title in the slug. A message's
+  // push never says who sent it or what it says (#59).
+  const url = latest.postId
+    ? `/posts/${latest.postId}`
+    : latest.conversationId
+      ? `/messages/${latest.conversationId}`
+      : "/notifications";
   return { ...base, ...PUSH_TEXT[latest.type], data: { url } };
 }
 

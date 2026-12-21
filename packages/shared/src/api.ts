@@ -3,6 +3,7 @@ import type { BadgeDisplay } from "./badges";
 import type { FeedPostData, LinkPreview } from "./posts";
 import type { SearchOperator } from "./search-syntax";
 import type { PushNotificationType } from "./validations/settings";
+import type { WhoCanMessage } from "./validations/messages";
 
 /**
  * Shapes of the HTTP API that the mobile app calls (`/api/v1`). Errors always
@@ -342,7 +343,7 @@ export type UserProfileResponse = {
 export type UpdateProfileResponse = { user: { id: string; username: string | null; name: string | null } };
 
 /** What a report is about (#163). */
-export type ReportTargetKind = "post" | "comment" | "user";
+export type ReportTargetKind = "post" | "comment" | "user" | "message";
 export type ReportTargetRef = { kind: ReportTargetKind; id: string };
 
 /**
@@ -411,6 +412,8 @@ export type AppNotification = {
    */
   badgeName: string | null;
   note: string | null;
+  /** DIRECT_MESSAGE (#59): the conversation to open. */
+  conversationId: string | null;
 };
 
 /** `GET /api/v1/me/notifications`: your latest 50, newest first, and how many are unread. */
@@ -710,3 +713,94 @@ export type ConfirmEmailResponse = { email: string; kind: "contact" | "membershi
 
 /** `POST /api/v1/auth/verify-staff`: the staff title now shown. */
 export type StaffConfirmedResponse = { title: string; message: string };
+
+/* ── Direct messages (#59) ───────────────────────────────────────────────── */
+
+/** The other person in a conversation. `deleted`: their account is being or was deleted. */
+export type MessagePerson = {
+  id: string;
+  /** For "u/"; null when they have no username, or once deleted. */
+  username: string | null;
+  /** How they are shown ("ada", or "Deleted account"). */
+  handle: string;
+  name: string | null;
+  image: string | null;
+  badge: BadgeDisplay | null;
+  deleted: boolean;
+};
+
+/**
+ * One message. `deleted` (by its sender) and `removed` (by a moderator)
+ * come without their text and show as "Message deleted" / "Message removed".
+ */
+export type DirectMessage = {
+  id: string;
+  conversationId: string;
+  senderId: string;
+  body: string | null;
+  createdAt: string;
+  state: "visible" | "deleted" | "removed";
+};
+
+/** Whether you can send to someone. `reason` is shown with the disabled Message button. */
+export type MessageEligibility = {
+  allowed: boolean;
+  reason: string | null;
+  /** The conversation you already have with them, if any. */
+  conversationId: string | null;
+};
+
+/** One row of the inbox. */
+export type ConversationSummary = {
+  id: string;
+  other: MessagePerson;
+  lastMessage: DirectMessage | null;
+  lastMessageAt: string;
+  /** Unread messages from the other person. */
+  unread: number;
+};
+
+/** `GET /api/v1/conversations?cursor=`: newest first. */
+export type InboxResponse = { conversations: ConversationSummary[]; nextCursor: string | null };
+
+/**
+ * `GET /api/v1/conversations/{id}?cursor=`: a page of messages, oldest first.
+ * `nextCursor` loads the page of older messages before these.
+ */
+export type ConversationResponse = {
+  id: string;
+  other: MessagePerson;
+  messages: DirectMessage[];
+  nextCursor: string | null;
+  canSend: MessageEligibility;
+};
+
+/** `POST /api/v1/messages` and `POST /api/v1/conversations/{id}/messages`. */
+export type SendMessageResponse = { message: DirectMessage };
+
+/** Unread conversations and notifications, for the header badges. */
+export type UnreadCounts = { messages: number; notifications: number };
+
+/** `GET`/`PUT /api/v1/me/messaging`. */
+export type MessagingSettingsResponse = { whoCanMessage: WhoCanMessage };
+
+/** Reported message with the messages around it, for global moderators. */
+export type ReportedMessageContext = {
+  reportId: string;
+  messageId: string;
+  participants: MessagePerson[];
+  /** Oldest first; deleted and removed messages keep their text here. */
+  messages: (DirectMessage & { text: string | null })[];
+};
+
+/**
+ * Events on the live stream (`GET /api/stream`, `GET /api/v1/stream`), sent
+ * as server-sent events named after `type`. The server sends only when
+ * something changes, plus a comment line every 25 s to keep the connection open.
+ */
+export type StreamEvent =
+  | { type: "message"; message: DirectMessage }
+  | { type: "message-deleted"; conversationId: string; messageId: string; state: "deleted" | "removed" }
+  | { type: "read"; conversationId: string }
+  | { type: "unread"; counts: UnreadCounts };
+

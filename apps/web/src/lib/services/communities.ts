@@ -1,5 +1,6 @@
 import { recordOrigin } from "@/lib/services/content-origin";
 import { prisma } from "@/lib/prisma";
+import { signalUnread } from "@/lib/realtime/bus";
 import { staffBadgeOf, staffBadgeSelect } from "@/lib/queries/badges";
 import { CommunityStatus, InviteStatus, NotificationType } from "@/generated/prisma/client";
 import { AddRuleSchema, CreateCommunitySchema, InviteUserSchema } from "@aresocial/shared/validations/community";
@@ -499,8 +500,8 @@ export async function sendInvite(
 /** Days after a declined invite before the same community can invite again (#212). */
 export const INVITE_COOLDOWN_DAYS = 14;
 
-function createInvite(communityId: string, inviterId: string, inviteeId: string) {
-  return prisma.$transaction(async (tx) => {
+async function createInvite(communityId: string, inviterId: string, inviteeId: string) {
+  await prisma.$transaction(async (tx) => {
     const invite = await tx.communityInvite.create({
       data: { communityId, inviterId, inviteeId, status: InviteStatus.PENDING },
       select: { id: true },
@@ -510,6 +511,7 @@ function createInvite(communityId: string, inviterId: string, inviteeId: string)
       data: { userId: inviteeId, actorId: inviterId, type: NotificationType.COMMUNITY_INVITE, inviteId: invite.id },
     });
   });
+  await signalUnread([inviteeId]);
 }
 
 export async function respondToInvite(

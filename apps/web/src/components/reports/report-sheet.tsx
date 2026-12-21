@@ -23,7 +23,7 @@ import type { ReportOptions, ReportTarget } from "@/lib/services/reports";
 import { REPORT_LIMITS } from "@aresocial/shared/validations/report";
 import { cn } from "@/lib/utils";
 
-const TITLE = { post: "Report post", comment: "Report comment", user: "Report user" } as const;
+const TITLE = { post: "Report post", comment: "Report comment", user: "Report user", message: "Report message" } as const;
 
 type Choice = typeof COMMUNITY_RULE | ReportCategoryKey;
 

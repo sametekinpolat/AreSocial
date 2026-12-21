@@ -82,7 +82,8 @@ export async function finalizeAccountDeletion(userId: string, now = new Date()):
     });
 
     // "Also remove my posts and comments": the same as the author deleting
-    // them. Nothing is erased; photos go to the evidence vault.
+    // them, messages included. Nothing is erased; photos go to the evidence
+    // vault. Kept messages stay with the other person under "Deleted account".
     let restricted = 0;
     if (user.deletionRemovesContent) {
       await tx.post.updateMany({
@@ -90,6 +91,8 @@ export async function finalizeAccountDeletion(userId: string, now = new Date()):
         data: { isDeleted: true, status: PostStatus.REMOVED },
       });
       await tx.comment.updateMany({ where: { userId, isDeleted: false }, data: { isDeleted: true } });
+      // Their direct messages (#59) show as "Message deleted", like a message they deleted.
+      await tx.message.updateMany({ where: { senderId: userId, deletedAt: null }, data: { deletedAt: new Date() } });
       restricted = await restrictMedia(tx, { OR: [{ post: { userId } }, { comment: { userId } }] }, "ADMINS");
     }
 

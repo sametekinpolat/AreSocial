@@ -1,5 +1,6 @@
 import { originRow, recordOrigin } from "@/lib/services/content-origin";
 import { prisma } from "@/lib/prisma";
+import { signalUnread } from "@/lib/realtime/bus";
 import { NotificationType, Prisma } from "@/generated/prisma/client";
 import { CommentBodySchema } from "@aresocial/shared/validations/post";
 import type { RichTextDoc } from "@aresocial/shared/rich-text/schema";
@@ -392,6 +393,7 @@ export async function createComment(
       }
       return created;
     });
+    if (notifyUserId) await signalUnread([notifyUserId]);
 
     return ok("Comment posted.", {
       commentId: comment.id,

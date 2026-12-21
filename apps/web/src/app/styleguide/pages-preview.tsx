@@ -203,6 +203,7 @@ export function NotificationsPreview() {
     siteWide: false,
     badgeName: null,
     note: null,
+    conversationId: null,
     href: null,
     ...extra,
     actorUsername: extra.actorUsername ?? extra.actorHandle ?? null,

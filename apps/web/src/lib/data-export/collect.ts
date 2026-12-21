@@ -271,15 +271,25 @@ export async function collectUserData(userId: string): Promise<CollectedExport |
         event: { select: { id: true, createdAt: true, startTime: true, endTime: true, community } },
       },
     }),
-    prisma.directMessage.findMany({
+    // Direct messages (#59): everything you sent, including what you deleted.
+    prisma.message.findMany({
       where: { senderId: userId },
-      orderBy: { sentAt: "asc" },
-      select: { content: true, sentAt: true, isRead: true, deletedBySender: true, receiver: { select: { username: true } } },
+      orderBy: { createdAt: "asc" },
+      select: {
+        body: true,
+        createdAt: true,
+        deletedAt: true,
+        removedAt: true,
+        conversation: {
+          select: { participants: { where: { userId: { not: userId } }, select: { user: { select: { username: true } } } } },
+        },
+      },
     }),
-    prisma.directMessage.findMany({
-      where: { receiverId: userId },
-      orderBy: { sentAt: "asc" },
-      select: { content: true, sentAt: true, isRead: true, deletedByReceiver: true, sender: { select: { username: true } } },
+    // What others sent you, without what they deleted or a moderator removed.
+    prisma.message.findMany({
+      where: { senderId: { not: userId }, conversation: { participants: { some: { userId } } } },
+      orderBy: { createdAt: "asc" },
+      select: { body: true, createdAt: true, deletedAt: true, removedAt: true, sender: { select: { username: true } } },
     }),
     prisma.media.findMany({
       where: { userId, status: "READY" },
@@ -482,18 +492,16 @@ export async function collectUserData(userId: string): Promise<CollectedExport |
     })),
     "messages.json": {
       sent: messagesSent.map((m) => ({
-        to: m.receiver.username,
-        text: m.content,
-        sentAt: m.sentAt,
-        read: m.isRead,
-        deletedByYou: m.deletedBySender,
+        to: m.conversation.participants[0]?.user.username ?? null,
+        text: m.body,
+        sentAt: m.createdAt,
+        deletedAt: m.deletedAt,
+        removedByModeratorAt: m.removedAt,
       })),
       received: messagesReceived.map((m) => ({
         from: m.sender.username,
-        text: m.content,
-        sentAt: m.sentAt,
-        read: m.isRead,
-        deletedByYou: m.deletedByReceiver,
+        text: m.deletedAt || m.removedAt ? null : m.body,
+        sentAt: m.createdAt,
       })),
     },
     "media.json": media.map((m) => ({

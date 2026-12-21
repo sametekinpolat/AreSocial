@@ -41,6 +41,7 @@ import { isScannerEnabled } from "@/lib/media/clamav";
 import { prisma } from "@/lib/prisma";
 import { updateGeoipDatabases } from "@/lib/geoip-update";
 import { expireActivityRecords } from "@/lib/services/legal-records";
+import { eraseExpiredMessages } from "@/lib/services/messages";
 
 // Fail fast on a missing setting instead of failing every job.
 getMediaConfig();
@@ -90,6 +91,8 @@ const worker = new Worker(
         return updateGeoipDatabases();
       case "legal-records-expire":
         return expireActivityRecords();
+      case "messages-expire":
+        return eraseExpiredMessages();
       case "event-notify":
         return notifyEventMembers((job.data as EventNotifyJob).eventId);
       case "push-send":
@@ -140,6 +143,9 @@ await mediaQueue().upsertJobScheduler("notifications-prune", { every: 24 * HOUR 
 await mediaQueue().upsertJobScheduler("account-deletion", { every: 24 * HOUR }, { name: "account-deletion" });
 // Deletes activity records past LEGAL_RECORD_RETENTION_DAYS, unless on legal hold (#267).
 await mediaQueue().upsertJobScheduler("legal-records-expire", { every: 24 * HOUR }, { name: "legal-records-expire" });
+// Erases the text of direct messages deleted or removed longer ago than
+// MEDIA_EVIDENCE_RETENTION_DAYS, unless on legal hold or still reported (#59).
+await mediaQueue().upsertJobScheduler("messages-expire", { every: 24 * HOUR }, { name: "messages-expire" });
 // Push notifications (#273): what's new since each phone's last push.
 // Off unless PUSH_NOTIFICATIONS=expo: no push provider is chosen yet.
 if (pushProvider() === "expo") {
