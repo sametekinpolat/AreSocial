@@ -429,24 +429,50 @@ Double-click `scripts\build-apk.bat` (or run `pnpm apk:build`). It:
 2. refuses unless the upload key is set up;
 3. runs `expo prebuild --clean` and a release build against the API in
    `apps/mobile/.env.staging`;
-4. writes `apps\mobile\dist\aresocial-<version>-<build>.apk` and opens the
+4. writes `apps\mobile\dist\release\aresocial-<version>-<build>.apk` and opens the
    folder.
 
 `build-apk.bat --skip-git-checks` builds whatever is checked out, named
 `…-dev.apk`, for your own phone only.
 
+### Dev app
+
+For testing a branch with Expo's dev server (scan its QR code), build the
+dev app instead: double-click `scripts\build-dev-apk.bat` (or run
+`pnpm apk:build-dev`). It:
+
+1. builds the branch you're on as it is, uncommitted changes included;
+2. runs `expo prebuild --clean` and a debug build, signed with the debug
+   key (no upload key needed);
+3. writes `apps\mobile\dist\dev\aresocial-dev-<branch>-<commit>.apk` and opens
+   the folder. `build-dev-apk.bat --install` installs it on the USB phone
+   instead.
+
+The dev app is **AreSocial Dev** (`com.aresocial.app.dev`, scheme
+`aresocial-dev://`): it installs next to the staging app. It holds no app
+code of its own; start the dev server (`scripts\dev.bat --no-update`) and
+open it from there. Rebuild it only when native code changes (a new or
+updated native package, `app.json` or `app.config.js`).
+
+Pushes: Firebase only delivers to apps registered in its project. Add an
+Android app `com.aresocial.app.dev` to the Firebase project once and
+download `google-services.json` again (it then lists both apps). Until
+then the dev app builds without pushes and says they aren't available.
+
 ### Install on your own phone
 
 Plug the phone in over USB and double-click `scripts\install-apk.bat`
 (or run `pnpm apk:install`). It installs the newest APK from
-`apps\mobile\dist` and keeps the app's data (you stay signed in).
+`apps\mobile\dist\release` and keeps the app's data (you stay signed in).
 
 - Once per phone: Settings → About phone → tap **Build number** 7 times,
   then Developer options → **USB debugging**, and tap **Allow** when the
   phone asks about this computer.
 - `install-apk.bat --replace`: uninstall first. Needed once if the phone has
-  a build signed with another key, such as a dev build from
-  `expo run:android`; it signs you out of the app.
+  a build signed with another key; it signs you out of the app.
+- `install-apk.bat --dev`: install the newest dev app from
+  `apps\mobile\dist\dev` instead. It installs as AreSocial Dev, next to the
+  staging app.
 - `install-apk.bat --file <path>`: install a specific APK.
 
 ### Open links in the app (#272)
@@ -468,8 +494,8 @@ it's installed. Android checks that the site allows it:
    `adb shell pm get-app-links com.aresocial.app` (the host should say
    `verified`).
 
-A dev build signed with another key won't verify; `aresocial://` links
-still work for testing. iOS: set `IOS_APP_IDS` once there is an iOS build.
+The dev app doesn't claim the site's links; its `aresocial-dev://` links
+work for testing. iOS: set `IOS_APP_IDS` once there is an iOS build.
 
 ### Share
 

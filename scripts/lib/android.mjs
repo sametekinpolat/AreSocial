@@ -3,7 +3,7 @@
  * where the SDK is, how to run adb, and which phones are connected.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
@@ -51,4 +51,34 @@ export function listDevices() {
       model: info.find((i) => i.startsWith("model:"))?.slice(6) ?? serial,
     }));
   return { devices };
+}
+
+/**
+ * Native libraries build under pnpm's long node_modules paths, and the
+ * Android SDK's default CMake (3.22) ships a Ninja that loops on paths that
+ * long on Windows ("build.ninja still dirty"). Points the native project at
+ * the newest CMake installed through the SDK Manager (3.30 or newer handles
+ * them). Returns an error message, or null.
+ * @param {string} androidDir apps/mobile/android, after `expo prebuild`
+ */
+export function useNewestCmake(androidDir) {
+  const sdkDir = androidSdkDir();
+  const cmakeVersions = existsSync(path.join(sdkDir, "cmake"))
+    ? readdirSync(path.join(sdkDir, "cmake"))
+        .filter((v) => /^\d+\.\d+\.\d+$/.test(v))
+        .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
+    : [];
+  const newestCmake = cmakeVersions.at(-1);
+  if (process.platform === "win32" && (!newestCmake || newestCmake.localeCompare("3.30", undefined, { numeric: true }) < 0)) {
+    return 'Install CMake 3.30 or newer: Android Studio → SDK Manager → SDK Tools → CMake (tick "Show Package Details").';
+  }
+  if (newestCmake) {
+    const cmakeDir = path.join(sdkDir, "cmake", newestCmake).replaceAll("\\", "/");
+    const props = path.join(androidDir, "local.properties");
+    const known = existsSync(props) ? readFileSync(props, "utf8") : "";
+    const sdkLine = /^sdk\.dir=/m.test(known) ? "" : `sdk.dir=${sdkDir.replaceAll("\\", "/")}\n`;
+    appendFileSync(props, `\n${sdkLine}cmake.dir=${cmakeDir}\n`);
+    console.log(`Using CMake ${newestCmake}`);
+  }
+  return null;
 }

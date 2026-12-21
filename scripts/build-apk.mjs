@@ -1,19 +1,22 @@
 /**
  * Builds a signed staging APK on this machine (#249): `build-apk.bat`,
  * `pnpm apk:build`, or `node scripts/build-apk.mjs` from the repository root.
- * Writes apps/mobile/dist/aresocial-<version>-<build>.apk.
+ * Writes apps/mobile/dist/release/aresocial-<version>-<build>.apk.
  *
  * It refuses to build from anything but a clean, up-to-date main, so the
  * build number on the phone matches the one the staging server shows.
  * Pass --skip-git-checks to build the current checkout anyway (the APK is
  * then named ...-dev.apk and is for your own phone only).
+ *
+ * For testing a branch with Expo's dev server, build the dev app instead:
+ * scripts/build-dev-apk.mjs.
  */
 import { execFileSync, spawnSync } from "node:child_process";
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { androidSdkDir } from "./lib/android.mjs";
+import { useNewestCmake } from "./lib/android.mjs";
 import { readEnvFile } from "./lib/env.mjs";
 
 const repoDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -68,7 +71,8 @@ if (!signingConfigured()) {
 // doesn't leak into the APK.
 const stagingEnv = readEnvFile(path.join(mobileDir, ".env.staging"));
 if (!stagingEnv.EXPO_PUBLIC_API_URL) fail("EXPO_PUBLIC_API_URL is missing from apps/mobile/.env.staging.");
-const env = { ...process.env, ...stagingEnv, NODE_ENV: "production" };
+// APP_VARIANT=release: the AreSocial app itself (app.config.js), not the dev app.
+const env = { ...process.env, ...stagingEnv, NODE_ENV: "production", APP_VARIANT: "release" };
 
 const version = JSON.parse(readFileSync(path.join(repoDir, "package.json"), "utf8")).version;
 const build = git("rev-list", "--count", "HEAD");
@@ -83,28 +87,8 @@ run("pnpm", ["install", "--frozen-lockfile"], repoDir);
 // 5. A fresh native project (with our signing plugin), then the release build.
 // --no-daemon: a running Gradle daemon could keep an older environment.
 run("npx", ["expo", "prebuild", "--platform", "android", "--clean", "--no-install"], mobileDir, env);
-// Native libraries build under pnpm's long node_modules paths, and the
-// Android SDK's default CMake (3.22) ships a Ninja that loops on paths that
-// long on Windows ("build.ninja still dirty"). Use the newest CMake
-// installed through the SDK Manager instead (3.30 or newer handles them).
-const sdkDir = androidSdkDir();
-const cmakeVersions = existsSync(path.join(sdkDir, "cmake"))
-  ? readdirSync(path.join(sdkDir, "cmake"))
-      .filter((v) => /^\d+\.\d+\.\d+$/.test(v))
-      .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
-  : [];
-const newestCmake = cmakeVersions.at(-1);
-if (windows && (!newestCmake || newestCmake.localeCompare("3.30", undefined, { numeric: true }) < 0)) {
-  fail("Install CMake 3.30 or newer: Android Studio → SDK Manager → SDK Tools → CMake (tick \"Show Package Details\").");
-}
-if (newestCmake) {
-  const cmakeDir = path.join(sdkDir, "cmake", newestCmake).replaceAll("\\", "/");
-  const props = path.join(mobileDir, "android", "local.properties");
-  const known = existsSync(props) ? readFileSync(props, "utf8") : "";
-  const sdkLine = /^sdk\.dir=/m.test(known) ? "" : `sdk.dir=${sdkDir.replaceAll("\\", "/")}\n`;
-  appendFileSync(props, `\n${sdkLine}cmake.dir=${cmakeDir}\n`);
-  console.log(`Using CMake ${newestCmake}`);
-}
+const cmakeError = useNewestCmake(path.join(mobileDir, "android"));
+if (cmakeError) fail(cmakeError);
 
 // By full path: the Windows shell Node starts doesn't look in the current folder.
 const androidDir = path.join(mobileDir, "android");
@@ -114,7 +98,7 @@ run(windows ? `"${gradlew}"` : gradlew, ["assembleRelease", "--no-daemon"], andr
 // 5. Copy it out under a name that says what it is.
 const apk = path.join(mobileDir, "android/app/build/outputs/apk/release/app-release.apk");
 if (!existsSync(apk)) fail(`The build finished, but ${apk} is missing.`);
-const distDir = path.join(mobileDir, "dist");
+const distDir = path.join(mobileDir, "dist", "release");
 mkdirSync(distDir, { recursive: true });
 const target = path.join(distDir, `aresocial-${version}-${build}${suffix}.apk`);
 copyFileSync(apk, target);

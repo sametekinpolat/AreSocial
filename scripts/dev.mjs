@@ -32,7 +32,8 @@ import { readEnvFile } from "./lib/env.mjs";
 const BRANCH = "development";
 const WEB_PORT = 3000;
 const METRO_PORT = 8081;
-const PACKAGE = "com.aresocial.app";
+// The dev app (app.config.js): it installs next to the staging app.
+const PACKAGE = "com.aresocial.app.dev";
 
 const repoDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const webEnvFile = path.join(repoDir, "apps", "web", ".env");
@@ -216,8 +217,8 @@ if (buildClient) {
   run(
     "pnpm",
     ["--filter", "@aresocial/mobile", "exec", "expo", "run:android", "--no-bundler"],
-    "The dev client didn't install. If adb says the signatures don't match, the phone has a staging APK:\n" +
-      `  remove it with "adb uninstall ${PACKAGE}" (signs you out of the app), then run this again.`
+    "The dev client didn't install. If adb says the signatures don't match, the phone has a dev app built on another computer:\n" +
+      `  remove it with "adb uninstall ${PACKAGE}" (signs you out of the dev app), then run this again.`
   );
 }
 

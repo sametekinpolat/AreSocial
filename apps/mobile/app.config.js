@@ -27,6 +27,17 @@ const build = Number(git("rev-list --count HEAD", "1"));
 const commit = git("rev-parse --short=7 HEAD", "local");
 
 /**
+ * Two apps. The staging APK (`scripts/build-apk.mjs` sets APP_VARIANT=release)
+ * is AreSocial, com.aresocial.app. Everything else (the dev client from
+ * `scripts/build-dev-apk.mjs`, `expo run:android`, Expo's dev server) is
+ * "AreSocial Dev", com.aresocial.app.dev, with its own aresocial-dev://
+ * scheme, so both install side by side and the dev server's QR code opens
+ * the dev app. Only the staging app claims the website's links.
+ */
+const release = process.env.APP_VARIANT === "release";
+const PACKAGE = release ? "com.aresocial.app" : "com.aresocial.app.dev";
+
+/**
  * App Links (#272): the site's https links open in the app. The host is the
  * API's (the web app serves both), so only builds with an https
  * EXPO_PUBLIC_API_URL claim it; local builds keep the aresocial:// scheme.
@@ -63,16 +74,38 @@ function androidIntentFilters(host) {
  * GOOGLE_SERVICES_FILE at the project's google-services.json (#32).
  */
 const easProjectId = process.env.EXPO_PUBLIC_EAS_PROJECT_ID || undefined;
-const googleServicesFile = process.env.GOOGLE_SERVICES_FILE || undefined;
+const googleServicesFile = firebaseFileFor(PACKAGE);
+
+/**
+ * GOOGLE_SERVICES_FILE, when it has an Android app for this package: the
+ * build fails on one without. Add com.aresocial.app.dev as an Android app in
+ * the Firebase project and download the file again to get pushes in the dev
+ * app; until then it builds without them.
+ * @param {string} pkg
+ */
+function firebaseFileFor(pkg) {
+  const file = process.env.GOOGLE_SERVICES_FILE;
+  if (!file) return undefined;
+  try {
+    const clients = JSON.parse(readFileSync(path.resolve(__dirname, file), "utf8")).client ?? [];
+    const has = clients.some((/** @type {any} */ c) => c?.client_info?.android_client_info?.package_name === pkg);
+    if (!has) console.warn(`GOOGLE_SERVICES_FILE has no Android app for ${pkg}: building without pushes.`);
+    return has ? file : undefined;
+  } catch {
+    return file;
+  }
+}
 
 /** @param {import("expo/config").ConfigContext} context @returns {import("expo/config").ExpoConfig} */
 module.exports = ({ config }) => {
-  const host = appLinkHost();
+  const host = release ? appLinkHost() : null;
   return {
     .../** @type {import("expo/config").ExpoConfig} */ (config),
+    ...(!release && { name: "AreSocial Dev", scheme: "aresocial-dev" }),
     version,
     android: {
       ...config.android,
+      package: PACKAGE,
       versionCode: build,
       ...(host && { intentFilters: androidIntentFilters(host) }),
       ...(googleServicesFile && { googleServicesFile }),
