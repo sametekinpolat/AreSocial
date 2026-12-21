@@ -9,8 +9,10 @@
  *
  *   --file <apk>   install that APK instead of the newest
  *   --replace      uninstall first. Needed once when the phone has a build
- *                  signed with another key (e.g. a dev build from
- *                  `expo run:android`); signs you out of the app.
+ *                  signed with another key; signs you out of the app.
+ *
+ * Dev app APKs (aresocial-dev-…, from build-dev-apk) install as
+ * "AreSocial Dev", next to the staging app.
  */
 import { existsSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
@@ -18,7 +20,6 @@ import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { adb as runAdb, listDevices } from "./lib/android.mjs";
 
-const PACKAGE = "com.aresocial.app";
 const mobileDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../apps/mobile");
 const args = process.argv.slice(2);
 const replace = args.includes("--replace");
@@ -49,6 +50,10 @@ if (!apk) {
   if (!apk) fail("No APK in apps/mobile/dist yet. Build one first with build-apk.bat.");
 }
 if (!existsSync(apk)) fail(`No such file: ${apk}`);
+// The dev app (build-dev-apk.mjs) is a separate app next to the staging one.
+const dev = path.basename(apk).startsWith("aresocial-dev-");
+const PACKAGE = dev ? "com.aresocial.app.dev" : "com.aresocial.app";
+const APP = dev ? "AreSocial Dev" : "AreSocial";
 
 // 2. Which phone: exactly one, authorised.
 const { devices, error } = listDevices();
@@ -82,7 +87,7 @@ const install = adb("-s", serial, "install", "-r", apk);
 if (!install.ok) {
   if (/INSTALL_FAILED_UPDATE_INCOMPATIBLE|signatures do not match/i.test(install.out)) {
     fail(
-      "The phone has AreSocial signed with a different key (often a dev build from expo run:android).\n" +
+      `The phone has ${APP} signed with a different key.\n` +
         "  Run install-apk.bat --replace to remove it first. That signs you out of the app on that phone."
     );
   }
@@ -91,4 +96,4 @@ if (!install.ok) {
   }
   fail(`adb couldn't install it:\n${install.out}`);
 }
-console.log(`\n✔ Installed on ${model}. Open AreSocial on the phone.\n`);
+console.log(`\n✔ Installed on ${model}. Open ${APP} on the phone.\n`);

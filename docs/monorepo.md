@@ -46,7 +46,9 @@ The web app's environment file is `apps/web/.env` (see `apps/web/.env.example`).
 Options:
 
 - `--no-update`: don't switch or pull: run the checkout as it is, on any branch. Dependencies and migrations are still brought up to date.
-- `--build-client`: first build the dev client and install it on the USB phone (`expo run:android`). Needed once, and again after a native package is added or updated. If Android refuses because the signatures differ, the phone has a staging APK: `adb uninstall com.aresocial.app` (signs you out of the app), then run it again.
+- `--build-client`: first build the dev client and install it on the USB phone (`expo run:android`). Needed once, and again after a native package is added or updated. To build it as an APK file instead (to keep, or to install on a phone that isn't plugged in), use `scripts\build-dev-apk.bat`; see [Android builds](deployment.md#dev-app).
+
+The dev client is a separate app, **AreSocial Dev** (`com.aresocial.app.dev`, scheme `aresocial-dev://`), so it installs next to the staging AreSocial app and neither replaces the other. Website links keep opening the staging app. A dev client from before this split was installed as `com.aresocial.app`; uninstall that once (`adb uninstall com.aresocial.app`, which signs you out of it) and install the staging APK again.
 
 If something goes wrong:
 
