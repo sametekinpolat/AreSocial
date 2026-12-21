@@ -3,6 +3,8 @@
 import { useMemo, useState } from "react";
 import { Bell, CalendarDays, Images, Users, Heart, MessageCircle, PenLine, Plus, Search, Settings, Shield, Sparkles } from "lucide-react";
 import { ModPreview } from "./mod-preview";
+import { MessagesPreview } from "./messages-preview";
+import { RealtimeProvider } from "@/components/realtime-provider";
 import { EditorPreview, useDemoVideoUrl } from "./editor-preview";
 import { Section } from "./section";
 import { SettingsPreview } from "./settings-preview";
@@ -38,7 +40,7 @@ const PALETTE = [
 ] as const;
 
 export function StyleguideClient({ posts: mockPosts }: { posts: Posts }) {
-  const [tab, setTab] = useState<"editor" | "feed" | "kit" | "community" | "mod" | "communities" | "profile" | "settings" | "post" | "notifications" | "feedback">("kit");
+  const [tab, setTab] = useState<"editor" | "feed" | "kit" | "community" | "mod" | "communities" | "profile" | "settings" | "post" | "notifications" | "messages" | "feedback">("kit");
   const [vote, setVote] = useState<VoteValue | null>(null);
   const [community, setCommunity] = useState<string>(COMMUNITY_SWATCHES[2]);
 
@@ -63,9 +65,9 @@ export function StyleguideClient({ posts: mockPosts }: { posts: Posts }) {
   );
 
   return (
+    <RealtimeProvider initial={{ messages: 2, notifications: 3 }} enabled={false}>
     <AppShell
       userCommunities={[{ name: "runners" }, { name: "webdev" }, { name: "foodies" }, { name: "photography" }]}
-      unreadNotifications={3}
     >
       <div className="mx-auto max-w-[1080px] px-3 pt-4 sm:px-6 md:pt-8">
         <SegmentedControl
@@ -83,6 +85,7 @@ export function StyleguideClient({ posts: mockPosts }: { posts: Posts }) {
             { value: "settings", label: "Settings", icon: Settings },
             { value: "post", label: "Post page", icon: MessageCircle },
             { value: "notifications", label: "Notifications", icon: Bell },
+            { value: "messages", label: "Messages", icon: MessageCircle },
             { value: "feedback", label: "Feedback", icon: Sparkles },
           ]}
         />
@@ -94,6 +97,8 @@ export function StyleguideClient({ posts: mockPosts }: { posts: Posts }) {
         <FeedbackPreview />
       ) : tab === "notifications" ? (
         <NotificationsPreview />
+      ) : tab === "messages" ? (
+        <MessagesPreview />
       ) : tab === "post" ? (
         <PostPreview post={posts[0]} />
       ) : tab === "communities" ? (
@@ -324,5 +329,6 @@ export function StyleguideClient({ posts: mockPosts }: { posts: Posts }) {
         </div>
       )}
     </AppShell>
+    </RealtimeProvider>
   );
 }

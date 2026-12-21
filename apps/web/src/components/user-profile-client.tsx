@@ -33,6 +33,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { ReportSheet } from "@/components/reports/report-sheet";
+import { MessageButton } from "@/components/messages/message-button";
+import type { MessageEligibility } from "@aresocial/shared/api";
 import { Chip } from "@/components/ui/chip";
 import { Cover } from "@/components/ui/cover";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -89,6 +91,8 @@ type UserProfileClientProps = {
   badges: BadgeDisplay[];
   /** Global moderators: assign and revoke. */
   badgeAdmin?: BadgeAdmin | null;
+  /** Signed in and someone else's profile: whether you can message them (#340). */
+  messaging?: MessageEligibility | null;
 };
 
 type Tab = "posts" | "comments" | "communities" | "about";
@@ -187,6 +191,7 @@ export function UserProfileClient({
   moderates,
   badges,
   badgeAdmin = null,
+  messaging = null,
 }: UserProfileClientProps) {
   const { status } = useSession();
   const isLoggedIn = status === "authenticated";
@@ -241,6 +246,9 @@ export function UserProfileClient({
                     </Link>
                   </Button>
                 </>
+              )}
+              {isLoggedIn && !isOwnProfile && messaging && !viewerHasBlocked && (
+                <MessageButton userId={user.id} eligibility={messaging} />
               )}
               {isLoggedIn && !isOwnProfile && (
                 <BlockButton userId={user.id} handle={user.username} blocked={viewerHasBlocked} />

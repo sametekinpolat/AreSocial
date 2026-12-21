@@ -64,7 +64,7 @@ export function pairKey(a: string, b: string): string {
 
 /* ── Shapes ──────────────────────────────────────────────────────────────── */
 
-const personSelect = {
+export const personSelect = {
   id: true,
   username: true,
   name: true,
