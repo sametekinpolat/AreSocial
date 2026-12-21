@@ -196,8 +196,10 @@ describe("Message button on profiles", () => {
     const reason = "u/ece only takes messages from people in their communities.";
     jest.mocked(api.messages.canMessage).mockResolvedValue({ allowed: false, reason, conversationId: null });
     await wrap(<MessageButton userId="u-ece" username="ece" />);
-    await waitFor(() => expect(screen.getByRole("button", { name: "Message" })).toBeDisabled());
-    await fireEvent.press(screen.getByRole("button", { name: "Message" }));
+    // Disabled while loading too: wait for the answer, which gives the button its reason.
+    const button = await screen.findByHintText(reason);
+    expect(button).toBeDisabled();
+    await fireEvent.press(button);
     expect(await screen.findByText(reason)).toBeTruthy();
     expect(router.push).not.toHaveBeenCalled();
   });
