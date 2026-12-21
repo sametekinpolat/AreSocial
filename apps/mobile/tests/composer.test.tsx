@@ -10,6 +10,8 @@ import { api } from "@/lib/api";
 import { pickPhotos, uploader } from "@/lib/uploads";
 import { TestProviders, testQueryClient } from "./providers";
 import { makePost } from "./fixtures";
+import type { AppConfig } from "@aresocial/shared/university";
+import { DEFAULT_UPLOAD_SWITCHES } from "@aresocial/shared/upload-switches";
 
 const mockParams: { community?: string } = {};
 const mockDispatch = jest.fn();
@@ -23,6 +25,7 @@ jest.mock("expo-router", () => ({
 }));
 jest.mock("@/lib/api", () => ({
   api: {
+    config: jest.fn(),
     me: { communities: jest.fn() },
     posts: { create: jest.fn() },
     linkPreviews: { request: jest.fn(), get: jest.fn() },
@@ -33,6 +36,12 @@ const mockSession = { status: "signed-in", user: { username: "ada", image: null 
 jest.mock("@/providers/session", () => ({ useSession: () => mockSession }));
 
 const communities = jest.mocked(api.me.communities);
+const config = jest.mocked(api.config);
+const appConfig = (uploads: Partial<AppConfig["uploads"]> = {}): AppConfig => ({
+  universityEmailDomains: ["istanbularel.edu.tr"],
+  staffEmailDomains: [],
+  uploads: { ...DEFAULT_UPLOAD_SWITCHES, ...uploads },
+});
 const create = jest.mocked(api.posts.create);
 const upload = jest.mocked(uploader.upload);
 const pick = jest.mocked(pickPhotos);
@@ -61,6 +70,7 @@ beforeEach(() => {
     { id: "c-art", name: "art" },
   ]);
   create.mockResolvedValue(makePost({ id: "new", communityName: "study" }));
+  config.mockResolvedValue(appConfig());
 });
 
 describe("composer", () => {
@@ -150,6 +160,23 @@ describe("composer", () => {
     await waitFor(() =>
       expect(create).toHaveBeenCalledWith(expect.objectContaining({ media: { kind: "photos", uploadIds: ["m-1"], captions: [""] } }))
     );
+  });
+
+  it("follows the upload switches from the server (#331)", async () => {
+    config.mockResolvedValue(appConfig({ photos: { state: "maintenance", message: "Back by 18:00." } }));
+    await renderComposer();
+    expect(await screen.findByText("Photo uploads are paused for maintenance. Back by 18:00.")).toBeTruthy();
+    expect(button("Photo (Paused)").props.accessibilityState).toMatchObject({ disabled: true });
+    // Video is off by default: just "Soon", no notice.
+    expect(button("Video (Soon)").props.accessibilityState).toMatchObject({ disabled: true });
+    expect(screen.queryByText(/Video posts are coming soon/)).toBeNull();
+  });
+
+  it("opens video once it's switched on, and asks the server each time it opens", async () => {
+    config.mockResolvedValue(appConfig({ video: { state: "on", message: null } }));
+    await renderComposer();
+    await waitFor(() => expect(button("Video").props.accessibilityState).toMatchObject({ disabled: false }));
+    expect(config).toHaveBeenCalled();
   });
 
   it("asks before throwing a draft away", async () => {

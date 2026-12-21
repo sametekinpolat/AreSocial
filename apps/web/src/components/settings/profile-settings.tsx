@@ -19,6 +19,8 @@ import { ReadOnlyRow } from "@/components/settings/read-only-row";
 import { updateProfileAction } from "@/actions/settings";
 import { applyProfileImagesAction } from "@/actions/media";
 import { UploadError, uploadMedia, type UploadState } from "@/lib/media/upload-client";
+import { uploadNotice } from "@aresocial/shared/upload-switches";
+import { refreshUploadSwitches, useUploadSwitches } from "@/hooks/use-upload-switches";
 import { checkMediaFile, describeTypes, formatMb } from "@aresocial/shared/validations/media";
 import type { AccountSettings } from "@/lib/services/settings";
 import { SETTINGS_LIMITS } from "@aresocial/shared/validations/settings";
@@ -85,6 +87,9 @@ function ImagesCard({ username, image, banner }: { username: string; image: stri
   const bannerInput = React.useRef<HTMLInputElement>(null);
   const dirty = avatar !== null || bannerPick !== null;
   const busy = step !== "idle";
+  // Avatars and banners follow the photo upload switch (#331).
+  const paused = uploadNotice(useUploadSwitches({ refreshOnMount: true }), "photos");
+  const locked = busy || paused !== null;
 
   function pick(purpose: "AVATAR" | "BANNER", set: (file: File | null) => void) {
     return (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -129,6 +134,7 @@ function ImagesCard({ username, image, banner }: { username: string; image: stri
       router.refresh();
     } catch (e) {
       setError(e instanceof UploadError ? e.message : "Images could not be saved. Please try again.");
+      void refreshUploadSwitches(); // the refusal may mean photo uploads were just paused
     } finally {
       setStep("idle");
     }
@@ -150,7 +156,7 @@ function ImagesCard({ username, image, banner }: { username: string; image: stri
               size="xs"
               className="absolute right-2 top-2 bg-surface/90 backdrop-blur"
               onClick={() => bannerInput.current?.click()}
-              disabled={busy}
+              disabled={locked}
             >
               <ImagePlus /> Change banner
             </Button>
@@ -167,7 +173,7 @@ function ImagesCard({ username, image, banner }: { username: string; image: stri
                 type="button"
                 onClick={() => avatarInput.current?.click()}
                 aria-label="Change avatar"
-                disabled={busy}
+                disabled={locked}
                 className="absolute -bottom-1 -right-1 flex size-8 items-center justify-center rounded-full border border-line bg-surface text-fg shadow-card transition-colors hover:bg-surface-2 disabled:opacity-50"
               >
                 <Camera className="size-4" />
@@ -182,6 +188,7 @@ function ImagesCard({ username, image, banner }: { username: string; image: stri
       <input ref={bannerInput} type="file" accept={ACCEPT} className="sr-only" tabIndex={-1} onChange={pick("BANNER", setBanner)} />
 
       <div className="mt-3 space-y-3">
+        {paused && <InlineAlert>{paused}</InlineAlert>}
         {error && <InlineAlert tone="danger">{error}</InlineAlert>}
         <div className="flex flex-wrap justify-end gap-2">
           {dirty && (
@@ -199,7 +206,7 @@ function ImagesCard({ username, image, banner }: { username: string; image: stri
               Discard
             </Button>
           )}
-          <Button type="button" size="sm" disabled={!dirty || busy} onClick={save}>
+          <Button type="button" size="sm" disabled={!dirty || locked} onClick={save}>
             {busy ? <Loader2 className="animate-spin" /> : null}
             {STEP_LABEL[step]}
           </Button>

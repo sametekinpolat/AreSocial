@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { auth } from "@/auth";
 import Link from "next/link";
-import { Archive, Award, ChevronRight, Flag, Shield } from "lucide-react";
+import { Archive, Award, ChevronRight, Flag, Shield, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -33,7 +33,7 @@ export default async function GlobalModerationPage() {
 
   return (
     <div className="mx-auto w-full max-w-3xl px-4 py-5 sm:py-8">
-      <header className="mb-5 flex items-center gap-3">
+      <header className="mb-5 flex flex-wrap items-center gap-3">
         <span className="flex size-14 shrink-0 items-center justify-center rounded-[1.2rem] bg-spectrum text-white shadow-float">
           <Shield className="size-7" />
         </span>
@@ -44,7 +44,8 @@ export default async function GlobalModerationPage() {
             {withReports !== 1 ? "ies" : "y"} with open reports
           </p>
         </div>
-        <div className="ml-auto flex shrink-0 gap-2">
+        {/* Below the title on narrow screens, beside it from sm up. */}
+        <div className="flex shrink-0 gap-2 sm:ml-auto">
           <Button asChild variant="outline" size="sm">
             <Link href="/moderation/badges">
               <Award /> Badges
@@ -53,6 +54,11 @@ export default async function GlobalModerationPage() {
           <Button asChild variant="outline" size="sm">
             <Link href="/moderation/evidence">
               <Archive /> Evidence
+            </Link>
+          </Button>
+          <Button asChild variant="outline" size="sm">
+            <Link href="/moderation/uploads">
+              <Upload /> Uploads
             </Link>
           </Button>
         </div>

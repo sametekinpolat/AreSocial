@@ -117,9 +117,11 @@ describe("post drafts", () => {
     expect(draftProblem(draft({ title: "x" }))).toMatch(/title/);
     expect(draftProblem(draft({ bodyLength: POST_LIMITS.bodyMax + 1 }))).toMatch(/too long/);
     expect(draftProblem(draft({ media: { kind: "link", url: "javascript:x" } }))).toMatch(/valid link/);
-    const photos = draft({ media: { kind: "photos", photos: [{ id: "1", name: "a", file: null, previewUrl: "/a" }] } });
-    expect(draftProblem(photos, { uploads: false })).toMatch(/coming soon/);
-    expect(draftProblem(photos, { uploads: true })).toBeNull();
+    const picked = draft({ media: { kind: "photos", photos: [{ id: "1", name: "a", file: new File([], "a.png"), previewUrl: "/a" }] } });
+    expect(draftProblem(picked, { uploads: false })).toMatch(/aren't available/);
+    // Photos already on the post (editing) need no upload, so a closed switch doesn't block them.
+    const existing = draft({ media: { kind: "photos", photos: [{ id: "1", name: "a", file: null, previewUrl: "/a" }] } });
+    expect(draftProblem(existing, { uploads: false })).toBeNull();
     expect(draftProblem(draft({}))).toBeNull();
     expect(draftProblem(draft({ bodyLength: 12, content: null }))).toBe(BODY_LOST_MESSAGE);
   });

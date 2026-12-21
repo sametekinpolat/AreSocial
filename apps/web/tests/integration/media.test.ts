@@ -34,6 +34,7 @@ import { deleteObjects } from "@/lib/media/storage";
 import { processMedia } from "@/lib/media/processor";
 import { MAX_IN_FLIGHT_UPLOADS } from "@/lib/media/config";
 import { listNotifications } from "@/lib/services/notifications";
+import { setUploadSwitch } from "@/lib/services/upload-switches";
 import net from "node:net";
 import {
   expectFail,
@@ -155,12 +156,12 @@ describe("createUpload", () => {
     });
   });
 
-  it("refuses unsupported types, oversized files and video for now", async () => {
+  it("refuses unsupported types, oversized files, and video while its switch is off (#331)", async () => {
     const user = await makeUser();
     expectFail(await createUpload(user.id, { purpose: "POST_IMAGE", mimeType: "image/svg+xml", size: 10 }), "INVALID");
     expectFail(await createUpload(user.id, { purpose: "AVATAR", mimeType: "image/gif", size: 10 }), "INVALID");
     expectFail(await createUpload(user.id, { purpose: "POST_IMAGE", mimeType: "image/png", size: 16 * 1024 * 1024 }), "INVALID");
-    expectFail(await createUpload(user.id, { purpose: "POST_VIDEO", mimeType: "video/mp4", size: 10 }), "INVALID");
+    expectFail(await createUpload(user.id, { purpose: "POST_VIDEO", mimeType: "video/mp4", size: 10 }), "UNAVAILABLE");
     expectFail(await createUpload(user.id, { purpose: "EVERYTHING", mimeType: "image/png", size: 10 }), "INVALID");
     expect(await prisma.media.count()).toBe(0);
   });
@@ -169,6 +170,49 @@ describe("createUpload", () => {
     const user = await makeUser();
     for (let i = 0; i < MAX_IN_FLIGHT_UPLOADS; i++) await makeImageUpload(user, { status: "PENDING" });
     expectFail(await createUpload(user.id, { purpose: "POST_IMAGE", mimeType: "image/png", size: 10 }), "CONFLICT");
+  });
+});
+
+describe("upload switches (#331)", () => {
+  async function setSwitch(kind: "photos" | "video", state: "on" | "maintenance" | "off", message?: string) {
+    const mod = await makeUser();
+    await makeGlobalModerator(mod);
+    expectOk(await setUploadSwitch(mod.id, { kind, state, message }));
+  }
+
+  it("refuses new photo, avatar and banner tickets while photos are paused or off, with the notice", async () => {
+    const user = await makeUser();
+    await setSwitch("photos", "maintenance", "Back soon.");
+    for (const purpose of ["POST_IMAGE", "AVATAR", "BANNER"]) {
+      const result = await createUpload(user.id, { purpose, mimeType: "image/jpeg", size: 1234 });
+      expect(result).toEqual({ ok: false, code: "UNAVAILABLE", error: "Photo uploads are paused for maintenance. Back soon." });
+    }
+    await setSwitch("photos", "off");
+    expectFail(await createUpload(user.id, { purpose: "POST_IMAGE", mimeType: "image/jpeg", size: 1234 }), "UNAVAILABLE");
+    expect(await prisma.media.count()).toBe(0);
+
+    await setSwitch("photos", "on");
+    expectOk(await createUpload(user.id, { purpose: "POST_IMAGE", mimeType: "image/jpeg", size: 1234 }));
+  });
+
+  it("hands out video tickets only while video is on, without touching photos", async () => {
+    const user = await makeUser();
+    await setSwitch("video", "on");
+    expectOk(await createUpload(user.id, { purpose: "POST_VIDEO", mimeType: "video/mp4", size: 1234 }));
+    await setSwitch("video", "maintenance");
+    expectFail(await createUpload(user.id, { purpose: "POST_VIDEO", mimeType: "video/mp4", size: 1234 }), "UNAVAILABLE");
+    expectOk(await createUpload(user.id, { purpose: "POST_IMAGE", mimeType: "image/jpeg", size: 1234 }));
+  });
+
+  it("lets an upload that already has a ticket finish after uploads are paused", async () => {
+    const user = await makeUser();
+    const body = await jpeg();
+    const ticket = expectOk(await createUpload(user.id, { purpose: "POST_IMAGE", mimeType: "image/jpeg", size: body.byteLength }));
+    const row = await prisma.media.findUniqueOrThrow({ where: { id: ticket.id } });
+    store.uploads.set(row.sourceKey, body);
+
+    await setSwitch("photos", "maintenance");
+    expect(expectOk(await completeUpload(user.id, ticket.id)).status).toBe("processing");
   });
 });
 

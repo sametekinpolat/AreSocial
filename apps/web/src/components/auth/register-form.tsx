@@ -14,14 +14,14 @@ import { UniversityEmailField, emailBlocked, emailFieldState } from "@/component
 import { registerAction } from "@/actions/auth";
 import { AUTH_LIMITS } from "@aresocial/shared/validations/auth";
 import { PLATFORM_UPDATE_EMAILS_COPY, SIGN_UP_AGREEMENTS, type AgreementCopy } from "@aresocial/shared/legal";
-import type { AppConfig } from "@aresocial/shared/university";
+import type { UniversityConfig } from "@aresocial/shared/university";
 
 /**
  * Sign-up (#274): a university email and a password. Providers never create
  * accounts, so there are no GitHub or Microsoft buttons here; they are linked
  * from Settings after signing up. `config` lists the allowed domains.
  */
-export function RegisterForm({ config }: { config: AppConfig }) {
+export function RegisterForm({ config }: { config: UniversityConfig }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);

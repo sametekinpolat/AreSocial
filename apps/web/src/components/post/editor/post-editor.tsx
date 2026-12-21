@@ -30,7 +30,9 @@ import { postBodyExtensions } from "@/components/rich-text/editor-extensions";
 import { BODY_HEADING_LEVEL, RichTextError, sanitizeRichText, type RichTextDoc } from "@aresocial/shared/rich-text/schema";
 import { toPlainText } from "@aresocial/shared/rich-text/plain-text";
 import { POST_LIMITS } from "@aresocial/shared/validations/post";
-import { MEDIA_LIMITS, PHOTO_UPLOADS_ENABLED, VIDEO_UPLOADS_ENABLED, checkMediaFile, formatMb, type MediaKind } from "@aresocial/shared/validations/media";
+import { MEDIA_LIMITS, checkMediaFile, formatMb, type MediaKind } from "@aresocial/shared/validations/media";
+import { UPLOAD_KINDS, uploadBadge, uploadNotice, uploadsAllowed } from "@aresocial/shared/upload-switches";
+import { refreshUploadSwitches, useUploadSwitches } from "@/hooks/use-upload-switches";
 import { useMediaUploads } from "@/hooks/use-media-uploads";
 import { useAutoHeight } from "@/hooks/use-auto-height";
 import type { UploadState } from "@/lib/media/upload-client";
@@ -73,7 +75,7 @@ export type PostEditorProps = {
   layout?: "inline" | "sheet";
   /** Show the media section of the toolbar (off when editing a post). */
   allowMedia?: boolean;
-  /** Overrides the photo/video upload feature flags (styleguide previews). */
+  /** Overrides the photo/video upload switches (styleguide previews). */
   uploadsEnabled?: boolean;
   autoFocus?: boolean;
   titlePlaceholder?: string;
@@ -212,8 +214,21 @@ export function PostEditor({
 
   /* ── Media ─────────────────────────────────────────────────────────── */
 
-  const photosEnabled = uploadsEnabled ?? PHOTO_UPLOADS_ENABLED;
-  const videoEnabled = uploadsEnabled ?? VIDEO_UPLOADS_ENABLED;
+  // Runtime switches (#331), checked again each time an editor opens.
+  const switches = useUploadSwitches({ refreshOnMount: allowMedia && uploadsEnabled === undefined });
+  const photosEnabled = uploadsEnabled ?? uploadsAllowed(switches, "photos");
+  const videoEnabled = uploadsEnabled ?? uploadsAllowed(switches, "video");
+  const photoBadge = uploadsEnabled ? undefined : uploadBadge(switches, "photos");
+  const videoBadge = uploadsEnabled ? undefined : uploadBadge(switches, "video");
+  // Paused kinds (and photos turned off) get a notice; video that is off just shows "Soon".
+  const uploadNotices =
+    allowMedia && uploadsEnabled === undefined
+      ? UPLOAD_KINDS.flatMap((kind) => {
+          const { state } = switches[kind];
+          const show = state === "maintenance" || (state === "off" && kind === "photos");
+          return show ? [{ kind, text: uploadNotice(switches, kind) }] : [];
+        })
+      : [];
 
   function mediaDisabled(kind: MediaKind) {
     if (disabled) return true;
@@ -225,13 +240,15 @@ export function PostEditor({
 
   // Photos upload in the background while the user writes; each item's
   // progress lives on the item itself (LocalMediaFile.upload).
-  const photoUploads = useMediaUploads("POST_IMAGE", (localId: string, upload: UploadState) =>
+  const photoUploads = useMediaUploads("POST_IMAGE", (localId: string, upload: UploadState) => {
+    // A refusal may mean uploads were just paused (#331): show the new state.
+    if (upload.status === "failed") void refreshUploadSwitches();
     setMedia((prev) =>
       prev?.kind === "photos"
         ? { kind: "photos", photos: prev.photos.map((p) => (p.id === localId ? { ...p, upload } : p)) }
         : prev
-    )
-  );
+    );
+  });
 
   function changeMedia(next: MediaDraft | null) {
     const kept = new Set(
@@ -324,7 +341,7 @@ export function PostEditor({
               icon={<ImagePlus />}
               active={media?.kind === "photos"}
               disabled={mediaDisabled("photos")}
-              badge={photosEnabled ? undefined : "Soon"}
+              badge={photoBadge}
               onClick={() => photoInput.current?.click()}
             />
             <ToolbarButton
@@ -332,7 +349,7 @@ export function PostEditor({
               icon={<Clapperboard />}
               active={media?.kind === "video"}
               disabled={mediaDisabled("video")}
-              badge={videoEnabled ? undefined : "Soon"}
+              badge={videoBadge}
               onClick={() => videoInput.current?.click()}
             />
           </ToolbarGroup>
@@ -433,6 +450,9 @@ export function PostEditor({
       )}
       {marks?.table && !disabled && editor && <TableTools editor={editor} />}
       {bodyError && <InlineAlert tone="danger">{bodyError}</InlineAlert>}
+      {uploadNotices.map(({ kind, text }) => (
+        <InlineAlert key={kind}>{text}</InlineAlert>
+      ))}
     </>
   );
 
