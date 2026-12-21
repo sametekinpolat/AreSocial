@@ -1,6 +1,6 @@
 import Redis from "ioredis";
 import type { StreamEvent } from "@aresocial/shared/api";
-import { buildRedisOptions } from "@/lib/rate-limit";
+import { buildRedisOptions } from "@/lib/redis-options";
 
 /**
  * The live event bus (#59). Services publish small events for a user; every

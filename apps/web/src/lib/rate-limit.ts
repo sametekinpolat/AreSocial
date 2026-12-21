@@ -1,44 +1,7 @@
 import { RateLimiterAbstract, RateLimiterMemory, RateLimiterRedis, RateLimiterRes } from 'rate-limiter-flexible';
-import Redis, { RedisOptions } from 'ioredis';
+import Redis from 'ioredis';
+import { buildRedisOptions } from '@/lib/redis-options';
 
-export function buildRedisOptions(): RedisOptions {
-  const commonOptions: RedisOptions = {
-    enableOfflineQueue: false,
-    maxRetriesPerRequest: 1,
-  };
-
-  const redisUrl = process.env.REDIS_URL;
-  if (!redisUrl) {
-    return {
-      ...commonOptions,
-      host: '127.0.0.1',
-      port: 6379,
-    };
-  }
-
-  try {
-    const parsed = new URL(redisUrl);
-    const dbFromPath = parsed.pathname && parsed.pathname !== '/'
-      ? Number(parsed.pathname.slice(1))
-      : undefined;
-
-    return {
-      ...commonOptions,
-      host: parsed.hostname || '127.0.0.1',
-      port: parsed.port ? Number(parsed.port) : 6379,
-      username: parsed.username || undefined,
-      password: parsed.password || undefined,
-      db: Number.isNaN(dbFromPath) ? undefined : dbFromPath,
-      ...(parsed.protocol === 'rediss:' ? { tls: {} } : {}),
-    };
-  } catch {
-    return {
-      ...commonOptions,
-      host: '127.0.0.1',
-      port: 6379,
-    };
-  }
-}
 
 const redisClient = new Redis(buildRedisOptions());
 let redisReady = false;
