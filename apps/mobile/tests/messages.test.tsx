@@ -187,8 +187,7 @@ describe("Message button on profiles", () => {
   it("opens the conversation you already have", async () => {
     jest.mocked(api.messages.canMessage).mockResolvedValue({ allowed: true, reason: null, conversationId: "c1" });
     await wrap(<MessageButton userId="u-deniz" username="deniz" />);
-    await waitFor(() => expect(api.messages.canMessage).toHaveBeenCalled());
-    await act(async () => {});
+    await waitFor(() => expect(screen.getByRole("button", { name: "Message" })).toBeEnabled());
     await fireEvent.press(screen.getByRole("button", { name: "Message" }));
     expect(router.push).toHaveBeenCalledWith({ pathname: "/messages/[id]", params: { id: "c1" } });
   });
