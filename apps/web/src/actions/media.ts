@@ -14,6 +14,8 @@ import {
 import type { CreateUploadInput } from "@aresocial/shared/validations/media";
 import { getLinkPreviewState, requestLinkPreview } from "@/lib/services/link-previews";
 import type { LinkPreviewState } from "@/lib/media/link-preview-store";
+import { getUploadSwitches } from "@/lib/services/upload-switches";
+import type { UploadSwitches } from "@aresocial/shared/upload-switches";
 
 /**
  * Upload endpoints for the web app. Server actions get Next's origin check
@@ -29,6 +31,11 @@ async function userId() {
 }
 
 const SIGNED_OUT = { ok: false, error: "Please log in to upload." } as const;
+
+/** Which uploads are on right now (#331); public, like `GET /api/v1/config`. */
+export async function getUploadSwitchesAction(): Promise<UploadSwitches> {
+  return getUploadSwitches();
+}
 
 export async function createUploadAction(input: CreateUploadInput): Promise<Result<UploadTicket>> {
   const id = await userId();

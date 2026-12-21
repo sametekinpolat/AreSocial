@@ -1,3 +1,4 @@
+import { configuredOAuthProviders } from "@/lib/auth-providers";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { AuthShell } from "@/components/auth/auth-shell";
@@ -47,6 +48,7 @@ export default async function LoginPage({
       )}
       <LoginForm
         callbackUrl={next}
+        providers={configuredOAuthProviders()}
         initialError={error ? (SIGN_IN_ERRORS[error] ?? null) : null}
         // From "Your email is verified" (#306): only the password is left to type.
         initialIdentifier={typeof email === "string" ? email.slice(0, 254) : undefined}

@@ -4,6 +4,7 @@ import { useRef, useState, useTransition } from "react";
 import { createPostAction } from "@/actions/posts";
 import { toast } from "@/components/ui/toast";
 import type { PostEditorHandle } from "@/components/post/editor/post-editor";
+import { useUploadSwitches } from "@/hooks/use-upload-switches";
 import { EMPTY_DRAFT, draftProblem, draftToFormData, isDraftEmpty, type PostDraft } from "@/lib/post-draft";
 
 type Status = { type: "error" | "success"; text: string } | null;
@@ -16,6 +17,7 @@ type Status = { type: "error" | "success"; text: string } | null;
  */
 export function usePostComposer() {
   const [draft, setDraft] = useState<PostDraft>(EMPTY_DRAFT);
+  const switches = useUploadSwitches();
   const [editorKey, setEditorKey] = useState(0);
   const editorRef = useRef<PostEditorHandle>(null);
   const [status, setStatus] = useState<Status>(null);
@@ -30,7 +32,7 @@ export function usePostComposer() {
   function submit(extra: { communityId?: string } = {}, onPosted?: () => void) {
     const read = editorRef.current?.readDraft();
     const latest = read?.draft ?? draft;
-    const problem = read?.error ?? draftProblem(latest);
+    const problem = read?.error ?? draftProblem(latest, { switches });
     if (problem) {
       setStatus({ type: "error", text: problem });
       return;
@@ -57,7 +59,7 @@ export function usePostComposer() {
     setStatus,
     isPending,
     isEmpty: isDraftEmpty(draft),
-    canSubmit: !isPending && draftProblem(draft) === null,
+    canSubmit: !isPending && draftProblem(draft, { switches }) === null,
     submit,
     reset,
   };

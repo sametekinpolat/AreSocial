@@ -12,7 +12,6 @@ import {
   MEDIA_RULES,
   UploadIdsSchema,
   checkMediaFile,
-  isPurposeEnabled,
   type MediaPurpose,
 } from "@aresocial/shared/validations/media";
 import {
@@ -38,6 +37,7 @@ import {
 import { getModerationContext } from "@/lib/moderation/permissions";
 import { enqueueProcessMedia } from "@/lib/media/queue";
 import { recordEvidenceAccess } from "@/lib/services/evidence";
+import { uploadSwitchRefusal } from "@/lib/services/upload-switches";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -69,13 +69,16 @@ export async function createUpload(userId: string, input: unknown): Promise<Serv
   if (!parsed.success) return invalid(parsed.error, "Upload is not valid.");
   const { purpose, mimeType, size } = parsed.data;
 
-  if (!isPurposeEnabled(purpose)) return fail("INVALID", "This kind of upload isn't available yet.");
   const problem = checkMediaFile(purpose, { type: mimeType, size });
   if (problem) return fail("INVALID", problem);
   if (!isMediaConfigured()) {
     console.error("createUpload failed", new MediaNotConfiguredError(["see .env.example"]));
     return unavailable();
   }
+
+  // Runtime switch (#331). Only new tickets are refused: uploads under way may finish.
+  const paused = await uploadSwitchRefusal(purpose);
+  if (paused) return paused;
 
   const { success } = await checkRateLimit(uploadRateLimit, userId);
   if (!success) return fail("RATE_LIMITED", "You're uploading too fast. Please wait a few minutes.");

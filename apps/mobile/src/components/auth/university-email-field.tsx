@@ -6,7 +6,7 @@ import {
   STAFF_ADDRESS_NOTE,
   checkUniversityEmail,
   universityEmailMessage,
-  type AppConfig,
+  type UniversityConfig,
   type UniversityEmailCheck,
 } from "@aresocial/shared/university";
 import { Field, Input, Text } from "@/components/ui";
@@ -26,7 +26,7 @@ export type EmailFieldState =
  * well-formed address may be invited, which only the server checks, on
  * submit. Nothing here says whether an address is registered.
  */
-export function emailFieldState(email: string, config: AppConfig): EmailFieldState {
+export function emailFieldState(email: string, config: UniversityConfig): EmailFieldState {
   const address = email.trim().toLowerCase();
   if (!address) return { status: "empty" };
   const check = checkUniversityEmail(address, config);
@@ -48,7 +48,7 @@ export function UniversityEmailField({
   value: string;
   onChange: (value: string) => void;
   state: EmailFieldState;
-  config: AppConfig;
+  config: UniversityConfig;
   disabled?: boolean;
 }) {
   const { colors } = useTheme();

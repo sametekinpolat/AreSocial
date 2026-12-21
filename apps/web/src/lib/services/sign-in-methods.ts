@@ -1,7 +1,7 @@
 import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
 import { sendSignInMethodEmail } from "@/lib/mail";
-import { providerLabel } from "@/lib/auth-providers";
+import { configuredOAuthProviders, providerLabel, type OAuthProvider } from "@/lib/auth-providers";
 import { BCRYPT_ROUNDS } from "@/lib/services/account";
 import { fail, invalid, ok, type ServiceResult } from "@/lib/services/result";
 import { AUTH_LIMITS, ResetPasswordSchema } from "@aresocial/shared/validations/auth";
@@ -42,6 +42,13 @@ export async function onProviderLinked(userId: string, provider: string): Promis
   if (!user || (!user.passwordHash && user._count.accounts <= 1)) return false;
   await notify(userId, "added", provider);
   return true;
+}
+
+/** The account's linked providers this deployment can still sign in with, in display order (#38). */
+export async function linkedSignInProviders(userId: string): Promise<OAuthProvider[]> {
+  const accounts = await prisma.account.findMany({ where: { userId }, select: { provider: true } });
+  const linked = new Set(accounts.map((a) => a.provider));
+  return configuredOAuthProviders().filter((p) => linked.has(p));
 }
 
 /** Removes a connected provider, unless it is the account's last way to sign in. */

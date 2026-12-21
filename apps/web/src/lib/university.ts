@@ -1,5 +1,5 @@
 import { isValidDomain } from "@aresocial/shared/badges";
-import { DEFAULT_UNIVERSITY_DOMAINS, parseDomains, type AppConfig } from "@aresocial/shared/university";
+import { DEFAULT_UNIVERSITY_DOMAINS, parseDomains, type UniversityConfig } from "@aresocial/shared/university";
 import { staffEmailDomains } from "@/lib/staff-domains";
 
 type Env = Record<string, string | undefined>;
@@ -14,8 +14,8 @@ export function universityEmailDomains(env: Env = process.env): string[] {
   return listed.length ? listed : [...DEFAULT_UNIVERSITY_DOMAINS];
 }
 
-/** `GET /api/v1/config`, and what the web's forms read. */
-export function appConfig(): AppConfig {
+/** The address domains the web's forms read; `GET /api/v1/config` adds the upload switches. */
+export function appConfig(): UniversityConfig {
   return { universityEmailDomains: universityEmailDomains(), staffEmailDomains: staffEmailDomains() };
 }
 

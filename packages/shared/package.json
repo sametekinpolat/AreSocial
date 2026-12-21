@@ -24,6 +24,7 @@
     "./legal": "./src/legal.ts",
     "./preferences": "./src/preferences.ts",
     "./university": "./src/university.ts",
+    "./upload-switches": "./src/upload-switches.ts",
     "./verification-status": "./src/verification-status.ts"
   },
   "scripts": {

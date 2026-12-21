@@ -21,6 +21,7 @@ export const API_STATUS: Record<ApiErrorCode, number> = {
   CONFLICT: 409,
   RATE_LIMITED: 429,
   INTERNAL: 500,
+  UNAVAILABLE: 503,
 };
 
 /** Responses carry tokens and account data: never cache them anywhere. */
