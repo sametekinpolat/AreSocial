@@ -125,7 +125,7 @@ function ImagesCard({ username, image, banner }: { username: string; image: stri
       setAvatar(null);
       setBanner(null);
       toast.fromResult(result);
-      await update(); // refresh the session's avatar
+      await update({}); // refresh the session's avatar; without data, update() only re-reads the old token
       router.refresh();
     } catch (e) {
       setError(e instanceof UploadError ? e.message : "Images could not be saved. Please try again.");
@@ -234,7 +234,7 @@ function DisplayNameCard({ name, username }: { name: string | null; username: st
       setSaved(value.trim());
       setValue(value.trim());
       toast.fromResult(result);
-      await update();
+      await update({});
       router.refresh();
     });
   }

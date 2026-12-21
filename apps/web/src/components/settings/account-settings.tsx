@@ -274,7 +274,7 @@ function ContactEmailCard({
       toast.fromResult(result);
       if (result.error) return;
       // The top bar and menus read the address from the session.
-      await update();
+      await update({});
       router.refresh();
     });
   }
