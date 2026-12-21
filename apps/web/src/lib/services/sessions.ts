@@ -79,6 +79,24 @@ export async function checkWebSession(
   return true;
 }
 
+/**
+ * Whether a session is still signed in, without noting a visit: for a live
+ * event stream (#59) checking again every few minutes. `kind` is how it
+ * signed in.
+ */
+export async function sessionStillActive(kind: SessionKind, sessionId: unknown, userId: string): Promise<boolean> {
+  if (!isUuid(sessionId)) return false;
+  if (kind === "web") {
+    const row = await prisma.webSession.findUnique({ where: { id: sessionId }, select: { userId: true, revokedAt: true } });
+    return !!row && !row.revokedAt && row.userId === userId;
+  }
+  const row = await prisma.mobileSession.findUnique({
+    where: { id: sessionId },
+    select: { userId: true, revokedAt: true, sessionVersion: true, user: { select: { sessionVersion: true } } },
+  });
+  return !!row && !row.revokedAt && row.userId === userId && row.sessionVersion === row.user.sessionVersion;
+}
+
 /** Ends one browser session, e.g. when it signs out. */
 export async function endWebSession(sid: unknown, reason: SessionEnd): Promise<void> {
   if (!isUuid(sid)) return;

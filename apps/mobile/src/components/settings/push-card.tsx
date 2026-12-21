@@ -10,6 +10,7 @@ import { useTheme } from "@/theme/theme-provider";
 /** What each type is called in Settings; reports go to moderators only. */
 export const PUSH_TYPE_LABELS: Record<PushNotificationType, { label: string; hint: string }> = {
   REPLY: { label: "Replies", hint: "Replies to your posts and comments" },
+  DIRECT_MESSAGE: { label: "Messages", hint: "New direct messages. Never shows what they say" },
   COMMUNITY_INVITE: { label: "Community invites", hint: "When someone invites you to a community" },
   COMMUNITY_EVENT: { label: "Community events", hint: "New events in your communities" },
   REPORTS: { label: "Reports to review", hint: "For moderators: reports waiting in your queue" },

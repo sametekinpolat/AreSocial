@@ -1,44 +1,7 @@
 import { RateLimiterAbstract, RateLimiterMemory, RateLimiterRedis, RateLimiterRes } from 'rate-limiter-flexible';
-import Redis, { RedisOptions } from 'ioredis';
+import Redis from 'ioredis';
+import { buildRedisOptions } from '@/lib/redis-options';
 
-function buildRedisOptions(): RedisOptions {
-  const commonOptions: RedisOptions = {
-    enableOfflineQueue: false,
-    maxRetriesPerRequest: 1,
-  };
-
-  const redisUrl = process.env.REDIS_URL;
-  if (!redisUrl) {
-    return {
-      ...commonOptions,
-      host: '127.0.0.1',
-      port: 6379,
-    };
-  }
-
-  try {
-    const parsed = new URL(redisUrl);
-    const dbFromPath = parsed.pathname && parsed.pathname !== '/'
-      ? Number(parsed.pathname.slice(1))
-      : undefined;
-
-    return {
-      ...commonOptions,
-      host: parsed.hostname || '127.0.0.1',
-      port: parsed.port ? Number(parsed.port) : 6379,
-      username: parsed.username || undefined,
-      password: parsed.password || undefined,
-      db: Number.isNaN(dbFromPath) ? undefined : dbFromPath,
-      ...(parsed.protocol === 'rediss:' ? { tls: {} } : {}),
-    };
-  } catch {
-    return {
-      ...commonOptions,
-      host: '127.0.0.1',
-      port: 6379,
-    };
-  }
-}
 
 const redisClient = new Redis(buildRedisOptions());
 let redisReady = false;
@@ -359,6 +322,8 @@ export const actionRateLimits = {
   rsvp: makeLimiter({ keyPrefix: 'act_rsvp', points: 60, duration: 600 }),
   /** Blocking and unblocking. */
   block: makeLimiter({ keyPrefix: 'act_block', points: 30, duration: 600 }),
+  /** Direct messages (#59): a fast conversation fits, a spam script doesn't. */
+  message: makeLimiter({ keyPrefix: 'act_message', points: 30, duration: 60 }),
   /** Signing sessions out from Settings → Devices (#266). */
   session: makeLimiter({ keyPrefix: 'act_session', points: 20, duration: 600 }),
 } as const;

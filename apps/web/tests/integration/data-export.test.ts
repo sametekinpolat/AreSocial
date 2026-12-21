@@ -94,8 +94,11 @@ describe("buildDataExport", () => {
     await prisma.report.create({
       data: { reporterId: alice.id, communityId: club.id, postId: bobPost.id, reportedUserId: bob.id, category: "SPAM", customReason: "Alice's reason" },
     });
-    await prisma.directMessage.create({ data: { senderId: alice.id, receiverId: bob.id, content: "Hi Bob, from Alice" } });
-    await prisma.directMessage.create({ data: { senderId: bob.id, receiverId: alice.id, content: "Hi Alice, from Bob" } });
+    const chat = await prisma.conversation.create({
+      data: { pairKey: [alice.id, bob.id].sort().join(":"), participants: { create: [{ userId: alice.id }, { userId: bob.id }] } },
+    });
+    await prisma.message.create({ data: { conversationId: chat.id, senderId: alice.id, body: "Hi Bob, from Alice", createdAt: new Date(Date.now() - 1000) } });
+    await prisma.message.create({ data: { conversationId: chat.id, senderId: bob.id, body: "Hi Alice, from Bob" } });
     const photo = await makeImageUpload(alice);
     await prisma.media.update({ where: { id: photo.id }, data: { postId: alicePost.id, attachedAt: new Date() } });
     const photoBytes = Buffer.from("alice-photo-bytes");
@@ -113,7 +116,11 @@ describe("buildDataExport", () => {
     // Bob's own activity, which must not leak into Alice's export.
     const bobOnAlice = await makeComment(bob, alicePost, "Bob's comment on Alice's post");
     expectOk(await setCommentVote(bob.id, aliceComment.id, 1));
-    await prisma.directMessage.create({ data: { senderId: bob.id, receiverId: bob.id, content: "Bob's note to self" } });
+    const carol = await makeUser();
+    const bobAndCarol = await prisma.conversation.create({
+      data: { pairKey: [bob.id, carol.id].sort().join(":"), participants: { create: [{ userId: bob.id }, { userId: carol.id }] } },
+    });
+    await prisma.message.create({ data: { conversationId: bobAndCarol.id, senderId: bob.id, body: "Bob's note to Carol" } });
     const bobPhoto = await makeImageUpload(bob);
     store.media.set(`posts/${bobPhoto.id}/lg.webp`, Buffer.from("bob-photo"));
     // Last: once blocked, Bob can't reply to Alice.
@@ -174,7 +181,7 @@ describe("buildDataExport", () => {
       bob.id,
       "Bob reports Alice secretly",
       bobOnAlice.body,
-      "Bob's note to self",
+      "Bob's note to Carol",
       bobPhoto.id,
       "passwordHash",
     ]) {
