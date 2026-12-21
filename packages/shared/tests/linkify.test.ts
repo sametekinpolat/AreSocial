@@ -27,4 +27,17 @@ describe("linkify", () => {
   it("ignores other schemes", () => {
     expect(linkify("javascript:alert(1) ftp://x")).toEqual([{ kind: "text", text: "javascript:alert(1) ftp://x" }]);
   });
+
+  it("writes the scheme itself", () => {
+    expect(linkify("HTTPS://Example.com/A")[0]).toEqual({ kind: "link", text: "HTTPS://Example.com/A", href: "https://Example.com/A" });
+    expect(linkify("http://example.com")[0]).toMatchObject({ href: "http://example.com" });
+  });
+
+  it("stays fast on long runs of punctuation", () => {
+    const text = `https://a.co/${"!".repeat(50_000)}x ${"https://b.co".concat("!".repeat(50_000))}`;
+    const started = performance.now();
+    const parts = linkify(text);
+    expect(performance.now() - started).toBeLessThan(200);
+    expect(parts.at(-1)).toEqual({ kind: "text", text: "!".repeat(50_000) });
+  });
 });
