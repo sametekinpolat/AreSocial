@@ -58,6 +58,8 @@ test.describe("direct messages", () => {
     await outsider.getByRole("menuitem", { name: `Block u/${USERS.member.username}` }).click();
     await expect(outsider.getByText("You can't message this person.")).toBeVisible();
     await expect(outsider.getByRole("button", { name: "Send" })).toHaveCount(0);
+    // The conversation leaves the blocker's inbox.
+    await expect(row).toHaveCount(0);
 
     // The member can't send either, and isn't told who blocked whom.
     await member.reload();
