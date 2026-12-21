@@ -1,0 +1,351 @@
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
+import type { InfiniteData, QueryClient } from "@tanstack/react-query";
+import { router } from "expo-router";
+import type {
+  ConversationResponse,
+  ConversationSummary,
+  DirectMessage,
+  InboxResponse,
+  MessagePerson,
+  StreamEvent,
+} from "@aresocial/shared/api";
+import { ApiRequestError } from "@aresocial/shared/client";
+import ConversationScreen from "@/app/(app)/messages/[id]";
+import InboxScreen from "@/app/(app)/messages";
+import { MessageButton } from "@/components/messages/message-button";
+import { WhoCanMessageCard } from "@/components/settings/who-can-message-card";
+import { applyStreamEvent, messageKeys } from "@/hooks/use-messages";
+import { notificationKeys } from "@/hooks/use-notifications";
+import { api } from "@/lib/api";
+import { startLiveStream, type StreamFetch } from "@/lib/live-stream";
+import { setOpenConversation } from "@/lib/open-conversation";
+import { foregroundPresentation } from "@/lib/push";
+import { TestProviders, testQueryClient } from "./providers";
+
+/** Direct messages in the app (#341): inbox, conversation, entry points and the live stream. */
+
+const mockParams: { id?: string; username?: string } = {};
+jest.mock("expo-router", () => {
+  const { useEffect } = jest.requireActual("react");
+  return {
+    router: { push: jest.fn(), replace: jest.fn() },
+    useLocalSearchParams: () => mockParams,
+    useFocusEffect: (effect: () => void) => useEffect(effect, [effect]),
+    Stack: { Screen: () => null },
+    Redirect: () => null,
+  };
+});
+jest.mock("expo-clipboard", () => ({ setStringAsync: jest.fn(async () => true) }));
+jest.mock("@/lib/config", () => ({ API_URL: "http://192.168.1.20:3000", isApiConfigured: true }));
+jest.mock("@/lib/links", () => ({ openLink: jest.fn() }));
+jest.mock("@/lib/api", () => ({
+  api: {
+    conversations: { list: jest.fn(), get: jest.fn(), reply: jest.fn(), read: jest.fn() },
+    messages: { send: jest.fn(), delete: jest.fn(), canMessage: jest.fn() },
+    me: { unread: jest.fn(), messaging: { get: jest.fn(), set: jest.fn() }, blocks: { set: jest.fn() } },
+    stream: { url: "http://192.168.1.20:3000/api/v1/stream", accessToken: jest.fn() },
+  },
+}));
+jest.mock("@/providers/session", () => ({ useSession: () => ({ status: "signed-in", user: { id: "me" } }) }));
+
+const NOW = Date.now();
+const ago = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
+const person = (id: string, handle: string, extra: Partial<MessagePerson> = {}): MessagePerson => ({
+  id,
+  username: handle,
+  handle,
+  name: null,
+  image: null,
+  badge: null,
+  deleted: false,
+  ...extra,
+});
+const msg = (id: string, senderId: string, body: string | null, minutes: number, extra: Partial<DirectMessage> = {}): DirectMessage => ({
+  id,
+  conversationId: "c1",
+  senderId,
+  body,
+  createdAt: ago(minutes),
+  state: "visible",
+  ...extra,
+});
+
+const DENIZ = person("u-deniz", "deniz");
+const row = (extra: Partial<ConversationSummary> = {}): ConversationSummary => ({
+  id: "c1",
+  other: DENIZ,
+  lastMessage: msg("m2", "u-deniz", "See you at 8", 5),
+  lastMessageAt: ago(5),
+  unread: 2,
+  ...extra,
+});
+const conversation = (extra: Partial<ConversationResponse> = {}): ConversationResponse => ({
+  id: "c1",
+  other: DENIZ,
+  messages: [msg("m1", "me", "Running on Saturday?", 10), msg("m2", "u-deniz", "See you at 8", 5)],
+  nextCursor: null,
+  canSend: { allowed: true, reason: null, conversationId: "c1" },
+  ...extra,
+});
+
+let client: QueryClient;
+const wrap = (ui: React.ReactElement) => render(<TestProviders client={client}>{ui}</TestProviders>);
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  client = testQueryClient();
+  mockParams.id = "c1";
+  setOpenConversation(null);
+  jest.mocked(api.conversations.read).mockResolvedValue(undefined);
+});
+
+describe("inbox", () => {
+  it("lists conversations with the preview and unread count, and opens one", async () => {
+    jest.mocked(api.conversations.list).mockResolvedValue({
+      conversations: [
+        row(),
+        row({ id: "c2", other: person("u-gone", "Deleted account", { username: null, deleted: true }), unread: 0, lastMessage: msg("m3", "me", null, 60, { conversationId: "c2", state: "deleted" }) }),
+      ],
+      nextCursor: null,
+    });
+    await wrap(<InboxScreen />);
+
+    expect(await screen.findByLabelText("u/deniz, 2 unread")).toBeTruthy();
+    expect(screen.getByText("See you at 8")).toBeTruthy();
+    expect(screen.getByText("Message deleted")).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText("u/deniz, 2 unread"));
+    expect(router.push).toHaveBeenCalledWith("/messages/c1");
+  });
+
+  it("explains how to start when there are none", async () => {
+    jest.mocked(api.conversations.list).mockResolvedValue({ conversations: [], nextCursor: null });
+    await wrap(<InboxScreen />);
+    expect(await screen.findByText("No messages yet")).toBeTruthy();
+  });
+});
+
+describe("conversation", () => {
+  it("shows the messages and marks the conversation read", async () => {
+    jest.mocked(api.conversations.get).mockResolvedValue(conversation());
+    await wrap(<ConversationScreen />);
+    expect(await screen.findByText("Running on Saturday?")).toBeTruthy();
+    expect(screen.getByText("See you at 8")).toBeTruthy();
+    await waitFor(() => expect(api.conversations.read).toHaveBeenCalledWith("c1"));
+  });
+
+  it("sends a reply and adds it to the conversation", async () => {
+    jest.mocked(api.conversations.get).mockResolvedValue(conversation());
+    jest.mocked(api.conversations.reply).mockResolvedValue({ message: msg("m9", "me", "On my way", 0) });
+    await wrap(<ConversationScreen />);
+    await screen.findByText("See you at 8");
+
+    await fireEvent.changeText(screen.getByLabelText("Message"), "  On my way  ");
+    await fireEvent.press(screen.getByLabelText("Send"));
+    expect(api.conversations.reply).toHaveBeenCalledWith("c1", "On my way");
+    expect(await screen.findByText("On my way")).toBeTruthy();
+    await waitFor(() => expect(screen.queryByText("Sending…")).toBeNull());
+  });
+
+  it("keeps a failed message with Retry, and the reason in a toast", async () => {
+    jest.mocked(api.conversations.get).mockResolvedValue(conversation());
+    jest
+      .mocked(api.conversations.reply)
+      .mockRejectedValueOnce(new ApiRequestError("RATE_LIMITED", "Wait for a reply before sending more.", 429))
+      .mockResolvedValueOnce({ message: msg("m9", "me", "Hello?", 0) });
+    await wrap(<ConversationScreen />);
+    await screen.findByText("See you at 8");
+
+    await fireEvent.changeText(screen.getByLabelText("Message"), "Hello?");
+    await fireEvent.press(screen.getByLabelText("Send"));
+    expect(await screen.findByText("Not sent. Retry")).toBeTruthy();
+    expect(screen.getByText("Wait for a reply before sending more.")).toBeTruthy();
+
+    await fireEvent.press(screen.getByText("Not sent. Retry"));
+    await waitFor(() => expect(screen.queryByText("Not sent. Retry")).toBeNull());
+    expect(api.conversations.reply).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows the reason instead of the composer when you can't send", async () => {
+    jest
+      .mocked(api.conversations.get)
+      .mockResolvedValue(conversation({ canSend: { allowed: false, reason: "You can't message this person.", conversationId: "c1" } }));
+    await wrap(<ConversationScreen />);
+    expect(await screen.findByText("You can't message this person.")).toBeTruthy();
+    expect(screen.queryByLabelText("Send")).toBeNull();
+  });
+});
+
+describe("Message button on profiles", () => {
+  it("opens a new conversation when you can message them", async () => {
+    jest.mocked(api.messages.canMessage).mockResolvedValue({ allowed: true, reason: null, conversationId: null });
+    await wrap(<MessageButton userId="u-deniz" username="deniz" />);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Message" })).toBeEnabled());
+    await fireEvent.press(screen.getByRole("button", { name: "Message" }));
+    expect(router.push).toHaveBeenCalledWith({ pathname: "/messages/new", params: { username: "deniz" } });
+  });
+
+  it("opens the conversation you already have", async () => {
+    jest.mocked(api.messages.canMessage).mockResolvedValue({ allowed: true, reason: null, conversationId: "c1" });
+    await wrap(<MessageButton userId="u-deniz" username="deniz" />);
+    await waitFor(() => expect(api.messages.canMessage).toHaveBeenCalled());
+    await act(async () => {});
+    await fireEvent.press(screen.getByRole("button", { name: "Message" }));
+    expect(router.push).toHaveBeenCalledWith({ pathname: "/messages/[id]", params: { id: "c1" } });
+  });
+
+  it("looks disabled and says why when you can't", async () => {
+    const reason = "u/ece only takes messages from people in their communities.";
+    jest.mocked(api.messages.canMessage).mockResolvedValue({ allowed: false, reason, conversationId: null });
+    await wrap(<MessageButton userId="u-ece" username="ece" />);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Message" })).toBeDisabled());
+    await fireEvent.press(screen.getByRole("button", { name: "Message" }));
+    expect(await screen.findByText(reason)).toBeTruthy();
+    expect(router.push).not.toHaveBeenCalled();
+  });
+});
+
+describe("Who can message me", () => {
+  it("shows the four choices and saves the one you pick", async () => {
+    jest.mocked(api.me.messaging.get).mockResolvedValue({ whoCanMessage: "EVERYONE" });
+    jest.mocked(api.me.messaging.set).mockResolvedValue({ whoCanMessage: "MESSAGED_ONLY" });
+    await wrap(<WhoCanMessageCard />);
+
+    expect(await screen.findByRole("radio", { name: "Everyone", checked: true })).toBeTruthy();
+    for (const label of ["People in my communities", "University staff and moderators", "Only people I've messaged"]) {
+      expect(screen.getByRole("radio", { name: label, checked: false })).toBeTruthy();
+    }
+    await fireEvent.press(screen.getByRole("radio", { name: "Only people I've messaged" }));
+    expect(api.me.messaging.set).toHaveBeenCalledWith("MESSAGED_ONLY");
+    expect(await screen.findByRole("radio", { name: "Only people I've messaged", checked: true })).toBeTruthy();
+    expect(await screen.findByText("Saved")).toBeTruthy();
+  });
+
+  it("goes back to the old choice when saving fails", async () => {
+    jest.mocked(api.me.messaging.get).mockResolvedValue({ whoCanMessage: "EVERYONE" });
+    jest.mocked(api.me.messaging.set).mockRejectedValue(new ApiRequestError("INTERNAL", "Couldn't save the setting.", 500));
+    await wrap(<WhoCanMessageCard />);
+    await fireEvent.press(await screen.findByRole("radio", { name: "People in my communities" }));
+    expect(await screen.findByText("Couldn't save the setting.")).toBeTruthy();
+    expect(screen.getByRole("radio", { name: "Everyone", checked: true })).toBeTruthy();
+  });
+});
+
+describe("live events in the cache", () => {
+  const inbox = (rows: ConversationSummary[]): InfiniteData<InboxResponse, string | undefined> => ({
+    pages: [{ conversations: rows, nextCursor: null }],
+    pageParams: [undefined],
+  });
+  const rowsOf = () =>
+    client.getQueryData<InfiniteData<InboxResponse>>(messageKeys.inbox)!.pages.flatMap((p) => p.conversations);
+  const apply = (event: StreamEvent, openConversationId: string | null = null) =>
+    applyStreamEvent(client, event, { viewerId: "me", openConversationId });
+
+  it("moves a conversation to the top with its new message and unread count", () => {
+    client.setQueryData(messageKeys.inbox, inbox([row({ id: "c0", other: person("u-x", "x"), unread: 0 }), row({ unread: 0 })]));
+    apply({ type: "message", message: msg("m7", "u-deniz", "Also bring water", 0) });
+    expect(rowsOf().map((c) => [c.id, c.unread, c.lastMessage?.body])).toEqual([
+      ["c1", 1, "Also bring water"],
+      ["c0", 0, "See you at 8"],
+    ]);
+  });
+
+  it("doesn't count messages in the open conversation, or your own", () => {
+    client.setQueryData(messageKeys.inbox, inbox([row({ unread: 0 })]));
+    apply({ type: "message", message: msg("m7", "u-deniz", "Hi", 0) }, "c1");
+    apply({ type: "message", message: msg("m8", "me", "Hey", 0) });
+    expect(rowsOf()[0]!.unread).toBe(0);
+  });
+
+  it("adds the message to the open conversation once", () => {
+    client.setQueryData(messageKeys.conversation("c1"), { pages: [conversation()], pageParams: [undefined] });
+    const event: StreamEvent = { type: "message", message: msg("m7", "u-deniz", "Hi", 0) };
+    apply(event);
+    apply(event);
+    const data = client.getQueryData<InfiniteData<ConversationResponse>>(messageKeys.conversation("c1"))!;
+    expect(data.pages[0]!.messages.map((m) => m.id)).toEqual(["m1", "m2", "m7"]);
+  });
+
+  it("asks the server for a conversation the inbox doesn't have yet", () => {
+    client.setQueryData(messageKeys.inbox, inbox([]));
+    const spy = jest.spyOn(client, "invalidateQueries");
+    apply({ type: "message", message: msg("m7", "u-new", "Hello!", 0, { conversationId: "c9" }) });
+    expect(spy).toHaveBeenCalledWith({ queryKey: messageKeys.inbox });
+  });
+
+  it("applies deletions, reads and counts", () => {
+    client.setQueryData(messageKeys.inbox, inbox([row()]));
+    apply({ type: "message-deleted", conversationId: "c1", messageId: "m2", state: "removed" });
+    apply({ type: "read", conversationId: "c1" });
+    apply({ type: "unread", counts: { messages: 3, notifications: 4 } });
+    expect(rowsOf()[0]).toMatchObject({ unread: 0, lastMessage: { state: "removed", body: null } });
+    expect(client.getQueryData(messageKeys.unread)).toEqual({ messages: 3, notifications: 4 });
+    expect(client.getQueryData(notificationKeys.unread)).toEqual({ unread: 4 });
+  });
+});
+
+describe("live stream", () => {
+  const encoder = new TextEncoder();
+  /** A response whose body sends `chunks`, then ends. */
+  const streamOf = (chunks: string[]) => ({
+    ok: true,
+    status: 200,
+    body: new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const chunk of chunks) controller.enqueue(encoder.encode(chunk));
+        controller.close();
+      },
+    }),
+  });
+
+  it("signs the request, reads events across chunks and reconnects", async () => {
+    const events: StreamEvent[] = [];
+    const statuses: boolean[] = [];
+    const sleeps: number[] = [];
+    const fetch = jest
+      .fn<ReturnType<StreamFetch>, Parameters<StreamFetch>>()
+      .mockResolvedValueOnce(streamOf([": ping\n\nevent: unread\ndata: {\"type\":\"unread\",\"cou", "nts\":{\"messages\":2,\"notifications\":0}}\n\n"]))
+      .mockResolvedValueOnce({ ok: false, status: 500, body: null })
+      .mockResolvedValue(streamOf([]));
+    const stream = startLiveStream({
+      fetch,
+      url: "https://api.test/api/v1/stream",
+      token: async () => "access-1",
+      onEvent: (e) => events.push(e),
+      onStatus: (s) => statuses.push(s),
+      sleep: async (ms) => {
+        sleeps.push(ms);
+        if (sleeps.length === 3) stream.stop();
+      },
+    });
+
+    await waitFor(() => expect(sleeps).toHaveLength(3));
+    expect(fetch.mock.calls[0]![1].headers).toEqual({ Authorization: "Bearer access-1", Accept: "text/event-stream" });
+    expect(events).toEqual([{ type: "unread", counts: { messages: 2, notifications: 0 } }]);
+    // Ended normally → 1 s. An error waits the current delay (1 s, doubling after each error),
+    // and the next healthy stream resets it, so it ends normally → 1 s again.
+    expect(sleeps).toEqual([1000, 1000, 1000]);
+    expect(statuses.slice(0, 2)).toEqual([true, false]);
+  });
+
+  it("stops when signed out", async () => {
+    const fetch = jest.fn();
+    const token = jest.fn(async () => null);
+    const sleep = jest.fn(async () => {});
+    startLiveStream({ fetch, url: "u", token, onEvent: jest.fn(), onStatus: jest.fn(), sleep });
+    await waitFor(() => expect(token).toHaveBeenCalledTimes(1));
+    await act(async () => {});
+    // No request, no retry: the loop ended.
+    expect(fetch).not.toHaveBeenCalled();
+    expect(sleep).not.toHaveBeenCalled();
+  });
+});
+
+describe("pushes while the app is open", () => {
+  it("shows no banner for the conversation on screen", () => {
+    setOpenConversation("c1");
+    expect(foregroundPresentation({ url: "/messages/c1" })).toMatchObject({ shouldShowBanner: false, shouldShowList: false });
+    expect(foregroundPresentation({ url: "/messages/c2" })).toMatchObject({ shouldShowBanner: true });
+    setOpenConversation(null);
+    expect(foregroundPresentation({ url: "/messages/c1" })).toMatchObject({ shouldShowBanner: true });
+  });
+});

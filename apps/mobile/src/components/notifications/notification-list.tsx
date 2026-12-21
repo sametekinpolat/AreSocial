@@ -72,8 +72,15 @@ function reportCategoryLabel(category: string | null): string | null {
 /**
  * Where tapping a notification goes: its post, or the community. Report
  * alerts open the community; its reports are handled on the website.
+ * Message notifications open the conversation.
  */
 function open(n: AppNotification) {
+  // Direct messages (#341): the conversation, or the inbox.
+  if (n.type === "DIRECT_MESSAGE") {
+    if (n.conversationId) router.push({ pathname: "/messages/[id]", params: { id: n.conversationId } });
+    else router.push("/messages");
+    return;
+  }
   if (n.type === "MALWARE_BLOCKED") {
     if (n.actorUsername) router.push({ pathname: "/u/[username]", params: { username: n.actorUsername } });
     return;

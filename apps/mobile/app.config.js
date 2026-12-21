@@ -37,7 +37,7 @@ function appLinkHost() {
   return match ? match[1].toLowerCase() : null;
 }
 
-const LINK_PREFIXES = ["/communities", "/posts/", "/u/", "/search", "/notifications", "/saved", "/profile", "/settings"];
+const LINK_PREFIXES = ["/communities", "/posts/", "/u/", "/search", "/notifications", "/saved", "/profile", "/settings", "/messages"];
 /** Email links the app opens itself, matched exactly (`/verify` must not catch `/verify-email`). */
 const LINK_PATHS = ["/", "/verify", "/reset-password", "/confirm-email", "/verify-staff"];
 

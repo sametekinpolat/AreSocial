@@ -8,11 +8,13 @@ import { Button, Chip, InlineAlert, SectionCard, Skeleton, Text, useToast } from
 import { useDataExport, useRequestDataExport } from "@/hooks/use-settings";
 import { api } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
+import { WhoCanMessageCard } from "./who-can-message-card";
 
-/** Settings → Privacy (#269): Download your data, and blocked people. */
+/** Settings → Privacy (#269): who can message you (#341), Download your data, and blocked people. */
 export function PrivacySection() {
   return (
     <>
+      <WhoCanMessageCard />
       <DataExportCard />
       <SectionCard
         icon={Ban}

@@ -56,7 +56,14 @@ import type {
   ModerationPanelResponse,
   HiddenPhotosResponse,
   PasswordChangedResponse,
+  ConversationResponse,
+  InboxResponse,
+  MessageEligibility,
+  MessagingSettingsResponse,
+  SendMessageResponse,
+  UnreadCounts,
 } from "../api";
+import type { WhoCanMessage } from "../validations/messages";
 import type { DeletionRequestInput } from "../validations/account-deletion";
 import type { ReportInput } from "../validations/report";
 import { signedOutMessage } from "../sessions";
@@ -450,6 +457,14 @@ export function createApiClient(options: ApiClientOptions) {
         cancel: () => request<MessageResponse>("/me/deletion", { method: "DELETE", auth: "required" }),
       },
       /** Your notifications (#163), the web's list. */
+      /** Unread conversations and notifications (#59), while the live stream can't connect. */
+      unread: () => request<UnreadCounts>("/me/unread", { auth: "required" }),
+      /** Settings → Privacy → Who can message me (#341). */
+      messaging: {
+        get: () => request<MessagingSettingsResponse>("/me/messaging", { auth: "required" }),
+        set: (whoCanMessage: WhoCanMessage) =>
+          request<MessagingSettingsResponse>("/me/messaging", { method: "PUT", body: { whoCanMessage }, auth: "required" }),
+      },
       notifications: {
         list: () => request<NotificationsResponse>("/me/notifications", { auth: "required" }),
         unread: () => request<UnreadCountResponse>("/me/notifications/unread", { auth: "required" }),
@@ -673,6 +688,37 @@ export function createApiClient(options: ApiClientOptions) {
         request<Page<FeedPostData>>(`/users/${encodeURIComponent(username)}/posts`, { query: { cursor } }),
       comments: (username: string, cursor?: string) =>
         request<Page<ProfileComment>>(`/users/${encodeURIComponent(username)}/comments`, { query: { cursor } }),
+    },
+    /** Direct messages (#59, #341): your conversations. */
+    conversations: {
+      /** Newest first, 30 at a time. */
+      list: (cursor?: string) => request<InboxResponse>("/conversations", { query: { cursor }, auth: "required" }),
+      /** 50 messages, oldest first; `cursor` loads older ones. */
+      get: (id: string, cursor?: string) =>
+        request<ConversationResponse>(`/conversations/${encodeURIComponent(id)}`, { query: { cursor }, auth: "required" }),
+      reply: (id: string, body: string) =>
+        post<SendMessageResponse>(`/conversations/${encodeURIComponent(id)}/messages`, { body }, "required"),
+      /** Marks it read, with its notification. */
+      read: (id: string) => request<void>(`/conversations/${encodeURIComponent(id)}/read`, { method: "PUT", auth: "required" }),
+    },
+    /** Direct messages (#59, #341): one message. */
+    messages: {
+      /** Messages someone, starting the conversation if there is none. */
+      send: (to: string, body: string) => post<SendMessageResponse>("/messages", { to, body }, "required"),
+      /** Your own message: both people see "Message deleted". */
+      delete: (id: string) => request<void>(`/messages/${encodeURIComponent(id)}`, { method: "DELETE", auth: "required" }),
+      /** For the Message button on a profile. */
+      canMessage: (userId: string) =>
+        request<MessageEligibility>(`/messages/can-message/${encodeURIComponent(userId)}`, { auth: "required" }),
+    },
+    /**
+     * The live stream (#341) is read with a streaming fetch, outside this
+     * client's timeout: this gives its address and a current access token
+     * (refreshed first when it's about to expire), or null when signed out.
+     */
+    stream: {
+      url: `${base}/api/v1/stream`,
+      accessToken,
     },
     /** Search (#268), the web's search page and quick search. */
     search: {
