@@ -1,9 +1,19 @@
+import { randomBytes } from "node:crypto";
 import type { Page } from "@playwright/test";
-import { codeHash } from "@/lib/two-factor/crypto";
+import { codeHash, hashToken } from "@/lib/two-factor/crypto";
 import { totpCode, totpStep } from "@/lib/two-factor/totp";
-import { MODERATOR_WITHOUT_2FA, TWO_FACTOR_EMAIL, TWO_FACTOR_NEW, TWO_FACTOR_RECOVERY, TWO_FACTOR_RECOVERY_CODES, E2E_PASSWORD } from "./data";
+import {
+  COMMUNITY,
+  E2E_PASSWORD,
+  MODERATOR_WITHOUT_2FA,
+  TWO_FACTOR_EMAIL,
+  TWO_FACTOR_LOCKED_OUT,
+  TWO_FACTOR_NEW,
+  TWO_FACTOR_RECOVERY,
+  TWO_FACTOR_RECOVERY_CODES,
+} from "./data";
 import { idOf, one, query } from "./db";
-import { expect, logIn, test, toast } from "./fixtures";
+import { as, expect, logIn, test, toast } from "./fixtures";
 
 /** Two-factor authentication on the web (#349): turning it on, each way to sign in, and the moderator prompt. */
 
@@ -126,8 +136,16 @@ test.describe("two-factor authentication (#349)", () => {
     await expect(toast(page, "Device forgotten. It will be asked for a code next time.")).toBeVisible();
     await expect(devices).toHaveCount(0);
 
-    // Turning it off needs the password and a code.
+    // A reset the owner didn't ask for shows here too, with a way to stop it.
     const card = page.getByRole("main").locator("#two-factor");
+    await query(`UPDATE "User" SET "twoFactorResetAt" = now() + interval '2 days' WHERE username = $1`, [username]);
+    await page.reload();
+    await expect(card.getByText(/The AreSocial team was asked to turn this off/)).toBeVisible();
+    await card.getByRole("button", { name: "Cancel the reset" }).click();
+    await expect(toast(page, "Reset cancelled. Your two-factor authentication stays on.")).toBeVisible();
+    await expect(card.getByRole("button", { name: "Cancel the reset" })).toHaveCount(0);
+
+    // Turning it off needs the password and a code.
     await card.getByRole("button", { name: "Turn off" }).click();
     const sheet = page.getByRole("dialog");
     await sheet.getByLabel("Your password").fill(E2E_PASSWORD);
@@ -143,12 +161,83 @@ test.describe("two-factor authentication (#349)", () => {
   test("a global moderator without an authenticator app gets the set-up prompt, not the tools", async ({ page }) => {
     await logIn(page, MODERATOR_WITHOUT_2FA.username);
     await expect(homeOf(page, MODERATOR_WITHOUT_2FA.username)).toBeVisible();
-    for (const path of ["/moderation", "/moderation/badges", "/moderation/evidence", "/moderation/uploads"]) {
+    for (const path of ["/moderation", "/moderation/badges", "/moderation/evidence", "/moderation/uploads", "/moderation/accounts"]) {
       await page.goto(path);
       await expect(page.getByText("Set up two-factor authentication")).toBeVisible();
     }
     await page.getByRole("link", { name: "Set it up" }).click();
     await expect(page).toHaveURL(/\/settings\/account#two-factor$/);
     await expect(page.getByText(/Global moderators need an authenticator app/)).toBeVisible();
+  });
+});
+
+test.describe("resetting someone's two-factor authentication (#349)", () => {
+  test.use(as("admin"));
+
+  test("waits 72 hours, and the emailed link cancels it signed out", async ({ page, browser, baseURL }) => {
+    const { username } = TWO_FACTOR_LOCKED_OUT;
+    // Counted in the database, whose timestamps are UTC whatever this machine's time zone.
+    const hoursLeft = () =>
+      one<{ hours: number | null }>(
+        `SELECT extract(epoch FROM "twoFactorResetAt" - (now() AT TIME ZONE 'UTC'))::float / 3600 AS hours FROM "User" WHERE username = $1`,
+        [username]
+      ).then((row) => row.hours);
+    const request = async () => {
+      await page.getByLabel("How did you check who they are?").fill("Student ID at the desk");
+      await page.getByRole("button", { name: "Reset two-factor authentication" }).click();
+      await page.getByRole("button", { name: "Tap again: resets in 72 hours" }).click();
+      await expect(page.getByText(/^It will be reset on /)).toBeVisible();
+    };
+
+    await page.goto("/moderation");
+    await page.getByRole("link", { name: "Accounts" }).click();
+    await page.getByLabel("Username").fill("nobody_has_this_name");
+    await page.getByRole("button", { name: "Find", exact: true }).click();
+    await expect(page.getByText("No account called u/nobody_has_this_name.")).toBeVisible();
+    await page.getByLabel("Username").fill(username);
+    await page.getByRole("button", { name: "Find", exact: true }).click();
+    await request();
+    expect(await hoursLeft()).toBeGreaterThan(71);
+
+    // The email holds the token; the database only its hash, so this swaps in a known one.
+    const token = randomBytes(32).toString("base64url");
+    await query(`UPDATE "User" SET "twoFactorResetCancelHash" = $2 WHERE username = $1`, [username, hashToken(token)]);
+    const guest = await browser.newContext({ baseURL, storageState: { cookies: [], origins: [] } });
+    const email = await guest.newPage();
+    await email.goto(`/security/two-factor-reset?token=${token}`);
+    await expect(email.getByRole("heading", { name: "Didn't ask for this?" })).toBeVisible();
+    expect(await hoursLeft()).not.toBeNull();
+    await email.getByRole("button", { name: "Cancel the reset" }).click();
+    await expect(email.getByText("Reset cancelled. Your two-factor authentication stays on.")).toBeVisible();
+    expect(await hoursLeft()).toBeNull();
+    await email.goto(`/security/two-factor-reset?token=${token}`);
+    await expect(email.getByRole("heading", { name: "That link didn't work" })).toBeVisible();
+    await guest.close();
+
+    // A moderator can stop one as well.
+    await page.getByRole("button", { name: "Find", exact: true }).click();
+    await request();
+    await page.getByRole("button", { name: "Cancel the reset" }).click();
+    await page.getByRole("button", { name: "Tap again to cancel the reset" }).click();
+    await expect(toast(page, "Reset cancelled.")).toBeVisible();
+    await expect(page.getByLabel("How did you check who they are?")).toBeVisible();
+    expect(await hoursLeft()).toBeNull();
+  });
+});
+
+test.describe("Protect your account (#349)", () => {
+  test.use(as("owner"));
+
+  test("is shown to a community's moderators until they dismiss it", async ({ page }) => {
+    const prompt = page.getByRole("main").getByRole("heading", { name: "Protect your account" });
+    await page.goto(`/communities/${COMMUNITY.name}/moderation`);
+    await expect(prompt).toBeVisible();
+    await page.goto("/");
+    await expect(prompt).toBeVisible();
+    await page.getByRole("button", { name: "Not now" }).click();
+    await expect(prompt).toHaveCount(0);
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "Your feed" })).toBeVisible();
+    await expect(prompt).toHaveCount(0);
   });
 });

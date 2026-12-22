@@ -81,14 +81,25 @@ show the set-up prompt; on the web, every page under `/moderation` shows it
 (`lib/moderation/page-access.ts`). Email codes alone don't count. The role itself
 (badge, who can message) doesn't depend on it.
 
+## Community moderators and staff
+
+`shouldSuggestTwoFactor()` (`suggested` in the API) is true for community
+moderators and verified staff who have a password and no 2FA. The web shows
+them "Protect your account" on the home page and in their community's
+moderation tools. "Not now" hides it for 90 days in that browser, with a
+cookie holding the account's id.
+
 ## Lost every method
 
-A global moderator resets the account's 2FA after an identity check (how
-users reach the team: #351). The reset:
+A global moderator finds the account under Moderation → Accounts
+(`/moderation/accounts`, #349) and resets its 2FA after an identity check
+(how users reach the team: #351). The reset:
 
 - is logged in `ModLog` (`RESET_TWO_FACTOR`, with how identity was checked);
-- waits 72 hours, and the account is emailed a link that cancels it, which
-  works signed out; signed in, `DELETE /me/two-factor/reset` cancels it;
+- waits 72 hours, and the account is emailed a link that cancels it
+  (`/security/two-factor-reset`; opening it changes nothing, its button
+  does), which works signed out; signed in, Settings → Account shows it with
+  Cancel, and `DELETE /me/two-factor/reset` cancels it;
 - is applied by the worker's hourly `two-factor` job: methods, codes and
   remembered devices go, every session ends, and the account is emailed.
 

@@ -1,3 +1,4 @@
+import { istanbulTime } from "@/lib/istanbul-time";
 import nodemailer from "nodemailer";
 import { TWO_FACTOR_LIMITS } from "@aresocial/shared/validations/two-factor";
 
@@ -178,9 +179,6 @@ function twoFactorLines(note: SignInTwoFactorNote | undefined): string {
   }
   return lines.map((line) => `<p>${line}</p>`).join("");
 }
-
-const istanbulTime = (date: Date) =>
-  `${date.toLocaleString("en-GB", { dateStyle: "long", timeStyle: "short", timeZone: "Europe/Istanbul" })} (Istanbul time)`;
 
 /**
  * Every new sign-in, web or app (#160, #266): what signed in, from where,
