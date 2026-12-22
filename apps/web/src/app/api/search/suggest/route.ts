@@ -11,6 +11,7 @@ const PRIVATE = { "Cache-Control": "private, no-store" };
 const STATUS: Record<ServiceErrorCode, number> = {
   INVALID: 400,
   FORBIDDEN: 403,
+  HIDDEN_BY_USER: 403,
   NOT_FOUND: 404,
   CONFLICT: 409,
   RATE_LIMITED: 429,

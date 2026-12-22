@@ -60,10 +60,12 @@ import type {
   InboxResponse,
   MessageEligibility,
   MessagingSettingsResponse,
+  ProfilePrivacyResponse,
   SendMessageResponse,
   UnreadCounts,
 } from "../api";
 import type { WhoCanMessage } from "../validations/messages";
+import type { ProfilePrivacyInput } from "../validations/profile-privacy";
 import type { DeletionRequestInput } from "../validations/account-deletion";
 import type { ReportInput } from "../validations/report";
 import { signedOutMessage } from "../sessions";
@@ -464,6 +466,12 @@ export function createApiClient(options: ApiClientOptions) {
         get: () => request<MessagingSettingsResponse>("/me/messaging", { auth: "required" }),
         set: (whoCanMessage: WhoCanMessage) =>
           request<MessagingSettingsResponse>("/me/messaging", { method: "PUT", body: { whoCanMessage }, auth: "required" }),
+      },
+      /** Settings → Privacy → Profile visibility (#317). Send only the switches that change. */
+      profilePrivacy: {
+        get: () => request<ProfilePrivacyResponse>("/me/profile-privacy", { auth: "required" }),
+        set: (input: ProfilePrivacyInput) =>
+          request<ProfilePrivacyResponse>("/me/profile-privacy", { method: "PUT", body: input, auth: "required" }),
       },
       notifications: {
         list: () => request<NotificationsResponse>("/me/notifications", { auth: "required" }),

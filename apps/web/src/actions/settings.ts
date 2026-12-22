@@ -18,6 +18,8 @@ import { requestDataExport } from "@/lib/services/data-export";
 import { limitAction } from "@/lib/action-limits";
 import { endOtherSessions, endSession, type CurrentSession } from "@/lib/services/sessions";
 import { toActionState, type ActionState } from "@/lib/services/result";
+import { setProfilePrivacy } from "@/lib/services/profile-privacy";
+import type { ProfilePrivacyInput } from "@aresocial/shared/validations/profile-privacy";
 
 const SIGNED_OUT: ActionState = { error: "Please log in to change your settings." };
 
@@ -40,6 +42,15 @@ export async function updateProfileAction(formData: FormData): Promise<ActionSta
 
   const result = await updateProfile(userId, { name: formData.get("name") });
   if (result.ok) revalidatePath("/", "layout");
+  return toActionState(result);
+}
+
+/** Settings → Privacy → Profile visibility (#317): the switches that change. */
+export async function setProfilePrivacyAction(input: ProfilePrivacyInput): Promise<ActionState> {
+  const userId = await viewerId();
+  if (!userId) return SIGNED_OUT;
+  const result = await setProfilePrivacy(userId, input);
+  if (result.ok) revalidatePath("/settings/privacy");
   return toActionState(result);
 }
 
