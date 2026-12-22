@@ -11,14 +11,16 @@ import { Input } from "@/components/ui/input";
 import { PasswordInput } from "@/components/auth/password-input";
 import { OAuthButtons } from "@/components/auth/oauth-buttons";
 import type { OAuthProvider } from "@/lib/auth-providers";
+import { TwoFactorStep, type TwoFactorChallenge } from "@/components/auth/two-factor-step";
 import { useFinishSignIn } from "@/hooks/use-finish-sign-in";
-import { loginAction } from "@/actions/auth";
+import { loginAction, sendTwoFactorEmailCodeAction } from "@/actions/auth";
 
 export function LoginForm({
   callbackUrl,
   initialError = null,
   initialIdentifier,
   providers,
+  supportEmail = null,
 }: {
   callbackUrl: string;
   /** Configured OAuth providers (#38), from the server. */
@@ -26,11 +28,18 @@ export function LoginForm({
   initialError?: string | null;
   /** Prefills "Email or username", and puts the cursor in the password. */
   initialIdentifier?: string;
+  /** Shown under "Lost access?" on the code step (#349). */
+  supportEmail?: string | null;
 }) {
   const router = useRouter();
   const finish = useFinishSignIn();
   const [isPending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(initialError);
+  // Kept while the code step is open, so coming back needs only the password.
+  const [identifier, setIdentifier] = useState(initialIdentifier);
+  const [secondStep, setSecondStep] = useState<
+    (TwoFactorChallenge & { initialNotice?: string | null; initialError?: string | null }) | null
+  >(null);
 
   function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -44,10 +53,38 @@ export function LoginForm({
         router.push(`/verify-email?email=${encodeURIComponent(email)}`);
       } else if (result?.error) {
         setError(result.error);
+      } else if (result?.twoFactor) {
+        const { challenge, methods } = result.twoFactor;
+        setIdentifier(String(formData.get("identifier") ?? ""));
+        // With only email codes there is one thing to do, so the code is already on its way.
+        const sent = methods.includes("totp") ? null : await sendTwoFactorEmailCodeAction(challenge);
+        setSecondStep({
+          challenge,
+          methods,
+          initialNotice: sent && "message" in sent ? sent.message : null,
+          initialError: sent && "error" in sent ? sent.error : null,
+        });
       } else if (result?.success) {
         await finish(callbackUrl);
       }
     });
+  }
+
+  function backToPassword(message: string | null) {
+    setSecondStep(null);
+    setError(message);
+  }
+
+  if (secondStep) {
+    return (
+      <TwoFactorStep
+        {...secondStep}
+        supportEmail={supportEmail}
+        onExpired={backToPassword}
+        onBack={() => backToPassword(null)}
+        onSignedIn={() => finish(callbackUrl)}
+      />
+    );
   }
 
   return (
@@ -63,9 +100,9 @@ export function LoginForm({
             autoCapitalize="none"
             spellCheck={false}
             placeholder="you@example.com"
-            defaultValue={initialIdentifier}
+            defaultValue={identifier}
             required
-            autoFocus={!initialIdentifier}
+            autoFocus={!identifier}
             disabled={isPending}
             aria-invalid={!!error || undefined}
           />
@@ -76,7 +113,7 @@ export function LoginForm({
             id="password"
             name="password"
             autoComplete="current-password"
-            autoFocus={!!initialIdentifier}
+            autoFocus={!!identifier}
             required
             disabled={isPending}
             aria-invalid={!!error || undefined}

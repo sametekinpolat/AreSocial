@@ -468,10 +468,12 @@ export async function getTwoFactorStatus(userId: string): Promise<TwoFactorStatu
 }
 
 /**
- * Starts adding the authenticator app: a new secret, saved unconfirmed,
+ * Starts adding the authenticator app, with the password: a new secret, saved unconfirmed,
  * replacing any earlier unfinished one. It counts once a code confirms it.
  */
-export async function startTotpSetup(userId: string): Promise<ServiceResult<{ secret: string; uri: string }>> {
+export async function startTotpSetup(userId: string, input: unknown): Promise<ServiceResult<{ secret: string; uri: string }>> {
+  const checked = await checkPassword(userId, input);
+  if (!checked.ok) return checked;
   const user = await prisma.user.findUnique({ where: { id: userId }, select: { username: true, email: true } });
   if (!user) return fail("NOT_FOUND", "Account not found.");
   const existing = await prisma.twoFactorMethod.findUnique({ where: { userId_type: { userId, type: "TOTP" } }, select: { confirmedAt: true } });
@@ -493,7 +495,9 @@ export async function startTotpSetup(userId: string): Promise<ServiceResult<{ se
 }
 
 /** Starts adding email codes: sends a code to the account address. */
-export async function startEmailSetup(userId: string, now = new Date()): Promise<ServiceResult> {
+export async function startEmailSetup(userId: string, input: unknown, now = new Date()): Promise<ServiceResult> {
+  const checked = await checkPassword(userId, input);
+  if (!checked.ok) return checked;
   const user = await prisma.user.findUnique({ where: { id: userId }, select: { email: true, emailVerified: true } });
   if (!user?.email || !user.emailVerified) return fail("FORBIDDEN", "Your account needs a verified email address for email codes.");
   const existing = await prisma.twoFactorMethod.findUnique({ where: { userId_type: { userId, type: "EMAIL" } }, select: { confirmedAt: true } });
@@ -502,7 +506,7 @@ export async function startEmailSetup(userId: string, now = new Date()): Promise
   return emailCode(userId, user.email, now);
 }
 
-/** A code by email for confirming a change in Settings, for accounts with email codes. */
+/** A code by email for confirming a change in Settings, for accounts with email codes or setting them up. */
 export async function sendSettingsEmailCode(userId: string, now = new Date()): Promise<ServiceResult> {
   const user = await prisma.user.findUnique({ where: { id: userId }, select: { email: true } });
   const method = await prisma.twoFactorMethod.findUnique({ where: { userId_type: { userId, type: "EMAIL" } }, select: { id: true } });
@@ -605,26 +609,42 @@ export async function confirmMethod(
   });
 }
 
-/** The password and a current code (or a recovery code), for changes that weaken or reset protection. */
-async function checkProof(userId: string, input: unknown, now: Date): Promise<ServiceResult> {
-  // The two halves are read and checked apart: the password only ever meets
-  // bcrypt, and the code only the code checks (TwoFactorProofSchema is the
-  // same shape, for clients).
+/**
+ * The account's password (`{ password }`), for every change here. Adding a
+ * method needs it too (#349): otherwise anyone at an unlocked computer could
+ * add their own authenticator and lock the owner out.
+ */
+async function checkPassword(userId: string, input: unknown): Promise<ServiceResult> {
+  // Read apart from the rest of the input: the password only ever meets
+  // bcrypt (TwoFactorStartSchema is the same shape, for clients).
   const fields: Record<string, unknown> = typeof input === "object" && input !== null ? { ...input } : {};
   const password = TwoFactorPasswordSchema.safeParse(fields.password);
   if (!password.success) return invalid(password.error, "Enter your password.");
-  const code = TwoFactorCodeSchema.safeParse(fields.code);
-  if (!code.success) return invalid(code.error, "Enter a code.");
-  const user = await prisma.user.findUnique({ where: { id: userId }, select: { passwordHash: true, twoFactorEnabledAt: true } });
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: { passwordHash: true } });
   if (!user) return fail("NOT_FOUND", "Account not found.");
-  if (!user.twoFactorEnabledAt) return fail("CONFLICT", "Two-factor authentication is off.");
   if (!user.passwordHash) return fail("FORBIDDEN", "Set a password first.");
 
   // The same budget as changing the password, so this can't be used to guess it.
   const { success } = await checkRateLimit(loginRateLimit, `two-factor-proof:${userId}`);
   if (!success) return fail("RATE_LIMITED", "Too many attempts. Please wait a minute and try again.");
-  if (await isLocked(userId)) return fail("RATE_LIMITED", LOCKED);
   if (!(await bcrypt.compare(password.data, user.passwordHash))) return fail("INVALID", "Your password is incorrect.");
+  return ok("");
+}
+
+/** The password and a current code (or a recovery code), for changes that weaken or reset protection. */
+async function checkProof(userId: string, input: unknown, now: Date): Promise<ServiceResult> {
+  // The two halves are read and checked apart: the password in
+  // checkPassword, the code only by the code checks (TwoFactorProofSchema is
+  // the same shape, for clients).
+  const fields: Record<string, unknown> = typeof input === "object" && input !== null ? { ...input } : {};
+  const code = TwoFactorCodeSchema.safeParse(fields.code);
+  if (!code.success) return invalid(code.error, "Enter a code.");
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: { twoFactorEnabledAt: true } });
+  if (!user) return fail("NOT_FOUND", "Account not found.");
+  if (!user.twoFactorEnabledAt) return fail("CONFLICT", "Two-factor authentication is off.");
+  if (await isLocked(userId)) return fail("RATE_LIMITED", LOCKED);
+  const password = await checkPassword(userId, input);
+  if (!password.ok) return password;
 
   const used = await spendCode(userId, code.data, now);
   if (!used) {

@@ -173,7 +173,7 @@ const MOBILE = { kind: "mobile", deviceName: "", platform: "android" } as const;
 describe("email codes and recovery codes", () => {
   async function makeEmailUser() {
     const user = await makePasswordUser();
-    expectOk(await startEmailSetup(user.id));
+    expectOk(await startEmailSetup(user.id, { password: PASSWORD }));
     expectOk(await confirmMethod(user.id, "email", { code: lastEmailCode() }, null));
     vi.clearAllMocks();
     return user;
@@ -211,7 +211,7 @@ describe("email codes and recovery codes", () => {
 
   it("gives 10 single-use recovery codes, and says in the sign-in email that one was used", async () => {
     const user = await makePasswordUser();
-    const { secret } = expectOk(await startTotpSetup(user.id));
+    const { secret } = expectOk(await startTotpSetup(user.id, { password: PASSWORD }));
     const turnedOn = expectOk(await confirmMethod(user.id, "totp", { code: codeAt(new Date(), secret) }, null));
     expect(turnedOn.recoveryCodes).toHaveLength(10);
     expect(new Set(turnedOn.recoveryCodes).size).toBe(10);
@@ -281,7 +281,7 @@ describe("settings", () => {
     const other = signedIn(expectOk(await mobileLogin(loginInput(user), ip())));
     const hereId = here.refreshToken.split(".")[0];
 
-    const setup = expectOk(await startTotpSetup(user.id));
+    const setup = expectOk(await startTotpSetup(user.id, { password: PASSWORD }));
     expect(setup.uri).toContain(`secret=${setup.secret}`);
     expectFail(await confirmMethod(user.id, "totp", { code: "000000" }, { kind: "mobile", id: hereId }), "INVALID");
     const on = expectOk(await confirmMethod(user.id, "totp", { code: codeAt(new Date(), setup.secret) }, { kind: "mobile", id: hereId }));
@@ -296,9 +296,22 @@ describe("settings", () => {
     expect((await getTwoFactorStatus(user.id))!).toMatchObject({ enabled: true, methods: [{ method: "totp" }], recoveryCodesLeft: 10 });
   });
 
+  it("starts adding a method only with the right password (#349)", async () => {
+    const user = await makePasswordUser();
+    for (const start of [startTotpSetup, startEmailSetup]) {
+      expectFail(await start(user.id, {}), "INVALID");
+      expectFail(await start(user.id, { password: "wrong" }), "INVALID");
+    }
+    expect(await prisma.twoFactorMethod.count({ where: { userId: user.id } })).toBe(0);
+    expect(sendTwoFactorCodeEmail).not.toHaveBeenCalled();
+
+    // An account that only signs in with a provider sets a password first.
+    expectFail(await startTotpSetup((await makeUser()).id, { password: PASSWORD }), "FORBIDDEN");
+  });
+
   it("adds a second method, and removes one only with the password and a code", async () => {
     const user = await makeTwoFactorUser();
-    expectOk(await startEmailSetup(user.id));
+    expectOk(await startEmailSetup(user.id, { password: PASSWORD }));
     const added = expectOk(await confirmMethod(user.id, "email", { code: lastEmailCode() }, null));
     expect(added.recoveryCodes).toBeUndefined();
     expect(added.sessionVersion).toBeUndefined();
@@ -334,7 +347,7 @@ describe("global moderators", () => {
     expect((await getTwoFactorStatus(mod.id))!.required).toBe(true);
 
     // Email codes alone don't count.
-    expectOk(await startEmailSetup(mod.id));
+    expectOk(await startEmailSetup(mod.id, { password: PASSWORD }));
     expectOk(await confirmMethod(mod.id, "email", { code: lastEmailCode() }, null));
     expect(await isGlobalModerator(mod.id)).toBe(false);
 

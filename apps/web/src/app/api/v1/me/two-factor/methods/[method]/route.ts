@@ -10,15 +10,15 @@ import { removeMethod, startEmailSetup, startTotpSetup } from "@/lib/services/tw
 const Params = z.object({ method: TwoFactorMethodSchema });
 
 /**
- * Starts adding a method (#348). `totp` answers with the secret and the
+ * Starts adding a method (#348). Body: password. `totp` answers with the secret and the
  * `otpauth://` link; `email` sends a code to the account address. Either is
  * confirmed with its first code at `…/confirm`.
  */
 export const POST = withApi(
-  { auth: "required", params: Params },
-  async ({ viewerId, params }): Promise<ApiResult<TotpSetupResponse | { message: string }>> => {
-    if (params.method === "totp") return startTotpSetup(viewerId);
-    const result = await startEmailSetup(viewerId);
+  { auth: "required", params: Params, body: JsonObjectSchema },
+  async ({ viewerId, params, body }): Promise<ApiResult<TotpSetupResponse | { message: string }>> => {
+    if (params.method === "totp") return startTotpSetup(viewerId, body);
+    const result = await startEmailSetup(viewerId, body);
     return result.ok ? apiOk({ message: result.message }) : result;
   }
 );

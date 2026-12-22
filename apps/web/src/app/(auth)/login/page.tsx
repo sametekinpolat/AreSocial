@@ -4,6 +4,7 @@ import Link from "next/link";
 import { AuthShell } from "@/components/auth/auth-shell";
 import { LoginForm } from "@/components/auth/login-form";
 import { InlineAlert } from "@/components/ui/inline-alert";
+import { supportEmail } from "@/lib/support";
 import { safeCallbackUrl } from "@/lib/auth-redirect";
 import { OAUTH_NOT_LINKED, OAUTH_NOT_LINKED_MESSAGE } from "@/lib/services/sign-in-methods";
 
@@ -49,6 +50,7 @@ export default async function LoginPage({
       <LoginForm
         callbackUrl={next}
         providers={configuredOAuthProviders()}
+        supportEmail={supportEmail()}
         initialError={error ? (SIGN_IN_ERRORS[error] ?? null) : null}
         // From "Your email is verified" (#306): only the password is left to type.
         initialIdentifier={typeof email === "string" ? email.slice(0, 254) : undefined}

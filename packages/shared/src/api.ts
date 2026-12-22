@@ -252,7 +252,7 @@ export type TwoFactorStatus = {
   pendingResetAt: string | null;
 };
 
-/** `POST /api/v1/me/two-factor/totp`: show the QR code (`uri`) and the secret to type in. */
+/** `POST /api/v1/me/two-factor/methods/totp`: show the QR code (`uri`) and the secret to type in. */
 export type TotpSetupResponse = { secret: string; uri: string };
 
 /**

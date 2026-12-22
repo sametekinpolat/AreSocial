@@ -72,6 +72,9 @@ export const TwoFactorPasswordSchema = z
   .min(1, { message: "Enter your password." })
   .max(200);
 
+/** Starting to add a method (#349): the password, so an unlocked computer isn't enough. */
+export const TwoFactorStartSchema = z.object({ password: TwoFactorPasswordSchema });
+
 /** Changes that need proof (#348): turning 2FA off, removing a method, new recovery codes. */
 export const TwoFactorProofSchema = z.object({
   password: TwoFactorPasswordSchema,
