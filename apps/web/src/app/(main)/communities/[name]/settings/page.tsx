@@ -3,6 +3,8 @@ import { notFound, redirect } from "next/navigation";
 import { auth } from "@/auth";
 import { RulesSettingsClient } from "@/components/communities/rules-settings-client";
 import { getCommunityMeta, getRulesSettings } from "@/lib/services/communities";
+import { getManagedFlairs } from "@/lib/services/flairs";
+import { prisma } from "@/lib/prisma";
 
 export const dynamic = "force-dynamic";
 
@@ -29,5 +31,18 @@ export default async function CommunitySettingsPage({
     redirect(`/communities/${name}`);
   }
 
-  return <RulesSettingsClient community={result.data.community} rules={result.data.rules} />;
+  const { community, rules } = result.data;
+  const [flairs, settings] = await Promise.all([
+    getManagedFlairs(community.id),
+    prisma.community.findUniqueOrThrow({ where: { id: community.id }, select: { flairRequired: true, isUserProfile: true } }),
+  ]);
+
+  return (
+    <RulesSettingsClient
+      community={community}
+      rules={rules}
+      // Profiles have no flairs (#320).
+      flairs={settings.isUserProfile ? null : { flairs, required: settings.flairRequired }}
+    />
+  );
 }

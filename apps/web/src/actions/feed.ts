@@ -6,6 +6,8 @@ import type { ServiceResult } from "@/lib/services/result";
 import type { Page } from "@aresocial/shared/api";
 import type { FeedPostData } from "@aresocial/shared/posts";
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /**
  * The next batch of a feed for infinite scroll on the web (#167). The
  * pages render the first batch on the server; `/api/v1` takes bearer
@@ -20,8 +22,10 @@ export async function loadHomeFeedAction(cursor: string): Promise<ServiceResult<
 export async function loadCommunityPostsAction(
   communityId: string,
   sort: string,
-  cursor: string
+  cursor: string,
+  flairId?: string | null
 ): Promise<ServiceResult<Page<FeedPostData>>> {
   const session = await auth();
-  return getCommunityPostsPage(String(communityId), parseCommunityPostSort(sort), session?.user?.id ?? null, String(cursor));
+  const flair = typeof flairId === "string" && UUID.test(flairId) ? flairId : null;
+  return getCommunityPostsPage(String(communityId), parseCommunityPostSort(sort), session?.user?.id ?? null, String(cursor), flair);
 }

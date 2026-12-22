@@ -145,6 +145,8 @@ type Context = {
   /** The whole query, for ranking names that match it. */
   phrase: string;
   communityId: string | null;
+  /** `flair:` (#320), only together with a community scope. */
+  flairId: string | null;
   nsfw: boolean;
   viewerId: string | null;
 };
@@ -200,6 +202,20 @@ async function buildContext(
   }
   const authorHides = author ? (await getProfileVisibility(author.id, viewerId)).hidden : { posts: false, comments: false };
 
+  // flair: names a flair of the scoped community (#320); without one it's text.
+  const flairOp = lastOperator(ops, "flair");
+  const flair =
+    flairOp && community
+      ? await prisma.postFlair.findUnique({
+          where: { communityId_name: { communityId: community.id, name: flairOp.value } },
+          select: { id: true, name: true },
+        })
+      : null;
+  if (flairOp) {
+    if (flair) applied.push({ ...flairOp, value: flair.name });
+    else asText.push(flairOp.value);
+  }
+
   const typeOp = lastOperator(ops, "type");
   if (typeOp) applied.push(typeOp);
   const timeOp = lastOperator(ops, "time");
@@ -213,7 +229,7 @@ async function buildContext(
 
   const terms = searchTerms([parsed.text, ...asText, ...phrases].join(" "));
   // Operators alone are a search too ("by:ada", "in:chess time:week").
-  const filtered = Boolean((inOp && community) || author || timeOp);
+  const filtered = Boolean((inOp && community) || author || timeOp || flair);
   if (!terms.length && !filtered) return { ...base, ctx: null };
 
   // Names are short: one-letter words would match nearly everything.
@@ -231,6 +247,7 @@ async function buildContext(
       likeTerms: (nameTerms.length ? nameTerms : terms).map(escapeLike),
       phrase: escapeLike(terms.join(" ")),
       communityId: community?.id ?? null,
+      flairId: flair?.id ?? null,
       nsfw: params.nsfw,
       viewerId,
     },
@@ -297,6 +314,7 @@ function postsFrom(ctx: Context) {
       ${textFilters(ctx, "posts", Prisma.sql`p."searchVector"`, Prisma.sql`p."userId"`, Prisma.sql`p."createdAt"`)}
       ${ctx.nsfw ? Prisma.empty : Prisma.sql`AND NOT p."isNsfw" AND NOT c."isNsfw"`}
       ${ctx.communityId ? Prisma.sql`AND p."communityId" = ${ctx.communityId}::uuid` : Prisma.empty}
+      ${ctx.flairId ? Prisma.sql`AND p."flairId" = ${ctx.flairId}::uuid` : Prisma.empty}
       ${notBlocked(ctx, Prisma.sql`p."userId"`)}`;
 }
 
@@ -375,6 +393,7 @@ function commentsFrom(ctx: Context) {
       AND ${contentKeptSql(Prisma.sql`p."userId"`)}
       ${ctx.nsfw ? Prisma.empty : Prisma.sql`AND NOT p."isNsfw" AND NOT c."isNsfw"`}
       ${ctx.communityId ? Prisma.sql`AND p."communityId" = ${ctx.communityId}::uuid` : Prisma.empty}
+      ${ctx.flairId ? Prisma.sql`AND p."flairId" = ${ctx.flairId}::uuid` : Prisma.empty}
       ${notBlocked(ctx, Prisma.sql`cm."userId"`)}
       ${notBlocked(ctx, Prisma.sql`p."userId"`)}`;
 }

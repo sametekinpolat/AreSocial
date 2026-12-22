@@ -27,6 +27,7 @@ export const GET = withApi(
  * Edits your own post (#180): `title` and the body (`content` with
  * `bodyLength`, as for creating). `media` changes the media: a link, the
  * full photo list, or `null` for none; leave it out to keep it as it is.
+ * `flairId` likewise (#320): a flair id, `null` for none, or left out.
  * Every edit keeps what the post said before. Answers with the post.
  */
 export const PATCH = withApi(
@@ -38,6 +39,7 @@ export const PATCH = withApi(
       body: body.body,
       bodyLength: body.bodyLength,
       media: "media" in body ? body.media : undefined,
+      flairId: "flairId" in body ? body.flairId : undefined,
     });
     if (!result.ok) return result;
     const post = await getPost(params.id, viewerId);

@@ -182,6 +182,7 @@ export async function getCommunityOverview(name: string, viewerId: string | null
     where: { name },
     include: {
       rules: { orderBy: { displayOrder: "asc" } },
+      flairs: { where: { active: true }, select: { id: true, name: true, colorHex: true }, orderBy: [{ displayOrder: "asc" }, { createdAt: "asc" }] },
     },
   });
   if (!community) return null;
@@ -212,6 +213,9 @@ export async function getCommunityOverview(name: string, viewerId: string | null
         displayOrder: r.displayOrder,
       })),
       createdAt: community.createdAt.toISOString(),
+      flairs: community.flairs,
+      // Every flair retired: nobody could post, so it isn't required (see getComposerFlairs).
+      flairRequired: community.flairRequired && community.flairs.length > 0,
     },
     moderators: moderators.map((m) => ({
       userId: m.userId,

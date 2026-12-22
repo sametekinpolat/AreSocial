@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { type LucideIcon, Ban, Check, Crown, DoorClosed, DoorOpen, Eye, EyeOff, MicOff, Pin, PinOff, ScrollText, Settings2, ShieldMinus, ShieldPlus, Trash2, Undo2, UserCog, X } from "lucide-react";
+import { type LucideIcon, Ban, Check, Crown, DoorClosed, DoorOpen, Eye, EyeOff, MicOff, Pin, PinOff, ScrollText, Settings2, ShieldMinus, ShieldPlus, Tag, Trash2, Undo2, UserCog, X } from "lucide-react";
 import { IconBadge } from "@/components/ui/icon-badge";
 import type { Tone } from "@/components/ui/tones";
 import { SegmentedControl } from "@/components/ui/segmented-control";
@@ -28,6 +28,7 @@ const ACTIONS: Record<string, { label: string; icon: LucideIcon; tone: Tone; gro
   UNPIN_POST: { label: "unpinned a post", icon: PinOff, tone: "neutral", group: "content" },
   HIDE_LINK_PREVIEW: { label: "hid a link preview", icon: EyeOff, tone: "warning", group: "content" },
   SHOW_LINK_PREVIEW: { label: "showed a link preview", icon: Eye, tone: "neutral", group: "content" },
+  CHANGE_POST_FLAIR: { label: "changed the flair of a post by", icon: Tag, tone: "neutral", group: "content" },
   BAN_USER: { label: "banned", icon: Ban, tone: "danger", group: "members" },
   MUTE_USER: { label: "muted", icon: MicOff, tone: "warning", group: "members" },
   UNBAN_USER: { label: "unbanned", icon: Undo2, tone: "success", group: "members" },

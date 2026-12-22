@@ -58,7 +58,7 @@ export function StyleguideClient({ posts: mockPosts }: { posts: Posts }) {
   const homeFeed = useMemo(() => ({ items: posts, nextCursor: null }), [posts]);
   const communityFeed = useMemo(
     () => ({
-      items: posts.map((p, i) => ({ ...p, isPinned: i === 1, flair: i === 1 ? { name: "Guide", colorHex: "#A66BFF" } : null })),
+      items: posts.map((p, i) => ({ ...p, isPinned: i === 1, flair: i === 1 ? { id: "flair-guide", name: "Guide", colorHex: "#A66BFF" } : null })),
       nextCursor: null,
     }),
     [posts]
@@ -125,6 +125,12 @@ export function StyleguideClient({ posts: mockPosts }: { posts: Posts }) {
               { id: "r2", title: "Share routes responsibly", description: "Don't post private addresses or people's live locations.", displayOrder: 2 },
               { id: "r3", title: "No spam or ads", description: null, displayOrder: 3 },
             ],
+            flairs: [
+              { id: "flair-guide", name: "Guide", colorHex: "#A66BFF" },
+              { id: "flair-meetup", name: "Meetup", colorHex: null },
+              { id: "flair-question", name: "Question", colorHex: "#08B785" },
+            ],
+            flairRequired: false,
           }}
           feed={communityFeed}
           moderators={[
@@ -137,6 +143,7 @@ export function StyleguideClient({ posts: mockPosts }: { posts: Posts }) {
           canManagePosts={false}
           hasModerationAccess={false}
           currentSort="new"
+          currentFlair={null}
           currentUserId={null}
         />
       ) : tab === "feed" ? (

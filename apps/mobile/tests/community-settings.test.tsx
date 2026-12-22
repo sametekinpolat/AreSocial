@@ -62,6 +62,8 @@ function makeSettings(overrides: Partial<CommunitySettingsResponse> = {}): Commu
       { id: "r1", title: "Be kind", description: "No insults.", displayOrder: 0 },
       { id: "r2", title: "No spam", description: null, displayOrder: 1 },
     ],
+    flairs: [],
+    flairRequired: false,
     moderators: [
       { userId: "u-me", username: "me", image: null, isOwner: true, canManagePosts: true, canRestrictUsers: true, canManageSettings: true },
       { userId: "u-ada", username: "ada", image: null, isOwner: false, canManagePosts: true, canRestrictUsers: false, canManageSettings: false },

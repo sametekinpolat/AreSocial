@@ -64,3 +64,23 @@ describe("removeSearchToken", () => {
     expect(removeSearchToken("opening", "in:chess")).toBe("opening");
   });
 });
+
+/** flair: (#320), applied with in: by the search service. */
+describe("flair:", () => {
+  it("reads one word or a quoted name, which can contain spaces", () => {
+    expect(parseSearchQuery('umbrella in:campus flair:"lost  & found"').operators).toEqual([
+      { kind: "community", value: "campus", token: "in:campus" },
+      { kind: "flair", value: "lost & found", token: 'flair:"lost  & found"' },
+    ]);
+    expect(parseSearchQuery("FLAIR:Question exam")).toEqual({
+      text: "exam",
+      operators: [{ kind: "flair", value: "Question", token: "FLAIR:Question" }],
+    });
+  });
+
+  it("keeps empty and over-long names as text, and removes a quoted flair whole", () => {
+    for (const q of ["flair:", 'flair:""', `flair:${"x".repeat(31)}`]) expect(parseSearchQuery(q).operators, q).toEqual([]);
+    expect(removeSearchToken('exam flair:"lost & found" in:campus', 'flair:"lost & found"')).toBe("exam in:campus");
+    expect(lastOperator(parseSearchQuery("flair:a flair:b").operators, "flair")?.value).toBe("b");
+  });
+});
