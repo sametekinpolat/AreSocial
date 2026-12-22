@@ -20,7 +20,9 @@ import { PasswordInput } from "@/components/auth/password-input";
 import { CodeInput, TwoFactorCodeField } from "@/components/auth/two-factor-code-field";
 import { RecoveryCodes } from "@/components/settings/recovery-codes";
 import { useMediaQuery } from "@/hooks/use-media-query";
+import { istanbulTime } from "@/lib/istanbul-time";
 import {
+  cancelOwnTwoFactorResetAction,
   confirmTwoFactorMethodAction,
   disableTwoFactorAction,
   emailTwoFactorCodeAction,
@@ -81,6 +83,7 @@ export function TwoFactorCard({ status, hasPassword }: { status: TwoFactorStatus
       description="Ask for a code as well as your password when you sign in, so a stolen password isn't enough."
       action={<Chip tone={status.enabled ? "success" : "neutral"}>{status.enabled ? "On" : "Off"}</Chip>}
     >
+      {status.pendingResetAt && <PendingReset at={status.pendingResetAt} />}
       {status.required && (
         <InlineAlert tone="info" className="mb-4">
           Global moderators need an authenticator app to use the moderation tools. Email codes alone aren&apos;t enough.
@@ -176,6 +179,35 @@ export function TwoFactorCard({ status, hasPassword }: { status: TwoFactorStatus
         </SheetContent>
       </Sheet>
     </SectionCard>
+  );
+}
+
+/** A moderator's reset that is still waiting: whoever asked for it may not be the owner. */
+function PendingReset({ at }: { at: string }) {
+  const router = useRouter();
+  const [isPending, startTransition] = useTransition();
+
+  function cancel() {
+    startTransition(async () => {
+      const result = await cancelOwnTwoFactorResetAction();
+      toast.fromResult(result);
+      router.refresh();
+    });
+  }
+
+  return (
+    <div className="mb-4 space-y-2">
+      <InlineAlert tone="danger">
+        The AreSocial team was asked to turn this off for you. It happens on {istanbulTime(at)}. If you didn&apos;t ask, cancel it
+        and change your password.
+      </InlineAlert>
+      <div className="flex justify-end">
+        <Button type="button" variant="outline" size="sm" onClick={cancel} disabled={isPending}>
+          {isPending && <Loader2 className="animate-spin" />}
+          Cancel the reset
+        </Button>
+      </div>
+    </div>
   );
 }
 

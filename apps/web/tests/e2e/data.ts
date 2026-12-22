@@ -40,6 +40,8 @@ export const TWO_FACTOR_EMAIL = { username: "e2e_2fa_email", email: "2fa-email@e
 /** Authenticator app, with TWO_FACTOR_RECOVERY_CODES. */
 export const TWO_FACTOR_RECOVERY = { username: "e2e_2fa_recovery", email: "2fa-recovery@e2e.test", name: "Remy Recovery" };
 export const TWO_FACTOR_RECOVERY_CODES = ["k7m2p-x9q4w", "h3n8r-v6t2y"];
+/** Lost every code, so a moderator resets it. */
+export const TWO_FACTOR_LOCKED_OUT = { username: "e2e_2fa_locked", email: "2fa-locked@e2e.test", name: "Lara Locked" };
 /** A global moderator who hasn't set up an authenticator app. */
 export const MODERATOR_WITHOUT_2FA = { username: "e2e_2fa_mod", email: "2fa-mod@e2e.test", name: "Mo Moderator" };
 

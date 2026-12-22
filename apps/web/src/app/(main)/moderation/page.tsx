@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { Archive, Award, ChevronRight, Flag, Shield, Upload } from "lucide-react";
+import { Archive, Award, ChevronRight, Flag, Shield, Upload, UserRound } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -42,7 +42,12 @@ export default async function GlobalModerationPage() {
           </p>
         </div>
         {/* Below the title on narrow screens, beside it from sm up. */}
-        <div className="flex shrink-0 gap-2 sm:ml-auto">
+        <div className="flex flex-wrap gap-2 sm:ml-auto">
+          <Button asChild variant="outline" size="sm">
+            <Link href="/moderation/accounts">
+              <UserRound /> Accounts
+            </Link>
+          </Button>
           <Button asChild variant="outline" size="sm">
             <Link href="/moderation/badges">
               <Award /> Badges

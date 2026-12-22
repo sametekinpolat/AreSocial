@@ -37,7 +37,6 @@ import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/res
 import { issueSessionProof, RAISE_SESSION_VERSION } from "@/lib/services/session-version";
 import { endSessionsArgs, type CurrentSession } from "@/lib/services/sessions";
 import { issueNotMeToken } from "@/lib/services/not-me";
-import { staffBadgesFor } from "@/lib/queries/badges";
 import { deleteExpiredTokens } from "@/lib/tokens";
 import {
   codeHash,
@@ -50,6 +49,7 @@ import {
   newToken,
 } from "@/lib/two-factor/crypto";
 import { matchTotp, newTotpSecret, totpUri } from "@/lib/two-factor/totp";
+import { normalizeUsername } from "@/lib/username";
 import { browserLabel } from "@/lib/user-agent";
 import { canUseGlobalModeratorTools } from "@/lib/moderation/global-moderator";
 
@@ -440,6 +440,26 @@ export async function forgetAllTrustedDevices(userId: string, now = new Date()):
 
 /* ── Settings ─────────────────────────────────────────────────────────────── */
 
+/**
+ * Whether to suggest 2FA ("Protect your account"): community moderators and
+ * verified staff without it. Not global moderators, who must have it, nor
+ * accounts without a password, which can't turn it on. One query, since the
+ * home page asks on every load.
+ */
+export async function shouldSuggestTwoFactor(userId: string): Promise<boolean> {
+  const user = await prisma.user.findFirst({
+    where: {
+      id: userId,
+      twoFactorEnabledAt: null,
+      passwordHash: { not: null },
+      globalMod: null,
+      OR: [{ moderations: { some: {} } }, { badges: { some: { badge: { category: "UNIVERSITY_STAFF" } } } }],
+    },
+    select: { id: true },
+  });
+  return user !== null;
+}
+
 /** `GET /me/two-factor` and the web's Settings card. */
 export async function getTwoFactorStatus(userId: string): Promise<TwoFactorStatus | null> {
   const user = await prisma.user.findUnique({
@@ -448,7 +468,6 @@ export async function getTwoFactorStatus(userId: string): Promise<TwoFactorStatu
       twoFactorEnabledAt: true,
       twoFactorResetAt: true,
       globalMod: { select: { userId: true } },
-      _count: { select: { moderations: true } },
     },
   });
   if (!user) return null;
@@ -456,13 +475,12 @@ export async function getTwoFactorStatus(userId: string): Promise<TwoFactorStatu
   const enabled = Boolean(user.twoFactorEnabledAt) && methods.length > 0;
   const hasTotp = enabled && methods.some((m) => m.type === "TOTP");
   const recoveryCodesLeft = enabled ? await prisma.recoveryCode.count({ where: { userId, usedAt: null } }) : 0;
-  const isStaff = !enabled && (await staffBadgesFor([userId])).has(userId);
   return {
     enabled,
     methods: enabled ? methods.map((m) => ({ method: METHOD_NAME[m.type], addedAt: m.createdAt.toISOString() })) : [],
     recoveryCodesLeft,
     required: Boolean(user.globalMod) && !hasTotp,
-    suggested: !enabled && !user.globalMod && (user._count.moderations > 0 || isStaff),
+    suggested: !enabled && (await shouldSuggestTwoFactor(userId)),
     pendingResetAt: user.twoFactorResetAt?.toISOString() ?? null,
   };
 }
@@ -711,10 +729,32 @@ export async function disableTwoFactor(userId: string, proof: unknown, acting: C
 
 /* ── Moderators ───────────────────────────────────────────────────────────── */
 
-/** Shown to moderators when they look up an account (#349). */
-export async function twoFactorResetState(targetUserId: string) {
-  const user = await prisma.user.findUnique({ where: { id: targetUserId }, select: { twoFactorEnabledAt: true, twoFactorResetAt: true } });
-  return user ? { enabled: Boolean(user.twoFactorEnabledAt), pendingResetAt: user.twoFactorResetAt } : null;
+/** An account as /moderation/accounts shows it (#349). */
+export type ModeratedAccount = {
+  id: string;
+  username: string;
+  name: string | null;
+  image: string | null;
+  twoFactor: { enabled: boolean; pendingResetAt: string | null };
+};
+
+/** Finds an account by its exact username ("ada", "@ada", "u/ada"), for global moderators. */
+export async function lookUpAccount(moderatorId: string, input: unknown): Promise<ServiceResult<ModeratedAccount>> {
+  if (!(await canUseGlobalModeratorTools(moderatorId))) return fail("FORBIDDEN", "Only global moderators can look up accounts.");
+  const username = typeof input === "string" ? normalizeUsername(input) : "";
+  if (!username) return fail("INVALID", "Enter a username.");
+  const user = await prisma.user.findUnique({
+    where: { username },
+    select: { id: true, username: true, name: true, image: true, deletedAt: true, twoFactorEnabledAt: true, twoFactorResetAt: true },
+  });
+  if (!user?.username || user.deletedAt) return fail("NOT_FOUND", `No account called u/${username}.`);
+  return ok("", {
+    id: user.id,
+    username: user.username,
+    name: user.name,
+    image: user.image,
+    twoFactor: { enabled: Boolean(user.twoFactorEnabledAt), pendingResetAt: user.twoFactorResetAt?.toISOString() ?? null },
+  });
 }
 
 /**
@@ -730,7 +770,7 @@ export async function requestTwoFactorReset(
 ): Promise<ServiceResult<{ takesEffectAt: string }>> {
   if (!(await canUseGlobalModeratorTools(moderatorId))) return fail("FORBIDDEN", "Only global moderators can reset two-factor authentication.");
   if (moderatorId === targetUserId) return fail("FORBIDDEN", "Turn your own two-factor authentication off in Settings.");
-  const reason = typeof note === "string" ? note.trim().slice(0, 500) : "";
+  const reason = typeof note === "string" ? note.trim().slice(0, TWO_FACTOR_LIMITS.resetNoteMax) : "";
   if (!reason) return fail("INVALID", "Say how you checked who they are.");
 
   const target = await prisma.user.findUnique({
@@ -762,7 +802,7 @@ export async function requestTwoFactorReset(
       console.error("sendTwoFactorResetRequestedEmail failed", error)
     );
   }
-  return ok(`Two-factor authentication will be reset on ${takesEffectAt.toISOString()}.`, { takesEffectAt: takesEffectAt.toISOString() });
+  return ok(`Two-factor authentication will be reset in ${TWO_FACTOR_LIMITS.resetDelayHours} hours.`, { takesEffectAt: takesEffectAt.toISOString() });
 }
 
 /** A moderator cancels a waiting reset. Logged in ModLog. */
@@ -788,11 +828,27 @@ export async function cancelOwnTwoFactorReset(userId: string): Promise<ServiceRe
   return ok("Reset cancelled. Your two-factor authentication stays on.");
 }
 
+/** The account whose waiting reset this emailed token cancels. */
+async function findByCancelToken(token: unknown) {
+  if (typeof token !== "string" || token.length < 20 || token.length > 200) return null;
+  const user = await prisma.user.findUnique({
+    where: { twoFactorResetCancelHash: hashToken(token) },
+    select: { id: true, twoFactorResetAt: true },
+  });
+  return user?.twoFactorResetAt ? { id: user.id, takesEffectAt: user.twoFactorResetAt } : null;
+}
+
+const CANCEL_LINK_GONE = "This link has expired or was already used.";
+
+/** For the page behind the link (#349): is a reset still waiting, and until when? Changes nothing. */
+export async function checkTwoFactorResetLink(token: unknown): Promise<ServiceResult<{ takesEffectAt: string }>> {
+  const found = await findByCancelToken(token);
+  return found ? ok("", { takesEffectAt: found.takesEffectAt.toISOString() }) : fail("NOT_FOUND", CANCEL_LINK_GONE);
+}
+
 export async function cancelTwoFactorResetByLink(token: unknown): Promise<ServiceResult> {
-  if (typeof token !== "string" || token.length < 20 || token.length > 200) return fail("NOT_FOUND", "This link has expired or was already used.");
-  const user = await prisma.user.findUnique({ where: { twoFactorResetCancelHash: hashToken(token) }, select: { id: true } });
-  if (!user) return fail("NOT_FOUND", "This link has expired or was already used.");
-  return cancelOwnTwoFactorReset(user.id);
+  const found = await findByCancelToken(token);
+  return found ? cancelOwnTwoFactorReset(found.id) : fail("NOT_FOUND", CANCEL_LINK_GONE);
 }
 
 /**

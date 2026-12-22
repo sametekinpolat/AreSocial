@@ -14,18 +14,22 @@ import { isGlobalModerator } from "@/lib/services/moderation";
 import { changePassword } from "@/lib/services/settings";
 import {
   beginSecondStep,
+  cancelTwoFactorResetAsModerator,
   cancelTwoFactorResetByLink,
+  checkTwoFactorResetLink,
   completeSecondStep,
   confirmMethod,
   disableTwoFactor,
   forgetTrustedDevice,
   getTwoFactorStatus,
   listTrustedDevices,
+  lookUpAccount,
   removeMethod,
   renewRecoveryCodes,
   requestTwoFactorReset,
   runTwoFactorMaintenance,
   sendSignInEmailCode,
+  shouldSuggestTwoFactor,
   startEmailSetup,
   startTotpSetup,
 } from "@/lib/services/two-factor";
@@ -35,7 +39,7 @@ import { POST as twoFactorLoginRoute } from "@/app/api/v1/auth/login/two-factor/
 import { GET as trustedDevicesRoute } from "@/app/api/v1/me/trusted-devices/route";
 import { GET as statusRoute } from "@/app/api/v1/me/two-factor/route";
 import type { MobileLoginResponse, MobileSignedIn, TrustedDevicesResponse, TwoFactorRequired, TwoFactorStatus } from "@aresocial/shared/api";
-import { addAuthenticatorApp, expectFail, expectOk, makeGlobalModerator, makeUser, TEST_TOTP_SECRET } from "./factories";
+import { addAuthenticatorApp, expectFail, expectOk, makeCommunity, makeGlobalModerator, makeUser, TEST_TOTP_SECRET } from "./factories";
 import { ctx, json, postJson, request } from "./api-helpers";
 
 /**
@@ -377,10 +381,14 @@ describe("global moderators", () => {
     // Nothing happens before the wait is over.
     expect((await runTwoFactorMaintenance(new Date(Date.now() + 71 * HOUR))).reset).toBe(0);
 
-    // The account can cancel it from the email, signed out.
+    // The account can cancel it from the email, signed out. Opening the page changes nothing.
+    expect(expectOk(await checkTwoFactorResetLink(cancelToken)).takesEffectAt).toBe(takesEffectAt);
+    expect((await getTwoFactorStatus(user.id))!.pendingResetAt).toBe(takesEffectAt);
     expectOk(await cancelTwoFactorResetByLink(cancelToken));
     expect((await runTwoFactorMaintenance(new Date(Date.now() + 73 * HOUR))).reset).toBe(0);
     expectFail(await cancelTwoFactorResetByLink(cancelToken), "NOT_FOUND");
+    expectFail(await checkTwoFactorResetLink(cancelToken), "NOT_FOUND");
+    expectFail(await checkTwoFactorResetLink(undefined), "NOT_FOUND");
 
     // A second request that isn't cancelled takes effect.
     expectOk(await requestTwoFactorReset(mod.id, user.id, "Video call with student ID"));
@@ -389,6 +397,24 @@ describe("global moderators", () => {
     expect((await getTwoFactorStatus(user.id))!.enabled).toBe(false);
     expectFail(await mobileRefresh({ refreshToken: phone.refreshToken }, ip()), "UNAUTHORIZED");
     expect(signedIn(expectOk(await mobileLogin(loginInput(user), ip()))).user.id).toBe(user.id);
+  });
+
+  it("look an account up by username, and see and cancel a waiting reset (#349)", async () => {
+    const mod = await makeUser();
+    await makeGlobalModerator(mod);
+    const user = await makeTwoFactorUser();
+    const find = async () => expectOk(await lookUpAccount(mod.id, `@${user.username!.toUpperCase()}`));
+
+    expect(await find()).toMatchObject({ id: user.id, twoFactor: { enabled: true, pendingResetAt: null } });
+    const { takesEffectAt } = expectOk(await requestTwoFactorReset(mod.id, user.id, "Student ID at the desk"));
+    expect((await find()).twoFactor.pendingResetAt).toBe(takesEffectAt);
+    expectOk(await cancelTwoFactorResetAsModerator(mod.id, user.id));
+    expect((await find()).twoFactor.pendingResetAt).toBeNull();
+
+    expectFail(await lookUpAccount(mod.id, " "), "INVALID");
+    expectFail(await lookUpAccount(mod.id, "nobody_has_this_name"), "NOT_FOUND");
+    // Anyone else learns nothing about the account.
+    expectFail(await lookUpAccount(user.id, user.username!), "FORBIDDEN");
   });
 
   it("can't be used by moderators without an authenticator app, or on themselves", async () => {
@@ -400,6 +426,32 @@ describe("global moderators", () => {
     const real = await makeTwoFactorUser();
     await makeGlobalModerator(real, { withAuthenticator: false });
     expectFail(await requestTwoFactorReset(real.id, real.id, "checked"), "FORBIDDEN");
+  });
+});
+
+describe("Protect your account (#349)", () => {
+  it("is suggested to community moderators and staff who could turn 2FA on and haven't", async () => {
+    const plain = await makePasswordUser();
+    expect(await shouldSuggestTwoFactor(plain.id)).toBe(false);
+
+    const owner = await makePasswordUser();
+    await makeCommunity(owner);
+    expect(await shouldSuggestTwoFactor(owner.id)).toBe(true);
+    expect((await getTwoFactorStatus(owner.id))!.suggested).toBe(true);
+    await addAuthenticatorApp(owner);
+    expect(await shouldSuggestTwoFactor(owner.id)).toBe(false);
+
+    const badge = await prisma.badge.create({
+      data: { slug: "lecturer-349", name: "Lecturer", description: "Staff.", icon: "graduation-cap", color: "tint", category: "UNIVERSITY_STAFF" },
+    });
+    await prisma.userBadge.create({ data: { userId: plain.id, badgeId: badge.id, source: "MANUAL" } });
+    expect(await shouldSuggestTwoFactor(plain.id)).toBe(true);
+
+    // Global moderators must have it, so they get the set-up prompt instead.
+    const mod = await makePasswordUser();
+    await makeCommunity(mod);
+    await makeGlobalModerator(mod, { withAuthenticator: false });
+    expect(await shouldSuggestTwoFactor(mod.id)).toBe(false);
   });
 });
 

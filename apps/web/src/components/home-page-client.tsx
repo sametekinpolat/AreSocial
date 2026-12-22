@@ -407,10 +407,13 @@ const SORT_OPTIONS = [
 export function HomePageClient({
   feed,
   joinedCommunities,
+  notice,
 }: {
   /** The first batch; the rest loads as the reader scrolls (#167). */
   feed: Page<FeedPost>;
   joinedCommunities: JoinedCommunity[];
+  /** Above the composer, e.g. "Protect your account" (#349). */
+  notice?: React.ReactNode;
 }) {
   const { data: session } = useSession();
   const [sort, setSort] = useState<FeedSort>("latest");
@@ -436,6 +439,8 @@ export function HomePageClient({
           </p>
           <h1 className="text-3xl font-bold md:text-4xl">Your feed</h1>
         </header>
+
+        {notice}
 
         <PostComposer joinedCommunities={joinedCommunities} />
 
