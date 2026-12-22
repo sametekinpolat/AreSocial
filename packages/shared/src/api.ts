@@ -5,6 +5,7 @@ import type { SearchOperator } from "./search-syntax";
 import type { PushNotificationType } from "./validations/settings";
 import type { WhoCanMessage } from "./validations/messages";
 import type { FlairOption, ManagedFlair } from "./validations/flair";
+import type { ProfileHidden, ProfilePrivacy } from "./validations/profile-privacy";
 
 /**
  * Shapes of the HTTP API that the mobile app calls (`/api/v1`). Errors always
@@ -337,7 +338,18 @@ export type UserProfileResponse = {
   isOwnProfile: boolean;
   /** You blocked them: their posts and comments aren't sent. */
   viewerHasBlocked: boolean;
-  stats: { posts: number; comments: number; communities: number };
+  /**
+   * Lists they hid from you (#317): show "u/name has made their … private."
+   * in place of the tab. Hidden lists are empty and their counts `null`; the
+   * posts and comments endpoints answer `403 HIDDEN_BY_USER`.
+   */
+  hidden: ProfileHidden;
+  /**
+   * Lists they hid from others that you can still see (#317), because it's
+   * you or you're a global moderator: show "Hidden from others" above them.
+   */
+  hiddenFromOthers: ProfileHidden;
+  stats: { posts: number | null; comments: number | null; communities: number | null };
   communities: ProfileCommunity[];
   moderates: { name: string; role: "owner" | "moderator" }[];
   /** Staff title, global moderator and team badges, in display order (#138). */
@@ -796,6 +808,9 @@ export type UnreadCounts = { messages: number; notifications: number };
 
 /** `GET`/`PUT /api/v1/me/messaging`. */
 export type MessagingSettingsResponse = { whoCanMessage: WhoCanMessage };
+
+/** `GET/PUT /api/v1/me/profile-privacy` (#317): Settings → Privacy → Profile visibility. */
+export type ProfilePrivacyResponse = ProfilePrivacy;
 
 /** Reported message with the messages around it, for global moderators. */
 export type ReportedMessageContext = {

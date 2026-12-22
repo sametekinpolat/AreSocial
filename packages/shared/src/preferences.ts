@@ -4,6 +4,10 @@
  */
 export const PREFERENCE_KEYS = {
   platformUpdateEmails: "platformUpdateEmails",
+  /** Profile visibility (#317). */
+  hidePosts: "hidePosts",
+  hideComments: "hideComments",
+  hideCommunities: "hideCommunities",
 } as const;
 
 export type PreferenceKey = (typeof PREFERENCE_KEYS)[keyof typeof PREFERENCE_KEYS];

@@ -3,6 +3,7 @@
 import { GLOBAL_MODERATOR_BADGE } from "@aresocial/shared/badges";
 import { useState } from "react";
 import { CommunitiesPageClient } from "@/components/communities/communities-page-client";
+import { NOTHING_HIDDEN } from "@aresocial/shared/validations/profile-privacy";
 import { UserProfileClient } from "@/components/user-profile-client";
 import { CreateCommunityForm } from "@/components/communities/create-community-form";
 import type { PostCardData } from "@/components/post/post-card";
@@ -85,6 +86,8 @@ export function ProfilePreview({ posts }: { posts: PostCardData[] }) {
       isOwnProfile={false}
       viewerHasBlocked={false}
       viewerJoinedIds={["c0"]}
+      hidden={NOTHING_HIDDEN}
+      hiddenFromOthers={{ ...NOTHING_HIDDEN, comments: true }}
       stats={{ posts: posts.length, comments: 2, communities: 2 }}
       posts={posts}
       comments={[

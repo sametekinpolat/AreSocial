@@ -13,17 +13,15 @@ import {
   ReportStatus,
   RestrictionType,
 } from "@/generated/prisma/client";
-import { getModerationContext, type ModerationContext } from "@/lib/moderation/permissions";
+import { isFail, requirePermission, writeModLog, type InCommunity } from "@/lib/moderation/guard";
 import { removalAccess, requestMediaRelocation, restrictMedia } from "@/lib/media/access";
 import { ensureLinkPreview } from "@/lib/media/link-preview-store";
 import { normalizeUsername } from "@/lib/username";
 import { activeRestrictionWhere } from "@/lib/services/restrictions";
-import { fail, guard, ok, type ServiceFail, type ServiceResult } from "@/lib/services/result";
+import { fail, guard, ok, type ServiceResult } from "@/lib/services/result";
 import { ownReportError } from "@/lib/services/reports";
 import { MAX_PINNED_POSTS, activePinWhere, visiblePostWhere } from "@/lib/queries/post-card";
 
-/** Most moderation writes report back which community page changed. */
-export type InCommunity = { communityName: string };
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -34,52 +32,6 @@ async function findUserByUsername(raw: string) {
   return prisma.user.findUnique({
     where: { username },
     select: { id: true, username: true },
-  });
-}
-
-type Permission = "hasAnyAccess" | "canManagePosts" | "canRestrictUsers" | "canManageSettings" | "canGovernCommunity";
-
-/**
- * Loads the moderator's permissions and checks one of them. Returns the
- * context (with the community's name) or a FORBIDDEN failure carrying
- * `deniedMessage`.
- */
-export async function requirePermission(
-  userId: string,
-  communityId: string,
-  permission: Permission,
-  deniedMessage = "Unauthorized."
-): Promise<(ModerationContext & InCommunity) | ServiceFail> {
-  const ctx = await getModerationContext(userId, communityId);
-  if (!ctx[permission] || ctx.communityName === null) return fail("FORBIDDEN", deniedMessage);
-  return { ...ctx, communityName: ctx.communityName };
-}
-
-export const isFail = (x: object): x is ServiceFail => "ok" in x;
-
-/** Audit log entry, written in the same transaction as the change it records. */
-export async function writeModLog(
-  tx: Prisma.TransactionClient,
-  data: {
-    communityId: string;
-    moderatorId: string;
-    action: ModActionType;
-    targetUserId?: string;
-    targetPostId?: string;
-    targetCommentId?: string;
-    details?: Record<string, unknown>;
-  }
-) {
-  return tx.modLog.create({
-    data: {
-      communityId: data.communityId,
-      moderatorId: data.moderatorId,
-      action: data.action,
-      targetUserId: data.targetUserId ?? null,
-      targetPostId: data.targetPostId ?? null,
-      targetCommentId: data.targetCommentId ?? null,
-      details: data.details ? (data.details as Prisma.InputJsonValue) : Prisma.DbNull,
-    },
   });
 }
 

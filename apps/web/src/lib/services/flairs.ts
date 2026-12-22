@@ -9,7 +9,7 @@ import {
   type ManagedFlair,
 } from "@aresocial/shared/validations/flair";
 import { fail, guard, invalid, isUniqueViolation, ok, type ServiceFail, type ServiceResult } from "@/lib/services/result";
-import { isFail, requirePermission, writeModLog, type InCommunity } from "@/lib/services/moderation";
+import { isFail, requirePermission, writeModLog, type InCommunity } from "@/lib/moderation/guard";
 
 /**
  * Post flairs (#320). Moderators who can manage settings create, rename,
