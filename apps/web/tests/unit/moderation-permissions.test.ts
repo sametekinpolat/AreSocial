@@ -6,6 +6,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  */
 const db = vi.hoisted(() => ({
   globalModerator: { findUnique: vi.fn() },
+  // The authenticator app global moderators need (#348).
+  user: { findFirst: vi.fn() },
   community: { findUnique: vi.fn() },
   communityModerator: { findUnique: vi.fn(), findMany: vi.fn() },
 }));
@@ -23,8 +25,9 @@ type Setup = {
   mod?: { canManagePosts: boolean; canRestrictUsers: boolean; canManageSettings: boolean } | null;
 };
 
-function setup({ global = false, ownerId = "someone-else", mod = null }: Setup) {
+function setup({ global = false, ownerId = "someone-else", mod = null, authenticator = true }: Setup & { authenticator?: boolean }) {
   db.globalModerator.findUnique.mockResolvedValue(global ? { userId: USER } : null);
+  db.user.findFirst.mockResolvedValue(authenticator ? { id: USER } : null);
   db.community.findUnique.mockResolvedValue(ownerId === null ? null : { ownerId, name: "arel" });
   db.communityModerator.findUnique.mockResolvedValue(mod);
 }
@@ -71,6 +74,16 @@ describe("getModerationContext", () => {
       canManageSettings: true,
       canGovernCommunity: true,
       hasAnyAccess: true,
+    });
+  });
+
+  it("gives a global moderator without an authenticator app no global powers (#348)", async () => {
+    setup({ global: true, authenticator: false });
+    expect(await getModerationContext(USER, COMMUNITY)).toMatchObject({
+      isGlobalModerator: false,
+      canManagePosts: false,
+      canGovernCommunity: false,
+      hasAnyAccess: false,
     });
   });
 

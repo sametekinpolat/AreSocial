@@ -1,3 +1,4 @@
+import { canUseGlobalModeratorTools } from "@/lib/services/two-factor";
 import { randomUUID } from "node:crypto";
 import { prisma } from "@/lib/prisma";
 import { settleAlerts } from "@/lib/services/report-alerts";
@@ -239,9 +240,15 @@ export async function getModeratedCommunity(name: string) {
   });
 }
 
+/**
+ * Whether `userId` may use the global moderator tools: a global moderator
+ * with an authenticator app (#348). Without one every tool refuses, and
+ * `getTwoFactorStatus` reports `required` so the clients show the set-up
+ * prompt. For the role itself (badges, who can message), read
+ * GlobalModerator directly.
+ */
 export async function isGlobalModerator(userId: string): Promise<boolean> {
-  const globalMod = await prisma.globalModerator.findUnique({ where: { userId }, select: { userId: true } });
-  return globalMod !== null;
+  return canUseGlobalModeratorTools(userId);
 }
 
 /** Every community with its pending-report count, most reports first. Global mods only. */

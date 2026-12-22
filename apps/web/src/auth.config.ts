@@ -59,7 +59,8 @@ export const authConfig = {
         token.id = user.id;
         // Confirming account deletion without a password needs a recent
         // sign-in with the linked provider (#144).
-        token.oauthSignedInAt = account && account.provider !== 'credentials' ? Date.now() : undefined;
+        // A two-factor code is a password sign-in too (#348).
+        token.oauthSignedInAt = account && !['credentials', 'two-factor'].includes(account.provider) ? Date.now() : undefined;
         token.username = user.username;
         token.mustSetPassword = user.mustSetPassword;
         token.mustChooseUsername = user.mustChooseUsername;

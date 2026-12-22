@@ -1,3 +1,4 @@
+import type { TwoFactorMethodName } from "./validations/two-factor";
 import type { ServiceErrorCode } from "./result";
 import type { BadgeDisplay } from "./badges";
 import type { FeedPostData, LinkPreview } from "./posts";
@@ -44,8 +45,33 @@ export type MobileTokens = {
 
 export type MobileUser = { id: string; username: string | null; name: string | null };
 
-/** `status` leaves room for a second step such as two-factor authentication (#37). */
-export type MobileLoginResponse = { status: "signed_in"; user: MobileUser; onboarding: Onboarding } & MobileTokens;
+/**
+ * `POST /api/v1/auth/login`. With two-factor authentication on (#348) a
+ * correct password answers `two_factor_required`: send a code with the
+ * challenge to `/auth/login/two-factor`. No tokens exist until then.
+ */
+export type MobileLoginResponse = MobileSignedIn | TwoFactorRequired;
+
+/**
+ * Signed in. `trustedDeviceToken` comes only after "Remember this device"
+ * (#348): keep it in secure storage, send it with the next password sign-in,
+ * and drop it when the server stops accepting it.
+ */
+export type MobileSignedIn = {
+  status: "signed_in";
+  user: MobileUser;
+  onboarding: Onboarding;
+  trustedDeviceToken?: string;
+} & MobileTokens;
+
+/** The password was right; a code is needed (#348). */
+export type TwoFactorRequired = {
+  status: "two_factor_required";
+  challenge: string;
+  challengeExpiresAt: string;
+  /** The methods the account has. Recovery codes always work too. */
+  methods: TwoFactorMethodName[];
+};
 
 export type MobileRefreshResponse = MobileTokens & { onboarding: Onboarding };
 
@@ -204,6 +230,50 @@ export type UsernameAvailability =
  * access token; the refresh token stays the same.
  */
 export type PasswordChangedResponse = { message: string } & Pick<MobileTokens, "accessToken" | "accessTokenExpiresAt">;
+
+/* ── Two-factor authentication (#348) ──────────────────────────────────── */
+
+/** `GET /api/v1/me/two-factor`. */
+export type TwoFactorStatus = {
+  enabled: boolean;
+  methods: { method: TwoFactorMethodName; addedAt: string }[];
+  /** Unused recovery codes left; 0 while 2FA is off. */
+  recoveryCodesLeft: number;
+  /** A global moderator without an authenticator app: show the set-up prompt instead of the moderation tools. */
+  required: boolean;
+  /** A community moderator or verified staff member without 2FA: show "Protect your account". */
+  suggested: boolean;
+  /** A moderator's reset waiting to take effect (#348), with when. */
+  pendingResetAt: string | null;
+};
+
+/** `POST /api/v1/me/two-factor/totp`: show the QR code (`uri`) and the secret to type in. */
+export type TotpSetupResponse = { secret: string; uri: string };
+
+/**
+ * Confirming a method, and the other changes that end other sessions.
+ * `recoveryCodes` comes once, when 2FA is turned on or a new set is made:
+ * show them and never again. The access token keeps this phone signed in.
+ */
+export type TwoFactorChangedResponse = {
+  message: string;
+  recoveryCodes?: string[];
+} & Partial<Pick<MobileTokens, "accessToken" | "accessTokenExpiresAt">>;
+
+/** A remembered device in Settings → Devices (#348). */
+export type TrustedDeviceItem = {
+  id: string;
+  kind: "web" | "mobile";
+  /** "Chrome on Windows" or the phone's name. */
+  label: string;
+  createdAt: string;
+  lastUsedAt: string;
+  expiresAt: string;
+  /** The device asking. */
+  current: boolean;
+};
+
+export type TrustedDevicesResponse = { items: TrustedDeviceItem[] };
 
 /** `POST /api/v1/me/password` and `/me/username`: what onboarding still needs. */
 export type OnboardingResponse = { onboarding: Onboarding };

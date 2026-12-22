@@ -8,7 +8,7 @@ import { checkUsername } from "@/lib/services/users";
 import { getPost } from "@/lib/services/posts";
 import { getPostComments } from "@/lib/services/comments";
 import { setPostVote } from "@/lib/services/posts";
-import { expectOk, join, makeComment, makeCommunity, makeImageUpload, makePost, makeUser, AGREED } from "./factories";
+import { addAuthenticatorApp, expectOk, join, makeComment, makeCommunity, makeImageUpload, makePost, makeUser, AGREED } from "./factories";
 
 /** Deleting your account, part three (#144): the daily final deletion. */
 
@@ -149,6 +149,25 @@ describe("final deletion", () => {
       deletionScheduledAt: expect.any(Date),
       username: null,
     });
+  });
+});
+
+describe("final deletion and two-factor authentication (#348)", () => {
+  it("erases the secrets, recovery codes and remembered devices", async () => {
+    const user = await makeUser();
+    await addAuthenticatorApp(user);
+    await prisma.recoveryCode.create({ data: { userId: user.id, codeHash: `hash-${user.id}` } });
+    await prisma.trustedDevice.create({
+      data: { userId: user.id, tokenHash: `device-${user.id}`, sessionVersion: 0, client: "WEB", label: "Chrome", expiresAt: new Date(Date.now() + DAY) },
+    });
+    await due(user);
+
+    expect(await finalizeDueAccountDeletions()).toEqual({ deleted: 1, failed: 0 });
+
+    expect(await prisma.user.findUniqueOrThrow({ where: { id: user.id } })).toMatchObject({ twoFactorEnabledAt: null });
+    expect(await prisma.twoFactorMethod.count({ where: { userId: user.id } })).toBe(0);
+    expect(await prisma.recoveryCode.count({ where: { userId: user.id } })).toBe(0);
+    expect(await prisma.trustedDevice.count({ where: { userId: user.id } })).toBe(0);
   });
 });
 

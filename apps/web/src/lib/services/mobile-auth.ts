@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import type { MobileLoginResponse, MobileRefreshResponse, Onboarding, VerifyEmailResponse } from "@aresocial/shared/api";
+import type { MobileLoginResponse, MobileRefreshResponse, MobileSignedIn, Onboarding, VerifyEmailResponse } from "@aresocial/shared/api";
 import {
   MobileLoginSchema,
   RefreshTokenSchema,
@@ -27,6 +27,8 @@ import { signedOutMessage } from "@aresocial/shared/sessions";
 import { sendSignInAlert } from "@/lib/services/not-me";
 import { verifyEmailToken } from "@/lib/services/account";
 import { signInAfterVerification } from "@/lib/services/signup-proof";
+import { beginSecondStep, completeSecondStep, twoFactorEnabled } from "@/lib/services/two-factor";
+import type { SignInTwoFactorNote } from "@/lib/mail";
 
 /**
  * Mobile sign-in sessions (#160): see docs/auth/mobile-sessions.md.
@@ -84,13 +86,13 @@ async function guardConfig<T>(work: () => Promise<ApiResult<T>>): Promise<ApiRes
 /* ── Sign in ─────────────────────────────────────────────────────────────── */
 
 export async function mobileLogin(input: unknown, ip: string): Promise<ApiResult<MobileLoginResponse>> {
-  return guardConfig(async () => {
+  return guardConfig<MobileLoginResponse>(async () => {
     const { success: allowed } = await checkRateLimit(loginRateLimit, ip);
     if (!allowed) return apiFail("RATE_LIMITED", "Too many sign-in attempts. Please try again later.");
 
     const parsed = MobileLoginSchema.safeParse(input);
     if (!parsed.success) return apiFail("INVALID", parsed.error.issues[0]?.message ?? "Invalid sign-in details.");
-    const { identifier, password, deviceName, platform } = parsed.data;
+    const { identifier, password, deviceName, platform, trustedDeviceToken } = parsed.data;
 
     const login = await verifyPasswordLogin(identifier, password);
     if (!login.ok) {
@@ -100,7 +102,39 @@ export async function mobileLogin(input: unknown, ip: string): Promise<ApiResult
     }
     const { account } = login;
     if (!account.emailVerified) return apiFail("EMAIL_NOT_VERIFIED", "Please verify your email to sign in.");
+
+    // Two-factor authentication (#348): no tokens until the code step,
+    // unless this phone is remembered.
+    const secondStep = await beginSecondStep(account, { kind: "mobile", deviceName, platform }, trustedDeviceToken);
+    if (secondStep.needed) {
+      return apiOk({
+        status: "two_factor_required" as const,
+        challenge: secondStep.challenge,
+        challengeExpiresAt: secondStep.expiresAt.toISOString(),
+        methods: secondStep.methods,
+      });
+    }
     return apiOk(await startMobileSession(account, { deviceName, platform }, ip));
+  });
+}
+
+/**
+ * The code step (#348): the challenge from `/auth/login` and a code. Opens
+ * the session the password step described. With "Remember this device" the
+ * answer carries `trustedDeviceToken` for the next password sign-in.
+ */
+export async function mobileLoginTwoFactor(input: unknown, ip: string): Promise<ApiResult<MobileSignedIn>> {
+  return guardConfig(async () => {
+    const { success: allowed } = await checkRateLimit(loginRateLimit, ip);
+    if (!allowed) return apiFail("RATE_LIMITED", "Too many sign-in attempts. Please try again later.");
+
+    // The device comes from the challenge; this placeholder only says "an app".
+    const result = await completeSecondStep(input, { kind: "mobile", deviceName: "", platform: "android" });
+    if (!result.ok) return result.code === "NOT_FOUND" ? apiFail("UNAUTHORIZED", result.error) : result;
+    const { account, device, note, trustedDeviceToken } = result.data;
+    if (!device) return apiFail("UNAUTHORIZED", "This sign-in has expired. Enter your password again.");
+    const session = await startMobileSession(account, device, ip, { twoFactorNote: note });
+    return apiOk(trustedDeviceToken ? { ...session, trustedDeviceToken } : session);
   });
 }
 
@@ -116,8 +150,8 @@ export async function startMobileSession(
   account: SessionAccount,
   device: { deviceName: string; platform: MobilePlatformName },
   ip: string,
-  { alert = true }: { alert?: boolean } = {}
-): Promise<MobileLoginResponse> {
+  { alert = true, twoFactorNote }: { alert?: boolean; twoFactorNote?: SignInTwoFactorNote } = {}
+): Promise<MobileSignedIn> {
   const { sessionId, refreshToken } = newSession();
   const mobilePlatform: MobilePlatform = device.platform === "ios" ? "IOS" : "ANDROID";
   // Sign first: a key problem must not leave a session row behind.
@@ -138,7 +172,7 @@ export async function startMobileSession(
   });
 
   // Emails the account with a "This wasn't me" link (#266); SMTP isn't awaited.
-  if (alert) await sendSignInAlert("mobile", sessionId);
+  if (alert) await sendSignInAlert("mobile", sessionId, new Date(), twoFactorNote);
 
   return {
     status: "signed_in" as const,
@@ -167,7 +201,8 @@ export async function mobileVerifyEmail(input: z.infer<typeof VerifyEmailLinkSch
     const { token, proof, deviceName, platform } = input;
     if (proof && deviceName && platform) {
       const account = await signInAfterVerification(token, proof);
-      if (account) {
+      // Only brand-new accounts get here; never skip a second step (#348).
+      if (account && !(await twoFactorEnabled(account.id))) {
         const session = await startMobileSession(account, { deviceName, platform }, ip, { alert: false });
         return apiOk({ ...session, message: "Your email is verified. Welcome!" });
       }

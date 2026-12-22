@@ -57,6 +57,7 @@ async function phoneSignIn(user: { email: string | null }) {
       `89.160.20.${112 + (ipSeq++ % 2) * 16}`
     )
   );
+  if (data.status !== "signed_in") throw new Error("Expected sign-in, got a two-factor challenge");
   return data.refreshToken.split(".")[0];
 }
 

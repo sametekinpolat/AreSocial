@@ -10,6 +10,9 @@ import { verifyPasswordLogin } from "@/lib/services/login";
 import { LoginSchema } from "@aresocial/shared/validations/auth";
 import { OAUTH_NOT_LINKED, onProviderLinked, providerSignInAllowed } from "@/lib/services/sign-in-methods";
 import { signInAfterVerification } from "@/lib/services/signup-proof";
+import { beginSecondStep, completeSecondStep, twoFactorEnabled } from "@/lib/services/two-factor";
+import type { TwoFactorMethodName } from "@aresocial/shared/validations/two-factor";
+import type { ServiceErrorCode } from "@aresocial/shared/result";
 import type { Adapter } from "next-auth/adapters";
 import { githubIPv4Fetch, githubUserinfoRequest } from "@/lib/github-fetch";
 import { microsoftProvider } from "@/lib/auth/microsoft";
@@ -30,6 +33,37 @@ import {
 /** Too many failed sign-ins for this account (#160). `code` reaches loginAction. */
 export class AccountRateLimited extends CredentialsSignin {
   code = "rate_limited";
+}
+
+/**
+ * The password was right and the account uses two-factor authentication
+ * (#348): no session yet. loginAction returns the challenge to the page,
+ * which asks for a code and signs in with the "two-factor" provider.
+ */
+export class TwoFactorRequired extends CredentialsSignin {
+  code = "two_factor_required";
+  constructor(readonly secondStep: { challenge: string; expiresAt: Date; methods: TwoFactorMethodName[] }) {
+    super();
+  }
+}
+
+/** The code step failed; `message` is for the page. `code` says whether to go back to the password. */
+export class TwoFactorFailed extends CredentialsSignin {
+  constructor(readonly reason: ServiceErrorCode, readonly userMessage: string) {
+    super();
+    this.code = reason === "NOT_FOUND" ? "two_factor_expired" : "two_factor_failed";
+  }
+}
+
+/** The remembered-device cookie (#348): httpOnly, sent only to this site. */
+export const TRUSTED_DEVICE_COOKIE = "aresocial.trusted-device";
+
+async function trustedDeviceCookie(): Promise<string | null> {
+  try {
+    return (await cookies()).get(TRUSTED_DEVICE_COOKIE)?.value ?? null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -163,6 +197,16 @@ export const { handlers, signIn, signOut, auth, unstable_update } = NextAuth({
         }
 
         const { account } = result;
+        // Two-factor authentication (#348): a correct password alone signs
+        // in only on a remembered device. Elsewhere it gives a challenge.
+        const client = await requestClient();
+        const secondStep = await beginSecondStep(
+          account,
+          { kind: "web", userAgent: client.userAgent },
+          await trustedDeviceCookie()
+        );
+        if (secondStep.needed) throw new TwoFactorRequired(secondStep);
+
         return {
           id: account.id,
           name: account.name,
@@ -172,6 +216,34 @@ export const { handlers, signIn, signOut, auth, unstable_update } = NextAuth({
           mustChooseUsername: account.mustChooseUsername,
         };
       }
+    }),
+    // The second step (#348): the challenge from a correct password, and a
+    // code. loginTwoFactorAction makes the remembered-device token, passes
+    // it here, and sets the cookie once the sign-in has succeeded.
+    CredentialsProvider({
+      id: "two-factor",
+      name: "Two-factor code",
+      credentials: { challenge: {}, code: {}, rememberDevice: {}, trustedDeviceToken: {} },
+      async authorize(credentials) {
+        const client = await requestClient();
+        const token = typeof credentials?.trustedDeviceToken === "string" ? credentials.trustedDeviceToken : undefined;
+        const result = await completeSecondStep(
+          { challenge: credentials?.challenge, code: credentials?.code, rememberDevice: credentials?.rememberDevice },
+          { kind: "web", userAgent: client.userAgent },
+          { trustedDeviceToken: token }
+        );
+        if (!result.ok) throw new TwoFactorFailed(result.code, result.error);
+        const { account, note } = result.data;
+        return {
+          id: account.id,
+          name: account.name,
+          email: account.email,
+          username: account.username ?? undefined,
+          mustSetPassword: account.mustSetPassword,
+          mustChooseUsername: account.mustChooseUsername,
+          twoFactorNote: note,
+        };
+      },
     }),
     // Opening the verification link in the browser that registered (#155).
     // Needs both the emailed token and that browser's proof cookie; the
@@ -183,6 +255,8 @@ export const { handlers, signIn, signOut, auth, unstable_update } = NextAuth({
       async authorize(credentials) {
         const account = await signInAfterVerification(credentials?.token, credentials?.proof);
         if (!account) return null;
+        // Only brand-new accounts get here; never skip a second step (#348).
+        if (await twoFactorEnabled(account.id)) return null;
         return {
           id: account.id,
           name: account.name,
@@ -221,6 +295,8 @@ export const { handlers, signIn, signOut, auth, unstable_update } = NextAuth({
         previousSid: signedIn ? await previousSid() : undefined,
         // Right after sign-up the account is brand new: no alert.
         notify: params.account?.provider !== "email-verification",
+        // How the second step was passed, for the sign-in email (#348).
+        twoFactorNote: params.user?.twoFactorNote,
         checkWebSession: (sid, userId, client) => checkWebSessionOnce(sid, userId, client.ip, client.userAgent),
       });
       // A session that was valid and has now ended: tell the browser (#303).

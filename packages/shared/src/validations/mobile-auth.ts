@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { LoginSchema } from "./auth";
+import { TrustedDeviceTokenSchema } from "./two-factor";
 
 /** Mobile sign-in (#160). */
 export const MOBILE_AUTH_LIMITS = {
@@ -56,6 +57,8 @@ export const VerifyEmailLinkSchema = z.object({
 export const MobileLoginSchema = LoginSchema.extend({
   deviceName: deviceNameSchema,
   platform: z.enum(MOBILE_PLATFORMS),
+  /** This phone's remembered-device token (#348): skips the code step while it's valid. */
+  trustedDeviceToken: TrustedDeviceTokenSchema.optional(),
 });
 
 export const RefreshTokenSchema = z.object({

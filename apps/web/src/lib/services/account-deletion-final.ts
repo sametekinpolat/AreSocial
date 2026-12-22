@@ -128,6 +128,12 @@ export async function finalizeAccountDeletion(userId: string, now = new Date()):
     const identifiers = [resetIdentifier(userId), ...(user.email ? [user.email, proofIdentifier(user.email)] : [])];
     await tx.verificationToken.deleteMany({ where: { identifier: { in: identifiers } } });
     await tx.userPreference.deleteMany({ where: { userId } });
+    // Two-factor authentication (#348): secrets, codes, challenges, remembered devices and email codes.
+    await tx.twoFactorMethod.deleteMany({ where: { userId } });
+    await tx.recoveryCode.deleteMany({ where: { userId } });
+    await tx.twoFactorChallenge.deleteMany({ where: { userId } });
+    await tx.trustedDevice.deleteMany({ where: { userId } });
+    await tx.verificationToken.deleteMany({ where: { identifier: `2fa:${userId}` } });
     // Sign-up choices (#308): only about the person, and in their data export until now.
     await tx.preferenceChange.deleteMany({ where: { userId } });
     await tx.policyAcceptance.deleteMany({ where: { userId } });
@@ -158,6 +164,9 @@ export async function finalizeAccountDeletion(userId: string, now = new Date()):
         passwordHash: null,
         mustSetPassword: false,
         mustChooseUsername: false,
+        twoFactorEnabledAt: null,
+        twoFactorResetAt: null,
+        twoFactorResetCancelHash: null,
         deletedAt: now,
       },
     });

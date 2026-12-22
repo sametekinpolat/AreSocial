@@ -163,6 +163,12 @@ docker compose up -d --force-recreate web worker
 A new *required* variable also goes into `deploy-env.ts`,
 `deploy/.env.staging.example` and `apps/web/.env.example`.
 
+**`TWO_FACTOR_ENCRYPTION_KEY`** (#348) encrypts every authenticator-app
+secret. Set it once (32 random bytes, base64url; the command is in the
+template) and never change it: with another key every user's authenticator
+app stops working and they need a 2FA reset. Keep a copy with the database
+backups' key material.
+
 **Public URLs** (`NEXT_PUBLIC_APP_URL`, `MEDIA_PUBLIC_BASE_URL`,
 `S3_PUBLIC_ENDPOINT`) are also fixed when the web image is built (the
 Content-Security-Policy and page metadata), which is why they are GitHub

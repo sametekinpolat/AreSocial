@@ -2,7 +2,9 @@ import bcrypt from "bcryptjs";
 import Redis from "ioredis";
 import { expect } from "vitest";
 import { POST as loginRoute } from "@/app/api/v1/auth/login/route";
-import type { ApiError, MobileLoginResponse } from "@aresocial/shared/api";
+import type { ApiError, MobileLoginResponse, MobileSignedIn } from "@aresocial/shared/api";
+import { prisma } from "@/lib/prisma";
+import { hashToken } from "@/lib/two-factor/crypto";
 import { makeUser } from "./factories";
 
 /** Helpers for calling `/api/v1` route handlers the way Next.js does (#161). */
@@ -58,12 +60,30 @@ export async function errorCode(response: Response, status: number) {
 export const makeAppUser = async (overrides: Parameters<typeof makeUser>[0] = {}) =>
   makeUser({ ...overrides, passwordHash: await bcrypt.hash(PASSWORD, 4) });
 
-/** Signs a user in through the login route. */
-export async function signInAs(user: { email: string | null }) {
-  const response = await loginRoute(
-    postJson("/api/v1/auth/login", { identifier: user.email, password: PASSWORD, deviceName: "Test phone", platform: "ios" })
-  );
-  return json<MobileLoginResponse>(response, 200);
+/**
+ * Signs a user in through the login route. Accounts with two-factor
+ * authentication (global moderators, #348) sign in as a remembered phone,
+ * so tests don't depend on the time of an authenticator code.
+ */
+export async function signInAs(user: { id?: string; email: string | null }) {
+  const body = { identifier: user.email, password: PASSWORD, deviceName: "Test phone", platform: "ios" };
+  const first = await json<MobileLoginResponse>(await loginRoute(postJson("/api/v1/auth/login", body)), 200);
+  if (first.status === "signed_in") return first;
+
+  const account = await prisma.user.findFirstOrThrow({ where: { email: user.email }, select: { id: true, sessionVersion: true } });
+  const trustedDeviceToken = `test-remembered-phone-${account.id}-${Math.random().toString(36).slice(2)}`;
+  await prisma.trustedDevice.create({
+    data: {
+      userId: account.id,
+      tokenHash: hashToken(trustedDeviceToken),
+      sessionVersion: account.sessionVersion,
+      client: "MOBILE",
+      label: "Test phone",
+      expiresAt: new Date(Date.now() + 3600_000),
+    },
+  });
+  const response = await loginRoute(postJson("/api/v1/auth/login", { ...body, trustedDeviceToken }));
+  return json<MobileSignedIn>(response, 200);
 }
 
 /** Signs a user in and returns the access token. */

@@ -13,7 +13,7 @@ import { GET as getCommunity } from "@/app/api/v1/communities/[name]/route";
 import { GET as getCommunityPosts } from "@/app/api/v1/communities/[name]/posts/route";
 import { POST as loginRoute } from "@/app/api/v1/auth/login/route";
 import { POST as logoutRoute } from "@/app/api/v1/auth/logout/route";
-import type { ApiError, CommunityResponse, MeResponse, MobileLoginResponse, Page } from "@aresocial/shared/api";
+import type { ApiError, CommunityResponse, MeResponse, MobileSignedIn, Page } from "@aresocial/shared/api";
 import type { FeedPostData } from "@aresocial/shared/posts";
 import { expectOk, join, makeCommunity, makeModerator } from "./factories";
 import { PASSWORD, ctx, errorCode, json, limitTestIp, makeAppUser, redisAvailable, request, tokenFor, type Call } from "./api-helpers";
@@ -158,7 +158,7 @@ describe("withApi input and errors", () => {
         body: JSON.stringify({ identifier: user.email, password: PASSWORD, deviceName: "Phone", platform: "android" }),
       })
     );
-    const { refreshToken } = await json<MobileLoginResponse>(login, 200);
+    const { refreshToken } = await json<MobileSignedIn>(login, 200);
     const logout = await logoutRoute(request("/api/v1/auth/logout", {}, { method: "POST", body: JSON.stringify({ refreshToken }) }));
     await json(logout, 204);
     expect(await prisma.mobileSession.count({ where: { userId: user.id, revokedAt: null } })).toBe(0);

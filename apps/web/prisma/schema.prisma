@@ -133,6 +133,9 @@ enum ModActionType {
   UPDATE_UPLOAD_SWITCH
   /// A global moderator removed a reported direct message (#59), logged with communityId null.
   REMOVE_MESSAGE
+  /// A global moderator asked for, or cancelled, a reset of someone's two-factor authentication (#348), logged with communityId null.
+  RESET_TWO_FACTOR
+  CANCEL_TWO_FACTOR_RESET
 }
 
 enum CommunityStatus {
@@ -188,6 +191,14 @@ model User {
   /// karma and content links remain. deletionScheduledAt stays set, so reads
   /// keep showing the content as [deleted] (or removed).
   deletedAt                 DateTime?
+  /// Two-factor authentication is on (#348): a correct password then needs a
+  /// code. Null while it's off. Set when the first method is confirmed.
+  twoFactorEnabledAt        DateTime?
+  /// A global moderator's reset of this account's 2FA takes effect at this
+  /// time (#348); null when none is pending. Cancelling clears it.
+  twoFactorResetAt          DateTime?
+  /// Hash of the "Cancel this reset" link emailed to the account.
+  twoFactorResetCancelHash  String?              @unique
 
   // Auth.js Relations
   accounts Account[]
@@ -196,6 +207,12 @@ model User {
   // One-to-One Profiles
   preferences UserPreference?
   globalMod   GlobalModerator?
+
+  // Two-factor authentication (#348)
+  twoFactorMethods    TwoFactorMethod[]
+  recoveryCodes       RecoveryCode[]
+  twoFactorChallenges TwoFactorChallenge[]
+  trustedDevices      TrustedDevice[]
 
   // Content Relations
   posts    Post[]
@@ -1228,6 +1245,8 @@ enum SessionEnd {
   ACCOUNT_DELETION
   /// "This wasn't me" in a new sign-in email: every session ended (#266).
   NOT_ME
+  /// Two-factor authentication was turned on or off, or reset (#348).
+  TWO_FACTOR_CHANGED
 }
 
 /// A signed-in mobile device (#160). Lasts until it is ended (no expiry).
@@ -1469,4 +1488,102 @@ model PushToken {
   updatedAt       DateTime           @updatedAt
 
   mobileSession MobileSession @relation(fields: [mobileSessionId], references: [id], onDelete: Cascade)
+}
+
+/**
+ * ── Two-factor authentication (#37, #348) ───────────────────────────────
+ */
+
+enum TwoFactorMethodType {
+  /// An authenticator app (RFC 6238).
+  TOTP
+  /// A code emailed to the account address.
+  EMAIL
+}
+
+/// Where a sign-in or remembered device is: a browser or the app.
+enum TwoFactorClient {
+  WEB
+  MOBILE
+}
+
+/// One way to pass the second step. A method counts once `confirmedAt` is
+/// set: setup saves it unconfirmed, and the first correct code confirms it.
+model TwoFactorMethod {
+  id              String              @id @default(uuid()) @db.Uuid
+  userId          String              @db.Uuid
+  type            TwoFactorMethodType
+  /// TOTP only: the secret, AES-256-GCM with TWO_FACTOR_ENCRYPTION_KEY
+  /// (lib/two-factor/crypto.ts). Never sent anywhere after setup.
+  secretEncrypted String?
+  /// TOTP only: the last time step a code was accepted for. A code from that
+  /// step or an earlier one is refused, so a seen code can't be used again.
+  lastUsedStep    Int?
+  confirmedAt     DateTime?
+  createdAt       DateTime            @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, type])
+}
+
+/// Single-use backup codes, ten per set. Only an HMAC of each is kept.
+model RecoveryCode {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @db.Uuid
+  codeHash  String    @unique
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+/// The step between a correct password and a code. The client holds the raw
+/// token; only its hash is kept. It works once, for TWO_FACTOR_LIMITS
+/// .challengeMinutes, and only while the account's sessionVersion is the one
+/// it was made with. Email codes live in VerificationToken (`2fa:<userId>`),
+/// so one works at sign-in and in Settings alike.
+model TwoFactorChallenge {
+  id             String          @id @default(uuid()) @db.Uuid
+  userId         String          @db.Uuid
+  tokenHash      String          @unique
+  sessionVersion Int
+  client         TwoFactorClient
+  /// The app's device name and platform, for the session the code opens.
+  deviceName     String?
+  platform       MobilePlatform?
+  wrongAttempts  Int             @default(0)
+  expiresAt      DateTime
+  usedAt         DateTime?
+  createdAt      DateTime        @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+/// "Remember this device" (#348): skips the code, never the password, for
+/// TWO_FACTOR_LIMITS.trustedDeviceDays. Works only while the account's
+/// sessionVersion matches, so a password change or reset, turning 2FA off,
+/// a 2FA reset and "This wasn't me" all forget every device at once.
+model TrustedDevice {
+  id             String          @id @default(uuid()) @db.Uuid
+  userId         String          @db.Uuid
+  tokenHash      String          @unique
+  sessionVersion Int
+  client         TwoFactorClient
+  /// "Chrome on Windows" or the phone's name, for Settings → Devices.
+  label          String
+  createdAt      DateTime        @default(now())
+  lastUsedAt     DateTime        @default(now())
+  expiresAt      DateTime
+  /// Forgotten from Settings → Devices.
+  revokedAt      DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
 }
