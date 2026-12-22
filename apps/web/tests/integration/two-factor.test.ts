@@ -36,8 +36,9 @@ import {
 import { totpCode, totpStep } from "@/lib/two-factor/totp";
 import { POST as loginRoute } from "@/app/api/v1/auth/login/route";
 import { POST as twoFactorLoginRoute } from "@/app/api/v1/auth/login/two-factor/route";
+import { GET as trustedDevicesRoute } from "@/app/api/v1/me/trusted-devices/route";
 import { GET as statusRoute } from "@/app/api/v1/me/two-factor/route";
-import type { MobileLoginResponse, MobileSignedIn, TwoFactorRequired, TwoFactorStatus } from "@aresocial/shared/api";
+import type { MobileLoginResponse, MobileSignedIn, TrustedDevicesResponse, TwoFactorRequired, TwoFactorStatus } from "@aresocial/shared/api";
 import { addAuthenticatorApp, expectFail, expectOk, makeCommunity, makeGlobalModerator, makeUser, TEST_TOTP_SECRET } from "./factories";
 import { ctx, json, postJson, request } from "./api-helpers";
 
@@ -473,6 +474,15 @@ describe("the API", () => {
 
     const status = await json<TwoFactorStatus>(await statusRoute(request("/api/v1/me/two-factor", { token: done.accessToken }), ctx()), 200);
     expect(status).toMatchObject({ enabled: true, required: false, pendingResetAt: null });
+
+    // The phone's own token marks its row in the list (#350).
+    const devices = async (init?: RequestInit) =>
+      (await json<TrustedDevicesResponse>(
+        await trustedDevicesRoute(request("/api/v1/me/trusted-devices", { token: done.accessToken }, init), ctx()),
+        200
+      )).items.map((d) => d.current);
+    expect(await devices()).toEqual([false]);
+    expect(await devices({ headers: { "x-trusted-device": done.trustedDeviceToken! } })).toEqual([true]);
 
     const expired = await twoFactorLoginRoute(postJson("/api/v1/auth/login/two-factor", { challenge: body.challenge, code: codeAt(later(1)) }));
     expect(expired.status).toBe(401);

@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { Copy, Download } from "lucide-react";
+import { recoveryCodesText } from "@aresocial/shared/two-factor";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { InlineAlert } from "@/components/ui/inline-alert";
@@ -21,8 +22,7 @@ export function RecoveryCodes({ codes, onDone }: { codes: string[]; onDone: () =
   }
 
   function download() {
-    const text = `AreSocial recovery codes\n\nEach code works once, instead of a code from your app or email.\nKeep them somewhere safe and private.\n\n${codes.join("\n")}\n`;
-    const url = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
+    const url = URL.createObjectURL(new Blob([recoveryCodesText(codes)], { type: "text/plain;charset=utf-8" }));
     const link = document.createElement("a");
     link.href = url;
     link.download = "aresocial-recovery-codes.txt";

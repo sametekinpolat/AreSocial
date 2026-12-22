@@ -22,6 +22,8 @@ export type UniversityConfig = {
 export type AppConfig = UniversityConfig & {
   /** Which uploads are on right now (#331). */
   uploads: UploadSwitches;
+  /** Where people who can't get in can write to (#350), from SUPPORT_EMAIL; null when there is none. */
+  supportEmail?: string | null;
 };
 
 /** Parses a comma-separated domain list: lower-cased, no `@`, no blanks. */

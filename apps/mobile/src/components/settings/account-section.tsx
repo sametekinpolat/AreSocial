@@ -12,13 +12,16 @@ import { errorMessage } from "@/lib/errors";
 import { useTheme } from "@/theme/theme-provider";
 import { EmailCards } from "./email-cards";
 import { PasswordCard } from "./password-card";
+import { TrustedDevices } from "./trusted-devices";
+import { TwoFactorCard } from "./two-factor-card";
 
-/** Settings → Account (#269): contact and university email (#274), password, devices, university staff title, delete account. */
+/** Settings → Account (#269): contact and university email (#274), password, two-factor authentication (#350), devices, university staff title, delete account. */
 export function AccountSection({ settings }: { settings: MySettingsResponse }) {
   return (
     <>
       <EmailCards contactVerified={settings.emailVerified} />
       <PasswordCard settings={settings} />
+      <TwoFactorCard hasPassword={settings.hasPassword} />
       <DevicesCard />
       <StaffCard />
       <SectionCard icon={Trash2} title="Delete account" description="Schedule your account for deletion. You have 30 days to change your mind.">
@@ -251,6 +254,7 @@ function DevicesCard() {
       ) : (
         <InlineAlert tone="danger">{errorMessage(devices.error)}</InlineAlert>
       )}
+      <TrustedDevices />
     </SectionCard>
   );
 }

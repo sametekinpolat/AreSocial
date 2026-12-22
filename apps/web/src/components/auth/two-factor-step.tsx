@@ -2,11 +2,12 @@
 
 import { useState, useTransition } from "react";
 import { ArrowRight, Loader2 } from "lucide-react";
+import { defaultCodeSource, type CodeSource } from "@aresocial/shared/two-factor";
 import { TWO_FACTOR_LIMITS, type TwoFactorMethodName } from "@aresocial/shared/validations/two-factor";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { InlineAlert } from "@/components/ui/inline-alert";
-import { defaultCodeSource, TwoFactorCodeField, type CodeSource } from "@/components/auth/two-factor-code-field";
+import { TwoFactorCodeField } from "@/components/auth/two-factor-code-field";
 import { loginTwoFactorAction, sendTwoFactorEmailCodeAction } from "@/actions/auth";
 
 export type TwoFactorChallenge = { challenge: string; methods: TwoFactorMethodName[] };

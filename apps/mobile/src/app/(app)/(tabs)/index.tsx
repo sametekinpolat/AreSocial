@@ -1,6 +1,7 @@
 import { Pressable, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Sparkles, X } from "lucide-react-native";
+import { TwoFactorHomePrompt } from "@/components/auth/two-factor-prompt";
 import { ComposePrompt } from "@/components/composer/compose-prompt";
 import { TopBar } from "@/components/layout/top-bar";
 import { PostList } from "@/components/post/post-list";
@@ -29,7 +30,8 @@ export default function Home() {
         queryKey={postKeys.feed}
         context="feed"
         header={
-          <View className="pb-3">
+          <View className="gap-3 pb-3">
+            <TwoFactorHomePrompt />
             <ComposePrompt />
           </View>
         }

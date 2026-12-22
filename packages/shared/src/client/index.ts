@@ -11,6 +11,10 @@ import type {
   RsvpResponse,
   MeResponse,
   MessageResponse,
+  TotpSetupResponse,
+  TrustedDevicesResponse,
+  TwoFactorChangedResponse,
+  TwoFactorStatus,
   PushSettingsResponse,
   PasswordResetLinkResponse,
   ConfirmEmailResponse,
@@ -77,6 +81,8 @@ import type { CommentData, CommentReplies, CommentSort, CommentsPage } from "../
 import type { FeedPostData } from "../posts";
 import type { DeviceSessionsResponse, SessionKind } from "../sessions";
 import type { AppConfig } from "../university";
+import type { TwoFactorMethodName } from "../validations/two-factor";
+import { TRUSTED_DEVICE_HEADER } from "../two-factor";
 import type { RichTextDoc } from "../rich-text/schema";
 import type { SearchSort, SearchType } from "../validations/search";
 import type { PushNotificationType } from "../validations/settings";
@@ -189,8 +195,11 @@ export type ApiClientOptions = {
   now?: () => number;
 };
 
+/** The password and a code, for changes that weaken two-factor authentication (`TwoFactorProofSchema`). */
+export type TwoFactorProofInput = { password: string; code: string };
+
 type Auth = "none" | "optional" | "required";
-type RequestOptions = { method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"; body?: unknown; query?: Record<string, string | undefined>; auth?: Auth };
+type RequestOptions = { method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"; body?: unknown; query?: Record<string, string | undefined>; headers?: Record<string, string>; auth?: Auth };
 
 const NETWORK_MESSAGE = "Can't reach AreSocial. Check your connection and try again.";
 /** Base of a community's moderation routes (#270). */
@@ -207,13 +216,13 @@ export function createApiClient(options: ApiClientOptions) {
   const base = options.baseUrl.replace(/\/+$/, "");
   let refreshing: Promise<StoredTokens | null> | null = null;
 
-  async function send(path: string, { method = "GET", body, query }: RequestOptions, accessToken?: string) {
+  async function send(path: string, { method = "GET", body, query, headers: extra }: RequestOptions, accessToken?: string) {
     const search = Object.entries(query ?? {})
       .filter((entry): entry is [string, string] => entry[1] !== undefined)
       .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
       .join("&");
     const url = `${base}/api/v1${path}${search ? `?${search}` : ""}`;
-    const headers: Record<string, string> = { accept: "application/json" };
+    const headers: Record<string, string> = { accept: "application/json", ...extra };
     if (body !== undefined) headers["content-type"] = "application/json";
     if (accessToken) headers.authorization = `Bearer ${accessToken}`;
     const controller = typeof AbortController === "function" ? new AbortController() : null;
@@ -314,6 +323,20 @@ export function createApiClient(options: ApiClientOptions) {
   }
 
   const post = <T>(path: string, body: unknown, auth: Auth) => request<T>(path, { method: "POST", body, auth });
+
+  /** This phone's new access token after a change that ended the other sessions. */
+  async function keepSignedIn(data: { accessToken?: string; accessTokenExpiresAt?: string }) {
+    const current = await options.tokens.get();
+    if (!current || !data.accessToken || !data.accessTokenExpiresAt) return;
+    await options.tokens.set({ ...current, accessToken: data.accessToken, accessTokenExpiresAt: data.accessTokenExpiresAt });
+  }
+
+  /** A two-factor change (#350): keeps this phone signed in, and hands on the message and any new recovery codes. */
+  async function twoFactorChange(path: string, method: "POST" | "DELETE", body: unknown) {
+    const data = await request<TwoFactorChangedResponse>(`/me/two-factor${path}`, { method, body, auth: "required" });
+    await keepSignedIn(data);
+    return { message: data.message, recoveryCodes: data.recoveryCodes };
+  }
 
   const storeSignIn = (data: MobileSignedIn) =>
     options.tokens.set({
@@ -435,10 +458,7 @@ export function createApiClient(options: ApiClientOptions) {
          */
         async changePassword(input: { currentPassword: string; password: string; confirm: string }) {
           const data = await request<PasswordChangedResponse>("/me/password", { method: "PUT", body: input, auth: "required" });
-          const current = await options.tokens.get();
-          if (current) {
-            await options.tokens.set({ ...current, accessToken: data.accessToken, accessTokenExpiresAt: data.accessTokenExpiresAt });
-          }
+          await keepSignedIn(data);
           return { message: data.message };
         },
         /** Adds a password to an account that signs in only with a linked provider; no session ends. */
@@ -518,6 +538,34 @@ export function createApiClient(options: ApiClientOptions) {
           request<void>(`/me/sessions/${kind}/${encodeURIComponent(id)}`, { method: "DELETE", auth: "required" }),
         /** Signs out everything except this phone. */
         endOthers: () => request<void>("/me/sessions/sign-out-all", { method: "POST", auth: "required" }),
+      },
+      /** Settings → Account → Two-factor authentication (#350). */
+      twoFactor: {
+        get: () => request<TwoFactorStatus>("/me/two-factor", { auth: "required" }),
+        /** Starts adding the authenticator app: the key and the `otpauth://` link. */
+        startTotp: (password: string) => post<TotpSetupResponse>("/me/two-factor/methods/totp", { password }, "required"),
+        /** Starts adding email codes: sends the first one. */
+        startEmail: (password: string) => post<MessageResponse>("/me/two-factor/methods/email", { password }, "required"),
+        /** The new method's first code. The first method turns 2FA on and answers with the recovery codes. */
+        confirm: (method: TwoFactorMethodName, code: string) => twoFactorChange(`/methods/${method}/confirm`, "POST", { code }),
+        /** Emails a code: for confirming a change, or again while setting up email codes. */
+        emailCode: () => post<MessageResponse>("/me/two-factor/email-code", {}, "required"),
+        remove: (method: TwoFactorMethodName, proof: TwoFactorProofInput) => twoFactorChange(`/methods/${method}`, "DELETE", proof),
+        renewCodes: (proof: TwoFactorProofInput) => twoFactorChange("/recovery-codes", "POST", proof),
+        turnOff: (proof: TwoFactorProofInput) => twoFactorChange("", "DELETE", proof),
+        /** Stops a moderator's reset that is still waiting. */
+        cancelReset: () => request<MessageResponse>("/me/two-factor/reset", { method: "DELETE", auth: "required" }),
+      },
+      /** Remembered devices (#350): they sign in without a two-factor code. */
+      trustedDevices: {
+        /** `current` is this phone's own token, to mark it in the list. */
+        list: (current?: string | null) =>
+          request<TrustedDevicesResponse>("/me/trusted-devices", {
+            auth: "required",
+            headers: current ? { [TRUSTED_DEVICE_HEADER]: current } : undefined,
+          }),
+        forget: (id: string) => request<void>(`/me/trusted-devices/${encodeURIComponent(id)}`, { method: "DELETE", auth: "required" }),
+        forgetAll: () => request<MessageResponse>("/me/trusted-devices", { method: "DELETE", auth: "required" }),
       },
       /** Push notifications on this phone (#273). Ending the session removes its token. */
       push: {

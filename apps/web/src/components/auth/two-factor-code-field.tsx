@@ -1,25 +1,10 @@
 "use client";
 
 import type { TwoFactorMethodName } from "@aresocial/shared/validations/two-factor";
-import { TWO_FACTOR_LIMITS } from "@aresocial/shared/validations/two-factor";
+import { CODE_SOURCE_TEXT, type CodeSource } from "@aresocial/shared/two-factor";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-
-/** Where the code being typed comes from. Recovery codes always work too. */
-export type CodeSource = TwoFactorMethodName | "recovery";
-
-/** The authenticator app when the account has it, else email. */
-export const defaultCodeSource = (methods: TwoFactorMethodName[]): CodeSource => (methods.includes("totp") ? "totp" : "email");
-
-const TEXT: Record<CodeSource, { label: string; hint: string }> = {
-  totp: { label: "Authenticator code", hint: `The ${TWO_FACTOR_LIMITS.codeDigits}-digit code your authenticator app shows now.` },
-  email: {
-    label: "Code from your email",
-    hint: `${TWO_FACTOR_LIMITS.codeDigits} digits. It works for ${TWO_FACTOR_LIMITS.emailCodeMinutes} minutes; only the newest one counts.`,
-  },
-  recovery: { label: "Recovery code", hint: "One of the codes you saved, like k7m2p-x9q4w. Each works once." },
-};
 
 /** Just the input: digits with the phone's number pad and one-time-code autofill, or a recovery code. */
 export function CodeInput({ source, ...props }: Omit<React.ComponentProps<typeof Input>, "type"> & { source: CodeSource }) {
@@ -70,7 +55,7 @@ export function TwoFactorCodeField({
 }) {
   return (
     <div className="space-y-2">
-      <Field id={id} label={TEXT[source].label} hint={TEXT[source].hint} error={error ?? undefined}>
+      <Field id={id} label={CODE_SOURCE_TEXT[source].label} hint={CODE_SOURCE_TEXT[source].hint} error={error ?? undefined}>
         <CodeInput
           // A new input per kind, so the phone's keyboard changes with it.
           key={source}

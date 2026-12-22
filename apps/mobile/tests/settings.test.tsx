@@ -30,6 +30,8 @@ jest.mock("@/lib/api", () => ({
     me: {
       updateProfile: jest.fn(),
       sessions: { list: jest.fn(), end: jest.fn(), endOthers: jest.fn() },
+      twoFactor: { get: jest.fn(async () => ({ enabled: false, methods: [], recoveryCodesLeft: 0, required: false, suggested: false, pendingResetAt: null })) },
+      trustedDevices: { list: jest.fn(async () => ({ items: [] })) },
       email: { get: jest.fn(), addContact: jest.fn(), cancelContact: jest.fn(), useUniversity: jest.fn() },
       universityEmail: { change: jest.fn(), cancel: jest.fn() },
       settings: {
