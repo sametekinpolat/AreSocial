@@ -11,6 +11,7 @@ import { CommunityAvatar } from "@/components/community/community-avatar";
 import { CommunityTheme } from "@/components/community/community-theme";
 import { ReportsTab, type ModerationReport } from "./reports-tab";
 import { PostsTab } from "./posts-tab";
+import type { FlairOption } from "@aresocial/shared/validations/flair";
 import { CommentsTab } from "./comments-tab";
 import { RestrictionsTab } from "./restrictions-tab";
 import { ModLogTab } from "./mod-log-tab";
@@ -32,6 +33,7 @@ type Post = {
   linkUrl: string | null;
   linkPreviewHiddenByMod: boolean;
   previewHasImage: boolean;
+  flair: FlairOption | null;
 };
 
 type Comment = {
@@ -89,6 +91,8 @@ type PanelProps = {
   modLogs: ModLogEntry[];
   rules: Rule[];
   moderators: Moderator[];
+  /** Active post flairs (#320), for "Flair" on the Posts tab. */
+  flairs: FlairOption[];
 };
 
 type Tab =
@@ -110,6 +114,7 @@ export function ModerationPanel({
   modLogs,
   rules,
   moderators,
+  flairs,
 }: PanelProps) {
   const [activeTab, setActiveTab] = useState<Tab>("reports");
 
@@ -175,6 +180,7 @@ export function ModerationPanel({
             communityId={community.id}
             communityName={community.name}
             posts={posts}
+            flairs={flairs}
             canManagePosts={ctx.canManagePosts}
             isGlobalModerator={ctx.isGlobalModerator}
           />

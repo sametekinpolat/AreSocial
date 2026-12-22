@@ -3,6 +3,8 @@ import { Alert, Pressable, Switch, View } from "react-native";
 import { Stack, router, useLocalSearchParams } from "expo-router";
 import { SignInRequired } from "@/components/auth/sign-in-required";
 import {
+  Archive,
+  ArchiveRestore,
   ArrowDown,
   ArrowUp,
   CloudOff,
@@ -14,11 +16,15 @@ import {
   ScrollText,
   ShieldPlus,
   ShieldX,
+  Tag,
   Trash2,
   TriangleAlert,
   Users,
 } from "lucide-react-native";
 import type { CommunityRule, CommunitySettingsResponse, ModeratorPermissionSet, TeamModerator } from "@aresocial/shared/api";
+import { isHexColor } from "@aresocial/shared/design";
+import { FLAIR_LIMITS, type ManagedFlair } from "@aresocial/shared/validations/flair";
+import { FlairColorField } from "@/components/flairs/flair-color-field";
 import { Avatar, Button, Chip, EmptyState, Field, Input, Screen, SectionCard, Sheet, Skeleton, Text } from "@/components/ui";
 import { useCommunitySettings, useSettingsAction } from "@/hooks/use-community-settings";
 import { api } from "@/lib/api";
@@ -28,7 +34,7 @@ import { CommunityTheme, useTheme } from "@/theme/theme-provider";
 
 /**
  * Community settings (#271), the web's Rules and Team & community tabs on a
- * phone: rules (add, edit, reorder, delete), the moderator team with each
+ * phone: rules (add, edit, reorder, delete), post flairs (#320), the moderator team with each
  * one's permissions, and the community's status: close or reopen, transfer
  * ownership, delete. Sections the viewer can't use are left out; the server
  * refuses them anyway.
@@ -46,6 +52,7 @@ export default function CommunitySettingsScreen() {
         <Screen>
           <View className="gap-4">
             {settings.data.permissions.canManageSettings && <RulesSection data={settings.data} />}
+            {settings.data.permissions.canManageSettings && <FlairsSection data={settings.data} />}
             {settings.data.permissions.canGovernCommunity && <TeamSection data={settings.data} />}
             {settings.data.permissions.canGovernCommunity && <StatusSection data={settings.data} />}
             {settings.data.permissions.isCommunityOwner && <DangerZone data={settings.data} />}
@@ -198,6 +205,161 @@ function IconButton({ label, disabled, onPress, children }: { label: string; dis
     >
       {children}
     </Pressable>
+  );
+}
+
+// ─── Flairs ──────────────────────────────────────────────────────────────────
+
+type FlairDraft = { id: string | null; name: string; colorHex: string };
+
+/**
+ * A community's post flairs (#320), like the web's flairs editor: add,
+ * rename, recolour, reorder, retire or bring back, delete while no post uses
+ * one, and whether new posts need one.
+ */
+function FlairsSection({ data }: { data: CommunitySettingsResponse }) {
+  const name = data.community.name;
+  const { colors } = useTheme();
+  const [editing, setEditing] = useState<FlairDraft | null>(null);
+  const save = useSettingsAction(name, (d: FlairDraft) => {
+    const input = { name: d.name.trim(), colorHex: d.colorHex.trim() || null };
+    return d.id ? api.communities.settings.editFlair(name, d.id, input) : api.communities.settings.addFlair(name, input);
+  });
+  const setActive = useSettingsAction(name, ({ id, active }: { id: string; active: boolean }) => api.communities.settings.editFlair(name, id, { active }));
+  const remove = useSettingsAction(name, (id: string) => api.communities.settings.deleteFlair(name, id));
+  const reorder = useSettingsAction(name, (ids: string[]) => api.communities.settings.reorderFlairs(name, ids));
+  const setRequired = useSettingsAction(name, (required: boolean) => api.communities.settings.setFlairRequired(name, required));
+  const flairs = [...data.flairs].sort((a, b) => a.displayOrder - b.displayOrder);
+  const full = flairs.length >= FLAIR_LIMITS.perCommunityMax;
+  const hasActive = flairs.some((f) => f.active);
+  const busy = save.isPending || setActive.isPending || remove.isPending || reorder.isPending || setRequired.isPending;
+
+  const move = (index: number, by: -1 | 1) => {
+    const ids = flairs.map((f) => f.id);
+    [ids[index], ids[index + by]] = [ids[index + by]!, ids[index]!];
+    reorder.mutate(ids);
+  };
+  const confirmDelete = (flair: ManagedFlair) =>
+    Alert.alert(`Delete "${flair.name}"?`, "No post uses it, so nothing else changes.", [
+      { text: "Cancel", style: "cancel" },
+      { text: "Delete", style: "destructive", onPress: () => remove.mutate(flair.id) },
+    ]);
+
+  return (
+    <SectionCard
+      title="Post flairs"
+      description="Labels like Question or Event. Authors pick one when they post, and readers can filter the feed by them."
+      icon={Tag}
+      action={
+        <Button
+          size="sm"
+          variant="soft"
+          icon={Plus}
+          disabled={full}
+          accessibilityLabel="Add a flair"
+          onPress={() => setEditing({ id: null, name: "", colorHex: "" })}
+        >
+          Add
+        </Button>
+      }
+    >
+      <View className="flex-row items-center gap-3">
+        <View className="flex-1">
+          <Text className="font-body-semibold text-sm text-fg">Required</Text>
+          <Text className="font-body text-xs text-fg-subtle">New posts must have a flair.</Text>
+        </View>
+        <Switch
+          accessibilityLabel="Require a flair on new posts"
+          value={data.flairRequired}
+          disabled={busy || (!data.flairRequired && !hasActive)}
+          onValueChange={(v) => setRequired.mutate(v)}
+          trackColor={{ true: colors.tint, false: colors["line-strong"] }}
+        />
+      </View>
+      {full && (
+        <Text variant="small">
+          This community has {FLAIR_LIMITS.perCommunityMax} flairs, the most it can have. Delete one you no longer use to add another.
+        </Text>
+      )}
+      <Text variant="label">
+        Flairs · {flairs.length}/{FLAIR_LIMITS.perCommunityMax}
+      </Text>
+      {flairs.length === 0 ? (
+        <Text variant="small">No flairs yet. Add the first one.</Text>
+      ) : (
+        <View className="gap-3">
+          {flairs.map((flair, i) => (
+            <View key={flair.id} className="flex-row items-center gap-1">
+              <View className={flair.active ? "min-w-0 flex-1 gap-1" : "min-w-0 flex-1 gap-1 opacity-60"}>
+                <Chip label={flair.name} tone="tint" color={flair.colorHex} />
+                <Text className="font-body text-xs text-fg-subtle">
+                  {flair.postCount === 1 ? "1 post" : `${flair.postCount} posts`}
+                  {!flair.active && " · retired"}
+                </Text>
+              </View>
+              <IconButton label={`Move "${flair.name}" up`} disabled={i === 0 || busy} onPress={() => move(i, -1)}>
+                <ArrowUp size={16} color={colors["fg-muted"]} />
+              </IconButton>
+              <IconButton label={`Move "${flair.name}" down`} disabled={i === flairs.length - 1 || busy} onPress={() => move(i, 1)}>
+                <ArrowDown size={16} color={colors["fg-muted"]} />
+              </IconButton>
+              <IconButton label={`Edit "${flair.name}"`} disabled={busy} onPress={() => setEditing({ id: flair.id, name: flair.name, colorHex: flair.colorHex ?? "" })}>
+                <PenLine size={16} color={colors["fg-muted"]} />
+              </IconButton>
+              <IconButton
+                label={flair.active ? `Retire "${flair.name}"` : `Bring back "${flair.name}"`}
+                disabled={busy}
+                onPress={() => setActive.mutate({ id: flair.id, active: !flair.active })}
+              >
+                {flair.active ? <Archive size={16} color={colors["fg-muted"]} /> : <ArchiveRestore size={16} color={colors["fg-muted"]} />}
+              </IconButton>
+              {flair.postCount === 0 && (
+                <IconButton label={`Delete "${flair.name}"`} disabled={busy} onPress={() => confirmDelete(flair)}>
+                  <Trash2 size={16} color={colors.danger} />
+                </IconButton>
+              )}
+            </View>
+          ))}
+        </View>
+      )}
+      <Sheet open={editing !== null} onClose={() => setEditing(null)} title={editing?.id ? "Edit flair" : "Add a flair"}>
+        {editing && (
+          <FlairForm
+            draft={editing}
+            pending={save.isPending}
+            onCancel={() => setEditing(null)}
+            onSave={(d) => save.mutate(d, { onSuccess: () => setEditing(null) })}
+          />
+        )}
+      </Sheet>
+    </SectionCard>
+  );
+}
+
+/** Name and colour of a new flair, or of one being edited, with a preview. */
+function FlairForm({ draft, pending, onSave, onCancel }: { draft: FlairDraft; pending: boolean; onSave: (d: FlairDraft) => void; onCancel: () => void }) {
+  const [flairName, setFlairName] = useState(draft.name);
+  const [color, setColor] = useState(draft.colorHex);
+  const colorOk = color.trim() === "" || isHexColor(color.trim());
+  return (
+    <>
+      <Field label="Name" hint={`${flairName.length}/${FLAIR_LIMITS.nameMax}`}>
+        <Input value={flairName} onChangeText={setFlairName} placeholder="Question" accessibilityLabel="Flair name" maxLength={FLAIR_LIMITS.nameMax} />
+      </Field>
+      <Field label="Colour">
+        <FlairColorField value={color} onChange={setColor} disabled={pending} />
+      </Field>
+      <View className="flex-row items-center gap-2">
+        <Text variant="small">Preview</Text>
+        <Chip label={flairName.trim() || "Flair"} tone="tint" color={isHexColor(color.trim()) ? color.trim() : null} />
+      </View>
+      <Button block loading={pending} disabled={!flairName.trim() || !colorOk} onPress={() => onSave({ id: draft.id, name: flairName, colorHex: color })}>
+        {draft.id ? "Save flair" : "Add flair"}
+      </Button>
+      <Button block variant="ghost" disabled={pending} onPress={onCancel}>
+        Cancel
+      </Button>
+    </>
   );
 }
 

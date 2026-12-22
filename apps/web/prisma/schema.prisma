@@ -136,6 +136,8 @@ enum ModActionType {
   /// A global moderator asked for, or cancelled, a reset of someone's two-factor authentication (#348), logged with communityId null.
   RESET_TWO_FACTOR
   CANCEL_TWO_FACTOR_RESET
+  /// A moderator changed the flair of someone else's post (#320).
+  CHANGE_POST_FLAIR
 }
 
 enum CommunityStatus {
@@ -410,6 +412,8 @@ model Community {
   isUserProfile Boolean              @default(false)
   linkedUserId  String?              @unique @db.Uuid
   isNsfw        Boolean              @default(false)
+  /// New posts must carry one of the community's active flairs (#320).
+  flairRequired Boolean              @default(false)
   status        CommunityStatus      @default(ACTIVE)
   /// Members, kept by a database trigger on CommunityMember (#207); never written by the app.
   memberCount   Int                  @default(0)
@@ -561,14 +565,23 @@ model UserBlock {
 
 // POSTS, COMMENTS, FLAIRS & HISTORY
 
+/// A community's post flairs (#320), managed by moderators who can manage settings.
 model PostFlair {
-  id          String  @id @default(uuid()) @db.Uuid
-  communityId String  @db.Uuid
-  name        String
-  colorHex    String?
+  id           String   @id @default(uuid()) @db.Uuid
+  communityId  String   @db.Uuid
+  /// citext: unique per community ignoring case, shown as typed.
+  name         String   @db.Citext
+  /// Any #RRGGBB the moderators chose; null uses the community's own colour.
+  colorHex     String?
+  displayOrder Int      @default(0)
+  /// Retired flairs stay on the posts that have them but can't be picked.
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now())
 
   community Community @relation(fields: [communityId], references: [id], onDelete: Cascade)
   posts     Post[]
+
+  @@unique([communityId, name])
 }
 
 model Post {
@@ -619,6 +632,8 @@ model Post {
   event         Event?
 
   @@index([communityId, status, isDeleted])
+  // Flair filter of a community feed, and "is this flair still used?" (#320).
+  @@index([flairId])
   // Feed orders (#197): home (new), community (new/top/controversial), profile.
   @@index([createdAt(sort: Desc), id(sort: Desc)], map: "Post_visible_createdAt_id_idx", where: raw("status = 'PUBLISHED' AND NOT \"isDeleted\""))
   @@index([communityId, createdAt(sort: Desc), id(sort: Desc)])

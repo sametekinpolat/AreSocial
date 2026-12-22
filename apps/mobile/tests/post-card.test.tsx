@@ -76,7 +76,7 @@ describe("PostCard", () => {
       <PostCard
         post={makePost({
           isPinned: true,
-          flair: { name: "Exam", colorHex: "#FF4A47" },
+          flair: { id: "f1", name: "Exam", colorHex: "#FF4A47" },
           event: { id: "e1", startTime: start, endTime: "2026-12-14T20:00:00.000Z", participantCount: 7, isParticipating: false },
         })}
         context="community"
@@ -86,6 +86,12 @@ describe("PostCard", () => {
     expect(screen.getByText("Exam")).toBeOnTheScreen();
     expect(screen.getByText("Event")).toBeOnTheScreen();
     expect(screen.getByText("7 going")).toBeOnTheScreen();
+  });
+
+  it("opens the community's feed filtered by the post's flair (#320)", async () => {
+    await wrap(<PostCard post={makePost({ flair: { id: "f1", name: "Exam", colorHex: "#FF4A47" } })} />);
+    await fireEvent.press(screen.getByRole("button", { name: "Exam posts in c/cs_students" }));
+    expect(router.push).toHaveBeenCalledWith({ pathname: "/communities/[name]", params: { name: "cs_students", flair: "f1" } });
   });
 
   it("shares the post's website link", async () => {

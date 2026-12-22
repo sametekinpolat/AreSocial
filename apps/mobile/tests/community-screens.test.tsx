@@ -72,6 +72,8 @@ function community(overrides: { viewer?: Partial<CommunityResponse["viewer"]>; e
       memberCount: 10,
       rules: [],
       createdAt: "2026-01-01T00:00:00.000Z",
+      flairs: [],
+      flairRequired: false,
     },
     moderators: [],
     events: overrides.events ?? [],
@@ -260,6 +262,45 @@ describe("the community page", () => {
     await wrap(<CommunityScreen />);
     await fireEvent.press(await screen.findByText("About"));
     expect(screen.queryByLabelText("Username to invite")).toBeNull();
+  });
+});
+
+describe("the flair filter (#320)", () => {
+  const withFlairs = (): CommunityResponse => {
+    const data = community();
+    return {
+      ...data,
+      community: { ...data.community, flairs: [{ id: "f1", name: "Exam", colorHex: "#FF4A47" }, { id: "f2", name: "Event", colorHex: null }] },
+    };
+  };
+
+  it("filters the feed by a flair, and back to all", async () => {
+    mocked.communities.get.mockResolvedValue(withFlairs());
+    await wrap(<CommunityScreen />);
+    await fireEvent.press(await screen.findByRole("button", { name: "Exam posts" }));
+    await waitFor(() => expect(mocked.communities.posts).toHaveBeenCalledWith("cs_students", "new", undefined, "f1"));
+    expect(await screen.findByText("No posts with this flair")).toBeOnTheScreen();
+
+    // Tapping the picked flair again shows everything.
+    await fireEvent.press(screen.getByRole("button", { name: "Exam posts" }));
+    expect(screen.getByRole("button", { name: "All" })).toBeSelected();
+    expect(mocked.communities.posts).toHaveBeenLastCalledWith("cs_students", "new", undefined, undefined);
+  });
+
+  it("opens filtered when a post's flair chip sent it here", async () => {
+    jest.mocked(useLocalSearchParams).mockReturnValue({ name: "cs_students", flair: "f2" });
+    mocked.communities.get.mockResolvedValue(withFlairs());
+    await wrap(<CommunityScreen />);
+    expect(await screen.findByRole("button", { name: "Event posts" })).toBeSelected();
+    expect(mocked.communities.posts).toHaveBeenCalledWith("cs_students", "new", undefined, "f2");
+    expect(mocked.communities.posts).not.toHaveBeenCalledWith("cs_students", "new", undefined, undefined);
+  });
+
+  it("shows no filter for a community without flairs", async () => {
+    mocked.communities.get.mockResolvedValue(community());
+    await wrap(<CommunityScreen />);
+    await screen.findByText("c/cs_students");
+    expect(screen.queryByLabelText("Filter by flair")).toBeNull();
   });
 });
 

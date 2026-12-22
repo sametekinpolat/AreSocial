@@ -51,6 +51,7 @@ import type {
   NotificationsResponse,
   UnreadCountResponse,
   CommunitySettingsResponse,
+  CommunityFlairsResponse,
   ModeratorPermissionSet,
   SearchResponse,
   SearchSuggestionsResponse,
@@ -547,9 +548,12 @@ export function createApiClient(options: ApiClientOptions) {
     posts: {
       get: (id: string) => request<FeedPostData>(`/posts/${encodeURIComponent(id)}`),
       /** Creates a post (#180); build the body with `draftPayload`. */
-      create: (input: PostPayload & { communityId: string }) => post<FeedPostData>("/posts", input, "required"),
-      /** Edits your own post; build the body with `editPayload` (media only when it changed). */
-      edit: (id: string, input: PostPayload) =>
+      create: (input: PostPayload & { communityId: string; flairId?: string | null }) => post<FeedPostData>("/posts", input, "required"),
+      /**
+       * Edits your own post; build the body with `editPayload` (media only when it changed).
+       * Send `flairId` only to change the flair (#320): left out, it stays.
+       */
+      edit: (id: string, input: PostPayload & { flairId?: string | null }) =>
         request<FeedPostData>(`/posts/${encodeURIComponent(id)}`, { method: "PATCH", body: input, auth: "required" }),
       delete: (id: string) => request<void>(`/posts/${encodeURIComponent(id)}`, { method: "DELETE", auth: "required" }),
       /** Sets your vote (#176): 1, -1 or 0 for none. Safe to retry. */
@@ -609,6 +613,23 @@ export function createApiClient(options: ApiClientOptions) {
         /** Every rule id, first rule first. */
         reorderRules: (name: string, ids: string[]) =>
           request<MessageResponse>(`/communities/${encodeURIComponent(name)}/rules/order`, { method: "PUT", body: { ids }, auth: "required" }),
+        /** The flairs authors can pick (#320): active ones in order, and whether new posts need one. */
+        flairs: (name: string) => request<CommunityFlairsResponse>(`/communities/${encodeURIComponent(name)}/flairs`),
+        /** Adds a flair at the end; `colorHex` null for the community's colour. */
+        addFlair: (name: string, input: { name: string; colorHex: string | null }) =>
+          post<MessageResponse>(`/communities/${encodeURIComponent(name)}/flairs`, input, "required"),
+        /** Renames, recolours, retires (`active: false`) or brings back a flair. */
+        editFlair: (name: string, id: string, input: { name?: string; colorHex?: string | null; active?: boolean }) =>
+          request<MessageResponse>(`/communities/${encodeURIComponent(name)}/flairs/${encodeURIComponent(id)}`, { method: "PATCH", body: input, auth: "required" }),
+        /** Deletes a flair no post uses. */
+        deleteFlair: (name: string, id: string) =>
+          request<MessageResponse>(`/communities/${encodeURIComponent(name)}/flairs/${encodeURIComponent(id)}`, { method: "DELETE", auth: "required" }),
+        /** Every flair id, first flair first. */
+        reorderFlairs: (name: string, ids: string[]) =>
+          request<MessageResponse>(`/communities/${encodeURIComponent(name)}/flairs/order`, { method: "PUT", body: { ids }, auth: "required" }),
+        /** Makes a flair required or optional for new posts. Safe to retry. */
+        setFlairRequired: (name: string, required: boolean) =>
+          request<MessageResponse>(`/communities/${encodeURIComponent(name)}/flairs/required`, { method: "PUT", body: { required }, auth: "required" }),
         addModerator: (name: string, username: string, permissions: ModeratorPermissionSet) =>
           post<MessageResponse>(`/communities/${encodeURIComponent(name)}/moderators`, { username, permissions }, "required"),
         setPermissions: (name: string, userId: string, permissions: ModeratorPermissionSet) =>
@@ -634,8 +655,9 @@ export function createApiClient(options: ApiClientOptions) {
       create: (input: { name: string; description?: string; isNsfw?: boolean }) =>
         post<CreateCommunityResponse>("/communities", input, "required"),
       get: (name: string) => request<CommunityResponse>(`/communities/${encodeURIComponent(name)}`),
-      posts: (name: string, sort: CommunityPostSort = "new", cursor?: string) =>
-        request<Page<FeedPostData>>(`/communities/${encodeURIComponent(name)}/posts`, { query: { sort, cursor } }),
+      /** The community's posts; with `flair` (a flair id, #320), only that flair's. */
+      posts: (name: string, sort: CommunityPostSort = "new", cursor?: string, flair?: string) =>
+        request<Page<FeedPostData>>(`/communities/${encodeURIComponent(name)}/posts`, { query: { sort, cursor, flair } }),
       /** Joins (`true`) or leaves (`false`). Safe to retry. */
       setMembership: (name: string, member: boolean) =>
         request<MembershipResponse>(`/communities/${encodeURIComponent(name)}/membership`, {
@@ -666,6 +688,9 @@ export function createApiClient(options: ApiClientOptions) {
         /** Pins or unpins. Safe to retry. */
         setPinned: (name: string, id: string, pinned: boolean) =>
           request<MessageResponse>(`${modPath(name)}/posts/${encodeURIComponent(id)}/pin`, { method: "PUT", body: { pinned }, auth: "required" }),
+        /** Changes any post's flair (#320; `null` for none), logged as CHANGE_POST_FLAIR. Safe to retry. */
+        setPostFlair: (name: string, id: string, flairId: string | null) =>
+          request<MessageResponse>(`${modPath(name)}/posts/${encodeURIComponent(id)}/flair`, { method: "PUT", body: { flairId }, auth: "required" }),
         /** Hides or shows one post's link preview (#104). Safe to retry. */
         setLinkPreviewHidden: (name: string, id: string, hidden: boolean) =>
           request<MessageResponse>(`${modPath(name)}/posts/${encodeURIComponent(id)}/link-preview`, {

@@ -3,7 +3,10 @@
 import { toast } from "@/components/ui/toast";
 import Link from "next/link";
 import { useState, useTransition } from "react";
-import { Eye, EyeOff, FileText, ImageOff, Images, Pin, PinOff, Trash2 } from "lucide-react";
+import { Eye, EyeOff, FileText, ImageOff, Images, Pin, PinOff, Tag, Trash2 } from "lucide-react";
+import type { FlairOption } from "@aresocial/shared/validations/flair";
+import { setPostFlairAction } from "@/actions/flairs";
+import { FlairPicker } from "@/components/flairs/flair-picker";
 import { pinPostAction, removeLinkPreviewImageAction, removePostAction, setLinkPreviewHiddenAction } from "@/actions/moderation";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
@@ -30,12 +33,15 @@ type Post = {
   /** A moderator hid this post's link preview (#104). */
   linkPreviewHiddenByMod: boolean;
   previewHasImage: boolean;
+  flair: FlairOption | null;
 };
 
 type PostsTabProps = {
   communityId: string;
   communityName: string;
   posts: Post[];
+  /** Active flairs (#320) a moderator can give a post. */
+  flairs?: FlairOption[];
   canManagePosts: boolean;
   /** Only global moderators can remove a preview image from every post (#104). */
   isGlobalModerator?: boolean;
@@ -45,13 +51,14 @@ type Filter = "all" | "pinned" | "removed";
 
 const isRemoved = (p: Post) => p.isDeleted || p.status === "REMOVED";
 
-export function PostsTab({ communityId, communityName, posts: initial, canManagePosts, isGlobalModerator = false }: PostsTabProps) {
+export function PostsTab({ communityId, communityName, posts: initial, flairs = [], canManagePosts, isGlobalModerator = false }: PostsTabProps) {
   const [posts, setPosts] = useState(initial);
   const [filter, setFilter] = useState<Filter>("all");
   const [message, setMessage] = useState<ActionMessage>(null);
   const [removingId, setRemovingId] = useState<string | null>(null);
   const [viewingId, setViewingId] = useState<string | null>(null);
   const [removingImageId, setRemovingImageId] = useState<string | null>(null);
+  const [flairingId, setFlairingId] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
 
   if (!canManagePosts) return <NoPermission what="posts" />;
@@ -98,6 +105,7 @@ export function PostsTab({ communityId, communityName, posts: initial, canManage
       }
       setPosts((prev) => prev.map((p) => (p.id === postId ? { ...p, ...change } : p)));
       setRemovingImageId(null);
+      setFlairingId(null);
       if (result.success) toast.success(result.success);
     });
   }
@@ -105,6 +113,11 @@ export function PostsTab({ communityId, communityName, posts: initial, canManage
   const togglePreview = (post: Post) =>
     run(post.id, () => setLinkPreviewHiddenAction(post.id, communityId, !post.linkPreviewHiddenByMod), {
       linkPreviewHiddenByMod: !post.linkPreviewHiddenByMod,
+    });
+
+  const setFlair = (post: Post, flairId: string | null) =>
+    run(post.id, () => setPostFlairAction(post.id, communityId, flairId), {
+      flair: flairId ? (flairs.find((f) => f.id === flairId) ?? post.flair) : null,
     });
 
   const removeImage = (post: Post) =>
@@ -174,6 +187,19 @@ export function PostsTab({ communityId, communityName, posts: initial, canManage
                           Remove image
                         </Button>
                       )}
+                      {(flairs.length > 0 || post.flair) && (
+                        <Button
+                          size="sm"
+                          variant="soft"
+                          disabled={isPending}
+                          aria-expanded={flairingId === post.id}
+                          onClick={() => setFlairingId(flairingId === post.id ? null : post.id)}
+                          className="max-sm:flex-1"
+                        >
+                          <Tag />
+                          Flair
+                        </Button>
+                      )}
                       <Button
                         size="sm"
                         variant="ghost"
@@ -214,6 +240,15 @@ export function PostsTab({ communityId, communityName, posts: initial, canManage
                         </Button>
                       </div>
                     </div>
+                  ) : flairingId === post.id ? (
+                    <FlairPicker
+                      flairs={flairs}
+                      current={post.flair}
+                      value={post.flair?.id ?? null}
+                      onChange={(flairId) => setFlair(post, flairId)}
+                      disabled={isPending}
+                      className="rounded-control border border-line p-3"
+                    />
                   ) : viewingId === post.id ? (
                     <HiddenPhotos postId={post.id} />
                   ) : removingId === post.id ? (
@@ -243,6 +278,11 @@ export function PostsTab({ communityId, communityName, posts: initial, canManage
                     </Chip>
                   )}
                   {removed && <Chip tone="danger">Removed</Chip>}
+                  {post.flair && (
+                    <Chip tone="tint" color={post.flair.colorHex}>
+                      {post.flair.name}
+                    </Chip>
+                  )}
                   {post.linkPreviewHiddenByMod && !removed && (
                     <Chip tone="neutral">
                       <EyeOff /> Preview hidden

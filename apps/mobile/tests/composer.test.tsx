@@ -27,6 +27,7 @@ jest.mock("@/lib/api", () => ({
   api: {
     config: jest.fn(),
     me: { communities: jest.fn() },
+    communities: { settings: { flairs: jest.fn() } },
     posts: { create: jest.fn() },
     linkPreviews: { request: jest.fn(), get: jest.fn() },
   },
@@ -43,6 +44,9 @@ const appConfig = (uploads: Partial<AppConfig["uploads"]> = {}): AppConfig => ({
   uploads: { ...DEFAULT_UPLOAD_SWITCHES, ...uploads },
 });
 const create = jest.mocked(api.posts.create);
+const flairs = jest.mocked(api.communities.settings.flairs);
+const EXAM = { id: "f1", name: "Exam", colorHex: "#FF4A47" };
+const EVENT = { id: "f2", name: "Event", colorHex: null };
 const upload = jest.mocked(uploader.upload);
 const pick = jest.mocked(pickPhotos);
 const preventRemove = jest.mocked(usePreventRemove);
@@ -71,6 +75,7 @@ beforeEach(() => {
   ]);
   create.mockResolvedValue(makePost({ id: "new", communityName: "study" }));
   config.mockResolvedValue(appConfig());
+  flairs.mockResolvedValue({ flairs: [], required: false });
 });
 
 describe("composer", () => {
@@ -202,6 +207,72 @@ describe("composer", () => {
     communities.mockResolvedValue([]);
     await renderComposer();
     expect(await screen.findByText("Join a community first")).toBeTruthy();
+  });
+});
+
+describe("composer flairs (#320)", () => {
+  const radio = (name: string) => screen.getByRole("radio", { name });
+
+  it("offers the community's flairs with None, and sends the one picked", async () => {
+    mockParams.community = "study";
+    flairs.mockResolvedValue({ flairs: [EXAM, EVENT], required: false });
+    await renderComposer();
+    expect(await screen.findByText("(optional)")).toBeOnTheScreen();
+    expect(flairs).toHaveBeenCalledWith("study");
+    expect(radio("None")).toBeChecked();
+
+    await fireEvent.changeText(screen.getByLabelText("Post title"), "Exam tips");
+    await fireEvent.press(radio("Exam"));
+    expect(radio("Exam")).toBeChecked();
+    await fireEvent.press(button("Post"));
+    await waitFor(() => expect(create).toHaveBeenCalledWith(expect.objectContaining({ communityId: "c-study", flairId: "f1" })));
+  });
+
+  it("sends no flair when None is left picked", async () => {
+    mockParams.community = "study";
+    flairs.mockResolvedValue({ flairs: [EXAM], required: false });
+    await renderComposer();
+    await screen.findByText("(optional)");
+    await fireEvent.changeText(screen.getByLabelText("Post title"), "Exam tips");
+    await fireEvent.press(button("Post"));
+    await waitFor(() => expect(create).toHaveBeenCalled());
+    expect(create.mock.lastCall![0]).not.toHaveProperty("flairId");
+  });
+
+  it("needs a flair when the community requires one: no None, Post waits", async () => {
+    mockParams.community = "study";
+    flairs.mockResolvedValue({ flairs: [EXAM, EVENT], required: true });
+    await renderComposer();
+    expect(await screen.findByLabelText("Flair (required)")).toBeOnTheScreen();
+    expect(screen.queryByRole("radio", { name: "None" })).toBeNull();
+
+    await fireEvent.changeText(screen.getByLabelText("Post title"), "Exam tips");
+    expect(button("Post")).toBeDisabled();
+    await fireEvent.press(radio("Event"));
+    expect(button("Post")).toBeEnabled();
+    await fireEvent.press(button("Post"));
+    await waitFor(() => expect(create).toHaveBeenCalledWith(expect.objectContaining({ flairId: "f2" })));
+  });
+
+  it("forgets the flair when switching communities, and loads the new one's", async () => {
+    mockParams.community = "study";
+    flairs.mockImplementation(async (name) => (name === "study" ? { flairs: [EXAM], required: false } : { flairs: [EVENT], required: false }));
+    await renderComposer();
+    await fireEvent.press(await screen.findByRole("radio", { name: "Exam" }));
+
+    await fireEvent.press(button("Community: c/study. Change"));
+    await fireEvent.press(screen.getByText("c/art"));
+    expect(await screen.findByRole("radio", { name: "Event" })).toBeOnTheScreen();
+    expect(screen.queryByRole("radio", { name: "Exam" })).toBeNull();
+    expect(radio("None")).toBeChecked();
+  });
+
+  it("shows nothing for a community without flairs", async () => {
+    mockParams.community = "study";
+    await renderComposer();
+    await screen.findByLabelText("Post title");
+    await waitFor(() => expect(flairs).toHaveBeenCalled());
+    expect(screen.queryByText("Flair")).toBeNull();
   });
 });
 

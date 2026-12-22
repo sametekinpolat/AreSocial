@@ -20,6 +20,7 @@ import {
   Shield,
   ShieldAlert,
   ShieldCheck,
+  Tag,
   TrendingUp,
   UserPlus,
   Users,
@@ -30,6 +31,7 @@ import { resolveCommunityColor } from "@aresocial/shared/design";
 import { formatCount, formatMonthYear } from "@aresocial/shared/format";
 import type { CommunityPostSort } from "@aresocial/shared/validations/api";
 import { ComposePrompt } from "@/components/composer/compose-prompt";
+import { FlairFilter } from "@/components/flairs/flair-filter";
 import { PostList } from "@/components/post/post-list";
 import { SearchOverlay } from "@/components/search/search-overlay";
 import {
@@ -63,13 +65,19 @@ const SORTS = [
   { value: "controversial", label: "Controversial", icon: Flame },
 ] as const;
 
-/** A community's page (#173), in its colour, like the web's on a phone: a Posts / About switch. */
+/**
+ * A community's page (#173), in its colour, like the web's on a phone: a
+ * Posts / About switch. `?flair=id` (a post's flair chip, #320) opens the
+ * feed filtered by that flair.
+ */
 export default function CommunityScreen() {
-  const { name } = useLocalSearchParams<{ name: string }>();
+  const params = useLocalSearchParams<{ name: string; flair?: string }>();
+  const name = params.name;
   const community = useCommunity(name);
   const [tab, setTab] = useState<"posts" | "about">("posts");
   const [sort, setSort] = useState<CommunityPostSort>("new");
-  const posts = useCommunityPosts(name, sort);
+  const [flair, setFlair] = useState<string | null>(params.flair || null);
+  const posts = useCommunityPosts(name, sort, flair);
 
   return (
     <CommunityTheme name={name} style={{ flex: 1 }}>
@@ -77,7 +85,7 @@ export default function CommunityScreen() {
       {community.data ? (
         <PostList
           query={posts}
-          queryKey={postKeys.community(name, sort)}
+          queryKey={postKeys.community(name, sort, flair)}
           context="community"
           header={
             <View className="gap-4 pb-3">
@@ -94,6 +102,7 @@ export default function CommunityScreen() {
               {tab === "posts" && (
                 <>
                   <SegmentedControl label="Sort posts" value={sort} onChange={setSort} options={SORTS} />
+                  <FlairFilter flairs={community.data.community.flairs} value={flair} onChange={setFlair} />
                   {community.data.community.isClosed ? (
                     <ClosedNotice />
                   ) : (
@@ -107,11 +116,11 @@ export default function CommunityScreen() {
             </View>
           }
           footer={tab === "about" ? <About data={community.data} /> : undefined}
-          empty={{
-            icon: MessageCircle,
-            title: "No posts yet",
-            description: `Be the first to share something with c/${name}.`,
-          }}
+          empty={
+            flair
+              ? { icon: Tag, title: "No posts with this flair", description: "Pick another flair, or All to see every post." }
+              : { icon: MessageCircle, title: "No posts yet", description: `Be the first to share something with c/${name}.` }
+          }
         />
       ) : community.isPending ? (
         <View accessibilityLabel="Loading community" className="gap-3 p-3">
