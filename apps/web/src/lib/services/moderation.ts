@@ -19,7 +19,8 @@ import { removalAccess, requestMediaRelocation, restrictMedia } from "@/lib/medi
 import { ensureLinkPreview } from "@/lib/media/link-preview-store";
 import { normalizeUsername } from "@/lib/username";
 import { activeRestrictionWhere } from "@/lib/services/restrictions";
-import { fail, guard, ok, type ServiceResult } from "@/lib/services/result";
+import { fail, guard, invalid, ok, type ServiceFail, type ServiceResult } from "@/lib/services/result";
+import { ModeratorPermissionsSchema } from "@aresocial/shared/validations/api";
 import { ownReportError } from "@/lib/services/reports";
 import { MAX_PINNED_POSTS, activePinWhere, visiblePostWhere } from "@/lib/queries/post-card";
 
@@ -805,11 +806,19 @@ export type AssignedModerator = ModeratorPermissions & {
   user: { id: string; username: string | null };
 };
 
+/** Checks what the caller sent and keeps only the three permissions. */
+function parsePermissions(input: unknown): ModeratorPermissions | ServiceFail {
+  const validated = ModeratorPermissionsSchema.safeParse(input);
+  if (!validated.success) return invalid(validated.error, "Send the moderator's permissions.");
+  const { canManagePosts, canRestrictUsers, canManageSettings } = validated.data;
+  return { canManagePosts, canRestrictUsers, canManageSettings };
+}
+
 export async function assignModerator(
   userId: string,
   targetUsername: string,
   communityId: string,
-  permissions: ModeratorPermissions
+  input: unknown
 ): Promise<ServiceResult<InCommunity & { moderator: AssignedModerator }>> {
   const ctx = await requirePermission(
     userId,
@@ -818,6 +827,8 @@ export async function assignModerator(
     "Unauthorized: only owners and global moderators can manage the moderator roster."
   );
   if (isFail(ctx)) return ctx;
+  const permissions = parsePermissions(input);
+  if (isFail(permissions)) return permissions;
 
   const target = await findUserByUsername(targetUsername);
   if (!target) return fail("NOT_FOUND", `No user called u/${normalizeUsername(targetUsername)}.`);
@@ -897,10 +908,12 @@ export async function updateModeratorPermissions(
   userId: string,
   targetUserId: string,
   communityId: string,
-  permissions: ModeratorPermissions
+  input: unknown
 ): Promise<ServiceResult<InCommunity>> {
   const ctx = await requirePermission(userId, communityId, "canGovernCommunity");
   if (isFail(ctx)) return ctx;
+  const permissions = parsePermissions(input);
+  if (isFail(permissions)) return permissions;
 
   const key = { userId_communityId: { userId: targetUserId, communityId } };
   const modRecord = await prisma.communityModerator.findUnique({ where: key, select: { userId: true } });
