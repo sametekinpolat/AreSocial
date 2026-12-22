@@ -7,7 +7,6 @@ import {
   lookupLinkPreview,
   UploadError,
   type LinkPreviewLookup,
-  type PostPayload,
   type UploadState,
 } from "@aresocial/shared/composer";
 import type { FeedPostData, LinkPreview } from "@aresocial/shared/posts";
@@ -29,7 +28,7 @@ export function useJoinedCommunities() {
 export function useSubmitPost() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (input: PostPayload & { communityId: string }) => api.posts.create(input),
+    mutationFn: (input: Parameters<typeof api.posts.create>[0]) => api.posts.create(input),
     onSuccess: (post) => {
       queryClient.setQueryData(postKeys.post(post.id), post);
       void queryClient.invalidateQueries({ queryKey: postKeys.feed });
@@ -42,7 +41,7 @@ export function useSubmitPost() {
 export function useEditPost(id: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (input: PostPayload) => api.posts.edit(id, input),
+    mutationFn: (input: Parameters<typeof api.posts.edit>[1]) => api.posts.edit(id, input),
     onSuccess: (post) => patchCachedPost(queryClient, id, () => post),
   });
 }

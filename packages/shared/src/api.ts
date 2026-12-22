@@ -590,6 +590,8 @@ export type ModerationPost = {
   user: ModPerson;
   /** Photos and videos; a removed post's can be viewed with `…/posts/{id}/photos`. */
   mediaCount: number;
+  /** The post's flair (#320), retired or not. */
+  flair: FlairOption | null;
 };
 
 export type ModerationComment = {

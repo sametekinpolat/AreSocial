@@ -12,7 +12,8 @@ import { api } from "@/lib/api";
 
 export const postKeys = {
   feed: ["posts", "feed"] as const,
-  community: (name: string, sort: CommunityPostSort) => ["posts", "community", name, sort] as const,
+  /** `flair` (#320): only that flair's posts; every list of the community starts with `["posts", "community", name]`. */
+  community: (name: string, sort: CommunityPostSort, flair: string | null = null) => ["posts", "community", name, sort, flair ?? "all"] as const,
   post: (id: string) => ["post", id] as const,
 };
 
@@ -89,10 +90,10 @@ export function useFeed() {
   return useInfiniteQuery({ queryKey: postKeys.feed, ...postListOptions((cursor) => api.feed(cursor)) });
 }
 
-export function useCommunityPosts(name: string, sort: CommunityPostSort) {
+export function useCommunityPosts(name: string, sort: CommunityPostSort, flair: string | null = null) {
   return useInfiniteQuery({
-    queryKey: postKeys.community(name, sort),
-    ...postListOptions((cursor) => api.communities.posts(name, sort, cursor)),
+    queryKey: postKeys.community(name, sort, flair),
+    ...postListOptions((cursor) => api.communities.posts(name, sort, cursor, flair ?? undefined)),
   });
 }
 

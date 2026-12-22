@@ -88,6 +88,12 @@ describe("PostCard", () => {
     expect(screen.getByText("7 going")).toBeOnTheScreen();
   });
 
+  it("opens the community's feed filtered by the post's flair (#320)", async () => {
+    await wrap(<PostCard post={makePost({ flair: { id: "f1", name: "Exam", colorHex: "#FF4A47" } })} />);
+    await fireEvent.press(screen.getByRole("button", { name: "Exam posts in c/cs_students" }));
+    expect(router.push).toHaveBeenCalledWith({ pathname: "/communities/[name]", params: { name: "cs_students", flair: "f1" } });
+  });
+
   it("shares the post's website link", async () => {
     const share = jest.spyOn(Share, "share").mockResolvedValue({ action: "sharedAction", activityType: undefined });
     await wrap(<PostCard post={makePost()} />);
