@@ -21,6 +21,8 @@ export const TWO_FACTOR_LIMITS = {
   trustedDeviceDays: 30,
   /** A moderator's reset of someone's 2FA waits this long (#348). */
   resetDelayHours: 72,
+  /** The moderator's note on how they checked who asked. */
+  resetNoteMax: 500,
   /** Authenticator time step, and how many steps early or late are accepted. */
   totpStepSeconds: 30,
   totpWindow: 1,

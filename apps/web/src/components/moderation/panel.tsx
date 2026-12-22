@@ -93,6 +93,8 @@ type PanelProps = {
   moderators: Moderator[];
   /** Active post flairs (#320), for "Flair" on the Posts tab. */
   flairs: FlairOption[];
+  /** Under the title, e.g. "Protect your account" (#349). */
+  notice?: React.ReactNode;
 };
 
 type Tab =
@@ -115,6 +117,7 @@ export function ModerationPanel({
   rules,
   moderators,
   flairs,
+  notice,
 }: PanelProps) {
   const [activeTab, setActiveTab] = useState<Tab>("reports");
 
@@ -156,6 +159,8 @@ export function ModerationPanel({
           </>
         }
       />
+
+      {notice && <div className="mb-5 empty:hidden">{notice}</div>}
 
       {/* At-a-glance stats; tap to jump to the tab */}
       <div className="mb-5 grid grid-cols-2 gap-2 sm:grid-cols-4">

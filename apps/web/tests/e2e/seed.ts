@@ -14,6 +14,7 @@ import {
   PROVISIONED,
   RENAME_REQUIRED,
   TWO_FACTOR_EMAIL,
+  TWO_FACTOR_LOCKED_OUT,
   TWO_FACTOR_NEW,
   TWO_FACTOR_RECOVERY,
   TWO_FACTOR_RECOVERY_CODES,
@@ -82,14 +83,12 @@ async function main() {
       twoFactorMethods: { create: { type: "EMAIL", confirmedAt: new Date() } },
     },
   });
-  const recovery = await prisma.user.create({
-    data: {
-      ...TWO_FACTOR_RECOVERY,
-      ...account,
-      twoFactorEnabledAt: new Date(),
-      twoFactorMethods: { create: { type: "TOTP", secretEncrypted: encryptSecret(ADMIN_TOTP_SECRET), confirmedAt: new Date() } },
-    },
+  const withApp = () => ({
+    twoFactorEnabledAt: new Date(),
+    twoFactorMethods: { create: { type: "TOTP" as const, secretEncrypted: encryptSecret(ADMIN_TOTP_SECRET), confirmedAt: new Date() } },
   });
+  await prisma.user.create({ data: { ...TWO_FACTOR_LOCKED_OUT, ...account, ...withApp() } });
+  const recovery = await prisma.user.create({ data: { ...TWO_FACTOR_RECOVERY, ...account, ...withApp() } });
   await prisma.recoveryCode.createMany({
     data: TWO_FACTOR_RECOVERY_CODES.map((code) => ({
       userId: recovery.id,

@@ -8,6 +8,8 @@ import { limitAction } from "@/lib/action-limits";
 import type { ServiceResult } from "@/lib/services/result";
 import type { CurrentSession } from "@/lib/services/sessions";
 import {
+  cancelOwnTwoFactorReset,
+  cancelTwoFactorResetByLink,
   confirmMethod,
   disableTwoFactor,
   forgetAllTrustedDevices,
@@ -98,6 +100,18 @@ export async function disableTwoFactorAction(proof: TwoFactorProof): Promise<Two
   const me = await viewer();
   if (!me) return SIGNED_OUT;
   return changed(await disableTwoFactor(me.userId, proof, me.current));
+}
+
+/** A moderator's waiting reset (#349), cancelled from Settings. */
+export async function cancelOwnTwoFactorResetAction(): Promise<TwoFactorResult> {
+  const me = await viewer();
+  if (!me) return SIGNED_OUT;
+  return simple(await cancelOwnTwoFactorReset(me.userId));
+}
+
+/** The same from the emailed link. Works signed out: the token is the proof. */
+export async function cancelTwoFactorResetByLinkAction(token: string): Promise<TwoFactorResult> {
+  return simple(await cancelTwoFactorResetByLink(token));
 }
 
 /** Settings → Devices: forgets one remembered device, or all of them. */
