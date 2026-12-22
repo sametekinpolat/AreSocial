@@ -129,6 +129,8 @@ export function signedOutReason(end: SessionEnd | null | undefined): SignedOutRe
   switch (end) {
     case "PASSWORD_CHANGED":
       return "password_changed";
+    case "TWO_FACTOR_CHANGED":
+      return "two_factor_changed";
     case "REVOKED":
     case "LOGOUT_ALL":
     case "NOT_ME":

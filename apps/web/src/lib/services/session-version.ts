@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { AUTH_LIMITS } from "@aresocial/shared/validations/auth";
 import { checkWebSession, startWebSession, type ClientInfo } from "@/lib/services/sessions";
 import { sendSignInAlert } from "@/lib/services/not-me";
+import type { SignInTwoFactorNote } from "@/lib/mail";
 
 /**
  * Signs other sessions out after a password reset or change.
@@ -71,6 +72,8 @@ type JwtEvent = {
   previousSid?: unknown;
   /** On sign-in: send the new sign-in email (#266). Off right after sign-up. */
   notify?: boolean;
+  /** On sign-in: how the second step was passed, for that email (#348). */
+  twoFactorNote?: SignInTwoFactorNote;
   /** checkWebSession, possibly memoised for the request (auth.ts). */
   checkWebSession?: typeof checkWebSession;
 };
@@ -100,7 +103,7 @@ export async function checkSessionToken(token: JWT, event: JwtEvent): Promise<JW
       return token;
     }
     token.sid = await startWebSession(token.id, client);
-    if (event.notify !== false) await sendSignInAlert("web", token.sid, new Date(now));
+    if (event.notify !== false) await sendSignInAlert("web", token.sid, new Date(now), event.twoFactorNote);
     return token;
   }
 

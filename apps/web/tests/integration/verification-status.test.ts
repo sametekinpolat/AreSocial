@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { MobileLoginResponse, VerificationSentResponse, VerificationStatusResponse, VerifyEmailResponse } from "@aresocial/shared/api";
+import type { MobileSignedIn, VerificationSentResponse, VerificationStatusResponse, VerifyEmailResponse } from "@aresocial/shared/api";
 import { prisma } from "@/lib/prisma";
 import { sendVerificationEmail } from "@/lib/mail";
 import { hashEmailToken } from "@/lib/tokens";
@@ -132,7 +132,7 @@ describe("the app's sign-up proof (#306)", () => {
       200
     );
     expect(result.status).toBe("signed_in");
-    const signedIn = result as MobileLoginResponse;
+    const signedIn = result as MobileSignedIn;
     expect(signedIn.user.username).toBe("ada");
     expect(signedIn.onboarding.complete).toBe(true);
 

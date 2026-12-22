@@ -3,7 +3,18 @@ import { prisma } from "@/lib/prisma";
 import { createCommunity } from "@/lib/services/communities";
 import { createPost } from "@/lib/services/posts";
 import { setFallbackOrigin, SYSTEM_ORIGIN } from "@/lib/origin";
-import { COMMUNITY, E2E_PASSWORD, PHOTO_POST, PROVISIONED, RENAME_REQUIRED, USERS, WELCOME_POST } from "./data";
+import { encryptSecret, hashToken } from "@/lib/two-factor/crypto";
+import {
+  ADMIN_TOTP_SECRET,
+  ADMIN_TRUSTED_DEVICE_TOKEN,
+  COMMUNITY,
+  E2E_PASSWORD,
+  PHOTO_POST,
+  PROVISIONED,
+  RENAME_REQUIRED,
+  USERS,
+  WELCOME_POST,
+} from "./data";
 
 // Seeded posts and communities get a ContentOrigin row like any other (#267).
 setFallbackOrigin(SYSTEM_ORIGIN);
@@ -33,6 +44,21 @@ async function main() {
   ) as Record<keyof typeof USERS, { id: string }>;
 
   await prisma.globalModerator.create({ data: { userId: users.admin.id, permissions: {} } });
+  // Global moderators need an authenticator app (#348); this browser is remembered for it.
+  await prisma.twoFactorMethod.create({
+    data: { userId: users.admin.id, type: "TOTP", secretEncrypted: encryptSecret(ADMIN_TOTP_SECRET), confirmedAt: new Date() },
+  });
+  await prisma.user.update({ where: { id: users.admin.id }, data: { twoFactorEnabledAt: new Date() } });
+  await prisma.trustedDevice.create({
+    data: {
+      userId: users.admin.id,
+      tokenHash: hashToken(ADMIN_TRUSTED_DEVICE_TOKEN),
+      sessionVersion: 0,
+      client: "WEB",
+      label: "Playwright",
+      expiresAt: new Date(Date.now() + 30 * 24 * 3600_000),
+    },
+  });
   await prisma.user.create({
     data: { ...PROVISIONED, passwordHash, emailVerified: new Date(), mustSetPassword: true },
   });

@@ -1,3 +1,4 @@
+import type { SignInTwoFactorNote } from "@/lib/mail";
 import { DefaultSession } from "next-auth";
 
 declare module "next-auth" {
@@ -21,6 +22,8 @@ declare module "next-auth" {
     username?: string;
     mustSetPassword?: boolean;
     mustChooseUsername?: boolean;
+    /** Set by the "two-factor" provider (#348): said in the new sign-in email. Never stored in the token. */
+    twoFactorNote?: SignInTwoFactorNote;
   }
 }
 

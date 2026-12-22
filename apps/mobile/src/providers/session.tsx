@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import { Platform } from "react-native";
 import * as Device from "expo-device";
 import { useQueryClient } from "@tanstack/react-query";
-import type { AccountDeletionStatus, MeResponse, MobileLoginResponse, Onboarding } from "@aresocial/shared/api";
+import type { AccountDeletionStatus, MeResponse, MobileSignedIn, Onboarding } from "@aresocial/shared/api";
 import { ApiRequestError } from "@aresocial/shared/client";
 import { MOBILE_AUTH_LIMITS } from "@aresocial/shared/validations/mobile-auth";
 import { api, onSignedOut } from "@/lib/api";
@@ -31,7 +31,7 @@ type Session = {
   /** The device info the server wants with a sign-in, e.g. from the sign-up link (#306). */
   device(): { deviceName: string; platform: "ios" | "android" };
   /** Takes over a sign-in the API client already stored, e.g. from the sign-up link (#306). */
-  adoptSignIn(data: MobileLoginResponse): Promise<void>;
+  adoptSignIn(data: MobileSignedIn): Promise<void>;
   signOut(): Promise<void>;
   /** Re-reads the account, for example after an onboarding step. */
   reload(): Promise<void>;
@@ -111,7 +111,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [reload, reset]);
 
   const adopt = useCallback(
-    async (data: MobileLoginResponse) => {
+    async (data: MobileSignedIn) => {
       // A sign-up proof has served once anyone signs in (#306).
       void signupProofStore.clear();
       setNotice(null);
@@ -134,7 +134,16 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       notice,
       dismissNotice: () => setNotice(null),
       async signIn(identifier, password) {
-        await adopt(await api.auth.login({ identifier, password, ...device() }));
+        const data = await api.auth.login({ identifier, password, ...device() });
+        // The code step comes with #350; until then, say where to sign in.
+        if (data.status !== "signed_in") {
+          throw new ApiRequestError(
+            "FORBIDDEN",
+            "Your account uses two-factor authentication, which this version of the app can't do yet. Sign in on the website for now.",
+            403
+          );
+        }
+        await adopt(data);
       },
       device,
       adoptSignIn: adopt,

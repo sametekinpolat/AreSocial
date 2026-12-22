@@ -36,3 +36,11 @@ export const WELCOME_POST = { title: "Welcome to e2e_club", body: "Seeded post f
 export const PHOTO_POST = { title: "A photo from e2e_club", body: "Seeded photo post.", alt: "Seeded whiteboard photo" };
 
 export const storageStatePath = (user: UserKey) => `playwright/.auth/${user}.json`;
+
+/**
+ * Global moderators need an authenticator app (#348). The seeded admin has
+ * one, and this browser is remembered for it, so signing in needs only the
+ * password. The cookie holds this token; the database only its hash.
+ */
+export const ADMIN_TRUSTED_DEVICE_TOKEN = "e2e-admin-remembered-browser-token-0123456789";
+export const ADMIN_TOTP_SECRET = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP";

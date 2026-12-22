@@ -42,6 +42,7 @@ import { prisma } from "@/lib/prisma";
 import { updateGeoipDatabases } from "@/lib/geoip-update";
 import { expireActivityRecords } from "@/lib/services/legal-records";
 import { eraseExpiredMessages } from "@/lib/services/messages";
+import { runTwoFactorMaintenance } from "@/lib/services/two-factor";
 
 // Fail fast on a missing setting instead of failing every job.
 getMediaConfig();
@@ -93,6 +94,8 @@ const worker = new Worker(
         return expireActivityRecords();
       case "messages-expire":
         return eraseExpiredMessages();
+      case "two-factor":
+        return runTwoFactorMaintenance();
       case "event-notify":
         return notifyEventMembers((job.data as EventNotifyJob).eventId);
       case "push-send":
@@ -146,6 +149,8 @@ await mediaQueue().upsertJobScheduler("legal-records-expire", { every: 24 * HOUR
 // Erases the text of direct messages deleted or removed longer ago than
 // MEDIA_EVIDENCE_RETENTION_DAYS, unless on legal hold or still reported (#59).
 await mediaQueue().upsertJobScheduler("messages-expire", { every: 24 * HOUR }, { name: "messages-expire" });
+// Moderators' 2FA resets take effect after 72 hours; spent sign-in challenges go (#348).
+await mediaQueue().upsertJobScheduler("two-factor", { every: HOUR }, { name: "two-factor" });
 // Push notifications (#273): what's new since each phone's last push.
 // Off unless PUSH_NOTIFICATIONS=expo: no push provider is chosen yet.
 if (pushProvider() === "expo") {

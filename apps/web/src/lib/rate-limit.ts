@@ -1,6 +1,7 @@
 import { RateLimiterAbstract, RateLimiterMemory, RateLimiterRedis, RateLimiterRes } from 'rate-limiter-flexible';
 import Redis from 'ioredis';
 import { buildRedisOptions } from '@/lib/redis-options';
+import { TWO_FACTOR_LIMITS } from '@aresocial/shared/validations/two-factor';
 
 
 const redisClient = new Redis(buildRedisOptions());
@@ -215,6 +216,27 @@ export const loginAccountRateLimit = makeLimiter({
   keyPrefix: 'login-account',
   points: 10,
   duration: 3600,
+});
+
+// Two-factor authentication (#348), per account. Wrong codes count
+// failures only; the tenth in an hour sets the 15-minute lock and is then
+// forgotten. Email codes: 3 sends per 10 minutes.
+export const twoFactorWrongCodeRateLimit = makeLimiter({
+  keyPrefix: 'two-factor-wrong',
+  points: TWO_FACTOR_LIMITS.wrongCodesPerHour,
+  duration: 3600,
+});
+
+export const twoFactorLockRateLimit = makeLimiter({
+  keyPrefix: 'two-factor-lock',
+  points: 1,
+  duration: TWO_FACTOR_LIMITS.lockMinutes * 60,
+});
+
+export const twoFactorEmailRateLimit = makeLimiter({
+  keyPrefix: 'two-factor-email',
+  points: TWO_FACTOR_LIMITS.emailSendsPerWindow,
+  duration: TWO_FACTOR_LIMITS.emailSendWindowMinutes * 60,
 });
 
 /**

@@ -30,6 +30,11 @@ vi.mock("@/lib/mail", () => ({
   sendAccountDeletedEmail: vi.fn(async () => {}),
   sendSignInMethodEmail: vi.fn(async () => {}),
   sendStaffVerificationEmail: vi.fn(async () => {}),
+  sendTwoFactorCodeEmail: vi.fn(async () => {}),
+  sendTwoFactorChangeEmail: vi.fn(async () => {}),
+  sendTwoFactorLockedEmail: vi.fn(async () => {}),
+  sendTwoFactorResetRequestedEmail: vi.fn(async () => {}),
+  sendTwoFactorResetDoneEmail: vi.fn(async () => {}),
 }));
 
 type Reset = { dirtyQuery: string; order: Map<string, number> };

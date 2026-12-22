@@ -1,3 +1,4 @@
+import { canUseGlobalModeratorTools } from "@/lib/moderation/global-moderator";
 import { recordOrigin } from "@/lib/services/content-origin";
 import { MediaAccess, ModActionType, PostStatus, ReportStatus, type Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
@@ -253,9 +254,9 @@ export async function getReportOptions(reporterId: string, target: ReportTarget)
 
 // ─── Global moderators' queue ────────────────────────────────────────────────
 
+/** Global moderators with an authenticator app (#348). */
 async function requireGlobalModerator(userId: string) {
-  const globalMod = await prisma.globalModerator.findUnique({ where: { userId }, select: { userId: true } });
-  return globalMod !== null;
+  return canUseGlobalModeratorTools(userId);
 }
 
 export type PlatformStatusFilter = "PENDING" | "RESOLVED" | "DISMISSED";

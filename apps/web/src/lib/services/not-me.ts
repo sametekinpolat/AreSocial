@@ -1,5 +1,5 @@
 import { sessionOrigin, type SessionKind } from "@aresocial/shared/sessions";
-import { sendNewSignInEmail } from "@/lib/mail";
+import { sendNewSignInEmail, type SignInTwoFactorNote } from "@/lib/mail";
 import { prisma } from "@/lib/prisma";
 import { checkRateLimit, notMeRateLimit } from "@/lib/rate-limit";
 import { sendPasswordResetLink } from "@/lib/services/password-reset";
@@ -34,7 +34,12 @@ const PLATFORM = { IOS: "iOS", ANDROID: "Android" } as const;
  * The database write is awaited; the email isn't (SMTP must not slow
  * sign-in, and `deliver` logs its own failures).
  */
-export async function sendSignInAlert(kind: SessionKind, sessionId: string, now = new Date()): Promise<void> {
+export async function sendSignInAlert(
+  kind: SessionKind,
+  sessionId: string,
+  now = new Date(),
+  twoFactor?: SignInTwoFactorNote
+): Promise<void> {
   const token = newEmailToken();
   const data = { notMeTokenHash: hashEmailToken(token), notMeExpiresAt: new Date(now.getTime() + NOT_ME_TTL_MS) };
   const place = { createdAt: true, lastIp: true, city: true, country: true, network: true, user: { select: { email: true } } } as const;
@@ -54,7 +59,24 @@ export async function sendSignInAlert(kind: SessionKind, sessionId: string, now 
     origin: sessionOrigin({ ...session, ip: session.lastIp }),
     notMeToken: token,
     notMeDays: NOT_ME_TTL_DAYS,
+    twoFactor,
   }).catch((error) => console.error("sendNewSignInEmail failed", error));
+}
+
+/**
+ * A fresh "This wasn't me" token for a session, for an email about a change
+ * it made (#348). It replaces the session's earlier token: the newest email
+ * holds the working link, and an older one says it has expired. Null when
+ * the session has ended or isn't the user's.
+ */
+export async function issueNotMeToken(kind: SessionKind, sessionId: string | null | undefined, userId: string, now = new Date()) {
+  if (!sessionId) return null;
+  const token = newEmailToken();
+  const where = { id: sessionId, userId, revokedAt: null };
+  const data = { notMeTokenHash: hashEmailToken(token), notMeExpiresAt: new Date(now.getTime() + NOT_ME_TTL_MS) };
+  const { count } =
+    kind === "web" ? await prisma.webSession.updateMany({ where, data }) : await prisma.mobileSession.updateMany({ where, data });
+  return count > 0 ? token : null;
 }
 
 /** The session a "This wasn't me" token belongs to, while it is valid. */

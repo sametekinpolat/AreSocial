@@ -22,6 +22,7 @@ import type {
   StaffVerificationResponse,
   StaffVerificationRequestResponse,
   MobileLoginResponse,
+  MobileSignedIn,
   MobileRefreshResponse,
   MobileTokens,
   OnboardingResponse,
@@ -314,7 +315,7 @@ export function createApiClient(options: ApiClientOptions) {
 
   const post = <T>(path: string, body: unknown, auth: Auth) => request<T>(path, { method: "POST", body, auth });
 
-  const storeSignIn = (data: MobileLoginResponse) =>
+  const storeSignIn = (data: MobileSignedIn) =>
     options.tokens.set({
       accessToken: data.accessToken,
       accessTokenExpiresAt: data.accessTokenExpiresAt,
@@ -323,12 +324,32 @@ export function createApiClient(options: ApiClientOptions) {
 
   return {
     auth: {
-      /** Signs in and stores the tokens. */
-      async login(input: { identifier: string; password: string; deviceName: string; platform: "ios" | "android" }) {
+      /**
+       * Signs in and stores the tokens. With two-factor authentication on
+       * (#348) the answer is `two_factor_required` and nothing is stored:
+       * call `loginTwoFactor` with its challenge and a code.
+       */
+      async login(input: {
+        identifier: string;
+        password: string;
+        deviceName: string;
+        platform: "ios" | "android";
+        /** This phone's remembered-device token, if it has one. */
+        trustedDeviceToken?: string;
+      }) {
         const data = await post<MobileLoginResponse>("/auth/login", input, "none");
+        if (data.status === "signed_in") await storeSignIn(data);
+        return data;
+      },
+      /** The code step (#348): stores the tokens. Keep `trustedDeviceToken` when the answer has one. */
+      async loginTwoFactor(input: { challenge: string; code: string; rememberDevice: boolean }) {
+        const data = await post<MobileSignedIn>("/auth/login/two-factor", input, "none");
         await storeSignIn(data);
         return data;
       },
+      /** "Email me a code" on the code step (#348). */
+      emailLoginCode: (challenge: string) =>
+        post<{ message: string }>("/auth/login/two-factor/email", { challenge }, "none"),
       register: (input: {
         email: string;
         username: string;
