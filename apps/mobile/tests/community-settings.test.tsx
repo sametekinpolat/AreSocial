@@ -4,6 +4,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { router } from "expo-router";
 import type { CommunitySettingsResponse } from "@aresocial/shared/api";
 import { ApiRequestError } from "@aresocial/shared/client";
+import { COMMUNITY_SWATCHES } from "@aresocial/shared/design";
 import CommunitySettingsScreen from "@/app/(app)/community-settings/[name]";
 import { api } from "@/lib/api";
 import { TestProviders, testQueryClient } from "./providers";
@@ -36,6 +37,11 @@ jest.mock("@/lib/api", () => ({
         setClosed: jest.fn(),
         transfer: jest.fn(),
         delete: jest.fn(),
+        addFlair: jest.fn(),
+        editFlair: jest.fn(),
+        deleteFlair: jest.fn(),
+        reorderFlairs: jest.fn(),
+        setFlairRequired: jest.fn(),
       },
     },
   },
@@ -106,6 +112,68 @@ describe("rules", () => {
     await fireEvent.press(button('Delete "Be kind"'));
     await pressAlert("Delete");
     await waitFor(() => expect(settings.deleteRule).toHaveBeenCalledWith("cs_students", "r1"));
+  });
+});
+
+describe("post flairs (#320)", () => {
+  const FLAIRS: CommunitySettingsResponse["flairs"] = [
+    { id: "f1", name: "Exam", colorHex: "#FF4A47", active: true, displayOrder: 0, postCount: 3 },
+    { id: "f2", name: "Old", colorHex: null, active: false, displayOrder: 1, postCount: 0 },
+  ];
+
+  it("adds a flair with a preset colour, a preview, and refuses a half-typed hex", async () => {
+    await wrap();
+    expect(await screen.findByText("No flairs yet. Add the first one.")).toBeOnTheScreen();
+    await fireEvent.press(button("Add a flair"));
+    await fireEvent.changeText(screen.getByLabelText("Flair name"), " Question ");
+    expect(screen.getByText("Question")).toBeOnTheScreen(); // the preview
+
+    await fireEvent.changeText(screen.getByLabelText("Flair colour"), "#12");
+    expect(screen.getByText("Use a colour like #47A0FF.")).toBeOnTheScreen();
+    expect(button("Add flair")).toBeDisabled();
+
+    await fireEvent.press(screen.getByRole("radio", { name: COMMUNITY_SWATCHES[2] }));
+    expect(screen.getByLabelText("Flair colour").props.value).toBe(COMMUNITY_SWATCHES[2]);
+    await fireEvent.press(button("Add flair"));
+    await waitFor(() => expect(settings.addFlair).toHaveBeenCalledWith("cs_students", { name: "Question", colorHex: COMMUNITY_SWATCHES[2] }));
+  });
+
+  it("edits, moves, retires and brings back flairs, and deletes only unused ones", async () => {
+    settings.get.mockResolvedValue(makeSettings({ flairs: FLAIRS }));
+    await wrap();
+    expect(await screen.findByText("3 posts")).toBeOnTheScreen();
+    expect(screen.getByText("0 posts · retired")).toBeOnTheScreen();
+    expect(screen.getByText("Flairs · 2/20")).toBeOnTheScreen();
+    expect(screen.queryByRole("button", { name: 'Delete "Exam"' })).toBeNull();
+
+    await fireEvent.press(button('Edit "Exam"'));
+    expect(screen.getByLabelText("Flair name").props.value).toBe("Exam");
+    await fireEvent.press(screen.getByRole("radio", { name: "Community colour" }));
+    await fireEvent.press(button("Save flair"));
+    await waitFor(() => expect(settings.editFlair).toHaveBeenCalledWith("cs_students", "f1", { name: "Exam", colorHex: null }));
+
+    await fireEvent.press(button('Move "Old" up'));
+    await waitFor(() => expect(settings.reorderFlairs).toHaveBeenCalledWith("cs_students", ["f2", "f1"]));
+    await fireEvent.press(button('Retire "Exam"'));
+    await waitFor(() => expect(settings.editFlair).toHaveBeenCalledWith("cs_students", "f1", { active: false }));
+    await fireEvent.press(button('Bring back "Old"'));
+    await waitFor(() => expect(settings.editFlair).toHaveBeenCalledWith("cs_students", "f2", { active: true }));
+
+    await fireEvent.press(button('Delete "Old"'));
+    await pressAlert("Delete");
+    await waitFor(() => expect(settings.deleteFlair).toHaveBeenCalledWith("cs_students", "f2"));
+  });
+
+  it("makes a flair required, once there is an active one", async () => {
+    await wrap();
+    expect(await screen.findByLabelText("Require a flair on new posts")).toBeDisabled();
+
+    settings.get.mockResolvedValue(makeSettings({ flairs: FLAIRS }));
+    await screen.unmount();
+    client = testQueryClient();
+    await wrap();
+    await fireEvent(await screen.findByLabelText("Require a flair on new posts"), "valueChange", true);
+    await waitFor(() => expect(settings.setFlairRequired).toHaveBeenCalledWith("cs_students", true));
   });
 });
 

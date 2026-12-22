@@ -4,6 +4,7 @@ import { useToast } from "@/components/ui";
 import { api } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
 import { useSession } from "@/providers/session";
+import { flairKeys } from "./use-flairs";
 import { communityKeys } from "./use-posts";
 
 /**
@@ -24,7 +25,8 @@ export function useCommunitySettings(name: string) {
 
 /**
  * One settings change: a toast with the server's message, then the settings
- * and the community page (rules, moderators, closed) are refetched.
+ * and the community page (rules, flairs, moderators, closed) and its
+ * composer flairs are refetched.
  */
 export function useSettingsAction<V>(name: string, run: (vars: V) => Promise<MessageResponse>) {
   const queryClient = useQueryClient();
@@ -36,6 +38,7 @@ export function useSettingsAction<V>(name: string, run: (vars: V) => Promise<Mes
       return Promise.all([
         queryClient.invalidateQueries({ queryKey: settingsKeys.detail(name) }),
         queryClient.invalidateQueries({ queryKey: communityKeys.detail(name) }),
+        queryClient.invalidateQueries({ queryKey: flairKeys.choice(name) }),
       ]);
     },
     onError: (e) => toast(errorMessage(e), "danger"),
