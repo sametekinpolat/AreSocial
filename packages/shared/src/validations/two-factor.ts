@@ -66,9 +66,15 @@ export const TwoFactorLoginSchema = z.object({
 /** "Email me a code" on the code step. */
 export const TwoFactorEmailCodeSchema = z.object({ challenge: TwoFactorChallengeSchema });
 
+/** The password half of a proof. */
+export const TwoFactorPasswordSchema = z
+  .string({ message: "Enter your password." })
+  .min(1, { message: "Enter your password." })
+  .max(200);
+
 /** Changes that need proof (#348): turning 2FA off, removing a method, new recovery codes. */
 export const TwoFactorProofSchema = z.object({
-  password: z.string({ message: "Enter your password." }).min(1, { message: "Enter your password." }).max(200),
+  password: TwoFactorPasswordSchema,
   code: TwoFactorCodeSchema,
 });
 

@@ -1,4 +1,5 @@
 import bcrypt from "bcryptjs";
+import { randomUUID } from "node:crypto";
 import Redis from "ioredis";
 import { expect } from "vitest";
 import { POST as loginRoute } from "@/app/api/v1/auth/login/route";
@@ -71,7 +72,7 @@ export async function signInAs(user: { id?: string; email: string | null }) {
   if (first.status === "signed_in") return first;
 
   const account = await prisma.user.findFirstOrThrow({ where: { email: user.email }, select: { id: true, sessionVersion: true } });
-  const trustedDeviceToken = `test-remembered-phone-${account.id}-${Math.random().toString(36).slice(2)}`;
+  const trustedDeviceToken = `test-remembered-phone-${randomUUID()}`;
   await prisma.trustedDevice.create({
     data: {
       userId: account.id,

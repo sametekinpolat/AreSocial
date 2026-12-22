@@ -6,7 +6,8 @@ import {
   TwoFactorEmailCodeSchema,
   TwoFactorLoginSchema,
   TwoFactorMethodSchema,
-  TwoFactorProofSchema,
+  TwoFactorCodeSchema,
+  TwoFactorPasswordSchema,
   type TwoFactorMethodName,
 } from "@aresocial/shared/validations/two-factor";
 import type { TrustedDeviceItem, TwoFactorStatus } from "@aresocial/shared/api";
@@ -605,8 +606,14 @@ export async function confirmMethod(
 
 /** The password and a current code (or a recovery code), for changes that weaken or reset protection. */
 async function checkProof(userId: string, input: unknown, now: Date): Promise<ServiceResult> {
-  const parsed = TwoFactorProofSchema.safeParse(input);
-  if (!parsed.success) return invalid(parsed.error, "Enter your password and a code.");
+  // The two halves are read and checked apart: the password only ever meets
+  // bcrypt, and the code only the code checks (TwoFactorProofSchema is the
+  // same shape, for clients).
+  const fields: Record<string, unknown> = typeof input === "object" && input !== null ? { ...input } : {};
+  const password = TwoFactorPasswordSchema.safeParse(fields.password);
+  if (!password.success) return invalid(password.error, "Enter your password.");
+  const code = TwoFactorCodeSchema.safeParse(fields.code);
+  if (!code.success) return invalid(code.error, "Enter a code.");
   const user = await prisma.user.findUnique({ where: { id: userId }, select: { passwordHash: true, twoFactorEnabledAt: true } });
   if (!user) return fail("NOT_FOUND", "Account not found.");
   if (!user.twoFactorEnabledAt) return fail("CONFLICT", "Two-factor authentication is off.");
@@ -616,9 +623,9 @@ async function checkProof(userId: string, input: unknown, now: Date): Promise<Se
   const { success } = await checkRateLimit(loginRateLimit, `two-factor-proof:${userId}`);
   if (!success) return fail("RATE_LIMITED", "Too many attempts. Please wait a minute and try again.");
   if (await isLocked(userId)) return fail("RATE_LIMITED", LOCKED);
-  if (!(await bcrypt.compare(parsed.data.password, user.passwordHash))) return fail("INVALID", "Your password is incorrect.");
+  if (!(await bcrypt.compare(password.data, user.passwordHash))) return fail("INVALID", "Your password is incorrect.");
 
-  const used = await spendCode(userId, parsed.data.code, now);
+  const used = await spendCode(userId, code.data, now);
   if (!used) {
     await recordWrongCode(userId);
     return fail("INVALID", WRONG_CODE);
