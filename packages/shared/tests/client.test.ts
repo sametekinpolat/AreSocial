@@ -231,6 +231,35 @@ describe("createApiClient", () => {
     expect(calls.at(-1)).toMatchObject({ key: "POST /me/password/add", body: { password: "pw", confirm: "pw" } });
   });
 
+  it("keeps this phone signed in through a two-factor change (#350)", async () => {
+    const store = memoryStore(tokens(1));
+    const proof = { password: "pw", code: "123456" };
+    const { fetch, calls } = server({
+      "POST /me/two-factor/methods/totp/confirm": () => ({
+        status: 200,
+        body: { message: "On.", recoveryCodes: ["a"], accessToken: "access-new", accessTokenExpiresAt: tokens(1).accessTokenExpiresAt },
+      }),
+      "DELETE /me/two-factor/methods/email": () => ({ status: 200, body: { message: "Removed." } }),
+    });
+    const { api } = client(store, fetch);
+    await expect(api.me.twoFactor.confirm("totp", "123456")).resolves.toEqual({ message: "On.", recoveryCodes: ["a"] });
+    expect(calls[0]).toMatchObject({ auth: "Bearer access-1", body: { code: "123456" } });
+    expect(store.value).toMatchObject({ accessToken: "access-new", refreshToken: "refresh-1" });
+
+    // A change that ends no session leaves the tokens alone.
+    await api.me.twoFactor.remove("email", proof);
+    expect(calls.at(-1)).toMatchObject({ key: "DELETE /me/two-factor/methods/email", auth: "Bearer access-new", body: proof });
+    expect(store.value).toMatchObject({ accessToken: "access-new" });
+  });
+
+  it("sends this phone's remembered-device token in a header, never in the URL (#350)", async () => {
+    const fetch = vi.fn<FetchLike>(async () => ({ ok: true, status: 200, text: async () => "{}", json: async () => ({ items: [] }) }) as never);
+    await client(memoryStore(tokens(1)), fetch).api.me.trustedDevices.list("remembered-token");
+    const [url, init] = fetch.mock.calls[0];
+    expect(url).not.toContain("remembered-token");
+    expect(init?.headers).toMatchObject({ "x-trusted-device": "remembered-token" });
+  });
+
   it("clears local tokens on logout even if the server can't be reached", async () => {
     const store = memoryStore(tokens(1));
     const fetch: FetchLike = vi.fn(async () => {

@@ -2,12 +2,15 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import { Platform } from "react-native";
 import * as Device from "expo-device";
 import { useQueryClient } from "@tanstack/react-query";
+import type { TwoFactorMethodName } from "@aresocial/shared/validations/two-factor";
 import type { AccountDeletionStatus, MeResponse, MobileSignedIn, Onboarding } from "@aresocial/shared/api";
 import { ApiRequestError } from "@aresocial/shared/client";
 import { MOBILE_AUTH_LIMITS } from "@aresocial/shared/validations/mobile-auth";
 import { api, onSignedOut } from "@/lib/api";
+import { errorMessage } from "@/lib/errors";
 import { secureTokens } from "@/lib/secure-tokens";
 import { signupProofStore } from "@/lib/signup-proof";
+import { trustedDeviceStore } from "@/lib/trusted-device";
 import { useThemePreference } from "@/theme/theme-provider";
 
 /**
@@ -18,6 +21,18 @@ import { useThemePreference } from "@/theme/theme-provider";
 
 export type SessionStatus = "loading" | "signed-out" | "signed-in" | "offline";
 
+/**
+ * A sign-in that still needs a two-factor code (#350). Kept in memory only:
+ * the challenge is a credential, so it never goes into a route or storage.
+ */
+export type SecondStep = {
+  challenge: string;
+  methods: TwoFactorMethodName[];
+  /** About the code already emailed to accounts that use only email codes. */
+  notice: string | null;
+  error: string | null;
+};
+
 type Session = {
   status: SessionStatus;
   user: MeResponse["user"] | null;
@@ -27,7 +42,15 @@ type Session = {
   /** Why the user was signed out, when the server ended the session. */
   notice: string | null;
   dismissNotice(): void;
-  signIn(identifier: string, password: string): Promise<void>;
+  /** `two_factor`: the password was right and `secondStep` is set; ask for the code next (#350). */
+  signIn(identifier: string, password: string): Promise<"signed_in" | "two_factor">;
+  secondStep: SecondStep | null;
+  /** Why the last code step ended without signing in, for the password screen. */
+  secondStepEnded: string | null;
+  /** The code, or a recovery code. Throws what to show; when the step is over it clears `secondStep` instead. */
+  finishSecondStep(code: string, rememberDevice: boolean): Promise<void>;
+  /** "Email me a code": what to show. */
+  emailSignInCode(): Promise<string | null>;
   /** The device info the server wants with a sign-in, e.g. from the sign-up link (#306). */
   device(): { deviceName: string; platform: "ios" | "android" };
   /** Takes over a sign-in the API client already stored, e.g. from the sign-up link (#306). */
@@ -64,6 +87,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [onboarding, setOnboarding] = useState<Onboarding | null>(null);
   const [deletion, setDeletion] = useState<AccountDeletionStatus | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [secondStep, setSecondStep] = useState<SecondStep | null>(null);
+  const [secondStepEnded, setSecondStepEnded] = useState<string | null>(null);
 
   const reset = useCallback(
     (message: string | null) => {
@@ -115,15 +140,30 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       // A sign-up proof has served once anyone signs in (#306).
       void signupProofStore.clear();
       setNotice(null);
+      setSecondStepEnded(null);
       setOnboarding(data.onboarding);
       // reload() signs in once it knows the account's state, so an account
       // waiting for deletion never flashes the main screens (#144).
       await reload();
       // Posts read as a guest lack this account's votes and blocks: refetch them.
       void queryClient.invalidateQueries();
+      // Last, so the code screen stays until the app takes over.
+      setSecondStep(null);
     },
     [reload, queryClient]
   );
+
+  /** Runs a call of the code step; UNAUTHORIZED means the step is over and the password is needed again. */
+  const duringSecondStep = useCallback(async <T,>(call: () => Promise<T>): Promise<T | null> => {
+    try {
+      return await call();
+    } catch (error) {
+      if (!(error instanceof ApiRequestError) || error.code !== "UNAUTHORIZED") throw error;
+      setSecondStepEnded(error.message);
+      setSecondStep(null);
+      return null;
+    }
+  }, []);
 
   const value = useMemo<Session>(
     () => ({
@@ -134,16 +174,40 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       notice,
       dismissNotice: () => setNotice(null),
       async signIn(identifier, password) {
-        const data = await api.auth.login({ identifier, password, ...device() });
-        // The code step comes with #350; until then, say where to sign in.
-        if (data.status !== "signed_in") {
-          throw new ApiRequestError(
-            "FORBIDDEN",
-            "Your account uses two-factor authentication, which this version of the app can't do yet. Sign in on the website for now.",
-            403
-          );
+        setSecondStepEnded(null);
+        const trustedDeviceToken = await trustedDeviceStore.get();
+        const data = await api.auth.login({ identifier, password, ...device(), ...(trustedDeviceToken ? { trustedDeviceToken } : {}) });
+        if (data.status === "signed_in") {
+          await adopt(data);
+          return "signed_in";
         }
+        // Asked for a code anyway: the token no longer works here.
+        if (trustedDeviceToken) await trustedDeviceStore.clear();
+        const { challenge, methods } = data;
+        const step: SecondStep = { challenge, methods, notice: null, error: null };
+        if (!methods.includes("totp")) {
+          // With only email codes there is one thing to do, so the code is already on its way.
+          try {
+            step.notice = (await api.auth.emailLoginCode(challenge)).message;
+          } catch (error) {
+            step.error = errorMessage(error);
+          }
+        }
+        setSecondStep(step);
+        return "two_factor";
+      },
+      secondStep,
+      secondStepEnded,
+      async finishSecondStep(code, rememberDevice) {
+        if (!secondStep) return;
+        const data = await duringSecondStep(() => api.auth.loginTwoFactor({ challenge: secondStep.challenge, code, rememberDevice }));
+        if (!data) return;
+        if (data.trustedDeviceToken) await trustedDeviceStore.set(data.trustedDeviceToken);
         await adopt(data);
+      },
+      async emailSignInCode() {
+        if (!secondStep) return null;
+        return (await duringSecondStep(() => api.auth.emailLoginCode(secondStep.challenge)))?.message ?? null;
       },
       device,
       adoptSignIn: adopt,
@@ -164,7 +228,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         reset(message ?? null);
       },
     }),
-    [status, user, onboarding, deletion, notice, reload, reset, adopt]
+    [status, user, onboarding, deletion, notice, secondStep, secondStepEnded, reload, reset, adopt, duringSecondStep]
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

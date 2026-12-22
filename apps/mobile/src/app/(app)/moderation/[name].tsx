@@ -49,6 +49,8 @@ import {
   useSetPinned,
   useSetPostFlair,
 } from "@/hooks/use-moderation";
+import { useTwoFactorStatus } from "@/hooks/use-two-factor";
+import { TwoFactorRequired } from "@/components/auth/two-factor-prompt";
 import { useCommunityFlairs } from "@/hooks/use-flairs";
 import { errorMessage, isApiError } from "@/lib/errors";
 import { mediaUrl } from "@/lib/media";
@@ -73,6 +75,7 @@ export default function ModerationScreen() {
   const { name } = useLocalSearchParams<{ name: string }>();
   const { status } = useSession();
   const panel = useModerationPanel(name);
+  const twoFactor = useTwoFactorStatus();
   const [tab, setTab] = useState<Tab>("reports");
   if (status !== "signed-in") return <SignInRequired />;
 
@@ -90,7 +93,10 @@ export default function ModerationScreen() {
         </View>
       ) : (
         <Screen>
-          {isApiError(panel.error, "FORBIDDEN") ? (
+          {isApiError(panel.error, "FORBIDDEN") && twoFactor.data?.required ? (
+            // A global moderator's powers wait for an authenticator app (#350).
+            <TwoFactorRequired />
+          ) : isApiError(panel.error, "FORBIDDEN") ? (
             <EmptyState icon={ShieldX} title="You don't moderate this community" description="Only its moderators can open its mod tools." />
           ) : (
             <EmptyState

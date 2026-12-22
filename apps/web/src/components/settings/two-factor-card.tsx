@@ -4,6 +4,7 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { KeyRound, Loader2, Mail, ShieldCheck, Smartphone } from "lucide-react";
 import type { TwoFactorStatus } from "@aresocial/shared/api";
+import { defaultCodeSource, FEW_RECOVERY_CODES, groupKey, type CodeSource } from "@aresocial/shared/two-factor";
 import { TWO_FACTOR_METHODS, type TwoFactorMethodName } from "@aresocial/shared/validations/two-factor";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
@@ -16,7 +17,7 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { toast } from "@/components/ui/toast";
 import { PasswordInput } from "@/components/auth/password-input";
-import { CodeInput, defaultCodeSource, TwoFactorCodeField, type CodeSource } from "@/components/auth/two-factor-code-field";
+import { CodeInput, TwoFactorCodeField } from "@/components/auth/two-factor-code-field";
 import { RecoveryCodes } from "@/components/settings/recovery-codes";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import {
@@ -34,9 +35,6 @@ const METHOD: Record<TwoFactorMethodName, { label: string; icon: typeof Mail; ad
   totp: { label: "Authenticator app", icon: Smartphone, add: "Add an authenticator app" },
   email: { label: "Email codes", icon: Mail, add: "Add email codes" },
 };
-
-/** From here on, the card suggests making new recovery codes. */
-const FEW_RECOVERY_CODES = 3;
 
 /** What the open sheet is for. */
 type Task =
@@ -335,7 +333,7 @@ function AddMethod({
                 <div className="rounded-control bg-surface-2 p-3 text-sm">
                   <p className="text-fg-muted">Can&apos;t scan it? Type this key into the app:</p>
                   <p data-testid="totp-secret" className="mt-1 select-all font-mono font-semibold">
-                    {setup.totp.secret.match(/.{1,4}/g)?.join(" ")}
+                    {groupKey(setup.totp.secret)}
                   </p>
                   <a href={setup.totp.uri} className="mt-2 inline-block font-semibold text-tint-text hover:underline md:hidden">
                     Open in your authenticator app

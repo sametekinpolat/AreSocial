@@ -232,7 +232,18 @@ describe("API", () => {
       staffEmailDomains: ["arel.edu.tr"],
       // The upload switches (#331), at their defaults here.
       uploads: DEFAULT_UPLOAD_SWITCHES,
+      supportEmail: null,
     });
+  });
+
+  it("serves the support address when there is one (#350)", async () => {
+    process.env.SUPPORT_EMAIL = "help@example.com";
+    try {
+      const config = await json<AppConfig>(await configRoute(request("/api/v1/config"), ctx()), 200);
+      expect(config.supportEmail).toBe("help@example.com");
+    } finally {
+      delete process.env.SUPPORT_EMAIL;
+    }
   });
 
   it("shows and changes the account's addresses", async () => {

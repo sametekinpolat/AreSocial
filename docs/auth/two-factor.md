@@ -57,6 +57,21 @@ raises it forgets every device at once: a password change or reset, turning
 2FA on or off, a moderator's reset, "This wasn't me" and account deletion.
 They can also be forgotten one by one in Settings → Devices.
 
+## The app
+
+`apps/mobile` (#350): the code step is `app/(auth)/two-factor.tsx`, the
+Settings card `components/settings/two-factor-card.tsx`, and each change its
+own screen, `app/(app)/two-factor-settings.tsx`. Wording shared with the web
+is in `packages/shared/src/two-factor.ts`.
+
+- The challenge lives in memory only (`SessionProvider.secondStep`), never in
+  a route or in storage.
+- The remembered-device token is in secure storage
+  (`lib/trusted-device.ts`). Signing out keeps it. It is dropped when the
+  server asks for a code anyway, and when 2FA is turned on or off.
+- There is no QR code, which can't be scanned from the same screen: the app
+  opens the `otpauth://` link in the authenticator app, or copies the key.
+
 ## Settings
 
 Settings → Account → Two-factor authentication (#349). Adding a method,
