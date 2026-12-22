@@ -107,7 +107,17 @@ export async function collectUserData(userId: string): Promise<CollectedExport |
       postKarma: true,
       commentKarma: true,
       createdAt: true,
-      preferences: { select: { interfaceLanguage: true, theme: true, doNotTranslate: true, platformUpdateEmails: true } },
+      preferences: {
+        select: {
+          interfaceLanguage: true,
+          theme: true,
+          doNotTranslate: true,
+          platformUpdateEmails: true,
+          hideCommunities: true,
+          hidePosts: true,
+          hideComments: true,
+        },
+      },
       policyAcceptances: { select: { policy: true, version: true, acceptedAt: true }, orderBy: { acceptedAt: "asc" } },
       preferenceChanges: { select: { key: true, value: true, changedAt: true }, orderBy: { changedAt: "asc" } },
       globalMod: { select: { promotedAt: true, permissions: true } },

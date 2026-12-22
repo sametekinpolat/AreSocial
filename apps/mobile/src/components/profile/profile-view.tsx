@@ -12,6 +12,7 @@ import {
   Ellipsis,
   FileText,
   Flag,
+  Lock,
   MessageCircle,
   PenLine,
   Settings,
@@ -50,6 +51,11 @@ import { profileKeys, useProfile, useProfileComments, useProfilePosts } from "@/
 import { cx } from "@/lib/cx";
 import { errorMessage, isApiError } from "@/lib/errors";
 import { ACCOUNT_BEING_DELETED } from "@aresocial/shared/validations/account-deletion";
+import {
+  hiddenFromOthersMessage,
+  profileHiddenMessage,
+  type ProfileSection,
+} from "@aresocial/shared/validations/profile-privacy";
 import { siteUrl } from "@/lib/links";
 import { useSession } from "@/providers/session";
 import { CommunityTheme, useTheme } from "@/theme/theme-provider";
@@ -65,7 +71,9 @@ export function ProfileView({ username }: { username: string }) {
   const profile = useProfile(username);
   const [tab, setTab] = useState<Tab>("posts");
   const blocked = profile.data?.viewerHasBlocked ?? false;
-  const posts = useProfilePosts(username, !!profile.data && !blocked);
+  // #317: posts they hid from you aren't fetched; the tab shows a notice instead.
+  const postsHidden = profile.data?.hidden.posts ?? false;
+  const posts = useProfilePosts(username, !!profile.data && !blocked && !postsHidden);
 
   return (
     <CommunityTheme name={username} style={{ flex: 1 }}>
@@ -89,9 +97,10 @@ export function ProfileView({ username }: { username: string }) {
                   { value: "about", label: "About" },
                 ]}
               />
+              {tab === "posts" && !blocked && <HiddenFromOthersNote section="posts" data={profile.data} />}
             </View>
           }
-          footer={tab === "posts" && !blocked ? undefined : <TabBody tab={tab} data={profile.data} />}
+          footer={tab === "posts" && !blocked && !postsHidden ? undefined : <TabBody tab={tab} data={profile.data} />}
           empty={{
             icon: FileText,
             title: `${who(profile.data)} posted yet`,
@@ -216,20 +225,33 @@ function CalendarDaysIcon() {
   return <CalendarDays size={14} color={colors["fg-muted"]} />;
 }
 
-function StatTile({ icon: Icon, label, value, onPress }: { icon: LucideIcon; label: string; value: number; onPress: () => void }) {
+/** `value` is `null` when they hid that list from you (#317): a lock stands in for the number. */
+function StatTile({ icon: Icon, label, value, onPress }: { icon: LucideIcon; label: string; value: number | null; onPress: () => void }) {
   const { colors } = useTheme();
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${formatCount(value)} ${label.toLowerCase()}`}
+      accessibilityLabel={value === null ? `${label}: private` : `${formatCount(value)} ${label.toLowerCase()}`}
       onPress={onPress}
       className="flex-1 gap-1 rounded-card border border-line bg-surface p-3 active:bg-surface-2"
     >
       <Icon size={16} color={colors["tint-text"]} />
-      <Text className="font-display text-xl text-fg">{formatCount(value)}</Text>
+      {value === null ? (
+        <View className="h-7 justify-center">
+          <Lock size={20} color={colors.fg} />
+        </View>
+      ) : (
+        <Text className="font-display text-xl text-fg">{formatCount(value)}</Text>
+      )}
       <Text variant="small">{label}</Text>
     </Pressable>
   );
+}
+
+/** #317: the owner and global moderators see hidden lists, marked as hidden from others. */
+function HiddenFromOthersNote({ section, data }: { section: ProfileSection; data: UserProfileResponse }) {
+  if (!data.hiddenFromOthers[section]) return null;
+  return <InlineAlert tone="tint">{hiddenFromOthersMessage(data.isOwnProfile, data.user.username)}</InlineAlert>;
 }
 
 function TabBody({ tab, data }: { tab: Tab; data: UserProfileResponse }) {
@@ -240,6 +262,10 @@ function TabBody({ tab, data }: { tab: Tab; data: UserProfileResponse }) {
         <UnblockButton data={data} />
       </View>
     );
+  }
+  // #317: in place of a list they hid from you.
+  if (tab !== "about" && data.hidden[tab]) {
+    return <EmptyState icon={Lock} title={profileHiddenMessage(data.user.username, tab)} />;
   }
   if (tab === "comments") return <Comments data={data} />;
   if (tab === "communities") return <Communities data={data} />;
@@ -274,6 +300,7 @@ function Comments({ data }: { data: UserProfileResponse }) {
 
   return (
     <View className="gap-3">
+      <HiddenFromOthersNote section="comments" data={data} />
       {items.map((comment) => (
         <CommentSummaryCard key={comment.id} comment={comment} authorName={data.user.username} />
       ))}
@@ -293,6 +320,7 @@ function Communities({ data }: { data: UserProfileResponse }) {
   }
   return (
     <View className="gap-2">
+      <HiddenFromOthersNote section="communities" data={data} />
       {data.communities.map((c) => (
         <Pressable
           key={c.id}
