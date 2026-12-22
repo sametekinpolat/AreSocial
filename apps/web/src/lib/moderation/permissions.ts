@@ -1,4 +1,4 @@
-import { canUseGlobalModeratorTools } from "@/lib/services/two-factor";
+import { canUseGlobalModeratorTools } from "@/lib/moderation/global-moderator";
 import { prisma } from "@/lib/prisma";
 
 export type ModerationContext = {

@@ -1,4 +1,4 @@
-import { canUseGlobalModeratorTools } from "@/lib/services/two-factor";
+import { canUseGlobalModeratorTools } from "@/lib/moderation/global-moderator";
 import { recordOrigin } from "@/lib/services/content-origin";
 import { MediaAccess, ModActionType, PostStatus, ReportStatus, type Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";

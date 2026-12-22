@@ -1,4 +1,4 @@
-import { canUseGlobalModeratorTools } from "@/lib/services/two-factor";
+import { canUseGlobalModeratorTools } from "@/lib/moderation/global-moderator";
 import { randomUUID } from "node:crypto";
 import { prisma } from "@/lib/prisma";
 import { settleAlerts } from "@/lib/services/report-alerts";

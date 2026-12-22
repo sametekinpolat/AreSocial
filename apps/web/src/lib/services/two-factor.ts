@@ -51,6 +51,7 @@ import {
 } from "@/lib/two-factor/crypto";
 import { matchTotp, newTotpSecret, totpUri } from "@/lib/two-factor/totp";
 import { browserLabel } from "@/lib/user-agent";
+import { canUseGlobalModeratorTools } from "@/lib/moderation/global-moderator";
 
 /**
  * Two-factor authentication (#37, #348). See docs/auth/two-factor.md.
@@ -689,25 +690,6 @@ export async function disableTwoFactor(userId: string, proof: unknown, acting: C
 }
 
 /* ── Moderators ───────────────────────────────────────────────────────────── */
-
-/**
- * Global moderators need an authenticator app (#348): without one their
- * tools refuse, and `GET /me/two-factor` says `required`, so the clients
- * show the set-up prompt instead.
- */
-export async function hasAuthenticatorApp(userId: string): Promise<boolean> {
-  const row = await prisma.user.findFirst({
-    where: { id: userId, twoFactorEnabledAt: { not: null }, twoFactorMethods: { some: { type: "TOTP", confirmedAt: { not: null } } } },
-    select: { id: true },
-  });
-  return row !== null;
-}
-
-/** A global moderator with an authenticator app: what isGlobalModerator() checks (moderation.ts). */
-export async function canUseGlobalModeratorTools(userId: string): Promise<boolean> {
-  const mod = await prisma.globalModerator.findUnique({ where: { userId }, select: { userId: true } });
-  return mod !== null && (await hasAuthenticatorApp(userId));
-}
 
 /** Shown to moderators when they look up an account (#349). */
 export async function twoFactorResetState(targetUserId: string) {
