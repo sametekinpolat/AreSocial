@@ -72,6 +72,8 @@ function community(overrides: { viewer?: Partial<CommunityResponse["viewer"]>; e
       memberCount: 10,
       rules: [],
       createdAt: "2026-01-01T00:00:00.000Z",
+      flairs: [],
+      flairRequired: false,
     },
     moderators: [],
     events: overrides.events ?? [],

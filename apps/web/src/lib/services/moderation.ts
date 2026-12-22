@@ -23,7 +23,7 @@ import { ownReportError } from "@/lib/services/reports";
 import { MAX_PINNED_POSTS, activePinWhere, visiblePostWhere } from "@/lib/queries/post-card";
 
 /** Most moderation writes report back which community page changed. */
-type InCommunity = { communityName: string };
+export type InCommunity = { communityName: string };
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -44,7 +44,7 @@ type Permission = "hasAnyAccess" | "canManagePosts" | "canRestrictUsers" | "canM
  * context (with the community's name) or a FORBIDDEN failure carrying
  * `deniedMessage`.
  */
-async function requirePermission(
+export async function requirePermission(
   userId: string,
   communityId: string,
   permission: Permission,
@@ -55,10 +55,10 @@ async function requirePermission(
   return { ...ctx, communityName: ctx.communityName };
 }
 
-const isFail = (x: object): x is ServiceFail => "ok" in x;
+export const isFail = (x: object): x is ServiceFail => "ok" in x;
 
 /** Audit log entry, written in the same transaction as the change it records. */
-async function writeModLog(
+export async function writeModLog(
   tx: Prisma.TransactionClient,
   data: {
     communityId: string;
@@ -114,7 +114,7 @@ const MOD_LOG_LIMIT = 200;
  * reporter (#142).
  */
 export async function getModerationPanel(communityId: string, viewerId: string) {
-  const [reports, posts, comments, restrictions, modLogs, rules, moderators] = await Promise.all([
+  const [reports, posts, comments, restrictions, modLogs, rules, moderators, flairs] = await Promise.all([
     prisma.report.findMany({
       where: { communityId },
       orderBy: { createdAt: "desc" },
@@ -150,6 +150,7 @@ export async function getModerationPanel(communityId: string, viewerId: string) 
         linkUrl: true,
         linkPreviewHiddenByMod: true,
         linkPreview: { select: { imageVariants: true } },
+        flair: { select: { id: true, name: true, colorHex: true } },
         user: { select: { id: true, username: true } },
         _count: { select: { media: { where: { status: MediaStatus.READY } } } },
       },
@@ -210,6 +211,12 @@ export async function getModerationPanel(communityId: string, viewerId: string) 
         user: { select: { id: true, username: true } },
       },
     }),
+    // Active flairs (#320): what a moderator can give a post.
+    prisma.postFlair.findMany({
+      where: { communityId, active: true },
+      orderBy: [{ displayOrder: "asc" }, { createdAt: "asc" }],
+      select: { id: true, name: true, colorHex: true },
+    }),
   ]);
 
   return {
@@ -228,6 +235,7 @@ export async function getModerationPanel(communityId: string, viewerId: string) 
     modLogs: modLogs.map((l) => ({ ...l, action: l.action as string })),
     rules,
     moderators,
+    flairs,
   };
 }
 

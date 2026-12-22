@@ -26,7 +26,7 @@ const mod = jest.mocked(api.communities.moderation);
 
 function community(viewer: Partial<CommunityResponse["viewer"]>): CommunityResponse {
   return {
-    community: { id: "c1", name: "cs_students", description: null, isNsfw: false, ownerId: "u-owner", memberCount: 3, rules: [], createdAt: "2026-01-01T00:00:00Z", isClosed: false },
+    community: { id: "c1", name: "cs_students", description: null, isNsfw: false, ownerId: "u-owner", memberCount: 3, rules: [], createdAt: "2026-01-01T00:00:00Z", isClosed: false, flairs: [], flairRequired: false },
     moderators: [],
     events: [],
     viewer: {

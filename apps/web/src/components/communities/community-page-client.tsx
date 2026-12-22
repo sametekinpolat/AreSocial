@@ -42,13 +42,16 @@ import type { BadgeDisplay } from "@aresocial/shared/badges";
 import { FeedMore } from "@/components/post/feed-more";
 import { useInfiniteFeed } from "@/hooks/use-infinite-feed";
 import { loadCommunityPostsAction } from "@/actions/feed";
-import type { Page } from "@aresocial/shared/api";
+import type { CommunityFlairsResponse, Page } from "@aresocial/shared/api";
+import type { FlairOption } from "@aresocial/shared/validations/flair";
 import { AuthPrompt } from "@/components/auth/auth-prompt";
 import { InviteUserForm } from "@/components/communities/invite-user-form";
 import { CreateEventForm } from "@/components/communities/create-event-form";
 import { useMembership } from "@/hooks/use-membership";
 import { PostEditor } from "@/components/post/editor/post-editor";
 import { usePostComposer } from "@/hooks/use-post-composer";
+import { ComposerFlairPicker } from "@/components/flairs/composer-flair-picker";
+import { FlairFilter } from "@/components/flairs/flair-filter";
 import { rsvpEventAction } from "@/actions/events";
 import { announceRsvp } from "@/components/post/event-ticket";
 import { cn, slugify } from "@/lib/utils";
@@ -100,6 +103,9 @@ type CommunityInfo = {
   createdAt: string;
   /** Closed communities (#196) are read-only. */
   isClosed: boolean;
+  /** Active flairs (#320): the feed filter and the composer's choices. */
+  flairs: FlairOption[];
+  flairRequired: boolean;
 };
 
 type CommunityPageClientProps = {
@@ -113,6 +119,8 @@ type CommunityPageClientProps = {
   canManagePosts: boolean;
   hasModerationAccess: boolean;
   currentSort: string;
+  /** `?flair=`: the flair the feed shows (#320), or null for every post. */
+  currentFlair: string | null;
   currentUserId: string | null;
 };
 
@@ -224,17 +232,20 @@ type ComposerHandle = { open: () => void };
 function CommunityComposer({
   communityId,
   communityName,
+  flairs,
   ref,
 }: {
   communityId: string;
   communityName: string;
+  /** This community's flairs (#320), already on the page. */
+  flairs: CommunityFlairsResponse;
   ref?: React.Ref<ComposerHandle>;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const titleRef = useRef<HTMLTextAreaElement>(null);
   const { data: session } = useSession();
   const [isExpanded, setIsExpanded] = useState(false);
-  const composer = usePostComposer();
+  const composer = usePostComposer(communityId, flairs);
   const { isPending, canSubmit, status } = composer;
 
   const handle = session?.user?.username || session?.user?.name || "you";
@@ -289,6 +300,7 @@ function CommunityComposer({
             onChange={composer.setDraft}
             disabled={isPending}
           />
+          <ComposerFlairPicker composer={composer} />
           {statusBlock}
           <div className="flex justify-end gap-2">
             <Button
@@ -323,9 +335,10 @@ const SORT_OPTIONS = [
   { value: "controversial" as const, label: "Controversial", icon: Flame },
 ];
 
-function SortTabs({ currentSort }: { currentSort: string }) {
+function SortTabs({ currentSort, currentFlair }: { currentSort: string; currentFlair: string | null }) {
   const router = useRouter();
   const pathname = usePathname();
+  const flair = currentFlair ? `&flair=${encodeURIComponent(currentFlair)}` : "";
   const value = (["new", "top", "controversial"].includes(currentSort) ? currentSort : "new") as SortKey;
 
   return (
@@ -333,7 +346,7 @@ function SortTabs({ currentSort }: { currentSort: string }) {
       aria-label="Sort posts"
       options={SORT_OPTIONS}
       value={value}
-      onChange={(key) => router.push(`${pathname}?sort=${key}`, { scroll: false })}
+      onChange={(key) => router.push(`${pathname}?sort=${key}${flair}`, { scroll: false })}
     />
   );
 }
@@ -559,6 +572,7 @@ export function CommunityPageClient({
   canManagePosts,
   hasModerationAccess,
   currentSort,
+  currentFlair,
   currentUserId,
 }: CommunityPageClientProps) {
   const { data: session } = useSession();
@@ -566,8 +580,8 @@ export function CommunityPageClient({
   const memberState = membership.isMember;
   const [showAuthPrompt, setShowAuthPrompt] = useState(false);
   const [mobileTab, setMobileTab] = useState<"posts" | "about">("posts");
-  const list = useInfiniteFeed(`community:${community.id}:${currentSort}`, feed, (cursor) =>
-    loadCommunityPostsAction(community.id, currentSort, cursor)
+  const list = useInfiniteFeed(`community:${community.id}:${currentSort}:${currentFlair ?? ""}`, feed, (cursor) =>
+    loadCommunityPostsAction(community.id, currentSort, cursor, currentFlair)
   );
   const posts = list.items;
 
@@ -696,10 +710,16 @@ export function CommunityPageClient({
         {/* ── Content ── */}
         <div className="grid grid-cols-1 gap-6 px-3 pt-4 sm:px-4 md:px-0 lg:grid-cols-[minmax(0,1fr)_320px] lg:pt-6">
           <div className={cn("flex min-w-0 flex-col gap-4", mobileTab !== "posts" && "max-lg:hidden")}>
-            <SortTabs currentSort={currentSort} />
+            <SortTabs currentSort={currentSort} currentFlair={currentFlair} />
+            <FlairFilter flairs={community.flairs} current={currentFlair} sort={currentSort} />
 
             {community.isClosed ? null : isLoggedIn && memberState ? (
-              <CommunityComposer ref={composerRef} communityId={community.id} communityName={community.name} />
+              <CommunityComposer
+                ref={composerRef}
+                communityId={community.id}
+                communityName={community.name}
+                flairs={{ flairs: community.flairs, required: community.flairRequired }}
+              />
             ) : (
               <div
                 ref={joinCalloutRef}
@@ -736,8 +756,12 @@ export function CommunityPageClient({
             ) : (
               <EmptyState
                 icon={<MessageCircle />}
-                title="No posts yet"
-                description={`Be the first to share something with c/${community.name}.`}
+                title={currentFlair ? "No posts with this flair" : "No posts yet"}
+                description={
+                  currentFlair
+                    ? "Try another flair, or show every post."
+                    : `Be the first to share something with c/${community.name}.`
+                }
               />
             )}
             <FeedMore
