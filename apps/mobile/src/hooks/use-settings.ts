@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { DataExportResponse } from "@aresocial/shared/api";
+import type { DataExportResponse, ProfilePrivacyResponse } from "@aresocial/shared/api";
+import type { ProfilePrivacyInput } from "@aresocial/shared/validations/profile-privacy";
 import type { SessionKind } from "@aresocial/shared/sessions";
 import { api } from "@/lib/api";
 import { uploader, type PickedFile } from "@/lib/uploads";
@@ -18,7 +19,34 @@ export const settingsKeys = {
   staff: ["me", "settings", "staff"] as const,
   devices: ["me", "settings", "devices"] as const,
   email: ["me", "settings", "email"] as const,
+  profilePrivacy: ["me", "settings", "profile-privacy"] as const,
 };
+
+/** Settings → Privacy → Profile visibility (#317). */
+export function useProfilePrivacy() {
+  return useQuery({ queryKey: settingsKeys.profilePrivacy, queryFn: () => api.me.profilePrivacy.get() });
+}
+
+/** Changes one or more switches; shows the change at once and puts it back if saving fails. */
+export function useSetProfilePrivacy() {
+  const queryClient = useQueryClient();
+  const { user } = useSession();
+  return useMutation({
+    mutationFn: (input: ProfilePrivacyInput) => api.me.profilePrivacy.set(input),
+    onMutate: async (input) => {
+      await queryClient.cancelQueries({ queryKey: settingsKeys.profilePrivacy });
+      const previous = queryClient.getQueryData<ProfilePrivacyResponse>(settingsKeys.profilePrivacy);
+      if (previous) queryClient.setQueryData(settingsKeys.profilePrivacy, { ...previous, ...input });
+      return { previous };
+    },
+    onError: (_, __, context) => queryClient.setQueryData(settingsKeys.profilePrivacy, context?.previous),
+    onSuccess: async (data) => {
+      queryClient.setQueryData(settingsKeys.profilePrivacy, data);
+      // Your own profile shows the "Hidden from others" notes.
+      if (user?.username) await queryClient.invalidateQueries({ queryKey: profileKeys.detail(user.username) });
+    },
+  });
+}
 
 export function useMySettings() {
   return useQuery({ queryKey: settingsKeys.all, queryFn: () => api.me.settings.get() });

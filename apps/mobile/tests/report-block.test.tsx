@@ -1,3 +1,4 @@
+import { NOTHING_HIDDEN } from "@aresocial/shared/validations/profile-privacy";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import { Alert, type AlertButton } from "react-native";
 import type { QueryClient } from "@tanstack/react-query";
@@ -169,6 +170,8 @@ const profile = (overrides: Partial<UserProfileResponse> = {}): UserProfileRespo
   user: { id: "u-ada", username: "ada", name: null, image: null, bannerImageUrl: null, postKarma: 1, commentKarma: 1, createdAt: "2026-03-01T10:00:00.000Z" },
   isOwnProfile: false,
   viewerHasBlocked: false,
+  hidden: NOTHING_HIDDEN,
+  hiddenFromOthers: NOTHING_HIDDEN,
   stats: { posts: 0, comments: 0, communities: 0 },
   communities: [],
   moderates: [],

@@ -85,6 +85,7 @@ export function SettingsPreview() {
       ) : (
         <PrivacySettings
           whoCanMessage="EVERYONE"
+          profilePrivacy={{ hidePosts: false, hideComments: true, hideCommunities: false }}
           blocked={[
             { id: "b1", username: "loud.neighbour", handle: "loud.neighbour", name: null, image: null, blockedAt: new Date(Date.UTC(2026, 11, 1)).toISOString() },
             { id: "b2", username: null, handle: "spam_bot", name: "Spam Bot", image: null, blockedAt: new Date(Date.UTC(2026, 10, 3)).toISOString() },

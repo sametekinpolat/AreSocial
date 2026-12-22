@@ -1,3 +1,4 @@
+import { NOTHING_HIDDEN } from "@aresocial/shared/validations/profile-privacy";
 import { ACCOUNT_BEING_DELETED } from "@aresocial/shared/validations/account-deletion";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import type { QueryClient } from "@tanstack/react-query";
@@ -53,6 +54,8 @@ function makeProfile(overrides: Partial<UserProfileResponse> = {}): UserProfileR
     },
     isOwnProfile: false,
     viewerHasBlocked: false,
+    hidden: NOTHING_HIDDEN,
+    hiddenFromOthers: NOTHING_HIDDEN,
     stats: { posts: 1, comments: 1, communities: 1 },
     communities: [{ id: "c1", name: "cs_students", description: "CS at uni", isNsfw: false, memberCount: 42, viewerIsMember: true }],
     moderates: [{ name: "cs_students", role: "owner" }],
@@ -124,6 +127,38 @@ describe("profile screen", () => {
     await wrap(<ProfileScreen />);
     expect(await screen.findByText(/You blocked u\/ada/)).toBeOnTheScreen();
     expect(api.users.posts).not.toHaveBeenCalled();
+  });
+
+  it("shows a notice in place of the lists they hid, and doesn't fetch them (#317)", async () => {
+    jest.mocked(api.users.get).mockResolvedValue(
+      makeProfile({
+        hidden: { posts: true, comments: true, communities: true },
+        stats: { posts: null, comments: null, communities: null },
+        communities: [],
+      })
+    );
+    await wrap(<ProfileScreen />);
+    expect(await screen.findByText("u/ada has made their posts private.")).toBeOnTheScreen();
+    expect(screen.getByRole("button", { name: "Posts: private" })).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole("tab", { name: "Comments" }));
+    expect(screen.getByText("u/ada has made their comments private.")).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole("tab", { name: "Communities" }));
+    expect(screen.getByText("u/ada has made their communities private.")).toBeOnTheScreen();
+    // Moderated communities stay listed.
+    await fireEvent.press(screen.getByRole("tab", { name: "About" }));
+    expect(screen.getByText("Owner")).toBeOnTheScreen();
+    expect(api.users.posts).not.toHaveBeenCalled();
+    expect(api.users.comments).not.toHaveBeenCalled();
+  });
+
+  it("marks lists hidden from others on your own profile (#317)", async () => {
+    signedIn({ id: "u-ada", username: "ada", name: "Ada Lovelace" });
+    jest.mocked(api.users.get).mockResolvedValue(
+      makeProfile({ isOwnProfile: true, hiddenFromOthers: { posts: true, comments: false, communities: false } })
+    );
+    await wrap(<ProfileScreen />);
+    expect(await screen.findByText("Engines and looms")).toBeOnTheScreen();
+    expect(screen.getByText("Hidden from others. Only you and global moderators can see this list.")).toBeOnTheScreen();
   });
 
   it("says the account isn't available on a 404", async () => {

@@ -9,6 +9,7 @@
 export type ServiceErrorCode =
   | "INVALID" // 400 — input failed validation
   | "FORBIDDEN" // 403 — signed in, but not allowed
+  | "HIDDEN_BY_USER" // 403 — the user hid this list on their profile (#317); not "no activity"
   | "NOT_FOUND" // 404
   | "CONFLICT" // 409 — duplicate, already done, wrong state
   | "RATE_LIMITED" // 429 — too many attempts; try again later
