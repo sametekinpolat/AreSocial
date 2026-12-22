@@ -20,7 +20,6 @@ import {
   transferOwnership,
   updateModeratorPermissions,
   type AssignedModerator,
-  type ModeratorPermissions,
   type ReportUserAction,
 } from "@/lib/services/moderation";
 import { getRemovedPostMedia, type HiddenMediaItem } from "@/lib/services/media";
@@ -175,7 +174,7 @@ export async function deleteRuleAction(ruleId: string, communityId: string): Pro
 export async function assignModeratorAction(
   targetUsername: string,
   communityId: string,
-  permissions: ModeratorPermissions
+  permissions: unknown
 ): Promise<ModerationResult & { moderator?: AssignedModerator }> {
   const userId = await currentUserId();
   if (!userId) return NOT_SIGNED_IN;
@@ -194,7 +193,7 @@ export async function removeModeratorAction(targetUserId: string, communityId: s
 export async function updateModeratorPermissionsAction(
   targetUserId: string,
   communityId: string,
-  permissions: ModeratorPermissions
+  permissions: unknown
 ): Promise<ModerationResult> {
   const userId = await currentUserId();
   if (!userId) return NOT_SIGNED_IN;
