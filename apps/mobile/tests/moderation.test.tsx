@@ -25,6 +25,7 @@ jest.mock("@/lib/api", () => ({
   api: {
     communities: {
       get: jest.fn(),
+      settings: { flairs: jest.fn() },
       moderation: {
         panel: jest.fn(),
         dismissReport: jest.fn(),
@@ -32,6 +33,7 @@ jest.mock("@/lib/api", () => ({
         removePost: jest.fn(),
         removeComment: jest.fn(),
         setPinned: jest.fn(),
+        setPostFlair: jest.fn(),
         hiddenPhotos: jest.fn(),
         restrict: jest.fn(),
         lift: jest.fn(),
@@ -84,7 +86,7 @@ function makePanel(overrides: Partial<ModerationPanelResponse> = {}): Moderation
       },
     ],
     posts: [
-      { id: "p1", title: "Exam tips", status: "PUBLISHED", isPinned: false, isDeleted: false, createdAt: "2026-12-16T09:00:00Z", user: { id: "u-maya", username: "maya" }, mediaCount: 0 },
+      { id: "p1", title: "Exam tips", status: "PUBLISHED", isPinned: false, isDeleted: false, createdAt: "2026-12-16T09:00:00Z", user: { id: "u-maya", username: "maya" }, mediaCount: 0, flair: null },
     ],
     comments: [],
     restrictions: [
@@ -116,7 +118,7 @@ function makePanel(overrides: Partial<ModerationPanelResponse> = {}): Moderation
 
 function community(viewer: Partial<CommunityResponse["viewer"]>): CommunityResponse {
   return {
-    community: { id: "c1", name: "cs_students", description: null, isNsfw: false, ownerId: "u-owner", memberCount: 3, rules: [], createdAt: "2026-01-01T00:00:00Z", isClosed: false },
+    community: { id: "c1", name: "cs_students", description: null, isNsfw: false, ownerId: "u-owner", memberCount: 3, rules: [], createdAt: "2026-01-01T00:00:00Z", isClosed: false, flairs: [], flairRequired: false },
     moderators: [],
     events: [],
     viewer: { isMember: true, canManageSettings: false, canManagePosts: false, canRestrictUsers: false, hasModerationAccess: false, isGlobalModerator: false, ...viewer },
@@ -128,7 +130,8 @@ beforeEach(() => {
   client = testQueryClient();
   mockSession.status = "signed-in";
   mod.panel.mockResolvedValue(makePanel());
-  for (const fn of [mod.dismissReport, mod.resolveReport, mod.removePost, mod.removeComment, mod.setPinned, mod.restrict, mod.lift]) {
+  jest.mocked(api.communities.settings.flairs).mockResolvedValue({ flairs: [], required: false });
+  for (const fn of [mod.dismissReport, mod.resolveReport, mod.removePost, mod.removeComment, mod.setPinned, mod.setPostFlair, mod.restrict, mod.lift]) {
     (fn as jest.Mock).mockResolvedValue({ message: "Done." });
   }
 });
@@ -179,6 +182,16 @@ describe("mod tools screen", () => {
     await fireEvent.changeText(screen.getByLabelText("Reason"), "Spam");
     await fireEvent.press(button("Remove post"));
     await waitFor(() => expect(mod.removePost).toHaveBeenCalledWith("cs_students", "p1", "Spam"));
+  });
+
+  it("changes a post's flair from the Posts tab (#320)", async () => {
+    jest.mocked(api.communities.settings.flairs).mockResolvedValue({ flairs: [{ id: "f1", name: "Exam", colorHex: "#FF4A47" }], required: false });
+    await wrap(<ModerationScreen />);
+    await fireEvent.press(await screen.findByRole("tab", { name: "Posts" }));
+    await fireEvent.press(await screen.findByRole("button", { name: "Flair" }));
+    expect(screen.getByRole("radio", { name: "None" })).toBeChecked();
+    await fireEvent.press(screen.getByRole("radio", { name: "Exam" }));
+    await waitFor(() => expect(mod.setPostFlair).toHaveBeenCalledWith("cs_students", "p1", "f1"));
   });
 
   it("mutes someone for a week and lifts a mute", async () => {

@@ -5,6 +5,7 @@ import type { FeedPostData, LinkPreview } from "./posts";
 import type { SearchOperator } from "./search-syntax";
 import type { PushNotificationType } from "./validations/settings";
 import type { WhoCanMessage } from "./validations/messages";
+import type { FlairOption, ManagedFlair } from "./validations/flair";
 import type { ProfileHidden, ProfilePrivacy } from "./validations/profile-privacy";
 
 /**
@@ -154,6 +155,10 @@ export type CommunityResponse = {
     createdAt: string;
     /** Closed (#196): readable, but no new posts, comments, votes, members, events or RSVPs. */
     isClosed: boolean;
+    /** Active flairs in display order (#320): the feed filter and the composer's choices. */
+    flairs: FlairOption[];
+    /** New posts must carry one of `flairs`. */
+    flairRequired: boolean;
   };
   moderators: CommunityModerator[];
   /** The next upcoming events, soonest first. */
@@ -528,8 +533,14 @@ export type CommunitySettingsResponse = {
     canGovernCommunity: boolean;
   };
   rules: CommunityRule[];
+  /** Every flair, retired ones too, in display order (#320). */
+  flairs: ManagedFlair[];
+  flairRequired: boolean;
   moderators: TeamModerator[];
 };
+
+/** `GET /api/v1/communities/{name}/flairs` (#320): what the composer offers once a community is picked. */
+export type CommunityFlairsResponse = { flairs: FlairOption[]; required: boolean };
 
 /* ── Search (#268) ────────────────────────────────────────────────────── */
 
@@ -649,6 +660,8 @@ export type ModerationPost = {
   user: ModPerson;
   /** Photos and videos; a removed post's can be viewed with `…/posts/{id}/photos`. */
   mediaCount: number;
+  /** The post's flair (#320), retired or not. */
+  flair: FlairOption | null;
 };
 
 export type ModerationComment = {

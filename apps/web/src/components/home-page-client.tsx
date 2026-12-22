@@ -31,6 +31,7 @@ import { PostCard, type PostCardData } from "@/components/post/post-card";
 import { PostEditor } from "@/components/post/editor/post-editor";
 import { FeedMore } from "@/components/post/feed-more";
 import { usePostComposer } from "@/hooks/use-post-composer";
+import { ComposerFlairPicker } from "@/components/flairs/composer-flair-picker";
 import { useInfiniteFeed } from "@/hooks/use-infinite-feed";
 import { loadHomeFeedAction } from "@/actions/feed";
 import type { Page } from "@aresocial/shared/api";
@@ -99,7 +100,7 @@ function PostComposer({ joinedCommunities }: { joinedCommunities: JoinedCommunit
   const [isMobileComposerOpen, setIsMobileComposerOpen] = useState(false);
   const [isMobileViewport, setIsMobileViewport] = useState(false);
   const [selectedCommunity, setSelectedCommunity] = useState<JoinedCommunity | null>(null);
-  const composer = usePostComposer();
+  const composer = usePostComposer(selectedCommunity?.id ?? null);
   const { setStatus } = composer;
 
   useEffect(() => {
@@ -233,6 +234,7 @@ function PostComposer({ joinedCommunities }: { joinedCommunities: JoinedCommunit
               disabled={isPending}
               titlePlaceholder="What's on your mind?"
             />
+            <ComposerFlairPicker composer={composer} />
             {messageBlock}
             <div className="flex items-center justify-between gap-3">
               {joinedCommunities.length > 0 ? (
@@ -317,6 +319,7 @@ function PostComposer({ joinedCommunities }: { joinedCommunities: JoinedCommunit
                   ) : (
                     <JoinToPost />
                   )}
+                  <ComposerFlairPicker composer={composer} />
                   {messageBlock}
                 </>
               }

@@ -14,7 +14,7 @@ const firstMessage = (r: { success: boolean; error?: { issues: { message: string
 describe("CreatePostSchema", () => {
   it("accepts editor JSON as a string (FormData) and derives the plain text body", () => {
     const r = CreatePostSchema.safeParse({ communityId: "c1", title: "  Hello  ", content: JSON.stringify(content) });
-    expect(r.success && r.data).toEqual({ title: "Hello", content, body: "Hello", media: null, communityId: "c1" });
+    expect(r.success && r.data).toEqual({ title: "Hello", content, body: "Hello", media: null, communityId: "c1", flairId: null });
   });
 
   it("needs a community (#195)", () => {

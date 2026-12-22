@@ -11,7 +11,9 @@ import { createPost, getPost } from "@/lib/services/posts";
  *   `bodyLength`, the editor's plain-text length, so a body lost on the way
  *   is refused instead of saved empty,
  * - `media`: optional, `{ kind: "link", url }` or `{ kind: "photos", uploadIds }`
- *   with ids from `/api/v1/media/uploads` that are ready.
+ *   with ids from `/api/v1/media/uploads` that are ready,
+ * - `flairId`: optional, one of the community's active flairs (#320);
+ *   required when the community says so (`GET /communities/{name}/flairs`).
  * Same rules and messages as the web (`createPost`). Answers with the post.
  */
 export const POST = withApi(
@@ -24,6 +26,7 @@ export const POST = withApi(
       bodyLength: body.bodyLength,
       media: body.media,
       communityId: body.communityId,
+      flairId: body.flairId,
     });
     if (!result.ok) return result;
     const post = await getPost(result.data.postId, viewerId);

@@ -72,9 +72,7 @@ export const PostCard = memo(function PostCard({ post, context = "feed" }: { pos
       >
         <MetaRow post={post} context={context} />
 
-        {post.flair && (
-          <Chip label={post.flair.name} tone="tint" color={post.flair.colorHex} className="-mt-1" />
-        )}
+        {post.flair && <FlairChip post={post} flair={post.flair} />}
 
         {detail ? (
           <View className="gap-3">
@@ -117,6 +115,20 @@ export const PostCard = memo(function PostCard({ post, context = "feed" }: { pos
     </CommunityTheme>
   );
 });
+
+/** The post's flair (#320): opens its community's feed filtered by it, like the web's link. */
+function FlairChip({ post, flair }: { post: PostCardData; flair: NonNullable<PostCardData["flair"]> }) {
+  return (
+    <Chip
+      label={flair.name}
+      tone="tint"
+      color={flair.colorHex}
+      className="-mt-1"
+      accessibilityLabel={`${flair.name} posts in c/${post.communityName}`}
+      onPress={() => router.push({ pathname: "/communities/[name]", params: { name: post.communityName, flair: flair.id } })}
+    />
+  );
+}
 
 /** The event ticket with a working RSVP (#163). */
 function PostEvent({ event }: { event: PostEventInfo }) {

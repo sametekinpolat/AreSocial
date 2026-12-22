@@ -1,4 +1,5 @@
 import { SEARCH_TYPES, type SearchType } from "./validations/search";
+import { FLAIR_LIMITS } from "./validations/flair";
 
 /**
  * Search operators for experienced users (#126):
@@ -11,6 +12,7 @@ import { SEARCH_TYPES, type SearchType } from "./validations/search";
  * | `-word`                         | leave out results with this word         |
  * | `type:posts` … / `type:people`  | the same as the tabs                     |
  * | `time:day` / `week` / `month` / `year` | only recent posts and comments    |
+ * | `flair:name` / `flair:"two words"` | only posts with this flair (with `in:`) |
  *
  * The parser only reads text: it never fails. An unknown operator, or a known
  * one with a value that can't be valid, stays plain text. Whether a community
@@ -30,12 +32,13 @@ export type SearchOperator =
   | { kind: "phrase"; value: string; token: string }
   | { kind: "exclude"; value: string; token: string }
   | { kind: "type"; value: SearchType; token: string }
-  | { kind: "time"; value: SearchTime; token: string };
+  | { kind: "time"; value: SearchTime; token: string }
+  | { kind: "flair"; value: string; token: string };
 
 export type ParsedSearch = {
   /** The words that aren't operators (phrases' words not included). */
   text: string;
-  /** Recognised operators, in the order typed. Later ones win for in:, by:, type: and time:. */
+  /** Recognised operators, in the order typed. Later ones win for in:, by:, type:, time: and flair:. */
   operators: SearchOperator[];
 };
 
@@ -49,7 +52,8 @@ const TYPE_ALIASES: Record<string, SearchType> = { people: "users", user: "users
 /** Splits the query into tokens, keeping quoted phrases (and a dangling quote) together. */
 function tokenize(query: string): string[] {
   const tokens: string[] = [];
-  const re = /"[^"]*"?|\S+/g;
+  // flair:"two words" is one token (#320), like a phrase.
+  const re = /flair:"[^"]*"?|"[^"]*"?|\S+/gi;
   for (const match of query.matchAll(re)) tokens.push(match[0]);
   return tokens;
 }
@@ -84,6 +88,10 @@ function operatorFor(token: string): SearchOperator | null {
     case "time": {
       const v = value.toLowerCase();
       return (SEARCH_TIMES as readonly string[]).includes(v) ? { kind: "time", value: v as SearchTime, token } : null;
+    }
+    case "flair": {
+      const v = value.replace(/^"|"$/g, "").trim().replace(/\s+/g, " ");
+      return HAS_WORD.test(v) && v.length <= FLAIR_LIMITS.nameMax ? { kind: "flair", value: v, token } : null;
     }
     default:
       return null;

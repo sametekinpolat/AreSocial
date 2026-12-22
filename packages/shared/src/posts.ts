@@ -100,7 +100,8 @@ export type PostCardData = {
   /** The author's university staff title (#138), the only badge shown next to a name. */
   authorBadge?: BadgeDisplay | null;
   isPinned?: boolean;
-  flair?: { name: string; colorHex: string | null } | null;
+  /** The post's flair (#320); a retired one still shows. */
+  flair?: { id: string; name: string; colorHex: string | null } | null;
   event: PostEventInfo | null;
 };
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { prisma } from "@/lib/prisma";
-import { makeUser } from "./factories";
+import { makeCommunity, makePost, makeUser } from "./factories";
 
 /**
  * #197: the queries every page runs have an index to use. Test data is tiny,
@@ -34,6 +34,49 @@ async function realisticNotifications(): Promise<string> {
   return user.id;
 }
 
+/**
+ * Gives the planner realistic statistics for "Post": one community with
+ * many posts, spread-out vote counts and creation times. On a near-empty
+ * table (or one other tests just filled and emptied) the indexes tie, and
+ * the planner may pick another one and sort.
+ */
+async function realisticPosts(): Promise<{ communityId: string; userId: string }> {
+  const user = await makeUser();
+  const community = await makeCommunity(user);
+  const now = Date.now();
+  await prisma.post.createMany({
+    data: Array.from({ length: 2000 }, (_, i) => ({
+      communityId: community.id,
+      userId: user.id,
+      title: `Post ${i}`,
+      upvotes: (i * 37) % 500,
+      downvotes: (i * 11) % 50,
+      createdAt: new Date(now - i * 60_000),
+    })),
+  });
+  await prisma.$executeRawUnsafe(`ANALYZE "Post"`);
+  return { communityId: community.id, userId: user.id };
+}
+
+/** The same for "Comment": a post with many top-level comments, and one with many replies. */
+async function realisticComments(): Promise<{ postId: string; parentId: string }> {
+  const user = await makeUser();
+  const post = await makePost(user, await makeCommunity(user));
+  const now = Date.now();
+  const parent = await prisma.comment.create({ data: { postId: post.id, userId: user.id, body: "Parent" } });
+  await prisma.comment.createMany({
+    data: Array.from({ length: 2000 }, (_, i) => ({
+      postId: post.id,
+      userId: user.id,
+      body: `Comment ${i}`,
+      parentCommentId: i % 4 === 0 ? parent.id : null,
+      createdAt: new Date(now - i * 60_000),
+    })),
+  });
+  await prisma.$executeRawUnsafe(`ANALYZE "Comment"`);
+  return { postId: post.id, parentId: parent.id };
+}
+
 describe("hot query indexes (#197)", () => {
   it.each([
     [
@@ -51,16 +94,19 @@ describe("hot query indexes (#197)", () => {
       "home feed, newest first",
       `SELECT id FROM "Post" WHERE status = 'PUBLISHED' AND "isDeleted" = false ORDER BY "createdAt" DESC, id DESC LIMIT 26`,
       "Post_visible_createdAt_id_idx",
+      async () => (await realisticPosts()).communityId,
     ],
     [
       "community feed, top",
       `SELECT id FROM "Post" WHERE "communityId" = $1::uuid ORDER BY upvotes DESC, id DESC LIMIT 26`,
       "Post_communityId_upvotes_id_idx",
+      async () => (await realisticPosts()).communityId,
     ],
     [
       "profile posts",
       `SELECT id FROM "Post" WHERE "userId" = $1::uuid ORDER BY "createdAt" DESC LIMIT 26`,
       "Post_userId_createdAt_idx",
+      async () => (await realisticPosts()).userId,
     ],
     [
       "member count",
@@ -78,11 +124,13 @@ describe("hot query indexes (#197)", () => {
       "replies to a comment, oldest first",
       `SELECT id FROM "Comment" WHERE "parentCommentId" = $1::uuid ORDER BY "createdAt", id LIMIT 20`,
       "Comment_parentCommentId_createdAt_id_idx",
+      async () => (await realisticComments()).parentId,
     ],
     [
       "a post's top-level comments, oldest first",
       `SELECT id FROM "Comment" WHERE "postId" = $1::uuid AND "parentCommentId" IS NULL ORDER BY "createdAt", id LIMIT 50`,
       "Comment_top_level_idx",
+      async () => (await realisticComments()).postId,
     ],
   ] as [string, string, string, (() => Promise<string>)?][])("%s uses an index", async (_name, sql, index, seed) => {
     const id = (await seed?.()) ?? someId;

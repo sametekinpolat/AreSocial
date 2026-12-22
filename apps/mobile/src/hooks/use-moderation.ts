@@ -57,6 +57,11 @@ export function useRemoveContent(name: string) {
   );
 }
 
+/** Gives a post another flair, or none (#320). */
+export function useSetPostFlair(name: string) {
+  return useModAction(name, ({ id, flairId }: { id: string; flairId: string | null }) => api.communities.moderation.setPostFlair(name, id, flairId));
+}
+
 export function useSetPinned(name: string) {
   return useModAction(name, ({ id, pinned }: { id: string; pinned: boolean }) => api.communities.moderation.setPinned(name, id, pinned));
 }
