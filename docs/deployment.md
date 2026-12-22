@@ -169,6 +169,10 @@ template) and never change it: with another key every user's authenticator
 app stops working and they need a 2FA reset. Keep a copy with the database
 backups' key material.
 
+**`SUPPORT_EMAIL`** (#349, optional): an address people who can't get in
+can write to. The two-factor step of sign-in shows it under "Lost access?";
+while it's empty, only the recovery-code advice shows.
+
 **Public URLs** (`NEXT_PUBLIC_APP_URL`, `MEDIA_PUBLIC_BASE_URL`,
 `S3_PUBLIC_ENDPOINT`) are also fixed when the web image is built (the
 Content-Security-Policy and page metadata), which is why they are GitHub

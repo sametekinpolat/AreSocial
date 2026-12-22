@@ -1,6 +1,4 @@
 import type { Metadata } from "next";
-import { redirect } from "next/navigation";
-import { auth } from "@/auth";
 import Link from "next/link";
 import { Archive, Award, ChevronRight, Flag, Shield, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -8,8 +6,10 @@ import { Chip } from "@/components/ui/chip";
 import { EmptyState } from "@/components/ui/empty-state";
 import { CommunityAvatar } from "@/components/community/community-avatar";
 import { formatCount } from "@/lib/format";
-import { getPlatformModerationOverview, isGlobalModerator } from "@/lib/services/moderation";
+import { getPlatformModerationOverview } from "@/lib/services/moderation";
 import { getPlatformReports } from "@/lib/services/reports";
+import { globalModeratorPage } from "@/lib/moderation/page-access";
+import { TwoFactorPrompt } from "@/components/moderation/two-factor-prompt";
 import { PlatformReports } from "@/components/moderation/platform-reports";
 
 export const dynamic = "force-dynamic";
@@ -17,15 +17,12 @@ export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Mod tools" };
 
 export default async function GlobalModerationPage() {
-  const session = await auth();
-  if (!session?.user?.id) redirect("/login");
-
-  // Only global moderators can access this page
-  if (!(await isGlobalModerator(session.user.id))) redirect("/");
+  const { userId, ready } = await globalModeratorPage();
+  if (!ready) return <TwoFactorPrompt />;
 
   const [communities, platformReports] = await Promise.all([
     getPlatformModerationOverview(),
-    getPlatformReports(session.user.id),
+    getPlatformReports(userId),
   ]);
   const withReports = communities.filter((c) => c.pendingReports > 0).length;
   const reports = platformReports.ok ? platformReports.data : [];

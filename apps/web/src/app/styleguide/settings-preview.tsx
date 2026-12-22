@@ -6,6 +6,7 @@ import { PreferencesSettings } from "@/components/settings/preferences-settings"
 import { PrivacySettings } from "@/components/settings/privacy-settings";
 import { ProfileSettings } from "@/components/settings/profile-settings";
 import { SettingsShell, type SettingsSection } from "@/components/settings/settings-shell";
+import type { TrustedDeviceItem, TwoFactorStatus } from "@aresocial/shared/api";
 import type { AccountSettings as AccountSettingsData } from "@/lib/services/settings";
 
 const MOCK: AccountSettingsData = {
@@ -71,6 +72,30 @@ const MOCK: AccountSettingsData = {
   ],
 };
 
+const MOCK_TWO_FACTOR: TwoFactorStatus = {
+  enabled: true,
+  methods: [
+    { method: "totp", addedAt: new Date("2025-03-02").toISOString() },
+    { method: "email", addedAt: new Date("2025-06-10").toISOString() },
+  ],
+  recoveryCodesLeft: 8,
+  required: false,
+  suggested: false,
+  pendingResetAt: null,
+};
+
+const MOCK_TRUSTED_DEVICES: TrustedDeviceItem[] = [
+  {
+    id: "00000000-0000-4000-8000-000000000011",
+    kind: "web",
+    label: "Chrome on Windows",
+    createdAt: new Date("2025-06-10").toISOString(),
+    lastUsedAt: new Date().toISOString(),
+    expiresAt: new Date(Date.now() + 20 * 86_400_000).toISOString(),
+    current: true,
+  },
+];
+
 /** Settings page with mock data (dev styleguide only; saving needs a real session). */
 export function SettingsPreview() {
   const [section, setSection] = useState<SettingsSection>("profile");
@@ -81,7 +106,12 @@ export function SettingsPreview() {
       ) : section === "preferences" ? (
         <PreferencesSettings />
       ) : section === "account" ? (
-        <AccountSettings settings={MOCK} universityDomains={["istanbularel.edu.tr", "arel.edu.tr"]} />
+        <AccountSettings
+          settings={MOCK}
+          universityDomains={["istanbularel.edu.tr", "arel.edu.tr"]}
+          twoFactor={MOCK_TWO_FACTOR}
+          trustedDevices={MOCK_TRUSTED_DEVICES}
+        />
       ) : (
         <PrivacySettings
           whoCanMessage="EVERYONE"

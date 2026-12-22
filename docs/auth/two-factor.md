@@ -59,6 +59,11 @@ They can also be forgotten one by one in Settings → Devices.
 
 ## Settings
 
+Settings → Account → Two-factor authentication (#349). Adding a method,
+the first one included, needs the password, so an unlocked computer isn't
+enough to add someone else's authenticator and lock the owner out. The QR
+code is drawn on our server; the secret goes to no other service.
+
 Turning 2FA off, removing a method and making new recovery codes need the
 password **and** a current code (a recovery code works too). The last method
 can't be removed; turn 2FA off instead.
@@ -72,7 +77,8 @@ so the newest email always holds the working link.
 `isGlobalModerator()` and the global checks in `moderation/permissions.ts`
 and `reports.ts` need a confirmed authenticator app. Without one every tool
 refuses, and `GET /me/two-factor` reports `required: true` so the clients
-show the set-up prompt. Email codes alone don't count. The role itself
+show the set-up prompt; on the web, every page under `/moderation` shows it
+(`lib/moderation/page-access.ts`). Email codes alone don't count. The role itself
 (badge, who can message) doesn't depend on it.
 
 ## Lost every method

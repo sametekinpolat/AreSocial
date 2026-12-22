@@ -3,15 +3,20 @@ import { prisma } from "@/lib/prisma";
 import { createCommunity } from "@/lib/services/communities";
 import { createPost } from "@/lib/services/posts";
 import { setFallbackOrigin, SYSTEM_ORIGIN } from "@/lib/origin";
-import { encryptSecret, hashToken } from "@/lib/two-factor/crypto";
+import { codeHash, encryptSecret, hashToken } from "@/lib/two-factor/crypto";
 import {
   ADMIN_TOTP_SECRET,
   ADMIN_TRUSTED_DEVICE_TOKEN,
   COMMUNITY,
   E2E_PASSWORD,
+  MODERATOR_WITHOUT_2FA,
   PHOTO_POST,
   PROVISIONED,
   RENAME_REQUIRED,
+  TWO_FACTOR_EMAIL,
+  TWO_FACTOR_NEW,
+  TWO_FACTOR_RECOVERY,
+  TWO_FACTOR_RECOVERY_CODES,
   USERS,
   WELCOME_POST,
 } from "./data";
@@ -65,6 +70,34 @@ async function main() {
   await prisma.user.create({
     data: { ...RENAME_REQUIRED, passwordHash, emailVerified: new Date(), mustChooseUsername: true },
   });
+
+  // Two-factor authentication (#349).
+  const account = { passwordHash, emailVerified: new Date() };
+  await prisma.user.create({ data: { ...TWO_FACTOR_NEW, ...account } });
+  await prisma.user.create({
+    data: {
+      ...TWO_FACTOR_EMAIL,
+      ...account,
+      twoFactorEnabledAt: new Date(),
+      twoFactorMethods: { create: { type: "EMAIL", confirmedAt: new Date() } },
+    },
+  });
+  const recovery = await prisma.user.create({
+    data: {
+      ...TWO_FACTOR_RECOVERY,
+      ...account,
+      twoFactorEnabledAt: new Date(),
+      twoFactorMethods: { create: { type: "TOTP", secretEncrypted: encryptSecret(ADMIN_TOTP_SECRET), confirmedAt: new Date() } },
+    },
+  });
+  await prisma.recoveryCode.createMany({
+    data: TWO_FACTOR_RECOVERY_CODES.map((code) => ({
+      userId: recovery.id,
+      codeHash: codeHash(recovery.id, "recovery", code.replace("-", "")),
+    })),
+  });
+  const moderator = await prisma.user.create({ data: { ...MODERATOR_WITHOUT_2FA, ...account } });
+  await prisma.globalModerator.create({ data: { userId: moderator.id, permissions: {} } });
 
   const created = await createCommunity(users.owner.id, { ...COMMUNITY, isNsfw: false });
   if (!created.ok) throw new Error(created.error);

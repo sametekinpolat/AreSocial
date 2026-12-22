@@ -30,7 +30,10 @@ import {
   endSessionAction,
 } from "@/actions/settings";
 import { addPasswordAction, connectProviderAction, disconnectProviderAction } from "@/actions/sign-in-methods";
+import { TrustedDevices } from "@/components/settings/trusted-devices";
+import { TwoFactorCard } from "@/components/settings/two-factor-card";
 import type { AccountSettings as AccountSettingsData } from "@/lib/services/settings";
+import type { TrustedDeviceItem, TwoFactorStatus } from "@aresocial/shared/api";
 import { AUTH_LIMITS } from "@aresocial/shared/validations/auth";
 import { universityEmailMessage } from "@aresocial/shared/university";
 import { sessionOrigin, type DeviceSession } from "@aresocial/shared/sessions";
@@ -66,11 +69,16 @@ export function AccountSettings({
   settings,
   connect = {},
   universityDomains,
+  twoFactor,
+  trustedDevices,
 }: {
   settings: Props;
   connect?: ConnectOutcome;
   /** The allowed university domains (#274), from the server's config. */
   universityDomains: string[];
+  twoFactor: TwoFactorStatus;
+  /** Devices that skip the two-factor code (#349). */
+  trustedDevices: TrustedDeviceItem[];
 }) {
   const universityProven = settings.universityEmail !== null && settings.universityEmailVerifiedAt !== null;
   return (
@@ -91,13 +99,14 @@ export function AccountSettings({
         domains={universityDomains}
       />
       <PasswordCard settings={settings} />
+      <TwoFactorCard status={twoFactor} hasPassword={settings.hasPassword} />
       <LinkedAccountsCard
         hasPassword={settings.hasPassword}
         providers={settings.linkedProviders}
         available={settings.availableProviders}
         outcome={connect}
       />
-      <DevicesCard devices={settings.devices} />
+      <DevicesCard devices={settings.devices} trusted={trustedDevices} />
     </>
   );
 }
@@ -667,7 +676,7 @@ function AddPasswordCard({ settings }: { settings: Props }) {
  * signed out, so this is where an unknown one gets ended; the new sign-in
  * email links here.
  */
-function DevicesCard({ devices }: { devices: DeviceSession[] }) {
+function DevicesCard({ devices, trusted }: { devices: DeviceSession[]; trusted: TrustedDeviceItem[] }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [busy, setBusy] = useState<string | null>(null);
@@ -748,6 +757,7 @@ function DevicesCard({ devices }: { devices: DeviceSession[] }) {
           })}
         </ul>
       )}
+      <TrustedDevices devices={trusted} />
     </SectionCard>
   );
 }
