@@ -32,6 +32,7 @@ import { useAutoHeight } from "@/hooks/use-auto-height";
 import { useBlock } from "@/hooks/use-block";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { compareMessages, leavesHole, mergeMessages } from "@aresocial/shared/message-merge";
+import { callAction } from "@/lib/call-action";
 import {
   claimOutbox,
   EMPTY_OUTBOX,
@@ -233,13 +234,9 @@ export function ConversationView({
   }, [created, router]);
 
   async function deliver(body: string) {
-    try {
-      const result = id ? await replyAction(id, body) : await sendMessageAction(other.id, body);
-      if (result.ok) return result.data;
-      toast.error(result.error);
-    } catch {
-      toast.error("Couldn't send the message. Check your connection and try again.");
-    }
+    const result = await callAction(() => (id ? replyAction(id, body) : sendMessageAction(other.id, body)));
+    if (result.ok) return result.data;
+    toast.error(result.error);
     return null;
   }
 

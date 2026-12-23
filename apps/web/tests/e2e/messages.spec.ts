@@ -2,6 +2,7 @@ import { expect, test } from "./fixtures";
 import { storageStatePath, USERS } from "./data";
 import { idOf, query } from "./db";
 import type { Browser, BrowserContext, Page } from "@playwright/test";
+import { NETWORK_MESSAGE } from "@aresocial/shared/request-errors";
 
 /** The open conversation's messages; the inbox preview repeats their text. */
 const thread = (page: Page) => page.getByRole("list", { name: "Messages" });
@@ -146,7 +147,7 @@ test.describe("direct messages", () => {
     await expect(member).toHaveURL(/\/messages\/[0-9a-f-]{36}$/);
     const retry = thread(member).getByRole("button", { name: "Not sent. Retry" });
     await expect(retry).toBeVisible();
-    await expect(member.getByText("Couldn't send the message. Check your connection and try again.", { exact: true })).toBeVisible();
+    await expect(member.getByText(NETWORK_MESSAGE, { exact: true })).toBeVisible();
     const chat = member.url();
     await member.getByRole("link", { name: /^Messages/ }).first().click();
     await expect(member).toHaveURL(/\/messages$/);
