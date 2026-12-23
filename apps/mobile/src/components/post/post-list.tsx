@@ -46,6 +46,9 @@ export function PostList({
   const [pullRefreshing, setPullRefreshing] = useState(false);
   const all = useMemo(() => flattenPages(query.data), [query.data]);
   const posts = useMemo(() => (hide ? all.filter((post) => !hide(post)) : all), [all, hide]);
+  // FlashList reuses a card for another post, so state kept inside a card must
+  // be reset or tied to the post's id (#361): a `key`, `useRecyclingState`, or
+  // a `mutationKey` for a request.
   const renderItem = useCallback(({ item }: { item: FeedPostData }) => <PostCard post={item} context={context} />, [context]);
   const onRefresh = useCallback(async () => {
     setPullRefreshing(true);

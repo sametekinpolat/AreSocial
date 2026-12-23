@@ -1,5 +1,5 @@
 import { AccessibilityInfo } from "react-native";
-import { useMutation, useQueryClient, type InfiniteData, type QueryClient } from "@tanstack/react-query";
+import { useIsMutating, useMutation, useQueryClient, type InfiniteData, type QueryClient } from "@tanstack/react-query";
 import { router } from "expo-router";
 import type { CommunityResponse, Page, RsvpResponse } from "@aresocial/shared/api";
 import type { FeedPostData } from "@aresocial/shared/posts";
@@ -39,12 +39,15 @@ export function setCachedRsvp(queryClient: QueryClient, eventId: string, state: 
   );
 }
 
+/** RSVP or cancel. The key ties it to its event, like `useVotePost` (#361). */
 export function useRsvp(event: { id: string; isParticipating: boolean; participantCount: number }) {
   const queryClient = useQueryClient();
   const { status } = useSession();
   const toast = useToast();
 
+  const mutationKey = ["rsvp", event.id];
   const mutation = useMutation({
+    mutationKey,
     mutationFn: ({ next }: { next: RsvpState; previous: RsvpState }) => api.events.rsvp(event.id, next.going),
     onMutate: ({ next }) => setCachedRsvp(queryClient, event.id, next),
     onSuccess: (state: RsvpResponse) => {
@@ -59,12 +62,14 @@ export function useRsvp(event: { id: string; isParticipating: boolean; participa
     },
   });
 
+  const isPending = useIsMutating({ mutationKey }) > 0;
+
   function toggle() {
     if (status !== "signed-in") {
       router.push("/login");
       return;
     }
-    if (mutation.isPending) return;
+    if (isPending) return;
     const previous = { going: event.isParticipating, participantCount: event.participantCount };
     const next = {
       going: !previous.going,
@@ -73,7 +78,7 @@ export function useRsvp(event: { id: string; isParticipating: boolean; participa
     mutation.mutate({ next, previous });
   }
 
-  return { toggle, isPending: mutation.isPending };
+  return { toggle, isPending };
 }
 
 /** Schedules an event; refreshes the community page and its post lists so the pinned announcement shows. */

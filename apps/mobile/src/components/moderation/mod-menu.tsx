@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRecyclingState } from "@shopify/flash-list";
 import { useQuery } from "@tanstack/react-query";
 import { Alert } from "react-native";
 import { Ban, Eye, EyeOff, ImageOff, MicOff, Pin, PinOff, ShieldX } from "lucide-react-native";
@@ -47,8 +47,9 @@ export function useModMenu({
     queryFn: () => api.communities.get(community),
     enabled: signedIn && menuOpen && !!community,
   });
-  const [removing, setRemoving] = useState(false);
-  const [restricting, setRestricting] = useState<"MUTE" | "BAN" | null>(null);
+  // These close if a list reuses the card, so they never act on another post (#361).
+  const [removing, setRemoving] = useRecyclingState(false, [id]);
+  const [restricting, setRestricting] = useRecyclingState<"MUTE" | "BAN" | null>(null, [id]);
   const remove = useRemoveContent(community);
   const pin = useSetPinned(community);
   const restrict = useRestrict(community);
