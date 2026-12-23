@@ -1,3 +1,5 @@
+import "@/lib/nativewind";
+import { useState } from "react";
 import { View } from "react-native";
 import { Image } from "expo-image";
 import { colorFromString, readableForeground } from "@aresocial/shared/design";
@@ -16,6 +18,7 @@ const SIZES = {
 
 /**
  * A photo, or initials on a stable colour (the same colour as on the web).
+ * A photo that can't be loaded falls back to the initials.
  * People are round; communities are squircles in their own colour.
  */
 export function Avatar({
@@ -34,12 +37,17 @@ export function Avatar({
   color?: string;
   className?: string;
 }) {
+  // The address that failed, not a flag: a new photo is tried again.
+  const [failedUri, setFailedUri] = useState<string | null>(null);
   const s = SIZES[size];
   const radius = shape === "circle" ? "rounded-chip" : s.squircle;
-  if (uri) {
+  if (uri && uri !== failedUri) {
     return (
       <Image
         source={{ uri: mediaUrl(uri) }}
+        // Lists reuse rows: never show the previous person's photo while this one loads.
+        recyclingKey={uri}
+        onError={() => setFailedUri(uri)}
         accessibilityLabel={name}
         contentFit="cover"
         className={cx("bg-surface-2", s.box, radius, className)}
