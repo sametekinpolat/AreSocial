@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react-nativ
 import type { QueryClient } from "@tanstack/react-query";
 import type { CommunityResponse, ModerationPanelResponse } from "@aresocial/shared/api";
 import { ApiRequestError } from "@aresocial/shared/client";
+import { resolveBlockedReason } from "@aresocial/shared/reports/permissions";
 import ModerationScreen from "@/app/(app)/moderation/[name]";
 import { PostOptions } from "@/components/post/post-options";
 import { api } from "@/lib/api";
@@ -170,6 +171,30 @@ describe("mod tools screen", () => {
     expect(screen.getByRole("radio", { name: /No action/ })).toBeOnTheScreen();
     expect(screen.queryByRole("radio", { name: /Ban/ })).toBeNull();
     expect(screen.queryByRole("tab", { name: "Bans & mutes" })).toBeNull();
+  });
+
+  describe("without 'manage posts' (#407)", () => {
+    const permissions = { ...ALL, isCommunityOwner: false, canGovernCommunity: false, canManagePosts: false };
+    const [commentReport] = makePanel().reports;
+
+    it.each([
+      ["comment", commentReport],
+      ["post", { ...commentReport, comment: null, post: { id: "p1", title: "Exam tips" } }],
+    ])("can't resolve a %s report, says why and can still dismiss", async (kind, report) => {
+      mod.panel.mockResolvedValue(makePanel({ permissions, reports: [report] }));
+      await wrap(<ModerationScreen />);
+      expect(await screen.findByRole("button", { name: "Resolve" })).toBeDisabled();
+      expect(screen.getByText(resolveBlockedReason(kind as "post" | "comment", false)!)).toBeOnTheScreen();
+      await fireEvent.press(button("Dismiss"));
+      await waitFor(() => expect(mod.dismissReport).toHaveBeenCalledWith("cs_students", "r1"));
+    });
+
+    it("can resolve a report about a person", async () => {
+      mod.panel.mockResolvedValue(makePanel({ permissions, reports: [{ ...commentReport, comment: null }] }));
+      await wrap(<ModerationScreen />);
+      expect(await screen.findByRole("button", { name: "Resolve" })).toBeEnabled();
+      expect(screen.queryByText(/don't have permission/)).toBeNull();
+    });
   });
 
   it("removes and pins posts from the Posts tab", async () => {

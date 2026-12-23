@@ -3,6 +3,7 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { joinCommunityAction, leaveCommunityAction } from "@/actions/communities";
+import { callAction } from "@/lib/call-action";
 import { toast } from "@/components/ui/toast";
 
 /** Optimistic join / leave for one community. */
@@ -17,15 +18,15 @@ export function useMembership(community: { id: string; name: string }, initial: 
     setIsMember(joining);
     setError(null);
     startTransition(async () => {
-      const result = joining
-        ? await joinCommunityAction(community.id, community.name)
-        : await leaveCommunityAction(community.id, community.name);
+      const result = await callAction(() =>
+        joining ? joinCommunityAction(community.id, community.name) : leaveCommunityAction(community.id, community.name)
+      );
       if (result.error) {
         setIsMember(!joining);
         setError(result.error);
         toast.error(result.error);
         // The page was out of date, e.g. closed or banned since it loaded (#401).
-        router.refresh();
+        if (!("requestFailed" in result)) router.refresh();
       } else {
         toast.success(joining ? `Joined c/${community.name}` : `Left c/${community.name}`);
       }

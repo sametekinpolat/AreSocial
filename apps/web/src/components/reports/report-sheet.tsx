@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { InlineAlert } from "@/components/ui/inline-alert";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { RetryAlert } from "@/components/ui/retry-alert";
 import { SkeletonText } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { ToggleChip } from "@/components/ui/toggle-chip";
@@ -21,6 +22,7 @@ import {
 } from "@aresocial/shared/reports/categories";
 import type { ReportOptions, ReportTarget } from "@/lib/services/reports";
 import { REPORT_LIMITS } from "@aresocial/shared/validations/report";
+import { callAction } from "@/lib/call-action";
 import { cn } from "@/lib/utils";
 
 const TITLE = { post: "Report post", comment: "Report comment", user: "Report user", message: "Report message" } as const;
@@ -66,13 +68,14 @@ export function ReportSheet({
 function ReportForm({ target, onDone }: { target: ReportTarget; onDone: () => void }) {
   const [options, setOptions] = useState<ReportOptions | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [choice, setChoice] = useState<Choice | null>(null);
 
   // The target is fixed while the sheet is open.
   const targetKey = JSON.stringify(target);
   useEffect(() => {
     let cancelled = false;
-    getReportOptionsAction(JSON.parse(targetKey) as ReportTarget).then((result) => {
+    callAction(() => getReportOptionsAction(JSON.parse(targetKey) as ReportTarget)).then((result) => {
       if (cancelled) return;
       if ("error" in result) setLoadError(result.error);
       else setOptions(result);
@@ -80,12 +83,19 @@ function ReportForm({ target, onDone }: { target: ReportTarget; onDone: () => vo
     return () => {
       cancelled = true;
     };
-  }, [targetKey]);
+  }, [targetKey, attempt]);
 
   if (loadError) {
     return (
       <div className="px-4 pb-6">
-        <InlineAlert tone="danger">{loadError}</InlineAlert>
+        <RetryAlert
+          onRetry={() => {
+            setLoadError(null);
+            setAttempt((n) => n + 1);
+          }}
+        >
+          {loadError}
+        </RetryAlert>
       </div>
     );
   }
@@ -194,12 +204,14 @@ function DetailsStep({
     if (!canSubmit) return;
     setError(null);
     startTransition(async () => {
-      const result = await reportAction(target, {
-        category: choice,
-        ruleId: isRule ? ruleId : null,
-        detail: isRule ? null : detail,
-        note: note.trim() || null,
-      });
+      const result = await callAction(() =>
+        reportAction(target, {
+          category: choice,
+          ruleId: isRule ? ruleId : null,
+          detail: isRule ? null : detail,
+          note: note.trim() || null,
+        })
+      );
       if ("error" in result) {
         setError(result.error);
         return;

@@ -10,5 +10,10 @@ import { setRsvp } from "@/lib/services/events";
  */
 export const PUT = withApi(
   { auth: "required", limit: "rsvp", params: EventParamsSchema, body: RsvpBodySchema },
-  async ({ viewerId, params, body }): Promise<ApiResult<RsvpResponse>> => setRsvp(viewerId, params.id, body.going)
+  async ({ viewerId, params, body }): Promise<ApiResult<RsvpResponse>> => {
+    const result = await setRsvp(viewerId, params.id, body.going);
+    if (!result.ok) return result;
+    const { going, participantCount } = result.data;
+    return { ...result, data: { going, participantCount } };
+  }
 );

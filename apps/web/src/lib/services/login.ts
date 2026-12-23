@@ -35,8 +35,20 @@ export type PasswordLoginResult =
   | { ok: true; account: LoginAccount }
   | { ok: false; reason: "INVALID" | "RATE_LIMITED" };
 
+/**
+ * The hash of a random value nobody ever sees, so no password matches it.
+ * A real bcrypt hash, because a marker would be refused faster than a wrong
+ * password and so say something about the account.
+ */
+export const unmatchablePasswordHash = () => bcrypt.hash(randomBytes(32).toString("hex"), BCRYPT_ROUNDS);
+
 /** Compared against when no account matches. Started at import so the first such login isn't slower. */
-const throwawayHash = bcrypt.hash(randomBytes(16).toString("hex"), BCRYPT_ROUNDS);
+const throwawayHash = unmatchablePasswordHash();
+
+const accountLimitKey = (userId: string) => `user:${userId}`;
+
+/** Forgets an account's failed sign-ins, once a new password makes them irrelevant (#396). */
+export const clearFailedLogins = (userId: string) => clearRateLimit(loginAccountRateLimit, accountLimitKey(userId));
 
 export async function verifyPasswordLogin(identifier: string, password: string): Promise<PasswordLoginResult> {
   // citext: email and username match in any case.
@@ -55,7 +67,7 @@ export async function verifyPasswordLogin(identifier: string, password: string):
     },
   });
 
-  const limitKey = found ? `user:${found.id}` : `unknown:${identifier.toLowerCase()}`;
+  const limitKey = found ? accountLimitKey(found.id) : `unknown:${identifier.toLowerCase()}`;
   if (await isRateLimited(loginAccountRateLimit, limitKey)) return { ok: false, reason: "RATE_LIMITED" };
 
   // Always one bcrypt comparison, account or not (accounts without a password included).

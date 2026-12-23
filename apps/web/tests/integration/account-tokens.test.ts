@@ -80,7 +80,7 @@ describe("securing an account", () => {
     const theirs = await pendingLinks(other, badgeId);
     const before = await prisma.user.findUniqueOrThrow({ where: { id: user.id } });
 
-    expectOk(await secure(user, mine.reset));
+    expect(await secure(user, mine.reset)).toMatchObject({ ok: true });
 
     expect(await getAccountSettings(user.id)).toMatchObject({ pendingEmail: null, pendingUniversityEmail: null });
     expect((await getStaffVerificationState(user.id)).pending).toBeNull();
