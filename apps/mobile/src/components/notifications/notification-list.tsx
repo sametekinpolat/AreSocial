@@ -134,7 +134,8 @@ export function NotificationList() {
       </View>
     );
   }
-  if (notifications.isError) {
+  // A failed refresh keeps the list that is already here (#374).
+  if (notifications.isError && !notifications.data?.items.length) {
     return (
       <EmptyState
         icon={CloudOff}
