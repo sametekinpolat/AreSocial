@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useRouter, usePathname } from "next/navigation";
 import { useSession } from "next-auth/react";
 import {
+  Ban,
   CalendarDays,
   Check,
   ChevronDown,
@@ -23,6 +24,7 @@ import {
   Users,
   Lock,
 } from "lucide-react";
+import { BANNED_MESSAGE } from "@aresocial/shared/restrictions";
 import { Button } from "@/components/ui/button";
 import { Avatar } from "@/components/ui/avatar";
 import { Chip } from "@/components/ui/chip";
@@ -115,6 +117,8 @@ type CommunityPageClientProps = {
   moderators: Moderator[];
   events: CommunityEvent[];
   isMember: boolean;
+  /** Banned here (#401): shown where Join would be. */
+  isBanned: boolean;
   canManageSettings: boolean;
   canManagePosts: boolean;
   hasModerationAccess: boolean;
@@ -134,6 +138,7 @@ const TIME = new Intl.DateTimeFormat("en", { hour: "numeric", minute: "2-digit" 
 function MembershipActions({
   community,
   memberState,
+  isBanned,
   isPending,
   isOwner,
   canManageSettings,
@@ -144,6 +149,7 @@ function MembershipActions({
 }: {
   community: CommunityInfo;
   memberState: boolean;
+  isBanned: boolean;
   isPending: boolean;
   isOwner: boolean;
   canManageSettings: boolean;
@@ -186,6 +192,12 @@ function MembershipActions({
     membership = (
       <Chip size="md" className="h-11 px-4">
         <Lock /> Closed
+      </Chip>
+    );
+  } else if (isBanned) {
+    membership = (
+      <Chip tone="danger" size="md" className="h-11 px-4">
+        <Ban /> Banned
       </Chip>
     );
   } else {
@@ -568,6 +580,7 @@ export function CommunityPageClient({
   moderators,
   events,
   isMember,
+  isBanned,
   canManageSettings,
   canManagePosts,
   hasModerationAccess,
@@ -601,7 +614,7 @@ export function CommunityPageClient({
       return;
     }
     if (!memberState) {
-      // Can't post before joining — point at the Join box.
+      // Can't post before joining — point at the Join box, or the ban notice in its place.
       setTimeout(() => joinCalloutRef.current?.scrollIntoView({ behavior: "smooth", block: "center" }), 50);
       setHighlightJoin(true);
       setTimeout(() => setHighlightJoin(false), 1600);
@@ -616,6 +629,7 @@ export function CommunityPageClient({
   const membershipProps = {
     community,
     memberState,
+    isBanned,
     isPending,
     isOwner,
     canManageSettings,
@@ -720,6 +734,18 @@ export function CommunityPageClient({
                 communityName={community.name}
                 flairs={{ flairs: community.flairs, required: community.flairRequired }}
               />
+            ) : isBanned ? (
+              <div
+                ref={joinCalloutRef}
+                role="status"
+                className={cn(
+                  "flex items-start gap-2 rounded-card border border-line bg-surface-2 p-4 text-sm font-medium text-fg-muted transition-shadow duration-300",
+                  highlightJoin && "ring-4 ring-tint"
+                )}
+              >
+                <Ban className="mt-0.5 size-4 shrink-0" />
+                {BANNED_MESSAGE}
+              </div>
             ) : (
               <div
                 ref={joinCalloutRef}

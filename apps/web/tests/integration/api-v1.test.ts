@@ -336,7 +336,7 @@ describe("GET /api/v1/communities/{name}", () => {
     expect(body.community).toMatchObject({ id: community.id, name: community.name, memberCount: 1 });
     expect(body.moderators).toEqual([{ userId: owner.id, handle: owner.username, username: owner.username, image: null, badge: null }]);
     expect(body.events).toMatchObject([{ title: "Study night", participantCount: 0, isParticipating: false }]);
-    expect(body.viewer).toEqual({ isMember: false, canManageSettings: false, canManagePosts: false, canRestrictUsers: false, hasModerationAccess: false, isGlobalModerator: false });
+    expect(body.viewer).toEqual({ isMember: false, isBanned: false, canManageSettings: false, canManagePosts: false, canRestrictUsers: false, hasModerationAccess: false, isGlobalModerator: false });
     expect(text).not.toContain(owner.email!);
   });
 
@@ -349,9 +349,9 @@ describe("GET /api/v1/communities/{name}", () => {
     await makeModerator(mod, community, { canManagePosts: true });
 
     const asMember = await json<CommunityResponse>(await getOne(community.name, { token: await tokenFor(member) }), 200);
-    expect(asMember.viewer).toEqual({ isMember: true, canManageSettings: false, canManagePosts: false, canRestrictUsers: false, hasModerationAccess: false, isGlobalModerator: false });
+    expect(asMember.viewer).toEqual({ isMember: true, isBanned: false, canManageSettings: false, canManagePosts: false, canRestrictUsers: false, hasModerationAccess: false, isGlobalModerator: false });
     const asMod = await json<CommunityResponse>(await getOne(community.name, { token: await tokenFor(mod) }), 200);
-    expect(asMod.viewer).toEqual({ isMember: true, canManageSettings: false, canManagePosts: true, canRestrictUsers: false, hasModerationAccess: true, isGlobalModerator: false });
+    expect(asMod.viewer).toEqual({ isMember: true, isBanned: false, canManageSettings: false, canManagePosts: true, canRestrictUsers: false, hasModerationAccess: true, isGlobalModerator: false });
   });
 
   it("answers 404 for unknown or impossible names", async () => {

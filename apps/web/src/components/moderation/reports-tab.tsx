@@ -8,6 +8,7 @@ import {
   resolveReportWithActionAction,
   type ReportUserAction,
 } from "@/actions/moderation";
+import { RESTRICTION_EFFECTS } from "@aresocial/shared/restrictions";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { Input } from "@/components/ui/input";
@@ -50,10 +51,10 @@ type ReportsTabProps = {
 
 const USER_ACTIONS: { value: ReportUserAction; label: string; hint: string; danger?: boolean }[] = [
   { value: "none", label: "No action", hint: "Mark as handled" },
-  { value: "mute_1d", label: "Mute 1 day", hint: "Can't post or comment" },
-  { value: "mute_2d", label: "Mute 2 days", hint: "Can't post or comment" },
-  { value: "mute_7d", label: "Mute 7 days", hint: "Can't post or comment" },
-  { value: "ban", label: "Ban", hint: "Permanently removed", danger: true },
+  { value: "mute_1d", label: "Mute 1 day", hint: RESTRICTION_EFFECTS.MUTE },
+  { value: "mute_2d", label: "Mute 2 days", hint: RESTRICTION_EFFECTS.MUTE },
+  { value: "mute_7d", label: "Mute 7 days", hint: RESTRICTION_EFFECTS.MUTE },
+  { value: "ban", label: "Ban", hint: RESTRICTION_EFFECTS.BAN, danger: true },
 ];
 
 const STATUS_LABEL: Record<Status, string> = { PENDING: "Pending", RESOLVED: "Resolved", DISMISSED: "Dismissed" };

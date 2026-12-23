@@ -167,6 +167,8 @@ export type CommunityResponse = {
   /** The viewer's place in the community; all `false` for guests. */
   viewer: {
     isMember: boolean;
+    /** Banned here (#401): show that instead of Join. Missing from servers before it. */
+    isBanned?: boolean;
     canManageSettings: boolean;
     canManagePosts: boolean;
     /** Mute and ban (#270). */

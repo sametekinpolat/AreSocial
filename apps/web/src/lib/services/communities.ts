@@ -187,8 +187,9 @@ export async function getCommunityOverview(name: string, viewerId: string | null
   });
   if (!community) return null;
 
-  const [member, modCtx, moderators] = await Promise.all([
+  const [member, banned, modCtx, moderators] = await Promise.all([
     viewerId ? isMember(viewerId, community.id) : Promise.resolve(false),
+    viewerId ? isBannedFrom(viewerId, community.id) : Promise.resolve(false),
     viewerId ? getModerationContext(viewerId, community.id) : Promise.resolve(null),
     prisma.communityModerator.findMany({
       // Moderators waiting for deletion (#144) aren't listed.
@@ -226,6 +227,7 @@ export async function getCommunityOverview(name: string, viewerId: string | null
     })),
     viewer: {
       isMember: member,
+      isBanned: banned,
       canManageSettings: modCtx?.canManageSettings ?? false,
       canManagePosts: modCtx?.canManagePosts ?? false,
       canRestrictUsers: modCtx?.canRestrictUsers ?? false,
@@ -235,7 +237,7 @@ export async function getCommunityOverview(name: string, viewerId: string | null
   };
 }
 
-/** Sidebar details shown next to a post, plus whether the viewer has joined. */
+/** Sidebar details shown next to a post, plus whether the viewer has joined or is banned. */
 export async function getCommunitySummary(name: string, viewerId: string | null) {
   const community = await prisma.community.findUnique({
     where: { name },
@@ -264,6 +266,7 @@ export async function getCommunitySummary(name: string, viewerId: string | null)
       rules: community.rules,
     },
     viewerIsMember: community.members.length > 0,
+    viewerIsBanned: viewerId ? await isBannedFrom(viewerId, community.id) : false,
     // The owner can't leave (see leaveCommunity), so they get no Leave button.
     viewerIsOwner: !!viewerId && community.ownerId === viewerId,
   };

@@ -175,6 +175,32 @@ describe("the community page", () => {
     expect(screen.queryByRole("button", { name: "Joined" })).toBeNull();
   });
 
+  it("tells a banned person so instead of offering Join (#401)", async () => {
+    mocked.communities.get.mockResolvedValue(community({ viewer: { isBanned: true } }));
+    await wrap(<CommunityScreen />);
+
+    expect(await screen.findByText("You are banned from this community.")).toBeOnTheScreen();
+    expect(screen.getByText("Banned")).toBeOnTheScreen();
+    expect(screen.queryByRole("button", { name: /Join/ })).toBeNull();
+    expect(screen.queryByText(/to start posting/)).toBeNull();
+  });
+
+  it("offers Join when the server doesn't say whether you're banned (#401)", async () => {
+    mocked.communities.get.mockResolvedValue(community());
+    await wrap(<CommunityScreen />);
+    expect(await screen.findByRole("button", { name: "Join c/cs_students" })).toBeOnTheScreen();
+    expect(screen.queryByText("Banned")).toBeNull();
+  });
+
+  it("shows the ban after a refused Join, when it came after the screen loaded (#401)", async () => {
+    mocked.communities.get.mockResolvedValueOnce(community()).mockResolvedValue(community({ viewer: { isBanned: true } }));
+    mocked.communities.setMembership.mockRejectedValue(new ApiRequestError("FORBIDDEN", "You are banned from this community.", 403));
+    await wrap(<CommunityScreen />);
+    await fireEvent.press(await screen.findByRole("button", { name: "Join c/cs_students" }));
+    expect(await screen.findByText("Banned")).toBeOnTheScreen();
+    expect(screen.queryByRole("button", { name: /Join/ })).toBeNull();
+  });
+
   it("shows a closed community as read-only: no Join, composer, RSVP, scheduling or invites (#196)", async () => {
     const start = new Date(Date.now() + 86_400_000).toISOString();
     const closed = community({
