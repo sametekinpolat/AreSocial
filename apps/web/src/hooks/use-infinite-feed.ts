@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useState, useTransition } from "react";
+import { callAction } from "@/lib/call-action";
 import type { Page } from "@aresocial/shared/api";
 import type { ServiceResult } from "@aresocial/shared/result";
 
@@ -143,7 +144,7 @@ export function useInfiniteFeed<T extends Item>(
     const cursor = current.nextCursor;
     if (!cursor || isPending) return;
     startTransition(async () => {
-      const result = await load(cursor);
+      const result = await callAction(() => load(cursor));
       if (!result.ok) {
         setError(result.error);
         return;

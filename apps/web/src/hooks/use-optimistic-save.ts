@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import { callAction } from "@/lib/call-action";
 import { toast } from "@/components/ui/toast";
 
 /**
@@ -25,7 +26,7 @@ export function useOptimisticSave({
     const next = !saved;
     setSaved(next);
     startTransition(async () => {
-      const result = await send(next);
+      const result = await callAction(() => send(next));
       if (result?.error) {
         setSaved(!next);
         toast.error(result.error);

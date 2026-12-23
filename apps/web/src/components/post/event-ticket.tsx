@@ -7,10 +7,10 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
 
-/** Toast for an RSVP result; `wasGoing` is the state before the tap. */
-export function announceRsvp(result: { error?: string }, wasGoing: boolean) {
-  if (result.error) toast.error(result.error);
-  else toast.success(wasGoing ? "You're no longer going" : "You're going! 🎉");
+/** Toast for an RSVP's answer: what was saved, not what the button showed. */
+export function announceRsvp(result: { error: string } | { going: boolean }) {
+  if ("error" in result) toast.error(result.error);
+  else toast.success(result.going ? "You're going! 🎉" : "You're no longer going");
 }
 
 const noopSubscribe = () => () => {};

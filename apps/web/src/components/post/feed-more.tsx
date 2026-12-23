@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import { Button } from "@/components/ui/button";
-import { InlineAlert } from "@/components/ui/inline-alert";
+import { RetryAlert } from "@/components/ui/retry-alert";
 import { FeedSkeleton } from "@/components/loading/skeletons";
 
 /** How far below the screen the next batch starts loading. */
@@ -59,16 +59,7 @@ export function FeedMore({
         {isPending ? "Loading more posts" : added > 0 ? `${added} more ${added === 1 ? "post" : "posts"} loaded` : ""}
       </p>
       {isPending && <FeedSkeleton count={2} />}
-      {error && !isPending && (
-        <InlineAlert tone="danger" className="items-center">
-          <span className="flex flex-wrap items-center justify-between gap-2">
-            {error}
-            <Button variant="ghost" size="sm" onClick={onMore}>
-              Try again
-            </Button>
-          </span>
-        </InlineAlert>
-      )}
+      {error && !isPending && <RetryAlert onRetry={onMore}>{error}</RetryAlert>}
       {auto && (
         <div className="flex justify-center">
           <Button variant="ghost" size="sm" onClick={onMore}>

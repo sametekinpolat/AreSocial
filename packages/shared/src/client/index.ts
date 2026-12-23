@@ -1,3 +1,4 @@
+import { NETWORK_MESSAGE } from "../request-errors";
 import type {
   EmailAddresses,
   ApiError,
@@ -206,7 +207,6 @@ export type AddressChangeInput = { email: string; password: string; code?: strin
 type Auth = "none" | "optional" | "required";
 type RequestOptions = { method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"; body?: unknown; query?: Record<string, string | undefined>; headers?: Record<string, string>; auth?: Auth };
 
-const NETWORK_MESSAGE = "Can't reach AreSocial. Check your connection and try again.";
 /** Base of a community's moderation routes (#270). */
 const modPath = (name: string) => `/communities/${encodeURIComponent(name)}/moderation`;
 

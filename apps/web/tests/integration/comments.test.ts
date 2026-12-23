@@ -6,7 +6,7 @@ import {
   deleteComment,
   editComment,
   getPostComments,
-  toggleSaveComment,
+  setCommentSaved,
   setCommentVote,
 } from "@/lib/services/comments";
 import { COMMENT_LIMITS } from "@aresocial/shared/validations/post";
@@ -183,13 +183,14 @@ describe("setCommentVote (web and API, #201)", () => {
 });
 
 describe("saving, reporting and blocking", () => {
-  it("toggles saved state", async () => {
+  it("sets the saved state, and the same value twice changes nothing (#370)", async () => {
     const { author, commenter, post } = await setup();
     const comment = await makeComment(commenter, post);
 
-    expect(expectOk(await toggleSaveComment(author.id, comment.id))).toEqual({ saved: true });
-    expect(expectOk(await getPostComments(post.id, author.id)).items[0].isSaved).toBe(true);
-    expect(expectOk(await toggleSaveComment(author.id, comment.id))).toEqual({ saved: false });
+    for (const saved of [true, true, false, false]) {
+      expect(expectOk(await setCommentSaved(author.id, comment.id, saved))).toEqual({ saved });
+      expect(expectOk(await getPostComments(post.id, author.id)).items[0].isSaved).toBe(saved);
+    }
   });
 
   it("files a report against the comment's author in its community", async () => {
