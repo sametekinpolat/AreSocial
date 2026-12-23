@@ -37,6 +37,7 @@ describe("sendNewSignInEmail", () => {
     expect(mail.html).toContain("/settings/account#devices");
     expect(mail.html).toContain("/security/not-me?token=TOKEN123");
     expect(mail.html).toContain("14 days");
+    expect(mail.html).toContain("turns off your current password");
   });
 
   it("names a browser sign-in", async () => {
