@@ -12,7 +12,7 @@ import { COMMUNITY_DIRECTORY_SORTS, type CommunityDirectorySort } from "@aresoci
 import { decodeCursor, encodeCursor, type Cursor } from "@/lib/pagination";
 import { fail, guard, invalid, isUniqueViolation, ok, type ServiceResult } from "@/lib/services/result";
 import { isBlockedBetween } from "@/lib/services/blocks";
-import { closedFail, isBannedFrom, isClosed, joinProblem } from "@/lib/services/community-access";
+import { banProblem, closedFail, isBannedFrom, isClosed, joinProblem, lockMembership } from "@/lib/services/community-access";
 import { listedUserWhere } from "@/lib/queries/account-visibility";
 
 // ─── Reads ────────────────────────────────────────────────────────────────────
@@ -328,11 +328,14 @@ export async function createCommunity(
 }
 
 export async function joinCommunity(userId: string, communityId: string): Promise<ServiceResult> {
-  const problem = await joinProblem(userId, communityId);
-  if (problem) return problem;
   try {
-    await prisma.communityMember.create({ data: { userId, communityId } });
-    return ok("You have joined the community.");
+    return await prisma.$transaction(async (tx) => {
+      await lockMembership(tx, userId, communityId);
+      const problem = await joinProblem(userId, communityId, tx);
+      if (problem) return problem;
+      await tx.communityMember.create({ data: { userId, communityId } });
+      return ok("You have joined the community.");
+    });
   } catch (error) {
     if (isUniqueViolation(error)) return fail("CONFLICT", "You are already a member of this community.");
     console.error("joinCommunity failed", error);
@@ -376,17 +379,19 @@ export async function setMembership(
   if (!member && community.ownerId === userId) {
     return fail("CONFLICT", "You cannot leave a community you own. Transfer ownership or delete it first.");
   }
-  // Same checks as joining on the web and accepting an invite (#212). Already
-  // a member: answer the current state, so a retry stays safe.
-  if (member && !(await isMember(userId, communityId))) {
-    const problem = await joinProblem(userId, communityId);
-    if (problem) return problem;
-  }
-
   return guard("setMembership", "Something went wrong. Please try again.", async () => {
-    const key = { userId_communityId: { userId, communityId } };
     if (member) {
-      await prisma.communityMember.upsert({ where: key, update: {}, create: { userId, communityId } });
+      const problem = await prisma.$transaction(async (tx) => {
+        await lockMembership(tx, userId, communityId);
+        // Already a member: answer the current state, so a retry stays safe.
+        const key = { userId_communityId: { userId, communityId } };
+        if (await tx.communityMember.findUnique({ where: key, select: { userId: true } })) return null;
+        // Same checks as joining on the web and accepting an invite (#212).
+        const denied = await joinProblem(userId, communityId, tx);
+        if (!denied) await tx.communityMember.create({ data: { userId, communityId } });
+        return denied;
+      });
+      if (problem) return problem;
     } else {
       await prisma.communityMember.deleteMany({ where: { userId, communityId } });
     }
@@ -466,6 +471,8 @@ export async function sendInvite(
     prisma.community.findUnique({ where: { id: communityId }, select: { status: true, isUserProfile: true } }),
   ]);
   if (!community || community.isUserProfile) return fail("NOT_FOUND", "Community not found.");
+  const banned = await banProblem(inviterId, communityId);
+  if (banned) return banned;
   if (!inviterIsMember) return fail("FORBIDDEN", "You must be a member to invite others.");
   if (isClosed(community.status)) return closedFail();
   if (inviteeIsMember) return fail("CONFLICT", "This user is already a member.");
@@ -533,22 +540,23 @@ export async function respondToInvite(
     return fail("CONFLICT", "This invite has already been responded to.");
   }
 
-  // Accepting is joining: same checks (#212), so an invite can't get around a ban or a closed community.
-  if (accept) {
-    const problem = await joinProblem(userId, invite.communityId);
-    if (problem) return problem;
-  }
-
   return guard("respondToInvite", "Something went wrong while responding to the invite.", async () => {
     if (accept) {
-      await prisma.$transaction([
-        prisma.communityInvite.update({ where: { id: inviteId }, data: { status: InviteStatus.ACCEPTED } }),
-        prisma.communityMember.upsert({
-          where: { userId_communityId: { userId, communityId: invite.communityId } },
+      const { communityId } = invite;
+      const problem = await prisma.$transaction(async (tx) => {
+        await lockMembership(tx, userId, communityId);
+        // Accepting is joining: same checks (#212), so an invite can't get around a ban or a closed community.
+        const denied = await joinProblem(userId, communityId, tx);
+        if (denied) return denied;
+        await tx.communityInvite.update({ where: { id: inviteId }, data: { status: InviteStatus.ACCEPTED } });
+        await tx.communityMember.upsert({
+          where: { userId_communityId: { userId, communityId } },
           update: {},
-          create: { userId, communityId: invite.communityId },
-        }),
-      ]);
+          create: { userId, communityId },
+        });
+        return null;
+      });
+      if (problem) return problem;
     } else {
       await prisma.communityInvite.update({ where: { id: inviteId }, data: { status: InviteStatus.REJECTED } });
     }

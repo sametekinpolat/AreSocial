@@ -5,7 +5,7 @@ import { Prisma, PostStatus } from "@/generated/prisma/client";
 import { CreatePostSchema, UpdatePostSchema } from "@aresocial/shared/validations/post";
 import type { PostMediaInput } from "@aresocial/shared/validations/media";
 import { MAX_PINNED_POSTS, activePinWhere, findPostCards, visiblePostWhere } from "@/lib/queries/post-card";
-import { closedFail, isClosed, writeProblem } from "@/lib/services/community-access";
+import { banProblem, closedFail, isClosed, writeProblem } from "@/lib/services/community-access";
 import { bump, setVoteChange, type VoteValue } from "@/lib/services/votes";
 import { noBlockWith } from "@/lib/services/blocks";
 import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
@@ -433,10 +433,13 @@ export async function setPostVote(
 ): Promise<ServiceResult<{ upvotes: number; downvotes: number; myVote: VoteValue | null }>> {
   const post = await prisma.post.findUnique({
     where: { id: postId, ...visiblePostWhere, user: noBlockWith(userId) },
-    select: { userId: true, community: { select: { status: true } } },
+    select: { userId: true, communityId: true, community: { select: { status: true } } },
   });
   if (!post) return fail("NOT_FOUND", "Post not found.");
   if (isClosed(post.community.status)) return closedFail();
+  // A ban stops voting, but not taking a vote back (#401).
+  const denied = value === 0 ? null : await banProblem(userId, post.communityId);
+  if (denied) return denied;
 
   return guard("setPostVote", "Something went wrong.", () =>
     prisma.$transaction(async (tx) => {
