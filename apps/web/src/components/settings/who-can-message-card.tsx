@@ -4,6 +4,7 @@ import { useState, useTransition } from "react";
 import { MessageCircle } from "lucide-react";
 import { WHO_CAN_MESSAGE, WHO_CAN_MESSAGE_LABELS, type WhoCanMessage } from "@aresocial/shared/validations/messages";
 import { setWhoCanMessageAction } from "@/actions/messages";
+import { callAction } from "@/lib/call-action";
 import { SectionCard } from "@/components/ui/section-card";
 import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
@@ -21,7 +22,7 @@ export function WhoCanMessageCard({ value: initial }: { value: WhoCanMessage }) 
     const previous = value;
     setValue(next);
     startTransition(async () => {
-      const result = await setWhoCanMessageAction(next);
+      const result = await callAction(() => setWhoCanMessageAction(next));
       if (!result.ok) {
         setValue(previous);
         toast.error(result.error);

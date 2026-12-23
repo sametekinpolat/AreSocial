@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Page } from "@playwright/test";
 import { NETWORK_MESSAGE, UNEXPECTED_MESSAGE } from "@aresocial/shared/request-errors";
+import { breakRequests, expectSamePage, open, repair } from "./broken-requests";
 import { as, expect, test, toast, visible } from "./fixtures";
 import { USERS } from "./data";
 import { idOf, one, query } from "./db";
@@ -12,32 +13,6 @@ import { idOf, one, query } from "./db";
  */
 
 test.use(as("member"));
-
-const SERVER_ACTIONS = "**/*";
-
-/** Makes every server action fail: without a connection, or with a proxy's error page. */
-async function breakRequests(page: Page, how: "offline" | "bad gateway" = "offline") {
-  await page.route(SERVER_ACTIONS, (route) => {
-    const request = route.request();
-    if (request.method() !== "POST" || !request.headers()["next-action"]) return route.fallback();
-    if (how === "offline") return route.abort("internetdisconnected");
-    return route.fulfill({ status: 502, contentType: "text/html", body: "<h1>Bad gateway</h1>" });
-  });
-}
-const repair = (page: Page) => page.unroute(SERVER_ACTIONS);
-
-/** Marks the loaded document, so a reload or full navigation is noticed. */
-const mark = (page: Page) => page.evaluate(() => void ((window as { samePage?: boolean }).samePage = true));
-async function expectSamePage(page: Page) {
-  expect(await page.evaluate(() => (window as { samePage?: boolean }).samePage)).toBe(true);
-  await expect(page.getByText("We couldn't load this page", { exact: false })).toHaveCount(0);
-}
-
-async function open(page: Page, path: string) {
-  await page.goto(path);
-  await page.waitForLoadState("networkidle");
-  await mark(page);
-}
 
 /** A community of the owner's; the member is in it unless `joined` is false. */
 async function makeClub({ joined = true } = {}) {

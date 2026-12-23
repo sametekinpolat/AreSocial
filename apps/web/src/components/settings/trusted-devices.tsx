@@ -11,6 +11,7 @@ import { RelativeTime } from "@/components/ui/relative-time";
 import { toast } from "@/components/ui/toast";
 import { useConfirm } from "@/hooks/use-confirm";
 import { forgetAllTrustedDevicesAction, forgetTrustedDeviceAction, type TwoFactorResult } from "@/actions/two-factor";
+import { callAction } from "@/lib/call-action";
 
 /** Remembered devices (#349), in the Devices card under the sessions. Nothing when there are none. */
 export function TrustedDevices({ devices }: { devices: TrustedDeviceItem[] }) {
@@ -24,9 +25,10 @@ export function TrustedDevices({ devices }: { devices: TrustedDeviceItem[] }) {
     if (!confirm(key)) return;
     setBusy(key);
     startTransition(async () => {
-      toast.fromResult(await action());
+      const result = await callAction(action);
+      toast.fromResult(result);
       setBusy(null);
-      router.refresh();
+      if (!("requestFailed" in result)) router.refresh();
     });
   }
 

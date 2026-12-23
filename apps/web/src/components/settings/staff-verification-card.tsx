@@ -17,6 +17,7 @@ import {
   changeStaffTitleAction,
   requestStaffVerificationAction,
 } from "@/actions/badges";
+import { callAction } from "@/lib/call-action";
 import type { StaffVerificationState } from "@/lib/services/staff-verification";
 import { BADGE_LIMITS } from "@aresocial/shared/badges";
 
@@ -66,7 +67,7 @@ function VerifyForm({ state, titles }: { state: StaffVerificationState; titles: 
     e.preventDefault();
     if (!badgeId) return setError("Pick your title.");
     startTransition(async () => {
-      const result = await requestStaffVerificationAction({ badgeId, email });
+      const result = await callAction(() => requestStaffVerificationAction({ badgeId, email }));
       if (!result.ok) return setError(result.error);
       setError(null);
       setEmail("");
@@ -77,9 +78,9 @@ function VerifyForm({ state, titles }: { state: StaffVerificationState; titles: 
 
   function cancel() {
     startTransition(async () => {
-      const result = await cancelStaffVerificationAction();
+      const result = await callAction(() => cancelStaffVerificationAction());
       toast.fromResult(result.ok ? { success: result.message } : { error: result.error });
-      router.refresh();
+      if (!("requestFailed" in result)) router.refresh();
     });
   }
 
@@ -142,7 +143,7 @@ function ChangeTitle({ current, titles }: { current: NonNullable<StaffVerificati
   function save() {
     if (!badgeId) return;
     startTransition(async () => {
-      const result = await changeStaffTitleAction(badgeId);
+      const result = await callAction(() => changeStaffTitleAction(badgeId));
       toast.fromResult(result.ok ? { success: result.message } : { error: result.error });
       if (result.ok) router.refresh();
     });

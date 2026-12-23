@@ -14,6 +14,7 @@ import { ToggleChip } from "@/components/ui/toggle-chip";
 import { EventTicket } from "@/components/post/event-ticket";
 import { cn } from "@/lib/utils";
 import { createEventAction } from "@/actions/events";
+import { callAction } from "@/lib/call-action";
 
 type CreateEventFormProps = {
   communityId: string;
@@ -84,7 +85,7 @@ export function CreateEventForm({ communityId, communityName, onSuccess, onCance
 
     setError(null);
     startTransition(async () => {
-      const result = await createEventAction(formData);
+      const result = await callAction(() => createEventAction(formData));
       if (result.error) {
         setError(result.error);
         return;

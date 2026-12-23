@@ -12,6 +12,7 @@ import { usePasswordStrength } from "@/hooks/use-password-strength";
 import { UsernameField, usernameBlocked, useUsernameAvailability } from "@/components/auth/username-field";
 import { UniversityEmailField, emailBlocked, emailFieldState } from "@/components/auth/university-email-field";
 import { registerAction } from "@/actions/auth";
+import { callAction } from "@/lib/call-action";
 import { AUTH_LIMITS } from "@aresocial/shared/validations/auth";
 import { PLATFORM_UPDATE_EMAILS_COPY, SIGN_UP_AGREEMENTS, type AgreementCopy } from "@aresocial/shared/legal";
 import type { UniversityConfig } from "@aresocial/shared/university";
@@ -49,7 +50,8 @@ export function RegisterForm({ config }: { config: UniversityConfig }) {
     const formData = new FormData(e.currentTarget);
 
     startTransition(async () => {
-      const result = await registerAction(formData);
+      const result = await callAction(() => registerAction(formData));
+      if ("requestFailed" in result) return setError(result.error);
       // An account can exist even when the email failed to send; the verify
       // screen lets people resend, so go there whenever we know the address.
       if (result?.email) {

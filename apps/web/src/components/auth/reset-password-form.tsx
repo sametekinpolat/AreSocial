@@ -9,6 +9,7 @@ import { InlineAlert } from "@/components/ui/inline-alert";
 import { PasswordInput, PasswordStrengthMeter } from "@/components/auth/password-input";
 import { usePasswordStrength } from "@/hooks/use-password-strength";
 import { resetPasswordAction } from "@/actions/auth";
+import { callAction } from "@/lib/call-action";
 import { AUTH_LIMITS } from "@aresocial/shared/validations/auth";
 
 /** Sets a new password from an emailed reset link (#36). */
@@ -40,7 +41,7 @@ export function ResetPasswordForm({
     const formData = new FormData(e.currentTarget);
 
     startTransition(async () => {
-      const result = await resetPasswordAction(token, formData);
+      const result = await callAction(() => resetPasswordAction(token, formData));
       if (result.ok) setDone(result.message);
       else setError(result.error);
     });

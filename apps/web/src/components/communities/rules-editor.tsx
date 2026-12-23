@@ -5,6 +5,7 @@ import { useState, useTransition } from "react";
 import { ArrowDown, ArrowUp, ListChecks, Plus, Trash2 } from "lucide-react";
 import { addRuleAction, reorderRulesAction } from "@/actions/communities";
 import { deleteRuleAction } from "@/actions/moderation";
+import { callAction } from "@/lib/call-action";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Field } from "@/components/ui/field";
@@ -56,7 +57,8 @@ export function RulesEditor({
     fd.set("title", newTitle);
     fd.set("description", newDescription);
     startAdd(async () => {
-      const result = await addRuleAction(fd);
+      const result = await callAction(() => addRuleAction(fd));
+      if ("requestFailed" in result) return setMessage({ type: "error", text: result.error });
       if (result.error) {
         setMessage({ type: "error", text: result.error });
         return;
@@ -75,7 +77,7 @@ export function RulesEditor({
     [updated[index], updated[swap]] = [updated[swap], updated[index]];
     setRules(updated);
     startReorder(async () => {
-      const result = await reorderRulesAction(updated.map((r) => r.id), community.id, community.name);
+      const result = await callAction(() => reorderRulesAction(updated.map((r) => r.id), community.id, community.name));
       if (result.error) {
         setRules(previous);
         setMessage({ type: "error", text: result.error });
@@ -87,7 +89,7 @@ export function RulesEditor({
     if (!confirm(ruleId)) return;
     setMessage(null);
     startDelete(async () => {
-      const result = await deleteRuleAction(ruleId, community.id);
+      const result = await callAction(() => deleteRuleAction(ruleId, community.id));
       if (result.error) {
         setMessage({ type: "error", text: result.error });
         return;

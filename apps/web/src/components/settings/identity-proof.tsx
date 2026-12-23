@@ -4,6 +4,7 @@ import { useState, useTransition } from "react";
 import { defaultCodeSource, type CodeSource } from "@aresocial/shared/two-factor";
 import type { TwoFactorMethodName } from "@aresocial/shared/validations/two-factor";
 import { emailTwoFactorCodeAction } from "@/actions/two-factor";
+import { callAction } from "@/lib/call-action";
 import { PasswordInput } from "@/components/auth/password-input";
 import { TwoFactorCodeField } from "@/components/auth/two-factor-code-field";
 import { Field } from "@/components/ui/field";
@@ -63,7 +64,7 @@ export function IdentityProofFields({
   function emailCode() {
     changeSource("email");
     startTransition(async () => {
-      const result = await emailTwoFactorCodeAction();
+      const result = await callAction(() => emailTwoFactorCodeAction());
       setSent("error" in result ? { tone: "danger", text: result.error } : { tone: "info", text: result.success });
     });
   }

@@ -25,6 +25,7 @@ import {
   setBadgeActiveAction,
   updateBadgeAction,
 } from "@/actions/badges";
+import { callAction } from "@/lib/call-action";
 import type { ManagedBadge } from "@/lib/services/badges";
 import {
   BADGE_CATEGORIES,
@@ -95,7 +96,7 @@ function BadgeRow({ badge, onEdit }: { badge: ManagedBadge; onEdit: () => void }
   const [isPending, startTransition] = useTransition();
   const run = (action: () => Promise<{ ok: boolean; message?: string; error?: string }>) =>
     startTransition(async () => {
-      const result = await action();
+      const result = await callAction(action);
       if (result.ok) toast.success(result.message ?? "Done.");
       else toast.error(result.error ?? "Something went wrong.");
     });
@@ -169,8 +170,10 @@ function BadgeForm({ badge, onClose }: { badge: ManagedBadge | "new" | null; onC
   const submit = () =>
     startTransition(async () => {
       const result = isNew
-        ? await createBadgeAction(draft)
-        : await updateBadgeAction({ badgeId: (badge as ManagedBadge).id, name: draft.name, description: draft.description, icon: draft.icon, color: draft.color, sortOrder: draft.sortOrder });
+        ? await callAction(() => createBadgeAction(draft))
+        : await callAction(() =>
+            updateBadgeAction({ badgeId: (badge as ManagedBadge).id, name: draft.name, description: draft.description, icon: draft.icon, color: draft.color, sortOrder: draft.sortOrder })
+          );
       if (!result.ok) return setError(result.error);
       toast.success(result.message);
       onClose();
@@ -278,8 +281,10 @@ function AssignByUsername({
     if (user || query.trim().length < 2) return;
     let cancelled = false;
     const timer = setTimeout(async () => {
-      const result = await findUsersForBadgesAction(query);
-      if (!cancelled) setUsers(result.ok ? result.data : []);
+      const result = await callAction(() => findUsersForBadgesAction(query));
+      if (cancelled) return;
+      setUsers(result.ok ? result.data : []);
+      setError(result.ok ? null : result.error);
     }, 250);
     return () => {
       cancelled = true;
@@ -297,7 +302,7 @@ function AssignByUsername({
   const submit = () =>
     startTransition(async () => {
       if (!user || !badgeId) return setError("Pick a user and a badge.");
-      const result = await assignBadgeAction({ userId: user.id, badgeId });
+      const result = await callAction(() => assignBadgeAction({ userId: user.id, badgeId }));
       if (!result.ok) return setError(result.error);
       toast.success(`${result.message} (u/${user.username})`);
       reset();

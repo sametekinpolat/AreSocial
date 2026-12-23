@@ -9,6 +9,7 @@ import {
   type ProfilePrivacyKey,
 } from "@aresocial/shared/validations/profile-privacy";
 import { setProfilePrivacyAction } from "@/actions/settings";
+import { callAction } from "@/lib/call-action";
 import { SectionCard } from "@/components/ui/section-card";
 import { SwitchCard } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
@@ -25,7 +26,7 @@ export function ProfileVisibilityCard({ value: initial }: { value: ProfilePrivac
     if (pending) return;
     setValue((v) => ({ ...v, [key]: next }));
     startTransition(async () => {
-      const result = await setProfilePrivacyAction({ [key]: next });
+      const result = await callAction(() => setProfilePrivacyAction({ [key]: next }));
       if (result.error) {
         setValue((v) => ({ ...v, [key]: !next }));
         toast.error(result.error);

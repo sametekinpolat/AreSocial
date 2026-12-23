@@ -12,6 +12,7 @@ import { SegmentedControl, type SegmentedOption } from "@/components/ui/segmente
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { CommunityCard } from "@/components/community/community-card";
 import { loadCommunitiesAction } from "@/actions/communities";
+import { callAction } from "@/lib/call-action";
 import type { CommunityListItem, Page } from "@aresocial/shared/api";
 import type { CommunityDirectorySort } from "@aresocial/shared/validations/api";
 import { CreateCommunityForm, toCommunityName } from "@/components/communities/create-community-form";
@@ -62,7 +63,7 @@ export function CommunitiesPageClient({
     const sort = view;
     setLoadError(null);
     startLoading(async () => {
-      const result = await loadCommunitiesAction(sort, nextCursor);
+      const result = await callAction(() => loadCommunitiesAction(sort, nextCursor));
       if ("error" in result) {
         setLoadError(result.error ?? "Couldn't load more communities.");
         return;
