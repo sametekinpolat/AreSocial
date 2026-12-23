@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { DataExportResponse, ProfilePrivacyResponse } from "@aresocial/shared/api";
+import type { AddressChangeInput } from "@aresocial/shared/client";
 import type { ProfilePrivacyInput } from "@aresocial/shared/validations/profile-privacy";
 import type { SessionKind } from "@aresocial/shared/sessions";
 import { api } from "@/lib/api";
@@ -7,6 +8,7 @@ import { uploader, type PickedFile } from "@/lib/uploads";
 import { useSession } from "@/providers/session";
 import { useThemePreference, type ThemePreference } from "@/theme/theme-provider";
 import { profileKeys } from "./use-profile";
+import { twoFactorKeys } from "./use-two-factor";
 
 /**
  * Settings (#269): the web's Settings → Profile, Preferences, Account and
@@ -104,9 +106,11 @@ export function useEmailActions() {
       queryClient.invalidateQueries({ queryKey: settingsKeys.email }),
       queryClient.invalidateQueries({ queryKey: settingsKeys.all, exact: true }),
     ]);
+  // 2FA may have been turned on elsewhere: then the form has to ask for a code (#394).
+  const onError = () => queryClient.invalidateQueries({ queryKey: twoFactorKeys.status });
   return {
     /** Emails a link to a personal address; it becomes the contact address once opened. */
-    addContact: useMutation({ mutationFn: (email: string) => api.me.email.addContact(email), onSuccess: settled }),
+    addContact: useMutation({ mutationFn: (input: AddressChangeInput) => api.me.email.addContact(input), onSuccess: settled, onError }),
     cancelContact: useMutation({ mutationFn: () => api.me.email.cancelContact(), onSuccess: settled }),
     useUniversity: useMutation({
       mutationFn: () => api.me.email.useUniversity(),
@@ -117,7 +121,7 @@ export function useEmailActions() {
         await reload();
       },
     }),
-    changeUniversity: useMutation({ mutationFn: (email: string) => api.me.universityEmail.change(email), onSuccess: settled }),
+    changeUniversity: useMutation({ mutationFn: (input: AddressChangeInput) => api.me.universityEmail.change(input), onSuccess: settled, onError }),
     cancelUniversity: useMutation({ mutationFn: () => api.me.universityEmail.cancel(), onSuccess: settled }),
   };
 }

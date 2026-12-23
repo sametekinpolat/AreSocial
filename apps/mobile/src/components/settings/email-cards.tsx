@@ -1,18 +1,22 @@
 import { useState } from "react";
 import { View } from "react-native";
 import { GraduationCap, Mail, MailCheck } from "lucide-react-native";
+import type { AddressChangeInput } from "@aresocial/shared/client";
+import { SET_PASSWORD_FIRST } from "@aresocial/shared/two-factor";
 import { universityEmailMessage } from "@aresocial/shared/university";
 import { Button, Chip, Field, InlineAlert, Input, SectionCard, Skeleton, Text, useToast } from "@/components/ui";
 import { useAppConfig } from "@/hooks/use-app-config";
 import { useEmailActions, useEmailAddresses } from "@/hooks/use-settings";
+import { useTwoFactorStatus } from "@/hooks/use-two-factor";
 import { errorMessage } from "@/lib/errors";
+import { IdentityProofFields, useIdentityProof } from "./identity-proof";
 
 /**
  * Settings → Account (#274): the contact email (sign-in, resets, security
  * emails) and the university email (membership proof), like the web's two
  * cards. `contactVerified` comes from the settings response.
  */
-export function EmailCards({ contactVerified }: { contactVerified: boolean }) {
+export function EmailCards({ contactVerified, hasPassword }: { contactVerified: boolean; hasPassword: boolean }) {
   const addresses = useEmailAddresses();
   if (addresses.isPending) {
     return (
@@ -34,8 +38,9 @@ export function EmailCards({ contactVerified }: { contactVerified: boolean }) {
         canUseUniversity={!!a.universityEmail && a.universityEmailVerified && !a.contactIsUniversity}
         contactIsUniversity={a.contactIsUniversity}
         onlyUniversityEmail={a.onlyUniversityEmail}
+        hasPassword={hasPassword}
       />
-      <UniversityEmailCard email={a.universityEmail} verified={a.universityEmailVerified} pending={a.pendingUniversityEmail} />
+      <UniversityEmailCard email={a.universityEmail} verified={a.universityEmailVerified} pending={a.pendingUniversityEmail} hasPassword={hasPassword} />
     </>
   );
 }
@@ -64,7 +69,10 @@ function PendingNotice({ message, busy, onCancel }: { message: string; busy: boo
   );
 }
 
-/** A field and "Send link", shared by both cards. */
+/**
+ * A field and "Send link", shared by both cards. Once an address is typed it
+ * asks for the password, and a code when 2FA is on (#394).
+ */
 function LinkForm({
   label,
   nativeID,
@@ -72,6 +80,7 @@ function LinkForm({
   placeholder,
   busy,
   sending,
+  hasPassword,
   onSend,
   onCancel,
 }: {
@@ -81,47 +90,56 @@ function LinkForm({
   placeholder: string;
   busy: boolean;
   sending: boolean;
-  onSend: (email: string, done: (error: string | null) => void) => void;
+  hasPassword: boolean;
+  onSend: (input: AddressChangeInput, done: (error: string | null) => void) => void;
   onCancel?: () => void;
 }) {
   const [value, setValue] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const twoFactor = useTwoFactorStatus();
+  const methods = twoFactor.data?.methods.map((m) => m.method) ?? [];
+  const proof = useIdentityProof(methods);
+  const ready = value.trim() !== "" && proof.ready && !twoFactor.isPending && !busy;
+  if (!hasPassword) return <InlineAlert tone="tint">{SET_PASSWORD_FIRST}</InlineAlert>;
+
   const submit = () => {
-    if (!value.trim() || busy) return;
-    onSend(value.trim(), (e) => {
+    if (!ready) return;
+    setError(null);
+    onSend({ email: value.trim(), password: proof.password, ...(methods.length > 0 ? { code: proof.code } : {}) }, (e) => {
       setError(e);
-      if (!e) setValue("");
+      if (e) return;
+      setValue("");
+      proof.reset();
     });
   };
   return (
     <View className="gap-3">
-      <Field label={label} nativeID={nativeID} error={error} hint={hint}>
+      {error && <InlineAlert tone="danger">{error}</InlineAlert>}
+      <Field label={label} nativeID={nativeID} hint={hint}>
         <Input
           accessibilityLabelledBy={nativeID}
           accessibilityLabel={label}
           value={value}
-          onChangeText={(text) => {
-            setValue(text);
-            setError(null);
-          }}
+          onChangeText={setValue}
           placeholder={placeholder}
           keyboardType="email-address"
           autoCapitalize="none"
           autoCorrect={false}
           autoComplete="email"
-          returnKeyType="send"
-          onSubmitEditing={submit}
+          returnKeyType="next"
           editable={!busy}
-          invalid={!!error}
         />
       </Field>
+      {value.trim() !== "" && (
+        <IdentityProofFields id={nativeID} proof={proof} disabled={busy} onChange={() => setError(null)} onSubmit={submit} />
+      )}
       <View className="flex-row justify-end gap-2">
         {onCancel && (
           <Button size="sm" variant="ghost" disabled={busy} onPress={onCancel}>
             Cancel
           </Button>
         )}
-        <Button size="sm" icon={MailCheck} loading={sending} disabled={!value.trim() || busy} onPress={submit}>
+        <Button size="sm" icon={MailCheck} loading={sending} disabled={!ready} onPress={submit}>
           Send link
         </Button>
       </View>
@@ -137,6 +155,7 @@ function ContactEmailCard({
   canUseUniversity,
   contactIsUniversity,
   onlyUniversityEmail,
+  hasPassword,
 }: {
   email: string | null;
   verified: boolean;
@@ -145,6 +164,7 @@ function ContactEmailCard({
   canUseUniversity: boolean;
   contactIsUniversity: boolean;
   onlyUniversityEmail: boolean;
+  hasPassword: boolean;
 }) {
   const { addContact, cancelContact, useUniversity } = useEmailActions();
   const toast = useToast();
@@ -204,8 +224,9 @@ function ContactEmailCard({
         placeholder="you@example.com"
         busy={busy}
         sending={addContact.isPending}
-        onSend={(value, done) =>
-          addContact.mutate(value, {
+        hasPassword={hasPassword}
+        onSend={(input, done) =>
+          addContact.mutate(input, {
             onSuccess: (r) => {
               done(null);
               toast(r.message, "success");
@@ -219,7 +240,17 @@ function ContactEmailCard({
 }
 
 /** The membership address: read-only, and can only move to another university address, proven by a link. */
-function UniversityEmailCard({ email, verified, pending }: { email: string | null; verified: boolean; pending: string | null }) {
+function UniversityEmailCard({
+  email,
+  verified,
+  pending,
+  hasPassword,
+}: {
+  email: string | null;
+  verified: boolean;
+  pending: string | null;
+  hasPassword: boolean;
+}) {
   const { changeUniversity, cancelUniversity } = useEmailActions();
   const { universityEmailDomains: domains } = useAppConfig();
   const toast = useToast();
@@ -251,9 +282,10 @@ function UniversityEmailCard({ email, verified, pending }: { email: string | nul
           placeholder={`you@${domains[0] ?? "university.edu"}`}
           busy={busy}
           sending={changeUniversity.isPending}
+          hasPassword={hasPassword}
           onCancel={email ? () => setChanging(false) : undefined}
-          onSend={(value, done) =>
-            changeUniversity.mutate(value, {
+          onSend={(input, done) =>
+            changeUniversity.mutate(input, {
               onSuccess: (r) => {
                 done(null);
                 setChanging(false);

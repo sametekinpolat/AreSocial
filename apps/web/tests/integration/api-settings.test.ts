@@ -25,7 +25,7 @@ import {
   POST as verifyStaffRoute,
 } from "@/app/api/v1/me/staff-verification/route";
 import { PUT as staffTitleRoute } from "@/app/api/v1/me/staff-verification/title/route";
-import { ctx, errorCode, json, makeAppUser, postJson, putJson, request, tokenFor } from "./api-helpers";
+import { ctx, errorCode, json, makeAppUser, PASSWORD, postJson, putJson, request, tokenFor } from "./api-helpers";
 import { expectOk, makeGlobalModerator, makeImageUpload, makeUser } from "./factories";
 
 vi.mock("@/lib/media/storage", () => ({
@@ -125,7 +125,7 @@ describe("PUT /api/v1/me/images (#269)", () => {
 describe("/api/v1/me/email (#269)", () => {
   it("sends a link, shows the pending address, keeps the session, and cancels", async () => {
     const { token } = await signedIn();
-    const sent = await json<MessageResponse>(await emailRoute(postJson("/api/v1/me/email", { email: "new@example.com" }, { token }), ctx()), 200);
+    const sent = await json<MessageResponse>(await emailRoute(postJson("/api/v1/me/email", { email: "new@example.com", password: PASSWORD }, { token }), ctx()), 200);
     expect(sent.message).toContain("new@example.com");
     expect(vi.mocked(sendEmailChangeEmail).mock.lastCall?.[0]).toBe("new@example.com");
 
@@ -141,7 +141,7 @@ describe("/api/v1/me/email (#269)", () => {
   it("refuses a bad address, your own, a taken one, and a second request too soon", async () => {
     const { user, token } = await signedIn();
     const taken = await makeUser();
-    const send = (email: string) => emailRoute(postJson("/api/v1/me/email", { email }, { token }), ctx());
+    const send = (email: string) => emailRoute(postJson("/api/v1/me/email", { email, password: PASSWORD }, { token }), ctx());
 
     expect(await errorCode(await send("not-an-email"), 400)).toBe("INVALID");
     expect(await errorCode(await send(user.email!), 409)).toBe("CONFLICT");

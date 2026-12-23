@@ -21,7 +21,8 @@ const CURRENT = "old-Password-for-tests-1";
 const STRONG = "correct-Horse-battery-staple-91";
 
 /** A password user; bcrypt cost 4 keeps the tests fast. */
-const makePasswordUser = async () => makeUser({ passwordHash: await bcrypt.hash(CURRENT, 4) });
+const makePasswordUser = async (overrides: { email?: string } = {}) =>
+  makeUser({ ...overrides, passwordHash: await bcrypt.hash(CURRENT, 4) });
 
 /** Token from the last email-change mail the service "sent". */
 const lastEmailToken = () => vi.mocked(sendEmailChangeEmail).mock.lastCall![1];
@@ -62,9 +63,9 @@ describe("profile and preferences", () => {
 
 describe("email change", () => {
   it("keeps the old email until the link is opened, then swaps in the new one", async () => {
-    const user = await makeUser({ email: "old@example.test" });
+    const user = await makePasswordUser({ email: "old@example.test" });
 
-    expectOk(await requestEmailChange(user.id, { email: "new@example.test" }));
+    expectOk(await requestEmailChange(user.id, { email: "new@example.test", password: CURRENT }));
     expect(sendEmailChangeEmail).toHaveBeenCalledWith("new@example.test", expect.any(String));
     expect(await getAccountSettings(user.id)).toMatchObject({ email: "old@example.test", pendingEmail: "new@example.test" });
 
@@ -79,17 +80,17 @@ describe("email change", () => {
 
   it("refuses the current email and emails used by others", async () => {
     await makeUser({ email: "taken@example.test" });
-    const user = await makeUser({ email: "mine@example.test" });
+    const user = await makePasswordUser({ email: "mine@example.test" });
 
-    expectFail(await requestEmailChange(user.id, { email: "mine@example.test" }), "CONFLICT");
-    expectFail(await requestEmailChange(user.id, { email: "taken@example.test" }), "CONFLICT");
-    expectFail(await requestEmailChange(user.id, { email: "not-an-email" }), "INVALID");
+    expectFail(await requestEmailChange(user.id, { email: "mine@example.test", password: CURRENT }), "CONFLICT");
+    expectFail(await requestEmailChange(user.id, { email: "taken@example.test", password: CURRENT }), "CONFLICT");
+    expectFail(await requestEmailChange(user.id, { email: "not-an-email", password: CURRENT }), "INVALID");
     expect(sendEmailChangeEmail).not.toHaveBeenCalled();
   });
 
   it("rejects expired links and can be cancelled", async () => {
-    const user = await makeUser();
-    expectOk(await requestEmailChange(user.id, { email: "later@example.test" }));
+    const user = await makePasswordUser();
+    expectOk(await requestEmailChange(user.id, { email: "later@example.test", password: CURRENT }));
     const token = lastEmailToken();
 
     await prisma.verificationToken.update({ where: { token: hashEmailToken(token) }, data: { expires: new Date(Date.now() - 1000) } });
@@ -104,8 +105,8 @@ describe("email change", () => {
   });
 
   it("stores only a hash of the link's token (#213)", async () => {
-    const user = await makeUser();
-    expectOk(await requestEmailChange(user.id, { email: "hashed@example.test" }));
+    const user = await makePasswordUser();
+    expectOk(await requestEmailChange(user.id, { email: "hashed@example.test", password: CURRENT }));
     const token = lastEmailToken();
     expect(Buffer.from(token, "base64url")).toHaveLength(32);
     const row = await prisma.verificationToken.findFirstOrThrow();
