@@ -382,6 +382,27 @@ createPost(link) ──▶ attaches the same row (never waits for it)
   a cached copy stays reachable until it expires.
 - Status polling is batched per tab and backs off from 0.8 s to 4 s.
 
+## When Redis is down (#448)
+
+Requests don't wait for Redis. They go through `withMediaQueue` in
+`src/lib/media/queue.ts`, which waits up to 2 seconds for a connection and
+1.5 seconds per command (`FAIL_FAST_REDIS`), then fails so that the caller
+can use its fallback:
+
+| Action | Without Redis |
+|---|---|
+| Finish an upload | Goes back to `PENDING` and the person is asked to try again |
+| Create an event | Works; members are notified in the request, which is slower for big communities |
+| Request a data export | The request is removed and the person is asked to try again |
+| Hide media | Not queued; the worker's one-minute sweep moves the files |
+| Fetch a link preview | Queued when Redis is back, unless the web app restarts first |
+| Rate limits, live updates | Each server process works on its own |
+
+An outage is logged once when it starts ("The job queue is unreachable")
+and once when it ends. No restart is needed afterwards. `mediaQueue()` and
+`redisConnection()` wait for Redis as long as it takes. They are for the
+worker and for jobs that no request waits for, such as link previews.
+
 ## Health and alerts (#102)
 
 `getMediaHealth` checks that the pipeline keeps up: a worker is
