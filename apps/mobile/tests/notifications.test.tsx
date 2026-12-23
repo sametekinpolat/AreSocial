@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import type { QueryClient } from "@tanstack/react-query";
 import { router } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
@@ -302,6 +302,24 @@ describe("the Notifications tab", () => {
     jest.mocked(api.me.notifications.list).mockResolvedValue(response([]));
     await wrap();
     expect(await screen.findByText("Nothing here yet")).toBeOnTheScreen();
+  });
+
+  it("keeps the list when a refresh fails (#374)", async () => {
+    client.setQueryData(notificationKeys.list, response([base]));
+    jest.mocked(api.me.notifications.list).mockRejectedValue(new ApiRequestError("NETWORK", "Can't reach AreSocial. Check your connection and try again.", 0));
+    await wrap();
+    await waitFor(() => expect(client.getQueryState(notificationKeys.list)?.status).toBe("error"));
+    await act(() => new Promise((drawn) => setTimeout(drawn, 0)));
+    expect(screen.getByText("u/maya replied in “Exam tips”")).toBeOnTheScreen();
+    expect(screen.queryByText("Couldn't load notifications")).toBeNull();
+  });
+
+  it("shows the error with nothing loaded, and loads after trying again", async () => {
+    jest.mocked(api.me.notifications.list).mockRejectedValueOnce(new ApiRequestError("NETWORK", "Can't reach AreSocial. Check your connection and try again.", 0));
+    await wrap();
+    expect(await screen.findByText("Couldn't load notifications")).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("2 unread")).toBeOnTheScreen();
   });
 
   it("asks guests to log in, without loading anything", async () => {

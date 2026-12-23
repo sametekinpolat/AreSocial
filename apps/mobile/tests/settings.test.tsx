@@ -5,6 +5,7 @@ import type { DataExportResponse, EmailAddresses, MySettingsResponse, StaffVerif
 import { ApiRequestError } from "@aresocial/shared/client";
 import SettingsScreen from "@/app/(app)/settings";
 import { router } from "expo-router";
+import { settingsKeys } from "@/hooks/use-settings";
 import { api } from "@/lib/api";
 import { appPathForLink, rememberLinkTarget } from "@/lib/deep-links";
 import { pickProfileImage, uploader } from "@/lib/uploads";
@@ -220,6 +221,25 @@ describe("settings: account (#269)", () => {
     await fireEvent.press(screen.getAllByRole("button", { name: "Send link" })[0]);
     await waitFor(() => expect(api.me.email.addContact).toHaveBeenLastCalledWith({ email: "ada@example.com", password: "my-password" }));
     expect(await screen.findByText("We sent a confirmation link to ada@example.com.")).toBeOnTheScreen();
+  });
+
+  it("keeps an address being typed when a refresh fails (#374)", async () => {
+    await open("account");
+    await fireEvent.changeText(await screen.findByLabelText("Add a personal email"), "ada@exam");
+    jest.mocked(api.me.email.get).mockRejectedValue(new ApiRequestError("NETWORK", "Can't reach AreSocial. Check your connection and try again.", 0));
+    await act(async () => client.invalidateQueries({ queryKey: settingsKeys.email }));
+    await waitFor(() => expect(client.getQueryState(settingsKeys.email)?.status).toBe("error"));
+    await act(() => new Promise((drawn) => setTimeout(drawn, 0)));
+    expect(screen.getByLabelText("Add a personal email")).toHaveProp("value", "ada@exam");
+    expect(screen.queryByText("Can't reach AreSocial. Check your connection and try again.")).toBeNull();
+  });
+
+  it("offers to try again when the addresses don't load (#374)", async () => {
+    jest.mocked(api.me.email.get).mockRejectedValueOnce(new ApiRequestError("NETWORK", "Can't reach AreSocial. Check your connection and try again.", 0));
+    await open("account");
+    expect(await screen.findByText("Can't reach AreSocial. Check your connection and try again.")).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByLabelText("Add a personal email")).toBeOnTheScreen();
   });
 
   it("asks for a code too when two-factor authentication is on (#394)", async () => {

@@ -1,7 +1,7 @@
 import { Pressable, View } from "react-native";
 import { MessageCircle } from "lucide-react-native";
 import { WHO_CAN_MESSAGE, WHO_CAN_MESSAGE_LABELS, type WhoCanMessage } from "@aresocial/shared/validations/messages";
-import { InlineAlert, SectionCard, Skeleton, Text, useToast } from "@/components/ui";
+import { Button, InlineAlert, SectionCard, Skeleton, Text, useToast } from "@/components/ui";
 import { useMessagingSettings, useSetWhoCanMessage } from "@/hooks/use-messages";
 import { cx } from "@/lib/cx";
 import { errorMessage } from "@/lib/errors";
@@ -30,10 +30,17 @@ export function WhoCanMessageCard() {
       title="Who can message me"
       description="Who can start a new conversation with you. People you already talk with can always reply."
     >
-      {settings.isError ? (
-        <InlineAlert tone="danger">{errorMessage(settings.error)}</InlineAlert>
-      ) : !value ? (
-        <Skeleton className="h-40 w-full rounded-card" />
+      {!value ? (
+        settings.isError ? (
+          <View className="gap-3">
+            <InlineAlert tone="danger">{errorMessage(settings.error)}</InlineAlert>
+            <Button size="sm" variant="soft" onPress={() => void settings.refetch()}>
+              Try again
+            </Button>
+          </View>
+        ) : (
+          <Skeleton className="h-40 w-full rounded-card" />
+        )
       ) : (
         <View accessibilityRole="radiogroup" accessibilityLabel="Who can message me" className="gap-2">
           {WHO_CAN_MESSAGE.map((option) => {

@@ -67,6 +67,10 @@ export default function ComposeScreen() {
 function NewPost({ community }: { community?: string }) {
   const { status } = useSession();
   const communities = useJoinedCommunities();
+  // An open composer holds the draft, so no later refresh of the list may close it (#374).
+  const [opened, setOpened] = useState(false);
+  const joined = communities.data ?? [];
+  if (joined.length > 0 && !opened) setOpened(true);
 
   // Guests can't post: the sign-in screen instead.
   useEffect(() => {
@@ -74,8 +78,8 @@ function NewPost({ community }: { community?: string }) {
   }, [status]);
   if (status !== "signed-in") return null;
 
-  if (communities.isPending) return <ComposerSkeleton />;
-  if (communities.isError || !communities.data?.length) {
+  if (!opened && communities.isPending) return <ComposerSkeleton />;
+  if (!opened) {
     return (
       <SafeAreaView edges={["top", "bottom"]} className="flex-1 bg-canvas">
         <CloseBar onClose={() => router.back()} />
@@ -96,8 +100,8 @@ function NewPost({ community }: { community?: string }) {
     );
   }
 
-  const preselected = communities.data.find((c) => c.name === community) ?? null;
-  return <Composer communities={communities.data} preselected={preselected} />;
+  const preselected = joined.find((c) => c.name === community) ?? null;
+  return <Composer communities={joined} preselected={preselected} />;
 }
 
 /** Editing your own post, like the web's inline editor: its title, flair, body and media. */
