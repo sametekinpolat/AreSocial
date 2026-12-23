@@ -8,6 +8,7 @@ import {
   resolveReportWithActionAction,
   type ReportUserAction,
 } from "@/actions/moderation";
+import { MOD_REASON_MAX, reasonLabel } from "@aresocial/shared/moderation";
 import { RESTRICTION_EFFECTS } from "@aresocial/shared/restrictions";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
@@ -223,14 +224,15 @@ export function ReportsTab({ communityId, communityName, reports: initial, canMa
                           );
                         })}
                       </div>
-                      {resolving.action !== "none" && (
+                      {(resolving.action !== "none" || report.post || report.comment) && (
                         <div className="space-y-1.5">
                           <Label htmlFor={`reason-${report.id}`} className="text-xs text-fg-muted">
-                            Reason (optional, shown to the user)
+                            {reasonLabel(resolving.action === "ban")}
                           </Label>
                           <Input
                             id={`reason-${report.id}`}
                             value={resolving.reason}
+                            maxLength={MOD_REASON_MAX}
                             onChange={(e) => setResolving((p) => (p ? { ...p, reason: e.target.value } : p))}
                             placeholder="Repeated rule violations"
                           />
@@ -240,7 +242,7 @@ export function ReportsTab({ communityId, communityName, reports: initial, canMa
                         <Button
                           size="sm"
                           variant={resolving.action === "ban" ? "danger" : "primary"}
-                          disabled={isPending}
+                          disabled={isPending || (resolving.action === "ban" && !resolving.reason.trim())}
                           onClick={confirmResolve}
                           className="max-sm:flex-1"
                         >

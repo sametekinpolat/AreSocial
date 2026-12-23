@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 import { Ban, MicOff, Trash2 } from "lucide-react-native";
+import { MOD_REASON_MAX, reasonLabel } from "@aresocial/shared/moderation";
 import { RESTRICTION_EFFECTS } from "@aresocial/shared/restrictions";
 import type { ReportUserActionKey } from "@aresocial/shared/validations/api";
 import { Button, Field, Input, Sheet, Text } from "@/components/ui";
@@ -8,13 +9,13 @@ import { cx } from "@/lib/cx";
 
 /**
  * The moderator's sheets (#270), the web's inline forms on a phone: remove
- * with an optional reason, resolve a report with an action, and mute or ban.
+ * with a reason (its author sees it, #537), resolve a report with an action, and mute or ban.
  * Each one only collects the input; the screen or menu that owns it runs
  * the action, because a sheet's content unmounts when it closes. That also
  * resets the form each time it opens.
  */
 
-/** "Why is this post being removed? (optional)", like the web's RemovalForm. */
+/** "Why is this post being removed? (optional, shown to the user)", like the web's RemovalForm. */
 export function RemovalSheet({
   what,
   open,
@@ -39,8 +40,8 @@ function RemovalForm({ what, pending, onClose, onConfirm }: { what: "post" | "co
   const [reason, setReason] = useState("");
   return (
     <>
-      <Field label={`Why is this ${what} being removed? (optional)`}>
-        <Input value={reason} onChangeText={setReason} placeholder="Breaks rule 2: no spam" accessibilityLabel="Reason" maxLength={500} />
+      <Field label={reasonLabel(false, `Why is this ${what} being removed?`)}>
+        <Input value={reason} onChangeText={setReason} placeholder="Breaks rule 2: no spam" accessibilityLabel="Reason" maxLength={MOD_REASON_MAX} />
       </Field>
       <Button block variant="danger" icon={Trash2} loading={pending} onPress={() => onConfirm(reason.trim() || undefined)}>
         {`Remove ${what}`}
@@ -78,7 +79,7 @@ function OptionCard({ label, hint, selected, danger, onPress }: { label: string;
   );
 }
 
-/** Resolving a report: the action against the reported user, and a reason for mutes and bans. */
+/** Resolving a report: the action against the reported user, and a reason, which a ban needs. */
 export function ResolveSheet({
   open,
   target,
@@ -142,12 +143,12 @@ function ResolveForm({
           />
         ))}
       </View>
-      {action !== "none" && (
-        <Field label="Reason (optional, shown to the user)">
-          <Input value={reason} onChangeText={setReason} placeholder="Repeated rule violations" accessibilityLabel="Reason" maxLength={500} />
+      {(action !== "none" || removesContent) && (
+        <Field label={reasonLabel(action === "ban")}>
+          <Input value={reason} onChangeText={setReason} placeholder="Repeated rule violations" accessibilityLabel="Reason" maxLength={MOD_REASON_MAX} />
         </Field>
       )}
-      <Button block variant={action === "ban" ? "danger" : "primary"} loading={pending} onPress={() => onConfirm(action, reason.trim() || undefined)}>
+      <Button block variant={action === "ban" ? "danger" : "primary"} loading={pending} disabled={action === "ban" && !reason.trim()} onPress={() => onConfirm(action, reason.trim() || undefined)}>
         {action === "ban" ? "Ban and resolve" : "Confirm"}
       </Button>
       <Button block variant="ghost" disabled={pending} onPress={onClose}>
@@ -247,15 +248,15 @@ function RestrictForm({
           </View>
         </View>
       )}
-      <Field label="Reason (optional, shown to the user)">
-        <Input value={reason} onChangeText={setReason} placeholder="Repeated rule violations" accessibilityLabel="Reason" maxLength={500} />
+      <Field label={reasonLabel(isBan)}>
+        <Input value={reason} onChangeText={setReason} placeholder="Repeated rule violations" accessibilityLabel="Reason" maxLength={MOD_REASON_MAX} />
       </Field>
       <Button
         block
         variant={isBan ? "danger" : "primary"}
         icon={isBan ? Ban : MicOff}
         loading={pending}
-        disabled={!name}
+        disabled={!name || (isBan && !reason.trim())}
         onPress={() => onConfirm({ username: name, type, reason: reason.trim() || undefined, days: !isBan && days > 0 ? days : undefined })}
       >
         {isBan ? "Ban" : "Mute"}

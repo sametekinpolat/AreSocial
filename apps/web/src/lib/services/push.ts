@@ -153,11 +153,13 @@ async function messageFor(due: Due, now: Date, badge: number): Promise<ExpoMessa
   if (count > 1) return { ...base, title: "AreSocial", body: `${count} new notifications`, data: { url: "/notifications" } };
   // Ids only: a post's web link has its title in the slug. A message's
   // push never says who sent it or what it says (#59).
-  const url = latest.postId
-    ? `/posts/${latest.postId}`
-    : latest.conversationId
-      ? `/messages/${latest.conversationId}`
-      : "/notifications";
+  // A removed post has no page: its notice opens the list (#537).
+  const url =
+    latest.postId && latest.type !== "MODERATION"
+      ? `/posts/${latest.postId}`
+      : latest.conversationId
+        ? `/messages/${latest.conversationId}`
+        : "/notifications";
   return { ...base, ...NOTIFICATION_TEXT[latest.type], data: { url } };
 }
 

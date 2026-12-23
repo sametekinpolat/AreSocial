@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { COMMUNITY_LIMITS } from "./community";
 import { AUTH_LIMITS } from "./auth";
+import { ModReasonSchema } from "../moderation";
 import { COMMENT_SORTS } from "../comments";
 
 /** Limits of the HTTP API (`/api/v1`). */
@@ -247,14 +248,6 @@ export const ModerationItemParamsSchema = CommunityParamsSchema.extend({
   id: z.uuid({ error: "That doesn't exist." }),
 });
 
-/** A moderator's note, shown in the mod log (and to the user for mutes and bans). */
-const modReason = z
-  .string()
-  .trim()
-  .max(500, "Keep the reason under 500 characters.")
-  .optional()
-  .transform((s) => s || undefined);
-
 export const REPORT_USER_ACTIONS = ["none", "mute_1d", "mute_2d", "mute_7d", "ban"] as const;
 export type ReportUserActionKey = (typeof REPORT_USER_ACTIONS)[number];
 
@@ -270,14 +263,14 @@ export const ReportDecisionBodySchema = z.discriminatedUnion(
     z.object({
       decision: z.literal("resolve"),
       action: z.enum(REPORT_USER_ACTIONS, { error: "Pick an action." }).default("none"),
-      reason: modReason,
+      reason: ModReasonSchema,
     }),
   ],
   { error: "Send decision: resolve or dismiss." }
 );
 
 /** Body of `POST …/moderation/posts/{id}/remove` and `…/comments/{id}/remove`. */
-export const RemovalBodySchema = z.object({ reason: modReason });
+export const RemovalBodySchema = z.object({ reason: ModReasonSchema });
 
 /** Body of `PUT …/moderation/posts/{id}/pin`: sets, never toggles. */
 export const PinBodySchema = z.object({ pinned: z.boolean({ error: "Send pinned: true or false." }) });
@@ -292,6 +285,6 @@ export const LinkPreviewHiddenBodySchema = z.object({ hidden: z.boolean({ error:
 export const RestrictionBodySchema = z.object({
   username: z.string({ error: "Enter a username." }).trim().min(1, "Enter a username.").max(64, "Enter a username."),
   type: z.enum(["MUTE", "BAN"], { error: "Send type: MUTE or BAN." }),
-  reason: modReason,
+  reason: ModReasonSchema,
   days: z.number().int().min(1, "Mute for at least a day.").max(365, "Mute for at most a year.").optional(),
 });

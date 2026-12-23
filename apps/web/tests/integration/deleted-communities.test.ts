@@ -354,7 +354,7 @@ describe("moderation afterwards", () => {
       community: { name: w.community.name },
       post: { title: w.post.title, body: "Body" },
     });
-    expectOk(await reviewPlatformReport(w.globalMod.id, report.id, "remove"));
+    expectOk(await reviewPlatformReport(w.globalMod.id, report.id, "remove", "Breaks the rules"));
     expect(await prisma.post.findUniqueOrThrow({ where: { id: w.post.id } })).toMatchObject({ isDeleted: true });
     expect(await prisma.report.findUniqueOrThrow({ where: { id: report.id } })).toMatchObject({ platformStatus: "RESOLVED" });
   });

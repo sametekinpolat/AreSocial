@@ -86,6 +86,11 @@ enum NotificationType {
   MALWARE_BLOCKED
   /// The owner deleted a community you moderate (#399). Taken back when it's restored.
   COMMUNITY_DELETED
+  /// A moderator's decision about you or your content (#537). `details` says
+  /// what was done, `note` is the reason. Can't be muted.
+  MODERATION
+  /// You became a moderator or an owner, or stopped being one (#537).
+  COMMUNITY_ROLE
 }
 
 enum PostStatus {
@@ -901,13 +906,17 @@ model Notification {
   /// REPORTS / URGENT_REPORT (#146): the community whose moderators are told;
   /// null for the global moderators' site-wide alerts.
   /// COMMUNITY_DELETED: the deleted community.
+  /// MODERATION: where it happened; null for messages and profile posts.
   communityId    String?          @db.Uuid
   /// URGENT_REPORT: the report itself.
   reportId       String?          @db.Uuid
   /// BADGE_REVOKED: the badge, while it exists, and the moderator's reason.
   /// MALWARE_BLOCKED: the note is the antivirus signature.
+  /// MODERATION: the note is the moderator's reason.
   badgeId        String?          @db.Uuid
   note           String?
+  /// MODERATION: what was done (`ModerationNoticeSchema` in packages/shared).
+  details        Json?
   /// DIRECT_MESSAGE (#59): the conversation. One notification per
   /// conversation, raised again by the first message after it was read.
   conversationId String?          @db.Uuid

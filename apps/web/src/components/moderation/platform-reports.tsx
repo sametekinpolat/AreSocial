@@ -10,9 +10,10 @@ import { ActionAlert, type ActionMessage } from "@/components/ui/inline-alert";
 import { Item, ItemList } from "@/components/ui/item-list";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { toast } from "@/components/ui/toast";
-import { useConfirm } from "@/hooks/use-confirm";
+import { callAction } from "@/lib/call-action";
 import type { PlatformDecision, PlatformReport } from "@/lib/services/reports";
 import { HiddenPhotos } from "./hidden-photos";
+import { RemovalForm } from "./removal-form";
 import { ReportSummary } from "./report-summary";
 import { ReportedMessageButton } from "./reported-message-sheet";
 
@@ -61,19 +62,21 @@ export function PlatformReports({ reports: initial }: { reports: PlatformReport[
   const [filter, setFilter] = useState<Status>("PENDING");
   const [message, setMessage] = useState<ActionMessage>(null);
   const [isPending, startTransition] = useTransition();
-  const { confirm, isArmed } = useConfirm();
+  /** The report whose removal form is open. */
+  const [removing, setRemoving] = useState<string | null>(null);
 
   const shown = reports.filter((r) => r.platformStatus === filter);
   const countOf = (s: Status) => reports.filter((r) => r.platformStatus === s).length;
 
-  function decide(report: PlatformReport, decision: PlatformDecision) {
+  function decide(report: PlatformReport, decision: PlatformDecision, reason?: string) {
     setMessage(null);
     startTransition(async () => {
-      const result = await reviewPlatformReportAction(report.id, decision);
+      const result = await callAction(() => reviewPlatformReportAction(report.id, decision, reason));
       if (result.error) {
         setMessage({ type: "error", text: result.error });
         return;
       }
+      setRemoving(null);
       const next: Status = decision === "dismiss" ? "DISMISSED" : "RESOLVED";
       setReports((prev) =>
         prev.map((r) => {
@@ -87,7 +90,7 @@ export function PlatformReports({ reports: initial }: { reports: PlatformReport[
           return r;
         })
       );
-      toast.success(result.success ?? "Saved");
+      toast.success(("success" in result && result.success) || "Saved");
     });
   }
 
@@ -98,6 +101,7 @@ export function PlatformReports({ reports: initial }: { reports: PlatformReport[
         value={filter}
         onChange={(s) => {
           setFilter(s);
+          setRemoving(null);
           setMessage(null);
         }}
         options={(["PENDING", "RESOLVED", "DISMISSED"] as const).map((s) => ({
@@ -122,7 +126,6 @@ export function PlatformReports({ reports: initial }: { reports: PlatformReport[
             const content = report.post ?? report.comment;
             // A message the sender deleted can still be removed: its text is kept for review until it expires.
             const canRemove = report.message ? !report.message.removedAt : !!content && !content.isDeleted;
-            const removeKey = `remove-${report.id}`;
             return (
               <Item
                 key={report.id}
@@ -136,12 +139,13 @@ export function PlatformReports({ reports: initial }: { reports: PlatformReport[
                       {canRemove && (
                         <Button
                           size="sm"
-                          variant={isArmed(removeKey) ? "danger" : "outline"}
+                          variant="outline"
+                          aria-expanded={removing === report.id}
                           disabled={isPending}
-                          onClick={() => confirm(removeKey) && decide(report, "remove")}
+                          onClick={() => setRemoving(removing === report.id ? null : report.id)}
                           className="max-sm:flex-1"
                         >
-                          <Trash2 /> {isArmed(removeKey) ? "Tap again" : "Remove"}
+                          <Trash2 /> Remove
                         </Button>
                       )}
                       <Button size="sm" disabled={isPending} onClick={() => decide(report, "resolve")} className="max-sm:flex-1">
@@ -161,6 +165,18 @@ export function PlatformReports({ reports: initial }: { reports: PlatformReport[
                     <Chip tone={report.platformStatus === "RESOLVED" ? "success" : "neutral"}>
                       {STATUS_LABEL[report.platformStatus]}
                     </Chip>
+                  )
+                }
+                footer={
+                  removing === report.id && (
+                    <RemovalForm
+                      id={report.id}
+                      what={report.post ? "post" : report.comment ? "comment" : "message"}
+                      reasonRequired
+                      isPending={isPending}
+                      onConfirm={(reason) => decide(report, "remove", reason)}
+                      onCancel={() => setRemoving(null)}
+                    />
                   )
                 }
               >

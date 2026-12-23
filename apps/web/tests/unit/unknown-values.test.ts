@@ -17,7 +17,7 @@ const reply: SerializedNotification = {
   id: "n1", type: "REPLY", summary: "Someone replied to you.", isRead: false, createdAt: new Date().toISOString(),
   actorHandle: "maya", actorUsername: "maya", postId: "p1", postTitle: "Exam tips", communityName: "cs", commentId: null,
   inviteCommunityName: null, inviteId: null, inviteStatus: null, excerpt: null, reportCount: null, reportCategory: null,
-  siteWide: false, badgeName: null, note: null, conversationId: null, href: null,
+  siteWide: false, badgeName: null, note: null, moderation: null, conversationId: null, href: null,
 };
 const joinRequest = { ...reply, id: "n2", type: "JOIN_REQUEST" as never, summary: "Someone asked to join your community.", actorHandle: null };
 const list = (...notifications: SerializedNotification[]) => renderToStaticMarkup(createElement(NotificationsClient, { notifications }));
@@ -36,6 +36,15 @@ describe("notifications", () => {
 
   it("has a sentence when there is no summary", () => {
     expect(list({ ...joinRequest, summary: undefined as never })).toContain("You have a new notification");
+  });
+
+  it("shows a moderation decision, or its summary when it can't be read (#537)", () => {
+    const notice = {
+      ...reply, type: "MODERATION" as const, summary: "A moderator made a decision.", actorHandle: null, note: null,
+      moderation: { removed: "post" as const, restriction: null, lifted: null, byTeam: true },
+    };
+    expect(list(notice)).toContain("The AreSocial team removed your post “Exam tips” from c/cs. No reason was given.");
+    expect(list({ ...notice, moderation: null })).toContain("A moderator made a decision.");
   });
 
   it("offers no answer to an invite with an unknown status", () => {

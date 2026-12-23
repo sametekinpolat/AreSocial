@@ -10,6 +10,7 @@ import {
   Check,
   CheckCheck,
   Flag,
+  Gavel,
   Mail,
   MessageCircle,
   ShieldAlert,
@@ -38,6 +39,7 @@ import { respondToInviteAction } from "@/actions/communities";
 import { groupByAge, handleLabel } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { COMMUNITY_DELETION } from "@aresocial/shared/communities";
+import { moderationNoticeText } from "@aresocial/shared/moderation";
 import { known, UNKNOWN_NOTIFICATION, warnUnknown } from "@aresocial/shared/unknown";
 import { REPORT_CATEGORIES, type ReportCategoryKey } from "@aresocial/shared/reports/categories";
 
@@ -57,6 +59,7 @@ const KINDS: Record<Kind, { icon: LucideIcon; tone: Tone; label: string; filter:
   BADGE_REVOKED: { icon: BadgeMinus, tone: "neutral", label: "Badge", filter: "all" },
   MALWARE_BLOCKED: { icon: ShieldX, tone: "danger", label: "Antivirus", filter: "all" },
   COMMUNITY_DELETED: { icon: Trash2, tone: "danger", label: "Community", filter: "all" },
+  MODERATION: { icon: Gavel, tone: "warning", label: "Moderation", filter: "all" },
 };
 
 /** Null for a type newer than this tab (#444), after a deploy. */
@@ -311,6 +314,7 @@ function Message({ n }: { n: Notification }) {
           {community(n.communityName)} {COMMUNITY_DELETION.notice}
         </>
       )}
+      {n.type === "MODERATION" && (moderationNoticeText(n) ?? n.summary)}
       {!kindOf(n) && (n.summary || UNKNOWN_NOTIFICATION.text)}
     </p>
   );

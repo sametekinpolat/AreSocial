@@ -64,7 +64,7 @@ async function makeEvent(host: Person, community: Place) {
 }
 
 const ban = (actor: Person, target: Person, community: Place) =>
-  restrictUser(actor.id, { targetUsername: target.username!, communityId: community.id, type: "BAN" });
+  restrictUser(actor.id, { targetUsername: target.username!, communityId: community.id, type: "BAN", reason: "Threats" });
 /** Only the restriction, as bans were before #401. */
 const oldBan = (moderator: Person, user: Person, community: Place, expiresAt: Date | null = null) =>
   prisma.communityRestriction.create({ data: { communityId: community.id, userId: user.id, moderatorId: moderator.id, type: "BAN", expiresAt } });
@@ -89,7 +89,7 @@ describe("what a ban ends", () => {
     "the ban form": ban,
     "a report": async (actor: Person, target: Person, community: Place) => {
       const report = await pendingReport(actor, target, community);
-      return resolveReportWithAction(actor.id, report.id, community.id, "ban");
+      return resolveReportWithAction(actor.id, report.id, community.id, "ban", "Threats");
     },
   };
 
@@ -167,7 +167,7 @@ describe("who can be banned", () => {
     await makeModerator(mod, w.community, ALL_PERMISSIONS);
     const report = await pendingReport(w.owner, w.owner, w.community);
 
-    expectFail(await resolveReportWithAction(mod.id, report.id, w.community.id, "ban"), "FORBIDDEN");
+    expectFail(await resolveReportWithAction(mod.id, report.id, w.community.id, "ban", "Threats"), "FORBIDDEN");
 
     expect((await prisma.report.findUniqueOrThrow({ where: { id: report.id } })).status).toBe("PENDING");
     expect((await prisma.comment.findUniqueOrThrow({ where: { id: report.commentId! } })).isDeleted).toBe(false);

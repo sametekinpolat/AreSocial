@@ -164,6 +164,14 @@ describe("mod tools screen", () => {
     await waitFor(() => expect(mod.resolveReport).toHaveBeenCalledWith("cs_students", "r1", "mute_7d", "Rude"));
   });
 
+  it("takes a reason when resolving only removes the content (#537)", async () => {
+    await wrap(<ModerationScreen />);
+    await fireEvent.press(await screen.findByRole("button", { name: "Resolve" }));
+    await fireEvent.changeText(screen.getByLabelText("Reason"), "Off topic");
+    await fireEvent.press(button("Confirm"));
+    await waitFor(() => expect(mod.resolveReport).toHaveBeenCalledWith("cs_students", "r1", "none", "Off topic"));
+  });
+
   it("offers only 'No action' to moderators who can't mute or ban", async () => {
     mod.panel.mockResolvedValue(makePanel({ permissions: { ...ALL, isCommunityOwner: false, canRestrictUsers: false } }));
     await wrap(<ModerationScreen />);
@@ -241,9 +249,14 @@ describe("mod tools screen", () => {
     expect(screen.getByText("Removed from the community. Can't join, post or comment.")).toBeOnTheScreen();
 
     await fireEvent.changeText(screen.getByLabelText("Username"), "ada");
+    expect(screen.getByText("Reason (optional, shown to the user)")).toBeOnTheScreen();
     await fireEvent.press(screen.getByRole("radio", { name: /^Ban/ }));
+    // A ban needs a reason (#537).
+    expect(screen.getByText("Reason (shown to the user)")).toBeOnTheScreen();
+    expect(button("Ban")).toBeDisabled();
+    await fireEvent.changeText(screen.getByLabelText("Reason"), "Threats");
     await fireEvent.press(button("Ban"));
-    await waitFor(() => expect(mod.restrict).toHaveBeenCalledWith("cs_students", expect.objectContaining({ username: "ada", type: "BAN" })));
+    await waitFor(() => expect(mod.restrict).toHaveBeenCalledWith("cs_students", expect.objectContaining({ username: "ada", type: "BAN", reason: "Threats" })));
     // No key: every list and count, not only the panel.
     await waitFor(() => expect(invalidate).toHaveBeenCalledWith());
   });
@@ -274,8 +287,9 @@ describe("moderator rows in post options", () => {
     expect(button("Mute u/maya")).toBeOnTheScreen();
 
     await fireEvent.press(button("Ban u/maya"));
+    await fireEvent.changeText(screen.getByLabelText("Reason"), "Threats");
     await fireEvent.press(button("Ban"));
-    await waitFor(() => expect(mod.restrict).toHaveBeenCalledWith("cs_students", { username: "maya", type: "BAN", reason: undefined, days: undefined }));
+    await waitFor(() => expect(mod.restrict).toHaveBeenCalledWith("cs_students", { username: "maya", type: "BAN", reason: "Threats", days: undefined }));
   });
 
   it("offer only what the moderator may do, and nothing to members", async () => {

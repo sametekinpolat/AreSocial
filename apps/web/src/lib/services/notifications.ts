@@ -6,6 +6,7 @@ import { NotificationType, type Prisma } from "@/generated/prisma/client";
 import { noBlockWith } from "@/lib/services/blocks";
 import { waitingReportCounts } from "@/lib/services/report-alerts";
 import { NOTIFICATION_TEXT } from "@/lib/services/notification-text";
+import { ModerationNoticeSchema, type ModerationNotice } from "@aresocial/shared/moderation";
 import { signalUnread } from "@/lib/realtime/bus";
 import { liveCommunityWhere } from "@/lib/queries/community-visibility";
 
@@ -25,7 +26,8 @@ export type SerializedNotification = {
     | "URGENT_REPORT"
     | "BADGE_REVOKED"
     | "MALWARE_BLOCKED"
-    | "COMMUNITY_DELETED";
+    | "COMMUNITY_DELETED"
+    | "MODERATION";
   /** One general sentence for the type, for apps that don't know it yet (#444). */
   summary: string;
   isRead: boolean;
@@ -54,6 +56,8 @@ export type SerializedNotification = {
    */
   badgeName: string | null;
   note: string | null;
+  /** MODERATION (#537): what was done; `note` is the reason. Null if it can't be read. */
+  moderation: ModerationNotice | null;
   /** DIRECT_MESSAGE (#59): the conversation it's about. */
   conversationId: string | null;
   href: string | null;
@@ -98,11 +102,13 @@ export async function listNotifications(userId: string): Promise<SerializedNotif
   const waiting = reportAlerts.length ? await waitingReportCounts(userId, reportAlerts) : new Map<string | null, number>();
 
   return notifications.map((n) => {
-    const postId = n.post?.id ?? null;
+    // Their own removed content: its title and text, but no link to it, since its page is gone.
+    const isModeration = n.type === "MODERATION";
+    const postId = isModeration ? null : (n.post?.id ?? null);
     const postTitle = n.post?.title ?? null;
-    const communityName = n.post?.community?.name ?? n.community?.name ?? null;
+    const communityName = (isModeration ? null : n.post?.community?.name) ?? n.community?.name ?? null;
     const isReportAlert = n.type === "REPORTS" || n.type === "URGENT_REPORT";
-    const commentId = n.comment?.id ?? null;
+    const commentId = isModeration ? null : (n.comment?.id ?? null);
     const inviteCommunityName = n.invite?.community?.name ?? null;
 
     let href: string | null = null;
@@ -114,6 +120,7 @@ export async function listNotifications(userId: string): Promise<SerializedNotif
     }
     // Report alerts open the reports queue they're about.
     if (isReportAlert) href = n.communityId ? `/communities/${communityName}/moderation` : "/moderation";
+    if (isModeration) href = communityName ? `/communities/${communityName}` : null;
     // Antivirus alerts open the uploader's profile, while it's listed.
     const actorListed = n.actor && authorState(n.actor) === "listed" ? n.actor.username : null;
     if (n.type === "MALWARE_BLOCKED") href = actorListed ? `/u/${actorListed}` : null;
@@ -136,14 +143,15 @@ export async function listNotifications(userId: string): Promise<SerializedNotif
       inviteId: n.invite?.id ?? null,
       inviteStatus: n.invite?.status ?? null,
       excerpt:
-        n.comment && !n.comment.isDeleted && authorState(n.comment.user) !== "removed"
+        n.comment && (isModeration || (!n.comment.isDeleted && authorState(n.comment.user) !== "removed"))
           ? n.comment.body.slice(0, EXCERPT_MAX)
           : null,
       reportCount: n.type === "REPORTS" ? (waiting.get(n.communityId) ?? 0) : null,
       reportCategory: n.report?.category ?? null,
       siteWide: isReportAlert && !n.communityId,
       badgeName: n.badge?.name ?? null,
-      note: n.type === "BADGE_REVOKED" || n.type === "MALWARE_BLOCKED" ? n.note : null,
+      note: n.type === "BADGE_REVOKED" || n.type === "MALWARE_BLOCKED" || isModeration ? n.note : null,
+      moderation: isModeration ? (ModerationNoticeSchema.safeParse(n.details).data ?? null) : null,
       conversationId: n.conversationId,
       href,
     };
