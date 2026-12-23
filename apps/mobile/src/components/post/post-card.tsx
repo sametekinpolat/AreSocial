@@ -47,6 +47,9 @@ type Context = "feed" | "community" | "detail";
  * it shows the author. Votes and RSVPs work here; comments open the post.
  * Double-tapping anywhere on it upvotes it, except on its buttons, names
  * and links (#109); photos handle their own double-tap.
+ *
+ * Lists reuse a card for another post (#361). The keys on the media and body
+ * start those fresh: first photo, video stopped, spoilers hidden.
  */
 export const PostCard = memo(function PostCard({ post, context = "feed" }: { post: FeedPostData | PostCardData; context?: Context }) {
   const detail = context === "detail";
@@ -79,9 +82,9 @@ export const PostCard = memo(function PostCard({ post, context = "feed" }: { pos
             <Text accessibilityRole="header" className="font-display text-[26px] leading-8 text-fg tracking-tight">
               {post.title}
             </Text>
-            {post.media && <PostMediaView media={post.media} onUpvote={upvote} />}
+            {post.media && <PostMediaView key={post.id} media={post.media} onUpvote={upvote} />}
             {post.content || post.body ? (
-              <PostBody content={post.content} body={post.body} />
+              <PostBody key={post.id} content={post.content} body={post.body} />
             ) : (
               // Shown from a list's cached card while the full post loads (#206).
               !!post.excerpt && <Text className="font-body text-[15px] leading-6 text-fg">{post.excerpt}</Text>
@@ -92,11 +95,11 @@ export const PostCard = memo(function PostCard({ post, context = "feed" }: { pos
             <Text accessibilityRole="header" className="font-body-semibold text-[19px] leading-6 text-fg">
               {post.title}
             </Text>
-            {post.media && <PostMediaView media={post.media} onUpvote={upvote} />}
+            {post.media && <PostMediaView key={post.id} media={post.media} onUpvote={upvote} />}
             {/* Lists send a plain-text excerpt, not the whole document (#206). */}
             {showsBodyInCard(post) &&
               (post.content || post.body ? (
-                <PostBody content={post.content} body={post.body} preview />
+                <PostBody key={post.id} content={post.content} body={post.body} preview />
               ) : (
                 !!post.excerpt && (
                   <Text numberOfLines={3} className="font-body text-[15px] leading-6 text-fg-muted">

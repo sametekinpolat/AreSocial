@@ -1,4 +1,4 @@
-import { useInfiniteQuery, useMutation, useQueryClient, type InfiniteData, type QueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useIsMutating, useMutation, useQueryClient, type InfiniteData, type QueryClient } from "@tanstack/react-query";
 import type { Page, SavedCommentItem } from "@aresocial/shared/api";
 import type { FeedPostData } from "@aresocial/shared/posts";
 import { useToast } from "@/components/ui";
@@ -37,13 +37,18 @@ export function useSavedComments() {
 const setPostSaved = (queryClient: QueryClient, id: string, isSaved: boolean) =>
   patchCachedPost(queryClient, id, (post) => ({ ...post, isSaved }));
 
-/** Saving a post: instant everywhere it's shown, with the web's toasts. Guests get the sign-in modal. */
+/**
+ * Saving a post: instant everywhere it's shown, with the web's toasts. Guests
+ * get the sign-in modal. The key ties it to its post, like `useVotePost` (#361).
+ */
 export function useSavePost(post: Pick<FeedPostData, "id" | "isSaved">) {
   const queryClient = useQueryClient();
   const toast = useToast();
   const signedIn = useSignedIn();
 
+  const mutationKey = ["save", post.id];
   const mutation = useMutation({
+    mutationKey,
     mutationFn: (saved: boolean) => api.posts.save(post.id, saved),
     onMutate: (saved) => setPostSaved(queryClient, post.id, saved),
     onSuccess: ({ saved }) => {
@@ -58,10 +63,11 @@ export function useSavePost(post: Pick<FeedPostData, "id" | "isSaved">) {
     },
   });
 
+  const isPending = useIsMutating({ mutationKey }) > 0;
   const toggle = signedIn(() => {
-    if (!mutation.isPending) mutation.mutate(!post.isSaved);
+    if (!isPending) mutation.mutate(!post.isSaved);
   });
-  return { toggle, isPending: mutation.isPending };
+  return { toggle, isPending };
 }
 
 /** Unsaving from the Saved list: the comment leaves the list at once, and comes back if the server says no. */

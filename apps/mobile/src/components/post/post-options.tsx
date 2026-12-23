@@ -1,5 +1,5 @@
-import { useState } from "react";
 import { Alert, Pressable } from "react-native";
+import { useRecyclingState } from "@shopify/flash-list";
 import { router } from "expo-router";
 import { Ellipsis, PenLine, Trash2 } from "lucide-react-native";
 import type { PostCardData } from "@aresocial/shared/posts";
@@ -33,7 +33,8 @@ export function PostOptions({
   const toast = useToast();
   const remove = useDeletePost();
   const { confirmBlock } = useBlockActions();
-  const [open, setOpen] = useState(false);
+  // Closes if a list reuses this card, so the menu never acts on another post (#361).
+  const [open, setOpen] = useRecyclingState(false, [post.id]);
   const mod = useModMenu({
     community: post.communityName,
     kind: "post",

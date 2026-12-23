@@ -298,7 +298,7 @@ describe("moderator rows in post options", () => {
     await fireEvent.press(button("Post options"));
     expect(await screen.findByRole("button", { name: "Remove post as moderator" })).toBeOnTheScreen();
     expect(screen.queryByRole("button", { name: "Mute u/maya" })).toBeNull();
-    view.unmount();
+    await view.unmount();
 
     client = testQueryClient();
     jest.mocked(api.communities.get).mockResolvedValue(community({}));
@@ -307,5 +307,32 @@ describe("moderator rows in post options", () => {
     await waitFor(() => expect(api.communities.get).toHaveBeenCalledTimes(2));
     expect(screen.getByRole("button", { name: "Report post" })).toBeOnTheScreen();
     expect(screen.queryByRole("button", { name: "Remove post as moderator" })).toBeNull();
+  });
+
+  it("close when a list reuses the card, so they never act on another post (#361)", async () => {
+    const next = makePost({ id: "p2", authorId: "u-bo", authorHandle: "bo", authorUsername: "bo", communityName: "cs_students" });
+    const options = (p: typeof post) => (
+      <TestProviders client={client}>
+        <PostOptions post={p} />
+      </TestProviders>
+    );
+    jest.mocked(api.communities.get).mockResolvedValue(community({ canManagePosts: true, canRestrictUsers: true, hasModerationAccess: true }));
+    const view = await render(options(post));
+
+    for (const row of ["Remove post as moderator", "Ban u/maya"]) {
+      await fireEvent.press(button("Post options"));
+      await fireEvent.press(await screen.findByRole("button", { name: row }));
+      expect(screen.getByLabelText("Reason")).toBeOnTheScreen();
+      await view.rerender(options(next));
+      expect(screen.queryByLabelText("Reason")).toBeNull();
+      // Nor does it open again when the card gets the first post back.
+      await view.rerender(options(post));
+      expect(screen.queryByLabelText("Reason")).toBeNull();
+    }
+
+    await fireEvent.press(button("Post options"));
+    expect(button("Report post")).toBeOnTheScreen();
+    await view.rerender(options(next));
+    expect(screen.queryByRole("button", { name: "Report post" })).toBeNull();
   });
 });
