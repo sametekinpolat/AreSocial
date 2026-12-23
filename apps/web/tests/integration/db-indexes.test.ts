@@ -63,13 +63,23 @@ async function realisticPosts(): Promise<{ communityId: string; userId: string }
   return { communityId: community.id, userId: user.id };
 }
 
+/** 200 accounts, for tables that need many different people. */
+async function manyPeople(prefix: string): Promise<{ id: string }[]> {
+  const people = Array.from({ length: 200 }, (_, i) => ({
+    id: crypto.randomUUID(),
+    username: `${prefix}_${i}`,
+    email: `${prefix}_${i}@example.test`,
+  }));
+  await prisma.user.createMany({ data: people });
+  return people;
+}
+
 /**
  * The same for "UserBlock": 200 people who each blocked 5 others. Returns
  * one of them, who has blocked people and was blocked too.
  */
 async function realisticBlocks(): Promise<string> {
-  const people = Array.from({ length: 200 }, (_, i) => ({ id: crypto.randomUUID(), username: `blocks_${i}`, email: `blocks_${i}@example.test` }));
-  await prisma.user.createMany({ data: people });
+  const people = await manyPeople("blocks");
   await prisma.userBlock.createMany({
     data: people.flatMap((blocker, i) =>
       [1, 2, 3, 4, 5].map((step) => ({ blockerId: blocker.id, blockedId: people[(i + step) % people.length].id }))
@@ -77,6 +87,41 @@ async function realisticBlocks(): Promise<string> {
   });
   await prisma.$executeRawUnsafe(`ANALYZE "User", "UserBlock"`);
   return people[0].id;
+}
+
+/**
+ * The same for "CommunityMember": 10 communities with the same 200 members.
+ * With hardly any rows, reading the whole primary key costs as little as the
+ * index on communityId, and less once earlier tests have left that one larger
+ * (#542). Returns one of the communities.
+ */
+async function realisticMembers(): Promise<string> {
+  const people = await manyPeople("members");
+  const communities = Array.from({ length: 10 }, (_, i) => ({ id: crypto.randomUUID(), name: `members_${i}`, ownerId: people[0].id }));
+  await prisma.community.createMany({ data: communities });
+  await prisma.communityMember.createMany({
+    data: communities.flatMap((community) => people.map((person) => ({ userId: person.id, communityId: community.id }))),
+  });
+  await prisma.$executeRawUnsafe(`ANALYZE "CommunityMember"`);
+  return communities[0].id;
+}
+
+/** The same for "PostVote", which has the same keys: 10 posts with 200 votes each. Returns one of the posts. */
+async function realisticVotes(): Promise<string> {
+  const people = await manyPeople("votes");
+  const community = await makeCommunity(people[0]);
+  const posts = Array.from({ length: 10 }, (_, i) => ({
+    id: crypto.randomUUID(),
+    communityId: community.id,
+    userId: people[0].id,
+    title: `Post ${i}`,
+  }));
+  await prisma.post.createMany({ data: posts });
+  await prisma.postVote.createMany({
+    data: posts.flatMap((post) => people.map((person) => ({ userId: person.id, postId: post.id, voteValue: 1 }))),
+  });
+  await prisma.$executeRawUnsafe(`ANALYZE "PostVote"`);
+  return posts[0].id;
 }
 
 /** The same for "Comment": a post with many top-level comments, and one with many replies. */
@@ -168,6 +213,7 @@ describe("hot query indexes (#197)", () => {
       "member count",
       `SELECT count(*) FROM "CommunityMember" WHERE "communityId" = $1::uuid`,
       "CommunityMember_communityId_idx",
+      realisticMembers,
     ],
     [
       "who blocked me",
@@ -175,7 +221,13 @@ describe("hot query indexes (#197)", () => {
       "UserBlock_blockedId_idx",
       realisticBlocks,
     ],
-    ["votes on a post (cascade)", `SELECT 1 FROM "PostVote" WHERE "postId" = $1::uuid`, "PostVote_postId_idx"],
+    [
+      "votes on a post (cascade)",
+      `SELECT 1 FROM "PostVote" WHERE "postId" = $1::uuid`,
+      "PostVote_postId_idx",
+      realisticVotes,
+    ],
+    // No seed for this one or the comment search: no other index fits their condition, so there is no tie.
     [
       "upcoming events",
       `SELECT id FROM "Event" WHERE "communityId" = $1::uuid AND "endTime" > now()`,
