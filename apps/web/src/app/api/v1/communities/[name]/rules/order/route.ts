@@ -9,7 +9,7 @@ import { reorderRules } from "@/lib/services/communities";
 export const PUT = withApi(
   { auth: "required", params: CommunityParamsSchema, body: RuleOrderBodySchema },
   async ({ viewerId, params, body }): Promise<ApiResult<MessageResponse>> => {
-    const community = await findModeratedCommunity(params.name);
+    const community = await findModeratedCommunity(params.name, viewerId);
     if ("ok" in community) return community;
     return asMessage(await reorderRules(viewerId, community.id, body.ids));
   }

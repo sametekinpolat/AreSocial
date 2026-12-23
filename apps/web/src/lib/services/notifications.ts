@@ -6,6 +6,7 @@ import { NotificationType, type Prisma } from "@/generated/prisma/client";
 import { noBlockWith } from "@/lib/services/blocks";
 import { waitingReportCounts } from "@/lib/services/report-alerts";
 import { signalUnread } from "@/lib/realtime/bus";
+import { liveCommunityWhere } from "@/lib/queries/community-visibility";
 
 /** Longest reply / mention excerpt sent to the client. */
 const EXCERPT_MAX = 280;
@@ -58,13 +59,16 @@ export type SerializedNotification = {
  * The user's notifications, minus any about someone they blocked or who
  * blocked them (#89): sent by that person, or about their post. Filtered
  * when read rather than deleted, so they come back if the block is undone.
+ * The same for anything in a deleted community (#399).
  */
 export function visibleNotificationWhere(userId: string) {
   return {
     userId,
     AND: [
       { OR: [{ actorId: null }, { actor: noBlockWith(userId) }] },
-      { OR: [{ postId: null }, { post: { user: noBlockWith(userId) } }] },
+      { OR: [{ postId: null }, { post: { user: noBlockWith(userId), community: liveCommunityWhere } }] },
+      { OR: [{ communityId: null }, { community: liveCommunityWhere }] },
+      { OR: [{ inviteId: null }, { invite: { community: liveCommunityWhere } }] },
     ],
   } satisfies Prisma.NotificationWhereInput;
 }

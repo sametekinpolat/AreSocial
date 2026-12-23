@@ -7,6 +7,7 @@ import { fromPlainText, toPlainText } from "@aresocial/shared/rich-text/plain-te
 import { enqueueEventNotifications } from "@/lib/media/queue";
 import { banProblem, closedFail, isClosed, writeProblem } from "@/lib/services/community-access";
 import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
+import { liveCommunityWhere } from "@/lib/queries/community-visibility";
 
 /** Next events that haven't ended, soonest first, with the viewer's RSVP. */
 export async function getUpcomingEvents(communityId: string, viewerId: string | null) {
@@ -124,7 +125,7 @@ export async function toggleRsvp(
   eventId: string
 ): Promise<ServiceResult<{ going: boolean; post: { id: string; title: string } | null }>> {
   const event = await prisma.event.findUnique({
-    where: { id: eventId },
+    where: { id: eventId, community: liveCommunityWhere },
     select: { endTime: true, communityId: true, community: { select: { status: true } }, post: { select: { id: true, title: true } } },
   });
   if (!event) return fail("NOT_FOUND", "Event not found.");
@@ -157,7 +158,7 @@ export async function setRsvp(
   going: boolean
 ): Promise<ServiceResult<{ going: boolean; participantCount: number }>> {
   const event = await prisma.event.findUnique({
-    where: { id: eventId },
+    where: { id: eventId, community: liveCommunityWhere },
     select: { endTime: true, communityId: true, community: { select: { status: true } } },
   });
   if (!event) return fail("NOT_FOUND", "This event doesn't exist.");
@@ -208,7 +209,7 @@ export async function notifyEventMembers(
   { batchSize = EVENT_NOTIFY_BATCH }: { batchSize?: number } = {}
 ): Promise<{ notified: number }> {
   const event = await prisma.event.findUnique({
-    where: { id: eventId },
+    where: { id: eventId, community: liveCommunityWhere },
     select: { communityId: true, creatorId: true, postId: true },
   });
   if (!event?.postId) return { notified: 0 };

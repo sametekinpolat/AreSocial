@@ -169,6 +169,6 @@ describe("community status, transfer and deletion", () => {
     expect(await errorCode(await remove(community.name, "wrong", ownerToken), 400)).toBe("INVALID");
     expect(await errorCode(await remove(community.name, community.name, await tokenFor(member)), 403)).toBe("FORBIDDEN");
     await json<MessageResponse>(await remove(community.name, community.name, ownerToken), 200);
-    expect(await prisma.community.count({ where: { id: community.id } })).toBe(0);
+    expect(await prisma.community.count({ where: { deletedAt: null, id: community.id } })).toBe(0);
   });
 });

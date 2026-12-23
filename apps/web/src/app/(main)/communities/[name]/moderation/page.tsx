@@ -21,7 +21,7 @@ export default async function CommunityModerationPage({ params }: { params: Para
   const session = await auth();
   if (!session?.user?.id) redirect("/login");
 
-  const community = await getModeratedCommunity(name);
+  const community = await getModeratedCommunity(name, session.user.id);
   if (!community) notFound();
 
   const ctx = await getModerationContext(session.user.id, community.id);

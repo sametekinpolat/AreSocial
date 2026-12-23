@@ -9,6 +9,7 @@ import { COMMUNITY_RULE } from "@aresocial/shared/reports/categories";
 import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
 import { announceRemoval, removeMessage } from "@/lib/services/messages";
 import { REPORT_LIMITS, ReportInputSchema, type ReportInput } from "@aresocial/shared/validations/report";
+import { liveCommunityWhere } from "@/lib/queries/community-visibility";
 
 /**
  * Reports (#113): posts, comments, users and direct messages (#59).
@@ -62,7 +63,7 @@ async function resolveTarget(target: ReportTarget, reporterId: string): Promise<
   switch (target.kind) {
     case "post": {
       const post = await prisma.post.findUnique({
-        where: { id: target.postId, isDeleted: false },
+        where: { id: target.postId, isDeleted: false, community: liveCommunityWhere },
         select: { userId: true, community: { select: communitySelect } },
       });
       if (!post) return fail("NOT_FOUND", "Post not found.");
@@ -76,7 +77,7 @@ async function resolveTarget(target: ReportTarget, reporterId: string): Promise<
     }
     case "comment": {
       const comment = await prisma.comment.findUnique({
-        where: { id: target.commentId, isDeleted: false },
+        where: { id: target.commentId, isDeleted: false, post: { community: liveCommunityWhere } },
         select: { userId: true, post: { select: { community: { select: communitySelect } } } },
       });
       if (!comment) return fail("NOT_FOUND", "Comment not found.");
@@ -264,7 +265,8 @@ export type PlatformStatusFilter = "PENDING" | "RESOLVED" | "DISMISSED";
 /**
  * Site-wide reports and reports about a community's moderators, newest
  * first. Global moderators only. A report about the viewer comes without
- * its reporter, and can't be acted on (#142).
+ * its reporter, and can't be acted on (#142). Reports from a deleted
+ * community (#399) stay, with the post's text, since its page is gone.
  */
 export async function getPlatformReports(userId: string) {
   if (!(await requireGlobalModerator(userId))) return fail("FORBIDDEN", "Only global moderators can see this.");
@@ -283,11 +285,11 @@ export async function getPlatformReports(userId: string) {
       aboutModerator: true,
       reportedUserId: true,
       createdAt: true,
-      community: { select: { name: true } },
+      community: { select: { name: true, deletedAt: true } },
       rule: { select: { title: true } },
       reporter: { select: { id: true, username: true } },
       reportedUser: { select: { id: true, username: true } },
-      post: { select: { id: true, title: true, isDeleted: true, community: { select: { name: true } } } },
+      post: { select: { id: true, title: true, body: true, linkUrl: true, isDeleted: true, community: { select: { name: true } } } },
       comment: {
         select: {
           id: true,
@@ -302,9 +304,18 @@ export async function getPlatformReports(userId: string) {
   });
   return ok(
     "",
-    reports.map(({ reportedUserId, reporter, ...r }) => {
+    reports.map(({ reportedUserId, reporter, community, post, ...r }) => {
       const aboutYou = reportedUserId === userId;
-      return { ...r, platformStatus: r.platformStatus!, aboutYou, reporter: aboutYou ? null : reporter };
+      const communityDeleted = community?.deletedAt != null;
+      return {
+        ...r,
+        community: community && { name: community.name },
+        communityDeleted,
+        post: post && { ...post, body: communityDeleted ? post.body : null, linkUrl: communityDeleted ? post.linkUrl : null },
+        platformStatus: r.platformStatus!,
+        aboutYou,
+        reporter: aboutYou ? null : reporter,
+      };
     })
   );
 }

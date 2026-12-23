@@ -27,7 +27,7 @@ import {
   expireEvidence,
   relocateMedia,
 } from "@/lib/services/media";
-import { deleteCommunity, removePost } from "@/lib/services/moderation";
+import { removePost } from "@/lib/services/moderation";
 import { deletePost } from "@/lib/services/posts";
 import { postCardInclude } from "@/lib/queries/post-card";
 import { deleteObjects } from "@/lib/media/storage";
@@ -504,12 +504,13 @@ describe("deletion: evidence and outbox", () => {
     expect(where(avatar)).toEqual({ public: 0, vault: 3 });
   });
 
-  it("keeps hidden media's vault files when the post is later deleted by cascade", async () => {
-    const { owner, community, photo } = await photoPost();
+  it("keeps hidden media's vault files when the post's row is later deleted", async () => {
+    const { post, photo } = await photoPost();
     await prisma.media.update({ where: { id: photo.id }, data: { access: "ADMINS" } });
     await relocateMedia();
 
-    expectOk(await deleteCommunity(owner.id, community.id));
+    // Nothing in the app deletes posts for good any more (#399), but a later clean-up job may.
+    await prisma.post.delete({ where: { id: post.id } });
     expect(await prisma.mediaEvidence.findUniqueOrThrow({ where: { id: photo.id } })).toMatchObject({
       access: "ADMINS",
       location: "VAULT",

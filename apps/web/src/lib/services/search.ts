@@ -31,6 +31,7 @@ import {
   type SearchType,
   type SuggestParams,
 } from "@aresocial/shared/validations/search";
+import { realCommunity } from "@/lib/queries/community-visibility";
 
 /**
  * Search across posts, comments (#127), communities and people (#54, #123).
@@ -178,7 +179,7 @@ async function buildContext(
   const scopeName = inOp?.value ?? params.community;
   const community = scopeName
     ? await prisma.community.findFirst({
-        where: { name: { equals: scopeName, mode: "insensitive" }, isUserProfile: false },
+        where: { name: { equals: scopeName, mode: "insensitive" }, ...realCommunity },
         select: { id: true, name: true },
       })
     : null;
@@ -309,7 +310,7 @@ function postsFrom(ctx: Context) {
     FROM "Post" p
     JOIN "Community" c ON c.id = p."communityId"
     CROSS JOIN LATERAL (SELECT ${tsQueryOf(ctx)} AS query) s
-    WHERE p.status = 'PUBLISHED' AND NOT p."isDeleted"
+    WHERE p.status = 'PUBLISHED' AND NOT p."isDeleted" AND c."deletedAt" IS NULL
       AND ${contentKeptSql(Prisma.sql`p."userId"`)}
       ${textFilters(ctx, "posts", Prisma.sql`p."searchVector"`, Prisma.sql`p."userId"`, Prisma.sql`p."createdAt"`)}
       ${ctx.nsfw ? Prisma.empty : Prisma.sql`AND NOT p."isNsfw" AND NOT c."isNsfw"`}
@@ -389,7 +390,7 @@ function commentsFrom(ctx: Context) {
     WHERE NOT cm."isDeleted" AND NOT cm."removedByMod"
       AND ${contentKeptSql(Prisma.sql`cm."userId"`)}
       ${textFilters(ctx, "comments", Prisma.sql`cm."searchVector"`, Prisma.sql`cm."userId"`, Prisma.sql`cm."createdAt"`)}
-      AND p.status = 'PUBLISHED' AND NOT p."isDeleted"
+      AND p.status = 'PUBLISHED' AND NOT p."isDeleted" AND c."deletedAt" IS NULL
       AND ${contentKeptSql(Prisma.sql`p."userId"`)}
       ${ctx.nsfw ? Prisma.empty : Prisma.sql`AND NOT p."isNsfw" AND NOT c."isNsfw"`}
       ${ctx.communityId ? Prisma.sql`AND p."communityId" = ${ctx.communityId}::uuid` : Prisma.empty}
@@ -491,7 +492,7 @@ function nameRank(name: Prisma.Sql, searchText: Prisma.Sql, phrase: string) {
 function communitiesFrom(ctx: Context) {
   return Prisma.sql`
     FROM "Community" c
-    WHERE NOT c."isUserProfile"
+    WHERE NOT c."isUserProfile" AND c."deletedAt" IS NULL
       ${ctx.nsfw ? Prisma.empty : Prisma.sql`AND NOT c."isNsfw"`}
       AND ${termsMatch(Prisma.sql`c."searchText"`, ctx.likeTerms)}`;
 }

@@ -21,7 +21,7 @@ export const GET = withApi(
 export const POST = withApi(
   { auth: "required", params: CommunityParamsSchema, body: CreateFlairBodySchema, okStatus: 201 },
   async ({ viewerId, params, body }): Promise<ApiResult<MessageResponse>> => {
-    const community = await findModeratedCommunity(params.name);
+    const community = await findModeratedCommunity(params.name, viewerId);
     if ("ok" in community) return community;
     return asMessage(await createFlair(viewerId, community.id, body));
   }

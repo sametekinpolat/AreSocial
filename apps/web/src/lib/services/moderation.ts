@@ -24,6 +24,7 @@ import { fail, guard, invalid, ok, type ServiceFail, type ServiceResult } from "
 import { ModeratorPermissionsSchema } from "@aresocial/shared/validations/api";
 import { ownReportError } from "@/lib/services/reports";
 import { MAX_PINNED_POSTS, activePinWhere, visiblePostWhere } from "@/lib/queries/post-card";
+import { liveCommunityWhere, realCommunity } from "@/lib/queries/community-visibility";
 
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -220,12 +221,19 @@ export async function getModerationPanel(communityId: string, viewerId: string) 
   };
 }
 
-/** Header data for a community's moderation page; `null` if it doesn't exist. */
-export async function getModeratedCommunity(name: string) {
-  return prisma.community.findUnique({
+/**
+ * Header data for a community's moderation page; `null` if it doesn't exist.
+ * A deleted one (#399) exists for global moderators only.
+ */
+export async function getModeratedCommunity(name: string, viewerId: string) {
+  const community = await prisma.community.findUnique({
     where: { name },
-    select: { id: true, name: true, ownerId: true, status: true },
+    select: { id: true, name: true, ownerId: true, status: true, deletedAt: true },
   });
+  if (!community) return null;
+  const { deletedAt, ...data } = community;
+  if (deletedAt && !(await canUseGlobalModeratorTools(viewerId))) return null;
+  return { ...data, isDeleted: deletedAt !== null };
 }
 
 /**
@@ -242,7 +250,7 @@ export async function isGlobalModerator(userId: string): Promise<boolean> {
 /** Every community with its pending-report count, most reports first. Global mods only. */
 export async function getPlatformModerationOverview() {
   const communities = await prisma.community.findMany({
-    where: { isUserProfile: false },
+    where: realCommunity,
     orderBy: { createdAt: "desc" },
     take: PANEL_LIMIT,
     select: {
@@ -1028,7 +1036,7 @@ export async function transferOwnership(
   newOwnerUsername: string
 ): Promise<ServiceResult<InCommunity>> {
   const community = await prisma.community.findUnique({
-    where: { id: communityId },
+    where: { id: communityId, ...liveCommunityWhere },
     select: { ownerId: true, name: true },
   });
   if (!community) return fail("NOT_FOUND", "Community not found.");
@@ -1069,17 +1077,30 @@ export async function transferOwnership(
   });
 }
 
-/** Deletes the community and (by cascade) everything in it. Owner only. */
+/**
+ * Deletes the community. Owner only. It's hidden, not erased (#399): its
+ * posts, reports and mod log stay for the global moderators, and it keeps
+ * its name. See lib/queries/community-visibility.ts.
+ */
 export async function deleteCommunity(userId: string, communityId: string): Promise<ServiceResult> {
   const community = await prisma.community.findUnique({
-    where: { id: communityId },
+    where: { id: communityId, ...realCommunity },
     select: { ownerId: true },
   });
   if (!community) return fail("NOT_FOUND", "Community not found.");
   if (community.ownerId !== userId) return fail("FORBIDDEN", "Only the owner can delete this community.");
 
   return guard("deleteCommunity", "Something went wrong.", async () => {
-    await prisma.community.delete({ where: { id: communityId } });
-    return ok("Community deleted.");
+    const deleted = await prisma.$transaction(async (tx) => {
+      // Checked again in the write: two deletes at once log one entry, and a new owner's community stays.
+      const { count } = await tx.community.updateMany({
+        where: { id: communityId, ownerId: userId, ...liveCommunityWhere },
+        data: { deletedAt: new Date(), deletedById: userId },
+      });
+      if (count === 0) return false;
+      await writeModLog(tx, { communityId, moderatorId: userId, action: ModActionType.DELETE_COMMUNITY });
+      return true;
+    });
+    return deleted ? ok("Community deleted.") : fail("NOT_FOUND", "Community not found.");
   });
 }

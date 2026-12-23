@@ -1,5 +1,6 @@
 "use client";
 
+import { COMMUNITY_DELETION } from "@aresocial/shared/communities";
 import { toast } from "@/components/ui/toast";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
@@ -308,7 +309,7 @@ export function GovernanceTab({ community, moderators: initial, ctx }: Governanc
         <SectionCard
           tone="danger"
           title="Danger zone"
-          description="These can't be undone."
+          description="Only the owner can do these."
           icon={<TriangleAlert />}
         >
           <form onSubmit={handleTransfer} className="space-y-2">
@@ -339,7 +340,11 @@ export function GovernanceTab({ community, moderators: initial, ctx }: Governanc
           <div className="mt-5 space-y-2 border-t border-danger/25 pt-5">
             <p className="text-sm font-semibold text-danger">Delete community</p>
             <p className="text-sm text-fg-muted">
-              Deletes c/{community.name} with all its posts, comments and events. Type{" "}
+              {COMMUNITY_DELETION.effect} {COMMUNITY_DELETION.undo}
+            </p>
+            <p className="text-sm text-fg-muted">{COMMUNITY_DELETION.alternative}</p>
+            <p className="text-sm text-fg-muted">
+              Type{" "}
               <span className="font-mono font-semibold text-fg">{community.name}</span> to confirm.
             </p>
             <div className="flex flex-col gap-2 sm:flex-row">
@@ -359,7 +364,7 @@ export function GovernanceTab({ community, moderators: initial, ctx }: Governanc
                 className="shrink-0"
               >
                 <Trash2 />
-                {isPending ? "Deleting…" : "Delete forever"}
+                {isPending ? "Deleting…" : "Delete community"}
               </Button>
             </div>
           </div>

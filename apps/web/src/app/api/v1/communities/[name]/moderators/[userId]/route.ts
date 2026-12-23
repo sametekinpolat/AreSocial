@@ -9,7 +9,7 @@ import { removeModerator, updateModeratorPermissions } from "@/lib/services/mode
 export const PATCH = withApi(
   { auth: "required", params: CommunityModeratorParamsSchema, body: ModeratorPermissionsBodySchema },
   async ({ viewerId, params, body }): Promise<ApiResult<MessageResponse>> => {
-    const community = await findModeratedCommunity(params.name);
+    const community = await findModeratedCommunity(params.name, viewerId);
     if ("ok" in community) return community;
     return asMessage(await updateModeratorPermissions(viewerId, params.userId, community.id, body.permissions));
   }
@@ -19,7 +19,7 @@ export const PATCH = withApi(
 export const DELETE = withApi(
   { auth: "required", params: CommunityModeratorParamsSchema },
   async ({ viewerId, params }): Promise<ApiResult<MessageResponse>> => {
-    const community = await findModeratedCommunity(params.name);
+    const community = await findModeratedCommunity(params.name, viewerId);
     if ("ok" in community) return community;
     return asMessage(await removeModerator(viewerId, params.userId, community.id));
   }

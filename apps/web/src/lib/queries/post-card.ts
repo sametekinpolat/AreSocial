@@ -47,14 +47,14 @@ export function postCardInclude(viewerId?: string | null) {
 export type PostCardRow = Prisma.PostGetPayload<{ include: ReturnType<typeof postCardInclude> }>;
 
 /**
- * Visible posts only: published, not deleted, and not removed with an
- * account waiting for deletion (#144). Under `NOT`, so callers can still
- * spread this and add their own `user` filter.
+ * Visible posts only: published, not deleted, not removed with an account
+ * waiting for deletion (#144), and not in a deleted community (#399). Under `NOT`, so callers can still
+ * spread this and add their own `user` or `community` filter.
  */
 export const visiblePostWhere = {
   status: PostStatus.PUBLISHED,
   isDeleted: false,
-  NOT: { user: removesContentWhere },
+  NOT: [{ user: removesContentWhere }, { community: { deletedAt: { not: null } } }],
 } satisfies Prisma.PostWhereInput;
 
 /**

@@ -27,6 +27,7 @@ function communityChip(report: PlatformReport) {
       <Chip tone={report.status === "DISMISSED" ? "warning" : "neutral"}>
         c/{report.community.name}: {label}
       </Chip>
+      {report.communityDeleted && <Chip tone="danger">Community deleted</Chip>}
       {/* Why a community-rule report is here, and why its community status alone isn't enough (#142). */}
       {report.aboutModerator && (
         <Chip tone="warning" title="The reported user owns or moderates this community.">
@@ -153,6 +154,7 @@ export function PlatformReports({ reports: initial }: { reports: PlatformReport[
                 <ReportSummary
                   report={{
                     ...report,
+                    deletedCommunityName: report.communityDeleted ? (report.community?.name ?? null) : null,
                     post: report.post && { ...report.post, communityName: report.post.community.name },
                     comment: report.comment && {
                       ...report.comment,

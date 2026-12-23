@@ -14,11 +14,9 @@ import { fail, guard, invalid, isUniqueViolation, ok, type ServiceResult } from 
 import { isBlockedBetween } from "@/lib/services/blocks";
 import { banProblem, closedFail, isBannedFrom, isClosed, joinProblem, lockMembership } from "@/lib/services/community-access";
 import { listedUserWhere } from "@/lib/queries/account-visibility";
+import { liveCommunityWhere, realCommunity } from "@/lib/queries/community-visibility";
 
 // ─── Reads ────────────────────────────────────────────────────────────────────
-
-/** Real communities only — every user also has a hidden profile community. */
-const realCommunity = { isUserProfile: false } as const;
 
 /**
  * Communities the user belongs to, most recently joined first. `postable`
@@ -128,7 +126,7 @@ export async function listJoinedCommunities(viewerId: string): Promise<Community
 }
 
 export async function getCommunityIdByName(name: string) {
-  return prisma.community.findUnique({ where: { name }, select: { id: true, name: true } });
+  return prisma.community.findUnique({ where: { name, ...liveCommunityWhere }, select: { id: true, name: true } });
 }
 
 export async function isMember(userId: string, communityId: string): Promise<boolean> {
@@ -164,7 +162,7 @@ export async function getCommunityRules(communityId: string) {
  */
 export async function getCommunityMeta(name: string) {
   const community = await prisma.community.findUnique({
-    where: { name },
+    where: { name, ...liveCommunityWhere },
     select: { name: true, description: true, memberCount: true },
   });
   return community && { name: community.name, description: community.description, memberCount: community.memberCount };
@@ -172,14 +170,14 @@ export async function getCommunityMeta(name: string) {
 
 /** A community's id from its name; `null` if there is none. */
 export async function getCommunityId(name: string): Promise<string | null> {
-  const community = await prisma.community.findUnique({ where: { name }, select: { id: true } });
+  const community = await prisma.community.findUnique({ where: { name, ...liveCommunityWhere }, select: { id: true } });
   return community?.id ?? null;
 }
 
 /** Header, rules, moderators and the viewer's role for a community page; `null` if it doesn't exist. */
 export async function getCommunityOverview(name: string, viewerId: string | null) {
   const community = await prisma.community.findUnique({
-    where: { name },
+    where: { name, ...liveCommunityWhere },
     include: {
       rules: { orderBy: { displayOrder: "asc" } },
       flairs: { where: { active: true }, select: { id: true, name: true, colorHex: true }, orderBy: [{ displayOrder: "asc" }, { createdAt: "asc" }] },
@@ -240,7 +238,7 @@ export async function getCommunityOverview(name: string, viewerId: string | null
 /** Sidebar details shown next to a post, plus whether the viewer has joined or is banned. */
 export async function getCommunitySummary(name: string, viewerId: string | null) {
   const community = await prisma.community.findUnique({
-    where: { name },
+    where: { name, ...liveCommunityWhere },
     select: {
       members: { where: { userId: viewerId ?? NO_USER }, select: { userId: true } },
       id: true,
@@ -348,7 +346,7 @@ export async function joinCommunity(userId: string, communityId: string): Promis
 
 export async function leaveCommunity(userId: string, communityId: string): Promise<ServiceResult> {
   const community = await prisma.community.findUnique({
-    where: { id: communityId },
+    where: { id: communityId, ...liveCommunityWhere },
     select: { ownerId: true },
   });
   if (!community) return fail("NOT_FOUND", "Community not found.");
@@ -375,7 +373,7 @@ export async function setMembership(
   member: boolean
 ): Promise<ServiceResult<{ isMember: boolean; memberCount: number }>> {
   const community = await prisma.community.findUnique({
-    where: { id: communityId },
+    where: { id: communityId, ...liveCommunityWhere },
     select: { ownerId: true, isUserProfile: true },
   });
   if (!community || community.isUserProfile) return fail("NOT_FOUND", "This community doesn't exist.");
@@ -471,7 +469,7 @@ export async function sendInvite(
       select: { id: true },
     }),
     isBlockedBetween(inviterId, invitee.id),
-    prisma.community.findUnique({ where: { id: communityId }, select: { status: true, isUserProfile: true } }),
+    prisma.community.findUnique({ where: { id: communityId, ...liveCommunityWhere }, select: { status: true, isUserProfile: true } }),
   ]);
   if (!community || community.isUserProfile) return fail("NOT_FOUND", "Community not found.");
   const banned = await banProblem(inviterId, communityId);
