@@ -1,10 +1,10 @@
 "use client";
 
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, useTransition } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
-import { ArrowLeft, Ban, Copy, Flag, MoreHorizontal, RotateCcw, Send, Trash2, User } from "lucide-react";
+import { ArrowLeft, Ban, Copy, Flag, MoreHorizontal, RotateCcw, Send, Trash2, User, X } from "lucide-react";
 import type { ConversationResponse, DirectMessage, MessageEligibility, MessagePerson, StreamEvent } from "@aresocial/shared/api";
 import { MESSAGE_LIMITS } from "@aresocial/shared/validations/messages";
 import {
@@ -32,6 +32,18 @@ import { useAutoHeight } from "@/hooks/use-auto-height";
 import { useBlock } from "@/hooks/use-block";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { compareMessages, leavesHole, mergeMessages } from "@aresocial/shared/message-merge";
+import { callAction } from "@/lib/call-action";
+import {
+  claimOutbox,
+  EMPTY_OUTBOX,
+  outboxOf,
+  removeUnsent,
+  retryUnsent,
+  sendMessage,
+  subscribeOutbox,
+  takeSent,
+  type UnsentMessage,
+} from "@/lib/messages/outbox";
 import { cn } from "@/lib/utils";
 import { MessageText, PersonLine, goneLabel, newDay, timeLabel } from "./message-parts";
 
@@ -42,8 +54,6 @@ import { MessageText, PersonLine, goneLabel, newDay, timeLabel } from "./message
  * Without an `id` it's a conversation about to start, from a profile's
  * Message button: the first message creates it.
  */
-
-type Pending = { tempId: string; body: string; createdAt: string; failed: boolean };
 
 /** Within this many pixels of the bottom, new messages keep the view scrolled down. */
 const STICK_PX = 120;
@@ -62,7 +72,7 @@ export function ConversationView({
   const viewerId = viewer ?? session?.user?.id ?? null;
   const { id, other } = conversation;
 
-  const [messages, setMessages] = useState<DirectMessage[]>(conversation.messages);
+  const [loaded, setMessages] = useState<DirectMessage[]>(conversation.messages);
   const [cursor, setCursor] = useState(conversation.nextCursor);
   // Taken again after a gap (a block meanwhile); new server data wins.
   const [eligibility, setEligibility] = useState({ conversation, canSend: conversation.canSend });
@@ -71,7 +81,14 @@ export function ConversationView({
     canSend = conversation.canSend;
     setEligibility({ conversation, canSend });
   }
-  const [pending, setPending] = useState<Pending[]>([]);
+  const outbox = useSyncExternalStore(
+    subscribeOutbox,
+    () => outboxOf(other.id),
+    () => EMPTY_OUTBOX
+  );
+  const pending = outbox.unsent;
+  // A conversation about to start shows what arrived until it moves to its address.
+  const messages = id ? loaded : outbox.sent;
   const [loadingOlder, startLoadingOlder] = useTransition();
   const scroller = useRef<HTMLDivElement>(null);
   const top = useRef<HTMLDivElement>(null);
@@ -201,33 +218,35 @@ export function ConversationView({
   }, [id, cursor, loadingOlder]);
 
   /* ── Sending ── */
-  async function deliver(item: Pending) {
-    stick.current = true;
-    const result = id ? await replyAction(id, item.body) : await sendMessageAction(other.id, item.body);
-    if (!result.ok) {
-      toast.error(result.error);
-      setPending((list) => list.map((p) => (p.tempId === item.tempId ? { ...p, failed: true } : p)));
-      return;
-    }
-    setPending((list) => list.filter((p) => p.tempId !== item.tempId));
-    if (!id) {
-      // The first message created the conversation: move to its address.
-      router.replace(`/messages/${result.data.conversationId}`);
-      router.refresh();
-      return;
-    }
-    setMessages((list) => mergeMessages(list, [result.data]));
+  useEffect(() => {
+    if (viewerId) claimOutbox(viewerId);
+  }, [viewerId]);
+  useEffect(() => {
+    if (id) return takeSent(other.id, (sent) => setMessages((list) => mergeMessages(list, sent)));
+  }, [id, other.id]);
+
+  // The first message created the conversation: move to its address.
+  const created = id ? undefined : outbox.sent[0]?.conversationId;
+  useEffect(() => {
+    if (!created) return;
+    router.replace(`/messages/${created}`);
+    router.refresh();
+  }, [created, router]);
+
+  async function deliver(body: string) {
+    const result = await callAction(() => (id ? replyAction(id, body) : sendMessageAction(other.id, body)));
+    if (result.ok) return result.data;
+    toast.error(result.error);
+    return null;
   }
 
   const send = (body: string) => {
-    const item = { tempId: crypto.randomUUID(), body, createdAt: new Date().toISOString(), failed: false };
-    setPending((list) => [...list, item]);
-    void deliver(item);
+    stick.current = true;
+    sendMessage(other.id, body, deliver);
   };
-
-  const retry = (item: Pending) => {
-    setPending((list) => list.map((p) => (p.tempId === item.tempId ? { ...p, failed: false } : p)));
-    void deliver({ ...item, failed: false });
+  const retry = (item: UnsentMessage) => {
+    stick.current = true;
+    retryUnsent(other.id, item, deliver);
   };
 
   /* ── Render ── */
@@ -263,20 +282,26 @@ export function ConversationView({
             </Fragment>
           ))}
           {pending.map((p, i) => (
-            <Fragment key={p.tempId}>
+            <Fragment key={p.id}>
               {day(messages.length + i)}
               <li className="flex flex-col items-end">
                 <div className="max-w-[80%] rounded-2xl rounded-br-md bg-tint px-3.5 py-2 text-sm text-tint-fg opacity-70">
                   <MessageText text={p.body} />
                 </div>
                 {p.failed ? (
-                  <button
-                    type="button"
-                    onClick={() => retry(p)}
-                    className="mt-0.5 flex items-center gap-1 text-xs font-semibold text-danger hover:underline"
-                  >
-                    <RotateCcw className="size-3" /> Not sent. Retry
-                  </button>
+                  <div className="mt-0.5 flex items-center gap-4 text-xs font-semibold">
+                    <button type="button" onClick={() => retry(p)} className="flex items-center gap-1 text-danger hover:underline">
+                      <RotateCcw className="size-3" /> Not sent. Retry
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => removeUnsent(other.id, p.id)}
+                      aria-label="Remove unsent message"
+                      className="flex items-center gap-1 text-fg-muted hover:underline"
+                    >
+                      <X className="size-3" /> Remove
+                    </button>
+                  </div>
                 ) : (
                   <span className="mt-0.5 text-xs text-fg-subtle">Sending…</span>
                 )}

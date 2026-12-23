@@ -2,6 +2,7 @@ import { expect, test } from "./fixtures";
 import { storageStatePath, USERS } from "./data";
 import { idOf, query } from "./db";
 import type { Browser, BrowserContext, Page } from "@playwright/test";
+import { NETWORK_MESSAGE } from "@aresocial/shared/request-errors";
 
 /** The open conversation's messages; the inbox preview repeats their text. */
 const thread = (page: Page) => page.getByRole("list", { name: "Messages" });
@@ -90,6 +91,88 @@ test.describe("direct messages", () => {
     await member.reload();
     await expect(member.getByText("You can't message this person.")).toBeVisible();
     await expect(member.getByRole("button", { name: "Send" })).toHaveCount(0);
+  });
+
+  test("quick first messages each end as sent or not sent, in order (#383)", async ({ browser }) => {
+    const member = await open(browser, "member");
+    /** Requests that send a message wait here, by its text, until `release`; then they go on or are lost. */
+    const held = new Map<string, () => void>();
+    const gates = new Map<string, { wait: Promise<void>; open: () => void; lose: boolean }>();
+    const hold = (body: string, lose = false) => {
+      let open = () => {};
+      const wait = new Promise<void>((resolve) => (open = resolve));
+      gates.set(body, { wait, open, lose });
+    };
+    await member.route("**/messages/**", async (route) => {
+      const sent = route.request().method() === "POST" ? (route.request().postData() ?? "") : "";
+      const body = [...gates.keys()].find((b) => sent.includes(b));
+      if (!body) return route.fallback();
+      const gate = gates.get(body)!;
+      gates.delete(body);
+      held.set(body, gate.open);
+      await gate.wait;
+      return gate.lose ? route.abort() : route.fallback();
+    });
+    const write = async (body: string) => {
+      await member.getByLabel("Message", { exact: true }).fill(body);
+      await member.getByRole("button", { name: "Send" }).click();
+    };
+    const release = async (body: string) => {
+      await expect.poll(() => held.has(body)).toBe(true);
+      held.get(body)!();
+    };
+    const bubble = (body: string) => thread(member).getByText(body, { exact: true });
+
+    await member.goto(`/u/${USERS.outsider.username}`);
+    await member.getByRole("link", { name: "Message", exact: true }).click();
+    await expect(member).toHaveURL(/\/messages\/new\?to=/);
+    hold("The exam moved to room 204");
+    hold("See you there", true);
+    await write("The exam moved to room 204");
+    await write("See you there");
+    await expect(thread(member).getByText("Sending…")).toHaveCount(2);
+    // The second waits its turn.
+    await expect.poll(() => held.has("The exam moved to room 204")).toBe(true);
+    expect(held.has("See you there")).toBe(false);
+
+    // The first arrives, with the second still on its way.
+    await release("The exam moved to room 204");
+    await expect(thread(member).getByText("Sending…")).toHaveCount(1);
+    await expect(bubble("The exam moved to room 204")).toHaveCount(1);
+    await expect(bubble("See you there")).toHaveCount(1);
+
+    // The second is lost. The chat has moved to its address (Next waits for a running action), and it can be
+    // retried there, also after leaving the chat and coming back.
+    await release("See you there");
+    await expect(member).toHaveURL(/\/messages\/[0-9a-f-]{36}$/);
+    const retry = thread(member).getByRole("button", { name: "Not sent. Retry" });
+    await expect(retry).toBeVisible();
+    await expect(member.getByText(NETWORK_MESSAGE, { exact: true })).toBeVisible();
+    const chat = member.url();
+    await member.getByRole("link", { name: /^Messages/ }).first().click();
+    await expect(member).toHaveURL(/\/messages$/);
+    await member
+      .getByRole("region", { name: "Conversations" })
+      .getByRole("link", { name: new RegExp(`u/${USERS.outsider.username}`) })
+      .click();
+    await expect(member).toHaveURL(chat);
+    await retry.click();
+    await expect(retry).toHaveCount(0);
+    await expect(thread(member).getByText("Sending…")).toHaveCount(0);
+    await expect(bubble("See you there")).toHaveCount(1);
+
+    // One that won't be retried can go.
+    hold("Never mind", true);
+    await write("Never mind");
+    await release("Never mind");
+    await thread(member).getByRole("button", { name: "Remove unsent message" }).click();
+    await expect(bubble("Never mind")).toHaveCount(0);
+
+    await member.reload();
+    await expect(thread(member).getByText(/^(The exam moved to room 204|See you there|Never mind)$/)).toHaveText([
+      "The exam moved to room 204",
+      "See you there",
+    ]);
   });
 
   test("an open chat catches up after a gap, and only then is it read (#377)", async ({ browser }) => {
