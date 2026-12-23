@@ -15,7 +15,7 @@ import {
   sendMessageAction,
 } from "@/actions/messages";
 import { ConfirmSheet } from "@/components/confirm-sheet";
-import { useStreamEvents } from "@/components/realtime-provider";
+import { useCatchUp, useRealtime, useStreamEvents } from "@/components/realtime-provider";
 import { ReportSheet } from "@/components/reports/report-sheet";
 import { Button } from "@/components/ui/button";
 import {
@@ -31,12 +31,14 @@ import { toast } from "@/components/ui/toast";
 import { useAutoHeight } from "@/hooks/use-auto-height";
 import { useBlock } from "@/hooks/use-block";
 import { useMediaQuery } from "@/hooks/use-media-query";
+import { compareMessages, leavesHole, mergeMessages } from "@/lib/messages/merge";
 import { cn } from "@/lib/utils";
 import { GONE_LABEL, MessageText, PersonLine, newDay, timeLabel } from "./message-parts";
 
 /**
  * One conversation (#340): the other person, the messages (older ones load
- * as you scroll up, new ones arrive over the live stream) and the composer.
+ * as you scroll up, new ones arrive over the live stream, and after a gap in
+ * the stream the newest page is loaded again) and the composer.
  * Without an `id` it's a conversation about to start, from a profile's
  * Message button: the first message creates it.
  */
@@ -62,6 +64,13 @@ export function ConversationView({
 
   const [messages, setMessages] = useState<DirectMessage[]>(conversation.messages);
   const [cursor, setCursor] = useState(conversation.nextCursor);
+  // Taken again after a gap (a block meanwhile); new server data wins.
+  const [eligibility, setEligibility] = useState({ conversation, canSend: conversation.canSend });
+  let { canSend } = eligibility;
+  if (eligibility.conversation !== conversation) {
+    canSend = conversation.canSend;
+    setEligibility({ conversation, canSend });
+  }
   const [pending, setPending] = useState<Pending[]>([]);
   const [loadingOlder, startLoadingOlder] = useTransition();
   const scroller = useRef<HTMLDivElement>(null);
@@ -71,17 +80,46 @@ export function ConversationView({
   const stick = useRef(true);
 
   /* ── Read ── */
+  /**
+   * The newest message with nothing missing before it (#377). Only up to here
+   * is it read: a live message or your own reply can be newer than messages
+   * missed in a gap, so those move it only when nothing was missed.
+   */
+  const synced = useRef<DirectMessage | null>(conversation.messages.at(-1) ?? null);
+  /** The gap count when the newest page was last loaded. */
+  const syncedAtGap = useRef(-1);
+  /** The last live message, which may arrive while that page is still loading. */
+  const lastLive = useRef<{ message: DirectMessage; gap: number } | null>(null);
+  const { gapCount } = useRealtime();
+  const advance = (message: DirectMessage | undefined) => {
+    if (message && (!synced.current || compareMessages(message, synced.current) > 0)) synced.current = message;
+  };
+
   const readTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const markedUpTo = useRef<string | null>(null);
+  /** False once the reader has left: a catch-up that finishes later must not mark it read. */
+  const onScreen = useRef(false);
   const markRead = () => {
-    if (!id || document.visibilityState !== "visible") return;
+    if (!id || !onScreen.current) return;
     clearTimeout(readTimer.current);
-    readTimer.current = setTimeout(() => void markConversationReadAction(id), 400);
+    readTimer.current = setTimeout(async () => {
+      const upTo = synced.current?.id;
+      if (!upTo || upTo === markedUpTo.current || document.visibilityState !== "visible") return;
+      try {
+        await markConversationReadAction(id, upTo);
+        markedUpTo.current = upTo;
+      } catch {
+        // Offline: stays unread until the next catch-up.
+      }
+    }, 400);
   };
   useEffect(() => {
+    onScreen.current = true;
     markRead();
     const onVisible = () => markRead();
     document.addEventListener("visibilitychange", onVisible);
     return () => {
+      onScreen.current = false;
       document.removeEventListener("visibilitychange", onVisible);
       clearTimeout(readTimer.current);
     };
@@ -90,9 +128,35 @@ export function ConversationView({
   }, [id]);
 
   /* ── Live ── */
+  /** Goes up when the list is replaced, so a load of older messages for the old list is dropped. */
+  const replaced = useRef(0);
+  useCatchUp(async () => {
+    if (!id) return;
+    const gap = gapCount();
+    const result = await loadConversationAction(id);
+    if (!result.ok) return;
+    const page = result.data;
+    const newest = page.messages.at(-1);
+    if (leavesHole(synced.current, page)) {
+      // More than a page was missed: start over from this page, and scroll up for the rest.
+      replaced.current++;
+      stick.current = true;
+      setMessages((list) => mergeMessages(list.filter((m) => compareMessages(m, newest!) > 0), page.messages));
+      setCursor(page.nextCursor);
+    } else {
+      setMessages((list) => mergeMessages(list, page.messages));
+    }
+    setEligibility((prev) => ({ ...prev, canSend: page.canSend }));
+    advance(newest);
+    syncedAtGap.current = gap;
+    if (lastLive.current?.gap === gap && gap === gapCount()) advance(lastLive.current.message);
+    markRead();
+  });
   useStreamEvents((event: StreamEvent) => {
     if (event.type === "message" && event.message.conversationId === id) {
-      setMessages((list) => (list.some((m) => m.id === event.message.id) ? list : [...list, event.message]));
+      setMessages((list) => mergeMessages(list, [event.message]));
+      lastLive.current = { message: event.message, gap: gapCount() };
+      if (syncedAtGap.current === gapCount()) advance(event.message);
       if (event.message.senderId !== viewerId) markRead();
     } else if (event.type === "message-deleted" && event.conversationId === id) {
       setMessages((list) => list.map((m) => (m.id === event.messageId ? { ...m, state: event.state, body: null } : m)));
@@ -122,7 +186,9 @@ export function ConversationView({
     const observer = new IntersectionObserver(([entry]) => {
       if (!entry?.isIntersecting || loadingOlder) return;
       startLoadingOlder(async () => {
+        const list = replaced.current;
         const result = await loadConversationAction(id, cursor);
+        if (list !== replaced.current) return;
         if (!result.ok) return void toast.error(result.error);
         const el = scroller.current;
         keepOffset.current = el ? el.scrollHeight - el.scrollTop : null;
@@ -150,7 +216,7 @@ export function ConversationView({
       router.refresh();
       return;
     }
-    setMessages((list) => (list.some((m) => m.id === result.data.id) ? list : [...list, result.data]));
+    setMessages((list) => mergeMessages(list, [result.data]));
   }
 
   const send = (body: string) => {
@@ -186,7 +252,7 @@ export function ConversationView({
         {loadingOlder && <p className="py-2 text-center text-xs text-fg-subtle">Loading older messages…</p>}
         {messages.length === 0 && pending.length === 0 && (
           <p className="py-10 text-center text-sm text-fg-muted">
-            {conversation.canSend.allowed ? "Say hello to start the conversation." : "No messages yet."}
+            {canSend.allowed ? "Say hello to start the conversation." : "No messages yet."}
           </p>
         )}
         <ol aria-label="Messages" className="flex flex-col gap-1">
@@ -219,7 +285,7 @@ export function ConversationView({
           ))}
         </ol>
       </div>
-      <Composer canSend={conversation.canSend} onSend={send} />
+      <Composer canSend={canSend} onSend={send} />
     </>
   );
 }

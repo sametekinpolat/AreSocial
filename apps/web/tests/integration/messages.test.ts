@@ -153,6 +153,60 @@ describe("notifications", () => {
   });
 });
 
+describe("reading up to a message (#377)", () => {
+  const unread = async (userId: string) => [await countUnreadConversations(userId), await countUnreadNotifications(userId)];
+  /** Messages a second apart, so their order never depends on the clock. */
+  async function thread() {
+    const [ada, ben] = await Promise.all([makeUser(), makeUser()]);
+    const messages = [await send(ada, ben, "One"), await send(ada, ben, "Two"), await send(ada, ben, "Three")];
+    const base = Date.now() - 60_000;
+    await Promise.all(
+      messages.map((m, i) => prisma.message.update({ where: { id: m.id }, data: { createdAt: new Date(base + i * 1000) } }))
+    );
+    const [one, two, three] = messages.map((m) => m.id) as [string, string, string];
+    return { ada, ben, id: messages[0]!.conversationId, one, two, three };
+  }
+
+  it("leaves newer messages and their notification unread, and doesn't tell other tabs it's read", async () => {
+    const { ben, id, two, three } = await thread();
+    const seen = await eventsFor(ben.id, () => markConversationRead(ben.id, id, two), (s) => s.some((m) => !("event" in m)));
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.filter((m) => "event" in m)).toEqual([]);
+    expect(expectOk(await listConversations(ben.id)).conversations[0]!.unread).toBe(1);
+    expect(await unread(ben.id)).toEqual([1, 1]);
+
+    expectOk(await markConversationRead(ben.id, id, three));
+    expect(await unread(ben.id)).toEqual([0, 0]);
+  });
+
+  it("never moves back", async () => {
+    const { ben, id, one, three } = await thread();
+    expectOk(await markConversationRead(ben.id, id, three));
+    expectOk(await markConversationRead(ben.id, id, one));
+    expect(await unread(ben.id)).toEqual([0, 0]);
+  });
+
+  it("refuses a message of another conversation, and people who aren't in this one", async () => {
+    const { ada, ben, id, three } = await thread();
+    const cy = await makeUser();
+    const elsewhere = await send(cy, ben, "Elsewhere");
+    expectFail(await markConversationRead(ben.id, id, elsewhere.id), "INVALID");
+    expectFail(await markConversationRead(cy.id, id, three), "NOT_FOUND");
+    expectFail(await markConversationRead(cy.id, id), "NOT_FOUND");
+    expect(await countUnreadConversations(ben.id)).toBe(2);
+    expect(await countUnreadConversations(ada.id)).toBe(0);
+  });
+
+  it("keeps unseen messages unread when the reader replies", async () => {
+    const { ada, ben, id } = await thread();
+    await send(ben, ada, "See you there!");
+    expect(await unread(ben.id)).toEqual([1, 1]);
+    // Without a message, as older app builds do: everything is read.
+    expectOk(await markConversationRead(ben.id, id));
+    expect(await unread(ben.id)).toEqual([0, 0]);
+  });
+});
+
 describe("blocks", () => {
   it("stops messages both ways and hides the conversation from the blocker only", async () => {
     const [ada, ben] = await Promise.all([makeUser(), makeUser()]);

@@ -12,10 +12,19 @@ import type { StreamEvent, UnreadCounts } from "@aresocial/shared/api";
  * minute), and meanwhile checks `/api/unread` every 60 s so the badges
  * don't go stale. Coming back to the tab checks once and reconnects if
  * needed. Signed out, it does nothing.
+ *
+ * The stream never repeats what was sent while it was down, so after every
+ * possible gap screens are asked to catch up (`useCatchUp`, #377): when the
+ * stream opens, on return to the tab (a stream can be dead without the
+ * browser noticing) and with each 60 s check.
  */
 
 export const FALLBACK_POLL_MS = 60_000;
 const MAX_BACKOFF_MS = 60_000;
+/** Joins triggers that come together, and gives a new stream time to subscribe on the server. */
+const CATCH_UP_DELAY_MS = 300;
+/** After a drop: spreads the tabs that a deploy disconnected all at once. */
+const RECONNECT_SPREAD_MS = 2_000;
 const EVENT_TYPES: StreamEvent["type"][] = ["message", "message-deleted", "read", "unread"];
 
 type Listener = (event: StreamEvent) => void;
@@ -24,10 +33,20 @@ type Realtime = {
   /** Live: the stream is open. */
   connected: boolean;
   subscribe: (listener: Listener) => () => void;
+  /** Calls `listener` after a possible gap; right away when the stream is already open. */
+  subscribeCatchUp: (listener: () => void) => () => void;
+  /** Goes up at every possible gap: the same number twice means no event was missed in between. */
+  gapCount: () => number;
 };
 
 const NO_COUNTS: UnreadCounts = { messages: 0, notifications: 0 };
-const RealtimeContext = createContext<Realtime>({ counts: NO_COUNTS, connected: false, subscribe: () => () => {} });
+const RealtimeContext = createContext<Realtime>({
+  counts: NO_COUNTS,
+  connected: false,
+  subscribe: () => () => {},
+  subscribeCatchUp: () => () => {},
+  gapCount: () => 0,
+});
 
 export function RealtimeProvider({
   initial,
@@ -54,6 +73,18 @@ export function RealtimeProvider({
     };
   });
 
+  const catchUps = useRef(new Set<() => void>());
+  const gaps = useRef(0);
+  const open = useRef(false);
+  const [subscribeCatchUp] = useState(() => (listener: () => void) => {
+    catchUps.current.add(listener);
+    if (open.current) listener();
+    return () => {
+      catchUps.current.delete(listener);
+    };
+  });
+  const [gapCount] = useState(() => () => gaps.current);
+
   useEffect(() => {
     if (!enabled) return;
     let stopped = false;
@@ -61,6 +92,23 @@ export function RealtimeProvider({
     let retry: ReturnType<typeof setTimeout> | undefined;
     let poll: ReturnType<typeof setInterval> | undefined;
     let backoff = 1_000;
+    let dropped = false;
+    let catchUpTimer: ReturnType<typeof setTimeout> | undefined;
+    let catchUpAt = Infinity;
+
+    /** One catch-up for triggers that come together, at the earliest time asked for. */
+    const catchUp = (delay = CATCH_UP_DELAY_MS) => {
+      const at = Date.now() + delay;
+      if (at >= catchUpAt) return;
+      clearTimeout(catchUpTimer);
+      catchUpAt = at;
+      catchUpTimer = setTimeout(() => {
+        catchUpAt = Infinity;
+        // A hidden tab catches up when it's shown again.
+        if (document.visibilityState !== "visible") return;
+        for (const listener of catchUps.current) listener();
+      }, delay);
+    };
 
     const take = (next: UnreadCounts) => setState((prev) => ({ ...prev, counts: next }));
 
@@ -83,15 +131,26 @@ export function RealtimeProvider({
         backoff = 1_000;
         clearInterval(poll);
         poll = undefined;
+        open.current = true;
+        gaps.current++;
         setConnected(true);
+        catchUp(CATCH_UP_DELAY_MS + (dropped ? Math.random() * RECONNECT_SPREAD_MS : 0));
       };
       source.onerror = () => {
         // Take reconnecting over from the browser, with our own backoff.
         source?.close();
         source = null;
+        open.current = false;
+        dropped = true;
+        gaps.current++;
         setConnected(false);
         if (stopped) return;
-        if (!poll) poll = setInterval(check, FALLBACK_POLL_MS);
+        if (!poll) {
+          poll = setInterval(() => {
+            void check();
+            catchUp();
+          }, FALLBACK_POLL_MS);
+        }
         retry = setTimeout(connect, backoff);
         backoff = Math.min(backoff * 2, MAX_BACKOFF_MS);
       };
@@ -113,6 +172,8 @@ export function RealtimeProvider({
     const onVisible = () => {
       if (document.visibilityState !== "visible") return;
       void check();
+      gaps.current++;
+      catchUp();
       if (!source) {
         backoff = 1_000;
         connect();
@@ -123,8 +184,10 @@ export function RealtimeProvider({
       stopped = true;
       clearTimeout(retry);
       clearInterval(poll);
+      clearTimeout(catchUpTimer);
       source?.close();
       source = null;
+      open.current = false;
       setConnected(false);
       document.removeEventListener("visibilitychange", onVisible);
     }
@@ -138,6 +201,8 @@ export function RealtimeProvider({
     counts,
     connected,
     subscribe,
+    subscribeCatchUp,
+    gapCount,
   };
   return <RealtimeContext.Provider value={value}>{children}</RealtimeContext.Provider>;
 }
@@ -155,4 +220,65 @@ export function useStreamEvents(handler: Listener) {
     latest.current = handler;
   });
   useEffect(() => subscribe((event) => latest.current(event)), [subscribe]);
+}
+
+/**
+ * Loads what this screen may have missed: `load` runs after every possible
+ * gap in the stream, one at a time, and again if another gap comes meanwhile.
+ * A failed load is tried again at the next gap, or after a minute. Returns a
+ * function that runs it now.
+ */
+export function useCatchUp(load: () => Promise<void>) {
+  const { subscribeCatchUp } = useContext(RealtimeContext);
+  const latest = useRef(load);
+  useEffect(() => {
+    latest.current = load;
+  });
+  const [runner] = useState(() => {
+    let mounted = false;
+    let running = false;
+    let again = false;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const run = async () => {
+      clearTimeout(retry);
+      if (running) {
+        again = true;
+        return;
+      }
+      running = true;
+      try {
+        do {
+          again = false;
+          await latest.current();
+        } while (again && mounted);
+      } catch {
+        if (!mounted) return;
+        // Offline or a deploy in progress: what's on screen stays.
+        retry = setTimeout(() => {
+          if (document.visibilityState === "visible") void run();
+        }, FALLBACK_POLL_MS);
+      } finally {
+        running = false;
+      }
+    };
+    return {
+      run: () => void run(),
+      start: () => {
+        mounted = true;
+      },
+      stop: () => {
+        mounted = false;
+        clearTimeout(retry);
+      },
+    };
+  });
+  useEffect(() => {
+    runner.start();
+    const unsubscribe = subscribeCatchUp(runner.run);
+    return () => {
+      unsubscribe();
+      runner.stop();
+    };
+  }, [subscribeCatchUp, runner]);
+  return runner.run;
 }
