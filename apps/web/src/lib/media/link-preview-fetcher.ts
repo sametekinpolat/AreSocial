@@ -23,7 +23,8 @@ export type LinkPreviewDeps = {
   fetchOptions?: Pick<SafeFetchOptions, "isAllowedAddress" | "allowedPorts">;
 };
 
-const PAGE_TYPES = ["text/html", "application/xhtml+xml"] as const;
+const XHTML_TYPE = "application/xhtml+xml";
+const PAGE_TYPES = ["text/html", XHTML_TYPE] as const;
 
 export async function fetchLinkPreview(previewId: string, deps: LinkPreviewDeps = {}): Promise<"ready" | "failed" | "skipped"> {
   const row = await prisma.linkPreview.findUnique({
@@ -43,7 +44,7 @@ export async function fetchLinkPreview(previewId: string, deps: LinkPreviewDeps 
       timeoutMs: 5_000,
       maxRedirects: 3,
     });
-    page = parseLinkMetadata(decodeHtml(res.body, res.charset), res.url);
+    page = parseLinkMetadata(decodeHtml(res.body, res.charset), res.url, { xhtml: res.contentType === XHTML_TYPE });
   } catch (error) {
     if (!(error instanceof SafeFetchError)) throw error; // retried by the queue
     return markFailed(row.id, wasReady, error.message);
