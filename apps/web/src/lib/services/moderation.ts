@@ -136,7 +136,6 @@ export async function getModerationPanel(communityId: string, viewerId: string) 
         linkPreview: { select: { imageVariants: true } },
         flair: { select: { id: true, name: true, colorHex: true } },
         user: { select: { id: true, username: true } },
-        _count: { select: { media: { where: { status: MediaStatus.READY } } } },
       },
     }),
     prisma.comment.findMany({
@@ -203,15 +202,23 @@ export async function getModerationPanel(communityId: string, viewerId: string) 
     }),
   ]);
 
+  // Counted for the listed posts only (#387).
+  const media = await prisma.media.groupBy({
+    by: ["postId"],
+    where: { postId: { in: posts.map((p) => p.id) }, status: MediaStatus.READY },
+    _count: { _all: true },
+  });
+  const mediaCounts = new Map(media.map((m) => [m.postId, m._count._all]));
+
   return {
     reports: reports.map(({ reportedUserId, reporter, ...r }) => {
       const aboutYou = reportedUserId === viewerId;
       return { ...r, status: r.status as string, aboutYou, reporter: aboutYou ? null : reporter };
     }),
-    posts: posts.map(({ _count, linkPreview, ...p }) => ({
+    posts: posts.map(({ linkPreview, ...p }) => ({
       ...p,
       status: p.status as string,
-      mediaCount: _count.media,
+      mediaCount: mediaCounts.get(p.id) ?? 0,
       previewHasImage: !!linkPreview?.imageVariants,
     })),
     comments,
@@ -260,17 +267,24 @@ export async function getPlatformModerationOverview() {
       name: true,
       status: true,
       memberCount: true,
-      _count: { select: { reports: { where: { status: "PENDING" } } } },
     },
   });
-  communities.sort((a, b) => b._count.reports - a._count.reports);
-  return communities.map((c) => ({
-    id: c.id,
-    name: c.name,
-    status: c.status as string,
-    pendingReports: c._count.reports,
-    memberCount: c.memberCount,
-  }));
+  // Counted for the listed communities only (#387).
+  const reports = await prisma.report.groupBy({
+    by: ["communityId"],
+    where: { communityId: { in: communities.map((c) => c.id) }, status: ReportStatus.PENDING },
+    _count: { _all: true },
+  });
+  const pending = new Map(reports.map((r) => [r.communityId, r._count._all]));
+  return communities
+    .map((c) => ({
+      id: c.id,
+      name: c.name,
+      status: c.status as string,
+      pendingReports: pending.get(c.id) ?? 0,
+      memberCount: c.memberCount,
+    }))
+    .sort((a, b) => b.pendingReports - a.pendingReports);
 }
 
 // ─── Reports ─────────────────────────────────────────────────────────────────

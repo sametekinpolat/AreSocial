@@ -2,7 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { signalUnread } from "@/lib/realtime/bus";
 import { NotificationType, PostStatus, Prisma } from "@/generated/prisma/client";
 import { CreateEventSchema } from "@aresocial/shared/validations/events";
-import { MAX_PINNED_POSTS, NO_USER, activePinWhere, visiblePostWhere } from "@/lib/queries/post-card";
+import { MAX_PINNED_POSTS, NO_USER, activePinWhere, participantCounts, visiblePostWhere } from "@/lib/queries/post-card";
 import { fromPlainText, toPlainText } from "@aresocial/shared/rich-text/plain-text";
 import { enqueueEventNotifications } from "@/lib/media/queue";
 import { banProblem, closedFail, isClosed, writeProblem } from "@/lib/services/community-access";
@@ -15,11 +15,11 @@ export async function getUpcomingEvents(communityId: string, viewerId: string | 
     where: { communityId, endTime: { gt: new Date() } },
     orderBy: { startTime: "asc" },
     include: {
-      _count: { select: { participants: true } },
       participants: { where: { userId: viewerId || NO_USER }, select: { userId: true } },
     },
     take: 5,
   });
+  const participants = await participantCounts(events.map((e) => e.id));
 
   return events.map((e) => ({
     id: e.id,
@@ -28,7 +28,7 @@ export async function getUpcomingEvents(communityId: string, viewerId: string | 
     startTime: e.startTime.toISOString(),
     endTime: e.endTime.toISOString(),
     postId: e.postId,
-    participantCount: e._count.participants,
+    participantCount: participants.get(e.id) ?? 0,
     isParticipating: e.participants.length > 0,
   }));
 }

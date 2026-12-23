@@ -647,7 +647,9 @@ model Post {
   // Flair filter of a community feed, and "is this flair still used?" (#320).
   @@index([flairId])
   // Feed orders (#197): home (new), community (new/top/controversial), profile.
-  @@index([createdAt(sort: Desc), id(sort: Desc)], map: "Post_visible_createdAt_id_idx", where: raw("status = 'PUBLISHED' AND NOT \"isDeleted\""))
+  // No status in the home feed's condition (#387): Prisma sends it as a cast
+  // from text, which Postgres can't match, so the index would go unused.
+  @@index([createdAt(sort: Desc), id(sort: Desc)], map: "Post_not_deleted_createdAt_id_idx", where: raw("NOT \"isDeleted\""))
   @@index([communityId, createdAt(sort: Desc), id(sort: Desc)])
   @@index([communityId, upvotes(sort: Desc), id(sort: Desc)])
   @@index([communityId, downvotes(sort: Desc), id(sort: Desc)])
