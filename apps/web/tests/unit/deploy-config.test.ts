@@ -85,3 +85,13 @@ describe("the staging .env template", () => {
     expect(listed.has("IMAGE_REPO")).toBe(true);
   });
 });
+
+describe("the staging storage service", () => {
+  it("serves S3 on every network, so the tunnel reaches it too", () => {
+    const compose = readFileSync(join(__dirname, "../../../../deploy/docker-compose.yml"), "utf8");
+    const command = compose.match(/exec weed server .*/)?.[0] ?? "";
+    expect(command).toContain("-s3.ip.bind=0.0.0.0");
+    // -ip.bind would also open the unauthenticated internal ports.
+    expect(command).not.toMatch(/ -ip\.bind/);
+  });
+});

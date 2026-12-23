@@ -200,3 +200,21 @@ jobs:
           done
           echo "The public site doesn't serve ${TAG:0:7}: $body"
           exit 1
+
+      # Uploads and images go through the tunnel straight to storage, which
+      # the health checks inside the network don't cover. A file that doesn't
+      # exist must get storage's own answer, not an error from the tunnel.
+      - name: Check the public media address
+        env:
+          MEDIA_URL: ${{ vars.STAGING_MEDIA_BASE_URL }}
+        run: |
+          for i in $(seq 1 6); do
+            body=$(curl -sS --max-time 5 "$MEDIA_URL/deploy-check-$TAG" || true)
+            if echo "$body" | grep -q "NoSuchKey"; then
+              echo "Media storage is reachable" | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "Media storage can't be reached through the tunnel: $body"
+          exit 1
