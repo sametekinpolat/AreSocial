@@ -386,6 +386,8 @@ function operatorLabel(op: SearchOperator): string {
       return `only ${TYPE_NAMES[op.value]}`;
     case "time":
       return `past ${op.value}`;
+    case "flair":
+      return `flair ${op.value}`;
   }
 }
 

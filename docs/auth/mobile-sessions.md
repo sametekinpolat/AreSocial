@@ -53,7 +53,7 @@ Browsers work the same way since #266: each web sign-in creates a `WebSession` r
 
 Ended sessions are kept, not deleted: their sign-in IP, last IP, place and network are part of the activity records kept for legal requests ([docs/legal/records.md](../legal/records.md)). The worker's daily `legal-records-expire` job deletes a session row `LEGAL_RECORD_RETENTION_DAYS` (default 730) after it ended (signed out, or last used), unless the account is on legal hold. Users get their own in "Download your data" (`sessions.json`); global moderators see an account's sign-ins in Evidence → Activity records.
 
-Because sessions don't expire, users need to see and end them: every new web or mobile sign-in sends an email ("New sign-in from <device>") with the place, network, IP and time, a link to **Settings → Account → Devices**, and a **"This wasn't me"** link (#266, `services/not-me.ts`). That link holds a single-use token (only its SHA-256 hash is stored on the session row) valid for 14 days. It opens `/security/not-me`, which works signed out and changes nothing until its button is pressed (mail scanners open links). The button ends every web and mobile session (`NOT_ME`), raises `sessionVersion`, spends every such link of the account and emails a password reset link. No email is sent right after sign-up, or when connecting a provider in Settings keeps the browser's session.
+Because sessions don't expire, users need to see and end them: every new web or mobile sign-in sends an email ("New sign-in from <device>") with the place, network, IP and time, a link to **Settings → Account → Devices**, and a **"This wasn't me"** link (#266, `services/not-me.ts`). That link holds a single-use token (only its SHA-256 hash is stored on the session row) valid for 14 days. It opens `/security/not-me`, which works signed out and changes nothing until its button is pressed (mail scanners open links). The button ends every web and mobile session (`NOT_ME`), raises `sessionVersion`, spends every such link of the account, cancels its other emailed links (pending contact, university and staff addresses, earlier password resets; `services/account-tokens.ts`, #395) and emails a new password reset link. No email is sent right after sign-up, or when connecting a provider in Settings keeps the browser's session.
 
 ## Every request
 
@@ -61,7 +61,7 @@ Because sessions don't expire, users need to see and end them: every new web or 
 
 1. Verifies the access token.
 2. Loads the session by primary key, with the user's `sessionVersion`.
-3. Refuses it if the session has ended, belongs to someone else, or its version doesn't match the account's (a password change ends it on the spot).
+3. Refuses it if the session has ended, belongs to someone else, or its version doesn't match the account's (a password change ends it on the spot). The phone that changed the password (`PUT /api/v1/me/password`, #269) moves to the new version instead; an access token it signed before the change is refused as expired, without ending the session, and the app refreshes.
 4. Refuses with `ONBOARDING_REQUIRED` until onboarding is complete, unless the route allows it. This mirrors the web's onboarding redirects.
 
 That's one indexed lookup per request, so ending a session takes effect immediately instead of when the access token expires. A Redis cache can be added if load ever needs it.

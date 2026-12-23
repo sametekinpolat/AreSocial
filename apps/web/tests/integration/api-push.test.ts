@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PushSettingsResponse } from "@aresocial/shared/api";
 import { prisma } from "@/lib/prisma";
 import { DELETE as unregisterRoute, GET as pushRoute, POST as registerRoute } from "@/app/api/v1/me/push-token/route";
@@ -35,6 +35,11 @@ const notify = (userId: string, data: Partial<{ type: NotificationType; actorId:
 
 beforeEach(async () => {
   await prisma.pushToken.deleteMany();
+  vi.stubEnv("PUSH_NOTIFICATIONS", "expo");
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
 });
 
 describe("/api/v1/me/push-token (#273)", () => {
@@ -91,6 +96,15 @@ describe("/api/v1/me/push-token (#273)", () => {
 });
 
 describe("sendPendingPushes (#273)", () => {
+  it("sends nothing while no push provider is set (the default)", async () => {
+    vi.stubEnv("PUSH_NOTIFICATIONS", "");
+    const { user } = await phone();
+    await notify(user.id);
+    const sender = okSender([]);
+    expect(await sendPendingPushes(new Date(), sender)).toEqual({ sent: 0, removed: 0, failed: 0 });
+    expect(sender).not.toHaveBeenCalled();
+  });
+
   it("pushes a new notification once, with no private text and the badge count", async () => {
     const { user } = await phone();
     const community = await makeCommunity(user);

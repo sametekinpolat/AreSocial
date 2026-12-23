@@ -139,7 +139,7 @@ function Comment({ row, ctx }: { row: CommentRow; ctx: CommentThreadContext }) {
               <Text className="font-body-semibold text-sm text-fg-subtle">Comment from someone you blocked</Text>
             ) : (
               <>
-                <UserName username={node.authorUsername} label={node.authorHandle} className="font-body-bold text-sm text-fg" />
+                <UserName username={node.authorUsername} label={node.authorHandle} badge={node.authorBadge} className="font-body-bold text-sm text-fg" />
                 {node.authorId === ctx.postAuthorId && <Chip label="OP" tone="tint" />}
                 {node.authorId === ctx.viewerId && node.authorId !== ctx.postAuthorId && <Chip label="You" />}
                 {node.isPinned && <Chip label="Pinned" tone="tint" icon={Pin} />}

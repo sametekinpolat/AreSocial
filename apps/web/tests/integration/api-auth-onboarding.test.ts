@@ -2,7 +2,7 @@ import bcrypt from "bcryptjs";
 import { describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { sendPasswordResetEmail, sendVerificationEmail } from "@/lib/mail";
-import { verifyEmailToken } from "@/lib/services/account";
+import { verifySignUpWithPassword } from "@/lib/services/signup-link";
 import { POST as registerRoute } from "@/app/api/v1/auth/register/route";
 import { POST as resendRoute } from "@/app/api/v1/auth/resend-verification/route";
 import { POST as forgotRoute } from "@/app/api/v1/auth/forgot-password/route";
@@ -23,8 +23,8 @@ import {
   PASSWORD,
   ctx,
   errorCode,
-  freshIp,
   json,
+  limitTestIp,
   makeAppUser,
   postJson,
   redisAvailable,
@@ -32,7 +32,7 @@ import {
   signInAs,
   tokenFor,
 } from "./api-helpers";
-import { makeUser } from "./factories";
+import { makeUser, AGREED } from "./factories";
 
 /**
  * Sign-up, onboarding and password reset over the API (#170). The services
@@ -47,18 +47,31 @@ const register = (body: Record<string, unknown>, ip?: string) =>
   registerRoute(postJson("/api/v1/auth/register", body, { ip }), ctx());
 
 const signUp = (email: string, username: string) =>
-  register({ email, username, password: STRONG, confirmPassword: STRONG });
+  register({ email, username, password: STRONG, confirmPassword: STRONG, ...AGREED });
 
 describe("POST /api/v1/auth/register", () => {
   it("creates an unverified account, emails a link and returns no tokens", async () => {
     const body = await json<VerificationSentResponse>(await signUp("ada@example.test", "ada"), 201);
-    expect(body).toEqual({ email: "ada@example.test", emailSent: true });
+    // The sign-up proof (#306) is no token: it signs in nobody without the emailed link.
+    expect(body).toEqual({ email: "ada@example.test", emailSent: true, signupProof: expect.stringMatching(/^[\w-]{43}$/) });
     expect(JSON.stringify(body)).not.toMatch(/token/i);
     expect(await prisma.user.findUniqueOrThrow({ where: { email: "ada@example.test" } })).toMatchObject({
       username: "ada",
       emailVerified: null,
     });
-    expect(sendVerificationEmail).toHaveBeenCalledWith("ada@example.test", expect.any(String));
+    expect(sendVerificationEmail).toHaveBeenCalledWith("ada@example.test", expect.any(String), "ada", 60);
+  });
+
+  it("refuses a sign-up without the policy agreements, and records them when given (#308)", async () => {
+    const body = { email: "ada@example.test", username: "ada", password: STRONG, confirmPassword: STRONG };
+    expect(await errorCode(await register(body), 400)).toBe("INVALID");
+    expect(await errorCode(await register({ ...body, acceptTerms: true }), 400)).toBe("INVALID");
+    expect(await prisma.user.count()).toBe(0);
+
+    await json(await register({ ...body, ...AGREED, platformUpdateEmails: true }), 201);
+    const user = await prisma.user.findUniqueOrThrow({ where: { email: "ada@example.test" } });
+    expect(await prisma.policyAcceptance.count({ where: { userId: user.id } })).toBe(2);
+    expect(await prisma.userPreference.findUnique({ where: { userId: user.id } })).toMatchObject({ platformUpdateEmails: true });
   });
 
   it("lets the account sign in only after the email is verified", async () => {
@@ -68,15 +81,15 @@ describe("POST /api/v1/auth/register", () => {
       login(postJson("/api/v1/auth/login", { identifier: "ada", password: STRONG, deviceName: "Phone", platform: "ios" }));
 
     expect(await errorCode(await attempt(), 403)).toBe("EMAIL_NOT_VERIFIED");
-    await verifyEmailToken(vi.mocked(sendVerificationEmail).mock.lastCall![1]);
+    await verifySignUpWithPassword(vi.mocked(sendVerificationEmail).mock.lastCall![1], STRONG);
     await json(await attempt(), 200);
   });
 
   it("answers 400 for bad input and 409 for a taken username, but never says an email is taken (#213)", async () => {
-    expect(await errorCode(await register({ email: "nope", username: "ada", password: STRONG, confirmPassword: STRONG }), 400)).toBe(
+    expect(await errorCode(await register({ email: "nope", username: "ada", password: STRONG, confirmPassword: STRONG, ...AGREED }), 400)).toBe(
       "INVALID"
     );
-    expect(await errorCode(await register({ email: "a@example.test", username: "ada", password: "password123", confirmPassword: "password123" }), 400)).toBe("INVALID");
+    expect(await errorCode(await register({ email: "a@example.test", username: "ada", password: "password123", confirmPassword: "password123", ...AGREED }), 400)).toBe("INVALID");
     const notJson = await registerRoute(request("/api/v1/auth/register", {}, { method: "POST", body: "email=ada" }), ctx());
     expect(await errorCode(notJson, 400)).toBe("INVALID");
 
@@ -102,7 +115,7 @@ describe("POST /api/v1/auth/resend-verification", () => {
     );
     expect(new Set(answers.map((a) => a.message)).size).toBe(1);
     await vi.waitFor(() => expect(sendVerificationEmail).toHaveBeenCalledTimes(1));
-    expect(sendVerificationEmail).toHaveBeenCalledWith("waiting@example.test", expect.any(String));
+    expect(sendVerificationEmail).toHaveBeenCalledWith("waiting@example.test", expect.any(String), expect.any(String), 60);
   });
 
   it("answers 400 without an email", async () => {
@@ -225,13 +238,13 @@ if (!hasRedis && process.env.REQUIRE_REDIS) throw new Error("REQUIRE_REDIS is se
 
 describe.skipIf(!hasRedis)("sign-up limits over the API (Redis)", () => {
   it("allows 3 registrations per IP per 10 minutes, then answers 429", async () => {
-    const ip = freshIp();
+    const ip = limitTestIp();
     for (let i = 0; i < 3; i++) expect(await errorCode(await register({}, ip), 400)).toBe("INVALID");
     expect(await errorCode(await register({}, ip), 429)).toBe("RATE_LIMITED");
   });
 
   it("allows one resend per IP per 5 minutes, then answers 429", async () => {
-    const ip = freshIp();
+    const ip = limitTestIp();
     const resend = () => resendRoute(postJson("/api/v1/auth/resend-verification", { email: "ghost@example.test" }, { ip }), ctx());
     await json(await resend(), 200);
     expect(await errorCode(await resend(), 429)).toBe("RATE_LIMITED");

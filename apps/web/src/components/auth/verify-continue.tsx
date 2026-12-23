@@ -5,8 +5,10 @@ import { ArrowRight, BadgeCheck } from "lucide-react";
 import { continueAfterVerifyAction } from "@/actions/verify";
 import { Button } from "@/components/ui/button";
 import { AuthShell } from "@/components/auth/auth-shell";
+import { VerifyConfirm } from "@/components/auth/verify-confirm";
 import { VerifyStatus } from "@/components/auth/verify-status";
 import { useFinishSignIn } from "@/hooks/use-finish-sign-in";
+import { announceVerifiedSignIn } from "@/lib/verification-channel";
 
 /**
  * Shown on /verify in the browser that registered (#155). Submits once on
@@ -31,9 +33,12 @@ export function VerifyContinue({ token }: { token: string }) {
   useEffect(() => {
     if (!signedIn || finished.current) return;
     finished.current = true;
+    // The tab still on "check your email" moves on too (#306).
+    announceVerifiedSignIn();
     void finish("/");
   }, [signedIn, finish]);
 
+  if (result && "confirm" in result) return <VerifyConfirm token={token} username={result.confirm.username} />;
   if (result && !("signedIn" in result)) return <VerifyStatus result={result} />;
 
   return (

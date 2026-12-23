@@ -126,10 +126,12 @@ describe("membership", () => {
     const asMod = await getCommunityOverview(community.name, mod.id);
     expect(asMod?.viewer).toEqual({
       isMember: true,
+      isBanned: false,
       canManagePosts: true,
       canManageSettings: false,
       canRestrictUsers: false,
       hasModerationAccess: true,
+      isGlobalModerator: false,
     });
     expect(asMod?.community.memberCount).toBe(2);
     expect((await getCommunityOverview(community.name, null))?.viewer.hasModerationAccess).toBe(false);

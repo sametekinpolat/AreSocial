@@ -1,20 +1,16 @@
-import type { MessageResponse } from "@aresocial/shared/api";
-import { JsonObjectSchema } from "@aresocial/shared/validations/api";
-import { linkToken } from "@/lib/api/email-links";
-import { apiFail, apiOk, type ApiResult } from "@/lib/api/respond";
+import type { VerifyEmailResponse } from "@aresocial/shared/api";
+import { VerifyEmailLinkSchema } from "@aresocial/shared/validations/mobile-auth";
+import type { ApiResult } from "@/lib/api/respond";
 import { withApi } from "@/lib/api/with-api";
-import { verifyEmailToken } from "@/lib/services/account";
+import { mobileVerifyEmail } from "@/lib/services/mobile-auth";
 
 /**
- * Opens the sign-up verification link in the app (#272). Body: `token`.
- * Verifies only, like the web's page in a browser without the sign-up proof:
- * the app signs in afterwards.
+ * Verifies the sign-up link in the app (#272). Body: `token`, and on the
+ * device that registered, `proof`, `deviceName` and `platform`: then the link
+ * signs in too (#306). Anywhere else, the account's `password` (#397): then
+ * it verifies, and the app logs in next. The token alone is refused.
  */
 export const POST = withApi(
-  { auth: "none", body: JsonObjectSchema },
-  async ({ body }): Promise<ApiResult<MessageResponse>> => {
-    const result = await verifyEmailToken(linkToken(body.token));
-    if (!result.ok) return apiFail("INVALID", result.error);
-    return apiOk({ message: result.alreadyVerified ? "Your email was already verified. Log in to continue." : "Your email is verified. Log in to continue." });
-  }
+  { auth: "none", body: VerifyEmailLinkSchema },
+  async ({ body, ip }): Promise<ApiResult<VerifyEmailResponse>> => mobileVerifyEmail(body, ip)
 );

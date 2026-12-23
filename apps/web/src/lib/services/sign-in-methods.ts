@@ -1,9 +1,12 @@
+import { createHmac, timingSafeEqual } from "node:crypto";
 import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
 import { sendSignInMethodEmail } from "@/lib/mail";
-import { providerLabel } from "@/lib/auth-providers";
+import { configuredOAuthProviders, providerLabel, type OAuthProvider } from "@/lib/auth-providers";
 import { BCRYPT_ROUNDS } from "@/lib/services/account";
 import { fail, invalid, ok, type ServiceResult } from "@/lib/services/result";
+import type { BrowserSession } from "@/lib/services/session-version";
+import { confirmIdentity } from "@/lib/services/two-factor";
 import { AUTH_LIMITS, ResetPasswordSchema } from "@aresocial/shared/validations/auth";
 import { passwordStrengthError } from "@aresocial/shared/password-strength";
 
@@ -15,6 +18,10 @@ import { passwordStrengthError } from "@aresocial/shared/password-strength";
  * while signed in links that provider account to the current user. A
  * provider account that already belongs to another AreSocial user is refused
  * by Auth.js (`OAuthAccountNotLinked`); accounts are never merged.
+ *
+ * It needs an active session and the password, and a code when 2FA is on
+ * (#392): a connected provider is a lasting way in that skips our second
+ * step. See docs/auth/connecting-providers.md.
  *
  * An account always keeps at least one way to sign in. Every change sends a
  * security email.
@@ -42,6 +49,13 @@ export async function onProviderLinked(userId: string, provider: string): Promis
   if (!user || (!user.passwordHash && user._count.accounts <= 1)) return false;
   await notify(userId, "added", provider);
   return true;
+}
+
+/** The account's linked providers this deployment can still sign in with, in display order (#38). */
+export async function linkedSignInProviders(userId: string): Promise<OAuthProvider[]> {
+  const accounts = await prisma.account.findMany({ where: { userId }, select: { provider: true } });
+  const linked = new Set(accounts.map((a) => a.provider));
+  return configuredOAuthProviders().filter((p) => linked.has(p));
 }
 
 /** Removes a connected provider, unless it is the account's last way to sign in. */
@@ -103,22 +117,85 @@ export const OAUTH_NOT_LINKED = "OAuthNotLinked";
 export const OAUTH_NOT_LINKED_MESSAGE =
   "No AreSocial account is linked to this account. Sign up with your university email, then connect it in Settings.";
 
+/** The browser's session ended before the provider sent the person back (#392). */
+export const SESSION_ENDED = "SessionEnded";
+export const SESSION_ENDED_MESSAGE = "You had been signed out, so that didn't go through. Log in and try again.";
+
+/** A sign-in with an unconnected provider that didn't start with the password in Settings (#392). */
+export const CONNECT_NOT_CONFIRMED = "ConnectNotConfirmed";
+
+// ─── Connecting (#392) ───────────────────────────────────────────────────────
+
+const CONNECT_PROOF_TTL_MS = AUTH_LIMITS.connectProofTtlMinutes * 60_000;
+
+/** Who is connecting what: a proof counts only for exactly this. */
+type Connecting = { userId: string; sid: string; provider: string };
+
+function signConnect({ userId, sid, provider }: Connecting, issuedAt: number) {
+  const secret = process.env.AUTH_SECRET;
+  if (!secret) throw new Error("AUTH_SECRET is not set");
+  return createHmac("sha256", secret).update(`connect-provider:${userId}:${sid}:${provider}:${issuedAt}`).digest("base64url");
+}
+
+/**
+ * Checks the owner's password (and code), and gives the proof that the
+ * browser carries through the provider's sign-in. Anyone can start that
+ * sign-in at /api/auth/signin/*, so Auth.js's callback asks for the proof
+ * instead of trusting that Settings started it.
+ */
+export async function startConnect(
+  connecting: Connecting,
+  input: unknown,
+  now = Date.now()
+): Promise<ServiceResult<{ proof: string }>> {
+  const proven = await confirmIdentity(connecting.userId, input, new Date(now));
+  if (!proven.ok) return proven;
+  return ok("", { proof: `${now}.${signConnect(connecting, now)}` });
+}
+
+export function isConnectProof(connecting: Connecting, proof: unknown, now = Date.now()): boolean {
+  if (typeof proof !== "string") return false;
+  const [t, mac] = proof.split(".");
+  const issuedAt = Number(t);
+  if (!Number.isInteger(issuedAt) || !mac) return false;
+  if (now - issuedAt > CONNECT_PROOF_TTL_MS || issuedAt > now + 60_000) return false;
+  const expected = Buffer.from(signConnect(connecting, issuedAt));
+  const given = Buffer.from(mac);
+  return expected.length === given.length && timingSafeEqual(expected, given);
+}
+
+/** Whether this browser may link `provider` to `userId` right now. */
+export function mayConnect(session: BrowserSession, account: { userId: string; provider: string }, proof: unknown): boolean {
+  return (
+    session.status === "active" &&
+    session.userId === account.userId &&
+    isConnectProof({ ...account, sid: session.sid }, proof)
+  );
+}
+
 /**
  * Providers never create accounts (#274). A provider sign-in goes ahead
- * when that provider account is already linked to an AreSocial account,
- * or when someone is signed in (Settings → Sign-in methods links it to
- * them). Otherwise it is refused with OAUTH_NOT_LINKED, and nothing is
- * created.
+ * when that provider account is already linked to an AreSocial account, or
+ * when an active session is connecting it from Settings (#392). Otherwise
+ * this returns the error code for /login, and nothing is created or linked.
  */
-export async function providerSignInAllowed(input: {
+export async function providerSignInError(input: {
   provider: string;
   providerAccountId: string;
-  signedInUserId: string | null;
-}): Promise<boolean> {
-  if (input.signedInUserId) return true;
+  session: BrowserSession;
+  connectProof: unknown;
+}): Promise<string | null> {
+  const { provider, providerAccountId, session } = input;
   const linked = await prisma.account.findUnique({
-    where: { provider_providerAccountId: { provider: input.provider, providerAccountId: input.providerAccountId } },
+    where: { provider_providerAccountId: { provider, providerAccountId } },
     select: { userId: true },
   });
-  return Boolean(linked);
+  if (linked) {
+    // Auth.js would take the ended cookie for a signed-in user and refuse
+    // the sign-in as someone else's; the caller clears it, so a retry works.
+    return session.status === "ended" && session.userId !== linked.userId ? SESSION_ENDED : null;
+  }
+  if (session.status === "ended") return SESSION_ENDED;
+  if (session.status !== "active") return OAUTH_NOT_LINKED;
+  return mayConnect(session, { userId: session.userId, provider }, input.connectProof) ? null : CONNECT_NOT_CONFIRMED;
 }

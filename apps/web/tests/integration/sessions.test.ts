@@ -13,6 +13,7 @@ import {
   listSessions,
   WEB_SESSION_MAX_AGE_S,
   WEB_SESSION_TOUCH_MS,
+  webSessionEndReason,
   type ClientInfo,
 } from "@/lib/services/sessions";
 import { changePassword } from "@/lib/services/settings";
@@ -56,6 +57,7 @@ async function phoneSignIn(user: { email: string | null }) {
       `89.160.20.${112 + (ipSeq++ % 2) * 16}`
     )
   );
+  if (data.status !== "signed_in") throw new Error("Expected sign-in, got a two-factor challenge");
   return data.refreshToken.split(".")[0];
 }
 
@@ -215,10 +217,12 @@ describe("ending every session", () => {
     await phoneSignIn(user);
 
     const { sessionProof } = expectOk(
-      await changePassword(user.id, { currentPassword: PASSWORD, password: STRONG, confirm: STRONG }, here.sid!)
+      await changePassword(user.id, { currentPassword: PASSWORD, password: STRONG, confirm: STRONG }, { webSessionId: here.sid! })
     );
     expect(await visit(there)).toBeNull();
     expect((await webRow(there.sid!)).revokedReason).toBe("PASSWORD_CHANGED");
+    // What the browser is told when it next asks (#303).
+    expect(await webSessionEndReason(there.sid, user.id)).toBe("password_changed");
     const kept = await checkSessionToken({ ...here }, { signedIn: false, trigger: "update", session: { sessionProof }, client: SWEDEN });
     expect(kept).not.toBeNull();
     expect(await listSessions(user.id)).toHaveLength(1);
@@ -232,6 +236,23 @@ describe("ending every session", () => {
     expectOk(await mobileLogoutEverywhere(user.id));
     expect(await visit(web)).toBeNull();
     expect((await webRow(web.sid!)).revokedReason).toBe("LOGOUT_ALL");
+    expect(await webSessionEndReason(web.sid, user.id)).toBe("signed_out_elsewhere");
+  });
+
+  it("tells a browser why it was signed out, and nothing about another account's session (#303)", async () => {
+    const user = await makePasswordUser();
+    const other = await makePasswordUser();
+    const token = await webSignIn(user.id);
+    expect(await webSessionEndReason(token.sid, user.id)).toBeNull();
+
+    await endWebSession(token.sid, "LOGOUT");
+    expect(await webSessionEndReason(token.sid, user.id)).toBeNull();
+
+    const revoked = await webSignIn(user.id);
+    expectOk(await endSession(user.id, "web", revoked.sid));
+    expect(await webSessionEndReason(revoked.sid, user.id)).toBe("signed_out_elsewhere");
+    expect(await webSessionEndReason(revoked.sid, other.id)).toBeNull();
+    expect(await webSessionEndReason("not-a-session", user.id)).toBeNull();
   });
 
   it("keeps session rows after the account's final deletion", async () => {

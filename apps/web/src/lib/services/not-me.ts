@@ -1,9 +1,10 @@
 import { sessionOrigin, type SessionKind } from "@aresocial/shared/sessions";
-import { sendNewSignInEmail } from "@/lib/mail";
+import { sendNewSignInEmail, type SignInTwoFactorNote } from "@/lib/mail";
 import { prisma } from "@/lib/prisma";
 import { checkRateLimit, notMeRateLimit } from "@/lib/rate-limit";
 import { sendPasswordResetLink } from "@/lib/services/password-reset";
 import { fail, ok, type ServiceResult } from "@/lib/services/result";
+import { cancelPendingLinks, lockAccount } from "@/lib/services/account-tokens";
 import { RAISE_SESSION_VERSION } from "@/lib/services/session-version";
 import { endSessionsArgs } from "@/lib/services/sessions";
 import { hashEmailToken, newEmailToken } from "@/lib/tokens";
@@ -34,7 +35,12 @@ const PLATFORM = { IOS: "iOS", ANDROID: "Android" } as const;
  * The database write is awaited; the email isn't (SMTP must not slow
  * sign-in, and `deliver` logs its own failures).
  */
-export async function sendSignInAlert(kind: SessionKind, sessionId: string, now = new Date()): Promise<void> {
+export async function sendSignInAlert(
+  kind: SessionKind,
+  sessionId: string,
+  now = new Date(),
+  twoFactor?: SignInTwoFactorNote
+): Promise<void> {
   const token = newEmailToken();
   const data = { notMeTokenHash: hashEmailToken(token), notMeExpiresAt: new Date(now.getTime() + NOT_ME_TTL_MS) };
   const place = { createdAt: true, lastIp: true, city: true, country: true, network: true, user: { select: { email: true } } } as const;
@@ -54,7 +60,24 @@ export async function sendSignInAlert(kind: SessionKind, sessionId: string, now 
     origin: sessionOrigin({ ...session, ip: session.lastIp }),
     notMeToken: token,
     notMeDays: NOT_ME_TTL_DAYS,
+    twoFactor,
   }).catch((error) => console.error("sendNewSignInEmail failed", error));
+}
+
+/**
+ * A fresh "This wasn't me" token for a session, for an email about a change
+ * it made (#348). It replaces the session's earlier token: the newest email
+ * holds the working link, and an older one says it has expired. Null when
+ * the session has ended or isn't the user's.
+ */
+export async function issueNotMeToken(kind: SessionKind, sessionId: string | null | undefined, userId: string, now = new Date()) {
+  if (!sessionId) return null;
+  const token = newEmailToken();
+  const where = { id: sessionId, userId, revokedAt: null };
+  const data = { notMeTokenHash: hashEmailToken(token), notMeExpiresAt: new Date(now.getTime() + NOT_ME_TTL_MS) };
+  const { count } =
+    kind === "web" ? await prisma.webSession.updateMany({ where, data }) : await prisma.mobileSession.updateMany({ where, data });
+  return count > 0 ? token : null;
 }
 
 /** The session a "This wasn't me" token belongs to, while it is valid. */
@@ -85,7 +108,8 @@ export async function checkNotMeToken(token: unknown, ip: string, now = new Date
 
 /**
  * "This wasn't me": ends every session of the account at once, uses up
- * every "This wasn't me" link it has, and emails a password reset link.
+ * every "This wasn't me" link it has, cancels the other emailed links that
+ * could change the account, and emails a password reset link.
  */
 export async function confirmNotMe(token: unknown, ip: string, now = new Date()): Promise<ServiceResult> {
   const { success } = await checkRateLimit(notMeRateLimit, ip);
@@ -94,11 +118,14 @@ export async function confirmNotMe(token: unknown, ip: string, now = new Date())
   if (!session) return fail("NOT_FOUND", BAD_LINK);
 
   const user = await prisma.$transaction(async (tx) => {
+    await lockAccount(tx, session.userId);
     // Spending the token first makes a double press a no-op.
     const spend = { where: { id: session.id, notMeTokenHash: { not: null } }, data: { notMeTokenHash: null, notMeExpiresAt: null } };
     const { count } =
       session.kind === "web" ? await tx.webSession.updateMany(spend) : await tx.mobileSession.updateMany(spend);
     if (count === 0) return null;
+    // Links asked for by whoever signed in must not outlive their session (#395).
+    await cancelPendingLinks(tx, session.userId);
 
     const clearTokens = { where: { userId: session.userId, notMeTokenHash: { not: null } }, data: { notMeTokenHash: null, notMeExpiresAt: null } };
     await tx.webSession.updateMany(clearTokens);

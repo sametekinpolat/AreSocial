@@ -15,7 +15,8 @@ import {
 } from "@/lib/services/mobile-auth";
 import { requestPasswordReset, resetPassword } from "@/lib/services/password-reset";
 import { changePassword } from "@/lib/services/settings";
-import type { MobileLoginResponse } from "@aresocial/shared/api";
+import type { MobileSignedIn } from "@aresocial/shared/api";
+import { signedOutMessage } from "@aresocial/shared/sessions";
 import { expectFail, expectOk, makeUser } from "./factories";
 
 /**
@@ -40,9 +41,10 @@ const loginInput = (identifier: string | null, password = PASSWORD) => ({
   platform: "android",
 });
 
-async function signIn(user: { email: string | null }): Promise<MobileLoginResponse> {
+async function signIn(user: { email: string | null }): Promise<MobileSignedIn> {
   const result = await mobileLogin(loginInput(user.email), ip());
   if (!result.ok) expect.fail(`Expected sign-in, got ${result.code}: ${result.error}`);
+  if (result.data.status !== "signed_in") expect.fail("Expected sign-in, got a two-factor challenge");
   return result.data;
 }
 
@@ -112,7 +114,7 @@ describe("mobileLogin", () => {
 
   it("strips invisible characters from the device name", async () => {
     const user = await makePasswordUser();
-    const data = expectOk(await mobileLogin({ ...loginInput(user.email), deviceName: " Maya​'s\nPhone " }, ip()));
+    const data = expectOk(await mobileLogin({ ...loginInput(user.email), deviceName: " Maya​'s\nPhone " }, ip())) as MobileSignedIn;
     expect((await sessionRow(sessionIdOf(data.refreshToken))).deviceName).toBe("Maya's Phone");
   });
 
@@ -387,7 +389,34 @@ describe("ending sessions", () => {
     expectOk(await changePassword(user.id, { currentPassword: PASSWORD, password: STRONG, confirm: STRONG }));
     expect((await sessionRow(sessionIdOf(data.refreshToken))).revokedReason).toBe("PASSWORD_CHANGED");
     expectFail(await authAs(data.accessToken), "UNAUTHORIZED");
-    expectFail(await mobileRefresh({ refreshToken: data.refreshToken }, ip()), "UNAUTHORIZED");
+    const refused = await mobileRefresh({ refreshToken: data.refreshToken }, ip());
+    expectFail(refused, "UNAUTHORIZED");
+    // The app shows why on its login screen (#303).
+    expect(refused).toMatchObject({ error: signedOutMessage("password_changed") });
+  });
+
+  it("says when the session was signed out from another device, and nothing more otherwise (#303)", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const user = await makePasswordUser();
+    const revoked = await signIn(user);
+    await prisma.mobileSession.update({
+      where: { id: sessionIdOf(revoked.refreshToken) },
+      data: { revokedAt: new Date(), revokedReason: "REVOKED" },
+    });
+    expect(await mobileRefresh({ refreshToken: revoked.refreshToken }, ip())).toMatchObject({
+      ok: false,
+      error: signedOutMessage("signed_out_elsewhere"),
+    });
+
+    const loggedOut = await signIn(user);
+    await prisma.mobileSession.update({
+      where: { id: sessionIdOf(loggedOut.refreshToken) },
+      data: { revokedAt: new Date(), revokedReason: "LOGOUT" },
+    });
+    expect(await mobileRefresh({ refreshToken: loggedOut.refreshToken }, ip())).toMatchObject({
+      ok: false,
+      error: signedOutMessage(),
+    });
   });
 
   it("resetting the password ends mobile sessions at once", async () => {

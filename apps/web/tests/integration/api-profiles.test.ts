@@ -6,13 +6,14 @@ import { GET as getProfile } from "@/app/api/v1/users/[username]/route";
 import { GET as getProfilePosts } from "@/app/api/v1/users/[username]/posts/route";
 import { GET as getProfileComments } from "@/app/api/v1/users/[username]/comments/route";
 import { PATCH as patchProfile } from "@/app/api/v1/me/profile/route";
+import { GET as getPrivacyRoute, PUT as putPrivacyRoute } from "@/app/api/v1/me/profile-privacy/route";
 import { GET as getPostComments } from "@/app/api/v1/posts/[id]/comments/route";
 import { GET as getPostRoute } from "@/app/api/v1/posts/[id]/route";
-import type { Page, ProfileComment, UpdateProfileResponse, UserProfileResponse } from "@aresocial/shared/api";
+import type { ApiError, Page, ProfileComment, ProfilePrivacyResponse, UpdateProfileResponse, UserProfileResponse } from "@aresocial/shared/api";
 import type { CommentsPage } from "@aresocial/shared/comments";
 import type { FeedPostData } from "@aresocial/shared/posts";
-import { expectOk, join, makeComment, makeCommunity, makeModerator, makePost } from "./factories";
-import { ctx, errorCode, json, makeAppUser, patchJson, request, tokenFor } from "./api-helpers";
+import { expectOk, join, makeComment, makeCommunity, makeGlobalModerator, makeModerator, makePost } from "./factories";
+import { ctx, errorCode, json, makeAppUser, patchJson, putJson, request, tokenFor } from "./api-helpers";
 
 /** Profiles over the API (#163) and author usernames for "u/" links (#183). */
 
@@ -168,5 +169,68 @@ describe("author usernames (#183)", () => {
     expect(p).toMatchObject({ authorHandle: "Ada Lovelace", authorUsername: null });
     const { items: list } = await json<CommentsPage>(await getPostComments(request(`/api/v1/posts/${post.id}/comments`), ctx({ id: post.id })), 200);
     expect(list.find((c) => c.id === comment.id)).toMatchObject({ authorHandle: "Ada Lovelace", authorUsername: null });
+  });
+});
+
+describe("profile visibility (#317)", () => {
+  const getPrivacy = (token?: string) => getPrivacyRoute(request("/api/v1/me/profile-privacy", { token }), ctx());
+  const putPrivacy = (body: unknown, token?: string) =>
+    putPrivacyRoute(putJson("/api/v1/me/profile-privacy", body, { token }), ctx());
+
+  it("GET and PUT /api/v1/me/profile-privacy change one switch at a time", async () => {
+    const { ada } = await scene();
+    const token = await tokenFor(ada);
+    expect(await json<ProfilePrivacyResponse>(await getPrivacy(token), 200)).toEqual({
+      hidePosts: false,
+      hideComments: false,
+      hideCommunities: false,
+    });
+    expect(await json<ProfilePrivacyResponse>(await putPrivacy({ hidePosts: true }, token), 200)).toEqual({
+      hidePosts: true,
+      hideComments: false,
+      hideCommunities: false,
+    });
+    expect(await json<ProfilePrivacyResponse>(await getPrivacy(token), 200)).toMatchObject({ hidePosts: true });
+    expect(await errorCode(await putPrivacy({}, token), 400)).toBe("INVALID");
+    expect(await errorCode(await getPrivacy(), 401)).toBe("UNAUTHORIZED");
+    expect(await errorCode(await putPrivacy({ hidePosts: true }), 401)).toBe("UNAUTHORIZED");
+  });
+
+  it("hides the lists from guests and others, with 403 HIDDEN_BY_USER for posts and comments", async () => {
+    const { ada, viewer, post } = await scene();
+    await makeComment(ada, post, "First!");
+    const adaToken = await tokenFor(ada);
+    await json(await putPrivacy({ hidePosts: true, hideComments: true, hideCommunities: true }, adaToken), 200);
+
+    for (const token of [undefined, await tokenFor(viewer)]) {
+      const body = await json<UserProfileResponse>(await profile(ada.username!, token), 200);
+      expect(body.hidden).toEqual({ posts: true, comments: true, communities: true });
+      expect(body.hiddenFromOthers).toEqual({ posts: false, comments: false, communities: false });
+      expect(body.stats).toEqual({ posts: null, comments: null, communities: null });
+      expect(body.communities).toEqual([]);
+      expect(body.moderates.length).toBeGreaterThan(0);
+
+      const hiddenPosts = await json<ApiError>(await posts(ada.username!, token), 403);
+      expect(hiddenPosts.error).toEqual({ code: "HIDDEN_BY_USER", message: `u/${ada.username} has made their posts private.` });
+      const hiddenComments = await json<ApiError>(await comments(ada.username!, token), 403);
+      expect(hiddenComments.error.code).toBe("HIDDEN_BY_USER");
+    }
+  });
+
+  it("still serves them to the owner and to global moderators, marked hidden from others", async () => {
+    const { ada, viewer, post } = await scene();
+    await makeComment(ada, post, "First!");
+    await makeGlobalModerator(viewer);
+    await json(await putPrivacy({ hidePosts: true, hideComments: true, hideCommunities: true }, await tokenFor(ada)), 200);
+
+    for (const user of [ada, viewer]) {
+      const token = await tokenFor(user);
+      const body = await json<UserProfileResponse>(await profile(ada.username!, token), 200);
+      expect(body.hidden).toEqual({ posts: false, comments: false, communities: false });
+      expect(body.hiddenFromOthers).toEqual({ posts: true, comments: true, communities: true });
+      expect(body.stats).toEqual({ posts: 1, comments: 1, communities: 1 });
+      expect((await json<Page<FeedPostData>>(await posts(ada.username!, token), 200)).items).toHaveLength(1);
+      expect((await json<Page<ProfileComment>>(await comments(ada.username!, token), 200)).items).toHaveLength(1);
+    }
   });
 });

@@ -12,12 +12,10 @@ import type { LoginAccount } from "@/lib/services/login";
  * the web also leaves a "same browser" proof: a random value in an HttpOnly
  * cookie, whose SHA-256 hash is stored in VerificationToken under
  * `signup-proof:<email>`. Opening the link in that browser (link + cookie)
- * verifies the email and signs in. Anywhere else, the link only verifies the
- * email, as before.
+ * verifies the email and signs in. Anywhere else, the link asks for the
+ * account's password (#397, see signup-link.ts).
  *
- * While a proof is waiting, opening the link without the cookie keeps the
- * emailed token (until it expires), so a scanner that opens the link first
- * doesn't spend the human's click. Both rows are deleted on sign-in.
+ * Both rows are deleted on sign-in.
  */
 
 export const SIGNUP_PROOF_COOKIE = "aresocial-signup-proof";
@@ -47,16 +45,14 @@ export async function storeSignupProof(tx: Prisma.TransactionClient, email: stri
   });
 }
 
-/** True while a browser that registered `email` can still continue straight in. */
-export async function hasSignupProof(email: string, now = new Date()) {
-  const row = await prisma.verificationToken.findFirst({
-    where: { identifier: proofIdentifier(email), expires: { gte: now } },
-    select: { token: true },
-  });
-  return row !== null;
+/** True when `proof` is the one stored for `email`'s sign-up: this browser or phone can continue straight in. */
+export async function matchesSignupProof(email: string, proof: string | undefined, now = new Date()) {
+  if (!proof) return false;
+  const row = await prisma.verificationToken.findUnique({ where: { token: hashEmailToken(proof) } });
+  return row !== null && row.identifier === proofIdentifier(email) && row.expires >= now;
 }
 
-type ContinueAccount = Omit<LoginAccount, "emailVerified" | "sessionVersion">;
+type ContinueAccount = Omit<LoginAccount, "emailVerified">;
 
 /**
  * Verifies the email and returns the account to sign in, if `token` (from the
@@ -77,7 +73,16 @@ export async function signInAfterVerification(token: unknown, proof: unknown, no
 
   const user = await prisma.user.findFirst({
     where: { email: link.identifier },
-    select: { id: true, name: true, email: true, username: true, emailVerified: true, mustSetPassword: true, mustChooseUsername: true },
+    select: {
+      id: true,
+      name: true,
+      email: true,
+      username: true,
+      emailVerified: true,
+      mustSetPassword: true,
+      mustChooseUsername: true,
+      sessionVersion: true,
+    },
   });
   if (!user) return null;
 
@@ -94,6 +99,32 @@ export async function signInAfterVerification(token: unknown, proof: unknown, no
   });
   if (!spent) return null;
 
-  const { id, name, email, username, mustSetPassword, mustChooseUsername } = user;
-  return { id, name, email, username, mustSetPassword, mustChooseUsername };
+  const { id, name, email, username, mustSetPassword, mustChooseUsername, sessionVersion } = user;
+  return { id, name, email, username, mustSetPassword, mustChooseUsername, sessionVersion };
+}
+
+/** What a waiting "check your email" page learns from its proof (#306). */
+export type SignupProofStatus = { status: "pending" } | { status: "verified"; email: string };
+
+const PENDING: SignupProofStatus = { status: "pending" };
+
+/**
+ * Whether the sign-up that `proof` belongs to has verified its email, so the
+ * waiting page can move on (#306). Only the holder of the proof learns
+ * anything: a missing, wrong or expired proof answers `pending`, exactly
+ * like a sign-up still waiting, so this can't be used to find out whether
+ * an address is registered or verified. Read-only: nothing is spent.
+ */
+export async function signupProofStatus(proof: unknown, now = new Date()): Promise<SignupProofStatus> {
+  if (typeof proof !== "string" || !proof || proof.length > 200) return PENDING;
+  const row = await prisma.verificationToken.findUnique({
+    where: { token: hashEmailToken(proof) },
+    select: { identifier: true, expires: true },
+  });
+  const prefix = proofIdentifier("");
+  if (!row || row.expires < now || !row.identifier.startsWith(prefix)) return PENDING;
+
+  const email = row.identifier.slice(prefix.length);
+  const user = await prisma.user.findFirst({ where: { email }, select: { email: true, emailVerified: true } });
+  return user?.emailVerified && user.email ? { status: "verified", email: user.email } : PENDING;
 }

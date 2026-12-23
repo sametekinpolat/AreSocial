@@ -27,6 +27,7 @@ export async function createPostAction(
     bodyLength: formData.get("bodyLength") ?? undefined,
     media: formData.get("media") ?? undefined,
     communityId: formData.get("communityId") || undefined,
+    flairId: formData.get("flairId") ?? undefined,
   }));
   if (result.ok) revalidatePath("/");
   return toActionState(result);
@@ -45,6 +46,8 @@ export async function updatePostAction(formData: FormData): Promise<PostActionRe
     bodyLength: formData.get("bodyLength") ?? undefined,
     // Absent: media unchanged. "null": remove it.
     media: formData.has("media") ? formData.get("media") : undefined,
+    // Absent: flair unchanged. "": remove it.
+    flairId: formData.has("flairId") ? formData.get("flairId") : undefined,
   }));
   if (result.ok) revalidatePath("/");
   return toActionState(result);

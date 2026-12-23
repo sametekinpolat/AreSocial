@@ -2,7 +2,13 @@ import bcrypt from "bcryptjs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { sendSignInMethodEmail } from "@/lib/mail";
-import { addPassword, disconnectProvider, onProviderLinked } from "@/lib/services/sign-in-methods";
+import {
+  addPassword,
+  disconnectProvider,
+  linkedSignInProviders,
+  onProviderLinked,
+  providerSignInError,
+} from "@/lib/services/sign-in-methods";
 import { getAccountSettings } from "@/lib/services/settings";
 import { expectFail, expectOk, makeUser } from "./factories";
 
@@ -121,5 +127,62 @@ describe("account settings", () => {
 
     vi.stubEnv("AUTH_GITHUB_ID", "");
     expect(await getAccountSettings(user.id)).toMatchObject({ availableProviders: [] });
+  });
+
+  it("offers Microsoft only when both of its keys are set (#38)", async () => {
+    const user = await makeUser();
+    vi.stubEnv("AUTH_GITHUB_ID", "");
+    vi.stubEnv("AUTH_MICROSOFT_ENTRA_ID_ID", "id");
+    vi.stubEnv("AUTH_MICROSOFT_ENTRA_ID_SECRET", "");
+    expect(await getAccountSettings(user.id)).toMatchObject({ availableProviders: [] });
+
+    vi.stubEnv("AUTH_MICROSOFT_ENTRA_ID_SECRET", "secret");
+    expect(await getAccountSettings(user.id)).toMatchObject({ availableProviders: ["microsoft-entra-id"] });
+  });
+});
+
+describe("Microsoft (#38)", () => {
+  const microsoft = { provider: "microsoft-entra-id", providerAccountId: "00000000-0000-0000-0000-0000000000a1" };
+
+  it("signs in nobody with an unlinked Microsoft account, and creates nothing", async () => {
+    const user = await makeUser();
+    const signedOut = { ...microsoft, session: { status: "none" }, connectProof: undefined } as const;
+    expect(await providerSignInError(signedOut)).toBe("OAuthNotLinked");
+    expect(await prisma.account.count()).toBe(0);
+
+    await link(user.id, microsoft.provider, microsoft.providerAccountId);
+    expect(await providerSignInError(signedOut)).toBeNull();
+  });
+
+  it("links one Microsoft account to one AreSocial account only", async () => {
+    const [ada, bob] = [await makeUser(), await makeUser()];
+    await link(ada.id, microsoft.provider, microsoft.providerAccountId);
+    await expect(link(bob.id, microsoft.provider, microsoft.providerAccountId)).rejects.toThrow();
+    expect(await providers(bob.id)).toEqual([]);
+  });
+
+  it("emails on link and unlink like GitHub", async () => {
+    const user = await makeUser({ passwordHash: await bcrypt.hash(STRONG, 4) });
+    await link(user.id, microsoft.provider, microsoft.providerAccountId);
+    expect(await onProviderLinked(user.id, microsoft.provider)).toBe(true);
+    expectOk(await disconnectProvider(user.id, microsoft.provider));
+    expect(vi.mocked(sendSignInMethodEmail).mock.calls.map(([, info]) => info)).toEqual([
+      { change: "added", method: "Microsoft" },
+      { change: "removed", method: "Microsoft" },
+    ]);
+  });
+
+  it("lists the linked providers that can still sign in, for confirming account deletion", async () => {
+    const user = await makeUser();
+    await link(user.id, "github");
+    await link(user.id, microsoft.provider, microsoft.providerAccountId);
+    vi.stubEnv("AUTH_GITHUB_ID", "id");
+    vi.stubEnv("AUTH_GITHUB_SECRET", "secret");
+    vi.stubEnv("AUTH_MICROSOFT_ENTRA_ID_ID", "id");
+    vi.stubEnv("AUTH_MICROSOFT_ENTRA_ID_SECRET", "secret");
+    expect(await linkedSignInProviders(user.id)).toEqual(["github", "microsoft-entra-id"]);
+
+    vi.stubEnv("AUTH_GITHUB_ID", "");
+    expect(await linkedSignInProviders(user.id)).toEqual(["microsoft-entra-id"]);
   });
 });

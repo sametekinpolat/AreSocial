@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { sendAccountDeletedEmail } from "@/lib/mail";
+import { deleteObjects } from "@/lib/media/storage";
 import { prisma } from "@/lib/prisma";
 import { finalizeAccountDeletion, finalizeDueAccountDeletions } from "@/lib/services/account-deletion-final";
 import { cancelAccountDeletion } from "@/lib/services/account-deletion";
@@ -8,7 +9,15 @@ import { checkUsername } from "@/lib/services/users";
 import { getPost } from "@/lib/services/posts";
 import { getPostComments } from "@/lib/services/comments";
 import { setPostVote } from "@/lib/services/posts";
-import { expectOk, join, makeComment, makeCommunity, makeImageUpload, makePost, makeUser } from "./factories";
+import { createEvent, toggleRsvp } from "@/lib/services/events";
+import { transferOwnership } from "@/lib/services/moderation";
+import { addAuthenticatorApp, expectOk, hoursFromNow, join, makeComment, makeCommunity, makeImageUpload, makeModerator, makePost, makeUser, AGREED } from "./factories";
+
+// The first step of each account's deletion, so a test can make some of them fail.
+vi.mock("@/lib/media/storage", async (importOriginal) => {
+  const storage = await importOriginal<typeof import("@/lib/media/storage")>();
+  return { ...storage, deleteObjects: vi.fn(storage.deleteObjects) };
+});
 
 /** Deleting your account, part three (#144): the daily final deletion. */
 
@@ -52,6 +61,13 @@ async function richAccount() {
   await prisma.userBlock.create({ data: { blockerId: user.id, blockedId: owner.id } });
   await prisma.notification.create({ data: { userId: user.id, type: "REPLY", actorId: other.id, postId: post.id } });
   await prisma.verificationToken.create({ data: { identifier: user.email!, token: `t-${user.id}`, expires: new Date(Date.now() + DAY) } });
+  await prisma.verificationToken.createMany({
+    data: ["email-change", "membership-change", "staff-verify"].map((kind) => ({
+      identifier: `${kind}:${user.id}:leaver@example.com`,
+      token: `${kind}-${user.id}`,
+      expires: new Date(Date.now() + DAY),
+    })),
+  });
   return { user, owner, other, community, post, comment, reply, othersPost, photo, avatar };
 }
 
@@ -94,6 +110,7 @@ describe("final deletion", () => {
     expect(await prisma.notification.count({ where })).toBe(0);
     expect(await prisma.userBlock.count({ where: { blockerId: user.id } })).toBe(0);
     expect(await prisma.verificationToken.count({ where: { identifier: before.email! } })).toBe(0);
+    expect(await prisma.verificationToken.count({ where: { identifier: { contains: user.id } } })).toBe(0);
     expect(await prisma.media.findUnique({ where: { id: avatar.id } })).toBeNull();
 
     // Kept: content, votes, the reply under the comment, the post's photo.
@@ -152,6 +169,117 @@ describe("final deletion", () => {
   });
 });
 
+describe("final deletion of someone who created events (#398)", () => {
+  const eventIn = (community: { id: string; name: string }) => ({
+    communityId: community.id,
+    communityName: community.name,
+    title: "Study night",
+    description: "Bring snacks",
+    startTime: hoursFromNow(24),
+    endTime: hoursFromNow(26),
+  });
+
+  /** An upcoming event with someone else's RSVP, and one that has ended. */
+  async function hostEvents(creator: { id: string }, guest: { id: string }, community: { id: string; name: string }) {
+    const { eventId } = expectOk(await createEvent(creator.id, eventIn(community)));
+    expectOk(await toggleRsvp(guest.id, eventId));
+    await prisma.event.create({
+      data: {
+        communityId: community.id,
+        creatorId: creator.id,
+        title: "Last week",
+        startTime: new Date(hoursFromNow(-26)),
+        endTime: new Date(hoursFromNow(-24)),
+      },
+    });
+  }
+
+  const eventState = async () => ({
+    events: await prisma.event.findMany({ orderBy: { id: "asc" } }),
+    rsvps: await prisma.eventParticipant.findMany(),
+    posts: await prisma.post.findMany({ select: { id: true, title: true, isDeleted: true, status: true } }),
+  });
+
+  it("finishes for a moderator, and leaves the events as they were", async () => {
+    const [owner, moderator, guest] = [await makeUser(), await makeUser(), await makeUser()];
+    const community = await makeCommunity(owner);
+    await makeModerator(moderator, community, { canManagePosts: true });
+    await hostEvents(moderator, guest, community);
+    const before = await eventState();
+    expect(before.events.map((e) => e.creatorId)).toEqual([moderator.id, moderator.id]);
+    await due(moderator);
+
+    expect(await finalizeDueAccountDeletions()).toEqual({ deleted: 1, failed: 0 });
+
+    expect(await prisma.user.findUniqueOrThrow({ where: { id: moderator.id } })).toMatchObject({ email: null, username: null });
+    expect(await prisma.communityModerator.count({ where: { userId: moderator.id } })).toBe(0);
+    expect(await eventState()).toEqual(before);
+  });
+
+  it("finishes for a former owner", async () => {
+    const [formerOwner, newOwner] = [await makeUser(), await makeUser()];
+    const community = await makeCommunity(formerOwner);
+    await makeModerator(newOwner, community, { canManagePosts: true });
+    await hostEvents(formerOwner, newOwner, community);
+    expectOk(await transferOwnership(formerOwner.id, community.id, newOwner.username!));
+    const before = await eventState();
+    await due(formerOwner);
+
+    expect(await finalizeDueAccountDeletions()).toEqual({ deleted: 1, failed: 0 });
+
+    expect(await prisma.user.findUniqueOrThrow({ where: { id: formerOwner.id } })).toMatchObject({ email: null });
+    expect(await eventState()).toEqual(before);
+  });
+});
+
+describe("accounts whose final deletion fails (#398)", () => {
+  it("don't use up the run's places, and are tried once per run", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    // As many as one run finishes, all due before the account that works.
+    await prisma.user.createMany({
+      data: Array.from({ length: 100 }, () => ({ deletionScheduledAt: new Date(Date.now() - 5 * DAY) })),
+    });
+    const user = await makeUser();
+    await due(user);
+    for (let i = 0; i < 100; i++) vi.mocked(deleteObjects).mockRejectedValueOnce(new Error("Storage down"));
+
+    expect(await finalizeDueAccountDeletions()).toEqual({ deleted: 1, failed: 100 });
+    expect(deleteObjects).toHaveBeenCalledTimes(101);
+    expect((await prisma.user.findUniqueOrThrow({ where: { id: user.id } })).deletedAt).not.toBeNull();
+
+    // The next run tries them again.
+    expect(await finalizeDueAccountDeletions()).toEqual({ deleted: 100, failed: 0 });
+    vi.mocked(console.error).mockRestore();
+  });
+
+  it("still leaves accounts over the limit for the next run", async () => {
+    await prisma.user.createMany({
+      data: Array.from({ length: 101 }, () => ({ deletionScheduledAt: new Date(Date.now() - DAY) })),
+    });
+    expect(await finalizeDueAccountDeletions()).toEqual({ deleted: 100, failed: 0 });
+    expect(await finalizeDueAccountDeletions()).toEqual({ deleted: 1, failed: 0 });
+  });
+});
+
+describe("final deletion and two-factor authentication (#348)", () => {
+  it("erases the secrets, recovery codes and remembered devices", async () => {
+    const user = await makeUser();
+    await addAuthenticatorApp(user);
+    await prisma.recoveryCode.create({ data: { userId: user.id, codeHash: `hash-${user.id}` } });
+    await prisma.trustedDevice.create({
+      data: { userId: user.id, tokenHash: `device-${user.id}`, sessionVersion: 0, client: "WEB", label: "Chrome", expiresAt: new Date(Date.now() + DAY) },
+    });
+    await due(user);
+
+    expect(await finalizeDueAccountDeletions()).toEqual({ deleted: 1, failed: 0 });
+
+    expect(await prisma.user.findUniqueOrThrow({ where: { id: user.id } })).toMatchObject({ twoFactorEnabledAt: null });
+    expect(await prisma.twoFactorMethod.count({ where: { userId: user.id } })).toBe(0);
+    expect(await prisma.recoveryCode.count({ where: { userId: user.id } })).toBe(0);
+    expect(await prisma.trustedDevice.count({ where: { userId: user.id } })).toBe(0);
+  });
+});
+
 describe("after the final deletion", () => {
   it("lets the email sign up again, but never the username, in any case", async () => {
     const { user } = await richAccount();
@@ -160,14 +288,14 @@ describe("after the final deletion", () => {
     await finalizeAccountDeletion(user.id);
 
     const sameName = await registerUser(
-      { email: "fresh@example.test", username: username!.toUpperCase(), password: STRONG, confirmPassword: STRONG },
+      { email: "fresh@example.test", username: username!.toUpperCase(), password: STRONG, confirmPassword: STRONG, ...AGREED },
       ip()
     );
     expect(sameName).toMatchObject({ ok: false, code: "CONFLICT", error: "Username already taken" });
     expect(await checkUsername(username!)).toMatchObject({ status: "taken" });
 
     const sameEmail = await registerUser(
-      { email: email!, username: `back_${Date.now().toString(36)}`, password: STRONG, confirmPassword: STRONG },
+      { email: email!, username: `back_${Date.now().toString(36)}`, password: STRONG, confirmPassword: STRONG, ...AGREED },
       ip()
     );
     expect(sameEmail.ok).toBe(true);
@@ -180,7 +308,7 @@ describe("after the final deletion", () => {
     await finalizeAccountDeletion(user.id);
 
     expect(
-      await registerUser({ email: "new@example.test", username, password: STRONG, confirmPassword: STRONG }, ip())
+      await registerUser({ email: "new@example.test", username, password: STRONG, confirmPassword: STRONG, ...AGREED }, ip())
     ).toMatchObject({ ok: false, code: "CONFLICT" });
     const flagged = await makeUser({ mustChooseUsername: true });
     expect(await chooseUsername(flagged.id, { username })).toMatchObject({ ok: false, code: "CONFLICT" });

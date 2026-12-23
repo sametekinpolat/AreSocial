@@ -1,5 +1,6 @@
 import { recordOrigin } from "@/lib/services/content-origin";
 import { prisma } from "@/lib/prisma";
+import { signalUnread } from "@/lib/realtime/bus";
 import { staffBadgeOf, staffBadgeSelect } from "@/lib/queries/badges";
 import { CommunityStatus, InviteStatus, NotificationType } from "@/generated/prisma/client";
 import { AddRuleSchema, CreateCommunitySchema, InviteUserSchema } from "@aresocial/shared/validations/community";
@@ -11,7 +12,7 @@ import { COMMUNITY_DIRECTORY_SORTS, type CommunityDirectorySort } from "@aresoci
 import { decodeCursor, encodeCursor, type Cursor } from "@/lib/pagination";
 import { fail, guard, invalid, isUniqueViolation, ok, type ServiceResult } from "@/lib/services/result";
 import { isBlockedBetween } from "@/lib/services/blocks";
-import { closedFail, isBannedFrom, isClosed, joinProblem } from "@/lib/services/community-access";
+import { banProblem, closedFail, isBannedFrom, isClosed, joinProblem, lockMembership } from "@/lib/services/community-access";
 import { listedUserWhere } from "@/lib/queries/account-visibility";
 
 // ─── Reads ────────────────────────────────────────────────────────────────────
@@ -181,12 +182,14 @@ export async function getCommunityOverview(name: string, viewerId: string | null
     where: { name },
     include: {
       rules: { orderBy: { displayOrder: "asc" } },
+      flairs: { where: { active: true }, select: { id: true, name: true, colorHex: true }, orderBy: [{ displayOrder: "asc" }, { createdAt: "asc" }] },
     },
   });
   if (!community) return null;
 
-  const [member, modCtx, moderators] = await Promise.all([
+  const [member, banned, modCtx, moderators] = await Promise.all([
     viewerId ? isMember(viewerId, community.id) : Promise.resolve(false),
+    viewerId ? isBannedFrom(viewerId, community.id) : Promise.resolve(false),
     viewerId ? getModerationContext(viewerId, community.id) : Promise.resolve(null),
     prisma.communityModerator.findMany({
       // Moderators waiting for deletion (#144) aren't listed.
@@ -211,6 +214,9 @@ export async function getCommunityOverview(name: string, viewerId: string | null
         displayOrder: r.displayOrder,
       })),
       createdAt: community.createdAt.toISOString(),
+      flairs: community.flairs,
+      // Every flair retired: nobody could post, so it isn't required (see getComposerFlairs).
+      flairRequired: community.flairRequired && community.flairs.length > 0,
     },
     moderators: moderators.map((m) => ({
       userId: m.userId,
@@ -221,15 +227,17 @@ export async function getCommunityOverview(name: string, viewerId: string | null
     })),
     viewer: {
       isMember: member,
+      isBanned: banned,
       canManageSettings: modCtx?.canManageSettings ?? false,
       canManagePosts: modCtx?.canManagePosts ?? false,
       canRestrictUsers: modCtx?.canRestrictUsers ?? false,
       hasModerationAccess: modCtx?.hasAnyAccess ?? false,
+      isGlobalModerator: modCtx?.isGlobalModerator ?? false,
     },
   };
 }
 
-/** Sidebar details shown next to a post, plus whether the viewer has joined. */
+/** Sidebar details shown next to a post, plus whether the viewer has joined or is banned. */
 export async function getCommunitySummary(name: string, viewerId: string | null) {
   const community = await prisma.community.findUnique({
     where: { name },
@@ -258,6 +266,7 @@ export async function getCommunitySummary(name: string, viewerId: string | null)
       rules: community.rules,
     },
     viewerIsMember: community.members.length > 0,
+    viewerIsBanned: viewerId ? await isBannedFrom(viewerId, community.id) : false,
     // The owner can't leave (see leaveCommunity), so they get no Leave button.
     viewerIsOwner: !!viewerId && community.ownerId === viewerId,
   };
@@ -322,11 +331,14 @@ export async function createCommunity(
 }
 
 export async function joinCommunity(userId: string, communityId: string): Promise<ServiceResult> {
-  const problem = await joinProblem(userId, communityId);
-  if (problem) return problem;
   try {
-    await prisma.communityMember.create({ data: { userId, communityId } });
-    return ok("You have joined the community.");
+    return await prisma.$transaction(async (tx) => {
+      await lockMembership(tx, userId, communityId);
+      const problem = await joinProblem(userId, communityId, tx);
+      if (problem) return problem;
+      await tx.communityMember.create({ data: { userId, communityId } });
+      return ok("You have joined the community.");
+    });
   } catch (error) {
     if (isUniqueViolation(error)) return fail("CONFLICT", "You are already a member of this community.");
     console.error("joinCommunity failed", error);
@@ -370,17 +382,19 @@ export async function setMembership(
   if (!member && community.ownerId === userId) {
     return fail("CONFLICT", "You cannot leave a community you own. Transfer ownership or delete it first.");
   }
-  // Same checks as joining on the web and accepting an invite (#212). Already
-  // a member: answer the current state, so a retry stays safe.
-  if (member && !(await isMember(userId, communityId))) {
-    const problem = await joinProblem(userId, communityId);
-    if (problem) return problem;
-  }
-
   return guard("setMembership", "Something went wrong. Please try again.", async () => {
-    const key = { userId_communityId: { userId, communityId } };
     if (member) {
-      await prisma.communityMember.upsert({ where: key, update: {}, create: { userId, communityId } });
+      const problem = await prisma.$transaction(async (tx) => {
+        await lockMembership(tx, userId, communityId);
+        // Already a member: answer the current state, so a retry stays safe.
+        const key = { userId_communityId: { userId, communityId } };
+        if (await tx.communityMember.findUnique({ where: key, select: { userId: true } })) return null;
+        // Same checks as joining on the web and accepting an invite (#212).
+        const denied = await joinProblem(userId, communityId, tx);
+        if (!denied) await tx.communityMember.create({ data: { userId, communityId } });
+        return denied;
+      });
+      if (problem) return problem;
     } else {
       await prisma.communityMember.deleteMany({ where: { userId, communityId } });
     }
@@ -460,6 +474,8 @@ export async function sendInvite(
     prisma.community.findUnique({ where: { id: communityId }, select: { status: true, isUserProfile: true } }),
   ]);
   if (!community || community.isUserProfile) return fail("NOT_FOUND", "Community not found.");
+  const banned = await banProblem(inviterId, communityId);
+  if (banned) return banned;
   if (!inviterIsMember) return fail("FORBIDDEN", "You must be a member to invite others.");
   if (isClosed(community.status)) return closedFail();
   if (inviteeIsMember) return fail("CONFLICT", "This user is already a member.");
@@ -498,8 +514,8 @@ export async function sendInvite(
 /** Days after a declined invite before the same community can invite again (#212). */
 export const INVITE_COOLDOWN_DAYS = 14;
 
-function createInvite(communityId: string, inviterId: string, inviteeId: string) {
-  return prisma.$transaction(async (tx) => {
+async function createInvite(communityId: string, inviterId: string, inviteeId: string) {
+  await prisma.$transaction(async (tx) => {
     const invite = await tx.communityInvite.create({
       data: { communityId, inviterId, inviteeId, status: InviteStatus.PENDING },
       select: { id: true },
@@ -509,6 +525,7 @@ function createInvite(communityId: string, inviterId: string, inviteeId: string)
       data: { userId: inviteeId, actorId: inviterId, type: NotificationType.COMMUNITY_INVITE, inviteId: invite.id },
     });
   });
+  await signalUnread([inviteeId]);
 }
 
 export async function respondToInvite(
@@ -526,22 +543,23 @@ export async function respondToInvite(
     return fail("CONFLICT", "This invite has already been responded to.");
   }
 
-  // Accepting is joining: same checks (#212), so an invite can't get around a ban or a closed community.
-  if (accept) {
-    const problem = await joinProblem(userId, invite.communityId);
-    if (problem) return problem;
-  }
-
   return guard("respondToInvite", "Something went wrong while responding to the invite.", async () => {
     if (accept) {
-      await prisma.$transaction([
-        prisma.communityInvite.update({ where: { id: inviteId }, data: { status: InviteStatus.ACCEPTED } }),
-        prisma.communityMember.upsert({
-          where: { userId_communityId: { userId, communityId: invite.communityId } },
+      const { communityId } = invite;
+      const problem = await prisma.$transaction(async (tx) => {
+        await lockMembership(tx, userId, communityId);
+        // Accepting is joining: same checks (#212), so an invite can't get around a ban or a closed community.
+        const denied = await joinProblem(userId, communityId, tx);
+        if (denied) return denied;
+        await tx.communityInvite.update({ where: { id: inviteId }, data: { status: InviteStatus.ACCEPTED } });
+        await tx.communityMember.upsert({
+          where: { userId_communityId: { userId, communityId } },
           update: {},
-          create: { userId, communityId: invite.communityId },
-        }),
-      ]);
+          create: { userId, communityId },
+        });
+        return null;
+      });
+      if (problem) return problem;
     } else {
       await prisma.communityInvite.update({ where: { id: inviteId }, data: { status: InviteStatus.REJECTED } });
     }

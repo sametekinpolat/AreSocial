@@ -6,7 +6,9 @@ import { sendEmailChangeEmail } from "@/lib/mail";
 import {
   cancelEmailChange,
   changePassword,
+  checkEmailChange,
   confirmEmailChange,
+  refuseEmailChange,
   getAccountSettings,
   getThemePreference,
   requestEmailChange,
@@ -21,7 +23,8 @@ const CURRENT = "old-Password-for-tests-1";
 const STRONG = "correct-Horse-battery-staple-91";
 
 /** A password user; bcrypt cost 4 keeps the tests fast. */
-const makePasswordUser = async () => makeUser({ passwordHash: await bcrypt.hash(CURRENT, 4) });
+const makePasswordUser = async (overrides: { email?: string } = {}) =>
+  makeUser({ ...overrides, passwordHash: await bcrypt.hash(CURRENT, 4) });
 
 /** Token from the last email-change mail the service "sent". */
 const lastEmailToken = () => vi.mocked(sendEmailChangeEmail).mock.lastCall![1];
@@ -61,40 +64,42 @@ describe("profile and preferences", () => {
 });
 
 describe("email change", () => {
-  it("keeps the old email until the link is opened, then swaps in the new one", async () => {
-    const user = await makeUser({ email: "old@example.test" });
+  it("keeps the old email until the link is confirmed, then swaps in the new one", async () => {
+    const user = await makePasswordUser({ email: "old@example.test" });
 
-    expectOk(await requestEmailChange(user.id, { email: "new@example.test" }));
-    expect(sendEmailChangeEmail).toHaveBeenCalledWith("new@example.test", expect.any(String));
+    expectOk(await requestEmailChange(user.id, { email: "new@example.test", password: CURRENT }));
+    expect(sendEmailChangeEmail).toHaveBeenCalledWith("new@example.test", expect.any(String), user.username);
     expect(await getAccountSettings(user.id)).toMatchObject({ email: "old@example.test", pendingEmail: "new@example.test" });
 
     const token = lastEmailToken();
-    expect(expectOk(await confirmEmailChange(token))).toEqual({ email: "new@example.test", kind: "contact" });
+    expect(expectOk(await confirmEmailChange(user.id, token))).toEqual({ email: "new@example.test", kind: "contact" });
 
     const settings = await getAccountSettings(user.id);
     expect(settings).toMatchObject({ email: "new@example.test", pendingEmail: null });
     expect(settings?.emailVerified).toBeInstanceOf(Date);
-    expectFail(await confirmEmailChange(token), "NOT_FOUND");
+    expectFail(await confirmEmailChange(user.id, token), "NOT_FOUND");
   });
 
   it("refuses the current email and emails used by others", async () => {
     await makeUser({ email: "taken@example.test" });
-    const user = await makeUser({ email: "mine@example.test" });
+    const user = await makePasswordUser({ email: "mine@example.test" });
 
-    expectFail(await requestEmailChange(user.id, { email: "mine@example.test" }), "CONFLICT");
-    expectFail(await requestEmailChange(user.id, { email: "taken@example.test" }), "CONFLICT");
-    expectFail(await requestEmailChange(user.id, { email: "not-an-email" }), "INVALID");
+    expectFail(await requestEmailChange(user.id, { email: "mine@example.test", password: CURRENT }), "CONFLICT");
+    expectFail(await requestEmailChange(user.id, { email: "taken@example.test", password: CURRENT }), "CONFLICT");
+    expectFail(await requestEmailChange(user.id, { email: "not-an-email", password: CURRENT }), "INVALID");
     expect(sendEmailChangeEmail).not.toHaveBeenCalled();
   });
 
   it("rejects expired links and can be cancelled", async () => {
-    const user = await makeUser();
-    expectOk(await requestEmailChange(user.id, { email: "later@example.test" }));
+    const user = await makePasswordUser();
+    expectOk(await requestEmailChange(user.id, { email: "later@example.test", password: CURRENT }));
     const token = lastEmailToken();
 
     await prisma.verificationToken.update({ where: { token: hashEmailToken(token) }, data: { expires: new Date(Date.now() - 1000) } });
-    expectFail(await confirmEmailChange(token), "INVALID");
-    expect(await prisma.verificationToken.count()).toBe(0);
+    expectFail(await confirmEmailChange(user.id, token), "INVALID");
+    expectFail(await checkEmailChange(token, user.id), "INVALID");
+    // Opening an expired link doesn't touch it either; the next request cleans up.
+    expect(await prisma.verificationToken.count()).toBe(1);
 
     await prisma.verificationToken.create({
       data: { identifier: `email-change:${user.id}:again@example.test`, token: "t2", expires: new Date(Date.now() + 60_000) },
@@ -104,22 +109,26 @@ describe("email change", () => {
   });
 
   it("stores only a hash of the link's token (#213)", async () => {
-    const user = await makeUser();
-    expectOk(await requestEmailChange(user.id, { email: "hashed@example.test" }));
+    const user = await makePasswordUser();
+    expectOk(await requestEmailChange(user.id, { email: "hashed@example.test", password: CURRENT }));
     const token = lastEmailToken();
     expect(Buffer.from(token, "base64url")).toHaveLength(32);
     const row = await prisma.verificationToken.findFirstOrThrow();
     expect(row.token).toBe(hashEmailToken(token));
     // The stored hash itself is not a working link.
-    expectFail(await confirmEmailChange(row.token), "NOT_FOUND");
+    expectFail(await confirmEmailChange(user.id, row.token), "NOT_FOUND");
   });
 
   it("does not accept sign-up verification tokens as email-change links", async () => {
+    const user = await makePasswordUser();
     await prisma.verificationToken.create({
       data: { identifier: "someone@example.test", token: hashEmailToken("signup-token"), expires: new Date(Date.now() + 60_000) },
     });
-    expectFail(await confirmEmailChange("signup-token"), "NOT_FOUND");
-    expectFail(await confirmEmailChange(undefined), "INVALID");
+    expectFail(await confirmEmailChange(user.id, "signup-token"), "NOT_FOUND");
+    expectFail(await confirmEmailChange(user.id, undefined), "INVALID");
+    // Nor can they be refused away here.
+    expectFail(await refuseEmailChange("signup-token"), "NOT_FOUND");
+    expect(await prisma.verificationToken.count()).toBe(1);
   });
 });
 

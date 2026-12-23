@@ -23,6 +23,8 @@ import { authenticateBearer, type MobileAuth } from "@/lib/services/mobile-auth"
  * 4. Validation of path params, query and body with shared Zod schemas.
  * 5. The handler. It returns a `ServiceResult` or `ApiResult`, which becomes
  *    the JSON response; failure codes map to HTTP statuses (`API_STATUS`).
+ *    A successful result whose data is a `Response` (the event stream) is
+ *    sent as it is.
  *    Anything it throws is logged and answered with a plain 500.
  */
 
@@ -154,7 +156,10 @@ export function withApi<A extends AuthMode, T, P = undefined, Q = undefined, B =
 ) {
   return async (request: Request, context?: RouteContext): Promise<Response> => {
     try {
-      return respond(await run(options, handler, request, context), options.okStatus);
+      const result = await run(options, handler, request, context);
+      // A handler that streams (#59) answers with its own Response.
+      if (result.ok && result.data instanceof Response) return result.data;
+      return respond(result, options.okStatus);
     } catch (error) {
       console.error(`[api] ${request.method} ${new URL(request.url).pathname} failed:`, error);
       return respond(apiFail("INTERNAL", "Something went wrong on our side. Please try again."));

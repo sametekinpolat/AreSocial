@@ -48,6 +48,7 @@ const base: AppNotification = {
   siteWide: false,
   badgeName: null,
   note: null,
+  conversationId: null,
 };
 const invite: AppNotification = {
   ...base,

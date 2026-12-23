@@ -1,5 +1,6 @@
 import { BadgeCategory, BadgeSource, ModActionType, NotificationType, Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
+import { signalUnread } from "@/lib/realtime/bus";
 import { isGlobalModerator } from "@/lib/services/moderation";
 import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
 import { listedUserWhere } from "@/lib/queries/account-visibility";
@@ -263,7 +264,7 @@ export async function revokeBadge(moderatorId: string, input: unknown): Promise<
   if (!parsed.success) return invalid(parsed.error, "That revoke isn't valid.");
   const { badgeId, userId, reason } = parsed.data;
 
-  return guard("revokeBadge", "The badge could not be removed.", () =>
+  const result = await guard("revokeBadge", "The badge could not be removed.", () =>
     prisma.$transaction(async (tx) => {
       const held = await tx.userBadge.findUnique({
         where: { userId_badgeId: { userId, badgeId } },
@@ -285,6 +286,8 @@ export async function revokeBadge(moderatorId: string, input: unknown): Promise<
       return ok("Badge removed.");
     })
   );
+  if (result.ok) await signalUnread([userId]);
+  return result;
 }
 
 /** A user's badges with how they got them, for a global moderator on their profile. */

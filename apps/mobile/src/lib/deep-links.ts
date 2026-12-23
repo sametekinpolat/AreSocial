@@ -31,6 +31,9 @@ export function appPathForWebPath(pathname: string, search = ""): string | null 
     }
     if (first === "posts" && second && parts.length === 2) return `/posts/${seg(second)}`;
     if (first === "u" && second && parts.length === 2) return `/u/${seg(second)}`;
+    // Direct messages (#341): the inbox and one conversation.
+    if (first === "messages" && parts.length === 1) return "/messages";
+    if (first === "messages" && second && second !== "new" && parts.length === 2) return `/messages/${seg(second)}`;
     if (first === "search" && parts.length === 1) {
       const kept = new URLSearchParams();
       for (const key of ["q", "type", "sort", "community"]) {

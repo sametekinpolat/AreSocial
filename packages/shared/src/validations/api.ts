@@ -21,10 +21,11 @@ const cursor = z
 /** `?cursor=` of any paginated list. */
 export const PageQuerySchema = z.object({ cursor });
 
-/** `GET /api/v1/communities/{name}/posts?sort=&cursor=` */
+/** `GET /api/v1/communities/{name}/posts?sort=&cursor=&flair=` (`flair`: a flair id, #320). */
 export const CommunityPostsQuerySchema = z.object({
   sort: z.enum(COMMUNITY_POST_SORTS).default("new"),
   cursor,
+  flair: z.uuid({ error: "That flair doesn't exist." }).optional(),
 });
 
 export const COMMUNITY_DIRECTORY_SORTS = ["new", "popular"] as const;
@@ -136,7 +137,7 @@ export const UserParamsSchema = z.object({
 
 /** What a report is about (#163): a post, a comment or a user, by id. */
 export const ReportTargetSchema = z.object({
-  kind: z.enum(["post", "comment", "user"], { error: "Send kind: post, comment or user." }),
+  kind: z.enum(["post", "comment", "user", "message"], { error: "Send kind: post, comment, user or message." }),
   id: z.uuid({ error: "That doesn't exist." }),
 });
 
@@ -186,6 +187,11 @@ export const CommunityModeratorParamsSchema = CommunityParamsSchema.extend({
 export const RuleBodySchema = z.object({
   title: z.string({ error: "Rule title is required." }).trim().min(1, "Rule title is required.").max(100, "Title is too long."),
   description: z.string().trim().max(500, "Description is too long.").nullish(),
+});
+
+/** `{name}/{id}` of `/api/v1/communities/{name}/flairs/{id}` (#320). */
+export const CommunityFlairParamsSchema = CommunityParamsSchema.extend({
+  id: z.uuid({ error: "That flair doesn't exist." }),
 });
 
 /** Body of `PUT /api/v1/communities/{name}/rules/order`: every rule id, first rule first. */
@@ -275,6 +281,9 @@ export const RemovalBodySchema = z.object({ reason: modReason });
 
 /** Body of `PUT …/moderation/posts/{id}/pin`: sets, never toggles. */
 export const PinBodySchema = z.object({ pinned: z.boolean({ error: "Send pinned: true or false." }) });
+
+/** Body of `PUT …/moderation/posts/{id}/link-preview` (#104). */
+export const LinkPreviewHiddenBodySchema = z.object({ hidden: z.boolean({ error: "Send hidden: true or false." }) });
 
 /**
  * Body of `POST /api/v1/communities/{name}/moderation/restrictions`: mute

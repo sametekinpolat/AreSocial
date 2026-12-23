@@ -13,6 +13,7 @@ const REQUIRED: Record<string, string[]> = {
   redis: ["REDIS_URL"],
   "web sign-in": ["AUTH_SECRET", "AUTH_URL", "NEXT_PUBLIC_APP_URL"],
   "mobile sign-in": ["MOBILE_JWT_KEYS"],
+  "two-factor secrets": ["TWO_FACTOR_ENCRYPTION_KEY"],
   email: ["SMTP_HOST", "SMTP_PORT", "SMTP_USER", "SMTP_PASSWORD", "SMTP_FROM_EMAIL"],
   "media storage": [
     "S3_ENDPOINT",

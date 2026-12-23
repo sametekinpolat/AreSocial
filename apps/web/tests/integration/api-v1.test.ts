@@ -13,10 +13,10 @@ import { GET as getCommunity } from "@/app/api/v1/communities/[name]/route";
 import { GET as getCommunityPosts } from "@/app/api/v1/communities/[name]/posts/route";
 import { POST as loginRoute } from "@/app/api/v1/auth/login/route";
 import { POST as logoutRoute } from "@/app/api/v1/auth/logout/route";
-import type { ApiError, CommunityResponse, MeResponse, MobileLoginResponse, Page } from "@aresocial/shared/api";
+import type { ApiError, CommunityResponse, MeResponse, MobileSignedIn, Page } from "@aresocial/shared/api";
 import type { FeedPostData } from "@aresocial/shared/posts";
 import { expectOk, join, makeCommunity, makeModerator } from "./factories";
-import { PASSWORD, ctx, errorCode, freshIp, json, makeAppUser, redisAvailable, request, tokenFor, type Call } from "./api-helpers";
+import { PASSWORD, ctx, errorCode, json, limitTestIp, makeAppUser, redisAvailable, request, tokenFor, type Call } from "./api-helpers";
 
 /**
  * The HTTP API (#161): the withApi wrapper, cursor pagination and the first
@@ -158,7 +158,7 @@ describe("withApi input and errors", () => {
         body: JSON.stringify({ identifier: user.email, password: PASSWORD, deviceName: "Phone", platform: "android" }),
       })
     );
-    const { refreshToken } = await json<MobileLoginResponse>(login, 200);
+    const { refreshToken } = await json<MobileSignedIn>(login, 200);
     const logout = await logoutRoute(request("/api/v1/auth/logout", {}, { method: "POST", body: JSON.stringify({ refreshToken }) }));
     await json(logout, 204);
     expect(await prisma.mobileSession.count({ where: { userId: user.id, revokedAt: null } })).toBe(0);
@@ -336,7 +336,7 @@ describe("GET /api/v1/communities/{name}", () => {
     expect(body.community).toMatchObject({ id: community.id, name: community.name, memberCount: 1 });
     expect(body.moderators).toEqual([{ userId: owner.id, handle: owner.username, username: owner.username, image: null, badge: null }]);
     expect(body.events).toMatchObject([{ title: "Study night", participantCount: 0, isParticipating: false }]);
-    expect(body.viewer).toEqual({ isMember: false, canManageSettings: false, canManagePosts: false, canRestrictUsers: false, hasModerationAccess: false });
+    expect(body.viewer).toEqual({ isMember: false, isBanned: false, canManageSettings: false, canManagePosts: false, canRestrictUsers: false, hasModerationAccess: false, isGlobalModerator: false });
     expect(text).not.toContain(owner.email!);
   });
 
@@ -349,9 +349,9 @@ describe("GET /api/v1/communities/{name}", () => {
     await makeModerator(mod, community, { canManagePosts: true });
 
     const asMember = await json<CommunityResponse>(await getOne(community.name, { token: await tokenFor(member) }), 200);
-    expect(asMember.viewer).toEqual({ isMember: true, canManageSettings: false, canManagePosts: false, canRestrictUsers: false, hasModerationAccess: false });
+    expect(asMember.viewer).toEqual({ isMember: true, isBanned: false, canManageSettings: false, canManagePosts: false, canRestrictUsers: false, hasModerationAccess: false, isGlobalModerator: false });
     const asMod = await json<CommunityResponse>(await getOne(community.name, { token: await tokenFor(mod) }), 200);
-    expect(asMod.viewer).toEqual({ isMember: true, canManageSettings: false, canManagePosts: true, canRestrictUsers: false, hasModerationAccess: true });
+    expect(asMod.viewer).toEqual({ isMember: true, isBanned: false, canManageSettings: false, canManagePosts: true, canRestrictUsers: false, hasModerationAccess: true, isGlobalModerator: false });
   });
 
   it("answers 404 for unknown or impossible names", async () => {
@@ -385,7 +385,7 @@ if (!hasRedis && process.env.REQUIRE_REDIS) throw new Error("REQUIRE_REDIS is se
 
 describe.skipIf(!hasRedis)("general API rate limit (Redis)", () => {
   it("allows 300 requests a minute per IP for guests, then answers 429", async () => {
-    const ip = freshIp();
+    const ip = limitTestIp();
     await apiRateLimit.penalty(`ip:${ip}`, 299);
     await json(await feedPage(undefined, { ip }), 200);
     expect(await errorCode(await feedPage(undefined, { ip }), 429)).toBe("RATE_LIMITED");

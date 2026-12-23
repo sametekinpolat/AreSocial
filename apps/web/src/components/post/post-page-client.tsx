@@ -48,6 +48,7 @@ export function PostPageClient({
   comments: initialComments,
   community,
   isMember,
+  isBanned,
   isOwner,
   currentUserId,
   viewerHandle,
@@ -57,6 +58,7 @@ export function PostPageClient({
   comments: CommentsPage;
   community: PostPageCommunity;
   isMember: boolean;
+  isBanned: boolean;
   isOwner: boolean;
   currentUserId: string | null;
   viewerHandle: string | null;
@@ -94,6 +96,7 @@ export function PostPageClient({
               membership={membership}
               isLoggedIn={isLoggedIn}
               isOwner={isOwner}
+              isBanned={isBanned}
               onGuestAction={showAuth}
               className="lg:hidden"
             />
@@ -193,6 +196,7 @@ export function PostPageClient({
                   membership={membership}
                   isLoggedIn={isLoggedIn}
                   isOwner={isOwner}
+                  isBanned={isBanned}
                   onGuestAction={showAuth}
                   className="flex-1"
                 />

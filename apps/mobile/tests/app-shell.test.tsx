@@ -7,9 +7,17 @@ import { api } from "@/lib/api";
 import { TestProviders, testQueryClient } from "./providers";
 
 jest.mock("expo-router", () => ({ router: { push: jest.fn(), navigate: jest.fn() }, usePathname: () => "/" }));
-jest.mock("@/lib/api", () => ({ api: { me: { communities: jest.fn(), notifications: { unread: jest.fn() } } } }));
+jest.mock("@/lib/api", () => ({
+  api: { me: { communities: jest.fn(), notifications: { unread: jest.fn() } }, users: { get: jest.fn() } },
+}));
 let mockStatus = "signed-out";
-jest.mock("@/providers/session", () => ({ useSession: () => ({ status: mockStatus }) }));
+const mockSignOut = jest.fn();
+const mockUser = { id: "u1", username: "ada", name: "Ada Lovelace", image: null };
+jest.mock("@/providers/session", () => ({
+  useSession: () => ({ status: mockStatus, user: mockStatus === "signed-in" ? mockUser : null, signOut: mockSignOut }),
+}));
+const mockSetTheme = jest.fn();
+jest.mock("@/hooks/use-settings", () => ({ useSetTheme: () => ({ mutate: mockSetTheme }) }));
 const communities = jest.mocked(api.me.communities);
 
 let client: QueryClient;
@@ -39,10 +47,12 @@ beforeEach(() => {
 });
 
 describe("bottom tab bar", () => {
-  it("shows the web's tabs around the create button, with the current one selected", async () => {
+  it("shows members the web's tabs around the create button, with your avatar last", async () => {
+    mockStatus = "signed-in";
+    jest.mocked(api.me.notifications.unread).mockResolvedValue({ unread: 0 });
     await renderTabBar(0);
     const tabs = screen.getAllByRole("tab");
-    expect(tabs.map((tab) => tab.props.accessibilityLabel)).toEqual(["Home", "Communities", "Notifications", "Profile"]);
+    expect(tabs.map((tab) => tab.props.accessibilityLabel)).toEqual(["Home", "Communities", "Notifications", "Your account"]);
     expect(screen.getByText("Alerts")).toBeTruthy();
     expect(screen.getByRole("tab", { name: "Home", selected: true })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Create a post" })).toBeTruthy();
@@ -56,10 +66,12 @@ describe("bottom tab bar", () => {
     expect(navigateToTab).toHaveBeenCalledTimes(1);
   });
 
-  it("asks guests for no unread count", async () => {
+  it("gives guests Home, Communities and Log in, with no Notifications and no unread count (#305)", async () => {
     await renderTabBar();
+    expect(screen.getAllByRole("tab").map((tab) => tab.props.accessibilityLabel)).toEqual(["Home", "Communities", "Log in"]);
     expect(api.me.notifications.unread).not.toHaveBeenCalled();
-    expect(screen.getByRole("tab", { name: "Notifications" })).toBeTruthy();
+    await fireEvent.press(screen.getByRole("tab", { name: "Log in" }));
+    expect(router.push).toHaveBeenCalledWith("/login");
   });
 
   it("shows the unread count on Alerts for members (#163)", async () => {
@@ -74,6 +86,58 @@ describe("bottom tab bar", () => {
     await renderTabBar();
     await fireEvent.press(screen.getByRole("button", { name: "Create a post" }));
     expect(router.push).toHaveBeenCalledWith("/login");
+  });
+});
+
+describe("account drawer (#305)", () => {
+  beforeEach(() => {
+    mockStatus = "signed-in";
+    jest.mocked(api.me.notifications.unread).mockResolvedValue({ unread: 0 });
+    jest.mocked(api.users.get).mockResolvedValue({
+      badges: [{ id: "b1", name: "Faculty", description: "Verified staff", icon: "landmark", color: "iris", category: "UNIVERSITY_STAFF" }],
+    } as never);
+  });
+
+  async function openDrawer(index = 0) {
+    const tabs = await renderTabBar(index);
+    await fireEvent.press(screen.getByRole("tab", { name: "Your account" }));
+    return tabs;
+  }
+
+  it("opens from the avatar tab instead of switching tabs", async () => {
+    const { navigateToTab } = await openDrawer();
+    expect(navigateToTab).not.toHaveBeenCalled();
+    expect(screen.getByText("Ada Lovelace")).toBeTruthy();
+    expect(screen.getByText("u/ada")).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Faculty: Verified staff" })).toBeTruthy();
+  });
+
+  it("lists the account options in order, with the policies and no Delete account", async () => {
+    await openDrawer();
+    for (const label of ["Saved", "Settings", "Blocked people", "Sign out", "About", "Terms", "Privacy", "FAQ"]) {
+      expect(screen.getByText(label)).toBeTruthy();
+    }
+    expect(screen.queryByText("Delete account")).toBeNull();
+    await fireEvent.press(screen.getByText("Saved"));
+    expect(router.navigate).toHaveBeenCalledWith("/saved");
+  });
+
+  it("opens your profile from the header", async () => {
+    await openDrawer();
+    await fireEvent.press(screen.getByRole("link", { name: "Ada Lovelace, view your profile" }));
+    expect(router.navigate).toHaveBeenCalledWith("/profile");
+  });
+
+  it("saves the theme to the account", async () => {
+    await openDrawer();
+    await fireEvent.press(screen.getByRole("tab", { name: "Dark" }));
+    expect(mockSetTheme).toHaveBeenCalledWith("dark", expect.anything());
+  });
+
+  it("signs out", async () => {
+    await openDrawer();
+    await fireEvent.press(screen.getByText("Sign out"));
+    expect(mockSignOut).toHaveBeenCalled();
   });
 });
 
@@ -93,8 +157,10 @@ describe("sidebar", () => {
     expect(router.navigate).toHaveBeenCalledWith({ pathname: "/communities/[name]", params: { name: "chess" } });
   });
 
-  it("asks nothing of the API for guests", async () => {
+  it("asks nothing of the API for guests, and shows them no Notifications or Profile (#305)", async () => {
     await wrap(<SidebarContent onNavigate={jest.fn()} />);
+    expect(screen.queryByText("Notifications")).toBeNull();
+    expect(screen.queryByText("Profile")).toBeNull();
     expect(screen.getByText("Create post")).toBeTruthy();
     expect(screen.queryByText("My communities")).toBeNull();
     expect(communities).not.toHaveBeenCalled();

@@ -5,6 +5,7 @@ import { fromPlainText, toPlainText } from "../rich-text/plain-text";
 import { markdownToDoc } from "../rich-text/markdown";
 import { toCommentDoc } from "../rich-text/comment";
 import { PostMediaInputSchema, type PostMediaInput } from "./media";
+import { PostFlairFieldSchema } from "./flair";
 
 /** Shared with composers and edit forms so UI limits never drift from validation. */
 export const POST_LIMITS = {
@@ -97,12 +98,14 @@ export const CreatePostSchema = z
     media: z.unknown().optional(),
     // Required (#195): a post always goes where its author chose.
     communityId: z.string({ error: "Pick a community to post in." }).trim().min(1, "Pick a community to post in."),
+    /** One of the community's active flairs (#320); whether one is needed is the community's choice. */
+    flairId: PostFlairFieldSchema,
   })
   .transform((input, ctx) => {
     const { content, body } = toBody(input, ctx);
 
     const media = parseMedia(input.media, ctx) ?? null;
-    return { title: input.title, content, body, media, communityId: input.communityId };
+    return { title: input.title, content, body, media, communityId: input.communityId, flairId: input.flairId ?? null };
   });
 
 /** `undefined` when no media was sent, `null` for none, else the parsed media. */
@@ -118,11 +121,17 @@ function parseMedia(raw: unknown, ctx: z.RefinementCtx): PostMediaInput | null |
 
 /**
  * Editing changes the title and body, and the media when `media` is sent
- * (`null` removes it). Left out, the post's media stays as it was.
+ * (`null` removes it), and the flair when `flairId` is sent (#320, `null`
+ * removes it). Left out, the post's media and flair stay as they were.
  */
 export const UpdatePostSchema = z
-  .object({ title: TitleSchema, ...BodyFields, media: z.unknown().optional() })
-  .transform((input, ctx) => ({ title: input.title, ...toBody(input, ctx), media: parseMedia(input.media, ctx) }));
+  .object({ title: TitleSchema, ...BodyFields, media: z.unknown().optional(), flairId: PostFlairFieldSchema })
+  .transform((input, ctx) => ({
+    title: input.title,
+    ...toBody(input, ctx),
+    media: parseMedia(input.media, ctx),
+    flairId: input.flairId,
+  }));
 
 /**
  * A comment (#156). `content` is the comment editor's document; `body` is

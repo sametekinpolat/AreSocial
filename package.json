@@ -1,11 +1,15 @@
 {
   "name": "aresocial",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@12.15.0",
   "scripts": {
     "dev": "pnpm --filter @aresocial/web dev",
+    "dev:all": "node scripts/dev.mjs",
+    "apk:build": "node scripts/build-apk.mjs",
+    "apk:build-dev": "node scripts/build-dev-apk.mjs",
+    "apk:install": "node scripts/install-apk.mjs",
     "build": "pnpm --filter @aresocial/web build",
     "start": "pnpm --filter @aresocial/web start",
     "lint": "pnpm -r lint",

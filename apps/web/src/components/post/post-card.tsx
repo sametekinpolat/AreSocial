@@ -38,6 +38,10 @@ import { UserBadge } from "@/components/ui/user-badge";
 import { InlineAlert } from "@/components/ui/inline-alert";
 import { useShare } from "@/hooks/use-share";
 import { useOptimisticSave } from "@/hooks/use-optimistic-save";
+import { useUploadSwitches } from "@/hooks/use-upload-switches";
+import { useCommunityFlairs } from "@/hooks/use-community-flairs";
+import { FlairPicker } from "@/components/flairs/flair-picker";
+import { flairProblem } from "@aresocial/shared/validations/flair";
 import { toast } from "@/components/ui/toast";
 
 import type { PostCardData } from "@aresocial/shared/posts";
@@ -126,9 +130,15 @@ export function PostCard({
   const [fullBody, setFullBody] = useState<Pick<PostCardData, "content" | "body"> | null>(null);
   const [isLoadingEdit, setIsLoadingEdit] = useState(false);
   const editBody = fullBody ?? post;
+  // Flair (#320): the community's choices load when editing starts.
+  const flairChoice = useCommunityFlairs(isEditing ? post.communityName : null, undefined, "name");
+  const [editFlairId, setEditFlairId] = useState<string | null>(post.flair?.id ?? null);
+  const flairChanged = editFlairId !== (post.flair?.id ?? null);
+  const editFlairProblem = flairChanged ? flairProblem(flairChoice, editFlairId) : null;
 
   function startEditing() {
     setActionError(null);
+    setEditFlairId(post.flair?.id ?? null);
     if (post.content || post.body || !post.excerpt || fullBody) {
       setIsEditing(true);
       return;
@@ -147,6 +157,7 @@ export function PostCard({
   }
   // Save reads the editor itself; `draft` can lag a render behind (#141).
   const editorRef = useRef<PostEditorHandle>(null);
+  const uploadSwitches = useUploadSwitches();
   // The post's media as the edit form starts with it (photos count as uploaded).
   const initialMedia = useMemo(() => postMediaToDraft(post.media), [post.media]);
   const { share, copied } = useShare();
@@ -221,12 +232,13 @@ export function PostCard({
   function handleEditSubmit() {
     const read = editorRef.current?.readDraft();
     const latest = read?.draft ?? draft;
-    const problem = read?.error ?? draftProblem(latest);
+    const problem = read?.error ?? draftProblem(latest, { switches: uploadSwitches }) ?? editFlairProblem;
     if (problem) {
       setActionError(problem);
       return;
     }
-    const formData = editToFormData(latest, initialMedia, { postId: post.id });
+    // The flair is sent only when it changed ("" removes it).
+    const formData = editToFormData(latest, initialMedia, { postId: post.id, flairId: flairChanged ? (editFlairId ?? "") : undefined });
 
     setIsSaving(true);
     setActionError(null);
@@ -419,9 +431,12 @@ export function PostCard({
         {/* Flair */}
         {post.flair && !isEditing && (
           <div>
-            <Chip color={post.flair.colorHex} tone="tint">
-              {post.flair.name}
-            </Chip>
+            {/* The community's feed with this flair (#320). */}
+            <Link href={`/communities/${post.communityName}?flair=${post.flair.id}`} className="inline-flex max-w-full rounded-chip hover:opacity-85">
+              <Chip color={post.flair.colorHex} tone="tint">
+                {post.flair.name}
+              </Chip>
+            </Link>
           </div>
         )}
 
@@ -436,8 +451,23 @@ export function PostCard({
               autoFocus
               className="rounded-control border border-tint-line p-3 ring-4 ring-tint-softer"
             />
+            {flairChoice && (
+              <FlairPicker
+                flairs={flairChoice.flairs}
+                required={flairChoice.required && !!post.flair}
+                current={post.flair}
+                value={editFlairId}
+                onChange={setEditFlairId}
+                disabled={isSaving}
+              />
+            )}
             <div className="flex items-center gap-2">
-              <Button type="button" size="sm" onClick={handleEditSubmit} disabled={isSaving || !!draftProblem(draft)}>
+              <Button
+                type="button"
+                size="sm"
+                onClick={handleEditSubmit}
+                disabled={isSaving || !!draftProblem(draft, { switches: uploadSwitches }) || !!editFlairProblem}
+              >
                 {isSaving ? "Saving…" : "Save"}
               </Button>
               <Button

@@ -1,4 +1,5 @@
 import { isStaffEmail, parseStaffDomains } from "./badges";
+import type { UploadSwitches } from "./upload-switches";
 
 /**
  * University-only membership (#274): which addresses can sign up. The
@@ -9,12 +10,20 @@ import { isStaffEmail, parseStaffDomains } from "./badges";
 /** The allowed domains when UNIVERSITY_EMAIL_DOMAINS is unset. */
 export const DEFAULT_UNIVERSITY_DOMAINS = ["istanbularel.edu.tr", "arel.edu.tr"] as const;
 
-/** `GET /api/v1/config`: public settings the sign-up and settings screens need. */
-export type AppConfig = {
+/** The university's address domains, which sign-up and the email fields need. */
+export type UniversityConfig = {
   /** Sign-up and membership addresses must be on one of these (exact match). */
   universityEmailDomains: string[];
   /** The subset that counts as staff (#138). */
   staffEmailDomains: string[];
+};
+
+/** `GET /api/v1/config`: public settings the app's screens need. */
+export type AppConfig = UniversityConfig & {
+  /** Which uploads are on right now (#331). */
+  uploads: UploadSwitches;
+  /** Where people who can't get in can write to (#350), from SUPPORT_EMAIL; null when there is none. */
+  supportEmail?: string | null;
 };
 
 /** Parses a comma-separated domain list: lower-cased, no `@`, no blanks. */
@@ -88,7 +97,7 @@ export type UniversityEmailCheck =
   | { kind: "university"; staff: boolean }
   | { kind: "other"; suggestion: string | null };
 
-export function checkUniversityEmail(email: string, config: AppConfig): UniversityEmailCheck {
+export function checkUniversityEmail(email: string, config: UniversityConfig): UniversityEmailCheck {
   if (isUniversityEmail(email, config.universityEmailDomains)) {
     return { kind: "university", staff: isStaffEmail(email, config.staffEmailDomains) };
   }

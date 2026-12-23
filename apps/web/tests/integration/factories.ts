@@ -4,12 +4,16 @@ import { createCommunity } from "@/lib/services/communities";
 import { createPost } from "@/lib/services/posts";
 import { createComment } from "@/lib/services/comments";
 import type { ServiceResult } from "@/lib/services/result";
+import { encryptSecret } from "@/lib/two-factor/crypto";
 
 /**
  * Builders for test data. Communities, posts and comments go through the
  * real services so their side effects (memberships, self-votes) match
  * production; users and moderator records are written directly.
  */
+
+/** The sign-up form's required agreements (#308), ticked. Spread into a register body. */
+export const AGREED = { acceptTerms: true, acknowledgePrivacy: true } as const;
 
 let seq = 0;
 const next = () => `${Date.now().toString(36)}${(seq++).toString(36)}`;
@@ -69,8 +73,21 @@ export async function makeModerator(
   });
 }
 
-export async function makeGlobalModerator(user: { id: string }) {
+/** A global moderator who can use the tools: with an authenticator app (#348), unless `withAuthenticator` is false. */
+export async function makeGlobalModerator(user: { id: string }, { withAuthenticator = true } = {}) {
   await prisma.globalModerator.create({ data: { userId: user.id, permissions: {} } });
+  if (withAuthenticator) await addAuthenticatorApp(user);
+}
+
+/** A test-only authenticator secret (base32). Codes come from totpCode(TEST_TOTP_SECRET, step). */
+export const TEST_TOTP_SECRET = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP";
+
+/** Turns 2FA on with a confirmed authenticator app, without the setup flow. */
+export async function addAuthenticatorApp(user: { id: string }, secret = TEST_TOTP_SECRET) {
+  await prisma.twoFactorMethod.create({
+    data: { userId: user.id, type: "TOTP", secretEncrypted: encryptSecret(secret), confirmedAt: new Date() },
+  });
+  await prisma.user.update({ where: { id: user.id }, data: { twoFactorEnabledAt: new Date() } });
 }
 
 export async function makePost(author: { id: string }, community: { id: string }, title = "A test post") {

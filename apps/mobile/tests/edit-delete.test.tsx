@@ -23,6 +23,7 @@ jest.mock("expo-router", () => ({
 jest.mock("@/lib/api", () => ({
   api: {
     me: { communities: jest.fn() },
+    communities: { settings: { flairs: jest.fn() } },
     posts: { get: jest.fn(), create: jest.fn(), edit: jest.fn(), delete: jest.fn() },
     linkPreviews: { request: jest.fn(), get: jest.fn() },
   },
@@ -34,6 +35,7 @@ jest.mock("@/providers/session", () => ({ useSession: () => mockSession }));
 const getPost = jest.mocked(api.posts.get);
 const editPost = jest.mocked(api.posts.edit);
 const deletePost = jest.mocked(api.posts.delete);
+const flairs = jest.mocked(api.communities.settings.flairs);
 const preventRemove = jest.mocked(usePreventRemove);
 
 const photoPost = makePost({
@@ -66,6 +68,48 @@ beforeEach(() => {
   editPost.mockImplementation(async (_id, input) => ({ ...photoPost, title: input.title }));
   deletePost.mockResolvedValue(undefined);
   client.setQueryData(postKeys.feed, { pages: [{ items: [photoPost, makePost({ id: "p2", title: "Other" })], nextCursor: null }], pageParams: [undefined] });
+  flairs.mockResolvedValue({ flairs: [], required: false });
+});
+
+describe("editing a post's flair (#320)", () => {
+  const EXAM = { id: "f1", name: "Exam", colorHex: "#FF4A47" };
+  const retiredPost = makePost({ id: "p1", title: "Old notes", authorId: "u-ada", communityName: "art", flair: { id: "f-old", name: "Old", colorHex: null } });
+  const radio = (name: string) => screen.getByRole("radio", { name });
+
+  beforeEach(() => {
+    getPost.mockResolvedValue(retiredPost);
+    editPost.mockImplementation(async () => retiredPost);
+    flairs.mockResolvedValue({ flairs: [EXAM], required: true });
+  });
+
+  it("keeps a retired flair as a choice, and leaves the flair out when it didn't change", async () => {
+    await wrap(<ComposeScreen />);
+    expect(await screen.findByRole("radio", { name: "Old" })).toBeChecked();
+    expect(flairs).toHaveBeenCalledWith("art");
+    expect(radio("Exam")).not.toBeChecked();
+    // Required, and the post has one: no None.
+    expect(screen.queryByRole("radio", { name: "None" })).toBeNull();
+
+    await fireEvent.changeText(screen.getByLabelText("Post title"), "Old notes, updated");
+    await fireEvent.press(button("Save"));
+    await waitFor(() => expect(editPost).toHaveBeenCalled());
+    expect(editPost.mock.lastCall![1]).not.toHaveProperty("flairId");
+  });
+
+  it("sends the new flair when it changed", async () => {
+    await wrap(<ComposeScreen />);
+    await fireEvent.press(await screen.findByRole("radio", { name: "Exam" }));
+    await fireEvent.press(button("Save"));
+    await waitFor(() => expect(editPost).toHaveBeenCalledWith("p1", expect.objectContaining({ flairId: "f1" })));
+  });
+
+  it("can remove an optional flair", async () => {
+    flairs.mockResolvedValue({ flairs: [EXAM], required: false });
+    await wrap(<ComposeScreen />);
+    await fireEvent.press(await screen.findByRole("radio", { name: "None" }));
+    await fireEvent.press(button("Save"));
+    await waitFor(() => expect(editPost).toHaveBeenCalledWith("p1", expect.objectContaining({ flairId: null })));
+  });
 });
 
 describe("editing a post", () => {

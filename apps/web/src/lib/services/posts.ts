@@ -5,7 +5,7 @@ import { Prisma, PostStatus } from "@/generated/prisma/client";
 import { CreatePostSchema, UpdatePostSchema } from "@aresocial/shared/validations/post";
 import type { PostMediaInput } from "@aresocial/shared/validations/media";
 import { MAX_PINNED_POSTS, activePinWhere, findPostCards, visiblePostWhere } from "@/lib/queries/post-card";
-import { closedFail, isBannedFrom, isClosed } from "@/lib/services/community-access";
+import { banProblem, closedFail, isClosed, writeProblem } from "@/lib/services/community-access";
 import { bump, setVoteChange, type VoteValue } from "@/lib/services/votes";
 import { noBlockWith } from "@/lib/services/blocks";
 import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
@@ -17,6 +17,7 @@ import type { RichTextDoc } from "@aresocial/shared/rich-text/schema";
 import { MediaAttachError, attachPostImages, checkPostImages, removePostImages, replacePostImages } from "@/lib/media/post-images";
 import { requestMediaRelocation, restrictMedia } from "@/lib/media/access";
 import { ensureLinkPreview } from "@/lib/media/link-preview-store";
+import { checkPostFlair } from "@/lib/services/flairs";
 
 // ─── Reads ────────────────────────────────────────────────────────────────────
 
@@ -123,14 +124,19 @@ export function getUserPostsPage(userId: string, viewerId: string | null, cursor
   return feedPage(`user:${userId}`, { userId, ...visiblePostWhere }, "new", cursor, viewerId);
 }
 
-/** A community's posts in `sort` order, one batch at a time. */
+/**
+ * A community's posts in `sort` order, one batch at a time. With `flairId`
+ * (#320) only posts with that flair, pins included.
+ */
 export function getCommunityPostsPage(
   communityId: string,
   sort: CommunityPostSort,
   viewerId: string | null,
-  cursor?: string | null
+  cursor?: string | null,
+  flairId?: string | null
 ) {
-  return feedPage(`community:${communityId}:${sort}`, { communityId, ...visiblePostWhere }, sort, cursor, viewerId, {
+  const scope = `community:${communityId}:${sort}${flairId ? `:${flairId}` : ""}`;
+  return feedPage(scope, { communityId, ...(flairId ? { flairId } : {}), ...visiblePostWhere }, sort, cursor, viewerId, {
     pinnedFirst: true,
   });
 }
@@ -139,9 +145,10 @@ export function getCommunityPostsPage(
 export async function getCommunityPosts(
   communityId: string,
   sort: CommunityPostSort,
-  viewerId: string | null
+  viewerId: string | null,
+  flairId?: string | null
 ): Promise<FeedPostData[]> {
-  const page = await getCommunityPostsPage(communityId, sort, viewerId);
+  const page = await getCommunityPostsPage(communityId, sort, viewerId, null, flairId);
   return page.ok ? page.data.items : [];
 }
 
@@ -217,6 +224,8 @@ export type CreatePostInput = {
   bodyLength?: unknown;
   media?: unknown;
   communityId: unknown;
+  /** One of the community's active flairs (#320), or null / left out for none. */
+  flairId?: unknown;
 };
 
 /** Prisma needs DbNull, not null, to clear a JSON column. */
@@ -230,7 +239,7 @@ export async function createPost(
 ): Promise<ServiceResult<{ postId: string }>> {
   const validated = CreatePostSchema.safeParse(input);
   if (!validated.success) return invalid(validated.error, "Post could not be created.");
-  const { title, content, body, media, communityId } = validated.data;
+  const { title, content, body, media, communityId, flairId } = validated.data;
 
   // Video processing is a follow-up of #31.
   if (media?.kind === "video") return fail("INVALID", "Video posts are coming soon.");
@@ -244,11 +253,13 @@ export async function createPost(
     // Only where the author is a member (#195): there is no fallback community.
     const membership = await prisma.communityMember.findUnique({
       where: { userId_communityId: { userId, communityId } },
-      select: { community: { select: { status: true } } },
+      select: { userId: true },
     });
     if (!membership) return fail("FORBIDDEN", "You are not a member of that community.");
-    if (isClosed(membership.community.status)) return closedFail();
-    if (await isBannedFrom(userId, communityId)) return fail("FORBIDDEN", "You are banned from this community.");
+    const denied = await writeProblem(userId, communityId);
+    if (denied) return denied;
+    const flairProblem = await checkPostFlair(communityId, flairId);
+    if (flairProblem) return flairProblem;
 
     // Link preview (#104): shared per URL and fetched by the worker. Posting
     // never waits for it or fails because of it.
@@ -268,6 +279,7 @@ export async function createPost(
             linkPreviewId,
             status: PostStatus.PUBLISHED,
             communityId,
+            flairId,
             userId,
             upvotes: 1, // author self-vote
           },
@@ -295,13 +307,12 @@ async function findOwnPost(userId: string, postId: string, verb: "edit" | "delet
   if (!postId) return fail("NOT_FOUND", "Post could not be found.");
   const post = await prisma.post.findUnique({
     where: { id: postId },
-    select: { userId: true, isDeleted: true, community: { select: { status: true } } },
+    select: { userId: true, isDeleted: true, communityId: true },
   });
   if (!post || post.isDeleted) return fail("NOT_FOUND", "Post could not be found.");
   if (post.userId !== userId) return fail("FORBIDDEN", `You are not allowed to ${verb} this post.`);
-  // Deleting your own post still works in a closed community (#196); editing doesn't.
-  if (verb === "edit" && isClosed(post.community.status)) return closedFail();
-  return null;
+  // Deleting your own post still works in a closed community (#196) or while banned or muted (#400); editing doesn't.
+  return verb === "edit" ? writeProblem(userId, post.communityId) : null;
 }
 
 /** Link preview row for a link post, or null (removed by the author, or none could be requested). */
@@ -325,7 +336,7 @@ async function linkPreviewIdFor(media: PostMediaInput | null | undefined): Promi
 export async function updatePost(
   userId: string,
   postId: string,
-  input: { title: unknown; content?: unknown; body?: unknown; bodyLength?: unknown; media?: unknown }
+  input: { title: unknown; content?: unknown; body?: unknown; bodyLength?: unknown; media?: unknown; flairId?: unknown }
 ): Promise<ServiceResult> {
   // Same order as before: a missing id wins over invalid fields.
   if (!postId) return fail("NOT_FOUND", "Post could not be found.");
@@ -335,11 +346,18 @@ export async function updatePost(
   const denied = await findOwnPost(userId, postId, "edit");
   if (denied) return denied;
 
-  const { title, content, body, media } = validated.data;
+  const { title, content, body, media, flairId } = validated.data;
+  if (flairId !== undefined) {
+    const post = await prisma.post.findUniqueOrThrow({ where: { id: postId }, select: { communityId: true, flairId: true } });
+    const flairProblem = await checkPostFlair(post.communityId, flairId, post.flairId);
+    if (flairProblem) return flairProblem;
+  }
   const changesMedia = media !== undefined;
   if (changesMedia) {
-    const post = await prisma.post.findUniqueOrThrow({ where: { id: postId }, select: { status: true } });
+    const post = await prisma.post.findUniqueOrThrow({ where: { id: postId }, select: { status: true, linkPreviewHiddenByMod: true } });
     if (post.status !== PostStatus.PUBLISHED) return fail("FORBIDDEN", "This post was removed, so its media can't be changed.");
+    // A preview a moderator hid stays off (#104).
+    if (post.linkPreviewHiddenByMod && media?.kind === "link") media.preview = false;
   }
   if (media?.kind === "video") return fail("INVALID", "Video posts are coming soon.");
   if (media?.kind === "photos") {
@@ -371,6 +389,7 @@ export async function updatePost(
             title,
             body: body || null,
             content: jsonContent(content),
+            ...(flairId !== undefined ? { flairId } : {}),
             ...(changesMedia ? { linkUrl: media?.kind === "link" ? media.url : null, linkPreviewId } : {}),
           },
         });
@@ -414,10 +433,13 @@ export async function setPostVote(
 ): Promise<ServiceResult<{ upvotes: number; downvotes: number; myVote: VoteValue | null }>> {
   const post = await prisma.post.findUnique({
     where: { id: postId, ...visiblePostWhere, user: noBlockWith(userId) },
-    select: { userId: true, community: { select: { status: true } } },
+    select: { userId: true, communityId: true, community: { select: { status: true } } },
   });
   if (!post) return fail("NOT_FOUND", "Post not found.");
   if (isClosed(post.community.status)) return closedFail();
+  // A ban stops voting, but not taking a vote back (#401).
+  const denied = value === 0 ? null : await banProblem(userId, post.communityId);
+  if (denied) return denied;
 
   return guard("setPostVote", "Something went wrong.", () =>
     prisma.$transaction(async (tx) => {
@@ -428,7 +450,7 @@ export async function setPostVote(
 
       if (change) {
         if (change.kind === "create") await tx.postVote.create({ data: { userId, postId, voteValue: value } });
-        else if (change.kind === "update") await tx.postVote.update({ where: key, data: { voteValue: value } });
+        else if (change.kind === "update") await tx.postVote.update({ where: key, data: { voteValue: value, votedAt: new Date() } });
         else await tx.postVote.delete({ where: key });
         // Self-votes never affect karma (AC #58).
         if (post.userId !== userId) {

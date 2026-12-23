@@ -14,7 +14,7 @@ import { guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
  *
  * Push text goes through Expo, Google and Apple, so it never carries names,
  * titles, community names or comment text: only what kind of thing
- * happened, and a link made of ids (`/posts/{id}`) or `/notifications`.
+ * happened, and a link made of ids (`/posts/{id}`, `/messages/{id}`) or `/notifications`.
  */
 
 /* ── This phone's token (API) ────────────────────────────────────────────── */
@@ -58,6 +58,15 @@ export async function unregisterPushToken(sessionId: string): Promise<void> {
 
 /* ── Sending (worker) ────────────────────────────────────────────────────── */
 
+/**
+ * Which service sends pushes: PUSH_NOTIFICATIONS=expo, or none (the
+ * default). With none the worker never schedules "push-send", so nothing
+ * leaves the server; phones can still register, and get pushes once it's on.
+ */
+export function pushProvider(): "expo" | null {
+  return process.env.PUSH_NOTIFICATIONS?.trim().toLowerCase() === "expo" ? "expo" : null;
+}
+
 /** Notifications older than this when first seen aren't pushed: after an outage, the app's list is enough. */
 export const PUSH_MAX_AGE_MS = 60 * 60 * 1000;
 /** Expo accepts up to 100 messages a request. */
@@ -72,13 +81,14 @@ const PUSH_TEXT: Record<NotificationType, { title: string; body: string }> = {
   REPORTS: { title: "Reports waiting", body: "Reports are waiting for your review." },
   URGENT_REPORT: { title: "Urgent report", body: "An urgent report needs your review." },
   BADGE_REVOKED: { title: "Badge removed", body: "A moderator removed one of your badges." },
+  MALWARE_BLOCKED: { title: "Upload blocked", body: "The antivirus blocked an upload." },
 };
 
 export type ExpoMessage = {
   to: string;
   title: string;
   body: string;
-  /** `url` is a path the app opens like a link (#272): `/posts/{id}` or `/notifications`. */
+  /** `url` is a path the app opens like a link (#272): `/posts/{id}`, `/messages/{id}` or `/notifications`. */
   data: { url: string };
   badge: number;
   sound: "default";
@@ -143,13 +153,22 @@ async function messageFor(due: Due, now: Date, badge: number): Promise<ExpoMessa
   };
   const [count, latest] = await Promise.all([
     prisma.notification.count({ where }),
-    prisma.notification.findFirst({ where, orderBy: { createdAt: "desc" }, select: { type: true, postId: true } }),
+    prisma.notification.findFirst({
+      where,
+      orderBy: { createdAt: "desc" },
+      select: { type: true, postId: true, conversationId: true },
+    }),
   ]);
   if (!latest) return null;
   const base = { to: due.token, badge, sound: "default", priority: "high", channelId: "default" } as const;
   if (count > 1) return { ...base, title: "AreSocial", body: `${count} new notifications`, data: { url: "/notifications" } };
-  // Ids only: a post's web link has its title in the slug.
-  const url = latest.postId ? `/posts/${latest.postId}` : "/notifications";
+  // Ids only: a post's web link has its title in the slug. A message's
+  // push never says who sent it or what it says (#59).
+  const url = latest.postId
+    ? `/posts/${latest.postId}`
+    : latest.conversationId
+      ? `/messages/${latest.conversationId}`
+      : "/notifications";
   return { ...base, ...PUSH_TEXT[latest.type], data: { url } };
 }
 
@@ -161,8 +180,10 @@ export type PushRun = { sent: number; removed: number; failed: number };
  * Expo fails, those phones keep their `lastPushedAt` and the next run tries again.
  */
 export async function sendPendingPushes(now = new Date(), send: ExpoSender = sendToExpo): Promise<PushRun> {
-  const due = await dueTokens(now);
   const run: PushRun = { sent: 0, removed: 0, failed: 0 };
+  // A run queued before pushes were turned off sends nothing.
+  if (pushProvider() !== "expo") return run;
+  const due = await dueTokens(now);
   if (!due.length) return run;
 
   const badges = new Map<string, number>();

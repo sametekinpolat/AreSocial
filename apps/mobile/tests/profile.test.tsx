@@ -1,3 +1,4 @@
+import { NOTHING_HIDDEN } from "@aresocial/shared/validations/profile-privacy";
 import { ACCOUNT_BEING_DELETED } from "@aresocial/shared/validations/account-deletion";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import type { QueryClient } from "@tanstack/react-query";
@@ -8,7 +9,8 @@ import ProfileScreen from "@/app/(app)/u/[username]";
 import { PostCard } from "@/components/post/post-card";
 import { api } from "@/lib/api";
 import { useSession } from "@/providers/session";
-import { makePost } from "./fixtures";
+import { LECTURER_BADGE, makePost } from "./fixtures";
+import { GLOBAL_MODERATOR_BADGE } from "@aresocial/shared/badges";
 import { TestProviders, testQueryClient } from "./providers";
 
 jest.mock("expo-router", () => ({
@@ -52,6 +54,8 @@ function makeProfile(overrides: Partial<UserProfileResponse> = {}): UserProfileR
     },
     isOwnProfile: false,
     viewerHasBlocked: false,
+    hidden: NOTHING_HIDDEN,
+    hiddenFromOthers: NOTHING_HIDDEN,
     stats: { posts: 1, comments: 1, communities: 1 },
     communities: [{ id: "c1", name: "cs_students", description: "CS at uni", isNsfw: false, memberCount: 42, viewerIsMember: true }],
     moderates: [{ name: "cs_students", role: "owner" }],
@@ -125,6 +129,38 @@ describe("profile screen", () => {
     expect(api.users.posts).not.toHaveBeenCalled();
   });
 
+  it("shows a notice in place of the lists they hid, and doesn't fetch them (#317)", async () => {
+    jest.mocked(api.users.get).mockResolvedValue(
+      makeProfile({
+        hidden: { posts: true, comments: true, communities: true },
+        stats: { posts: null, comments: null, communities: null },
+        communities: [],
+      })
+    );
+    await wrap(<ProfileScreen />);
+    expect(await screen.findByText("u/ada has made their posts private.")).toBeOnTheScreen();
+    expect(screen.getByRole("button", { name: "Posts: private" })).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole("tab", { name: "Comments" }));
+    expect(screen.getByText("u/ada has made their comments private.")).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole("tab", { name: "Communities" }));
+    expect(screen.getByText("u/ada has made their communities private.")).toBeOnTheScreen();
+    // Moderated communities stay listed.
+    await fireEvent.press(screen.getByRole("tab", { name: "About" }));
+    expect(screen.getByText("Owner")).toBeOnTheScreen();
+    expect(api.users.posts).not.toHaveBeenCalled();
+    expect(api.users.comments).not.toHaveBeenCalled();
+  });
+
+  it("marks lists hidden from others on your own profile (#317)", async () => {
+    signedIn({ id: "u-ada", username: "ada", name: "Ada Lovelace" });
+    jest.mocked(api.users.get).mockResolvedValue(
+      makeProfile({ isOwnProfile: true, hiddenFromOthers: { posts: true, comments: false, communities: false } })
+    );
+    await wrap(<ProfileScreen />);
+    expect(await screen.findByText("Engines and looms")).toBeOnTheScreen();
+    expect(screen.getByText("Hidden from others. Only you and global moderators can see this list.")).toBeOnTheScreen();
+  });
+
   it("says the account isn't available on a 404", async () => {
     jest.mocked(api.users.get).mockRejectedValue(new ApiRequestError("NOT_FOUND", "Gone.", 404));
     await wrap(<ProfileScreen />);
@@ -151,5 +187,19 @@ describe("author names (#183)", () => {
     expect(screen.getByText("user_3f9a2c")).toBeOnTheScreen();
     expect(screen.queryByText(/u\/user_3f9a2c/)).toBeNull();
     expect(screen.queryByRole("link", { name: "user_3f9a2c" })).toBeNull();
+  });
+
+  it("shows all of their badges in the order the API sends (#304)", async () => {
+    const team = { id: "b2", name: "Founder", description: "Started AreSocial", icon: "sparkles", color: "event", category: "PLATFORM_TEAM" } as const;
+    jest.mocked(api.users.get).mockResolvedValue(makeProfile({ badges: [LECTURER_BADGE, GLOBAL_MODERATOR_BADGE, team] }));
+    await wrap(<ProfileScreen />);
+    await screen.findByText("Ada Lovelace");
+    const badges = screen.getAllByTestId("user-badge");
+    expect(badges.map((b) => b.props.accessibilityLabel)).toEqual([
+      "Lecturer: Verified university staff",
+      "Global moderator: Moderates AreSocial as a whole.",
+      "Founder: Started AreSocial",
+    ]);
+    expect(screen.queryByRole("button", { name: /Assign badge/ })).toBeNull();
   });
 });

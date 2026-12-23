@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { CommunityStatus, type Prisma } from "@/generated/prisma/client";
+import { BANNED_MESSAGE } from "@aresocial/shared/restrictions";
 import { activeRestrictionWhere } from "@/lib/services/restrictions";
 import { fail, type ServiceFail } from "@/lib/services/result";
 
@@ -21,10 +22,8 @@ export function closedFail(): ServiceFail {
   return fail("FORBIDDEN", COMMUNITY_CLOSED_MESSAGE);
 }
 
-/** FORBIDDEN when the community is closed; `null` when open (or missing: callers check that). */
-export async function assertCommunityOpen(communityId: string, db: Db = prisma): Promise<ServiceFail | null> {
-  const community = await db.community.findUnique({ where: { id: communityId }, select: { status: true } });
-  return community && isClosed(community.status) ? closedFail() : null;
+function bannedFail(): ServiceFail {
+  return fail("FORBIDDEN", BANNED_MESSAGE);
 }
 
 export async function isBannedFrom(userId: string, communityId: string, db: Db = prisma): Promise<boolean> {
@@ -33,6 +32,56 @@ export async function isBannedFrom(userId: string, communityId: string, db: Db =
     select: { id: true },
   });
   return ban !== null;
+}
+
+/** For people who could be given a community or a role in it (#401): not banned there. */
+export const notBannedFrom = (communityId: string) =>
+  ({ receivedRestrictions: { none: { communityId, type: "BAN", ...activeRestrictionWhere() } } }) satisfies Prisma.UserWhereInput;
+
+/**
+ * Why a ban stops the user from taking part without writing (#401): votes,
+ * RSVPs and sending invites. A mute doesn't stop these. Taking something
+ * back (removing a vote, cancelling an RSVP) never asks this.
+ */
+export async function banProblem(userId: string, communityId: string, db: Db = prisma): Promise<ServiceFail | null> {
+  return (await isBannedFrom(userId, communityId, db)) ? bannedFail() : null;
+}
+
+/**
+ * Everything that gives a person a place in a community (joining, a
+ * moderator role, ownership) and everything that bans them takes this lock
+ * and checks again inside it, so the two can't cross (#401). Held until the
+ * transaction ends.
+ */
+export async function lockMembership(tx: Prisma.TransactionClient, userId: string, communityId: string) {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`membership:${userId}:${communityId}`}))`;
+}
+
+/**
+ * Ends a banned person's part in the community (#401): the membership, the
+ * moderator role and RSVPs to events that haven't ended. Returns what was
+ * removed, for the mod log. The member count follows by trigger.
+ */
+export async function endMembership(tx: Prisma.TransactionClient, userId: string, communityId: string) {
+  const key = { userId_communityId: { userId, communityId } };
+  const upcoming = { userId, event: { communityId, endTime: { gt: new Date() } } };
+  const [member, moderator, rsvps] = [
+    await tx.communityMember.findUnique({ where: key, select: { joinedAt: true } }),
+    await tx.communityModerator.findUnique({
+      where: key,
+      select: { canManagePosts: true, canRestrictUsers: true, canManageSettings: true, assignedAt: true },
+    }),
+    await tx.eventParticipant.findMany({ where: upcoming, select: { eventId: true } }),
+  ];
+  const cancelledEventIds = rsvps.map((r) => r.eventId);
+  await tx.eventParticipant.deleteMany({ where: { userId, eventId: { in: cancelledEventIds } } });
+  await tx.communityModerator.deleteMany({ where: { userId, communityId } });
+  await tx.communityMember.deleteMany({ where: { userId, communityId } });
+  return {
+    joinedAt: member?.joinedAt.toISOString() ?? null,
+    removedModerator: moderator && { ...moderator, assignedAt: moderator.assignedAt.toISOString() },
+    cancelledEventIds,
+  };
 }
 
 /**
@@ -48,6 +97,24 @@ export async function joinProblem(userId: string, communityId: string, db: Db = 
   });
   if (!community || community.isUserProfile) return fail("NOT_FOUND", "This community doesn't exist.");
   if (isClosed(community.status)) return closedFail();
-  if (await isBannedFrom(userId, communityId, db)) return fail("FORBIDDEN", "You are banned from this community.");
+  if (await isBannedFrom(userId, communityId, db)) return bannedFail();
+  return null;
+}
+
+/**
+ * Why the user may not write in the community (#400), or `null` when they
+ * may (or it's missing: callers check that). Everything that adds or changes
+ * content asks this: new posts, comments and events, and edits. Deleting
+ * your own content doesn't. A ban wins over a mute when both are active.
+ */
+export async function writeProblem(userId: string, communityId: string, db: Db = prisma): Promise<ServiceFail | null> {
+  const community = await db.community.findUnique({
+    where: { id: communityId },
+    select: { status: true, restrictions: { where: { userId, ...activeRestrictionWhere() }, select: { type: true } } },
+  });
+  if (!community) return null;
+  if (isClosed(community.status)) return closedFail();
+  if (community.restrictions.some((r) => r.type === "BAN")) return bannedFail();
+  if (community.restrictions.length) return fail("FORBIDDEN", "You are muted in this community and can't post or comment.");
   return null;
 }

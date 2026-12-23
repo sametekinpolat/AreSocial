@@ -18,17 +18,25 @@ import { requestDataExportAction } from "@/actions/settings";
 import { formatShortDate, handleLabel } from "@/lib/format";
 import type { BlockedUser } from "@/lib/services/blocks";
 import type { DataExportState } from "@/lib/services/data-export";
+import type { WhoCanMessage } from "@aresocial/shared/validations/messages";
+import type { ProfilePrivacy } from "@aresocial/shared/validations/profile-privacy";
+import { ProfileVisibilityCard } from "./profile-visibility-card";
+import { WhoCanMessageCard } from "./who-can-message-card";
 
 type Props = {
+  whoCanMessage: WhoCanMessage;
+  profilePrivacy: ProfilePrivacy;
   blocked: BlockedUser[];
   dataExport: DataExportState;
   /** "12 MB", formatted on the server. */
   exportSize: string | null;
 };
 
-export function PrivacySettings({ blocked, dataExport, exportSize }: Props) {
+export function PrivacySettings({ whoCanMessage, profilePrivacy, blocked, dataExport, exportSize }: Props) {
   return (
     <div className="space-y-4">
+      <WhoCanMessageCard value={whoCanMessage} />
+      <ProfileVisibilityCard value={profilePrivacy} />
       <DataExportCard state={dataExport} size={exportSize} />
       <BlockedUsersCard blocked={blocked} />
     </div>

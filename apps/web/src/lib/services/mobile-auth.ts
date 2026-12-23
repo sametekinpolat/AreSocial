@@ -1,5 +1,11 @@
-import type { MobileLoginResponse, MobileRefreshResponse, Onboarding } from "@aresocial/shared/api";
-import { MobileLoginSchema, RefreshTokenSchema } from "@aresocial/shared/validations/mobile-auth";
+import type { z } from "zod";
+import type { MobileLoginResponse, MobileRefreshResponse, MobileSignedIn, Onboarding, VerifyEmailResponse } from "@aresocial/shared/api";
+import {
+  MobileLoginSchema,
+  RefreshTokenSchema,
+  type MobilePlatformName,
+  type VerifyEmailLinkSchema,
+} from "@aresocial/shared/validations/mobile-auth";
 import type { MobilePlatform, SessionEnd } from "@/generated/prisma/enums";
 import { apiFail, apiOk, type ApiResult } from "@/lib/api/respond";
 import {
@@ -14,10 +20,15 @@ import {
 } from "@/lib/mobile-auth/tokens";
 import { prisma } from "@/lib/prisma";
 import { checkRateLimit, loginRateLimit } from "@/lib/rate-limit";
-import { verifyPasswordLogin } from "@/lib/services/login";
+import { verifyPasswordLogin, type LoginAccount } from "@/lib/services/login";
 import { RAISE_SESSION_VERSION } from "@/lib/services/session-version";
-import { endSessionsArgs, locationColumns } from "@/lib/services/sessions";
+import { endSessionsArgs, locationColumns, signedOutReason } from "@/lib/services/sessions";
+import { signedOutMessage } from "@aresocial/shared/sessions";
 import { sendSignInAlert } from "@/lib/services/not-me";
+import { checkSignUpLink, verifySignUpWithPassword } from "@/lib/services/signup-link";
+import { signInAfterVerification } from "@/lib/services/signup-proof";
+import { beginSecondStep, completeSecondStep, twoFactorEnabled } from "@/lib/services/two-factor";
+import type { SignInTwoFactorNote } from "@/lib/mail";
 
 /**
  * Mobile sign-in sessions (#160): see docs/auth/mobile-sessions.md.
@@ -30,7 +41,7 @@ import { sendSignInAlert } from "@/lib/services/not-me";
  */
 
 const INVALID_CREDENTIALS = "Invalid email/username or password.";
-const SIGNED_OUT = "Your session has ended. Please sign in again.";
+const SIGNED_OUT = signedOutMessage();
 
 type OnboardingFields = { username: string | null; mustSetPassword: boolean; mustChooseUsername: boolean };
 
@@ -75,13 +86,13 @@ async function guardConfig<T>(work: () => Promise<ApiResult<T>>): Promise<ApiRes
 /* ── Sign in ─────────────────────────────────────────────────────────────── */
 
 export async function mobileLogin(input: unknown, ip: string): Promise<ApiResult<MobileLoginResponse>> {
-  return guardConfig(async () => {
+  return guardConfig<MobileLoginResponse>(async () => {
     const { success: allowed } = await checkRateLimit(loginRateLimit, ip);
     if (!allowed) return apiFail("RATE_LIMITED", "Too many sign-in attempts. Please try again later.");
 
     const parsed = MobileLoginSchema.safeParse(input);
     if (!parsed.success) return apiFail("INVALID", parsed.error.issues[0]?.message ?? "Invalid sign-in details.");
-    const { identifier, password, deviceName, platform } = parsed.data;
+    const { identifier, password, deviceName, platform, trustedDeviceToken } = parsed.data;
 
     const login = await verifyPasswordLogin(identifier, password);
     if (!login.ok) {
@@ -92,36 +103,121 @@ export async function mobileLogin(input: unknown, ip: string): Promise<ApiResult
     const { account } = login;
     if (!account.emailVerified) return apiFail("EMAIL_NOT_VERIFIED", "Please verify your email to sign in.");
 
-    const { sessionId, refreshToken } = newSession();
-    const mobilePlatform: MobilePlatform = platform === "ios" ? "IOS" : "ANDROID";
-    // Sign first: a key problem must not leave a session row behind.
-    const access = await signAccessToken({ userId: account.id, sessionId, sessionVersion: account.sessionVersion });
-    const location = await locationColumns(ip);
-    await prisma.mobileSession.create({
-      data: {
-        id: sessionId,
-        userId: account.id,
-        refreshTokenHash: hashRefreshToken(refreshToken),
-        sessionVersion: account.sessionVersion,
-        deviceName,
-        platform: mobilePlatform,
-        signInIp: location.lastIp,
-        ...location,
-      },
-      select: { id: true },
-    });
+    // Two-factor authentication (#348): no tokens until the code step,
+    // unless this phone is remembered.
+    const secondStep = await beginSecondStep(account, { kind: "mobile", deviceName, platform }, trustedDeviceToken);
+    if (secondStep.needed) {
+      return apiOk({
+        status: "two_factor_required" as const,
+        challenge: secondStep.challenge,
+        challengeExpiresAt: secondStep.expiresAt.toISOString(),
+        methods: secondStep.methods,
+      });
+    }
+    return apiOk(await startMobileSession(account, { deviceName, platform }, ip));
+  });
+}
 
-    // Emails the account with a "This wasn't me" link (#266); SMTP isn't awaited.
-    await sendSignInAlert("mobile", sessionId);
+/**
+ * The code step (#348): the challenge from `/auth/login` and a code. Opens
+ * the session the password step described. With "Remember this device" the
+ * answer carries `trustedDeviceToken` for the next password sign-in.
+ */
+export async function mobileLoginTwoFactor(input: unknown, ip: string): Promise<ApiResult<MobileSignedIn>> {
+  return guardConfig(async () => {
+    const { success: allowed } = await checkRateLimit(loginRateLimit, ip);
+    if (!allowed) return apiFail("RATE_LIMITED", "Too many sign-in attempts. Please try again later.");
 
-    return apiOk({
-      status: "signed_in" as const,
-      user: { id: account.id, username: account.username, name: account.name },
-      onboarding: onboardingOf(account),
-      accessToken: access.token,
-      accessTokenExpiresAt: access.expiresAt.toISOString(),
-      refreshToken,
-    });
+    // The device comes from the challenge; this placeholder only says "an app".
+    const result = await completeSecondStep(input, { kind: "mobile", deviceName: "", platform: "android" });
+    if (!result.ok) return result.code === "NOT_FOUND" ? apiFail("UNAUTHORIZED", result.error) : result;
+    const { account, device, note, trustedDeviceToken } = result.data;
+    if (!device) return apiFail("UNAUTHORIZED", "This sign-in has expired. Enter your password again.");
+    const session = await startMobileSession(account, device, ip, { twoFactorNote: note });
+    return apiOk(trustedDeviceToken ? { ...session, trustedDeviceToken } : session);
+  });
+}
+
+type SessionAccount = Omit<LoginAccount, "emailVerified" | "email">;
+
+/**
+ * Opens a mobile session for an account that just proved who it is (a
+ * password, or the sign-up link with this device's proof, #306) and returns
+ * the sign-in answer. `alert: false` skips the "new sign-in" email, as the
+ * web does after verifying: the user is signing up, not signing in elsewhere.
+ */
+export async function startMobileSession(
+  account: SessionAccount,
+  device: { deviceName: string; platform: MobilePlatformName },
+  ip: string,
+  { alert = true, twoFactorNote }: { alert?: boolean; twoFactorNote?: SignInTwoFactorNote } = {}
+): Promise<MobileSignedIn> {
+  const { sessionId, refreshToken } = newSession();
+  const mobilePlatform: MobilePlatform = device.platform === "ios" ? "IOS" : "ANDROID";
+  // Sign first: a key problem must not leave a session row behind.
+  const access = await signAccessToken({ userId: account.id, sessionId, sessionVersion: account.sessionVersion });
+  const location = await locationColumns(ip);
+  await prisma.mobileSession.create({
+    data: {
+      id: sessionId,
+      userId: account.id,
+      refreshTokenHash: hashRefreshToken(refreshToken),
+      sessionVersion: account.sessionVersion,
+      deviceName: device.deviceName,
+      platform: mobilePlatform,
+      signInIp: location.lastIp,
+      ...location,
+    },
+    select: { id: true },
+  });
+
+  // Emails the account with a "This wasn't me" link (#266); SMTP isn't awaited.
+  if (alert) await sendSignInAlert("mobile", sessionId, new Date(), twoFactorNote);
+
+  return {
+    status: "signed_in" as const,
+    user: { id: account.id, username: account.username, name: account.name },
+    onboarding: onboardingOf(account),
+    accessToken: access.token,
+    accessTokenExpiresAt: access.expiresAt.toISOString(),
+    refreshToken,
+  };
+}
+
+/* ── Sign-up link ────────────────────────────────────────────────────────── */
+
+/** For app versions from before the password step (#397), which only send the token. */
+const LINK_PASSWORD_REQUIRED = "Enter your password to verify this account. If the app doesn't ask for it, update it or open the link in your browser.";
+
+/**
+ * The sign-up verification link opened in the app (#272, #306). With the
+ * proof the register call gave this device, and the device's name, the link
+ * also signs in: link + proof is the web's "same browser" rule (#155), so
+ * someone who registered with another person's address is never signed in
+ * when that person clicks. Without a matching proof it needs the account's
+ * password (#397), and only verifies: the app then logs in as usual, so the
+ * second step and the sign-in alert work like for any other sign-in.
+ */
+export async function mobileVerifyEmail(input: z.infer<typeof VerifyEmailLinkSchema>, ip: string): Promise<ApiResult<VerifyEmailResponse>> {
+  return guardConfig<VerifyEmailResponse>(async () => {
+    const { token, proof, password, deviceName, platform } = input;
+    if (proof && deviceName && platform) {
+      const account = await signInAfterVerification(token, proof);
+      // Only brand-new accounts get here; never skip a second step (#348).
+      if (account && !(await twoFactorEnabled(account.id))) {
+        const session = await startMobileSession(account, { deviceName, platform }, ip, { alert: false });
+        return apiOk({ ...session, message: "Your email is verified. Welcome!" });
+      }
+    }
+    if (!password) {
+      const link = await checkSignUpLink(token);
+      return link.ok ? apiFail("INVALID", LINK_PASSWORD_REQUIRED) : link;
+    }
+
+    const { success: allowed } = await checkRateLimit(loginRateLimit, ip);
+    if (!allowed) return apiFail("RATE_LIMITED", "Too many sign-in attempts. Please try again later.");
+    const result = await verifySignUpWithPassword(token, password);
+    return result.ok ? apiOk({ status: "verified" as const, email: result.data.email, message: result.message }) : result;
   });
 }
 
@@ -183,6 +279,7 @@ async function refreshSession(
       rotatedAt: true,
       sessionVersion: true,
       revokedAt: true,
+      revokedReason: true,
       lastIp: true,
       user: { select: { sessionVersion: true, username: true, mustSetPassword: true, mustChooseUsername: true } },
     },
@@ -191,7 +288,8 @@ async function refreshSession(
 
   if (session.revokedAt) {
     console.warn(`[mobile-auth] refresh attempted on ended session ${sessionId} of user ${session.userId}`);
-    return apiFail("UNAUTHORIZED", SIGNED_OUT);
+    // The app shows this message on its login screen (#303).
+    return apiFail("UNAUTHORIZED", signedOutMessage(signedOutReason(session.revokedReason)));
   }
   const now = new Date();
   const current = refreshTokenMatches(presented, session.refreshTokenHash);
@@ -202,7 +300,7 @@ async function refreshSession(
   }
   if (session.sessionVersion !== session.user.sessionVersion) {
     await endSession(sessionId, session.userId, "PASSWORD_CHANGED");
-    return apiFail("UNAUTHORIZED", SIGNED_OUT);
+    return apiFail("UNAUTHORIZED", signedOutMessage("password_changed"));
   }
 
   const access = await signAccessToken({ userId: session.userId, sessionId, sessionVersion: session.sessionVersion });
@@ -325,10 +423,14 @@ export async function authenticateBearer(
       },
     });
     if (!session || session.revokedAt || session.userId !== claims.userId) return apiFail("UNAUTHORIZED", SIGNED_OUT);
-    if (session.sessionVersion !== session.user.sessionVersion || claims.sessionVersion !== session.sessionVersion) {
+    if (session.sessionVersion !== session.user.sessionVersion) {
       await endSession(claims.sessionId, session.userId, "PASSWORD_CHANGED");
       return apiFail("UNAUTHORIZED", SIGNED_OUT);
     }
+    // A token from before this phone changed the password (#269): the
+    // session itself moved on, so only the token is stale. The app
+    // refreshes on a 401 and carries on.
+    if (claims.sessionVersion !== session.sessionVersion) return apiFail("UNAUTHORIZED", "Your session has expired.");
 
     // An account waiting for deletion can only cancel it or sign out (#144).
     if (session.user.deletionScheduledAt && !options.allowPendingDeletion) {

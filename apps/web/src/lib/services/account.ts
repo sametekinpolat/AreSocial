@@ -2,17 +2,18 @@ import { recordOrigin } from "@/lib/services/content-origin";
 import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
 import { isUsernameRetired } from "@/lib/services/retired-usernames";
-import { generateVerificationToken, hashEmailToken } from "@/lib/tokens";
+import { generateVerificationToken, VERIFICATION_TTL_MS } from "@/lib/tokens";
 import { sendSignUpAttemptEmail, sendVerificationEmail } from "@/lib/mail";
 import { ChooseUsernameSchema, RegisterSchema, SetPasswordSchema } from "@aresocial/shared/validations/auth";
 import { fail, invalid, isUniqueViolation, ok, type ServiceResult } from "@/lib/services/result";
 import { checkRateLimit, emailRateLimit, registerRateLimit } from "@/lib/rate-limit";
 import { passwordStrengthError } from "@aresocial/shared/password-strength";
 import { BETA_CLOSED_MESSAGE, isBetaAllowed, isInvitedEmail } from "@/lib/beta-access";
-import { markSignUpProven, universityAddressHeld } from "@/lib/services/membership";
+import { universityAddressHeld } from "@/lib/services/membership";
 import { universityEmailDomains } from "@/lib/university";
 import { isUniversityEmail, universityEmailMessage } from "@aresocial/shared/university";
-import { hasSignupProof, storeSignupProof } from "@/lib/services/signup-proof";
+import { storeSignupProof } from "@/lib/services/signup-proof";
+import { recordSignUpChoices } from "@/lib/services/policy-acceptance";
 
 /**
  * Account lifecycle outside of sign-in itself (sign-in is NextAuth's job).
@@ -30,9 +31,9 @@ export async function findLoginAccount(identifier: string) {
   });
 }
 
-async function sendFreshVerificationEmail(email: string) {
+async function sendFreshVerificationEmail(email: string, username: string | null) {
   const token = await generateVerificationToken(email);
-  await sendVerificationEmail(token.identifier, token.token);
+  await sendVerificationEmail(token.identifier, token.token, username, VERIFICATION_TTL_MS / 60_000);
 }
 
 /** Where a verification email went, and whether sending it worked. */
@@ -46,7 +47,7 @@ export const UNVERIFIED_ACCOUNT_TTL_DAYS = 7;
  * verified email, no linked OAuth account. It can't sign in, so it holds no
  * content; deleting it frees its email and username.
  */
-const unverifiedSignUp = { emailVerified: null, passwordHash: { not: null }, accounts: { none: {} }, deletedAt: null } as const;
+export const unverifiedSignUp = { emailVerified: null, passwordHash: { not: null }, accounts: { none: {} }, deletedAt: null } as const;
 
 /** Deletes unverified sign-ups older than UNVERIFIED_ACCOUNT_TTL_DAYS. */
 export async function deleteStaleUnverifiedAccounts(now = Date.now()): Promise<number> {
@@ -62,10 +63,11 @@ const SIGN_UP_SENT = "Account created. Check your email to verify it.";
  * tokens: the user verifies, then signs in. If the email fails, the account
  * still exists and `emailSent` is false, so the client can offer a resend.
  *
- * `signupProof` (web only) is the value of the "same browser" cookie: opening
- * the link in that browser signs in too (#155, see signup-proof.ts). Its hash
- * is stored only when an account is created, but the caller sets the cookie
- * on every successful answer, so the cookie reveals nothing either.
+ * `signupProof` is the value of the web's "same browser" cookie, or the
+ * app's stored proof (#306): opening the link in that browser or app signs
+ * in too (#155, see signup-proof.ts). Its hash is stored only when an account
+ * is created, but the caller hands the proof out on every successful answer,
+ * so it reveals nothing either.
  *
  * Emails are never refused as taken (#213), so registration doesn't tell
  * anyone which addresses have accounts:
@@ -73,7 +75,8 @@ const SIGN_UP_SENT = "Account created. Check your email to verify it.";
  *   owner gets a "someone tried to sign up" note instead of a link;
  * - an address held by an unverified sign-up is handed to the new one
  *   (the old one is deleted), so nobody can squat someone else's email.
- *   Whoever owns the inbox is the only one who can finish either.
+ *   Finishing either needs the inbox and that sign-up's own password or
+ *   proof (#397, see signup-link.ts).
  * Usernames are public, so a taken one is still refused.
  */
 export async function registerUser(
@@ -86,7 +89,7 @@ export async function registerUser(
 
   const validated = RegisterSchema.safeParse(input);
   if (!validated.success) return invalid(validated.error, "Check the details you entered.", "Validation failed: ");
-  const { email, username, password } = validated.data;
+  const { email, username, password, platformUpdateEmails } = validated.data;
   // University addresses only (#274); any other address must be invited.
   // The closed-beta list still filters university addresses after that.
   const domains = universityEmailDomains();
@@ -125,12 +128,13 @@ export async function registerUser(
         select: { id: true, email: true },
       });
       await recordOrigin(tx, "SIGN_UP", user.id, user.id);
+      await recordSignUpChoices(tx, user.id, { platformUpdateEmails });
       if (options.signupProof) await storeSignupProof(tx, user.email!, options.signupProof);
       return user.email!;
     });
 
     try {
-      await sendFreshVerificationEmail(userEmail);
+      await sendFreshVerificationEmail(userEmail, username);
       return ok(SIGN_UP_SENT, { email: userEmail, emailSent: true });
     } catch {
       return ok(
@@ -159,9 +163,9 @@ export async function resendVerificationEmail(email: string, ip: string): Promis
   if (!allowed) return fail("RATE_LIMITED", "Too many emails sent. Please wait before trying again.");
   if (!email || typeof email !== "string") return fail("INVALID", "No email provided.");
 
-  const existingUser = await prisma.user.findFirst({ where: { email }, select: { emailVerified: true } });
+  const existingUser = await prisma.user.findFirst({ where: { email }, select: { username: true, emailVerified: true } });
   if (existingUser && !existingUser.emailVerified) {
-    void sendFreshVerificationEmail(email).catch((err) => console.error("Resend error:", err));
+    void sendFreshVerificationEmail(email, existingUser.username).catch((err) => console.error("Resend error:", err));
   }
   return ok(RESEND_MESSAGE);
 }
@@ -216,44 +220,4 @@ export async function chooseUsername(
     if (isUniqueViolation(error)) return fail("CONFLICT", "That username is taken.");
     throw error;
   }
-}
-
-/**
- * Confirms an email-verification link. `alreadyVerified` is set when the
- * account was verified before (a second click, or a mail scanner that
- * opened the link first), so the page can say so instead of erroring.
- *
- * The token is spent, except while the browser that registered can still
- * continue straight in with it (#155): then it stays until it expires, so a
- * scanner's visit doesn't use up the human's click.
- */
-export async function verifyEmailToken(
-  token: string | undefined
-): Promise<{ ok: true; alreadyVerified?: true } | { ok: false; error: string }> {
-  if (!token) return { ok: false, error: "Invalid or missing verification token." };
-
-  // Only the hash is stored (#213).
-  const hash = hashEmailToken(token);
-  const existingToken = await prisma.verificationToken.findUnique({ where: { token: hash } });
-  if (!existingToken) return { ok: false, error: "This link has already been used or has expired. Try logging in." };
-  if (existingToken.expires.getTime() < Date.now()) {
-    return { ok: false, error: "This link has expired. Log in to request a new one." };
-  }
-
-  const user = await prisma.user.findFirst({
-    where: { email: existingToken.identifier },
-    select: { id: true, emailVerified: true },
-  });
-  if (!user) return { ok: false, error: "User associated with this token does not exist." };
-
-  const keepToken = await hasSignupProof(existingToken.identifier);
-  await prisma.$transaction(async (tx) => {
-    if (!user.emailVerified) {
-      const now = new Date();
-      await tx.user.update({ where: { id: user.id }, data: { emailVerified: now } });
-      await markSignUpProven(tx, user.id, now);
-    }
-    if (!keepToken) await tx.verificationToken.delete({ where: { token: hash } });
-  });
-  return user.emailVerified ? { ok: true, alreadyVerified: true } : { ok: true };
 }

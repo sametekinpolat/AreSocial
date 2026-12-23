@@ -3,6 +3,7 @@ import { CommunityStatus, ModActionType, Prisma } from "@/generated/prisma/clien
 import { prisma } from "@/lib/prisma";
 import { sendAccountDeletionCancelledEmail, sendAccountDeletionRequestedEmail } from "@/lib/mail";
 import { checkRateLimit, loginRateLimit } from "@/lib/rate-limit";
+import { isBannedFrom, lockMembership, notBannedFrom } from "@/lib/services/community-access";
 import { endSessionsArgs } from "@/lib/services/sessions";
 import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
 import { RAISE_SESSION_VERSION } from "@/lib/services/session-version";
@@ -49,19 +50,23 @@ export type DeletionPlan = {
 
 export type DeletionStatus = { scheduledAt: string; removesContent: boolean } | null;
 
-/** Other people who could take over: not the leaving user, and not leaving themselves. */
-const staying = (userId: string) => ({ userId: { not: userId }, user: { deletionScheduledAt: null } });
+/** Other people who could take over: not the leaving user, not leaving themselves, and not banned there (#401). */
+const candidates = (userId: string, communityId: string) => ({
+  communityId,
+  userId: { not: userId },
+  user: { deletionScheduledAt: null, ...notBannedFrom(communityId) },
+});
 
 async function handOverFor(userId: string, community: { id: string; name: string }): Promise<CommunityHandOver> {
   const moderator = await prisma.communityModerator.findFirst({
-    where: { communityId: community.id, ...staying(userId) },
+    where: candidates(userId, community.id),
     orderBy: [{ assignedAt: "asc" }, { userId: "asc" }],
     select: { user: { select: { id: true, username: true } } },
   });
   if (moderator) return { ...community, newOwner: moderator.user, via: "moderator" };
 
   const member = await prisma.communityMember.findFirst({
-    where: { communityId: community.id, ...staying(userId) },
+    where: candidates(userId, community.id),
     orderBy: [{ joinedAt: "asc" }, { userId: "asc" }],
     select: { user: { select: { id: true, username: true } } },
   });
@@ -162,6 +167,9 @@ export async function requestAccountDeletion(
       for (const community of plan.data.communities) {
         if (community.newOwner) {
           const full = { canManageSettings: true, canManagePosts: true, canRestrictUsers: true };
+          // Banned since the plan was made: stop, and the next try picks someone else (#401).
+          await lockMembership(tx, community.newOwner.id, community.id);
+          if (await isBannedFrom(community.newOwner.id, community.id, tx)) throw new Error("The new owner was just banned.");
           await tx.community.update({ where: { id: community.id }, data: { ownerId: community.newOwner.id } });
           await tx.communityModerator.upsert({
             where: { userId_communityId: { userId: community.newOwner.id, communityId: community.id } },

@@ -72,10 +72,12 @@ function community(overrides: { viewer?: Partial<CommunityResponse["viewer"]>; e
       memberCount: 10,
       rules: [],
       createdAt: "2026-01-01T00:00:00.000Z",
+      flairs: [],
+      flairRequired: false,
     },
     moderators: [],
     events: overrides.events ?? [],
-    viewer: { isMember: false, canManageSettings: false, canManagePosts: false, canRestrictUsers: false, hasModerationAccess: false, ...overrides.viewer },
+    viewer: { isMember: false, canManageSettings: false, canManagePosts: false, canRestrictUsers: false, hasModerationAccess: false, isGlobalModerator: false, ...overrides.viewer },
   };
 }
 
@@ -173,6 +175,32 @@ describe("the community page", () => {
     expect(screen.queryByRole("button", { name: "Joined" })).toBeNull();
   });
 
+  it("tells a banned person so instead of offering Join (#401)", async () => {
+    mocked.communities.get.mockResolvedValue(community({ viewer: { isBanned: true } }));
+    await wrap(<CommunityScreen />);
+
+    expect(await screen.findByText("You are banned from this community.")).toBeOnTheScreen();
+    expect(screen.getByText("Banned")).toBeOnTheScreen();
+    expect(screen.queryByRole("button", { name: /Join/ })).toBeNull();
+    expect(screen.queryByText(/to start posting/)).toBeNull();
+  });
+
+  it("offers Join when the server doesn't say whether you're banned (#401)", async () => {
+    mocked.communities.get.mockResolvedValue(community());
+    await wrap(<CommunityScreen />);
+    expect(await screen.findByRole("button", { name: "Join c/cs_students" })).toBeOnTheScreen();
+    expect(screen.queryByText("Banned")).toBeNull();
+  });
+
+  it("shows the ban after a refused Join, when it came after the screen loaded (#401)", async () => {
+    mocked.communities.get.mockResolvedValueOnce(community()).mockResolvedValue(community({ viewer: { isBanned: true } }));
+    mocked.communities.setMembership.mockRejectedValue(new ApiRequestError("FORBIDDEN", "You are banned from this community.", 403));
+    await wrap(<CommunityScreen />);
+    await fireEvent.press(await screen.findByRole("button", { name: "Join c/cs_students" }));
+    expect(await screen.findByText("Banned")).toBeOnTheScreen();
+    expect(screen.queryByRole("button", { name: /Join/ })).toBeNull();
+  });
+
   it("shows a closed community as read-only: no Join, composer, RSVP, scheduling or invites (#196)", async () => {
     const start = new Date(Date.now() + 86_400_000).toISOString();
     const closed = community({
@@ -260,6 +288,45 @@ describe("the community page", () => {
     await wrap(<CommunityScreen />);
     await fireEvent.press(await screen.findByText("About"));
     expect(screen.queryByLabelText("Username to invite")).toBeNull();
+  });
+});
+
+describe("the flair filter (#320)", () => {
+  const withFlairs = (): CommunityResponse => {
+    const data = community();
+    return {
+      ...data,
+      community: { ...data.community, flairs: [{ id: "f1", name: "Exam", colorHex: "#FF4A47" }, { id: "f2", name: "Event", colorHex: null }] },
+    };
+  };
+
+  it("filters the feed by a flair, and back to all", async () => {
+    mocked.communities.get.mockResolvedValue(withFlairs());
+    await wrap(<CommunityScreen />);
+    await fireEvent.press(await screen.findByRole("button", { name: "Exam posts" }));
+    await waitFor(() => expect(mocked.communities.posts).toHaveBeenCalledWith("cs_students", "new", undefined, "f1"));
+    expect(await screen.findByText("No posts with this flair")).toBeOnTheScreen();
+
+    // Tapping the picked flair again shows everything.
+    await fireEvent.press(screen.getByRole("button", { name: "Exam posts" }));
+    expect(screen.getByRole("button", { name: "All" })).toBeSelected();
+    expect(mocked.communities.posts).toHaveBeenLastCalledWith("cs_students", "new", undefined, undefined);
+  });
+
+  it("opens filtered when a post's flair chip sent it here", async () => {
+    jest.mocked(useLocalSearchParams).mockReturnValue({ name: "cs_students", flair: "f2" });
+    mocked.communities.get.mockResolvedValue(withFlairs());
+    await wrap(<CommunityScreen />);
+    expect(await screen.findByRole("button", { name: "Event posts" })).toBeSelected();
+    expect(mocked.communities.posts).toHaveBeenCalledWith("cs_students", "new", undefined, "f2");
+    expect(mocked.communities.posts).not.toHaveBeenCalledWith("cs_students", "new", undefined, undefined);
+  });
+
+  it("shows no filter for a community without flairs", async () => {
+    mocked.communities.get.mockResolvedValue(community());
+    await wrap(<CommunityScreen />);
+    await screen.findByText("c/cs_students");
+    expect(screen.queryByLabelText("Filter by flair")).toBeNull();
   });
 });
 

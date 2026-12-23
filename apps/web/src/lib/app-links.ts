@@ -58,6 +58,8 @@ export const APP_LINK_PATHS = [
   "/u/*",
   "/search",
   "/notifications",
+  "/messages",
+  "/messages/*",
   "/saved",
   "/profile",
   "/settings",

@@ -7,6 +7,8 @@ import {
   Ban,
   Check,
   CloudOff,
+  Eye,
+  EyeOff,
   FileText,
   Flag,
   Images,
@@ -16,6 +18,7 @@ import {
   PinOff,
   ScrollText,
   ShieldX,
+  Tag,
   Trash2,
   Undo2,
   X,
@@ -33,6 +36,7 @@ import type {
 } from "@aresocial/shared/api";
 import { describeDetail, REPORT_CATEGORIES, type ReportCategoryKey } from "@aresocial/shared/reports/categories";
 import { displayName, formatShortDate } from "@aresocial/shared/format";
+import { FlairPicker } from "@/components/flairs/flair-picker";
 import { RemovalSheet, ResolveSheet, RestrictSheet } from "@/components/moderation/mod-sheets";
 import { Button, Card, Chip, EmptyState, Screen, Sheet, Skeleton, Text } from "@/components/ui";
 import {
@@ -43,7 +47,11 @@ import {
   useRemoveContent,
   useRestrict,
   useSetPinned,
+  useSetPostFlair,
 } from "@/hooks/use-moderation";
+import { useTwoFactorStatus } from "@/hooks/use-two-factor";
+import { TwoFactorRequired } from "@/components/auth/two-factor-prompt";
+import { useCommunityFlairs } from "@/hooks/use-flairs";
 import { errorMessage, isApiError } from "@/lib/errors";
 import { mediaUrl } from "@/lib/media";
 import { useSession } from "@/providers/session";
@@ -67,6 +75,7 @@ export default function ModerationScreen() {
   const { name } = useLocalSearchParams<{ name: string }>();
   const { status } = useSession();
   const panel = useModerationPanel(name);
+  const twoFactor = useTwoFactorStatus();
   const [tab, setTab] = useState<Tab>("reports");
   if (status !== "signed-in") return <SignInRequired />;
 
@@ -84,7 +93,10 @@ export default function ModerationScreen() {
         </View>
       ) : (
         <Screen>
-          {isApiError(panel.error, "FORBIDDEN") ? (
+          {isApiError(panel.error, "FORBIDDEN") && twoFactor.data?.required ? (
+            // A global moderator's powers wait for an authenticator app (#350).
+            <TwoFactorRequired />
+          ) : isApiError(panel.error, "FORBIDDEN") ? (
             <EmptyState icon={ShieldX} title="You don't moderate this community" description="Only its moderators can open its mod tools." />
           ) : (
             <EmptyState
@@ -280,8 +292,12 @@ function PostsTab({ data }: { data: ModerationPanelResponse }) {
   const [filter, setFilter] = useState<"all" | "pinned" | "removed">("all");
   const [removing, setRemoving] = useState<string | null>(null);
   const [viewing, setViewing] = useState<string | null>(null);
+  const [flairing, setFlairing] = useState<string | null>(null);
   const remove = useRemoveContent(name);
   const pin = useSetPinned(name);
+  // Flair (#320): the community's active flairs a moderator can give a post.
+  const flairs = useCommunityFlairs(name).data?.flairs ?? [];
+  const setFlair = useSetPostFlair(name);
   const posts = data.posts;
   const shown = posts.filter((p) => (filter === "removed" ? isRemovedPost(p) : filter === "pinned" ? p.isPinned && !isRemovedPost(p) : true));
 
@@ -313,6 +329,7 @@ function PostsTab({ data }: { data: ModerationPanelResponse }) {
                   {person(post.user)} · {formatShortDate(post.createdAt)}
                 </Meta>
                 {post.isPinned && !removed && <Chip tone="tint" icon={Pin} label="Pinned" />}
+                {post.flair && <Chip tone="tint" color={post.flair.colorHex} label={post.flair.name} />}
                 {removed && <Chip tone="danger" label="Removed" />}
               </View>
               {!removed ? (
@@ -327,11 +344,34 @@ function PostsTab({ data }: { data: ModerationPanelResponse }) {
                   >
                     {post.isPinned ? "Unpin" : "Pin"}
                   </Button>
+                  {(flairs.length > 0 || post.flair) && (
+                    <Button
+                      size="sm"
+                      variant="soft"
+                      icon={Tag}
+                      className="flex-1"
+                      accessibilityState={{ expanded: flairing === post.id }}
+                      onPress={() => setFlairing(flairing === post.id ? null : post.id)}
+                    >
+                      Flair
+                    </Button>
+                  )}
                   <Button size="sm" variant="danger" icon={Trash2} className="flex-1" onPress={() => setRemoving(post.id)}>
                     Remove
                   </Button>
                 </View>
-              ) : post.mediaCount > 0 ? (
+              ) : null}
+              {!removed && flairing === post.id && (
+                <FlairPicker
+                  flairs={flairs}
+                  current={post.flair}
+                  value={post.flair?.id ?? null}
+                  onChange={(flairId) => setFlair.mutate({ id: post.id, flairId }, { onSuccess: () => setFlairing(null) })}
+                  disabled={setFlair.isPending}
+                  className="rounded-control border border-line p-3"
+                />
+              )}
+              {removed && post.mediaCount > 0 ? (
                 <Button size="sm" variant="soft" icon={Images} className="self-start" onPress={() => setViewing(post.id)}>
                   View photos
                 </Button>
@@ -491,6 +531,9 @@ const ACTIONS: Record<string, { label: string; icon: LucideIcon }> = {
   REMOVE_COMMENT: { label: "removed a comment", icon: Trash2 },
   PIN_POST: { label: "pinned a post", icon: Pin },
   UNPIN_POST: { label: "unpinned a post", icon: PinOff },
+  HIDE_LINK_PREVIEW: { label: "hid a link preview", icon: EyeOff },
+  SHOW_LINK_PREVIEW: { label: "showed a link preview", icon: Eye },
+  CHANGE_POST_FLAIR: { label: "changed the flair of a post by", icon: Tag },
   BAN_USER: { label: "banned", icon: Ban },
   MUTE_USER: { label: "muted", icon: MicOff },
   UNBAN_USER: { label: "unbanned", icon: Undo2 },

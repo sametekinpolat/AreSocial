@@ -8,7 +8,7 @@ import { SEARCH_LIMITS, SEARCH_TYPES, parseSearchParams, type SearchSort, type S
 import { CommunityCard } from "@/components/community/community-card";
 import { PostCard } from "@/components/post/post-card";
 import { Highlighted } from "@/components/search/search-overlay";
-import { Avatar, Button, Card, Chip, EmptyState, RelativeTime, Skeleton, Text } from "@/components/ui";
+import { Avatar, Button, Card, Chip, EmptyState, RelativeTime, Skeleton, Text, UserBadge } from "@/components/ui";
 import { canSearch, normalizeQuery, useRecentSearches, useSearchResults } from "@/hooks/use-search";
 import { errorMessage } from "@/lib/errors";
 import { useTheme } from "@/theme/theme-provider";
@@ -189,7 +189,8 @@ function CommentHit({ hit }: { hit: CommentSearchHit }) {
         <View className="flex-row items-center gap-2">
           <Avatar name={hit.author.username ?? "?"} uri={hit.author.image} size="xs" />
           <Text numberOfLines={1} className="flex-1 font-body text-xs text-fg-muted">
-            <Text className="font-body-semibold text-xs text-fg">{author}</Text> · c/{hit.post.communityName} · <RelativeTime date={hit.createdAt} />
+            <Text className="font-body-semibold text-xs text-fg">{author}</Text>
+            {hit.author.badge && <UserBadge badge={hit.author.badge} className="ml-1" />} · c/{hit.post.communityName} · <RelativeTime date={hit.createdAt} />
           </Text>
         </View>
         <Highlighted segments={hit.snippet} className="font-body text-sm leading-5 text-fg-muted" />
@@ -209,10 +210,11 @@ function UserHit({ user }: { user: UserSearchHit }) {
         <View className="min-w-0 flex-1">
           <Text numberOfLines={1} className="font-body-semibold text-[15px] text-fg">
             u/{user.username}
+            {user.badge && <UserBadge badge={user.badge} className="ml-1" />}
           </Text>
           <Text numberOfLines={1} variant="small">
             {user.name ? `${user.name} · ` : ""}
-            {formatKarma(user.karma)} karma{user.badge ? ` · ${user.badge.name}` : ""}
+            {formatKarma(user.karma)} karma
           </Text>
         </View>
       </Card>

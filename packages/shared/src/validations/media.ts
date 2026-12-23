@@ -11,11 +11,9 @@ export const SHA256_PATTERN = /^[0-9a-f]{64}$/;
  *
  * Post media: one kind per post — a link embed, up to 20 photos, or a video.
  * The client uploads each file first and receives an upload id, then creates
- * the post with `media: { kind: "photos", uploadIds }`. Video processing is a
- * follow-up of #31, so video uploads stay off for now.
+ * the post with `media: { kind: "photos", uploadIds }`. Whether photos or
+ * video can be uploaded right now is a runtime switch (../upload-switches.ts, #331).
  */
-export const PHOTO_UPLOADS_ENABLED = true;
-export const VIDEO_UPLOADS_ENABLED = false;
 
 export const MEDIA_PURPOSES = ["POST_IMAGE", "POST_VIDEO", "AVATAR", "BANNER"] as const;
 export type MediaPurpose = (typeof MEDIA_PURPOSES)[number];
@@ -112,11 +110,6 @@ export const LINK_PREVIEW_IMAGE_RULE: MediaRule = {
   ],
   display: "md",
 };
-
-/** Purposes a client may request an upload for right now. */
-export function isPurposeEnabled(purpose: MediaPurpose): boolean {
-  return purpose === "POST_VIDEO" ? VIDEO_UPLOADS_ENABLED : PHOTO_UPLOADS_ENABLED;
-}
 
 /** Client- and server-side pre-check of a picked file. `null` when it is fine. */
 export function checkMediaFile(purpose: MediaPurpose, file: { type: string; size: number }): string | null {

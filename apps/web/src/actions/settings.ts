@@ -13,11 +13,14 @@ import {
   updateProfile,
   // Not a React hook, whatever its name says.
   useUniversityAsContact as setUniversityAsContact,
+  type AddressChangeInput,
 } from "@/lib/services/settings";
 import { requestDataExport } from "@/lib/services/data-export";
 import { limitAction } from "@/lib/action-limits";
 import { endOtherSessions, endSession, type CurrentSession } from "@/lib/services/sessions";
 import { toActionState, type ActionState } from "@/lib/services/result";
+import { setProfilePrivacy } from "@/lib/services/profile-privacy";
+import type { ProfilePrivacyInput } from "@aresocial/shared/validations/profile-privacy";
 
 const SIGNED_OUT: ActionState = { error: "Please log in to change your settings." };
 
@@ -43,17 +46,27 @@ export async function updateProfileAction(formData: FormData): Promise<ActionSta
   return toActionState(result);
 }
 
+/** Settings → Privacy → Profile visibility (#317): the switches that change. */
+export async function setProfilePrivacyAction(input: ProfilePrivacyInput): Promise<ActionState> {
+  const userId = await viewerId();
+  if (!userId) return SIGNED_OUT;
+  const result = await setProfilePrivacy(userId, input);
+  if (result.ok) revalidatePath("/settings/privacy");
+  return toActionState(result);
+}
+
 export async function updateThemeAction(theme: string): Promise<ActionState> {
   const userId = await viewerId();
   if (!userId) return SIGNED_OUT;
   return toActionState(await updatePreferences(userId, { theme }));
 }
 
-export async function requestEmailChangeAction(formData: FormData): Promise<ActionState> {
-  const userId = await viewerId();
-  if (!userId) return SIGNED_OUT;
+/** Needs the password, and a code when 2FA is on (#394). */
+export async function requestEmailChangeAction(input: AddressChangeInput): Promise<ActionState> {
+  const me = await viewer();
+  if (!me) return SIGNED_OUT;
 
-  const result = await requestEmailChange(userId, { email: formData.get("email") });
+  const result = await requestEmailChange(me.userId, input, me.current);
   if (result.ok) revalidatePath("/settings/account");
   return toActionState(result);
 }
@@ -67,12 +80,12 @@ export async function cancelEmailChangeAction(): Promise<ActionState> {
   return toActionState(result);
 }
 
-/** A new university (membership) address, proven by a link (#274). */
-export async function requestMembershipChangeAction(formData: FormData): Promise<ActionState> {
-  const userId = await viewerId();
-  if (!userId) return SIGNED_OUT;
+/** A new university (membership) address, proven by a link (#274). The same proof as a contact address. */
+export async function requestMembershipChangeAction(input: AddressChangeInput): Promise<ActionState> {
+  const me = await viewer();
+  if (!me) return SIGNED_OUT;
 
-  const result = await requestMembershipChange(userId, { email: formData.get("email") });
+  const result = await requestMembershipChange(me.userId, input, me.current);
   if (result.ok) revalidatePath("/settings/account");
   return toActionState(result);
 }
@@ -108,7 +121,7 @@ export async function changePasswordAction(formData: FormData): Promise<ActionSt
       password: formData.get("password"),
       confirm: formData.get("confirm"),
     },
-    session.user.sessionId ?? null
+    { webSessionId: session.user.sessionId ?? null }
   );
   if (result.ok) {
     // The change signed every session out. Move this one's token to the new
@@ -118,6 +131,8 @@ export async function changePasswordAction(formData: FormData): Promise<ActionSt
     await updateSession({ sessionProof: result.data.sessionProof } as unknown as Partial<Session>).catch((error) =>
       console.error("changePasswordAction: session refresh failed", error)
     );
+    // The change cancels pending email and staff links (#395), and ends the other devices.
+    revalidatePath("/settings/account");
   }
   return toActionState(result);
 }

@@ -1,5 +1,6 @@
 import type { NextAuthConfig } from "next-auth";
 import { safeCallbackUrl } from "@/lib/auth-redirect";
+import { LEGAL_PAGES } from "@aresocial/shared/legal";
 
 export const authConfig = {
   pages: {
@@ -30,6 +31,10 @@ export const authConfig = {
         return true;
       }
 
+      // Terms, Privacy, FAQ and About are readable by everyone, whatever the
+      // account still has to do (#307): the gates below may link to them.
+      if (LEGAL_PAGES.some((page) => nextUrl.pathname === page.path)) return true;
+
       // An account waiting for deletion (#144) sees only the screen that lets
       // it cancel or sign out.
       const isDeletionRoute = nextUrl.pathname === '/account-deletion';
@@ -54,7 +59,8 @@ export const authConfig = {
         token.id = user.id;
         // Confirming account deletion without a password needs a recent
         // sign-in with the linked provider (#144).
-        token.oauthSignedInAt = account && account.provider !== 'credentials' ? Date.now() : undefined;
+        // A two-factor code is a password sign-in too (#348).
+        token.oauthSignedInAt = account && !['credentials', 'two-factor'].includes(account.provider) ? Date.now() : undefined;
         token.username = user.username;
         token.mustSetPassword = user.mustSetPassword;
         token.mustChooseUsername = user.mustChooseUsername;

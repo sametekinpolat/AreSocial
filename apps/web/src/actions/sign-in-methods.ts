@@ -1,9 +1,11 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { auth, signIn } from "@/auth";
+import { cookies } from "next/headers";
+import { auth, CONNECT_PROOF_COOKIE, signIn } from "@/auth";
 import { configuredOAuthProviders, isOAuthProvider } from "@/lib/auth-providers";
-import { addPassword, disconnectProvider } from "@/lib/services/sign-in-methods";
+import { AUTH_LIMITS } from "@aresocial/shared/validations/auth";
+import { addPassword, disconnectProvider, startConnect } from "@/lib/services/sign-in-methods";
 import { toActionState, type ActionState } from "@/lib/services/result";
 
 /** Settings → Sign-in methods (#147). */
@@ -18,15 +20,31 @@ async function viewerId() {
 
 /**
  * Starts the provider's sign-in while signed in, which links the provider
- * account to this user (Auth.js account linking). Redirects to the provider;
+ * account to this user (Auth.js account linking). Needs the password, and a
+ * code when 2FA is on (#392); the callback finds the proof of that in a
+ * cookie. Redirects to the provider;
  * Auth.js comes back to Settings, or to /login?error=… which the route guard
  * sends back to Settings with the error (auth.config.ts).
  */
-export async function connectProviderAction(provider: string): Promise<ActionState> {
-  if (!(await viewerId())) return SIGNED_OUT;
+export async function connectProviderAction(
+  provider: string,
+  input: { password: string; code?: string }
+): Promise<ActionState> {
+  const user = (await auth())?.user;
+  if (!user?.id || !user.sessionId) return SIGNED_OUT;
   if (!isOAuthProvider(provider) || !configuredOAuthProviders().includes(provider)) {
     return { error: "That sign-in method isn't available." };
   }
+  const started = await startConnect({ userId: user.id, sid: user.sessionId, provider }, input);
+  if (!started.ok) return toActionState(started);
+  (await cookies()).set(CONNECT_PROOF_COOKIE, started.data.proof, {
+    httpOnly: true,
+    // Lax: the provider sends the browser back from its own site.
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    path: "/",
+    maxAge: AUTH_LIMITS.connectProofTtlMinutes * 60,
+  });
   await signIn(provider, { redirectTo: RETURN_TO });
   return {};
 }

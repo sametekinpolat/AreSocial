@@ -1,3 +1,4 @@
+import { canUseGlobalModeratorTools } from "@/lib/moderation/global-moderator";
 import { recordOrigin } from "@/lib/services/content-origin";
 import { MediaAccess, ModActionType, PostStatus, ReportStatus, type Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
@@ -6,10 +7,11 @@ import { requestMediaRelocation, restrictMedia } from "@/lib/media/access";
 import { checkRateLimit, reportRateLimit } from "@/lib/rate-limit";
 import { COMMUNITY_RULE } from "@aresocial/shared/reports/categories";
 import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
+import { announceRemoval, removeMessage } from "@/lib/services/messages";
 import { REPORT_LIMITS, ReportInputSchema, type ReportInput } from "@aresocial/shared/validations/report";
 
 /**
- * Reports (#113): posts, comments and users.
+ * Reports (#113): posts, comments, users and direct messages (#59).
  *
  * A report gives a reason: one of the community's own rules, or a site-wide
  * category (harassment, hate, personal information…). Who reviews it:
@@ -19,7 +21,9 @@ import { REPORT_LIMITS, ReportInputSchema, type ReportInput } from "@aresocial/s
  *   the global moderators, each with their own status, so a community
  *   moderator can't close a report the global moderators still need to see;
  * - site-wide category with no community (a profile, or a post on someone's
- *   own profile): the global moderators only.
+ *   own profile): the global moderators only;
+ * - a direct message: the global moderators only, and only one of the two
+ *   people in the conversation can report it.
  *
  * Reports about the community's own owner or moderators (#142) also go to
  * the global moderators, whatever the reason, so someone independent always
@@ -32,7 +36,8 @@ import { REPORT_LIMITS, ReportInputSchema, type ReportInput } from "@aresocial/s
 export type ReportTarget =
   | { kind: "post"; postId: string }
   | { kind: "comment"; commentId: string }
-  | { kind: "user"; userId: string };
+  | { kind: "user"; userId: string }
+  | { kind: "message"; messageId: string };
 
 type Resolved = {
   /** Null when no community's moderators should see it. */
@@ -40,9 +45,10 @@ type Resolved = {
   reportedUserId: string;
   postId: string | null;
   commentId: string | null;
+  messageId: string | null;
 };
 
-const NOUN = { post: "post", comment: "comment", user: "user" } as const;
+const NOUN = { post: "post", comment: "comment", user: "user", message: "message" } as const;
 
 /**
  * A profile's posts live in a community owned by that user. Its "moderator"
@@ -52,7 +58,7 @@ const communitySelect = { id: true, name: true, isUserProfile: true } as const;
 const moderatedCommunity = (c: { id: string; name: string; isUserProfile: boolean }) =>
   c.isUserProfile ? null : { id: c.id, name: c.name };
 
-async function resolveTarget(target: ReportTarget): Promise<ServiceResult<Resolved>> {
+async function resolveTarget(target: ReportTarget, reporterId: string): Promise<ServiceResult<Resolved>> {
   switch (target.kind) {
     case "post": {
       const post = await prisma.post.findUnique({
@@ -65,6 +71,7 @@ async function resolveTarget(target: ReportTarget): Promise<ServiceResult<Resolv
         reportedUserId: post.userId,
         postId: target.postId,
         commentId: null,
+        messageId: null,
       });
     }
     case "comment": {
@@ -78,12 +85,33 @@ async function resolveTarget(target: ReportTarget): Promise<ServiceResult<Resolv
         reportedUserId: comment.userId,
         postId: null,
         commentId: target.commentId,
+        messageId: null,
       });
     }
     case "user": {
       const user = await prisma.user.findUnique({ where: { id: target.userId }, select: { id: true } });
       if (!user) return fail("NOT_FOUND", "User not found.");
-      return ok("", { community: null, reportedUserId: user.id, postId: null, commentId: null });
+      return ok("", { community: null, reportedUserId: user.id, postId: null, commentId: null, messageId: null });
+    }
+    case "message": {
+      // Only someone in the conversation can see the message, so only they can report it.
+      const message = await prisma.message.findFirst({
+        where: {
+          id: target.messageId,
+          deletedAt: null,
+          removedAt: null,
+          conversation: { participants: { some: { userId: reporterId } } },
+        },
+        select: { senderId: true },
+      });
+      if (!message) return fail("NOT_FOUND", "Message not found.");
+      return ok("", {
+        community: null,
+        reportedUserId: message.senderId,
+        postId: null,
+        commentId: null,
+        messageId: target.messageId,
+      });
     }
   }
 }
@@ -105,10 +133,16 @@ const selfReportError = (target: ReportTarget) =>
   fail("INVALID", target.kind === "user" ? "You can't report yourself." : `You can't report your own ${NOUN[target.kind]}.`);
 
 /** The item a report is about, for finding other reports about it. */
-function itemWhere(r: { reportedUserId: string | null; postId: string | null; commentId: string | null }) {
+function itemWhere(r: {
+  reportedUserId: string | null;
+  postId: string | null;
+  commentId: string | null;
+  messageId: string | null;
+}) {
   if (r.postId) return { postId: r.postId };
   if (r.commentId) return { commentId: r.commentId };
-  return { reportedUserId: r.reportedUserId, postId: null, commentId: null };
+  if (r.messageId) return { messageId: r.messageId };
+  return { reportedUserId: r.reportedUserId, postId: null, commentId: null, messageId: null };
 }
 
 /** Still waiting for someone: the community's moderators or the global ones. */
@@ -126,9 +160,9 @@ export async function createReport(
   if (!parsed.success) return invalid(parsed.error, "Pick what's wrong.");
   const { category, ruleId, detail, note } = parsed.data;
 
-  const resolved = await resolveTarget(target);
+  const resolved = await resolveTarget(target, reporterId);
   if (!resolved.ok) return resolved;
-  const { community, reportedUserId, postId, commentId } = resolved.data;
+  const { community, reportedUserId, postId, commentId, messageId } = resolved.data;
   if (reportedUserId === reporterId) return selfReportError(target);
 
   const isRule = category === COMMUNITY_RULE;
@@ -160,6 +194,7 @@ export async function createReport(
           reportedUserId,
           postId,
           commentId,
+          messageId,
           ruleId: isRule ? ruleId : null,
           category: isRule ? null : category,
           categoryDetail: isRule ? null : (detail ?? null),
@@ -189,6 +224,9 @@ export const reportComment = (reporterId: string, commentId: string, input: Repo
 export const reportUser = (reporterId: string, userId: string, input: ReportInput) =>
   createReport(reporterId, { kind: "user", userId }, input);
 
+export const reportMessage = (reporterId: string, messageId: string, input: ReportInput) =>
+  createReport(reporterId, { kind: "message", messageId }, input);
+
 // ─── What the report form offers ─────────────────────────────────────────────
 
 export type ReportRule = { id: string; title: string; description: string | null };
@@ -199,7 +237,7 @@ export type ReportOptions = { community: { name: string; rules: ReportRule[] } |
  * are always offered; they come from `REPORT_CATEGORIES`.
  */
 export async function getReportOptions(reporterId: string, target: ReportTarget): Promise<ServiceResult<ReportOptions>> {
-  const resolved = await resolveTarget(target);
+  const resolved = await resolveTarget(target, reporterId);
   if (!resolved.ok) return resolved;
   if (resolved.data.reportedUserId === reporterId) return selfReportError(target);
 
@@ -216,9 +254,9 @@ export async function getReportOptions(reporterId: string, target: ReportTarget)
 
 // ─── Global moderators' queue ────────────────────────────────────────────────
 
+/** Global moderators with an authenticator app (#348). */
 async function requireGlobalModerator(userId: string) {
-  const globalMod = await prisma.globalModerator.findUnique({ where: { userId }, select: { userId: true } });
-  return globalMod !== null;
+  return canUseGlobalModeratorTools(userId);
 }
 
 export type PlatformStatusFilter = "PENDING" | "RESOLVED" | "DISMISSED";
@@ -258,6 +296,8 @@ export async function getPlatformReports(userId: string) {
           post: { select: { id: true, title: true, community: { select: { name: true } } } },
         },
       },
+      // Never the text: moderators open it with its context, and that view is logged (#59).
+      message: { select: { id: true, createdAt: true, deletedAt: true, removedAt: true } },
     },
   });
   return ok(
@@ -288,13 +328,20 @@ export async function reviewPlatformReport(
 
   const report = await prisma.report.findUnique({
     where: { id: reportId },
-    select: { platformStatus: true, communityId: true, reportedUserId: true, postId: true, commentId: true },
+    select: {
+      platformStatus: true,
+      communityId: true,
+      reportedUserId: true,
+      postId: true,
+      commentId: true,
+      messageId: true,
+    },
   });
   if (!report || report.platformStatus === null) return fail("NOT_FOUND", "Report not found.");
   if (report.reportedUserId === userId) return ownReportError();
   if (report.platformStatus !== ReportStatus.PENDING) return fail("CONFLICT", "This report has already been reviewed.");
-  if (decision === "remove" && !report.postId && !report.commentId) {
-    return fail("INVALID", "There's no post or comment to remove in this report.");
+  if (decision === "remove" && !report.postId && !report.commentId && !report.messageId) {
+    return fail("INVALID", "There's no post, comment or message to remove in this report.");
   }
 
   const outcome = decision === "dismiss" ? ReportStatus.DISMISSED : ReportStatus.RESOLVED;
@@ -330,6 +377,7 @@ export async function reviewPlatformReport(
       });
     });
     requestMediaRelocation(hidden);
+    if (decision === "remove" && report.messageId) await announceRemoval(report.messageId);
     await settleAlerts(report.communityId);
     return ok(
       decision === "remove" ? "Removed and resolved." : decision === "resolve" ? "Report resolved." : "Report dismissed."
@@ -341,8 +389,20 @@ export async function reviewPlatformReport(
 async function removeReportedContent(
   tx: Prisma.TransactionClient,
   moderatorId: string,
-  report: { communityId: string | null; postId: string | null; commentId: string | null }
+  report: { communityId: string | null; postId: string | null; commentId: string | null; messageId: string | null }
 ): Promise<number> {
+  if (report.messageId) {
+    if (!(await removeMessage(tx, moderatorId, report.messageId))) return 0;
+    await tx.modLog.create({
+      data: {
+        communityId: null,
+        moderatorId,
+        action: ModActionType.REMOVE_MESSAGE,
+        details: { via: "platform_report", messageId: report.messageId },
+      },
+    });
+    return 0;
+  }
   if (report.postId) {
     const { count } = await tx.post.updateMany({
       where: { id: report.postId, isDeleted: false },

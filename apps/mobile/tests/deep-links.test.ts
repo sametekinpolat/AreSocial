@@ -15,6 +15,8 @@ describe("deep links (#272)", () => {
     ["/u/ada", "/u/ada"],
     ["/notifications", "/notifications"],
     ["/saved", "/saved"],
+    ["/messages", "/messages"],
+    ["/messages/0b6c2f3e-1d2a-4c5b-9e8f-7a6b5c4d3e2f", "/messages/0b6c2f3e-1d2a-4c5b-9e8f-7a6b5c4d3e2f"],
     ["/profile", "/profile"],
     ["/settings", "/settings"],
     ["/settings/privacy", "/settings?section=privacy"],

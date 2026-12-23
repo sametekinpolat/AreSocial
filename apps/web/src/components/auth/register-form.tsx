@@ -4,6 +4,7 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowRight, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Field } from "@/components/ui/field";
 import { InlineAlert } from "@/components/ui/inline-alert";
 import { PasswordInput, PasswordStrengthMeter } from "@/components/auth/password-input";
@@ -12,14 +13,15 @@ import { UsernameField, usernameBlocked, useUsernameAvailability } from "@/compo
 import { UniversityEmailField, emailBlocked, emailFieldState } from "@/components/auth/university-email-field";
 import { registerAction } from "@/actions/auth";
 import { AUTH_LIMITS } from "@aresocial/shared/validations/auth";
-import type { AppConfig } from "@aresocial/shared/university";
+import { PLATFORM_UPDATE_EMAILS_COPY, SIGN_UP_AGREEMENTS, type AgreementCopy } from "@aresocial/shared/legal";
+import type { UniversityConfig } from "@aresocial/shared/university";
 
 /**
  * Sign-up (#274): a university email and a password. Providers never create
  * accounts, so there are no GitHub or Microsoft buttons here; they are linked
  * from Settings after signing up. `config` lists the allowed domains.
  */
-export function RegisterForm({ config }: { config: AppConfig }) {
+export function RegisterForm({ config }: { config: UniversityConfig }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -27,6 +29,10 @@ export function RegisterForm({ config }: { config: AppConfig }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
+  const [acceptTerms, setAcceptTerms] = useState(false);
+  const [acknowledgePrivacy, setAcknowledgePrivacy] = useState(false);
+  // The agreement errors show once someone tries to submit without them.
+  const [triedSubmit, setTriedSubmit] = useState(false);
   const availability = useUsernameAvailability(username);
   const emailState = emailFieldState(email, config);
 
@@ -37,6 +43,8 @@ export function RegisterForm({ config }: { config: AppConfig }) {
   function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!canSubmit) return;
+    setTriedSubmit(true);
+    if (!acceptTerms || !acknowledgePrivacy) return;
     setError(null);
     const formData = new FormData(e.currentTarget);
 
@@ -45,7 +53,9 @@ export function RegisterForm({ config }: { config: AppConfig }) {
       // An account can exist even when the email failed to send; the verify
       // screen lets people resend, so go there whenever we know the address.
       if (result?.email) {
-        router.push(`/verify-email?email=${encodeURIComponent(result.email)}${result.error ? "&sent=0" : ""}`);
+        // `signup=1`: this browser holds the sign-up proof, so the page can
+        // notice the email being verified (#306).
+        router.push(`/verify-email?email=${encodeURIComponent(result.email)}&signup=1${result.error ? "&sent=0" : ""}`);
       } else if (result?.error) {
         setError(result.error);
       }
@@ -91,6 +101,34 @@ export function RegisterForm({ config }: { config: AppConfig }) {
           />
         </Field>
 
+        <div className="space-y-3 pt-1">
+          <Checkbox
+            id="acceptTerms"
+            name="acceptTerms"
+            checked={acceptTerms}
+            onChange={(e) => setAcceptTerms(e.target.checked)}
+            disabled={isPending}
+            label={<AgreementLabel copy={SIGN_UP_AGREEMENTS.acceptTerms} />}
+            error={triedSubmit && !acceptTerms ? SIGN_UP_AGREEMENTS.acceptTerms.missing : undefined}
+          />
+          <Checkbox
+            id="acknowledgePrivacy"
+            name="acknowledgePrivacy"
+            checked={acknowledgePrivacy}
+            onChange={(e) => setAcknowledgePrivacy(e.target.checked)}
+            disabled={isPending}
+            label={<AgreementLabel copy={SIGN_UP_AGREEMENTS.acknowledgePrivacy} />}
+            error={triedSubmit && !acknowledgePrivacy ? SIGN_UP_AGREEMENTS.acknowledgePrivacy.missing : undefined}
+          />
+          <Checkbox
+            id="platformUpdateEmails"
+            name="platformUpdateEmails"
+            disabled={isPending}
+            label={PLATFORM_UPDATE_EMAILS_COPY.label}
+            hint={PLATFORM_UPDATE_EMAILS_COPY.hint}
+          />
+        </div>
+
         <Button type="submit" size="md" disabled={!canSubmit} className="w-full">
           {isPending ? (
             <>
@@ -108,5 +146,17 @@ export function RegisterForm({ config }: { config: AppConfig }) {
         {"We'll send a link to confirm the address. You can connect GitHub or Microsoft in Settings afterwards."}
       </p>
     </div>
+  );
+}
+
+/** "I agree to the Terms of Service", with the page opened in a new tab so the form keeps its input. */
+function AgreementLabel({ copy }: { copy: AgreementCopy }) {
+  return (
+    <>
+      {copy.before}
+      <a href={`/${copy.slug}`} target="_blank" rel="noopener">
+        {copy.link}
+      </a>
+    </>
   );
 }

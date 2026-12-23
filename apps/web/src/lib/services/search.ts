@@ -14,6 +14,7 @@ import {
   type SearchOperator,
 } from "@aresocial/shared/search-syntax";
 import { contentKeptSql, listedUserWhere } from "@/lib/queries/account-visibility";
+import { getProfileVisibility } from "@/lib/services/profile-privacy";
 import {
   escapeLike,
   HIGHLIGHT_END,
@@ -132,12 +133,20 @@ type Context = {
   excluded: string[];
   /** `by:` and `time:`, posts and comments only. */
   authorId: string | null;
+  /**
+   * The `by:` author hid their posts or comments from this viewer (#317):
+   * `by:` then finds none of them. Plain words still do. A community-scoped
+   * exception is planned in #352.
+   */
+  authorHides: { posts: boolean; comments: boolean };
   since: Date | null;
   /** Normalised in SQL; escaped for LIKE here. */
   likeTerms: string[];
   /** The whole query, for ranking names that match it. */
   phrase: string;
   communityId: string | null;
+  /** `flair:` (#320), only together with a community scope. */
+  flairId: string | null;
   nsfw: boolean;
   viewerId: string | null;
 };
@@ -191,6 +200,21 @@ async function buildContext(
     if (author) applied.push({ ...byOp, value: author.username! });
     else asText.push(byOp.token);
   }
+  const authorHides = author ? (await getProfileVisibility(author.id, viewerId)).hidden : { posts: false, comments: false };
+
+  // flair: names a flair of the scoped community (#320); without one it's text.
+  const flairOp = lastOperator(ops, "flair");
+  const flair =
+    flairOp && community
+      ? await prisma.postFlair.findUnique({
+          where: { communityId_name: { communityId: community.id, name: flairOp.value } },
+          select: { id: true, name: true },
+        })
+      : null;
+  if (flairOp) {
+    if (flair) applied.push({ ...flairOp, value: flair.name });
+    else asText.push(flairOp.value);
+  }
 
   const typeOp = lastOperator(ops, "type");
   if (typeOp) applied.push(typeOp);
@@ -205,7 +229,7 @@ async function buildContext(
 
   const terms = searchTerms([parsed.text, ...asText, ...phrases].join(" "));
   // Operators alone are a search too ("by:ada", "in:chess time:week").
-  const filtered = Boolean((inOp && community) || author || timeOp);
+  const filtered = Boolean((inOp && community) || author || timeOp || flair);
   if (!terms.length && !filtered) return { ...base, ctx: null };
 
   // Names are short: one-letter words would match nearly everything.
@@ -218,10 +242,12 @@ async function buildContext(
       phrases,
       excluded,
       authorId: author?.id ?? null,
+      authorHides: { posts: authorHides.posts, comments: authorHides.comments },
       since: timeOp ? new Date(now - SEARCH_TIME_DAYS[timeOp.value] * 86_400_000) : null,
       likeTerms: (nameTerms.length ? nameTerms : terms).map(escapeLike),
       phrase: escapeLike(terms.join(" ")),
       communityId: community?.id ?? null,
+      flairId: flair?.id ?? null,
       nsfw: params.nsfw,
       viewerId,
     },
@@ -259,12 +285,19 @@ const joinSql = (parts: Prisma.Sql[]) => (parts.length ? Prisma.join(parts, " ")
  * Phrases and left-out words go through `phraseto_tsquery`, which reads plain
  * text, so nothing typed is ever parsed as tsquery syntax.
  */
-function textFilters(ctx: Context, vector: Prisma.Sql, userColumn: Prisma.Sql, createdColumn: Prisma.Sql) {
+function textFilters(
+  ctx: Context,
+  kind: "posts" | "comments",
+  vector: Prisma.Sql,
+  userColumn: Prisma.Sql,
+  createdColumn: Prisma.Sql
+) {
   return Prisma.sql`
     ${ctx.tsQuery ? Prisma.sql`AND ${vector} @@ s.query` : Prisma.empty}
     ${joinSql(ctx.phrases.map((p) => Prisma.sql`AND ${vector} @@ phraseto_tsquery(${TS_CONFIG}, ${p})`))}
     ${joinSql(ctx.excluded.map((w) => Prisma.sql`AND NOT (${vector} @@ phraseto_tsquery(${TS_CONFIG}, ${w}))`))}
     ${ctx.authorId ? Prisma.sql`AND ${userColumn} = ${ctx.authorId}::uuid` : Prisma.empty}
+    ${ctx.authorId && ctx.authorHides[kind] ? Prisma.sql`AND FALSE` : Prisma.empty}
     ${ctx.since ? Prisma.sql`AND ${createdColumn} >= ${ctx.since}` : Prisma.empty}`;
 }
 
@@ -278,9 +311,10 @@ function postsFrom(ctx: Context) {
     CROSS JOIN LATERAL (SELECT ${tsQueryOf(ctx)} AS query) s
     WHERE p.status = 'PUBLISHED' AND NOT p."isDeleted"
       AND ${contentKeptSql(Prisma.sql`p."userId"`)}
-      ${textFilters(ctx, Prisma.sql`p."searchVector"`, Prisma.sql`p."userId"`, Prisma.sql`p."createdAt"`)}
+      ${textFilters(ctx, "posts", Prisma.sql`p."searchVector"`, Prisma.sql`p."userId"`, Prisma.sql`p."createdAt"`)}
       ${ctx.nsfw ? Prisma.empty : Prisma.sql`AND NOT p."isNsfw" AND NOT c."isNsfw"`}
       ${ctx.communityId ? Prisma.sql`AND p."communityId" = ${ctx.communityId}::uuid` : Prisma.empty}
+      ${ctx.flairId ? Prisma.sql`AND p."flairId" = ${ctx.flairId}::uuid` : Prisma.empty}
       ${notBlocked(ctx, Prisma.sql`p."userId"`)}`;
 }
 
@@ -354,11 +388,12 @@ function commentsFrom(ctx: Context) {
     CROSS JOIN LATERAL (SELECT ${tsQueryOf(ctx)} AS query) s
     WHERE NOT cm."isDeleted" AND NOT cm."removedByMod"
       AND ${contentKeptSql(Prisma.sql`cm."userId"`)}
-      ${textFilters(ctx, Prisma.sql`cm."searchVector"`, Prisma.sql`cm."userId"`, Prisma.sql`cm."createdAt"`)}
+      ${textFilters(ctx, "comments", Prisma.sql`cm."searchVector"`, Prisma.sql`cm."userId"`, Prisma.sql`cm."createdAt"`)}
       AND p.status = 'PUBLISHED' AND NOT p."isDeleted"
       AND ${contentKeptSql(Prisma.sql`p."userId"`)}
       ${ctx.nsfw ? Prisma.empty : Prisma.sql`AND NOT p."isNsfw" AND NOT c."isNsfw"`}
       ${ctx.communityId ? Prisma.sql`AND p."communityId" = ${ctx.communityId}::uuid` : Prisma.empty}
+      ${ctx.flairId ? Prisma.sql`AND p."flairId" = ${ctx.flairId}::uuid` : Prisma.empty}
       ${notBlocked(ctx, Prisma.sql`cm."userId"`)}
       ${notBlocked(ctx, Prisma.sql`p."userId"`)}`;
 }

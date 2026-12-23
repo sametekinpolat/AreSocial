@@ -45,16 +45,18 @@ export const ChangePasswordSchema = z
   });
 
 /**
- * Notification types a phone can turn off for push (#273). MENTION and
- * DIRECT_MESSAGE aren't sent yet (#62), so they aren't offered.
+ * Notification types a phone can turn off for push (#273). MENTION isn't
+ * sent yet (#62), so it isn't offered.
  */
 export const PUSH_NOTIFICATION_TYPES = [
   "REPLY",
+  "DIRECT_MESSAGE",
   "COMMUNITY_INVITE",
   "COMMUNITY_EVENT",
   "REPORTS",
   "URGENT_REPORT",
   "BADGE_REVOKED",
+  "MALWARE_BLOCKED",
 ] as const;
 export type PushNotificationType = (typeof PUSH_NOTIFICATION_TYPES)[number];
 

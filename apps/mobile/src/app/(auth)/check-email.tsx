@@ -1,16 +1,21 @@
-import { useEffect, useState } from "react";
-import { router, useLocalSearchParams } from "expo-router";
+import { useCallback, useEffect, useState } from "react";
+import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { MailCheck, RefreshCw } from "lucide-react-native";
 import { AuthHeader } from "@/components/layout/auth-header";
 import { Button, InlineAlert, Screen, SectionCard, Text } from "@/components/ui";
 import { api } from "@/lib/api";
+import { useVerifiedEmail } from "@/hooks/use-verification-status";
 import { errorMessage } from "@/lib/errors";
+import { signupProofStore } from "@/lib/signup-proof";
 
 const COOLDOWN = 60;
 
 /**
  * "Check your email" after registering or onboarding, or when logging in
- * before verifying. The link opens the website for now; then log in here.
+ * before verifying. When this device registered (it holds the sign-up
+ * proof), the screen notices the email being verified anywhere (#306) and
+ * hands over to the login screen with the email filled in. A link opened in
+ * this app signs in by itself instead (see verify.tsx).
  */
 export default function CheckEmail() {
   const { email = "", sent, unverified } = useLocalSearchParams<{ email?: string; sent?: string; unverified?: string }>();
@@ -18,6 +23,22 @@ export default function CheckEmail() {
   const [message, setMessage] = useState<{ tone: "success" | "danger"; text: string } | null>(null);
   const [wait, setWait] = useState(0);
   const [pending, setPending] = useState(false);
+  const [proof, setProof] = useState<string | null>(null);
+  const verifiedEmail = useVerifiedEmail(proof);
+
+  useEffect(() => {
+    if (email && !unverified) void signupProofStore.forEmail(email).then(setProof);
+  }, [email, unverified]);
+
+  // Replaced, not pushed over, so it isn't left in the back stack. Only
+  // while it's the screen on top: a link opened in the app takes over.
+  useFocusEffect(
+    useCallback(() => {
+      if (!verifiedEmail) return;
+      void signupProofStore.clear();
+      router.replace({ pathname: "/login", params: { email: verifiedEmail, verified: "1" } });
+    }, [verifiedEmail])
+  );
 
   useEffect(() => {
     if (wait <= 0) return;
@@ -47,7 +68,9 @@ export default function CheckEmail() {
         description={
           failed
             ? `We couldn't send the confirmation link to ${email}. Resend it below.`
-            : `We sent a confirmation link to ${email}. Open it, then come back and log in.`
+            : proof
+              ? `We sent a confirmation link to ${email}. Open it on this phone and you're in.`
+              : `We sent a confirmation link to ${email}. Open it, then come back and log in.`
         }
       />
       {message && <InlineAlert tone={message.tone}>{message.text}</InlineAlert>}
@@ -56,7 +79,7 @@ export default function CheckEmail() {
           {wait > 0 ? `Resend in ${wait}s` : "Resend email"}
         </Button>
       </SectionCard>
-      <Button block size="lg" onPress={() => router.replace("/login")}>
+      <Button block size="lg" onPress={() => router.replace(email ? { pathname: "/login", params: { email } } : "/login")}>
         {"I've confirmed it, log in"}
       </Button>
       <Text variant="small" className="text-center">

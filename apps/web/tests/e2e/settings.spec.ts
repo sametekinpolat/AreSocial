@@ -1,6 +1,6 @@
 import { as, expect, logIn, test, toast, visible } from "./fixtures";
-import { USERS } from "./data";
-import { idOf, query } from "./db";
+import { E2E_PASSWORD, USERS } from "./data";
+import { idOf, query, verificationTokenFor } from "./db";
 
 test.describe("settings", () => {
   test.use(as("outsider"));
@@ -18,6 +18,50 @@ test.describe("settings", () => {
     await expect(field).toHaveValue(name);
     await page.goto(`/u/${USERS.outsider.username}`);
     await expect(page.getByRole("main")).toContainText(name);
+  });
+
+  test("shows a new display name and contact email in the shell without signing in again (#287)", async ({ page }) => {
+    const { email } = USERS.outsider;
+    const userId = await idOf("User", "username", USERS.outsider.username);
+    const stamp = Date.now().toString(36);
+    const name = `Olive ${stamp}`;
+    const personal = `olive.${stamp}@example.org`;
+    const menuEmail = async (address: string) => {
+      await page.getByRole("button", { name: "Account menu" }).click();
+      await expect(page.getByRole("menu").getByText(address, { exact: true })).toBeVisible();
+      await page.keyboard.press("Escape");
+    };
+
+    try {
+      await query(`UPDATE "User" SET "universityEmail" = $2, "universityEmailVerifiedAt" = now() WHERE id = $1`, [userId, email]);
+
+      await page.goto("/settings/profile");
+      await page.getByRole("textbox", { name: "Display name (optional)" }).fill(name);
+      await page.getByRole("button", { name: "Save", exact: true }).click();
+      await expect(toast(page, "Profile saved")).toBeVisible();
+      // Only the phone layout's account drawer shows the display name.
+      const desktop = page.viewportSize()!;
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.getByRole("button", { name: "Your account" }).click();
+      await expect(page.getByRole("link", { name: `${name}, view your profile` })).toBeVisible();
+      await page.keyboard.press("Escape");
+      await page.setViewportSize(desktop);
+
+      // Opening the emailed link is a full page load: the session is still loading when the page mounts.
+      const identifier = `email-change:${userId}:${personal}`;
+      await query(`INSERT INTO "VerificationToken" (identifier, token, expires) VALUES ($1, $1, now() + interval '1 hour')`, [identifier]);
+      await page.goto(`/confirm-email?token=${await verificationTokenFor(identifier)}`);
+      await page.getByRole("button", { name: "Confirm email" }).click();
+      await expect(page.getByText("Email updated")).toBeVisible();
+      await page.getByRole("link", { name: "Back to settings" }).click();
+      await menuEmail(personal);
+
+      await page.getByRole("button", { name: "Use my university email" }).click();
+      await expect(toast(page, `Emails now go to ${email}.`)).toBeVisible();
+      await menuEmail(email);
+    } finally {
+      await query(`UPDATE "User" SET name = $2, email = $3 WHERE id = $1`, [userId, USERS.outsider.name, email]);
+    }
   });
 
   test("saves the theme to the account", async ({ page }) => {
@@ -87,6 +131,11 @@ test.describe("settings", () => {
 
       // Adding a personal address waits for its link.
       await contact.getByLabel("Add a personal email").fill(personal);
+      // Not without the password (#394).
+      await contact.getByLabel("Your password").fill("not-the-password");
+      await contact.getByRole("button", { name: "Send link" }).click();
+      await expect(contact).toContainText("Your password is incorrect.");
+      await contact.getByLabel("Your password").fill(E2E_PASSWORD);
       await contact.getByRole("button", { name: "Send link" }).click();
       await expect(contact).toContainText(`Check ${personal} for a confirmation link.`);
       await contact.getByRole("button", { name: "Cancel change" }).click();
@@ -105,8 +154,9 @@ test.describe("settings", () => {
       await university.getByRole("button", { name: "Change to another university address" }).click();
       const field = university.getByLabel("New university email");
       await field.fill(personal);
+      await university.getByLabel("Your password").fill(E2E_PASSWORD);
       await university.getByRole("button", { name: "Send link" }).click();
-      await expect(university.getByText(/^Use your university email/)).toBeVisible();
+      await expect(university.getByRole("alert")).toContainText("Use your university email");
       const next = `oscar.${stamp}@staff.e2e.test`;
       await field.fill(next);
       await university.getByRole("button", { name: "Send link" }).click();
@@ -131,7 +181,12 @@ test.describe("settings", () => {
     // page (`<div hidden id="S:0">`) next to the shown one, so pick the shown card.
     const card = visible(page.locator("#sign-in-methods"));
     await expect(card.getByText("Email & password")).toBeVisible();
+    // Microsoft has no keys on the e2e server, so it isn't offered (#38).
+    await expect(card.getByRole("button", { name: /Microsoft/ })).toHaveCount(0);
     await card.getByRole("button", { name: "Connect GitHub", exact: true }).click();
+    // It asks for the password first (#392).
+    await card.getByLabel("Your password").fill(E2E_PASSWORD);
+    await card.getByRole("button", { name: "Continue to GitHub" }).click();
     // Wait until the page itself is on GitHub, not only for a request to it:
     // the action's redirect can be fetched before the browser navigates, and
     // a navigation still on its way would cut off the page.goto below.
@@ -161,6 +216,13 @@ test.describe("settings", () => {
     await page.goto("/login?error=OAuthAccountNotLinked");
     await expect(page).toHaveURL(/\/settings\/account\?signInError=OAuthAccountNotLinked#sign-in-methods$/);
     await expect(visible(page.getByText("already connected to a different AreSocial account"))).toBeVisible();
+  });
+
+  test("explains a GitHub sign-in that skipped the password (#392)", async ({ page }) => {
+    // Where the signIn callback sends it.
+    await page.goto("/login?error=ConnectNotConfirmed");
+    await expect(page).toHaveURL(/\/settings\/account\?signInError=ConnectNotConfirmed#sign-in-methods$/);
+    await expect(visible(page.getByText("Nothing was connected. Choose Connect below and confirm with your password."))).toBeVisible();
   });
 
   test("lists this browser and another sign-in, and signs the other one out at once (#266)", async ({ page, browser, baseURL }) => {

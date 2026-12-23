@@ -1,11 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { DataExportResponse } from "@aresocial/shared/api";
+import type { DataExportResponse, ProfilePrivacyResponse } from "@aresocial/shared/api";
+import type { AddressChangeInput } from "@aresocial/shared/client";
+import type { ProfilePrivacyInput } from "@aresocial/shared/validations/profile-privacy";
 import type { SessionKind } from "@aresocial/shared/sessions";
 import { api } from "@/lib/api";
 import { uploader, type PickedFile } from "@/lib/uploads";
 import { useSession } from "@/providers/session";
 import { useThemePreference, type ThemePreference } from "@/theme/theme-provider";
 import { profileKeys } from "./use-profile";
+import { twoFactorKeys } from "./use-two-factor";
 
 /**
  * Settings (#269): the web's Settings → Profile, Preferences, Account and
@@ -18,7 +21,34 @@ export const settingsKeys = {
   staff: ["me", "settings", "staff"] as const,
   devices: ["me", "settings", "devices"] as const,
   email: ["me", "settings", "email"] as const,
+  profilePrivacy: ["me", "settings", "profile-privacy"] as const,
 };
+
+/** Settings → Privacy → Profile visibility (#317). */
+export function useProfilePrivacy() {
+  return useQuery({ queryKey: settingsKeys.profilePrivacy, queryFn: () => api.me.profilePrivacy.get() });
+}
+
+/** Changes one or more switches; shows the change at once and puts it back if saving fails. */
+export function useSetProfilePrivacy() {
+  const queryClient = useQueryClient();
+  const { user } = useSession();
+  return useMutation({
+    mutationFn: (input: ProfilePrivacyInput) => api.me.profilePrivacy.set(input),
+    onMutate: async (input) => {
+      await queryClient.cancelQueries({ queryKey: settingsKeys.profilePrivacy });
+      const previous = queryClient.getQueryData<ProfilePrivacyResponse>(settingsKeys.profilePrivacy);
+      if (previous) queryClient.setQueryData(settingsKeys.profilePrivacy, { ...previous, ...input });
+      return { previous };
+    },
+    onError: (_, __, context) => queryClient.setQueryData(settingsKeys.profilePrivacy, context?.previous),
+    onSuccess: async (data) => {
+      queryClient.setQueryData(settingsKeys.profilePrivacy, data);
+      // Your own profile shows the "Hidden from others" notes.
+      if (user?.username) await queryClient.invalidateQueries({ queryKey: profileKeys.detail(user.username) });
+    },
+  });
+}
 
 export function useMySettings() {
   return useQuery({ queryKey: settingsKeys.all, queryFn: () => api.me.settings.get() });
@@ -76,9 +106,11 @@ export function useEmailActions() {
       queryClient.invalidateQueries({ queryKey: settingsKeys.email }),
       queryClient.invalidateQueries({ queryKey: settingsKeys.all, exact: true }),
     ]);
+  // 2FA may have been turned on elsewhere: then the form has to ask for a code (#394).
+  const onError = () => queryClient.invalidateQueries({ queryKey: twoFactorKeys.status });
   return {
     /** Emails a link to a personal address; it becomes the contact address once opened. */
-    addContact: useMutation({ mutationFn: (email: string) => api.me.email.addContact(email), onSuccess: settled }),
+    addContact: useMutation({ mutationFn: (input: AddressChangeInput) => api.me.email.addContact(input), onSuccess: settled, onError }),
     cancelContact: useMutation({ mutationFn: () => api.me.email.cancelContact(), onSuccess: settled }),
     useUniversity: useMutation({
       mutationFn: () => api.me.email.useUniversity(),
@@ -89,7 +121,7 @@ export function useEmailActions() {
         await reload();
       },
     }),
-    changeUniversity: useMutation({ mutationFn: (email: string) => api.me.universityEmail.change(email), onSuccess: settled }),
+    changeUniversity: useMutation({ mutationFn: (input: AddressChangeInput) => api.me.universityEmail.change(input), onSuccess: settled, onError }),
     cancelUniversity: useMutation({ mutationFn: () => api.me.universityEmail.cancel(), onSuccess: settled }),
   };
 }
@@ -165,5 +197,32 @@ export function useSignOutDevices() {
       onSettled: settled,
     }),
     others: useMutation({ mutationFn: () => api.me.sessions.endOthers(), onSettled: settled }),
+  };
+}
+
+/**
+ * Password (#269). Changing it ends every other session; this phone stays
+ * signed in (the client stores the new access token), so the Devices list
+ * is reloaded. It also cancels pending email and staff links (#395), so
+ * those cards are too.
+ */
+export function usePasswordActions() {
+  const queryClient = useQueryClient();
+  const settled = () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: settingsKeys.all, exact: true }),
+      queryClient.invalidateQueries({ queryKey: settingsKeys.devices }),
+      queryClient.invalidateQueries({ queryKey: settingsKeys.email }),
+      queryClient.invalidateQueries({ queryKey: settingsKeys.staff }),
+    ]);
+  return {
+    change: useMutation({
+      mutationFn: (input: { currentPassword: string; password: string; confirm: string }) => api.me.settings.changePassword(input),
+      onSuccess: settled,
+    }),
+    add: useMutation({
+      mutationFn: (input: { password: string; confirm: string }) => api.me.settings.addPassword(input),
+      onSuccess: settled,
+    }),
   };
 }

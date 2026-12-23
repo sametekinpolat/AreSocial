@@ -4,6 +4,7 @@ import { createComment } from "@/lib/services/comments";
 import { reportComment, reportPost } from "@/lib/services/reports";
 import { createPost } from "@/lib/services/posts";
 import { leaveCommunity } from "@/lib/services/communities";
+import { createEvent, toggleRsvp } from "@/lib/services/events";
 import {
   assignModerator,
   deleteCommunity,
@@ -26,6 +27,7 @@ import {
   ALL_PERMISSIONS,
   expectFail,
   expectOk,
+  hoursFromNow,
   join,
   makeComment,
   makeCommunity,
@@ -167,7 +169,7 @@ describe("restricting users", () => {
     expect(await modLogActions()).toEqual(["BAN_USER", "UNBAN_USER"]);
   });
 
-  it("a mute stops commenting but not posting", async () => {
+  it("a mute stops commenting and posting until it ends (#400)", async () => {
     const w = await world();
     const post = await makePost(w.owner, w.community);
     const until = new Date(Date.now() + 3_600_000).toISOString();
@@ -175,7 +177,7 @@ describe("restricting users", () => {
 
     expect((await prisma.communityRestriction.findFirstOrThrow()).expiresAt?.toISOString()).toBe(until);
     expectFail(await createComment(w.member.id, { postId: post.id, body: "Hi" }), "FORBIDDEN");
-    expectOk(await createPost(w.member.id, { title: "Still here", body: "", communityId: w.community.id }));
+    expectFail(await createPost(w.member.id, { title: "Still here", body: "", communityId: w.community.id }), "FORBIDDEN");
   });
 
   it("refuses self-restriction, unknown users and duplicates", async () => {
@@ -341,6 +343,139 @@ describe("governance (owner-only actions)", () => {
     expectOk(await removeModerator(w.owner.id, w.member.id, w.community.id));
     expectFail(await removeModerator(w.owner.id, w.member.id, w.community.id), "NOT_FOUND");
     expect(await modLogActions()).toEqual(["ASSIGN_MODERATOR", "UPDATE_MODERATOR_PERMISSIONS", "REMOVE_MODERATOR"]);
+  });
+
+  it("removes a moderator who created events, and keeps the events (#398)", async () => {
+    const w = await world();
+    const host = await makeUser();
+    await makeModerator(host, w.community, { canManagePosts: true });
+    const { eventId } = expectOk(
+      await createEvent(host.id, {
+        communityId: w.community.id,
+        communityName: w.community.name,
+        title: "Study night",
+        description: "Bring snacks",
+        startTime: hoursFromNow(24),
+        endTime: hoursFromNow(26),
+      })
+    );
+    expectOk(await toggleRsvp(w.member.id, eventId));
+    await prisma.event.create({
+      data: {
+        communityId: w.community.id,
+        creatorId: host.id,
+        title: "Last week",
+        startTime: new Date(hoursFromNow(-26)),
+        endTime: new Date(hoursFromNow(-24)),
+      },
+    });
+    const state = async () => ({
+      events: await prisma.event.findMany({ include: { participants: true, post: true }, orderBy: { id: "asc" } }),
+    });
+    const before = await state();
+
+    expectOk(await removeModerator(w.owner.id, host.id, w.community.id));
+
+    expect(await prisma.communityModerator.count({ where: { userId: host.id } })).toBe(0);
+    expect(await state()).toEqual(before);
+    expect(await modLogActions()).toEqual(["REMOVE_MODERATOR"]);
+  });
+
+  describe("saves only the three permissions", () => {
+    /** Two communities of the owner's, and everything a team change could touch. */
+    async function team() {
+      const w = await world();
+      const other = await makeCommunity(w.owner, "other");
+      const snapshot = async () => ({
+        moderators: await prisma.communityModerator.findMany({ orderBy: [{ communityId: "asc" }, { userId: "asc" }] }),
+        users: await prisma.user.findMany({ select: { id: true, name: true }, orderBy: { id: "asc" } }),
+        communities: await prisma.community.findMany({
+          select: { id: true, name: true, description: true },
+          orderBy: { id: "asc" },
+        }),
+        logs: await prisma.modLog.count(),
+      });
+      return { ...w, other, snapshot };
+    }
+
+    const cases = [
+      {
+        name: "assignModerator, new moderator",
+        pick: (w: Awaited<ReturnType<typeof world>>) => w.member,
+        run: (ownerId: string, target: { id: string; username: string | null }, communityId: string, input: unknown) =>
+          assignModerator(ownerId, target.username!, communityId, input),
+      },
+      {
+        name: "assignModerator, existing moderator",
+        pick: (w: Awaited<ReturnType<typeof world>>) => w.restrictMod,
+        run: (ownerId: string, target: { id: string; username: string | null }, communityId: string, input: unknown) =>
+          assignModerator(ownerId, target.username!, communityId, input),
+      },
+      {
+        name: "updateModeratorPermissions",
+        pick: (w: Awaited<ReturnType<typeof world>>) => w.restrictMod,
+        run: (ownerId: string, target: { id: string; username: string | null }, communityId: string, input: unknown) =>
+          updateModeratorPermissions(ownerId, target.id, communityId, input),
+      },
+    ];
+
+    const extras = [
+      { field: "communityId", extra: (w: Awaited<ReturnType<typeof team>>) => ({ communityId: w.other.id }) },
+      { field: "userId", extra: (w: Awaited<ReturnType<typeof team>>) => ({ userId: w.outsider.id }) },
+      { field: "user", extra: () => ({ user: { update: { name: "Changed" } } }) },
+      { field: "community", extra: () => ({ community: { update: { description: "Changed" } } }) },
+    ];
+
+    const combinations = cases.flatMap((c) => extras.map((e) => ({ ...c, ...e })));
+    it.each(combinations)("$name: $field is not saved", async ({ pick, run, extra }) => {
+      const w = await team();
+      const target = pick(w);
+      const isTarget = (m: { userId: string; communityId: string }) =>
+        m.userId === target.id && m.communityId === w.community.id;
+
+      const before = await w.snapshot();
+      const result = expectOk(await run(w.owner.id, target, w.community.id, { ...perms, ...extra(w) }));
+      const after = await w.snapshot();
+
+      expect(after.moderators.find(isTarget)).toMatchObject(perms);
+      expect(after.moderators.filter((m) => !isTarget(m))).toEqual(before.moderators.filter((m) => !isTarget(m)));
+      expect(after.users).toEqual(before.users);
+      expect(after.communities).toEqual(before.communities);
+      if ("moderator" in result) {
+        expect(result.moderator).toEqual({
+          userId: target.id,
+          user: { id: target.id, username: target.username },
+          ...perms,
+        });
+      }
+
+      const logs = await prisma.modLog.findMany();
+      expect(logs).toHaveLength(1);
+      expect(logs[0]).toMatchObject({ communityId: w.community.id, targetUserId: target.id });
+      expect(logs[0].details).toEqual({ permissions: perms });
+    });
+
+    it.each(cases)("$name: missing or non-boolean values are refused", async ({ pick, run }) => {
+      const w = await team();
+      const before = await w.snapshot();
+      const missing = { canManagePosts: true, canRestrictUsers: false };
+
+      for (const input of [
+        undefined,
+        null,
+        "all",
+        [],
+        {},
+        missing,
+        { ...perms, canManagePosts: "true" },
+        { ...perms, canRestrictUsers: 1 },
+        { ...perms, canManageSettings: null },
+        { ...perms, canManagePosts: { set: true } },
+      ]) {
+        expectFail(await run(w.owner.id, pick(w), w.community.id, input), "INVALID");
+      }
+      expect(await w.snapshot()).toEqual(before);
+    });
   });
 
   it("never removes the owner from the roster", async () => {

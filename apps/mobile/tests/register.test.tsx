@@ -66,6 +66,29 @@ describe("register screen (#274)", () => {
     expect(screen.getByRole("button", { name: "Create account" })).toBeEnabled();
   });
 
+  it("requires the policy agreements and sends the three choices (#308)", async () => {
+    jest.mocked(api.auth.register).mockResolvedValue({ email: "ada@arel.edu.tr", emailSent: true, signupProof: null } as never);
+    await open();
+    await fireEvent.changeText(screen.getByLabelText("Username"), "ada");
+    await fireEvent.changeText(screen.getByLabelText("Email"), "ada@arel.edu.tr");
+    await fireEvent.changeText(screen.getByLabelText("Password"), STRONG);
+    await fireEvent.changeText(screen.getByLabelText("Confirm password"), STRONG);
+
+    await fireEvent.press(screen.getByRole("button", { name: "Create account" }));
+    expect(await screen.findByText("You need to agree to the Terms of Service to create an account.")).toBeOnTheScreen();
+    expect(api.auth.register).not.toHaveBeenCalled();
+
+    await fireEvent.press(screen.getByRole("checkbox", { name: "I agree to the Terms of Service" }));
+    await fireEvent.press(screen.getByRole("checkbox", { name: "I have read the Privacy Policy" }));
+    expect(screen.getByRole("checkbox", { name: "Email me about AreSocial updates" })).not.toBeChecked();
+    await fireEvent.press(screen.getByRole("button", { name: "Create account" }));
+    await waitFor(() =>
+      expect(api.auth.register).toHaveBeenCalledWith(
+        expect.objectContaining({ acceptTerms: true, acknowledgePrivacy: true, platformUpdateEmails: false })
+      )
+    );
+  });
+
   it("offers a fix for a near-miss domain", async () => {
     await open();
     await fireEvent.changeText(screen.getByLabelText("Email"), "ada@istanbularel.edu.com");

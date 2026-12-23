@@ -24,7 +24,7 @@ export function PostOptions({
   post,
   onDeleted,
 }: {
-  post: Pick<PostCardData, "id" | "authorId" | "authorHandle" | "authorUsername" | "communityName" | "isPinned">;
+  post: Pick<PostCardData, "id" | "authorId" | "authorHandle" | "authorUsername" | "communityName" | "isPinned"> & Partial<Pick<PostCardData, "media">>;
   /** Runs once the post is gone, or hidden by blocking its author. */
   onDeleted?: () => void;
 }) {
@@ -40,6 +40,10 @@ export function PostOptions({
     id: post.id,
     author: { id: post.authorId, username: post.authorUsername },
     isPinned: post.isPinned,
+    linkPreview:
+      post.media?.kind === "link"
+        ? { hiddenByModerator: !!post.media.previewHiddenByModerator, hasImage: !!post.media.preview?.imageUrl }
+        : null,
     menuOpen: open,
     closeMenu: () => setOpen(false),
     onRemoved: onDeleted,

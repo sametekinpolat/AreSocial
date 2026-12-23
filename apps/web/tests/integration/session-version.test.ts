@@ -32,6 +32,17 @@ describe("checkSessionToken", () => {
     expect(await later(token)).toMatchObject({ id: user.id, sessionVersion: 3 });
   });
 
+  it("carries the profile photo from sign-in, and picks up a new one on recheck", async () => {
+    const user = await makeUser();
+    await prisma.user.update({ where: { id: user.id }, data: { image: "https://media.test/one.webp" } });
+    const token = await signedInToken(user.id);
+    expect(token.picture).toBe("https://media.test/one.webp");
+
+    // Changed in the app or another browser: no update() in this one.
+    await prisma.user.update({ where: { id: user.id }, data: { image: "https://media.test/two.webp" } });
+    expect((await later(token))!.picture).toBe("https://media.test/two.webp");
+  });
+
   it("refuses tokens issued before web sessions existed (#266), whatever their version", async () => {
     const user = await makePasswordUser();
     expect(await later({ id: user.id })).toBeNull();
@@ -101,7 +112,7 @@ describe("checkSessionToken", () => {
 describe("changePassword signs other sessions out", () => {
   // The settings action passes this browser's session id, so its row stays (#266).
   const change = (userId: string, keepSid: string | null = null) =>
-    changePassword(userId, { currentPassword: CURRENT, password: STRONG, confirm: STRONG }, keepSid);
+    changePassword(userId, { currentPassword: CURRENT, password: STRONG, confirm: STRONG }, { webSessionId: keepSid });
 
   it("drops tokens issued before the change, but not the one that made it", async () => {
     const user = await makePasswordUser();

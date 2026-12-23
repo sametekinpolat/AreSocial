@@ -14,7 +14,8 @@ import { Input } from "@/components/ui/input";
 import { RelativeTime } from "@/components/ui/relative-time";
 import { SectionCard } from "@/components/ui/section-card";
 import { toast } from "@/components/ui/toast";
-import { GithubIcon } from "@/components/auth/oauth-buttons";
+import { ProviderIcon } from "@/components/auth/provider-icons";
+import { OAUTH_PROVIDER_INFO, isOAuthProvider } from "@/lib/auth-providers";
 import { PasswordInput, PasswordStrengthMeter } from "@/components/auth/password-input";
 import { useConfirm } from "@/hooks/use-confirm";
 import { usePasswordStrength } from "@/hooks/use-password-strength";
@@ -29,9 +30,15 @@ import {
   endSessionAction,
 } from "@/actions/settings";
 import { addPasswordAction, connectProviderAction, disconnectProviderAction } from "@/actions/sign-in-methods";
+import { IdentityProofFields, useIdentityProof } from "@/components/settings/identity-proof";
+import { TrustedDevices } from "@/components/settings/trusted-devices";
+import { TwoFactorCard } from "@/components/settings/two-factor-card";
 import type { AccountSettings as AccountSettingsData } from "@/lib/services/settings";
+import type { TrustedDeviceItem, TwoFactorStatus } from "@aresocial/shared/api";
 import { AUTH_LIMITS } from "@aresocial/shared/validations/auth";
 import { universityEmailMessage } from "@aresocial/shared/university";
+import { SET_PASSWORD_BEFORE_CONNECT, SET_PASSWORD_FIRST } from "@aresocial/shared/two-factor";
+import type { TwoFactorMethodName } from "@aresocial/shared/validations/two-factor";
 import { sessionOrigin, type DeviceSession } from "@aresocial/shared/sessions";
 
 type Props = Pick<
@@ -52,11 +59,11 @@ type Props = Pick<
   | "devices"
 >;
 
-const PROVIDERS: Record<string, { label: string; icon: React.ReactNode }> = {
-  github: { label: "GitHub", icon: <GithubIcon /> },
-};
-const providerInfo = (id: string) =>
-  PROVIDERS[id] ?? { label: id.charAt(0).toUpperCase() + id.slice(1), icon: <Link2 /> };
+/** Label and icon from the shared provider list (#38); a provider since removed from it still shows. */
+const providerInfo = (id: string): { label: string; icon: React.ReactNode } =>
+  isOAuthProvider(id)
+    ? { label: OAUTH_PROVIDER_INFO[id].label, icon: <ProviderIcon provider={id} /> }
+    : { label: id.charAt(0).toUpperCase() + id.slice(1), icon: <Link2 /> };
 
 /** From the URL after a Connect round trip (#147): `?connected=1` or `?signInError=<Auth.js code>`. */
 export type ConnectOutcome = { connected?: boolean; signInError?: string | null };
@@ -65,12 +72,18 @@ export function AccountSettings({
   settings,
   connect = {},
   universityDomains,
+  twoFactor,
+  trustedDevices,
 }: {
   settings: Props;
   connect?: ConnectOutcome;
   /** The allowed university domains (#274), from the server's config. */
   universityDomains: string[];
+  twoFactor: TwoFactorStatus;
+  /** Devices that skip the two-factor code (#349). */
+  trustedDevices: TrustedDeviceItem[];
 }) {
+  const twoFactorMethods = twoFactor.methods.map((m) => m.method);
   const universityProven = settings.universityEmail !== null && settings.universityEmailVerifiedAt !== null;
   return (
     <>
@@ -82,22 +95,123 @@ export function AccountSettings({
         canUseUniversity={universityProven && !settings.contactIsUniversity}
         contactIsUniversity={settings.contactIsUniversity}
         onlyUniversityEmail={settings.onlyUniversityEmail}
+        hasPassword={settings.hasPassword}
+        twoFactorMethods={twoFactorMethods}
       />
       <UniversityEmailCard
         email={settings.universityEmail}
         verified={settings.universityEmailVerifiedAt !== null}
         pending={settings.pendingUniversityEmail}
         domains={universityDomains}
+        hasPassword={settings.hasPassword}
+        twoFactorMethods={twoFactorMethods}
       />
       <PasswordCard settings={settings} />
+      <TwoFactorCard status={twoFactor} hasPassword={settings.hasPassword} />
       <LinkedAccountsCard
         hasPassword={settings.hasPassword}
+        twoFactorMethods={twoFactorMethods}
         providers={settings.linkedProviders}
         available={settings.availableProviders}
         outcome={connect}
       />
-      <DevicesCard devices={settings.devices} />
+      <DevicesCard devices={settings.devices} trusted={trustedDevices} />
     </>
+  );
+}
+
+/* ── Changing an address (#394) ──────────────────────────────────────────── */
+
+/**
+ * The new address and "Send link", shared by both email cards. Once an
+ * address is typed it asks for the password, and a code when 2FA is on.
+ */
+function AddressForm({
+  id,
+  label,
+  hint,
+  placeholder,
+  hasPassword,
+  twoFactorMethods,
+  disabled,
+  send,
+  onSent,
+  onCancel,
+}: {
+  id: string;
+  label: string;
+  hint: string;
+  placeholder: string;
+  hasPassword: boolean;
+  twoFactorMethods: TwoFactorMethodName[];
+  disabled?: boolean;
+  send: typeof requestEmailChangeAction;
+  onSent?: () => void;
+  onCancel?: () => void;
+}) {
+  const router = useRouter();
+  const [isPending, startTransition] = useTransition();
+  const [error, setError] = useState<string | null>(null);
+  const [value, setValue] = useState("");
+  const proof = useIdentityProof(twoFactorMethods);
+  const busy = disabled || isPending;
+
+  if (!hasPassword) return <InlineAlert tone="info">{SET_PASSWORD_FIRST}</InlineAlert>;
+
+  function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!value.trim() || !proof.ready || busy) return;
+    setError(null);
+    startTransition(async () => {
+      const result = await send({
+        email: value,
+        password: proof.password,
+        ...(twoFactorMethods.length > 0 ? { code: proof.code } : {}),
+      });
+      if (result.error) {
+        setError(result.error);
+      } else {
+        setValue("");
+        proof.reset();
+        onSent?.();
+        toast.fromResult(result);
+      }
+      // After an error too: 2FA may have been turned on since the page loaded.
+      router.refresh();
+    });
+  }
+
+  return (
+    <form onSubmit={handleSubmit} className="space-y-3">
+      {error && <InlineAlert tone="danger">{error}</InlineAlert>}
+      <Field id={id} label={label} hint={hint}>
+        <Input
+          id={id}
+          name="email"
+          type="email"
+          autoComplete="email"
+          autoCapitalize="none"
+          spellCheck={false}
+          placeholder={placeholder}
+          required
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+          disabled={busy}
+        />
+      </Field>
+      {value.trim() && <IdentityProofFields id={id} proof={proof} disabled={busy} onChange={() => setError(null)} />}
+      <div className="flex justify-end gap-2">
+        {onCancel && (
+          <Button type="button" variant="ghost" size="sm" onClick={onCancel} disabled={busy}>
+            Cancel
+          </Button>
+        )}
+        <Button type="submit" size="sm" disabled={!value.trim() || !proof.ready || busy}>
+          {isPending ? <Loader2 className="animate-spin" /> : <MailCheck />}
+          Send link
+        </Button>
+      </div>
+    </form>
   );
 }
 
@@ -113,31 +227,19 @@ function UniversityEmailCard({
   verified,
   pending,
   domains,
+  hasPassword,
+  twoFactorMethods,
 }: {
   email: string | null;
   verified: boolean;
   pending: string | null;
   domains: string[];
+  hasPassword: boolean;
+  twoFactorMethods: TwoFactorMethodName[];
 }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
-  const [error, setError] = useState<string | null>(null);
-  const [value, setValue] = useState("");
   const [changing, setChanging] = useState(!email);
-
-  function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    const formData = new FormData(e.currentTarget);
-    startTransition(async () => {
-      const result = await requestMembershipChangeAction(formData);
-      setError(result.error ?? null);
-      if (result.error) return;
-      setValue("");
-      setChanging(false);
-      toast.fromResult(result);
-      router.refresh();
-    });
-  }
 
   function cancel() {
     startTransition(async () => {
@@ -161,7 +263,7 @@ function UniversityEmailCard({
       {pending && (
         <div className="mb-4 flex flex-wrap items-center gap-2">
           <InlineAlert tone="info" className="flex-1">
-            Check <strong>{pending}</strong> for a confirmation link. Your current university email stays until you open it.
+            Check <strong>{pending}</strong> for a confirmation link. Your current university email stays until you confirm it there.
           </InlineAlert>
           <Button type="button" variant="ghost" size="sm" onClick={cancel} disabled={isPending}>
             Cancel change
@@ -170,41 +272,18 @@ function UniversityEmailCard({
       )}
 
       {changing ? (
-        <form onSubmit={handleSubmit} className="space-y-3">
-          <Field
-            id="new-university-email"
-            label={email ? "New university email" : "Your university email"}
-            error={error ?? undefined}
-            hint={`${universityEmailMessage(domains)} We'll send a link to it.`}
-          >
-            <Input
-              id="new-university-email"
-              name="email"
-              type="email"
-              autoComplete="email"
-              autoCapitalize="none"
-              spellCheck={false}
-              placeholder={`you@${domains[0] ?? "university.edu"}`}
-              required
-              value={value}
-              onChange={(e) => setValue(e.target.value)}
-              disabled={isPending}
-              aria-invalid={error ? true : undefined}
-              aria-describedby={error ? "new-university-email-error" : undefined}
-            />
-          </Field>
-          <div className="flex justify-end gap-2">
-            {email && (
-              <Button type="button" variant="ghost" size="sm" onClick={() => setChanging(false)} disabled={isPending}>
-                Cancel
-              </Button>
-            )}
-            <Button type="submit" size="sm" disabled={!value.trim() || isPending}>
-              {isPending ? <Loader2 className="animate-spin" /> : <MailCheck />}
-              Send link
-            </Button>
-          </div>
-        </form>
+        <AddressForm
+          id="new-university-email"
+          label={email ? "New university email" : "Your university email"}
+          hint={`${universityEmailMessage(domains)} We'll send a link to it.`}
+          placeholder={`you@${domains[0] ?? "university.edu"}`}
+          hasPassword={hasPassword}
+          twoFactorMethods={twoFactorMethods}
+          disabled={isPending}
+          send={requestMembershipChangeAction}
+          onSent={() => setChanging(false)}
+          onCancel={email ? () => setChanging(false) : undefined}
+        />
       ) : (
         <div className="flex justify-end">
           <Button type="button" variant="outline" size="sm" onClick={() => setChanging(true)}>
@@ -231,6 +310,8 @@ function ContactEmailCard({
   canUseUniversity,
   contactIsUniversity,
   onlyUniversityEmail,
+  hasPassword,
+  twoFactorMethods,
 }: {
   email: string | null;
   verified: boolean;
@@ -240,25 +321,12 @@ function ContactEmailCard({
   canUseUniversity: boolean;
   contactIsUniversity: boolean;
   onlyUniversityEmail: boolean;
+  hasPassword: boolean;
+  twoFactorMethods: TwoFactorMethodName[];
 }) {
   const router = useRouter();
   const { update } = useSession();
   const [isPending, startTransition] = useTransition();
-  const [error, setError] = useState<string | null>(null);
-  const [value, setValue] = useState("");
-
-  function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    const formData = new FormData(e.currentTarget);
-    startTransition(async () => {
-      const result = await requestEmailChangeAction(formData);
-      setError(result.error ?? null);
-      if (result.error) return;
-      setValue("");
-      toast.fromResult(result);
-      router.refresh();
-    });
-  }
 
   function cancel() {
     startTransition(async () => {
@@ -274,7 +342,7 @@ function ContactEmailCard({
       toast.fromResult(result);
       if (result.error) return;
       // The top bar and menus read the address from the session.
-      await update();
+      await update({});
       router.refresh();
     });
   }
@@ -314,7 +382,7 @@ function ContactEmailCard({
       {pending && (
         <div className="mb-4 flex flex-wrap items-center gap-2">
           <InlineAlert tone="info" className="flex-1">
-            Check <strong>{pending}</strong> for a confirmation link. Your current email keeps working until you open it.
+            Check <strong>{pending}</strong> for a confirmation link. Your current email keeps working until you confirm it there.
           </InlineAlert>
           <Button type="button" variant="ghost" size="sm" onClick={cancel} disabled={isPending}>
             Cancel change
@@ -322,34 +390,16 @@ function ContactEmailCard({
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="space-y-3">
-        <Field
-          id="new-email"
-          label={pending ? "Use a different personal email" : contactIsUniversity ? "Add a personal email" : "New personal email"}
-          error={error ?? undefined}
-          hint="Any address you read. We'll send it a link. Nothing changes until you open it."
-        >
-          <Input
-            id="new-email"
-            name="email"
-            type="email"
-            autoComplete="email"
-            placeholder="you@example.com"
-            required
-            value={value}
-            onChange={(e) => setValue(e.target.value)}
-            disabled={isPending}
-            aria-invalid={error ? true : undefined}
-            aria-describedby={error ? "new-email-error" : undefined}
-          />
-        </Field>
-        <div className="flex justify-end">
-          <Button type="submit" size="sm" disabled={!value.trim() || isPending}>
-            {isPending ? <Loader2 className="animate-spin" /> : <MailCheck />}
-            Send link
-          </Button>
-        </div>
-      </form>
+      <AddressForm
+        id="new-email"
+        label={pending ? "Use a different personal email" : contactIsUniversity ? "Add a personal email" : "New personal email"}
+        hint="Any address you read. We'll send it a link. Nothing changes until you confirm it there."
+        placeholder="you@example.com"
+        hasPassword={hasPassword}
+        twoFactorMethods={twoFactorMethods}
+        disabled={isPending}
+        send={requestEmailChangeAction}
+      />
     </SectionCard>
   );
 }
@@ -453,20 +503,25 @@ const CONNECT_ERRORS: Record<string, string> = {
   OAuthAccountNotLinked:
     "That account is already connected to a different AreSocial account. Sign in with it to use that account, or disconnect it there first.",
   AccessDenied: "The sign-in was cancelled or refused, so nothing was connected.",
+  // CONNECT_NOT_CONFIRMED (#392): the sign-in didn't start here, or took too long.
+  ConnectNotConfirmed: "Nothing was connected. Choose Connect below and confirm with your password.",
 };
 
 /**
  * Ways to sign in (#147). Connected providers can be disconnected, as long
  * as one way to sign in is left; providers this deployment offers can be
- * connected. Every change sends a security email.
+ * connected, after the password and a code when 2FA is on (#392). Every
+ * change sends a security email.
  */
 function LinkedAccountsCard({
   hasPassword,
+  twoFactorMethods,
   providers,
   available,
   outcome,
 }: {
   hasPassword: boolean;
+  twoFactorMethods: TwoFactorMethodName[];
   providers: string[];
   available: string[];
   outcome: ConnectOutcome;
@@ -475,6 +530,8 @@ function LinkedAccountsCard({
   const [isPending, startTransition] = useTransition();
   const [busy, setBusy] = useState<string | null>(null);
   const { isArmed, confirm } = useConfirm();
+  /** The provider whose Connect was pressed: its row asks for the password. */
+  const [connecting, setConnecting] = useState<string | null>(null);
 
   const signInError = outcome.signInError ?? null;
   const connectError = signInError ? (CONNECT_ERRORS[signInError] ?? "Connecting that account didn't work. Please try again.") : null;
@@ -482,16 +539,6 @@ function LinkedAccountsCard({
 
   const methods = (hasPassword ? 1 : 0) + providers.length;
   const notConnected = available.filter((p) => !providers.includes(p));
-
-  function connect(provider: string) {
-    setBusy(provider);
-    startTransition(async () => {
-      // Redirects to the provider when it works.
-      const result = await connectProviderAction(provider);
-      if (result?.error) toast.fromResult(result);
-      setBusy(null);
-    });
-  }
 
   function disconnect(provider: string) {
     if (!confirm(provider)) return;
@@ -555,15 +602,90 @@ function LinkedAccountsCard({
           const { label, icon } = providerInfo(id);
           return (
             <MethodRow key={id} icon={icon} label={label}>
-              <Button variant="outline" size="sm" onClick={() => connect(id)} disabled={isPending} aria-label={`Connect ${label}`}>
-                {busy === id && <Loader2 className="animate-spin" />}
-                Connect
-              </Button>
+              {connecting === id ? (
+                <ConnectForm
+                  provider={id}
+                  label={label}
+                  hasPassword={hasPassword}
+                  twoFactorMethods={twoFactorMethods}
+                  onCancel={() => setConnecting(null)}
+                />
+              ) : (
+                <Button variant="outline" size="sm" onClick={() => setConnecting(id)} disabled={isPending} aria-label={`Connect ${label}`}>
+                  Connect
+                </Button>
+              )}
             </MethodRow>
           );
         })}
       </ul>
     </SectionCard>
+  );
+}
+
+/** The password, and a code when 2FA is on, before going to the provider (#392). */
+function ConnectForm({
+  provider,
+  label,
+  hasPassword,
+  twoFactorMethods,
+  onCancel,
+}: {
+  provider: string;
+  label: string;
+  hasPassword: boolean;
+  twoFactorMethods: TwoFactorMethodName[];
+  onCancel: () => void;
+}) {
+  const router = useRouter();
+  const [isPending, startTransition] = useTransition();
+  const [error, setError] = useState<string | null>(null);
+  const proof = useIdentityProof(twoFactorMethods);
+
+  function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!proof.ready || isPending) return;
+    setError(null);
+    startTransition(async () => {
+      // Redirects to the provider when it works.
+      const result = await connectProviderAction(provider, {
+        password: proof.password,
+        ...(twoFactorMethods.length > 0 ? { code: proof.code } : {}),
+      });
+      if (!result?.error) return;
+      setError(result.error);
+      // 2FA may have been turned on since the page loaded.
+      router.refresh();
+    });
+  }
+
+  const cancel = (
+    <Button type="button" variant="ghost" size="sm" onClick={onCancel} disabled={isPending}>
+      Cancel
+    </Button>
+  );
+
+  if (!hasPassword) {
+    return (
+      <div className="basis-full space-y-3">
+        <InlineAlert tone="info">{SET_PASSWORD_BEFORE_CONNECT}</InlineAlert>
+        <div className="flex justify-end">{cancel}</div>
+      </div>
+    );
+  }
+
+  return (
+    <form onSubmit={handleSubmit} className="basis-full space-y-3">
+      {error && <InlineAlert tone="danger">{error}</InlineAlert>}
+      <IdentityProofFields id={`connect-${provider}`} proof={proof} disabled={isPending} onChange={() => setError(null)} />
+      <div className="flex justify-end gap-2">
+        {cancel}
+        <Button type="submit" size="sm" disabled={!proof.ready || isPending}>
+          {isPending && <Loader2 className="animate-spin" />}
+          Continue to {label}
+        </Button>
+      </div>
+    </form>
   );
 }
 
@@ -666,7 +788,7 @@ function AddPasswordCard({ settings }: { settings: Props }) {
  * signed out, so this is where an unknown one gets ended; the new sign-in
  * email links here.
  */
-function DevicesCard({ devices }: { devices: DeviceSession[] }) {
+function DevicesCard({ devices, trusted }: { devices: DeviceSession[]; trusted: TrustedDeviceItem[] }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [busy, setBusy] = useState<string | null>(null);
@@ -747,6 +869,7 @@ function DevicesCard({ devices }: { devices: DeviceSession[] }) {
           })}
         </ul>
       )}
+      <TrustedDevices devices={trusted} />
     </SectionCard>
   );
 }

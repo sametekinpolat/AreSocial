@@ -37,3 +37,27 @@ export function sessionPlace(session: Pick<DeviceSession, "city" | "country">): 
 export function sessionOrigin(session: Pick<DeviceSession, "city" | "country" | "network" | "ip">): string {
   return [sessionPlace(session), session.network, session.ip].filter(Boolean).join(" · ");
 }
+
+/* ── Signed out by the server (#303) ─────────────────────────────────────── */
+
+/**
+ * Why the server ended a session, as far as the client is told: enough to
+ * say what happened, nothing about where or by whom.
+ */
+export type SignedOutReason = "password_changed" | "two_factor_changed" | "signed_out_elsewhere";
+
+export const SIGNED_OUT_REASONS: readonly SignedOutReason[] = ["password_changed", "two_factor_changed", "signed_out_elsewhere"];
+
+/** The one message for a session the server ended, on the web and in the app. */
+export function signedOutMessage(reason?: SignedOutReason | null): string {
+  switch (reason) {
+    case "password_changed":
+      return "You've been signed out because your password was changed. Log in again to continue.";
+    case "two_factor_changed":
+      return "You've been signed out because two-factor authentication was turned on or off for your account. Log in again to continue.";
+    case "signed_out_elsewhere":
+      return "This device was signed out from another device. Log in again to continue.";
+    default:
+      return "You've been signed out. Log in again to continue.";
+  }
+}

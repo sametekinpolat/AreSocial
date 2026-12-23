@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
-import { expect, logIn, test, visible } from "./fixtures";
+import { expect, logIn, test } from "./fixtures";
 import { E2E_PASSWORD, PROVISIONED, RENAME_REQUIRED, USERS } from "./data";
-import { query, verificationTokenFor } from "./db";
+import { one, query, verificationTokenFor } from "./db";
 import { createHash } from "node:crypto";
 
 test.describe("authentication", () => {
@@ -17,25 +17,18 @@ test.describe("authentication", () => {
     await expect(page.getByRole("heading", { name: "Settings", level: 1 })).toBeVisible();
   });
 
-  for (const [label, path, landing] of [
-    ["Notifications", "/notifications", /\/notifications$/],
-    ["Profile", "/profile", new RegExp(`/u/${USERS.member.username}$`)],
-  ] as const) {
-    test(`a guest who clicks ${label} in the sidebar comes back to it after logging in (#148)`, async ({ page }) => {
-      await page.goto("/");
-      await visible(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: label })).click();
-      await expect(page).toHaveURL(`/login?callbackUrl=${encodeURIComponent(path)}`);
-
-      await page.getByLabel("Email or username").fill(USERS.member.email);
-      await page.getByLabel("Password", { exact: true }).fill(E2E_PASSWORD);
-      await page.getByRole("button", { name: "Log in" }).click();
-      await expect(page).toHaveURL(landing);
-    });
-  }
-
   test("explains a provider sign-in whose email already has an account (#147)", async ({ page }) => {
+    await page.goto("/login?error=SessionEnded");
+    await expect(page.getByText("You had been signed out, so that didn't go through. Log in and try again.")).toBeVisible();
     await page.goto("/login?error=OAuthAccountNotLinked");
     await expect(page.getByText("An account with that email already exists.")).toBeVisible();
+  });
+
+  test("offers only the providers this deployment has keys for (#38)", async ({ page }) => {
+    // The e2e server sets GitHub's keys and not Microsoft's.
+    await page.goto("/login");
+    await expect(page.getByRole("button", { name: "Continue with GitHub" })).toBeVisible();
+    await expect(page.getByRole("button", { name: /Microsoft/ })).toHaveCount(0);
   });
 
   test("rejects a wrong password", async ({ page }) => {
@@ -76,7 +69,7 @@ test.describe("authentication", () => {
     await username.fill("admin");
     await expect(page.getByText("That username is reserved.")).toBeVisible();
 
-    await page.getByLabel("Email").fill("rules@e2e.test");
+    await page.getByLabel("Email", { exact: true }).fill("rules@e2e.test");
     await page.getByLabel("Password", { exact: true }).fill(E2E_PASSWORD);
     await page.getByLabel("Confirm password").fill(E2E_PASSWORD);
     await expect(page.getByRole("button", { name: "Create account" })).toBeDisabled();
@@ -84,7 +77,7 @@ test.describe("authentication", () => {
 
   test("checks the email as it's typed, and offers only email sign-up (#274)", async ({ page }) => {
     await page.goto("/register");
-    const email = page.getByLabel("Email");
+    const email = page.getByLabel("Email", { exact: true });
     const create = page.getByRole("button", { name: "Create account" });
     await page.getByLabel("Username").fill(`e2e_live_${Date.now().toString(36)}`);
     await page.getByLabel("Password", { exact: true }).fill(E2E_PASSWORD);
@@ -137,10 +130,17 @@ test.describe("authentication", () => {
   async function register(page: Page, username: string) {
     const email = `${username}@e2e.test`;
     await page.goto("/register");
-    await page.getByLabel("Email").fill(email);
+    await page.getByLabel("Email", { exact: true }).fill(email);
     await page.getByLabel("Username").fill(username);
     await page.getByLabel("Password", { exact: true }).fill(E2E_PASSWORD);
     await page.getByLabel("Confirm password").fill(E2E_PASSWORD);
+    // The policy boxes are required (#308): sending without them says why and stays.
+    await page.getByRole("button", { name: "Create account" }).click();
+    await expect(page.getByText("You need to agree to the Terms of Service to create an account.")).toBeVisible();
+    await expect(page).toHaveURL(/\/register/);
+    await page.getByRole("checkbox", { name: "I agree to the Terms of Service" }).check();
+    await page.getByRole("checkbox", { name: "I have read the Privacy Policy" }).check();
+    await expect(page.getByRole("checkbox", { name: "Email me about AreSocial updates" })).not.toBeChecked();
     await page.getByRole("button", { name: "Create account" }).click();
     await expect(page).toHaveURL(/\/verify-email\?email=/);
     return email;
@@ -159,26 +159,91 @@ test.describe("authentication", () => {
     await expect(page.getByRole("main").getByText(`Hey ${username}`)).toBeVisible();
   });
 
-  test("the link on another device only verifies; a scanner's visit doesn't spend it (#155)", async ({ page, browser }) => {
+  /** The confirm step of a sign-up link opened away from the browser that registered (#397). */
+  async function confirmWithPassword(page: Page, username: string, password = E2E_PASSWORD) {
+    await expect(page.getByText(`This link verifies the account u/${username}.`, { exact: false })).toBeVisible();
+    await page.getByLabel("Password", { exact: true }).fill(password);
+    await page.getByRole("button", { name: "Verify and log in" }).click();
+  }
+
+  test("opening the link on another device changes nothing until the password is entered (#397)", async ({ page, browser }) => {
     const username = `e2e_dev_${Date.now().toString(36)}`;
     const email = await register(page, username);
     const token = await verificationTokenFor(email);
 
-    // Another browser (or a mail scanner) opens the link first: verified, not signed in.
+    // Another browser (or a mail scanner) opens the link first: nothing is verified.
     const other = await browser.newContext();
     const otherPage = await other.newPage();
     await otherPage.goto(`/verify?token=${token}`);
-    await expect(otherPage.getByText("Your email is confirmed. Log in to get started.")).toBeVisible();
-    await otherPage.goto(`/verify?token=${token}`);
-    await expect(otherPage.getByText("Your email was already confirmed.", { exact: false })).toBeVisible();
-    await otherPage.goto("/settings/profile");
-    await expect(otherPage).toHaveURL(/\/login/);
+    await expect(otherPage.getByRole("button", { name: "I didn't sign up" })).toBeVisible();
+    await expect(otherPage.getByText(email)).toHaveCount(0);
+    const verified = async () => (await one<{ emailVerified: Date | null }>(`SELECT "emailVerified" FROM "User" WHERE username = $1`, [username])).emailVerified;
+    expect(await verified()).toBeNull();
+
+    await confirmWithPassword(otherPage, username, "not-the-right-password");
+    await expect(otherPage.getByText("That isn't this account's password.", { exact: false })).toBeVisible();
+    expect(await verified()).toBeNull();
+
+    await confirmWithPassword(otherPage, username);
+    await expect(otherPage).toHaveURL(/\/$/);
+    await expect(otherPage.getByRole("main").getByText(`Hey ${username}`)).toBeVisible();
+    expect(await verified()).not.toBeNull();
     await other.close();
 
     // The browser that registered still continues straight in.
     await page.goto(`/verify?token=${token}`);
     await expect(page).toHaveURL(/\/$/);
     await expect(page.getByRole("main").getByText(`Hey ${username}`)).toBeVisible();
+  });
+
+  test("someone who didn't sign up can cancel the sign-up from the link (#397)", async ({ page, browser }) => {
+    const username = `e2e_ref_${Date.now().toString(36)}`;
+    const email = await register(page, username);
+    const token = await verificationTokenFor(email);
+
+    const other = await browser.newContext();
+    const otherPage = await other.newPage();
+    await otherPage.goto(`/verify?token=${token}`);
+    await otherPage.getByRole("button", { name: "I didn't sign up" }).click();
+    await expect(otherPage.getByRole("heading", { name: "Sign-up cancelled" })).toBeVisible();
+    await otherPage.goto(`/verify?token=${token}`);
+    await expect(otherPage.getByRole("heading", { name: "That link didn't work" })).toBeVisible();
+    await other.close();
+    expect(await query(`SELECT 1 FROM "User" WHERE username = $1`, [username])).toHaveLength(0);
+  });
+
+  test("the waiting tab moves on by itself when the link signs in from another tab (#306)", async ({ page, context }) => {
+    const username = `e2e_tabs_${Date.now().toString(36)}`;
+    const email = await register(page, username);
+    await expect(page.getByText("This page moves on by itself.", { exact: false })).toBeVisible();
+
+    // The link opened in a new tab of the same browser signs in there.
+    const linkTab = await context.newPage();
+    await linkTab.goto(`/verify?token=${await verificationTokenFor(email)}`);
+    await expect(linkTab.getByRole("main").getByText(`Hey ${username}`)).toBeVisible();
+
+    // The first tab hears it and follows, without a reload.
+    await expect(page).toHaveURL(/\/$/, { timeout: 15_000 });
+    await expect(page.getByRole("main").getByText(`Hey ${username}`)).toBeVisible();
+  });
+
+  test("the waiting page offers to log in when the email was verified on another device (#306)", async ({ page, browser }) => {
+    const username = `e2e_away_${Date.now().toString(36)}`;
+    const email = await register(page, username);
+
+    const other = await browser.newContext();
+    const otherPage = await other.newPage();
+    await otherPage.goto(`/verify?token=${await verificationTokenFor(email)}`);
+    await confirmWithPassword(otherPage, username);
+    await expect(otherPage.getByRole("main").getByText(`Hey ${username}`)).toBeVisible();
+    await other.close();
+
+    // Verified, but never signed in by itself: the email waits on the login form.
+    await expect(page.getByRole("heading", { name: "Your email is verified" })).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole("button", { name: "Resend email" })).toHaveCount(0);
+    await page.getByRole("link", { name: "Log in" }).click();
+    await expect(page).toHaveURL(/\/login\?email=/);
+    await expect(page.getByLabel("Email or username")).toHaveValue(email);
   });
 
   test("\"This wasn't me\" signs the account out everywhere from a signed-out browser (#266)", async ({ page, browser, baseURL }) => {

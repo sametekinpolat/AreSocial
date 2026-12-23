@@ -1,4 +1,7 @@
+import { istanbulTime } from "@/lib/istanbul-time";
 import nodemailer from "nodemailer";
+import { supportEmail } from "@/lib/support";
+import { TWO_FACTOR_LIMITS } from "@aresocial/shared/validations/two-factor";
 
 const APP_URL = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
 
@@ -41,7 +44,8 @@ async function deliver({ to, subject, html, link }: { to: string; subject: strin
   }
 }
 
-export const sendVerificationEmail = async (email: string, token: string) => {
+/** The sign-up link. Opening it only shows the account; see signup-link.ts (#397). */
+export const sendVerificationEmail = async (email: string, token: string, username: string | null, ttlMinutes: number) => {
   const link = `${APP_URL}/verify?token=${token}`;
   await deliver({
     to: email,
@@ -49,8 +53,9 @@ export const sendVerificationEmail = async (email: string, token: string) => {
     link,
     html: `
         <h2>Welcome to AreSocial!</h2>
-        <p>Please click the link below to verify your email and activate your account.</p>
+        <p>${username ? `The account <strong>u/${escapeHtml(username)}</strong> was` : "An account was"} created with this address. If that was you, open the link to verify your email and finish signing up.</p>
         <p><a href="${link}">Verify my email</a></p>
+        <p>The link expires in ${ttlMinutes} minutes. If you didn't sign up, ignore this email, or open the link and choose “I didn't sign up”.</p>
       `,
   });
 };
@@ -75,8 +80,14 @@ export const sendSignUpAttemptEmail = async (email: string) => {
   });
 };
 
+/** "u/ada" in an email; an account always has a username before it can ask for a link. */
+const accountName = (username: string | null) => (username ? `u/${escapeHtml(username)}` : "Someone");
+
+/** Links that change an account only show what they are for; the page has the buttons (#393). */
+const NOT_YOU = "Opening the link changes nothing until you confirm there. If it wasn't you, ignore this email, or open the link and choose “I didn't ask for this”.";
+
 /** Sent to the *new* address when someone changes their account email. */
-export const sendEmailChangeEmail = async (email: string, token: string) => {
+export const sendEmailChangeEmail = async (email: string, token: string, username: string | null) => {
   const link = `${APP_URL}/confirm-email?token=${token}`;
   await deliver({
     to: email,
@@ -84,15 +95,21 @@ export const sendEmailChangeEmail = async (email: string, token: string) => {
     link,
     html: `
         <h2>Confirm your new email</h2>
-        <p>Someone asked to use this address for their AreSocial account. If that was you, confirm it below.</p>
-        <p><a href="${link}">Use this email</a></p>
-        <p>If it wasn't you, ignore this email and nothing will change.</p>
+        <p><strong>${accountName(username)}</strong> asked to use this address for their AreSocial account. If that was you, log in and confirm it.</p>
+        <p><a href="${link}">Review and confirm</a></p>
+        <p>${NOT_YOU}</p>
       `,
   });
 };
 
 /** Staff verification (#138): sent to the staff address the user entered. */
-export const sendStaffVerificationEmail = async (email: string, token: string, title: string, ttlHours: number) => {
+export const sendStaffVerificationEmail = async (
+  email: string,
+  token: string,
+  title: string,
+  ttlHours: number,
+  username: string | null
+) => {
   const link = `${APP_URL}/verify-staff?token=${token}`;
   await deliver({
     to: email,
@@ -100,9 +117,9 @@ export const sendStaffVerificationEmail = async (email: string, token: string, t
     link,
     html: `
         <h2>Confirm your staff email</h2>
-        <p>Someone asked to show the title <strong>${escapeHtml(title)}</strong> on their AreSocial account, using this university staff address. If that was you, confirm it below.</p>
-        <p><a href="${link}">Confirm and show my title</a></p>
-        <p>The link expires in ${ttlHours} hours. If it wasn't you, ignore this email and nothing will change.</p>
+        <p><strong>${accountName(username)}</strong> asked to show the title <strong>${escapeHtml(title)}</strong> on their AreSocial account, using this university staff address. If that was you, log in and confirm it.</p>
+        <p><a href="${link}">Review and confirm</a></p>
+        <p>The link expires in ${ttlHours} hours. ${NOT_YOU}</p>
       `,
   });
 };
@@ -158,10 +175,25 @@ export type SignInAlert = {
   /** Raw single-use token for the "This wasn't me" link. */
   notMeToken: string;
   notMeDays: number;
+  /** How the second step was passed (#348), when it was. */
+  twoFactor?: SignInTwoFactorNote;
 };
 
-const istanbulTime = (date: Date) =>
-  `${date.toLocaleString("en-GB", { dateStyle: "long", timeStyle: "short", timeZone: "Europe/Istanbul" })} (Istanbul time)`;
+/** Said in the new sign-in email when the sign-in used a recovery code or remembered the device (#348). */
+export type SignInTwoFactorNote = { recoveryCodesLeft?: number; deviceRemembered?: boolean };
+
+function twoFactorLines(note: SignInTwoFactorNote | undefined): string {
+  if (!note) return "";
+  const lines: string[] = [];
+  if (note.recoveryCodesLeft !== undefined) {
+    const left = note.recoveryCodesLeft === 1 ? "1 recovery code" : `${note.recoveryCodesLeft} recovery codes`;
+    lines.push(`A <strong>recovery code</strong> was used for this sign-in. You have ${left} left.`);
+  }
+  if (note.deviceRemembered) {
+    lines.push(`This device will be <strong>remembered for ${TWO_FACTOR_LIMITS.trustedDeviceDays} days</strong>: it won't be asked for a two-factor code.`);
+  }
+  return lines.map((line) => `<p>${line}</p>`).join("");
+}
 
 /**
  * Every new sign-in, web or app (#160, #266): what signed in, from where,
@@ -182,6 +214,7 @@ export const sendNewSignInEmail = async (email: string, alert: SignInAlert) => {
         <p>Your AreSocial account was just used to sign in on ${what}:</p>
         <p><strong>${escapeHtml(alert.label)}</strong><br>${escapeHtml(alert.origin)}<br>${istanbulTime(alert.at)}</p>
         <p>The location is approximate: it comes from the IP address.</p>
+        ${twoFactorLines(alert.twoFactor)}
         <p>If this was you, there's nothing to do. You can see every sign-in in <a href="${devices}">Settings → Devices</a>.</p>
         <p>If it wasn't, someone else may know your password:</p>
         <p><a href="${notMe}">This wasn't me</a></p>
@@ -262,6 +295,190 @@ export const sendSignInMethodEmail = async (email: string, change: { change: "ad
         <p>If this was you, there's nothing to do.</p>
         <p>If it wasn't, review your sign-in methods and change your password:</p>
         <p><a href="${link}">Open Settings → Account</a></p>
+      `,
+  });
+};
+
+/* ── Email address changes (#394) ──────────────────────────────────────── */
+
+/** `newEmail` is partly hidden: this goes to the address the account had before. */
+type EmailChangeNotice = { kind: "contact" | "membership"; newEmail: string };
+
+const ADDRESS_NAME = { contact: "contact email", membership: "university email" } as const;
+
+/**
+ * To the current contact address, when someone asks to change an address of
+ * the account. `notMeToken` is the "This wasn't me" link of the session that
+ * asked (#266); it cancels the change (#395).
+ */
+export const sendEmailChangeRequestedEmail = async (email: string, change: EmailChangeNotice, notMeToken: string | null) => {
+  const settings = `${APP_URL}/settings/account`;
+  const notMe = notMeToken ? `${APP_URL}/security/not-me?token=${notMeToken}` : null;
+  const name = ADDRESS_NAME[change.kind];
+  await deliver({
+    to: email,
+    subject: `Someone asked to change your ${name} - AreSocial`,
+    link: notMe ?? settings,
+    html: `
+        <h2>Someone asked to change your ${name}</h2>
+        <p>Your AreSocial account's ${name} will change to <strong>${escapeHtml(change.newEmail)}</strong> once the link we sent there is confirmed.</p>
+        <p>If this was you, there's nothing to do here.</p>
+        ${
+          notMe
+            ? `<p>If it wasn't, someone else may be signed in to your account and know your password:</p><p><a href="${notMe}">This wasn't me</a></p><p>That link cancels the change, signs your account out everywhere and sends you a link to choose a new password. Use it before the change is done.</p>`
+            : `<p>If it wasn't, <a href="${APP_URL}/forgot-password">choose a new password</a> at once. That cancels the change.</p>`
+        }
+      `,
+  });
+};
+
+/**
+ * To the address that was the contact one until now, once the change is
+ * done. No undo link: "This wasn't me" would send the password reset to the
+ * new address, and the old mailbox may be the reason for the change.
+ */
+export const sendEmailChangedEmail = async (email: string, change: EmailChangeNotice & { contactMoved: boolean }) => {
+  const settings = `${APP_URL}/settings/account`;
+  const support = supportEmail();
+  const name = ADDRESS_NAME[change.kind];
+  const help = support ? ` If you can't get in, write to <a href="mailto:${escapeHtml(support)}">${escapeHtml(support)}</a>.` : "";
+  await deliver({
+    to: email,
+    subject: `Your ${name} was changed - AreSocial`,
+    link: settings,
+    html: `
+        <h2>Your ${name} was changed</h2>
+        <p>Your AreSocial account's ${name} is now <strong>${escapeHtml(change.newEmail)}</strong>.</p>
+        ${change.contactMoved ? "<p>Password resets and security emails go there from now on, not to this address.</p>" : ""}
+        <p>If this was you, there's nothing to do.</p>
+        ${
+          change.contactMoved
+            ? `<p>If it wasn't, sign in with your username at once, then change your password and your email in <a href="${settings}">Settings → Account</a>.${help}</p>`
+            : `<p>If it wasn't, <a href="${APP_URL}/forgot-password">choose a new password</a> at once.${help}</p>`
+        }
+      `,
+  });
+};
+
+/* ── Two-factor authentication (#348) ──────────────────────────────────── */
+
+/** A code for the second step, or for confirming a change in Settings. The code is the only content: no link. */
+export const sendTwoFactorCodeEmail = async (email: string, code: string) => {
+  await deliver({
+    to: email,
+    subject: `${code} is your AreSocial code`,
+    link: code,
+    html: `
+        <h2>Your AreSocial code</h2>
+        <p style="font-size:24px;letter-spacing:4px"><strong>${code}</strong></p>
+        <p>It works for ${TWO_FACTOR_LIMITS.emailCodeMinutes} minutes, once. A newer code replaces it.</p>
+        <p>If you didn't ask for it, someone may know your password. <a href="${APP_URL}/forgot-password">Choose a new password</a>.</p>
+      `,
+  });
+};
+
+export type TwoFactorChange =
+  | { change: "enabled" }
+  | { change: "disabled" }
+  | { change: "method_added"; method: string }
+  | { change: "method_removed"; method: string }
+  | { change: "recovery_codes_renewed" };
+
+const TWO_FACTOR_CHANGE_TEXT: Record<TwoFactorChange["change"], (method: string) => { subject: string; body: string }> = {
+  enabled: () => ({
+    subject: "Two-factor authentication is on",
+    body: "Two-factor authentication was turned on for your AreSocial account. Signing in now needs a code as well as your password. Your other devices were signed out.",
+  }),
+  disabled: () => ({
+    subject: "Two-factor authentication is off",
+    body: "Two-factor authentication was turned off for your AreSocial account. Signing in now needs only your password. Your other devices were signed out.",
+  }),
+  method_added: (method) => ({
+    subject: `${method} was added to two-factor authentication`,
+    body: `<strong>${method}</strong> can now be used for the second step when you sign in.`,
+  }),
+  method_removed: (method) => ({
+    subject: `${method} was removed from two-factor authentication`,
+    body: `<strong>${method}</strong> can no longer be used for the second step when you sign in.`,
+  }),
+  recovery_codes_renewed: () => ({
+    subject: "New two-factor recovery codes",
+    body: "A new set of recovery codes was made for your AreSocial account. The old codes no longer work.",
+  }),
+};
+
+/**
+ * A change to two-factor authentication. `notMeToken` is the "This wasn't
+ * me" link of the session that made it (#266), when there is one.
+ */
+export const sendTwoFactorChangeEmail = async (email: string, change: TwoFactorChange, notMeToken: string | null) => {
+  const method = "method" in change ? escapeHtml(change.method) : "";
+  const text = TWO_FACTOR_CHANGE_TEXT[change.change](method);
+  const settings = `${APP_URL}/settings/account#two-factor`;
+  const notMe = notMeToken ? `${APP_URL}/security/not-me?token=${notMeToken}` : null;
+  await deliver({
+    to: email,
+    subject: `${text.subject} - AreSocial`,
+    link: notMe ?? settings,
+    html: `
+        <h2>${text.subject}</h2>
+        <p>${text.body}</p>
+        <p>If this was you, there's nothing to do. You can review it in <a href="${settings}">Settings → Account</a>.</p>
+        ${
+          notMe
+            ? `<p>If it wasn't, someone else may be signed in to your account:</p><p><a href="${notMe}">This wasn't me</a></p><p>That link signs your account out everywhere and sends you a link to choose a new password.</p>`
+            : `<p>If it wasn't, <a href="${APP_URL}/forgot-password">choose a new password</a> at once.</p>`
+        }
+      `,
+  });
+};
+
+/**
+ * Too many wrong codes (#348): whoever tried knew the password, so the
+ * email says to change it. The lock needs no action.
+ */
+export const sendTwoFactorLockedEmail = async (email: string) => {
+  const reset = `${APP_URL}/forgot-password`;
+  await deliver({
+    to: email,
+    subject: "Too many wrong two-factor codes - AreSocial",
+    link: reset,
+    html: `
+        <h2>Too many wrong codes</h2>
+        <p>Someone entered your AreSocial password correctly, then the wrong two-factor code too many times. The code step is locked for ${TWO_FACTOR_LIMITS.lockMinutes} minutes.</p>
+        <p>If this was you, wait and try again.</p>
+        <p>If it wasn't, your password is known to someone else. <a href="${reset}">Choose a new password</a>.</p>
+      `,
+  });
+};
+
+/** A global moderator asked to reset the account's 2FA (#348). The link cancels it, signed out. */
+export const sendTwoFactorResetRequestedEmail = async (email: string, takesEffectAt: Date, cancelToken: string) => {
+  const cancel = `${APP_URL}/security/two-factor-reset?token=${cancelToken}`;
+  await deliver({
+    to: email,
+    subject: "Two-factor authentication will be reset - AreSocial",
+    link: cancel,
+    html: `
+        <h2>Your two-factor authentication will be reset</h2>
+        <p>After an identity check, the AreSocial team asked to turn off two-factor authentication on your account. It happens on <strong>${istanbulTime(takesEffectAt)}</strong>, and every device will be signed out then.</p>
+        <p>If you asked for this, there's nothing to do.</p>
+        <p>If you didn't, cancel it now:</p>
+        <p><a href="${cancel}">Cancel the reset</a></p>
+      `,
+  });
+};
+
+/** The reset took effect (#348). */
+export const sendTwoFactorResetDoneEmail = async (email: string) => {
+  const settings = `${APP_URL}/settings/account#two-factor`;
+  await deliver({
+    to: email,
+    subject: "Two-factor authentication was reset - AreSocial",
+    link: settings,
+    html: `
+        <h2>Two-factor authentication was reset</h2>
+        <p>Two-factor authentication is now off on your AreSocial account, and every device was signed out. Sign in with your password, then turn it on again in <a href="${settings}">Settings → Account</a>.</p>
       `,
   });
 };

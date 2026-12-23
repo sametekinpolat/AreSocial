@@ -5,11 +5,12 @@ import { findModeratedCommunity } from "@/lib/api/moderation";
 import { withApi } from "@/lib/api/with-api";
 import { getModerationContext } from "@/lib/moderation/permissions";
 import { getCommunityRules } from "@/lib/services/communities";
+import { getManagedFlairs } from "@/lib/services/flairs";
 import { prisma } from "@/lib/prisma";
 
 /**
  * A community's settings (#271), the web's Rules and Team & community tabs:
- * its rules, its moderator team with their permissions, and what the viewer
+ * its rules, its post flairs (#320), its moderator team with their permissions, and what the viewer
  * may change. Moderators, the owner and global moderators only.
  */
 export const GET = withApi(
@@ -20,8 +21,10 @@ export const GET = withApi(
     const ctx = await getModerationContext(viewerId, community.id);
     if (!ctx.hasAnyAccess) return apiFail("FORBIDDEN", "You don't moderate this community.");
 
-    const [rules, moderators] = await Promise.all([
+    const [rules, flairs, flairSetting, moderators] = await Promise.all([
       getCommunityRules(community.id),
+      getManagedFlairs(community.id),
+      prisma.community.findUniqueOrThrow({ where: { id: community.id }, select: { flairRequired: true } }),
       ctx.canGovernCommunity
         ? prisma.communityModerator.findMany({
             where: { communityId: community.id },
@@ -46,6 +49,8 @@ export const GET = withApi(
         canGovernCommunity: ctx.canGovernCommunity,
       },
       rules,
+      flairs,
+      flairRequired: flairSetting.flairRequired,
       moderators: moderators.map(({ user, ...m }) => {
         // The owner always has every permission, whatever their row says.
         const isOwner = m.userId === community.ownerId;

@@ -1,4 +1,4 @@
-import type { DeviceSession, SessionKind } from "@aresocial/shared/sessions";
+import type { DeviceSession, SessionKind, SignedOutReason } from "@aresocial/shared/sessions";
 import type { SessionEnd } from "@/generated/prisma/enums";
 import { lookupIp } from "@/lib/geoip";
 import { prisma } from "@/lib/prisma";
@@ -79,10 +79,35 @@ export async function checkWebSession(
   return true;
 }
 
+/**
+ * Whether a session is still signed in, without noting a visit: for a live
+ * event stream (#59) checking again every few minutes. `kind` is how it
+ * signed in.
+ */
+export async function sessionStillActive(kind: SessionKind, sessionId: unknown, userId: string): Promise<boolean> {
+  if (!isUuid(sessionId)) return false;
+  if (kind === "web") {
+    const row = await prisma.webSession.findUnique({ where: { id: sessionId }, select: { userId: true, revokedAt: true } });
+    return !!row && !row.revokedAt && row.userId === userId;
+  }
+  const row = await prisma.mobileSession.findUnique({
+    where: { id: sessionId },
+    select: { userId: true, revokedAt: true, sessionVersion: true, user: { select: { sessionVersion: true } } },
+  });
+  return !!row && !row.revokedAt && row.userId === userId && row.sessionVersion === row.user.sessionVersion;
+}
+
 /** Ends one browser session, e.g. when it signs out. */
 export async function endWebSession(sid: unknown, reason: SessionEnd): Promise<void> {
   if (!isUuid(sid)) return;
   await prisma.webSession.updateMany({ where: { id: sid, revokedAt: null }, data: { revokedAt: new Date(), revokedReason: reason } });
+}
+
+/** Why a browser's session ended, for the "signed out" message (#303). Null when unknown or not this user's. */
+export async function webSessionEndReason(sid: unknown, userId: string): Promise<SignedOutReason | null> {
+  if (!isUuid(sid)) return null;
+  const row = await prisma.webSession.findUnique({ where: { id: sid }, select: { userId: true, revokedReason: true } });
+  return row && row.userId === userId ? signedOutReason(row.revokedReason) : null;
 }
 
 /* ── Both kinds ──────────────────────────────────────────────────────────── */
@@ -97,6 +122,22 @@ export function endSessionsArgs(userId: string, reason: SessionEnd, exceptId?: s
     where: { userId, revokedAt: null, ...(exceptId ? { id: { not: exceptId } } : {}) },
     data: { revokedAt: new Date(), revokedReason: reason },
   };
+}
+
+/** What the client is told about an ended session (#303): the reason, never where or by whom. */
+export function signedOutReason(end: SessionEnd | null | undefined): SignedOutReason | null {
+  switch (end) {
+    case "PASSWORD_CHANGED":
+      return "password_changed";
+    case "TWO_FACTOR_CHANGED":
+      return "two_factor_changed";
+    case "REVOKED":
+    case "LOGOUT_ALL":
+    case "NOT_ME":
+      return "signed_out_elsewhere";
+    default:
+      return null;
+  }
 }
 
 /** The session making a request: "This device", and the one "Sign out all" keeps. */

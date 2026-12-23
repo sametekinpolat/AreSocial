@@ -1,5 +1,6 @@
 import { originRow, recordOrigin } from "@/lib/services/content-origin";
 import { prisma } from "@/lib/prisma";
+import { signalUnread } from "@/lib/realtime/bus";
 import { NotificationType, Prisma } from "@/generated/prisma/client";
 import { CommentBodySchema } from "@aresocial/shared/validations/post";
 import type { RichTextDoc } from "@aresocial/shared/rich-text/schema";
@@ -17,8 +18,7 @@ import {
 } from "@/lib/comments";
 import { decodeCursor, encodeCursor } from "@/lib/pagination";
 import { isBlockedBetween, noBlockWith } from "@/lib/services/blocks";
-import { activeRestrictionWhere } from "@/lib/services/restrictions";
-import { closedFail, isClosed } from "@/lib/services/community-access";
+import { banProblem, closedFail, isClosed, writeProblem } from "@/lib/services/community-access";
 import { bump, setVoteChange, type VoteValue } from "@/lib/services/votes";
 import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
 import { postAccess } from "@/lib/services/posts";
@@ -301,7 +301,7 @@ function findReachableComment(userId: string, commentId: string) {
       user: noBlockWith(userId),
       post: { ...visiblePostWhere, user: noBlockWith(userId) },
     },
-    select: { userId: true, ...locationSelect, post: { select: { title: true, community: { select: { name: true, status: true } } } } },
+    select: { userId: true, ...locationSelect, post: { select: { title: true, communityId: true, community: { select: { name: true, status: true } } } } },
   });
 }
 
@@ -320,23 +320,12 @@ export async function createComment(
 
   const post = await prisma.post.findUnique({
     where: { id: postId, ...visiblePostWhere },
-    select: { title: true, userId: true, community: { select: { id: true, name: true, status: true } } },
+    select: { title: true, userId: true, community: { select: { id: true, name: true } } },
   });
   if (!post) return fail("NOT_FOUND", "Post not found.");
-  if (isClosed(post.community.status)) return closedFail();
 
-  const restriction = await prisma.communityRestriction.findFirst({
-    where: { communityId: post.community.id, userId, ...activeRestrictionWhere() },
-    select: { type: true },
-  });
-  if (restriction) {
-    return fail(
-      "FORBIDDEN",
-      restriction.type === "BAN"
-        ? "You are banned from this community."
-        : "You are muted in this community and cannot comment."
-    );
-  }
+  const denied = await writeProblem(userId, post.community.id);
+  if (denied) return denied;
 
   let parentAuthorId: string | null = null;
   if (parentCommentId) {
@@ -392,6 +381,7 @@ export async function createComment(
       }
       return created;
     });
+    if (notifyUserId) await signalUnread([notifyUserId]);
 
     return ok("Comment posted.", {
       commentId: comment.id,
@@ -411,14 +401,14 @@ async function findOwnComment(userId: string, commentId: string, verb: "edit" | 
       body: true,
       content: true,
       ...locationSelect,
-      post: { select: { title: true, community: { select: { name: true, status: true } } } },
+      post: { select: { title: true, community: { select: { id: true, name: true } } } },
     },
   });
   if (!comment) return fail("NOT_FOUND", "Comment not found.");
   if (comment.userId !== userId) return fail("FORBIDDEN", `You cannot ${verb} this comment.`);
-  // Deleting your own comment still works in a closed community (#196); editing doesn't.
-  if (verb === "edit" && isClosed(comment.post.community.status)) return closedFail();
-  return comment;
+  // Deleting your own comment still works in a closed community (#196) or while banned or muted (#400); editing doesn't.
+  const denied = verb === "edit" ? await writeProblem(userId, comment.post.community.id) : null;
+  return denied ?? comment;
 }
 
 export async function editComment(
@@ -497,6 +487,9 @@ export async function setCommentVote(
   const comment = await findReachableComment(userId, commentId);
   if (!comment) return fail("NOT_FOUND", "Comment not found.");
   if (isClosed(comment.post.community.status)) return closedFail();
+  // A ban stops voting, but not taking a vote back (#401).
+  const denied = value === 0 ? null : await banProblem(userId, comment.post.communityId);
+  if (denied) return denied;
 
   return guard("setCommentVote", "Something went wrong.", () =>
     prisma.$transaction(async (tx) => {
@@ -507,7 +500,7 @@ export async function setCommentVote(
 
       if (change) {
         if (change.kind === "create") await tx.commentVote.create({ data: { userId, commentId, voteValue: value } });
-        else if (change.kind === "update") await tx.commentVote.update({ where: key, data: { voteValue: value } });
+        else if (change.kind === "update") await tx.commentVote.update({ where: key, data: { voteValue: value, votedAt: new Date() } });
         else await tx.commentVote.delete({ where: key });
         // Self-votes never affect karma (AC #58).
         if (comment.userId !== userId) {

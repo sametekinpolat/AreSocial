@@ -1,6 +1,7 @@
 import { Platform } from "react-native";
 import Constants from "expo-constants";
 import * as Device from "expo-device";
+import { isAboutOpenConversation } from "@/lib/open-conversation";
 import * as Notifications from "expo-notifications";
 import { AndroidImportance } from "expo-notifications";
 
@@ -14,15 +15,36 @@ import { AndroidImportance } from "expo-notifications";
 /** The EAS project the Expo push token belongs to (EXPO_PUBLIC_EAS_PROJECT_ID, app.config.js). */
 const projectId = (Constants.expoConfig?.extra?.eas as { projectId?: string } | undefined)?.projectId;
 
-/** False on simulators and in builds without an EAS project id: Settings says so instead of offering pushes. */
-export const pushAvailable = Device.isDevice && !!projectId && Platform.OS !== "web";
+/** Whether this build has Firebase (GOOGLE_SERVICES_FILE), which Android needs for a push token. */
+const hasFirebase = (Constants.expoConfig?.extra?.push as { firebase?: boolean } | undefined)?.firebase === true;
+
+/**
+ * False on simulators, and in builds without an EAS project id or (on
+ * Android) Firebase, like local APKs: nothing push-related runs then, and
+ * Settings says pushes aren't available in this build.
+ */
+export function isPushAvailable(build: { isDevice: boolean; projectId?: string; os: string; firebase: boolean }): boolean {
+  return build.isDevice && !!build.projectId && (build.os === "ios" || (build.os === "android" && build.firebase));
+}
+
+export const pushAvailable = isPushAvailable({ isDevice: Device.isDevice, projectId, os: Platform.OS, firebase: hasFirebase });
 
 export type PushPermission = "granted" | "denied" | "undetermined";
 
-// While the app is open, pushes show as a banner too; the badge follows the server's count.
-Notifications.setNotificationHandler({
-  handleNotification: async () => ({ shouldShowBanner: true, shouldShowList: true, shouldPlaySound: false, shouldSetBadge: true }),
-});
+/**
+ * While the app is open, pushes show as a banner too, and the badge follows
+ * the server's count. A message in the conversation on screen shows no banner (#341).
+ */
+export function foregroundPresentation(data: Record<string, unknown> | undefined) {
+  const show = !isAboutOpenConversation(data);
+  return { shouldShowBanner: show, shouldShowList: show, shouldPlaySound: false, shouldSetBadge: true };
+}
+
+if (pushAvailable) {
+  Notifications.setNotificationHandler({
+    handleNotification: async (notification) => foregroundPresentation(notification.request.content.data),
+  });
+}
 
 /** Android needs a channel before the first push; the server sends to "default". */
 async function ensureChannel() {

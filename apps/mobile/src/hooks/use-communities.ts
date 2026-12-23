@@ -66,6 +66,8 @@ export function useMembership(name: string, current: MembershipResponse) {
     onError: (error, { previous }) => {
       setCachedMembership(queryClient, name, previous);
       toast(errorMessage(error), "danger");
+      // The screen was out of date, e.g. closed or banned since it loaded (#401).
+      void queryClient.invalidateQueries({ queryKey: communityKeys.detail(name) });
     },
   });
 

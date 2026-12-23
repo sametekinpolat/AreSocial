@@ -128,12 +128,19 @@ Every upload is treated as hostile until the worker has re-encoded it.
 - **Decompression bombs.** Width×height is checked from the header before
   decoding, `limitInputPixels` is enforced while decoding, and animations
   are capped at 300 frames and 400 MP in total.
-- **Optional antivirus.** If `CLAMAV_HOST` is set, the original bytes are
+- **Antivirus.** If `CLAMAV_HOST` is set, the original bytes are
   scanned with clamd before processing. Scanner errors retry the job; they
-  never pass a file.
-- **Isolation.** Parsing happens only in the worker. In production, run it
-  in its own container: no inbound network, a non-root user, a read-only
-  filesystem, and CPU and memory limits.
+  never pass a file. The staging stack sets it to its `clamav` service, so
+  scanning is on there (#102). A detection rejects the upload and alerts
+  every global moderator (notification `MALWARE_BLOCKED`, with the
+  signature and a link to the uploader's profile); repeats from the same
+  account update that one unread alert instead of adding more. The health
+  check reports clamd when it stops answering.
+- **Isolation.** Parsing happens only in the worker, in its own
+  container: non-root, read-only filesystem, no capabilities, CPU and memory
+  limits, and no inbound network (the tunnel can't reach it). Postgres,
+  Redis and storage sit on internal networks with no internet access; see
+  `deploy/docker-compose.yml` and docs/deployment.md.
 - **Ownership.** Every service takes `userId` from the session. Another
   user's upload reports as "not found". An upload is attached once, through
   a conditional update inside the post's transaction.
@@ -262,7 +269,7 @@ All are BullMQ job schedulers, upserted by every worker:
 | `link-preview-prune` | 24 h | `pruneUnusedLinkPreviews`: deletes previews no post uses that are untouched for 30 days, and queues their images for `purge` (see Link previews) |
 | `data-export` | on request | `buildDataExport` (#157): writes a user's "Download your data" ZIP into the vault and emails them. Over `DATA_EXPORT_MAX_MB` or `DATA_EXPORT_TIMEOUT_MINUTES` it fails without retrying |
 | `data-export-expire` | 1 h | `expireDataExports`: deletes export ZIPs past their 7 days, and fails requests stuck in PENDING |
-| `account-deletion` | 24 h | `finalizeDueAccountDeletions` (#144): empties accounts past their 30-day grace period, writes `DeletedAccount` (which holds the username), removes their content if they asked, and emails the old address. Safe to run twice; a failed account is retried on the next run |
+| `account-deletion` | 24 h | `finalizeDueAccountDeletions` (#144): empties accounts past their 30-day grace period, writes `DeletedAccount` (which holds the username), removes their content if they asked, and emails the old address. Finishes up to 100 accounts per run. Safe to run twice; a failed account doesn't take up one of those places and is retried on the next run |
 | `notifications-prune` | 24 h | `pruneOldNotifications` (#62): deletes notifications older than `NOTIFICATION_RETENTION_DAYS` (90 by default), except unread report alerts |
 | `event-notify` | on request | `notifyEventMembers` (#204): tells a new event's community members, 1,000 per insert. Safe to retry: members already notified are skipped. If the queue is down, `createEvent` runs it in the request instead |
 | `reconcile` | 24 h | `reconcileMediaStorage`: deletes objects older than 24 h with no owner: uploads and public renditions without a Media row, vault objects without a Media or evidence row. Keys not in the `keys.ts` layout are never touched |
@@ -334,19 +341,44 @@ createPost(link) ──▶ attaches the same row (never waits for it)
   linking to now is never pruned. A fetch that finishes after its row was
   pruned deletes the image it wrote.
 
-Not covered yet: removing a preview image by hand (moderation).
+- **Moderation** (`services/moderation.ts`):
+  - *One post*: a moderator with "manage posts" can hide a post's preview
+    (`setPostLinkPreviewHidden`, `Post.linkPreviewHiddenByMod`). The post
+    shows the plain link; other posts with the link keep theirs. While it
+    is hidden the author's edits can't turn it back on (the composer says a
+    moderator hid it). Showing it again attaches the URL's preview. Both
+    are logged (`HIDE_LINK_PREVIEW`, `SHOW_LINK_PREVIEW`).
+  - *Every post*: a global moderator can remove a preview's image
+    (`removeLinkPreviewImage`). Every post with the link keeps its title and
+    loses the image. The image becomes `MediaEvidence` (purpose
+    `LINK_PREVIEW`, access `ADMINS`, `caption` = the URL, the post's author
+    as `userId`), so `purge` moves it into the vault like other removed
+    media. `LinkPreview.imageRemovedAt` stops every later refresh from
+    fetching an image, and pruning keeps such rows, so a new post with the
+    link can't bring it back. Logged as `REMOVE_LINK_PREVIEW_IMAGE` with no
+    community.
+  - A harmful link itself (phishing and the like) is handled by removing the
+    post.
 
 ## Scaling notes
 
 - The web app does only small JSON work per upload. Bandwidth goes
   browser → store and store → CDN.
-- Workers are stateless. Add processes or machines to scale, and tune
-  `MEDIA_WORKER_CONCURRENCY` and `MEDIA_SHARP_THREADS` per core count.
-- Rendition keys are unique per upload and immutable, so the CDN can cache
-  them for a long time. **But** hiding media only removes it from the
-  bucket: once a CDN is in front (#102), the `relocate` job must also purge
-  those keys from the CDN, or the cached copy stays reachable until it
-  expires.
+- Workers are stateless: they share nothing but Redis, Postgres and the
+  store, and every job is safe to run twice. On one server, run more with
+  `docker compose up -d --scale worker=2`; on another server, start the
+  worker image there with the same `.env` (reaching Postgres, Redis and the
+  store). Tune `MEDIA_WORKER_CONCURRENCY` (jobs per worker) and
+  `MEDIA_SHARP_THREADS` per core count; the scheduled jobs are registered
+  once in Redis, so extra workers don't run them twice.
+- Rendition keys are unique per upload and immutable, so the CDN caches
+  them for a long time. Hiding or deleting media removes it from the public
+  bucket, and every such removal (`deleteObjects` on the media bucket: the
+  `relocate`, evidence and purge jobs) also purges those URLs from
+  Cloudflare when `CLOUDFLARE_ZONE_ID` and `CLOUDFLARE_PURGE_TOKEN` are set
+  (`src/lib/media/cdn.ts`; purge by URL is free on every plan, 100 URLs per
+  request). Without them, or if a purge fails (it's logged, not retried),
+  a cached copy stays reachable until it expires.
 - Status polling is batched per tab and backs off from 0.8 s to 4 s.
 
 ## Health and alerts (#102)
@@ -375,9 +407,9 @@ the public bucket. Each failed check is one line in `problems`.
 - #103 is done apart from a screen for global moderators to search
   evidence and set legal holds (the services exist), and auditing who
   viewed evidence.
-- #102: quotas, the hash blocklist, security headers with a CSP, and the
-  health check are done. Left, all deployment work: the CDN on its own
-  cookieless domain serving `nosniff` (with purge on `relocate`, see
-  Scaling notes), worker container hardening, a ClamAV deployment, and
-  pointing an uptime monitor at the health endpoint. Later: nonce-based
-  scripts in the CSP, perceptual image matching.
+- #102: quotas, the hash blocklist, security headers with a CSP, the
+  health check, worker hardening, network split, ClamAV with alerts and
+  CDN purge are done. Left, on the server: the Cloudflare purge token, a
+  Cloudflare rule adding `X-Content-Type-Options: nosniff` on the media
+  domain, and pointing an uptime monitor at the health endpoint. Later:
+  nonce-based scripts in the CSP, perceptual image matching.

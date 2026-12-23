@@ -1,24 +1,38 @@
 /**
- * OAuth providers people can sign in with, and connect in Settings → Sign-in
- * methods (#147). A provider counts only when its credentials are set, so a
- * deployment without GitHub keys never offers "Connect GitHub". Microsoft
- * (#38) joins this list when it is added to auth.ts.
+ * OAuth providers people can link in Settings → Sign-in methods (#147) and
+ * then sign in with (#38). Providers never create accounts (#274).
+ *
+ * One entry per provider: adding one (#335) is an entry here, its icon in
+ * components/auth/provider-icons.tsx, and its Auth.js provider in auth.ts.
+ * A provider counts only when every env key it needs is set: otherwise it
+ * isn't registered with Auth.js, and neither the sign-in page nor Settings
+ * offers it.
  */
-export const OAUTH_PROVIDERS = ["github"] as const;
+export const OAUTH_PROVIDERS = ["github", "microsoft-entra-id"] as const;
 export type OAuthProvider = (typeof OAUTH_PROVIDERS)[number];
 
-const CONFIGURED: Record<OAuthProvider, () => boolean> = {
-  github: () => Boolean(process.env.AUTH_GITHUB_ID && process.env.AUTH_GITHUB_SECRET),
+export const OAUTH_PROVIDER_INFO: Record<OAuthProvider, { label: string; env: readonly string[] }> = {
+  github: { label: "GitHub", env: ["AUTH_GITHUB_ID", "AUTH_GITHUB_SECRET"] },
+  "microsoft-entra-id": { label: "Microsoft", env: ["AUTH_MICROSOFT_ENTRA_ID_ID", "AUTH_MICROSOFT_ENTRA_ID_SECRET"] },
 };
 
-/** The providers this deployment can sign in with. */
-export function configuredOAuthProviders(): OAuthProvider[] {
-  return OAUTH_PROVIDERS.filter((p) => CONFIGURED[p]());
+type Env = Record<string, string | undefined>;
+
+export function isProviderConfigured(provider: OAuthProvider, env: Env = process.env): boolean {
+  return OAUTH_PROVIDER_INFO[provider].env.every((key) => Boolean(env[key]));
+}
+
+/** The providers this deployment can sign in with, in display order. */
+export function configuredOAuthProviders(env: Env = process.env): OAuthProvider[] {
+  return OAUTH_PROVIDERS.filter((p) => isProviderConfigured(p, env));
 }
 
 export const isOAuthProvider = (value: unknown): value is OAuthProvider =>
   typeof value === "string" && (OAUTH_PROVIDERS as readonly string[]).includes(value);
 
-/** How each provider is named in emails and messages. */
-export const PROVIDER_LABELS: Record<string, string> = { github: "GitHub", credentials: "Email & password" };
+/** How each sign-in method is named in emails and messages. */
+export const PROVIDER_LABELS: Record<string, string> = {
+  ...Object.fromEntries(OAUTH_PROVIDERS.map((p) => [p, OAUTH_PROVIDER_INFO[p].label])),
+  credentials: "Email & password",
+};
 export const providerLabel = (id: string) => PROVIDER_LABELS[id] ?? id.charAt(0).toUpperCase() + id.slice(1);

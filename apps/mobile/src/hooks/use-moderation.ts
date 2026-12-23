@@ -26,16 +26,17 @@ export function useModerationPanel(name: string, { enabled = true } = {}) {
 /**
  * One moderation action. A toast says how it went. Removing or pinning
  * changes what feeds and post pages show, so everything is refetched, like
- * the web refreshing its pages; restrictions only touch the queue.
+ * the web refreshing its pages. So does a ban (#401): the member count, the
+ * team and event numbers. Mutes and lifting a restriction only touch the queue.
  */
-function useModAction<V>(name: string, run: (vars: V) => Promise<MessageResponse>, { refetchAll = true } = {}) {
+function useModAction<V>(name: string, run: (vars: V) => Promise<MessageResponse>, { refetchAll = () => true }: { refetchAll?: (vars: V) => boolean } = {}) {
   const queryClient = useQueryClient();
   const toast = useToast();
   return useMutation({
     mutationFn: run,
-    onSuccess: ({ message }) => {
+    onSuccess: ({ message }, vars) => {
       toast(message, "success");
-      return refetchAll ? queryClient.invalidateQueries() : queryClient.invalidateQueries({ queryKey: moderationKeys.panel(name) });
+      return refetchAll(vars) ? queryClient.invalidateQueries() : queryClient.invalidateQueries({ queryKey: moderationKeys.panel(name) });
     },
     onError: (e) => toast(errorMessage(e), "danger"),
   });
@@ -57,18 +58,35 @@ export function useRemoveContent(name: string) {
   );
 }
 
+/** Gives a post another flair, or none (#320). */
+export function useSetPostFlair(name: string) {
+  return useModAction(name, ({ id, flairId }: { id: string; flairId: string | null }) => api.communities.moderation.setPostFlair(name, id, flairId));
+}
+
 export function useSetPinned(name: string) {
   return useModAction(name, ({ id, pinned }: { id: string; pinned: boolean }) => api.communities.moderation.setPinned(name, id, pinned));
 }
 
+/** Hides or shows one post's link preview (#104). */
+export function useSetLinkPreviewHidden(name: string) {
+  return useModAction(name, ({ id, hidden }: { id: string; hidden: boolean }) =>
+    api.communities.moderation.setLinkPreviewHidden(name, id, hidden)
+  );
+}
+
+/** Global moderators: removes a link preview's image from every post with that link (#104). */
+export function useRemoveLinkPreviewImage(name: string) {
+  return useModAction(name, (id: string) => api.communities.moderation.removeLinkPreviewImage(name, id));
+}
+
 export function useRestrict(name: string) {
   return useModAction(name, (input: Parameters<typeof api.communities.moderation.restrict>[1]) => api.communities.moderation.restrict(name, input), {
-    refetchAll: false,
+    refetchAll: (input) => input.type === "BAN",
   });
 }
 
 export function useLiftRestriction(name: string) {
-  return useModAction(name, (id: string) => api.communities.moderation.lift(name, id), { refetchAll: false });
+  return useModAction(name, (id: string) => api.communities.moderation.lift(name, id), { refetchAll: () => false });
 }
 
 /** A removed post's photos. Signed URLs expire quickly, so they're never kept once the viewer closes. */

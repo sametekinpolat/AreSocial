@@ -11,22 +11,23 @@ export const notificationKeys = {
   unread: ["notifications", "unread"] as const,
 };
 
-/** How often the Alerts badge checks for new notifications while the app is open. */
-export const UNREAD_POLL_MS = 60_000;
 
 export function useNotifications() {
   const { status } = useSession();
   return useQuery({ queryKey: notificationKeys.list, queryFn: () => api.me.notifications.list(), enabled: status === "signed-in" });
 }
 
-/** The unread count for the Alerts tab; nothing for guests. */
+/**
+ * The unread count for the Alerts tab; nothing for guests. The live stream
+ * keeps it current, and checks `/me/unread` every 60 s while it can't
+ * connect (#341), so this doesn't poll on its own.
+ */
 export function useUnreadCount() {
   const { status } = useSession();
   const query = useQuery({
     queryKey: notificationKeys.unread,
     queryFn: () => api.me.notifications.unread(),
     enabled: status === "signed-in",
-    refetchInterval: UNREAD_POLL_MS,
   });
   return status === "signed-in" ? (query.data?.unread ?? 0) : 0;
 }

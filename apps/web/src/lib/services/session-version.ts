@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { AUTH_LIMITS } from "@aresocial/shared/validations/auth";
 import { checkWebSession, startWebSession, type ClientInfo } from "@/lib/services/sessions";
 import { sendSignInAlert } from "@/lib/services/not-me";
+import type { SignInTwoFactorNote } from "@/lib/mail";
 
 /**
  * Signs other sessions out after a password reset or change.
@@ -71,6 +72,8 @@ type JwtEvent = {
   previousSid?: unknown;
   /** On sign-in: send the new sign-in email (#266). Off right after sign-up. */
   notify?: boolean;
+  /** On sign-in: how the second step was passed, for that email (#348). */
+  twoFactorNote?: SignInTwoFactorNote;
   /** checkWebSession, possibly memoised for the request (auth.ts). */
   checkWebSession?: typeof checkWebSession;
 };
@@ -88,9 +91,11 @@ export async function checkSessionToken(token: JWT, event: JwtEvent): Promise<JW
   if (event.signedIn) {
     const row = await prisma.user.findUnique({
       where: { id: token.id },
-      select: { sessionVersion: true, deletionScheduledAt: true },
+      select: { image: true, sessionVersion: true, deletionScheduledAt: true },
     });
     if (!row) return null;
+    // authorize() returns no image; read here, it covers every way to sign in.
+    token.picture = row.image;
     token.sessionVersion = row.sessionVersion;
     token.deletionScheduledAt = row.deletionScheduledAt?.toISOString();
     token.checkedAt = now;
@@ -100,7 +105,7 @@ export async function checkSessionToken(token: JWT, event: JwtEvent): Promise<JW
       return token;
     }
     token.sid = await startWebSession(token.id, client);
-    if (event.notify !== false) await sendSignInAlert("web", token.sid, new Date(now));
+    if (event.notify !== false) await sendSignInAlert("web", token.sid, new Date(now), event.twoFactorNote);
     return token;
   }
 
@@ -150,12 +155,36 @@ export async function checkSessionToken(token: JWT, event: JwtEvent): Promise<JW
   // update() from the deletion screen, which lands here (#144).
   token.deletionScheduledAt = fresh.deletionScheduledAt?.toISOString();
 
-  // After a settings change the client calls update(); refresh the identity
-  // fields from the database rather than trusting the payload.
-  if (isUpdate) {
-    token.name = fresh.name;
-    token.email = fresh.email;
-    token.picture = fresh.image;
-  }
+  // Identity fields come from the database too, never from the payload. The
+  // client calls update() after a settings change; a change made in the app
+  // or another browser arrives with the next recheck.
+  token.name = fresh.name;
+  token.email = fresh.email;
+  token.picture = fresh.image;
   return token;
+}
+
+/** Whose session a browser's cookie holds, and whether it still counts. */
+export type BrowserSession =
+  | { status: "none" }
+  | { status: "ended"; userId: string }
+  /** Still signed in, but the account waits for deletion (#144): it can only cancel. */
+  | { status: "deleting"; userId: string }
+  | { status: "active"; userId: string; sid: string };
+
+/**
+ * The full session check for a decoded cookie, outside auth(): connecting a
+ * provider (#392) happens inside Auth.js's own callback, which only decodes
+ * the cookie. A cookie that decodes may belong to a session that has ended.
+ *
+ * `sessionVersion` is compared now, not up to `sessionRecheckMinutes` later.
+ * Errors are thrown, so a caller can't take "couldn't check" for an answer.
+ */
+export async function checkBrowserSession(token: JWT | null, client: ClientInfo = NO_CLIENT): Promise<BrowserSession> {
+  if (!token?.id) return { status: "none" };
+  const userId = token.id;
+  const checked = await checkSessionToken({ ...token, checkedAt: undefined }, { signedIn: false, client });
+  if (!checked?.sid) return { status: "ended", userId };
+  if (checked.deletionScheduledAt) return { status: "deleting", userId };
+  return { status: "active", userId, sid: checked.sid };
 }

@@ -10,7 +10,7 @@ import { getUpcomingEvents } from "@/lib/services/events";
 export const dynamic = "force-dynamic";
 
 type Params = Promise<{ name: string }>;
-type SearchParams = Promise<{ sort?: string }>;
+type SearchParams = Promise<{ sort?: string; flair?: string }>;
 
 /** "c/cs_students · AreSocial", and a link preview with the description. */
 export async function generateMetadata({ params }: { params: Params }): Promise<Metadata> {
@@ -35,7 +35,8 @@ export default async function CommunityPage({
   searchParams: SearchParams;
 }) {
   const { name } = await params;
-  const currentSort = parseCommunityPostSort((await searchParams).sort);
+  const query = await searchParams;
+  const currentSort = parseCommunityPostSort(query.sort);
 
   const session = await auth();
   const viewerId = session?.user?.id ?? null;
@@ -43,9 +44,11 @@ export default async function CommunityPage({
   const overview = await getCommunityOverview(name, viewerId);
   if (!overview) notFound();
   const { community, moderators, viewer } = overview;
+  // ?flair= (#320): one of the community's flairs, otherwise every post.
+  const currentFlair = community.flairs.find((f) => f.id === query.flair)?.id ?? null;
 
   const [feed, events] = await Promise.all([
-    getCommunityPostsPage(community.id, currentSort, viewerId),
+    getCommunityPostsPage(community.id, currentSort, viewerId, null, currentFlair),
     getUpcomingEvents(community.id, viewerId),
   ]);
 
@@ -56,10 +59,12 @@ export default async function CommunityPage({
       moderators={moderators}
       events={events}
       isMember={viewer.isMember}
+      isBanned={viewer.isBanned}
       canManageSettings={viewer.canManageSettings}
       canManagePosts={viewer.canManagePosts}
       hasModerationAccess={viewer.hasModerationAccess}
       currentSort={currentSort}
+      currentFlair={currentFlair}
       currentUserId={viewerId}
     />
   );

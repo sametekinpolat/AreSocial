@@ -36,6 +36,8 @@ enum MediaPurpose {
   POST_VIDEO
   AVATAR
   BANNER
+  /// A link preview's image removed by a global moderator (#104); only ever on MediaEvidence.
+  LINK_PREVIEW
 }
 
 /// A media bucket: UPLOAD (private quarantine), MEDIA (public renditions)
@@ -78,6 +80,10 @@ enum NotificationType {
   URGENT_REPORT
   /// A global moderator removed one of your badges (#138), with their reason.
   BADGE_REVOKED
+  /// The antivirus blocked an upload (#102). Global moderators only; the
+  /// actor is the uploader and the note the signature it matched. One unread
+  /// alert per uploader, moved back to the top by each new detection.
+  MALWARE_BLOCKED
 }
 
 enum PostStatus {
@@ -118,6 +124,20 @@ enum ModActionType {
   DELETE_BADGE
   ASSIGN_BADGE
   REVOKE_BADGE
+  /// A moderator hid or showed one post's link preview (#104).
+  HIDE_LINK_PREVIEW
+  SHOW_LINK_PREVIEW
+  /// A global moderator removed a link preview's image from every post (#104), logged with communityId null.
+  REMOVE_LINK_PREVIEW_IMAGE
+  /// A global moderator turned photo or video uploads on, off or into maintenance (#331), logged with communityId null.
+  UPDATE_UPLOAD_SWITCH
+  /// A global moderator removed a reported direct message (#59), logged with communityId null.
+  REMOVE_MESSAGE
+  /// A global moderator asked for, or cancelled, a reset of someone's two-factor authentication (#348), logged with communityId null.
+  RESET_TWO_FACTOR
+  CANCEL_TWO_FACTOR_RESET
+  /// A moderator changed the flair of someone else's post (#320).
+  CHANGE_POST_FLAIR
 }
 
 enum CommunityStatus {
@@ -173,6 +193,14 @@ model User {
   /// karma and content links remain. deletionScheduledAt stays set, so reads
   /// keep showing the content as [deleted] (or removed).
   deletedAt                 DateTime?
+  /// Two-factor authentication is on (#348): a correct password then needs a
+  /// code. Null while it's off. Set when the first method is confirmed.
+  twoFactorEnabledAt        DateTime?
+  /// A global moderator's reset of this account's 2FA takes effect at this
+  /// time (#348); null when none is pending. Cancelling clears it.
+  twoFactorResetAt          DateTime?
+  /// Hash of the "Cancel this reset" link emailed to the account.
+  twoFactorResetCancelHash  String?              @unique
 
   // Auth.js Relations
   accounts Account[]
@@ -181,6 +209,12 @@ model User {
   // One-to-One Profiles
   preferences UserPreference?
   globalMod   GlobalModerator?
+
+  // Two-factor authentication (#348)
+  twoFactorMethods    TwoFactorMethod[]
+  recoveryCodes       RecoveryCode[]
+  twoFactorChallenges TwoFactorChallenge[]
+  trustedDevices      TrustedDevice[]
 
   // Content Relations
   posts    Post[]
@@ -210,19 +244,24 @@ model User {
   receivedRestrictions CommunityRestriction[] @relation("RestrictedUser")
   modLogsActed         ModLog[]               @relation("ModWhoActed")
   modLogsTargeted      ModLog[]               @relation("TargetedUser")
+  uploadSwitchChanges  UploadSwitch[]         @relation("UploadSwitchChanger")
 
   // Interactions
-  blocksInitiated  UserBlock[]     @relation("Blocker")
-  blocksReceived   UserBlock[]     @relation("Blocked")
-  messagesSent     DirectMessage[] @relation("MessageSender")
-  badges           UserBadge[]     @relation("BadgeHolder")
-  badgesGranted    UserBadge[]     @relation("BadgeGranter")
-  messagesReceived DirectMessage[] @relation("MessageReceiver")
-  notifications    Notification[]  @relation("UserNotification")
-  triggeredNotifs  Notification[]  @relation("NotificationActor")
+  blocksInitiated UserBlock[]               @relation("Blocker")
+  blocksReceived  UserBlock[]               @relation("Blocked")
+  messagesSent    Message[]                 @relation("MessageSender")
+  messagesRemoved Message[]                 @relation("MessageRemover")
+  conversations   ConversationParticipant[]
+  badges          UserBadge[]               @relation("BadgeHolder")
+  badgesGranted   UserBadge[]               @relation("BadgeGranter")
+  notifications   Notification[]            @relation("UserNotification")
+  triggeredNotifs Notification[]            @relation("NotificationActor")
 
+  eventsCreated       Event[]            @relation("EventCreator")
   eventParticipations EventParticipant[]
   dataExports         DataExport[]
+  policyAcceptances   PolicyAcceptance[]
+  preferenceChanges   PreferenceChange[]
   mobileSessions      MobileSession[]
   webSessions         WebSession[]
 
@@ -270,13 +309,62 @@ model VerificationToken {
 }
 
 model UserPreference {
-  userId            String   @id @db.Uuid
-  interfaceLanguage String   @default("en")
-  doNotTranslate    Json? // Maps to Postgres JSONB automatically
-  theme             String   @default("system")
-  updatedAt         DateTime @updatedAt
+  userId               String        @id @db.Uuid
+  interfaceLanguage    String        @default("en")
+  doNotTranslate       Json? // Maps to Postgres JSONB automatically
+  theme                String        @default("system")
+  /// "Email me about AreSocial updates" (#308): platform news, not marketing.
+  /// Off unless the user ticks it. Every change is logged in PreferenceChange.
+  platformUpdateEmails Boolean       @default(false)
+  /// Who can start a direct conversation with this user (#59). People they
+  /// already have a conversation with can always reply.
+  whoCanMessage        WhoCanMessage @default(EVERYONE)
+  /// Profile visibility (#317): hide these lists on the profile from everyone
+  /// but the user and global moderators. The posts and comments themselves
+  /// stay visible where they were posted. Logged in PreferenceChange.
+  hideCommunities      Boolean       @default(false)
+  hidePosts            Boolean       @default(false)
+  hideComments         Boolean       @default(false)
+  updatedAt            DateTime      @updatedAt
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+/// The policies a user agrees to (#308) and accepts again when they change (#309).
+enum PolicyKind {
+  TERMS
+  PRIVACY
+}
+
+/// Which version of the Terms or Privacy Policy a user accepted, and when
+/// (#308). Rows are only ever added, so the history is kept. Where the
+/// acceptance came from is the SIGN_UP ContentOrigin row written in the same
+/// transaction. Removed with the account by the final deletion.
+model PolicyAcceptance {
+  id         String     @id @default(uuid()) @db.Uuid
+  userId     String     @db.Uuid
+  policy     PolicyKind
+  version    String
+  acceptedAt DateTime   @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, policy, acceptedAt])
+}
+
+/// Append-only history of preference changes (#308), for "Download your
+/// data" and to show when a choice was made. `key` names the preference
+/// (see PREFERENCE_KEYS in @aresocial/shared), `value` is what it became.
+model PreferenceChange {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @db.Uuid
+  key       String
+  value     Json
+  changedAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, key, changedAt])
 }
 
 model GlobalModerator {
@@ -285,6 +373,33 @@ model GlobalModerator {
   promotedAt  DateTime @default(now())
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+/// Which uploads a switch controls (#331). PHOTOS covers post photos, avatars
+/// and banners: they share the image worker.
+enum UploadKind {
+  PHOTOS
+  VIDEO
+}
+
+enum UploadSwitchState {
+  ON
+  /// Shown but disabled, with a notice.
+  MAINTENANCE
+  OFF
+}
+
+/// Runtime switch for one kind of upload (#331), changed by global moderators
+/// on /moderation/uploads. No row means the default: photos on, video off.
+model UploadSwitch {
+  kind        UploadKind        @id
+  state       UploadSwitchState
+  /// Optional note shown with the notice, e.g. when uploads come back.
+  message     String?
+  updatedAt   DateTime          @updatedAt
+  updatedById String?           @db.Uuid
+
+  updatedBy User? @relation("UploadSwitchChanger", fields: [updatedById], references: [id], onDelete: SetNull)
 }
 
 // COMMUNITIES, RULES, INVITES
@@ -298,6 +413,8 @@ model Community {
   isUserProfile Boolean              @default(false)
   linkedUserId  String?              @unique @db.Uuid
   isNsfw        Boolean              @default(false)
+  /// New posts must carry one of the community's active flairs (#320).
+  flairRequired Boolean              @default(false)
   status        CommunityStatus      @default(ACTIVE)
   /// Members, kept by a database trigger on CommunityMember (#207); never written by the app.
   memberCount   Int                  @default(0)
@@ -355,13 +472,12 @@ model CommunityInvite {
   invitee       User           @relation("Invitee", fields: [inviteeId], references: [id], onDelete: Cascade)
   notifications Notification[]
 
-  // Pending-invite check and a user's invites.
-  @@index([communityId, inviteeId, status])
-  @@index([inviteeId])
-
   // One pending invite per person and community (#212); sendInvite
   // relies on it when two invites are sent at once.
   @@unique([communityId, inviteeId], map: "CommunityInvite_one_pending_key", where: raw("status = 'PENDING'"))
+  // Pending-invite check and a user's invites.
+  @@index([communityId, inviteeId, status])
+  @@index([inviteeId])
 }
 
 // MEMBERSHIPS, MODERATION, RESTRICTIONS
@@ -387,11 +503,10 @@ model CommunityModerator {
   canRestrictUsers  Boolean  @default(false)
   assignedAt        DateTime @default(now())
 
-  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  community     Community @relation(fields: [communityId], references: [id], onDelete: Cascade)
-  eventsCreated Event[]
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  community Community @relation(fields: [communityId], references: [id], onDelete: Cascade)
 
-  @@id([userId, communityId]) // Allows the composite reference for Events
+  @@id([userId, communityId])
   @@index([communityId])
 }
 
@@ -450,39 +565,50 @@ model UserBlock {
 
 // POSTS, COMMENTS, FLAIRS & HISTORY
 
+/// A community's post flairs (#320), managed by moderators who can manage settings.
 model PostFlair {
-  id          String  @id @default(uuid()) @db.Uuid
-  communityId String  @db.Uuid
-  name        String
-  colorHex    String?
+  id           String   @id @default(uuid()) @db.Uuid
+  communityId  String   @db.Uuid
+  /// citext: unique per community ignoring case, shown as typed.
+  name         String   @db.Citext
+  /// Any #RRGGBB the moderators chose; null uses the community's own colour.
+  colorHex     String?
+  displayOrder Int      @default(0)
+  /// Retired flairs stay on the posts that have them but can't be picked.
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now())
 
   community Community @relation(fields: [communityId], references: [id], onDelete: Cascade)
   posts     Post[]
+
+  @@unique([communityId, name])
 }
 
 model Post {
-  id            String     @id @default(uuid()) @db.Uuid
-  communityId   String     @db.Uuid
-  userId        String     @db.Uuid
-  flairId       String?    @db.Uuid
-  title         String
+  id                     String     @id @default(uuid()) @db.Uuid
+  communityId            String     @db.Uuid
+  userId                 String     @db.Uuid
+  flairId                String?    @db.Uuid
+  title                  String
   /// Plain text derived from `content` on the server: search, previews,
   /// notifications and analytics read this, never the editor JSON.
-  body          String?
+  body                   String?
   /// Rich text document (editor JSON, see src/lib/rich-text). Source of truth
   /// for formatting; validated against an allow-list before it is stored.
-  content       Json?
+  content                Json?
   /// Link embed URL (one media type per post: link, photos or a video).
-  linkUrl       String?
+  linkUrl                String?
   /// Preview shown for `linkUrl` (null: none, or the author removed it).
-  linkPreviewId String?    @db.Uuid
-  status        PostStatus @default(DRAFT)
-  isNsfw        Boolean    @default(false)
-  isSpoiler     Boolean    @default(false)
-  isPinned      Boolean    @default(false)
-  upvotes       Int        @default(0)
-  downvotes     Int        @default(0)
-  isDeleted     Boolean    @default(false)
+  linkPreviewId          String?    @db.Uuid
+  /// A moderator hid the preview (#104): it stays off, and the author can't turn it back on.
+  linkPreviewHiddenByMod Boolean    @default(false)
+  status                 PostStatus @default(DRAFT)
+  isNsfw                 Boolean    @default(false)
+  isSpoiler              Boolean    @default(false)
+  isPinned               Boolean    @default(false)
+  upvotes                Int        @default(0)
+  downvotes              Int        @default(0)
+  isDeleted              Boolean    @default(false)
 
   // Requires raw SQL migration to actually index this column
   searchVector Unsupported("tsvector")?
@@ -506,6 +632,8 @@ model Post {
   event         Event?
 
   @@index([communityId, status, isDeleted])
+  // Flair filter of a community feed, and "is this flair still used?" (#320).
+  @@index([flairId])
   // Feed orders (#197): home (new), community (new/top/controversial), profile.
   @@index([createdAt(sort: Desc), id(sort: Desc)], map: "Post_visible_createdAt_id_idx", where: raw("status = 'PUBLISHED' AND NOT \"isDeleted\""))
   @@index([communityId, createdAt(sort: Desc), id(sort: Desc)])
@@ -526,20 +654,24 @@ enum LinkPreviewStatus {
 /// shared by every post that embeds the same URL. The image is re-encoded
 /// like a photo and stored under links/<id>/ in the public bucket.
 model LinkPreview {
-  id            String            @id @default(uuid()) @db.Uuid
+  id               String            @id @default(uuid()) @db.Uuid
   /// Normalized URL as the composer sends it.
-  url           String            @unique
-  status        LinkPreviewStatus @default(PENDING)
-  title         String?
-  description   String?
-  siteName      String?
+  url              String            @unique
+  status           LinkPreviewStatus @default(PENDING)
+  title            String?
+  description      String?
+  siteName         String?
   /// Renditions of the preview image (same shape as Media.variants).
-  imageVariants Json?
-  failureReason String?
+  imageVariants    Json?
+  failureReason    String?
   /// When the page was last fetched (READY or FAILED).
-  fetchedAt     DateTime?
-  createdAt     DateTime          @default(now())
-  updatedAt     DateTime          @updatedAt
+  fetchedAt        DateTime?
+  /// A global moderator removed the image for every post with this link
+  /// (#104). Kept as MediaEvidence; refreshes never bring it back.
+  imageRemovedAt   DateTime?
+  imageRemovedById String?           @db.Uuid
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
 
   posts Post[]
 }
@@ -619,9 +751,11 @@ model CommentEditHistory {
 // VOTES, SAVES, REPORTS
 
 model PostVote {
-  userId    String @db.Uuid
-  postId    String @db.Uuid
+  userId    String    @db.Uuid
+  postId    String    @db.Uuid
   voteValue Int
+  /// When the vote was cast or last changed (#318); null for votes from before that was kept.
+  votedAt   DateTime? @default(now())
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
   post Post @relation(fields: [postId], references: [id], onDelete: Cascade)
@@ -632,9 +766,11 @@ model PostVote {
 }
 
 model CommentVote {
-  userId    String @db.Uuid
-  commentId String @db.Uuid
+  userId    String    @db.Uuid
+  commentId String    @db.Uuid
   voteValue Int
+  /// When the vote was cast or last changed (#318); null for votes from before that was kept.
+  votedAt   DateTime? @default(now())
 
   user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
   comment Comment @relation(fields: [commentId], references: [id], onDelete: Cascade)
@@ -680,6 +816,8 @@ model Report {
   reportedUserId String?         @db.Uuid
   postId         String?         @db.Uuid
   commentId      String?         @db.Uuid
+  /// A reported direct message (#59). Such reports go to the global moderators only.
+  messageId      String?         @db.Uuid
   /// Set when the report is about a community rule (category is null then).
   ruleId         String?         @db.Uuid
   /// A site-wide rule (#113). Null for community-rule reports.
@@ -704,12 +842,14 @@ model Report {
   reportedUser  User?          @relation("ReportedUser", fields: [reportedUserId], references: [id])
   post          Post?          @relation(fields: [postId], references: [id])
   comment       Comment?       @relation(fields: [commentId], references: [id])
+  message       Message?       @relation(fields: [messageId], references: [id])
   rule          CommunityRule? @relation(fields: [ruleId], references: [id])
   notifications Notification[]
 
   @@index([status])
   @@index([communityId])
   @@index([platformStatus])
+  @@index([messageId])
 }
 
 /// Site-wide reasons to report something (#113). Labels and follow-up
@@ -735,32 +875,37 @@ enum ReportCategory {
 // -----------------------------------------------------------------------------
 
 model Notification {
-  id          String           @id @default(uuid()) @db.Uuid
-  userId      String           @db.Uuid
-  actorId     String?          @db.Uuid
-  type        NotificationType
-  postId      String?          @db.Uuid
-  commentId   String?          @db.Uuid
-  inviteId    String?          @db.Uuid
+  id             String           @id @default(uuid()) @db.Uuid
+  userId         String           @db.Uuid
+  actorId        String?          @db.Uuid
+  type           NotificationType
+  postId         String?          @db.Uuid
+  commentId      String?          @db.Uuid
+  inviteId       String?          @db.Uuid
   /// REPORTS / URGENT_REPORT (#146): the community whose moderators are told;
   /// null for the global moderators' site-wide alerts.
-  communityId String?          @db.Uuid
+  communityId    String?          @db.Uuid
   /// URGENT_REPORT: the report itself.
-  reportId    String?          @db.Uuid
+  reportId       String?          @db.Uuid
   /// BADGE_REVOKED: the badge, while it exists, and the moderator's reason.
-  badgeId     String?          @db.Uuid
-  note        String?
-  isRead      Boolean          @default(false)
-  createdAt   DateTime         @default(now())
+  /// MALWARE_BLOCKED: the note is the antivirus signature.
+  badgeId        String?          @db.Uuid
+  note           String?
+  /// DIRECT_MESSAGE (#59): the conversation. One notification per
+  /// conversation, raised again by the first message after it was read.
+  conversationId String?          @db.Uuid
+  isRead         Boolean          @default(false)
+  createdAt      DateTime         @default(now())
 
-  user      User             @relation("UserNotification", fields: [userId], references: [id], onDelete: Cascade)
-  actor     User?            @relation("NotificationActor", fields: [actorId], references: [id])
-  post      Post?            @relation(fields: [postId], references: [id], onDelete: Cascade)
-  comment   Comment?         @relation(fields: [commentId], references: [id], onDelete: Cascade)
-  invite    CommunityInvite? @relation(fields: [inviteId], references: [id], onDelete: Cascade)
-  community Community?       @relation(fields: [communityId], references: [id], onDelete: Cascade)
-  report    Report?          @relation(fields: [reportId], references: [id], onDelete: Cascade)
-  badge     Badge?           @relation(fields: [badgeId], references: [id], onDelete: SetNull)
+  user         User             @relation("UserNotification", fields: [userId], references: [id], onDelete: Cascade)
+  actor        User?            @relation("NotificationActor", fields: [actorId], references: [id])
+  post         Post?            @relation(fields: [postId], references: [id], onDelete: Cascade)
+  comment      Comment?         @relation(fields: [commentId], references: [id], onDelete: Cascade)
+  invite       CommunityInvite? @relation(fields: [inviteId], references: [id], onDelete: Cascade)
+  community    Community?       @relation(fields: [communityId], references: [id], onDelete: Cascade)
+  report       Report?          @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  badge        Badge?           @relation(fields: [badgeId], references: [id], onDelete: SetNull)
+  conversation Conversation?    @relation(fields: [conversationId], references: [id], onDelete: Cascade)
 
   // Unread badge on every page and the notifications list.
   @@index([userId, isRead, createdAt(sort: Desc)])
@@ -771,6 +916,7 @@ model Notification {
   @@index([inviteId])
   @@index([communityId])
   @@index([reportId])
+  @@index([conversationId, userId])
 }
 
 model Media {
@@ -846,6 +992,8 @@ enum EvidenceAction {
   RECORD_LOOKUP
   /// Exported those records (CSV), e.g. to hand to the authorities.
   RECORD_EXPORT
+  /// Opened a reported direct message with the messages around it (#59).
+  VIEW_MESSAGES
 }
 
 /// Append-only record of every look at and change to evidence (#103).
@@ -986,18 +1134,77 @@ model MediaDeletion {
   @@index([createdAt])
 }
 
-model DirectMessage {
-  id                String   @id @default(uuid()) @db.Uuid
-  senderId          String   @db.Uuid
-  receiverId        String   @db.Uuid
-  content           String
-  deletedBySender   Boolean  @default(false)
-  deletedByReceiver Boolean  @default(false)
-  isRead            Boolean  @default(false)
-  sentAt            DateTime @default(now())
+/// Who can start a direct conversation with someone (#59).
+enum WhoCanMessage {
+  EVERYONE
+  /// Shares at least one community with them (profile communities don't count).
+  COMMUNITIES
+  /// Verified university staff, global moderators, and the moderators and
+  /// owners of a community they're in.
+  STAFF_AND_MODERATORS
+  /// Nobody new: only people they already have a conversation with.
+  MESSAGED_ONLY
+}
 
-  sender   User @relation("MessageSender", fields: [senderId], references: [id], onDelete: Cascade)
-  receiver User @relation("MessageReceiver", fields: [receiverId], references: [id], onDelete: Cascade)
+/// A private conversation (#59). One-to-one for now; group chats (#332)
+/// would have more participants and no pairKey.
+model Conversation {
+  id            String   @id @default(uuid()) @db.Uuid
+  /// One-to-one: both user ids, sorted, joined with ":", so a pair has one conversation.
+  pairKey       String?  @unique
+  /// Who sent the first message: counts toward their new-conversation limit.
+  startedById   String?  @db.Uuid
+  createdAt     DateTime @default(now())
+  /// Sorts the inbox.
+  lastMessageAt DateTime @default(now())
+
+  participants  ConversationParticipant[]
+  messages      Message[]
+  notifications Notification[]
+
+  @@index([startedById, createdAt])
+}
+
+model ConversationParticipant {
+  conversationId String    @db.Uuid
+  userId         String    @db.Uuid
+  joinedAt       DateTime  @default(now())
+  /// Messages from others up to this time are read.
+  lastReadAt     DateTime?
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([conversationId, userId])
+  // The inbox: a user's conversations.
+  @@index([userId])
+}
+
+/// One direct message. Never hard-deleted while it can be evidence: deleting
+/// or removing it hides the text from both people, and the expiry job erases
+/// the text (body null) after MEDIA_EVIDENCE_RETENTION_DAYS.
+model Message {
+  id             String    @id @default(uuid()) @db.Uuid
+  conversationId String    @db.Uuid
+  senderId       String    @db.Uuid
+  /// Null once erased.
+  body           String?
+  createdAt      DateTime  @default(now())
+  /// Deleted by its sender, or hidden with the account's content (#144).
+  deletedAt      DateTime?
+  /// Removed by a global moderator after a report.
+  removedAt      DateTime?
+  removedById    String?   @db.Uuid
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  sender       User         @relation("MessageSender", fields: [senderId], references: [id], onDelete: Cascade)
+  removedBy    User?        @relation("MessageRemover", fields: [removedById], references: [id], onDelete: SetNull)
+  reports      Report[]
+
+  // A conversation's pages, newest first.
+  @@index([conversationId, createdAt(sort: Desc)])
+  // Data export, and the new-conversation limits.
+  @@index([senderId, createdAt])
 }
 
 model Event {
@@ -1012,7 +1219,9 @@ model Event {
   createdAt   DateTime @default(now())
 
   community    Community          @relation(fields: [communityId], references: [id], onDelete: Cascade)
-  creatorMod   CommunityModerator @relation(fields: [creatorId, communityId], references: [userId, communityId])
+  /// The account, not its moderator role: the role can end while the event
+  /// stays (#398). createEvent checks that the creator may create events.
+  creator      User               @relation("EventCreator", fields: [creatorId], references: [id], onDelete: Restrict)
   post         Post?              @relation(fields: [postId], references: [id])
   participants EventParticipant[]
 
@@ -1053,6 +1262,8 @@ enum SessionEnd {
   ACCOUNT_DELETION
   /// "This wasn't me" in a new sign-in email: every session ended (#266).
   NOT_ME
+  /// Two-factor authentication was turned on or off, or reset (#348).
+  TWO_FACTOR_CHANGED
 }
 
 /// A signed-in mobile device (#160). Lasts until it is ended (no expiry).
@@ -1213,6 +1424,8 @@ enum OriginAction {
   COMMUNITY_CREATE
   REPORT_CREATE
   INVITE_SEND
+  /// A direct message (#59); targetId is the message.
+  MESSAGE_SEND
 }
 
 enum OriginClient {
@@ -1292,4 +1505,102 @@ model PushToken {
   updatedAt       DateTime           @updatedAt
 
   mobileSession MobileSession @relation(fields: [mobileSessionId], references: [id], onDelete: Cascade)
+}
+
+/**
+ * ── Two-factor authentication (#37, #348) ───────────────────────────────
+ */
+
+enum TwoFactorMethodType {
+  /// An authenticator app (RFC 6238).
+  TOTP
+  /// A code emailed to the account address.
+  EMAIL
+}
+
+/// Where a sign-in or remembered device is: a browser or the app.
+enum TwoFactorClient {
+  WEB
+  MOBILE
+}
+
+/// One way to pass the second step. A method counts once `confirmedAt` is
+/// set: setup saves it unconfirmed, and the first correct code confirms it.
+model TwoFactorMethod {
+  id              String              @id @default(uuid()) @db.Uuid
+  userId          String              @db.Uuid
+  type            TwoFactorMethodType
+  /// TOTP only: the secret, AES-256-GCM with TWO_FACTOR_ENCRYPTION_KEY
+  /// (lib/two-factor/crypto.ts). Never sent anywhere after setup.
+  secretEncrypted String?
+  /// TOTP only: the last time step a code was accepted for. A code from that
+  /// step or an earlier one is refused, so a seen code can't be used again.
+  lastUsedStep    Int?
+  confirmedAt     DateTime?
+  createdAt       DateTime            @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, type])
+}
+
+/// Single-use backup codes, ten per set. Only an HMAC of each is kept.
+model RecoveryCode {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @db.Uuid
+  codeHash  String    @unique
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+/// The step between a correct password and a code. The client holds the raw
+/// token; only its hash is kept. It works once, for TWO_FACTOR_LIMITS
+/// .challengeMinutes, and only while the account's sessionVersion is the one
+/// it was made with. Email codes live in VerificationToken (`2fa:<userId>`),
+/// so one works at sign-in and in Settings alike.
+model TwoFactorChallenge {
+  id             String          @id @default(uuid()) @db.Uuid
+  userId         String          @db.Uuid
+  tokenHash      String          @unique
+  sessionVersion Int
+  client         TwoFactorClient
+  /// The app's device name and platform, for the session the code opens.
+  deviceName     String?
+  platform       MobilePlatform?
+  wrongAttempts  Int             @default(0)
+  expiresAt      DateTime
+  usedAt         DateTime?
+  createdAt      DateTime        @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+/// "Remember this device" (#348): skips the code, never the password, for
+/// TWO_FACTOR_LIMITS.trustedDeviceDays. Works only while the account's
+/// sessionVersion matches, so a password change or reset, turning 2FA off,
+/// a 2FA reset and "This wasn't me" all forget every device at once.
+model TrustedDevice {
+  id             String          @id @default(uuid()) @db.Uuid
+  userId         String          @db.Uuid
+  tokenHash      String          @unique
+  sessionVersion Int
+  client         TwoFactorClient
+  /// "Chrome on Windows" or the phone's name, for Settings → Devices.
+  label          String
+  createdAt      DateTime        @default(now())
+  lastUsedAt     DateTime        @default(now())
+  expiresAt      DateTime
+  /// Forgotten from Settings → Devices.
+  revokedAt      DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
 }

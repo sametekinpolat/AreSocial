@@ -9,9 +9,10 @@ import { InlineAlert } from "@/components/ui/inline-alert";
 import { Input } from "@/components/ui/input";
 import { SectionCard } from "@/components/ui/section-card";
 import { Switch } from "@/components/ui/switch";
-import { GithubIcon } from "@/components/auth/oauth-buttons";
+import { ProviderIcon } from "@/components/auth/provider-icons";
+import { OAUTH_PROVIDER_INFO, type OAuthProvider } from "@/lib/auth-providers";
 import { PasswordInput } from "@/components/auth/password-input";
-import { reauthenticateWithGithubAction, requestAccountDeletionAction } from "@/actions/account-deletion";
+import { reauthenticateAction, requestAccountDeletionAction } from "@/actions/account-deletion";
 import type { CommunityHandOver, DeletionPlan } from "@/lib/services/account-deletion";
 import { ACCOUNT_DELETION } from "@aresocial/shared/validations/account-deletion";
 
@@ -42,7 +43,16 @@ function handOverText(c: CommunityHandOver) {
  * Settings → Account → Delete account (#144): what happens, the choice to
  * remove posts and comments too, and the confirmation.
  */
-export function DeleteAccountForm({ plan, recentlySignedIn }: { plan: DeletionPlan; recentlySignedIn: boolean }) {
+export function DeleteAccountForm({
+  plan,
+  recentlySignedIn,
+  reauthProviders,
+}: {
+  plan: DeletionPlan;
+  recentlySignedIn: boolean;
+  /** Linked providers that can confirm an account without a password (#38). */
+  reauthProviders: OAuthProvider[];
+}) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [removeContent, setRemoveContent] = useState(false);
@@ -165,12 +175,32 @@ export function DeleteAccountForm({ plan, recentlySignedIn }: { plan: DeletionPl
           ) : needsReauth ? (
             <div className="space-y-2">
               <p className="text-sm text-fg-muted">
-                Your account has no password, so confirm by signing in with GitHub again. You then have{" "}
+                Your account has no password, so confirm by signing in again with a linked account. You then have{" "}
                 {ACCOUNT_DELETION.reauthMinutes} minutes to finish.
               </p>
-              <Button type="button" variant="outline" size="sm" onClick={() => void reauthenticateWithGithubAction()}>
-                <GithubIcon /> Sign in with GitHub again
-              </Button>
+              <div className="flex flex-wrap gap-2">
+                {reauthProviders.map((provider) => (
+                  <Button
+                    key={provider}
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() =>
+                      startTransition(async () => {
+                        const result = await reauthenticateAction(provider);
+                        if (result.error) setError(result.error);
+                      })
+                    }
+                  >
+                    <ProviderIcon provider={provider} /> Sign in with {OAUTH_PROVIDER_INFO[provider].label} again
+                  </Button>
+                ))}
+              </div>
+              {reauthProviders.length === 0 && (
+                <InlineAlert tone="danger">
+                  None of your linked sign-in methods is available right now. Set a password in Settings → Account, then come back.
+                </InlineAlert>
+              )}
             </div>
           ) : (
             <InlineAlert tone="success">You signed in again just now, so you can confirm.</InlineAlert>
