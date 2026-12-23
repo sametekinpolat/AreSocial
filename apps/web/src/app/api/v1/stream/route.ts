@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
 /**
  * `GET /api/v1/stream` (#59): the app's live event stream while it's in the
  * foreground (server-sent events; see `lib/realtime/stream.ts`). The access
- * token is checked when it opens, and the session every few minutes after.
+ * token is checked when it opens, and the session before every event.
  * The stream ends after 30 minutes, so the app reconnects with a fresh token.
  */
 export const GET = withApi({ auth: "required" }, async ({ request, viewer }): Promise<ApiResult<Response>> => {
