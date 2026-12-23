@@ -79,7 +79,7 @@ photos or a preview the author removed; `null` removes the media.
   `archiveEvidence` moves its files to the vault, so a removed photo stays
   traceable exactly like a deleted post's;
 - sets or clears the link and its preview;
-- records the previous title, body and link in `PostEditHistory`.
+- records the previous title, body (text and formatting) and link in `PostEditHistory`.
 
 Posts removed by moderators can't have their media changed. Videos aren't
 editable yet (#101).

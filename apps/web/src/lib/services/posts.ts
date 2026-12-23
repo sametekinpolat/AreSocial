@@ -377,10 +377,16 @@ export async function updatePost(
       await prisma.$transaction(async (tx) => {
         const before = await tx.post.findUniqueOrThrow({
           where: { id: postId },
-          select: { title: true, body: true, linkUrl: true },
+          select: { title: true, body: true, content: true, linkUrl: true },
         });
         await tx.postEditHistory.create({
-          data: { postId, previousTitle: before.title, previousBody: before.body, previousLinkUrl: before.linkUrl },
+          data: {
+            postId,
+            previousTitle: before.title,
+            previousBody: before.body,
+            previousContent: (before.content as Prisma.InputJsonValue | null) ?? Prisma.DbNull,
+            previousLinkUrl: before.linkUrl,
+          },
         });
         await recordOrigin(tx, "POST_EDIT", postId, userId);
         await tx.post.update({
