@@ -20,7 +20,7 @@ export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Mod tools" };
 
 export default async function GlobalModerationPage() {
-  const { userId, ready } = await globalModeratorPage();
+  const { userId, ready } = await globalModeratorPage("/moderation");
   if (!ready) return <TwoFactorPrompt />;
 
   const [communities, deletedCommunities, platformReports] = await Promise.all([

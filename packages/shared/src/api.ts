@@ -514,6 +514,12 @@ export type AppNotification = {
   note: string | null;
   /** DIRECT_MESSAGE (#59): the conversation to open. */
   conversationId: string | null;
+  /**
+   * What it is about, as a website path, e.g. "/messages/{id}"; the app maps it to a
+   * screen (#425). Null when there is nothing to open. Missing from servers older
+   * than this field.
+   */
+  href?: string | null;
 };
 
 /** `GET /api/v1/me/notifications`: your latest 50, newest first, and how many are unread. */
