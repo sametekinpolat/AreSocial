@@ -24,6 +24,7 @@ import {
   Users,
   Lock,
 } from "lucide-react";
+import { eventTimeParts } from "@aresocial/shared/event-time";
 import { BANNED_MESSAGE } from "@aresocial/shared/restrictions";
 import { Button } from "@/components/ui/button";
 import { Avatar } from "@/components/ui/avatar";
@@ -128,8 +129,6 @@ type CommunityPageClientProps = {
   currentUserId: string | null;
 };
 
-const SHORT_MONTH = new Intl.DateTimeFormat("en", { month: "short" });
-const TIME = new Intl.DateTimeFormat("en", { hour: "numeric", minute: "2-digit" });
 
 // ─── Shared bits ──────────────────────────────────────────────────────────────
 
@@ -445,15 +444,15 @@ function EventsPanel({
       ) : (
         <ul className="-mx-2 space-y-1">
           {events.map((event) => {
-            const start = new Date(event.startTime);
+            const start = eventTimeParts(event.startTime);
             const href = event.postId
               ? `/communities/${communityName}/comments/${event.postId}/${slugify(event.title)}`
               : null;
             const info = (
               <span className="min-w-0 flex-1">
                 <span className="line-clamp-2 text-sm font-semibold">{event.title}</span>
-                <span className="mt-0.5 block text-xs text-fg-muted" suppressHydrationWarning>
-                  {TIME.format(start)} · {event.participantCount} going
+                <span className="mt-0.5 block text-xs text-fg-muted">
+                  {start.time} · {event.participantCount} going
                 </span>
               </span>
             );
@@ -461,11 +460,11 @@ function EventsPanel({
             return (
               <li key={event.id} className="flex items-center gap-3 rounded-[0.9rem] p-2 transition-colors hover:bg-surface-2">
                 <span className="flex w-11 shrink-0 flex-col items-center rounded-[0.7rem] bg-event py-1 leading-none text-event-fg">
-                  <span className="text-[10px] font-bold uppercase" suppressHydrationWarning>
-                    {SHORT_MONTH.format(start)}
+                  <span className="text-[10px] font-bold uppercase">
+                    {start.month}
                   </span>
-                  <span className="font-display text-lg font-extrabold" suppressHydrationWarning>
-                    {start.getDate()}
+                  <span className="font-display text-lg font-extrabold">
+                    {start.day}
                   </span>
                 </span>
                 {href ? (

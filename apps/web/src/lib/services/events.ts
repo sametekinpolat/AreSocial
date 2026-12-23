@@ -36,8 +36,8 @@ export async function getUpcomingEvents(communityId: string, viewerId: string | 
 /**
  * The announcement post's body (#203): only the description, as a rich-text
  * document like any other post. The start and end times are not written into
- * it: clients show them from `post.event` in the viewer's own time zone, and
- * they stay right if the event changes.
+ * it: clients show them from `post.event` in Istanbul time (#360), and they
+ * stay right if the event changes.
  */
 function announcementBody(description: string | undefined) {
   const content = description?.trim() ? fromPlainText(description) : null;

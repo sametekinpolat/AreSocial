@@ -2,6 +2,7 @@
 
 import { useMemo, useState, useTransition } from "react";
 import { CalendarPlus, MoonStar } from "lucide-react";
+import { eventDateValue, eventTimeToDate } from "@aresocial/shared/event-time";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { Input } from "@/components/ui/input";
@@ -26,14 +27,6 @@ const DESCRIPTION_MAX = 1000;
 const DURATIONS = [1, 2, 3] as const;
 
 const pad = (n: number) => String(n).padStart(2, "0");
-const toDateValue = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-
-/** Combines a local date + time into a Date in the user's own timezone. */
-function combine(date: string, time: string) {
-  if (!date || !time) return null;
-  const d = new Date(`${date}T${time}`);
-  return isNaN(d.getTime()) ? null : d;
-}
 
 function addHours(time: string, hours: number) {
   const [h, m] = time.split(":").map(Number);
@@ -42,23 +35,23 @@ function addHours(time: string, hours: number) {
 
 /**
  * Schedule an event. Shows a live ticket preview, offers quick durations and
- * handles events that run past midnight. Times are sent as UTC ISO strings so
- * the server never has to guess the moderator's timezone.
+ * handles events that run past midnight. Times are typed in Istanbul time
+ * whatever the device's zone (#360), and sent as UTC ISO strings.
  */
 export function CreateEventForm({ communityId, communityName, onSuccess, onCancel }: CreateEventFormProps) {
   const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
-  const [date, setDate] = useState(() => toDateValue(new Date(Date.now() + 86_400_000)));
+  const [date, setDate] = useState(() => eventDateValue(new Date(Date.now() + 86_400_000)));
   const [startTime, setStartTime] = useState("18:00");
   const [endTime, setEndTime] = useState("20:00");
   const [touched, setTouched] = useState(false);
   const [now] = useState(() => Date.now());
 
   const { start, end, endsNextDay } = useMemo(() => {
-    const s = combine(date, startTime);
-    let e = combine(date, endTime);
+    const s = eventTimeToDate(date, startTime);
+    let e = eventTimeToDate(date, endTime);
     let nextDay = false;
     if (s && e && e <= s) {
       e = new Date(e.getTime() + 86_400_000);
@@ -156,7 +149,7 @@ export function CreateEventForm({ communityId, communityName, onSuccess, onCance
               id="event-date"
               type="date"
               value={date}
-              min={toDateValue(new Date(now))}
+              min={eventDateValue(new Date(now))}
               onChange={(e) => setDate(e.target.value)}
               disabled={isPending}
               aria-invalid={showTimeError ? true : undefined}

@@ -35,6 +35,7 @@ import { ComposerFlairPicker } from "@/components/flairs/composer-flair-picker";
 import { useInfiniteFeed } from "@/hooks/use-infinite-feed";
 import { loadHomeFeedAction } from "@/actions/feed";
 import type { Page } from "@aresocial/shared/api";
+import { eventTimeParts } from "@aresocial/shared/event-time";
 import { cn, slugify } from "@/lib/utils";
 
 type JoinedCommunity = { id: string; name: string };
@@ -364,7 +365,7 @@ function UpcomingEvents({ posts }: { posts: FeedPost[] }) {
       ) : (
         <ul className="space-y-1">
           {upcoming.map((p) => {
-            const start = new Date(p.event!.startTime);
+            const start = eventTimeParts(p.event!.startTime);
             return (
               <li key={p.id}>
                 <Link
@@ -372,11 +373,11 @@ function UpcomingEvents({ posts }: { posts: FeedPost[] }) {
                   className="flex items-center gap-3 rounded-[0.9rem] p-2 transition-colors hover:bg-surface-2"
                 >
                   <span className="flex w-11 shrink-0 flex-col items-center rounded-[0.7rem] bg-[color-mix(in_oklab,var(--event)_30%,var(--surface))] py-1 leading-none">
-                    <span className="text-[10px] font-bold uppercase" suppressHydrationWarning>
-                      {start.toLocaleString("en", { month: "short" })}
+                    <span className="text-[10px] font-bold uppercase">
+                      {start.month}
                     </span>
-                    <span className="font-display text-lg font-extrabold" suppressHydrationWarning>
-                      {start.getDate()}
+                    <span className="font-display text-lg font-extrabold">
+                      {start.day}
                     </span>
                   </span>
                   <span className="min-w-0">

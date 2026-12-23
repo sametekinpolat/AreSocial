@@ -50,6 +50,8 @@ export default defineConfig({
     reuseExistingServer: !process.env.CI,
     stdout: "pipe",
     env: {
+      // Like the deployed server, so a time that depends on the server's zone shows up here (#360).
+      TZ: "UTC",
       DATABASE_URL: databaseUrl,
       REDIS_URL: redisUrl,
       NEXT_DIST_DIR: ".next-e2e",

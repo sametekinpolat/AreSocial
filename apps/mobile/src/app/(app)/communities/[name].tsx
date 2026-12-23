@@ -30,6 +30,7 @@ import {
 } from "lucide-react-native";
 import type { CommunityEvent, CommunityResponse } from "@aresocial/shared/api";
 import { resolveCommunityColor } from "@aresocial/shared/design";
+import { eventTimeParts } from "@aresocial/shared/event-time";
 import { BANNED_MESSAGE } from "@aresocial/shared/restrictions";
 import { formatCount, formatMonthYear } from "@aresocial/shared/format";
 import type { CommunityPostSort } from "@aresocial/shared/validations/api";
@@ -314,9 +315,6 @@ function JoinCallout({ data }: { data: CommunityResponse }) {
   );
 }
 
-const SHORT_MONTH = new Intl.DateTimeFormat("en", { month: "short" });
-const TIME = new Intl.DateTimeFormat("en", { hour: "2-digit", minute: "2-digit" });
-
 function About({ data }: { data: CommunityResponse }) {
   const { community, moderators, events, viewer } = data;
   const { status } = useSession();
@@ -402,7 +400,7 @@ function About({ data }: { data: CommunityResponse }) {
 /** One upcoming event: opens its announcement post, with RSVP beside it (#163). */
 function EventRow({ event, isClosed }: { event: CommunityEvent; isClosed: boolean }) {
   const { toggle, isPending } = useRsvp(event);
-  const start = new Date(event.startTime);
+  const start = eventTimeParts(event.startTime);
   const open = event.postId ? () => router.push({ pathname: "/posts/[id]", params: { id: event.postId! } }) : undefined;
   return (
     <View className="flex-row items-center gap-3 rounded-[14px] p-2">
@@ -413,15 +411,15 @@ function EventRow({ event, isClosed }: { event: CommunityEvent; isClosed: boolea
         className="flex-1 flex-row items-center gap-3 active:opacity-70"
       >
         <View className="w-11 items-center rounded-[11px] bg-event py-1">
-          <Text className="font-body-bold text-[10px] uppercase text-event-fg">{SHORT_MONTH.format(start)}</Text>
-          <Text className="font-display text-lg leading-5 text-event-fg">{start.getDate()}</Text>
+          <Text className="font-body-bold text-[10px] uppercase text-event-fg">{start.month}</Text>
+          <Text className="font-display text-lg leading-5 text-event-fg">{start.day}</Text>
         </View>
         <View className="flex-1">
           <Text numberOfLines={2} className="font-body-semibold text-sm text-fg">
             {event.title}
           </Text>
           <Text className="mt-0.5 font-body text-xs text-fg-muted">
-            {TIME.format(start)} · {event.participantCount} going
+            {start.time} · {event.participantCount} going
           </Text>
         </View>
       </Pressable>

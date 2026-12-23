@@ -22,6 +22,7 @@
     "./linkify": "./src/linkify.ts",
     "./email-links": "./src/email-links.ts",
     "./event-stream": "./src/event-stream.ts",
+    "./event-time": "./src/event-time.ts",
     "./message-format": "./src/message-format.ts",
     "./search-syntax": "./src/search-syntax.ts",
     "./comments": "./src/comments.ts",
