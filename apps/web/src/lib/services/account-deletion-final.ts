@@ -23,32 +23,38 @@ import { proofIdentifier } from "@/lib/services/signup-proof";
  * they did during the grace period (see lib/queries/account-visibility.ts).
  */
 
-/** Accounts finished per run, at most; the next run takes the rest. */
+/**
+ * Accounts finished per run, at most; the next run takes the rest. Failed ones
+ * don't count, or they would keep the oldest places and block the others (#398).
+ */
 const BATCH = 100;
 
 export type FinalDeletionRun = { deleted: number; failed: number };
 
 /** The worker's "account-deletion" job: every account past its grace period. */
 export async function finalizeDueAccountDeletions(now = new Date()): Promise<FinalDeletionRun> {
-  const due = await prisma.user.findMany({
-    where: { deletionScheduledAt: { lte: now }, deletedAt: null },
-    orderBy: { deletionScheduledAt: "asc" },
-    take: BATCH,
-    select: { id: true },
-  });
+  const failed: string[] = [];
   let deleted = 0;
-  let failed = 0;
-  // One account at a time, each in its own transaction: one failure doesn't
-  // hold back the others, and it's retried on the next run.
-  for (const { id } of due) {
-    try {
-      if (await finalizeAccountDeletion(id, now)) deleted++;
-    } catch (error) {
-      failed++;
-      console.error(`Final deletion of account ${id} failed`, error);
+  while (deleted < BATCH) {
+    const due = await prisma.user.findMany({
+      where: { deletionScheduledAt: { lte: now }, deletedAt: null, id: { notIn: failed } },
+      orderBy: { deletionScheduledAt: "asc" },
+      take: BATCH - deleted,
+      select: { id: true },
+    });
+    if (!due.length) break;
+    // One account at a time, each in its own transaction: one failure doesn't
+    // hold back the others, and it's retried on the next run.
+    for (const { id } of due) {
+      try {
+        if (await finalizeAccountDeletion(id, now)) deleted++;
+      } catch (error) {
+        failed.push(id);
+        console.error(`Final deletion of account ${id} failed`, error);
+      }
     }
   }
-  return { deleted, failed };
+  return { deleted, failed: failed.length };
 }
 
 /**

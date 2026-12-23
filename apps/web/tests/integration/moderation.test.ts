@@ -4,6 +4,7 @@ import { createComment } from "@/lib/services/comments";
 import { reportComment, reportPost } from "@/lib/services/reports";
 import { createPost } from "@/lib/services/posts";
 import { leaveCommunity } from "@/lib/services/communities";
+import { createEvent, toggleRsvp } from "@/lib/services/events";
 import {
   assignModerator,
   deleteCommunity,
@@ -26,6 +27,7 @@ import {
   ALL_PERMISSIONS,
   expectFail,
   expectOk,
+  hoursFromNow,
   join,
   makeComment,
   makeCommunity,
@@ -341,6 +343,42 @@ describe("governance (owner-only actions)", () => {
     expectOk(await removeModerator(w.owner.id, w.member.id, w.community.id));
     expectFail(await removeModerator(w.owner.id, w.member.id, w.community.id), "NOT_FOUND");
     expect(await modLogActions()).toEqual(["ASSIGN_MODERATOR", "UPDATE_MODERATOR_PERMISSIONS", "REMOVE_MODERATOR"]);
+  });
+
+  it("removes a moderator who created events, and keeps the events (#398)", async () => {
+    const w = await world();
+    const host = await makeUser();
+    await makeModerator(host, w.community, { canManagePosts: true });
+    const { eventId } = expectOk(
+      await createEvent(host.id, {
+        communityId: w.community.id,
+        communityName: w.community.name,
+        title: "Study night",
+        description: "Bring snacks",
+        startTime: hoursFromNow(24),
+        endTime: hoursFromNow(26),
+      })
+    );
+    expectOk(await toggleRsvp(w.member.id, eventId));
+    await prisma.event.create({
+      data: {
+        communityId: w.community.id,
+        creatorId: host.id,
+        title: "Last week",
+        startTime: new Date(hoursFromNow(-26)),
+        endTime: new Date(hoursFromNow(-24)),
+      },
+    });
+    const state = async () => ({
+      events: await prisma.event.findMany({ include: { participants: true, post: true }, orderBy: { id: "asc" } }),
+    });
+    const before = await state();
+
+    expectOk(await removeModerator(w.owner.id, host.id, w.community.id));
+
+    expect(await prisma.communityModerator.count({ where: { userId: host.id } })).toBe(0);
+    expect(await state()).toEqual(before);
+    expect(await modLogActions()).toEqual(["REMOVE_MODERATOR"]);
   });
 
   describe("saves only the three permissions", () => {
