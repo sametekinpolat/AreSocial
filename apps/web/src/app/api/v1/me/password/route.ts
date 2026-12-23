@@ -39,7 +39,7 @@ export const PUT = withApi(
       sessionVersion: result.data.sessionVersion,
     });
     return apiOk({
-      message: "Password changed. Other devices were signed out.",
+      message: result.message,
       accessToken: access.token,
       accessTokenExpiresAt: access.expiresAt.toISOString(),
     });

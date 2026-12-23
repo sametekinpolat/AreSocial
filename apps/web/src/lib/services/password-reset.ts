@@ -5,6 +5,13 @@ import { sendPasswordResetEmail } from "@/lib/mail";
 import { passwordStrengthError } from "@aresocial/shared/password-strength";
 import { checkRateLimit, emailRateLimit, passwordResetRateLimit } from "@/lib/rate-limit";
 import { BCRYPT_ROUNDS } from "@/lib/services/account";
+import {
+  ADDRESS_CHANGE_CANCELLED,
+  cancelPendingLinks,
+  lockAccount,
+  parseResetIdentifier,
+  resetIdentifier,
+} from "@/lib/services/account-tokens";
 import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
 import { RAISE_SESSION_VERSION } from "@/lib/services/session-version";
 import { endSessionsArgs } from "@/lib/services/sessions";
@@ -19,9 +26,6 @@ import { AUTH_LIMITS, ForgotPasswordSchema, ResetPasswordSchema } from "@aresoci
  * holds no working links. Opening the link only checks it; the token is
  * used up when the new password is saved, because mail scanners open links.
  */
-
-const RESET_PREFIX = "password-reset:";
-export const resetIdentifier = (userId: string) => `${RESET_PREFIX}${userId}`;
 
 /** The same answer whether or not the address has an account. */
 const SENT_MESSAGE = "If an account uses that email, we sent it a link to reset the password.";
@@ -96,14 +100,15 @@ async function findResetTarget(token: string | undefined) {
   if (!token) return fail("INVALID", BAD_LINK);
 
   const row = await prisma.verificationToken.findUnique({ where: { token: hashToken(token) } });
-  if (!row || !row.identifier.startsWith(RESET_PREFIX)) return fail("NOT_FOUND", BAD_LINK);
+  const userId = row ? parseResetIdentifier(row.identifier) : null;
+  if (!row || !userId) return fail("NOT_FOUND", BAD_LINK);
   if (row.expires.getTime() < Date.now()) {
     await prisma.verificationToken.delete({ where: { token: row.token } }).catch(() => {});
     return fail("INVALID", EXPIRED_LINK);
   }
 
   const user = await prisma.user.findUnique({
-    where: { id: row.identifier.slice(RESET_PREFIX.length) },
+    where: { id: userId },
     select: { id: true, email: true, username: true, name: true, emailVerified: true, globalMod: { select: { userId: true } } },
   });
   if (!user) return fail("NOT_FOUND", BAD_LINK);
@@ -139,11 +144,13 @@ export async function resetPassword(
 
   const passwordHash = await bcrypt.hash(parsed.data.password, BCRYPT_ROUNDS);
   return guard("resetPassword", "Couldn't save your new password. Please try again.", async () => {
-    const used = await prisma.$transaction(async (tx) => {
+    const cancelled = await prisma.$transaction(async (tx) => {
+      await lockAccount(tx, user.id);
       // Deleting the row claims it: of two requests with the same link, only one saves.
       const { count } = await tx.verificationToken.deleteMany({ where: { token: hash } });
-      if (count !== 1) return false;
-      await tx.verificationToken.deleteMany({ where: { identifier: resetIdentifier(user.id) } });
+      if (count !== 1) return null;
+      // Nothing emailed before the reset may change the account after it (#395).
+      const cancelled = await cancelPendingLinks(tx, user.id);
       await tx.user.update({
         where: { id: user.id },
         data: {
@@ -158,9 +165,10 @@ export async function resetPassword(
       // Mobile sessions too, at once rather than on their next request (#160).
       await tx.mobileSession.updateMany(endSessionsArgs(user.id, "PASSWORD_CHANGED"));
       await tx.webSession.updateMany(endSessionsArgs(user.id, "PASSWORD_CHANGED"));
-      return true;
+      return cancelled;
     });
-    if (!used) return fail("NOT_FOUND", BAD_LINK);
-    return ok("Your password is changed. Log in with your new password.");
+    if (!cancelled) return fail("NOT_FOUND", BAD_LINK);
+    const notice = cancelled.addressChange ? ` ${ADDRESS_CHANGE_CANCELLED}` : "";
+    return ok(`Your password is changed.${notice} Log in with your new password.`);
   });
 }

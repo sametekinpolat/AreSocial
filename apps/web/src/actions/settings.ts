@@ -129,6 +129,8 @@ export async function changePasswordAction(formData: FormData): Promise<ActionSt
     await updateSession({ sessionProof: result.data.sessionProof } as unknown as Partial<Session>).catch((error) =>
       console.error("changePasswordAction: session refresh failed", error)
     );
+    // The change cancels pending email and staff links (#395), and ends the other devices.
+    revalidatePath("/settings/account");
   }
   return toActionState(result);
 }

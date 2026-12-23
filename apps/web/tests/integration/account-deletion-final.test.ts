@@ -52,6 +52,13 @@ async function richAccount() {
   await prisma.userBlock.create({ data: { blockerId: user.id, blockedId: owner.id } });
   await prisma.notification.create({ data: { userId: user.id, type: "REPLY", actorId: other.id, postId: post.id } });
   await prisma.verificationToken.create({ data: { identifier: user.email!, token: `t-${user.id}`, expires: new Date(Date.now() + DAY) } });
+  await prisma.verificationToken.createMany({
+    data: ["email-change", "membership-change", "staff-verify"].map((kind) => ({
+      identifier: `${kind}:${user.id}:leaver@example.com`,
+      token: `${kind}-${user.id}`,
+      expires: new Date(Date.now() + DAY),
+    })),
+  });
   return { user, owner, other, community, post, comment, reply, othersPost, photo, avatar };
 }
 
@@ -94,6 +101,7 @@ describe("final deletion", () => {
     expect(await prisma.notification.count({ where })).toBe(0);
     expect(await prisma.userBlock.count({ where: { blockerId: user.id } })).toBe(0);
     expect(await prisma.verificationToken.count({ where: { identifier: before.email! } })).toBe(0);
+    expect(await prisma.verificationToken.count({ where: { identifier: { contains: user.id } } })).toBe(0);
     expect(await prisma.media.findUnique({ where: { id: avatar.id } })).toBeNull();
 
     // Kept: content, votes, the reply under the comment, the post's photo.

@@ -6,6 +6,14 @@ import { sendEmailChangeEmail } from "@/lib/mail";
 import { passwordStrengthError } from "@aresocial/shared/password-strength";
 import { checkRateLimit, emailRateLimit, loginRateLimit } from "@/lib/rate-limit";
 import { BCRYPT_ROUNDS } from "@/lib/services/account";
+import {
+  ADDRESS_CHANGE_CANCELLED,
+  cancelPendingLinks,
+  changeIdentifier,
+  lockAccount,
+  parseChangeIdentifier,
+  pendingChange,
+} from "@/lib/services/account-tokens";
 import { fail, guard, invalid, isUniqueViolation, ok, type ServiceResult } from "@/lib/services/result";
 import { issueSessionProof, RAISE_SESSION_VERSION } from "@/lib/services/session-version";
 import { endSessionsArgs, listSessions, type CurrentSession } from "@/lib/services/sessions";
@@ -26,34 +34,6 @@ import {
  * The signed-in user's own settings: profile, preferences and credentials.
  * `userId` always comes from the caller's session, never from the request.
  */
-
-// Email-change tokens live in VerificationToken next to sign-up tokens; this
-// prefix keeps them apart (a sign-up token's identifier is a bare email).
-const EMAIL_CHANGE_PREFIX = "email-change:";
-const emailChangeIdentifier = (userId: string, email: string) => `${EMAIL_CHANGE_PREFIX}${userId}:${email}`;
-const parseEmailChangeIdentifier = (identifier: string) => {
-  if (!identifier.startsWith(EMAIL_CHANGE_PREFIX)) return null;
-  const rest = identifier.slice(EMAIL_CHANGE_PREFIX.length);
-  const split = rest.indexOf(":");
-  return split > 0 ? { userId: rest.slice(0, split), email: rest.slice(split + 1) } : null;
-};
-
-// Changing the university (membership) address (#274) uses the same link
-// and page as a contact address change; the prefix tells them apart.
-const MEMBERSHIP_CHANGE_PREFIX = "membership-change:";
-const membershipChangeIdentifier = (userId: string, email: string) => `${MEMBERSHIP_CHANGE_PREFIX}${userId}:${email}`;
-const parseChangeIdentifier = (identifier: string) => {
-  for (const [prefix, kind] of [
-    [EMAIL_CHANGE_PREFIX, "contact"],
-    [MEMBERSHIP_CHANGE_PREFIX, "membership"],
-  ] as const) {
-    if (!identifier.startsWith(prefix)) continue;
-    const rest = identifier.slice(prefix.length);
-    const split = rest.indexOf(":");
-    return split > 0 ? { kind, userId: rest.slice(0, split), email: rest.slice(split + 1) } : null;
-  }
-  return null;
-};
 
 const sameAddress = (a: string | null | undefined, b: string | null | undefined) =>
   Boolean(a && b && a.toLowerCase() === b.toLowerCase());
@@ -86,11 +66,11 @@ export async function getAccountSettings(userId: string, currentSession: Current
       },
     }),
     prisma.verificationToken.findFirst({
-      where: { identifier: { startsWith: `${EMAIL_CHANGE_PREFIX}${userId}:` }, expires: { gt: new Date() } },
+      where: { ...pendingChange("contact", userId), expires: { gt: new Date() } },
       select: { identifier: true },
     }),
     prisma.verificationToken.findFirst({
-      where: { identifier: { startsWith: `${MEMBERSHIP_CHANGE_PREFIX}${userId}:` }, expires: { gt: new Date() } },
+      where: { ...pendingChange("membership", userId), expires: { gt: new Date() } },
       select: { identifier: true },
     }),
     listSessions(userId, currentSession),
@@ -106,7 +86,7 @@ export async function getAccountSettings(userId: string, currentSession: Current
     linkedProviders: [...new Set(accounts.map((a) => a.provider))],
     /** Providers this deployment offers, connected or not (#147). */
     availableProviders: configuredOAuthProviders() as string[],
-    pendingEmail: pending ? (parseEmailChangeIdentifier(pending.identifier)?.email ?? null) : null,
+    pendingEmail: pending ? (parseChangeIdentifier(pending.identifier)?.email ?? null) : null,
     /** A new university address waiting for its link to be opened (#274). */
     pendingUniversityEmail: pendingMembership ? (parseChangeIdentifier(pendingMembership.identifier)?.email ?? null) : null,
     /** The contact address is the university one (#274). */
@@ -196,10 +176,10 @@ export async function requestEmailChange(userId: string, input: { email: unknown
     await deleteExpiredTokens();
     await prisma.$transaction([
       // Only the latest request counts.
-      prisma.verificationToken.deleteMany({ where: { identifier: { startsWith: `${EMAIL_CHANGE_PREFIX}${userId}:` } } }),
+      prisma.verificationToken.deleteMany({ where: pendingChange("contact", userId) }),
       prisma.verificationToken.create({
         data: {
-          identifier: emailChangeIdentifier(userId, email),
+          identifier: changeIdentifier("contact", userId, email),
           token: hashEmailToken(token),
           expires: new Date(Date.now() + SETTINGS_LIMITS.emailChangeTtlMs),
         },
@@ -213,11 +193,13 @@ export async function requestEmailChange(userId: string, input: { email: unknown
 export async function cancelEmailChange(userId: string): Promise<ServiceResult> {
   return guard("cancelEmailChange", "Couldn't cancel the email change.", async () => {
     await prisma.verificationToken.deleteMany({
-      where: { identifier: { startsWith: `${EMAIL_CHANGE_PREFIX}${userId}:` } },
+      where: pendingChange("contact", userId),
     });
     return ok("Email change cancelled");
   });
 }
+
+const BAD_CHANGE_LINK = "This link is invalid or was already used.";
 
 /**
  * Opens an email-change link: swaps in the new contact address, already
@@ -233,7 +215,7 @@ export async function confirmEmailChange(
   const hash = hashEmailToken(token);
   const row = await prisma.verificationToken.findUnique({ where: { token: hash } });
   const target = row ? parseChangeIdentifier(row.identifier) : null;
-  if (!row || !target) return fail("NOT_FOUND", "This link is invalid or was already used.");
+  if (!row || !target) return fail("NOT_FOUND", BAD_CHANGE_LINK);
   if (row.expires.getTime() < Date.now()) {
     await prisma.verificationToken.delete({ where: { token: hash } }).catch(() => {});
     return fail("INVALID", "This link has expired. Request a new one from your settings.");
@@ -245,32 +227,39 @@ export async function confirmEmailChange(
     try {
       if (target.kind === "membership") {
         if (await universityAddressHeld(target.email, target.userId)) {
-          await prisma.verificationToken.delete({ where: { token: hash } });
+          await prisma.verificationToken.deleteMany({ where: { token: hash } });
           return fail("CONFLICT", UNIVERSITY_EMAIL_UNAVAILABLE);
         }
-        const user = await prisma.user.findUnique({
+      }
+      const changed = await prisma.$transaction(async (tx) => {
+        await lockAccount(tx, target.userId);
+        // Deleting the row claims it: a link cancelled in the meantime (#395) changes nothing.
+        const { count } = await tx.verificationToken.deleteMany({ where: { token: hash } });
+        if (count !== 1) return false;
+        if (target.kind === "contact") {
+          await tx.user.update({ where: { id: target.userId }, data: { email: target.email, emailVerified: now } });
+          return true;
+        }
+        const user = await tx.user.findUnique({
           where: { id: target.userId },
           select: { email: true, universityEmail: true },
         });
-        if (!user) return fail("NOT_FOUND", "This link is invalid or was already used.");
+        if (!user) return false;
         const moveContact = !user.email || sameAddress(user.email, user.universityEmail);
-        await prisma.$transaction([
-          prisma.user.update({
-            where: { id: target.userId },
-            data: {
-              universityEmail: target.email,
-              universityEmailVerifiedAt: now,
-              ...(moveContact ? { email: target.email, emailVerified: now } : {}),
-            },
-          }),
-          prisma.verificationToken.delete({ where: { token: hash } }),
-        ]);
+        await tx.user.update({
+          where: { id: target.userId },
+          data: {
+            universityEmail: target.email,
+            universityEmailVerifiedAt: now,
+            ...(moveContact ? { email: target.email, emailVerified: now } : {}),
+          },
+        });
+        return true;
+      });
+      if (!changed) return fail("NOT_FOUND", BAD_CHANGE_LINK);
+      if (target.kind === "membership") {
         return ok("Your university email is updated", { email: target.email, kind: "membership" as const });
       }
-      await prisma.$transaction([
-        prisma.user.update({ where: { id: target.userId }, data: { email: target.email, emailVerified: now } }),
-        prisma.verificationToken.delete({ where: { token: hash } }),
-      ]);
     } catch (error) {
       if (isUniqueViolation(error)) return fail("CONFLICT", "That email was taken by another account in the meantime.");
       throw error;
@@ -309,10 +298,10 @@ export async function requestMembershipChange(userId: string, input: { email: un
     const token = newEmailToken();
     await deleteExpiredTokens();
     await prisma.$transaction([
-      prisma.verificationToken.deleteMany({ where: { identifier: { startsWith: `${MEMBERSHIP_CHANGE_PREFIX}${userId}:` } } }),
+      prisma.verificationToken.deleteMany({ where: pendingChange("membership", userId) }),
       prisma.verificationToken.create({
         data: {
-          identifier: membershipChangeIdentifier(userId, email),
+          identifier: changeIdentifier("membership", userId, email),
           token: hashEmailToken(token),
           expires: new Date(Date.now() + SETTINGS_LIMITS.emailChangeTtlMs),
         },
@@ -325,7 +314,7 @@ export async function requestMembershipChange(userId: string, input: { email: un
 
 export async function cancelMembershipChange(userId: string): Promise<ServiceResult> {
   return guard("cancelMembershipChange", "Couldn't cancel the change.", async () => {
-    await prisma.verificationToken.deleteMany({ where: { identifier: { startsWith: `${MEMBERSHIP_CHANGE_PREFIX}${userId}:` } } });
+    await prisma.verificationToken.deleteMany({ where: pendingChange("membership", userId) });
     return ok("University email change cancelled");
   });
 }
@@ -351,7 +340,7 @@ export async function useUniversityAsContact(userId: string): Promise<ServiceRes
     try {
       await prisma.$transaction([
         prisma.user.update({ where: { id: userId }, data: { email, emailVerified: new Date() } }),
-        prisma.verificationToken.deleteMany({ where: { identifier: { startsWith: `${EMAIL_CHANGE_PREFIX}${userId}:` } } }),
+        prisma.verificationToken.deleteMany({ where: pendingChange("contact", userId) }),
       ]);
     } catch (error) {
       if (isUniqueViolation(error)) return fail("CONFLICT", UNIVERSITY_EMAIL_UNAVAILABLE);
@@ -400,7 +389,9 @@ export async function changePassword(
     // phone that made the change moves to the new version, so its refresh
     // token keeps working (#269).
     const keepMobile = keep.mobileSessionId ?? null;
-    const sessionVersion = await prisma.$transaction(async (tx) => {
+    const { sessionVersion, cancelled } = await prisma.$transaction(async (tx) => {
+      await lockAccount(tx, userId);
+      const cancelled = await cancelPendingLinks(tx, userId);
       const { sessionVersion } = await tx.user.update({
         where: { id: userId },
         data: { passwordHash, ...RAISE_SESSION_VERSION },
@@ -411,8 +402,12 @@ export async function changePassword(
       if (keepMobile) {
         await tx.mobileSession.updateMany({ where: { id: keepMobile, userId, revokedAt: null }, data: { sessionVersion } });
       }
-      return sessionVersion;
+      return { sessionVersion, cancelled };
     });
-    return ok("Password changed", { sessionProof: issueSessionProof(userId, sessionVersion), sessionVersion });
+    const message = "Password changed. Other devices were signed out.";
+    return ok(cancelled.addressChange ? `${message} ${ADDRESS_CHANGE_CANCELLED}` : message, {
+      sessionProof: issueSessionProof(userId, sessionVersion),
+      sessionVersion,
+    });
   });
 }

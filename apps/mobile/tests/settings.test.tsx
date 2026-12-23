@@ -298,6 +298,9 @@ describe("settings: password (#269)", () => {
     expect(await screen.findByText("Password changed. Other devices were signed out.")).toBeOnTheScreen();
     expect(screen.getByLabelText("Current password")).toHaveDisplayValue("");
     expect(api.me.sessions.list).toHaveBeenCalledTimes(2);
+    // The server cancels pending email and staff links (#395), so those cards reload too.
+    expect(api.me.email.get).toHaveBeenCalledTimes(2);
+    expect(api.me.settings.staff.get).toHaveBeenCalledTimes(2);
   });
 
   it("sets a first password on an account without one", async () => {
