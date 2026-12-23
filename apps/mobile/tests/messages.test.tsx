@@ -18,7 +18,7 @@ import { applyStreamEvent, messageKeys } from "@/hooks/use-messages";
 import { notificationKeys } from "@/hooks/use-notifications";
 import { api } from "@/lib/api";
 import { startLiveStream, type StreamFetch } from "@/lib/live-stream";
-import { setOpenConversation } from "@/lib/open-conversation";
+import { setOpenConversation, setStreamLive } from "@/lib/open-conversation";
 import { foregroundPresentation } from "@/lib/push";
 import { TestProviders, testQueryClient } from "./providers";
 
@@ -96,6 +96,7 @@ beforeEach(() => {
   client = testQueryClient();
   mockParams.id = "c1";
   setOpenConversation(null);
+  setStreamLive(false);
   jest.mocked(api.conversations.read).mockResolvedValue(undefined);
 });
 
@@ -134,12 +135,12 @@ describe("inbox", () => {
 });
 
 describe("conversation", () => {
-  it("shows the messages and marks the conversation read", async () => {
+  it("shows the messages and marks the conversation read up to the newest", async () => {
     jest.mocked(api.conversations.get).mockResolvedValue(conversation());
     await wrap(<ConversationScreen />);
     expect(await screen.findByText("Running on Saturday?")).toBeTruthy();
     expect(screen.getByText("See you at 8")).toBeTruthy();
-    await waitFor(() => expect(api.conversations.read).toHaveBeenCalledWith("c1"));
+    await waitFor(() => expect(api.conversations.read).toHaveBeenCalledWith("c1", "m2"));
   });
 
   it("sends a reply and adds it to the conversation", async () => {
@@ -275,11 +276,24 @@ describe("live events in the cache", () => {
     expect(data.pages[0]!.messages.map((m) => m.id)).toEqual(["m1", "m2", "m7"]);
   });
 
-  it("asks the server for a conversation the inbox doesn't have yet", () => {
-    client.setQueryData(messageKeys.inbox, inbox([]));
-    const spy = jest.spyOn(client, "invalidateQueries");
-    apply({ type: "message", message: msg("m7", "u-new", "Hello!", 0, { conversationId: "c9" }) });
-    expect(spy).toHaveBeenCalledWith({ queryKey: messageKeys.inbox });
+  it("asks the server for a conversation the inbox doesn't have yet", async () => {
+    jest.mocked(api.conversations.list).mockResolvedValueOnce({ conversations: [], nextCursor: null });
+    await wrap(<InboxScreen />);
+    await screen.findByText("No messages yet");
+    const message = msg("m7", "u-new", "Hello!", 0, { conversationId: "c9" });
+    const added = row({ id: "c9", other: person("u-new", "new"), lastMessage: message, lastMessageAt: message.createdAt, unread: 1 });
+    jest.mocked(api.conversations.list).mockResolvedValue({ conversations: [added], nextCursor: null });
+    await act(async () => apply({ type: "message", message }));
+    expect(await screen.findByLabelText("u/new, 1 unread")).toBeTruthy();
+  });
+
+  it("applies the same or an older message once", () => {
+    client.setQueryData(messageKeys.inbox, inbox([row({ unread: 0 })]));
+    const event: StreamEvent = { type: "message", message: msg("m7", "u-deniz", "Hi", 0) };
+    apply(event);
+    apply(event);
+    apply({ type: "message", message: msg("m6", "u-deniz", "Earlier", 1) });
+    expect(rowsOf()[0]).toMatchObject({ unread: 1, lastMessage: { id: "m7" } });
   });
 
   it("applies deletions, reads and counts", () => {
@@ -351,8 +365,10 @@ describe("live stream", () => {
 });
 
 describe("pushes while the app is open", () => {
-  it("shows no banner for the conversation on screen", () => {
+  it("shows no banner for the conversation on screen while the stream is up", () => {
     setOpenConversation("c1");
+    expect(foregroundPresentation({ url: "/messages/c1" })).toMatchObject({ shouldShowBanner: true });
+    setStreamLive(true);
     expect(foregroundPresentation({ url: "/messages/c1" })).toMatchObject({ shouldShowBanner: false, shouldShowList: false });
     expect(foregroundPresentation({ url: "/messages/c2" })).toMatchObject({ shouldShowBanner: true });
     setOpenConversation(null);

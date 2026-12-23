@@ -1,7 +1,7 @@
 /**
  * The conversation on screen (#341), if any. The live stream doesn't count
- * its new messages as unread, and its pushes show no banner while the app
- * is open: the message is already on screen.
+ * its new messages as unread, and its pushes show no banner while the stream
+ * is up: the message is already on screen.
  */
 let openId: string | null = null;
 
@@ -15,3 +15,12 @@ export const openConversation = () => openId;
 export function isAboutOpenConversation(data: Record<string, unknown> | undefined): boolean {
   return !!openId && data?.url === `/messages/${openId}`;
 }
+
+/** Whether the live stream is up, for code outside React (#378). */
+let live = false;
+
+export function setStreamLive(value: boolean) {
+  live = value;
+}
+
+export const streamLive = () => live;

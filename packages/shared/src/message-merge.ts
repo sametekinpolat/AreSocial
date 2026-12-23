@@ -1,8 +1,8 @@
-import type { ConversationSummary, DirectMessage, InboxResponse } from "@aresocial/shared/api";
+import type { ConversationSummary, DirectMessage, InboxResponse } from "./api";
 
 /**
- * Joining a fresh page from the server with what a tab already shows, after
- * a gap in the live stream (#377).
+ * Joining a fresh page from the server with what a client already shows, after
+ * a gap in the live stream (#377, #378). The web and the app both use it.
  */
 
 type Position = Pick<DirectMessage, "id" | "createdAt">;

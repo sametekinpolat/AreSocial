@@ -1,7 +1,7 @@
 import { Platform } from "react-native";
 import Constants from "expo-constants";
 import * as Device from "expo-device";
-import { isAboutOpenConversation } from "@/lib/open-conversation";
+import { isAboutOpenConversation, streamLive } from "@/lib/open-conversation";
 import * as Notifications from "expo-notifications";
 import { AndroidImportance } from "expo-notifications";
 
@@ -33,10 +33,11 @@ export type PushPermission = "granted" | "denied" | "undetermined";
 
 /**
  * While the app is open, pushes show as a banner too, and the badge follows
- * the server's count. A message in the conversation on screen shows no banner (#341).
+ * the server's count. A message in the conversation on screen shows no banner
+ * (#341), unless the live stream is down and can't have brought it (#378).
  */
 export function foregroundPresentation(data: Record<string, unknown> | undefined) {
-  const show = !isAboutOpenConversation(data);
+  const show = !(streamLive() && isAboutOpenConversation(data));
   return { shouldShowBanner: show, shouldShowList: show, shouldPlaySound: false, shouldSetBadge: true };
 }
 
@@ -78,6 +79,13 @@ export async function getPushToken(): Promise<string | null> {
 /** Calls back when the phone's push token changes (rare: reinstall, restore). */
 export function onPushTokenChange(callback: () => void): () => void {
   const subscription = Notifications.addPushTokenListener(() => callback());
+  return () => subscription.remove();
+}
+
+/** Calls back with the data of every push that arrives while the app is open. */
+export function onPushReceived(callback: (data: Record<string, unknown> | undefined) => void): () => void {
+  if (!pushAvailable) return () => {};
+  const subscription = Notifications.addNotificationReceivedListener((notification) => callback(notification.request.content.data));
   return () => subscription.remove();
 }
 
