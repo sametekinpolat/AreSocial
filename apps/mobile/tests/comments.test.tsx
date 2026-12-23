@@ -4,6 +4,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { router } from "expo-router";
 import { ApiRequestError } from "@aresocial/shared/client";
 import type { CommentData, CommentList } from "@aresocial/shared/comments";
+import { SIMPLIFIED_NOTICE } from "@aresocial/shared/rich-text/editor";
 import type { RichTextDoc } from "@aresocial/shared/rich-text/schema";
 import PostScreen from "@/app/(app)/posts/[id]";
 import { commentKeys } from "@/hooks/use-comments";
@@ -136,6 +137,28 @@ describe("post comments", () => {
     await fireEvent.press(screen.getByRole("button", { name: "Save changes" }));
     expect(api.comments.edit).toHaveBeenCalledWith("b", doc(p(text("Thanks a lot!"))));
     expect(await screen.findByText("Thanks a lot!")).toBeOnTheScreen();
+  });
+
+  it("saves a comment nobody changed as it was, and says when an edit simplifies it (#434)", async () => {
+    const item = (...content: unknown[]) => ({ type: "listItem", content });
+    const list = { type: "orderedList", attrs: { start: 3 }, content: [item(p(text("outer")), { type: "bulletList", content: [item(p(text("inner")))] })] };
+    const comment = makeComment({ id: "b", authorId: ME, authorHandle: "me", content: doc(list as never) });
+    jest.mocked(api.posts.comments).mockResolvedValue({ items: [comment], nextCursor: null });
+    jest.mocked(api.comments.edit).mockResolvedValue(comment);
+    await renderPost();
+    const open = async () => {
+      await fireEvent.press(await screen.findByRole("button", { name: "More actions" }));
+      await fireEvent.press(screen.getByRole("button", { name: "Edit" }));
+      return screen.getByLabelText("Edit comment").props.defaultValue as string;
+    };
+    const html = await open();
+    await typeInto("Edit comment", html);
+    await fireEvent.press(screen.getByRole("button", { name: "Save changes" }));
+    expect(api.comments.edit).toHaveBeenCalledWith("b", doc(list as never));
+
+    await open();
+    await typeInto("Edit comment", html.replace("inner", "changed"));
+    expect(await screen.findByText(SIMPLIFIED_NOTICE)).toBeOnTheScreen();
   });
 
   it("doesn't edit a comment with something newer than the app (#444)", async () => {

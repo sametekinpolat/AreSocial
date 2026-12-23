@@ -60,10 +60,7 @@ export function EditorToolbar({
   const noMarks = off || heading || codeBlock;
   const spoiler = !!s?.customStyle.backgroundColor;
 
-  const run = (fn: (input: EnrichedTextInputInstance) => void) => () => {
-    const input = editor.input();
-    if (input) fn(input);
-  };
+  const run = (command: (input: EnrichedTextInputInstance) => void) => () => editor.run(command);
 
   return (
     <>
@@ -193,17 +190,19 @@ function LinkSheet({ editor, open, onClose }: { editor: RichTextEditorController
       setError("Enter a valid http(s) link.");
       return;
     }
-    const input = editor.input();
-    input?.setLink(range.start, range.end, text.trim() || url, url);
     onClose();
-    input?.focus();
+    editor.run((input) => {
+      input.setLink(range.start, range.end, text.trim() || url, url);
+      input.focus();
+    });
   }
 
   function remove() {
-    const input = editor.input();
-    input?.removeLink(range.start, range.end);
     onClose();
-    input?.focus();
+    editor.run((input) => {
+      input.removeLink(range.start, range.end);
+      input.focus();
+    });
   }
 
   return (
