@@ -320,7 +320,8 @@ export function createApiClient(options: ApiClientOptions) {
 
   async function signedOutByServer(message: string) {
     endedByServer = session;
-    const cleared = dropSession();
+    // Memory is empty even if deleting fails, so the app must hear about it either way (#375).
+    const cleared = dropSession().catch(() => {});
     const mine = session;
     await cleared;
     if (session === mine) options.onSignedOut?.(message);

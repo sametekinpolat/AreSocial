@@ -4,10 +4,11 @@ import * as Device from "expo-device";
 import { useQueryClient } from "@tanstack/react-query";
 import type { TwoFactorMethodName } from "@aresocial/shared/validations/two-factor";
 import type { AccountDeletionStatus, MeResponse, MobileSignedIn, Onboarding } from "@aresocial/shared/api";
-import { ApiRequestError } from "@aresocial/shared/client";
+import { ApiRequestError, SessionChangedError } from "@aresocial/shared/client";
+import { signedOutMessage } from "@aresocial/shared/sessions";
 import { MOBILE_AUTH_LIMITS } from "@aresocial/shared/validations/mobile-auth";
 import { api, onSignedOut } from "@/lib/api";
-import { errorMessage } from "@/lib/errors";
+import { errorMessage, isApiError } from "@/lib/errors";
 import { pendingSignOuts, SIGN_OUT_RETRY_MS } from "@/lib/pending-sign-outs";
 import { stopPushes } from "@/lib/push";
 import { secureTokens } from "@/lib/secure-tokens";
@@ -23,6 +24,12 @@ import { useThemePreference } from "@/theme/theme-provider";
 
 export type SessionStatus = "loading" | "signed-out" | "signed-in" | "offline";
 
+/** Why a saved session couldn't be checked: nothing answered, or the answer was an error (#375). */
+export type OfflineReason = "connection" | "server";
+
+/** What a successful change did to the account, taken from the API's answer. */
+export type AccountChanges = { user?: Partial<MeResponse["user"]>; onboarding?: Onboarding; deletion?: null };
+
 /**
  * A sign-in that still needs a two-factor code (#350). Kept in memory only:
  * the challenge is a credential, so it never goes into a route or storage.
@@ -37,6 +44,7 @@ export type SecondStep = {
 
 type Session = {
   status: SessionStatus;
+  offlineReason: OfflineReason;
   user: MeResponse["user"] | null;
   onboarding: Onboarding | null;
   /** Set while the account waits for deletion (#144): only the cancel screen shows. */
@@ -59,8 +67,10 @@ type Session = {
   adoptSignIn(data: MobileSignedIn): Promise<void>;
   /** Signs out on this phone at once; the server session is ended in the background (#372). */
   signOut(): Promise<void>;
-  /** Re-reads the account, for example after an onboarding step. */
+  /** Re-reads the account. When that fails, a signed-in user keeps the account and every open screen (#375). */
   reload(): Promise<void>;
+  /** Shows a saved change at once, so it doesn't depend on the `reload()` after it (#375). */
+  updateAccount(changes: AccountChanges): void;
   setOnboarding(onboarding: Onboarding): void;
   /** Signs out after the server ended the session itself. `notice` is shown on sign-in. */
   forget(notice?: string): Promise<void>;
@@ -86,8 +96,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
   const { setPreference } = useThemePreference();
   const [status, setStatus] = useState<SessionStatus>("loading");
+  const [offlineReason, setOfflineReason] = useState<OfflineReason>("connection");
   const [user, setUser] = useState<MeResponse["user"] | null>(null);
-  const [onboarding, setOnboarding] = useState<Onboarding | null>(null);
+  const [onboarding, setOnboardingState] = useState<Onboarding | null>(null);
   const [deletion, setDeletion] = useState<AccountDeletionStatus | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [secondStep, setSecondStep] = useState<SecondStep | null>(null);
@@ -95,12 +106,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   // Goes up when the account on this phone changes, so a slow `/me` of the last one is ignored (#372).
   const account = useRef(0);
+  // Whether `user` is this account's: only then can a failed `/me` be ignored (#375).
+  const loaded = useRef(false);
+  // Goes up with every `/me` and every saved change, so an older answer can't undo a newer one.
+  const latestRead = useRef(0);
 
   const reset = useCallback(
     (message: string | null) => {
       account.current++;
+      loaded.current = false;
       setUser(null);
-      setOnboarding(null);
+      setOnboardingState(null);
       setDeletion(null);
       setNotice(message);
       setStatus("signed-out");
@@ -111,25 +127,39 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const reload = useCallback(async () => {
     const started = account.current;
+    const read = ++latestRead.current;
+    const outdated = () => account.current !== started || latestRead.current !== read;
     const saved = await secureTokens.get();
-    if (account.current !== started) return;
+    if (outdated()) return;
     if (!saved) return reset(null);
     try {
       const me = await api.me.get();
-      if (account.current !== started) return;
+      if (outdated()) return;
       setUser(me.user);
-      setOnboarding(me.onboarding);
+      setOnboardingState(me.onboarding);
       setDeletion(me.deletion ?? null);
       // The theme saved to the account wins, so the web and the app agree (#269).
-      if (me.preferences) setPreference(me.preferences.theme);
+      // Only when it first loads: a later answer may be older than a theme just picked here.
+      if (me.preferences && !loaded.current) setPreference(me.preferences.theme);
+      loaded.current = true;
       setStatus("signed-in");
     } catch (error) {
-      if (account.current !== started) return;
-      if (error instanceof ApiRequestError && error.code === "NETWORK") setStatus("offline");
-      else if (error instanceof ApiRequestError && error.code === "UNAUTHORIZED") reset(null);
-      else setStatus("offline");
+      // Whoever changed the session also updates what is shown.
+      if (outdated() || error instanceof SessionChangedError) return;
+      // The client reports a refused refresh itself, with the reason. Here the refresh worked and `/me` was refused.
+      if (isApiError(error, "UNAUTHORIZED")) return reset(signedOutMessage());
+      if (loaded.current) return;
+      setOfflineReason(isApiError(error, "NETWORK") ? "connection" : "server");
+      setStatus("offline");
     }
   }, [reset, setPreference]);
+
+  const updateAccount = useCallback((changes: AccountChanges) => {
+    latestRead.current++;
+    if (changes.user) setUser((current) => current && { ...current, ...changes.user });
+    if (changes.onboarding) setOnboardingState(changes.onboarding);
+    if (changes.deletion === null) setDeletion(null);
+  }, []);
 
   /** The one way out: nothing here waits for the network (#372). */
   const leave = useCallback(
@@ -181,6 +211,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const adopt = useCallback(
     async (data: MobileSignedIn) => {
+      // A sign-up link can sign in over another account: nothing of that one may stay (#375).
+      if (loaded.current) reset(null);
       account.current++;
       // The server can be reached now, so an earlier sign-out can be finished.
       void pendingSignOuts.finish();
@@ -188,7 +220,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       void signupProofStore.clear();
       setNotice(null);
       setSecondStepEnded(null);
-      setOnboarding(data.onboarding);
+      setOnboardingState(data.onboarding);
       // reload() signs in once it knows the account's state, so an account
       // waiting for deletion never flashes the main screens (#144).
       await reload();
@@ -197,7 +229,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       // Last, so the code screen stays until the app takes over.
       setSecondStep(null);
     },
-    [reload, queryClient]
+    [reload, reset, queryClient]
   );
 
   /** Runs a call of the code step; UNAUTHORIZED means the step is over and the password is needed again. */
@@ -215,6 +247,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const value = useMemo<Session>(
     () => ({
       status,
+      offlineReason,
       user,
       onboarding,
       deletion,
@@ -260,10 +293,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       adoptSignIn: adopt,
       signOut: () => leave(null),
       reload,
-      setOnboarding,
+      updateAccount,
+      setOnboarding: (next) => updateAccount({ onboarding: next }),
       forget: (message) => leave(message ?? null),
     }),
-    [status, user, onboarding, deletion, notice, secondStep, secondStepEnded, reload, leave, adopt, duringSecondStep]
+    [status, offlineReason, user, onboarding, deletion, notice, secondStep, secondStepEnded, reload, updateAccount, leave, adopt, duringSecondStep]
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
