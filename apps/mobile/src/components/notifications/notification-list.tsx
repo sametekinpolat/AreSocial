@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { Pressable, View } from "react-native";
-import { router } from "expo-router";
+import { router, type Href } from "expo-router";
 import { AtSign, BadgeMinus, Bell, BellRing, CalendarDays, Check, CheckCheck, CloudOff, Flag, Mail, MessageCircle, ShieldAlert, ShieldX, Trash2, UserPlus, type LucideIcon } from "lucide-react-native";
 import type { AppNotification } from "@aresocial/shared/api";
 import { COMMUNITY_DELETION } from "@aresocial/shared/communities";
@@ -12,7 +12,9 @@ import { RichText } from "@/components/rich-text/rich-text";
 import { Avatar, Button, Chip, EmptyState, InlineAlert, RelativeTime, SegmentedControl, Skeleton, Text, useToast } from "@/components/ui";
 import { useAnswerInvite, useMarkAllRead, useMarkRead, useNotifications } from "@/hooks/use-notifications";
 import { cx } from "@/lib/cx";
+import { appPathForWebPath } from "@/lib/deep-links";
 import { errorMessage } from "@/lib/errors";
+import { openLink, siteUrl } from "@/lib/links";
 import { useTheme } from "@/theme/theme-provider";
 
 type Kind = AppNotification["type"];
@@ -81,34 +83,38 @@ function reportCategoryLabel(category: string | null): string | null {
 }
 
 /**
- * Where tapping a notification goes: its post, or the community. Report
- * alerts open the community; its reports are handled on the website.
- * Message notifications open the conversation. A type this app doesn't know
- * opens its post or conversation, like its push does (#444).
+ * The link for a notification from a server older than `href`: an app can go
+ * out before the server (docs/deployment.md). Don't add new types here; remove
+ * it once every server sends `href`.
  */
-function open(n: AppNotification) {
-  if (!kindOf(n) && !n.postId && n.conversationId) {
-    return router.push({ pathname: "/messages/[id]", params: { id: n.conversationId } });
-  }
-  // Direct messages (#341): the conversation, or the inbox.
-  if (n.type === "DIRECT_MESSAGE") {
-    if (n.conversationId) router.push({ pathname: "/messages/[id]", params: { id: n.conversationId } });
-    else router.push("/messages");
-    return;
-  }
-  if (n.type === "MALWARE_BLOCKED") {
-    if (n.actorUsername) router.push({ pathname: "/u/[username]", params: { username: n.actorUsername } });
-    return;
-  }
-  if (n.postId) return router.push({ pathname: "/posts/[id]", params: { id: n.postId } });
+function linkWithoutHref(n: AppNotification): string | null {
   const community = n.inviteCommunityName ?? n.communityName;
-  if (community) router.push({ pathname: "/communities/[name]", params: { name: community } });
+  if (n.type === "DIRECT_MESSAGE") return n.conversationId ? `/messages/${n.conversationId}` : "/messages";
+  if (n.type === "MALWARE_BLOCKED") return n.actorUsername ? `/u/${n.actorUsername}` : null;
+  if (n.siteWide) return "/moderation";
+  if (n.type === "REPORTS" || n.type === "URGENT_REPORT") return community ? `/communities/${community}/moderation` : null;
+  if (n.postId) return `/posts/${n.postId}`;
+  return community && n.type !== "COMMUNITY_DELETED" ? `/communities/${community}` : null;
+}
+
+/**
+ * What tapping a notification opens (#425): a screen of the app, a page of the
+ * website when the app has no screen for it, or null when there is nothing to
+ * open. The server decides with `href`, the same link as on the web, so new
+ * types need no rule here. Only paths on our own site count.
+ */
+function targetOf(n: AppNotification): { screen: Href } | { page: string } | null {
+  const href = n.href === undefined ? linkWithoutHref(n) : n.href;
+  if (!href || !/^\/(?![/\\])/.test(href)) return null;
+  const [pathname, search] = href.split("#")[0].split("?");
+  const screen = appPathForWebPath(pathname, search);
+  return screen ? { screen: screen as Href } : { page: siteUrl(href) };
 }
 
 /**
  * The Notifications tab (#163), like the web's page: All / Unread, Mark all
  * read, and Accept or Decline on community invites. Tapping one marks it
- * read and opens its post or community.
+ * read and opens what it is about.
  */
 export function NotificationList() {
   const notifications = useNotifications();
@@ -189,16 +195,15 @@ function NotificationRow({ n, first }: { n: AppNotification; first: boolean }) {
   const Icon = kind?.icon ?? Bell;
   const excerpt = useMemo(() => (n.excerpt ? markdownToDoc(n.excerpt) : null), [n.excerpt]);
   const text = notificationText(n);
-  // A deleted community has no page to open (#399); tapping only marks it read.
-  // The same for an unknown type with no post or conversation (#444).
-  const canOpen = kind
-    ? n.type !== "COMMUNITY_DELETED" && !!(n.postId || n.inviteCommunityName || n.communityName)
-    : !!(n.postId || n.conversationId);
-  const canPress = canOpen || ((!kind || n.type === "COMMUNITY_DELETED") && !n.isRead);
+  const target = targetOf(n);
+  // With nothing to open, a tap still marks it read.
+  const canPress = !!target || !n.isRead;
 
   const onPress = () => {
     if (!n.isRead) markRead.mutate(n.id);
-    if (canOpen) open(n);
+    if (!target) return;
+    if ("screen" in target) router.push(target.screen);
+    else void openLink(target.page, colors);
   };
 
   return (
@@ -206,6 +211,7 @@ function NotificationRow({ n, first }: { n: AppNotification; first: boolean }) {
       <Pressable
         accessibilityRole={canPress ? "button" : undefined}
         accessibilityLabel={`${n.isRead ? "" : "Unread. "}${text}`}
+        accessibilityHint={canPress && !target ? "Marks it as read" : undefined}
         disabled={!canPress}
         onPress={onPress}
         className="flex-row gap-3 px-3 py-3 active:bg-surface-2"

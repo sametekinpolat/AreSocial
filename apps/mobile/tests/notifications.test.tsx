@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import type { QueryClient } from "@tanstack/react-query";
 import { router } from "expo-router";
+import * as WebBrowser from "expo-web-browser";
 import type { AppNotification, NotificationsResponse } from "@aresocial/shared/api";
 import { ApiRequestError } from "@aresocial/shared/client";
 import NotificationsTab from "@/app/(app)/(tabs)/notifications";
@@ -49,6 +50,7 @@ const base: AppNotification = {
   badgeName: null,
   note: null,
   conversationId: null,
+  href: "/communities/cs_students/comments/p1/exam-tips#comment-c1",
 };
 const invite: AppNotification = {
   ...base,
@@ -64,6 +66,7 @@ const invite: AppNotification = {
   inviteId: "i1",
   inviteCommunityName: "chess",
   inviteStatus: "PENDING",
+  href: "/communities/chess",
 };
 const read: AppNotification = {
   ...base,
@@ -76,6 +79,7 @@ const read: AppNotification = {
   postTitle: "Spring tournament",
   communityName: "chess",
   excerpt: null,
+  href: "/communities/chess",
 };
 
 let client: QueryClient;
@@ -113,7 +117,7 @@ describe("notificationText", () => {
 
 describe("a deleted community (#399)", () => {
   const deleted: AppNotification = {
-    ...base, id: "n9", type: "COMMUNITY_DELETED", actorHandle: null, actorUsername: null, postId: null, postTitle: null, communityName: "chess", excerpt: null,
+    ...base, id: "n9", type: "COMMUNITY_DELETED", actorHandle: null, actorUsername: null, postId: null, postTitle: null, communityName: "chess", excerpt: null, href: null,
   };
 
   it("tells its moderators, and tapping only marks it read: there's no page to open", async () => {
@@ -127,7 +131,7 @@ describe("a deleted community (#399)", () => {
 
 describe("a type newer than the app (#444)", () => {
   const unknown = {
-    ...base, id: "n8", type: "JOIN_REQUEST", summary: "Someone asked to join your community.", actorHandle: null, actorUsername: null, postId: null, postTitle: null, commentId: null, communityName: "chess", excerpt: null,
+    ...base, id: "n8", type: "JOIN_REQUEST", summary: "Someone asked to join your community.", actorHandle: null, actorUsername: null, postId: null, postTitle: null, commentId: null, communityName: "chess", excerpt: null, href: null,
   } as unknown as AppNotification;
   const show = async (...items: AppNotification[]) => {
     jest.mocked(api.me.notifications.list).mockResolvedValue(response(items));
@@ -157,10 +161,10 @@ describe("a type newer than the app (#444)", () => {
   });
 
   it.each([
-    ["post", { postId: "p7" }, { pathname: "/posts/[id]", params: { id: "p7" } }],
-    ["conversation", { conversationId: "c7" }, { pathname: "/messages/[id]", params: { id: "c7" } }],
-  ])("opens its %s when it has one", async (_, ids, target) => {
-    await show({ ...unknown, ...ids });
+    ["post", "/communities/chess/comments/p7/welcome", "/posts/p7"],
+    ["conversation", "/messages/c7", "/messages/c7"],
+  ])("opens its %s when it has one", async (_, href, target) => {
+    await show({ ...unknown, href });
     await fireEvent.press(await screen.findByRole("button", { name: /Someone asked to join/ }));
     expect(router.push).toHaveBeenCalledWith(target);
     expect(api.me.notifications.read).toHaveBeenCalledWith("n8");
@@ -173,6 +177,73 @@ describe("a type newer than the app (#444)", () => {
   });
 });
 
+describe("what a tap opens (#425)", () => {
+  const bare: AppNotification = {
+    ...base, id: "n7", actorHandle: null, actorUsername: null, postId: null, postTitle: null, communityName: null, commentId: null, excerpt: null, href: null,
+  };
+  type Case = { fields: Partial<AppNotification>; opens: { screen: string } | { page: string } | null };
+  const post = "/communities/chess/comments/p1/exam-tips";
+
+  /** Links as the server sends them. By type, so a new type without a case fails the type check. */
+  const cases: Record<AppNotification["type"], Case[]> = {
+    REPLY: [{ fields: { postId: "p1", href: `${post}#comment-c1` }, opens: { screen: "/posts/p1" } }],
+    MENTION: [{ fields: { postId: "p1", href: `${post}#comment-c1` }, opens: { screen: "/posts/p1" } }],
+    COMMUNITY_INVITE: [{ fields: { inviteCommunityName: "chess", href: "/communities/chess" }, opens: { screen: "/communities/chess" } }],
+    COMMUNITY_EVENT: [{ fields: { postId: "p1", communityName: "chess", href: post }, opens: { screen: "/posts/p1" } }],
+    DIRECT_MESSAGE: [
+      { fields: { conversationId: "c1", href: "/messages/c1" }, opens: { screen: "/messages/c1" } },
+      { fields: { href: "/messages" }, opens: { screen: "/messages" } },
+    ],
+    REPORTS: [
+      { fields: { communityName: "chess", reportCount: 2, href: "/communities/chess/moderation" }, opens: { screen: "/moderation/chess" } },
+      { fields: { siteWide: true, reportCount: 2, href: "/moderation" }, opens: { page: "http://192.168.1.20:3000/moderation" } },
+    ],
+    URGENT_REPORT: [
+      { fields: { communityName: "chess", href: "/communities/chess/moderation" }, opens: { screen: "/moderation/chess" } },
+      { fields: { siteWide: true, href: "/moderation" }, opens: { page: "http://192.168.1.20:3000/moderation" } },
+    ],
+    BADGE_REVOKED: [{ fields: { badgeName: "Staff" }, opens: null }],
+    MALWARE_BLOCKED: [
+      { fields: { actorHandle: "ada", actorUsername: "ada", href: "/u/ada" }, opens: { screen: "/u/ada" } },
+      { fields: { actorHandle: "[deleted]" }, opens: null },
+    ],
+    COMMUNITY_DELETED: [{ fields: { communityName: "chess" }, opens: null }],
+  };
+  const all = Object.entries(cases).flatMap(([type, list]) =>
+    list.map(({ fields, opens }) => ({ n: { ...bare, ...fields, type: type as AppNotification["type"] }, type, href: fields.href ?? "nothing", opens }))
+  );
+  const show = async (n: AppNotification) => {
+    jest.mocked(api.me.notifications.list).mockResolvedValue(response([n]));
+    await wrap();
+    return screen.findByLabelText(`${n.isRead ? "" : "Unread. "}${notificationText(n)}`);
+  };
+
+  // An older server sends no href; the app then finds the same target itself.
+  describe.each([["with the server's link", true], ["from a server that sends no link", false]])("%s", (_, sent) => {
+    it.each(all)("$type about $href: marks it read and opens its target", async ({ n, opens }) => {
+      const row = await show(sent ? n : { ...n, href: undefined });
+      expect(row.props.accessibilityHint).toBe(opens ? undefined : "Marks it as read");
+      await fireEvent.press(row);
+      expect(api.me.notifications.read).toHaveBeenCalledWith("n7");
+      expect(await screen.findByText("You're all caught up.")).toBeOnTheScreen();
+      expect(jest.mocked(router.push).mock.calls).toEqual(opens && "screen" in opens ? [[opens.screen]] : []);
+      expect(jest.mocked(WebBrowser.openBrowserAsync).mock.calls.map(([url]) => url)).toEqual(opens && "page" in opens ? [opens.page] : []);
+    });
+  });
+
+  it("is plain text once read, when there is nothing to open", async () => {
+    await show({ ...bare, type: "BADGE_REVOKED", isRead: true });
+    expect(screen.queryByRole("button", { name: /removed one of your badges/ })).toBeNull();
+  });
+
+  it.each(["https://evil.example/u/ada", "//evil.example", "/\\evil.example"])("opens nothing for %s", async (href) => {
+    await fireEvent.press(await show({ ...bare, type: "MENTION", href }));
+    expect(api.me.notifications.read).toHaveBeenCalledWith("n7");
+    expect(router.push).not.toHaveBeenCalled();
+    expect(WebBrowser.openBrowserAsync).not.toHaveBeenCalled();
+  });
+});
+
 describe("the Notifications tab", () => {
   it("lists notifications with the unread count, and opens a post, marking it read", async () => {
     await wrap();
@@ -181,7 +252,7 @@ describe("the Notifications tab", () => {
 
     await fireEvent.press(screen.getByRole("button", { name: /Unread\. u\/maya replied/ }));
     expect(api.me.notifications.read).toHaveBeenCalledWith("n1");
-    expect(router.push).toHaveBeenCalledWith({ pathname: "/posts/[id]", params: { id: "p1" } });
+    expect(router.push).toHaveBeenCalledWith("/posts/p1");
     expect(await screen.findByText("1 unread")).toBeOnTheScreen();
     expect(client.getQueryData(notificationKeys.unread)).toEqual({ unread: 1 });
   });
@@ -189,7 +260,7 @@ describe("the Notifications tab", () => {
   it("opens the community for events, without marking a read one again", async () => {
     await wrap();
     await fireEvent.press(await screen.findByRole("button", { name: "New event in c/chess: “Spring tournament”" }));
-    expect(router.push).toHaveBeenCalledWith({ pathname: "/communities/[name]", params: { name: "chess" } });
+    expect(router.push).toHaveBeenCalledWith("/communities/chess");
     expect(api.me.notifications.read).not.toHaveBeenCalled();
   });
 

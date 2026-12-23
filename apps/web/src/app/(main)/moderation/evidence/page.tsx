@@ -10,7 +10,7 @@ export const metadata: Metadata = { title: "Evidence" };
 
 /** Deleted media kept as evidence, blocked files and the access log (#103). Global moderators only. */
 export default async function EvidencePage() {
-  const { userId, ready } = await globalModeratorPage();
+  const { userId, ready } = await globalModeratorPage("/moderation/evidence");
   if (!ready) return <TwoFactorPrompt />;
 
   const [blocked, log, holds] = await Promise.all([

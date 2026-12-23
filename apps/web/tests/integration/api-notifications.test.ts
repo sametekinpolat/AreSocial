@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { blockUser } from "@/lib/services/blocks";
 import { sendInvite } from "@/lib/services/communities";
@@ -26,7 +27,7 @@ async function invite(owner: { id: string }, invitee: { username: string | null 
 }
 
 describe("GET /api/v1/me/notifications", () => {
-  it("lists replies and invites with the web's fields, without web links, and counts unread", async () => {
+  it("lists replies and invites with the web's fields and links, and counts unread", async () => {
     const me = await makeAppUser();
     const replier = await makeUser({ username: "replier" });
     const post = await makePost(me, await makeCommunity(me), "Exam tips");
@@ -40,8 +41,27 @@ describe("GET /api/v1/me/notifications", () => {
     const [inv, reply] = data.items;
     expect(inv).toMatchObject({ type: "COMMUNITY_INVITE", actorHandle: "host", inviteId, inviteCommunityName: community.name, inviteStatus: "PENDING" });
     expect(reply).toMatchObject({ type: "REPLY", postId: post.id, postTitle: "Exam tips", commentId: comment.id, excerpt: "Good luck" }); // plain text (#156)
-    expect(reply).not.toHaveProperty("href");
+    expect(inv.href).toBe(`/communities/${community.name}`);
+    expect(reply.href).toMatch(new RegExp(`/comments/${post.id}/.*#comment-${comment.id}$`));
     expect(await unread(token)).toBe(2);
+  });
+
+  it("links messages, reports and antivirus blocks to what they're about (#425)", async () => {
+    const me = await makeAppUser();
+    const uploader = await makeUser({ username: "uploader" });
+    const community = await makeCommunity(me);
+    const add = async (data: Omit<Prisma.NotificationUncheckedCreateInput, "userId">) =>
+      (await prisma.notification.create({ data: { ...data, userId: me.id } })).id;
+    const expected = {
+      [await add({ type: "DIRECT_MESSAGE", actorId: uploader.id })]: "/messages",
+      [await add({ type: "REPORTS", communityId: community.id })]: `/communities/${community.name}/moderation`,
+      [await add({ type: "REPORTS" })]: "/moderation",
+      [await add({ type: "MALWARE_BLOCKED", actorId: uploader.id })]: "/u/uploader",
+      [await add({ type: "MALWARE_BLOCKED" })]: null,
+      [await add({ type: "BADGE_REVOKED" })]: null,
+    };
+    const { items } = await list(await tokenFor(me));
+    expect(Object.fromEntries(items.map((n) => [n.id, n.href]))).toEqual(expected);
   });
 
   it("leaves out notifications from someone you blocked", async () => {
