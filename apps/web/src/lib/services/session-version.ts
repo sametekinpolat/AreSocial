@@ -91,9 +91,11 @@ export async function checkSessionToken(token: JWT, event: JwtEvent): Promise<JW
   if (event.signedIn) {
     const row = await prisma.user.findUnique({
       where: { id: token.id },
-      select: { sessionVersion: true, deletionScheduledAt: true },
+      select: { image: true, sessionVersion: true, deletionScheduledAt: true },
     });
     if (!row) return null;
+    // authorize() returns no image; read here, it covers every way to sign in.
+    token.picture = row.image;
     token.sessionVersion = row.sessionVersion;
     token.deletionScheduledAt = row.deletionScheduledAt?.toISOString();
     token.checkedAt = now;
@@ -153,13 +155,12 @@ export async function checkSessionToken(token: JWT, event: JwtEvent): Promise<JW
   // update() from the deletion screen, which lands here (#144).
   token.deletionScheduledAt = fresh.deletionScheduledAt?.toISOString();
 
-  // After a settings change the client calls update(); refresh the identity
-  // fields from the database rather than trusting the payload.
-  if (isUpdate) {
-    token.name = fresh.name;
-    token.email = fresh.email;
-    token.picture = fresh.image;
-  }
+  // Identity fields come from the database too, never from the payload. The
+  // client calls update() after a settings change; a change made in the app
+  // or another browser arrives with the next recheck.
+  token.name = fresh.name;
+  token.email = fresh.email;
+  token.picture = fresh.image;
   return token;
 }
 
