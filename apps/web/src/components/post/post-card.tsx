@@ -31,6 +31,7 @@ import { useCardDoubleTap } from "@/components/post/double-tap-upvote";
 import { EventTicket, announceRsvp } from "@/components/post/event-ticket";
 import { deletePostAction, getPostBodyAction, savePostAction, updatePostAction, votePostAction } from "@/actions/posts";
 import { rsvpEventAction } from "@/actions/events";
+import { callAction } from "@/lib/call-action";
 import { cn, slugify } from "@/lib/utils";
 import { formatCount } from "@/lib/format";
 import { UserLink } from "@/components/user/user-link";
@@ -145,7 +146,7 @@ export function PostCard({
     }
     setIsLoadingEdit(true);
     startTransition(async () => {
-      const result = await getPostBodyAction(post.id);
+      const result = await callAction(() => getPostBodyAction(post.id));
       setIsLoadingEdit(false);
       if ("error" in result) {
         setActionError(result.error ?? "Couldn't load the post.");
@@ -244,7 +245,7 @@ export function PostCard({
     setActionError(null);
 
     startTransition(async () => {
-      const result = await updatePostAction(formData);
+      const result = await callAction(() => updatePostAction(formData));
       setIsSaving(false);
       if (result.error) {
         setActionError(result.error);
@@ -264,7 +265,7 @@ export function PostCard({
     setActionError(null);
 
     startTransition(async () => {
-      const result = await deletePostAction(formData);
+      const result = await callAction(() => deletePostAction(formData));
       setIsDeleting(false);
       if (result.error) {
         // Close the sheet so the card's error shows.

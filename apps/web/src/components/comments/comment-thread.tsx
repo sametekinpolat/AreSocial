@@ -41,6 +41,7 @@ import {
   saveCommentAction,
   voteCommentAction,
 } from "@/actions/comments";
+import { callAction } from "@/lib/call-action";
 import type { CommentData, CommentNode } from "@/lib/comments";
 import { commentDoc } from "@aresocial/shared/rich-text/comment";
 import { ReportSheet } from "@/components/reports/report-sheet";
@@ -255,7 +256,7 @@ function CommentBody({ node, onCollapse }: { node: CommentNode; onCollapse?: () 
   function run(action: () => Promise<{ error?: string; success?: string }>, after?: () => void) {
     setError(null);
     startTransition(async () => {
-      const result = await action();
+      const result = await callAction(action);
       if (result.error) setError(result.error);
       else after?.();
     });

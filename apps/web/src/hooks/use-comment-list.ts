@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { loadCommentsAction, loadRepliesAction } from "@/actions/comments";
+import { callAction } from "@/lib/call-action";
 import { toast } from "@/components/ui/toast";
 import {
   addCommentsPage,
@@ -38,11 +39,14 @@ export function useCommentList(postId: string, initial: CommentsPage) {
 
   function setSort(next: CommentSort) {
     if (next === sort) return;
+    const previous = sort;
     setSortState(next);
     startTransition(async () => {
-      const result = await loadCommentsAction(postId, next);
-      if ("error" in result) toast.error(result.error);
-      else setList((l) => ({ ...commentList(result.page), sent: l.sent }));
+      const result = await callAction(() => loadCommentsAction(postId, next));
+      if ("error" in result) {
+        setSortState(previous);
+        toast.error(result.error);
+      } else setList((l) => ({ ...commentList(result.page), sent: l.sent }));
     });
   }
 
@@ -50,7 +54,7 @@ export function useCommentList(postId: string, initial: CommentsPage) {
     if (!list.nextCursor) return;
     const cursor = list.nextCursor;
     startTransition(async () => {
-      const result = await loadCommentsAction(postId, sort, cursor);
+      const result = await callAction(() => loadCommentsAction(postId, sort, cursor));
       if ("error" in result) toast.error(result.error);
       else setList((l) => addCommentsPage(l, result.page));
     });
@@ -58,13 +62,10 @@ export function useCommentList(postId: string, initial: CommentsPage) {
 
   async function loadReplies(parentId: string) {
     setLoadingReplies(parentId);
-    try {
-      const result = await loadRepliesAction(parentId, repliesAfter(list, parentId));
-      if ("error" in result) toast.error(result.error);
-      else setList((l) => addReplies(l, result.replies.items));
-    } finally {
-      setLoadingReplies(null);
-    }
+    const result = await callAction(() => loadRepliesAction(parentId, repliesAfter(list, parentId)));
+    setLoadingReplies(null);
+    if ("error" in result) toast.error(result.error);
+    else setList((l) => addReplies(l, result.replies.items));
   }
 
   return {
