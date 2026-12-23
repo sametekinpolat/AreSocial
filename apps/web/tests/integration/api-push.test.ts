@@ -3,6 +3,7 @@ import type { PushSettingsResponse } from "@aresocial/shared/api";
 import { prisma } from "@/lib/prisma";
 import { DELETE as unregisterRoute, GET as pushRoute, POST as registerRoute } from "@/app/api/v1/me/push-token/route";
 import { POST as logoutRoute } from "@/app/api/v1/auth/logout/route";
+import { mobileRefresh } from "@/lib/services/mobile-auth";
 import { endSession } from "@/lib/services/sessions";
 import { blockUser } from "@/lib/services/blocks";
 import { sendPendingPushes, type ExpoMessage, type ExpoTicket } from "@/lib/services/push";
@@ -81,6 +82,16 @@ describe("/api/v1/me/push-token (#273)", () => {
     const rows = await prisma.pushToken.findMany({ where: { token: TOKEN } });
     expect(rows).toHaveLength(1);
     expect(rows[0].mobileSessionId).not.toBe(first.mobileSessionId);
+  });
+
+  it("a sign-out sent later, with a refresh token that was replaced since, still ends the session and its pushes (#372)", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { login } = await phone();
+    expect((await mobileRefresh({ refreshToken: login.refreshToken }, "203.0.113.7")).ok).toBe(true);
+    const response = await logoutRoute(postJson("/api/v1/auth/logout", { refreshToken: login.refreshToken }));
+    expect(response.status).toBe(204);
+    expect(await prisma.pushToken.count()).toBe(0);
+    expect(await prisma.mobileSession.count({ where: { id: login.refreshToken.split(".")[0], revokedAt: null } })).toBe(0);
   });
 
   it("deletes the token when the session ends, by sign-out or from Devices", async () => {

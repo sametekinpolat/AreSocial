@@ -55,6 +55,22 @@ Ended sessions are kept, not deleted: their sign-in IP, last IP, place and netwo
 
 Because sessions don't expire, users need to see and end them: every new web or mobile sign-in sends an email ("New sign-in from <device>") with the place, network, IP and time, a link to **Settings → Account → Devices**, and a **"This wasn't me"** link (#266, `services/not-me.ts`). That link holds a single-use token (only its SHA-256 hash is stored on the session row) valid for 14 days. It opens `/security/not-me`, which works signed out and changes nothing until its button is pressed (mail scanners open links). The button ends every web and mobile session (`NOT_ME`), raises `sessionVersion`, turns the password off (#396), spends every such link of the account, cancels its other emailed links (pending contact, university and staff addresses, earlier password resets; `services/account-tokens.ts`, #395) and emails a new password reset link. No email is sent right after sign-up, or when connecting a provider in Settings keeps the browser's session.
 
+## Signing out in the app (#372)
+
+Signing out never waits for the network:
+
+1. The refresh token goes on a list of pending sign-outs in secure storage (`apps/mobile/src/lib/pending-sign-outs.ts`).
+2. The session's tokens are cleared and the signed-out app shows.
+3. The app sends `POST /logout` in the background. It takes the token off the list only when the API answers 204. After anything else (no connection, `RATE_LIMITED`, a 5xx, or a Wi-Fi login page answering in our place) it tries again: at launch, on return to the app, after a sign-in, and every minute while the app is open.
+
+The list is only used to end sessions, never to sign in. If the app is closed between steps 1 and 2, the next launch finishes the sign-out. A token that was replaced meanwhile still ends its session, with `TOKEN_REUSE` as the reason instead of `LOGOUT`.
+
+**Requests still running.** The API client numbers its sessions, and every sign-in and sign-out starts a new number. Whatever began under an older one can't store or clear tokens and is never sent again with another account's token. It fails with `SessionChangedError`, which has no message, and the app skips the error handler that would undo a change in the cache. A request that had already reached the server still counts there.
+
+**Pushes.** Ending the session on the server deletes its push token. The phone also unregisters itself and clears the alerts already shown (`stopPushes` in `apps/mobile/src/lib/push.ts`), and the next account's registration waits up to 10 seconds for that.
+
+**Known limit on Android:** the phone can only unregister while it has a connection. After signing out offline, if the phone comes back online while the app stays closed, that account's pushes can still arrive until someone opens the app.
+
 ## Every request
 
 `authenticateBearer()` (`apps/web/src/lib/services/mobile-auth.ts`) runs on every API request:
