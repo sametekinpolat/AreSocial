@@ -16,6 +16,7 @@ import {
   type UploadState,
 } from "@aresocial/shared/composer";
 import type { FeedPostData } from "@aresocial/shared/posts";
+import { SIMPLIFIED_NOTICE } from "@aresocial/shared/rich-text/editor";
 import { fromPlainText } from "@aresocial/shared/rich-text/plain-text";
 import { hasUnknownRichText } from "@aresocial/shared/rich-text/unknown";
 import { POST_LIMITS } from "@aresocial/shared/validations/post";
@@ -427,6 +428,7 @@ function Composer({
           <RichTextEditor editor={editor} />
         </View>
         {editor.read.error && <InlineAlert tone="danger">{editor.read.error}</InlineAlert>}
+        {editor.read.simplified && <InlineAlert>{SIMPLIFIED_NOTICE}</InlineAlert>}
         {uploadNotices.map(({ kind, text }) => (
           <InlineAlert key={kind}>{text}</InlineAlert>
         ))}

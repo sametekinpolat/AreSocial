@@ -2,11 +2,9 @@ import {
   BODY_HEADING_LEVEL,
   type MarkType,
   type RichTextBlock,
-  type RichTextDoc,
   type RichTextInline,
   type RichTextListItem,
   type RichTextMark,
-  type RichTextTable,
   type RichTextText,
 } from "../schema";
 
@@ -22,7 +20,7 @@ import {
  * `<a href>` and `<span style>`. Posts have two marks it lacks, carried as
  * custom styles: a spoiler is a span with a background colour (the editor
  * shades it), superscript a span with a font size. Tables can't be edited
- * in the input, so `splitForEditor` keeps them aside.
+ * in the input, so `splitForEditor` (`parts.ts`) keeps them aside.
  *
  * Plain TypeScript with no DOM, so it runs in the app, on the web and on
  * the server. Whatever comes out still goes through `sanitizeRichText`.
@@ -36,6 +34,21 @@ const SUPERSCRIPT_FONT_SIZE = 11;
 /* ── Doc → editor HTML ────────────────────────────────────────────────── */
 
 const escapeText = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+/** A line's text: spaces the input would collapse (repeated, or at the start) are written as no-break ones. */
+function escapeLine(texts: string[]): string[] {
+  let space = true;
+  return texts.map((text) =>
+    escapeText(
+      [...text]
+        .map((c) => {
+          const collapses = c === " " && space;
+          space = c === " ";
+          return collapses ? "\u00A0" : c;
+        })
+        .join("")
+    ).replace(/\u00A0/g, "&nbsp;")
+  );
+}
 const escapeAttr = (s: string) => escapeText(s).replace(/"/g, "&quot;");
 
 // Outermost first: a link wraps the rest, like the web's.
@@ -69,11 +82,13 @@ const closeTag = (m: RichTextMark) =>
  * would mean a new block. Paragraphs and quotes use `inlineLines`.
  */
 function inlineHtml(nodes: RichTextInline[] | undefined, plain = false): string {
-  return (nodes ?? [])
-    .map((n) => {
-      if (n.type === "hardBreak") return " ";
+  const list = nodes ?? [];
+  const texts = escapeLine(list.map((n) => (n.type === "hardBreak" ? " " : n.text)));
+  return list
+    .map((n, i) => {
+      if (n.type === "hardBreak") return texts[i];
       const marks = plain ? [] : [...(n.marks ?? [])].sort((a, b) => OPEN_ORDER.indexOf(a.type) - OPEN_ORDER.indexOf(b.type));
-      return marks.map(openTag).join("") + escapeText(n.text) + [...marks].reverse().map(closeTag).join("");
+      return marks.map(openTag).join("") + texts[i] + [...marks].reverse().map(closeTag).join("");
     })
     .join("");
 }
@@ -96,7 +111,7 @@ function blockLines(b: RichTextBlock): string[] {
     case "heading":
       return [inlineHtml(b.content, true)];
     case "codeBlock":
-      return (b.content ?? []).map((t) => t.text).join("").split("\n").map(escapeText);
+      return (b.content ?? []).map((t) => t.text).join("").split("\n").map((l) => escapeLine([l])[0]);
     case "blockquote":
       return b.content.flatMap(blockLines);
     case "bulletList":
@@ -138,31 +153,6 @@ export function docToEditorHtml(blocks: RichTextBlock[]): string {
   return `<html>\n${(body.length ? body : ["<p></p>"]).join("\n")}\n</html>`;
 }
 
-/** A post body for the editor: text parts as editor HTML, with tables kept aside between them. */
-export type EditorPart = { kind: "html"; html: string } | { kind: "table"; table: RichTextTable };
-
-/**
- * Splits a post into what the editor can edit (HTML) and its tables, which
- * the app shows as they are and saves back in place. A new post is one
- * HTML part.
- */
-export function splitForEditor(doc: RichTextDoc | null | undefined): EditorPart[] {
-  const parts: EditorPart[] = [];
-  let run: RichTextBlock[] = [];
-  const flush = () => {
-    parts.push({ kind: "html", html: docToEditorHtml(run) });
-    run = [];
-  };
-  for (const b of doc?.content ?? []) {
-    if (b.type === "table") {
-      if (run.length || !parts.length || parts[parts.length - 1].kind === "table") flush();
-      parts.push({ kind: "table", table: b });
-    } else run.push(b);
-  }
-  if (run.length || !parts.length || parts[parts.length - 1].kind === "table") flush();
-  return parts;
-}
-
 /* ── Editor HTML → doc ────────────────────────────────────────────────── */
 
 type Token = { kind: "open"; tag: string; attrs: Record<string, string> } | { kind: "close"; tag: string } | { kind: "text"; text: string };
@@ -201,33 +191,35 @@ function tokenize(html: string): Token[] {
   return tokens;
 }
 
-/** The mark an inline tag stands for, if any. Underline isn't a post mark, so it's dropped. */
-function markFor(tag: string, attrs: Record<string, string>): RichTextMark | null {
+/** The marks an inline tag stands for. Underline isn't a post mark, so it's dropped. */
+function marksFor(tag: string, attrs: Record<string, string>): RichTextMark[] {
   switch (tag) {
     case "b":
     case "strong":
-      return { type: "bold" };
+      return [{ type: "bold" }];
     case "i":
     case "em":
-      return { type: "italic" };
+      return [{ type: "italic" }];
     case "s":
     case "del":
     case "strike":
-      return { type: "strike" };
+      return [{ type: "strike" }];
     case "code":
-      return { type: "code" };
+      return [{ type: "code" }];
     case "a":
-      return attrs.href ? { type: "link", attrs: { href: attrs.href } } : null;
+      return attrs.href ? [{ type: "link", attrs: { href: attrs.href } }] : [];
     case "span": {
       const style = (attrs.style ?? "").toLowerCase();
-      if (/background-color\s*:/.test(style)) return { type: "spoiler" };
-      if (/font-size\s*:/.test(style)) return { type: "superscript" };
-      return null;
+      // One span carries both when a text has both.
+      return [
+        ...(/background-color\s*:/.test(style) ? [{ type: "spoiler" } as const] : []),
+        ...(/font-size\s*:/.test(style) ? [{ type: "superscript" } as const] : []),
+      ];
     }
     case "sup":
-      return { type: "superscript" };
+      return [{ type: "superscript" }];
     default:
-      return null;
+      return [];
   }
 }
 
@@ -236,21 +228,23 @@ const BLOCK_TAGS = new Set(["p", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol",
 /** Collects inline text and marks until the closing tag of the line. */
 class LineReader {
   nodes: RichTextText[] = [];
-  private marks: { tag: string; mark: RichTextMark | null }[] = [];
+  private marks: { tag: string; marks: RichTextMark[] }[] = [];
 
   open(tag: string, attrs: Record<string, string>) {
-    this.marks.push({ tag, mark: markFor(tag, attrs) });
+    this.marks.push({ tag, marks: marksFor(tag, attrs) });
   }
   close(tag: string) {
     const i = this.marks.map((m) => m.tag).lastIndexOf(tag);
     if (i >= 0) this.marks.splice(i, 1);
   }
-  text(text: string) {
+  text(raw: string) {
+    // The input writes repeated spaces as no-break ones.
+    const text = raw.replace(/\u00A0/g, " ");
     if (!text) return;
     const seen = new Set<string>();
     const marks: RichTextMark[] = [];
-    for (const { mark } of this.marks) {
-      if (mark && !seen.has(mark.type)) {
+    for (const mark of this.marks.flatMap((m) => m.marks)) {
+      if (!seen.has(mark.type)) {
         seen.add(mark.type);
         marks.push(mark);
       }
@@ -358,22 +352,4 @@ export function editorHtmlToBlocks(html: string): RichTextBlock[] {
 
 function paragraphOf(nodes: RichTextText[]): RichTextBlock {
   return nodes.length ? { type: "paragraph", content: nodes } : { type: "paragraph" };
-}
-
-/**
- * Puts the editor's parts back together as one document, in order. Empty
- * lines at the very end are only where the caret rested, so they're dropped.
- */
-export function joinEditorParts(parts: EditorPart[]): RichTextDoc {
-  const content: RichTextBlock[] = [];
-  for (const p of parts) {
-    if (p.kind === "table") content.push(p.table);
-    else content.push(...editorHtmlToBlocks(p.html));
-  }
-  while (content.length) {
-    const last = content[content.length - 1];
-    if (last.type === "paragraph" && !last.content?.length) content.pop();
-    else break;
-  }
-  return { type: "doc", content };
 }
