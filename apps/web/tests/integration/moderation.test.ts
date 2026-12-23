@@ -4,7 +4,7 @@ import { createComment } from "@/lib/services/comments";
 import { reportComment, reportPost } from "@/lib/services/reports";
 import { createPost } from "@/lib/services/posts";
 import { leaveCommunity } from "@/lib/services/communities";
-import { createEvent, toggleRsvp } from "@/lib/services/events";
+import { createEvent, setRsvp } from "@/lib/services/events";
 import {
   assignModerator,
   deleteCommunity,
@@ -233,7 +233,7 @@ describe("reports", () => {
     const w = await reported();
     const before = Date.now();
 
-    expectOk(await resolveReportWithAction(w.restrictMod.id, w.report.id, w.community.id, "mute_7d", "rude"));
+    expectOk(await resolveReportWithAction(w.fullMod.id, w.report.id, w.community.id, "mute_7d", "rude"));
 
     expect((await prisma.report.findUniqueOrThrow({ where: { id: w.report.id } })).status).toBe("RESOLVED");
     expect(await prisma.comment.findUniqueOrThrow({ where: { id: w.comment.id } })).toMatchObject({
@@ -241,7 +241,7 @@ describe("reports", () => {
       removedByMod: true,
     });
     const restriction = await prisma.communityRestriction.findFirstOrThrow();
-    expect(restriction).toMatchObject({ userId: w.member.id, type: "MUTE", moderatorId: w.restrictMod.id });
+    expect(restriction).toMatchObject({ userId: w.member.id, type: "MUTE", moderatorId: w.fullMod.id });
     const sevenDays = 7 * 24 * 3_600_000;
     expect(restriction.expiresAt!.getTime() - before).toBeGreaterThanOrEqual(sevenDays - 60_000);
     expect(restriction.expiresAt!.getTime() - before).toBeLessThanOrEqual(sevenDays + 60_000);
@@ -267,6 +267,37 @@ describe("reports", () => {
     // The comment report is about something else and stays open.
     expect((await prisma.report.findUniqueOrThrow({ where: { id: w.report.id } })).status).toBe("PENDING");
     expect(await modLogActions()).toEqual(["REMOVE_POST", "RESOLVE_REPORT"]);
+  });
+
+  it.each(["restrictMod", "settingsMod", "flaglessMod"] as const)("refuses to remove a reported comment for the %s, and changes nothing (#407)", async (role) => {
+    const w = await reported();
+
+    for (const action of role === "restrictMod" ? (["none", "mute_1d", "ban"] as const) : (["none"] as const)) {
+      const result = await resolveReportWithAction(w[role].id, w.report.id, w.community.id, action);
+      expectFail(result, "FORBIDDEN");
+      expect(result).toMatchObject({ error: expect.stringContaining("permission to remove comments") });
+    }
+
+    expect(await prisma.comment.findUniqueOrThrow({ where: { id: w.comment.id } })).toMatchObject({ isDeleted: false, removedByMod: false });
+    expect((await prisma.report.findUniqueOrThrow({ where: { id: w.report.id } })).status).toBe("PENDING");
+    expect(await prisma.communityRestriction.count()).toBe(0);
+    expect(await modLogActions()).toEqual([]);
+  });
+
+  it.each(["postsMod", "fullMod", "owner", "globalMod"] as const)("lets the %s remove a reported comment (#407)", async (role) => {
+    const w = await reported();
+    expectOk(await resolveReportWithAction(w[role].id, w.report.id, w.community.id, "none"));
+    expect((await prisma.comment.findUniqueOrThrow({ where: { id: w.comment.id } })).removedByMod).toBe(true);
+    expect(await modLogActions()).toEqual(["REMOVE_COMMENT", "RESOLVE_REPORT"]);
+  });
+
+  it("resolves a report about a person without canManagePosts (#407)", async () => {
+    const w = await world();
+    const report = await prisma.report.create({
+      data: { reporterId: w.outsider.id, communityId: w.community.id, reportedUserId: w.member.id, category: "SPAM" },
+    });
+    expectOk(await resolveReportWithAction(w.restrictMod.id, report.id, w.community.id, "mute_1d"));
+    expect(await modLogActions()).toEqual(["RESOLVE_REPORT", "MUTE_USER"]);
   });
 
   it("needs canRestrictUsers to mute or ban, but not to just resolve", async () => {
@@ -391,7 +422,7 @@ describe("governance (owner-only actions)", () => {
         endTime: hoursFromNow(26),
       })
     );
-    expectOk(await toggleRsvp(w.member.id, eventId));
+    expectOk(await setRsvp(w.member.id, eventId, true));
     await prisma.event.create({
       data: {
         communityId: w.community.id,

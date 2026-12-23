@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { blockUser } from "@/lib/services/blocks";
-import { deleteComment, getPostComments, toggleSaveComment, setCommentVote } from "@/lib/services/comments";
+import { deleteComment, getPostComments, setCommentSaved, setCommentVote } from "@/lib/services/comments";
 import { GET as listRoute, POST as createRoute } from "@/app/api/v1/posts/[id]/comments/route";
 import { DELETE as deleteRoute, PATCH as editRoute } from "@/app/api/v1/comments/[id]/route";
 import { PUT as voteRoute } from "@/app/api/v1/comments/[id]/vote/route";
@@ -212,7 +212,7 @@ describe("PUT /api/v1/comments/{id}/vote and /save", () => {
       expect(await errorCode(await save(id, true, token), 404)).toBe("NOT_FOUND");
     }
     expectFail(await setCommentVote(viewer.id, blockerComment.id, 1), "NOT_FOUND");
-    expectFail(await toggleSaveComment(viewer.id, blockerComment.id), "NOT_FOUND");
+    expectFail(await setCommentSaved(viewer.id, blockerComment.id, true), "NOT_FOUND");
 
     const live = await makeComment(author, post, "On a removed post");
     await prisma.post.update({ where: { id: post.id }, data: { status: "REMOVED" } });

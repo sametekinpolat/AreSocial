@@ -119,47 +119,19 @@ export async function createEvent(
   });
 }
 
-/** RSVPs to an event, or cancels an existing RSVP. */
-export async function toggleRsvp(
-  userId: string,
-  eventId: string
-): Promise<ServiceResult<{ going: boolean; post: { id: string; title: string } | null }>> {
-  const event = await prisma.event.findUnique({
-    where: { id: eventId, community: liveCommunityWhere },
-    select: { endTime: true, communityId: true, community: { select: { status: true } }, post: { select: { id: true, title: true } } },
-  });
-  if (!event) return fail("NOT_FOUND", "Event not found.");
-  if (isClosed(event.community.status)) return closedFail();
-  if (new Date() > event.endTime) return fail("CONFLICT", "This event has already ended.");
-
-  const key = { eventId_userId: { eventId, userId } };
-  const existing = await prisma.eventParticipant.findUnique({ where: key });
-  // Cancelling still works while banned (#401).
-  const denied = existing ? null : await banProblem(userId, event.communityId);
-  if (denied) return denied;
-
-  return guard("toggleRsvp", "Something went wrong.", async () => {
-    if (existing) {
-      await prisma.eventParticipant.delete({ where: key });
-    } else {
-      await prisma.eventParticipant.create({ data: { eventId, userId } });
-    }
-    return ok(existing ? "RSVP removed." : "You're going!", { going: !existing, post: event.post });
-  });
-}
-
 /**
- * Sets whether the user is going, for the API (#163). Unlike `toggleRsvp`
- * a retry can't undo it. Ended events can't change either way.
+ * Sets whether the user is going, for the web and the API (#163, #370).
+ * Sending the same value twice changes nothing. Ended events can't change
+ * either way. `post` is the announcement, whose page the web refreshes.
  */
 export async function setRsvp(
   userId: string,
   eventId: string,
   going: boolean
-): Promise<ServiceResult<{ going: boolean; participantCount: number }>> {
+): Promise<ServiceResult<{ going: boolean; participantCount: number; post: { id: string; title: string } | null }>> {
   const event = await prisma.event.findUnique({
     where: { id: eventId, community: liveCommunityWhere },
-    select: { endTime: true, communityId: true, community: { select: { status: true } } },
+    select: { endTime: true, communityId: true, community: { select: { status: true } }, post: { select: { id: true, title: true } } },
   });
   if (!event) return fail("NOT_FOUND", "This event doesn't exist.");
   if (isClosed(event.community.status)) return closedFail();
@@ -176,7 +148,7 @@ export async function setRsvp(
       await prisma.eventParticipant.deleteMany({ where: { eventId, userId } });
     }
     const participantCount = await prisma.eventParticipant.count({ where: { eventId } });
-    return ok(going ? "You're going!" : "RSVP removed.", { going, participantCount });
+    return ok(going ? "You're going!" : "RSVP removed.", { going, participantCount, post: event.post });
   });
 }
 

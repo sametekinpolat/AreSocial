@@ -1,8 +1,10 @@
 import type { DeviceSession, SessionKind, SignedOutReason } from "@aresocial/shared/sessions";
+import type { Prisma } from "@/generated/prisma/client";
 import type { SessionEnd } from "@/generated/prisma/enums";
 import { lookupIp } from "@/lib/geoip";
 import { prisma } from "@/lib/prisma";
 import { UNKNOWN_IP } from "@/lib/request-ip";
+import { lockAccount } from "@/lib/services/account-tokens";
 import { fail, ok, type ServiceResult } from "@/lib/services/result";
 import { browserLabel, parseUserAgent, storedUserAgent } from "@/lib/user-agent";
 
@@ -39,14 +41,24 @@ export async function locationColumns(ip: string | null | undefined) {
 
 /* ── Web sessions ────────────────────────────────────────────────────────── */
 
-/** Records a browser sign-in; the id goes in the token as `sid`. */
-export async function startWebSession(userId: string, client: ClientInfo): Promise<string> {
+/**
+ * Records a browser sign-in; the id goes in the token as `sid`. Null when
+ * the account's sessions were ended after the sign-in was checked, at
+ * `sessionVersion` (#396). The lock makes a change that ends them wait for
+ * this row, or this wait for the change.
+ */
+export async function startWebSession(userId: string, client: ClientInfo, sessionVersion: number): Promise<string | null> {
   const location = await locationColumns(client.ip);
-  const row = await prisma.webSession.create({
-    data: { userId, signInIp: location.lastIp, ...location, userAgent: storedUserAgent(client.userAgent) },
-    select: { id: true },
+  return prisma.$transaction(async (tx) => {
+    await lockAccount(tx, userId);
+    const user = await tx.user.findUnique({ where: { id: userId }, select: { sessionVersion: true } });
+    if (user?.sessionVersion !== sessionVersion) return null;
+    const row = await tx.webSession.create({
+      data: { userId, signInIp: location.lastIp, ...location, userAgent: storedUserAgent(client.userAgent) },
+      select: { id: true },
+    });
+    return row.id;
   });
-  return row.id;
 }
 
 /**
@@ -122,6 +134,13 @@ export function endSessionsArgs(userId: string, reason: SessionEnd, exceptId?: s
     where: { userId, revokedAt: null, ...(exceptId ? { id: { not: exceptId } } : {}) },
     data: { revokedAt: new Date(), revokedReason: reason },
   };
+}
+
+/** Uses up every "This wasn't me" link of the account (#266), so an old email can't undo what came after it. */
+export async function clearNotMeLinks(tx: Prisma.TransactionClient, userId: string): Promise<void> {
+  const links = { where: { userId, notMeTokenHash: { not: null } }, data: { notMeTokenHash: null, notMeExpiresAt: null } };
+  await tx.webSession.updateMany(links);
+  await tx.mobileSession.updateMany(links);
 }
 
 /** What the client is told about an ended session (#303): the reason, never where or by whom. */

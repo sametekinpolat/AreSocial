@@ -57,8 +57,26 @@ async function realisticPosts(): Promise<{ communityId: string; userId: string }
       createdAt: new Date(now - i * 60_000),
     })),
   });
-  await prisma.$executeRawUnsafe(`ANALYZE "Post"`);
+  // The tables the feed joins too: left over from other tests, their statistics can say
+  // that almost every community is deleted, and the planner then expects no posts.
+  await prisma.$executeRawUnsafe(`ANALYZE "Post", "Community", "User"`);
   return { communityId: community.id, userId: user.id };
+}
+
+/**
+ * The same for "UserBlock": 200 people who each blocked 5 others. Returns
+ * one of them, who has blocked people and was blocked too.
+ */
+async function realisticBlocks(): Promise<string> {
+  const people = Array.from({ length: 200 }, (_, i) => ({ id: crypto.randomUUID(), username: `blocks_${i}`, email: `blocks_${i}@example.test` }));
+  await prisma.user.createMany({ data: people });
+  await prisma.userBlock.createMany({
+    data: people.flatMap((blocker, i) =>
+      [1, 2, 3, 4, 5].map((step) => ({ blockerId: blocker.id, blockedId: people[(i + step) % people.length].id }))
+    ),
+  });
+  await prisma.$executeRawUnsafe(`ANALYZE "User", "UserBlock"`);
+  return people[0].id;
 }
 
 /** The same for "Comment": a post with many top-level comments, and one with many replies. */
@@ -99,8 +117,9 @@ async function sentQueries(run: () => Promise<unknown>): Promise<SentQuery[]> {
  */
 describe("the queries Prisma sends for the home feed (#387)", () => {
   it.each(["guest", "signed in"])("read the posts by index and count only their comments (%s)", async (viewer) => {
-    const { userId } = await realisticPosts();
-    const queries = await sentQueries(() => getHomeFeed(viewer === "guest" ? null : userId));
+    await realisticPosts();
+    const viewerId = viewer === "guest" ? null : await realisticBlocks();
+    const queries = await sentQueries(() => getHomeFeed(viewerId));
 
     const posts = queries.filter((q) => q.text.includes('FROM "public"."Post"'));
     expect(posts).toHaveLength(1);
@@ -150,7 +169,12 @@ describe("hot query indexes (#197)", () => {
       `SELECT count(*) FROM "CommunityMember" WHERE "communityId" = $1::uuid`,
       "CommunityMember_communityId_idx",
     ],
-    ["who blocked me", `SELECT 1 FROM "UserBlock" WHERE "blockedId" = $1::uuid`, "UserBlock_blockedId_idx"],
+    [
+      "who blocked me",
+      `SELECT 1 FROM "UserBlock" WHERE "blockedId" = $1::uuid`,
+      "UserBlock_blockedId_idx",
+      realisticBlocks,
+    ],
     ["votes on a post (cascade)", `SELECT 1 FROM "PostVote" WHERE "postId" = $1::uuid`, "PostVote_postId_idx"],
     [
       "upcoming events",

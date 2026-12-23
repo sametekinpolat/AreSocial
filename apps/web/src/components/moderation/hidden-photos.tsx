@@ -4,7 +4,9 @@ import { useEffect, useState } from "react";
 import { getRemovedPostMediaAction } from "@/actions/moderation";
 import { PhotoCarousel } from "@/components/post/media/post-media";
 import { InlineAlert } from "@/components/ui/inline-alert";
+import { RetryAlert } from "@/components/ui/retry-alert";
 import { Skeleton } from "@/components/ui/skeleton";
+import { callAction } from "@/lib/call-action";
 import type { HiddenMediaItem } from "@/lib/services/media";
 
 type State =
@@ -20,20 +22,32 @@ type State =
  */
 export function HiddenPhotos({ postId }: { postId: string }) {
   const [state, setState] = useState<State>({ status: "loading" });
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let live = true;
-    getRemovedPostMediaAction(postId).then((result) => {
+    callAction(() => getRemovedPostMediaAction(postId)).then((result) => {
       if (!live) return;
       setState("error" in result ? { status: "error", error: result.error } : { status: "ready", ...result });
     });
     return () => {
       live = false;
     };
-  }, [postId]);
+  }, [postId, attempt]);
 
   if (state.status === "loading") return <Skeleton className="aspect-video w-full" />;
-  if (state.status === "error") return <InlineAlert tone="danger">{state.error}</InlineAlert>;
+  if (state.status === "error") {
+    return (
+      <RetryAlert
+        onRetry={() => {
+          setState({ status: "loading" });
+          setAttempt((n) => n + 1);
+        }}
+      >
+        {state.error}
+      </RetryAlert>
+    );
+  }
 
   const { items, withheld } = state;
   return (

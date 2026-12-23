@@ -56,6 +56,7 @@ import { usePostComposer } from "@/hooks/use-post-composer";
 import { ComposerFlairPicker } from "@/components/flairs/composer-flair-picker";
 import { FlairFilter } from "@/components/flairs/flair-filter";
 import { rsvpEventAction } from "@/actions/events";
+import { callAction } from "@/lib/call-action";
 import { announceRsvp } from "@/components/post/event-ticket";
 import { cn, slugify } from "@/lib/utils";
 import { formatCount, formatMonthYear } from "@/lib/format";
@@ -391,23 +392,18 @@ function EventsPanel({
       return;
     }
 
-    const prev = events;
-    setEvents((es) =>
-      es.map((e) =>
-        e.id === eventId
-          ? {
-              ...e,
-              isParticipating: !e.isParticipating,
-              participantCount: e.isParticipating ? e.participantCount - 1 : e.participantCount + 1,
-            }
-          : e
-      )
-    );
+    const prev = events.find((e) => e.id === eventId);
+    if (!prev) return;
+    const going = !prev.isParticipating;
+    const show = (isParticipating: boolean, participantCount: number) =>
+      setEvents((es) => es.map((e) => (e.id === eventId ? { ...e, isParticipating, participantCount } : e)));
+    show(going, prev.participantCount + (going ? 1 : -1));
 
     startTransition(async () => {
-      const result = await rsvpEventAction(eventId, communityName);
-      if (result.error) setEvents(prev);
-      announceRsvp(result, !!prev.find((e) => e.id === eventId)?.isParticipating);
+      const result = await callAction(() => rsvpEventAction(eventId, communityName, going));
+      if ("error" in result) show(prev.isParticipating, prev.participantCount);
+      else show(result.going, result.participantCount);
+      announceRsvp(result);
     });
   }
 

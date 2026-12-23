@@ -24,6 +24,7 @@ import { activeRestrictionWhere } from "@/lib/services/restrictions";
 import { endMembership, isBannedFrom, lockMembership } from "@/lib/services/community-access";
 import { fail, guard, invalid, ok, type ServiceFail, type ServiceResult } from "@/lib/services/result";
 import { ModeratorPermissionsSchema } from "@aresocial/shared/validations/api";
+import { resolveBlockedReason } from "@aresocial/shared/reports/permissions";
 import { ownReportError } from "@/lib/services/reports";
 import { MAX_PINNED_POSTS, activePinWhere, visiblePostWhere } from "@/lib/queries/post-card";
 import { liveCommunityWhere, realCommunity } from "@/lib/queries/community-visibility";
@@ -330,7 +331,8 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /**
  * Resolves a report: removes the reported post or comment (if any) and
  * optionally mutes or bans the reported user. Other pending reports about
- * the removed post or comment are resolved with it.
+ * the removed post or comment are resolved with it. Removing needs "manage
+ * posts" (#407), restricting needs "restrict users".
  */
 export async function resolveReportWithAction(
   userId: string,
@@ -350,9 +352,8 @@ export async function resolveReportWithAction(
   if (isFail(report)) return report;
   // Checked before anything else about the report: nobody acts on reports about themself (#142).
   if (report.reportedUserId === userId) return ownReportError();
-  if (report.postId && !ctx.canManagePosts) {
-    return fail("FORBIDDEN", "You don't have permission to remove posts. Dismiss the report or ask another moderator.");
-  }
+  const blocked = resolveBlockedReason(report.commentId ? "comment" : report.postId ? "post" : null, ctx.canManagePosts);
+  if (blocked) return fail("FORBIDDEN", blocked);
 
   const isBan = userAction === "ban";
   const restrictionType = isBan ? RestrictionType.BAN : RestrictionType.MUTE;

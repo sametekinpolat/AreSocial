@@ -7,6 +7,7 @@ import { MessageCircle } from "lucide-react";
 import { InlineAlert } from "@/components/ui/inline-alert";
 import { Avatar } from "@/components/ui/avatar";
 import { createCommentAction } from "@/actions/comments";
+import { callAction } from "@/lib/call-action";
 import type { CommentData } from "@/lib/comments";
 import { toast } from "@/components/ui/toast";
 import type { RichTextDoc } from "@aresocial/shared/rich-text/schema";
@@ -74,12 +75,12 @@ export function CommentComposer({
   function submit(content: RichTextDoc) {
     setError(null);
     startTransition(async () => {
-      const result = await createCommentAction(postId, content, parentCommentId);
+      const result = await callAction(() => createCommentAction(postId, content, parentCommentId));
       if (result.error) {
         setError(result.error);
         return;
       }
-      if (result.comment) onSent?.(result.comment);
+      if ("comment" in result && result.comment) onSent?.(result.comment);
       setRound((r) => r + 1);
       setOpen(false);
       toast.success(isReply ? "Reply posted" : "Comment posted");

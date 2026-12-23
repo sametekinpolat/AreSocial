@@ -9,7 +9,7 @@ import { checkUsername } from "@/lib/services/users";
 import { getPost } from "@/lib/services/posts";
 import { getPostComments } from "@/lib/services/comments";
 import { setPostVote } from "@/lib/services/posts";
-import { createEvent, toggleRsvp } from "@/lib/services/events";
+import { createEvent, setRsvp } from "@/lib/services/events";
 import { transferOwnership } from "@/lib/services/moderation";
 import { addAuthenticatorApp, expectOk, hoursFromNow, join, makeComment, makeCommunity, makeImageUpload, makeModerator, makePost, makeUser, AGREED } from "./factories";
 
@@ -182,7 +182,7 @@ describe("final deletion of someone who created events (#398)", () => {
   /** An upcoming event with someone else's RSVP, and one that has ended. */
   async function hostEvents(creator: { id: string }, guest: { id: string }, community: { id: string; name: string }) {
     const { eventId } = expectOk(await createEvent(creator.id, eventIn(community)));
-    expectOk(await toggleRsvp(guest.id, eventId));
+    expectOk(await setRsvp(guest.id, eventId, true));
     await prisma.event.create({
       data: {
         communityId: community.id,
