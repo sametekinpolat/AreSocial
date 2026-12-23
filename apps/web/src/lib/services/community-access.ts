@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma";
-import { CommunityStatus, type Prisma } from "@/generated/prisma/client";
-import { BANNED_MESSAGE } from "@aresocial/shared/restrictions";
+import { CommunityStatus, RestrictionType, type Prisma } from "@/generated/prisma/client";
+import { restrictionMessage } from "@aresocial/shared/restrictions";
+import { liveCommunityWhere } from "@/lib/queries/community-visibility";
 import { activeRestrictionWhere } from "@/lib/services/restrictions";
 import { fail, type ServiceFail } from "@/lib/services/result";
 
@@ -22,16 +23,20 @@ export function closedFail(): ServiceFail {
   return fail("FORBIDDEN", COMMUNITY_CLOSED_MESSAGE);
 }
 
-function bannedFail(): ServiceFail {
-  return fail("FORBIDDEN", BANNED_MESSAGE);
-}
+/** What the refusal says (#537). The longest one first: without an end sorts before any date. */
+const restrictionSelect = {
+  select: { type: true, reason: true, expiresAt: true },
+  orderBy: { expiresAt: "desc" },
+} satisfies Prisma.CommunityRestrictionFindManyArgs;
+
+const activeBan = (userId: string, communityId: string, db: Db) =>
+  db.communityRestriction.findFirst({
+    where: { communityId, userId, type: RestrictionType.BAN, ...activeRestrictionWhere() },
+    ...restrictionSelect,
+  });
 
 export async function isBannedFrom(userId: string, communityId: string, db: Db = prisma): Promise<boolean> {
-  const ban = await db.communityRestriction.findFirst({
-    where: { communityId, userId, type: "BAN", ...activeRestrictionWhere() },
-    select: { id: true },
-  });
-  return ban !== null;
+  return (await activeBan(userId, communityId, db)) !== null;
 }
 
 /** For people who could be given a community or a role in it (#401): not banned there. */
@@ -44,7 +49,8 @@ export const notBannedFrom = (communityId: string) =>
  * back (removing a vote, cancelling an RSVP) never asks this.
  */
 export async function banProblem(userId: string, communityId: string, db: Db = prisma): Promise<ServiceFail | null> {
-  return (await isBannedFrom(userId, communityId, db)) ? bannedFail() : null;
+  const ban = await activeBan(userId, communityId, db);
+  return ban && fail("FORBIDDEN", restrictionMessage(ban));
 }
 
 /**
@@ -86,19 +92,18 @@ export async function endMembership(tx: Prisma.TransactionClient, userId: string
 
 /**
  * Whether the user may become a member (#212): the community exists, isn't
- * a hidden profile community, is open, and the user isn't banned from it.
+ * deleted (#399) or a hidden profile community, is open, and the user isn't banned from it.
  * Shared by joining on the web, the API's membership PUT and accepting an
  * invite, so none of them is a way around the others.
  */
 export async function joinProblem(userId: string, communityId: string, db: Db = prisma): Promise<ServiceFail | null> {
   const community = await db.community.findUnique({
-    where: { id: communityId },
+    where: { id: communityId, ...liveCommunityWhere },
     select: { isUserProfile: true, status: true },
   });
   if (!community || community.isUserProfile) return fail("NOT_FOUND", "This community doesn't exist.");
   if (isClosed(community.status)) return closedFail();
-  if (await isBannedFrom(userId, communityId, db)) return bannedFail();
-  return null;
+  return banProblem(userId, communityId, db);
 }
 
 /**
@@ -110,11 +115,11 @@ export async function joinProblem(userId: string, communityId: string, db: Db = 
 export async function writeProblem(userId: string, communityId: string, db: Db = prisma): Promise<ServiceFail | null> {
   const community = await db.community.findUnique({
     where: { id: communityId },
-    select: { status: true, restrictions: { where: { userId, ...activeRestrictionWhere() }, select: { type: true } } },
+    select: { status: true, deletedAt: true, restrictions: { where: { userId, ...activeRestrictionWhere() }, ...restrictionSelect } },
   });
   if (!community) return null;
+  if (community.deletedAt) return fail("NOT_FOUND", "This community doesn't exist.");
   if (isClosed(community.status)) return closedFail();
-  if (community.restrictions.some((r) => r.type === "BAN")) return bannedFail();
-  if (community.restrictions.length) return fail("FORBIDDEN", "You are muted in this community and can't post or comment.");
-  return null;
+  const restriction = community.restrictions.find((r) => r.type === RestrictionType.BAN) ?? community.restrictions[0];
+  return restriction ? fail("FORBIDDEN", restrictionMessage(restriction)) : null;
 }

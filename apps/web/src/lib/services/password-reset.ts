@@ -12,9 +12,10 @@ import {
   parseResetIdentifier,
   resetIdentifier,
 } from "@/lib/services/account-tokens";
+import { clearFailedLogins } from "@/lib/services/login";
 import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
 import { RAISE_SESSION_VERSION } from "@/lib/services/session-version";
-import { endSessionsArgs } from "@/lib/services/sessions";
+import { clearNotMeLinks, endSessionsArgs } from "@/lib/services/sessions";
 import { AUTH_LIMITS, ForgotPasswordSchema, ResetPasswordSchema } from "@aresocial/shared/validations/auth";
 
 /**
@@ -32,23 +33,6 @@ const SENT_MESSAGE = "If an account uses that email, we sent it a link to reset 
 const BAD_LINK = "This link is invalid or was already used. Request a new one.";
 const EXPIRED_LINK = "This link has expired. Request a new one.";
 
-/**
- * Finds the account for a typed address. Emails are stored as entered, so an
- * exact match wins; otherwise a case-insensitive match is used, but only when
- * it is unambiguous.
- */
-async function findAccountByEmail(email: string) {
-  const select = { id: true, email: true } as const;
-  const exact = await prisma.user.findUnique({ where: { email }, select });
-  if (exact) return exact;
-  const matches = await prisma.user.findMany({
-    where: { email: { equals: email, mode: "insensitive" } },
-    select,
-    take: 2,
-  });
-  return matches.length === 1 ? matches[0] : null;
-}
-
 /** Emails a reset link. `ip` comes from the transport, for the per-IP limit. */
 export async function requestPasswordReset(input: { email: unknown }, ip: string): Promise<ServiceResult> {
   const parsed = ForgotPasswordSchema.safeParse(input);
@@ -57,7 +41,8 @@ export async function requestPasswordReset(input: { email: unknown }, ip: string
   const { success: allowed } = await checkRateLimit(passwordResetRateLimit, ip);
   if (!allowed) return fail("RATE_LIMITED", "Too many requests. Please wait a few minutes and try again.");
 
-  const user = await findAccountByEmail(parsed.data.email);
+  // citext: the address matches in any case.
+  const user = await prisma.user.findUnique({ where: { email: parsed.data.email }, select: { id: true, email: true } });
   if (!user?.email) return ok(SENT_MESSAGE);
 
   // One email per address every few minutes. Saying so would reveal that the
@@ -151,6 +136,8 @@ export async function resetPassword(
       if (count !== 1) return null;
       // Nothing emailed before the reset may change the account after it (#395).
       const cancelled = await cancelPendingLinks(tx, user.id);
+      // An older "This wasn't me" link would turn the new password off (#396).
+      await clearNotMeLinks(tx, user.id);
       await tx.user.update({
         where: { id: user.id },
         data: {
@@ -168,6 +155,8 @@ export async function resetPassword(
       return cancelled;
     });
     if (!cancelled) return fail("NOT_FOUND", BAD_LINK);
+    // Failures with the old password must not block the new one (#396).
+    await clearFailedLogins(user.id);
     const notice = cancelled.addressChange ? ` ${ADDRESS_CHANGE_CANCELLED}` : "";
     return ok(`Your password is changed.${notice} Log in with your new password.`);
   });

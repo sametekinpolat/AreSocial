@@ -2,6 +2,7 @@ import type { StreamEvent, UnreadCounts } from "@aresocial/shared/api";
 import { listen, listenerCount, type BusMessage } from "@/lib/realtime/bus";
 import { countUnreadConversations } from "@/lib/services/messages";
 import { countUnreadNotifications } from "@/lib/services/notifications";
+import { withTimeout } from "@/lib/with-timeout";
 
 /**
  * One server-sent event stream (#59), for `GET /api/stream` (web, cookie)
@@ -12,13 +13,19 @@ import { countUnreadNotifications } from "@/lib/services/notifications";
  *
  * Nothing runs while nothing happens, except a comment line every 25 s so
  * Cloudflare (which closes idle connections after about 100 s) and other
- * proxies keep it open. The session is checked again every few minutes,
- * and the stream ends after STREAM_MAX_MS so clients reconnect with fresh
- * credentials. Clients reconnect with a growing delay when it drops.
+ * proxies keep it open. The stream ends after STREAM_MAX_MS so clients
+ * reconnect with fresh credentials, with a growing delay when it drops.
+ *
+ * The session is checked right before anything is sent, like on every
+ * request (#458): once it has ended, however it ended, nothing more goes out
+ * and the stream closes. A timer also closes idle streams of ended sessions.
  */
 
 export const HEARTBEAT_MS = 25_000;
+/** How often an idle stream checks its session; events check it themselves. */
 export const SESSION_CHECK_MS = 5 * 60_000;
+/** A check before sending that takes longer counts as failed. */
+export const SESSION_CHECK_TIMEOUT_MS = 5_000;
 export const STREAM_MAX_MS = 30 * 60_000;
 /** Unread changes within this window are counted once. */
 const UNREAD_COALESCE_MS = 1_000;
@@ -75,16 +82,46 @@ export function openStream(userId: string, { signal, stillSignedIn }: StreamOpti
           close();
         }
       };
+
+      /** Events waiting for a session check, in order. */
+      let waiting: StreamEvent[] = [];
+      let sending = false;
+      /**
+       * The only way events go out. Events that arrive during a check wait
+       * for the next one: the session may have ended before they were sent.
+       */
+      const send = async (event: StreamEvent) => {
+        if (closed) return;
+        waiting.push(event);
+        if (sending) return;
+        sending = true;
+        while (waiting.length && !closed) {
+          const batch = waiting;
+          waiting = [];
+          if (!(await maySend())) return close();
+          for (const next of batch) write(formatEvent(next));
+        }
+        sending = false;
+      };
+      /** When the check fails, the client reconnects and catches up, and the route checks again. */
+      const maySend = async () => {
+        try {
+          return await withTimeout(stillSignedIn(), SESSION_CHECK_TIMEOUT_MS);
+        } catch (error) {
+          console.error("[realtime] session check failed", error);
+          return false;
+        }
+      };
       const sendUnread = async () => {
         try {
-          write(formatEvent({ type: "unread", counts: await unreadCounts(userId) }));
+          await send({ type: "unread", counts: await unreadCounts(userId) });
         } catch (error) {
           console.error("[realtime] unread count failed", error);
         }
       };
 
       const stop = listen(userId, (message: BusMessage) => {
-        if ("event" in message) return write(formatEvent(message.event));
+        if ("event" in message) return void send(message.event);
         if (unreadTimer) return;
         unreadTimer = setTimeout(() => {
           unreadTimer = undefined;
@@ -92,6 +129,7 @@ export function openStream(userId: string, { signal, stillSignedIn }: StreamOpti
         }, UNREAD_COALESCE_MS);
       });
       const heartbeat = setInterval(() => write(": ping\n\n"), HEARTBEAT_MS);
+      // Nothing private is sent on its word, so a failed check can wait for the next one.
       const sessionCheck = setInterval(async () => {
         if (!(await stillSignedIn().catch(() => true))) close();
       }, SESSION_CHECK_MS);

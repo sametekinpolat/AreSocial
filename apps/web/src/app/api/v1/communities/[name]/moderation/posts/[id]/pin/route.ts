@@ -9,7 +9,7 @@ import { setPostPinned } from "@/lib/services/moderation";
 export const PUT = withApi(
   { auth: "required", params: ModerationItemParamsSchema, body: PinBodySchema },
   async ({ viewerId, params, body }): Promise<ApiResult<MessageResponse>> => {
-    const community = await findModeratedCommunity(params.name);
+    const community = await findModeratedCommunity(params.name, viewerId);
     if ("ok" in community) return community;
     return asMessage(await setPostPinned(viewerId, params.id, community.id, body.pinned));
   }

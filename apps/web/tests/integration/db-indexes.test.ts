@@ -1,5 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { Client } from "pg";
+import { describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
+import { accountIds } from "@/lib/services/account-lookup";
+import { getHomeFeed } from "@/lib/services/posts";
 import { makeCommunity, makePost, makeUser } from "./factories";
 
 /**
@@ -49,13 +52,77 @@ async function realisticPosts(): Promise<{ communityId: string; userId: string }
       communityId: community.id,
       userId: user.id,
       title: `Post ${i}`,
+      status: "PUBLISHED" as const,
       upvotes: (i * 37) % 500,
       downvotes: (i * 11) % 50,
       createdAt: new Date(now - i * 60_000),
     })),
   });
-  await prisma.$executeRawUnsafe(`ANALYZE "Post"`);
+  // The tables the feed joins too: left over from other tests, their statistics can say
+  // that almost every community is deleted, and the planner then expects no posts.
+  await prisma.$executeRawUnsafe(`ANALYZE "Post", "Community", "User"`);
   return { communityId: community.id, userId: user.id };
+}
+
+/** 200 accounts, for tables that need many different people. */
+async function manyPeople(prefix: string): Promise<{ id: string }[]> {
+  const people = Array.from({ length: 200 }, (_, i) => ({
+    id: crypto.randomUUID(),
+    username: `${prefix}_${i}`,
+    email: `${prefix}_${i}@example.test`,
+  }));
+  await prisma.user.createMany({ data: people });
+  return people;
+}
+
+/**
+ * The same for "UserBlock": 200 people who each blocked 5 others. Returns
+ * one of them, who has blocked people and was blocked too.
+ */
+async function realisticBlocks(): Promise<string> {
+  const people = await manyPeople("blocks");
+  await prisma.userBlock.createMany({
+    data: people.flatMap((blocker, i) =>
+      [1, 2, 3, 4, 5].map((step) => ({ blockerId: blocker.id, blockedId: people[(i + step) % people.length].id }))
+    ),
+  });
+  await prisma.$executeRawUnsafe(`ANALYZE "User", "UserBlock"`);
+  return people[0].id;
+}
+
+/**
+ * The same for "CommunityMember": 10 communities with the same 200 members.
+ * With hardly any rows, reading the whole primary key costs as little as the
+ * index on communityId, and less once earlier tests have left that one larger
+ * (#542). Returns one of the communities.
+ */
+async function realisticMembers(): Promise<string> {
+  const people = await manyPeople("members");
+  const communities = Array.from({ length: 10 }, (_, i) => ({ id: crypto.randomUUID(), name: `members_${i}`, ownerId: people[0].id }));
+  await prisma.community.createMany({ data: communities });
+  await prisma.communityMember.createMany({
+    data: communities.flatMap((community) => people.map((person) => ({ userId: person.id, communityId: community.id }))),
+  });
+  await prisma.$executeRawUnsafe(`ANALYZE "CommunityMember"`);
+  return communities[0].id;
+}
+
+/** The same for "PostVote", which has the same keys: 10 posts with 200 votes each. Returns one of the posts. */
+async function realisticVotes(): Promise<string> {
+  const people = await manyPeople("votes");
+  const community = await makeCommunity(people[0]);
+  const posts = Array.from({ length: 10 }, (_, i) => ({
+    id: crypto.randomUUID(),
+    communityId: community.id,
+    userId: people[0].id,
+    title: `Post ${i}`,
+  }));
+  await prisma.post.createMany({ data: posts });
+  await prisma.postVote.createMany({
+    data: posts.flatMap((post) => people.map((person) => ({ userId: person.id, postId: post.id, voteValue: 1 }))),
+  });
+  await prisma.$executeRawUnsafe(`ANALYZE "PostVote"`);
+  return posts[0].id;
 }
 
 /** The same for "Comment": a post with many top-level comments, and one with many replies. */
@@ -77,6 +144,56 @@ async function realisticComments(): Promise<{ postId: string; parentId: string }
   return { postId: post.id, parentId: parent.id };
 }
 
+type SentQuery = { text: string; values: unknown[] };
+
+/** The queries Prisma really sends while `run` runs, as the driver gets them. */
+async function sentQueries(run: () => Promise<unknown>): Promise<SentQuery[]> {
+  const spy = vi.spyOn(Client.prototype, "query");
+  try {
+    await run();
+    return spy.mock.calls.map(([query]) => query as unknown as SentQuery);
+  } finally {
+    spy.mockRestore();
+  }
+}
+
+/**
+ * Handwritten SQL isn't enough here: the index of #197 fitted
+ * `status = 'PUBLISHED'`, but not the cast Prisma sends for it.
+ */
+describe("the queries Prisma sends for the home feed (#387)", () => {
+  it.each(["guest", "signed in"])("read the posts by index and count only their comments (%s)", async (viewer) => {
+    await realisticPosts();
+    const viewerId = viewer === "guest" ? null : await realisticBlocks();
+    const queries = await sentQueries(() => getHomeFeed(viewerId));
+
+    const posts = queries.filter((q) => q.text.includes('FROM "public"."Post"'));
+    expect(posts).toHaveLength(1);
+    const feedPlan = await plan(posts[0].text, ...posts[0].values);
+    expect(feedPlan).toContain("Post_not_deleted_createdAt_id_idx");
+    expect(feedPlan).not.toContain('"Comment"');
+
+    const comments = queries.filter((q) => q.text.includes('FROM "public"."Comment"'));
+    expect(comments).toHaveLength(1);
+    expect(comments[0].text).toMatch(/"postId" (IN|= ANY)/);
+  });
+});
+
+describe("the account lookups Prisma sends (#417)", () => {
+  it("find usernames and emails by index", async () => {
+    const people = await manyPeople("lookups");
+    await prisma.deletedAccount.createMany({ data: people });
+    await prisma.$executeRawUnsafe(`ANALYZE "User", "DeletedAccount"`);
+
+    for (const field of ["username", "email"] as const) {
+      const queries = await sentQueries(() => accountIds(field, "LOOKUPS_7"));
+      const plans = await Promise.all(queries.map((q) => plan(q.text, ...q.values)));
+      expect(plans.join("\n")).toContain(`User_${field}_key`);
+      expect(plans.join("\n")).toContain(`DeletedAccount_${field}_idx`);
+    }
+  });
+});
+
 describe("hot query indexes (#197)", () => {
   it.each([
     [
@@ -93,7 +210,7 @@ describe("hot query indexes (#197)", () => {
     [
       "home feed, newest first",
       `SELECT id FROM "Post" WHERE status = 'PUBLISHED' AND "isDeleted" = false ORDER BY "createdAt" DESC, id DESC LIMIT 26`,
-      "Post_visible_createdAt_id_idx",
+      "Post_not_deleted_createdAt_id_idx",
       async () => (await realisticPosts()).communityId,
     ],
     [
@@ -112,9 +229,21 @@ describe("hot query indexes (#197)", () => {
       "member count",
       `SELECT count(*) FROM "CommunityMember" WHERE "communityId" = $1::uuid`,
       "CommunityMember_communityId_idx",
+      realisticMembers,
     ],
-    ["who blocked me", `SELECT 1 FROM "UserBlock" WHERE "blockedId" = $1::uuid`, "UserBlock_blockedId_idx"],
-    ["votes on a post (cascade)", `SELECT 1 FROM "PostVote" WHERE "postId" = $1::uuid`, "PostVote_postId_idx"],
+    [
+      "who blocked me",
+      `SELECT 1 FROM "UserBlock" WHERE "blockedId" = $1::uuid`,
+      "UserBlock_blockedId_idx",
+      realisticBlocks,
+    ],
+    [
+      "votes on a post (cascade)",
+      `SELECT 1 FROM "PostVote" WHERE "postId" = $1::uuid`,
+      "PostVote_postId_idx",
+      realisticVotes,
+    ],
+    // No seed for this one or the comment search: no other index fits their condition, so there is no tie.
     [
       "upcoming events",
       `SELECT id FROM "Event" WHERE "communityId" = $1::uuid AND "endTime" > now()`,

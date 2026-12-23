@@ -12,7 +12,7 @@ import { useSession } from "@/providers/session";
 
 /** For accounts whose username broke the rules added in #140 (`mustChooseUsername`). */
 export default function ChooseUsername() {
-  const { user, setOnboarding, reload } = useSession();
+  const { user, updateAccount, reload } = useSession();
   const [username, setUsername] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
@@ -24,9 +24,9 @@ export default function ChooseUsername() {
     setError(null);
     setPending(true);
     try {
-      const { onboarding } = await api.me.chooseUsername(username.trim());
-      setOnboarding(onboarding);
-      await reload();
+      const { onboarding, username: saved } = await api.me.chooseUsername(username.trim());
+      updateAccount({ user: { username: saved }, onboarding });
+      void reload();
       if (!onboarding.complete) router.replace("/onboarding");
     } catch (e) {
       setError(errorMessage(e));

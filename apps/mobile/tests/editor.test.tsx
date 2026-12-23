@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import { useState } from "react";
 import { Pressable, Text } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
-import { SPOILER_STYLE, EDITOR_SAMPLE_DOC, joinEditorParts, splitForEditor } from "@aresocial/shared/rich-text/editor";
+import { SPOILER_STYLE, EDITOR_SAMPLE_DOC } from "@aresocial/shared/rich-text/editor";
 import type { RichTextDoc } from "@aresocial/shared/rich-text/schema";
 import { EditorToolbar } from "@/components/editor/editor-toolbar";
 import { RichTextEditor } from "@/components/editor/rich-text-editor";
@@ -53,6 +53,7 @@ async function pause() {
     jest.advanceTimersByTime(300);
   });
 }
+const paragraph = (text: string) => ({ type: "paragraph", content: [{ type: "text", text }] });
 const off = { isActive: false, isConflicting: false, isBlocking: false };
 const on = { ...off, isActive: true };
 const baseState = {
@@ -204,10 +205,46 @@ describe("native editor", () => {
   it("keeps tables from web posts, shown as they are and saved in place", async () => {
     await wrap(<Harness initial={EDITOR_SAMPLE_DOC} />);
     expect(fields()).toHaveLength(2);
-    expect(screen.getByText("Tables can be edited on the web.")).toBeTruthy();
-    // Everything comes back; the line break as a new line (the editor has lines, not breaks).
-    expect(doc()).toEqual(joinEditorParts(splitForEditor(EDITOR_SAMPLE_DOC)));
-    expect(doc()!.content.at(-1)).toEqual({ type: "paragraph", content: [{ type: "text", text: "The organisers" }] });
+    expect(screen.getByText("This part can be edited on the web.")).toBeTruthy();
+    // Everything comes back as it was, line break included.
+    expect(doc()).toEqual(EDITOR_SAMPLE_DOC);
+  });
+
+  it("shows a quote with a table whole, and keeps it (#434)", async () => {
+    const quote = { type: "blockquote", content: [paragraph("Results"), EDITOR_SAMPLE_DOC.content.find((b) => b.type === "table")!] };
+    const initial = { type: "doc", content: [paragraph("Before"), quote] } as RichTextDoc;
+    await wrap(<Harness initial={initial} />);
+    expect(screen.getByText("Results")).toBeTruthy();
+    expect(screen.getByText("Ada")).toBeTruthy();
+    expect(screen.getByText("This part can be edited on the web.")).toBeTruthy();
+    await type("<html>\n<p>Changed</p>\n</html>");
+    await pause();
+    expect(doc()).toEqual({ type: "doc", content: [paragraph("Changed"), quote] });
+  });
+
+  it("compares with the field's own form of the text, which it reports as it loads (#434)", async () => {
+    const lists = [3, 7].map((start) => ({ type: "orderedList", attrs: { start }, content: [{ type: "listItem", content: [paragraph(`from ${start}`)] }] }));
+    const initial = { type: "doc", content: [...lists, { type: "paragraph" }, paragraph("end")] } as RichTextDoc;
+    await wrap(<Harness initial={initial} />);
+    // It shows both lists as one, and drops the empty line.
+    const own = "<html>\n<ol>\n<li>from 3</li>\n<li>from 7</li>\n</ol>\n<p>end</p>\n</html>";
+    await type(own);
+    await pause();
+    expect(doc()).toEqual(initial);
+    await type(own.replace("end", "the end"));
+    await pause();
+    expect(doc()).toEqual({ type: "doc", content: [...initial.content.slice(0, 3), paragraph("the end")] });
+  });
+
+  it("saves a change of formatting alone, which the field doesn't report (#434)", async () => {
+    await wrap(<Harness initial={{ type: "doc", content: [paragraph("word")] } as RichTextDoc} />);
+    await focus();
+    await press("Bold");
+    api().html = "<html>\n<p><b>word</b></p>\n</html>";
+    const bold = { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "word", marks: [{ type: "bold" }] }] }] };
+    await act(async () => fireEvent.press(screen.getByTestId("flush")));
+    expect(JSON.parse(String(screen.getByTestId("flushed").props.children))).toEqual(bold);
+    expect(doc()).toEqual(bold);
   });
 
   it("opens the test screen with the sample and a length counter", async () => {

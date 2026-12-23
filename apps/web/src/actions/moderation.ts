@@ -22,6 +22,7 @@ import {
   type AssignedModerator,
   type ReportUserAction,
 } from "@/lib/services/moderation";
+import { restoreCommunity } from "@/lib/services/deleted-communities";
 import { getRemovedPostMedia, type HiddenMediaItem } from "@/lib/services/media";
 import { toActionState, type ActionState, type ServiceResult } from "@/lib/services/result";
 
@@ -233,5 +234,18 @@ export async function deleteCommunityAction(communityId: string): Promise<Modera
 
   const result = await deleteCommunity(userId, communityId);
   if (result.ok) revalidatePath("/communities");
+  return toActionState(result);
+}
+
+/** Global moderators: brings a deleted community back (#399). */
+export async function restoreCommunityAction(input: { communityId: string; reason: string }): Promise<ModerationResult> {
+  const userId = await currentUserId();
+  if (!userId) return NOT_SIGNED_IN;
+
+  const result = await restoreCommunity(userId, input);
+  if (result.ok) {
+    revalidatePath("/moderation");
+    revalidatePath("/communities");
+  }
   return toActionState(result);
 }

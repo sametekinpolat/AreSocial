@@ -80,7 +80,7 @@ describe("securing an account", () => {
     const theirs = await pendingLinks(other, badgeId);
     const before = await prisma.user.findUniqueOrThrow({ where: { id: user.id } });
 
-    expectOk(await secure(user, mine.reset));
+    expect(await secure(user, mine.reset)).toMatchObject({ ok: true });
 
     expect(await getAccountSettings(user.id)).toMatchObject({ pendingEmail: null, pendingUniversityEmail: null });
     expect((await getStaffVerificationState(user.id)).pending).toBeNull();
@@ -142,16 +142,33 @@ describe("securing an account", () => {
 
 describe("a link opened while the account is being secured", () => {
   /**
-   * Holds the account's row so both sides pass their first checks and queue
-   * up, then lets go. Either may win, but both must answer cleanly.
+   * Holds the account's row until `a` and then `b` have passed their first
+   * checks and wait for it, then lets go. The first in the queue normally
+   * wins, but either may, and both must answer cleanly.
    */
   async function race<A, B>(userId: string, a: () => Promise<A>, b: () => Promise<B>) {
+    // Not through the transaction: it would keep seeing its first answer.
+    const queued = (count: number) =>
+      vi.waitFor(
+        async () => {
+          const [{ waiting }] = await prisma.$queryRaw<{ waiting: number }[]>`
+            SELECT count(*)::int AS waiting FROM pg_stat_activity
+            WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+          expect(waiting).toBe(count);
+        },
+        { timeout: 10_000, interval: 20 }
+      );
     let running!: Promise<[A, B]>;
-    await prisma.$transaction(async (tx) => {
-      await tx.$executeRaw`SELECT 1 FROM "User" WHERE id = ${userId}::uuid FOR UPDATE`;
-      running = Promise.all([a(), b()]);
-      await new Promise((resolve) => setTimeout(resolve, 400));
-    });
+    await prisma.$transaction(
+      async (tx) => {
+        await tx.$executeRaw`SELECT 1 FROM "User" WHERE id = ${userId}::uuid FOR UPDATE`;
+        const first = a();
+        await queued(1);
+        running = Promise.all([first, b()]);
+        await queued(2);
+      },
+      { timeout: 25_000 }
+    );
     return running;
   }
 
@@ -180,12 +197,22 @@ describe("a link opened while the account is being secured", () => {
   });
 
   it("a password change and a reset don't deadlock", async () => {
-    const user = await makePasswordUser();
-    await link(changeIdentifier("contact", user.id, "x@example.com"));
-    const resetToken = await link(resetIdentifier(user.id));
-    const [changed, secured] = await race(user.id, () => change(user.id), () => reset(resetToken));
-    expectOk(changed);
-    if (!secured.ok) expectFail(secured, "NOT_FOUND");
+    for (const changeFirst of [true, false]) {
+      const user = await makePasswordUser();
+      await link(changeIdentifier("contact", user.id, `x-${changeFirst}@example.com`));
+      const resetToken = await link(resetIdentifier(user.id));
+      const update = () => change(user.id);
+      const secure = () => reset(resetToken);
+      const results = changeFirst ? await race(user.id, update, secure) : (await race(user.id, secure, update)).reverse();
+      const [changed, secured] = results as [Awaited<ReturnType<typeof update>>, Awaited<ReturnType<typeof secure>>];
+
+      // Exactly one wins. A change cancels the reset link; after a reset, the password given is no longer the current one (#396).
+      if (changed.ok) expectFail(secured, "NOT_FOUND");
+      else {
+        expect(changed).toMatchObject({ code: "INVALID", error: "Your current password is incorrect." });
+        expectOk(secured);
+      }
+    }
   });
 
   it("a staff link cancelled after it was looked up grants nothing", async () => {

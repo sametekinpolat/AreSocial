@@ -28,3 +28,7 @@ export function parseEvidenceQuery(raw: string): EvidenceLookup | null {
   const username = q.replace(/^(?:\/?u\/|@)/i, "");
   return /^\S+$/.test(username) ? { kind: "username", username } : null;
 }
+
+/** Shown above a lookup, and in its CSV, when a username or email fits more than one account. */
+export const severalAccountsText = (count: number) =>
+  `${count} accounts matched, for example a deleted account and a newer one with the same email. Check the user of each record.`;

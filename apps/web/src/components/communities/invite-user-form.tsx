@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { ActionAlert } from "@/components/ui/inline-alert";
 import { UserPlus } from "lucide-react";
 import { sendInviteAction } from "@/actions/communities";
+import { callAction } from "@/lib/call-action";
 
 type InviteUserFormProps = {
   communityId: string;
@@ -29,7 +30,8 @@ export function InviteUserForm({ communityId, communityName }: InviteUserFormPro
     formData.set("inviteeUsername", normalizeUsername(inviteeUsername));
 
     startTransition(async () => {
-      const result = await sendInviteAction(formData);
+      const result = await callAction(() => sendInviteAction(formData));
+      if ("requestFailed" in result) return setMessage({ type: "error", text: result.error });
       if (result.error) {
         setMessage({ type: "error", text: result.error });
         return;

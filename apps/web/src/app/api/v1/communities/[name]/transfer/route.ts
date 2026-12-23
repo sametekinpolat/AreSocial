@@ -9,7 +9,7 @@ import { transferOwnership } from "@/lib/services/moderation";
 export const POST = withApi(
   { auth: "required", params: CommunityParamsSchema, body: TransferBodySchema },
   async ({ viewerId, params, body }): Promise<ApiResult<MessageResponse>> => {
-    const community = await findModeratedCommunity(params.name);
+    const community = await findModeratedCommunity(params.name, viewerId);
     if ("ok" in community) return community;
     return asMessage(await transferOwnership(viewerId, community.id, body.username));
   }

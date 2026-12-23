@@ -6,13 +6,17 @@ import type { StreamEvent } from "@aresocial/shared/api";
  * streaming `fetch` (`expo/fetch` in the app). It reconnects on its own
  * while running: right away after the server ends a stream normally (every
  * 30 minutes), and with a growing delay (1 s, 2 s, … up to a minute) after
- * errors. `onStatus` says when it's connected, so the caller can stop its
- * fallback checks. `stop()` ends it.
+ * errors. A connection that has gone silent (after a change of network, the
+ * phone may not notice) is dropped and opened again (#378). `onStatus` says
+ * when it's connected, so the caller can stop its fallback checks. `stop()`
+ * ends it, without another `onStatus`.
  */
 
 export const STREAM_EVENTS: readonly StreamEvent["type"][] = ["message", "message-deleted", "read", "unread"];
 export const MIN_BACKOFF_MS = 1_000;
 export const MAX_BACKOFF_MS = 60_000;
+/** Two of the server's 25 s heartbeats missed, with some room. */
+export const SILENCE_MS = 60_000;
 
 type StreamResponse = { ok: boolean; status: number; body: ReadableStream<Uint8Array> | null };
 export type StreamFetch = (url: string, init: { headers: Record<string, string>; signal: AbortSignal }) => Promise<StreamResponse>;
@@ -52,24 +56,43 @@ export function startLiveStream({ fetch, url, token, onEvent, onStatus, sleep = 
 
   /** One connection; true when the server ended it normally. */
   async function readOnce(accessToken: string): Promise<boolean> {
-    const response = await fetch(url, {
-      headers: { Authorization: `Bearer ${accessToken}`, Accept: "text/event-stream" },
-      signal: stopper.signal,
+    const connection = new AbortController();
+    const drop = () => connection.abort();
+    stopper.signal.addEventListener("abort", drop);
+    // Ends a wait at once, also where the native side is slow to notice the abort.
+    const dropped = new Promise<never>((_, reject) => {
+      connection.signal.addEventListener("abort", () => reject(new Error("Stream dropped")));
     });
-    if (!response.ok || !response.body) return false;
-    backoff = MIN_BACKOFF_MS;
-    onStatus(true);
-    parser.reset();
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
+    dropped.catch(() => {});
+    let silence = setTimeout(drop, SILENCE_MS);
     try {
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) return true;
-        parser.push(decoder.decode(value, { stream: true }));
+      const response = await Promise.race([
+        fetch(url, {
+          headers: { Authorization: `Bearer ${accessToken}`, Accept: "text/event-stream" },
+          signal: connection.signal,
+        }),
+        dropped,
+      ]);
+      if (!response.ok || !response.body) return false;
+      backoff = MIN_BACKOFF_MS;
+      onStatus(true);
+      parser.reset();
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      try {
+        for (;;) {
+          const { done, value } = await Promise.race([reader.read(), dropped]);
+          if (done) return true;
+          clearTimeout(silence);
+          silence = setTimeout(drop, SILENCE_MS);
+          parser.push(decoder.decode(value, { stream: true }));
+        }
+      } finally {
+        reader.releaseLock?.();
       }
     } finally {
-      reader.releaseLock?.();
+      clearTimeout(silence);
+      stopper.signal.removeEventListener("abort", drop);
     }
   }
 
@@ -83,8 +106,8 @@ export function startLiveStream({ fetch, url, token, onEvent, onStatus, sleep = 
       } catch {
         // Network error or stopped: below.
       }
-      onStatus(false);
       if (stopper.signal.aborted) break;
+      onStatus(false);
       if (ended) {
         // The server closed a healthy stream: reconnect after a beat.
         await sleep(MIN_BACKOFF_MS, stopper.signal);

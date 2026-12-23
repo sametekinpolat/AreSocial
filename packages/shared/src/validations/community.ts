@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { reason } from "./evidence";
 
 /** Shared with the create form so UI hints never drift from validation. */
 export const COMMUNITY_LIMITS = {
@@ -7,6 +8,9 @@ export const COMMUNITY_LIMITS = {
   namePattern: /^[a-zA-Z0-9_]+$/,
   descriptionMax: 500,
 } as const;
+
+/** A global moderator bringing a deleted community back (#399). */
+export const RestoreCommunitySchema = z.object({ communityId: z.uuid(), reason: reason("restoring the community") });
 
 export const CreateCommunitySchema = z.object({
   name: z

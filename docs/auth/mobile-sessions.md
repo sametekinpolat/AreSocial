@@ -53,7 +53,23 @@ Browsers work the same way since #266: each web sign-in creates a `WebSession` r
 
 Ended sessions are kept, not deleted: their sign-in IP, last IP, place and network are part of the activity records kept for legal requests ([docs/legal/records.md](../legal/records.md)). The worker's daily `legal-records-expire` job deletes a session row `LEGAL_RECORD_RETENTION_DAYS` (default 730) after it ended (signed out, or last used), unless the account is on legal hold. Users get their own in "Download your data" (`sessions.json`); global moderators see an account's sign-ins in Evidence → Activity records.
 
-Because sessions don't expire, users need to see and end them: every new web or mobile sign-in sends an email ("New sign-in from <device>") with the place, network, IP and time, a link to **Settings → Account → Devices**, and a **"This wasn't me"** link (#266, `services/not-me.ts`). That link holds a single-use token (only its SHA-256 hash is stored on the session row) valid for 14 days. It opens `/security/not-me`, which works signed out and changes nothing until its button is pressed (mail scanners open links). The button ends every web and mobile session (`NOT_ME`), raises `sessionVersion`, spends every such link of the account, cancels its other emailed links (pending contact, university and staff addresses, earlier password resets; `services/account-tokens.ts`, #395) and emails a new password reset link. No email is sent right after sign-up, or when connecting a provider in Settings keeps the browser's session.
+Because sessions don't expire, users need to see and end them: every new web or mobile sign-in sends an email ("New sign-in from <device>") with the place, network, IP and time, a link to **Settings → Account → Devices**, and a **"This wasn't me"** link (#266, `services/not-me.ts`). That link holds a single-use token (only its SHA-256 hash is stored on the session row) valid for 14 days. It opens `/security/not-me`, which works signed out and changes nothing until its button is pressed (mail scanners open links). The button ends every web and mobile session (`NOT_ME`), raises `sessionVersion`, turns the password off (#396), spends every such link of the account, cancels its other emailed links (pending contact, university and staff addresses, earlier password resets; `services/account-tokens.ts`, #395) and emails a new password reset link. No email is sent right after sign-up, or when connecting a provider in Settings keeps the browser's session.
+
+## Signing out in the app (#372)
+
+Signing out never waits for the network:
+
+1. The refresh token goes on a list of pending sign-outs in secure storage (`apps/mobile/src/lib/pending-sign-outs.ts`).
+2. The session's tokens are cleared and the signed-out app shows.
+3. The app sends `POST /logout` in the background. It takes the token off the list only when the API answers 204. After anything else (no connection, `RATE_LIMITED`, a 5xx, or a Wi-Fi login page answering in our place) it tries again: at launch, on return to the app, after a sign-in, and every minute while the app is open.
+
+The list is only used to end sessions, never to sign in. If the app is closed between steps 1 and 2, the next launch finishes the sign-out. A token that was replaced meanwhile still ends its session, with `TOKEN_REUSE` as the reason instead of `LOGOUT`.
+
+**Requests still running.** The API client numbers its sessions, and every sign-in and sign-out starts a new number. Whatever began under an older one can't store or clear tokens and is never sent again with another account's token. It fails with `SessionChangedError`, which has no message, and the app skips the error handler that would undo a change in the cache. A request that had already reached the server still counts there.
+
+**Pushes.** Ending the session on the server deletes its push token. The phone also unregisters itself and clears the alerts already shown (`stopPushes` in `apps/mobile/src/lib/push.ts`), and the next account's registration waits up to 10 seconds for that.
+
+**Known limit on Android:** the phone can only unregister while it has a connection. After signing out offline, if the phone comes back online while the app stays closed, that account's pushes can still arrive until someone opens the app.
 
 ## Every request
 
@@ -66,6 +82,8 @@ Because sessions don't expire, users need to see and end them: every new web or 
 
 That's one indexed lookup per request, so ending a session takes effect immediately instead of when the access token expires. A Redis cache can be added if load ever needs it.
 
+The live streams (`/api/v1/stream`, and `/api/stream` on the web) stay open after that check, so they look the session up again right before sending any event (`sessionStillActive` in `services/sessions.ts`, #458). Once the session has ended, however it ended, nothing more is sent and the stream closes. The same happens when the lookup fails or takes longer than 5 seconds: the client reconnects and loads what it missed. An idle stream of an ended session sends nothing, and closes within 5 minutes.
+
 `/api/v1` reads only the `Authorization` header, never cookies, so a signed-in browser can't be used by another site to call it (no cross-site request forgery).
 
 ## Shared password check
@@ -73,7 +91,7 @@ That's one indexed lookup per request, so ending a session takes effect immediat
 `verifyPasswordLogin()` (`apps/web/src/lib/services/login.ts`) is used by both the web (`authorize()` in `auth.ts`) and the mobile login:
 
 - **No timing leak:** bcrypt runs on every attempt, against a throwaway hash when no account matches, so "no such account" takes as long as "wrong password".
-- **Per-account limit:** 10 failures per hour per account (`loginAccountRateLimit`), counted by account id, or by the identifier when no account matches, so made-up accounts behave exactly like real ones. A successful sign-in clears it.
+- **Per-account limit:** 10 failures per hour per account (`loginAccountRateLimit`), counted by account id, or by the identifier when no account matches, so made-up accounts behave exactly like real ones. A successful sign-in or a password reset clears it.
 - **Per-IP limit:** 5 attempts per minute (`loginRateLimit`), applied by the web action and the mobile endpoint.
 - Email verification is checked only after the password is right, so it reveals nothing to someone guessing.
 

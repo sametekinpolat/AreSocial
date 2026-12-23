@@ -10,6 +10,7 @@ import { AuthShell } from "@/components/auth/auth-shell";
 import { PasswordInput, PasswordStrengthMeter } from "@/components/auth/password-input";
 import { usePasswordStrength } from "@/hooks/use-password-strength";
 import { setPasswordAction } from "@/actions/auth";
+import { callAction } from "@/lib/call-action";
 import { AUTH_LIMITS } from "@aresocial/shared/validations/auth";
 
 const MIN = AUTH_LIMITS.provisionedPasswordMin;
@@ -18,6 +19,8 @@ export default function SetPasswordPage() {
   const { data: session, update } = useSession();
   const [isPending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
+  /** The password is saved, but the last step failed: only that step runs again (#370). */
+  const [saved, setSaved] = useState(false);
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
 
@@ -35,10 +38,12 @@ export default function SetPasswordPage() {
     const formData = new FormData(e.currentTarget);
 
     startTransition(async () => {
-      const result = await setPasswordAction(formData);
-      if (result?.error) {
-        setError(result.error);
-        return;
+      if (!saved) {
+        const result = await callAction(() => setPasswordAction(formData));
+        if (result?.error) {
+          setError(result.error);
+          return;
+        }
       }
       // Clear mustSetPassword from the JWT: update() re-reads the account
       // (session-version.ts), which setPasswordAction has just changed; the
@@ -48,7 +53,11 @@ export default function SetPasswordPage() {
       // would send the user back here.
       const updated = await update({});
       if (!updated?.user || updated.user.mustSetPassword) {
-        await signOut({ callbackUrl: "/login" });
+        const failed = await callAction(() => signOut({ callbackUrl: "/login" }));
+        if (failed) {
+          setSaved(true);
+          setError(`Your new password is saved. ${failed.error}`);
+        }
         return;
       }
       // Full page load, not router.replace: while the token still required a
@@ -78,7 +87,7 @@ export default function SetPasswordPage() {
             maxLength={AUTH_LIMITS.passwordMax}
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            disabled={isPending}
+            disabled={isPending || saved}
             autoFocus
             aria-describedby="password-strength"
           />
@@ -93,7 +102,7 @@ export default function SetPasswordPage() {
             required
             value={confirm}
             onChange={(e) => setConfirm(e.target.value)}
-            disabled={isPending}
+            disabled={isPending || saved}
             aria-invalid={mismatch || undefined}
             aria-describedby={mismatch ? "confirm-error" : undefined}
           />
@@ -105,7 +114,7 @@ export default function SetPasswordPage() {
               <Loader2 className="animate-spin" /> Saving…
             </>
           ) : (
-            "Save password"
+            saved ? "Continue" : "Save password"
           )}
         </Button>
       </form>

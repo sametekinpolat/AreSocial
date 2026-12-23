@@ -10,7 +10,7 @@ import { setFlairRequired } from "@/lib/services/flairs";
 export const PUT = withApi(
   { auth: "required", params: CommunityParamsSchema, body: FlairRequiredBodySchema },
   async ({ viewerId, params, body }): Promise<ApiResult<MessageResponse>> => {
-    const community = await findModeratedCommunity(params.name);
+    const community = await findModeratedCommunity(params.name, viewerId);
     if ("ok" in community) return community;
     return asMessage(await setFlairRequired(viewerId, community.id, body.required));
   }

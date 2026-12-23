@@ -1,3 +1,4 @@
+import { NETWORK_MESSAGE } from "../request-errors";
 import type {
   EmailAddresses,
   ApiError,
@@ -102,6 +103,11 @@ import type { CommunityDirectorySort, CommunityPostSort, ReportUserActionKey } f
  * `onSignedOut` runs. Nothing else signs anyone out: network failures,
  * timeouts and other errors leave the tokens alone (#208).
  *
+ * Every sign-in and sign-out starts a new session number (#372). Whatever
+ * was still running under an older one can't store or clear tokens, is never
+ * sent again with another account's token, and fails with
+ * `SessionChangedError` instead of delivering its answer.
+ *
  * Every request gives up after `timeoutMs`, so a dead connection can't hold
  * the refresh, and every request waiting on it, for minutes.
  */
@@ -129,13 +135,21 @@ export interface TokenStore {
  * Keeps the tokens in memory after the first read (#208), so requests don't
  * call the Keychain/Keystore each time; `store` stays the persisted copy.
  * Writes go to the store first, so memory never holds tokens the store
- * refused. Use the returned store everywhere the app touches tokens.
+ * refused. They run one after the other, and a write that `clear()` overtook
+ * doesn't come back into memory (#372). Use the returned store everywhere the
+ * app touches tokens.
  */
 export function cachedTokenStore(store: TokenStore): TokenStore {
   let cached: StoredTokens | null | undefined;
   let loading: Promise<StoredTokens | null> | null = null;
   // Bumped on every write, so a slow first read can't overwrite newer tokens.
   let version = 0;
+  let lastWrite: Promise<void> = Promise.resolve();
+  const inOrder = (write: () => Promise<void>) => {
+    const run = lastWrite.then(write);
+    lastWrite = run.catch(() => {});
+    return run;
+  };
   return {
     async get() {
       if (cached !== undefined) return cached;
@@ -156,14 +170,14 @@ export function cachedTokenStore(store: TokenStore): TokenStore {
       return loading;
     },
     async set(tokens) {
-      version++;
-      await store.set(tokens);
-      cached = tokens;
+      const mine = ++version;
+      await inOrder(() => store.set(tokens));
+      if (version === mine) cached = tokens;
     },
     async clear() {
       version++;
       cached = null;
-      await store.clear();
+      await inOrder(() => store.clear());
     },
   };
 }
@@ -177,6 +191,18 @@ export class ApiRequestError extends Error {
   ) {
     super(message);
     this.name = "ApiRequestError";
+  }
+}
+
+/**
+ * A request that was still running when its account signed out or another one
+ * signed in (#372). Its message is empty on purpose: whoever holds the phone
+ * now shouldn't see anything about it.
+ */
+export class SessionChangedError extends ApiRequestError {
+  constructor() {
+    super("UNAUTHORIZED", "", 401);
+    this.name = "SessionChangedError";
   }
 }
 
@@ -206,7 +232,6 @@ export type AddressChangeInput = { email: string; password: string; code?: strin
 type Auth = "none" | "optional" | "required";
 type RequestOptions = { method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"; body?: unknown; query?: Record<string, string | undefined>; headers?: Record<string, string>; auth?: Auth };
 
-const NETWORK_MESSAGE = "Can't reach AreSocial. Check your connection and try again.";
 /** Base of a community's moderation routes (#270). */
 const modPath = (name: string) => `/communities/${encodeURIComponent(name)}/moderation`;
 
@@ -222,6 +247,28 @@ export function createApiClient(options: ApiClientOptions) {
   let base = options.baseUrl;
   while (base.endsWith("/")) base = base.slice(0, -1);
   let refreshing: Promise<StoredTokens | null> | null = null;
+  // The session number (#372), and the last one the server itself ended.
+  let session = 0;
+  let endedByServer = -1;
+
+  /** Every sign-in and sign-out goes through here, in the same moment as its write. */
+  function nextSession() {
+    session++;
+    // The next account must not wait for this one's refresh.
+    refreshing = null;
+  }
+
+  /** Forgets the session on this device. Memory is empty at once; the promise is the stored copy. */
+  function dropSession() {
+    nextSession();
+    return options.tokens.clear();
+  }
+
+  /**
+   * Whether someone signed out or in since `started`. A session the server
+   * just ended doesn't count: its requests still say why they failed.
+   */
+  const replaced = (started: number) => session !== started && !(endedByServer === started && session === started + 1);
 
   async function send(path: string, { method = "GET", body, query, headers: extra }: RequestOptions, accessToken?: string) {
     const search = Object.entries(query ?? {})
@@ -271,37 +318,45 @@ export function createApiClient(options: ApiClientOptions) {
     return payload as T;
   }
 
-  async function signOutLocally(message: string) {
-    await options.tokens.clear();
-    options.onSignedOut?.(message);
+  async function signedOutByServer(message: string) {
+    endedByServer = session;
+    // Memory is empty even if deleting fails, so the app must hear about it either way (#375).
+    const cleared = dropSession().catch(() => {});
+    const mine = session;
+    await cleared;
+    if (session === mine) options.onSignedOut?.(message);
   }
 
   /** One refresh at a time; everyone waiting shares its result. */
   function refresh(): Promise<StoredTokens | null> {
-    refreshing ??= (async () => {
+    if (refreshing) return refreshing;
+    const started = session;
+    const run = (async () => {
       const current = await options.tokens.get();
-      if (!current) return null;
+      if (!current || session !== started) return null;
       const response = await send("/auth/refresh", { method: "POST", body: { refreshToken: current.refreshToken } });
       // Only a 401 means the session is over. Anything else (a 400, 429 or
       // 5xx) throws below and keeps the tokens for the next try (#208).
       if (response.status === 401) {
         const payload = await response.json().catch(() => null);
         const message = (payload as Partial<ApiError> | null)?.error?.message;
-        await signOutLocally(message ?? signedOutMessage());
+        if (session === started) await signedOutByServer(message ?? signedOutMessage());
         return null;
       }
       const data = await read<MobileRefreshResponse>(response);
+      if (session !== started) return null;
       const tokens = {
         accessToken: data.accessToken,
         accessTokenExpiresAt: data.accessTokenExpiresAt,
         refreshToken: data.refreshToken,
       };
       await options.tokens.set(tokens);
-      return tokens;
+      return session === started ? tokens : null;
     })().finally(() => {
-      refreshing = null;
+      if (refreshing === run) refreshing = null;
     });
-    return refreshing;
+    refreshing = run;
+    return run;
   }
 
   /** A usable access token, refreshing first if it is about to expire. */
@@ -317,40 +372,65 @@ export function createApiClient(options: ApiClientOptions) {
     const auth = opts.auth ?? "optional";
     if (auth === "none") return read<T>(await send(path, opts));
 
-    const token = await accessToken();
-    if (!token && auth === "required") throw new ApiRequestError("UNAUTHORIZED", "Sign in to continue.", 401);
-    let response = await send(path, opts, token ?? undefined);
-    if (response.status === 401 && token) {
-      // Expired early or revoked: refresh once and retry once.
-      const fresh = await refresh();
-      if (!fresh) throw new ApiRequestError("UNAUTHORIZED", signedOutMessage(), 401);
-      response = await send(path, opts, fresh.accessToken);
+    const started = session;
+    const sameSession = () => {
+      if (replaced(started)) throw new SessionChangedError();
+    };
+    try {
+      const token = await accessToken();
+      sameSession();
+      if (!token && auth === "required") throw new ApiRequestError("UNAUTHORIZED", "Sign in to continue.", 401);
+      let response = await send(path, opts, token ?? undefined);
+      if (response.status === 401 && token) {
+        // Expired early or revoked: refresh once and retry once.
+        sameSession();
+        const fresh = await refresh();
+        sameSession();
+        if (!fresh) throw new ApiRequestError("UNAUTHORIZED", signedOutMessage(), 401);
+        response = await send(path, opts, fresh.accessToken);
+      }
+      const data = await read<T>(response);
+      // What a guest read stays good after signing in.
+      if (token) sameSession();
+      return data;
+    } catch (error) {
+      sameSession();
+      throw error;
     }
-    return read<T>(response);
   }
 
   const post = <T>(path: string, body: unknown, auth: Auth) => request<T>(path, { method: "POST", body, auth });
 
-  /** This phone's new access token after a change that ended the other sessions. */
-  async function keepSignedIn(data: { accessToken?: string; accessTokenExpiresAt?: string }) {
+  /**
+   * Runs a change that ended the other sessions, and stores this phone's new
+   * access token, unless the session changed meanwhile.
+   */
+  async function keepSignedIn<T extends { accessToken?: string; accessTokenExpiresAt?: string }>(change: () => Promise<T>): Promise<T> {
+    const started = session;
+    const data = await change();
     const current = await options.tokens.get();
-    if (!current || !data.accessToken || !data.accessTokenExpiresAt) return;
-    await options.tokens.set({ ...current, accessToken: data.accessToken, accessTokenExpiresAt: data.accessTokenExpiresAt });
+    if (session === started && current && data.accessToken && data.accessTokenExpiresAt) {
+      await options.tokens.set({ ...current, accessToken: data.accessToken, accessTokenExpiresAt: data.accessTokenExpiresAt });
+    }
+    return data;
   }
 
   /** A two-factor change (#350): keeps this phone signed in, and hands on the message and any new recovery codes. */
   async function twoFactorChange(path: string, method: "POST" | "DELETE", body: unknown) {
-    const data = await request<TwoFactorChangedResponse>(`/me/two-factor${path}`, { method, body, auth: "required" });
-    await keepSignedIn(data);
+    const data = await keepSignedIn(() =>
+      request<TwoFactorChangedResponse>(`/me/two-factor${path}`, { method, body, auth: "required" })
+    );
     return { message: data.message, recoveryCodes: data.recoveryCodes };
   }
 
-  const storeSignIn = (data: MobileSignedIn) =>
-    options.tokens.set({
+  function storeSignIn(data: MobileSignedIn) {
+    nextSession();
+    return options.tokens.set({
       accessToken: data.accessToken,
       accessTokenExpiresAt: data.accessTokenExpiresAt,
       refreshToken: data.refreshToken,
     });
+  }
 
   return {
     auth: {
@@ -429,21 +509,32 @@ export function createApiClient(options: ApiClientOptions) {
       },
       usernameAvailable: (username: string) =>
         request<UsernameAvailability>("/auth/username-available", { query: { username }, auth: "none" }),
-      /** Ends this device's session. Clears local tokens even if the server can't be reached. */
-      async logout() {
-        const tokens = await options.tokens.get();
-        try {
-          if (tokens) await post<void>("/auth/logout", { refreshToken: tokens.refreshToken }, "none");
-        } finally {
-          await options.tokens.clear();
-        }
+      /**
+       * Signs out on this device only, without the network (#372).
+       * `remember` gets the refresh token first, so the server session can be
+       * ended with `endSession` later, even after a restart.
+       */
+      async signOut(remember?: (refreshToken: string) => Promise<void>) {
+        // A failed read or save must not keep anyone signed in.
+        const tokens = await options.tokens.get().catch(() => null);
+        if (tokens) await remember?.(tokens.refreshToken).catch(() => {});
+        await dropSession();
+      },
+      /**
+       * Ends the server session behind a refresh token, without touching this
+       * device's tokens. True only for the API's own 204: a Wi-Fi login page
+       * can answer in its place.
+       */
+      async endSession(refreshToken: string): Promise<boolean> {
+        return (await send("/auth/logout", { method: "POST", body: { refreshToken } })).status === 204;
       },
       /** Ends every session of the account, web included. */
       async logoutEverywhere() {
+        const started = session;
         try {
           await request<void>("/auth/logout-all", { method: "POST", auth: "required" });
         } finally {
-          await options.tokens.clear();
+          if (session === started) await dropSession();
         }
       },
     },
@@ -457,7 +548,7 @@ export function createApiClient(options: ApiClientOptions) {
       /** Sets email and username. The server ends the session: clear tokens and ask to verify. */
       async completeOnboarding(input: { email: string; username: string }) {
         const data = await post<VerificationSentResponse>("/me/onboarding", input, "required");
-        await options.tokens.clear();
+        await dropSession();
         return data;
       },
       /** Sets your display name; an empty one clears it (#163). */
@@ -474,8 +565,9 @@ export function createApiClient(options: ApiClientOptions) {
          * stays signed in with the new access token stored here.
          */
         async changePassword(input: { currentPassword: string; password: string; confirm: string }) {
-          const data = await request<PasswordChangedResponse>("/me/password", { method: "PUT", body: input, auth: "required" });
-          await keepSignedIn(data);
+          const data = await keepSignedIn(() =>
+            request<PasswordChangedResponse>("/me/password", { method: "PUT", body: input, auth: "required" })
+          );
           return { message: data.message };
         },
         /** Adds a password to an account that signs in only with a linked provider; no session ends. */
@@ -511,7 +603,7 @@ export function createApiClient(options: ApiClientOptions) {
         /** Schedules the deletion. The server ends every session: clear the tokens afterwards. */
         async request(input: DeletionRequestInput) {
           const data = await post<DeletionScheduledResponse>("/me/deletion", input, "required");
-          await options.tokens.clear();
+          await dropSession();
           return data;
         },
         /** Cancels a pending deletion. */
@@ -710,7 +802,7 @@ export function createApiClient(options: ApiClientOptions) {
           request<MessageResponse>(`/communities/${encodeURIComponent(name)}/status`, { method: "PUT", body: { closed, reason }, auth: "required" }),
         transfer: (name: string, username: string) =>
           post<MessageResponse>(`/communities/${encodeURIComponent(name)}/transfer`, { username }, "required"),
-        /** Deletes the community; `confirmName` must be its name. Owner only. */
+        /** Deletes the community: hides it from everyone, erasing nothing (#399). `confirmName` must be its name. Owner only. */
         delete: (name: string, confirmName: string) =>
           request<MessageResponse>(`/communities/${encodeURIComponent(name)}`, { method: "DELETE", body: { confirmName }, auth: "required" }),
       },
@@ -817,8 +909,9 @@ export function createApiClient(options: ApiClientOptions) {
         request<ConversationResponse>(`/conversations/${encodeURIComponent(id)}`, { query: { cursor }, auth: "required" }),
       reply: (id: string, body: string) =>
         post<SendMessageResponse>(`/conversations/${encodeURIComponent(id)}/messages`, { body }, "required"),
-      /** Marks it read, with its notification. */
-      read: (id: string) => request<void>(`/conversations/${encodeURIComponent(id)}/read`, { method: "PUT", auth: "required" }),
+      /** Marks it read up to the message `upTo` (all of it without one), with its notification. */
+      read: (id: string, upTo?: string) =>
+        request<void>(`/conversations/${encodeURIComponent(id)}/read`, { method: "PUT", query: { upTo }, auth: "required" }),
     },
     /** Direct messages (#59, #341): one message. */
     messages: {

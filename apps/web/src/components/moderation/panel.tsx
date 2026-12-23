@@ -16,7 +16,7 @@ import { CommentsTab } from "./comments-tab";
 import { RestrictionsTab } from "./restrictions-tab";
 import { ModLogTab } from "./mod-log-tab";
 import { SettingsTab } from "./settings-tab";
-import { GovernanceTab } from "./governance-tab";
+import { GovernanceTab, type Moderator } from "./governance-tab";
 import type { ModerationContext } from "@/lib/moderation/permissions";
 
 // ─── Types mirrored from server page queries ──────────────────────────────────
@@ -73,16 +73,8 @@ type Rule = {
   displayOrder: number;
 };
 
-type Moderator = {
-  userId: string;
-  canManageSettings: boolean;
-  canManagePosts: boolean;
-  canRestrictUsers: boolean;
-  user: { id: string; username: string | null };
-};
-
 type PanelProps = {
-  community: { id: string; name: string; status: string; ownerId: string };
+  community: { id: string; name: string; status: string; ownerId: string; isDeleted: boolean };
   ctx: ModerationContext;
   reports: ModerationReport[];
   posts: Post[];
@@ -146,12 +138,18 @@ export function ModerationPanel({
     // TODO: pass the moderator-chosen colour once Community has a colour field.
     <CommunityTheme name={community.name} color={null} className="mx-auto w-full max-w-4xl px-4 py-5 sm:py-8">
       <PageHeader
-        back={{ href: `/communities/${community.name}`, label: `Back to c/${community.name}` }}
+        back={
+          // A deleted community's page is gone (#399); only global moderators get here.
+          community.isDeleted
+            ? { href: "/moderation", label: "Back to moderation" }
+            : { href: `/communities/${community.name}`, label: `Back to c/${community.name}` }
+        }
         leading={<CommunityAvatar name={community.name} size="lg" />}
         eyebrow={`c/${community.name}`}
         title="Mod tools"
         badges={
           <>
+            {community.isDeleted && <Chip tone="danger">Deleted</Chip>}
             {community.status === "CLOSED" && <Chip tone="danger">Closed</Chip>}
             {ctx.isGlobalModerator && <Chip tone="solid">Platform mod</Chip>}
             {ctx.isCommunityOwner && <Chip tone="warning">Owner</Chip>}
@@ -179,7 +177,15 @@ export function ModerationPanel({
       </nav>
 
       <div role="tabpanel">
-        {activeTab === "reports" && <ReportsTab communityId={community.id} communityName={community.name} reports={reports} />}
+        {activeTab === "reports" && (
+          <ReportsTab
+            communityId={community.id}
+            communityName={community.name}
+            reports={reports}
+            canManagePosts={ctx.canManagePosts}
+            canRestrictUsers={ctx.canRestrictUsers}
+          />
+        )}
         {activeTab === "posts" && (
           <PostsTab
             communityId={community.id}
@@ -188,6 +194,7 @@ export function ModerationPanel({
             flairs={flairs}
             canManagePosts={ctx.canManagePosts}
             isGlobalModerator={ctx.isGlobalModerator}
+            communityDeleted={community.isDeleted}
           />
         )}
         {activeTab === "comments" && (

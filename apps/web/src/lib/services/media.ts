@@ -147,7 +147,7 @@ export async function completeUpload(userId: string, mediaId: unknown): Promise<
   // Idempotent: a retried request just reports where the upload is.
   if (media.status !== MediaStatus.PENDING) return ok("Upload received.", toStatus(media));
 
-  return guard("completeUpload", "Upload could not be finished.", async () => {
+  return guard("completeUpload", "Upload could not be finished. Please try again.", async () => {
     const head = await headUpload(media.sourceKey);
     if (!head) {
       console.warn(`completeUpload: ${id} has no object at ${media.sourceKey}`);

@@ -6,6 +6,7 @@ import { ApiRequestError } from "@aresocial/shared/client";
 import ComposeScreen from "@/app/(app)/compose";
 import { ComposePrompt } from "@/components/composer/compose-prompt";
 import { useCreatePost } from "@/components/layout/nav-items";
+import { myCommunitiesKey } from "@/hooks/use-my-communities";
 import { api } from "@/lib/api";
 import { pickPhotos, uploader } from "@/lib/uploads";
 import { TestProviders, testQueryClient } from "./providers";
@@ -273,6 +274,95 @@ describe("composer flairs (#320)", () => {
     await screen.findByLabelText("Post title");
     await waitFor(() => expect(flairs).toHaveBeenCalled());
     expect(screen.queryByText("Flair")).toBeNull();
+  });
+});
+
+describe("a background refresh while writing (#374)", () => {
+  const STUDY = { id: "c-study", name: "study" };
+  let settle: { resolve: (list: (typeof STUDY)[]) => void; reject: (e: Error) => void };
+  const listStatus = () => client.getQueryState(myCommunitiesKey);
+
+  /** Opens the composer from a cached list, with its refresh still running. */
+  async function openFromCache() {
+    mockParams.community = "study";
+    client.setQueryData(myCommunitiesKey, [STUDY]);
+    communities.mockImplementation(() => new Promise((resolve, reject) => (settle = { resolve, reject })));
+    await renderComposer();
+    expect(communities).toHaveBeenCalledTimes(1);
+  }
+
+  it.each([
+    ["a timeout", new ApiRequestError("NETWORK", "AreSocial is taking too long to answer. Check your connection and try again.", 0)],
+    ["no connection", new ApiRequestError("NETWORK", "Can't reach AreSocial. Check your connection and try again.", 0)],
+    ["a server error", new ApiRequestError("INTERNAL", "Something went wrong.", 500)],
+  ])("keeps the whole draft after %s, and still posts it", async (_, failure) => {
+    flairs.mockResolvedValue({ flairs: [EXAM, EVENT], required: false });
+    let finish!: (v: { mediaId: string; url: string }) => void;
+    let signal: AbortSignal | undefined;
+    upload.mockImplementation((_file, _purpose, options) => {
+      signal = options?.signal;
+      options?.onState?.({ status: "uploading", progress: 0.4 });
+      return new Promise((resolve) => (finish = resolve));
+    });
+    pick.mockResolvedValue({ files: [{ uri: "file:///a.jpg", name: "a.jpg", type: "image/jpeg", size: 1000 }] });
+    await openFromCache();
+    await fireEvent.changeText(screen.getByLabelText("Post title"), "Exam tips");
+    await typeBody("<html>\n<p>Bring coffee</p>\n</html>");
+    await fireEvent.press(await screen.findByRole("radio", { name: "Exam" }));
+    await fireEvent.press(button("Photo"));
+    await act(async () => fireEvent.press(button("Choose from library")));
+    await fireEvent.press(button(/^Add a caption to/));
+    await fireEvent.changeText(screen.getByLabelText("Caption"), "My notes");
+    await fireEvent.press(button("Save caption"));
+
+    await act(async () => settle.reject(failure));
+    await waitFor(() => expect(listStatus()?.status).toBe("error"));
+    await act(() => new Promise((drawn) => setTimeout(drawn, 0)));
+
+    expect(screen.queryByText("Couldn't load your communities")).toBeNull();
+    expect(screen.getByLabelText("Post title")).toHaveProp("value", "Exam tips");
+    expect(screen.getByLabelText(/uploading, 40%/)).toBeOnTheScreen();
+    expect(signal?.aborted ?? false).toBe(false);
+    expect(guard()[0]).toBe(true); // closing still asks
+
+    await act(async () => finish({ mediaId: "m-1", url: "https://cdn/a.jpg" }));
+    await fireEvent.press(button("Post"));
+    await waitFor(() =>
+      expect(create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          communityId: "c-study",
+          title: "Exam tips",
+          bodyLength: 12,
+          flairId: "f1",
+          media: { kind: "photos", uploadIds: ["m-1"], captions: ["My notes"] },
+        })
+      )
+    );
+  });
+
+  it("keeps the draft when the new list is empty, and shows why the server refuses the post", async () => {
+    create.mockRejectedValue(new ApiRequestError("FORBIDDEN", "This community is closed.", 403));
+    await openFromCache();
+    await fireEvent.changeText(screen.getByLabelText("Post title"), "Exam tips");
+    await act(async () => settle.resolve([]));
+    await waitFor(() => expect(client.getQueryData(myCommunitiesKey)).toEqual([]));
+    await act(() => new Promise((drawn) => setTimeout(drawn, 0)));
+
+    expect(screen.queryByText("Join a community first")).toBeNull();
+    await fireEvent.press(button("Community: c/study. Change"));
+    expect(screen.getByText("There are no communities you can post in right now.")).toBeOnTheScreen();
+
+    await fireEvent.press(button("Post"));
+    expect(await screen.findByText("This community is closed.")).toBeOnTheScreen();
+    expect(screen.getByLabelText("Post title")).toHaveProp("value", "Exam tips");
+  });
+
+  it("shows the error with nothing loaded, and opens after trying again", async () => {
+    communities.mockRejectedValueOnce(new ApiRequestError("NETWORK", "Can't reach AreSocial. Check your connection and try again.", 0));
+    await renderComposer();
+    expect(await screen.findByText("Couldn't load your communities")).toBeOnTheScreen();
+    await fireEvent.press(button("Try again"));
+    expect(await screen.findByLabelText("Post title")).toBeOnTheScreen();
   });
 });
 

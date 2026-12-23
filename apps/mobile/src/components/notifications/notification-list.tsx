@@ -1,16 +1,21 @@
 import { useMemo, useState } from "react";
 import { Pressable, View } from "react-native";
-import { router } from "expo-router";
-import { AtSign, BadgeMinus, Bell, BellRing, CalendarDays, Check, CheckCheck, CloudOff, Flag, Mail, MessageCircle, ShieldAlert, ShieldX, UserPlus, type LucideIcon } from "lucide-react-native";
+import { router, type Href } from "expo-router";
+import { AtSign, BadgeMinus, Bell, BellRing, CalendarDays, Check, CheckCheck, CloudOff, Flag, Gavel, Mail, MessageCircle, Shield, ShieldAlert, ShieldX, Trash2, UserPlus, type LucideIcon } from "lucide-react-native";
 import type { AppNotification } from "@aresocial/shared/api";
+import { COMMUNITY_DELETION } from "@aresocial/shared/communities";
 import { handleLabel } from "@aresocial/shared/format";
 import { REPORT_CATEGORIES, type ReportCategoryKey } from "@aresocial/shared/reports/categories";
 import { markdownToDoc } from "@aresocial/shared/rich-text/markdown";
+import { moderationNoticeText, roleNoticeText } from "@aresocial/shared/moderation";
+import { known, UNKNOWN_NOTIFICATION, warnUnknown } from "@aresocial/shared/unknown";
 import { RichText } from "@/components/rich-text/rich-text";
 import { Avatar, Button, Chip, EmptyState, InlineAlert, RelativeTime, SegmentedControl, Skeleton, Text, useToast } from "@/components/ui";
 import { useAnswerInvite, useMarkAllRead, useMarkRead, useNotifications } from "@/hooks/use-notifications";
 import { cx } from "@/lib/cx";
+import { appPathForWebPath } from "@/lib/deep-links";
 import { errorMessage } from "@/lib/errors";
+import { openLink, siteUrl } from "@/lib/links";
 import { useTheme } from "@/theme/theme-provider";
 
 type Kind = AppNotification["type"];
@@ -27,7 +32,13 @@ const KINDS: Record<Kind, { icon: LucideIcon; label: string }> = {
   URGENT_REPORT: { icon: ShieldAlert, label: "Urgent report" },
   BADGE_REVOKED: { icon: BadgeMinus, label: "Badge" },
   MALWARE_BLOCKED: { icon: ShieldX, label: "Antivirus" },
+  COMMUNITY_DELETED: { icon: Trash2, label: "Community" },
+  MODERATION: { icon: Gavel, label: "Moderation" },
+  COMMUNITY_ROLE: { icon: Shield, label: "Your role" },
 };
+
+/** Null for a type newer than this app (#444). */
+const kindOf = (n: AppNotification) => known(KINDS, n.type, "notification type") ?? null;
 
 /** The sentence for a notification, in the web's words. */
 export function notificationText(n: AppNotification) {
@@ -62,6 +73,15 @@ export function notificationText(n: AppNotification) {
     case "MALWARE_BLOCKED":
       // #102: global moderators only; the upload was already rejected.
       return `The antivirus blocked an upload from ${actor}${n.note ? `: ${n.note}` : ""}`;
+    case "COMMUNITY_DELETED":
+      return `c/${n.communityName ?? "a community"} ${COMMUNITY_DELETION.notice}`;
+    case "MODERATION":
+      return moderationNoticeText(n) ?? (n.summary || UNKNOWN_NOTIFICATION.text);
+    case "COMMUNITY_ROLE":
+      return roleNoticeText(n) ?? (n.summary || UNKNOWN_NOTIFICATION.text);
+    default:
+      n.type satisfies never;
+      return n.summary || UNKNOWN_NOTIFICATION.text;
   }
 }
 
@@ -70,30 +90,38 @@ function reportCategoryLabel(category: string | null): string | null {
 }
 
 /**
- * Where tapping a notification goes: its post, or the community. Report
- * alerts open the community; its reports are handled on the website.
- * Message notifications open the conversation.
+ * The link for a notification from a server older than `href`: an app can go
+ * out before the server (docs/deployment.md). Don't add new types here; remove
+ * it once every server sends `href`.
  */
-function open(n: AppNotification) {
-  // Direct messages (#341): the conversation, or the inbox.
-  if (n.type === "DIRECT_MESSAGE") {
-    if (n.conversationId) router.push({ pathname: "/messages/[id]", params: { id: n.conversationId } });
-    else router.push("/messages");
-    return;
-  }
-  if (n.type === "MALWARE_BLOCKED") {
-    if (n.actorUsername) router.push({ pathname: "/u/[username]", params: { username: n.actorUsername } });
-    return;
-  }
-  if (n.postId) return router.push({ pathname: "/posts/[id]", params: { id: n.postId } });
+function linkWithoutHref(n: AppNotification): string | null {
   const community = n.inviteCommunityName ?? n.communityName;
-  if (community) router.push({ pathname: "/communities/[name]", params: { name: community } });
+  if (n.type === "DIRECT_MESSAGE") return n.conversationId ? `/messages/${n.conversationId}` : "/messages";
+  if (n.type === "MALWARE_BLOCKED") return n.actorUsername ? `/u/${n.actorUsername}` : null;
+  if (n.siteWide) return "/moderation";
+  if (n.type === "REPORTS" || n.type === "URGENT_REPORT") return community ? `/communities/${community}/moderation` : null;
+  if (n.postId) return `/posts/${n.postId}`;
+  return community && n.type !== "COMMUNITY_DELETED" ? `/communities/${community}` : null;
+}
+
+/**
+ * What tapping a notification opens (#425): a screen of the app, a page of the
+ * website when the app has no screen for it, or null when there is nothing to
+ * open. The server decides with `href`, the same link as on the web, so new
+ * types need no rule here. Only paths on our own site count.
+ */
+function targetOf(n: AppNotification): { screen: Href } | { page: string } | null {
+  const href = n.href === undefined ? linkWithoutHref(n) : n.href;
+  if (!href || !/^\/(?![/\\])/.test(href)) return null;
+  const [pathname, search] = href.split("#")[0].split("?");
+  const screen = appPathForWebPath(pathname, search);
+  return screen ? { screen: screen as Href } : { page: siteUrl(href) };
 }
 
 /**
  * The Notifications tab (#163), like the web's page: All / Unread, Mark all
  * read, and Accept or Decline on community invites. Tapping one marks it
- * read and opens its post or community.
+ * read and opens what it is about.
  */
 export function NotificationList() {
   const notifications = useNotifications();
@@ -113,7 +141,8 @@ export function NotificationList() {
       </View>
     );
   }
-  if (notifications.isError) {
+  // A failed refresh keeps the list that is already here (#374).
+  if (notifications.isError && !notifications.data?.items.length) {
     return (
       <EmptyState
         icon={CloudOff}
@@ -170,23 +199,28 @@ export function NotificationList() {
 function NotificationRow({ n, first }: { n: AppNotification; first: boolean }) {
   const { colors } = useTheme();
   const markRead = useMarkRead();
-  const kind = KINDS[n.type];
-  const Icon = kind.icon;
+  const kind = kindOf(n);
+  const Icon = kind?.icon ?? Bell;
   const excerpt = useMemo(() => (n.excerpt ? markdownToDoc(n.excerpt) : null), [n.excerpt]);
   const text = notificationText(n);
-  const canOpen = !!(n.postId || n.inviteCommunityName || n.communityName);
+  const target = targetOf(n);
+  // With nothing to open, a tap still marks it read.
+  const canPress = !!target || !n.isRead;
 
   const onPress = () => {
     if (!n.isRead) markRead.mutate(n.id);
-    open(n);
+    if (!target) return;
+    if ("screen" in target) router.push(target.screen);
+    else void openLink(target.page, colors);
   };
 
   return (
     <View className={cx(!first && "border-t border-line", !n.isRead && "bg-tint-soft")}>
       <Pressable
-        accessibilityRole={canOpen ? "button" : undefined}
+        accessibilityRole={canPress ? "button" : undefined}
         accessibilityLabel={`${n.isRead ? "" : "Unread. "}${text}`}
-        disabled={!canOpen}
+        accessibilityHint={canPress && !target ? "Marks it as read" : undefined}
+        disabled={!canPress}
         onPress={onPress}
         className="flex-row gap-3 px-3 py-3 active:bg-surface-2"
       >
@@ -196,7 +230,7 @@ function NotificationRow({ n, first }: { n: AppNotification; first: boolean }) {
           {excerpt && <RichText doc={excerpt} preview />}
           <View className="flex-row items-center gap-1.5">
             <Icon size={13} color={colors["fg-subtle"]} />
-            <Text className="font-body text-xs text-fg-subtle">{kind.label} ·</Text>
+            <Text className="font-body text-xs text-fg-subtle">{kind?.label ?? UNKNOWN_NOTIFICATION.label} ·</Text>
             <RelativeTime date={n.createdAt} suffix className="font-body text-xs text-fg-subtle" />
           </View>
         </View>
@@ -231,6 +265,12 @@ function InviteActions({ n }: { n: AppNotification }) {
         <Chip label="Declined" />
       </View>
     );
+  }
+
+  // A status newer than this app (#444): there may be nothing left to answer.
+  if (n.inviteStatus !== "PENDING") {
+    warnUnknown("invite status", n.inviteStatus);
+    return null;
   }
 
   const respond = (accept: boolean) =>

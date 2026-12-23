@@ -2,11 +2,12 @@ import { prisma } from "@/lib/prisma";
 import { signalUnread } from "@/lib/realtime/bus";
 import { NotificationType, PostStatus, Prisma } from "@/generated/prisma/client";
 import { CreateEventSchema } from "@aresocial/shared/validations/events";
-import { MAX_PINNED_POSTS, NO_USER, activePinWhere, visiblePostWhere } from "@/lib/queries/post-card";
+import { MAX_PINNED_POSTS, NO_USER, activePinWhere, participantCounts, visiblePostWhere } from "@/lib/queries/post-card";
 import { fromPlainText, toPlainText } from "@aresocial/shared/rich-text/plain-text";
 import { enqueueEventNotifications } from "@/lib/media/queue";
 import { banProblem, closedFail, isClosed, writeProblem } from "@/lib/services/community-access";
 import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
+import { liveCommunityWhere } from "@/lib/queries/community-visibility";
 
 /** Next events that haven't ended, soonest first, with the viewer's RSVP. */
 export async function getUpcomingEvents(communityId: string, viewerId: string | null) {
@@ -14,11 +15,11 @@ export async function getUpcomingEvents(communityId: string, viewerId: string | 
     where: { communityId, endTime: { gt: new Date() } },
     orderBy: { startTime: "asc" },
     include: {
-      _count: { select: { participants: true } },
       participants: { where: { userId: viewerId || NO_USER }, select: { userId: true } },
     },
     take: 5,
   });
+  const participants = await participantCounts(events.map((e) => e.id));
 
   return events.map((e) => ({
     id: e.id,
@@ -27,7 +28,7 @@ export async function getUpcomingEvents(communityId: string, viewerId: string | 
     startTime: e.startTime.toISOString(),
     endTime: e.endTime.toISOString(),
     postId: e.postId,
-    participantCount: e._count.participants,
+    participantCount: participants.get(e.id) ?? 0,
     isParticipating: e.participants.length > 0,
   }));
 }
@@ -35,8 +36,8 @@ export async function getUpcomingEvents(communityId: string, viewerId: string | 
 /**
  * The announcement post's body (#203): only the description, as a rich-text
  * document like any other post. The start and end times are not written into
- * it: clients show them from `post.event` in the viewer's own time zone, and
- * they stay right if the event changes.
+ * it: clients show them from `post.event` in Istanbul time (#360), and they
+ * stay right if the event changes.
  */
 function announcementBody(description: string | undefined) {
   const content = description?.trim() ? fromPlainText(description) : null;
@@ -118,47 +119,19 @@ export async function createEvent(
   });
 }
 
-/** RSVPs to an event, or cancels an existing RSVP. */
-export async function toggleRsvp(
-  userId: string,
-  eventId: string
-): Promise<ServiceResult<{ going: boolean; post: { id: string; title: string } | null }>> {
-  const event = await prisma.event.findUnique({
-    where: { id: eventId },
-    select: { endTime: true, communityId: true, community: { select: { status: true } }, post: { select: { id: true, title: true } } },
-  });
-  if (!event) return fail("NOT_FOUND", "Event not found.");
-  if (isClosed(event.community.status)) return closedFail();
-  if (new Date() > event.endTime) return fail("CONFLICT", "This event has already ended.");
-
-  const key = { eventId_userId: { eventId, userId } };
-  const existing = await prisma.eventParticipant.findUnique({ where: key });
-  // Cancelling still works while banned (#401).
-  const denied = existing ? null : await banProblem(userId, event.communityId);
-  if (denied) return denied;
-
-  return guard("toggleRsvp", "Something went wrong.", async () => {
-    if (existing) {
-      await prisma.eventParticipant.delete({ where: key });
-    } else {
-      await prisma.eventParticipant.create({ data: { eventId, userId } });
-    }
-    return ok(existing ? "RSVP removed." : "You're going!", { going: !existing, post: event.post });
-  });
-}
-
 /**
- * Sets whether the user is going, for the API (#163). Unlike `toggleRsvp`
- * a retry can't undo it. Ended events can't change either way.
+ * Sets whether the user is going, for the web and the API (#163, #370).
+ * Sending the same value twice changes nothing. Ended events can't change
+ * either way. `post` is the announcement, whose page the web refreshes.
  */
 export async function setRsvp(
   userId: string,
   eventId: string,
   going: boolean
-): Promise<ServiceResult<{ going: boolean; participantCount: number }>> {
+): Promise<ServiceResult<{ going: boolean; participantCount: number; post: { id: string; title: string } | null }>> {
   const event = await prisma.event.findUnique({
-    where: { id: eventId },
-    select: { endTime: true, communityId: true, community: { select: { status: true } } },
+    where: { id: eventId, community: liveCommunityWhere },
+    select: { endTime: true, communityId: true, community: { select: { status: true } }, post: { select: { id: true, title: true } } },
   });
   if (!event) return fail("NOT_FOUND", "This event doesn't exist.");
   if (isClosed(event.community.status)) return closedFail();
@@ -175,7 +148,7 @@ export async function setRsvp(
       await prisma.eventParticipant.deleteMany({ where: { eventId, userId } });
     }
     const participantCount = await prisma.eventParticipant.count({ where: { eventId } });
-    return ok(going ? "You're going!" : "RSVP removed.", { going, participantCount });
+    return ok(going ? "You're going!" : "RSVP removed.", { going, participantCount, post: event.post });
   });
 }
 
@@ -208,7 +181,7 @@ export async function notifyEventMembers(
   { batchSize = EVENT_NOTIFY_BATCH }: { batchSize?: number } = {}
 ): Promise<{ notified: number }> {
   const event = await prisma.event.findUnique({
-    where: { id: eventId },
+    where: { id: eventId, community: liveCommunityWhere },
     select: { communityId: true, creatorId: true, postId: true },
   });
   if (!event?.postId) return { notified: 0 };

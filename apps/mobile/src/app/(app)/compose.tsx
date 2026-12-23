@@ -16,7 +16,9 @@ import {
   type UploadState,
 } from "@aresocial/shared/composer";
 import type { FeedPostData } from "@aresocial/shared/posts";
+import { SIMPLIFIED_NOTICE } from "@aresocial/shared/rich-text/editor";
 import { fromPlainText } from "@aresocial/shared/rich-text/plain-text";
+import { hasUnknownRichText } from "@aresocial/shared/rich-text/unknown";
 import { POST_LIMITS } from "@aresocial/shared/validations/post";
 import { flairProblem } from "@aresocial/shared/validations/flair";
 import {
@@ -66,6 +68,10 @@ export default function ComposeScreen() {
 function NewPost({ community }: { community?: string }) {
   const { status } = useSession();
   const communities = useJoinedCommunities();
+  // An open composer holds the draft, so no later refresh of the list may close it (#374).
+  const [opened, setOpened] = useState(false);
+  const joined = communities.data ?? [];
+  if (joined.length > 0 && !opened) setOpened(true);
 
   // Guests can't post: the sign-in screen instead.
   useEffect(() => {
@@ -73,8 +79,8 @@ function NewPost({ community }: { community?: string }) {
   }, [status]);
   if (status !== "signed-in") return null;
 
-  if (communities.isPending) return <ComposerSkeleton />;
-  if (communities.isError || !communities.data?.length) {
+  if (!opened && communities.isPending) return <ComposerSkeleton />;
+  if (!opened) {
     return (
       <SafeAreaView edges={["top", "bottom"]} className="flex-1 bg-canvas">
         <CloseBar onClose={() => router.back()} />
@@ -95,8 +101,8 @@ function NewPost({ community }: { community?: string }) {
     );
   }
 
-  const preselected = communities.data.find((c) => c.name === community) ?? null;
-  return <Composer communities={communities.data} preselected={preselected} />;
+  const preselected = joined.find((c) => c.name === community) ?? null;
+  return <Composer communities={joined} preselected={preselected} />;
 }
 
 /** Editing your own post, like the web's inline editor: its title, flair, body and media. */
@@ -127,6 +133,17 @@ function EditPost({ id }: { id: string }) {
           ) : (
             <EmptyState icon={FileX} title="You can only edit your own posts" />
           )}
+        </View>
+      </SafeAreaView>
+    );
+  }
+  // Saving from here would drop what this app doesn't know (#444).
+  if (hasUnknownRichText(post.data.content)) {
+    return (
+      <SafeAreaView edges={["top", "bottom"]} className="flex-1 bg-canvas">
+        <CloseBar title="Edit post" onClose={() => router.back()} />
+        <View className="flex-1 justify-center p-6">
+          <EmptyState icon={Globe} title="Edit this post on the website" description="It has something this version of the app can't edit yet." />
         </View>
       </SafeAreaView>
     );
@@ -411,6 +428,7 @@ function Composer({
           <RichTextEditor editor={editor} />
         </View>
         {editor.read.error && <InlineAlert tone="danger">{editor.read.error}</InlineAlert>}
+        {editor.read.simplified && <InlineAlert>{SIMPLIFIED_NOTICE}</InlineAlert>}
         {uploadNotices.map(({ kind, text }) => (
           <InlineAlert key={kind}>{text}</InlineAlert>
         ))}

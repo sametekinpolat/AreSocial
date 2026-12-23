@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { prisma } from "@/lib/prisma";
+import { getModerationPanel } from "@/lib/services/moderation";
 import { DELETE as deleteRoute } from "@/app/api/v1/communities/[name]/route";
 import { GET as settingsRoute } from "@/app/api/v1/communities/[name]/settings/route";
 import { POST as addRuleRoute } from "@/app/api/v1/communities/[name]/rules/route";
@@ -57,8 +58,25 @@ describe("GET /api/v1/communities/{name}/settings", () => {
     expect(data.permissions).toEqual({ isGlobalModerator: false, isCommunityOwner: true, canManageSettings: true, canGovernCommunity: true });
     expect(data.rules).toEqual([expect.objectContaining({ title: "Be kind", description: null, displayOrder: 0 })]);
     expect(data.moderators).toEqual([
-      { userId: owner.id, username: owner.username, image: null, isOwner: true, canManagePosts: true, canRestrictUsers: true, canManageSettings: true },
+      { userId: owner.id, username: owner.username, image: null, isOwner: true, isLeaving: false, canManagePosts: true, canRestrictUsers: true, canManageSettings: true },
     ]);
+  });
+
+  it("marks a moderator whose account is being deleted, without the date (#409)", async () => {
+    const { community, owner, ownerToken } = await setup();
+    const leaving = await makeAppUser();
+    await makeModerator(leaving, community);
+    await prisma.user.update({ where: { id: leaving.id }, data: { deletionScheduledAt: new Date(Date.now() + 86_400_000) } });
+
+    const data = await json<CommunitySettingsResponse>(await settings(community.name, ownerToken), 200);
+    expect(data.moderators.map((m) => [m.userId, m.isLeaving])).toEqual([[owner.id, false], [leaving.id, true]]);
+    expect(JSON.stringify(data)).not.toContain("deletionScheduledAt");
+
+    // The web's panel shows the same.
+    const { moderators } = await getModerationPanel(community.id, owner.id);
+    expect(moderators.find((m) => m.userId === leaving.id)).toMatchObject({ isLeaving: true });
+    expect(moderators.find((m) => m.userId === owner.id)).toMatchObject({ isLeaving: false });
+    expect(JSON.stringify(moderators)).not.toContain("deletionScheduledAt");
   });
 
   it("hides the team from moderators who can't manage it, and refuses members", async () => {
@@ -169,6 +187,6 @@ describe("community status, transfer and deletion", () => {
     expect(await errorCode(await remove(community.name, "wrong", ownerToken), 400)).toBe("INVALID");
     expect(await errorCode(await remove(community.name, community.name, await tokenFor(member)), 403)).toBe("FORBIDDEN");
     await json<MessageResponse>(await remove(community.name, community.name, ownerToken), 200);
-    expect(await prisma.community.count({ where: { id: community.id } })).toBe(0);
+    expect(await prisma.community.count({ where: { deletedAt: null, id: community.id } })).toBe(0);
   });
 });

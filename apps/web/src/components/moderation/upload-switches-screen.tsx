@@ -12,6 +12,7 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
 import { setUploadSwitchAction } from "@/actions/upload-switches";
+import { callAction } from "@/lib/call-action";
 import type { UploadSwitchDetail } from "@/lib/services/upload-switches";
 import {
   UPLOAD_KIND_LABEL,
@@ -70,7 +71,7 @@ function SwitchCard({ detail }: { detail: UploadSwitchDetail }) {
 
   function save() {
     startTransition(async () => {
-      const result = await setUploadSwitchAction({ kind: detail.kind, state, message });
+      const result = await callAction(() => setUploadSwitchAction({ kind: detail.kind, state, message }));
       if (result.ok) toast.success(result.message);
       else toast.error(result.error);
     });

@@ -12,7 +12,7 @@ jest.mock("expo-device", () => ({ deviceName: "Test phone", modelName: null }));
 jest.mock("@/lib/api", () => {
   const listeners = new Set<(mockMessage: string) => void>();
   return {
-    api: { me: { get: jest.fn() }, auth: { login: jest.fn(), logout: jest.fn(), loginTwoFactor: jest.fn(), emailLoginCode: jest.fn() } },
+    api: { me: { get: jest.fn() }, auth: { login: jest.fn(), signOut: jest.fn(), endSession: jest.fn(async () => true), loginTwoFactor: jest.fn(), emailLoginCode: jest.fn() } },
     onSignedOut: (listener: (mockMessage: string) => void) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -55,7 +55,8 @@ const status = () => screen.getByTestId("status");
 describe("SessionProvider", () => {
   beforeEach(async () => {
     jest.mocked(api.me.get).mockReset();
-    jest.mocked(api.auth.logout).mockReset();
+    jest.mocked(api.auth.signOut).mockReset();
+    jest.mocked(api.auth.signOut).mockImplementation(() => secureTokens.clear());
     await secureTokens.clear();
     (jest.requireMock("expo-secure-store") as { __store: Map<string, string> }).__store.delete("aresocial.theme");
   });
@@ -114,10 +115,10 @@ describe("SessionProvider", () => {
     );
   });
 
-  it("signs out locally even when the logout call fails offline", async () => {
+  it("shows the signed-out app even when the phone can't delete the tokens", async () => {
     await secureTokens.set(tokens);
     jest.mocked(api.me.get).mockResolvedValue(me as never);
-    jest.mocked(api.auth.logout).mockRejectedValue(new ApiRequestError("NETWORK", "offline", 0));
+    jest.mocked(api.auth.signOut).mockRejectedValue(new Error("keychain locked"));
     await mount();
     await waitFor(() => expect(status()).toHaveTextContent("signed-in|"));
     await act(async () => session.signOut());

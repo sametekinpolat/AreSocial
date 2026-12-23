@@ -191,6 +191,7 @@ export function NotificationsPreview() {
   const n = (id: string, type: SerializedNotification["type"], hours: number, extra: Partial<SerializedNotification> = {}): SerializedNotification => ({
     id,
     type,
+    summary: "",
     isRead: false,
     createdAt: ago(hours),
     actorHandle: null,
@@ -207,6 +208,8 @@ export function NotificationsPreview() {
     siteWide: false,
     badgeName: null,
     note: null,
+    moderation: null,
+    role: null,
     conversationId: null,
     href: null,
     ...extra,
@@ -227,6 +230,18 @@ export function NotificationsPreview() {
         n("n8", "URGENT_REPORT", 0.2, { communityName: "runners", reportCategory: "VIOLENCE", href: "/styleguide" }),
         n("n9", "REPORTS", 3, { communityName: "runners", reportCount: 3, href: "/styleguide" }),
         n("n10", "BADGE_REVOKED", 24 * 3, { badgeName: "Lecturer", note: "You no longer teach at the university.", isRead: true }),
+        n("n11", "COMMUNITY_DELETED", 24 * 4, { communityName: "night_owls", isRead: true }),
+        n("n13", "MODERATION", 6, {
+          communityName: "runners",
+          postTitle: "Cheap race numbers, message me",
+          note: "Breaks rule 2: no selling.",
+          moderation: { removed: "post", restriction: { type: "MUTE", until: new Date(base + 7 * 86_400_000).toISOString() }, lifted: null, byTeam: false },
+          href: "/styleguide",
+        }),
+        n("n14", "MODERATION", 24 * 5, { communityName: "night_owls", moderation: { removed: null, restriction: null, lifted: "BAN", byTeam: true }, isRead: true, href: "/styleguide" }),
+        n("n15", "COMMUNITY_ROLE", 8, { communityName: "boardgames", role: { change: "OWNER_LEFT" }, href: "/styleguide" }),
+        // A type this build doesn't know (#444).
+        n("n12", "JOIN_REQUEST" as SerializedNotification["type"], 1, { summary: "Someone asked to join your community." }),
       ]}
     />
   );

@@ -46,7 +46,8 @@ export const ChangePasswordSchema = z
 
 /**
  * Notification types a phone can turn off for push (#273). MENTION isn't
- * sent yet (#62), so it isn't offered.
+ * sent yet (#62), so it isn't offered. MODERATION is left out on purpose:
+ * decisions about you can't be muted (#537).
  */
 export const PUSH_NOTIFICATION_TYPES = [
   "REPLY",
@@ -57,6 +58,8 @@ export const PUSH_NOTIFICATION_TYPES = [
   "URGENT_REPORT",
   "BADGE_REVOKED",
   "MALWARE_BLOCKED",
+  "COMMUNITY_DELETED",
+  "COMMUNITY_ROLE",
 ] as const;
 export type PushNotificationType = (typeof PUSH_NOTIFICATION_TYPES)[number];
 

@@ -48,6 +48,7 @@ export function CommunityPicker({
       </Pressable>
       <Sheet open={open} onClose={() => setOpen(false)} title="Post to">
         <ScrollView className="max-h-96" keyboardShouldPersistTaps="handled">
+          {communities.length === 0 && <Text variant="muted">There are no communities you can post in right now.</Text>}
           {communities.map((c) => {
             const current = selected?.id === c.id;
             return (

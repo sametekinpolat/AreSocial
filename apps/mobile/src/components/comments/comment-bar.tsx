@@ -7,7 +7,7 @@ import { handleLabel } from "@aresocial/shared/format";
 import { commentDoc, toCommentDoc } from "@aresocial/shared/rich-text/comment";
 import { toPlainText } from "@aresocial/shared/rich-text/plain-text";
 import type { RichTextDoc } from "@aresocial/shared/rich-text/schema";
-import type { EditorRead } from "@aresocial/shared/rich-text/editor";
+import { SIMPLIFIED_NOTICE, type EditorRead } from "@aresocial/shared/rich-text/editor";
 import { COMMENT_LIMITS } from "@aresocial/shared/validations/post";
 import { EditorToolbar } from "@/components/editor/editor-toolbar";
 import { RichTextEditor } from "@/components/editor/rich-text-editor";
@@ -93,7 +93,7 @@ export function CommentBar({
     if (read.length > max) return setError(`Comments can be at most ${max} characters.`);
     setError(null);
     const done = (comment: CommentData) => {
-      editor.input()?.blur();
+      editor.blur();
       editor.reset(null);
       onSent(comment);
     };
@@ -102,7 +102,7 @@ export function CommentBar({
     else add.mutate({ content: read.content, parentCommentId: mode.kind === "reply" ? mode.parent.id : undefined }, { onSuccess: done, onError: failed });
   };
   const cancel = () => {
-    editor.input()?.blur();
+    editor.blur();
     editor.reset(null);
     setError(null);
     onCancel();
@@ -125,6 +125,7 @@ export function CommentBar({
         </View>
       )}
       {error && <InlineAlert tone="danger">{error}</InlineAlert>}
+      {editor.read.simplified && <InlineAlert>{SIMPLIFIED_NOTICE}</InlineAlert>}
       <View className="flex-row items-end gap-2">
         <View className={over ? "flex-1 rounded-control border border-danger bg-surface-2 px-3.5 py-2.5" : "flex-1 rounded-control border border-transparent bg-surface-2 px-3.5 py-2.5"}>
           <RichTextEditor

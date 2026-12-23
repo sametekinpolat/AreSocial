@@ -29,7 +29,7 @@ export async function universityAddressHeld(email: string, exceptUserId?: string
   const [user, deleted] = await Promise.all([
     prisma.user.findFirst({
       where: {
-        universityEmail: { equals: email, mode: "insensitive" },
+        universityEmail: email,
         ...(exceptUserId ? { NOT: { id: exceptUserId } } : {}),
         // An unverified sign-up's address is handed to the next sign-up (#213).
         OR: [{ emailVerified: { not: null } }, { universityEmailVerifiedAt: { not: null } }, { deletedAt: { not: null } }],
@@ -37,7 +37,7 @@ export async function universityAddressHeld(email: string, exceptUserId?: string
       select: { id: true },
     }),
     prisma.deletedAccount.findFirst({
-      where: { universityEmail: { equals: email, mode: "insensitive" }, reservesUsername: true },
+      where: { universityEmail: email, reservesUsername: true },
       select: { id: true },
     }),
   ]);

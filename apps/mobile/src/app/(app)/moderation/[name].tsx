@@ -35,6 +35,7 @@ import type {
   ModerationRestriction,
 } from "@aresocial/shared/api";
 import { describeDetail, REPORT_CATEGORIES, type ReportCategoryKey } from "@aresocial/shared/reports/categories";
+import { resolveBlockedReason } from "@aresocial/shared/reports/permissions";
 import { displayName, formatShortDate } from "@aresocial/shared/format";
 import { FlairPicker } from "@/components/flairs/flair-picker";
 import { RemovalSheet, ResolveSheet, RestrictSheet } from "@/components/moderation/mod-sheets";
@@ -203,32 +204,45 @@ function ReportsTab({ data }: { data: ModerationPanelResponse }) {
           description={status === "PENDING" ? "New reports from members will show up here." : undefined}
         />
       ) : (
-        shown.map((report) => (
-          <Card key={report.id} className="gap-2 p-4">
-            <ReportSummary report={report} />
-            {report.status !== "PENDING" ? (
-              <Chip tone={report.status === "RESOLVED" ? "success" : "neutral"} label={STATUS_LABEL[report.status]} className="self-start" />
-            ) : report.aboutYou ? (
-              <Chip tone="warning" label="About you · handled by others" className="self-start" />
-            ) : (
-              <View className="flex-row gap-2">
-                <Button size="sm" icon={Check} className="flex-1" disabled={decide.isPending} onPress={() => setResolving(report)}>
-                  Resolve
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  icon={X}
-                  className="flex-1"
-                  disabled={decide.isPending}
-                  onPress={() => decide.mutate({ id: report.id, decision: "dismiss" })}
-                >
-                  Dismiss
-                </Button>
-              </View>
-            )}
-          </Card>
-        ))
+        shown.map((report) => {
+          // Resolving removes the post or comment, so it needs "manage posts" (#407).
+          const blocked = resolveBlockedReason(report.comment ? "comment" : report.post ? "post" : null, data.permissions.canManagePosts);
+          return (
+            <Card key={report.id} className="gap-2 p-4">
+              <ReportSummary report={report} />
+              {report.status !== "PENDING" ? (
+                <Chip tone={report.status === "RESOLVED" ? "success" : "neutral"} label={STATUS_LABEL[report.status]} className="self-start" />
+              ) : report.aboutYou ? (
+                <Chip tone="warning" label="About you · handled by others" className="self-start" />
+              ) : (
+                <>
+                  <View className="flex-row gap-2">
+                    <Button
+                      size="sm"
+                      icon={Check}
+                      className="flex-1"
+                      disabled={decide.isPending || blocked !== null}
+                      onPress={() => setResolving(report)}
+                    >
+                      Resolve
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      icon={X}
+                      className="flex-1"
+                      disabled={decide.isPending}
+                      onPress={() => decide.mutate({ id: report.id, decision: "dismiss" })}
+                    >
+                      Dismiss
+                    </Button>
+                  </View>
+                  {blocked && <Text variant="small">{blocked}</Text>}
+                </>
+              )}
+            </Card>
+          );
+        })
       )}
       <ResolveSheet
         open={resolving !== null}
@@ -545,6 +559,7 @@ const ACTIONS: Record<string, { label: string; icon: LucideIcon }> = {
   CLOSE_COMMUNITY: { label: "closed the community", icon: ScrollText },
   REOPEN_COMMUNITY: { label: "reopened the community", icon: ScrollText },
   DELETE_COMMUNITY: { label: "deleted the community", icon: Trash2 },
+  RESTORE_COMMUNITY: { label: "restored the community", icon: Undo2 },
   TRANSFER_COMMUNITY_OWNERSHIP: { label: "transferred ownership to", icon: ScrollText },
   RESOLVE_REPORT: { label: "resolved a report", icon: Check },
   DISMISS_REPORT: { label: "dismissed a report", icon: X },

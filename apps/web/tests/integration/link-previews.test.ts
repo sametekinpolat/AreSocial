@@ -5,6 +5,7 @@ import sharp from "sharp";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { safeFetch, SafeFetchError } from "@/lib/media/safe-fetch";
+import { LINK_HTML_MAX_BYTES } from "@/lib/media/link-metadata";
 import { fetchLinkPreview } from "@/lib/media/link-preview-fetcher";
 import { ensureLinkPreview, pruneUnusedLinkPreviews, toLinkPreview } from "@/lib/media/link-preview-store";
 import { createPost, getPost } from "@/lib/services/posts";
@@ -195,6 +196,30 @@ describe("fetchLinkPreview", () => {
       status: "FAILED",
       failureReason: "The page has no preview.",
     });
+  });
+
+  it("finishes promptly on unusual pages, as ready or failed (#403)", async () => {
+    const filler = "<meta ".repeat(LINK_HTML_MAX_BYTES / 4);
+    routes.set("/titled", html(`<head><title>Titled</title>${filler}`));
+    routes.set("/untitled", html(`<head>${filler}`));
+    const titled = await row("/titled");
+    const untitled = await row("/untitled");
+
+    const start = process.cpuUsage();
+    expect(await fetchLinkPreview(titled.id, deps())).toBe("ready");
+    expect(await fetchLinkPreview(untitled.id, deps())).toBe("failed");
+    const { user, system } = process.cpuUsage(start);
+    expect((user + system) / 1000).toBeLessThan(5_000);
+
+    expect(await prisma.linkPreview.findUniqueOrThrow({ where: { id: titled.id } })).toMatchObject({ status: "READY", title: "Titled" });
+    expect((await prisma.linkPreview.findUniqueOrThrow({ where: { id: untitled.id } })).status).toBe("FAILED");
+  });
+
+  it("reads a page served as XHTML", async () => {
+    routes.set("/xhtml", html(`<head><script src="a.js"/><title>XHTML</title></head>`, { "content-type": "application/xhtml+xml" }));
+    const preview = await row("/xhtml");
+    expect(await fetchLinkPreview(preview.id, deps())).toBe("ready");
+    expect((await prisma.linkPreview.findUniqueOrThrow({ where: { id: preview.id } })).title).toBe("XHTML");
   });
 
   it("fails blocked links, and a failed refresh keeps the old preview", async () => {

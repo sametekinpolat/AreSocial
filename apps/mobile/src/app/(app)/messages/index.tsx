@@ -1,11 +1,14 @@
+import { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { FlatList, RefreshControl, View } from "react-native";
 import { Stack } from "expo-router";
 import { CloudOff, MessageCircle } from "lucide-react-native";
 import { SignInRequired } from "@/components/auth/sign-in-required";
 import { InboxRow } from "@/components/messages/message-parts";
 import { Button, EmptyState, Skeleton, Text } from "@/components/ui";
-import { useInbox } from "@/hooks/use-messages";
+import { catchUpInbox, useInbox } from "@/hooks/use-messages";
 import { errorMessage } from "@/lib/errors";
+import { useCatchUp } from "@/providers/realtime";
 import { useSession } from "@/providers/session";
 import { useTheme } from "@/theme/theme-provider";
 
@@ -14,6 +17,9 @@ export default function InboxScreen() {
   const { status, user } = useSession();
   const { colors } = useTheme();
   const inbox = useInbox();
+  const queryClient = useQueryClient();
+  const [pullRefreshing, setPullRefreshing] = useState(false);
+  useCatchUp(() => catchUpInbox(queryClient));
 
   if (status !== "signed-in") return <SignInRequired title="Log in to see your messages" />;
 
@@ -56,8 +62,11 @@ export default function InboxScreen() {
         }
         refreshControl={
           <RefreshControl
-            refreshing={inbox.isRefetching && !inbox.isFetchingNextPage}
-            onRefresh={() => void inbox.refetch()}
+            refreshing={pullRefreshing}
+            onRefresh={() => {
+              setPullRefreshing(true);
+              void inbox.refetch().finally(() => setPullRefreshing(false));
+            }}
             tintColor={colors["fg-subtle"]}
             colors={[colors.tint]}
             progressBackgroundColor={colors.surface}

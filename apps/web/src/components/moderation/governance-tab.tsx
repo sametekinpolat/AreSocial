@@ -1,5 +1,7 @@
 "use client";
 
+import { COMMUNITY_DELETION } from "@aresocial/shared/communities";
+import { ACCOUNT_BEING_DELETED_LABEL } from "@aresocial/shared/validations/account-deletion";
 import { toast } from "@/components/ui/toast";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
@@ -18,6 +20,7 @@ import { Chip } from "@/components/ui/chip";
 import { SwitchCard } from "@/components/ui/switch";
 import { Input } from "@/components/ui/input";
 import { HandleInput } from "@/components/ui/handle-input";
+import { callAction } from "@/lib/call-action";
 import { normalizeUsername } from "@/lib/username";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
@@ -29,9 +32,11 @@ import { UserAvatar } from "./mod-ui";
 
 type Perms = { canManageSettings: boolean; canManagePosts: boolean; canRestrictUsers: boolean };
 
-type Moderator = Perms & {
+export type Moderator = Perms & {
   userId: string;
   user: { id: string; username: string | null };
+  /** Their account is waiting for deletion (#409). */
+  isLeaving?: boolean;
 };
 
 type GovernanceTabProps = {
@@ -79,7 +84,7 @@ export function GovernanceTab({ community, moderators: initial, ctx }: Governanc
   function run(action: () => Promise<{ error?: string; success?: string }>, onSuccess: () => void, fallback: string) {
     setMessage(null);
     startTransition(async () => {
-      const result = await action();
+      const result = await callAction(action);
       if (result.error) {
         setMessage({ type: "error", text: result.error });
         return;
@@ -93,12 +98,12 @@ export function GovernanceTab({ community, moderators: initial, ctx }: Governanc
     e.preventDefault();
     setMessage(null);
     startTransition(async () => {
-      const result = await assignModeratorAction(assignUsername, community.id, assignPerms);
+      const result = await callAction(() => assignModeratorAction(assignUsername, community.id, assignPerms));
       if (result.error) {
         setMessage({ type: "error", text: result.error });
         return;
       }
-      const added = result.moderator;
+      const added = "moderator" in result ? result.moderator : undefined;
       if (added) {
         setModerators((prev) =>
           prev.some((m) => m.userId === added.userId)
@@ -155,7 +160,7 @@ export function GovernanceTab({ community, moderators: initial, ctx }: Governanc
     if (deleteConfirmText !== community.name) return;
     setMessage(null);
     startTransition(async () => {
-      const result = await deleteCommunityAction(community.id);
+      const result = await callAction(() => deleteCommunityAction(community.id));
       if (result.error) {
         setMessage({ type: "error", text: result.error });
         return;
@@ -188,6 +193,7 @@ export function GovernanceTab({ community, moderators: initial, ctx }: Governanc
                     <UserAvatar user={mod.user} />
                     <div className="min-w-0 flex-1">
                       <p className="truncate font-semibold">{displayName(mod.user, mod.userId)}</p>
+                      {mod.isLeaving && <Chip>{ACCOUNT_BEING_DELETED_LABEL}</Chip>}
                     </div>
                     {isOwner ? (
                       <Chip tone="warning">
@@ -308,7 +314,7 @@ export function GovernanceTab({ community, moderators: initial, ctx }: Governanc
         <SectionCard
           tone="danger"
           title="Danger zone"
-          description="These can't be undone."
+          description="Only the owner can do these."
           icon={<TriangleAlert />}
         >
           <form onSubmit={handleTransfer} className="space-y-2">
@@ -339,7 +345,11 @@ export function GovernanceTab({ community, moderators: initial, ctx }: Governanc
           <div className="mt-5 space-y-2 border-t border-danger/25 pt-5">
             <p className="text-sm font-semibold text-danger">Delete community</p>
             <p className="text-sm text-fg-muted">
-              Deletes c/{community.name} with all its posts, comments and events. Type{" "}
+              {COMMUNITY_DELETION.effect} {COMMUNITY_DELETION.undo}
+            </p>
+            <p className="text-sm text-fg-muted">{COMMUNITY_DELETION.alternative}</p>
+            <p className="text-sm text-fg-muted">
+              Type{" "}
               <span className="font-mono font-semibold text-fg">{community.name}</span> to confirm.
             </p>
             <div className="flex flex-col gap-2 sm:flex-row">
@@ -359,7 +369,7 @@ export function GovernanceTab({ community, moderators: initial, ctx }: Governanc
                 className="shrink-0"
               >
                 <Trash2 />
-                {isPending ? "Deleting…" : "Delete forever"}
+                {isPending ? "Deleting…" : "Delete community"}
               </Button>
             </div>
           </div>

@@ -1,6 +1,7 @@
 import { canUseGlobalModeratorTools } from "@/lib/moderation/global-moderator";
 import { randomUUID } from "node:crypto";
 import { prisma } from "@/lib/prisma";
+import { signalUnread } from "@/lib/realtime/bus";
 import { settleAlerts } from "@/lib/services/report-alerts";
 import {
   CommunityStatus,
@@ -9,6 +10,7 @@ import {
   MediaPurpose,
   MediaStatus,
   ModActionType,
+  NotificationType,
   PostStatus,
   Prisma,
   ReportStatus,
@@ -19,11 +21,15 @@ import { removalAccess, requestMediaRelocation, restrictMedia } from "@/lib/medi
 import { ensureLinkPreview } from "@/lib/media/link-preview-store";
 import { normalizeUsername } from "@/lib/username";
 import { activeRestrictionWhere } from "@/lib/services/restrictions";
+import { decidedByTeam, notifyModeration, notifyRole, parseReason } from "@/lib/services/moderation-notices";
+import { findReplacement, handOverCommunity, isLeaving, lockOwnership } from "@/lib/services/community-handover";
 import { endMembership, isBannedFrom, lockMembership } from "@/lib/services/community-access";
 import { fail, guard, invalid, ok, type ServiceFail, type ServiceResult } from "@/lib/services/result";
 import { ModeratorPermissionsSchema } from "@aresocial/shared/validations/api";
+import { resolveBlockedReason } from "@aresocial/shared/reports/permissions";
 import { ownReportError } from "@/lib/services/reports";
 import { MAX_PINNED_POSTS, activePinWhere, visiblePostWhere } from "@/lib/queries/post-card";
+import { liveCommunityWhere, realCommunity } from "@/lib/queries/community-visibility";
 
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -50,8 +56,13 @@ async function findPendingReport(reportId: string, communityId: string) {
   return report;
 }
 
-async function hasActiveRestriction(communityId: string, userId: string, type: RestrictionType) {
-  const existing = await prisma.communityRestriction.findFirst({
+async function hasActiveRestriction(
+  communityId: string,
+  userId: string,
+  type: RestrictionType,
+  db: Prisma.TransactionClient | typeof prisma = prisma
+) {
+  const existing = await db.communityRestriction.findFirst({
     where: { communityId, userId, type, ...activeRestrictionWhere() },
     select: { id: true },
   });
@@ -83,6 +94,8 @@ async function banTargetProblem(
 }
 
 const bannedTarget = (username: string | null) => fail("CONFLICT", `u/${username} is banned from this community.`);
+const leavingTarget = (username: string | null) =>
+  fail("CONFLICT", `u/${username}'s account is being deleted, so they can't take this role.`);
 
 // ─── Reads ────────────────────────────────────────────────────────────────────
 
@@ -133,7 +146,6 @@ export async function getModerationPanel(communityId: string, viewerId: string) 
         linkPreview: { select: { imageVariants: true } },
         flair: { select: { id: true, name: true, colorHex: true } },
         user: { select: { id: true, username: true } },
-        _count: { select: { media: { where: { status: MediaStatus.READY } } } },
       },
     }),
     prisma.comment.findMany({
@@ -189,7 +201,7 @@ export async function getModerationPanel(communityId: string, viewerId: string) 
         canManageSettings: true,
         canManagePosts: true,
         canRestrictUsers: true,
-        user: { select: { id: true, username: true } },
+        user: { select: { id: true, username: true, deletionScheduledAt: true } },
       },
     }),
     // Active flairs (#320): what a moderator can give a post.
@@ -200,32 +212,48 @@ export async function getModerationPanel(communityId: string, viewerId: string) 
     }),
   ]);
 
+  // Counted for the listed posts only (#387).
+  const media = await prisma.media.groupBy({
+    by: ["postId"],
+    where: { postId: { in: posts.map((p) => p.id) }, status: MediaStatus.READY },
+    _count: { _all: true },
+  });
+  const mediaCounts = new Map(media.map((m) => [m.postId, m._count._all]));
+
   return {
     reports: reports.map(({ reportedUserId, reporter, ...r }) => {
       const aboutYou = reportedUserId === viewerId;
       return { ...r, status: r.status as string, aboutYou, reporter: aboutYou ? null : reporter };
     }),
-    posts: posts.map(({ _count, linkPreview, ...p }) => ({
+    posts: posts.map(({ linkPreview, ...p }) => ({
       ...p,
       status: p.status as string,
-      mediaCount: _count.media,
+      mediaCount: mediaCounts.get(p.id) ?? 0,
       previewHasImage: !!linkPreview?.imageVariants,
     })),
     comments,
     restrictions: restrictions.map((r) => ({ ...r, type: r.type as string })),
     modLogs: modLogs.map((l) => ({ ...l, action: l.action as string })),
     rules,
-    moderators,
+    // Only that they're leaving (#409), not when.
+    moderators: moderators.map(({ user: { deletionScheduledAt, ...user }, ...m }) => ({ ...m, user, isLeaving: deletionScheduledAt !== null })),
     flairs,
   };
 }
 
-/** Header data for a community's moderation page; `null` if it doesn't exist. */
-export async function getModeratedCommunity(name: string) {
-  return prisma.community.findUnique({
+/**
+ * Header data for a community's moderation page; `null` if it doesn't exist.
+ * A deleted one (#399) exists for global moderators only.
+ */
+export async function getModeratedCommunity(name: string, viewerId: string) {
+  const community = await prisma.community.findUnique({
     where: { name },
-    select: { id: true, name: true, ownerId: true, status: true },
+    select: { id: true, name: true, ownerId: true, status: true, deletedAt: true },
   });
+  if (!community) return null;
+  const { deletedAt, ...data } = community;
+  if (deletedAt && !(await canUseGlobalModeratorTools(viewerId))) return null;
+  return { ...data, isDeleted: deletedAt !== null };
 }
 
 /**
@@ -242,7 +270,7 @@ export async function isGlobalModerator(userId: string): Promise<boolean> {
 /** Every community with its pending-report count, most reports first. Global mods only. */
 export async function getPlatformModerationOverview() {
   const communities = await prisma.community.findMany({
-    where: { isUserProfile: false },
+    where: realCommunity,
     orderBy: { createdAt: "desc" },
     take: PANEL_LIMIT,
     select: {
@@ -250,17 +278,24 @@ export async function getPlatformModerationOverview() {
       name: true,
       status: true,
       memberCount: true,
-      _count: { select: { reports: { where: { status: "PENDING" } } } },
     },
   });
-  communities.sort((a, b) => b._count.reports - a._count.reports);
-  return communities.map((c) => ({
-    id: c.id,
-    name: c.name,
-    status: c.status as string,
-    pendingReports: c._count.reports,
-    memberCount: c.memberCount,
-  }));
+  // Counted for the listed communities only (#387).
+  const reports = await prisma.report.groupBy({
+    by: ["communityId"],
+    where: { communityId: { in: communities.map((c) => c.id) }, status: ReportStatus.PENDING },
+    _count: { _all: true },
+  });
+  const pending = new Map(reports.map((r) => [r.communityId, r._count._all]));
+  return communities
+    .map((c) => ({
+      id: c.id,
+      name: c.name,
+      status: c.status as string,
+      pendingReports: pending.get(c.id) ?? 0,
+      memberCount: c.memberCount,
+    }))
+    .sort((a, b) => b.pendingReports - a.pendingReports);
 }
 
 // ─── Reports ─────────────────────────────────────────────────────────────────
@@ -303,17 +338,25 @@ export type ReportUserAction = "none" | "mute_1d" | "mute_2d" | "mute_7d" | "ban
 const MUTE_DAYS: Partial<Record<ReportUserAction, number>> = { mute_1d: 1, mute_2d: 2, mute_7d: 7 };
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+const alreadyRestricted = (isBan: boolean) =>
+  fail(
+    "CONFLICT",
+    isBan ? "This user is already banned from this community." : "This user already has an active mute in this community."
+  );
+
 /**
  * Resolves a report: removes the reported post or comment (if any) and
- * optionally mutes or bans the reported user. Other pending reports about
- * the removed post or comment are resolved with it.
+ * optionally mutes or bans the reported user, who gets one notice for all
+ * of it (#537); a ban needs a reason. Other pending reports about
+ * the removed post or comment are resolved with it. Removing needs "manage
+ * posts" (#407), restricting needs "restrict users".
  */
 export async function resolveReportWithAction(
   userId: string,
   reportId: string,
   communityId: string,
   userAction: ReportUserAction,
-  reason?: string
+  rawReason?: string
 ): Promise<ServiceResult<InCommunity>> {
   const ctx = await requirePermission(userId, communityId, "hasAnyAccess");
   if (isFail(ctx)) return ctx;
@@ -326,9 +369,8 @@ export async function resolveReportWithAction(
   if (isFail(report)) return report;
   // Checked before anything else about the report: nobody acts on reports about themself (#142).
   if (report.reportedUserId === userId) return ownReportError();
-  if (report.postId && !ctx.canManagePosts) {
-    return fail("FORBIDDEN", "You don't have permission to remove posts. Dismiss the report or ask another moderator.");
-  }
+  const blocked = resolveBlockedReason(report.commentId ? "comment" : report.postId ? "post" : null, ctx.canManagePosts);
+  if (blocked) return fail("FORBIDDEN", blocked);
 
   const isBan = userAction === "ban";
   const restrictionType = isBan ? RestrictionType.BAN : RestrictionType.MUTE;
@@ -338,23 +380,34 @@ export async function resolveReportWithAction(
     if (!targetUserId) return fail("INVALID", "No user associated with this report to restrict.");
     if (targetUserId === userId) return fail("INVALID", "You cannot restrict yourself.");
     if (await hasActiveRestriction(communityId, targetUserId, restrictionType)) {
-      return fail("CONFLICT", `User already has an active ${isBan ? "ban" : "mute"} in this community.`);
+      return alreadyRestricted(isBan);
     }
   }
+  const checked = parseReason(rawReason, isBan);
+  if (isFail(checked)) return checked;
+  const { reason } = checked;
 
   const durationDays = MUTE_DAYS[userAction] ?? null;
   const expiresAt = durationDays ? new Date(Date.now() + durationDays * DAY_MS) : null;
 
   return guard("resolveReportWithAction", "Something went wrong.", async () => {
     let hidden = 0;
+    let told: string[] = [];
     const refused = await prisma.$transaction(async (tx) => {
       // Before any write, so a refused ban leaves the report pending (#401).
-      if (isBan && targetUserId) {
+      if (restricting && targetUserId) {
         await lockMembership(tx, targetUserId, communityId);
-        const problem = await banTargetProblem(tx, targetUserId, communityId, ctx);
+        const problem = isBan ? await banTargetProblem(tx, targetUserId, communityId, ctx) : null;
         if (problem) return problem;
+        if (await hasActiveRestriction(communityId, targetUserId, restrictionType, tx)) return alreadyRestricted(isBan);
       }
-      await tx.report.update({ where: { id: reportId }, data: { status: ReportStatus.RESOLVED } });
+      // Only one of two moderators at once decides, so there is one notice (#537).
+      const { count: decided } = await tx.report.updateMany({
+        where: { id: reportId, status: ReportStatus.PENDING },
+        data: { status: ReportStatus.RESOLVED },
+      });
+      if (decided === 0) return fail("CONFLICT", "This report has already been reviewed.");
+      let removed: "post" | "comment" | null = null;
 
       if (report.postId) {
         // Already removed (by the author or another moderator): nothing more to hide.
@@ -363,13 +416,14 @@ export async function resolveReportWithAction(
           data: { status: PostStatus.REMOVED, isDeleted: true },
         });
         if (count > 0) {
+          removed = "post";
           hidden += await restrictMedia(tx, { postId: report.postId }, removalAccess(ctx));
           await writeModLog(tx, {
             communityId,
             moderatorId: userId,
             action: ModActionType.REMOVE_POST,
             targetPostId: report.postId,
-            details: { reason: reason ?? null, via: "report_resolve" },
+            details: { reason, via: "report_resolve" },
           });
         }
         await tx.report.updateMany({
@@ -383,18 +437,21 @@ export async function resolveReportWithAction(
           where: { commentId: report.commentId, status: ReportStatus.PENDING },
           data: { status: ReportStatus.RESOLVED },
         });
-        await tx.comment.update({
-          where: { id: report.commentId },
+        const { count } = await tx.comment.updateMany({
+          where: { id: report.commentId, isDeleted: false },
           data: { isDeleted: true, removedByMod: true },
         });
-        hidden += await restrictMedia(tx, { commentId: report.commentId }, removalAccess(ctx));
-        await writeModLog(tx, {
-          communityId,
-          moderatorId: userId,
-          action: ModActionType.REMOVE_COMMENT,
-          targetCommentId: report.commentId,
-          details: { reason: reason ?? null, via: "report_resolve" },
-        });
+        if (count > 0) {
+          removed = "comment";
+          hidden += await restrictMedia(tx, { commentId: report.commentId }, removalAccess(ctx));
+          await writeModLog(tx, {
+            communityId,
+            moderatorId: userId,
+            action: ModActionType.REMOVE_COMMENT,
+            targetCommentId: report.commentId,
+            details: { reason, via: "report_resolve" },
+          });
+        }
       }
 
       await writeModLog(tx, {
@@ -411,7 +468,7 @@ export async function resolveReportWithAction(
             userId: targetUserId,
             moderatorId: userId,
             type: restrictionType,
-            reason: reason ?? null,
+            reason,
             expiresAt: isBan ? null : expiresAt,
           },
           select: { id: true },
@@ -422,17 +479,31 @@ export async function resolveReportWithAction(
           action: isBan ? ModActionType.BAN_USER : ModActionType.MUTE_USER,
           targetUserId,
           details: {
-            reason: reason ?? null,
+            reason,
             restrictionId: restriction.id,
             expiresAt: expiresAt?.toISOString() ?? null,
             ...(isBan ? await endMembership(tx, targetUserId, communityId) : {}),
           },
         });
       }
+      if (removed || restricting) {
+        told = await notifyModeration(tx, {
+          userId: targetUserId,
+          moderatorId: userId,
+          communityId,
+          postId: removed === "post" ? report.postId : null,
+          commentId: removed === "comment" ? report.commentId : null,
+          reason,
+          removed,
+          restriction: restricting ? { type: restrictionType, until: expiresAt?.toISOString() ?? null } : null,
+          byTeam: decidedByTeam(ctx),
+        });
+      }
       return null;
     });
     if (refused) return refused;
 
+    await signalUnread(told);
     requestMediaRelocation(hidden);
     await settleAlerts(communityId);
     const message = !restricting
@@ -450,7 +521,7 @@ export async function removePost(
   userId: string,
   postId: string,
   communityId: string,
-  reason?: string
+  rawReason?: string
 ): Promise<ServiceResult<InCommunity>> {
   const ctx = await requirePermission(
     userId,
@@ -462,26 +533,45 @@ export async function removePost(
 
   const post = await prisma.post.findUnique({
     where: { id: postId },
-    select: { status: true, isDeleted: true, communityId: true },
+    select: { status: true, isDeleted: true, communityId: true, userId: true },
   });
   if (!post || post.isDeleted) return fail("NOT_FOUND", "Post not found.");
   if (post.communityId !== communityId) return fail("INVALID", "Post does not belong to this community.");
   if (post.status === PostStatus.REMOVED) return fail("CONFLICT", "Post has already been removed.");
+  const checked = parseReason(rawReason);
+  if (isFail(checked)) return checked;
+  const { reason } = checked;
 
   return guard("removePost", "Something went wrong.", async () => {
-    const hidden = await prisma.$transaction(async (tx) => {
-      await tx.post.update({ where: { id: postId }, data: { status: PostStatus.REMOVED, isDeleted: true } });
+    const done = await prisma.$transaction(async (tx) => {
+      // Checked again in the write: two moderators at once log and send one removal (#537).
+      const { count } = await tx.post.updateMany({
+        where: { id: postId, isDeleted: false },
+        data: { status: PostStatus.REMOVED, isDeleted: true },
+      });
+      if (count === 0) return null;
       const restricted = await restrictMedia(tx, { postId }, removalAccess(ctx));
       await writeModLog(tx, {
         communityId,
         moderatorId: userId,
         action: ModActionType.REMOVE_POST,
         targetPostId: postId,
-        details: { reason: reason ?? null },
+        details: { reason },
       });
-      return restricted;
+      const told = await notifyModeration(tx, {
+        userId: post.userId,
+        moderatorId: userId,
+        communityId,
+        postId,
+        reason,
+        removed: "post",
+        byTeam: decidedByTeam(ctx),
+      });
+      return { restricted, told };
     });
-    requestMediaRelocation(hidden);
+    if (!done) return fail("CONFLICT", "Post has already been removed.");
+    await signalUnread(done.told);
+    requestMediaRelocation(done.restricted);
     return ok("Post removed.", { communityName: ctx.communityName });
   });
 }
@@ -490,34 +580,52 @@ export async function removeComment(
   userId: string,
   commentId: string,
   communityId: string,
-  reason?: string
+  rawReason?: string
 ): Promise<ServiceResult<InCommunity>> {
   const ctx = await requirePermission(userId, communityId, "canManagePosts");
   if (isFail(ctx)) return ctx;
 
   const comment = await prisma.comment.findUnique({
     where: { id: commentId },
-    select: { isDeleted: true, post: { select: { communityId: true } } },
+    select: { isDeleted: true, userId: true, post: { select: { communityId: true } } },
   });
   if (!comment || comment.isDeleted) return fail("NOT_FOUND", "Comment not found.");
   if (comment.post.communityId !== communityId) {
     return fail("INVALID", "Comment does not belong to this community.");
   }
+  const checked = parseReason(rawReason);
+  if (isFail(checked)) return checked;
+  const { reason } = checked;
 
   return guard("removeComment", "Something went wrong.", async () => {
-    const hidden = await prisma.$transaction(async (tx) => {
-      await tx.comment.update({ where: { id: commentId }, data: { isDeleted: true, removedByMod: true } });
+    const done = await prisma.$transaction(async (tx) => {
+      const { count } = await tx.comment.updateMany({
+        where: { id: commentId, isDeleted: false },
+        data: { isDeleted: true, removedByMod: true },
+      });
+      if (count === 0) return null;
       const restricted = await restrictMedia(tx, { commentId }, removalAccess(ctx));
       await writeModLog(tx, {
         communityId,
         moderatorId: userId,
         action: ModActionType.REMOVE_COMMENT,
         targetCommentId: commentId,
-        details: { reason: reason ?? null },
+        details: { reason },
       });
-      return restricted;
+      const told = await notifyModeration(tx, {
+        userId: comment.userId,
+        moderatorId: userId,
+        communityId,
+        commentId,
+        reason,
+        removed: "comment",
+        byTeam: decidedByTeam(ctx),
+      });
+      return { restricted, told };
     });
-    requestMediaRelocation(hidden);
+    if (!done) return fail("NOT_FOUND", "Comment not found.");
+    await signalUnread(done.told);
+    requestMediaRelocation(done.restricted);
     return ok("Comment removed.", { communityName: ctx.communityName });
   });
 }
@@ -669,7 +777,7 @@ export async function removeLinkPreviewImage(userId: string, postId: string): Pr
 
 // ─── User restrictions ───────────────────────────────────────────────────────
 
-/** Mutes (optionally until `expiresAt`) or permanently bans a user by username. */
+/** Mutes (optionally until `expiresAt`) or permanently bans a user by username, and tells them (#537). A ban needs a reason. */
 export async function restrictUser(
   userId: string,
   input: {
@@ -681,7 +789,7 @@ export async function restrictUser(
     expiresAt?: string;
   }
 ): Promise<ServiceResult<InCommunity>> {
-  const { targetUsername, communityId, reason, expiresAt } = input;
+  const { targetUsername, communityId, expiresAt } = input;
   const isBan = input.type === "BAN";
   const type = isBan ? RestrictionType.BAN : RestrictionType.MUTE;
 
@@ -697,28 +805,27 @@ export async function restrictUser(
   if (!target) return fail("NOT_FOUND", "User not found.");
   if (target.id === userId) return fail("INVALID", "You cannot restrict yourself.");
   if (await hasActiveRestriction(communityId, target.id, type)) {
-    return fail(
-      "CONFLICT",
-      isBan
-        ? "This user is already banned from this community."
-        : "This user already has an active mute in this community."
-    );
+    return alreadyRestricted(isBan);
   }
+  const checked = parseReason(input.reason, isBan);
+  if (isFail(checked)) return checked;
+  const { reason } = checked;
 
   return guard(isBan ? "banUser" : "muteUser", "Something went wrong.", async () => {
+    let told: string[] = [];
     const refused = await prisma.$transaction(async (tx) => {
-      if (isBan) {
-        await lockMembership(tx, target.id, communityId);
-        const problem = await banTargetProblem(tx, target.id, communityId, ctx);
-        if (problem) return problem;
-      }
+      await lockMembership(tx, target.id, communityId);
+      const problem = isBan ? await banTargetProblem(tx, target.id, communityId, ctx) : null;
+      if (problem) return problem;
+      // Again inside the lock: two moderators at once restrict, and tell, once.
+      if (await hasActiveRestriction(communityId, target.id, type, tx)) return alreadyRestricted(isBan);
       const restriction = await tx.communityRestriction.create({
         data: {
           communityId,
           userId: target.id,
           moderatorId: userId,
           type,
-          reason: reason ?? null,
+          reason,
           ...(isBan ? {} : { expiresAt: expiresAt ? new Date(expiresAt) : null }),
         },
         select: { id: true },
@@ -729,16 +836,26 @@ export async function restrictUser(
         action: isBan ? ModActionType.BAN_USER : ModActionType.MUTE_USER,
         targetUserId: target.id,
         details: isBan
-          ? { reason: reason ?? null, restrictionId: restriction.id, ...(await endMembership(tx, target.id, communityId)) }
-          : { reason: reason ?? null, restrictionId: restriction.id, expiresAt: expiresAt ?? null },
+          ? { reason, restrictionId: restriction.id, ...(await endMembership(tx, target.id, communityId)) }
+          : { reason, restrictionId: restriction.id, expiresAt: expiresAt ?? null },
+      });
+      told = await notifyModeration(tx, {
+        userId: target.id,
+        moderatorId: userId,
+        communityId,
+        reason,
+        restriction: { type, until: !isBan && expiresAt ? new Date(expiresAt).toISOString() : null },
+        byTeam: decidedByTeam(ctx),
       });
       return null;
     });
     if (refused) return refused;
+    await signalUnread(told);
     return ok(isBan ? "User banned." : "User muted.", { communityName: ctx.communityName });
   });
 }
 
+/** Lifts a mute or ban, and tells the person if it was still in force (#537). */
 export async function revokeRestriction(
   userId: string,
   restrictionId: string,
@@ -749,7 +866,7 @@ export async function revokeRestriction(
 
   const restriction = await prisma.communityRestriction.findUnique({
     where: { id: restrictionId },
-    select: { communityId: true, userId: true, type: true },
+    select: { communityId: true, userId: true, type: true, expiresAt: true },
   });
   if (!restriction) return fail("NOT_FOUND", "Restriction not found.");
   if (restriction.communityId !== communityId) {
@@ -757,8 +874,9 @@ export async function revokeRestriction(
   }
 
   return guard("revokeRestriction", "Something went wrong.", async () => {
-    await prisma.$transaction(async (tx) => {
-      await tx.communityRestriction.delete({ where: { id: restrictionId } });
+    const told = await prisma.$transaction(async (tx) => {
+      const { count } = await tx.communityRestriction.deleteMany({ where: { id: restrictionId } });
+      if (count === 0) return null;
       await writeModLog(tx, {
         communityId,
         moderatorId: userId,
@@ -766,7 +884,19 @@ export async function revokeRestriction(
         targetUserId: restriction.userId,
         details: { restrictionId },
       });
+      // One that had already ended by itself: nothing changes for them.
+      if (restriction.expiresAt && restriction.expiresAt <= new Date()) return [];
+      return notifyModeration(tx, {
+        userId: restriction.userId,
+        moderatorId: userId,
+        communityId,
+        reason: null,
+        lifted: restriction.type,
+        byTeam: decidedByTeam(ctx),
+      });
     });
+    if (!told) return fail("NOT_FOUND", "Restriction not found.");
+    await signalUnread(told);
     return ok("Restriction revoked.", { communityName: ctx.communityName });
   });
 }
@@ -878,6 +1008,7 @@ export async function assignModerator(
   if (target.id === userId) return fail("INVALID", "You cannot reassign your own moderator record this way.");
 
   return guard("assignModerator", "Something went wrong.", async () => {
+    let told: string[] = [];
     const refused = await prisma.$transaction(async (tx) => {
       await lockMembership(tx, target.id, communityId);
       if (await isBannedFrom(target.id, communityId, tx)) return bannedTarget(target.username);
@@ -888,8 +1019,11 @@ export async function assignModerator(
       if (!member) {
         return fail("CONFLICT", `u/${target.username} needs to join the community before they can moderate it.`);
       }
+      if (await isLeaving(target.id, tx)) return leavingTarget(target.username);
+      const key = { userId_communityId: { userId: target.id, communityId } };
+      const already = await tx.communityModerator.findUnique({ where: key, select: { userId: true } });
       await tx.communityModerator.upsert({
-        where: { userId_communityId: { userId: target.id, communityId } },
+        where: key,
         update: permissions,
         create: { userId: target.id, communityId, ...permissions },
       });
@@ -900,9 +1034,12 @@ export async function assignModerator(
         targetUserId: target.id,
         details: { permissions },
       });
+      // Changed permissions alone aren't news (#537).
+      if (!already) told = await notifyRole(tx, { userId: target.id, communityId, change: "MODERATOR_ADDED" });
       return null;
     });
     if (refused) return refused;
+    await signalUnread(told);
     return ok(`u/${target.username} is now a moderator.`, {
       communityName: ctx.communityName,
       moderator: {
@@ -935,17 +1072,19 @@ export async function removeModerator(
   if (!modRecord) return fail("NOT_FOUND", "User is not a moderator of this community.");
 
   return guard("removeModerator", "Something went wrong.", async () => {
-    await prisma.$transaction(async (tx) => {
-      await tx.communityModerator.delete({
-        where: { userId_communityId: { userId: targetUserId, communityId } },
-      });
+    const told = await prisma.$transaction(async (tx) => {
+      const { count } = await tx.communityModerator.deleteMany({ where: { userId: targetUserId, communityId } });
+      if (count === 0) return null;
       await writeModLog(tx, {
         communityId,
         moderatorId: userId,
         action: ModActionType.REMOVE_MODERATOR,
         targetUserId,
       });
+      return targetUserId === userId ? [] : notifyRole(tx, { userId: targetUserId, communityId, change: "MODERATOR_REMOVED" });
     });
+    if (!told) return fail("NOT_FOUND", "User is not a moderator of this community.");
+    await signalUnread(told);
     return ok("Moderator removed.", { communityName: ctx.communityName });
   });
 }
@@ -982,7 +1121,11 @@ export async function updateModeratorPermissions(
 
 // ─── Governance: community lifecycle ─────────────────────────────────────────
 
-/** Closes (`open = false`) or reopens a community. Owners and global mods only. */
+/**
+ * Closes (`open = false`) or reopens a community. Owners and global mods only.
+ * When its owner's account is gone or being deleted, reopening gives it to a
+ * moderator or member, as restoring does; with nobody left it stays closed (#409).
+ */
 export async function setCommunityOpen(
   userId: string,
   communityId: string,
@@ -1008,7 +1151,14 @@ export async function setCommunityOpen(
   }
 
   return guard(open ? "reopenCommunity" : "closeCommunity", "Something went wrong.", async () => {
-    await prisma.$transaction(async (tx) => {
+    let told: string[] = [];
+    let takenOver = "";
+    const refused = await prisma.$transaction(async (tx) => {
+      if (open) await lockOwnership(tx);
+      const newOwner = open ? await findReplacement(tx, communityId) : null;
+      if (newOwner === "nobody") {
+        return fail("CONFLICT", "This community can't be reopened: its owner's account is gone and nobody else can take over.");
+      }
       await tx.community.update({ where: { id: communityId }, data: { status: target } });
       await writeModLog(tx, {
         communityId,
@@ -1016,8 +1166,16 @@ export async function setCommunityOpen(
         action: open ? ModActionType.REOPEN_COMMUNITY : ModActionType.CLOSE_COMMUNITY,
         ...(open ? {} : { details: { reason: reason ?? null } }),
       });
+      if (newOwner) {
+        const { id: newOwnerId, username } = newOwner.user;
+        told = await handOverCommunity(tx, { communityId, newOwnerId, moderatorId: userId, details: { reopened: true } });
+        if (username) takenOver = ` u/${username} is its new owner.`;
+      }
+      return null;
     });
-    return ok(open ? "Community reopened." : "Community closed.", { communityName: ctx.communityName });
+    if (refused) return refused;
+    await signalUnread(told);
+    return ok(open ? `Community reopened.${takenOver}` : "Community closed.", { communityName: ctx.communityName });
   });
 }
 
@@ -1028,7 +1186,7 @@ export async function transferOwnership(
   newOwnerUsername: string
 ): Promise<ServiceResult<InCommunity>> {
   const community = await prisma.community.findUnique({
-    where: { id: communityId },
+    where: { id: communityId, ...liveCommunityWhere },
     select: { ownerId: true, name: true },
   });
   if (!community) return fail("NOT_FOUND", "Community not found.");
@@ -1040,7 +1198,9 @@ export async function transferOwnership(
 
   const fullPermissions = { canManageSettings: true, canManagePosts: true, canRestrictUsers: true };
   return guard("transferOwnership", "Something went wrong.", async () => {
+    let told: string[] = [];
     const refused = await prisma.$transaction(async (tx) => {
+      await lockOwnership(tx);
       await lockMembership(tx, newOwner.id, communityId);
       if (await isBannedFrom(newOwner.id, communityId, tx)) return bannedTarget(newOwner.username);
       const isMember = await tx.communityMember.findUnique({
@@ -1050,7 +1210,13 @@ export async function transferOwnership(
       if (!isMember) {
         return fail("CONFLICT", `u/${newOwner.username} needs to be a member of c/${community.name} first.`);
       }
-      await tx.community.update({ where: { id: communityId }, data: { ownerId: newOwner.id } });
+      if (await isLeaving(newOwner.id, tx)) return leavingTarget(newOwner.username);
+      // Checked again in the write: of two transfers at once, only one makes, and tells, a new owner (#537).
+      const { count } = await tx.community.updateMany({
+        where: { id: communityId, ownerId: userId, ...liveCommunityWhere },
+        data: { ownerId: newOwner.id },
+      });
+      if (count === 0) return fail("CONFLICT", "The community changed meanwhile. Reload and try again.");
       await tx.communityModerator.upsert({
         where: { userId_communityId: { userId: newOwner.id, communityId } },
         update: fullPermissions,
@@ -1062,24 +1228,49 @@ export async function transferOwnership(
         action: ModActionType.TRANSFER_COMMUNITY_OWNERSHIP,
         targetUserId: newOwner.id,
       });
+      told = await notifyRole(tx, { userId: newOwner.id, communityId, change: "OWNER" });
       return null;
     });
     if (refused) return refused;
+    await signalUnread(told);
     return ok(`c/${community.name} now belongs to u/${newOwner.username}.`, { communityName: community.name });
   });
 }
 
-/** Deletes the community and (by cascade) everything in it. Owner only. */
+/**
+ * Deletes the community. Owner only. It's hidden, not erased (#399): its
+ * posts, reports and mod log stay for the global moderators, and it keeps
+ * its name. Its other moderators are told, with a push; members aren't. See lib/queries/community-visibility.ts.
+ */
 export async function deleteCommunity(userId: string, communityId: string): Promise<ServiceResult> {
   const community = await prisma.community.findUnique({
-    where: { id: communityId },
+    where: { id: communityId, ...realCommunity },
     select: { ownerId: true },
   });
   if (!community) return fail("NOT_FOUND", "Community not found.");
   if (community.ownerId !== userId) return fail("FORBIDDEN", "Only the owner can delete this community.");
 
   return guard("deleteCommunity", "Something went wrong.", async () => {
-    await prisma.community.delete({ where: { id: communityId } });
+    const told = await prisma.$transaction(async (tx) => {
+      // Checked again in the write: two deletes at once log one entry, and a new owner's community stays.
+      const { count } = await tx.community.updateMany({
+        where: { id: communityId, ownerId: userId, ...liveCommunityWhere },
+        data: { deletedAt: new Date(), deletedById: userId },
+      });
+      if (count === 0) return null;
+      await writeModLog(tx, { communityId, moderatorId: userId, action: ModActionType.DELETE_COMMUNITY });
+      const moderators = await tx.communityModerator.findMany({
+        where: { communityId, userId: { not: userId } },
+        select: { userId: true },
+      });
+      const ids = moderators.map((m) => m.userId);
+      await tx.notification.createMany({
+        data: ids.map((id) => ({ userId: id, type: NotificationType.COMMUNITY_DELETED, communityId })),
+      });
+      return ids;
+    });
+    if (!told) return fail("NOT_FOUND", "Community not found.");
+    await signalUnread(told);
     return ok("Community deleted.");
   });
 }

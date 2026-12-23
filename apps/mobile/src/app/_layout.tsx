@@ -6,7 +6,7 @@ import { StatusBar } from "expo-status-bar";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider } from "react-native-safe-area-context";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import {
   useFonts,
   Figtree_400Regular,
@@ -21,6 +21,7 @@ import {
 import { BricolageGrotesque_600SemiBold, BricolageGrotesque_700Bold } from "@expo-google-fonts/bricolage-grotesque";
 import { GeistMono_400Regular } from "@expo-google-fonts/geist-mono";
 import { ToastProvider } from "@/components/ui";
+import { createQueryClient } from "@/lib/query-client";
 import { screenAccess } from "@/lib/routing";
 import { RealtimeProvider } from "@/providers/realtime";
 import { SessionProvider, useSession } from "@/providers/session";
@@ -50,7 +51,7 @@ export default function RootLayout() {
     BricolageGrotesque_700Bold,
     GeistMono_400Regular,
   });
-  const [queryClient] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: 30_000 } } }));
+  const [queryClient] = useState(createQueryClient);
 
   if (!fontsLoaded) return null;
   return (

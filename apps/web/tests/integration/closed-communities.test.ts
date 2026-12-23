@@ -13,7 +13,7 @@ import {
   sendInvite,
   setMembership,
 } from "@/lib/services/communities";
-import { createEvent, setRsvp, toggleRsvp } from "@/lib/services/events";
+import { createEvent, setRsvp } from "@/lib/services/events";
 import { setPostSaved } from "@/lib/services/saved";
 import { COMMUNITY_CLOSED_MESSAGE } from "@/lib/services/community-access";
 import { expectOk, hoursFromNow, join, makeComment, makeCommunity, makePost, makeUser } from "./factories";
@@ -103,7 +103,6 @@ describe("closed communities are read-only (#196)", () => {
         endTime: hoursFromNow(50),
       })
     ).toMatchObject(closed);
-    expect(await toggleRsvp(member.id, eventId)).toMatchObject(closed);
     expect(await setRsvp(member.id, eventId, true)).toMatchObject(closed);
     expect(await prisma.eventParticipant.count()).toBe(0);
   });

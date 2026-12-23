@@ -1,11 +1,12 @@
 import { useState } from "react";
 import { ScrollView, View } from "react-native";
-import { Heart, Palette } from "lucide-react-native";
+import { ArrowRight, Heart, Palette } from "lucide-react-native";
 import { COMMUNITY_SWATCHES } from "@aresocial/shared/design";
 import {
   Avatar,
   Button,
   Card,
+  Checkbox,
   Chip,
   Field,
   InlineAlert,
@@ -62,6 +63,7 @@ function Kit() {
   const toast = useToast();
   const [sheet, setSheet] = useState(false);
   const [segment, setSegment] = useState<"new" | "top">("new");
+  const [checked, setChecked] = useState(false);
   return (
     <View className="gap-6">
       <View className="gap-1">
@@ -71,6 +73,8 @@ function Kit() {
         <Text>Body text in Figtree.</Text>
         <Text variant="muted">Muted text.</Text>
         <Text variant="link">A link</Text>
+        <Text className="text-3xl">Body at another size</Text>
+        <Text className="text-xs text-danger">Body in another size and colour</Text>
       </View>
       <View className="flex-row flex-wrap gap-2">
         {VARIANTS.map((v) => (
@@ -88,12 +92,25 @@ function Kit() {
           Disabled
         </Button>
       </View>
+      <View className="gap-2">
+        <Button size="lg" block>
+          Large
+        </Button>
+        <Button size="lg" block icon={ArrowRight}>
+          Large with icon
+        </Button>
+        <Button size="lg" block loading>
+          Large loading
+        </Button>
+      </View>
       <Field label="Field" hint="A hint under the input.">
         <Input placeholder="Placeholder" />
       </Field>
       <Field label="Invalid field" error="Something is wrong.">
         <Input invalid defaultValue="bad value" />
       </Field>
+      <Checkbox checked={checked} onChange={setChecked} label="Checkbox" hint="A hint under the label." />
+      <Checkbox checked={checked} onChange={setChecked} label="Invalid checkbox" error="Something is wrong." />
       {TONES.map((tone) => (
         <InlineAlert key={tone} tone={tone}>{`${tone} alert`}</InlineAlert>
       ))}
@@ -106,9 +123,11 @@ function Kit() {
         ))}
       </View>
       <View className="flex-row gap-3">
+        <Avatar name="u/lab" size="xs" />
         <Avatar name="u/maya" size="sm" />
         <Avatar name="u/explorer_one" />
         <Avatar name="u/cs_students" size="lg" />
+        <Avatar name="u/library" size="xl" />
       </View>
       <SegmentedControl
         label="Sort"
@@ -123,6 +142,11 @@ function Kit() {
         <Skeleton className="h-4 w-3/4" />
         <Skeleton className="h-4 w-1/2" />
       </SectionCard>
+      <Card className="gap-2 p-3">
+        <Text>A card with less padding, and placeholders with other corners.</Text>
+        <Skeleton className="h-16 rounded-card" />
+        <Skeleton className="size-10 rounded-chip" />
+      </Card>
       <View className="flex-row gap-2">
         <Button variant="outline" onPress={() => setSheet(true)}>
           Open sheet

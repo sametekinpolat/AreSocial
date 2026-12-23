@@ -14,7 +14,11 @@ import { staffBadgeOf, staffBadgeSelect } from "@/lib/queries/badges";
 /** Matches no user; keeps per-viewer relation filters valid for guests. */
 export const NO_USER = "00000000-0000-0000-0000-000000000000";
 
-/** Everything a PostCard needs, including the viewer's vote and RSVP. */
+/**
+ * What a PostCard needs from the post itself, including the viewer's vote and
+ * RSVP. The comment and participant numbers come from `cardCounts`: a
+ * `_count` here would count every comment on the site for each page (#387).
+ */
 export function postCardInclude(viewerId?: string | null) {
   const viewer = viewerId || NO_USER;
   return {
@@ -31,13 +35,11 @@ export function postCardInclude(viewerId?: string | null) {
     linkPreview: { select: { status: true, title: true, siteName: true, imageVariants: true } },
     votes: { where: { userId: viewer }, select: { voteValue: true } },
     saves: { where: { userId: viewer }, select: { userId: true } },
-    _count: { select: { comments: { where: visibleCommentWhere } } },
     event: {
       select: {
         id: true,
         startTime: true,
         endTime: true,
-        _count: { select: { participants: true } },
         participants: { where: { userId: viewer }, select: { userId: true } },
       },
     },
@@ -47,14 +49,14 @@ export function postCardInclude(viewerId?: string | null) {
 export type PostCardRow = Prisma.PostGetPayload<{ include: ReturnType<typeof postCardInclude> }>;
 
 /**
- * Visible posts only: published, not deleted, and not removed with an
- * account waiting for deletion (#144). Under `NOT`, so callers can still
- * spread this and add their own `user` filter.
+ * Visible posts only: published, not deleted, not removed with an account
+ * waiting for deletion (#144), and not in a deleted community (#399). Under `NOT`, so callers can still
+ * spread this and add their own `user` or `community` filter.
  */
 export const visiblePostWhere = {
   status: PostStatus.PUBLISHED,
   isDeleted: false,
-  NOT: { user: removesContentWhere },
+  NOT: [{ user: removesContentWhere }, { community: { deletedAt: { not: null } } }],
 } satisfies Prisma.PostWhereInput;
 
 /**
@@ -65,6 +67,39 @@ export const visibleCommentWhere = {
   isDeleted: false,
   NOT: { user: removesContentWhere },
 } satisfies Prisma.CommentWhereInput;
+
+/** Participants per event, for these events only (#387). Events nobody joined are missing. */
+export async function participantCounts(eventIds: string[]): Promise<Map<string, number>> {
+  if (eventIds.length === 0) return new Map();
+  const rows = await prisma.eventParticipant.groupBy({
+    by: ["eventId"],
+    where: { eventId: { in: eventIds } },
+    _count: { _all: true },
+  });
+  return new Map(rows.map((r) => [r.eventId, r._count._all]));
+}
+
+/** Visible comments per post, for these posts only (#387). Posts without any are missing. */
+async function commentCounts(postIds: string[]): Promise<Map<string, number>> {
+  if (postIds.length === 0) return new Map();
+  const rows = await prisma.comment.groupBy({
+    by: ["postId"],
+    where: { postId: { in: postIds }, ...visibleCommentWhere },
+    _count: { _all: true },
+  });
+  return new Map(rows.map((r) => [r.postId, r._count._all]));
+}
+
+type CardCounts = { comments: Map<string, number>; participants: Map<string, number> };
+
+/** The numbers on these posts' cards. */
+async function cardCounts(rows: { id: string; event: { id: string } | null }[]): Promise<CardCounts> {
+  const [comments, participants] = await Promise.all([
+    commentCounts(rows.map((r) => r.id)),
+    participantCounts(rows.flatMap((r) => (r.event ? [r.event.id] : []))),
+  ]);
+  return { comments, participants };
+}
 
 /** Most pinned posts a community shows on top of its feed (#202). */
 export const MAX_PINNED_POSTS = 2;
@@ -110,7 +145,11 @@ function toPostMedia(p: PostCardRow): PostMedia | null {
  * Lists send only an excerpt (#206): a page of long posts was several
  * hundred KB, and cards only show three lines.
  */
-export function toPostCardData(p: PostCardRow, { full = false, now = new Date() }: { full?: boolean; now?: Date } = {}): FeedPostData {
+function toPostCardData(
+  p: PostCardRow,
+  counts: CardCounts,
+  { full = false, now = new Date() }: { full?: boolean; now?: Date } = {}
+): FeedPostData {
   // An account waiting for deletion (#144): no name, link or id on its posts.
   const gone = authorState(p.user) !== "listed";
   return {
@@ -127,7 +166,7 @@ export function toPostCardData(p: PostCardRow, { full = false, now = new Date() 
     downvotes: p.downvotes,
     myVote: (p.votes[0]?.voteValue ?? null) as 1 | -1 | null,
     isSaved: p.saves.length > 0,
-    commentCount: p._count.comments,
+    commentCount: counts.comments.get(p.id) ?? 0,
     communityName: p.community.name,
     authorId: gone ? "" : p.userId,
     authorHandle: gone ? DELETED_AUTHOR : displayName(p.user, "anonymous"),
@@ -142,7 +181,7 @@ export function toPostCardData(p: PostCardRow, { full = false, now = new Date() 
           id: p.event.id,
           startTime: p.event.startTime.toISOString(),
           endTime: p.event.endTime.toISOString(),
-          participantCount: p.event._count.participants,
+          participantCount: counts.participants.get(p.event.id) ?? 0,
           isParticipating: p.event.participants.length > 0,
         }
       : null,
@@ -167,6 +206,8 @@ export async function findPostCards(
     // Lists never read the editor JSON (#206).
     omit: full ? undefined : { content: true },
   });
+  const cards = rows as PostCardRow[];
+  const counts = await cardCounts(cards);
   const now = new Date();
-  return rows.map((row) => toPostCardData(row as PostCardRow, { full, now }));
+  return cards.map((card) => toPostCardData(card, counts, { full, now }));
 }

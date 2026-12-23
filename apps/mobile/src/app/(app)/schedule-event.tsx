@@ -2,18 +2,18 @@ import { useMemo, useState } from "react";
 import { ScrollView, View } from "react-native";
 import { Stack, router, useLocalSearchParams } from "expo-router";
 import { CalendarPlus, MoonStar } from "lucide-react-native";
+import { eventDateValue, eventDayLabel, upcomingEventDays } from "@aresocial/shared/event-time";
 import { EventTicket } from "@/components/post/event-ticket";
 import { FormScreen } from "@/components/layout/form-screen";
 import { Button, Chip, Field, InlineAlert, Input, Text, useToast } from "@/components/ui";
 import { useCreateEvent } from "@/hooks/use-events";
 import { errorMessage } from "@/lib/errors";
-import { addHours, eventWindow, parseTime, timeProblem, toDateValue, upcomingDays } from "@/lib/events";
+import { addHours, eventWindow, parseTime, timeProblem } from "@/lib/events";
 import { CommunityTheme } from "@/theme/theme-provider";
 
 const TITLE_MAX = 120;
 const DESCRIPTION_MAX = 1000;
 const DURATIONS = [1, 2, 3] as const;
-const DAY = new Intl.DateTimeFormat("en", { weekday: "short", day: "numeric", month: "short" });
 
 /**
  * Schedule an event (#163), for moderators who manage posts, like the web's
@@ -25,11 +25,11 @@ export default function ScheduleEventScreen() {
   const toast = useToast();
   const create = useCreateEvent(name);
   const [now] = useState(() => Date.now());
-  const days = useMemo(() => upcomingDays(new Date(now), 60), [now]);
+  const days = useMemo(() => upcomingEventDays(new Date(now), 60), [now]);
 
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
-  const [date, setDate] = useState(() => toDateValue(new Date(now + 86_400_000)));
+  const [date, setDate] = useState(() => eventDateValue(new Date(now + 86_400_000)));
   const [startText, setStartText] = useState("18:00");
   const [endText, setEndText] = useState("20:00");
   const [touched, setTouched] = useState(false);
@@ -96,20 +96,17 @@ export default function ScheduleEventScreen() {
         <View className="gap-2">
           <Text variant="label">When</Text>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerClassName="gap-2" accessibilityLabel="Date">
-            {days.map((day) => {
-              const [y, m, d] = day.split("-").map(Number);
-              return (
-                <Chip
-                  key={day}
-                  tone="event"
-                  selected={day === date}
-                  label={DAY.format(new Date(y, m - 1, d))}
-                  onPress={() => setDate(day)}
-                  accessibilityRole="radio"
-                  accessibilityState={{ selected: day === date }}
-                />
-              );
-            })}
+            {days.map((day) => (
+              <Chip
+                key={day}
+                tone="event"
+                selected={day === date}
+                label={eventDayLabel(day)}
+                onPress={() => setDate(day)}
+                accessibilityRole="radio"
+                accessibilityState={{ selected: day === date }}
+              />
+            ))}
           </ScrollView>
           <View className="flex-row gap-3">
             <View className="flex-1 gap-1">

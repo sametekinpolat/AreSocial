@@ -1,10 +1,10 @@
 "use client";
 
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, useTransition } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
-import { ArrowLeft, Ban, Copy, Flag, MoreHorizontal, RotateCcw, Send, Trash2, User } from "lucide-react";
+import { ArrowLeft, Ban, Copy, Flag, MoreHorizontal, RotateCcw, Send, Trash2, User, X } from "lucide-react";
 import type { ConversationResponse, DirectMessage, MessageEligibility, MessagePerson, StreamEvent } from "@aresocial/shared/api";
 import { MESSAGE_LIMITS } from "@aresocial/shared/validations/messages";
 import {
@@ -15,7 +15,7 @@ import {
   sendMessageAction,
 } from "@/actions/messages";
 import { ConfirmSheet } from "@/components/confirm-sheet";
-import { useStreamEvents } from "@/components/realtime-provider";
+import { useCatchUp, useRealtime, useStreamEvents } from "@/components/realtime-provider";
 import { ReportSheet } from "@/components/reports/report-sheet";
 import { Button } from "@/components/ui/button";
 import {
@@ -26,22 +26,35 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { InlineAlert } from "@/components/ui/inline-alert";
+import { RetryAlert } from "@/components/ui/retry-alert";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
 import { useAutoHeight } from "@/hooks/use-auto-height";
 import { useBlock } from "@/hooks/use-block";
 import { useMediaQuery } from "@/hooks/use-media-query";
+import { compareMessages, leavesHole, mergeMessages } from "@aresocial/shared/message-merge";
+import { callAction } from "@/lib/call-action";
+import {
+  claimOutbox,
+  EMPTY_OUTBOX,
+  outboxOf,
+  removeUnsent,
+  retryUnsent,
+  sendMessage,
+  subscribeOutbox,
+  takeSent,
+  type UnsentMessage,
+} from "@/lib/messages/outbox";
 import { cn } from "@/lib/utils";
-import { GONE_LABEL, MessageText, PersonLine, newDay, timeLabel } from "./message-parts";
+import { MessageText, PersonLine, goneLabel, newDay, timeLabel } from "./message-parts";
 
 /**
  * One conversation (#340): the other person, the messages (older ones load
- * as you scroll up, new ones arrive over the live stream) and the composer.
+ * as you scroll up, new ones arrive over the live stream, and after a gap in
+ * the stream the newest page is loaded again) and the composer.
  * Without an `id` it's a conversation about to start, from a profile's
  * Message button: the first message creates it.
  */
-
-type Pending = { tempId: string; body: string; createdAt: string; failed: boolean };
 
 /** Within this many pixels of the bottom, new messages keep the view scrolled down. */
 const STICK_PX = 120;
@@ -60,10 +73,25 @@ export function ConversationView({
   const viewerId = viewer ?? session?.user?.id ?? null;
   const { id, other } = conversation;
 
-  const [messages, setMessages] = useState<DirectMessage[]>(conversation.messages);
+  const [loaded, setMessages] = useState<DirectMessage[]>(conversation.messages);
   const [cursor, setCursor] = useState(conversation.nextCursor);
-  const [pending, setPending] = useState<Pending[]>([]);
+  // Taken again after a gap (a block meanwhile); new server data wins.
+  const [eligibility, setEligibility] = useState({ conversation, canSend: conversation.canSend });
+  let { canSend } = eligibility;
+  if (eligibility.conversation !== conversation) {
+    canSend = conversation.canSend;
+    setEligibility({ conversation, canSend });
+  }
+  const outbox = useSyncExternalStore(
+    subscribeOutbox,
+    () => outboxOf(other.id),
+    () => EMPTY_OUTBOX
+  );
+  const pending = outbox.unsent;
+  // A conversation about to start shows what arrived until it moves to its address.
+  const messages = id ? loaded : outbox.sent;
   const [loadingOlder, startLoadingOlder] = useTransition();
+  const [olderError, setOlderError] = useState<string | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const top = useRef<HTMLDivElement>(null);
   /** Set before a change that should keep the view where it is (older messages added above). */
@@ -71,17 +99,47 @@ export function ConversationView({
   const stick = useRef(true);
 
   /* ── Read ── */
+  /**
+   * The newest message with nothing missing before it (#377). Only up to here
+   * is it read: a live message or your own reply can be newer than messages
+   * missed in a gap, so those move it only when nothing was missed.
+   */
+  const synced = useRef<DirectMessage | null>(conversation.messages.at(-1) ?? null);
+  /** The gap count when the newest page was last loaded. */
+  const syncedAtGap = useRef(-1);
+  /** The last live message, which may arrive while that page is still loading. */
+  const lastLive = useRef<{ message: DirectMessage; gap: number } | null>(null);
+  const { gapCount } = useRealtime();
+  const advance = (message: DirectMessage | undefined) => {
+    if (message && (!synced.current || compareMessages(message, synced.current) > 0)) synced.current = message;
+  };
+
   const readTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const markedUpTo = useRef<string | null>(null);
+  /** False once the reader has left: a catch-up that finishes later must not mark it read. */
+  const onScreen = useRef(false);
   const markRead = () => {
-    if (!id || document.visibilityState !== "visible") return;
+    if (!id || !onScreen.current) return;
     clearTimeout(readTimer.current);
-    readTimer.current = setTimeout(() => void markConversationReadAction(id), 400);
+    readTimer.current = setTimeout(async () => {
+      const upTo = synced.current?.id;
+      if (!upTo || upTo === markedUpTo.current || document.visibilityState !== "visible") return;
+      try {
+        // eslint-disable-next-line no-restricted-syntax -- caught below
+        await markConversationReadAction(id, upTo);
+        markedUpTo.current = upTo;
+      } catch {
+        // Offline: stays unread until the next catch-up.
+      }
+    }, 400);
   };
   useEffect(() => {
+    onScreen.current = true;
     markRead();
     const onVisible = () => markRead();
     document.addEventListener("visibilitychange", onVisible);
     return () => {
+      onScreen.current = false;
       document.removeEventListener("visibilitychange", onVisible);
       clearTimeout(readTimer.current);
     };
@@ -90,9 +148,37 @@ export function ConversationView({
   }, [id]);
 
   /* ── Live ── */
+  /** Goes up when the list is replaced, so a load of older messages for the old list is dropped. */
+  const replaced = useRef(0);
+  useCatchUp(async () => {
+    if (!id) return;
+    const gap = gapCount();
+    // eslint-disable-next-line no-restricted-syntax -- useCatchUp catches it and tries again
+    const result = await loadConversationAction(id);
+    if (!result.ok) return;
+    const page = result.data;
+    const newest = page.messages.at(-1);
+    if (leavesHole(synced.current, page)) {
+      // More than a page was missed: start over from this page, and scroll up for the rest.
+      replaced.current++;
+      stick.current = true;
+      setMessages((list) => mergeMessages(list.filter((m) => compareMessages(m, newest!) > 0), page.messages));
+      setCursor(page.nextCursor);
+      setOlderError(null);
+    } else {
+      setMessages((list) => mergeMessages(list, page.messages));
+    }
+    setEligibility((prev) => ({ ...prev, canSend: page.canSend }));
+    advance(newest);
+    syncedAtGap.current = gap;
+    if (lastLive.current?.gap === gap && gap === gapCount()) advance(lastLive.current.message);
+    markRead();
+  });
   useStreamEvents((event: StreamEvent) => {
     if (event.type === "message" && event.message.conversationId === id) {
-      setMessages((list) => (list.some((m) => m.id === event.message.id) ? list : [...list, event.message]));
+      setMessages((list) => mergeMessages(list, [event.message]));
+      lastLive.current = { message: event.message, gap: gapCount() };
+      if (syncedAtGap.current === gapCount()) advance(event.message);
       if (event.message.senderId !== viewerId) markRead();
     } else if (event.type === "message-deleted" && event.conversationId === id) {
       setMessages((list) => list.map((m) => (m.id === event.messageId ? { ...m, state: event.state, body: null } : m)));
@@ -116,52 +202,62 @@ export function ConversationView({
     if (el) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < STICK_PX;
   };
 
+  const loadOlder = useCallback(() => {
+    if (!id || !cursor) return;
+    startLoadingOlder(async () => {
+      const list = replaced.current;
+      const result = await callAction(() => loadConversationAction(id, cursor));
+      if (list !== replaced.current) return;
+      if (!result.ok) return setOlderError(result.error);
+      setOlderError(null);
+      const el = scroller.current;
+      keepOffset.current = el ? el.scrollHeight - el.scrollTop : null;
+      setMessages((list) => [...result.data.messages.filter((m) => !list.some((o) => o.id === m.id)), ...list]);
+      setCursor(result.data.nextCursor);
+    });
+  }, [id, cursor]);
+
   useEffect(() => {
     const sentinel = top.current;
-    if (!id || !cursor || !sentinel) return;
+    // After an error, "Try again" loads them: the top is still in view, so this would ask without end.
+    if (!cursor || !sentinel || loadingOlder || olderError) return;
     const observer = new IntersectionObserver(([entry]) => {
-      if (!entry?.isIntersecting || loadingOlder) return;
-      startLoadingOlder(async () => {
-        const result = await loadConversationAction(id, cursor);
-        if (!result.ok) return void toast.error(result.error);
-        const el = scroller.current;
-        keepOffset.current = el ? el.scrollHeight - el.scrollTop : null;
-        setMessages((list) => [...result.data.messages.filter((m) => !list.some((o) => o.id === m.id)), ...list]);
-        setCursor(result.data.nextCursor);
-      });
+      if (entry?.isIntersecting) loadOlder();
     });
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [id, cursor, loadingOlder]);
+  }, [cursor, loadingOlder, olderError, loadOlder]);
 
   /* ── Sending ── */
-  async function deliver(item: Pending) {
-    stick.current = true;
-    const result = id ? await replyAction(id, item.body) : await sendMessageAction(other.id, item.body);
-    if (!result.ok) {
-      toast.error(result.error);
-      setPending((list) => list.map((p) => (p.tempId === item.tempId ? { ...p, failed: true } : p)));
-      return;
-    }
-    setPending((list) => list.filter((p) => p.tempId !== item.tempId));
-    if (!id) {
-      // The first message created the conversation: move to its address.
-      router.replace(`/messages/${result.data.conversationId}`);
-      router.refresh();
-      return;
-    }
-    setMessages((list) => (list.some((m) => m.id === result.data.id) ? list : [...list, result.data]));
+  useEffect(() => {
+    if (viewerId) claimOutbox(viewerId);
+  }, [viewerId]);
+  useEffect(() => {
+    if (id) return takeSent(other.id, (sent) => setMessages((list) => mergeMessages(list, sent)));
+  }, [id, other.id]);
+
+  // The first message created the conversation: move to its address.
+  const created = id ? undefined : outbox.sent[0]?.conversationId;
+  useEffect(() => {
+    if (!created) return;
+    router.replace(`/messages/${created}`);
+    router.refresh();
+  }, [created, router]);
+
+  async function deliver(body: string) {
+    const result = await callAction(() => (id ? replyAction(id, body) : sendMessageAction(other.id, body)));
+    if (result.ok) return result.data;
+    toast.error(result.error);
+    return null;
   }
 
   const send = (body: string) => {
-    const item = { tempId: crypto.randomUUID(), body, createdAt: new Date().toISOString(), failed: false };
-    setPending((list) => [...list, item]);
-    void deliver(item);
+    stick.current = true;
+    sendMessage(other.id, body, deliver);
   };
-
-  const retry = (item: Pending) => {
-    setPending((list) => list.map((p) => (p.tempId === item.tempId ? { ...p, failed: false } : p)));
-    void deliver({ ...item, failed: false });
+  const retry = (item: UnsentMessage) => {
+    stick.current = true;
+    retryUnsent(other.id, item, deliver);
   };
 
   /* ── Render ── */
@@ -184,9 +280,10 @@ export function ConversationView({
       <div ref={scroller} onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto px-3 py-3 md:px-5">
         <div ref={top} aria-hidden className="h-px" />
         {loadingOlder && <p className="py-2 text-center text-xs text-fg-subtle">Loading older messages…</p>}
+        {olderError && !loadingOlder && <RetryAlert onRetry={loadOlder}>{olderError}</RetryAlert>}
         {messages.length === 0 && pending.length === 0 && (
           <p className="py-10 text-center text-sm text-fg-muted">
-            {conversation.canSend.allowed ? "Say hello to start the conversation." : "No messages yet."}
+            {canSend.allowed ? "Say hello to start the conversation." : "No messages yet."}
           </p>
         )}
         <ol aria-label="Messages" className="flex flex-col gap-1">
@@ -197,20 +294,26 @@ export function ConversationView({
             </Fragment>
           ))}
           {pending.map((p, i) => (
-            <Fragment key={p.tempId}>
+            <Fragment key={p.id}>
               {day(messages.length + i)}
               <li className="flex flex-col items-end">
                 <div className="max-w-[80%] rounded-2xl rounded-br-md bg-tint px-3.5 py-2 text-sm text-tint-fg opacity-70">
                   <MessageText text={p.body} />
                 </div>
                 {p.failed ? (
-                  <button
-                    type="button"
-                    onClick={() => retry(p)}
-                    className="mt-0.5 flex items-center gap-1 text-xs font-semibold text-danger hover:underline"
-                  >
-                    <RotateCcw className="size-3" /> Not sent. Retry
-                  </button>
+                  <div className="mt-0.5 flex items-center gap-4 text-xs font-semibold">
+                    <button type="button" onClick={() => retry(p)} className="flex items-center gap-1 text-danger hover:underline">
+                      <RotateCcw className="size-3" /> Not sent. Retry
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => removeUnsent(other.id, p.id)}
+                      aria-label="Remove unsent message"
+                      className="flex items-center gap-1 text-fg-muted hover:underline"
+                    >
+                      <X className="size-3" /> Remove
+                    </button>
+                  </div>
                 ) : (
                   <span className="mt-0.5 text-xs text-fg-subtle">Sending…</span>
                 )}
@@ -219,7 +322,7 @@ export function ConversationView({
           ))}
         </ol>
       </div>
-      <Composer canSend={conversation.canSend} onSend={send} />
+      <Composer canSend={canSend} onSend={send} />
     </>
   );
 }
@@ -294,7 +397,7 @@ function MessageBubble({ message, mine, other }: { message: DirectMessage; mine:
   };
   const remove = () =>
     startDeleting(async () => {
-      const result = await deleteMessageAction(message.id);
+      const result = await callAction(() => deleteMessageAction(message.id));
       if (!result.ok) return void toast.error(result.error);
       setConfirming(false);
     });
@@ -320,7 +423,7 @@ function MessageBubble({ message, mine, other }: { message: DirectMessage; mine:
           !visible && "bg-transparent italic text-fg-subtle ring-1 ring-line"
         )}
       >
-        {visible ? <MessageText text={message.body ?? ""} /> : <p>{GONE_LABEL[message.state as "deleted" | "removed"]}</p>}
+        {visible ? <MessageText text={message.body ?? ""} /> : <p>{goneLabel(message.state)}</p>}
         <time dateTime={message.createdAt} className={cn("mt-0.5 block text-[11px] opacity-70", mine && "text-right")}>
           {timeLabel(message.createdAt)}
         </time>

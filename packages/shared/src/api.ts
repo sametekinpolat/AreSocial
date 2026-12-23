@@ -1,6 +1,7 @@
 import type { TwoFactorMethodName } from "./validations/two-factor";
 import type { ServiceErrorCode } from "./result";
 import type { BadgeDisplay } from "./badges";
+import type { ModerationNotice, RoleNotice } from "./moderation";
 import type { EmailLinkDetails, SignUpLinkDetails } from "./email-links";
 import type { FeedPostData, LinkPreview } from "./posts";
 import type { SearchOperator } from "./search-syntax";
@@ -469,7 +470,7 @@ export type BlockResponse = { blocked: boolean; message: string };
 /** One notification (#62, #163), the same as the web's list. */
 export type AppNotification = {
   id: string;
-  /** REPORTS and URGENT_REPORT go to moderators only (#146). */
+  /** REPORTS and URGENT_REPORT (#146) and COMMUNITY_DELETED (#399) go to moderators only. */
   type:
     | "REPLY"
     | "MENTION"
@@ -479,7 +480,15 @@ export type AppNotification = {
     | "REPORTS"
     | "URGENT_REPORT"
     | "BADGE_REVOKED"
-    | "MALWARE_BLOCKED";
+    | "MALWARE_BLOCKED"
+    | "COMMUNITY_DELETED"
+    | "MODERATION"
+    | "COMMUNITY_ROLE";
+  /**
+   * One general sentence for the type, e.g. "Someone replied to you.", to show when this
+   * build doesn't know the type (#444). Missing from servers older than this field.
+   */
+  summary?: string;
   isRead: boolean;
   createdAt: string;
   actorHandle: string | null;
@@ -506,8 +515,21 @@ export type AppNotification = {
    */
   badgeName: string | null;
   note: string | null;
+  /**
+   * MODERATION (#537): what a moderator did to you or your content; the reason is in
+   * `note`. Show it with `moderationNoticeText()`. Missing from servers older than this field.
+   */
+  moderation?: ModerationNotice | null;
+  /** COMMUNITY_ROLE (#537): your new role or its end. Show it with `roleNoticeText()`. */
+  role?: RoleNotice | null;
   /** DIRECT_MESSAGE (#59): the conversation to open. */
   conversationId: string | null;
+  /**
+   * What it is about, as a website path, e.g. "/messages/{id}"; the app maps it to a
+   * screen (#425). Null when there is nothing to open. Missing from servers older
+   * than this field.
+   */
+  href?: string | null;
 };
 
 /** `GET /api/v1/me/notifications`: your latest 50, newest first, and how many are unread. */
@@ -524,7 +546,14 @@ export type InviteResponse = { status: "ACCEPTED" | "REJECTED"; message: string 
 export type ModeratorPermissionSet = { canManagePosts: boolean; canRestrictUsers: boolean; canManageSettings: boolean };
 
 /** One member of the moderator team. The owner always has every permission. */
-export type TeamModerator = ModeratorPermissionSet & { userId: string; username: string | null; image: string | null; isOwner: boolean };
+export type TeamModerator = ModeratorPermissionSet & {
+  userId: string;
+  username: string | null;
+  image: string | null;
+  isOwner: boolean;
+  /** Their account is waiting for deletion (#409). Missing from older servers. */
+  isLeaving?: boolean;
+};
 
 /**
  * `GET /api/v1/communities/{name}/settings`: the web's Rules and Team &

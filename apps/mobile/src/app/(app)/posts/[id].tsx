@@ -7,10 +7,11 @@ import { buildCommentTree, type CommentData, type CommentSort } from "@aresocial
 import { resolveCommunityColor } from "@aresocial/shared/design";
 import { formatCount, postPath } from "@aresocial/shared/format";
 import type { FeedPostData } from "@aresocial/shared/posts";
+import { hasUnknownRichText } from "@aresocial/shared/rich-text/unknown";
 import { CommentBar, type ComposerMode } from "@/components/comments/comment-bar";
 import { CommentItem, type CommentThreadContext } from "@/components/comments/comment-item";
 import { PostCard } from "@/components/post/post-card";
-import { Avatar, Button, Chip, EmptyState, SegmentedControl, Skeleton, Text } from "@/components/ui";
+import { Avatar, Button, Chip, EmptyState, SegmentedControl, Skeleton, Text, useToast } from "@/components/ui";
 import { useComments, useMoreComments, useMoreReplies } from "@/hooks/use-comments";
 import { usePost } from "@/hooks/use-posts";
 import { commentRows, rowKey, type CommentRow } from "@/lib/comment-rows";
@@ -77,6 +78,7 @@ export default function PostScreen() {
 function PostWithComments({ post, refreshing, onRefresh }: { post: FeedPostData; refreshing: boolean; onRefresh: () => void }) {
   const { colors } = useTheme();
   const { user } = useSession();
+  const toast = useToast();
   const insets = useSafeAreaInsets();
   const [sort, setSort] = useState<CommentSort>("best");
   const comments = useComments(post.id, sort);
@@ -106,7 +108,11 @@ function PostWithComments({ post, refreshing, onRefresh }: { post: FeedPostData;
         return next;
       }),
     onReply: (parent: CommentData) => setMode({ kind: "reply", parent }),
-    onEdit: (comment: CommentData) => setMode({ kind: "edit", comment }),
+    onEdit: (comment: CommentData) => {
+      // Saving from here would drop what this app doesn't know (#444).
+      if (hasUnknownRichText(comment.content)) return toast("This version of the app can't edit this comment. Edit it on the website.", "warning");
+      setMode({ kind: "edit", comment });
+    },
     onMoreReplies: (id: string) => {
       if (!moreReplies.isPending) moreReplies.mutate(id);
     },

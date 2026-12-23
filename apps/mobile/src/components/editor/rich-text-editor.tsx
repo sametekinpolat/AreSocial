@@ -10,8 +10,8 @@ import type { RichTextEditorController } from "./use-rich-text-editor";
  * The native editor's body (#180): a native rich-text field that styles
  * text as it's typed, like a notes app. Its styles follow the app's
  * `RichText` renderer, so a post looks the same while it's written and once
- * it's posted. Tables from web posts can't be edited here; they show as they
- * are, between fields, and are saved back in place. The toolbar is separate
+ * it's posted. Blocks with a table, from web posts, can't be edited here; they
+ * show as they are, between fields, and are saved back in place. The toolbar is separate
  * (`EditorToolbar`), so a screen can pin it to the keyboard.
  */
 export function RichTextEditor({
@@ -51,11 +51,11 @@ export function RichTextEditor({
   return (
     <View className="gap-3">
       {editor.pieces.map((piece, i) => {
-        if (piece.kind === "table") {
+        if (piece.kind === "kept") {
           return (
             <View key={piece.key} className="gap-1.5">
-              <RichText doc={{ type: "doc", content: [piece.table] }} />
-              <Text variant="small">Tables can be edited on the web.</Text>
+              <RichText doc={{ type: "doc", content: [piece.block] }} />
+              <Text variant="small">This part can be edited on the web.</Text>
             </View>
           );
         }

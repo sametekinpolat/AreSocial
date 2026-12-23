@@ -84,6 +84,13 @@ enum NotificationType {
   /// actor is the uploader and the note the signature it matched. One unread
   /// alert per uploader, moved back to the top by each new detection.
   MALWARE_BLOCKED
+  /// The owner deleted a community you moderate (#399). Taken back when it's restored.
+  COMMUNITY_DELETED
+  /// A moderator's decision about you or your content (#537). `details` says
+  /// what was done, `note` is the reason. Can't be muted.
+  MODERATION
+  /// You became a moderator or an owner, or stopped being one (#537).
+  COMMUNITY_ROLE
 }
 
 enum PostStatus {
@@ -138,6 +145,8 @@ enum ModActionType {
   CANCEL_TWO_FACTOR_RESET
   /// A moderator changed the flair of someone else's post (#320).
   CHANGE_POST_FLAIR
+  /// A global moderator brought a deleted community back (#399), with the reason.
+  RESTORE_COMMUNITY
 }
 
 enum CommunityStatus {
@@ -159,7 +168,8 @@ model User {
   /// Lowercase a–z, 0–9 and _ (see usernameSchema). citext, so uniqueness
   /// and lookups ignore case (#140).
   username                  String?              @unique @db.Citext
-  email                     String?              @unique
+  /// citext: one account per address, looked up ignoring case (#417).
+  email                     String?              @unique @db.Citext
   emailVerified             DateTime?
   /// The university address that proved membership (#274): set at sign-up,
   /// one account per address (citext, so case doesn't matter). `email` is the
@@ -222,10 +232,11 @@ model User {
   media    Media[]
 
   // Community and Ownership Relations
-  ownedCommunities Community[]          @relation("CommunityOwner")
-  linkedCommunity  Community?           @relation("UserLinkedCommunity")
-  memberships      CommunityMember[]
-  moderations      CommunityModerator[]
+  ownedCommunities   Community[]          @relation("CommunityOwner")
+  deletedCommunities Community[]          @relation("CommunityDeletedBy")
+  linkedCommunity    Community?           @relation("UserLinkedCommunity")
+  memberships        CommunityMember[]
+  moderations        CommunityModerator[]
 
   // Invites
   invitesSent     CommunityInvite[] @relation("Inviter")
@@ -424,8 +435,13 @@ model Community {
   /// database trigger; never written by the app.
   searchText    Unsupported("text")?
   createdAt     DateTime             @default(now())
+  /// Deleted by its owner (#399): hidden from everyone but global moderators,
+  /// with every row kept. See lib/queries/community-visibility.ts.
+  deletedAt     DateTime?
+  deletedById   String?              @db.Uuid
 
   owner      User  @relation("CommunityOwner", fields: [ownerId], references: [id])
+  deletedBy  User? @relation("CommunityDeletedBy", fields: [deletedById], references: [id], onDelete: SetNull)
   linkedUser User? @relation("UserLinkedCommunity", fields: [linkedUserId], references: [id], onDelete: Cascade)
 
   rules         CommunityRule[]
@@ -540,7 +556,7 @@ model ModLog {
   details         Json? // Maps to Postgres JSONB automatically
   createdAt       DateTime      @default(now())
 
-  community     Community? @relation(fields: [communityId], references: [id], onDelete: Cascade)
+  community     Community? @relation(fields: [communityId], references: [id], onDelete: Restrict)
   moderator     User       @relation("ModWhoActed", fields: [moderatorId], references: [id])
   targetUser    User?      @relation("TargetedUser", fields: [targetUserId], references: [id])
   targetPost    Post?      @relation(fields: [targetPostId], references: [id])
@@ -548,6 +564,8 @@ model ModLog {
 
   @@index([communityId])
   @@index([moderatorId])
+  @@index([targetPostId])
+  @@index([targetCommentId])
 }
 
 model UserBlock {
@@ -616,7 +634,7 @@ model Post {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  community   Community    @relation(fields: [communityId], references: [id], onDelete: Cascade)
+  community   Community    @relation(fields: [communityId], references: [id], onDelete: Restrict)
   user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
   flair       PostFlair?   @relation(fields: [flairId], references: [id])
   linkPreview LinkPreview? @relation(fields: [linkPreviewId], references: [id], onDelete: SetNull)
@@ -635,7 +653,9 @@ model Post {
   // Flair filter of a community feed, and "is this flair still used?" (#320).
   @@index([flairId])
   // Feed orders (#197): home (new), community (new/top/controversial), profile.
-  @@index([createdAt(sort: Desc), id(sort: Desc)], map: "Post_visible_createdAt_id_idx", where: raw("status = 'PUBLISHED' AND NOT \"isDeleted\""))
+  // No status in the home feed's condition (#387): Prisma sends it as a cast
+  // from text, which Postgres can't match, so the index would go unused.
+  @@index([createdAt(sort: Desc), id(sort: Desc)], map: "Post_not_deleted_createdAt_id_idx", where: raw("NOT \"isDeleted\""))
   @@index([communityId, createdAt(sort: Desc), id(sort: Desc)])
   @@index([communityId, upvotes(sort: Desc), id(sort: Desc)])
   @@index([communityId, downvotes(sort: Desc), id(sort: Desc)])
@@ -726,6 +746,8 @@ model PostEditHistory {
   postId          String   @db.Uuid
   previousTitle   String
   previousBody    String?
+  /// The previous document, when the previous version had one (#434).
+  previousContent Json?
   /// Link embed before the edit (photos removed in an edit become MediaEvidence).
   previousLinkUrl String?
   changedAt       DateTime @default(now())
@@ -838,7 +860,7 @@ model Report {
   createdAt      DateTime        @default(now())
 
   reporter      User           @relation("Reporter", fields: [reporterId], references: [id])
-  community     Community?     @relation(fields: [communityId], references: [id], onDelete: Cascade)
+  community     Community?     @relation(fields: [communityId], references: [id], onDelete: Restrict)
   reportedUser  User?          @relation("ReportedUser", fields: [reportedUserId], references: [id])
   post          Post?          @relation(fields: [postId], references: [id])
   comment       Comment?       @relation(fields: [commentId], references: [id])
@@ -850,6 +872,8 @@ model Report {
   @@index([communityId])
   @@index([platformStatus])
   @@index([messageId])
+  @@index([postId])
+  @@index([commentId])
 }
 
 /// Site-wide reasons to report something (#113). Labels and follow-up
@@ -884,13 +908,18 @@ model Notification {
   inviteId       String?          @db.Uuid
   /// REPORTS / URGENT_REPORT (#146): the community whose moderators are told;
   /// null for the global moderators' site-wide alerts.
+  /// COMMUNITY_DELETED: the deleted community.
+  /// MODERATION: where it happened; null for messages and profile posts.
   communityId    String?          @db.Uuid
   /// URGENT_REPORT: the report itself.
   reportId       String?          @db.Uuid
   /// BADGE_REVOKED: the badge, while it exists, and the moderator's reason.
   /// MALWARE_BLOCKED: the note is the antivirus signature.
+  /// MODERATION: the note is the moderator's reason.
   badgeId        String?          @db.Uuid
   note           String?
+  /// MODERATION: what was done (`ModerationNoticeSchema` in packages/shared).
+  details        Json?
   /// DIRECT_MESSAGE (#59): the conversation. One notification per
   /// conversation, raised again by the first message after it was read.
   conversationId String?          @db.Uuid
@@ -967,6 +996,7 @@ model Media {
 
   @@index([userId, status])
   @@index([postId, position])
+  @@index([commentId])
   @@index([status, uploadedAt])
   @@index([access, location])
   @@index([sha256])
@@ -1103,8 +1133,9 @@ model DataExport {
 model DeletedAccount {
   /// The former User.id.
   id               String   @id @db.Uuid
-  username         String?
-  email            String?
+  /// Both citext, like on User. An email can repeat: it may sign up again.
+  username         String?  @db.Citext
+  email            String?  @db.Citext
   /// The membership address (#274), kept by the final deletion so it can't
   /// open a new account while this row exists (reservesUsername rows only).
   universityEmail  String?  @db.Citext
@@ -1117,6 +1148,8 @@ model DeletedAccount {
   reservesUsername Boolean  @default(false)
 
   @@index([deletedAt])
+  @@index([username])
+  @@index([email])
   @@index([universityEmail])
 }
 

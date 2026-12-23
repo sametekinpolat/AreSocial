@@ -8,7 +8,7 @@ import { cachedTokenStore, type StoredTokens, type TokenStore } from "@aresocial
  */
 const KEY = "aresocial.session";
 
-const OPTIONS: SecureStore.SecureStoreOptions = {
+export const SECURE_OPTIONS: SecureStore.SecureStoreOptions = {
   // Readable after the first unlock, so a refresh can run in the background.
   keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY,
 };
@@ -23,7 +23,7 @@ function isStoredTokens(value: unknown): value is StoredTokens {
 /** The persisted copy, read straight from secure storage. */
 export const secureStorage: TokenStore = {
   async get() {
-    const raw = await SecureStore.getItemAsync(KEY, OPTIONS);
+    const raw = await SecureStore.getItemAsync(KEY, SECURE_OPTIONS);
     if (!raw) return null;
     try {
       const parsed: unknown = JSON.parse(raw);
@@ -33,10 +33,10 @@ export const secureStorage: TokenStore = {
     }
   },
   async set(tokens) {
-    await SecureStore.setItemAsync(KEY, JSON.stringify(tokens), OPTIONS);
+    await SecureStore.setItemAsync(KEY, JSON.stringify(tokens), SECURE_OPTIONS);
   },
   async clear() {
-    await SecureStore.deleteItemAsync(KEY, OPTIONS);
+    await SecureStore.deleteItemAsync(KEY, SECURE_OPTIONS);
   },
 };
 

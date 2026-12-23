@@ -108,6 +108,10 @@ someone was using. Images are tagged with the full commit SHA and with
    uploads and images don't work: look at
    `docker logs aresocial-cloudflared-1` and `aresocial-seaweedfs-1`.
 
+If Redis can't be reached, both health checks answer 503 within a few
+seconds. The site itself keeps running; what works without Redis is listed in
+[media/README.md](media/README.md#when-redis-is-down-448).
+
 Pull requests that change `deploy/` or the workflow build the images
 without pushing them, to catch a broken Dockerfile before it reaches `main`.
 
@@ -139,6 +143,24 @@ export IMAGE_TAG=$(cat .deployed-tag)
 docker compose ps
 docker compose logs -f --tail=100 web worker
 ```
+
+### Communities without an owner who can act (#409)
+
+The app no longer creates these, but older ones can exist. This only reads:
+
+```sh
+docker compose exec -T -e PGOPTIONS='-c default_transaction_read_only=on' postgres psql -U aresocial -d <database> <<'SQL'
+SELECT c.name, c.status,
+       CASE WHEN u."deletedAt" IS NULL THEN 'being deleted' ELSE 'deleted' END AS owner_account
+FROM "Community" c
+JOIN "User" u ON u.id = c."ownerId"
+WHERE NOT c."isUserProfile" AND c."deletedAt" IS NULL AND u."deletionScheduledAt" IS NOT NULL
+ORDER BY c.status, c.name;
+SQL
+```
+
+- **`ACTIVE`:** as a global moderator, close the community and reopen it. Reopening gives it to its longest-serving moderator, or else its longest-standing member, and tells them. If nobody can take over, it stays closed.
+- **`CLOSED`:** nothing to do. It gets a new owner when it is reopened.
 
 ## Secrets and settings
 
@@ -392,6 +414,34 @@ there too.
 - Restore: `./scripts/restore.sh backups/<file>.dump`. It stops web and
   worker, replaces the whole database and starts them again.
 
+**Did last night's backup work?** A dump is checked before it gets its
+`.dump` name, and any failed step, the off-server copy included, logs
+`backup FAILED`. A good night ends with `done`:
+
+```sh
+cd /opt/aresocial && export IMAGE_TAG=$(cat .deployed-tag)
+docker compose logs --since 24h backup
+```
+
+Older dumps are deleted only once a new one passed its check, and older
+off-server copies only after a successful copy. The next try is the next
+night. After fixing the cause (often a full disk), run `backup-now.sh`. If
+only the copy failed, the dump is still in `backups/`.
+
+**Get told when backups stop:** set `BACKUP_PING_URL` in `backup.env` to a
+check at an uptime service that expects one call a day, then run
+`docker compose up -d backup`. It is called only after everything succeeded,
+so the service also notices a stopped container. A manual backup calls it too.
+
+**Check one file** (reads all of it, touches no database; no output means
+it is readable):
+
+```sh
+docker compose exec -T backup pg_restore --file=/dev/null /backups/<file>.dump
+```
+
+This doesn't prove that the data is right; only a restore does.
+
 **Test a restore** without touching staging, into a throwaway database:
 
 ```sh
@@ -447,7 +497,24 @@ Double-click `scripts\build-apk.bat` (or run `pnpm apk:build`). It:
    folder.
 
 `build-apk.bat --skip-git-checks` builds whatever is checked out, named
-`…-dev.apk`, for your own phone only.
+`…-dev.apk`, for your own phone only. The one exception is an app that has
+to go out before the server:
+
+### App before server
+
+Merging to `main` deploys the server at once. When a release sends something
+older apps can't handle (see
+[unknown values](api/README.md#unknown-values)), the app goes first:
+
+1. On a clean `development`, equal to `origin/development`, run
+   `pnpm apk:build --skip-git-checks` and share that APK. It is signed and
+   talks to staging like any other; only the name ends in `-dev`. The app must
+   still work with the server as it is now.
+2. Wait until people have installed it.
+3. Merge `development` into `main`.
+
+The first release with `COMMUNITY_DELETED` notifications (#399) needs this:
+apps from before #444 can't open their Alerts tab once they get one.
 
 ### Dev app
 

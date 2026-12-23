@@ -5,7 +5,10 @@ import { DELETED_AUTHOR, authorState, authorStateSelect } from "@/lib/queries/ac
 import { NotificationType, type Prisma } from "@/generated/prisma/client";
 import { noBlockWith } from "@/lib/services/blocks";
 import { waitingReportCounts } from "@/lib/services/report-alerts";
+import { NOTIFICATION_TEXT } from "@/lib/services/notification-text";
+import { ModerationNoticeSchema, RoleNoticeSchema, type ModerationNotice, type RoleNotice } from "@aresocial/shared/moderation";
 import { signalUnread } from "@/lib/realtime/bus";
+import { liveCommunityWhere } from "@/lib/queries/community-visibility";
 
 /** Longest reply / mention excerpt sent to the client. */
 const EXCERPT_MAX = 280;
@@ -22,7 +25,12 @@ export type SerializedNotification = {
     | "REPORTS"
     | "URGENT_REPORT"
     | "BADGE_REVOKED"
-    | "MALWARE_BLOCKED";
+    | "MALWARE_BLOCKED"
+    | "COMMUNITY_DELETED"
+    | "MODERATION"
+    | "COMMUNITY_ROLE";
+  /** One general sentence for the type, for apps that don't know it yet (#444). */
+  summary: string;
   isRead: boolean;
   createdAt: string;
   actorHandle: string | null;
@@ -49,6 +57,10 @@ export type SerializedNotification = {
    */
   badgeName: string | null;
   note: string | null;
+  /** MODERATION (#537): what was done; `note` is the reason. Null if it can't be read. */
+  moderation: ModerationNotice | null;
+  /** COMMUNITY_ROLE (#537): what changed. Null if it can't be read. */
+  role: RoleNotice | null;
   /** DIRECT_MESSAGE (#59): the conversation it's about. */
   conversationId: string | null;
   href: string | null;
@@ -58,13 +70,17 @@ export type SerializedNotification = {
  * The user's notifications, minus any about someone they blocked or who
  * blocked them (#89): sent by that person, or about their post. Filtered
  * when read rather than deleted, so they come back if the block is undone.
+ * The same for anything in a deleted community (#399), except the news that
+ * it was deleted.
  */
 export function visibleNotificationWhere(userId: string) {
   return {
     userId,
     AND: [
       { OR: [{ actorId: null }, { actor: noBlockWith(userId) }] },
-      { OR: [{ postId: null }, { post: { user: noBlockWith(userId) } }] },
+      { OR: [{ postId: null }, { post: { user: noBlockWith(userId), community: liveCommunityWhere } }] },
+      { OR: [{ communityId: null }, { community: liveCommunityWhere }, { type: NotificationType.COMMUNITY_DELETED }] },
+      { OR: [{ inviteId: null }, { invite: { community: liveCommunityWhere } }] },
     ],
   } satisfies Prisma.NotificationWhereInput;
 }
@@ -89,11 +105,13 @@ export async function listNotifications(userId: string): Promise<SerializedNotif
   const waiting = reportAlerts.length ? await waitingReportCounts(userId, reportAlerts) : new Map<string | null, number>();
 
   return notifications.map((n) => {
-    const postId = n.post?.id ?? null;
+    // Their own removed content: its title and text, but no link to it, since its page is gone.
+    const isModeration = n.type === "MODERATION";
+    const postId = isModeration ? null : (n.post?.id ?? null);
     const postTitle = n.post?.title ?? null;
-    const communityName = n.post?.community?.name ?? n.community?.name ?? null;
+    const communityName = (isModeration ? null : n.post?.community?.name) ?? n.community?.name ?? null;
     const isReportAlert = n.type === "REPORTS" || n.type === "URGENT_REPORT";
-    const commentId = n.comment?.id ?? null;
+    const commentId = isModeration ? null : (n.comment?.id ?? null);
     const inviteCommunityName = n.invite?.community?.name ?? null;
 
     let href: string | null = null;
@@ -105,6 +123,13 @@ export async function listNotifications(userId: string): Promise<SerializedNotif
     }
     // Report alerts open the reports queue they're about.
     if (isReportAlert) href = n.communityId ? `/communities/${communityName}/moderation` : "/moderation";
+    if (isModeration) href = communityName ? `/communities/${communityName}` : null;
+    // A new role opens the moderation tools it comes with.
+    const role = n.type === "COMMUNITY_ROLE" ? (RoleNoticeSchema.safeParse(n.details).data ?? null) : null;
+    if (n.type === "COMMUNITY_ROLE" && communityName) {
+      const moderates = role && role.change !== "MODERATOR_REMOVED";
+      href = `/communities/${communityName}${moderates ? "/moderation" : ""}`;
+    }
     // Antivirus alerts open the uploader's profile, while it's listed.
     const actorListed = n.actor && authorState(n.actor) === "listed" ? n.actor.username : null;
     if (n.type === "MALWARE_BLOCKED") href = actorListed ? `/u/${actorListed}` : null;
@@ -113,6 +138,7 @@ export async function listNotifications(userId: string): Promise<SerializedNotif
     return {
       id: n.id,
       type: n.type as SerializedNotification["type"],
+      summary: NOTIFICATION_TEXT[n.type].body,
       isRead: n.isRead,
       createdAt: n.createdAt.toISOString(),
       // An actor waiting for deletion (#144) shows as [deleted], with no link.
@@ -126,14 +152,16 @@ export async function listNotifications(userId: string): Promise<SerializedNotif
       inviteId: n.invite?.id ?? null,
       inviteStatus: n.invite?.status ?? null,
       excerpt:
-        n.comment && !n.comment.isDeleted && authorState(n.comment.user) !== "removed"
+        n.comment && (isModeration || (!n.comment.isDeleted && authorState(n.comment.user) !== "removed"))
           ? n.comment.body.slice(0, EXCERPT_MAX)
           : null,
       reportCount: n.type === "REPORTS" ? (waiting.get(n.communityId) ?? 0) : null,
       reportCategory: n.report?.category ?? null,
       siteWide: isReportAlert && !n.communityId,
       badgeName: n.badge?.name ?? null,
-      note: n.type === "BADGE_REVOKED" || n.type === "MALWARE_BLOCKED" ? n.note : null,
+      note: n.type === "BADGE_REVOKED" || n.type === "MALWARE_BLOCKED" || isModeration ? n.note : null,
+      moderation: isModeration ? (ModerationNoticeSchema.safeParse(n.details).data ?? null) : null,
+      role,
       conversationId: n.conversationId,
       href,
     };

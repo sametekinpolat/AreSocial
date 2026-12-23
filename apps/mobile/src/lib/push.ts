@@ -1,7 +1,7 @@
 import { Platform } from "react-native";
 import Constants from "expo-constants";
 import * as Device from "expo-device";
-import { isAboutOpenConversation } from "@/lib/open-conversation";
+import { isAboutOpenConversation, streamLive } from "@/lib/open-conversation";
 import * as Notifications from "expo-notifications";
 import { AndroidImportance } from "expo-notifications";
 
@@ -33,10 +33,11 @@ export type PushPermission = "granted" | "denied" | "undetermined";
 
 /**
  * While the app is open, pushes show as a banner too, and the badge follows
- * the server's count. A message in the conversation on screen shows no banner (#341).
+ * the server's count. A message in the conversation on screen shows no banner
+ * (#341), unless the live stream is down and can't have brought it (#378).
  */
 export function foregroundPresentation(data: Record<string, unknown> | undefined) {
-  const show = !isAboutOpenConversation(data);
+  const show = !(streamLive() && isAboutOpenConversation(data));
   return { shouldShowBanner: show, shouldShowList: show, shouldPlaySound: false, shouldSetBadge: true };
 }
 
@@ -67,17 +68,68 @@ export async function requestPushPermission(): Promise<PushPermission> {
   return status === "granted" ? "granted" : status === "denied" ? "denied" : "undetermined";
 }
 
+/** How long a sign-in waits for the last sign-out's `stopPushes`. */
+export const STOP_PUSHES_WAIT_MS = 10_000;
+
+let stopping: Promise<void> = Promise.resolve();
+/** How often pushes were stopped, and tokens asked for: tells a token that arrives after a sign-out. */
+let stops = 0;
+let requests = 0;
+
+/**
+ * Signing out (#372): this phone stops getting pushes, also after a restart
+ * (the library would register it again by itself), and old alerts leave the
+ * screen. Never throws. Without a connection Android can't delete its token;
+ * pushes then stop once the server has ended the session.
+ */
+export function stopPushes(): Promise<void> {
+  if (!pushAvailable) return Promise.resolve();
+  stops++;
+  stopping = Promise.allSettled([
+    Notifications.setAutoServerRegistrationEnabledAsync(false),
+    Notifications.unregisterForNotificationsAsync(),
+    Notifications.dismissAllNotificationsAsync(),
+  ]).then(() => undefined);
+  return stopping;
+}
+
+/** Waits for a running `stopPushes`, which could delete a new token, but not for ever. */
+async function pushesStopped() {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, STOP_PUSHES_WAIT_MS);
+  });
+  await Promise.race([stopping, limit]);
+  clearTimeout(timer);
+}
+
 /** This phone's Expo push token, or null when pushes can't work here. */
 export async function getPushToken(): Promise<string | null> {
-  if (!pushAvailable || (await getPushPermission()) !== "granted") return null;
+  if (!pushAvailable) return null;
+  const request = ++requests;
+  const started = stops;
+  if ((await getPushPermission()) !== "granted") return null;
+  await pushesStopped();
   await ensureChannel();
+  if (stops !== started) return null;
   const { data } = await Notifications.getExpoPushTokenAsync({ projectId });
-  return data;
+  if (stops === started) return data;
+  // Signed out meanwhile, and fetching the token registered the phone again.
+  // Unless the next account has asked for its own, stop it again.
+  if (request === requests) await stopPushes();
+  return null;
 }
 
 /** Calls back when the phone's push token changes (rare: reinstall, restore). */
 export function onPushTokenChange(callback: () => void): () => void {
   const subscription = Notifications.addPushTokenListener(() => callback());
+  return () => subscription.remove();
+}
+
+/** Calls back with the data of every push that arrives while the app is open. */
+export function onPushReceived(callback: (data: Record<string, unknown> | undefined) => void): () => void {
+  if (!pushAvailable) return () => {};
+  const subscription = Notifications.addNotificationReceivedListener((notification) => callback(notification.request.content.data));
   return () => subscription.remove();
 }
 

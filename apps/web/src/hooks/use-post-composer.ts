@@ -2,6 +2,7 @@
 
 import { useRef, useState, useTransition } from "react";
 import { createPostAction } from "@/actions/posts";
+import { callAction } from "@/lib/call-action";
 import { toast } from "@/components/ui/toast";
 import type { PostEditorHandle } from "@/components/post/editor/post-editor";
 import { useUploadSwitches } from "@/hooks/use-upload-switches";
@@ -50,13 +51,15 @@ export function usePostComposer(communityId: string | null = null, initialFlairs
     }
     setStatus(null);
     startTransition(async () => {
-      const result = await createPostAction({}, draftToFormData(latest, { ...extra, flairId: flairId ?? undefined }));
+      const result = await callAction(() =>
+        createPostAction({}, draftToFormData(latest, { ...extra, flairId: flairId ?? undefined }))
+      );
       if (result.error) {
         setStatus({ type: "error", text: result.error });
         return;
       }
       reset();
-      toast.success(result.success ?? "Post published");
+      toast.success(("success" in result && result.success) || "Post published");
       onPosted?.();
     });
   }

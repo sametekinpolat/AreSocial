@@ -16,7 +16,7 @@ export function ModPreview() {
   return (
     <div className="space-y-10">
       <ModerationPanel
-        community={{ id: "c1", name: "runners", status: "ACTIVE", ownerId: "u1" }}
+        community={{ id: "c1", name: "runners", status: "ACTIVE", ownerId: "u1", isDeleted: false}}
         ctx={{
           communityName: "runners",
           isGlobalModerator: false,
@@ -61,7 +61,7 @@ export function ModPreview() {
         flairs={[{ id: "flair-guide", name: "Guide", colorHex: "#A66BFF" }]}
         moderators={[
           { userId: "u1", canManageSettings: true, canManagePosts: true, canRestrictUsers: true, user: u("deniz.k") },
-          { userId: "u4", canManageSettings: false, canManagePosts: true, canRestrictUsers: true, user: u("selin") },
+          { userId: "u4", canManageSettings: false, canManagePosts: true, canRestrictUsers: true, user: u("selin"), isLeaving: true },
         ]}
       />
 

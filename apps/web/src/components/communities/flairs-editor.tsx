@@ -10,6 +10,7 @@ import {
   setFlairRequiredAction,
   updateFlairAction,
 } from "@/actions/flairs";
+import { callAction } from "@/lib/call-action";
 import { FlairColorField } from "@/components/flairs/flair-color-field";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
@@ -53,7 +54,8 @@ export function FlairsEditor({
   function run(action: () => Promise<ActionResult>, onDone?: () => void) {
     setMessage(null);
     start(async () => {
-      const result = await action();
+      const result = await callAction(action);
+      if ("requestFailed" in result) return setMessage({ type: "error", text: result.error });
       if (result.error) setMessage({ type: "error", text: result.error });
       else {
         if (result.success) toast.success(result.success);
@@ -70,7 +72,7 @@ export function FlairsEditor({
     setOrder(ids);
     setMessage(null);
     start(async () => {
-      const result = await reorderFlairsAction(communityId, ids);
+      const result = await callAction(() => reorderFlairsAction(communityId, ids));
       if (result.error) setMessage({ type: "error", text: result.error });
       setOrder(null);
     });

@@ -27,6 +27,7 @@ const mockSession = {
   deletion: null as null | { scheduledAt: string; removesContent: boolean },
   forget: jest.fn(async () => {}),
   reload: jest.fn(async () => {}),
+  updateAccount: jest.fn(),
   signOut: jest.fn(async () => {}),
 };
 jest.mock("@/providers/session", () => ({ useSession: () => mockSession }));

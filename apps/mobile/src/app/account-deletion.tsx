@@ -12,7 +12,7 @@ const longDate = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { da
  * web's: when it happens, Cancel deletion, Sign out.
  */
 export default function AccountDeletionScreen() {
-  const { deletion, reload, signOut } = useSession();
+  const { deletion, reload, updateAccount, signOut } = useSession();
   const toast = useToast();
   const [cancelling, setCancelling] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -23,7 +23,8 @@ export default function AccountDeletionScreen() {
     setError(null);
     try {
       await api.me.deletion.cancel();
-      await reload();
+      updateAccount({ deletion: null });
+      void reload();
       toast("Deletion cancelled. Welcome back!", "success");
     } catch (e) {
       setError(errorMessage(e));

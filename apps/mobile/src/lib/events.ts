@@ -1,19 +1,13 @@
 /**
  * Date and time helpers for scheduling an event (#163), the same rules as
- * the web's form: a local date plus start and end times, where an end at
- * or before the start means the next day. Times go to the API as UTC ISO
- * strings, so the server never has to guess the moderator's timezone.
+ * the web's form: a date plus start and end times in Istanbul time
+ * whatever the phone's zone (#360), where an end at or before the start
+ * means the next day. Times go to the API as UTC ISO strings.
  */
 
+import { eventTimeToDate } from "@aresocial/shared/event-time";
+
 const pad = (n: number) => String(n).padStart(2, "0");
-
-/** A local date as `YYYY-MM-DD`. */
-export const toDateValue = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-
-/** The next `count` days as `YYYY-MM-DD`, starting today. */
-export function upcomingDays(from: Date, count: number) {
-  return Array.from({ length: count }, (_, i) => toDateValue(new Date(from.getFullYear(), from.getMonth(), from.getDate() + i)));
-}
 
 /** "18:00", "9:5" or "0930" → "18:00", "09:05", "09:30"; `null` if it isn't a time. */
 export function parseTime(text: string): string | null {
@@ -25,15 +19,6 @@ export function parseTime(text: string): string | null {
   return `${pad(h)}:${pad(m)}`;
 }
 
-/** A local date and `HH:MM` as a Date in this device's timezone. */
-export function combine(date: string, time: string | null): Date | null {
-  if (!date || !time) return null;
-  const [y, mo, d] = date.split("-").map(Number);
-  const [h, mi] = time.split(":").map(Number);
-  const result = new Date(y, mo - 1, d, h, mi);
-  return isNaN(result.getTime()) ? null : result;
-}
-
 export function addHours(time: string, hours: number) {
   const [h, m] = time.split(":").map(Number);
   return `${pad((h + hours) % 24)}:${pad(m)}`;
@@ -41,8 +26,8 @@ export function addHours(time: string, hours: number) {
 
 /** Start and end of the event; an end at or before the start rolls to the next day. */
 export function eventWindow(date: string, startText: string, endText: string) {
-  const start = combine(date, parseTime(startText));
-  let end = combine(date, parseTime(endText));
+  const start = eventTimeToDate(date, parseTime(startText));
+  let end = eventTimeToDate(date, parseTime(endText));
   let endsNextDay = false;
   if (start && end && end <= start) {
     end = new Date(end.getTime() + 86_400_000);

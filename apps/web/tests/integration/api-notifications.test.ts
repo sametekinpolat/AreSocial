@@ -1,5 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
+import * as bus from "@/lib/realtime/bus";
 import { blockUser } from "@/lib/services/blocks";
 import { sendInvite } from "@/lib/services/communities";
 import { GET as listRoute } from "@/app/api/v1/me/notifications/route";
@@ -26,7 +28,7 @@ async function invite(owner: { id: string }, invitee: { username: string | null 
 }
 
 describe("GET /api/v1/me/notifications", () => {
-  it("lists replies and invites with the web's fields, without web links, and counts unread", async () => {
+  it("lists replies and invites with the web's fields and links, and counts unread", async () => {
     const me = await makeAppUser();
     const replier = await makeUser({ username: "replier" });
     const post = await makePost(me, await makeCommunity(me), "Exam tips");
@@ -40,8 +42,27 @@ describe("GET /api/v1/me/notifications", () => {
     const [inv, reply] = data.items;
     expect(inv).toMatchObject({ type: "COMMUNITY_INVITE", actorHandle: "host", inviteId, inviteCommunityName: community.name, inviteStatus: "PENDING" });
     expect(reply).toMatchObject({ type: "REPLY", postId: post.id, postTitle: "Exam tips", commentId: comment.id, excerpt: "Good luck" }); // plain text (#156)
-    expect(reply).not.toHaveProperty("href");
+    expect(inv.href).toBe(`/communities/${community.name}`);
+    expect(reply.href).toMatch(new RegExp(`/comments/${post.id}/.*#comment-${comment.id}$`));
     expect(await unread(token)).toBe(2);
+  });
+
+  it("links messages, reports and antivirus blocks to what they're about (#425)", async () => {
+    const me = await makeAppUser();
+    const uploader = await makeUser({ username: "uploader" });
+    const community = await makeCommunity(me);
+    const add = async (data: Omit<Prisma.NotificationUncheckedCreateInput, "userId">) =>
+      (await prisma.notification.create({ data: { ...data, userId: me.id } })).id;
+    const expected = {
+      [await add({ type: "DIRECT_MESSAGE", actorId: uploader.id })]: "/messages",
+      [await add({ type: "REPORTS", communityId: community.id })]: `/communities/${community.name}/moderation`,
+      [await add({ type: "REPORTS" })]: "/moderation",
+      [await add({ type: "MALWARE_BLOCKED", actorId: uploader.id })]: "/u/uploader",
+      [await add({ type: "MALWARE_BLOCKED" })]: null,
+      [await add({ type: "BADGE_REVOKED" })]: null,
+    };
+    const { items } = await list(await tokenFor(me));
+    expect(Object.fromEntries(items.map((n) => [n.id, n.href]))).toEqual(expected);
   });
 
   it("leaves out notifications from someone you blocked", async () => {
@@ -101,6 +122,28 @@ describe("PUT /api/v1/invites/{id}", () => {
     expect(await prisma.communityMember.count({ where: { userId: me.id, communityId: community.id } })).toBe(0);
   });
 
+  it.each([true, false])("reads only the invite's own notification, and tells open screens (accept: %s, #549)", async (accept) => {
+    const me = await makeAppUser();
+    const other = await makeAppUser();
+    const host = await makeUser();
+    const { community, inviteId } = await invite(host, me);
+    expectOk(await sendInvite(host.id, { communityId: community.id, communityName: community.name, inviteeUsername: other.username }));
+    await invite(await makeUser(), me);
+    const token = await tokenFor(me);
+    const otherToken = await tokenFor(other);
+    expect(await unread(token)).toBe(2);
+
+    const signal = vi.spyOn(bus, "signalUnread");
+    await json(await answer(inviteId, accept, token), 200);
+    expect(signal).toHaveBeenCalledWith([me.id]);
+
+    const { items } = await list(token);
+    expect(items.find((n) => n.inviteId === inviteId)?.isRead).toBe(true);
+    expect(items.find((n) => n.inviteId !== inviteId)?.isRead).toBe(false);
+    expect(await unread(token)).toBe(1);
+    expect(await unread(otherToken)).toBe(1);
+  });
+
   it("refuses someone else's invite, a closed community, bad input and guests", async () => {
     const me = await makeAppUser();
     const owner = await makeUser();
@@ -116,5 +159,7 @@ describe("PUT /api/v1/invites/{id}", () => {
     await prisma.community.update({ where: { id: community.id }, data: { status: "CLOSED" } });
     expect(await errorCode(await answer(inviteId, true, token), 403)).toBeTruthy();
     expect(await prisma.communityMember.count({ where: { userId: me.id, communityId: community.id } })).toBe(0);
+    // A refused answer leaves the notification unread (#549).
+    expect(await unread(token)).toBe(1);
   });
 });

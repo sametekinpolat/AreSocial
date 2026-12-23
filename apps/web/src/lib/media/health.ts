@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { MediaBucket, MediaStatus } from "@/generated/prisma/client";
-import { mediaQueue } from "@/lib/media/queue";
+import { withMediaQueue } from "@/lib/media/queue";
 import { isScannerEnabled, pingScanner } from "@/lib/media/clamav";
 
 /**
@@ -37,12 +37,11 @@ export type MediaHealth = {
 
 export async function getMediaHealth(now = new Date()): Promise<MediaHealth> {
   const ago = (ms: number) => new Date(now.getTime() - ms);
-  const queue = mediaQueue();
 
-  const [counts, workers, [oldest], stuckProcessing, pendingDeletions, unarchivedEvidence, misplaced, scanner] = await Promise.all([
-    queue.getJobCounts("waiting", "active", "delayed", "failed"),
-    queue.getWorkers(),
-    queue.getWaiting(0, 0),
+  const [[counts, workers, [oldest]], stuckProcessing, pendingDeletions, unarchivedEvidence, misplaced, scanner] = await Promise.all([
+    withMediaQueue((queue) =>
+      Promise.all([queue.getJobCounts("waiting", "active", "delayed", "failed"), queue.getWorkers(), queue.getWaiting(0, 0)])
+    ),
     prisma.media.count({ where: { status: MediaStatus.PROCESSING, uploadedAt: { lt: ago(HEALTH_LIMITS.processingMs) } } }),
     prisma.mediaDeletion.count({ where: { createdAt: { lt: ago(HEALTH_LIMITS.outboxMs) } } }),
     prisma.mediaEvidence.count({ where: { archivedAt: null, deletedAt: { lt: ago(HEALTH_LIMITS.outboxMs) } } }),

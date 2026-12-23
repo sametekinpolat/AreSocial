@@ -14,7 +14,7 @@ import { resolveReportWithAction, reviewReport } from "@/lib/services/moderation
 export const POST = withApi(
   { auth: "required", params: ModerationItemParamsSchema, body: ReportDecisionBodySchema },
   async ({ viewerId, params, body }): Promise<ApiResult<MessageResponse>> => {
-    const community = await findModeratedCommunity(params.name);
+    const community = await findModeratedCommunity(params.name, viewerId);
     if ("ok" in community) return community;
     if (body.decision === "dismiss") return asMessage(await reviewReport(viewerId, params.id, community.id, "dismiss"));
     return asMessage(await resolveReportWithAction(viewerId, params.id, community.id, body.action, body.reason));

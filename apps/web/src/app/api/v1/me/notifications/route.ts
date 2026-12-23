@@ -6,15 +6,10 @@ import { countUnreadNotifications, listNotifications } from "@/lib/services/noti
 /**
  * Your latest notifications, newest first, and the unread count (#163), the
  * same list as the web's: replies, mentions, invites and events, without
- * anything from or about someone blocked either way. The web-only `href`
- * is left out: the app opens posts and communities by id and name.
+ * anything from or about someone blocked either way. `href` is the web's
+ * path; the app maps it to a screen (#425).
  */
 export const GET = withApi({ auth: "required" }, async ({ viewerId }): Promise<ApiResult<NotificationsResponse>> => {
-  const [list, unread] = await Promise.all([listNotifications(viewerId), countUnreadNotifications(viewerId)]);
-  const items = list.map((n) => {
-    const { href, ...rest } = n;
-    void href;
-    return rest;
-  });
+  const [items, unread] = await Promise.all([listNotifications(viewerId), countUnreadNotifications(viewerId)]);
   return apiOk({ items, unread });
 });

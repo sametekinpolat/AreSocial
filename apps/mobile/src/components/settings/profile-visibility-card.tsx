@@ -1,7 +1,7 @@
 import { Switch, View } from "react-native";
 import { EyeOff } from "lucide-react-native";
 import { PROFILE_PRIVACY_KEYS, PROFILE_PRIVACY_LABELS } from "@aresocial/shared/validations/profile-privacy";
-import { InlineAlert, SectionCard, Skeleton, Text, useToast } from "@/components/ui";
+import { Button, InlineAlert, SectionCard, Skeleton, Text, useToast } from "@/components/ui";
 import { useProfilePrivacy, useSetProfilePrivacy } from "@/hooks/use-settings";
 import { errorMessage } from "@/lib/errors";
 import { useTheme } from "@/theme/theme-provider";
@@ -23,10 +23,17 @@ export function ProfileVisibilityCard() {
       title="Profile visibility"
       description="Choose what others see on your profile. You and global moderators can still see everything."
     >
-      {settings.isError ? (
-        <InlineAlert tone="danger">{errorMessage(settings.error)}</InlineAlert>
-      ) : !value ? (
-        <Skeleton className="h-40 w-full rounded-card" />
+      {!value ? (
+        settings.isError ? (
+          <View className="gap-3">
+            <InlineAlert tone="danger">{errorMessage(settings.error)}</InlineAlert>
+            <Button size="sm" variant="soft" onPress={() => void settings.refetch()}>
+              Try again
+            </Button>
+          </View>
+        ) : (
+          <Skeleton className="h-40 w-full rounded-card" />
+        )
       ) : (
         <View className="gap-1">
           {PROFILE_PRIVACY_KEYS.map((key) => {

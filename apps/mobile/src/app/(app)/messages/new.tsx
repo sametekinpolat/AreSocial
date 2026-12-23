@@ -1,6 +1,6 @@
-import { useEffect } from "react";
+import { useCallback } from "react";
 import { View } from "react-native";
-import { Redirect, router, Stack, useLocalSearchParams } from "expo-router";
+import { Redirect, router, Stack, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { CloudOff } from "lucide-react-native";
 import type { MessagePerson } from "@aresocial/shared/api";
 import { SignInRequired } from "@/components/auth/sign-in-required";
@@ -25,14 +25,22 @@ export default function NewConversationScreen() {
   const eligibility = useCanMessage(userId, status === "signed-in");
   const existing = eligibility.data?.conversationId;
 
-  useEffect(() => {
-    if (existing) router.replace(`/messages/${existing}`);
-  }, [existing]);
+  // Only while this screen is in front: `replace` acts on the one that is.
+  useFocusEffect(
+    useCallback(() => {
+      if (existing) router.replace(`/messages/${existing}`);
+    }, [existing])
+  );
 
   if (!username) return <Redirect href="/messages" />;
   if (status !== "signed-in") return <SignInRequired title="Log in to send messages" />;
 
-  const error = profile.error ?? eligibility.error;
+  // Only for what isn't loaded: a failed refresh keeps the chat and what you typed (#374).
+  const error = (!profile.data && profile.error) || (!eligibility.data && eligibility.error);
+  const retry = () => {
+    if (profile.isError) void profile.refetch();
+    if (eligibility.isError) void eligibility.refetch();
+  };
   if (error) {
     return (
       <>
@@ -41,7 +49,7 @@ export default function NewConversationScreen() {
           icon={CloudOff}
           title="Couldn't start this conversation"
           description={errorMessage(error)}
-          action={<Button onPress={() => void (profile.isError ? profile.refetch() : eligibility.refetch())}>Try again</Button>}
+          action={<Button onPress={retry}>Try again</Button>}
           className="m-4"
         />
       </>

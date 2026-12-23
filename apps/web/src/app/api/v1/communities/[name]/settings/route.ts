@@ -16,7 +16,7 @@ import { prisma } from "@/lib/prisma";
 export const GET = withApi(
   { auth: "required", params: CommunityParamsSchema },
   async ({ viewerId, params }): Promise<ApiResult<CommunitySettingsResponse>> => {
-    const community = await findModeratedCommunity(params.name);
+    const community = await findModeratedCommunity(params.name, viewerId);
     if ("ok" in community) return community;
     const ctx = await getModerationContext(viewerId, community.id);
     if (!ctx.hasAnyAccess) return apiFail("FORBIDDEN", "You don't moderate this community.");
@@ -34,7 +34,7 @@ export const GET = withApi(
               canManagePosts: true,
               canRestrictUsers: true,
               canManageSettings: true,
-              user: { select: { username: true, image: true } },
+              user: { select: { username: true, image: true, deletionScheduledAt: true } },
             },
           })
         : [],
@@ -55,7 +55,7 @@ export const GET = withApi(
         // The owner always has every permission, whatever their row says.
         const isOwner = m.userId === community.ownerId;
         const all = isOwner ? { canManagePosts: true, canRestrictUsers: true, canManageSettings: true } : {};
-        return { ...m, ...all, username: user.username, image: user.image, isOwner };
+        return { ...m, ...all, username: user.username, image: user.image, isOwner, isLeaving: user.deletionScheduledAt !== null };
       }),
     });
   }

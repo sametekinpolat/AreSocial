@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { authConfig } from "@/auth.config";
+import { AUTH_PAGES } from "@/lib/auth-redirect";
 
 type JwtParams = Parameters<typeof authConfig.callbacks.jwt>[0];
 
@@ -50,6 +51,13 @@ describe("authConfig authorized callback: failed Connect (#147)", () => {
   it("still sends a signed-in user without an error where they meant to go", () => {
     const res = authorized("http://localhost/login?callbackUrl=%2Fsettings%2Fprofile", true) as Response;
     expect(res.headers.get("location")).toBe("http://localhost/settings/profile");
+  });
+
+  it.each(AUTH_PAGES)("sends a signed-in user on %s home when the return address isn't a page of ours (#402)", (page) => {
+    for (const to of ["/\t/evil.example", "/.//evil.example", "/\t/["]) {
+      const res = authorized(`http://localhost${page}?callbackUrl=${encodeURIComponent(to)}`, true) as Response;
+      expect(res.headers.get("location")).toBe("http://localhost/");
+    }
   });
 });
 

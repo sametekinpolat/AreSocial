@@ -15,7 +15,7 @@ import { getModerationPanel } from "@/lib/services/moderation";
 export const GET = withApi(
   { auth: "required", params: CommunityParamsSchema },
   async ({ viewerId, params }): Promise<ApiResult<ModerationPanelResponse>> => {
-    const community = await findModeratedCommunity(params.name);
+    const community = await findModeratedCommunity(params.name, viewerId);
     if ("ok" in community) return community;
     const ctx = await getModerationContext(viewerId, community.id);
     if (!ctx.hasAnyAccess) return apiFail("FORBIDDEN", "You don't moderate this community.");

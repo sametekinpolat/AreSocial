@@ -133,6 +133,22 @@ describe("POST …/moderation/reports/{id}", () => {
     expect(await prisma.modLog.count({ where: { communityId: community.id, moderatorId: owner.id } })).toBeGreaterThan(0);
   });
 
+  it("refuses to resolve post and comment reports without 'manage posts' (#407)", async () => {
+    const { community, post, comment, author, reporter } = await setup();
+    const mod = await makeAppUser();
+    await makeModerator(mod, community, { canRestrictUsers: true, canManageSettings: true });
+    const token = await tokenFor(mod);
+    for (const target of [{ postId: post.id }, { commentId: comment.id }]) {
+      const report = await fileReport(reporter.id, community, target, author.id);
+      expect(await errorCode(await decide(community.name, report.id, { decision: "resolve", action: "mute_1d" }, token), 403)).toBe("FORBIDDEN");
+      expect((await prisma.report.findUniqueOrThrow({ where: { id: report.id } })).status).toBe("PENDING");
+      await json<MessageResponse>(await decide(community.name, report.id, { decision: "dismiss" }, token), 200);
+    }
+    expect((await prisma.post.findUniqueOrThrow({ where: { id: post.id } })).isDeleted).toBe(false);
+    expect((await prisma.comment.findUniqueOrThrow({ where: { id: comment.id } })).isDeleted).toBe(false);
+    expect(await prisma.communityRestriction.count({ where: { communityId: community.id } })).toBe(0);
+  });
+
   it("refuses bad decisions, non-moderators and reports from another community", async () => {
     const { community, post, author, reporter, member, owner, ownerToken } = await setup();
     const report = await fileReport(reporter.id, community, { postId: post.id }, author.id);
@@ -259,7 +275,7 @@ describe("bans and mutes", () => {
     expect(await errorCode(await restrict(community.name, { username: author.username, type: "KICK" }, ownerToken), 400)).toBe("INVALID");
     expect(await errorCode(await restrict(community.name, { username: author.username, type: "MUTE", days: 0 }, ownerToken), 400)).toBe("INVALID");
 
-    await json<MessageResponse>(await restrict(community.name, { username: author.username, type: "BAN" }, ownerToken), 201);
+    await json<MessageResponse>(await restrict(community.name, { username: author.username, type: "BAN", reason: "Threats" }, ownerToken), 201);
     const ban = await prisma.communityRestriction.findFirstOrThrow({ where: { communityId: community.id } });
     expect(await errorCode(await lift(community.name, ban.id, modToken), 403)).toBe("FORBIDDEN");
   });

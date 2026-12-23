@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { ApiRequestError, cachedTokenStore, createApiClient, type FetchLike, type StoredTokens, type TokenStore } from "../src/client";
+import { ApiRequestError, cachedTokenStore, createApiClient, SessionChangedError, type FetchLike, type StoredTokens, type TokenStore } from "../src/client";
 
 /** The API client's token handling (#162), against a fake server. */
 
@@ -63,6 +63,15 @@ describe("createApiClient", () => {
     expect(calls.at(-1)).toMatchObject({ key: "GET /me", auth: "Bearer access-1" });
   });
 
+  it("stores nothing when the login asks for a second step (#348)", async () => {
+    const store = memoryStore();
+    const challenge = { status: "two_factor_required", challenge: "c1", challengeExpiresAt: inMinutes(5), methods: ["totp"] };
+    const { fetch } = server({ "POST /auth/login": () => ({ status: 200, body: challenge }) });
+    const data = await client(store, fetch).api.auth.login({ identifier: "ada", password: "pw", deviceName: "Pixel", platform: "android" });
+    expect(data).toEqual(challenge);
+    expect(store.value).toBeNull();
+  });
+
   it("refreshes shortly before the access token expires", async () => {
     const store = memoryStore(tokens(1, 0.5));
     const { fetch, calls } = server({ "POST /auth/refresh": refreshTo(2), "GET /feed": () => ({ status: 200, body: { items: [], nextCursor: null } }) });
@@ -112,6 +121,17 @@ describe("createApiClient", () => {
     const { api, onSignedOut } = client(store, fetch);
     await expect(api.me.get()).rejects.toMatchObject({ code: "UNAUTHORIZED" });
     expect(onSignedOut).toHaveBeenCalledWith(why);
+  });
+
+  it("still says so when the device can't delete the tokens (#375)", async () => {
+    const store = memoryStore(tokens(1));
+    store.clear = async () => {
+      throw new Error("keychain locked");
+    };
+    const { fetch } = server({ "POST /auth/refresh": () => error(401, "UNAUTHORIZED"), "GET /me": () => error(401, "UNAUTHORIZED") });
+    const { api, onSignedOut } = client(store, fetch);
+    await expect(api.me.get()).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    expect(onSignedOut).toHaveBeenCalledOnce();
   });
 
   it("keeps the session when the network fails", async () => {
@@ -260,15 +280,6 @@ describe("createApiClient", () => {
     expect(init?.headers).toMatchObject({ "x-trusted-device": "remembered-token" });
   });
 
-  it("clears local tokens on logout even if the server can't be reached", async () => {
-    const store = memoryStore(tokens(1));
-    const fetch: FetchLike = vi.fn(async () => {
-      throw new TypeError("offline");
-    });
-    await expect(client(store, fetch).api.auth.logout()).rejects.toMatchObject({ code: "NETWORK" });
-    expect(store.value).toBeNull();
-  });
-
   describe("staying signed in on bad connections (#208)", () => {
     it("keeps the tokens when the refresh fails with anything but 401", async () => {
       for (const failure of [error(400, "INVALID"), error(429, "RATE_LIMITED"), error(500, "INTERNAL")]) {
@@ -365,5 +376,189 @@ describe("cachedTokenStore (#208)", () => {
     finishRead(tokens(1));
     expect(await first).toEqual(tokens(2));
     expect(await store.get()).toEqual(tokens(2));
+  });
+});
+
+/** Signing out, or handing the phone to someone else, while requests are still running. */
+describe("changing accounts with requests still running (#372)", () => {
+  const signedIn = (n: number) => ({ status: 200, body: { status: "signed_in", user: {}, onboarding: {}, ...tokens(n) } });
+  const who = { identifier: "b", password: "pw", deviceName: "Pixel", platform: "android" as const };
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  /** A server whose answers wait until the test releases them, for the paths in `held`. */
+  function slowServer(initial: StoredTokens | null, held: string[], routes: Parameters<typeof server>[0]) {
+    const inner = memoryStore(initial);
+    const store = cachedTokenStore(inner);
+    const { fetch, calls } = server(routes);
+    const waiting: (() => void)[] = [];
+    const slow: FetchLike = async (url, init) => {
+      if (held.some((path) => url.includes(path))) await new Promise<void>((resolve) => waiting.push(resolve));
+      return fetch(url, init);
+    };
+    const { api, onSignedOut } = client(store, slow);
+    const release = async () => {
+      held.length = 0;
+      waiting.splice(0).forEach((go) => go());
+      await settle();
+    };
+    return { api, store, inner, calls, onSignedOut, release };
+  }
+
+  it("signs out without the network, and hands over the refresh token before clearing", async () => {
+    const store = memoryStore(tokens(1));
+    const fetch = vi.fn();
+    const remember = vi.fn(async () => {
+      expect(store.value).toEqual(tokens(1));
+    });
+    await client(store, fetch).api.auth.signOut(remember);
+    expect(remember).toHaveBeenCalledWith("refresh-1");
+    expect(store.value).toBeNull();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("signs out even when the tokens can't be read or remembered", async () => {
+    const broken = memoryStore(tokens(1));
+    broken.get = async () => Promise.reject(new Error("keychain locked"));
+    await client(broken, vi.fn()).api.auth.signOut();
+    expect(broken.value).toBeNull();
+
+    const store = memoryStore(tokens(1));
+    await client(store, vi.fn()).api.auth.signOut(async () => Promise.reject(new Error("disk full")));
+    expect(store.value).toBeNull();
+  });
+
+  it("ends a server session without touching the stored tokens, and trusts only a 204", async () => {
+    const store = memoryStore(tokens(2));
+    const answers = [204, 200, 429, 500];
+    const { fetch, calls } = server({ "POST /auth/logout": () => ({ status: answers.shift()!, body: {} }) });
+    const { api } = client(store, fetch);
+    expect(await api.auth.endSession("refresh-1")).toBe(true);
+    for (let i = 0; i < 3; i++) expect(await api.auth.endSession("refresh-1")).toBe(false);
+    expect(calls[0]).toEqual({ key: "POST /auth/logout", auth: undefined, body: { refreshToken: "refresh-1" } });
+    expect(store.value).toEqual(tokens(2));
+  });
+
+  it.each([
+    ["succeeds", refreshTo(9)],
+    ["is refused", () => error(401, "UNAUTHORIZED")],
+    ["fails", () => error(500, "INTERNAL")],
+  ])("stores nothing and says nothing when a refresh %s after sign-out", async (_name, answer) => {
+    const s = slowServer(tokens(1, 0.5), ["/auth/refresh"], { "POST /auth/refresh": answer });
+    const late = s.api.me.get().catch((e: unknown) => e);
+    await settle();
+    await s.api.auth.signOut();
+    await s.release();
+    expect(await late).toBeInstanceOf(SessionChangedError);
+    expect(await late).toMatchObject({ code: "UNAUTHORIZED", message: "" });
+    expect(s.inner.value).toBeNull();
+    expect(await s.store.get()).toBeNull();
+    expect(s.onSignedOut).not.toHaveBeenCalled();
+    expect(s.calls.map((c) => c.key)).toEqual(["POST /auth/refresh"]);
+  });
+
+  it.each([
+    ["succeeds", refreshTo(9)],
+    ["is refused", () => error(401, "UNAUTHORIZED")],
+    ["fails", () => error(500, "INTERNAL")],
+  ])("signs the next account in at once while the last one's refresh hangs, then %s", async (_name, answer) => {
+    const s = slowServer(tokens(1, 0.5), ["/auth/refresh"], {
+      "POST /auth/refresh": answer,
+      "POST /auth/login": () => signedIn(2),
+      "GET /me": () => ({ status: 200, body: { user: { id: "b" } } }),
+    });
+    const late = s.api.me.get().catch((e: unknown) => e);
+    await settle();
+    await s.api.auth.signOut();
+    await s.api.auth.login(who);
+    // Doesn't wait for the hanging refresh.
+    await expect(s.api.me.get()).resolves.toEqual({ user: { id: "b" } });
+    await s.release();
+    expect(await late).toBeInstanceOf(SessionChangedError);
+    expect(s.inner.value).toEqual(tokens(2));
+    expect(await s.store.get()).toEqual(tokens(2));
+    expect(s.onSignedOut).not.toHaveBeenCalled();
+    expect(s.calls.filter((c) => c.key === "GET /me").map((c) => c.auth)).toEqual(["Bearer access-2"]);
+  });
+
+  it("never sends a request again as the next account after a late 401", async () => {
+    const s = slowServer(tokens(1), ["/me/profile"], {
+      "PATCH /me/profile": () => error(401, "UNAUTHORIZED"),
+      "POST /auth/login": () => signedIn(2),
+    });
+    const late = s.api.me.updateProfile({ name: "A" }).catch((e: unknown) => e);
+    await settle();
+    await s.api.auth.signOut();
+    await s.api.auth.login(who);
+    await s.release();
+    expect(await late).toBeInstanceOf(SessionChangedError);
+    expect(s.calls.filter((c) => c.key === "PATCH /me/profile").map((c) => c.auth)).toEqual(["Bearer access-1"]);
+    expect(s.calls.some((c) => c.key === "POST /auth/refresh")).toBe(false);
+    expect(s.inner.value).toEqual(tokens(2));
+  });
+
+  it("doesn't deliver a late answer to the last account's request", async () => {
+    const s = slowServer(tokens(1), ["/me"], { "GET /me": () => ({ status: 200, body: { user: { id: "a" } } }) });
+    const late = s.api.me.get().catch((e: unknown) => e);
+    await settle();
+    await s.api.auth.signOut();
+    await s.release();
+    expect(await late).toBeInstanceOf(SessionChangedError);
+  });
+
+  it("still delivers what a guest was reading when they sign in", async () => {
+    const s = slowServer(null, ["/feed"], { "GET /feed": () => ({ status: 200, body: { items: [], nextCursor: null } }), "POST /auth/login": () => signedIn(2) });
+    const feed = s.api.feed();
+    await settle();
+    await s.api.auth.login(who);
+    await s.release();
+    await expect(feed).resolves.toEqual({ items: [], nextCursor: null });
+  });
+
+  it.each([
+    ["password", (api: ReturnType<typeof createApiClient>) => api.me.settings.changePassword({ currentPassword: "a", password: "b", confirm: "b" }), "PUT /me/password"],
+    ["two-factor", (api: ReturnType<typeof createApiClient>) => api.me.twoFactor.confirm("totp", "123456"), "POST /me/two-factor/methods/totp/confirm"],
+  ])("a late %s change stores nothing for the next account", async (_name, change, route) => {
+    const s = slowServer(tokens(1), [route.split(" ")[1]], {
+      [route]: () => ({ status: 200, body: { message: "ok", accessToken: "access-late", accessTokenExpiresAt: inMinutes(15) } }),
+      "POST /auth/login": () => signedIn(2),
+    });
+    const late = (change(s.api) as Promise<unknown>).catch((e: unknown) => e);
+    await settle();
+    await s.api.auth.signOut();
+    await s.api.auth.login(who);
+    await s.release();
+    expect(await late).toBeInstanceOf(SessionChangedError);
+    expect(s.inner.value).toEqual(tokens(2));
+  });
+
+  it("still tells running requests why the server ended the session", async () => {
+    const store = memoryStore(tokens(1));
+    const { fetch } = server({ "GET /me": () => error(401, "UNAUTHORIZED"), "POST /auth/refresh": () => error(401, "UNAUTHORIZED") });
+    const failed = await client(store, fetch).api.me.get().catch((e: unknown) => e);
+    expect(failed).not.toBeInstanceOf(SessionChangedError);
+    expect((failed as ApiRequestError).message).toContain("You've been signed out");
+  });
+
+  it("a sign-out during a slow write leaves memory and storage empty", async () => {
+    let finishWrite!: () => void;
+    const inner = memoryStore(tokens(1));
+    const store = cachedTokenStore({
+      ...inner,
+      set: async (t) => {
+        await new Promise<void>((resolve) => (finishWrite = resolve));
+        inner.value = t;
+      },
+      clear: async () => {
+        inner.value = null;
+      },
+    });
+    const writing = store.set(tokens(2));
+    await settle();
+    const clearing = store.clear();
+    expect(await store.get()).toBeNull();
+    finishWrite();
+    await Promise.all([writing, clearing]);
+    expect(await store.get()).toBeNull();
+    expect(inner.value).toBeNull();
   });
 });

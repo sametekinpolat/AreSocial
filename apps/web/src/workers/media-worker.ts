@@ -36,6 +36,7 @@ import { notifyEventMembers } from "@/lib/services/events";
 import { pruneOldNotifications } from "@/lib/services/notifications";
 import { pushProvider, sendPendingPushes } from "@/lib/services/push";
 import { finalizeDueAccountDeletions } from "@/lib/services/account-deletion-final";
+import { hideDeletedCommunityPhotos } from "@/lib/services/deleted-communities";
 import { getMediaConfig } from "@/lib/media/config";
 import { isScannerEnabled } from "@/lib/media/clamav";
 import { prisma } from "@/lib/prisma";
@@ -86,6 +87,8 @@ const worker = new Worker(
         return expireDataExports();
       case "account-deletion":
         return finalizeDueAccountDeletions();
+      case "deleted-communities":
+        return { hidden: await hideDeletedCommunityPhotos() };
       case "notifications-prune":
         return { pruned: await pruneOldNotifications() };
       case "geoip-update":
@@ -144,6 +147,8 @@ await mediaQueue().upsertJobScheduler("notifications-prune", { every: 24 * HOUR 
 // Final deletion of accounts past their 30-day grace period (#144). An
 // account that fails is retried on the next run.
 await mediaQueue().upsertJobScheduler("account-deletion", { every: 24 * HOUR }, { name: "account-deletion" });
+// Hides the photos of communities deleted too long ago to restore (#399).
+await mediaQueue().upsertJobScheduler("deleted-communities", { every: 24 * HOUR }, { name: "deleted-communities" });
 // Deletes activity records past LEGAL_RECORD_RETENTION_DAYS, unless on legal hold (#267).
 await mediaQueue().upsertJobScheduler("legal-records-expire", { every: 24 * HOUR }, { name: "legal-records-expire" });
 // Erases the text of direct messages deleted or removed longer ago than

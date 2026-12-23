@@ -5,11 +5,11 @@ import type { ServiceResult } from "@/lib/services/result";
 
 /**
  * The community behind `/api/v1/communities/{name}/moderation/…` (#270), or
- * a 404. Each moderation service checks the viewer's permissions itself,
+ * a 404; a deleted one (#399) is a 404 too, except for global moderators. Each moderation service checks the viewer's permissions itself,
  * the same as for the web's server actions.
  */
-export async function findModeratedCommunity(name: string) {
-  const community = await getModeratedCommunity(name);
+export async function findModeratedCommunity(name: string, viewerId: string) {
+  const community = await getModeratedCommunity(name, viewerId);
   return community ?? apiFail("NOT_FOUND", "This community doesn't exist.");
 }
 

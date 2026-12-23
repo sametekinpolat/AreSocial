@@ -8,6 +8,6 @@ export const metadata: Metadata = { title: "Accounts" };
 
 /** Help with one account (#349): resetting two-factor authentication. Global moderators only. */
 export default async function AccountsPage() {
-  const { ready } = await globalModeratorPage();
+  const { ready } = await globalModeratorPage("/moderation/accounts");
   return ready ? <AccountsScreen /> : <TwoFactorPrompt />;
 }

@@ -1,13 +1,15 @@
 "use client";
 
-import { useActionState, useEffect, useRef } from "react";
+import { useActionState, useEffect, useRef, useState, useTransition } from "react";
 import { ArrowRight, BadgeCheck } from "lucide-react";
-import { continueAfterVerifyAction } from "@/actions/verify";
+import { continueAfterVerifyAction, type ContinueResult } from "@/actions/verify";
 import { Button } from "@/components/ui/button";
+import { InlineAlert } from "@/components/ui/inline-alert";
 import { AuthShell } from "@/components/auth/auth-shell";
 import { VerifyConfirm } from "@/components/auth/verify-confirm";
 import { VerifyStatus } from "@/components/auth/verify-status";
 import { useFinishSignIn } from "@/hooks/use-finish-sign-in";
+import { callAction } from "@/lib/call-action";
 import { announceVerifiedSignIn } from "@/lib/verification-channel";
 
 /**
@@ -16,11 +18,28 @@ import { announceVerifiedSignIn } from "@/lib/verification-channel";
  * browsers without JavaScript, and if the automatic submit is blocked.
  */
 export function VerifyContinue({ token }: { token: string }) {
-  const [result, formAction, pending] = useActionState(continueAfterVerifyAction, null);
+  // `formAction` is for browsers without JavaScript; `handleSubmit` can show an error (#370).
+  const [posted, formAction] = useActionState(continueAfterVerifyAction, null);
+  const [answer, setAnswer] = useState<ContinueResult | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [pending, startTransition] = useTransition();
+  const result = answer ?? posted;
   const form = useRef<HTMLFormElement>(null);
   const submitted = useRef(false);
   const finish = useFinishSignIn();
   const signedIn = result !== null && "signedIn" in result;
+
+  function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setError(null);
+    const formData = new FormData(e.currentTarget);
+    startTransition(async () => {
+      const next = await callAction(() => continueAfterVerifyAction(null, formData));
+      // A failed request says nothing about the link, so "Continue" stays.
+      if ("requestFailed" in next) setError(next.error);
+      else setAnswer(next);
+    });
+  }
 
   useEffect(() => {
     // Once only: React may run effects twice in development.
@@ -48,7 +67,8 @@ export function VerifyContinue({ token }: { token: string }) {
       title="Confirming your email"
       description="One moment, we're signing you in."
     >
-      <form ref={form} action={formAction}>
+      <form ref={form} action={formAction} onSubmit={handleSubmit} className="space-y-4">
+        {error && <InlineAlert tone="danger">{error}</InlineAlert>}
         <input type="hidden" name="token" value={token} />
         <Button type="submit" size="md" className="w-full" disabled={pending || signedIn}>
           {pending || signedIn ? "Signing you in…" : "Continue"} <ArrowRight />

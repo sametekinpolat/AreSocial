@@ -7,6 +7,7 @@ import { Field } from "@/components/ui/field";
 import { InlineAlert } from "@/components/ui/inline-alert";
 import { Input } from "@/components/ui/input";
 import { requestPasswordResetAction } from "@/actions/auth";
+import { callAction } from "@/lib/call-action";
 
 /** Asks for the account's email and sends a reset link (#36). */
 export function ForgotPasswordForm() {
@@ -20,7 +21,7 @@ export function ForgotPasswordForm() {
     const formData = new FormData(e.currentTarget);
 
     startTransition(async () => {
-      const result = await requestPasswordResetAction(formData);
+      const result = await callAction(() => requestPasswordResetAction(formData));
       if (result.ok) setSent(result.message);
       else setError(result.error);
     });

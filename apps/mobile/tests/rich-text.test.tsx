@@ -69,6 +69,23 @@ describe("parity document (#180)", () => {
   });
 });
 
+describe("blocks and marks newer than the app (#444)", () => {
+  const newer = {
+    type: "doc",
+    content: [
+      { type: "paragraph", content: [text("marked", [{ type: "highlight" }])] },
+      { type: "callout", content: [text("Bring a pen")] },
+      { type: "poll" },
+    ],
+  } as unknown as RichTextDoc;
+
+  it.each([false, true])("keeps their text (preview: %s)", async (preview) => {
+    jest.spyOn(console, "warn").mockImplementation(() => {});
+    await wrap(<RichText doc={newer} preview={preview} />);
+    for (const t of [/marked/, /Bring a pen/, /Update the app to see this part/]) expect(screen.getAllByText(t).length).toBeGreaterThan(0);
+  });
+});
+
 describe("RichText", () => {
   beforeEach(() => jest.mocked(WebBrowser.openBrowserAsync).mockClear());
 

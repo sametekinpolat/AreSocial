@@ -5,6 +5,7 @@ import { RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ActionAlert, type ActionMessage } from "@/components/ui/inline-alert";
 import { resendVerificationEmailAction } from "@/actions/auth";
+import { callAction } from "@/lib/call-action";
 
 /** Seconds before another email can be requested. */
 const COOLDOWN = 60;
@@ -25,7 +26,7 @@ export function ResendVerification({ email }: { email: string | null }) {
     if (!email || wait > 0) return;
     setMessage(null);
     startTransition(async () => {
-      const res = await resendVerificationEmailAction(email);
+      const res = await callAction(() => resendVerificationEmailAction(email));
       if (res?.error) {
         setMessage({ type: "error", text: res.error });
       } else {

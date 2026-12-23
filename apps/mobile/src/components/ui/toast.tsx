@@ -22,6 +22,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const next = useRef(0);
 
   const show = useCallback((message: string, tone: Tone = "neutral") => {
+    // Nothing to say, e.g. a request of an account that has signed out (#372).
+    if (!message) return;
     const id = next.current++;
     setToasts((all) => [...all.slice(-2), { id, message, tone }]);
     setTimeout(() => setToasts((all) => all.filter((t) => t.id !== id)), 4000);

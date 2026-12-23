@@ -9,8 +9,9 @@ import { InlineAlert } from "@/components/ui/inline-alert";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Chip } from "@/components/ui/chip";
 import { useMediaQuery } from "@/hooks/use-media-query";
+import { callAction } from "@/lib/call-action";
 import { cn } from "@/lib/utils";
-import { GONE_LABEL, MessageText, PersonLine, newDay, timeLabel } from "@/components/messages/message-parts";
+import { MessageText, PersonLine, goneLabel, newDay, timeLabel } from "@/components/messages/message-parts";
 
 /**
  * Global moderators: "Open messages" on a message report (#340). Shows the
@@ -29,7 +30,7 @@ export function ReportedMessageButton({ reportId }: { reportId: string }) {
     setOpen(true);
     setError(null);
     startLoading(async () => {
-      const result = await reportedMessageContextAction(reportId);
+      const result = await callAction(() => reportedMessageContextAction(reportId));
       if (result.ok) setContext(result.data);
       else setError(result.error);
     });
@@ -86,7 +87,7 @@ export function ReportedMessageButton({ reportId }: { reportId: string }) {
                             </span>
                             <time dateTime={m.createdAt}>{timeLabel(m.createdAt)}</time>
                             {reported && <Chip tone="danger">Reported</Chip>}
-                            {m.state !== "visible" && <Chip tone="neutral">{GONE_LABEL[m.state]}</Chip>}
+                            {m.state !== "visible" && <Chip tone="neutral">{goneLabel(m.state)}</Chip>}
                           </div>
                           {m.text ? (
                             <MessageText text={m.text} />

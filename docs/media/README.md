@@ -79,7 +79,7 @@ photos or a preview the author removed; `null` removes the media.
   `archiveEvidence` moves its files to the vault, so a removed photo stays
   traceable exactly like a deleted post's;
 - sets or clears the link and its preview;
-- records the previous title, body and link in `PostEditHistory`.
+- records the previous title, body (text and formatting) and link in `PostEditHistory`.
 
 Posts removed by moderators can't have their media changed. Videos aren't
 editable yet (#101).
@@ -270,6 +270,7 @@ All are BullMQ job schedulers, upserted by every worker:
 | `data-export` | on request | `buildDataExport` (#157): writes a user's "Download your data" ZIP into the vault and emails them. Over `DATA_EXPORT_MAX_MB` or `DATA_EXPORT_TIMEOUT_MINUTES` it fails without retrying |
 | `data-export-expire` | 1 h | `expireDataExports`: deletes export ZIPs past their 7 days, and fails requests stuck in PENDING |
 | `account-deletion` | 24 h | `finalizeDueAccountDeletions` (#144): empties accounts past their 30-day grace period, writes `DeletedAccount` (which holds the username), removes their content if they asked, and emails the old address. Finishes up to 100 accounts per run. Safe to run twice; a failed account doesn't take up one of those places and is retried on the next run |
+| `deleted-communities` | 24 h | `hideDeletedCommunityPhotos` (#399): once a deleted community can't be restored any more (30 days), its photos are for global moderators only and leave the public bucket |
 | `notifications-prune` | 24 h | `pruneOldNotifications` (#62): deletes notifications older than `NOTIFICATION_RETENTION_DAYS` (90 by default), except unread report alerts |
 | `event-notify` | on request | `notifyEventMembers` (#204): tells a new event's community members, 1,000 per insert. Safe to retry: members already notified are skipped. If the queue is down, `createEvent` runs it in the request instead |
 | `reconcile` | 24 h | `reconcileMediaStorage`: deletes objects older than 24 h with no owner: uploads and public renditions without a Media row, vault objects without a Media or evidence row. Keys not in the `keys.ts` layout are never touched |
@@ -322,8 +323,14 @@ createPost(link) ──▶ attaches the same row (never waits for it)
   the same guard and re-encoded to WebP like a photo
   (`LINK_PREVIEW_IMAGE_RULE`), so readers' browsers never contact the
   linked site and nothing in the file survives.
-- **Text is cleaned**: entities decoded, control and bidi-override
-  characters removed, lengths capped (title 200, description 300, site 80).
+- **One pass over the page** (`link-metadata.ts`): `htmlparser2` reads it
+  once and stops at the end of the head. Together with the size limit and a
+  cap on open elements, this bounds the work for any page. Broken HTML is
+  read as browsers read it: text after an unclosed comment is ignored, and
+  the first of a repeated attribute counts.
+- **Text is cleaned**: entities decoded once (by the parser), control and
+  bidi-override characters removed, lengths capped (title 200, description
+  300, site 80).
 - **Lifecycle**: PENDING → READY (a page with a title or an image) or
   FAILED (user-safe reason). READY is refreshed after 7 days, keeping the
   old preview until the new one is in (a failed refresh keeps it); FAILED
@@ -380,6 +387,27 @@ createPost(link) ──▶ attaches the same row (never waits for it)
   request). Without them, or if a purge fails (it's logged, not retried),
   a cached copy stays reachable until it expires.
 - Status polling is batched per tab and backs off from 0.8 s to 4 s.
+
+## When Redis is down (#448)
+
+Requests don't wait for Redis. They go through `withMediaQueue` in
+`src/lib/media/queue.ts`, which waits up to 2 seconds for a connection and
+1.5 seconds per command (`FAIL_FAST_REDIS`), then fails so that the caller
+can use its fallback:
+
+| Action | Without Redis |
+|---|---|
+| Finish an upload | Goes back to `PENDING` and the person is asked to try again |
+| Create an event | Works; members are notified in the request, which is slower for big communities |
+| Request a data export | The request is removed and the person is asked to try again |
+| Hide media | Not queued; the worker's one-minute sweep moves the files |
+| Fetch a link preview | Queued when Redis is back, unless the web app restarts first |
+| Rate limits, live updates | Each server process works on its own |
+
+An outage is logged once when it starts ("The job queue is unreachable")
+and once when it ends. No restart is needed afterwards. `mediaQueue()` and
+`redisConnection()` wait for Redis as long as it takes. They are for the
+worker and for jobs that no request waits for, such as link previews.
 
 ## Health and alerts (#102)
 

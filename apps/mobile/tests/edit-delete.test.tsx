@@ -5,6 +5,8 @@ import { router, usePreventRemove } from "expo-router";
 import type { Page } from "@aresocial/shared/api";
 import { ApiRequestError } from "@aresocial/shared/client";
 import type { FeedPostData } from "@aresocial/shared/posts";
+import { SIMPLIFIED_NOTICE, docToEditorHtml } from "@aresocial/shared/rich-text/editor";
+import type { RichTextBlock, RichTextDoc } from "@aresocial/shared/rich-text/schema";
 import ComposeScreen from "@/app/(app)/compose";
 import { PostOptions } from "@/components/post/post-options";
 import { postKeys } from "@/hooks/use-posts";
@@ -69,6 +71,16 @@ beforeEach(() => {
   deletePost.mockResolvedValue(undefined);
   client.setQueryData(postKeys.feed, { pages: [{ items: [photoPost, makePost({ id: "p2", title: "Other" })], nextCursor: null }], pageParams: [undefined] });
   flairs.mockResolvedValue({ flairs: [], required: false });
+});
+
+describe("editing a post with something newer than the app (#444)", () => {
+  it("sends you to the website instead of dropping it", async () => {
+    getPost.mockResolvedValue(makePost({ id: "p1", authorId: "u-ada", content: { type: "doc", content: [{ type: "poll" }] } as never }));
+    await wrap(<ComposeScreen />);
+    expect(await screen.findByText("Edit this post on the website")).toBeOnTheScreen();
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    expect(editPost).not.toHaveBeenCalled();
+  });
 });
 
 describe("editing a post's flair (#320)", () => {
@@ -170,6 +182,80 @@ describe("editing a post", () => {
     getPost.mockResolvedValue({ ...photoPost, authorId: "u-maya" });
     await wrap(<ComposeScreen />);
     expect(await screen.findByText("You can only edit your own posts")).toBeTruthy();
+  });
+});
+
+describe("editing a post written on the web (#434)", () => {
+  const p = (text: string): RichTextBlock => ({ type: "paragraph", content: [{ type: "text", text }] });
+  const table: RichTextBlock = { type: "table", content: [{ type: "tableRow", content: [{ type: "tableCell", content: [p("42 cm")] }] }] };
+  const steps: RichTextBlock = {
+    type: "orderedList",
+    attrs: { start: 3 },
+    content: [{ type: "listItem", content: [p("Measure"), { type: "bulletList", content: [{ type: "listItem", content: [p("twice")] }] }] }],
+  };
+  const guide: RichTextDoc = {
+    type: "doc",
+    content: [
+      p("Lab guide"),
+      steps,
+      { type: "blockquote", content: [p("Results"), table] },
+      { type: "codeBlock", attrs: { language: "py" }, content: [{ type: "text", text: "if x:\n    run()" }] },
+    ],
+  };
+  const guidePost = makePost({ ...photoPost, content: guide });
+  const EXAM = { id: "f1", name: "Exam", colorHex: "#FF4A47" };
+  const save = async () => {
+    await fireEvent.press(button("Save"));
+    await waitFor(() => expect(editPost).toHaveBeenCalled());
+    return editPost.mock.lastCall![1];
+  };
+  /** The body field reports a text change, with this HTML. */
+  const report = async (html: string, i = 0) => {
+    const field = screen.getAllByTestId("editor-text")[i];
+    (field.props.editorApi as { html?: string }).html = html;
+    await act(async () => field.props.onChangeText({ nativeEvent: { value: "" } }));
+  };
+  const opened = docToEditorHtml(guide.content.slice(0, 2));
+
+  beforeEach(async () => {
+    getPost.mockResolvedValue(guidePost);
+    flairs.mockResolvedValue({ flairs: [EXAM], required: false });
+    await wrap(<ComposeScreen />);
+    await screen.findByText("42 cm");
+    // The real field reports its text once it has loaded.
+    await report(opened);
+  });
+
+  it("has nothing to discard until something changes", async () => {
+    await act(async () => new Promise((r) => setTimeout(r, 350)));
+    expect(preventRemove.mock.lastCall![0]).toBe(false);
+  });
+
+  it("sends the body as it was when only the title changed", async () => {
+    await fireEvent.changeText(screen.getByLabelText("Post title"), "Lab guide, fixed");
+    expect((await save()).content).toEqual(guide);
+  });
+
+  it("sends the body as it was when only the flair changed", async () => {
+    await fireEvent.press(await screen.findByRole("radio", { name: "Exam" }));
+    expect(await save()).toMatchObject({ flairId: "f1", content: guide });
+  });
+
+  it("sends the body as it was when only the photos changed", async () => {
+    await fireEvent.press(screen.getByLabelText("Remove Photo 1"));
+    expect(await save()).toMatchObject({ media: null, content: guide });
+  });
+
+  it("changes only the part that was edited", async () => {
+    await report(opened.replace("Lab guide", "The lab guide"));
+    expect((await save()).content).toEqual({ type: "doc", content: [p("The lab guide"), ...guide.content.slice(1)] });
+    expect(screen.queryByText(SIMPLIFIED_NOTICE)).toBeNull();
+  });
+
+  it("says when an edit simplifies formatting", async () => {
+    await report(opened.replace("twice", "three times"));
+    expect(await screen.findByText(SIMPLIFIED_NOTICE)).toBeOnTheScreen();
+    expect((await save()).content!.content[1]).toMatchObject({ type: "orderedList", attrs: { start: 3 } });
   });
 });
 

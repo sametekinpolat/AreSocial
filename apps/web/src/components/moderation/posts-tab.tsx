@@ -10,6 +10,7 @@ import { FlairPicker } from "@/components/flairs/flair-picker";
 import { pinPostAction, removeLinkPreviewImageAction, removePostAction, setLinkPreviewHiddenAction } from "@/actions/moderation";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
+import { callAction } from "@/lib/call-action";
 import { slugify } from "@/lib/utils";
 import { MetaDot, ItemMeta, Item, ItemList } from "@/components/ui/item-list";
 import { SegmentedControl } from "@/components/ui/segmented-control";
@@ -45,13 +46,15 @@ type PostsTabProps = {
   canManagePosts: boolean;
   /** Only global moderators can remove a preview image from every post (#104). */
   isGlobalModerator?: boolean;
+  /** Posts in a deleted community (#399) have no page, so their photos open here. */
+  communityDeleted?: boolean;
 };
 
 type Filter = "all" | "pinned" | "removed";
 
 const isRemoved = (p: Post) => p.isDeleted || p.status === "REMOVED";
 
-export function PostsTab({ communityId, communityName, posts: initial, flairs = [], canManagePosts, isGlobalModerator = false }: PostsTabProps) {
+export function PostsTab({ communityId, communityName, posts: initial, flairs = [], canManagePosts, isGlobalModerator = false, communityDeleted = false }: PostsTabProps) {
   const [posts, setPosts] = useState(initial);
   const [filter, setFilter] = useState<Filter>("all");
   const [message, setMessage] = useState<ActionMessage>(null);
@@ -70,7 +73,7 @@ export function PostsTab({ communityId, communityName, posts: initial, flairs = 
   function handleRemove(postId: string, reason: string | undefined) {
     setMessage(null);
     startTransition(async () => {
-      const result = await removePostAction(postId, communityId, reason);
+      const result = await callAction(() => removePostAction(postId, communityId, reason));
       if (result.error) {
         setMessage({ type: "error", text: result.error });
         return;
@@ -84,7 +87,7 @@ export function PostsTab({ communityId, communityName, posts: initial, flairs = 
   function handlePin(postId: string, pin: boolean) {
     setMessage(null);
     startTransition(async () => {
-      const result = await pinPostAction(postId, communityId, pin);
+      const result = await callAction(() => pinPostAction(postId, communityId, pin));
       if (result.error) {
         setMessage({ type: "error", text: result.error });
         return;
@@ -98,7 +101,7 @@ export function PostsTab({ communityId, communityName, posts: initial, flairs = 
   function run(postId: string, action: () => Promise<{ error?: string; success?: string }>, change: Partial<Post>) {
     setMessage(null);
     startTransition(async () => {
-      const result = await action();
+      const result = await callAction(action);
       if (result.error) {
         setMessage({ type: "error", text: result.error });
         return;
@@ -144,6 +147,18 @@ export function PostsTab({ communityId, communityName, posts: initial, flairs = 
         <ItemList>
           {displayed.map((post) => {
             const removed = isRemoved(post);
+            const photosButton = (removed || communityDeleted) && post.mediaCount > 0 && (
+              <Button
+                size="sm"
+                variant="soft"
+                aria-expanded={viewingId === post.id}
+                onClick={() => setViewingId(viewingId === post.id ? null : post.id)}
+                className="max-sm:flex-1"
+              >
+                <Images />
+                {viewingId === post.id ? "Hide photos" : "View photos"}
+              </Button>
+            );
             return (
               <Item
                 key={post.id}
@@ -152,6 +167,7 @@ export function PostsTab({ communityId, communityName, posts: initial, flairs = 
                 actions={
                   !removed && removingId !== post.id ? (
                     <>
+                      {photosButton}
                       <Button
                         size="sm"
                         variant="soft"
@@ -211,17 +227,8 @@ export function PostsTab({ communityId, communityName, posts: initial, flairs = 
                         Remove
                       </Button>
                     </>
-                  ) : removed && post.mediaCount > 0 ? (
-                    <Button
-                      size="sm"
-                      variant="soft"
-                      aria-expanded={viewingId === post.id}
-                      onClick={() => setViewingId(viewingId === post.id ? null : post.id)}
-                      className="max-sm:flex-1"
-                    >
-                      <Images />
-                      {viewingId === post.id ? "Hide photos" : "View photos"}
-                    </Button>
+                  ) : removed ? (
+                    photosButton || null
                   ) : null
                 }
                 footer={
@@ -249,8 +256,6 @@ export function PostsTab({ communityId, communityName, posts: initial, flairs = 
                       disabled={isPending}
                       className="rounded-control border border-line p-3"
                     />
-                  ) : viewingId === post.id ? (
-                    <HiddenPhotos postId={post.id} />
                   ) : removingId === post.id ? (
                     <RemovalForm
                       id={post.id}
@@ -259,6 +264,8 @@ export function PostsTab({ communityId, communityName, posts: initial, flairs = 
                       onConfirm={(reason) => handleRemove(post.id, reason)}
                       onCancel={() => setRemovingId(null)}
                     />
+                  ) : viewingId === post.id ? (
+                    <HiddenPhotos postId={post.id} />
                   ) : null
                 }
               >

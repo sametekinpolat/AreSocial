@@ -1,11 +1,13 @@
 "use client";
 
 import { HandleInput } from "@/components/ui/handle-input";
+import { callAction } from "@/lib/call-action";
 import { normalizeUsername } from "@/lib/username";
 import { toast } from "@/components/ui/toast";
 import { useState, useTransition } from "react";
 import { Ban, MicOff, ShieldCheck, Undo2 } from "lucide-react";
 import { banUserAction, muteUserAction, revokeRestrictionAction } from "@/actions/moderation";
+import { MOD_REASON_MAX, reasonLabel } from "@aresocial/shared/moderation";
 import { RESTRICTION_EFFECTS } from "@aresocial/shared/restrictions";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
@@ -64,7 +66,7 @@ export function RestrictionsTab({ communityId, restrictions, canRestrictUsers }:
   function handleRevoke(restrictionId: string) {
     setMessage(null);
     startTransition(async () => {
-      const result = await revokeRestrictionAction(restrictionId, communityId);
+      const result = await callAction(() => revokeRestrictionAction(restrictionId, communityId));
       if (result.error) {
         setMessage({ type: "error", text: result.error });
         return;
@@ -81,10 +83,11 @@ export function RestrictionsTab({ communityId, restrictions, canRestrictUsers }:
     const expiresAt = muteDays > 0 ? new Date(Date.now() + muteDays * 86_400_000).toISOString() : undefined;
 
     startTransition(async () => {
-      const result =
+      const result = await callAction(() =>
         kind === "BAN"
-          ? await banUserAction(target, communityId, reason.trim() || undefined)
-          : await muteUserAction(target, communityId, reason.trim() || undefined, expiresAt);
+          ? banUserAction(target, communityId, reason.trim() || undefined)
+          : muteUserAction(target, communityId, reason.trim() || undefined, expiresAt)
+      );
       if (result.error) {
         setMessage({ type: "error", text: result.error });
         return;
@@ -119,12 +122,12 @@ export function RestrictionsTab({ communityId, restrictions, canRestrictUsers }:
               <HandleInput id="restrict-username" value={username} onChange={(e) => setUsername(e.target.value)} required />
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="restrict-reason">
-                Reason <span className="font-normal text-fg-subtle">(optional)</span>
-              </Label>
+              <Label htmlFor="restrict-reason">{reasonLabel(kind === "BAN")}</Label>
               <Input
                 id="restrict-reason"
                 value={reason}
+                required={kind === "BAN"}
+                maxLength={MOD_REASON_MAX}
                 onChange={(e) => setReason(e.target.value)}
                 placeholder="Repeated rule violations"
               />
@@ -146,7 +149,7 @@ export function RestrictionsTab({ communityId, restrictions, canRestrictUsers }:
           <Button
             type="submit"
             variant={kind === "BAN" ? "danger" : "primary"}
-            disabled={isPending || !username.trim()}
+            disabled={isPending || !username.trim() || (kind === "BAN" && !reason.trim())}
             className="self-start max-sm:w-full"
           >
             {isPending ? "Saving…" : kind === "BAN" ? "Ban member" : "Mute member"}

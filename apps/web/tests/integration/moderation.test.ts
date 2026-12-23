@@ -4,7 +4,7 @@ import { createComment } from "@/lib/services/comments";
 import { reportComment, reportPost } from "@/lib/services/reports";
 import { createPost } from "@/lib/services/posts";
 import { leaveCommunity } from "@/lib/services/communities";
-import { createEvent, toggleRsvp } from "@/lib/services/events";
+import { createEvent, setRsvp } from "@/lib/services/events";
 import {
   assignModerator,
   deleteCommunity,
@@ -32,6 +32,7 @@ import {
   makeComment,
   makeCommunity,
   makeGlobalModerator,
+  makeImageUpload,
   makeModerator,
   makePost,
   makeUser,
@@ -140,6 +141,7 @@ describe("restricting users", () => {
     targetUsername,
     communityId,
     type: "BAN" as const,
+    reason: "Spam",
   });
 
   it("only lets users with canRestrictUsers mute or ban", async () => {
@@ -232,7 +234,7 @@ describe("reports", () => {
     const w = await reported();
     const before = Date.now();
 
-    expectOk(await resolveReportWithAction(w.restrictMod.id, w.report.id, w.community.id, "mute_7d", "rude"));
+    expectOk(await resolveReportWithAction(w.fullMod.id, w.report.id, w.community.id, "mute_7d", "rude"));
 
     expect((await prisma.report.findUniqueOrThrow({ where: { id: w.report.id } })).status).toBe("RESOLVED");
     expect(await prisma.comment.findUniqueOrThrow({ where: { id: w.comment.id } })).toMatchObject({
@@ -240,7 +242,7 @@ describe("reports", () => {
       removedByMod: true,
     });
     const restriction = await prisma.communityRestriction.findFirstOrThrow();
-    expect(restriction).toMatchObject({ userId: w.member.id, type: "MUTE", moderatorId: w.restrictMod.id });
+    expect(restriction).toMatchObject({ userId: w.member.id, type: "MUTE", moderatorId: w.fullMod.id });
     const sevenDays = 7 * 24 * 3_600_000;
     expect(restriction.expiresAt!.getTime() - before).toBeGreaterThanOrEqual(sevenDays - 60_000);
     expect(restriction.expiresAt!.getTime() - before).toBeLessThanOrEqual(sevenDays + 60_000);
@@ -268,6 +270,37 @@ describe("reports", () => {
     expect(await modLogActions()).toEqual(["REMOVE_POST", "RESOLVE_REPORT"]);
   });
 
+  it.each(["restrictMod", "settingsMod", "flaglessMod"] as const)("refuses to remove a reported comment for the %s, and changes nothing (#407)", async (role) => {
+    const w = await reported();
+
+    for (const action of role === "restrictMod" ? (["none", "mute_1d", "ban"] as const) : (["none"] as const)) {
+      const result = await resolveReportWithAction(w[role].id, w.report.id, w.community.id, action);
+      expectFail(result, "FORBIDDEN");
+      expect(result).toMatchObject({ error: expect.stringContaining("permission to remove comments") });
+    }
+
+    expect(await prisma.comment.findUniqueOrThrow({ where: { id: w.comment.id } })).toMatchObject({ isDeleted: false, removedByMod: false });
+    expect((await prisma.report.findUniqueOrThrow({ where: { id: w.report.id } })).status).toBe("PENDING");
+    expect(await prisma.communityRestriction.count()).toBe(0);
+    expect(await modLogActions()).toEqual([]);
+  });
+
+  it.each(["postsMod", "fullMod", "owner", "globalMod"] as const)("lets the %s remove a reported comment (#407)", async (role) => {
+    const w = await reported();
+    expectOk(await resolveReportWithAction(w[role].id, w.report.id, w.community.id, "none"));
+    expect((await prisma.comment.findUniqueOrThrow({ where: { id: w.comment.id } })).removedByMod).toBe(true);
+    expect(await modLogActions()).toEqual(["REMOVE_COMMENT", "RESOLVE_REPORT"]);
+  });
+
+  it("resolves a report about a person without canManagePosts (#407)", async () => {
+    const w = await world();
+    const report = await prisma.report.create({
+      data: { reporterId: w.outsider.id, communityId: w.community.id, reportedUserId: w.member.id, category: "SPAM" },
+    });
+    expectOk(await resolveReportWithAction(w.restrictMod.id, report.id, w.community.id, "mute_1d"));
+    expect(await modLogActions()).toEqual(["RESOLVE_REPORT", "MUTE_USER"]);
+  });
+
   it("needs canRestrictUsers to mute or ban, but not to just resolve", async () => {
     const w = await reported();
 
@@ -278,7 +311,7 @@ describe("reports", () => {
 
   it("bans permanently and refuses a second ban", async () => {
     const w = await reported();
-    expectOk(await restrictUser(w.owner.id, { targetUsername: "member", communityId: w.community.id, type: "BAN" }));
+    expectOk(await restrictUser(w.owner.id, { targetUsername: "member", communityId: w.community.id, type: "BAN", reason: "Spam" }));
 
     expectFail(await resolveReportWithAction(w.owner.id, w.report.id, w.community.id, "ban"), "CONFLICT");
     expect((await prisma.report.findUniqueOrThrow({ where: { id: w.report.id } })).status).toBe("PENDING");
@@ -296,6 +329,37 @@ describe("reports", () => {
     expect(overview.map((c) => [c.name, c.pendingReports])).toEqual([
       ["arel", 1],
       [quiet.name, 0],
+    ]);
+  });
+
+  it("counts each post's ready photos and each community's pending reports (#387)", async () => {
+    const w = await reported();
+    const photos = await makePost(w.owner, w.community, "Photos");
+    const plain = await makePost(w.owner, w.community, "Plain");
+    for (const status of ["READY", "READY", "FAILED"] as const) {
+      const photo = await makeImageUpload(w.owner, { status });
+      await prisma.media.update({ where: { id: photo.id }, data: { postId: photos.id } });
+    }
+    const { posts } = await getModerationPanel(w.community.id, w.owner.id);
+    expect(posts.find((p) => p.id === photos.id)?.mediaCount).toBe(2);
+    expect(posts.find((p) => p.id === plain.id)?.mediaCount).toBe(0);
+
+    // The busiest community comes first, and handled reports don't count.
+    const busy = await makeCommunity(w.owner, "busy");
+    const done = await makeCommunity(w.owner, "done");
+    const report = (communityId: string, status: "PENDING" | "RESOLVED") => ({
+      communityId,
+      status,
+      reporterId: w.owner.id,
+      customReason: "Spam",
+    });
+    await prisma.report.createMany({
+      data: [report(busy.id, "PENDING"), report(busy.id, "PENDING"), report(busy.id, "RESOLVED"), report(done.id, "RESOLVED")],
+    });
+    expect((await getPlatformModerationOverview()).map((c) => [c.name, c.pendingReports])).toEqual([
+      ["busy", 2],
+      ["arel", 1],
+      ["done", 0],
     ]);
   });
 });
@@ -359,7 +423,7 @@ describe("governance (owner-only actions)", () => {
         endTime: hoursFromNow(26),
       })
     );
-    expectOk(await toggleRsvp(w.member.id, eventId));
+    expectOk(await setRsvp(w.member.id, eventId, true));
     await prisma.event.create({
       data: {
         communityId: w.community.id,
@@ -521,14 +585,15 @@ describe("governance (owner-only actions)", () => {
     const comment = await makeComment(w.member, post);
     await reportComment(w.outsider.id, comment.id, { category: "SPAM" });
     await removePost(w.postsMod.id, post.id, w.community.id);
-    await restrictUser(w.owner.id, { targetUsername: "member", communityId: w.community.id, type: "BAN" });
+    await restrictUser(w.owner.id, { targetUsername: "member", communityId: w.community.id, type: "BAN", reason: "Spam" });
 
     expectFail(await deleteCommunity(w.globalMod.id, w.community.id), "FORBIDDEN");
     expectOk(await deleteCommunity(w.owner.id, w.community.id));
 
-    expect(await prisma.community.count({ where: { id: w.community.id } })).toBe(0);
-    expect(await prisma.post.count()).toBe(0);
-    expect(await prisma.modLog.count()).toBe(0);
-    expect(await prisma.report.count()).toBe(0);
+    // Hidden, not erased (#399): see deleted-communities.test.ts.
+    expect((await prisma.community.findUniqueOrThrow({ where: { id: w.community.id } })).deletedAt).not.toBeNull();
+    expect(await prisma.post.count()).toBe(1);
+    expect(await prisma.report.count()).toBe(1);
+    expect((await modLogActions()).at(-1)).toBe("DELETE_COMMUNITY");
   });
 });

@@ -22,6 +22,7 @@ function subscribe(listener: () => void) {
 
 /** Asks the server again, e.g. when a composer opens or an upload was refused. */
 export function refreshUploadSwitches(): Promise<void> {
+  // eslint-disable-next-line no-restricted-syntax -- a failed request keeps the last answer
   loading ??= getUploadSwitchesAction()
     .then((next) => {
       current = next;

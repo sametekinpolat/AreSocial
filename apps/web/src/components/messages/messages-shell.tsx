@@ -1,16 +1,19 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useSession } from "next-auth/react";
 import { MessageCircle } from "lucide-react";
 import type { ConversationSummary, InboxResponse, StreamEvent } from "@aresocial/shared/api";
 import { loadInboxAction } from "@/actions/messages";
-import { useStreamEvents } from "@/components/realtime-provider";
+import { useCatchUp, useStreamEvents } from "@/components/realtime-provider";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { RelativeTime } from "@/components/ui/relative-time";
+import { mergeInbox } from "@aresocial/shared/message-merge";
+import { toast } from "@/components/ui/toast";
+import { callAction } from "@/lib/call-action";
 import { cn } from "@/lib/utils";
 import { Avatar } from "@/components/ui/avatar";
 import { UserBadge } from "@/components/ui/user-badge";
@@ -63,18 +66,29 @@ export function Inbox({ initial, viewer, open }: { initial: InboxResponse; viewe
     setState((s) => ({ ...s, list: update(s.list) }));
   const [loading, startLoading] = useTransition();
 
-  const reload = () =>
-    startLoading(async () => {
-      const result = await loadInboxAction();
-      if (result.ok) setState((s) => ({ ...s, list: result.data.conversations, cursor: result.data.nextCursor }));
-    });
+  // After a gap in the live stream (#377), or for a conversation not listed yet.
+  const events = useRef(0);
+  const catchUp = useCatchUp(async () => {
+    const before = events.current;
+    // useCatchUp catches a failed request and tries again.
+    // eslint-disable-next-line no-restricted-syntax -- see above
+    let result = await loadInboxAction();
+    // An event that came in meanwhile may not be in this page: load it again, within reason.
+    for (let seen = before, tries = 0; seen !== events.current && tries < 2; tries++) {
+      seen = events.current;
+      // eslint-disable-next-line no-restricted-syntax -- see above
+      result = await loadInboxAction();
+    }
+    if (result.ok) setState((s) => ({ ...s, ...mergeInbox(s, result.data) }));
+  });
 
   useStreamEvents((event: StreamEvent) => {
+    if (event.type !== "unread") events.current++;
     if (event.type === "message") {
       const { message } = event;
       const known = list.some((c) => c.id === message.conversationId);
       // A new conversation: its row needs the other person, so ask the server.
-      if (!known) return reload();
+      if (!known) return catchUp();
       setList((rows) => {
         const row = rows.find((c) => c.id === message.conversationId)!;
         const fromOther = message.senderId !== viewerId;
@@ -102,8 +116,8 @@ export function Inbox({ initial, viewer, open }: { initial: InboxResponse; viewe
   const loadMore = () =>
     startLoading(async () => {
       if (!cursor) return;
-      const result = await loadInboxAction(cursor);
-      if (!result.ok) return;
+      const result = await callAction(() => loadInboxAction(cursor));
+      if (!result.ok) return void toast.error(result.error);
       setState((s) => ({
         ...s,
         list: [...s.list, ...result.data.conversations.filter((c) => !s.list.some((o) => o.id === c.id))],

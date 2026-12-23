@@ -5,6 +5,7 @@ import { KeyRound, ShieldCheck, type LucideIcon } from "lucide-react-native";
 import type { TwoFactorStatus } from "@aresocial/shared/api";
 import { formatRelativeDate } from "@aresocial/shared/format";
 import { FEW_RECOVERY_CODES } from "@aresocial/shared/two-factor";
+import { known } from "@aresocial/shared/unknown";
 import { TWO_FACTOR_METHODS, type TwoFactorMethodName } from "@aresocial/shared/validations/two-factor";
 import { Button, Chip, InlineAlert, SectionCard, Skeleton, Text, useToast } from "@/components/ui";
 import { useTwoFactorActions, useTwoFactorStatus } from "@/hooks/use-two-factor";
@@ -64,10 +65,12 @@ function Body({ status, hasPassword }: { status: TwoFactorStatus; hasPassword: b
       ) : (
         <>
           {status.methods.map(({ method, addedAt }) => {
-            const { label, icon } = TWO_FACTOR_METHOD[method];
+            // A method newer than this app (#444) is listed, but can only be removed on the website.
+            const kind = known(TWO_FACTOR_METHOD, method, "two-factor method");
+            const { label, icon } = kind ?? { label: "Another method", icon: ShieldCheck };
             return (
               <Row key={method} icon={icon} label={label} detail={`Added ${formatRelativeDate(addedAt)}`}>
-                {used.length > 1 && (
+                {kind && used.length > 1 && (
                   <Button size="sm" variant="ghost" accessibilityLabel={`Remove ${label.toLowerCase()}`} onPress={() => open("remove", method)}>
                     Remove
                   </Button>

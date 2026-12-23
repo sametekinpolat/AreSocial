@@ -4,10 +4,11 @@ import { router } from "expo-router";
 import { ApiRequestError } from "@aresocial/shared/client";
 import type { CommunityResponse, Page } from "@aresocial/shared/api";
 import type { FeedPostData } from "@aresocial/shared/posts";
+import { EventTicket } from "@/components/post/event-ticket";
 import { PostCard } from "@/components/post/post-card";
 import { communityKeys, postKeys } from "@/hooks/use-posts";
 import { api } from "@/lib/api";
-import { addHours, eventWindow, parseTime, timeProblem, upcomingDays } from "@/lib/events";
+import { addHours, eventWindow, parseTime, timeProblem } from "@/lib/events";
 import { useSession } from "@/providers/session";
 import { makePost } from "./fixtures";
 import { TestProviders, testQueryClient } from "./providers";
@@ -47,8 +48,40 @@ describe("event times", () => {
     expect(timeProblem(w.start, w.end, w.start!.getTime() - 1)).toBeNull();
   });
 
-  it("lists the coming days from today", () => {
-    expect(upcomingDays(new Date(2026, 11, 30, 15), 4)).toEqual(["2026-12-30", "2026-12-31", "2027-01-01", "2027-01-02"]);
+  it("reads typed times as Istanbul time, whatever the phone's zone (#360)", () => {
+    const { start, end } = eventWindow("2027-01-15", "18:00", "00:30");
+    expect(start!.toISOString()).toBe("2027-01-15T15:00:00.000Z");
+    expect(end!.toISOString()).toBe("2027-01-15T21:30:00.000Z");
+  });
+});
+
+describe("the ticket's times (#360)", () => {
+  /** The phone's zone, as minutes behind UTC. */
+  const phoneAt = (offset: number) => jest.spyOn(Date.prototype, "getTimezoneOffset").mockReturnValue(offset);
+  afterEach(() => jest.restoreAllMocks());
+
+  const renderTicket = () =>
+    render(
+      <TestProviders client={testQueryClient()}>
+        <EventTicket startTime="2100-01-14T22:00:00.000Z" endTime="2100-01-15T00:00:00.000Z" participantCount={4} />
+      </TestProviders>
+    );
+
+  it("are Istanbul time, with no note on a phone in the same zone", async () => {
+    phoneAt(-180);
+    await renderTicket();
+    // Just after midnight in Istanbul, still the 14th in UTC.
+    for (const text of ["Jan", "15", "Friday", "01:00 – 03:00"]) expect(screen.getByText(text)).toBeOnTheScreen();
+    expect(screen.queryByText("Istanbul time")).toBeNull();
+    expect(screen.getByLabelText("Event on Friday 15 Jan, 01:00 to 03:00, 4 going")).toBeOnTheScreen();
+  });
+
+  it("say so on a phone in another zone", async () => {
+    phoneAt(300);
+    await renderTicket();
+    expect(screen.getByText("01:00 – 03:00")).toBeOnTheScreen();
+    expect(screen.getByText("Istanbul time")).toBeOnTheScreen();
+    expect(screen.getByLabelText("Event on Friday 15 Jan, 01:00 to 03:00 Istanbul time, 4 going")).toBeOnTheScreen();
   });
 });
 

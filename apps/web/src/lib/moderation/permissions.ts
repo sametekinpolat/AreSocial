@@ -1,5 +1,6 @@
 import { canUseGlobalModeratorTools } from "@/lib/moderation/global-moderator";
 import { prisma } from "@/lib/prisma";
+import { liveCommunityWhere } from "@/lib/queries/community-visibility";
 
 export type ModerationContext = {
   /** `null` if the community doesn't exist. */
@@ -17,7 +18,7 @@ export type ModerationContext = {
 
 /**
  * Fetch all moderation permissions for a user in a specific community in one
- * round-trip. Use this inside server actions and page guards instead of
+ * round-trip. In a deleted community (#399) only global moderators have any. Use this inside server actions and page guards instead of
  * issuing separate per-permission queries.
  */
 export async function getModerationContext(
@@ -27,7 +28,7 @@ export async function getModerationContext(
   const [globalMod, community, modRecord] = await Promise.all([
     // Global powers need an authenticator app (#348).
     canUseGlobalModeratorTools(userId),
-    prisma.community.findUnique({ where: { id: communityId }, select: { ownerId: true, name: true } }),
+    prisma.community.findUnique({ where: { id: communityId }, select: { ownerId: true, name: true, deletedAt: true } }),
     prisma.communityModerator.findUnique({
       where: { userId_communityId: { userId, communityId } },
       select: { canManagePosts: true, canRestrictUsers: true, canManageSettings: true },
@@ -35,17 +36,19 @@ export async function getModerationContext(
   ]);
 
   const isGlobal = globalMod;
-  const isOwner = community?.ownerId === userId;
-  const isMod = modRecord !== null;
+  const deleted = community?.deletedAt != null;
+  const isOwner = !deleted && community?.ownerId === userId;
+  const mod = deleted ? null : modRecord;
+  const isMod = mod !== null;
 
   return {
     communityName: community?.name ?? null,
     isGlobalModerator: isGlobal,
     isCommunityOwner: isOwner,
     isCommunityModerator: isMod,
-    canManagePosts: isGlobal || isOwner || (modRecord?.canManagePosts ?? false),
-    canRestrictUsers: isGlobal || isOwner || (modRecord?.canRestrictUsers ?? false),
-    canManageSettings: isGlobal || isOwner || (modRecord?.canManageSettings ?? false),
+    canManagePosts: isGlobal || isOwner || (mod?.canManagePosts ?? false),
+    canRestrictUsers: isGlobal || isOwner || (mod?.canRestrictUsers ?? false),
+    canManageSettings: isGlobal || isOwner || (mod?.canManageSettings ?? false),
     canGovernCommunity: isGlobal || isOwner,
     hasAnyAccess: isGlobal || isOwner || isMod,
   };
@@ -64,7 +67,7 @@ export async function getModeratorScope(userId: string): Promise<{
     // Global powers need an authenticator app (#348).
     canUseGlobalModeratorTools(userId),
     prisma.communityModerator.findMany({
-      where: { userId },
+      where: { userId, community: liveCommunityWhere },
       select: { communityId: true },
     }),
   ]);

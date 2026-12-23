@@ -2,6 +2,21 @@ import { defineConfig, globalIgnores } from "eslint/config";
 import nextVitals from "eslint-config-next/core-web-vitals";
 import nextTs from "eslint-config-next/typescript";
 
+/**
+ * A server action called without `callAction` (#370): a failed request rejects,
+ * which replaces the page or leaves a control stuck. An action passed to another
+ * function isn't seen here, so that function has to use `callAction`.
+ */
+const UNPROTECTED_ACTION =
+  'CallExpression[callee.name=/Action$|^checkUsernameAvailability$/]:not([callee.name="callAction"]):not(CallExpression[callee.name="callAction"] *)';
+const CLIENT_FILE = 'Program:has(> ExpressionStatement[directive="use client"])';
+
+/** Prisma's "ignore case" mode (#417). A later no-restricted-syntax replaces an earlier one, so every list includes this. */
+const INSENSITIVE_MODE = {
+  selector: 'Property[key.name="mode"]:has(Literal[value="insensitive"], Identifier[name="insensitive"])',
+  message: "Compare with plain equals on a citext column. For a prefix match, use escapeLike() (src/lib/search/query.ts).",
+};
+
 const eslintConfig = defineConfig([
   ...nextVitals,
   ...nextTs,
@@ -19,6 +34,24 @@ const eslintConfig = defineConfig([
     "playwright-report/**",
     "test-results/**",
   ]),
+  { rules: { "no-restricted-syntax": ["error", INSENSITIVE_MODE] } },
+  {
+    files: ["src/components/**", "src/hooks/**", "src/app/**"],
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        INSENSITIVE_MODE,
+        ...[
+          `AwaitExpression ${UNPROTECTED_ACTION}`,
+          `MemberExpression > ${UNPROTECTED_ACTION}`,
+          `CallExpression[callee.name=/^start/] > ArrowFunctionExpression > ${UNPROTECTED_ACTION}`,
+        ].map((selector) => ({
+          selector: `${CLIENT_FILE} ${selector}`,
+          message: "Call server actions through callAction() (src/lib/call-action.ts), so a failed request shows an error.",
+        })),
+      ],
+    },
+  },
   {
     // Playwright fixtures call `use()`, which is not a React hook.
     files: ["tests/e2e/**"],

@@ -9,6 +9,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { InlineAlert } from "@/components/ui/inline-alert";
 import { TwoFactorCodeField } from "@/components/auth/two-factor-code-field";
 import { loginTwoFactorAction, sendTwoFactorEmailCodeAction } from "@/actions/auth";
+import { callAction } from "@/lib/call-action";
 
 export type TwoFactorChallenge = { challenge: string; methods: TwoFactorMethodName[] };
 
@@ -52,9 +53,9 @@ export function TwoFactorStep({
   function emailCode() {
     changeSource("email");
     startTransition(async () => {
-      const result = await sendTwoFactorEmailCodeAction(challenge);
+      const result = await callAction(() => sendTwoFactorEmailCodeAction(challenge));
       if ("message" in result) setNotice(result.message);
-      else if (result.expired) onExpired(result.error);
+      else if ("expired" in result && result.expired) onExpired(result.error);
       else setError(result.error);
     });
   }
@@ -66,8 +67,9 @@ export function TwoFactorStep({
     setError(null);
     setNotice(null);
     startTransition(async () => {
-      const result = await loginTwoFactorAction(formData);
+      const result = await callAction(() => loginTwoFactorAction(formData));
       if ("success" in result) return onSignedIn();
+      if ("requestFailed" in result) return setError(result.error); // the code wasn't checked, so it stays
       if (result.expired) return onExpired(result.error);
       setError(result.error);
       setCode("");

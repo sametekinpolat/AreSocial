@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react-nativ
 import type { QueryClient } from "@tanstack/react-query";
 import type { CommunityResponse, ModerationPanelResponse } from "@aresocial/shared/api";
 import { ApiRequestError } from "@aresocial/shared/client";
+import { resolveBlockedReason } from "@aresocial/shared/reports/permissions";
 import ModerationScreen from "@/app/(app)/moderation/[name]";
 import { PostOptions } from "@/components/post/post-options";
 import { api } from "@/lib/api";
@@ -163,6 +164,14 @@ describe("mod tools screen", () => {
     await waitFor(() => expect(mod.resolveReport).toHaveBeenCalledWith("cs_students", "r1", "mute_7d", "Rude"));
   });
 
+  it("takes a reason when resolving only removes the content (#537)", async () => {
+    await wrap(<ModerationScreen />);
+    await fireEvent.press(await screen.findByRole("button", { name: "Resolve" }));
+    await fireEvent.changeText(screen.getByLabelText("Reason"), "Off topic");
+    await fireEvent.press(button("Confirm"));
+    await waitFor(() => expect(mod.resolveReport).toHaveBeenCalledWith("cs_students", "r1", "none", "Off topic"));
+  });
+
   it("offers only 'No action' to moderators who can't mute or ban", async () => {
     mod.panel.mockResolvedValue(makePanel({ permissions: { ...ALL, isCommunityOwner: false, canRestrictUsers: false } }));
     await wrap(<ModerationScreen />);
@@ -170,6 +179,30 @@ describe("mod tools screen", () => {
     expect(screen.getByRole("radio", { name: /No action/ })).toBeOnTheScreen();
     expect(screen.queryByRole("radio", { name: /Ban/ })).toBeNull();
     expect(screen.queryByRole("tab", { name: "Bans & mutes" })).toBeNull();
+  });
+
+  describe("without 'manage posts' (#407)", () => {
+    const permissions = { ...ALL, isCommunityOwner: false, canGovernCommunity: false, canManagePosts: false };
+    const [commentReport] = makePanel().reports;
+
+    it.each([
+      ["comment", commentReport],
+      ["post", { ...commentReport, comment: null, post: { id: "p1", title: "Exam tips" } }],
+    ])("can't resolve a %s report, says why and can still dismiss", async (kind, report) => {
+      mod.panel.mockResolvedValue(makePanel({ permissions, reports: [report] }));
+      await wrap(<ModerationScreen />);
+      expect(await screen.findByRole("button", { name: "Resolve" })).toBeDisabled();
+      expect(screen.getByText(resolveBlockedReason(kind as "post" | "comment", false)!)).toBeOnTheScreen();
+      await fireEvent.press(button("Dismiss"));
+      await waitFor(() => expect(mod.dismissReport).toHaveBeenCalledWith("cs_students", "r1"));
+    });
+
+    it("can resolve a report about a person", async () => {
+      mod.panel.mockResolvedValue(makePanel({ permissions, reports: [{ ...commentReport, comment: null }] }));
+      await wrap(<ModerationScreen />);
+      expect(await screen.findByRole("button", { name: "Resolve" })).toBeEnabled();
+      expect(screen.queryByText(/don't have permission/)).toBeNull();
+    });
   });
 
   it("removes and pins posts from the Posts tab", async () => {
@@ -216,9 +249,14 @@ describe("mod tools screen", () => {
     expect(screen.getByText("Removed from the community. Can't join, post or comment.")).toBeOnTheScreen();
 
     await fireEvent.changeText(screen.getByLabelText("Username"), "ada");
+    expect(screen.getByText("Reason (optional, shown to the user)")).toBeOnTheScreen();
     await fireEvent.press(screen.getByRole("radio", { name: /^Ban/ }));
+    // A ban needs a reason (#537).
+    expect(screen.getByText("Reason (shown to the user)")).toBeOnTheScreen();
+    expect(button("Ban")).toBeDisabled();
+    await fireEvent.changeText(screen.getByLabelText("Reason"), "Threats");
     await fireEvent.press(button("Ban"));
-    await waitFor(() => expect(mod.restrict).toHaveBeenCalledWith("cs_students", expect.objectContaining({ username: "ada", type: "BAN" })));
+    await waitFor(() => expect(mod.restrict).toHaveBeenCalledWith("cs_students", expect.objectContaining({ username: "ada", type: "BAN", reason: "Threats" })));
     // No key: every list and count, not only the panel.
     await waitFor(() => expect(invalidate).toHaveBeenCalledWith());
   });
@@ -249,8 +287,9 @@ describe("moderator rows in post options", () => {
     expect(button("Mute u/maya")).toBeOnTheScreen();
 
     await fireEvent.press(button("Ban u/maya"));
+    await fireEvent.changeText(screen.getByLabelText("Reason"), "Threats");
     await fireEvent.press(button("Ban"));
-    await waitFor(() => expect(mod.restrict).toHaveBeenCalledWith("cs_students", { username: "maya", type: "BAN", reason: undefined, days: undefined }));
+    await waitFor(() => expect(mod.restrict).toHaveBeenCalledWith("cs_students", { username: "maya", type: "BAN", reason: "Threats", days: undefined }));
   });
 
   it("offer only what the moderator may do, and nothing to members", async () => {
@@ -259,7 +298,7 @@ describe("moderator rows in post options", () => {
     await fireEvent.press(button("Post options"));
     expect(await screen.findByRole("button", { name: "Remove post as moderator" })).toBeOnTheScreen();
     expect(screen.queryByRole("button", { name: "Mute u/maya" })).toBeNull();
-    view.unmount();
+    await view.unmount();
 
     client = testQueryClient();
     jest.mocked(api.communities.get).mockResolvedValue(community({}));
@@ -268,5 +307,32 @@ describe("moderator rows in post options", () => {
     await waitFor(() => expect(api.communities.get).toHaveBeenCalledTimes(2));
     expect(screen.getByRole("button", { name: "Report post" })).toBeOnTheScreen();
     expect(screen.queryByRole("button", { name: "Remove post as moderator" })).toBeNull();
+  });
+
+  it("close when a list reuses the card, so they never act on another post (#361)", async () => {
+    const next = makePost({ id: "p2", authorId: "u-bo", authorHandle: "bo", authorUsername: "bo", communityName: "cs_students" });
+    const options = (p: typeof post) => (
+      <TestProviders client={client}>
+        <PostOptions post={p} />
+      </TestProviders>
+    );
+    jest.mocked(api.communities.get).mockResolvedValue(community({ canManagePosts: true, canRestrictUsers: true, hasModerationAccess: true }));
+    const view = await render(options(post));
+
+    for (const row of ["Remove post as moderator", "Ban u/maya"]) {
+      await fireEvent.press(button("Post options"));
+      await fireEvent.press(await screen.findByRole("button", { name: row }));
+      expect(screen.getByLabelText("Reason")).toBeOnTheScreen();
+      await view.rerender(options(next));
+      expect(screen.queryByLabelText("Reason")).toBeNull();
+      // Nor does it open again when the card gets the first post back.
+      await view.rerender(options(post));
+      expect(screen.queryByLabelText("Reason")).toBeNull();
+    }
+
+    await fireEvent.press(button("Post options"));
+    expect(button("Report post")).toBeOnTheScreen();
+    await view.rerender(options(next));
+    expect(screen.queryByRole("button", { name: "Report post" })).toBeNull();
   });
 });

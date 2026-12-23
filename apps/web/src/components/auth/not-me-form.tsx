@@ -1,40 +1,57 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import Link from "next/link";
 import { Loader2, LogOut } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { InlineAlert } from "@/components/ui/inline-alert";
 import { confirmNotMeAction } from "@/actions/auth";
+import { callAction } from "@/lib/call-action";
+import { AUTH_LIMITS } from "@aresocial/shared/validations/auth";
 import { istanbulTime } from "@/lib/istanbul-time";
-import type { NotMeLink } from "@/lib/services/not-me";
+import type { NotMeLink, NotMeNext } from "@/lib/services/not-me";
+
+const SIGNED_OUT = "Every session on your account is signed out, on the web and in the app.";
 
 /** The confirmation step of "This wasn't me" (#266). */
 export function NotMeForm({ token, signIn }: { token: string; signIn: NotMeLink }) {
   const [isPending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
-  const [done, setDone] = useState(false);
+  const [next, setNext] = useState<NotMeNext | null>(null);
 
   function confirm() {
     setError(null);
     startTransition(async () => {
-      const result = await confirmNotMeAction(token);
-      if (result.ok) setDone(true);
+      const result = await callAction(() => confirmNotMeAction(token));
+      if (result.ok) setNext(result.data.next);
       else setError(result.error);
     });
   }
 
-  if (done) {
+  if (next) {
     return (
       <div className="space-y-3 text-sm">
-        <InlineAlert tone="success">Every session on your account is signed out, on the web and in the app.</InlineAlert>
-        <p>
-          <strong>Now reset your password.</strong> We sent a reset link to your account&apos;s email address. Choose a
-          password you don&apos;t use anywhere else.
-        </p>
+        <InlineAlert tone="success">
+          {next === "reset" ? `${SIGNED_OUT} Your old password no longer works.` : SIGNED_OUT}
+        </InlineAlert>
+        {next === "log_in" ? (
+          <p>
+            <strong>Now log in with your username.</strong> Your account&apos;s email address changed after we sent you
+            this link, so we left your password as it is. Change your password and email address at once.
+          </p>
+        ) : (
+          <p>
+            <strong>Now choose a new password.</strong> We sent a link to your account&apos;s email address. It works for{" "}
+            {AUTH_LIMITS.passwordResetTtlMinutes} minutes. Choose a password you don&apos;t use anywhere else.
+          </p>
+        )}
         <p>
           Once you&apos;re back in, check <strong>Settings → Account</strong>: make sure the email address is yours and
           remove any linked sign-in (such as GitHub) you don&apos;t recognise.
         </p>
+        <Button asChild size="md" variant={next === "log_in" ? "primary" : "outline"} className="w-full">
+          {next === "log_in" ? <Link href="/login">Log in</Link> : <Link href="/forgot-password">Send a new link</Link>}
+        </Button>
       </div>
     );
   }
@@ -47,8 +64,8 @@ export function NotMeForm({ token, signIn }: { token: string; signIn: NotMeLink 
         <p className="text-fg-muted">{istanbulTime(signIn.signedInAt)}</p>
       </div>
       <p className="text-sm text-fg-muted">
-        This signs your account out everywhere, including this sign-in, and emails you a link to choose a new
-        password.
+        This signs your account out everywhere, including this sign-in, and turns off your current password. We&apos;ll
+        email you a link to choose a new one.
       </p>
       {error && <InlineAlert tone="danger">{error}</InlineAlert>}
       <Button size="md" variant="danger" className="w-full" onClick={confirm} disabled={isPending}>

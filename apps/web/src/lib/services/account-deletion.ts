@@ -1,13 +1,15 @@
 import bcrypt from "bcryptjs";
-import { CommunityStatus, ModActionType, Prisma } from "@/generated/prisma/client";
+import { ModActionType } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { sendAccountDeletionCancelledEmail, sendAccountDeletionRequestedEmail } from "@/lib/mail";
 import { checkRateLimit, loginRateLimit } from "@/lib/rate-limit";
-import { isBannedFrom, lockMembership, notBannedFrom } from "@/lib/services/community-access";
+import { signalUnread } from "@/lib/realtime/bus";
+import { findNewOwner, handOverOwnedCommunities } from "@/lib/services/community-handover";
 import { endSessionsArgs } from "@/lib/services/sessions";
 import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
 import { RAISE_SESSION_VERSION } from "@/lib/services/session-version";
 import { ACCOUNT_DELETION, DeletionRequestSchema } from "@aresocial/shared/validations/account-deletion";
+import { realCommunity } from "@/lib/queries/community-visibility";
 
 /**
  * Deleting your account (#144), first part: the request, the grace period
@@ -50,28 +52,9 @@ export type DeletionPlan = {
 
 export type DeletionStatus = { scheduledAt: string; removesContent: boolean } | null;
 
-/** Other people who could take over: not the leaving user, not leaving themselves, and not banned there (#401). */
-const candidates = (userId: string, communityId: string) => ({
-  communityId,
-  userId: { not: userId },
-  user: { deletionScheduledAt: null, ...notBannedFrom(communityId) },
-});
-
 async function handOverFor(userId: string, community: { id: string; name: string }): Promise<CommunityHandOver> {
-  const moderator = await prisma.communityModerator.findFirst({
-    where: candidates(userId, community.id),
-    orderBy: [{ assignedAt: "asc" }, { userId: "asc" }],
-    select: { user: { select: { id: true, username: true } } },
-  });
-  if (moderator) return { ...community, newOwner: moderator.user, via: "moderator" };
-
-  const member = await prisma.communityMember.findFirst({
-    where: candidates(userId, community.id),
-    orderBy: [{ joinedAt: "asc" }, { userId: "asc" }],
-    select: { user: { select: { id: true, username: true } } },
-  });
-  if (member) return { ...community, newOwner: member.user, via: "member" };
-  return { ...community, newOwner: null, via: "closed" };
+  const next = await findNewOwner(userId, community.id);
+  return { ...community, newOwner: next?.user ?? null, via: next?.via ?? "closed" };
 }
 
 /** What deleting the account would do, for the confirmation page. */
@@ -83,7 +66,7 @@ export async function getDeletionPlan(userId: string): Promise<ServiceResult<Del
   if (!user) return fail("NOT_FOUND", "Account not found.");
 
   const owned = await prisma.community.findMany({
-    where: { ownerId: userId, isUserProfile: false },
+    where: { ownerId: userId, ...realCommunity },
     orderBy: { name: "asc" },
     select: { id: true, name: true },
   });
@@ -160,42 +143,15 @@ export async function requestAccountDeletion(
   }
 
   const scheduledAt = new Date(now + ACCOUNT_DELETION.graceDays * DAY_MS);
-  const reason = { reason: "account_deletion" } as Prisma.InputJsonValue;
 
   return guard("requestAccountDeletion", "Couldn't schedule the deletion. Please try again.", async () => {
-    await prisma.$transaction(async (tx) => {
-      for (const community of plan.data.communities) {
-        if (community.newOwner) {
-          const full = { canManageSettings: true, canManagePosts: true, canRestrictUsers: true };
-          // Banned since the plan was made: stop, and the next try picks someone else (#401).
-          await lockMembership(tx, community.newOwner.id, community.id);
-          if (await isBannedFrom(community.newOwner.id, community.id, tx)) throw new Error("The new owner was just banned.");
-          await tx.community.update({ where: { id: community.id }, data: { ownerId: community.newOwner.id } });
-          await tx.communityModerator.upsert({
-            where: { userId_communityId: { userId: community.newOwner.id, communityId: community.id } },
-            update: full,
-            create: { userId: community.newOwner.id, communityId: community.id, ...full },
-          });
-          await tx.modLog.create({
-            data: {
-              communityId: community.id,
-              moderatorId: userId,
-              action: ModActionType.TRANSFER_COMMUNITY_OWNERSHIP,
-              targetUserId: community.newOwner.id,
-              details: reason,
-            },
-          });
-        } else {
-          await tx.community.update({ where: { id: community.id }, data: { status: CommunityStatus.CLOSED } });
-          await tx.modLog.create({
-            data: { communityId: community.id, moderatorId: userId, action: ModActionType.CLOSE_COMMUNITY, details: reason },
-          });
-        }
-      }
+    const told = await prisma.$transaction(async (tx) => {
+      // Worked out again here, not taken from the plan: either may have changed since (#409).
+      const newOwners = await handOverOwnedCommunities(tx, userId);
       if (plan.data.isGlobalModerator) {
         await tx.globalModerator.delete({ where: { userId } });
         await tx.modLog.create({
-          data: { communityId: null, moderatorId: userId, action: ModActionType.GLOBAL_MODERATOR_STEP_DOWN, details: reason },
+          data: { communityId: null, moderatorId: userId, action: ModActionType.GLOBAL_MODERATOR_STEP_DOWN, details: { reason: "account_deletion" } },
         });
       }
       await tx.user.update({
@@ -204,7 +160,9 @@ export async function requestAccountDeletion(
       });
       await tx.mobileSession.updateMany(endSessionsArgs(userId, "ACCOUNT_DELETION"));
       await tx.webSession.updateMany(endSessionsArgs(userId, "ACCOUNT_DELETION"));
+      return newOwners;
     });
+    await signalUnread(told);
     if (user.email) await sendAccountDeletionRequestedEmail(user.email, scheduledAt);
     return ok(`Your account will be deleted on ${scheduledAt.toDateString()}.`, { scheduledAt: scheduledAt.toISOString() });
   });

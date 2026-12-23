@@ -1,14 +1,20 @@
 import type { DirectMessage } from "./api";
+import { known } from "./unknown";
 
 /** How direct messages read (#340, #341), the same on the web and in the app. */
 
-/** How a message shows when its text is gone. */
-export const GONE_LABEL = { deleted: "Message deleted", removed: "Message removed by a moderator" } as const;
+const GONE_LABEL: Record<Exclude<DirectMessage["state"], "visible">, string> = {
+  deleted: "Message deleted",
+  removed: "Message removed by a moderator",
+};
+
+/** How a message shows when its text is gone, or when this build doesn't know its state (#444). */
+export const goneLabel = (state: string): string => known(GONE_LABEL, state, "message state") ?? "Message unavailable";
 
 /** The one-line preview in the inbox. */
 export function previewOf(message: DirectMessage | null, viewerId: string | null): string {
   if (!message) return "";
-  if (message.state !== "visible") return GONE_LABEL[message.state];
+  if (message.state !== "visible") return goneLabel(message.state);
   return `${message.senderId === viewerId ? "You: " : ""}${message.body ?? ""}`;
 }
 

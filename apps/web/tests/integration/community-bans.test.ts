@@ -5,7 +5,7 @@ import { getDeletionPlan, requestAccountDeletion } from "@/lib/services/account-
 import { deleteComment, setCommentVote } from "@/lib/services/comments";
 import { getCommunityOverview, getCommunitySummary, joinCommunity, respondToInvite, sendInvite, setMembership } from "@/lib/services/communities";
 import { lockMembership } from "@/lib/services/community-access";
-import { createEvent, setRsvp, toggleRsvp } from "@/lib/services/events";
+import { createEvent, setRsvp } from "@/lib/services/events";
 import { assignModerator, resolveReportWithAction, restrictUser, revokeRestriction, transferOwnership } from "@/lib/services/moderation";
 import { deletePost, setPostVote } from "@/lib/services/posts";
 import { reportComment } from "@/lib/services/reports";
@@ -33,7 +33,7 @@ import {
 
 type Person = { id: string; username: string | null };
 type Place = { id: string; name: string };
-const BANNED = { ok: false, code: "FORBIDDEN", error: "You are banned from this community." };
+const BANNED = { ok: false, code: "FORBIDDEN", error: expect.stringMatching(/^You are banned from this community\./) };
 
 /** A community with a member, an event they go to, one that has ended, and one elsewhere. */
 async function setup() {
@@ -64,7 +64,7 @@ async function makeEvent(host: Person, community: Place) {
 }
 
 const ban = (actor: Person, target: Person, community: Place) =>
-  restrictUser(actor.id, { targetUsername: target.username!, communityId: community.id, type: "BAN" });
+  restrictUser(actor.id, { targetUsername: target.username!, communityId: community.id, type: "BAN", reason: "Threats" });
 /** Only the restriction, as bans were before #401. */
 const oldBan = (moderator: Person, user: Person, community: Place, expiresAt: Date | null = null) =>
   prisma.communityRestriction.create({ data: { communityId: community.id, userId: user.id, moderatorId: moderator.id, type: "BAN", expiresAt } });
@@ -89,7 +89,7 @@ describe("what a ban ends", () => {
     "the ban form": ban,
     "a report": async (actor: Person, target: Person, community: Place) => {
       const report = await pendingReport(actor, target, community);
-      return resolveReportWithAction(actor.id, report.id, community.id, "ban");
+      return resolveReportWithAction(actor.id, report.id, community.id, "ban", "Threats");
     },
   };
 
@@ -167,7 +167,7 @@ describe("who can be banned", () => {
     await makeModerator(mod, w.community, ALL_PERMISSIONS);
     const report = await pendingReport(w.owner, w.owner, w.community);
 
-    expectFail(await resolveReportWithAction(mod.id, report.id, w.community.id, "ban"), "FORBIDDEN");
+    expectFail(await resolveReportWithAction(mod.id, report.id, w.community.id, "ban", "Threats"), "FORBIDDEN");
 
     expect((await prisma.report.findUniqueOrThrow({ where: { id: report.id } })).status).toBe("PENDING");
     expect((await prisma.comment.findUniqueOrThrow({ where: { id: report.commentId! } })).isDeleted).toBe(false);
@@ -187,7 +187,6 @@ describe("while banned", () => {
 
     expect(await joinCommunity(id, w.community.id)).toMatchObject(BANNED);
     expect(await setMembership(id, w.community.id, true)).toMatchObject(BANNED);
-    expect(await toggleRsvp(id, w.upcoming)).toMatchObject(BANNED);
     expect(await setRsvp(id, w.upcoming, true)).toMatchObject(BANNED);
     expect(await sendInvite(id, invite)).toMatchObject(BANNED);
     for (const value of [1, -1] as const) {
@@ -239,11 +238,9 @@ describe("while banned", () => {
 
     expect(expectOk(await setPostVote(w.member.id, post.id, 0))).toMatchObject({ upvotes: 1, myVote: null });
     expect(expectOk(await setCommentVote(w.member.id, comment.id, 0))).toMatchObject({ upvotes: 1, myVote: null });
-    // An RSVP from before #401, both ways of cancelling.
-    for (const cancel of [() => toggleRsvp(w.member.id, w.upcoming), () => setRsvp(w.member.id, w.upcoming, false)]) {
-      await prisma.eventParticipant.create({ data: { eventId: w.upcoming, userId: w.member.id } });
-      expect(expectOk<{ going: boolean }>(await cancel()).going).toBe(false);
-    }
+    // An RSVP from before #401.
+    await prisma.eventParticipant.create({ data: { eventId: w.upcoming, userId: w.member.id } });
+    expect(expectOk(await setRsvp(w.member.id, w.upcoming, false)).going).toBe(false);
     expectOk(await deleteComment(w.member.id, ownComment.id));
     expectOk(await deletePost(w.member.id, ownPost.id));
   });

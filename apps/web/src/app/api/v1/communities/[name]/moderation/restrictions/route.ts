@@ -15,7 +15,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 export const POST = withApi(
   { auth: "required", params: CommunityParamsSchema, body: RestrictionBodySchema, okStatus: 201 },
   async ({ viewerId, params, body }): Promise<ApiResult<MessageResponse>> => {
-    const community = await findModeratedCommunity(params.name);
+    const community = await findModeratedCommunity(params.name, viewerId);
     if ("ok" in community) return community;
     const expiresAt = body.type === "MUTE" && body.days ? new Date(Date.now() + body.days * DAY_MS).toISOString() : undefined;
     return asMessage(

@@ -34,11 +34,12 @@ export async function reportAction(
 
 export async function reviewPlatformReportAction(
   reportId: string,
-  decision: PlatformDecision
+  decision: PlatformDecision,
+  reason?: string
 ): Promise<{ error?: string; success?: string }> {
   const session = await auth();
   if (!session?.user?.id) return { error: "Not authenticated." };
-  const result = await reviewPlatformReport(session.user.id, reportId, decision);
+  const result = await reviewPlatformReport(session.user.id, reportId, decision, reason);
   if (!result.ok) return { error: result.error };
   revalidatePath("/moderation");
   return { success: result.message };

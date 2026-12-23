@@ -2,9 +2,11 @@ import { endSessionsArgs } from "@/lib/services/sessions";
 import { MediaPurpose, PostStatus } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { sendAccountDeletedEmail } from "@/lib/mail";
+import { signalUnread } from "@/lib/realtime/bus";
 import { requestMediaRelocation, restrictMedia } from "@/lib/media/access";
 import { deleteObjects } from "@/lib/media/storage";
 import { cancelPendingLinks } from "@/lib/services/account-tokens";
+import { handOverOwnedCommunities } from "@/lib/services/community-handover";
 import { proofIdentifier } from "@/lib/services/signup-proof";
 
 /**
@@ -145,6 +147,8 @@ export async function finalizeAccountDeletion(userId: string, now = new Date()):
     // Sign-up choices (#308): only about the person, and in their data export until now.
     await tx.preferenceChange.deleteMany({ where: { userId } });
     await tx.policyAcceptance.deleteMany({ where: { userId } });
+    // Normally done at the request; this catches a community they still own (#409).
+    const newOwners = await handOverOwnedCommunities(tx, userId);
     await tx.communityModerator.deleteMany({ where: { userId } });
     await tx.communityMember.deleteMany({ where: { userId } });
     await tx.communityInvite.deleteMany({ where: { OR: [{ inviterId: userId }, { inviteeId: userId }] } });
@@ -178,11 +182,12 @@ export async function finalizeAccountDeletion(userId: string, now = new Date()):
         deletedAt: now,
       },
     });
-    return { restricted };
+    return { restricted, newOwners };
   });
   if (!done) return false;
 
   requestMediaRelocation(done.restricted);
+  await signalUnread(done.newOwners);
   // To the old address, which is gone from the account now.
   if (before.email) {
     await sendAccountDeletedEmail(before.email).catch((error) => console.error("Account deleted email failed", error));

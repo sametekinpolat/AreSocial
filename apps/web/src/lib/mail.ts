@@ -218,7 +218,7 @@ export const sendNewSignInEmail = async (email: string, alert: SignInAlert) => {
         <p>If this was you, there's nothing to do. You can see every sign-in in <a href="${devices}">Settings → Devices</a>.</p>
         <p>If it wasn't, someone else may know your password:</p>
         <p><a href="${notMe}">This wasn't me</a></p>
-        <p>That link signs your account out everywhere and sends you a link to choose a new password. It works for ${alert.notMeDays} days, even if you can't sign in.</p>
+        <p>That link signs your account out everywhere, turns off your current password and sends you a link to choose a new one. It works for ${alert.notMeDays} days, even if you can't sign in.</p>
       `,
   });
 };
@@ -325,7 +325,7 @@ export const sendEmailChangeRequestedEmail = async (email: string, change: Email
         <p>If this was you, there's nothing to do here.</p>
         ${
           notMe
-            ? `<p>If it wasn't, someone else may be signed in to your account and know your password:</p><p><a href="${notMe}">This wasn't me</a></p><p>That link cancels the change, signs your account out everywhere and sends you a link to choose a new password. Use it before the change is done.</p>`
+            ? `<p>If it wasn't, someone else may be signed in to your account and know your password:</p><p><a href="${notMe}">This wasn't me</a></p><p>That link cancels the change, signs your account out everywhere, turns off your current password and sends you a link to choose a new one. Use it before the change is done.</p>`
             : `<p>If it wasn't, <a href="${APP_URL}/forgot-password">choose a new password</a> at once. That cancels the change.</p>`
         }
       `,
@@ -426,7 +426,7 @@ export const sendTwoFactorChangeEmail = async (email: string, change: TwoFactorC
         <p>If this was you, there's nothing to do. You can review it in <a href="${settings}">Settings → Account</a>.</p>
         ${
           notMe
-            ? `<p>If it wasn't, someone else may be signed in to your account:</p><p><a href="${notMe}">This wasn't me</a></p><p>That link signs your account out everywhere and sends you a link to choose a new password.</p>`
+            ? `<p>If it wasn't, someone else may be signed in to your account:</p><p><a href="${notMe}">This wasn't me</a></p><p>That link signs your account out everywhere, turns off your current password and sends you a link to choose a new one.</p>`
             : `<p>If it wasn't, <a href="${APP_URL}/forgot-password">choose a new password</a> at once.</p>`
         }
       `,

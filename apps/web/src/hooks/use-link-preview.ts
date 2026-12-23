@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { getLinkPreviewAction, requestLinkPreviewAction } from "@/actions/media";
+import { callAction } from "@/lib/call-action";
 import type { LinkPreview } from "@aresocial/shared/posts";
 import { LINK_PREVIEW_DEBOUNCE_MS, lookupLinkPreview, type LinkPreviewLookup } from "@aresocial/shared/composer";
 
@@ -36,8 +37,8 @@ export function useLinkPreview(url: string | null, onResult?: (preview: LinkPrev
       settle({ status: "loading" });
       settle(
         await lookupLinkPreview(url, {
-          request: async (u) => unwrapPreview(await requestLinkPreviewAction(u)),
-          get: async (id) => unwrapPreview(await getLinkPreviewAction(id)),
+          request: async (u) => unwrapPreview(await callAction(() => requestLinkPreviewAction(u))),
+          get: async (id) => unwrapPreview(await callAction(() => getLinkPreviewAction(id))),
           wait,
           cancelled: () => cancelled,
         })

@@ -30,6 +30,7 @@ import {
   endSessionAction,
 } from "@/actions/settings";
 import { addPasswordAction, connectProviderAction, disconnectProviderAction } from "@/actions/sign-in-methods";
+import { callAction } from "@/lib/call-action";
 import { IdentityProofFields, useIdentityProof } from "@/components/settings/identity-proof";
 import { TrustedDevices } from "@/components/settings/trusted-devices";
 import { TwoFactorCard } from "@/components/settings/two-factor-card";
@@ -163,11 +164,13 @@ function AddressForm({
     if (!value.trim() || !proof.ready || busy) return;
     setError(null);
     startTransition(async () => {
-      const result = await send({
-        email: value,
-        password: proof.password,
-        ...(twoFactorMethods.length > 0 ? { code: proof.code } : {}),
-      });
+      const result = await callAction(() =>
+        send({
+          email: value,
+          password: proof.password,
+          ...(twoFactorMethods.length > 0 ? { code: proof.code } : {}),
+        })
+      );
       if (result.error) {
         setError(result.error);
       } else {
@@ -177,7 +180,7 @@ function AddressForm({
         toast.fromResult(result);
       }
       // After an error too: 2FA may have been turned on since the page loaded.
-      router.refresh();
+      if (!("requestFailed" in result)) router.refresh();
     });
   }
 
@@ -243,9 +246,9 @@ function UniversityEmailCard({
 
   function cancel() {
     startTransition(async () => {
-      const result = await cancelMembershipChangeAction();
+      const result = await callAction(() => cancelMembershipChangeAction());
       toast.fromResult(result);
-      router.refresh();
+      if (!("requestFailed" in result)) router.refresh();
     });
   }
 
@@ -330,15 +333,15 @@ function ContactEmailCard({
 
   function cancel() {
     startTransition(async () => {
-      const result = await cancelEmailChangeAction();
+      const result = await callAction(() => cancelEmailChangeAction());
       toast.fromResult(result);
-      router.refresh();
+      if (!("requestFailed" in result)) router.refresh();
     });
   }
 
   function pickUniversity() {
     startTransition(async () => {
-      const result = await chooseUniversityContactAction();
+      const result = await callAction(() => chooseUniversityContactAction());
       toast.fromResult(result);
       if (result.error) return;
       // The top bar and menus read the address from the session.
@@ -426,7 +429,7 @@ function PasswordCard({ settings }: { settings: Props }) {
     if (!canSubmit) return;
     const formData = new FormData(e.currentTarget);
     startTransition(async () => {
-      const result = await changePasswordAction(formData);
+      const result = await callAction(() => changePasswordAction(formData));
       setError(result.error ?? null);
       if (result.error) return;
       setCurrent("");
@@ -544,9 +547,10 @@ function LinkedAccountsCard({
     if (!confirm(provider)) return;
     setBusy(provider);
     startTransition(async () => {
-      toast.fromResult(await disconnectProviderAction(provider));
+      const result = await callAction(() => disconnectProviderAction(provider));
+      toast.fromResult(result);
       setBusy(null);
-      router.refresh();
+      if (!("requestFailed" in result)) router.refresh();
     });
   }
 
@@ -648,14 +652,16 @@ function ConnectForm({
     setError(null);
     startTransition(async () => {
       // Redirects to the provider when it works.
-      const result = await connectProviderAction(provider, {
-        password: proof.password,
-        ...(twoFactorMethods.length > 0 ? { code: proof.code } : {}),
-      });
+      const result = await callAction(() =>
+        connectProviderAction(provider, {
+          password: proof.password,
+          ...(twoFactorMethods.length > 0 ? { code: proof.code } : {}),
+        })
+      );
       if (!result?.error) return;
       setError(result.error);
       // 2FA may have been turned on since the page loaded.
-      router.refresh();
+      if (!("requestFailed" in result)) router.refresh();
     });
   }
 
@@ -720,13 +726,13 @@ function AddPasswordCard({ settings }: { settings: Props }) {
     if (!canSubmit) return;
     const formData = new FormData(e.currentTarget);
     startTransition(async () => {
-      const result = await addPasswordAction(formData);
+      const result = await callAction(() => addPasswordAction(formData));
       setError(result.error ?? null);
       if (result.error) return;
       setPassword("");
       setConfirm("");
       toast.fromResult(result);
-      router.refresh();
+      if (!("requestFailed" in result)) router.refresh();
     });
   }
 
@@ -798,9 +804,10 @@ function DevicesCard({ devices, trusted }: { devices: DeviceSession[]; trusted: 
     if (!confirm(key)) return;
     setBusy(key);
     startTransition(async () => {
-      toast.fromResult(await action());
+      const result = await callAction(action);
+      toast.fromResult(result);
       setBusy(null);
-      router.refresh();
+      if (!("requestFailed" in result)) router.refresh();
     });
   }
 

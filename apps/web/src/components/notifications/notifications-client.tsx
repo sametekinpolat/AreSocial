@@ -10,10 +10,13 @@ import {
   Check,
   CheckCheck,
   Flag,
+  Gavel,
   Mail,
   MessageCircle,
+  Shield,
   ShieldAlert,
   ShieldX,
+  Trash2,
   UserPlus,
   type LucideIcon,
   BadgeMinus,
@@ -34,8 +37,12 @@ import { CommunityAvatar } from "@/components/community/community-avatar";
 import { MarkdownContent } from "@/components/markdown-content";
 import { markAllReadAction, markReadAction, type SerializedNotification } from "@/actions/notifications";
 import { respondToInviteAction } from "@/actions/communities";
+import { callAction } from "@/lib/call-action";
 import { groupByAge, handleLabel } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { COMMUNITY_DELETION } from "@aresocial/shared/communities";
+import { moderationNoticeText, roleNoticeText } from "@aresocial/shared/moderation";
+import { known, UNKNOWN_NOTIFICATION, warnUnknown } from "@aresocial/shared/unknown";
 import { REPORT_CATEGORIES, type ReportCategoryKey } from "@aresocial/shared/reports/categories";
 
 type Notification = SerializedNotification;
@@ -53,7 +60,14 @@ const KINDS: Record<Kind, { icon: LucideIcon; tone: Tone; label: string; filter:
   URGENT_REPORT: { icon: ShieldAlert, tone: "danger", label: "Urgent report", filter: "all" },
   BADGE_REVOKED: { icon: BadgeMinus, tone: "neutral", label: "Badge", filter: "all" },
   MALWARE_BLOCKED: { icon: ShieldX, tone: "danger", label: "Antivirus", filter: "all" },
+  COMMUNITY_DELETED: { icon: Trash2, tone: "danger", label: "Community", filter: "all" },
+  MODERATION: { icon: Gavel, tone: "warning", label: "Moderation", filter: "all" },
+  COMMUNITY_ROLE: { icon: Shield, tone: "tint", label: "Your role", filter: "all" },
 };
+
+/** Null for a type newer than this tab (#444), after a deploy. */
+const kindOf = (n: Notification) => known(KINDS, n.type, "notification type") ?? null;
+const UNKNOWN_KIND = { icon: Bell, tone: "neutral", label: UNKNOWN_NOTIFICATION.label } as const;
 
 const FILTERS: { value: Filter; label: string; icon: LucideIcon }[] = [
   { value: "all", label: "All", icon: Bell },
@@ -64,7 +78,7 @@ const FILTERS: { value: Filter; label: string; icon: LucideIcon }[] = [
 ];
 
 const matches = (n: Notification, f: Filter) =>
-  f === "all" || (f === "unread" ? !n.isRead : KINDS[n.type].filter === f);
+  f === "all" || (f === "unread" ? !n.isRead : kindOf(n)?.filter === f);
 
 const EMPTY: Record<Filter, { title: string; description: string }> = {
   all: { title: "Nothing here yet", description: "Replies, mentions, invites and events will show up here." },
@@ -96,12 +110,20 @@ export function NotificationsClient({ notifications: initial }: { notifications:
   function markRead(id: string) {
     if (items.find((n) => n.id === id)?.isRead) return;
     update(id, { isRead: true });
-    startTransition(() => markReadAction(id));
+    startTransition(async () => {
+      const failed = await callAction(() => markReadAction(id));
+      if (failed) update(id, { isRead: false });
+    });
   }
 
   function markAllRead() {
+    const marked = new Set(items.filter((n) => !n.isRead).map((n) => n.id));
     setItems((prev) => prev.map((n) => ({ ...n, isRead: true })));
-    startTransition(() => markAllReadAction());
+    startTransition(async () => {
+      const failed = await callAction(() => markAllReadAction());
+      // No message: they show as unread again, with the button.
+      if (failed) setItems((prev) => prev.map((n) => (marked.has(n.id) ? { ...n, isRead: false } : n)));
+    });
   }
 
   return (
@@ -174,7 +196,7 @@ function NotificationItem({
   onRead: () => void;
   onInviteResolved: (status: "ACCEPTED" | "REJECTED") => void;
 }) {
-  const kind = KINDS[n.type];
+  const kind = kindOf(n) ?? UNKNOWN_KIND;
   const Icon = kind.icon;
   const community = n.communityName ?? n.inviteCommunityName;
   const showInvite = n.type === "COMMUNITY_INVITE" && n.inviteId;
@@ -298,6 +320,14 @@ function Message({ n }: { n: Notification }) {
           {n.note && <>: {n.note}</>}
         </>
       )}
+      {n.type === "COMMUNITY_DELETED" && (
+        <>
+          {community(n.communityName)} {COMMUNITY_DELETION.notice}
+        </>
+      )}
+      {n.type === "MODERATION" && (moderationNoticeText(n) ?? n.summary)}
+      {n.type === "COMMUNITY_ROLE" && (roleNoticeText(n) ?? n.summary)}
+      {!kindOf(n) && (n.summary || UNKNOWN_NOTIFICATION.text)}
     </p>
   );
 }
@@ -352,10 +382,16 @@ function InviteActions({
     );
   }
 
+  // A status newer than this tab (#444): there may be nothing left to answer.
+  if (n.inviteStatus !== "PENDING") {
+    warnUnknown("invite status", n.inviteStatus);
+    return null;
+  }
+
   function respond(accept: boolean) {
     setError(null);
     startTransition(async () => {
-      const result = await respondToInviteAction(n.inviteId!, accept);
+      const result = await callAction(() => respondToInviteAction(n.inviteId!, accept));
       if (result.error) {
         setError(result.error);
         return;

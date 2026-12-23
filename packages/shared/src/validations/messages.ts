@@ -55,6 +55,11 @@ export const WhoCanMessageSchema = z.object({
 });
 
 export const ConversationParamsSchema = z.object({ id: z.uuid() });
+/**
+ * `PUT /api/v1/conversations/{id}/read`: `upTo` is the newest message the
+ * reader has loaded with nothing missing before it (#377).
+ */
+export const ReadQuerySchema = z.object({ upTo: z.uuid().optional() });
 export const MessageParamsSchema = z.object({ id: z.uuid() });
 /** `GET /api/v1/messages/can-message/{userId}` */
 export const UserParamsSchema = z.object({ userId: z.uuid() });

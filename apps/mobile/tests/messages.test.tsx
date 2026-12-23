@@ -1,3 +1,4 @@
+import { Alert } from "react-native";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import type { InfiniteData, QueryClient } from "@tanstack/react-query";
 import { router } from "expo-router";
@@ -12,13 +13,15 @@ import type {
 import { ApiRequestError } from "@aresocial/shared/client";
 import ConversationScreen from "@/app/(app)/messages/[id]";
 import InboxScreen from "@/app/(app)/messages";
+import NewConversationScreen from "@/app/(app)/messages/new";
 import { MessageButton } from "@/components/messages/message-button";
 import { WhoCanMessageCard } from "@/components/settings/who-can-message-card";
 import { applyStreamEvent, messageKeys } from "@/hooks/use-messages";
 import { notificationKeys } from "@/hooks/use-notifications";
+import { profileKeys } from "@/hooks/use-profile";
 import { api } from "@/lib/api";
 import { startLiveStream, type StreamFetch } from "@/lib/live-stream";
-import { setOpenConversation } from "@/lib/open-conversation";
+import { setOpenConversation, setStreamLive } from "@/lib/open-conversation";
 import { foregroundPresentation } from "@/lib/push";
 import { TestProviders, testQueryClient } from "./providers";
 
@@ -40,6 +43,7 @@ jest.mock("@/lib/config", () => ({ API_URL: "http://192.168.1.20:3000", isApiCon
 jest.mock("@/lib/links", () => ({ openLink: jest.fn() }));
 jest.mock("@/lib/api", () => ({
   api: {
+    users: { get: jest.fn() },
     conversations: { list: jest.fn(), get: jest.fn(), reply: jest.fn(), read: jest.fn() },
     messages: { send: jest.fn(), delete: jest.fn(), canMessage: jest.fn() },
     me: { unread: jest.fn(), messaging: { get: jest.fn(), set: jest.fn() }, blocks: { set: jest.fn() } },
@@ -96,7 +100,17 @@ beforeEach(() => {
   client = testQueryClient();
   mockParams.id = "c1";
   setOpenConversation(null);
+  setStreamLive(false);
   jest.mocked(api.conversations.read).mockResolvedValue(undefined);
+});
+
+describe("a message state newer than the app (#444)", () => {
+  it("says the message is unavailable", async () => {
+    jest.spyOn(console, "warn").mockImplementation(() => {});
+    jest.mocked(api.conversations.get).mockResolvedValue(conversation({ messages: [msg("m1", "u-deniz", null, 5, { state: "expired" as never })] }));
+    await wrap(<ConversationScreen />);
+    expect(await screen.findByText("Message unavailable")).toBeOnTheScreen();
+  });
 });
 
 describe("inbox", () => {
@@ -125,12 +139,12 @@ describe("inbox", () => {
 });
 
 describe("conversation", () => {
-  it("shows the messages and marks the conversation read", async () => {
+  it("shows the messages and marks the conversation read up to the newest", async () => {
     jest.mocked(api.conversations.get).mockResolvedValue(conversation());
     await wrap(<ConversationScreen />);
     expect(await screen.findByText("Running on Saturday?")).toBeTruthy();
     expect(screen.getByText("See you at 8")).toBeTruthy();
-    await waitFor(() => expect(api.conversations.read).toHaveBeenCalledWith("c1"));
+    await waitFor(() => expect(api.conversations.read).toHaveBeenCalledWith("c1", "m2"));
   });
 
   it("sends a reply and adds it to the conversation", async () => {
@@ -172,6 +186,251 @@ describe("conversation", () => {
     await wrap(<ConversationScreen />);
     expect(await screen.findByText("You can't message this person.")).toBeTruthy();
     expect(screen.queryByLabelText("Send")).toBeNull();
+  });
+});
+
+describe("several messages at once (#383)", () => {
+  /** Each send waits until the test answers it, in the order the app asked. */
+  type Answer = { body: string; arrive: (id: string) => Promise<void>; fail: (reason: string) => Promise<void> };
+  let sends: Answer[];
+  const hold = (body: string) =>
+    new Promise<{ message: DirectMessage }>((resolve, reject) => {
+      sends.push({
+        body,
+        arrive: (id) => act(async () => resolve({ message: msg(id, "me", body, 0) })),
+        fail: (reason) => act(async () => reject(new ApiRequestError("RATE_LIMITED", reason, 429))),
+      });
+    });
+  const write = async (body: string) => {
+    await fireEvent.changeText(screen.getByLabelText("Message"), body);
+    await fireEvent.press(screen.getByLabelText("Send"));
+  };
+  const asked = () => sends.map((s) => s.body);
+  const nth = async (n: number) => {
+    await waitFor(() => expect(sends.length).toBeGreaterThan(n));
+    return sends[n]!;
+  };
+  /** The list follows the outbox a moment later, so wait for it. */
+  const shows = (text: string, count: number) => waitFor(() => expect(screen.queryAllByText(text)).toHaveLength(count));
+  const sending = (count: number) => shows("Sending…", count);
+  const openChat = async () => {
+    const view = await wrap(<ConversationScreen />);
+    await screen.findByText("See you at 8");
+    return view;
+  };
+
+  beforeEach(() => {
+    sends = [];
+    jest.mocked(api.conversations.get).mockResolvedValue(conversation());
+    jest.mocked(api.conversations.reply).mockImplementation((_, body) => hold(body));
+    jest.mocked(api.messages.send).mockImplementation((_, body) => hold(body));
+  });
+
+  it("sends them one at a time, and shows each once when all arrive", async () => {
+    await openChat();
+    await write("one");
+    await write("two");
+    await write("three");
+    await sending(3);
+    expect(asked()).toEqual(["one"]);
+    await (await nth(0)).arrive("m3");
+    await sending(2);
+    await (await nth(1)).arrive("m4");
+    await (await nth(2)).arrive("m5");
+    await sending(0);
+    expect(asked()).toEqual(["one", "two", "three"]);
+    for (const body of ["one", "two", "three"]) await shows(body, 1);
+  });
+
+  it.each([
+    ["the first", [false, true]],
+    ["the last", [true, false]],
+    ["each", [false, false]],
+  ])("offers Retry with the reason when %s fails", async (_, arrives) => {
+    await openChat();
+    await write("one");
+    await write("two");
+    for (const [i, ok] of arrives.entries()) {
+      const send = await nth(i);
+      if (ok) await send.arrive(`m${i + 3}`);
+      else {
+        await send.fail(`Reason ${i}`);
+        expect(await screen.findByText(`Reason ${i}`)).toBeTruthy();
+      }
+    }
+    await sending(0);
+    await shows("Not sent. Retry", arrives.filter((ok) => !ok).length);
+    for (const body of ["one", "two"]) await shows(body, 1);
+  });
+
+  it("settles two retries in a row, and removes a failed message", async () => {
+    await openChat();
+    await write("one");
+    await write("two");
+    await write("three");
+    for (const i of [0, 1, 2]) await (await nth(i)).fail("No connection");
+    await shows("Not sent. Retry", 3);
+
+    // The list is inverted: the last one is the oldest.
+    const oldest = screen.getAllByText("Not sent. Retry").at(-1)!;
+    await act(async () => {
+      // A double tap sends it once.
+      void fireEvent.press(oldest);
+      void fireEvent.press(oldest);
+    });
+    await shows("Not sent. Retry", 2);
+    await fireEvent.press(screen.getAllByText("Not sent. Retry").at(-1)!);
+    await sending(2);
+    await (await nth(3)).arrive("m3");
+    await (await nth(4)).fail("Still no connection");
+    await sending(0);
+    expect(asked().slice(3)).toEqual(["one", "two"]);
+    await shows("one", 1);
+    await shows("Not sent. Retry", 2);
+
+    // "three" failed first, and "two" went to the end when it was retried.
+    await fireEvent.press(screen.getAllByLabelText("Remove unsent message").at(-1)!);
+    await waitFor(() => expect(screen.queryByText("three")).toBeNull());
+    expect(screen.getByText("two")).toBeTruthy();
+  });
+
+  it("keeps them when you leave the chat and come back", async () => {
+    const view = await openChat();
+    await write("one");
+    await write("two");
+    await view.unmount();
+    await (await nth(0)).fail("No connection");
+    await openChat();
+    expect(await screen.findByText("Not sent. Retry")).toBeTruthy();
+    await sending(1);
+    await (await nth(1)).arrive("m3");
+    await sending(0);
+    await shows("two", 1);
+  });
+
+  it("keeps the second message of a new conversation when it moves to its address", async () => {
+    mockParams.username = "deniz";
+    jest.mocked(api.users.get).mockResolvedValue({
+      user: { id: "u-deniz", username: "deniz", name: null, image: null },
+      badges: [],
+    } as unknown as Awaited<ReturnType<typeof api.users.get>>);
+    jest.mocked(api.messages.canMessage).mockResolvedValue({ allowed: true, reason: null, conversationId: null });
+    const view = await wrap(<NewConversationScreen />);
+    await screen.findByLabelText("Message");
+    await write("one");
+    await write("two");
+    jest.mocked(api.messages.canMessage).mockResolvedValue({ allowed: true, reason: null, conversationId: "c1" });
+    await (await nth(0)).arrive("m3");
+    await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/messages/c1"));
+    expect(router.replace).toHaveBeenCalledTimes(1);
+
+    await view.unmount();
+    await openChat();
+    expect(await screen.findByText("two")).toBeTruthy();
+    await (await nth(1)).fail("No connection");
+    expect(await screen.findByText("Not sent. Retry")).toBeTruthy();
+    await fireEvent.press(screen.getByText("Not sent. Retry"));
+    await (await nth(2)).arrive("m4");
+    await sending(0);
+    await shows("two", 1);
+    expect(api.conversations.reply).toHaveBeenCalledWith("c1", "two");
+  });
+
+  it("drops them on sign-out, and never sends the ones waiting", async () => {
+    const view = await openChat();
+    await write("one");
+    await write("two");
+    await view.unmount();
+    client.clear(); // What the session does on sign-out.
+    await (await nth(0)).fail("Signed out");
+    await openChat();
+    expect(asked()).toEqual(["one"]);
+    expect(screen.queryByText("one")).toBeNull();
+    expect(screen.queryByText("two")).toBeNull();
+    expect(screen.queryByText("Signed out")).toBeNull();
+  });
+
+  it("shows the error of each delete when two overlap", async () => {
+    jest.mocked(api.conversations.get).mockResolvedValue(
+      conversation({ messages: [msg("m1", "me", "first", 10), msg("m2", "me", "second", 5)] })
+    );
+    const rejects: ((e: Error) => void)[] = [];
+    jest.mocked(api.messages.delete).mockImplementation(() => new Promise((_, reject) => rejects.push(reject)));
+    const alert = jest.spyOn(Alert, "alert").mockImplementation((_, __, buttons) => buttons?.find((b) => b.text === "Delete")?.onPress?.());
+    await wrap(<ConversationScreen />);
+    for (const body of ["first", "second"]) {
+      await fireEvent(await screen.findByText(body), "longPress");
+      await fireEvent.press(await screen.findByText("Delete"));
+    }
+    await waitFor(() => expect(rejects).toHaveLength(2));
+    await act(async () => rejects[0]!(new ApiRequestError("RATE_LIMITED", "First delete failed", 429)));
+    expect(await screen.findByText("First delete failed")).toBeTruthy();
+    await act(async () => rejects[1]!(new ApiRequestError("RATE_LIMITED", "Second delete failed", 429)));
+    expect(await screen.findByText("Second delete failed")).toBeTruthy();
+    alert.mockRestore();
+  });
+});
+
+describe("a failed load before the first message (#374)", () => {
+  const offline = new ApiRequestError("NETWORK", "Offline", 0);
+  const ERROR = "Couldn't start this conversation";
+  const profile = {
+    user: { id: "u-deniz", username: "deniz", name: null, image: null },
+    badges: [],
+  } as unknown as Awaited<ReturnType<typeof api.users.get>>;
+
+  beforeEach(() => {
+    mockParams.username = "deniz";
+    jest.mocked(api.users.get).mockReset().mockResolvedValue(profile);
+    jest.mocked(api.messages.canMessage).mockReset().mockResolvedValue({ allowed: true, reason: null, conversationId: null });
+  });
+
+  it.each([
+    ["the profile", profileKeys.detail("deniz"), () => jest.mocked(api.users.get).mockRejectedValue(offline)],
+    ["the permission", messageKeys.eligibility("u-deniz"), () => jest.mocked(api.messages.canMessage).mockRejectedValue(offline)],
+  ])("keeps the text and an unsent message when refreshing %s fails", async (_, queryKey, fail) => {
+    jest.mocked(api.messages.send).mockRejectedValue(new ApiRequestError("RATE_LIMITED", "Slow down", 429));
+    await wrap(<NewConversationScreen />);
+    await fireEvent.changeText(await screen.findByLabelText("Message"), "Hi Deniz");
+    await fireEvent.press(screen.getByLabelText("Send"));
+    expect(await screen.findByText("Not sent. Retry")).toBeOnTheScreen();
+    await fireEvent.changeText(screen.getByLabelText("Message"), "Are you coming on");
+
+    fail();
+    await act(async () => client.invalidateQueries({ queryKey }));
+    await waitFor(() => expect(client.getQueryState(queryKey)?.status).toBe("error"));
+    await act(() => new Promise((drawn) => setTimeout(drawn, 0)));
+
+    expect(screen.queryByText(ERROR)).toBeNull();
+    expect(screen.getByLabelText("Message")).toHaveProp("value", "Are you coming on");
+    expect(screen.getByText("Hi Deniz")).toBeOnTheScreen();
+    expect(screen.getByText("Not sent. Retry")).toBeOnTheScreen();
+  });
+
+  it("shows the error for whichever didn't load, and opens after trying again", async () => {
+    jest.mocked(api.users.get).mockRejectedValueOnce(offline);
+    jest.mocked(api.messages.canMessage).mockRejectedValueOnce(offline);
+    await wrap(<NewConversationScreen />);
+    expect(await screen.findByText(ERROR)).toBeOnTheScreen();
+    // The profile loads now, and then the permission fails.
+    await fireEvent.press(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(client.getQueryState(messageKeys.eligibility("u-deniz"))?.status).toBe("error"));
+    await fireEvent.press(await screen.findByRole("button", { name: "Try again" }));
+    expect(await screen.findByLabelText("Message")).toBeOnTheScreen();
+  });
+
+  it("tries both again when the profile's refresh failed too", async () => {
+    client.setQueryData(profileKeys.detail("deniz"), profile);
+    jest.mocked(api.users.get).mockRejectedValueOnce(offline);
+    jest.mocked(api.messages.canMessage).mockRejectedValueOnce(offline);
+    await wrap(<NewConversationScreen />);
+    expect(await screen.findByText(ERROR)).toBeOnTheScreen();
+    await waitFor(() => expect(client.getQueryState(profileKeys.detail("deniz"))?.status).toBe("error"));
+    await act(() => new Promise((drawn) => setTimeout(drawn, 0)));
+    await fireEvent.press(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByLabelText("Message")).toBeOnTheScreen();
+    expect(api.users.get).toHaveBeenCalledTimes(2);
+    expect(api.messages.canMessage).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -266,11 +525,24 @@ describe("live events in the cache", () => {
     expect(data.pages[0]!.messages.map((m) => m.id)).toEqual(["m1", "m2", "m7"]);
   });
 
-  it("asks the server for a conversation the inbox doesn't have yet", () => {
-    client.setQueryData(messageKeys.inbox, inbox([]));
-    const spy = jest.spyOn(client, "invalidateQueries");
-    apply({ type: "message", message: msg("m7", "u-new", "Hello!", 0, { conversationId: "c9" }) });
-    expect(spy).toHaveBeenCalledWith({ queryKey: messageKeys.inbox });
+  it("asks the server for a conversation the inbox doesn't have yet", async () => {
+    jest.mocked(api.conversations.list).mockResolvedValueOnce({ conversations: [], nextCursor: null });
+    await wrap(<InboxScreen />);
+    await screen.findByText("No messages yet");
+    const message = msg("m7", "u-new", "Hello!", 0, { conversationId: "c9" });
+    const added = row({ id: "c9", other: person("u-new", "new"), lastMessage: message, lastMessageAt: message.createdAt, unread: 1 });
+    jest.mocked(api.conversations.list).mockResolvedValue({ conversations: [added], nextCursor: null });
+    await act(async () => apply({ type: "message", message }));
+    expect(await screen.findByLabelText("u/new, 1 unread")).toBeTruthy();
+  });
+
+  it("applies the same or an older message once", () => {
+    client.setQueryData(messageKeys.inbox, inbox([row({ unread: 0 })]));
+    const event: StreamEvent = { type: "message", message: msg("m7", "u-deniz", "Hi", 0) };
+    apply(event);
+    apply(event);
+    apply({ type: "message", message: msg("m6", "u-deniz", "Earlier", 1) });
+    expect(rowsOf()[0]).toMatchObject({ unread: 1, lastMessage: { id: "m7" } });
   });
 
   it("applies deletions, reads and counts", () => {
@@ -342,8 +614,10 @@ describe("live stream", () => {
 });
 
 describe("pushes while the app is open", () => {
-  it("shows no banner for the conversation on screen", () => {
+  it("shows no banner for the conversation on screen while the stream is up", () => {
     setOpenConversation("c1");
+    expect(foregroundPresentation({ url: "/messages/c1" })).toMatchObject({ shouldShowBanner: true });
+    setStreamLive(true);
     expect(foregroundPresentation({ url: "/messages/c1" })).toMatchObject({ shouldShowBanner: false, shouldShowList: false });
     expect(foregroundPresentation({ url: "/messages/c2" })).toMatchObject({ shouldShowBanner: true });
     setOpenConversation(null);

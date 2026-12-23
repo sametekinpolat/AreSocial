@@ -7,6 +7,7 @@ import { MessageSquare, Trash2 } from "lucide-react";
 import { removeCommentAction } from "@/actions/moderation";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
+import { callAction } from "@/lib/call-action";
 import { slugify } from "@/lib/utils";
 import { MetaDot, ItemMeta, Item, ItemList } from "@/components/ui/item-list";
 import { SegmentedControl } from "@/components/ui/segmented-control";
@@ -46,7 +47,7 @@ export function CommentsTab({ communityId, communityName, comments: initial, can
   function handleRemove(commentId: string, reason: string | undefined) {
     setMessage(null);
     startTransition(async () => {
-      const result = await removeCommentAction(commentId, communityId, reason);
+      const result = await callAction(() => removeCommentAction(commentId, communityId, reason));
       if (result.error) {
         setMessage({ type: "error", text: result.error });
         return;

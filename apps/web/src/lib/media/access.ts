@@ -26,11 +26,11 @@ const WEAKER: Record<RestrictedAccess, MediaAccess[]> = {
 
 /**
  * Raises the access level of a post's or comment's media, or of every post
- * and comment matched by `OR` (a whole account's, #144). Run it inside the
+ * and comment matched by `OR` (a whole account's, #144, or community's, #399). Run it inside the
  * removal's transaction.
  */
 export async function restrictMedia(
-  tx: Prisma.TransactionClient,
+  tx: Pick<Prisma.TransactionClient, "media">,
   owner: { postId: string } | { commentId: string } | { OR: Prisma.MediaWhereInput[] },
   access: RestrictedAccess
 ): Promise<number> {

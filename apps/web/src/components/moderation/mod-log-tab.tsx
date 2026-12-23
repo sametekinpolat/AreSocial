@@ -40,6 +40,7 @@ const ACTIONS: Record<string, { label: string; icon: LucideIcon; tone: Tone; gro
   CLOSE_COMMUNITY: { label: "closed the community", icon: DoorClosed, tone: "danger", group: "team" },
   REOPEN_COMMUNITY: { label: "reopened the community", icon: DoorOpen, tone: "success", group: "team" },
   DELETE_COMMUNITY: { label: "deleted the community", icon: Trash2, tone: "danger", group: "team" },
+  RESTORE_COMMUNITY: { label: "restored the community", icon: Undo2, tone: "success", group: "team" },
   TRANSFER_COMMUNITY_OWNERSHIP: { label: "transferred ownership to", icon: Crown, tone: "warning", group: "team" },
   RESOLVE_REPORT: { label: "resolved a report", icon: Check, tone: "success", group: "reports" },
   DISMISS_REPORT: { label: "dismissed a report", icon: X, tone: "neutral", group: "reports" },
@@ -102,6 +103,9 @@ export function ModLogTab({ entries }: { entries: ModLogEntry[] }) {
                         <span className="text-fg-muted">{meta.label}</span>
                         {entry.targetUser && <span className="font-semibold"> {displayName(entry.targetUser)}</span>}
                       </p>
+                      {entry.action === "RESTORE_COMMUNITY" && (
+                        <p className="mt-0.5 text-sm text-fg-muted">“{(entry.details as { reason: string }).reason}”</p>
+                      )}
                       {entry.targetPost && <p className="mt-0.5 truncate text-sm text-fg-muted">“{entry.targetPost.title}”</p>}
                       {entry.targetComment && (
                         <p className="mt-0.5 line-clamp-1 text-sm text-fg-muted">“{entry.targetComment.body}”</p>

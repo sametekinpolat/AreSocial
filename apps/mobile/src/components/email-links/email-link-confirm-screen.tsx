@@ -106,7 +106,7 @@ export function EmailLinkConfirmScreen({
         await confirm(token);
         setOutcome({ confirmed: true, heading: text.doneHeading, text: text.done });
         // The account shows the change (email, title): refresh it.
-        await reload();
+        void reload();
       } else {
         await refuse(token);
         setOutcome({ confirmed: false, heading: EMAIL_LINK_TEXT.refusedHeading, text: EMAIL_LINK_TEXT.refused });

@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { KeyRound, Loader2, Mail, ShieldCheck, Smartphone } from "lucide-react";
 import type { TwoFactorStatus } from "@aresocial/shared/api";
 import { FEW_RECOVERY_CODES, groupKey } from "@aresocial/shared/two-factor";
+import { known } from "@aresocial/shared/unknown";
 import { TWO_FACTOR_METHODS, type TwoFactorMethodName } from "@aresocial/shared/validations/two-factor";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
@@ -33,6 +34,7 @@ import {
   type TwoFactorProof,
   type TwoFactorResult,
 } from "@/actions/two-factor";
+import { callAction } from "@/lib/call-action";
 
 const METHOD: Record<TwoFactorMethodName, { label: string; icon: typeof Mail; add: string }> = {
   totp: { label: "Authenticator app", icon: Smartphone, add: "Add an authenticator app" },
@@ -65,7 +67,8 @@ export function TwoFactorCard({ status, hasPassword }: { status: TwoFactorStatus
 
   function close() {
     setOpen(false);
-    router.refresh();
+    // Without a connection, Next would leave the page to refresh it (#370).
+    if (navigator.onLine) router.refresh();
   }
 
   /** The change is made. New recovery codes stay open until they're saved. */
@@ -106,10 +109,12 @@ export function TwoFactorCard({ status, hasPassword }: { status: TwoFactorStatus
         <>
           <ul className="divide-y divide-line">
             {status.methods.map(({ method, addedAt }) => {
-              const { label, icon: Icon } = METHOD[method];
+              // A method newer than this tab (#444) is listed, but can't be removed until a reload.
+              const kind = known(METHOD, method, "two-factor method");
+              const { label, icon: Icon } = kind ?? { label: "Another method", icon: ShieldCheck };
               return (
                 <Row key={method} icon={<Icon />} label={label} detail={<>Added <RelativeTime date={addedAt} suffix /></>}>
-                  {status.methods.length > 1 && (
+                  {kind && status.methods.length > 1 && (
                     <Button
                       type="button"
                       variant="ghost"
@@ -190,9 +195,9 @@ function PendingReset({ at }: { at: string }) {
 
   function cancel() {
     startTransition(async () => {
-      const result = await cancelOwnTwoFactorResetAction();
+      const result = await callAction(() => cancelOwnTwoFactorResetAction());
       toast.fromResult(result);
-      router.refresh();
+      if (!("requestFailed" in result)) router.refresh();
     });
   }
 
@@ -271,7 +276,7 @@ function AddMethod({
     e.preventDefault();
     setError(null);
     startTransition(async () => {
-      const result = await startTwoFactorMethodAction(method, password);
+      const result = await callAction(() => startTwoFactorMethodAction(method, password));
       if ("error" in result) return setError(result.error);
       setPassword("");
       setSetup({ notice: result.success, totp: result.totp });
@@ -282,9 +287,9 @@ function AddMethod({
     e.preventDefault();
     setError(null);
     startTransition(async () => {
-      const result = await confirmTwoFactorMethodAction(method, code);
+      const result = await callAction(() => confirmTwoFactorMethodAction(method, code));
       if ("error" in result) {
-        setCode("");
+        if (!("requestFailed" in result)) setCode("");
         return setError(result.error);
       }
       onDone(result);
@@ -294,7 +299,7 @@ function AddMethod({
   function resend() {
     setError(null);
     startTransition(async () => {
-      const result = await emailTwoFactorCodeAction();
+      const result = await callAction(() => emailTwoFactorCodeAction());
       if ("error" in result) setError(result.error);
       else setSetup({ notice: result.success });
     });
@@ -433,7 +438,7 @@ function ConfirmChange({ task, methods, onDone }: { task: Exclude<Task, { kind: 
     e.preventDefault();
     setError(null);
     startTransition(async () => {
-      const result = await run({ password: proof.password, code: proof.code });
+      const result = await callAction(() => run({ password: proof.password, code: proof.code }));
       if ("error" in result) setError(result.error);
       else onDone(result);
     });

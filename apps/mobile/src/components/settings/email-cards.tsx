@@ -18,16 +18,22 @@ import { IdentityProofFields, useIdentityProof } from "./identity-proof";
  */
 export function EmailCards({ contactVerified, hasPassword }: { contactVerified: boolean; hasPassword: boolean }) {
   const addresses = useEmailAddresses();
-  if (addresses.isPending) {
-    return (
+  const a = addresses.data;
+  if (!a) {
+    return addresses.isError ? (
+      <View className="gap-3">
+        <InlineAlert tone="danger">{errorMessage(addresses.error)}</InlineAlert>
+        <Button size="sm" variant="soft" onPress={() => void addresses.refetch()}>
+          Try again
+        </Button>
+      </View>
+    ) : (
       <>
         <Skeleton className="h-44 w-full rounded-card" />
         <Skeleton className="h-36 w-full rounded-card" />
       </>
     );
   }
-  if (addresses.isError) return <InlineAlert tone="danger">{errorMessage(addresses.error)}</InlineAlert>;
-  const a = addresses.data;
   return (
     <>
       <ContactEmailCard

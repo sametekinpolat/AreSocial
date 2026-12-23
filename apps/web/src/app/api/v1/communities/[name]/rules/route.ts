@@ -9,7 +9,7 @@ import { addRule } from "@/lib/services/communities";
 export const POST = withApi(
   { auth: "required", params: CommunityParamsSchema, body: RuleBodySchema, okStatus: 201 },
   async ({ viewerId, params, body }): Promise<ApiResult<MessageResponse>> => {
-    const community = await findModeratedCommunity(params.name);
+    const community = await findModeratedCommunity(params.name, viewerId);
     if ("ok" in community) return community;
     return asMessage(
       await addRule(viewerId, {
