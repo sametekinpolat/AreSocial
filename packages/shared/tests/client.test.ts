@@ -63,6 +63,15 @@ describe("createApiClient", () => {
     expect(calls.at(-1)).toMatchObject({ key: "GET /me", auth: "Bearer access-1" });
   });
 
+  it("stores nothing when the login asks for a second step (#348)", async () => {
+    const store = memoryStore();
+    const challenge = { status: "two_factor_required", challenge: "c1", challengeExpiresAt: inMinutes(5), methods: ["totp"] };
+    const { fetch } = server({ "POST /auth/login": () => ({ status: 200, body: challenge }) });
+    const data = await client(store, fetch).api.auth.login({ identifier: "ada", password: "pw", deviceName: "Pixel", platform: "android" });
+    expect(data).toEqual(challenge);
+    expect(store.value).toBeNull();
+  });
+
   it("refreshes shortly before the access token expires", async () => {
     const store = memoryStore(tokens(1, 0.5));
     const { fetch, calls } = server({ "POST /auth/refresh": refreshTo(2), "GET /feed": () => ({ status: 200, body: { items: [], nextCursor: null } }) });

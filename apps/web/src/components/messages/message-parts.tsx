@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
 /** Small pieces shared by the inbox, the conversation and the moderators' view (#340). */
 
 // The wording and day labels are shared with the app (#341).
-export { GONE_LABEL, dayLabel, newDay, previewOf, timeLabel } from "@aresocial/shared/message-format";
+export { dayLabel, goneLabel, newDay, previewOf, timeLabel } from "@aresocial/shared/message-format";
 
 /** Plain text with clickable http(s) links; line breaks kept. */
 export function MessageText({ text, className }: { text: string; className?: string }) {

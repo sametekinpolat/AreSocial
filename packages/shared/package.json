@@ -31,6 +31,7 @@
     "./legal": "./src/legal.ts",
     "./preferences": "./src/preferences.ts",
     "./university": "./src/university.ts",
+    "./unknown": "./src/unknown.ts",
     "./upload-switches": "./src/upload-switches.ts",
     "./verification-status": "./src/verification-status.ts"
   },

@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { KeyRound, Loader2, Mail, ShieldCheck, Smartphone } from "lucide-react";
 import type { TwoFactorStatus } from "@aresocial/shared/api";
 import { FEW_RECOVERY_CODES, groupKey } from "@aresocial/shared/two-factor";
+import { known } from "@aresocial/shared/unknown";
 import { TWO_FACTOR_METHODS, type TwoFactorMethodName } from "@aresocial/shared/validations/two-factor";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
@@ -106,10 +107,12 @@ export function TwoFactorCard({ status, hasPassword }: { status: TwoFactorStatus
         <>
           <ul className="divide-y divide-line">
             {status.methods.map(({ method, addedAt }) => {
-              const { label, icon: Icon } = METHOD[method];
+              // A method newer than this tab (#444) is listed, but can't be removed until a reload.
+              const kind = known(METHOD, method, "two-factor method");
+              const { label, icon: Icon } = kind ?? { label: "Another method", icon: ShieldCheck };
               return (
                 <Row key={method} icon={<Icon />} label={label} detail={<>Added <RelativeTime date={addedAt} suffix /></>}>
-                  {status.methods.length > 1 && (
+                  {kind && status.methods.length > 1 && (
                     <Button
                       type="button"
                       variant="ghost"

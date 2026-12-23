@@ -5,6 +5,7 @@ import { DELETED_AUTHOR, authorState, authorStateSelect } from "@/lib/queries/ac
 import { NotificationType, type Prisma } from "@/generated/prisma/client";
 import { noBlockWith } from "@/lib/services/blocks";
 import { waitingReportCounts } from "@/lib/services/report-alerts";
+import { NOTIFICATION_TEXT } from "@/lib/services/notification-text";
 import { signalUnread } from "@/lib/realtime/bus";
 import { liveCommunityWhere } from "@/lib/queries/community-visibility";
 
@@ -25,6 +26,8 @@ export type SerializedNotification = {
     | "BADGE_REVOKED"
     | "MALWARE_BLOCKED"
     | "COMMUNITY_DELETED";
+  /** One general sentence for the type, for apps that don't know it yet (#444). */
+  summary: string;
   isRead: boolean;
   createdAt: string;
   actorHandle: string | null;
@@ -119,6 +122,7 @@ export async function listNotifications(userId: string): Promise<SerializedNotif
     return {
       id: n.id,
       type: n.type as SerializedNotification["type"],
+      summary: NOTIFICATION_TEXT[n.type].body,
       isRead: n.isRead,
       createdAt: n.createdAt.toISOString(),
       // An actor waiting for deletion (#144) shows as [deleted], with no link.

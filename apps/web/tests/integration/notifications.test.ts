@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { NotificationType } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { deleteComment } from "@/lib/services/comments";
 import { sendInvite } from "@/lib/services/communities";
@@ -34,6 +35,15 @@ describe("notifications", () => {
 
     await deleteComment(replier.id, comment.id);
     expect((await listNotifications(author.id))[0].excerpt).toBeNull();
+  });
+
+  it("has a summary for every type, for apps that don't know it (#444)", async () => {
+    const user = await makeUser();
+    const types = Object.values(NotificationType);
+    await prisma.notification.createMany({ data: types.map((type) => ({ userId: user.id, type })) });
+    const list = await listNotifications(user.id);
+    expect(list.map((n) => n.type).sort()).toEqual([...types].sort());
+    for (const n of list) expect(n.summary, n.type).toMatch(/\w.*\.$/);
   });
 
   it("links invites to the community", async () => {

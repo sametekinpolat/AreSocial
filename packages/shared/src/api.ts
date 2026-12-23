@@ -481,6 +481,11 @@ export type AppNotification = {
     | "BADGE_REVOKED"
     | "MALWARE_BLOCKED"
     | "COMMUNITY_DELETED";
+  /**
+   * One general sentence for the type, e.g. "Someone replied to you.", to show when this
+   * build doesn't know the type (#444). Missing from servers older than this field.
+   */
+  summary?: string;
   isRead: boolean;
   createdAt: string;
   actorHandle: string | null;

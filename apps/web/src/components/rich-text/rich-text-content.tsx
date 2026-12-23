@@ -1,10 +1,11 @@
 "use client";
 
-import { Fragment } from "react";
+import { Fragment, useMemo } from "react";
 import { ArrowUpRight } from "lucide-react";
 import { Spoiler } from "@/components/rich-text/spoiler";
 import { cn } from "@/lib/utils";
 import { inlineRuns, type InlinePart } from "@aresocial/shared/rich-text/inline-runs";
+import { readableDoc } from "@aresocial/shared/rich-text/unknown";
 import type {
   RichTextBlock,
   RichTextDoc,
@@ -23,7 +24,7 @@ import type {
  * works on feed cards.
  */
 export function RichTextContent({
-  doc,
+  doc: stored,
   className,
   preview = false,
 }: {
@@ -31,6 +32,8 @@ export function RichTextContent({
   className?: string;
   preview?: boolean;
 }) {
+  // A tab left open through a deploy can get blocks it doesn't know (#444).
+  const doc = useMemo(() => readableDoc(stored, "Reload the page to see this part"), [stored]);
   if (preview) {
     return (
       <p data-slot="rich-text" className={cn("break-words leading-relaxed", className)}>

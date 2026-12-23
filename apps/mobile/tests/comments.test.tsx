@@ -138,6 +138,17 @@ describe("post comments", () => {
     expect(await screen.findByText("Thanks a lot!")).toBeOnTheScreen();
   });
 
+  it("doesn't edit a comment with something newer than the app (#444)", async () => {
+    jest.spyOn(console, "warn").mockImplementation(() => {});
+    const content = { type: "doc", content: [{ type: "poll" }] } as never;
+    jest.mocked(api.posts.comments).mockResolvedValue({ items: [makeComment({ id: "b", authorId: ME, authorHandle: "me", content })], nextCursor: null });
+    await renderPost();
+    await fireEvent.press(await screen.findByRole("button", { name: "More actions" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Edit" }));
+    expect(await screen.findByText(/Edit it on the website/)).toBeOnTheScreen();
+    expect(screen.queryByText("Editing comment")).toBeNull();
+  });
+
   it("offers Edit and Delete only on your own comments, and Report and Block on others'", async () => {
     await renderPost();
     await screen.findByText("Welcome");

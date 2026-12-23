@@ -99,6 +99,15 @@ beforeEach(() => {
   jest.mocked(api.conversations.read).mockResolvedValue(undefined);
 });
 
+describe("a message state newer than the app (#444)", () => {
+  it("says the message is unavailable", async () => {
+    jest.spyOn(console, "warn").mockImplementation(() => {});
+    jest.mocked(api.conversations.get).mockResolvedValue(conversation({ messages: [msg("m1", "u-deniz", null, 5, { state: "expired" as never })] }));
+    await wrap(<ConversationScreen />);
+    expect(await screen.findByText("Message unavailable")).toBeOnTheScreen();
+  });
+});
+
 describe("inbox", () => {
   it("lists conversations with the preview and unread count, and opens one", async () => {
     jest.mocked(api.conversations.list).mockResolvedValue({

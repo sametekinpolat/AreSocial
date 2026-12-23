@@ -265,6 +265,15 @@ describe("the Settings card", () => {
     expect(screen.queryByRole("button", { name: "Turn on two-factor authentication" })).toBeNull();
   });
 
+  it("lists a method newer than the app, without Remove (#444)", async () => {
+    jest.spyOn(console, "warn").mockImplementation(() => {});
+    jest.mocked(twoFactor.get).mockResolvedValue(on({ methods: [...on().methods, { method: "passkey" as never, addedAt: "2026-12-02T10:00:00.000Z" }] }));
+    await show(<TwoFactorCard hasPassword />);
+    expect(await screen.findByText("Another method")).toBeOnTheScreen();
+    expect(screen.queryByRole("button", { name: "Remove another method" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Remove authenticator app" })).toBeOnTheScreen();
+  });
+
   it("lists the methods, keeps the last one, and warns about few recovery codes", async () => {
     jest.mocked(twoFactor.get).mockResolvedValue(on({ recoveryCodesLeft: 2 }));
     await show(<TwoFactorCard hasPassword />);

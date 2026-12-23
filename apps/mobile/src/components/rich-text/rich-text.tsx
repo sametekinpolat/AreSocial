@@ -2,6 +2,7 @@ import { createContext, Fragment, useContext, useMemo, useState, type ReactNode 
 import { ScrollView, Text as RNText, View } from "react-native";
 import { inlineRuns, type InlinePart } from "@aresocial/shared/rich-text/inline-runs";
 import { markdownToDoc } from "@aresocial/shared/rich-text/markdown";
+import { readableDoc } from "@aresocial/shared/rich-text/unknown";
 import type { RichTextBlock, RichTextDoc, RichTextInline, RichTextMark } from "@aresocial/shared/rich-text/schema";
 import { Text } from "@/components/ui";
 import { cx } from "@/lib/cx";
@@ -16,7 +17,9 @@ import { useTheme } from "@/theme/theme-provider";
  * the web's preview mode: links show as text there, because the whole card
  * opens the post.
  */
-export function RichText({ doc, preview = false, className }: { doc: RichTextDoc; preview?: boolean; className?: string }) {
+export function RichText({ doc: stored, preview = false, className }: { doc: RichTextDoc; preview?: boolean; className?: string }) {
+  // The post may use blocks or marks newer than this app (#444).
+  const doc = useMemo(() => readableDoc(stored, "Update the app to see this part"), [stored]);
   if (preview) {
     return (
       <Text numberOfLines={3} className={cx("font-body text-[15px] leading-6 text-fg-muted", className)}>

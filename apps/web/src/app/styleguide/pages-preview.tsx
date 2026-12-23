@@ -191,6 +191,7 @@ export function NotificationsPreview() {
   const n = (id: string, type: SerializedNotification["type"], hours: number, extra: Partial<SerializedNotification> = {}): SerializedNotification => ({
     id,
     type,
+    summary: "",
     isRead: false,
     createdAt: ago(hours),
     actorHandle: null,
@@ -228,6 +229,8 @@ export function NotificationsPreview() {
         n("n9", "REPORTS", 3, { communityName: "runners", reportCount: 3, href: "/styleguide" }),
         n("n10", "BADGE_REVOKED", 24 * 3, { badgeName: "Lecturer", note: "You no longer teach at the university.", isRead: true }),
         n("n11", "COMMUNITY_DELETED", 24 * 4, { communityName: "night_owls", isRead: true }),
+        // A type this build doesn't know (#444).
+        n("n12", "JOIN_REQUEST" as SerializedNotification["type"], 1, { summary: "Someone asked to join your community." }),
       ]}
     />
   );
