@@ -167,7 +167,7 @@ describe("restricting users", () => {
     expect(await modLogActions()).toEqual(["BAN_USER", "UNBAN_USER"]);
   });
 
-  it("a mute stops commenting but not posting", async () => {
+  it("a mute stops commenting and posting until it ends (#400)", async () => {
     const w = await world();
     const post = await makePost(w.owner, w.community);
     const until = new Date(Date.now() + 3_600_000).toISOString();
@@ -175,7 +175,7 @@ describe("restricting users", () => {
 
     expect((await prisma.communityRestriction.findFirstOrThrow()).expiresAt?.toISOString()).toBe(until);
     expectFail(await createComment(w.member.id, { postId: post.id, body: "Hi" }), "FORBIDDEN");
-    expectOk(await createPost(w.member.id, { title: "Still here", body: "", communityId: w.community.id }));
+    expectFail(await createPost(w.member.id, { title: "Still here", body: "", communityId: w.community.id }), "FORBIDDEN");
   });
 
   it("refuses self-restriction, unknown users and duplicates", async () => {

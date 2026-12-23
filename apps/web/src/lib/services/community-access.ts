@@ -21,10 +21,8 @@ export function closedFail(): ServiceFail {
   return fail("FORBIDDEN", COMMUNITY_CLOSED_MESSAGE);
 }
 
-/** FORBIDDEN when the community is closed; `null` when open (or missing: callers check that). */
-export async function assertCommunityOpen(communityId: string, db: Db = prisma): Promise<ServiceFail | null> {
-  const community = await db.community.findUnique({ where: { id: communityId }, select: { status: true } });
-  return community && isClosed(community.status) ? closedFail() : null;
+function bannedFail(): ServiceFail {
+  return fail("FORBIDDEN", "You are banned from this community.");
 }
 
 export async function isBannedFrom(userId: string, communityId: string, db: Db = prisma): Promise<boolean> {
@@ -48,6 +46,24 @@ export async function joinProblem(userId: string, communityId: string, db: Db = 
   });
   if (!community || community.isUserProfile) return fail("NOT_FOUND", "This community doesn't exist.");
   if (isClosed(community.status)) return closedFail();
-  if (await isBannedFrom(userId, communityId, db)) return fail("FORBIDDEN", "You are banned from this community.");
+  if (await isBannedFrom(userId, communityId, db)) return bannedFail();
+  return null;
+}
+
+/**
+ * Why the user may not write in the community (#400), or `null` when they
+ * may (or it's missing: callers check that). Everything that adds or changes
+ * content asks this: new posts, comments and events, and edits. Deleting
+ * your own content doesn't. A ban wins over a mute when both are active.
+ */
+export async function writeProblem(userId: string, communityId: string, db: Db = prisma): Promise<ServiceFail | null> {
+  const community = await db.community.findUnique({
+    where: { id: communityId },
+    select: { status: true, restrictions: { where: { userId, ...activeRestrictionWhere() }, select: { type: true } } },
+  });
+  if (!community) return null;
+  if (isClosed(community.status)) return closedFail();
+  if (community.restrictions.some((r) => r.type === "BAN")) return bannedFail();
+  if (community.restrictions.length) return fail("FORBIDDEN", "You are muted in this community and can't post or comment.");
   return null;
 }
