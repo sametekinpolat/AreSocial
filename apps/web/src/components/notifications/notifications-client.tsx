@@ -14,6 +14,7 @@ import {
   MessageCircle,
   ShieldAlert,
   ShieldX,
+  Trash2,
   UserPlus,
   type LucideIcon,
   BadgeMinus,
@@ -36,6 +37,7 @@ import { markAllReadAction, markReadAction, type SerializedNotification } from "
 import { respondToInviteAction } from "@/actions/communities";
 import { groupByAge, handleLabel } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { COMMUNITY_DELETION } from "@aresocial/shared/communities";
 import { REPORT_CATEGORIES, type ReportCategoryKey } from "@aresocial/shared/reports/categories";
 
 type Notification = SerializedNotification;
@@ -53,6 +55,7 @@ const KINDS: Record<Kind, { icon: LucideIcon; tone: Tone; label: string; filter:
   URGENT_REPORT: { icon: ShieldAlert, tone: "danger", label: "Urgent report", filter: "all" },
   BADGE_REVOKED: { icon: BadgeMinus, tone: "neutral", label: "Badge", filter: "all" },
   MALWARE_BLOCKED: { icon: ShieldX, tone: "danger", label: "Antivirus", filter: "all" },
+  COMMUNITY_DELETED: { icon: Trash2, tone: "danger", label: "Community", filter: "all" },
 };
 
 const FILTERS: { value: Filter; label: string; icon: LucideIcon }[] = [
@@ -296,6 +299,11 @@ function Message({ n }: { n: Notification }) {
         <>
           The antivirus blocked an upload from {actor}
           {n.note && <>: {n.note}</>}
+        </>
+      )}
+      {n.type === "COMMUNITY_DELETED" && (
+        <>
+          {community(n.communityName)} {COMMUNITY_DELETION.notice}
         </>
       )}
     </p>

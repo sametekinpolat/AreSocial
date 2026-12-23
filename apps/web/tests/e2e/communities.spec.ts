@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { as, expect, test, visible } from "./fixtures";
+import { as, expect, test, toast, visible } from "./fixtures";
 import { COMMUNITY, USERS, WELCOME_POST } from "./data";
-import { one, query } from "./db";
+import { idOf, one, query } from "./db";
 
 test.describe("communities", () => {
   test.use(as("outsider"));
@@ -85,5 +85,32 @@ test.describe("the owner (#148)", () => {
     }
     await page.goto(postUrl);
     await expect(main.getByText("This post doesn't exist or was removed")).toBeVisible();
+  });
+});
+
+test.describe("restoring a deleted community (#399)", () => {
+  test.use(as("admin"));
+
+  test("a global moderator brings it back with a reason, which the mod log shows", async ({ page }) => {
+    const name = `back_${Date.now().toString(36)}`;
+    const ownerId = await idOf("User", "username", USERS.owner.username);
+    await query(
+      `INSERT INTO "Community" (id, name, "ownerId", "deletedAt", "deletedById") VALUES (gen_random_uuid(), $1, $2, now(), $2)`,
+      [name, ownerId]
+    );
+
+    await page.goto("/moderation");
+    const row = page.getByRole("region", { name: "Deleted communities" }).getByRole("listitem").filter({ hasText: name });
+    await expect(row).toContainText(`deleted by ${USERS.owner.username}`);
+    await row.getByRole("button", { name: "Restore" }).click();
+    await row.getByLabel(/Why are you restoring/).fill("Deleted by mistake");
+    await row.getByRole("button", { name: "Restore community" }).click();
+    await expect(toast(page, `c/${name} is back.`)).toBeVisible();
+    await expect(row).toHaveCount(0);
+
+    await page.goto(`/communities/${name}/moderation`);
+    await page.getByRole("tab", { name: "Mod log" }).click();
+    await expect(page.getByRole("tabpanel")).toContainText("restored the community");
+    await expect(page.getByRole("tabpanel")).toContainText("Deleted by mistake");
   });
 });

@@ -84,6 +84,8 @@ enum NotificationType {
   /// actor is the uploader and the note the signature it matched. One unread
   /// alert per uploader, moved back to the top by each new detection.
   MALWARE_BLOCKED
+  /// The owner deleted a community you moderate (#399). Taken back when it's restored.
+  COMMUNITY_DELETED
 }
 
 enum PostStatus {
@@ -138,6 +140,8 @@ enum ModActionType {
   CANCEL_TWO_FACTOR_RESET
   /// A moderator changed the flair of someone else's post (#320).
   CHANGE_POST_FLAIR
+  /// A global moderator brought a deleted community back (#399), with the reason.
+  RESTORE_COMMUNITY
 }
 
 enum CommunityStatus {
@@ -894,6 +898,7 @@ model Notification {
   inviteId       String?          @db.Uuid
   /// REPORTS / URGENT_REPORT (#146): the community whose moderators are told;
   /// null for the global moderators' site-wide alerts.
+  /// COMMUNITY_DELETED: the deleted community.
   communityId    String?          @db.Uuid
   /// URGENT_REPORT: the report itself.
   reportId       String?          @db.Uuid

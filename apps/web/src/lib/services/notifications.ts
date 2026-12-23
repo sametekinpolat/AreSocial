@@ -23,7 +23,8 @@ export type SerializedNotification = {
     | "REPORTS"
     | "URGENT_REPORT"
     | "BADGE_REVOKED"
-    | "MALWARE_BLOCKED";
+    | "MALWARE_BLOCKED"
+    | "COMMUNITY_DELETED";
   isRead: boolean;
   createdAt: string;
   actorHandle: string | null;
@@ -59,7 +60,8 @@ export type SerializedNotification = {
  * The user's notifications, minus any about someone they blocked or who
  * blocked them (#89): sent by that person, or about their post. Filtered
  * when read rather than deleted, so they come back if the block is undone.
- * The same for anything in a deleted community (#399).
+ * The same for anything in a deleted community (#399), except the news that
+ * it was deleted.
  */
 export function visibleNotificationWhere(userId: string) {
   return {
@@ -67,7 +69,7 @@ export function visibleNotificationWhere(userId: string) {
     AND: [
       { OR: [{ actorId: null }, { actor: noBlockWith(userId) }] },
       { OR: [{ postId: null }, { post: { user: noBlockWith(userId), community: liveCommunityWhere } }] },
-      { OR: [{ communityId: null }, { community: liveCommunityWhere }] },
+      { OR: [{ communityId: null }, { community: liveCommunityWhere }, { type: NotificationType.COMMUNITY_DELETED }] },
       { OR: [{ inviteId: null }, { invite: { community: liveCommunityWhere } }] },
     ],
   } satisfies Prisma.NotificationWhereInput;

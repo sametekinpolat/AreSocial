@@ -82,6 +82,7 @@ const PUSH_TEXT: Record<NotificationType, { title: string; body: string }> = {
   URGENT_REPORT: { title: "Urgent report", body: "An urgent report needs your review." },
   BADGE_REVOKED: { title: "Badge removed", body: "A moderator removed one of your badges." },
   MALWARE_BLOCKED: { title: "Upload blocked", body: "The antivirus blocked an upload." },
+  COMMUNITY_DELETED: { title: "Community deleted", body: "A community you moderate was deleted." },
 };
 
 export type ExpoMessage = {

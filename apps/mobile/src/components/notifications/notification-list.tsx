@@ -1,8 +1,9 @@
 import { useMemo, useState } from "react";
 import { Pressable, View } from "react-native";
 import { router } from "expo-router";
-import { AtSign, BadgeMinus, Bell, BellRing, CalendarDays, Check, CheckCheck, CloudOff, Flag, Mail, MessageCircle, ShieldAlert, ShieldX, UserPlus, type LucideIcon } from "lucide-react-native";
+import { AtSign, BadgeMinus, Bell, BellRing, CalendarDays, Check, CheckCheck, CloudOff, Flag, Mail, MessageCircle, ShieldAlert, ShieldX, Trash2, UserPlus, type LucideIcon } from "lucide-react-native";
 import type { AppNotification } from "@aresocial/shared/api";
+import { COMMUNITY_DELETION } from "@aresocial/shared/communities";
 import { handleLabel } from "@aresocial/shared/format";
 import { REPORT_CATEGORIES, type ReportCategoryKey } from "@aresocial/shared/reports/categories";
 import { markdownToDoc } from "@aresocial/shared/rich-text/markdown";
@@ -27,6 +28,7 @@ const KINDS: Record<Kind, { icon: LucideIcon; label: string }> = {
   URGENT_REPORT: { icon: ShieldAlert, label: "Urgent report" },
   BADGE_REVOKED: { icon: BadgeMinus, label: "Badge" },
   MALWARE_BLOCKED: { icon: ShieldX, label: "Antivirus" },
+  COMMUNITY_DELETED: { icon: Trash2, label: "Community" },
 };
 
 /** The sentence for a notification, in the web's words. */
@@ -62,6 +64,8 @@ export function notificationText(n: AppNotification) {
     case "MALWARE_BLOCKED":
       // #102: global moderators only; the upload was already rejected.
       return `The antivirus blocked an upload from ${actor}${n.note ? `: ${n.note}` : ""}`;
+    case "COMMUNITY_DELETED":
+      return `c/${n.communityName ?? "a community"} ${COMMUNITY_DELETION.notice}`;
   }
 }
 
@@ -174,19 +178,21 @@ function NotificationRow({ n, first }: { n: AppNotification; first: boolean }) {
   const Icon = kind.icon;
   const excerpt = useMemo(() => (n.excerpt ? markdownToDoc(n.excerpt) : null), [n.excerpt]);
   const text = notificationText(n);
-  const canOpen = !!(n.postId || n.inviteCommunityName || n.communityName);
+  // A deleted community has no page to open (#399); tapping only marks it read.
+  const canOpen = n.type !== "COMMUNITY_DELETED" && !!(n.postId || n.inviteCommunityName || n.communityName);
+  const canPress = canOpen || (n.type === "COMMUNITY_DELETED" && !n.isRead);
 
   const onPress = () => {
     if (!n.isRead) markRead.mutate(n.id);
-    open(n);
+    if (canOpen) open(n);
   };
 
   return (
     <View className={cx(!first && "border-t border-line", !n.isRead && "bg-tint-soft")}>
       <Pressable
-        accessibilityRole={canOpen ? "button" : undefined}
+        accessibilityRole={canPress ? "button" : undefined}
         accessibilityLabel={`${n.isRead ? "" : "Unread. "}${text}`}
-        disabled={!canOpen}
+        disabled={!canPress}
         onPress={onPress}
         className="flex-row gap-3 px-3 py-3 active:bg-surface-2"
       >

@@ -469,7 +469,7 @@ export type BlockResponse = { blocked: boolean; message: string };
 /** One notification (#62, #163), the same as the web's list. */
 export type AppNotification = {
   id: string;
-  /** REPORTS and URGENT_REPORT go to moderators only (#146). */
+  /** REPORTS and URGENT_REPORT (#146) and COMMUNITY_DELETED (#399) go to moderators only. */
   type:
     | "REPLY"
     | "MENTION"
@@ -479,7 +479,8 @@ export type AppNotification = {
     | "REPORTS"
     | "URGENT_REPORT"
     | "BADGE_REVOKED"
-    | "MALWARE_BLOCKED";
+    | "MALWARE_BLOCKED"
+    | "COMMUNITY_DELETED";
   isRead: boolean;
   createdAt: string;
   actorHandle: string | null;

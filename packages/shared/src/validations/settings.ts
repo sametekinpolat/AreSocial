@@ -57,6 +57,7 @@ export const PUSH_NOTIFICATION_TYPES = [
   "URGENT_REPORT",
   "BADGE_REVOKED",
   "MALWARE_BLOCKED",
+  "COMMUNITY_DELETED",
 ] as const;
 export type PushNotificationType = (typeof PUSH_NOTIFICATION_TYPES)[number];
 

@@ -227,6 +227,7 @@ export function NotificationsPreview() {
         n("n8", "URGENT_REPORT", 0.2, { communityName: "runners", reportCategory: "VIOLENCE", href: "/styleguide" }),
         n("n9", "REPORTS", 3, { communityName: "runners", reportCount: 3, href: "/styleguide" }),
         n("n10", "BADGE_REVOKED", 24 * 3, { badgeName: "Lecturer", note: "You no longer teach at the university.", isRead: true }),
+        n("n11", "COMMUNITY_DELETED", 24 * 4, { communityName: "night_owls", isRead: true }),
       ]}
     />
   );

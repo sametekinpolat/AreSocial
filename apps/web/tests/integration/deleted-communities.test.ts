@@ -108,7 +108,8 @@ describe("deleting", () => {
     expectFail(await deleteCommunity(w.globalMod.id, w.community.id), "FORBIDDEN");
     expectOk(await deleteCommunity(w.owner.id, w.community.id));
 
-    expect(await counts()).toEqual(before);
+    // The one new row tells the community's other moderator.
+    expect(await counts()).toEqual({ ...before, notifications: before.notifications + 1 });
     expect(await prisma.community.findUniqueOrThrow({ where: { id: w.community.id } })).toMatchObject({
       deletedAt: expect.any(Date),
       deletedById: w.owner.id,

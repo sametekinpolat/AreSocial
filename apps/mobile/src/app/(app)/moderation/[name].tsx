@@ -545,6 +545,7 @@ const ACTIONS: Record<string, { label: string; icon: LucideIcon }> = {
   CLOSE_COMMUNITY: { label: "closed the community", icon: ScrollText },
   REOPEN_COMMUNITY: { label: "reopened the community", icon: ScrollText },
   DELETE_COMMUNITY: { label: "deleted the community", icon: Trash2 },
+  RESTORE_COMMUNITY: { label: "restored the community", icon: Undo2 },
   TRANSFER_COMMUNITY_OWNERSHIP: { label: "transferred ownership to", icon: ScrollText },
   RESOLVE_REPORT: { label: "resolved a report", icon: Check },
   DISMISS_REPORT: { label: "dismissed a report", icon: X },

@@ -1,0 +1,108 @@
+"use client";
+
+import Link from "next/link";
+import { useState, useTransition } from "react";
+import { RotateCcw } from "lucide-react";
+import { restoreCommunityAction } from "@/actions/moderation";
+import { CommunityAvatar } from "@/components/community/community-avatar";
+import { Button } from "@/components/ui/button";
+import { Chip } from "@/components/ui/chip";
+import { ActionAlert, type ActionMessage } from "@/components/ui/inline-alert";
+import { Input } from "@/components/ui/input";
+import { Item, ItemList, ItemMeta, MetaDot } from "@/components/ui/item-list";
+import { toast } from "@/components/ui/toast";
+import { displayName, formatShortDate } from "@/lib/format";
+import type { DeletedCommunity } from "@/lib/services/deleted-communities";
+import { EVIDENCE_LIMITS } from "@aresocial/shared/validations/evidence";
+
+/** Deleted communities (#399) for global moderators: who deleted them, when, and Restore while it's possible. */
+export function DeletedCommunities({ communities }: { communities: DeletedCommunity[] }) {
+  const [restoringId, setRestoringId] = useState<string | null>(null);
+  return (
+    <ItemList>
+      {communities.map((c) => (
+        <Item
+          key={c.id}
+          leading={<CommunityAvatar name={c.name} size="md" />}
+          actions={
+            !c.canRestore ? (
+              <Chip tone="neutral">Can&apos;t be restored</Chip>
+            ) : restoringId !== c.id ? (
+              <Button size="sm" variant="soft" onClick={() => setRestoringId(c.id)} className="max-sm:flex-1">
+                <RotateCcw /> Restore
+              </Button>
+            ) : null
+          }
+          footer={restoringId === c.id ? <RestoreForm community={c} onClose={() => setRestoringId(null)} /> : undefined}
+        >
+          <p className="flex items-center gap-2 font-semibold">
+            <Link href={`/communities/${c.name}/moderation`} className="truncate hover:underline">
+              c/{c.name}
+            </Link>
+            {c.status === "CLOSED" && <Chip tone="danger">Closed</Chip>}
+          </p>
+          <ItemMeta>
+            <span>
+              deleted by {displayName(c.deletedBy, "a deleted account")} on {formatShortDate(c.deletedAt)}
+            </span>
+            {c.canRestore && (
+              <>
+                <MetaDot />
+                <span>can be restored until {formatShortDate(c.restoreUntil)}</span>
+              </>
+            )}
+          </ItemMeta>
+        </Item>
+      ))}
+    </ItemList>
+  );
+}
+
+function RestoreForm({ community, onClose }: { community: DeletedCommunity; onClose: () => void }) {
+  const [reason, setReason] = useState("");
+  const [message, setMessage] = useState<ActionMessage>(null);
+  const [isPending, startTransition] = useTransition();
+  const id = `restore-${community.id}`;
+
+  return (
+    <form
+      className="space-y-2 rounded-control border border-line p-3"
+      onSubmit={(e) => {
+        e.preventDefault();
+        setMessage(null);
+        startTransition(async () => {
+          const result = await restoreCommunityAction({ communityId: community.id, reason });
+          if (result.error) {
+            setMessage({ type: "error", text: result.error });
+            return;
+          }
+          toast.success(result.success ?? "Restored");
+          onClose();
+        });
+      }}
+    >
+      <label htmlFor={id} className="block text-xs font-semibold text-fg-muted">
+        Why are you restoring c/{community.name}? Its moderators can read this in the mod log.
+      </label>
+      <Input
+        id={id}
+        autoFocus
+        required
+        minLength={EVIDENCE_LIMITS.reasonMin}
+        maxLength={EVIDENCE_LIMITS.reasonMax}
+        value={reason}
+        onChange={(e) => setReason(e.target.value)}
+        disabled={isPending}
+      />
+      <ActionAlert message={message} />
+      <div className="flex gap-2">
+        <Button type="submit" size="sm" disabled={isPending} className="max-sm:flex-1">
+          {isPending ? "Restoring…" : "Restore community"}
+        </Button>
+        <Button type="button" size="sm" variant="ghost" disabled={isPending} onClick={onClose}>
+          Cancel
+        </Button>
+      </div>
+    </form>
+  );
+}

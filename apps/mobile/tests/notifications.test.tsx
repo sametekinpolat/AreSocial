@@ -111,6 +111,20 @@ describe("notificationText", () => {
   });
 });
 
+describe("a deleted community (#399)", () => {
+  const deleted: AppNotification = {
+    ...base, id: "n9", type: "COMMUNITY_DELETED", actorHandle: null, actorUsername: null, postId: null, postTitle: null, communityName: "chess", excerpt: null,
+  };
+
+  it("tells its moderators, and tapping only marks it read: there's no page to open", async () => {
+    jest.mocked(api.me.notifications.list).mockResolvedValue(response([deleted]));
+    await wrap();
+    await fireEvent.press(await screen.findByRole("button", { name: /Unread\. c\/chess was deleted by its owner/ }));
+    expect(api.me.notifications.read).toHaveBeenCalledWith("n9");
+    expect(router.push).not.toHaveBeenCalled();
+  });
+});
+
 describe("the Notifications tab", () => {
   it("lists notifications with the unread count, and opens a post, marking it read", async () => {
     await wrap();
