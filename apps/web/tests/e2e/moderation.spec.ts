@@ -90,7 +90,8 @@ test.describe("banning a member (#401)", () => {
     const theirs = await browser.newContext(as("outsider"));
     const their = await theirs.newPage();
     await their.goto(`/communities/${COMMUNITY.name}`);
-    await expect(their.getByText(BANNED)).toBeVisible();
+    // Right after a load, React can still hold a hidden copy of the streamed page.
+    await expect(visible(their.getByText(BANNED))).toBeVisible();
     await expect(their.getByRole("button", { name: "Join" })).toHaveCount(0);
     await visible(their.getByRole("link", { name: WELCOME_POST.title })).click();
     await expect(visible(their.getByLabel(BANNED))).toBeVisible();
