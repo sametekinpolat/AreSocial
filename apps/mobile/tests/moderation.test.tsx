@@ -208,6 +208,21 @@ describe("mod tools screen", () => {
     await waitFor(() => expect(mod.restrict).toHaveBeenCalledWith("cs_students", { username: "ada", type: "MUTE", reason: undefined, days: 7 }));
   });
 
+  it("says what a ban does, and refreshes more than the queue after one (#401)", async () => {
+    await wrap(<ModerationScreen />);
+    const invalidate = jest.spyOn(client, "invalidateQueries");
+    await fireEvent.press(await screen.findByRole("tab", { name: "Bans & mutes" }));
+    await fireEvent.press(button("Mute or ban someone"));
+    expect(screen.getByText("Removed from the community. Can't join, post or comment.")).toBeOnTheScreen();
+
+    await fireEvent.changeText(screen.getByLabelText("Username"), "ada");
+    await fireEvent.press(screen.getByRole("radio", { name: /^Ban/ }));
+    await fireEvent.press(button("Ban"));
+    await waitFor(() => expect(mod.restrict).toHaveBeenCalledWith("cs_students", expect.objectContaining({ username: "ada", type: "BAN" })));
+    // No key: every list and count, not only the panel.
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith());
+  });
+
   it("shows the mod log with reasons", async () => {
     await wrap(<ModerationScreen />);
     await fireEvent.press(await screen.findByRole("tab", { name: "Mod log" }));

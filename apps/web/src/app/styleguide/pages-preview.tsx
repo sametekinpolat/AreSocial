@@ -161,6 +161,7 @@ export function PostPreview({ post }: { post: PostCardData }) {
         ],
       }}
       isMember={false}
+      isBanned={false}
       isOwner={false}
       currentUserId="me"
       viewerHandle="me"

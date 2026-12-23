@@ -59,6 +59,7 @@ export default async function CommunityPage({
       moderators={moderators}
       events={events}
       isMember={viewer.isMember}
+      isBanned={viewer.isBanned}
       canManageSettings={viewer.canManageSettings}
       canManagePosts={viewer.canManagePosts}
       hasModerationAccess={viewer.hasModerationAccess}

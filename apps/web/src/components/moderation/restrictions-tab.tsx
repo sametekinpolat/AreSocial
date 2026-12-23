@@ -6,6 +6,7 @@ import { toast } from "@/components/ui/toast";
 import { useState, useTransition } from "react";
 import { Ban, MicOff, ShieldCheck, Undo2 } from "lucide-react";
 import { banUserAction, muteUserAction, revokeRestrictionAction } from "@/actions/moderation";
+import { RESTRICTION_EFFECTS } from "@aresocial/shared/restrictions";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { Input } from "@/components/ui/input";
@@ -45,8 +46,8 @@ const MUTE_DURATIONS = [
   { days: 0, label: "Until lifted" },
 ] as const;
 
-export function RestrictionsTab({ communityId, restrictions: initial, canRestrictUsers }: RestrictionsTabProps) {
-  const [restrictions, setRestrictions] = useState(initial);
+/** The list is the page's own data: every action here refreshes it, so there is no copy to keep in step. */
+export function RestrictionsTab({ communityId, restrictions, canRestrictUsers }: RestrictionsTabProps) {
   const [filter, setFilter] = useState<Kind>("BAN");
   const [message, setMessage] = useState<ActionMessage>(null);
   const [isPending, startTransition] = useTransition();
@@ -68,7 +69,6 @@ export function RestrictionsTab({ communityId, restrictions: initial, canRestric
         setMessage({ type: "error", text: result.error });
         return;
       }
-      setRestrictions((prev) => prev.filter((r) => r.id !== restrictionId));
       toast.success(result.success ?? "Restriction lifted.");
     });
   }
@@ -89,9 +89,8 @@ export function RestrictionsTab({ communityId, restrictions: initial, canRestric
         setMessage({ type: "error", text: result.error });
         return;
       }
-      toast.success(result.success ?? (kind === "BAN" ? "User banned." : "User muted."), {
-        description: "Reload to see it in the list.",
-      });
+      toast.success(result.success ?? (kind === "BAN" ? "User banned." : "User muted."));
+      setFilter(kind);
       setUsername("");
       setReason("");
     });
@@ -101,7 +100,7 @@ export function RestrictionsTab({ communityId, restrictions: initial, canRestric
     <div className="space-y-5">
       <SectionCard
         title="Restrict a member"
-        description="Muted members can read but can't post or comment. Banned members are removed from the community."
+        description={RESTRICTION_EFFECTS[kind]}
         icon={kind === "BAN" ? <Ban /> : <MicOff />}
       >
         <form onSubmit={handleAdd} className="flex flex-col gap-3">

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 import { Ban, MicOff, Trash2 } from "lucide-react-native";
+import { RESTRICTION_EFFECTS } from "@aresocial/shared/restrictions";
 import type { ReportUserActionKey } from "@aresocial/shared/validations/api";
 import { Button, Field, Input, Sheet, Text } from "@/components/ui";
 import { cx } from "@/lib/cx";
@@ -53,10 +54,10 @@ function RemovalForm({ what, pending, onClose, onConfirm }: { what: "post" | "co
 
 export const REPORT_ACTIONS: { value: ReportUserActionKey; label: string; hint: string; danger?: boolean }[] = [
   { value: "none", label: "No action", hint: "Mark as handled" },
-  { value: "mute_1d", label: "Mute 1 day", hint: "Can't post or comment" },
-  { value: "mute_2d", label: "Mute 2 days", hint: "Can't post or comment" },
-  { value: "mute_7d", label: "Mute 7 days", hint: "Can't post or comment" },
-  { value: "ban", label: "Ban", hint: "Permanently removed", danger: true },
+  { value: "mute_1d", label: "Mute 1 day", hint: RESTRICTION_EFFECTS.MUTE },
+  { value: "mute_2d", label: "Mute 2 days", hint: RESTRICTION_EFFECTS.MUTE },
+  { value: "mute_7d", label: "Mute 7 days", hint: RESTRICTION_EFFECTS.MUTE },
+  { value: "ban", label: "Ban", hint: RESTRICTION_EFFECTS.BAN, danger: true },
 ];
 
 /** One choice in a grid of options, like the web's radio cards. */
@@ -214,8 +215,8 @@ function RestrictForm({
   return (
     <>
       <View accessibilityRole="radiogroup" className="flex-row gap-2">
-        <OptionCard label="Mute" hint="Can't post or comment" selected={!isBan} onPress={() => setType("MUTE")} />
-        <OptionCard label="Ban" hint="Permanently removed" danger selected={isBan} onPress={() => setType("BAN")} />
+        <OptionCard label="Mute" hint={RESTRICTION_EFFECTS.MUTE} selected={!isBan} onPress={() => setType("MUTE")} />
+        <OptionCard label="Ban" hint={RESTRICTION_EFFECTS.BAN} danger selected={isBan} onPress={() => setType("BAN")} />
       </View>
       <Field label="Username">
         <Input

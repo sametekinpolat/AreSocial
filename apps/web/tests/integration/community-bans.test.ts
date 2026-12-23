@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { getDeletionPlan, requestAccountDeletion } from "@/lib/services/account-deletion";
 import { deleteComment, setCommentVote } from "@/lib/services/comments";
-import { joinCommunity, respondToInvite, sendInvite, setMembership } from "@/lib/services/communities";
+import { getCommunityOverview, getCommunitySummary, joinCommunity, respondToInvite, sendInvite, setMembership } from "@/lib/services/communities";
 import { lockMembership } from "@/lib/services/community-access";
 import { createEvent, setRsvp, toggleRsvp } from "@/lib/services/events";
 import { assignModerator, resolveReportWithAction, restrictUser, revokeRestriction, transferOwnership } from "@/lib/services/moderation";
@@ -207,6 +207,23 @@ describe("while banned", () => {
     for (const response of responses) expect(await errorCode(response, 403)).toBe("FORBIDDEN");
     expect(await prisma.postVote.count({ where: { userId: id } })).toBe(0);
     expect(await prisma.communityInvite.count()).toBe(0);
+  });
+
+  it("are told so where Join would be, and nobody else is", async () => {
+    const w = await setup();
+    const seenBy = async (viewerId: string | null, { name }: Place) => [
+      (await getCommunityOverview(name, viewerId))?.viewer.isBanned,
+      (await getCommunitySummary(name, viewerId))?.viewerIsBanned,
+    ];
+    expect(await seenBy(w.member.id, w.community)).toEqual([false, false]);
+    expectOk(await ban(w.owner, w.member, w.community));
+
+    expect(await seenBy(w.member.id, w.community)).toEqual([true, true]);
+    expect(await seenBy(w.member.id, w.elsewhere)).toEqual([false, false]);
+    for (const viewer of [w.owner.id, null]) expect(await seenBy(viewer, w.community)).toEqual([false, false]);
+
+    await prisma.communityRestriction.updateMany({ data: { expiresAt: new Date(Date.now() - 1000) } });
+    expect(await seenBy(w.member.id, w.community)).toEqual([false, false]);
   });
 
   it("can take back a vote or an RSVP and delete their own content; earlier votes stay until then", async () => {

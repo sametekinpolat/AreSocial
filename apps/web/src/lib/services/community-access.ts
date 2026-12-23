@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { CommunityStatus, type Prisma } from "@/generated/prisma/client";
+import { BANNED_MESSAGE } from "@aresocial/shared/restrictions";
 import { activeRestrictionWhere } from "@/lib/services/restrictions";
 import { fail, type ServiceFail } from "@/lib/services/result";
 
@@ -22,7 +23,7 @@ export function closedFail(): ServiceFail {
 }
 
 function bannedFail(): ServiceFail {
-  return fail("FORBIDDEN", "You are banned from this community.");
+  return fail("FORBIDDEN", BANNED_MESSAGE);
 }
 
 export async function isBannedFrom(userId: string, communityId: string, db: Db = prisma): Promise<boolean> {
