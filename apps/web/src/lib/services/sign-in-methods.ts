@@ -1,7 +1,7 @@
 import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
 import { sendSignInMethodEmail } from "@/lib/mail";
-import { providerLabel } from "@/lib/auth-providers";
+import { configuredOAuthProviders, providerLabel, type OAuthProvider } from "@/lib/auth-providers";
 import { BCRYPT_ROUNDS } from "@/lib/services/account";
 import { fail, invalid, ok, type ServiceResult } from "@/lib/services/result";
 import { AUTH_LIMITS, ResetPasswordSchema } from "@aresocial/shared/validations/auth";
@@ -42,6 +42,13 @@ export async function onProviderLinked(userId: string, provider: string): Promis
   if (!user || (!user.passwordHash && user._count.accounts <= 1)) return false;
   await notify(userId, "added", provider);
   return true;
+}
+
+/** The account's linked providers this deployment can still sign in with, in display order (#38). */
+export async function linkedSignInProviders(userId: string): Promise<OAuthProvider[]> {
+  const accounts = await prisma.account.findMany({ where: { userId }, select: { provider: true } });
+  const linked = new Set(accounts.map((a) => a.provider));
+  return configuredOAuthProviders().filter((p) => linked.has(p));
 }
 
 /** Removes a connected provider, unless it is the account's last way to sign in. */
@@ -96,4 +103,29 @@ export async function addPassword(userId: string, input: { password: unknown; co
   if (!count) return fail("CONFLICT", "Your account already has a password. Change it instead.");
   await notify(userId, "added", "credentials");
   return ok("Password set. You can now sign in with your email or username and this password.");
+}
+
+/** Auth.js error code for a provider sign-in that belongs to no account (#274). */
+export const OAUTH_NOT_LINKED = "OAuthNotLinked";
+export const OAUTH_NOT_LINKED_MESSAGE =
+  "No AreSocial account is linked to this account. Sign up with your university email, then connect it in Settings.";
+
+/**
+ * Providers never create accounts (#274). A provider sign-in goes ahead
+ * when that provider account is already linked to an AreSocial account,
+ * or when someone is signed in (Settings → Sign-in methods links it to
+ * them). Otherwise it is refused with OAUTH_NOT_LINKED, and nothing is
+ * created.
+ */
+export async function providerSignInAllowed(input: {
+  provider: string;
+  providerAccountId: string;
+  signedInUserId: string | null;
+}): Promise<boolean> {
+  if (input.signedInUserId) return true;
+  const linked = await prisma.account.findUnique({
+    where: { provider_providerAccountId: { provider: input.provider, providerAccountId: input.providerAccountId } },
+    select: { userId: true },
+  });
+  return Boolean(linked);
 }

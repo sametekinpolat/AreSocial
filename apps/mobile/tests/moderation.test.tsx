@@ -1,0 +1,257 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
+import type { QueryClient } from "@tanstack/react-query";
+import type { CommunityResponse, ModerationPanelResponse } from "@aresocial/shared/api";
+import { ApiRequestError } from "@aresocial/shared/client";
+import ModerationScreen from "@/app/(app)/moderation/[name]";
+import { PostOptions } from "@/components/post/post-options";
+import { api } from "@/lib/api";
+import { makePost } from "./fixtures";
+import { TestProviders, testQueryClient } from "./providers";
+
+/** Community moderation in the app (#270): the mod tools screen and moderator rows in post menus. */
+
+const mockParams: Record<string, string | undefined> = { name: "cs_students" };
+jest.mock("expo-router", () => ({
+  router: { push: jest.fn(), back: jest.fn(), canGoBack: () => true },
+  useLocalSearchParams: () => mockParams,
+  Stack: { Screen: () => null },
+  Redirect: ({ href }: { href: string }) => {
+    const { Text } = jest.requireActual("react-native");
+    return <Text>{`redirect:${href}`}</Text>;
+  },
+}));
+jest.mock("@/lib/config", () => ({ API_URL: "http://192.168.1.20:3000", isApiConfigured: true }));
+jest.mock("@/lib/api", () => ({
+  api: {
+    communities: {
+      get: jest.fn(),
+      settings: { flairs: jest.fn() },
+      moderation: {
+        panel: jest.fn(),
+        dismissReport: jest.fn(),
+        resolveReport: jest.fn(),
+        removePost: jest.fn(),
+        removeComment: jest.fn(),
+        setPinned: jest.fn(),
+        setPostFlair: jest.fn(),
+        hiddenPhotos: jest.fn(),
+        restrict: jest.fn(),
+        lift: jest.fn(),
+      },
+    },
+    reports: { options: jest.fn(), create: jest.fn() },
+    me: { blocks: { list: jest.fn(), set: jest.fn() } },
+    posts: { delete: jest.fn() },
+  },
+}));
+const mockSession = { status: "signed-in", user: { id: "u-me", username: "me", image: null } };
+jest.mock("@/providers/session", () => ({ useSession: () => mockSession }));
+
+let client: QueryClient;
+const wrap = (ui: React.ReactElement) => render(<TestProviders client={client}>{ui}</TestProviders>);
+const button = (name: string | RegExp) => screen.getByRole("button", { name });
+const mod = jest.mocked(api.communities.moderation);
+
+const ALL = {
+  isGlobalModerator: false,
+  isCommunityOwner: true,
+  isCommunityModerator: true,
+  canManagePosts: true,
+  canRestrictUsers: true,
+  canManageSettings: true,
+  canGovernCommunity: true,
+};
+
+function makePanel(overrides: Partial<ModerationPanelResponse> = {}): ModerationPanelResponse {
+  return {
+    community: { id: "c1", name: "cs_students", ownerId: "u-me", isClosed: false },
+    permissions: ALL,
+    pendingReports: 1,
+    reports: [
+      {
+        id: "r1",
+        status: "PENDING",
+        category: "HARASSMENT",
+        categoryDetail: "ME",
+        platformStatus: null,
+        aboutModerator: false,
+        aboutYou: false,
+        customReason: "Keeps insulting me",
+        createdAt: "2026-12-16T10:00:00Z",
+        reporter: { id: "u-ali", username: "ali" },
+        reportedUser: { id: "u-maya", username: "maya" },
+        post: null,
+        comment: { id: "cm1", body: "You are all idiots", post: { id: "p1", title: "Exam tips" } },
+        rule: null,
+      },
+    ],
+    posts: [
+      { id: "p1", title: "Exam tips", status: "PUBLISHED", isPinned: false, isDeleted: false, createdAt: "2026-12-16T09:00:00Z", user: { id: "u-maya", username: "maya" }, mediaCount: 0, flair: null },
+    ],
+    comments: [],
+    restrictions: [
+      {
+        id: "x1",
+        type: "MUTE",
+        reason: "Spam",
+        expiresAt: "2026-12-20T09:00:00Z",
+        createdAt: "2026-12-16T09:00:00Z",
+        user: { id: "u-bo", username: "bo" },
+        moderator: { id: "u-me", username: "me" },
+      },
+    ],
+    modLog: [
+      {
+        id: "l1",
+        action: "REMOVE_POST",
+        details: { reason: "Off topic" },
+        createdAt: "2026-12-16T08:00:00Z",
+        moderator: { id: "u-me", username: "me" },
+        targetUser: null,
+        targetPost: { title: "Selling notes" },
+        targetComment: null,
+      },
+    ],
+    ...overrides,
+  };
+}
+
+function community(viewer: Partial<CommunityResponse["viewer"]>): CommunityResponse {
+  return {
+    community: { id: "c1", name: "cs_students", description: null, isNsfw: false, ownerId: "u-owner", memberCount: 3, rules: [], createdAt: "2026-01-01T00:00:00Z", isClosed: false, flairs: [], flairRequired: false },
+    moderators: [],
+    events: [],
+    viewer: { isMember: true, canManageSettings: false, canManagePosts: false, canRestrictUsers: false, hasModerationAccess: false, isGlobalModerator: false, ...viewer },
+  };
+}
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  client = testQueryClient();
+  mockSession.status = "signed-in";
+  mod.panel.mockResolvedValue(makePanel());
+  jest.mocked(api.communities.settings.flairs).mockResolvedValue({ flairs: [], required: false });
+  for (const fn of [mod.dismissReport, mod.resolveReport, mod.removePost, mod.removeComment, mod.setPinned, mod.setPostFlair, mod.restrict, mod.lift]) {
+    (fn as jest.Mock).mockResolvedValue({ message: "Done." });
+  }
+});
+
+describe("mod tools screen", () => {
+  it("lists pending reports with what they're about and who reported them", async () => {
+    await wrap(<ModerationScreen />);
+    expect(await screen.findByText("You are all idiots")).toBeOnTheScreen();
+    expect(screen.getByText("Harassment or bullying")).toBeOnTheScreen();
+    expect(screen.getByText("Keeps insulting me")).toBeOnTheScreen();
+    expect(screen.getByText(/reported by u\/ali/)).toBeOnTheScreen();
+    expect(screen.getByRole("tab", { name: "Reports · 1" })).toBeOnTheScreen();
+  });
+
+  it("dismisses a report", async () => {
+    await wrap(<ModerationScreen />);
+    await fireEvent.press(await screen.findByRole("button", { name: "Dismiss" }));
+    await waitFor(() => expect(mod.dismissReport).toHaveBeenCalledWith("cs_students", "r1"));
+    expect(await screen.findByText("Done.")).toBeOnTheScreen();
+  });
+
+  it("resolves a report with a 7-day mute and a reason", async () => {
+    await wrap(<ModerationScreen />);
+    await fireEvent.press(await screen.findByRole("button", { name: "Resolve" }));
+    expect(screen.getByText("Resolving removes the reported comment.")).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole("radio", { name: /Mute 7 days/ }));
+    await fireEvent.changeText(screen.getByLabelText("Reason"), "  Rude  ");
+    await fireEvent.press(button("Confirm"));
+    await waitFor(() => expect(mod.resolveReport).toHaveBeenCalledWith("cs_students", "r1", "mute_7d", "Rude"));
+  });
+
+  it("offers only 'No action' to moderators who can't mute or ban", async () => {
+    mod.panel.mockResolvedValue(makePanel({ permissions: { ...ALL, isCommunityOwner: false, canRestrictUsers: false } }));
+    await wrap(<ModerationScreen />);
+    await fireEvent.press(await screen.findByRole("button", { name: "Resolve" }));
+    expect(screen.getByRole("radio", { name: /No action/ })).toBeOnTheScreen();
+    expect(screen.queryByRole("radio", { name: /Ban/ })).toBeNull();
+    expect(screen.queryByRole("tab", { name: "Bans & mutes" })).toBeNull();
+  });
+
+  it("removes and pins posts from the Posts tab", async () => {
+    await wrap(<ModerationScreen />);
+    await fireEvent.press(await screen.findByRole("tab", { name: "Posts" }));
+    await fireEvent.press(button("Pin"));
+    await waitFor(() => expect(mod.setPinned).toHaveBeenCalledWith("cs_students", "p1", true));
+
+    await fireEvent.press(button("Remove"));
+    await fireEvent.changeText(screen.getByLabelText("Reason"), "Spam");
+    await fireEvent.press(button("Remove post"));
+    await waitFor(() => expect(mod.removePost).toHaveBeenCalledWith("cs_students", "p1", "Spam"));
+  });
+
+  it("changes a post's flair from the Posts tab (#320)", async () => {
+    jest.mocked(api.communities.settings.flairs).mockResolvedValue({ flairs: [{ id: "f1", name: "Exam", colorHex: "#FF4A47" }], required: false });
+    await wrap(<ModerationScreen />);
+    await fireEvent.press(await screen.findByRole("tab", { name: "Posts" }));
+    await fireEvent.press(await screen.findByRole("button", { name: "Flair" }));
+    expect(screen.getByRole("radio", { name: "None" })).toBeChecked();
+    await fireEvent.press(screen.getByRole("radio", { name: "Exam" }));
+    await waitFor(() => expect(mod.setPostFlair).toHaveBeenCalledWith("cs_students", "p1", "f1"));
+  });
+
+  it("mutes someone for a week and lifts a mute", async () => {
+    await wrap(<ModerationScreen />);
+    await fireEvent.press(await screen.findByRole("tab", { name: "Bans & mutes" }));
+    expect(screen.getByText("u/bo")).toBeOnTheScreen();
+    await fireEvent.press(button("Unmute"));
+    await waitFor(() => expect(mod.lift).toHaveBeenCalledWith("cs_students", "x1"));
+
+    await fireEvent.press(button("Mute or ban someone"));
+    await fireEvent.changeText(screen.getByLabelText("Username"), " ada ");
+    await fireEvent.press(screen.getByRole("radio", { name: "1 week" }));
+    await fireEvent.press(button("Mute"));
+    await waitFor(() => expect(mod.restrict).toHaveBeenCalledWith("cs_students", { username: "ada", type: "MUTE", reason: undefined, days: 7 }));
+  });
+
+  it("shows the mod log with reasons", async () => {
+    await wrap(<ModerationScreen />);
+    await fireEvent.press(await screen.findByRole("tab", { name: "Mod log" }));
+    expect(screen.getByText("Selling notes")).toBeOnTheScreen();
+    expect(screen.getByText("“Off topic”")).toBeOnTheScreen();
+  });
+
+  it("explains when you don't moderate the community", async () => {
+    mod.panel.mockRejectedValue(new ApiRequestError("FORBIDDEN", "You don't moderate this community.", 403));
+    await wrap(<ModerationScreen />);
+    expect(await screen.findByText("You don't moderate this community")).toBeOnTheScreen();
+  });
+});
+
+describe("moderator rows in post options", () => {
+  const post = makePost({ id: "p1", authorId: "u-maya", authorHandle: "maya", authorUsername: "maya", communityName: "cs_students" });
+
+  it("offer pin, remove, mute and ban to a full moderator", async () => {
+    jest.mocked(api.communities.get).mockResolvedValue(community({ canManagePosts: true, canRestrictUsers: true, hasModerationAccess: true }));
+    await wrap(<PostOptions post={post} />);
+    await fireEvent.press(button("Post options"));
+    expect(await screen.findByRole("button", { name: "Pin post" })).toBeOnTheScreen();
+    expect(button("Remove post as moderator")).toBeOnTheScreen();
+    expect(button("Mute u/maya")).toBeOnTheScreen();
+
+    await fireEvent.press(button("Ban u/maya"));
+    await fireEvent.press(button("Ban"));
+    await waitFor(() => expect(mod.restrict).toHaveBeenCalledWith("cs_students", { username: "maya", type: "BAN", reason: undefined, days: undefined }));
+  });
+
+  it("offer only what the moderator may do, and nothing to members", async () => {
+    jest.mocked(api.communities.get).mockResolvedValue(community({ canManagePosts: true, hasModerationAccess: true }));
+    const view = await wrap(<PostOptions post={post} />);
+    await fireEvent.press(button("Post options"));
+    expect(await screen.findByRole("button", { name: "Remove post as moderator" })).toBeOnTheScreen();
+    expect(screen.queryByRole("button", { name: "Mute u/maya" })).toBeNull();
+    view.unmount();
+
+    client = testQueryClient();
+    jest.mocked(api.communities.get).mockResolvedValue(community({}));
+    await wrap(<PostOptions post={post} />);
+    await fireEvent.press(button("Post options"));
+    await waitFor(() => expect(api.communities.get).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole("button", { name: "Report post" })).toBeOnTheScreen();
+    expect(screen.queryByRole("button", { name: "Remove post as moderator" })).toBeNull();
+  });
+});

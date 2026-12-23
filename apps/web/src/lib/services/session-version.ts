@@ -2,6 +2,9 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import type { JWT } from "next-auth/jwt";
 import { prisma } from "@/lib/prisma";
 import { AUTH_LIMITS } from "@aresocial/shared/validations/auth";
+import { checkWebSession, startWebSession, type ClientInfo } from "@/lib/services/sessions";
+import { sendSignInAlert } from "@/lib/services/not-me";
+import type { SignInTwoFactorNote } from "@/lib/mail";
 
 /**
  * Signs other sessions out after a password reset or change.
@@ -16,6 +19,10 @@ import { AUTH_LIMITS } from "@aresocial/shared/validations/auth";
  * returns a short-lived proof, and the server action hands it to NextAuth's
  * `unstable_update()` so its token can move to the new version. Without the
  * proof, `update()` from an old token is refused like any other request.
+ *
+ * Each token also names its WebSession row (`sid`, #266), checked on every
+ * call rather than every few minutes: ending one browser from Settings →
+ * Devices works on its next request. Tokens without a row are refused.
  */
 
 const RECHECK_MS = AUTH_LIMITS.sessionRecheckMinutes * 60_000;
@@ -54,7 +61,24 @@ type JwtEvent = {
   /** The payload of `update()`; untrusted. Only its signed `sessionProof` is read. */
   session?: unknown;
   now?: number;
+  /** The request: recorded on sign-in, and as the session's latest address. */
+  client?: ClientInfo;
+  /**
+   * On sign-in: the browser's session before this sign-in, if it had one.
+   * Connecting a provider in Settings signs in again (#147); the browser
+   * keeps its session instead of starting a second one, and no new sign-in
+   * email is sent.
+   */
+  previousSid?: unknown;
+  /** On sign-in: send the new sign-in email (#266). Off right after sign-up. */
+  notify?: boolean;
+  /** On sign-in: how the second step was passed, for that email (#348). */
+  twoFactorNote?: SignInTwoFactorNote;
+  /** checkWebSession, possibly memoised for the request (auth.ts). */
+  checkWebSession?: typeof checkWebSession;
 };
+
+const NO_CLIENT: ClientInfo = { ip: null, userAgent: null };
 
 /**
  * Checks a token against the account. Returns the token to keep (with fresh
@@ -73,8 +97,24 @@ export async function checkSessionToken(token: JWT, event: JwtEvent): Promise<JW
     token.sessionVersion = row.sessionVersion;
     token.deletionScheduledAt = row.deletionScheduledAt?.toISOString();
     token.checkedAt = now;
+    const client = event.client ?? NO_CLIENT;
+    if (event.previousSid && (await checkWebSession(event.previousSid, token.id, client, new Date(now)))) {
+      token.sid = event.previousSid as string;
+      return token;
+    }
+    token.sid = await startWebSession(token.id, client);
+    if (event.notify !== false) await sendSignInAlert("web", token.sid, new Date(now), event.twoFactorNote);
     return token;
   }
+
+  // Every request: an ended, missing or pre-#266 session is signed out.
+  const sessionActive = await (event.checkWebSession ?? checkWebSession)(
+    token.sid,
+    token.id,
+    event.client ?? NO_CLIENT,
+    new Date(now)
+  );
+  if (!sessionActive) return null;
 
   const isUpdate = event.trigger === "update";
   if (!isUpdate && token.checkedAt !== undefined && now - token.checkedAt < RECHECK_MS) return token;

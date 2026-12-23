@@ -48,9 +48,22 @@ Visitor → Cloudflare → tunnel → cloudflared ─┬─ web:3000            
 
 Everything lives in `/opt/aresocial` on the server: the files from `deploy/`
 (copied there by every deploy), the `.env` with the secrets, and `backups/`.
-The stack is its own Compose project (`aresocial`) with its own network, and
+The stack is its own Compose project (`aresocial`) with its own networks, and
 it publishes no port on the host, so it doesn't clash with other containers
 on the same server.
+
+**Networks (#102).** The tunnel (`cloudflared`) shares a network only with
+`web` and `seaweedfs`. Postgres, Redis, SeaweedFS and the job runner sit on
+internal networks with no internet access; `web`, `worker`, `clamav` (for
+signature updates) and `backup` (for rclone) also have an outbound one. So
+a broken tunnel or web container can't reach more than it must, and the
+databases can't call out.
+
+**Antivirus.** The worker scans every upload with the `clamav` service
+(`CLAMAV_HOST=clamav`, set in the compose file). A deploy waits for it to
+be healthy before starting web and worker; on the very first start that
+takes a few minutes while it downloads its signatures. A detection alerts
+the global moderators in their notifications.
 
 ## Versions
 
@@ -150,16 +163,77 @@ docker compose up -d --force-recreate web worker
 A new *required* variable also goes into `deploy-env.ts`,
 `deploy/.env.staging.example` and `apps/web/.env.example`.
 
+**`TWO_FACTOR_ENCRYPTION_KEY`** (#348) encrypts every authenticator-app
+secret. Set it once (32 random bytes, base64url; the command is in the
+template) and never change it: with another key every user's authenticator
+app stops working and they need a 2FA reset. Keep a copy with the database
+backups' key material.
+
+**`SUPPORT_EMAIL`** (#349, optional): an address people who can't get in
+can write to. The two-factor step of sign-in, on the web and in the app (through
+`GET /api/v1/config`), shows it under "Lost access?";
+while it's empty, only the recovery-code advice shows.
+
 **Public URLs** (`NEXT_PUBLIC_APP_URL`, `MEDIA_PUBLIC_BASE_URL`,
 `S3_PUBLIC_ENDPOINT`) are also fixed when the web image is built (the
 Content-Security-Policy and page metadata), which is why they are GitHub
 variables too. Change both places, then redeploy.
 
+## Session locations (#266)
+
+Settings → Devices and the new sign-in email show an approximate place and
+network for each session, looked up from its IP address in local files
+(nothing is sent to a third party). The web server reads them from the
+`geoip` volume; the worker's weekly `geoip-update` job refreshes them.
+
+- **MaxMind GeoLite2 (default, free):** create a free MaxMind account, make
+  a license key, and set `MAXMIND_ACCOUNT_ID` and `MAXMIND_LICENSE_KEY` in
+  `/opt/aresocial/.env`. The licence requires replacing old copies within 30
+  days of a release; the weekly job does that. The download redirects to
+  `*.r2.cloudflarestorage.com`, so allow it if outbound traffic is filtered.
+- **DB-IP Lite (free, no account):** download the City Lite and ASN Lite
+  MMDB files from db-ip.com monthly and copy them into the volume as
+  `GeoLite2-City.mmdb` and `GeoLite2-ASN.mmdb`. CC BY 4.0: pages that show
+  locations need a "by DB-IP" link.
+- **Neither:** everything works; every place shows as "Unknown location".
+
+## Activity records (#267)
+
+Every sign-up, post, post edit, comment, comment edit, upload, report,
+invite and new community writes one `ContentOrigin` row: the account, the
+IP address, the **source port**, the app (web or mobile), the session and
+the user agent. Global moderators look them up, export them and put them on
+legal hold under Moderation → Evidence → Activity records; each lookup asks
+for a reason and is written to the access log. Rows are deleted after
+`LEGAL_RECORD_RETENTION_DAYS` (default 730) by the worker's daily
+`legal-records-expire` job, unless on legal hold. See
+[docs/legal/records.md](legal/records.md).
+
+**The source port needs the proxy's help.** Under carrier-grade NAT many
+phones share one IP, so an IP alone often can't name a person; the app
+reads the port from a header (`CLIENT_PORT_HEADER`, default
+`x-client-port`) and only when `TRUSTED_PROXY_HOPS` is above 0. The proxy
+that talks to the visitor must **set** (overwrite, never append) that header:
+
+- **Cloudflare:** Rules → Transform Rules → *Modify Request Header* →
+  create a rule for all incoming requests: *Set dynamic*, header
+  `x-client-port`, value `cf.edge.client_port`. Free plans include it.
+- **nginx:** `proxy_set_header X-Client-Port $remote_port;`
+- **Caddy:** `header_up X-Client-Port {remote_port}`
+
+Without it, everything works and the port column stays empty.
+
 ## Closed beta
 
-- **Sign-up allowlist**: `BETA_ALLOWED_EMAILS` (addresses and `@domains`).
-  Email sign-up (web and app) and a first GitHub sign-in are refused for
-  anyone else. Existing accounts are not affected. Empty means open.
+- **University only (#274)**: sign-up takes addresses on
+  `UNIVERSITY_EMAIL_DOMAINS` (default `istanbularel.edu.tr,arel.edu.tr`).
+  GitHub and other providers never create accounts; members connect them in
+  Settings. Test delivery to both domains before launch: some university
+  mail filters quarantine outside senders.
+- **Sign-up allowlist**: `BETA_ALLOWED_EMAILS` (addresses and `@domains`)
+  is an extra filter after the university rule, and the only way for an
+  address outside those domains to sign up. Existing accounts are not
+  affected. Empty means every university address.
 - **Not indexed**: `SITE_NOINDEX=1` sends `X-Robots-Tag: noindex, nofollow`.
 - **APKs are never published** on GitHub: share them privately (below).
 
@@ -220,8 +294,19 @@ nothing needs changing; media files get Cloudflare's caching for free.
 
 Limits of the free plan: **request bodies over 100 MB are refused**, so
 uploads are capped below that (videos at 90 MB; larger ones would need
-multipart uploads). When a post is removed, a cached copy of its media can
-stay at Cloudflare until the cache expires (purging is #102).
+multipart uploads).
+
+**Purge removed media (#102, free).** When media is hidden or deleted, the
+app asks Cloudflare to drop its cached copy. Create a token under My
+Profile → API Tokens → Create Token → Custom, with only **Zone → Cache
+Purge → Purge**, limited to the `sametekinpolat.com` zone. Put it in
+`CLOUDFLARE_PURGE_TOKEN`, and the zone's ID (zone Overview page, right
+column) in `CLOUDFLARE_ZONE_ID`. Without them nothing is purged and a cached
+copy stays until it expires.
+
+**`nosniff` on media (#102, free).** Rules → Transform Rules → Modify
+Response Header → for hostname `aresocial-media.sametekinpolat.com`, set
+`X-Content-Type-Options` to `nosniff`.
 
 ### 3. Email (Brevo)
 
@@ -233,13 +318,43 @@ Brevo free plan: 300 emails a day.
    SMTP key for `SMTP_PASSWORD`.
 3. `SMTP_FROM_EMAIL` must use the verified domain.
 
-### 4. GitHub sign-in
+### 4. Sign-in providers (optional)
 
-GitHub → Settings → Developer settings → OAuth Apps → new app with homepage
+Members link these in Settings → Sign-in methods and then sign in with them
+(#147, #38); they never create accounts. Each one is optional: while its
+keys are empty it is hidden from the sign-in page and Settings, and the
+server refuses it. Use separate apps for local development and staging.
+
+**GitHub.** GitHub → Settings → Developer settings → OAuth Apps → new app with homepage
 `https://aresocial.sametekinpolat.com` and callback
 `https://aresocial.sametekinpolat.com/api/auth/callback/github`. Put its ID
-and secret into `AUTH_GITHUB_ID` and `AUTH_GITHUB_SECRET`. Use a separate app
-from the one for local development.
+and secret into `AUTH_GITHUB_ID` and `AUTH_GITHUB_SECRET`.
+
+**Microsoft.** In the [Azure portal](https://portal.azure.com) (any tenant
+you control; university IT isn't needed):
+
+1. Microsoft Entra ID → App registrations → New registration.
+   - Supported account types: **Accounts in any organizational directory and
+     personal Microsoft accounts** (multitenant + personal).
+   - Redirect URI: platform **Web**,
+     `https://aresocial.sametekinpolat.com/api/auth/callback/microsoft-entra-id`
+     (locally `http://localhost:3000/api/auth/callback/microsoft-entra-id`).
+2. Overview → copy the **Application (client) ID** into
+   `AUTH_MICROSOFT_ENTRA_ID_ID`.
+3. Certificates & secrets → New client secret → copy its **Value** (not its
+   ID) into `AUTH_MICROSOFT_ENTRA_ID_SECRET`.
+4. API permissions: the default `User.Read` can be removed; the app asks
+   only for `openid profile email`, which need no admin consent.
+5. Leave `AUTH_MICROSOFT_ENTRA_ID_ISSUER` unset, so any Microsoft account
+   can link.
+
+**The client secret expires** (24 months at most, often less). Put the expiry
+date in the calendar, create the new secret before it runs out, update
+`.env` and restart. An expired secret makes every Microsoft sign-in fail.
+
+If a university tenant blocks users from approving outside apps, its
+members see "Need admin approval" when they connect; they keep signing in
+with their password.
 
 ### 5. The `.env`
 
@@ -318,32 +433,80 @@ with the debug key.
 
 ### Build
 
-Double-click `apps\mobile\scripts\build-apk.bat`. It:
+Double-click `scripts\build-apk.bat` (or run `pnpm apk:build`). It:
 
 1. refuses unless you are on `main`, without uncommitted changes, and equal
    to `origin/main`, so the build number matches the staging server;
 2. refuses unless the upload key is set up;
 3. runs `expo prebuild --clean` and a release build against the API in
    `apps/mobile/.env.staging`;
-4. writes `apps\mobile\dist\aresocial-<version>-<build>.apk` and opens the
+4. writes `apps\mobile\dist\release\aresocial-<version>-<build>.apk` and opens the
    folder.
 
 `build-apk.bat --skip-git-checks` builds whatever is checked out, named
 `…-dev.apk`, for your own phone only.
 
+### Dev app
+
+For testing a branch with Expo's dev server (scan its QR code), build the
+dev app instead: double-click `scripts\build-dev-apk.bat` (or run
+`pnpm apk:build-dev`). It:
+
+1. builds the branch you're on as it is, uncommitted changes included;
+2. runs `expo prebuild --clean` and a debug build, signed with the debug
+   key (no upload key needed);
+3. writes `apps\mobile\dist\dev\aresocial-dev-<branch>-<commit>.apk` and opens
+   the folder. `build-dev-apk.bat --install` installs it on the USB phone
+   instead.
+
+The dev app is **AreSocial Dev** (`com.aresocial.app.dev`, scheme
+`aresocial-dev://`): it installs next to the staging app. It holds no app
+code of its own; start the dev server (`scripts\dev.bat --no-update`) and
+open it from there. Rebuild it only when native code changes (a new or
+updated native package, `app.json` or `app.config.js`).
+
+Pushes: Firebase only delivers to apps registered in its project. Add an
+Android app `com.aresocial.app.dev` to the Firebase project once and
+download `google-services.json` again (it then lists both apps). Until
+then the dev app builds without pushes and says they aren't available.
+
 ### Install on your own phone
 
-Plug the phone in over USB and double-click
-`apps\mobile\scripts\install-apk.bat`. It installs the newest APK from
-`apps\mobile\dist` and keeps the app's data (you stay signed in).
+Plug the phone in over USB and double-click `scripts\install-apk.bat`
+(or run `pnpm apk:install`). It installs the newest APK from
+`apps\mobile\dist\release` and keeps the app's data (you stay signed in).
 
 - Once per phone: Settings → About phone → tap **Build number** 7 times,
   then Developer options → **USB debugging**, and tap **Allow** when the
   phone asks about this computer.
 - `install-apk.bat --replace`: uninstall first. Needed once if the phone has
-  a build signed with another key, such as a dev build from
-  `expo run:android`; it signs you out of the app.
+  a build signed with another key; it signs you out of the app.
+- `install-apk.bat --dev`: install the newest dev app from
+  `apps\mobile\dist\dev` instead. It installs as AreSocial Dev, next to the
+  staging app.
 - `install-apk.bat --file <path>`: install a specific APK.
+
+### Open links in the app (#272)
+
+Links to the site (shared posts, profiles, emails) open in the app when
+it's installed. Android checks that the site allows it:
+
+1. Print the upload key's fingerprint:
+
+   ```powershell
+   keytool -list -v -keystore $HOME\.android\aresocial-upload.jks -alias aresocial
+   ```
+
+2. Set `ANDROID_CERT_SHA256` in the server's `.env` to the `SHA256:` value
+   (several keys: comma-separated), then redeploy. The site now serves
+   `/.well-known/assetlinks.json`; without it links open in the browser.
+3. Build the APK: builds whose `EXPO_PUBLIC_API_URL` is `https://` claim
+   that host. Check on the phone with
+   `adb shell pm get-app-links com.aresocial.app` (the host should say
+   `verified`).
+
+The dev app doesn't claim the site's links; its `aresocial-dev://` links
+work for testing. iOS: set `IOS_APP_IDS` once there is an iOS build.
 
 ### Share
 

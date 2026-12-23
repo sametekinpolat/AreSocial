@@ -1,5 +1,6 @@
 import { NotificationType, Prisma, ReportStatus } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
+import { signalUnread } from "@/lib/realtime/bus";
 import { isUrgentReportCategory } from "@aresocial/shared/reports/categories";
 
 /**
@@ -60,6 +61,7 @@ export async function alertModerators(report: NewReport): Promise<void> {
         }))
       ),
     });
+    await signalUnread(scopes.flatMap((s) => s.userIds));
     return;
   }
   for (const s of scopes) await bumpWaitingAlert(s.userIds, s.communityId);
@@ -77,6 +79,7 @@ async function bumpWaitingAlert(userIds: string[], communityId: string | null) {
       data: missing.map((userId) => ({ userId, type: NotificationType.REPORTS, communityId })),
     });
   }
+  await signalUnread(userIds);
 }
 
 /**

@@ -118,6 +118,8 @@ const PRUNE_BATCH = 500;
  * 7-day refresh bumps it, so a preview someone is linking to right now is
  * never older than that. Images go to the MediaDeletion outbox in the same
  * transaction as the row delete, so `purge` deletes them. Bounded per run.
+ * A preview whose image a global moderator removed is kept, so the image
+ * can't come back with a new row for the same link.
  */
 export async function pruneUnusedLinkPreviews(now = new Date()): Promise<number> {
   const cutoff = new Date(now.getTime() - LINK_PREVIEW_UNUSED_MS);
@@ -128,6 +130,7 @@ export async function pruneUnusedLinkPreviews(now = new Date()): Promise<number>
       WHERE lp.id IN (
         SELECT id FROM "LinkPreview" p
         WHERE p."updatedAt" < ${cutoff}
+          AND p."imageRemovedAt" IS NULL
           AND NOT EXISTS (SELECT 1 FROM "Post" WHERE "linkPreviewId" = p.id AND NOT "isDeleted")
         ORDER BY p."updatedAt"
         LIMIT ${PRUNE_BATCH}

@@ -1,12 +1,16 @@
 "use server";
 
-import { AccountRateLimited, signIn, signOut, auth } from "@/auth";
+import { configuredOAuthProviders, isOAuthProvider } from "@/lib/auth-providers";
+import { withWebOrigin } from "@/lib/web-origin";
+import { AccountRateLimited, signIn, signOut, auth, TRUSTED_DEVICE_COOKIE, TwoFactorFailed, TwoFactorRequired } from "@/auth";
+import { sendSignInEmailCode } from "@/lib/services/two-factor";
+import { newToken as newTrustedDeviceToken } from "@/lib/two-factor/crypto";
+import { TWO_FACTOR_LIMITS } from "@aresocial/shared/validations/two-factor";
 import { AuthError } from "next-auth";
 import { LoginSchema } from "@aresocial/shared/validations/auth";
 import { checkRateLimit, loginRateLimit } from "@/lib/rate-limit";
 import {
   chooseUsername,
-  completeOnboarding,
   findLoginAccount,
   registerUser,
   resendVerificationEmail,
@@ -14,6 +18,7 @@ import {
 } from "@/lib/services/account";
 import type { VerificationSent } from "@/lib/services/account";
 import { requestPasswordReset, resetPassword } from "@/lib/services/password-reset";
+import { confirmNotMe } from "@/lib/services/not-me";
 import type { ServiceResult } from "@/lib/services/result";
 import { checkUsername } from "@/lib/services/users";
 import { getRequestIp } from "@/lib/request-ip";
@@ -49,6 +54,16 @@ export async function loginAction(formData: FormData) {
     return { success: true };
   } catch (error) {
     if (error instanceof AuthError) {
+      // Two-factor authentication (#348): the page asks for a code next.
+      if (error instanceof TwoFactorRequired) {
+        return {
+          twoFactor: {
+            challenge: error.secondStep.challenge,
+            expiresAt: error.secondStep.expiresAt.toISOString(),
+            methods: error.secondStep.methods,
+          },
+        };
+      }
       if (error instanceof AccountRateLimited) {
         return { error: "Too many failed sign-ins for this account. Please try again later." };
       }
@@ -82,8 +97,57 @@ export async function loginAction(formData: FormData) {
   }
 }
 
-export async function loginWithGithub() {
-  await signIn("github");
+/**
+ * The code step of a sign-in (#348). Form fields: challenge, code and
+ * rememberDevice. `expired: true` means the page should go back to the
+ * password step. With "Remember this device", the cookie is set only once
+ * the sign-in succeeded.
+ */
+export async function loginTwoFactorAction(
+  formData: FormData
+): Promise<{ success: true } | { error: string; expired?: boolean }> {
+  const ip = await getIp();
+  const { success: allowed } = await checkRateLimit(loginRateLimit, ip);
+  if (!allowed) return { error: "Too many login attempts. Please try again later." };
+
+  const remember = formData.get("rememberDevice");
+  const rememberDevice = remember === "on" || remember === "true";
+  const trustedDeviceToken = rememberDevice ? newTrustedDeviceToken() : undefined;
+  try {
+    await signIn("two-factor", {
+      challenge: formData.get("challenge"),
+      code: formData.get("code"),
+      rememberDevice: rememberDevice ? "true" : "false",
+      ...(trustedDeviceToken ? { trustedDeviceToken } : {}),
+      redirect: false,
+    });
+  } catch (error) {
+    if (error instanceof TwoFactorFailed) return { error: error.userMessage, expired: error.reason === "NOT_FOUND" };
+    if (error instanceof AuthError) return { error: "Something went wrong during login" };
+    throw error;
+  }
+  if (trustedDeviceToken) {
+    (await cookies()).set(TRUSTED_DEVICE_COOKIE, trustedDeviceToken, {
+      httpOnly: true,
+      sameSite: "lax",
+      secure: process.env.NODE_ENV === "production",
+      path: "/",
+      maxAge: TWO_FACTOR_LIMITS.trustedDeviceDays * 24 * 3600,
+    });
+  }
+  return { success: true };
+}
+
+/** "Email me a code" on the code step (#348). */
+export async function sendTwoFactorEmailCodeAction(challenge: string): Promise<{ message: string } | { error: string; expired?: boolean }> {
+  const result = await sendSignInEmailCode({ challenge });
+  return result.ok ? { message: result.message } : { error: result.error, expired: result.code === "NOT_FOUND" };
+}
+
+/** "Continue with …" on the sign-in page; only providers this deployment has keys for (#38). */
+export async function loginWithProvider(provider: string) {
+  if (!isOAuthProvider(provider) || !configuredOAuthProviders().includes(provider)) return;
+  await signIn(provider);
 }
 
 export async function logoutAction() {
@@ -117,17 +181,10 @@ export async function registerAction(formData: FormData) {
   // Set on every successful answer, so it doesn't reveal whether the email
   // already had an account.
   const signupProof = newSignupProof();
-  const result = await registerUser(Object.fromEntries(formData.entries()), await getIp(), { signupProof });
+  const ip = await getIp();
+  const result = await withWebOrigin(() => registerUser(Object.fromEntries(formData.entries()), ip, { signupProof }));
   if (result.ok) (await cookies()).set(SIGNUP_PROOF_COOKIE, signupProof, signupProofCookie());
   return toVerificationForm(result);
-}
-
-export async function completeOnboardingAction(formData: FormData) {
-  // The account comes from the session; any userId in the form is ignored.
-  const session = await auth();
-  if (!session?.user?.id) return { error: "Not authenticated." };
-
-  return toVerificationForm(await completeOnboarding(session.user.id, Object.fromEntries(formData.entries()), await getIp()));
 }
 
 export async function chooseUsernameAction(formData: FormData) {
@@ -155,4 +212,9 @@ export async function requestPasswordResetAction(formData: FormData) {
 
 export async function resetPasswordAction(token: string, formData: FormData) {
   return resetPassword(token, { password: formData.get("password"), confirm: formData.get("confirm") });
+}
+
+/** "This wasn't me" (#266): ends every session and sends a reset link. Works signed out. */
+export async function confirmNotMeAction(token: string) {
+  return confirmNotMe(token, await getRequestIp());
 }

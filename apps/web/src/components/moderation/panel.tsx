@@ -11,6 +11,7 @@ import { CommunityAvatar } from "@/components/community/community-avatar";
 import { CommunityTheme } from "@/components/community/community-theme";
 import { ReportsTab, type ModerationReport } from "./reports-tab";
 import { PostsTab } from "./posts-tab";
+import type { FlairOption } from "@aresocial/shared/validations/flair";
 import { CommentsTab } from "./comments-tab";
 import { RestrictionsTab } from "./restrictions-tab";
 import { ModLogTab } from "./mod-log-tab";
@@ -29,6 +30,10 @@ type Post = {
   createdAt: Date;
   user: { id: string; username: string | null };
   mediaCount: number;
+  linkUrl: string | null;
+  linkPreviewHiddenByMod: boolean;
+  previewHasImage: boolean;
+  flair: FlairOption | null;
 };
 
 type Comment = {
@@ -86,6 +91,10 @@ type PanelProps = {
   modLogs: ModLogEntry[];
   rules: Rule[];
   moderators: Moderator[];
+  /** Active post flairs (#320), for "Flair" on the Posts tab. */
+  flairs: FlairOption[];
+  /** Under the title, e.g. "Protect your account" (#349). */
+  notice?: React.ReactNode;
 };
 
 type Tab =
@@ -107,6 +116,8 @@ export function ModerationPanel({
   modLogs,
   rules,
   moderators,
+  flairs,
+  notice,
 }: PanelProps) {
   const [activeTab, setActiveTab] = useState<Tab>("reports");
 
@@ -149,6 +160,8 @@ export function ModerationPanel({
         }
       />
 
+      {notice && <div className="mb-5 empty:hidden">{notice}</div>}
+
       {/* At-a-glance stats; tap to jump to the tab */}
       <div className="mb-5 grid grid-cols-2 gap-2 sm:grid-cols-4">
         {stats
@@ -168,7 +181,14 @@ export function ModerationPanel({
       <div role="tabpanel">
         {activeTab === "reports" && <ReportsTab communityId={community.id} communityName={community.name} reports={reports} />}
         {activeTab === "posts" && (
-          <PostsTab communityId={community.id} communityName={community.name} posts={posts} canManagePosts={ctx.canManagePosts} />
+          <PostsTab
+            communityId={community.id}
+            communityName={community.name}
+            posts={posts}
+            flairs={flairs}
+            canManagePosts={ctx.canManagePosts}
+            isGlobalModerator={ctx.isGlobalModerator}
+          />
         )}
         {activeTab === "comments" && (
           <CommentsTab communityId={community.id} communityName={community.name} comments={comments} canManagePosts={ctx.canManagePosts} />

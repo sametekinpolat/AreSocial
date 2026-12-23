@@ -1,4 +1,6 @@
+import { originRow, recordOrigin } from "@/lib/services/content-origin";
 import { prisma } from "@/lib/prisma";
+import { signalUnread } from "@/lib/realtime/bus";
 import { NotificationType, Prisma } from "@/generated/prisma/client";
 import { CommentBodySchema } from "@aresocial/shared/validations/post";
 import type { RichTextDoc } from "@aresocial/shared/rich-text/schema";
@@ -51,7 +53,7 @@ const commentSelect = (viewer: string) =>
     parentCommentId: true,
     userId: true,
     user: {
-      select: { id: true, username: true, name: true, postKarma: true, commentKarma: true, ...authorStateSelect, ...staffBadgeSelect },
+      select: { id: true, username: true, name: true, image: true, postKarma: true, commentKarma: true, ...authorStateSelect, ...staffBadgeSelect },
     },
     votes: { where: { userId: viewer }, select: { voteValue: true } },
     saves: { where: { userId: viewer }, select: { savedAt: true } },
@@ -104,6 +106,7 @@ function toCommentData(c: CommentRow, blocks: Awaited<ReturnType<typeof blocksOf
       authorId: "",
       authorHandle: unavailable ? "unavailable" : "deleted",
       authorUsername: null,
+      authorImage: null,
       authorKarma: 0,
       myVote: null,
       isSaved: false,
@@ -121,6 +124,7 @@ function toCommentData(c: CommentRow, blocks: Awaited<ReturnType<typeof blocksOf
     authorId: hidden ? "" : c.userId,
     authorHandle: hidden ? DELETED_AUTHOR : displayName(c.user, "deleted"),
     authorUsername: hidden ? null : c.user.username,
+    authorImage: hidden ? null : c.user.image,
     authorKarma: hidden ? 0 : c.user.postKarma + c.user.commentKarma,
     authorBadge: hidden ? null : staffBadgeOf(c.user),
     myVote: (c.votes[0]?.voteValue ?? null) as 1 | -1 | null,
@@ -374,6 +378,7 @@ export async function createComment(
       });
 
       await tx.commentVote.create({ data: { userId, commentId: created.id, voteValue: 1 } });
+      await recordOrigin(tx, "COMMENT_CREATE", created.id, userId);
 
       if (notifyUserId) {
         await tx.notification.create({
@@ -388,6 +393,7 @@ export async function createComment(
       }
       return created;
     });
+    if (notifyUserId) await signalUnread([notifyUserId]);
 
     return ok("Comment posted.", {
       commentId: comment.id,
@@ -434,6 +440,7 @@ export async function editComment(
         data: { commentId, previousBody: comment.body, previousContent: (comment.content as Prisma.InputJsonValue | null) ?? Prisma.DbNull },
       }),
       prisma.comment.update({ where: { id: commentId }, data: { body: validated.data.body, content: validated.data.content as Prisma.InputJsonValue } }),
+      originRow("COMMENT_EDIT", commentId, userId),
     ]);
     return ok("Comment updated.", toLocation(comment));
   });
@@ -502,7 +509,7 @@ export async function setCommentVote(
 
       if (change) {
         if (change.kind === "create") await tx.commentVote.create({ data: { userId, commentId, voteValue: value } });
-        else if (change.kind === "update") await tx.commentVote.update({ where: key, data: { voteValue: value } });
+        else if (change.kind === "update") await tx.commentVote.update({ where: key, data: { voteValue: value, votedAt: new Date() } });
         else await tx.commentVote.delete({ where: key });
         // Self-votes never affect karma (AC #58).
         if (comment.userId !== userId) {

@@ -5,6 +5,7 @@ import { DELETED_AUTHOR, authorState, authorStateSelect } from "@/lib/queries/ac
 import { NotificationType, type Prisma } from "@/generated/prisma/client";
 import { noBlockWith } from "@/lib/services/blocks";
 import { waitingReportCounts } from "@/lib/services/report-alerts";
+import { signalUnread } from "@/lib/realtime/bus";
 
 /** Longest reply / mention excerpt sent to the client. */
 const EXCERPT_MAX = 280;
@@ -20,7 +21,8 @@ export type SerializedNotification = {
     | "COMMUNITY_EVENT"
     | "REPORTS"
     | "URGENT_REPORT"
-    | "BADGE_REVOKED";
+    | "BADGE_REVOKED"
+    | "MALWARE_BLOCKED";
   isRead: boolean;
   createdAt: string;
   actorHandle: string | null;
@@ -41,9 +43,14 @@ export type SerializedNotification = {
   reportCategory: string | null;
   /** REPORTS / URGENT_REPORT: false for a community's alerts, true for site-wide ones. */
   siteWide: boolean;
-  /** BADGE_REVOKED (#138): the badge's name (null once it's deleted) and the moderator's reason. */
+  /**
+   * BADGE_REVOKED (#138): the badge's name (null once it's deleted) and the moderator's reason.
+   * MALWARE_BLOCKED (#102, global moderators): `note` is the antivirus signature, the actor the uploader.
+   */
   badgeName: string | null;
   note: string | null;
+  /** DIRECT_MESSAGE (#59): the conversation it's about. */
+  conversationId: string | null;
   href: string | null;
 };
 
@@ -52,7 +59,7 @@ export type SerializedNotification = {
  * blocked them (#89): sent by that person, or about their post. Filtered
  * when read rather than deleted, so they come back if the block is undone.
  */
-function visibleNotificationWhere(userId: string) {
+export function visibleNotificationWhere(userId: string) {
   return {
     userId,
     AND: [
@@ -98,6 +105,10 @@ export async function listNotifications(userId: string): Promise<SerializedNotif
     }
     // Report alerts open the reports queue they're about.
     if (isReportAlert) href = n.communityId ? `/communities/${communityName}/moderation` : "/moderation";
+    // Antivirus alerts open the uploader's profile, while it's listed.
+    const actorListed = n.actor && authorState(n.actor) === "listed" ? n.actor.username : null;
+    if (n.type === "MALWARE_BLOCKED") href = actorListed ? `/u/${actorListed}` : null;
+    if (n.type === "DIRECT_MESSAGE") href = n.conversationId ? `/messages/${n.conversationId}` : "/messages";
 
     return {
       id: n.id,
@@ -122,7 +133,8 @@ export async function listNotifications(userId: string): Promise<SerializedNotif
       reportCategory: n.report?.category ?? null,
       siteWide: isReportAlert && !n.communityId,
       badgeName: n.badge?.name ?? null,
-      note: n.type === "BADGE_REVOKED" ? n.note : null,
+      note: n.type === "BADGE_REVOKED" || n.type === "MALWARE_BLOCKED" ? n.note : null,
+      conversationId: n.conversationId,
       href,
     };
   });
@@ -135,10 +147,12 @@ export async function countUnreadNotifications(userId: string): Promise<number> 
 /** Marks one of the user's notifications read; other users' ids are ignored. */
 export async function markNotificationRead(userId: string, id: string): Promise<void> {
   await prisma.notification.updateMany({ where: { id, userId }, data: { isRead: true } });
+  await signalUnread([userId]);
 }
 
 export async function markAllNotificationsRead(userId: string): Promise<void> {
   await prisma.notification.updateMany({ where: { userId, isRead: false }, data: { isRead: true } });
+  await signalUnread([userId]);
 }
 
 /** How long notifications are kept: NOTIFICATION_RETENTION_DAYS, 90 by default. */

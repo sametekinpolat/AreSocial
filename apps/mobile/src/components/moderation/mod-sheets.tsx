@@ -1,0 +1,267 @@
+import { useState } from "react";
+import { Pressable, View } from "react-native";
+import { Ban, MicOff, Trash2 } from "lucide-react-native";
+import type { ReportUserActionKey } from "@aresocial/shared/validations/api";
+import { Button, Field, Input, Sheet, Text } from "@/components/ui";
+import { cx } from "@/lib/cx";
+
+/**
+ * The moderator's sheets (#270), the web's inline forms on a phone: remove
+ * with an optional reason, resolve a report with an action, and mute or ban.
+ * Each one only collects the input; the screen or menu that owns it runs
+ * the action, because a sheet's content unmounts when it closes. That also
+ * resets the form each time it opens.
+ */
+
+/** "Why is this post being removed? (optional)", like the web's RemovalForm. */
+export function RemovalSheet({
+  what,
+  open,
+  pending,
+  onClose,
+  onConfirm,
+}: {
+  what: "post" | "comment";
+  open: boolean;
+  pending: boolean;
+  onClose: () => void;
+  onConfirm: (reason: string | undefined) => void;
+}) {
+  return (
+    <Sheet open={open} onClose={onClose} title={`Remove ${what}?`}>
+      <RemovalForm what={what} pending={pending} onClose={onClose} onConfirm={onConfirm} />
+    </Sheet>
+  );
+}
+
+function RemovalForm({ what, pending, onClose, onConfirm }: { what: "post" | "comment"; pending: boolean; onClose: () => void; onConfirm: (reason: string | undefined) => void }) {
+  const [reason, setReason] = useState("");
+  return (
+    <>
+      <Field label={`Why is this ${what} being removed? (optional)`}>
+        <Input value={reason} onChangeText={setReason} placeholder="Breaks rule 2: no spam" accessibilityLabel="Reason" maxLength={500} />
+      </Field>
+      <Button block variant="danger" icon={Trash2} loading={pending} onPress={() => onConfirm(reason.trim() || undefined)}>
+        {`Remove ${what}`}
+      </Button>
+      <Button block variant="ghost" disabled={pending} onPress={onClose}>
+        Cancel
+      </Button>
+    </>
+  );
+}
+
+export const REPORT_ACTIONS: { value: ReportUserActionKey; label: string; hint: string; danger?: boolean }[] = [
+  { value: "none", label: "No action", hint: "Mark as handled" },
+  { value: "mute_1d", label: "Mute 1 day", hint: "Can't post or comment" },
+  { value: "mute_2d", label: "Mute 2 days", hint: "Can't post or comment" },
+  { value: "mute_7d", label: "Mute 7 days", hint: "Can't post or comment" },
+  { value: "ban", label: "Ban", hint: "Permanently removed", danger: true },
+];
+
+/** One choice in a grid of options, like the web's radio cards. */
+function OptionCard({ label, hint, selected, danger, onPress }: { label: string; hint?: string; selected: boolean; danger?: boolean; onPress: () => void }) {
+  return (
+    <Pressable
+      accessibilityRole="radio"
+      accessibilityState={{ checked: selected }}
+      onPress={onPress}
+      className={cx(
+        "min-w-[46%] flex-1 rounded-control border px-3 py-2.5",
+        selected ? (danger ? "border-danger bg-danger-soft" : "border-tint bg-tint-softer") : "border-line bg-surface"
+      )}
+    >
+      <Text className={cx("font-body-semibold text-sm", danger ? "text-danger" : "text-fg")}>{label}</Text>
+      {hint && <Text className="font-body text-xs text-fg-subtle">{hint}</Text>}
+    </Pressable>
+  );
+}
+
+/** Resolving a report: the action against the reported user, and a reason for mutes and bans. */
+export function ResolveSheet({
+  open,
+  target,
+  removesContent,
+  canRestrict,
+  pending,
+  onClose,
+  onConfirm,
+}: {
+  open: boolean;
+  /** Who the action is against, e.g. "u/ada". */
+  target: string;
+  /** "post" or "comment" when resolving removes it. */
+  removesContent: "post" | "comment" | null;
+  /** Mutes and bans need "restrict users". */
+  canRestrict: boolean;
+  pending: boolean;
+  onClose: () => void;
+  onConfirm: (action: ReportUserActionKey, reason: string | undefined) => void;
+}) {
+  return (
+    <Sheet open={open} onClose={onClose} title="Resolve report">
+      <ResolveForm target={target} removesContent={removesContent} canRestrict={canRestrict} pending={pending} onClose={onClose} onConfirm={onConfirm} />
+    </Sheet>
+  );
+}
+
+function ResolveForm({
+  target,
+  removesContent,
+  canRestrict,
+  pending,
+  onClose,
+  onConfirm,
+}: {
+  target: string;
+  removesContent: "post" | "comment" | null;
+  canRestrict: boolean;
+  pending: boolean;
+  onClose: () => void;
+  onConfirm: (action: ReportUserActionKey, reason: string | undefined) => void;
+}) {
+  const [action, setAction] = useState<ReportUserActionKey>("none");
+  const [reason, setReason] = useState("");
+  const options = canRestrict ? REPORT_ACTIONS : REPORT_ACTIONS.filter((o) => o.value === "none");
+  return (
+    <>
+      <Text variant="label">
+        Action against <Text className="font-body-semibold text-sm text-tint-text">{target}</Text>
+      </Text>
+      {removesContent && <Text variant="small">Resolving removes the reported {removesContent}.</Text>}
+      <View accessibilityRole="radiogroup" className="flex-row flex-wrap gap-2">
+        {options.map((o) => (
+          <OptionCard
+            key={o.value}
+            label={o.label}
+            hint={o.value === "none" && removesContent ? "Remove it, nothing more" : o.hint}
+            danger={o.danger}
+            selected={action === o.value}
+            onPress={() => setAction(o.value)}
+          />
+        ))}
+      </View>
+      {action !== "none" && (
+        <Field label="Reason (optional, shown to the user)">
+          <Input value={reason} onChangeText={setReason} placeholder="Repeated rule violations" accessibilityLabel="Reason" maxLength={500} />
+        </Field>
+      )}
+      <Button block variant={action === "ban" ? "danger" : "primary"} loading={pending} onPress={() => onConfirm(action, reason.trim() || undefined)}>
+        {action === "ban" ? "Ban and resolve" : "Confirm"}
+      </Button>
+      <Button block variant="ghost" disabled={pending} onPress={onClose}>
+        Cancel
+      </Button>
+    </>
+  );
+}
+
+export const MUTE_DURATIONS = [
+  { days: 1, label: "1 day" },
+  { days: 3, label: "3 days" },
+  { days: 7, label: "1 week" },
+  { days: 30, label: "30 days" },
+  { days: 0, label: "Until lifted" },
+] as const;
+
+export type RestrictInput = { username: string; type: "MUTE" | "BAN"; reason?: string; days?: number };
+
+/**
+ * Mute or ban, like the web's Bans & mutes form. `username` fills the field
+ * when it's opened from someone's post or comment; `type` picks the tab.
+ */
+export function RestrictSheet({
+  open,
+  username: initialUsername,
+  type: initialType = "MUTE",
+  pending,
+  onClose,
+  onConfirm,
+}: {
+  open: boolean;
+  username?: string;
+  type?: "MUTE" | "BAN";
+  pending: boolean;
+  onClose: () => void;
+  onConfirm: (input: RestrictInput) => void;
+}) {
+  return (
+    <Sheet open={open} onClose={onClose} title={initialType === "BAN" ? "Ban from the community" : "Mute in the community"}>
+      <RestrictForm initialUsername={initialUsername} initialType={initialType} pending={pending} onClose={onClose} onConfirm={onConfirm} />
+    </Sheet>
+  );
+}
+
+function RestrictForm({
+  initialUsername,
+  initialType,
+  pending,
+  onClose,
+  onConfirm,
+}: {
+  initialUsername?: string;
+  initialType: "MUTE" | "BAN";
+  pending: boolean;
+  onClose: () => void;
+  onConfirm: (input: RestrictInput) => void;
+}) {
+  const [username, setUsername] = useState(initialUsername ?? "");
+  const [type, setType] = useState<"MUTE" | "BAN">(initialType);
+  const [days, setDays] = useState<number>(7);
+  const [reason, setReason] = useState("");
+  const isBan = type === "BAN";
+  const name = username.trim();
+  return (
+    <>
+      <View accessibilityRole="radiogroup" className="flex-row gap-2">
+        <OptionCard label="Mute" hint="Can't post or comment" selected={!isBan} onPress={() => setType("MUTE")} />
+        <OptionCard label="Ban" hint="Permanently removed" danger selected={isBan} onPress={() => setType("BAN")} />
+      </View>
+      <Field label="Username">
+        <Input
+          value={username}
+          onChangeText={setUsername}
+          placeholder="username"
+          accessibilityLabel="Username"
+          autoCapitalize="none"
+          autoCorrect={false}
+          editable={!initialUsername}
+        />
+      </Field>
+      {!isBan && (
+        <View className="gap-2">
+          <Text variant="label">For how long?</Text>
+          <View accessibilityRole="radiogroup" className="flex-row flex-wrap gap-2">
+            {MUTE_DURATIONS.map((d) => (
+              <Pressable
+                key={d.days}
+                accessibilityRole="radio"
+                accessibilityState={{ checked: days === d.days }}
+                onPress={() => setDays(d.days)}
+                className={cx("h-9 justify-center rounded-chip border px-3", days === d.days ? "border-tint bg-tint-softer" : "border-line bg-surface")}
+              >
+                <Text className="font-body-semibold text-sm text-fg">{d.label}</Text>
+              </Pressable>
+            ))}
+          </View>
+        </View>
+      )}
+      <Field label="Reason (optional, shown to the user)">
+        <Input value={reason} onChangeText={setReason} placeholder="Repeated rule violations" accessibilityLabel="Reason" maxLength={500} />
+      </Field>
+      <Button
+        block
+        variant={isBan ? "danger" : "primary"}
+        icon={isBan ? Ban : MicOff}
+        loading={pending}
+        disabled={!name}
+        onPress={() => onConfirm({ username: name, type, reason: reason.trim() || undefined, days: !isBan && days > 0 ? days : undefined })}
+      >
+        {isBan ? "Ban" : "Mute"}
+      </Button>
+      <Button block variant="ghost" disabled={pending} onPress={onClose}>
+        Cancel
+      </Button>
+    </>
+  );
+}

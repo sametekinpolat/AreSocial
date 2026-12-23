@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 import { Redirect, Stack, router, useLocalSearchParams } from "expo-router";
+import { SignInRequired } from "@/components/auth/sign-in-required";
 import { ArrowLeft, ChevronRight, CloudOff, Flag, Users } from "lucide-react-native";
 import type { ReportOptionsResponse, ReportTargetKind, ReportTargetRef } from "@aresocial/shared/api";
 import {
@@ -19,8 +20,8 @@ import { errorMessage } from "@/lib/errors";
 import { useSession } from "@/providers/session";
 import { useTheme } from "@/theme/theme-provider";
 
-const TITLE = { post: "Report post", comment: "Report comment", user: "Report user" } as const;
-const KINDS: readonly string[] = ["post", "comment", "user"];
+const TITLE = { post: "Report post", comment: "Report comment", user: "Report user", message: "Report message" } as const;
+const KINDS: readonly string[] = ["post", "comment", "user", "message"];
 
 type Choice = typeof COMMUNITY_RULE | ReportCategoryKey;
 
@@ -33,7 +34,7 @@ type Choice = typeof COMMUNITY_RULE | ReportCategoryKey;
 export default function ReportScreen() {
   const params = useLocalSearchParams<{ kind?: string; id?: string; subject?: string }>();
   const { status } = useSession();
-  if (status !== "signed-in") return <Redirect href="/login" />;
+  if (status !== "signed-in") return <SignInRequired />;
   if (!params.kind || !KINDS.includes(params.kind) || !params.id) return <Redirect href="/" />;
   const target: ReportTargetRef = { kind: params.kind as ReportTargetKind, id: params.id };
   return <ReportForm target={target} subject={params.subject || `this ${target.kind}`} />;

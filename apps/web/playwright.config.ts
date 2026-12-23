@@ -10,9 +10,14 @@ const PORT = 3100;
 const BASE_URL = `http://localhost:${PORT}`;
 const { databaseUrl, redisUrl } = resolveTestEnv({ ...loadEnv("test", process.cwd(), ""), ...process.env }, E2E);
 
-// Global setup and the seed script read these.
+const AUTH_SECRET = process.env.E2E_AUTH_SECRET || "e2e-only-secret-not-used-anywhere-else-000000";
+
+// Global setup and the seed script read these. The seed encrypts the
+// admin's authenticator secret (#348) with a key derived from AUTH_SECRET,
+// so it needs the server's.
 process.env.DATABASE_URL = databaseUrl;
 process.env.REDIS_URL = redisUrl;
+process.env.AUTH_SECRET = AUTH_SECRET;
 
 export default defineConfig({
   testDir: "tests/e2e",
@@ -48,7 +53,7 @@ export default defineConfig({
       DATABASE_URL: databaseUrl,
       REDIS_URL: redisUrl,
       NEXT_DIST_DIR: ".next-e2e",
-      AUTH_SECRET: process.env.E2E_AUTH_SECRET || "e2e-only-secret-not-used-anywhere-else-000000",
+      AUTH_SECRET,
       AUTH_TRUST_HOST: "true",
       AUTH_URL: BASE_URL,
       NEXT_PUBLIC_APP_URL: BASE_URL,
@@ -60,12 +65,16 @@ export default defineConfig({
       SMTP_PORT: "",
       SMTP_USER: "",
       SMTP_PASSWORD: "",
+      // A closed-beta list in .env (#249) would refuse every test sign-up.
+      BETA_ALLOWED_EMAILS: "",
       // Fake GitHub keys, so "Connect GitHub" is offered (#147). Tests stop
       // the browser at github.com; nothing is ever sent to GitHub.
       AUTH_GITHUB_ID: "e2e-github-client-id",
       AUTH_GITHUB_SECRET: "e2e-github-client-secret",
       // Staff verification (#138) checks addresses on this domain.
       UNIVERSITY_STAFF_EMAIL_DOMAINS: "staff.e2e.test",
+      // University-only sign-up (#274): e2e addresses count as the university's.
+      UNIVERSITY_EMAIL_DOMAINS: "e2e.test,staff.e2e.test",
     },
   },
 });

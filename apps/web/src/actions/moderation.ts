@@ -15,10 +15,11 @@ import {
   revokeRestriction,
   setCommunityOpen,
   setPostPinned,
+  setPostLinkPreviewHidden,
+  removeLinkPreviewImage,
   transferOwnership,
   updateModeratorPermissions,
   type AssignedModerator,
-  type ModeratorPermissions,
   type ReportUserAction,
 } from "@/lib/services/moderation";
 import { getRemovedPostMedia, type HiddenMediaItem } from "@/lib/services/media";
@@ -114,6 +115,20 @@ export async function pinPostAction(postId: string, communityId: string, pin: bo
   return refresh(await setPostPinned(userId, postId, communityId, pin), { alsoCommunity: true });
 }
 
+/** Hides or shows one post's link preview (#104). */
+export async function setLinkPreviewHiddenAction(postId: string, communityId: string, hidden: boolean): Promise<ModerationResult> {
+  const userId = await currentUserId();
+  if (!userId) return NOT_SIGNED_IN;
+  return refresh(await setPostLinkPreviewHidden(userId, postId, communityId, hidden), { alsoCommunity: true });
+}
+
+/** Global moderators: removes a link preview's image from every post with that link (#104). */
+export async function removeLinkPreviewImageAction(postId: string): Promise<ModerationResult> {
+  const userId = await currentUserId();
+  if (!userId) return NOT_SIGNED_IN;
+  return refresh(await removeLinkPreviewImage(userId, postId), { alsoCommunity: true });
+}
+
 // ─── User Restrictions ────────────────────────────────────────────────────────
 
 export async function muteUserAction(
@@ -159,7 +174,7 @@ export async function deleteRuleAction(ruleId: string, communityId: string): Pro
 export async function assignModeratorAction(
   targetUsername: string,
   communityId: string,
-  permissions: ModeratorPermissions
+  permissions: unknown
 ): Promise<ModerationResult & { moderator?: AssignedModerator }> {
   const userId = await currentUserId();
   if (!userId) return NOT_SIGNED_IN;
@@ -178,7 +193,7 @@ export async function removeModeratorAction(targetUserId: string, communityId: s
 export async function updateModeratorPermissionsAction(
   targetUserId: string,
   communityId: string,
-  permissions: ModeratorPermissions
+  permissions: unknown
 ): Promise<ModerationResult> {
   const userId = await currentUserId();
   if (!userId) return NOT_SIGNED_IN;

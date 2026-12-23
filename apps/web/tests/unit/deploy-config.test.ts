@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { checkDeployEnv, missingDeployEnv } from "@/lib/deploy-env";
 import { isBetaAllowed } from "@/lib/beta-access";
@@ -6,7 +8,7 @@ import { securityHeaders } from "@/lib/security-headers";
 
 const COMPLETE: Record<string, string> = Object.fromEntries(
   [
-    "DATABASE_URL", "REDIS_URL", "AUTH_SECRET", "AUTH_URL", "NEXT_PUBLIC_APP_URL", "MOBILE_JWT_KEYS",
+    "DATABASE_URL", "REDIS_URL", "AUTH_SECRET", "AUTH_URL", "NEXT_PUBLIC_APP_URL", "MOBILE_JWT_KEYS", "TWO_FACTOR_ENCRYPTION_KEY",
     "SMTP_HOST", "SMTP_PORT", "SMTP_USER", "SMTP_PASSWORD", "SMTP_FROM_EMAIL",
     "S3_ENDPOINT", "S3_REGION", "S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY",
     "S3_UPLOAD_BUCKET", "S3_MEDIA_BUCKET", "S3_VAULT_BUCKET", "MEDIA_PUBLIC_BASE_URL", "APP_ORIGIN",
@@ -62,5 +64,24 @@ describe("build info and noindex (#249)", () => {
     const robots = (env: Record<string, string>) => securityHeaders(env).find((h) => h.key === "X-Robots-Tag");
     expect(robots({ SITE_NOINDEX: "1" })?.value).toBe("noindex, nofollow");
     expect(robots({})).toBeUndefined();
+  });
+});
+
+describe("the staging .env template", () => {
+  const deploy = join(__dirname, "../../../../deploy");
+  const template = readFileSync(join(deploy, ".env.staging.example"), "utf8");
+  const listed = new Set([...template.matchAll(/^#?\s*([A-Z][A-Z0-9_]+)=/gm)].map((m) => m[1]));
+
+  it("lists every setting the server refuses to start without", () => {
+    const missing = missingDeployEnv({}).map((m) => m.split(" ")[0]);
+    expect(missing.filter((name) => !listed.has(name))).toEqual([]);
+  });
+
+  it("lists every value docker-compose.yml requires from it", () => {
+    const compose = readFileSync(join(deploy, "docker-compose.yml"), "utf8");
+    const required = [...compose.matchAll(/\$\{([A-Z_]+):\?set in \.env\}/g)].map((m) => m[1]);
+    expect(required.length).toBeGreaterThan(0);
+    expect([...new Set(required)].filter((name) => !listed.has(name))).toEqual([]);
+    expect(listed.has("IMAGE_REPO")).toBe(true);
   });
 });

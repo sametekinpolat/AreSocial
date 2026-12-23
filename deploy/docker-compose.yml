@@ -4,8 +4,14 @@
 # whole stack by hand, it would also update the databases' images.
 #
 # Nothing here publishes a port on the host. Traffic arrives through the
-# Cloudflare Tunnel (cloudflared), which reaches web:3000 and seaweedfs:8333
-# on this project's own network.
+# Cloudflare Tunnel (cloudflared), which reaches web:3000 and seaweedfs:8333.
+#
+# Three networks (#102), so one broken container reaches as little as possible:
+#   edge     (internal)  cloudflared, web, seaweedfs: what the tunnel may reach
+#   data     (internal)  web, worker, jobs, postgres, redis, seaweedfs, clamav, backup
+#   outbound (internet)  cloudflared, web, worker, clamav, backup
+# Postgres, Redis and SeaweedFS have no internet access, and the tunnel can't
+# reach the databases, the worker or the scanner.
 
 name: aresocial
 
@@ -24,6 +30,8 @@ x-app: &app
   env_file: .env
   environment:
     DEPLOY_ENV: staging
+    # Antivirus for uploads (#102): the clamav service below.
+    CLAMAV_HOST: ${CLAMAV_HOST:-clamav}
   security_opt: ["no-new-privileges:true"]
   cap_drop: [ALL]
 
@@ -35,8 +43,11 @@ services:
     tmpfs:
       - /tmp
       - /app/apps/web/.next/cache:uid=1000,gid=1000
+    # GeoLite2 files for session locations (#266), kept fresh by the worker.
+    volumes: [geoip:/data/geoip:ro]
     mem_limit: 1g
     cpus: 2
+    networks: [edge, data, outbound]
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
@@ -46,8 +57,12 @@ services:
     image: ${IMAGE_REPO}/aresocial-worker:${IMAGE_TAG:?set by deploy.sh}
     read_only: true
     tmpfs: [/tmp]
+    volumes: [geoip:/data/geoip]
     mem_limit: 1536m
     cpus: 2
+    # Outbound: link previews and the GeoLite2 download. More workers:
+    # `docker compose up -d --scale worker=2` (see docs/media/README.md).
+    networks: [data, outbound]
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
@@ -61,6 +76,7 @@ services:
     image: ${IMAGE_REPO}/aresocial-worker:${IMAGE_TAG:?set by deploy.sh}
     command: ["sh", "-c", "./node_modules/.bin/prisma migrate deploy && node --import tsx scripts/media-setup.ts"]
     mem_limit: 1g
+    networks: [data]
     depends_on:
       postgres: { condition: service_healthy }
       seaweedfs: { condition: service_started }
@@ -74,6 +90,7 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-aresocial}
     volumes: [postgres:/var/lib/postgresql/data]
     mem_limit: 1g
+    networks: [data]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
@@ -87,6 +104,7 @@ services:
     command: ["redis-server", "--appendonly", "yes", "--maxmemory", "256mb", "--maxmemory-policy", "noeviction"]
     volumes: [redis:/data]
     mem_limit: 384m
+    networks: [data]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -115,13 +133,16 @@ services:
         exec weed server -dir=/data -s3 -s3.port=8333 -s3.config=/tmp/s3.json -volume.max=0 -master.volumeSizeLimitMB=1024
     volumes: [seaweedfs:/data]
     mem_limit: 768m
+    networks: [edge, data]
 
   clamav:
     <<: *common
     image: clamav/clamav:stable
-    # Signatures update by themselves (freshclam runs inside the container).
+    # Signatures update by themselves (freshclam runs inside the container,
+    # hence outbound). Only the worker and the health check talk to it.
     volumes: [clamav:/var/lib/clamav]
     mem_limit: 2g
+    networks: [data, outbound]
 
   cloudflared:
     <<: *common
@@ -130,6 +151,7 @@ services:
     environment:
       TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:?set in .env}
     mem_limit: 256m
+    networks: [edge, outbound]
 
   # Nightly pg_dump, kept 7 days in ./backups, copied off the server when
   # backup.env configures an rclone remote (see docs/deployment.md).
@@ -147,11 +169,21 @@ services:
         required: false
     volumes: [./backups:/backups]
     mem_limit: 256m
+    # Outbound for the optional rclone copy off the server.
+    networks: [data, outbound]
     depends_on:
       postgres: { condition: service_healthy }
 
 volumes:
   postgres:
   redis:
+  geoip:
   seaweedfs:
   clamav:
+
+networks:
+  edge:
+    internal: true
+  data:
+    internal: true
+  outbound: {}

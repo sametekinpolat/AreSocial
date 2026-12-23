@@ -62,3 +62,17 @@ jest.mock("react-native-keyboard-controller", () => require("react-native-keyboa
 
 // The native rich-text input has no JS fallback (see the mock for what it does instead).
 jest.mock("react-native-enriched-html", () => require("./mocks/enriched-html"));
+
+/** Push notifications are native (#273): inert stand-ins; tests/push.test.tsx mocks @/lib/push itself. */
+jest.mock("expo-notifications", () => ({
+  AndroidImportance: { HIGH: 4 },
+  setNotificationHandler: jest.fn(),
+  setNotificationChannelAsync: jest.fn(async () => null),
+  getPermissionsAsync: jest.fn(async () => ({ status: "undetermined" })),
+  requestPermissionsAsync: jest.fn(async () => ({ status: "denied" })),
+  getExpoPushTokenAsync: jest.fn(async () => ({ data: "ExponentPushToken[test]" })),
+  addPushTokenListener: jest.fn(() => ({ remove: jest.fn() })),
+  addNotificationResponseReceivedListener: jest.fn(() => ({ remove: jest.fn() })),
+  getLastNotificationResponse: jest.fn(() => null),
+  setBadgeCountAsync: jest.fn(async () => true),
+}));

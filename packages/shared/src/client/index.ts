@@ -1,4 +1,5 @@
 import type {
+  EmailAddresses,
   ApiError,
   ApiErrorCode,
   CommunitiesResponse,
@@ -10,7 +11,22 @@ import type {
   RsvpResponse,
   MeResponse,
   MessageResponse,
+  TotpSetupResponse,
+  TrustedDevicesResponse,
+  TwoFactorChangedResponse,
+  TwoFactorStatus,
+  PushSettingsResponse,
+  PasswordResetLinkResponse,
+  ConfirmEmailResponse,
+  StaffConfirmedResponse,
+  MySettingsResponse,
+  ProfileImagesResponse,
+  DataExportResponse,
+  DataExportDownloadResponse,
+  StaffVerificationResponse,
+  StaffVerificationRequestResponse,
   MobileLoginResponse,
+  MobileSignedIn,
   MobileRefreshResponse,
   MobileTokens,
   OnboardingResponse,
@@ -23,6 +39,8 @@ import type {
   VoteResponse,
   UsernameAvailability,
   VerificationSentResponse,
+  VerificationStatusResponse,
+  VerifyEmailResponse,
   LinkPreviewState,
   UploadStatus,
   UploadTicket,
@@ -36,15 +54,39 @@ import type {
   InviteResponse,
   NotificationsResponse,
   UnreadCountResponse,
+  CommunitySettingsResponse,
+  CommunityFlairsResponse,
+  ModeratorPermissionSet,
+  SearchResponse,
+  SearchSuggestionsResponse,
+  ModerationPanelResponse,
+  HiddenPhotosResponse,
+  PasswordChangedResponse,
+  ConversationResponse,
+  InboxResponse,
+  MessageEligibility,
+  MessagingSettingsResponse,
+  ProfilePrivacyResponse,
+  SendMessageResponse,
+  UnreadCounts,
 } from "../api";
+import type { WhoCanMessage } from "../validations/messages";
+import type { ProfilePrivacyInput } from "../validations/profile-privacy";
 import type { DeletionRequestInput } from "../validations/account-deletion";
 import type { ReportInput } from "../validations/report";
+import { signedOutMessage } from "../sessions";
 import type { PostPayload } from "../composer/draft";
 import type { MediaPurpose } from "../validations/media";
 import type { CommentData, CommentReplies, CommentSort, CommentsPage } from "../comments";
 import type { FeedPostData } from "../posts";
+import type { DeviceSessionsResponse, SessionKind } from "../sessions";
+import type { AppConfig } from "../university";
+import type { TwoFactorMethodName } from "../validations/two-factor";
+import { TRUSTED_DEVICE_HEADER } from "../two-factor";
 import type { RichTextDoc } from "../rich-text/schema";
-import type { CommunityDirectorySort, CommunityPostSort } from "../validations/api";
+import type { SearchSort, SearchType } from "../validations/search";
+import type { PushNotificationType } from "../validations/settings";
+import type { CommunityDirectorySort, CommunityPostSort, ReportUserActionKey } from "../validations/api";
 
 /**
  * Typed client for `/api/v1` (#162), used by the mobile app. Every method
@@ -140,8 +182,11 @@ export type ApiClientOptions = {
   /** Origin of the web app, such as `http://192.168.1.20:3000`. */
   baseUrl: string;
   tokens: TokenStore;
-  /** Runs when the session ends on the server (refresh refused). */
-  onSignedOut?: () => void;
+  /**
+   * Runs when the session ends on the server (refresh refused), with the
+   * server's message saying why (#303).
+   */
+  onSignedOut?: (message: string) => void;
   fetch?: FetchLike;
   /** Refresh this long before the access token expires. Default 60 s. */
   refreshEarlyMs?: number;
@@ -150,10 +195,16 @@ export type ApiClientOptions = {
   now?: () => number;
 };
 
+/** The password and a code, for changes that weaken two-factor authentication (`TwoFactorProofSchema`). */
+export type TwoFactorProofInput = { password: string; code: string };
+
 type Auth = "none" | "optional" | "required";
-type RequestOptions = { method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"; body?: unknown; query?: Record<string, string | undefined>; auth?: Auth };
+type RequestOptions = { method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"; body?: unknown; query?: Record<string, string | undefined>; headers?: Record<string, string>; auth?: Auth };
 
 const NETWORK_MESSAGE = "Can't reach AreSocial. Check your connection and try again.";
+/** Base of a community's moderation routes (#270). */
+const modPath = (name: string) => `/communities/${encodeURIComponent(name)}/moderation`;
+
 const TIMEOUT_MESSAGE = "AreSocial is taking too long to answer. Check your connection and try again.";
 
 
@@ -162,16 +213,18 @@ export function createApiClient(options: ApiClientOptions) {
   const now = options.now ?? Date.now;
   const early = options.refreshEarlyMs ?? 60_000;
   const timeoutMs = options.timeoutMs ?? 15_000;
-  const base = options.baseUrl.replace(/\/+$/, "");
+  // A loop, not /\/+$/: that regex is quadratic on long runs of slashes (CodeQL js/polynomial-redos).
+  let base = options.baseUrl;
+  while (base.endsWith("/")) base = base.slice(0, -1);
   let refreshing: Promise<StoredTokens | null> | null = null;
 
-  async function send(path: string, { method = "GET", body, query }: RequestOptions, accessToken?: string) {
+  async function send(path: string, { method = "GET", body, query, headers: extra }: RequestOptions, accessToken?: string) {
     const search = Object.entries(query ?? {})
       .filter((entry): entry is [string, string] => entry[1] !== undefined)
       .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
       .join("&");
     const url = `${base}/api/v1${path}${search ? `?${search}` : ""}`;
-    const headers: Record<string, string> = { accept: "application/json" };
+    const headers: Record<string, string> = { accept: "application/json", ...extra };
     if (body !== undefined) headers["content-type"] = "application/json";
     if (accessToken) headers.authorization = `Bearer ${accessToken}`;
     const controller = typeof AbortController === "function" ? new AbortController() : null;
@@ -213,9 +266,9 @@ export function createApiClient(options: ApiClientOptions) {
     return payload as T;
   }
 
-  async function signOutLocally() {
+  async function signOutLocally(message: string) {
     await options.tokens.clear();
-    options.onSignedOut?.();
+    options.onSignedOut?.(message);
   }
 
   /** One refresh at a time; everyone waiting shares its result. */
@@ -227,7 +280,9 @@ export function createApiClient(options: ApiClientOptions) {
       // Only a 401 means the session is over. Anything else (a 400, 429 or
       // 5xx) throws below and keeps the tokens for the next try (#208).
       if (response.status === 401) {
-        await signOutLocally();
+        const payload = await response.json().catch(() => null);
+        const message = (payload as Partial<ApiError> | null)?.error?.message;
+        await signOutLocally(message ?? signedOutMessage());
         return null;
       }
       const data = await read<MobileRefreshResponse>(response);
@@ -263,7 +318,7 @@ export function createApiClient(options: ApiClientOptions) {
     if (response.status === 401 && token) {
       // Expired early or revoked: refresh once and retry once.
       const fresh = await refresh();
-      if (!fresh) throw new ApiRequestError("UNAUTHORIZED", "You've been signed out. Please sign in again.", 401);
+      if (!fresh) throw new ApiRequestError("UNAUTHORIZED", signedOutMessage(), 401);
       response = await send(path, opts, fresh.accessToken);
     }
     return read<T>(response);
@@ -271,22 +326,89 @@ export function createApiClient(options: ApiClientOptions) {
 
   const post = <T>(path: string, body: unknown, auth: Auth) => request<T>(path, { method: "POST", body, auth });
 
+  /** This phone's new access token after a change that ended the other sessions. */
+  async function keepSignedIn(data: { accessToken?: string; accessTokenExpiresAt?: string }) {
+    const current = await options.tokens.get();
+    if (!current || !data.accessToken || !data.accessTokenExpiresAt) return;
+    await options.tokens.set({ ...current, accessToken: data.accessToken, accessTokenExpiresAt: data.accessTokenExpiresAt });
+  }
+
+  /** A two-factor change (#350): keeps this phone signed in, and hands on the message and any new recovery codes. */
+  async function twoFactorChange(path: string, method: "POST" | "DELETE", body: unknown) {
+    const data = await request<TwoFactorChangedResponse>(`/me/two-factor${path}`, { method, body, auth: "required" });
+    await keepSignedIn(data);
+    return { message: data.message, recoveryCodes: data.recoveryCodes };
+  }
+
+  const storeSignIn = (data: MobileSignedIn) =>
+    options.tokens.set({
+      accessToken: data.accessToken,
+      accessTokenExpiresAt: data.accessTokenExpiresAt,
+      refreshToken: data.refreshToken,
+    });
+
   return {
     auth: {
-      /** Signs in and stores the tokens. */
-      async login(input: { identifier: string; password: string; deviceName: string; platform: "ios" | "android" }) {
+      /**
+       * Signs in and stores the tokens. With two-factor authentication on
+       * (#348) the answer is `two_factor_required` and nothing is stored:
+       * call `loginTwoFactor` with its challenge and a code.
+       */
+      async login(input: {
+        identifier: string;
+        password: string;
+        deviceName: string;
+        platform: "ios" | "android";
+        /** This phone's remembered-device token, if it has one. */
+        trustedDeviceToken?: string;
+      }) {
         const data = await post<MobileLoginResponse>("/auth/login", input, "none");
-        await options.tokens.set({
-          accessToken: data.accessToken,
-          accessTokenExpiresAt: data.accessTokenExpiresAt,
-          refreshToken: data.refreshToken,
-        });
+        if (data.status === "signed_in") await storeSignIn(data);
         return data;
       },
-      register: (input: { email: string; username: string; password: string; confirmPassword: string }) =>
+      /** The code step (#348): stores the tokens. Keep `trustedDeviceToken` when the answer has one. */
+      async loginTwoFactor(input: { challenge: string; code: string; rememberDevice: boolean }) {
+        const data = await post<MobileSignedIn>("/auth/login/two-factor", input, "none");
+        await storeSignIn(data);
+        return data;
+      },
+      /** "Email me a code" on the code step (#348). */
+      emailLoginCode: (challenge: string) =>
+        post<{ message: string }>("/auth/login/two-factor/email", { challenge }, "none"),
+      register: (input: {
+        email: string;
+        username: string;
+        password: string;
+        confirmPassword: string;
+        /** Both required (#308): the server refuses the sign-up without them. */
+        acceptTerms: boolean;
+        acknowledgePrivacy: boolean;
+        platformUpdateEmails: boolean;
+      }) =>
         post<VerificationSentResponse>("/auth/register", input, "none"),
+      /** Whether the sign-up that `proof` belongs to has verified its email (#306). */
+      verificationStatus: (proof: string) =>
+        post<VerificationStatusResponse>("/auth/verification-status", { proof }, "none"),
       resendVerification: (email: string) => post<MessageResponse>("/auth/resend-verification", { email }, "none"),
       forgotPassword: (email: string) => post<MessageResponse>("/auth/forgot-password", { email }, "none"),
+      /** Email links opened in the app (#272). Each token is used once and never stored. */
+      emailLinks: {
+        /**
+         * With `device` (the sign-up proof the register call returned, #306),
+         * the link also signs in when this device registered: the tokens are
+         * stored and `status` is `signed_in`.
+         */
+        async verifyEmail(token: string, device?: { proof: string; deviceName: string; platform: "ios" | "android" }) {
+          const data = await post<VerifyEmailResponse>("/auth/verify-email", { token, ...device }, "none");
+          if (data.status === "signed_in") await storeSignIn(data);
+          return data;
+        },
+        checkReset: (token: string) => request<PasswordResetLinkResponse>("/auth/reset-password", { query: { token }, auth: "none" }),
+        resetPassword: (input: { token: string; password: string; confirm: string }) =>
+          post<MessageResponse>("/auth/reset-password", input, "none"),
+        confirmEmail: (token: string) => post<ConfirmEmailResponse>("/auth/confirm-email", { token }, "none"),
+        verifyStaff: (token: string) => post<StaffConfirmedResponse>("/auth/verify-staff", { token }, "none"),
+      },
       usernameAvailable: (username: string) =>
         request<UsernameAvailability>("/auth/username-available", { query: { username }, auth: "none" }),
       /** Ends this device's session. Clears local tokens even if the server can't be reached. */
@@ -323,6 +445,44 @@ export function createApiClient(options: ApiClientOptions) {
       /** Sets your display name; an empty one clears it (#163). */
       updateProfile: (input: { name: string }) =>
         request<UpdateProfileResponse>("/me/profile", { method: "PATCH", body: input, auth: "required" }),
+      /** Settings (#269): the web's Settings → Profile, Account, Preferences and Privacy. */
+      settings: {
+        get: () => request<MySettingsResponse>("/me/settings", { auth: "required" }),
+        /** Sets the avatar and/or banner from finished uploads (purpose AVATAR / BANNER). */
+        setImages: (input: { avatarId?: string; bannerId?: string }) =>
+          request<ProfileImagesResponse>("/me/images", { method: "PUT", body: input, auth: "required" }),
+        /** Emails a confirmation link to the new address; nothing changes until it's opened. */
+        requestEmailChange: (email: string) => post<MessageResponse>("/me/email", { email }, "required"),
+        cancelEmailChange: () => request<MessageResponse>("/me/email", { method: "DELETE", auth: "required" }),
+        /**
+         * Changes the password (#269). Every other session ends; this one
+         * stays signed in with the new access token stored here.
+         */
+        async changePassword(input: { currentPassword: string; password: string; confirm: string }) {
+          const data = await request<PasswordChangedResponse>("/me/password", { method: "PUT", body: input, auth: "required" });
+          await keepSignedIn(data);
+          return { message: data.message };
+        },
+        /** Adds a password to an account that signs in only with a linked provider; no session ends. */
+        addPassword: (input: { password: string; confirm: string }) =>
+          post<MessageResponse>("/me/password/add", input, "required"),
+        setTheme: (theme: "light" | "dark" | "system") =>
+          request<MessageResponse>("/me/preferences", { method: "PUT", body: { theme }, auth: "required" }),
+        dataExport: {
+          get: () => request<DataExportResponse>("/me/data-export", { auth: "required" }),
+          request: () => post<MessageResponse>("/me/data-export", {}, "required"),
+          /** A short-lived link to the ZIP: open it at once. */
+          download: () => request<DataExportDownloadResponse>("/me/data-export/download", { auth: "required" }),
+        },
+        staff: {
+          get: () => request<StaffVerificationResponse>("/me/staff-verification", { auth: "required" }),
+          verify: (input: { badgeId: string; email: string }) =>
+            post<StaffVerificationRequestResponse>("/me/staff-verification", input, "required"),
+          cancel: () => request<MessageResponse>("/me/staff-verification", { method: "DELETE", auth: "required" }),
+          changeTitle: (badgeId: string) =>
+            request<MessageResponse>("/me/staff-verification/title", { method: "PUT", body: { badgeId }, auth: "required" }),
+        },
+      },
       /** Your Saved list (#108), newest saved first. Only you can read it. */
       saved: {
         posts: (cursor?: string) => request<Page<FeedPostData>>("/me/saved/posts", { query: { cursor }, auth: "required" }),
@@ -343,6 +503,20 @@ export function createApiClient(options: ApiClientOptions) {
         cancel: () => request<MessageResponse>("/me/deletion", { method: "DELETE", auth: "required" }),
       },
       /** Your notifications (#163), the web's list. */
+      /** Unread conversations and notifications (#59), while the live stream can't connect. */
+      unread: () => request<UnreadCounts>("/me/unread", { auth: "required" }),
+      /** Settings → Privacy → Who can message me (#341). */
+      messaging: {
+        get: () => request<MessagingSettingsResponse>("/me/messaging", { auth: "required" }),
+        set: (whoCanMessage: WhoCanMessage) =>
+          request<MessagingSettingsResponse>("/me/messaging", { method: "PUT", body: { whoCanMessage }, auth: "required" }),
+      },
+      /** Settings → Privacy → Profile visibility (#317). Send only the switches that change. */
+      profilePrivacy: {
+        get: () => request<ProfilePrivacyResponse>("/me/profile-privacy", { auth: "required" }),
+        set: (input: ProfilePrivacyInput) =>
+          request<ProfilePrivacyResponse>("/me/profile-privacy", { method: "PUT", body: input, auth: "required" }),
+      },
       notifications: {
         list: () => request<NotificationsResponse>("/me/notifications", { auth: "required" }),
         unread: () => request<UnreadCountResponse>("/me/notifications/unread", { auth: "required" }),
@@ -358,14 +532,78 @@ export function createApiClient(options: ApiClientOptions) {
         set: (userId: string, blocked: boolean) =>
           request<BlockResponse>(`/me/blocks/${encodeURIComponent(userId)}`, { method: "PUT", body: { blocked }, auth: "required" }),
       },
+      /** Settings → Devices (#266): every browser and phone signed in, this one marked `current`. */
+      sessions: {
+        list: () => request<DeviceSessionsResponse>("/me/sessions", { auth: "required" }),
+        /** Signs one browser or phone out at once. */
+        end: (kind: SessionKind, id: string) =>
+          request<void>(`/me/sessions/${kind}/${encodeURIComponent(id)}`, { method: "DELETE", auth: "required" }),
+        /** Signs out everything except this phone. */
+        endOthers: () => request<void>("/me/sessions/sign-out-all", { method: "POST", auth: "required" }),
+      },
+      /** Settings → Account → Two-factor authentication (#350). */
+      twoFactor: {
+        get: () => request<TwoFactorStatus>("/me/two-factor", { auth: "required" }),
+        /** Starts adding the authenticator app: the key and the `otpauth://` link. */
+        startTotp: (password: string) => post<TotpSetupResponse>("/me/two-factor/methods/totp", { password }, "required"),
+        /** Starts adding email codes: sends the first one. */
+        startEmail: (password: string) => post<MessageResponse>("/me/two-factor/methods/email", { password }, "required"),
+        /** The new method's first code. The first method turns 2FA on and answers with the recovery codes. */
+        confirm: (method: TwoFactorMethodName, code: string) => twoFactorChange(`/methods/${method}/confirm`, "POST", { code }),
+        /** Emails a code: for confirming a change, or again while setting up email codes. */
+        emailCode: () => post<MessageResponse>("/me/two-factor/email-code", {}, "required"),
+        remove: (method: TwoFactorMethodName, proof: TwoFactorProofInput) => twoFactorChange(`/methods/${method}`, "DELETE", proof),
+        renewCodes: (proof: TwoFactorProofInput) => twoFactorChange("/recovery-codes", "POST", proof),
+        turnOff: (proof: TwoFactorProofInput) => twoFactorChange("", "DELETE", proof),
+        /** Stops a moderator's reset that is still waiting. */
+        cancelReset: () => request<MessageResponse>("/me/two-factor/reset", { method: "DELETE", auth: "required" }),
+      },
+      /** Remembered devices (#350): they sign in without a two-factor code. */
+      trustedDevices: {
+        /** `current` is this phone's own token, to mark it in the list. */
+        list: (current?: string | null) =>
+          request<TrustedDevicesResponse>("/me/trusted-devices", {
+            auth: "required",
+            headers: current ? { [TRUSTED_DEVICE_HEADER]: current } : undefined,
+          }),
+        forget: (id: string) => request<void>(`/me/trusted-devices/${encodeURIComponent(id)}`, { method: "DELETE", auth: "required" }),
+        forgetAll: () => request<MessageResponse>("/me/trusted-devices", { method: "DELETE", auth: "required" }),
+      },
+      /** Push notifications on this phone (#273). Ending the session removes its token. */
+      push: {
+        get: () => request<PushSettingsResponse>("/me/push-token", { auth: "required" }),
+        /** Registers or replaces this phone's token; safe to repeat on every launch. Without `mutedTypes` the saved ones stay. */
+        register: (token: string, mutedTypes?: PushNotificationType[]) =>
+          post<PushSettingsResponse>("/me/push-token", { token, mutedTypes }, "required"),
+        unregister: () => request<void>("/me/push-token", { method: "DELETE", auth: "required" }),
+      },
+      /** Contact and university addresses (#274). */
+      email: {
+        get: () => request<EmailAddresses>("/me/email", { auth: "required" }),
+        /** Emails a link to a personal address; it becomes the contact address once opened. */
+        addContact: (email: string) => post<MessageResponse>("/me/email", { email }, "required"),
+        cancelContact: () => request<MessageResponse>("/me/email", { method: "DELETE", auth: "required" }),
+        /** Makes the university address the contact address again. */
+        useUniversity: () => post<EmailAddresses>("/me/email/use-university", {}, "required"),
+      },
+      universityEmail: {
+        /** Emails a link to another university address, e.g. student to staff. */
+        change: (email: string) => post<MessageResponse>("/me/university-email", { email }, "required"),
+        cancel: () => request<void>("/me/university-email", { method: "DELETE", auth: "required" }),
+      },
     },
+    /** Public settings (#274): university email domains for the sign-up check. */
+    config: () => request<AppConfig>("/config"),
     feed: (cursor?: string) => request<Page<FeedPostData>>("/feed", { query: { cursor } }),
     posts: {
       get: (id: string) => request<FeedPostData>(`/posts/${encodeURIComponent(id)}`),
       /** Creates a post (#180); build the body with `draftPayload`. */
-      create: (input: PostPayload & { communityId: string }) => post<FeedPostData>("/posts", input, "required"),
-      /** Edits your own post; build the body with `editPayload` (media only when it changed). */
-      edit: (id: string, input: PostPayload) =>
+      create: (input: PostPayload & { communityId: string; flairId?: string | null }) => post<FeedPostData>("/posts", input, "required"),
+      /**
+       * Edits your own post; build the body with `editPayload` (media only when it changed).
+       * Send `flairId` only to change the flair (#320): left out, it stays.
+       */
+      edit: (id: string, input: PostPayload & { flairId?: string | null }) =>
         request<FeedPostData>(`/posts/${encodeURIComponent(id)}`, { method: "PATCH", body: input, auth: "required" }),
       delete: (id: string) => request<void>(`/posts/${encodeURIComponent(id)}`, { method: "DELETE", auth: "required" }),
       /** Sets your vote (#176): 1, -1 or 0 for none. Safe to retry. */
@@ -413,14 +651,63 @@ export function createApiClient(options: ApiClientOptions) {
       get: (id: string) => request<LinkPreviewState>(`/link-previews/${encodeURIComponent(id)}`, { auth: "required" }),
     },
     communities: {
+      /** Managing a community (#271): rules, the moderator team and its status. */
+      settings: {
+        get: (name: string) => request<CommunitySettingsResponse>(`/communities/${encodeURIComponent(name)}/settings`, { auth: "required" }),
+        addRule: (name: string, input: { title: string; description?: string }) =>
+          post<MessageResponse>(`/communities/${encodeURIComponent(name)}/rules`, input, "required"),
+        editRule: (name: string, id: string, input: { title: string; description?: string | null }) =>
+          request<MessageResponse>(`/communities/${encodeURIComponent(name)}/rules/${encodeURIComponent(id)}`, { method: "PATCH", body: input, auth: "required" }),
+        deleteRule: (name: string, id: string) =>
+          request<MessageResponse>(`/communities/${encodeURIComponent(name)}/rules/${encodeURIComponent(id)}`, { method: "DELETE", auth: "required" }),
+        /** Every rule id, first rule first. */
+        reorderRules: (name: string, ids: string[]) =>
+          request<MessageResponse>(`/communities/${encodeURIComponent(name)}/rules/order`, { method: "PUT", body: { ids }, auth: "required" }),
+        /** The flairs authors can pick (#320): active ones in order, and whether new posts need one. */
+        flairs: (name: string) => request<CommunityFlairsResponse>(`/communities/${encodeURIComponent(name)}/flairs`),
+        /** Adds a flair at the end; `colorHex` null for the community's colour. */
+        addFlair: (name: string, input: { name: string; colorHex: string | null }) =>
+          post<MessageResponse>(`/communities/${encodeURIComponent(name)}/flairs`, input, "required"),
+        /** Renames, recolours, retires (`active: false`) or brings back a flair. */
+        editFlair: (name: string, id: string, input: { name?: string; colorHex?: string | null; active?: boolean }) =>
+          request<MessageResponse>(`/communities/${encodeURIComponent(name)}/flairs/${encodeURIComponent(id)}`, { method: "PATCH", body: input, auth: "required" }),
+        /** Deletes a flair no post uses. */
+        deleteFlair: (name: string, id: string) =>
+          request<MessageResponse>(`/communities/${encodeURIComponent(name)}/flairs/${encodeURIComponent(id)}`, { method: "DELETE", auth: "required" }),
+        /** Every flair id, first flair first. */
+        reorderFlairs: (name: string, ids: string[]) =>
+          request<MessageResponse>(`/communities/${encodeURIComponent(name)}/flairs/order`, { method: "PUT", body: { ids }, auth: "required" }),
+        /** Makes a flair required or optional for new posts. Safe to retry. */
+        setFlairRequired: (name: string, required: boolean) =>
+          request<MessageResponse>(`/communities/${encodeURIComponent(name)}/flairs/required`, { method: "PUT", body: { required }, auth: "required" }),
+        addModerator: (name: string, username: string, permissions: ModeratorPermissionSet) =>
+          post<MessageResponse>(`/communities/${encodeURIComponent(name)}/moderators`, { username, permissions }, "required"),
+        setPermissions: (name: string, userId: string, permissions: ModeratorPermissionSet) =>
+          request<MessageResponse>(`/communities/${encodeURIComponent(name)}/moderators/${encodeURIComponent(userId)}`, {
+            method: "PATCH",
+            body: { permissions },
+            auth: "required",
+          }),
+        removeModerator: (name: string, userId: string) =>
+          request<MessageResponse>(`/communities/${encodeURIComponent(name)}/moderators/${encodeURIComponent(userId)}`, { method: "DELETE", auth: "required" }),
+        /** Closes (with an optional reason) or reopens. */
+        setClosed: (name: string, closed: boolean, reason?: string) =>
+          request<MessageResponse>(`/communities/${encodeURIComponent(name)}/status`, { method: "PUT", body: { closed, reason }, auth: "required" }),
+        transfer: (name: string, username: string) =>
+          post<MessageResponse>(`/communities/${encodeURIComponent(name)}/transfer`, { username }, "required"),
+        /** Deletes the community; `confirmName` must be its name. Owner only. */
+        delete: (name: string, confirmName: string) =>
+          request<MessageResponse>(`/communities/${encodeURIComponent(name)}`, { method: "DELETE", body: { confirmName }, auth: "required" }),
+      },
       /** The directory, with your membership (#163): newest or most members first, a page at a time (#207). */
       list: (sort: CommunityDirectorySort = "new", cursor?: string) =>
         request<CommunitiesResponse>("/communities", { query: { sort, cursor } }),
       create: (input: { name: string; description?: string; isNsfw?: boolean }) =>
         post<CreateCommunityResponse>("/communities", input, "required"),
       get: (name: string) => request<CommunityResponse>(`/communities/${encodeURIComponent(name)}`),
-      posts: (name: string, sort: CommunityPostSort = "new", cursor?: string) =>
-        request<Page<FeedPostData>>(`/communities/${encodeURIComponent(name)}/posts`, { query: { sort, cursor } }),
+      /** The community's posts; with `flair` (a flair id, #320), only that flair's. */
+      posts: (name: string, sort: CommunityPostSort = "new", cursor?: string, flair?: string) =>
+        request<Page<FeedPostData>>(`/communities/${encodeURIComponent(name)}/posts`, { query: { sort, cursor, flair } }),
       /** Joins (`true`) or leaves (`false`). Safe to retry. */
       setMembership: (name: string, member: boolean) =>
         request<MembershipResponse>(`/communities/${encodeURIComponent(name)}/membership`, {
@@ -433,6 +720,50 @@ export function createApiClient(options: ApiClientOptions) {
       /** Schedules an event (moderators); times are ISO strings. */
       createEvent: (name: string, input: { title: string; description?: string; startTime: string; endTime: string }) =>
         post<CreateEventResponse>(`/communities/${encodeURIComponent(name)}/events`, input, "required"),
+      /** Community moderation (#270): the queue and the daily actions. Moderators only. */
+      moderation: {
+        /** Reports, posts, comments, bans and mutes, the mod log and your permissions. */
+        panel: (name: string) =>
+          request<ModerationPanelResponse>(`/communities/${encodeURIComponent(name)}/moderation`, { auth: "required" }),
+        /** Dismisses a pending report. */
+        dismissReport: (name: string, id: string) =>
+          post<MessageResponse>(`${modPath(name)}/reports/${encodeURIComponent(id)}`, { decision: "dismiss" }, "required"),
+        /** Resolves a report, removing what it's about, with an action against the reported user. */
+        resolveReport: (name: string, id: string, action: ReportUserActionKey, reason?: string) =>
+          post<MessageResponse>(`${modPath(name)}/reports/${encodeURIComponent(id)}`, { decision: "resolve", action, reason }, "required"),
+        removePost: (name: string, id: string, reason?: string) =>
+          post<MessageResponse>(`${modPath(name)}/posts/${encodeURIComponent(id)}/remove`, { reason }, "required"),
+        removeComment: (name: string, id: string, reason?: string) =>
+          post<MessageResponse>(`${modPath(name)}/comments/${encodeURIComponent(id)}/remove`, { reason }, "required"),
+        /** Pins or unpins. Safe to retry. */
+        setPinned: (name: string, id: string, pinned: boolean) =>
+          request<MessageResponse>(`${modPath(name)}/posts/${encodeURIComponent(id)}/pin`, { method: "PUT", body: { pinned }, auth: "required" }),
+        /** Changes any post's flair (#320; `null` for none), logged as CHANGE_POST_FLAIR. Safe to retry. */
+        setPostFlair: (name: string, id: string, flairId: string | null) =>
+          request<MessageResponse>(`${modPath(name)}/posts/${encodeURIComponent(id)}/flair`, { method: "PUT", body: { flairId }, auth: "required" }),
+        /** Hides or shows one post's link preview (#104). Safe to retry. */
+        setLinkPreviewHidden: (name: string, id: string, hidden: boolean) =>
+          request<MessageResponse>(`${modPath(name)}/posts/${encodeURIComponent(id)}/link-preview`, {
+            method: "PUT",
+            body: { hidden },
+            auth: "required",
+          }),
+        /** Global moderators: removes the preview image from every post with this link (#104). */
+        removeLinkPreviewImage: (name: string, id: string) =>
+          request<MessageResponse>(`${modPath(name)}/posts/${encodeURIComponent(id)}/link-preview/image`, {
+            method: "DELETE",
+            auth: "required",
+          }),
+        /** A removed post's photos: short-lived signed URLs, never cache them. */
+        hiddenPhotos: (name: string, id: string) =>
+          request<HiddenPhotosResponse>(`${modPath(name)}/posts/${encodeURIComponent(id)}/photos`, { auth: "required" }),
+        /** Mutes (for `days`, or until lifted) or bans someone by username. */
+        restrict: (name: string, input: { username: string; type: "MUTE" | "BAN"; reason?: string; days?: number }) =>
+          post<MessageResponse>(`${modPath(name)}/restrictions`, input, "required"),
+        /** Lifts a mute or ban. */
+        lift: (name: string, id: string) =>
+          request<MessageResponse>(`${modPath(name)}/restrictions/${encodeURIComponent(id)}`, { method: "DELETE", auth: "required" }),
+      },
     },
     events: {
       /** Sets whether you're going. Safe to retry. */
@@ -461,6 +792,47 @@ export function createApiClient(options: ApiClientOptions) {
         request<Page<FeedPostData>>(`/users/${encodeURIComponent(username)}/posts`, { query: { cursor } }),
       comments: (username: string, cursor?: string) =>
         request<Page<ProfileComment>>(`/users/${encodeURIComponent(username)}/comments`, { query: { cursor } }),
+    },
+    /** Direct messages (#59, #341): your conversations. */
+    conversations: {
+      /** Newest first, 30 at a time. */
+      list: (cursor?: string) => request<InboxResponse>("/conversations", { query: { cursor }, auth: "required" }),
+      /** 50 messages, oldest first; `cursor` loads older ones. */
+      get: (id: string, cursor?: string) =>
+        request<ConversationResponse>(`/conversations/${encodeURIComponent(id)}`, { query: { cursor }, auth: "required" }),
+      reply: (id: string, body: string) =>
+        post<SendMessageResponse>(`/conversations/${encodeURIComponent(id)}/messages`, { body }, "required"),
+      /** Marks it read, with its notification. */
+      read: (id: string) => request<void>(`/conversations/${encodeURIComponent(id)}/read`, { method: "PUT", auth: "required" }),
+    },
+    /** Direct messages (#59, #341): one message. */
+    messages: {
+      /** Messages someone, starting the conversation if there is none. */
+      send: (to: string, body: string) => post<SendMessageResponse>("/messages", { to, body }, "required"),
+      /** Your own message: both people see "Message deleted". */
+      delete: (id: string) => request<void>(`/messages/${encodeURIComponent(id)}`, { method: "DELETE", auth: "required" }),
+      /** For the Message button on a profile. */
+      canMessage: (userId: string) =>
+        request<MessageEligibility>(`/messages/can-message/${encodeURIComponent(userId)}`, { auth: "required" }),
+    },
+    /**
+     * The live stream (#341) is read with a streaming fetch, outside this
+     * client's timeout: this gives its address and a current access token
+     * (refreshed first when it's about to expire), or null when signed out.
+     */
+    stream: {
+      url: `${base}/api/v1/stream`,
+      accessToken,
+    },
+    /** Search (#268), the web's search page and quick search. */
+    search: {
+      /** One page (1–10) of `type` results for `q`, optionally inside one community. */
+      run: (input: { q: string; type?: SearchType; sort?: SearchSort; page?: number; community?: string }) =>
+        request<SearchResponse>("/search", {
+          query: { q: input.q, type: input.type, sort: input.sort, page: input.page?.toString(), community: input.community },
+        }),
+      /** The best few communities, people and posts while typing. */
+      suggestions: (q: string, community?: string) => request<SearchSuggestionsResponse>("/search/suggestions", { query: { q, community } }),
     },
   };
 }

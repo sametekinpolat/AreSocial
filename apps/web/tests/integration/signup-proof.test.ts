@@ -4,7 +4,7 @@ import { sendVerificationEmail } from "@/lib/mail";
 import { hashEmailToken } from "@/lib/tokens";
 import { registerUser, resendVerificationEmail, verifyEmailToken } from "@/lib/services/account";
 import { newSignupProof, signInAfterVerification } from "@/lib/services/signup-proof";
-import { makeUser } from "./factories";
+import { makeUser, AGREED } from "./factories";
 
 /** Continue into the app after verifying email (#155). */
 
@@ -14,7 +14,7 @@ const ip = () => `10.1.${Math.floor(ipSeq / 250)}.${(ipSeq++ % 250) + 1}`;
 
 async function registerWithProof(email = "ada@example.test", username = "ada") {
   const proof = newSignupProof();
-  const result = await registerUser({ email, username, password: STRONG, confirmPassword: STRONG }, ip(), { signupProof: proof });
+  const result = await registerUser({ email, username, password: STRONG, confirmPassword: STRONG, ...AGREED }, ip(), { signupProof: proof });
   expect(result.ok).toBe(true);
   return { proof, token: vi.mocked(sendVerificationEmail).mock.lastCall![1] };
 }
@@ -88,7 +88,7 @@ describe("signing in from the verification link (#155)", () => {
     await makeUser({ email: "owner@example.test" });
     const signupProof = newSignupProof();
     const result = await registerUser(
-      { email: "owner@example.test", username: "intruder", password: STRONG, confirmPassword: STRONG },
+      { email: "owner@example.test", username: "intruder", password: STRONG, confirmPassword: STRONG, ...AGREED },
       ip(),
       { signupProof }
     );

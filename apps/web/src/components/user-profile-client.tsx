@@ -2,7 +2,7 @@
 
 import { ProfileBadges, type BadgeAdmin } from "@/components/badges/profile-badges";
 import type { BadgeDisplay } from "@aresocial/shared/badges";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useSession } from "next-auth/react";
 import {
@@ -14,6 +14,7 @@ import {
   FileText,
   Flag,
   Info,
+  Lock,
   MessageCircle,
   PenLine,
   Settings,
@@ -33,6 +34,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { ReportSheet } from "@/components/reports/report-sheet";
+import { MessageButton } from "@/components/messages/message-button";
+import type { MessageEligibility } from "@aresocial/shared/api";
 import { Chip } from "@/components/ui/chip";
 import { Cover } from "@/components/ui/cover";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -50,6 +53,13 @@ import { COMPOSE_FALLBACK_HREF } from "@/lib/compose";
 import { formatCount, formatMonthYear } from "@/lib/format";
 import { cn, formatKarma, slugify } from "@/lib/utils";
 import { useShare } from "@/hooks/use-share";
+import { InlineAlert } from "@/components/ui/inline-alert";
+import {
+  hiddenFromOthersMessage,
+  profileHiddenMessage,
+  type ProfileHidden,
+  type ProfileSection,
+} from "@aresocial/shared/validations/profile-privacy";
 
 type ProfileUser = {
   id: string;
@@ -70,6 +80,7 @@ type ProfileComment = {
   postId: string;
   postTitle: string;
   communityName: string;
+  authorImage: string | null;
 };
 
 type UserProfileClientProps = {
@@ -79,7 +90,12 @@ type UserProfileClientProps = {
   viewerHasBlocked: boolean;
   /** Communities (from this profile) the viewer has joined. */
   viewerJoinedIds: string[];
-  stats: { posts: number; comments: number; communities: number };
+  /** Lists the user hid from the viewer (#317): a "made their … private" notice instead. */
+  hidden: ProfileHidden;
+  /** Lists hidden from others that the viewer (owner or global moderator) still sees. */
+  hiddenFromOthers: ProfileHidden;
+  /** `null` when that list is hidden from the viewer. */
+  stats: { posts: number | null; comments: number | null; communities: number | null };
   posts: PostCardData[];
   comments: ProfileComment[];
   communities: CommunityCardData[];
@@ -88,6 +104,8 @@ type UserProfileClientProps = {
   badges: BadgeDisplay[];
   /** Global moderators: assign and revoke. */
   badgeAdmin?: BadgeAdmin | null;
+  /** Signed in and someone else's profile: whether you can message them (#340). */
+  messaging?: MessageEligibility | null;
 };
 
 type Tab = "posts" | "comments" | "communities" | "about";
@@ -141,11 +159,48 @@ function ModeratesPanel({ moderates }: { moderates: UserProfileClientProps["mode
 
 // ─── Tab contents ─────────────────────────────────────────────────────────────
 
-function CommentList({ comments }: { comments: ProfileComment[] }) {
+/** A stat tile's number, or a lock when the user hid that list from the viewer (#317). */
+const statValue = (count: number | null) =>
+  count === null ? <Lock className="size-6" aria-label="Private" /> : formatCount(count);
+
+/**
+ * #317: others see "u/name has made their … private." in place of the list;
+ * the owner and global moderators see the list with a "Hidden from others" note.
+ */
+function HiddenSection({
+  section,
+  username,
+  isOwnProfile,
+  hidden,
+  hiddenFromOthers,
+  children,
+}: {
+  section: ProfileSection;
+  username: string;
+  isOwnProfile: boolean;
+  hidden: ProfileHidden;
+  hiddenFromOthers: ProfileHidden;
+  children: ReactNode;
+}) {
+  if (hidden[section]) return <EmptyState icon={<Lock />} title={profileHiddenMessage(username, section)} />;
+  return (
+    <>
+      {hiddenFromOthers[section] && (
+        <InlineAlert tone="info" className="mb-3">
+          {hiddenFromOthersMessage(isOwnProfile, username)}
+        </InlineAlert>
+      )}
+      {children}
+    </>
+  );
+}
+
+/** The profile owner's comments, each led by their photo (#265). */
+function CommentList({ comments, author }: { comments: ProfileComment[]; author: string }) {
   return (
     <ItemList>
       {comments.map((c) => (
-        <Item key={c.id} leading={<CommunityAvatar name={c.communityName} size="sm" />}>
+        <Item key={c.id} leading={<Avatar name={author} src={c.authorImage} size="sm" />}>
           <ItemMeta className="mt-0">
             <Link href={`/communities/${c.communityName}`} className="font-semibold text-fg-muted hover:text-fg">
               c/{c.communityName}
@@ -178,6 +233,8 @@ export function UserProfileClient({
   isOwnProfile,
   viewerHasBlocked,
   viewerJoinedIds,
+  hidden,
+  hiddenFromOthers,
   stats,
   posts,
   comments,
@@ -185,6 +242,7 @@ export function UserProfileClient({
   moderates,
   badges,
   badgeAdmin = null,
+  messaging = null,
 }: UserProfileClientProps) {
   const { status } = useSession();
   const isLoggedIn = status === "authenticated";
@@ -195,11 +253,12 @@ export function UserProfileClient({
 
   const name = user.displayName && user.displayName !== user.username ? user.displayName : null;
   const who = isOwnProfile ? "You haven't" : `u/${user.username} hasn't`;
+  const hiddenProps = { username: user.username, isOwnProfile, hidden, hiddenFromOthers };
 
   const tabs: SegmentedOption<Tab>[] = [
-    { value: "posts", label: "Posts", icon: FileText, count: stats.posts },
-    { value: "comments", label: "Comments", icon: MessageCircle, count: stats.comments },
-    { value: "communities", label: "Communities", icon: Users, count: stats.communities },
+    { value: "posts", label: "Posts", icon: FileText, count: stats.posts ?? undefined },
+    { value: "comments", label: "Comments", icon: MessageCircle, count: stats.comments ?? undefined },
+    { value: "communities", label: "Communities", icon: Users, count: stats.communities ?? undefined },
   ];
 
   const rail = (
@@ -239,6 +298,9 @@ export function UserProfileClient({
                     </Link>
                   </Button>
                 </>
+              )}
+              {isLoggedIn && !isOwnProfile && messaging && !viewerHasBlocked && (
+                <MessageButton userId={user.id} eligibility={messaging} />
               )}
               {isLoggedIn && !isOwnProfile && (
                 <BlockButton userId={user.id} handle={user.username} blocked={viewerHasBlocked} />
@@ -289,17 +351,17 @@ export function UserProfileClient({
           {/* Stats */}
           {/* Karma has its own panel (with the post/comment split), so it isn't repeated here. */}
           <div className="mt-4 grid grid-cols-3 gap-2">
-            <StatTile icon={<FileText />} label="Posts" value={formatCount(stats.posts)} onClick={() => setTab("posts")} />
+            <StatTile icon={<FileText />} label="Posts" value={statValue(stats.posts)} onClick={() => setTab("posts")} />
             <StatTile
               icon={<MessageCircle />}
               label="Comments"
-              value={formatCount(stats.comments)}
+              value={statValue(stats.comments)}
               onClick={() => setTab("comments")}
             />
             <StatTile
               icon={<Users />}
               label="Communities"
-              value={formatCount(stats.communities)}
+              value={statValue(stats.communities)}
               onClick={() => setTab("communities")}
             />
           </div>
@@ -331,71 +393,78 @@ export function UserProfileClient({
               <BlockedNotice userId={user.id} handle={user.username} />
             )}
 
-            {tab === "posts" &&
-              !viewerHasBlocked &&
-              (posts.length === 0 ? (
-                <EmptyState
-                  icon={<FileText />}
-                  title={`${who} posted yet`}
-                  description={isOwnProfile ? "Share something with one of your communities." : undefined}
-                  action={
-                    isOwnProfile ? (
-                      <Button asChild>
-                        <Link href={COMPOSE_FALLBACK_HREF}>
-                          <PenLine /> Write a post
-                        </Link>
-                      </Button>
-                    ) : undefined
-                  }
-                />
-              ) : (
-                <div className="space-y-3">
-                  {posts.map((post, i) => (
-                    <PostCard
-                      key={post.id}
-                      post={post}
-                      context="feed"
-                      index={i}
-                      onGuestAction={() => setShowAuthPrompt(true)}
-                    />
-                  ))}
-                </div>
-              ))}
+            {tab === "posts" && !viewerHasBlocked && (
+              <HiddenSection section="posts" {...hiddenProps}>
+                {posts.length === 0 ? (
+                  <EmptyState
+                    icon={<FileText />}
+                    title={`${who} posted yet`}
+                    description={isOwnProfile ? "Share something with one of your communities." : undefined}
+                    action={
+                      isOwnProfile ? (
+                        <Button asChild>
+                          <Link href={COMPOSE_FALLBACK_HREF}>
+                            <PenLine /> Write a post
+                          </Link>
+                        </Button>
+                      ) : undefined
+                    }
+                  />
+                ) : (
+                  <div className="space-y-3">
+                    {posts.map((post, i) => (
+                      <PostCard
+                        key={post.id}
+                        post={post}
+                        context="feed"
+                        index={i}
+                        onGuestAction={() => setShowAuthPrompt(true)}
+                      />
+                    ))}
+                  </div>
+                )}
+              </HiddenSection>
+            )}
 
-            {tab === "comments" &&
-              !viewerHasBlocked &&
-              (comments.length === 0 ? (
-                <EmptyState icon={<MessageCircle />} title={`${who} commented yet`} />
-              ) : (
-                <CommentList comments={comments} />
-              ))}
+            {tab === "comments" && !viewerHasBlocked && (
+              <HiddenSection section="comments" {...hiddenProps}>
+                {comments.length === 0 ? (
+                  <EmptyState icon={<MessageCircle />} title={`${who} commented yet`} />
+                ) : (
+                  <CommentList comments={comments} author={user.username} />
+                )}
+              </HiddenSection>
+            )}
 
-            {tab === "communities" &&
-              (communities.length === 0 ? (
-                <EmptyState
-                  icon={<Users />}
-                  title={`${who} joined any communities`}
-                  action={
-                    isOwnProfile ? (
-                      <Button asChild>
-                        <Link href="/communities">Explore communities</Link>
-                      </Button>
-                    ) : undefined
-                  }
-                />
-              ) : (
-                <div className="grid gap-3 sm:grid-cols-2">
-                  {communities.map((c) => (
-                    <CommunityCard
-                      key={c.id}
-                      community={c}
-                      isMember={viewerJoinedIds.includes(c.id)}
-                      isLoggedIn={isLoggedIn}
-                      onGuestAction={() => setShowAuthPrompt(true)}
-                    />
-                  ))}
-                </div>
-              ))}
+            {tab === "communities" && (
+              <HiddenSection section="communities" {...hiddenProps}>
+                {communities.length === 0 ? (
+                  <EmptyState
+                    icon={<Users />}
+                    title={`${who} joined any communities`}
+                    action={
+                      isOwnProfile ? (
+                        <Button asChild>
+                          <Link href="/communities">Explore communities</Link>
+                        </Button>
+                      ) : undefined
+                    }
+                  />
+                ) : (
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    {communities.map((c) => (
+                      <CommunityCard
+                        key={c.id}
+                        community={c}
+                        isMember={viewerJoinedIds.includes(c.id)}
+                        isLoggedIn={isLoggedIn}
+                        onGuestAction={() => setShowAuthPrompt(true)}
+                      />
+                    ))}
+                  </div>
+                )}
+              </HiddenSection>
+            )}
 
             {tab === "about" && <div className="space-y-4 lg:hidden">{rail}</div>}
           </div>

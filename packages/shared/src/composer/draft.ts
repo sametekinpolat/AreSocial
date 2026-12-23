@@ -1,5 +1,6 @@
 import { BODY_LOST_MESSAGE, POST_LIMITS } from "../validations/post";
-import { MEDIA_LIMITS, PHOTO_UPLOADS_ENABLED, VIDEO_UPLOADS_ENABLED } from "../validations/media";
+import { MEDIA_LIMITS } from "../validations/media";
+import { DEFAULT_UPLOAD_SWITCHES, uploadNotice, uploadsAllowed, type UploadKind, type UploadSwitches } from "../upload-switches";
 import { normalizeHref, type RichTextDoc } from "../rich-text/schema";
 import type { LinkPreview, PostMedia } from "../posts";
 
@@ -38,6 +39,8 @@ export type MediaDraft<F = unknown> =
       preview?: LinkPreview | null;
       /** The author removed the preview: the post shows the plain link. */
       noPreview?: boolean;
+      /** A moderator hid the preview (#104): it stays off and can't be switched on. */
+      previewLocked?: boolean;
     }
   | { kind: "photos"; photos: LocalMediaFile<F>[] }
   | { kind: "video"; video: LocalMediaFile<F> };
@@ -57,11 +60,23 @@ export function isDraftEmpty(draft: PostDraft): boolean {
   return !draft.title.trim() && !draft.content && !draft.media;
 }
 
+/** Fallback when the `uploads` override blocks a switch that is on. */
+const NO_UPLOADS = "Uploads aren't available right now.";
+
+/** A picked file whose upload hasn't started, or failed and would need a new one. */
+const needsUpload = (f: LocalMediaFile) => f.file !== null && (!f.upload || f.upload.status === "failed");
+
 /**
- * Why the draft can't be posted yet, or `null` when it can. `uploads`
- * overrides the photo/video feature flags (styleguide previews).
+ * Why the draft can't be posted yet, or `null` when it can. `switches` are
+ * the upload switches from the server (#331): while one isn't on, files that
+ * still need uploading block the post, but uploads already under way may
+ * finish. `uploads` overrides them (styleguide previews).
  */
-export function draftProblem(draft: PostDraft, { uploads }: { uploads?: boolean } = {}): string | null {
+export function draftProblem(
+  draft: PostDraft,
+  { uploads, switches = DEFAULT_UPLOAD_SWITCHES }: { uploads?: boolean; switches?: UploadSwitches } = {}
+): string | null {
+  const blocked = (kind: UploadKind) => !(uploads ?? uploadsAllowed(switches, kind));
   if (draft.title.trim().length < POST_LIMITS.titleMin) {
     return `Give your post a title (at least ${POST_LIMITS.titleMin} characters).`;
   }
@@ -69,9 +84,9 @@ export function draftProblem(draft: PostDraft, { uploads }: { uploads?: boolean 
   if (draft.bodyLength > 0 && !draft.content) return BODY_LOST_MESSAGE;
   const media = draft.media;
   if (media?.kind === "link" && !normalizeHref(media.url)) return "Enter a valid link to embed.";
-  if (media?.kind === "video" && !(uploads ?? VIDEO_UPLOADS_ENABLED)) return "Video posts are coming soon.";
+  if (media?.kind === "video" && blocked("video") && needsUpload(media.video)) return uploadNotice(switches, "video") ?? NO_UPLOADS;
   if (media?.kind === "photos") {
-    if (!(uploads ?? PHOTO_UPLOADS_ENABLED)) return "Photo posts are coming soon.";
+    if (blocked("photos") && media.photos.some(needsUpload)) return uploadNotice(switches, "photos") ?? NO_UPLOADS;
     if (media.photos.length > MEDIA_LIMITS.photosMax) return `A post can have at most ${MEDIA_LIMITS.photosMax} photos.`;
     // Mock items (styleguide) have no file and nothing to upload.
     const real = media.photos.filter((p) => p.file);
@@ -133,7 +148,11 @@ export function editPayload(draft: PostDraft, initial: MediaDraft | null): PostP
 
 /** A posted post's media as an editable draft. Its photos count as uploaded. */
 export function postMediaToDraft<F = unknown>(media: PostMedia | null): MediaDraft<F> | null {
-  if (media?.kind === "link") return { kind: "link", url: media.url, preview: media.preview };
+  if (media?.kind === "link") {
+    return media.previewHiddenByModerator
+      ? { kind: "link", url: media.url, preview: null, noPreview: true, previewLocked: true }
+      : { kind: "link", url: media.url, preview: media.preview };
+  }
   if (media?.kind === "photos") {
     return {
       kind: "photos",

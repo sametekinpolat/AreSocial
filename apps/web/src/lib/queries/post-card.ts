@@ -18,9 +18,9 @@ export const NO_USER = "00000000-0000-0000-0000-000000000000";
 export function postCardInclude(viewerId?: string | null) {
   const viewer = viewerId || NO_USER;
   return {
-    user: { select: { id: true, username: true, name: true, ...authorStateSelect, ...staffBadgeSelect } },
+    user: { select: { id: true, username: true, name: true, image: true, ...authorStateSelect, ...staffBadgeSelect } },
     community: { select: { name: true } },
-    flair: { select: { name: true, colorHex: true } },
+    flair: { select: { id: true, name: true, colorHex: true } },
     // Only processed, public uploads, in gallery order. Hidden media is only
     // ever shown through signed URLs (services/media getRemovedPostMedia).
     media: {
@@ -87,7 +87,12 @@ function isActivePin(p: PostCardRow, now: Date): boolean {
  * the worker has fetched it (#104).
  */
 function toPostMedia(p: PostCardRow): PostMedia | null {
-  if (p.linkUrl) return { kind: "link", url: p.linkUrl, preview: toLinkPreview(p.linkPreview) };
+  if (p.linkUrl) {
+    const preview = toLinkPreview(p.linkPreview);
+    return p.linkPreviewHiddenByMod
+      ? { kind: "link", url: p.linkUrl, preview: null, previewHiddenByModerator: true }
+      : { kind: "link", url: p.linkUrl, preview };
+  }
   const photos = p.media.flatMap((m) => {
     if (m.type !== MediaType.IMAGE) return [];
     const variant = displayVariant("POST_IMAGE", m.variants);
@@ -127,10 +132,11 @@ export function toPostCardData(p: PostCardRow, { full = false, now = new Date() 
     authorId: gone ? "" : p.userId,
     authorHandle: gone ? DELETED_AUTHOR : displayName(p.user, "anonymous"),
     authorUsername: gone ? null : p.user.username,
+    authorImage: gone ? null : p.user.image,
     authorName: gone ? DELETED_AUTHOR : p.user.name || displayName(p.user, "Anonymous"),
     authorBadge: gone ? null : staffBadgeOf(p.user),
     isPinned: isActivePin(p, now),
-    flair: p.flair ? { name: p.flair.name, colorHex: p.flair.colorHex } : null,
+    flair: p.flair ? { id: p.flair.id, name: p.flair.name, colorHex: p.flair.colorHex } : null,
     event: p.event
       ? {
           id: p.event.id,

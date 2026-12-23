@@ -105,6 +105,7 @@ function LinkField({ link, onChange, disabled }: { link: Extract<Draft, { kind: 
   let hint = "The full link is shown on your post, with a preview when the site has one.";
   if (invalid) hint = "Enter a valid http(s) link.";
   else if (lookup.status === "none") hint = "No preview for this link. Your post shows it as a plain link.";
+  else if (link.previewLocked) hint = "A moderator hid this link's preview. Your post shows the plain link.";
   else if (lookup.status === "ready" && link.noPreview) hint = "Preview removed. Your post shows the plain link.";
 
   return (
@@ -121,7 +122,7 @@ function LinkField({ link, onChange, disabled }: { link: Extract<Draft, { kind: 
         keyboardType="url"
         invalid={invalid}
         // A new link starts with no preview and the preview switched on.
-        onChangeText={(url) => onChange({ kind: "link", url })}
+        onChangeText={(url) => onChange({ kind: "link", url, ...lockedPreview(link) })}
         onBlur={() => setTouched(true)}
       />
       <View accessibilityLiveRegion="polite">
@@ -131,7 +132,7 @@ function LinkField({ link, onChange, disabled }: { link: Extract<Draft, { kind: 
             <Text className="font-body text-xs text-fg-muted">Getting a preview…</Text>
           </View>
         )}
-        {lookup.status === "ready" && normalized && (
+        {lookup.status === "ready" && normalized && !link.previewLocked && (
           <View className="gap-1.5">
             {!link.noPreview && <LinkEmbed url={normalized} preview={lookup.preview} />}
             <Button
@@ -353,4 +354,9 @@ function CaptionSheet({ photo, onClose, onSave }: { photo: Photo | null; onClose
       </Button>
     </Sheet>
   );
+}
+
+/** A preview a moderator hid stays off when the author edits the link (#104). */
+function lockedPreview(link: { previewLocked?: boolean }) {
+  return link.previewLocked ? { noPreview: true, previewLocked: true } : {};
 }

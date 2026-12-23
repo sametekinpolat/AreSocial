@@ -1,5 +1,6 @@
 import { Stack } from "expo-router";
 import { AppShell } from "@/components/layout/app-shell";
+import { usePushSetup } from "@/hooks/use-push";
 import { useTheme } from "@/theme/theme-provider";
 
 /**
@@ -9,6 +10,8 @@ import { useTheme } from "@/theme/theme-provider";
  */
 export default function AppLayout() {
   const { colors } = useTheme();
+  // Push notifications (#273): token, taps and the icon badge.
+  usePushSetup();
   return (
     <AppShell>
       <Stack

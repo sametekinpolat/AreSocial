@@ -5,14 +5,21 @@ import type { Session } from "next-auth";
 import { auth, unstable_update as updateSession } from "@/auth";
 import {
   cancelEmailChange,
+  cancelMembershipChange,
   changePassword,
   requestEmailChange,
+  requestMembershipChange,
   updatePreferences,
   updateProfile,
+  // Not a React hook, whatever its name says.
+  useUniversityAsContact as setUniversityAsContact,
 } from "@/lib/services/settings";
 import { requestDataExport } from "@/lib/services/data-export";
-import { revokeAllMobileSessions, revokeMobileSession } from "@/lib/services/mobile-auth";
+import { limitAction } from "@/lib/action-limits";
+import { endOtherSessions, endSession, type CurrentSession } from "@/lib/services/sessions";
 import { toActionState, type ActionState } from "@/lib/services/result";
+import { setProfilePrivacy } from "@/lib/services/profile-privacy";
+import type { ProfilePrivacyInput } from "@aresocial/shared/validations/profile-privacy";
 
 const SIGNED_OUT: ActionState = { error: "Please log in to change your settings." };
 
@@ -21,12 +28,29 @@ async function viewerId() {
   return session?.user?.id ?? null;
 }
 
+/** The signed-in user and this browser's session (#266). */
+async function viewer(): Promise<{ userId: string; current: CurrentSession } | null> {
+  const session = await auth();
+  if (!session?.user?.id) return null;
+  const sid = session.user.sessionId;
+  return { userId: session.user.id, current: sid ? { kind: "web", id: sid } : null };
+}
+
 export async function updateProfileAction(formData: FormData): Promise<ActionState> {
   const userId = await viewerId();
   if (!userId) return SIGNED_OUT;
 
   const result = await updateProfile(userId, { name: formData.get("name") });
   if (result.ok) revalidatePath("/", "layout");
+  return toActionState(result);
+}
+
+/** Settings → Privacy → Profile visibility (#317): the switches that change. */
+export async function setProfilePrivacyAction(input: ProfilePrivacyInput): Promise<ActionState> {
+  const userId = await viewerId();
+  if (!userId) return SIGNED_OUT;
+  const result = await setProfilePrivacy(userId, input);
+  if (result.ok) revalidatePath("/settings/privacy");
   return toActionState(result);
 }
 
@@ -54,15 +78,49 @@ export async function cancelEmailChangeAction(): Promise<ActionState> {
   return toActionState(result);
 }
 
-export async function changePasswordAction(formData: FormData): Promise<ActionState> {
+/** A new university (membership) address, proven by a link (#274). */
+export async function requestMembershipChangeAction(formData: FormData): Promise<ActionState> {
   const userId = await viewerId();
   if (!userId) return SIGNED_OUT;
 
-  const result = await changePassword(userId, {
-    currentPassword: formData.get("currentPassword"),
-    password: formData.get("password"),
-    confirm: formData.get("confirm"),
-  });
+  const result = await requestMembershipChange(userId, { email: formData.get("email") });
+  if (result.ok) revalidatePath("/settings/account");
+  return toActionState(result);
+}
+
+export async function cancelMembershipChangeAction(): Promise<ActionState> {
+  const userId = await viewerId();
+  if (!userId) return SIGNED_OUT;
+
+  const result = await cancelMembershipChange(userId);
+  if (result.ok) revalidatePath("/settings/account");
+  return toActionState(result);
+}
+
+/** Sends emails to the university address again instead of a personal one (#274). */
+export async function chooseUniversityContactAction(): Promise<ActionState> {
+  const userId = await viewerId();
+  if (!userId) return SIGNED_OUT;
+
+  const result = await setUniversityAsContact(userId);
+  if (result.ok) revalidatePath("/", "layout");
+  return toActionState(result);
+}
+
+export async function changePasswordAction(formData: FormData): Promise<ActionState> {
+  const session = await auth();
+  const userId = session?.user?.id;
+  if (!userId) return SIGNED_OUT;
+
+  const result = await changePassword(
+    userId,
+    {
+      currentPassword: formData.get("currentPassword"),
+      password: formData.get("password"),
+      confirm: formData.get("confirm"),
+    },
+    { webSessionId: session.user.sessionId ?? null }
+  );
   if (result.ok) {
     // The change signed every session out. Move this one's token to the new
     // version; the cookie is set in this action's response. The payload is
@@ -85,22 +143,26 @@ export async function requestDataExportAction(): Promise<ActionState> {
   return toActionState(result);
 }
 
-/** Settings → Devices (#160): signs one mobile device out. */
-export async function revokeMobileSessionAction(sessionId: string): Promise<ActionState> {
-  const userId = await viewerId();
-  if (!userId) return SIGNED_OUT;
+/** Settings → Devices (#266): signs one browser or phone out. */
+export async function endSessionAction(kind: string, sessionId: string): Promise<ActionState> {
+  const me = await viewer();
+  if (!me) return SIGNED_OUT;
+  const limited = await limitAction("session", me.userId);
+  if (limited) return toActionState(limited);
 
-  const result = await revokeMobileSession(userId, sessionId);
+  const result = await endSession(me.userId, kind, sessionId);
   revalidatePath("/settings/account");
   return toActionState(result);
 }
 
-/** Settings → Devices (#160): signs every mobile device out. This browser stays signed in. */
-export async function revokeAllMobileSessionsAction(): Promise<ActionState> {
-  const userId = await viewerId();
-  if (!userId) return SIGNED_OUT;
+/** Settings → Devices (#266): signs every other browser and phone out. This browser stays signed in. */
+export async function endOtherSessionsAction(): Promise<ActionState> {
+  const me = await viewer();
+  if (!me) return SIGNED_OUT;
+  const limited = await limitAction("session", me.userId);
+  if (limited) return toActionState(limited);
 
-  const result = await revokeAllMobileSessions(userId);
+  const result = await endOtherSessions(me.userId, me.current);
   revalidatePath("/settings/account");
   return toActionState(result);
 }

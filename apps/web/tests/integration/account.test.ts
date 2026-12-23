@@ -5,7 +5,6 @@ import { sendSignUpAttemptEmail, sendVerificationEmail } from "@/lib/mail";
 import { hashEmailToken } from "@/lib/tokens";
 import {
   chooseUsername,
-  completeOnboarding,
   findLoginAccount,
   deleteStaleUnverifiedAccounts,
   registerUser,
@@ -14,7 +13,9 @@ import {
   verifyEmailToken,
 } from "@/lib/services/account";
 import { AUTH_LIMITS } from "@aresocial/shared/validations/auth";
-import { expectOk, makeUser } from "./factories";
+import { POLICY_VERSIONS } from "@/content/legal";
+import { SIGN_UP_AGREEMENTS } from "@aresocial/shared/legal";
+import { expectOk, makeUser, AGREED } from "./factories";
 
 const STRONG = "correct-Horse-battery-staple-91";
 
@@ -26,7 +27,7 @@ const ip = () => `10.0.${Math.floor(ipSeq / 250)}.${(ipSeq++ % 250) + 1}`;
 const errorOf = (result: { ok: true } | { ok: false; error: string }) => (result.ok ? undefined : result.error);
 
 const register = (overrides: Record<string, unknown> = {}) =>
-  registerUser({ email: "ada@example.test", username: "ada", password: STRONG, confirmPassword: STRONG, ...overrides }, ip());
+  registerUser({ email: "ada@example.test", username: "ada", password: STRONG, confirmPassword: STRONG, ...AGREED, ...overrides }, ip());
 
 describe("registerUser", () => {
   it("creates an unverified account with a bcrypt hash and emails a verification link", async () => {
@@ -38,6 +39,48 @@ describe("registerUser", () => {
 
     expect(sendVerificationEmail).toHaveBeenCalledWith("ada@example.test", expect.any(String));
     expect(await prisma.verificationToken.count({ where: { identifier: "ada@example.test" } })).toBe(1);
+  });
+
+  it("refuses a sign-up without both policy agreements (#308)", async () => {
+    expect(errorOf(await register({ acceptTerms: false }))).toBe(
+      `Validation failed: ${SIGN_UP_AGREEMENTS.acceptTerms.missing}`
+    );
+    expect(errorOf(await register({ acknowledgePrivacy: undefined }))).toBe(
+      `Validation failed: ${SIGN_UP_AGREEMENTS.acknowledgePrivacy.missing}`
+    );
+    expect(await prisma.user.count()).toBe(0);
+    expect(await prisma.policyAcceptance.count()).toBe(0);
+  });
+
+  it("records the current policy versions and the update-emails choice at sign-up (#308)", async () => {
+    expectOk(await register({ platformUpdateEmails: true }));
+    // A form posts ticked boxes as "on"; unticked ones are left out.
+    expectOk(await register({ email: "bo@example.test", username: "bo", acceptTerms: "on", acknowledgePrivacy: "on" }));
+
+    const ada = await prisma.user.findUniqueOrThrow({ where: { username: "ada" } });
+    const acceptances = await prisma.policyAcceptance.findMany({ where: { userId: ada.id }, orderBy: { policy: "asc" } });
+    expect(acceptances).toMatchObject([
+      { policy: "TERMS", version: POLICY_VERSIONS.terms },
+      { policy: "PRIVACY", version: POLICY_VERSIONS.privacy },
+    ]);
+    expect(await prisma.userPreference.findUnique({ where: { userId: ada.id } })).toMatchObject({ platformUpdateEmails: true });
+    expect(await prisma.preferenceChange.findMany({ where: { userId: ada.id } })).toMatchObject([
+      { key: "platformUpdateEmails", value: true },
+    ]);
+
+    const bo = await prisma.user.findUniqueOrThrow({ where: { username: "bo" } });
+    expect(await prisma.policyAcceptance.count({ where: { userId: bo.id } })).toBe(2);
+    expect(await prisma.userPreference.findUnique({ where: { userId: bo.id } })).toMatchObject({ platformUpdateEmails: false });
+  });
+
+  it("replaces an unverified sign-up's choices along with it (#308)", async () => {
+    expectOk(await register({ platformUpdateEmails: true }));
+    expectOk(await register({ username: "ada_two" }));
+
+    const user = await prisma.user.findUniqueOrThrow({ where: { email: "ada@example.test" } });
+    expect(user.username).toBe("ada_two");
+    expect(await prisma.policyAcceptance.count()).toBe(2);
+    expect(await prisma.preferenceChange.findMany()).toMatchObject([{ userId: user.id, value: false }]);
   });
 
   it("refuses taken usernames", async () => {
@@ -192,38 +235,6 @@ describe("findLoginAccount", () => {
     expect(await findLoginAccount("ADA")).toMatchObject({ email: user.email });
     expect(await findLoginAccount("ada@example.test")).toMatchObject({ email: user.email });
     expect(await findLoginAccount("nobody")).toBeNull();
-  });
-});
-
-describe("completeOnboarding", () => {
-  it("sets email and username, and asks to verify again", async () => {
-    const user = await makeUser({ username: null });
-
-    expect(await completeOnboarding(user.id, { email: "new@example.test", username: "newname" }, ip())).toMatchObject({
-      ok: true,
-      data: { email: "new@example.test", emailSent: true },
-    });
-    expect(await prisma.user.findUniqueOrThrow({ where: { id: user.id } })).toMatchObject({
-      email: "new@example.test",
-      username: "newname",
-      emailVerified: null,
-    });
-    expect(sendVerificationEmail).toHaveBeenCalledWith("new@example.test", expect.any(String));
-  });
-
-  it("refuses details another account already uses", async () => {
-    await makeUser({ username: "taken", email: "taken@example.test" });
-    const user = await makeUser({ username: null });
-
-    expect(await completeOnboarding(user.id, { email: "taken@example.test", username: "free" }, ip())).toMatchObject({ ok: false, error: "Email already in use" });
-    expect(await completeOnboarding(user.id, { email: "free@example.test", username: "taken" }, ip())).toMatchObject({ ok: false, error: "Username already taken" });
-    expect(await completeOnboarding(user.id, { email: "free@example.test", username: "TAKEN" }, ip())).toMatchObject({ ok: false, error: "Username already taken" });
-  });
-
-  it("can't rename an account that already has a username (#140)", async () => {
-    const user = await makeUser({ username: "ada" });
-    expect(await completeOnboarding(user.id, { email: "new@example.test", username: "newname" }, ip())).toMatchObject({ ok: false, error: "Your account already has a username." });
-    expect(await prisma.user.findUniqueOrThrow({ where: { id: user.id } })).toMatchObject({ username: "ada" });
   });
 });
 

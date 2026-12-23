@@ -1,3 +1,4 @@
+import { recordOrigin } from "@/lib/services/content-origin";
 import { prisma } from "@/lib/prisma";
 import { displayName } from "@/lib/format";
 import { Prisma, PostStatus } from "@/generated/prisma/client";
@@ -16,6 +17,7 @@ import type { RichTextDoc } from "@aresocial/shared/rich-text/schema";
 import { MediaAttachError, attachPostImages, checkPostImages, removePostImages, replacePostImages } from "@/lib/media/post-images";
 import { requestMediaRelocation, restrictMedia } from "@/lib/media/access";
 import { ensureLinkPreview } from "@/lib/media/link-preview-store";
+import { checkPostFlair } from "@/lib/services/flairs";
 
 // ─── Reads ────────────────────────────────────────────────────────────────────
 
@@ -122,14 +124,19 @@ export function getUserPostsPage(userId: string, viewerId: string | null, cursor
   return feedPage(`user:${userId}`, { userId, ...visiblePostWhere }, "new", cursor, viewerId);
 }
 
-/** A community's posts in `sort` order, one batch at a time. */
+/**
+ * A community's posts in `sort` order, one batch at a time. With `flairId`
+ * (#320) only posts with that flair, pins included.
+ */
 export function getCommunityPostsPage(
   communityId: string,
   sort: CommunityPostSort,
   viewerId: string | null,
-  cursor?: string | null
+  cursor?: string | null,
+  flairId?: string | null
 ) {
-  return feedPage(`community:${communityId}:${sort}`, { communityId, ...visiblePostWhere }, sort, cursor, viewerId, {
+  const scope = `community:${communityId}:${sort}${flairId ? `:${flairId}` : ""}`;
+  return feedPage(scope, { communityId, ...(flairId ? { flairId } : {}), ...visiblePostWhere }, sort, cursor, viewerId, {
     pinnedFirst: true,
   });
 }
@@ -138,9 +145,10 @@ export function getCommunityPostsPage(
 export async function getCommunityPosts(
   communityId: string,
   sort: CommunityPostSort,
-  viewerId: string | null
+  viewerId: string | null,
+  flairId?: string | null
 ): Promise<FeedPostData[]> {
-  const page = await getCommunityPostsPage(communityId, sort, viewerId);
+  const page = await getCommunityPostsPage(communityId, sort, viewerId, null, flairId);
   return page.ok ? page.data.items : [];
 }
 
@@ -216,6 +224,8 @@ export type CreatePostInput = {
   bodyLength?: unknown;
   media?: unknown;
   communityId: unknown;
+  /** One of the community's active flairs (#320), or null / left out for none. */
+  flairId?: unknown;
 };
 
 /** Prisma needs DbNull, not null, to clear a JSON column. */
@@ -229,7 +239,7 @@ export async function createPost(
 ): Promise<ServiceResult<{ postId: string }>> {
   const validated = CreatePostSchema.safeParse(input);
   if (!validated.success) return invalid(validated.error, "Post could not be created.");
-  const { title, content, body, media, communityId } = validated.data;
+  const { title, content, body, media, communityId, flairId } = validated.data;
 
   // Video processing is a follow-up of #31.
   if (media?.kind === "video") return fail("INVALID", "Video posts are coming soon.");
@@ -248,6 +258,8 @@ export async function createPost(
     if (!membership) return fail("FORBIDDEN", "You are not a member of that community.");
     if (isClosed(membership.community.status)) return closedFail();
     if (await isBannedFrom(userId, communityId)) return fail("FORBIDDEN", "You are banned from this community.");
+    const flairProblem = await checkPostFlair(communityId, flairId);
+    if (flairProblem) return flairProblem;
 
     // Link preview (#104): shared per URL and fetched by the worker. Posting
     // never waits for it or fails because of it.
@@ -267,6 +279,7 @@ export async function createPost(
             linkPreviewId,
             status: PostStatus.PUBLISHED,
             communityId,
+            flairId,
             userId,
             upvotes: 1, // author self-vote
           },
@@ -274,6 +287,7 @@ export async function createPost(
         });
 
         await tx.postVote.create({ data: { userId, postId: created.id, voteValue: 1 } });
+        await recordOrigin(tx, "POST_CREATE", created.id, userId);
         if (media?.kind === "photos") {
           await attachPostImages(tx, userId, created.id, media.uploadIds, media.captions);
         }
@@ -323,7 +337,7 @@ async function linkPreviewIdFor(media: PostMediaInput | null | undefined): Promi
 export async function updatePost(
   userId: string,
   postId: string,
-  input: { title: unknown; content?: unknown; body?: unknown; bodyLength?: unknown; media?: unknown }
+  input: { title: unknown; content?: unknown; body?: unknown; bodyLength?: unknown; media?: unknown; flairId?: unknown }
 ): Promise<ServiceResult> {
   // Same order as before: a missing id wins over invalid fields.
   if (!postId) return fail("NOT_FOUND", "Post could not be found.");
@@ -333,11 +347,18 @@ export async function updatePost(
   const denied = await findOwnPost(userId, postId, "edit");
   if (denied) return denied;
 
-  const { title, content, body, media } = validated.data;
+  const { title, content, body, media, flairId } = validated.data;
+  if (flairId !== undefined) {
+    const post = await prisma.post.findUniqueOrThrow({ where: { id: postId }, select: { communityId: true, flairId: true } });
+    const flairProblem = await checkPostFlair(post.communityId, flairId, post.flairId);
+    if (flairProblem) return flairProblem;
+  }
   const changesMedia = media !== undefined;
   if (changesMedia) {
-    const post = await prisma.post.findUniqueOrThrow({ where: { id: postId }, select: { status: true } });
+    const post = await prisma.post.findUniqueOrThrow({ where: { id: postId }, select: { status: true, linkPreviewHiddenByMod: true } });
     if (post.status !== PostStatus.PUBLISHED) return fail("FORBIDDEN", "This post was removed, so its media can't be changed.");
+    // A preview a moderator hid stays off (#104).
+    if (post.linkPreviewHiddenByMod && media?.kind === "link") media.preview = false;
   }
   if (media?.kind === "video") return fail("INVALID", "Video posts are coming soon.");
   if (media?.kind === "photos") {
@@ -362,12 +383,14 @@ export async function updatePost(
         await tx.postEditHistory.create({
           data: { postId, previousTitle: before.title, previousBody: before.body, previousLinkUrl: before.linkUrl },
         });
+        await recordOrigin(tx, "POST_EDIT", postId, userId);
         await tx.post.update({
           where: { id: postId },
           data: {
             title,
             body: body || null,
             content: jsonContent(content),
+            ...(flairId !== undefined ? { flairId } : {}),
             ...(changesMedia ? { linkUrl: media?.kind === "link" ? media.url : null, linkPreviewId } : {}),
           },
         });
@@ -425,7 +448,7 @@ export async function setPostVote(
 
       if (change) {
         if (change.kind === "create") await tx.postVote.create({ data: { userId, postId, voteValue: value } });
-        else if (change.kind === "update") await tx.postVote.update({ where: key, data: { voteValue: value } });
+        else if (change.kind === "update") await tx.postVote.update({ where: key, data: { voteValue: value, votedAt: new Date() } });
         else await tx.postVote.delete({ where: key });
         // Self-votes never affect karma (AC #58).
         if (post.userId !== userId) {

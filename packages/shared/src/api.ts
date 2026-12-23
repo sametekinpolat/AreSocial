@@ -1,6 +1,12 @@
+import type { TwoFactorMethodName } from "./validations/two-factor";
 import type { ServiceErrorCode } from "./result";
 import type { BadgeDisplay } from "./badges";
-import type { LinkPreview } from "./posts";
+import type { FeedPostData, LinkPreview } from "./posts";
+import type { SearchOperator } from "./search-syntax";
+import type { PushNotificationType } from "./validations/settings";
+import type { WhoCanMessage } from "./validations/messages";
+import type { FlairOption, ManagedFlair } from "./validations/flair";
+import type { ProfileHidden, ProfilePrivacy } from "./validations/profile-privacy";
 
 /**
  * Shapes of the HTTP API that the mobile app calls (`/api/v1`). Errors always
@@ -40,8 +46,33 @@ export type MobileTokens = {
 
 export type MobileUser = { id: string; username: string | null; name: string | null };
 
-/** `status` leaves room for a second step such as two-factor authentication (#37). */
-export type MobileLoginResponse = { status: "signed_in"; user: MobileUser; onboarding: Onboarding } & MobileTokens;
+/**
+ * `POST /api/v1/auth/login`. With two-factor authentication on (#348) a
+ * correct password answers `two_factor_required`: send a code with the
+ * challenge to `/auth/login/two-factor`. No tokens exist until then.
+ */
+export type MobileLoginResponse = MobileSignedIn | TwoFactorRequired;
+
+/**
+ * Signed in. `trustedDeviceToken` comes only after "Remember this device"
+ * (#348): keep it in secure storage, send it with the next password sign-in,
+ * and drop it when the server stops accepting it.
+ */
+export type MobileSignedIn = {
+  status: "signed_in";
+  user: MobileUser;
+  onboarding: Onboarding;
+  trustedDeviceToken?: string;
+} & MobileTokens;
+
+/** The password was right; a code is needed (#348). */
+export type TwoFactorRequired = {
+  status: "two_factor_required";
+  challenge: string;
+  challengeExpiresAt: string;
+  /** The methods the account has. Recovery codes always work too. */
+  methods: TwoFactorMethodName[];
+};
 
 export type MobileRefreshResponse = MobileTokens & { onboarding: Onboarding };
 
@@ -70,6 +101,8 @@ export type MeResponse = {
   onboarding: Onboarding;
   /** Set while the account waits for deletion (#144): show only the cancel screen. */
   deletion: AccountDeletionStatus | null;
+  /** Saved to the account (#269), so the app opens in the theme picked on the web. */
+  preferences: { theme: "light" | "dark" | "system" };
 };
 
 /** A pending account deletion (#144). */
@@ -122,6 +155,10 @@ export type CommunityResponse = {
     createdAt: string;
     /** Closed (#196): readable, but no new posts, comments, votes, members, events or RSVPs. */
     isClosed: boolean;
+    /** Active flairs in display order (#320): the feed filter and the composer's choices. */
+    flairs: FlairOption[];
+    /** New posts must carry one of `flairs`. */
+    flairRequired: boolean;
   };
   moderators: CommunityModerator[];
   /** The next upcoming events, soonest first. */
@@ -131,7 +168,11 @@ export type CommunityResponse = {
     isMember: boolean;
     canManageSettings: boolean;
     canManagePosts: boolean;
+    /** Mute and ban (#270). */
+    canRestrictUsers: boolean;
     hasModerationAccess: boolean;
+    /** Global moderators can also remove a link preview's image everywhere (#104). */
+    isGlobalModerator: boolean;
   };
 };
 
@@ -151,12 +192,93 @@ export type SaveResponse = { saved: boolean };
  * verification link went to `email`. No tokens: verify, then sign in. When
  * `emailSent` is false the account exists but the email failed; offer a resend.
  */
-export type VerificationSentResponse = { email: string; emailSent: boolean };
+export type VerificationSentResponse = {
+  email: string;
+  emailSent: boolean;
+  /**
+   * `POST /api/v1/auth/register` only (#306): the app's "same device" proof,
+   * like the web's sign-up cookie. Keep it in secure storage; it is sent with
+   * the verification link opened in the app (sign in at once) and to
+   * `/auth/verification-status`. Given on every successful answer, so it
+   * reveals nothing.
+   */
+  signupProof?: string;
+};
+
+/**
+ * Whether a waiting "check your email" page can move on (#306): web
+ * `GET /verify/status`, app `POST /api/v1/auth/verification-status`.
+ * `pending` also answers a missing, wrong or expired proof, so it reveals
+ * nothing. `signed-in` (web only): this browser already has a session,
+ * because the link was opened in another tab.
+ */
+export type VerificationStatusResponse =
+  | { status: "pending" }
+  | { status: "verified"; email: string }
+  | { status: "signed-in" };
+
+/**
+ * `POST /api/v1/auth/verify-email` (#272, #306). With the sign-up proof of
+ * the device that registered, the link signs in too (`signed_in`, tokens
+ * included); otherwise it only verifies. `message` is in both, for app
+ * builds that only read it.
+ */
+export type VerifyEmailResponse = ({ status: "verified" } | MobileLoginResponse) & MessageResponse;
 
 /** `GET /api/v1/auth/username-available?username=` */
 export type UsernameAvailability =
   | { status: "available" | "taken"; username: string }
   | { status: "invalid"; message: string };
+
+/**
+ * `PUT /api/v1/me/password` (#269): every other session ended. Store the new
+ * access token; the refresh token stays the same.
+ */
+export type PasswordChangedResponse = { message: string } & Pick<MobileTokens, "accessToken" | "accessTokenExpiresAt">;
+
+/* ── Two-factor authentication (#348) ──────────────────────────────────── */
+
+/** `GET /api/v1/me/two-factor`. */
+export type TwoFactorStatus = {
+  enabled: boolean;
+  methods: { method: TwoFactorMethodName; addedAt: string }[];
+  /** Unused recovery codes left; 0 while 2FA is off. */
+  recoveryCodesLeft: number;
+  /** A global moderator without an authenticator app: show the set-up prompt instead of the moderation tools. */
+  required: boolean;
+  /** A community moderator or verified staff member without 2FA: show "Protect your account". */
+  suggested: boolean;
+  /** A moderator's reset waiting to take effect (#348), with when. */
+  pendingResetAt: string | null;
+};
+
+/** `POST /api/v1/me/two-factor/methods/totp`: show the QR code (`uri`) and the secret to type in. */
+export type TotpSetupResponse = { secret: string; uri: string };
+
+/**
+ * Confirming a method, and the other changes that end other sessions.
+ * `recoveryCodes` comes once, when 2FA is turned on or a new set is made:
+ * show them and never again. The access token keeps this phone signed in.
+ */
+export type TwoFactorChangedResponse = {
+  message: string;
+  recoveryCodes?: string[];
+} & Partial<Pick<MobileTokens, "accessToken" | "accessTokenExpiresAt">>;
+
+/** A remembered device in Settings → Devices (#348). */
+export type TrustedDeviceItem = {
+  id: string;
+  kind: "web" | "mobile";
+  /** "Chrome on Windows" or the phone's name. */
+  label: string;
+  createdAt: string;
+  lastUsedAt: string;
+  expiresAt: string;
+  /** The device asking. */
+  current: boolean;
+};
+
+export type TrustedDevicesResponse = { items: TrustedDeviceItem[] };
 
 /** `POST /api/v1/me/password` and `/me/username`: what onboarding still needs. */
 export type OnboardingResponse = { onboarding: Onboarding };
@@ -245,6 +367,8 @@ export type ProfileComment = {
   postId: string;
   postTitle: string;
   communityName: string;
+  /** The author's profile photo (#265); `null` without one, or when the author is hidden. */
+  authorImage: string | null;
 };
 
 /** A comment in your Saved list (#108): a profile comment plus who wrote it. */
@@ -284,7 +408,18 @@ export type UserProfileResponse = {
   isOwnProfile: boolean;
   /** You blocked them: their posts and comments aren't sent. */
   viewerHasBlocked: boolean;
-  stats: { posts: number; comments: number; communities: number };
+  /**
+   * Lists they hid from you (#317): show "u/name has made their … private."
+   * in place of the tab. Hidden lists are empty and their counts `null`; the
+   * posts and comments endpoints answer `403 HIDDEN_BY_USER`.
+   */
+  hidden: ProfileHidden;
+  /**
+   * Lists they hid from others that you can still see (#317), because it's
+   * you or you're a global moderator: show "Hidden from others" above them.
+   */
+  hiddenFromOthers: ProfileHidden;
+  stats: { posts: number | null; comments: number | null; communities: number | null };
   communities: ProfileCommunity[];
   moderates: { name: string; role: "owner" | "moderator" }[];
   /** Staff title, global moderator and team badges, in display order (#138). */
@@ -295,7 +430,7 @@ export type UserProfileResponse = {
 export type UpdateProfileResponse = { user: { id: string; username: string | null; name: string | null } };
 
 /** What a report is about (#163). */
-export type ReportTargetKind = "post" | "comment" | "user";
+export type ReportTargetKind = "post" | "comment" | "user" | "message";
 export type ReportTargetRef = { kind: ReportTargetKind; id: string };
 
 /**
@@ -336,7 +471,8 @@ export type AppNotification = {
     | "COMMUNITY_EVENT"
     | "REPORTS"
     | "URGENT_REPORT"
-    | "BADGE_REVOKED";
+    | "BADGE_REVOKED"
+    | "MALWARE_BLOCKED";
   isRead: boolean;
   createdAt: string;
   actorHandle: string | null;
@@ -357,9 +493,14 @@ export type AppNotification = {
   reportCategory: string | null;
   /** REPORTS / URGENT_REPORT: the global moderators' site-wide queue rather than `communityName`'s. */
   siteWide: boolean;
-  /** BADGE_REVOKED (#138): the badge's name (null once it's deleted) and the moderator's reason. */
+  /**
+   * BADGE_REVOKED (#138): the badge's name (null once it's deleted) and the moderator's reason.
+   * MALWARE_BLOCKED (#102, global moderators): `note` is the antivirus signature, the actor the uploader.
+   */
   badgeName: string | null;
   note: string | null;
+  /** DIRECT_MESSAGE (#59): the conversation to open. */
+  conversationId: string | null;
 };
 
 /** `GET /api/v1/me/notifications`: your latest 50, newest first, and how many are unread. */
@@ -370,3 +511,394 @@ export type UnreadCountResponse = { unread: number };
 
 /** `PUT /api/v1/invites/{id}`: the invite's status after answering. */
 export type InviteResponse = { status: "ACCEPTED" | "REJECTED"; message: string };
+
+/* ── Community settings (#271) ────────────────────────────────────────── */
+
+export type ModeratorPermissionSet = { canManagePosts: boolean; canRestrictUsers: boolean; canManageSettings: boolean };
+
+/** One member of the moderator team. The owner always has every permission. */
+export type TeamModerator = ModeratorPermissionSet & { userId: string; username: string | null; image: string | null; isOwner: boolean };
+
+/**
+ * `GET /api/v1/communities/{name}/settings`: the web's Rules and Team &
+ * community tabs. Moderators only. `moderators` comes empty unless the
+ * viewer can manage the team (owner or global moderator).
+ */
+export type CommunitySettingsResponse = {
+  community: { id: string; name: string; ownerId: string; isClosed: boolean };
+  permissions: {
+    isGlobalModerator: boolean;
+    isCommunityOwner: boolean;
+    canManageSettings: boolean;
+    canGovernCommunity: boolean;
+  };
+  rules: CommunityRule[];
+  /** Every flair, retired ones too, in display order (#320). */
+  flairs: ManagedFlair[];
+  flairRequired: boolean;
+  moderators: TeamModerator[];
+};
+
+/** `GET /api/v1/communities/{name}/flairs` (#320): what the composer offers once a community is picked. */
+export type CommunityFlairsResponse = { flairs: FlairOption[]; required: boolean };
+
+/* ── Search (#268) ────────────────────────────────────────────────────── */
+
+/** Text with the matched words marked, as the web shows it in bold. */
+export type HighlightSegment = { text: string; match: boolean };
+
+export type PostSearchHit = FeedPostData & { highlight: { title: HighlightSegment[]; snippet: HighlightSegment[] | null } };
+
+export type CommentSearchHit = {
+  id: string;
+  /** The comment's text with matched words marked: a snippet for long comments. */
+  snippet: HighlightSegment[];
+  score: number;
+  createdAt: string;
+  author: { username: string | null; image: string | null; badge: BadgeDisplay | null };
+  post: { id: string; title: string; communityName: string };
+  /** The comment inside its thread, as a web path. */
+  href: string;
+};
+
+export type CommunitySearchHit = {
+  id: string;
+  name: string;
+  description: string | null;
+  isNsfw: boolean;
+  memberCount: number;
+  postCount: number;
+  createdAt: string;
+  joined: boolean;
+  owned: boolean;
+};
+
+export type UserSearchHit = {
+  id: string;
+  username: string;
+  name: string | null;
+  image: string | null;
+  karma: number;
+  createdAt: string;
+  badge: BadgeDisplay | null;
+};
+
+type SearchPage<T> = { items: T[]; total: number; page: number; pageCount: number };
+
+/**
+ * `GET /api/v1/search`: one page of the web's search results, with counts
+ * for every type so the tabs can show them. `operators` are the `in:`,
+ * `by:`, `type:`, `time:`, phrase and `-word` parts of the query that applied.
+ */
+export type SearchResponse = {
+  query: string;
+  sort: "relevance" | "new" | "top";
+  counts: Record<"posts" | "comments" | "communities" | "users", number>;
+  community: { name: string } | null;
+  operators: SearchOperator[];
+} & (
+  | ({ type: "posts" } & SearchPage<PostSearchHit>)
+  | ({ type: "comments" } & SearchPage<CommentSearchHit>)
+  | ({ type: "communities" } & SearchPage<CommunitySearchHit>)
+  | ({ type: "users" } & SearchPage<UserSearchHit>)
+);
+
+/** `GET /api/v1/search/suggestions`: the best few of each type while typing. */
+export type SearchSuggestionsResponse = {
+  communities: { name: string; isNsfw: boolean; memberCount: number }[];
+  users: { username: string; name: string | null; image: string | null }[];
+  posts: { id: string; title: HighlightSegment[]; communityName: string }[];
+};
+
+/* ── Community moderation (#270) ──────────────────────────────────────── */
+
+/** Someone in a moderation list; `username` is `null` for accounts without one. */
+export type ModPerson = { id: string; username: string | null };
+
+/** What the viewer may do in the community, the same checks the server makes. */
+export type ModerationPermissions = {
+  isGlobalModerator: boolean;
+  isCommunityOwner: boolean;
+  isCommunityModerator: boolean;
+  canManagePosts: boolean;
+  canRestrictUsers: boolean;
+  canManageSettings: boolean;
+  canGovernCommunity: boolean;
+};
+
+export type ModerationReportStatus = "PENDING" | "RESOLVED" | "DISMISSED";
+
+/** A report in a community's queue, as the web's Reports tab shows it. */
+export type ModerationReport = {
+  id: string;
+  status: ModerationReportStatus;
+  /** A key of REPORT_CATEGORIES, or `null` for older rule-only reports. */
+  category: string | null;
+  categoryDetail: string | null;
+  /** Set when the AreSocial team reviews it too. */
+  platformStatus: string | null;
+  /** The reported user moderated or owned the community when it was filed. */
+  aboutModerator: boolean;
+  /** About the viewer: no actions, and the reporter stays hidden (#142). */
+  aboutYou: boolean;
+  customReason: string | null;
+  createdAt: string;
+  reporter: ModPerson | null;
+  reportedUser: ModPerson | null;
+  post: { id: string; title: string } | null;
+  comment: { id: string; body: string; post: { id: string; title: string } } | null;
+  rule: { title: string } | null;
+};
+
+export type ModerationPost = {
+  id: string;
+  title: string;
+  status: string;
+  isPinned: boolean;
+  isDeleted: boolean;
+  createdAt: string;
+  user: ModPerson;
+  /** Photos and videos; a removed post's can be viewed with `…/posts/{id}/photos`. */
+  mediaCount: number;
+  /** The post's flair (#320), retired or not. */
+  flair: FlairOption | null;
+};
+
+export type ModerationComment = {
+  id: string;
+  body: string;
+  isDeleted: boolean;
+  createdAt: string;
+  user: ModPerson;
+  post: { id: string; title: string };
+};
+
+export type ModerationRestriction = {
+  id: string;
+  type: "MUTE" | "BAN";
+  reason: string | null;
+  /** Mutes only; `null` = until lifted. */
+  expiresAt: string | null;
+  createdAt: string;
+  user: ModPerson;
+  moderator: ModPerson;
+};
+
+export type ModLogEntry = {
+  id: string;
+  /** A ModActionType, e.g. "REMOVE_POST". */
+  action: string;
+  details: unknown;
+  createdAt: string;
+  moderator: ModPerson;
+  targetUser: ModPerson | null;
+  targetPost: { title: string } | null;
+  targetComment: { body: string } | null;
+};
+
+/**
+ * `GET /api/v1/communities/{name}/moderation`: the web's moderation panel,
+ * newest first, at most 100 of each list and 200 log entries. Lists the
+ * viewer may not act on (posts without `canManagePosts`) come empty.
+ */
+export type ModerationPanelResponse = {
+  community: { id: string; name: string; ownerId: string; isClosed: boolean };
+  permissions: ModerationPermissions;
+  pendingReports: number;
+  reports: ModerationReport[];
+  posts: ModerationPost[];
+  comments: ModerationComment[];
+  restrictions: ModerationRestriction[];
+  modLog: ModLogEntry[];
+};
+
+/** `GET …/moderation/posts/{id}/photos`: a removed post's photos as short-lived signed URLs. Don't cache them. */
+export type HiddenPhotosResponse = {
+  items: { id: string; url: string; width: number; height: number; alt: string | null }[];
+  /** Photos the viewer may not see (kept as evidence). */
+  withheld: number;
+};
+
+/* ── Email addresses (#274) ───────────────────────────────────────────── */
+
+/**
+ * `GET /api/v1/me/email`: the account's addresses. `email` is the contact
+ * address (sign-in, resets, security emails); `universityEmail` proved
+ * membership and only changes to another university address.
+ */
+export type EmailAddresses = {
+  email: string | null;
+  universityEmail: string | null;
+  universityEmailVerified: boolean;
+  /** A new contact address waiting for its link. */
+  pendingEmail: string | null;
+  /** A new university address waiting for its link. */
+  pendingUniversityEmail: string | null;
+  contactIsUniversity: boolean;
+  /** Show the reminder: the university address is the only email and nothing is linked. */
+  onlyUniversityEmail: boolean;
+};
+
+/* ── Settings (#269) ─────────────────────────────────────────────────────── */
+
+/** `GET /api/v1/me/settings`: what the app's Settings screens show. */
+export type MySettingsResponse = {
+  username: string | null;
+  name: string | null;
+  email: string | null;
+  emailVerified: boolean;
+  /** An email change waiting for its link to be opened. */
+  pendingEmail: string | null;
+  image: string | null;
+  bannerImageUrl: string | null;
+  createdAt: string;
+  postKarma: number;
+  commentKarma: number;
+  hasPassword: boolean;
+  /** "light", "dark" or "system"; saved to the account so the web and the app agree. */
+  theme: "light" | "dark" | "system";
+};
+
+/** `PUT /api/v1/me/images`: the profile's images after the change. */
+export type ProfileImagesResponse = { image: string | null; bannerImageUrl: string | null; message: string };
+
+/** One "Download your data" request (#157). */
+export type DataExportView = {
+  status: "PENDING" | "READY" | "EXPIRED" | "FAILED";
+  requestedAt: string;
+  readyAt: string | null;
+  expiresAt: string | null;
+  sizeBytes: number | null;
+  failureReason: string | null;
+};
+
+/** `GET /api/v1/me/data-export`: the newest request, and when a new one is allowed (null = now). */
+export type DataExportResponse = { latest: DataExportView | null; nextRequestAt: string | null };
+
+/** `GET /api/v1/me/data-export/download`: a short-lived link to the ZIP. Open it at once. */
+export type DataExportDownloadResponse = { url: string };
+
+/** `GET /api/v1/me/staff-verification` (#138): the web's "University staff" card. */
+export type StaffVerificationResponse = {
+  /** False when no staff domains are set up: only moderators assign titles. */
+  enabled: boolean;
+  domains: string[];
+  titles: BadgeDisplay[];
+  current: (BadgeDisplay & { selfVerified: boolean }) | null;
+  /** A link waiting to be opened. */
+  pending: { email: string; badgeId: string; expires: string } | null;
+};
+
+/** `POST /api/v1/me/staff-verification`: granted at once, or a link was emailed. */
+export type StaffVerificationRequestResponse = { granted: boolean; message: string };
+
+/** `GET /api/v1/me/push-token` (#273): whether this phone gets pushes, and which types it mutes. */
+export type PushSettingsResponse = {
+  registered: boolean;
+  mutedTypes: PushNotificationType[];
+};
+
+/* ── Email links in the app (#272) ───────────────────────────────────── */
+
+/** `GET /api/v1/auth/reset-password?token=`: whose password the link resets. */
+export type PasswordResetLinkResponse = { email: string | null; username: string | null; minLength: number };
+
+/** `POST /api/v1/auth/confirm-email`: the address now in use. */
+export type ConfirmEmailResponse = { email: string; kind: "contact" | "membership"; message: string };
+
+/** `POST /api/v1/auth/verify-staff`: the staff title now shown. */
+export type StaffConfirmedResponse = { title: string; message: string };
+
+/* ── Direct messages (#59) ───────────────────────────────────────────────── */
+
+/** The other person in a conversation. `deleted`: their account is being or was deleted. */
+export type MessagePerson = {
+  id: string;
+  /** For "u/"; null when they have no username, or once deleted. */
+  username: string | null;
+  /** How they are shown ("ada", or "Deleted account"). */
+  handle: string;
+  name: string | null;
+  image: string | null;
+  badge: BadgeDisplay | null;
+  deleted: boolean;
+};
+
+/**
+ * One message. `deleted` (by its sender) and `removed` (by a moderator)
+ * come without their text and show as "Message deleted" / "Message removed".
+ */
+export type DirectMessage = {
+  id: string;
+  conversationId: string;
+  senderId: string;
+  body: string | null;
+  createdAt: string;
+  state: "visible" | "deleted" | "removed";
+};
+
+/** Whether you can send to someone. `reason` is shown with the disabled Message button. */
+export type MessageEligibility = {
+  allowed: boolean;
+  reason: string | null;
+  /** The conversation you already have with them, if any. */
+  conversationId: string | null;
+};
+
+/** One row of the inbox. */
+export type ConversationSummary = {
+  id: string;
+  other: MessagePerson;
+  lastMessage: DirectMessage | null;
+  lastMessageAt: string;
+  /** Unread messages from the other person. */
+  unread: number;
+};
+
+/** `GET /api/v1/conversations?cursor=`: newest first. */
+export type InboxResponse = { conversations: ConversationSummary[]; nextCursor: string | null };
+
+/**
+ * `GET /api/v1/conversations/{id}?cursor=`: a page of messages, oldest first.
+ * `nextCursor` loads the page of older messages before these.
+ */
+export type ConversationResponse = {
+  id: string;
+  other: MessagePerson;
+  messages: DirectMessage[];
+  nextCursor: string | null;
+  canSend: MessageEligibility;
+};
+
+/** `POST /api/v1/messages` and `POST /api/v1/conversations/{id}/messages`. */
+export type SendMessageResponse = { message: DirectMessage };
+
+/** Unread conversations and notifications, for the header badges. */
+export type UnreadCounts = { messages: number; notifications: number };
+
+/** `GET`/`PUT /api/v1/me/messaging`. */
+export type MessagingSettingsResponse = { whoCanMessage: WhoCanMessage };
+
+/** `GET/PUT /api/v1/me/profile-privacy` (#317): Settings → Privacy → Profile visibility. */
+export type ProfilePrivacyResponse = ProfilePrivacy;
+
+/** Reported message with the messages around it, for global moderators. */
+export type ReportedMessageContext = {
+  reportId: string;
+  messageId: string;
+  participants: MessagePerson[];
+  /** Oldest first; deleted and removed messages keep their text here. */
+  messages: (DirectMessage & { text: string | null })[];
+};
+
+/**
+ * Events on the live stream (`GET /api/stream`, `GET /api/v1/stream`), sent
+ * as server-sent events named after `type`. The server sends only when
+ * something changes, plus a comment line every 25 s to keep the connection open.
+ */
+export type StreamEvent =
+  | { type: "message"; message: DirectMessage }
+  | { type: "message-deleted"; conversationId: string; messageId: string; state: "deleted" | "removed" }
+  | { type: "read"; conversationId: string }
+  | { type: "unread"; counts: UnreadCounts };
+

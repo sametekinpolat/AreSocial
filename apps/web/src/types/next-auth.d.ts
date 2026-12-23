@@ -1,3 +1,4 @@
+import type { SignInTwoFactorNote } from "@/lib/mail";
 import { DefaultSession } from "next-auth";
 
 declare module "next-auth" {
@@ -11,6 +12,8 @@ declare module "next-auth" {
       deletionScheduledAt?: string;
       /** When this session signed in with a linked provider (ms), for confirming deletion (#144). */
       oauthSignedInAt?: number;
+      /** This browser's WebSession id (#266): "This device", and the session password changes keep. */
+      sessionId?: string;
     } & DefaultSession["user"];
   }
 
@@ -19,6 +22,8 @@ declare module "next-auth" {
     username?: string;
     mustSetPassword?: boolean;
     mustChooseUsername?: boolean;
+    /** Set by the "two-factor" provider (#348): said in the new sign-in email. Never stored in the token. */
+    twoFactorNote?: SignInTwoFactorNote;
   }
 }
 
@@ -37,5 +42,7 @@ declare module "next-auth/jwt" {
     deletionScheduledAt?: string;
     /** When this session signed in with a linked provider (ms); unset for passwords. */
     oauthSignedInAt?: number;
+    /** WebSession id (#266), set at sign-in. Tokens without one are refused. */
+    sid?: string;
   }
 }

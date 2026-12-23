@@ -3,12 +3,12 @@ import { sendAccountDeletedEmail } from "@/lib/mail";
 import { prisma } from "@/lib/prisma";
 import { finalizeAccountDeletion, finalizeDueAccountDeletions } from "@/lib/services/account-deletion-final";
 import { cancelAccountDeletion } from "@/lib/services/account-deletion";
-import { chooseUsername, completeOnboarding, registerUser } from "@/lib/services/account";
+import { chooseUsername, registerUser } from "@/lib/services/account";
 import { checkUsername } from "@/lib/services/users";
 import { getPost } from "@/lib/services/posts";
 import { getPostComments } from "@/lib/services/comments";
 import { setPostVote } from "@/lib/services/posts";
-import { expectOk, join, makeComment, makeCommunity, makeImageUpload, makePost, makeUser } from "./factories";
+import { addAuthenticatorApp, expectOk, join, makeComment, makeCommunity, makeImageUpload, makePost, makeUser, AGREED } from "./factories";
 
 /** Deleting your account, part three (#144): the daily final deletion. */
 
@@ -152,6 +152,25 @@ describe("final deletion", () => {
   });
 });
 
+describe("final deletion and two-factor authentication (#348)", () => {
+  it("erases the secrets, recovery codes and remembered devices", async () => {
+    const user = await makeUser();
+    await addAuthenticatorApp(user);
+    await prisma.recoveryCode.create({ data: { userId: user.id, codeHash: `hash-${user.id}` } });
+    await prisma.trustedDevice.create({
+      data: { userId: user.id, tokenHash: `device-${user.id}`, sessionVersion: 0, client: "WEB", label: "Chrome", expiresAt: new Date(Date.now() + DAY) },
+    });
+    await due(user);
+
+    expect(await finalizeDueAccountDeletions()).toEqual({ deleted: 1, failed: 0 });
+
+    expect(await prisma.user.findUniqueOrThrow({ where: { id: user.id } })).toMatchObject({ twoFactorEnabledAt: null });
+    expect(await prisma.twoFactorMethod.count({ where: { userId: user.id } })).toBe(0);
+    expect(await prisma.recoveryCode.count({ where: { userId: user.id } })).toBe(0);
+    expect(await prisma.trustedDevice.count({ where: { userId: user.id } })).toBe(0);
+  });
+});
+
 describe("after the final deletion", () => {
   it("lets the email sign up again, but never the username, in any case", async () => {
     const { user } = await richAccount();
@@ -160,30 +179,28 @@ describe("after the final deletion", () => {
     await finalizeAccountDeletion(user.id);
 
     const sameName = await registerUser(
-      { email: "fresh@example.test", username: username!.toUpperCase(), password: STRONG, confirmPassword: STRONG },
+      { email: "fresh@example.test", username: username!.toUpperCase(), password: STRONG, confirmPassword: STRONG, ...AGREED },
       ip()
     );
     expect(sameName).toMatchObject({ ok: false, code: "CONFLICT", error: "Username already taken" });
     expect(await checkUsername(username!)).toMatchObject({ status: "taken" });
 
     const sameEmail = await registerUser(
-      { email: email!, username: `back_${Date.now().toString(36)}`, password: STRONG, confirmPassword: STRONG },
+      { email: email!, username: `back_${Date.now().toString(36)}`, password: STRONG, confirmPassword: STRONG, ...AGREED },
       ip()
     );
     expect(sameEmail.ok).toBe(true);
   });
 
-  it("refuses the username in onboarding and when choosing a new one", async () => {
+  it("refuses the username at sign-up and when choosing a new one", async () => {
     const { user } = await richAccount();
     const { username } = await prisma.user.findUniqueOrThrow({ where: { id: user.id } });
     await due(user);
     await finalizeAccountDeletion(user.id);
 
-    const oauth = await makeUser({ username: null });
-    expect(await completeOnboarding(oauth.id, { email: "new@example.test", username }, ip())).toMatchObject({
-      ok: false,
-      code: "CONFLICT",
-    });
+    expect(
+      await registerUser({ email: "new@example.test", username, password: STRONG, confirmPassword: STRONG, ...AGREED }, ip())
+    ).toMatchObject({ ok: false, code: "CONFLICT" });
     const flagged = await makeUser({ mustChooseUsername: true });
     expect(await chooseUsername(flagged.id, { username })).toMatchObject({ ok: false, code: "CONFLICT" });
   });

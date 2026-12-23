@@ -1,7 +1,12 @@
+import { canUseGlobalModeratorTools } from "@/lib/moderation/global-moderator";
+import { randomUUID } from "node:crypto";
 import { prisma } from "@/lib/prisma";
 import { settleAlerts } from "@/lib/services/report-alerts";
 import {
   CommunityStatus,
+  MediaAccess,
+  MediaBucket,
+  MediaPurpose,
   MediaStatus,
   ModActionType,
   PostStatus,
@@ -9,16 +14,16 @@ import {
   ReportStatus,
   RestrictionType,
 } from "@/generated/prisma/client";
-import { getModerationContext, type ModerationContext } from "@/lib/moderation/permissions";
+import { isFail, requirePermission, writeModLog, type InCommunity } from "@/lib/moderation/guard";
 import { removalAccess, requestMediaRelocation, restrictMedia } from "@/lib/media/access";
+import { ensureLinkPreview } from "@/lib/media/link-preview-store";
 import { normalizeUsername } from "@/lib/username";
 import { activeRestrictionWhere } from "@/lib/services/restrictions";
-import { fail, guard, ok, type ServiceFail, type ServiceResult } from "@/lib/services/result";
+import { fail, guard, invalid, ok, type ServiceFail, type ServiceResult } from "@/lib/services/result";
+import { ModeratorPermissionsSchema } from "@aresocial/shared/validations/api";
 import { ownReportError } from "@/lib/services/reports";
 import { MAX_PINNED_POSTS, activePinWhere, visiblePostWhere } from "@/lib/queries/post-card";
 
-/** Most moderation writes report back which community page changed. */
-type InCommunity = { communityName: string };
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -29,52 +34,6 @@ async function findUserByUsername(raw: string) {
   return prisma.user.findUnique({
     where: { username },
     select: { id: true, username: true },
-  });
-}
-
-type Permission = "hasAnyAccess" | "canManagePosts" | "canRestrictUsers" | "canManageSettings" | "canGovernCommunity";
-
-/**
- * Loads the moderator's permissions and checks one of them. Returns the
- * context (with the community's name) or a FORBIDDEN failure carrying
- * `deniedMessage`.
- */
-async function requirePermission(
-  userId: string,
-  communityId: string,
-  permission: Permission,
-  deniedMessage = "Unauthorized."
-): Promise<(ModerationContext & InCommunity) | ServiceFail> {
-  const ctx = await getModerationContext(userId, communityId);
-  if (!ctx[permission] || ctx.communityName === null) return fail("FORBIDDEN", deniedMessage);
-  return { ...ctx, communityName: ctx.communityName };
-}
-
-const isFail = (x: object): x is ServiceFail => "ok" in x;
-
-/** Audit log entry, written in the same transaction as the change it records. */
-async function writeModLog(
-  tx: Prisma.TransactionClient,
-  data: {
-    communityId: string;
-    moderatorId: string;
-    action: ModActionType;
-    targetUserId?: string;
-    targetPostId?: string;
-    targetCommentId?: string;
-    details?: Record<string, unknown>;
-  }
-) {
-  return tx.modLog.create({
-    data: {
-      communityId: data.communityId,
-      moderatorId: data.moderatorId,
-      action: data.action,
-      targetUserId: data.targetUserId ?? null,
-      targetPostId: data.targetPostId ?? null,
-      targetCommentId: data.targetCommentId ?? null,
-      details: data.details ? (data.details as Prisma.InputJsonValue) : Prisma.DbNull,
-    },
   });
 }
 
@@ -109,7 +68,7 @@ const MOD_LOG_LIMIT = 200;
  * reporter (#142).
  */
 export async function getModerationPanel(communityId: string, viewerId: string) {
-  const [reports, posts, comments, restrictions, modLogs, rules, moderators] = await Promise.all([
+  const [reports, posts, comments, restrictions, modLogs, rules, moderators, flairs] = await Promise.all([
     prisma.report.findMany({
       where: { communityId },
       orderBy: { createdAt: "desc" },
@@ -142,6 +101,10 @@ export async function getModerationPanel(communityId: string, viewerId: string) 
         isPinned: true,
         isDeleted: true,
         createdAt: true,
+        linkUrl: true,
+        linkPreviewHiddenByMod: true,
+        linkPreview: { select: { imageVariants: true } },
+        flair: { select: { id: true, name: true, colorHex: true } },
         user: { select: { id: true, username: true } },
         _count: { select: { media: { where: { status: MediaStatus.READY } } } },
       },
@@ -202,6 +165,12 @@ export async function getModerationPanel(communityId: string, viewerId: string) 
         user: { select: { id: true, username: true } },
       },
     }),
+    // Active flairs (#320): what a moderator can give a post.
+    prisma.postFlair.findMany({
+      where: { communityId, active: true },
+      orderBy: [{ displayOrder: "asc" }, { createdAt: "asc" }],
+      select: { id: true, name: true, colorHex: true },
+    }),
   ]);
 
   return {
@@ -209,12 +178,18 @@ export async function getModerationPanel(communityId: string, viewerId: string) 
       const aboutYou = reportedUserId === viewerId;
       return { ...r, status: r.status as string, aboutYou, reporter: aboutYou ? null : reporter };
     }),
-    posts: posts.map(({ _count, ...p }) => ({ ...p, status: p.status as string, mediaCount: _count.media })),
+    posts: posts.map(({ _count, linkPreview, ...p }) => ({
+      ...p,
+      status: p.status as string,
+      mediaCount: _count.media,
+      previewHasImage: !!linkPreview?.imageVariants,
+    })),
     comments,
     restrictions: restrictions.map((r) => ({ ...r, type: r.type as string })),
     modLogs: modLogs.map((l) => ({ ...l, action: l.action as string })),
     rules,
     moderators,
+    flairs,
   };
 }
 
@@ -226,9 +201,15 @@ export async function getModeratedCommunity(name: string) {
   });
 }
 
+/**
+ * Whether `userId` may use the global moderator tools: a global moderator
+ * with an authenticator app (#348). Without one every tool refuses, and
+ * `getTwoFactorStatus` reports `required` so the clients show the set-up
+ * prompt. For the role itself (badges, who can message), read
+ * GlobalModerator directly.
+ */
 export async function isGlobalModerator(userId: string): Promise<boolean> {
-  const globalMod = await prisma.globalModerator.findUnique({ where: { userId }, select: { userId: true } });
-  return globalMod !== null;
+  return canUseGlobalModeratorTools(userId);
 }
 
 /** Every community with its pending-report count, most reports first. Global mods only. */
@@ -544,6 +525,112 @@ export async function setPostPinned(
   });
 }
 
+// ─── Link previews (#104) ────────────────────────────────────────────────────
+
+/**
+ * Hides or shows one post's link preview. Only this post changes: other
+ * posts with the same link keep theirs. While hidden by a moderator the
+ * author can't turn it back on; showing it again requests the preview.
+ */
+export async function setPostLinkPreviewHidden(
+  userId: string,
+  postId: string,
+  communityId: string,
+  hidden: boolean
+): Promise<ServiceResult<InCommunity>> {
+  const ctx = await requirePermission(userId, communityId, "canManagePosts");
+  if (isFail(ctx)) return ctx;
+
+  const post = await prisma.post.findUnique({
+    where: { id: postId },
+    select: { isDeleted: true, communityId: true, linkUrl: true, linkPreviewHiddenByMod: true },
+  });
+  if (!post || post.isDeleted) return fail("NOT_FOUND", "Post not found.");
+  if (post.communityId !== communityId) return fail("INVALID", "Post does not belong to this community.");
+  if (!post.linkUrl) return fail("INVALID", "This post has no link.");
+  if (post.linkPreviewHiddenByMod === hidden) {
+    return fail("CONFLICT", hidden ? "The preview is already hidden." : "The preview isn't hidden.");
+  }
+
+  return guard("setPostLinkPreviewHidden", "Something went wrong.", async () => {
+    const linkUrl = post.linkUrl!;
+    const previewId = hidden ? null : await ensureLinkPreview(linkUrl).then((row) => row.id, () => null);
+    await prisma.$transaction(async (tx) => {
+      await tx.post.update({ where: { id: postId }, data: { linkPreviewHiddenByMod: hidden, linkPreviewId: previewId } });
+      await writeModLog(tx, {
+        communityId,
+        moderatorId: userId,
+        action: hidden ? ModActionType.HIDE_LINK_PREVIEW : ModActionType.SHOW_LINK_PREVIEW,
+        targetPostId: postId,
+        details: { url: linkUrl },
+      });
+    });
+    return ok(hidden ? "Link preview hidden." : "Link preview shown.", { communityName: ctx.communityName });
+  });
+}
+
+/**
+ * Global moderators only: removes a link preview's image from every post
+ * with that link, in every community. The title and site stay. The image
+ * is kept as evidence (moved into the vault by the worker), and later
+ * refreshes of the preview never fetch an image again.
+ */
+export async function removeLinkPreviewImage(userId: string, postId: string): Promise<ServiceResult<InCommunity>> {
+  if (!(await isGlobalModerator(userId))) return fail("FORBIDDEN", "Only global moderators can remove a preview image.");
+
+  const post = await prisma.post.findUnique({
+    where: { id: postId },
+    select: {
+      isDeleted: true,
+      userId: true,
+      createdAt: true,
+      community: { select: { name: true } },
+      linkPreview: { select: { id: true, url: true, imageVariants: true, imageRemovedAt: true, fetchedAt: true, createdAt: true } },
+    },
+  });
+  if (!post || post.isDeleted) return fail("NOT_FOUND", "Post not found.");
+  const preview = post.linkPreview;
+  if (!preview) return fail("INVALID", "This post has no link preview.");
+  if (preview.imageRemovedAt || !preview.imageVariants) return fail("CONFLICT", "This preview has no image.");
+
+  return guard("removeLinkPreviewImage", "Something went wrong.", async () => {
+    const removed = await prisma.$transaction(async (tx) => {
+      // Only the holder of the image read above wins; a refresh meanwhile replaced it.
+      const { count } = await tx.linkPreview.updateMany({
+        where: { id: preview.id, imageRemovedAt: null, imageVariants: { equals: preview.imageVariants! } },
+        data: { imageVariants: Prisma.DbNull, imageRemovedAt: new Date(), imageRemovedById: userId },
+      });
+      if (!count) return false;
+      await tx.mediaEvidence.create({
+        data: {
+          id: randomUUID(),
+          userId: post.userId,
+          postId,
+          purpose: MediaPurpose.LINK_PREVIEW,
+          access: MediaAccess.ADMINS,
+          location: MediaBucket.MEDIA,
+          variants: preview.imageVariants!,
+          caption: preview.url,
+          uploadedAt: preview.fetchedAt ?? preview.createdAt,
+          attachedAt: post.createdAt,
+        },
+      });
+      await tx.modLog.create({
+        data: {
+          communityId: null,
+          moderatorId: userId,
+          action: ModActionType.REMOVE_LINK_PREVIEW_IMAGE,
+          targetPostId: postId,
+          details: { url: preview.url } as Prisma.InputJsonValue,
+        },
+      });
+      return true;
+    });
+    if (!removed) return fail("CONFLICT", "The preview changed meanwhile. Reload and try again.");
+    return ok("Preview image removed from every post with this link.", { communityName: post.community.name });
+  });
+}
+
 // ─── User restrictions ───────────────────────────────────────────────────────
 
 /** Mutes (optionally until `expiresAt`) or permanently bans a user by username. */
@@ -669,6 +756,43 @@ export async function deleteRule(
   });
 }
 
+/**
+ * Changes a rule's title and description (#271). Same permission as adding
+ * and deleting rules; the change is logged like other settings changes.
+ */
+export async function updateRule(
+  userId: string,
+  ruleId: string,
+  communityId: string,
+  input: { title: string; description?: string | null }
+): Promise<ServiceResult<InCommunity>> {
+  const ctx = await requirePermission(userId, communityId, "canManageSettings");
+  if (isFail(ctx)) return ctx;
+
+  const title = input.title.trim();
+  const description = input.description?.trim() || null;
+  if (!title) return fail("INVALID", "Rule title is required.");
+  if (title.length > 100) return fail("INVALID", "Title is too long.");
+  if (description && description.length > 500) return fail("INVALID", "Description is too long.");
+
+  const rule = await prisma.communityRule.findUnique({ where: { id: ruleId }, select: { communityId: true } });
+  if (!rule) return fail("NOT_FOUND", "Rule not found.");
+  if (rule.communityId !== communityId) return fail("INVALID", "Rule does not belong to this community.");
+
+  return guard("updateRule", "Something went wrong.", async () => {
+    await prisma.$transaction(async (tx) => {
+      await tx.communityRule.update({ where: { id: ruleId }, data: { title, description } });
+      await writeModLog(tx, {
+        communityId,
+        moderatorId: userId,
+        action: ModActionType.UPDATE_SETTINGS,
+        details: { ruleUpdated: ruleId },
+      });
+    });
+    return ok("Rule updated.", { communityName: ctx.communityName });
+  });
+}
+
 // ─── Governance: moderator roster ────────────────────────────────────────────
 
 export type ModeratorPermissions = {
@@ -682,11 +806,19 @@ export type AssignedModerator = ModeratorPermissions & {
   user: { id: string; username: string | null };
 };
 
+/** Checks what the caller sent and keeps only the three permissions. */
+function parsePermissions(input: unknown): ModeratorPermissions | ServiceFail {
+  const validated = ModeratorPermissionsSchema.safeParse(input);
+  if (!validated.success) return invalid(validated.error, "Send the moderator's permissions.");
+  const { canManagePosts, canRestrictUsers, canManageSettings } = validated.data;
+  return { canManagePosts, canRestrictUsers, canManageSettings };
+}
+
 export async function assignModerator(
   userId: string,
   targetUsername: string,
   communityId: string,
-  permissions: ModeratorPermissions
+  input: unknown
 ): Promise<ServiceResult<InCommunity & { moderator: AssignedModerator }>> {
   const ctx = await requirePermission(
     userId,
@@ -695,6 +827,8 @@ export async function assignModerator(
     "Unauthorized: only owners and global moderators can manage the moderator roster."
   );
   if (isFail(ctx)) return ctx;
+  const permissions = parsePermissions(input);
+  if (isFail(permissions)) return permissions;
 
   const target = await findUserByUsername(targetUsername);
   if (!target) return fail("NOT_FOUND", `No user called u/${normalizeUsername(targetUsername)}.`);
@@ -774,10 +908,12 @@ export async function updateModeratorPermissions(
   userId: string,
   targetUserId: string,
   communityId: string,
-  permissions: ModeratorPermissions
+  input: unknown
 ): Promise<ServiceResult<InCommunity>> {
   const ctx = await requirePermission(userId, communityId, "canGovernCommunity");
   if (isFail(ctx)) return ctx;
+  const permissions = parsePermissions(input);
+  if (isFail(permissions)) return permissions;
 
   const key = { userId_communityId: { userId: targetUserId, communityId } };
   const modRecord = await prisma.communityModerator.findUnique({ where: key, select: { userId: true } });

@@ -35,10 +35,21 @@ describe("auth schemas", () => {
     username: "ada",
     password: str(AUTH_LIMITS.passwordMin),
     confirmPassword: str(AUTH_LIMITS.passwordMin),
+    acceptTerms: true,
+    acknowledgePrivacy: true,
   };
 
   it("accepts a valid registration", () => {
     expect(firstIssue(RegisterSchema, register)).toBeNull();
+  });
+
+  it("requires both policy agreements, from JSON or a form, and defaults update emails to off (#308)", () => {
+    expect(firstIssue(RegisterSchema, { ...register, acceptTerms: false })).toMatch(/^acceptTerms:/);
+    expect(firstIssue(RegisterSchema, { ...register, acknowledgePrivacy: undefined })).toMatch(/^acknowledgePrivacy:/);
+    expect(firstIssue(RegisterSchema, { ...register, acceptTerms: "yes" })).toMatch(/^acceptTerms:/);
+    expect(firstIssue(RegisterSchema, { ...register, acceptTerms: "on", acknowledgePrivacy: "on" })).toBeNull();
+    expect(RegisterSchema.parse(register).platformUpdateEmails).toBe(false);
+    expect(RegisterSchema.parse({ ...register, platformUpdateEmails: "on" }).platformUpdateEmails).toBe(true);
   });
 
   it("enforces username and password lengths from AUTH_LIMITS", () => {

@@ -28,6 +28,8 @@ const ACTION_LABEL: Record<EvidenceActionName, string> = {
   LEGAL_HOLD_RELEASE: "Holds released",
   BLOCK_FILE: "Files blocked",
   UNBLOCK_FILE: "Files unblocked",
+  RECORD_LOOKUP: "Activity records looked up",
+  RECORD_EXPORT: "Activity records exported",
 };
 
 const ALL = "all";
@@ -47,13 +49,19 @@ function describe(entry: EvidenceLogEntry): string {
       return `Viewed ${count(n, "admin-only photo", "admin-only photos")} of a removed post`;
     }
     case "LEGAL_HOLD":
-      return `Put on legal hold: “${text(d.reason)}”`;
+      return d.kind
+        ? `Put a ${String(d.kind).toLowerCase()}'s activity records on legal hold: “${text(d.reason)}”`
+        : `Put on legal hold: “${text(d.reason)}”`;
     case "LEGAL_HOLD_RELEASE":
       return d.previousReason ? `Released a legal hold (was “${text(d.previousReason)}”)` : "Released a legal hold";
     case "BLOCK_FILE":
       return `Blocked a file: “${text(d.reason)}”${d.hidden ? `, ${count(Number(d.hidden), "copy", "copies")} hidden` : ""}`;
     case "UNBLOCK_FILE":
       return "Unblocked a file";
+    case "RECORD_LOOKUP":
+      return `Looked up activity records for “${text(d.query)}”: ${count(Number(d.found ?? 0), "record", "records")}. Reason: “${text(d.reason)}”`;
+    case "RECORD_EXPORT":
+      return `Exported activity records for “${text(d.query)}”: ${count(Number(d.found ?? 0), "record", "records")}. Reason: “${text(d.reason)}”`;
   }
 }
 

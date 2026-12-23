@@ -15,8 +15,12 @@ import {
   MessageCircle,
   Plus,
   ScrollText,
+  Settings,
+  Search,
+  Shield,
   ShieldAlert,
   ShieldCheck,
+  Tag,
   TrendingUp,
   UserPlus,
   Users,
@@ -27,7 +31,9 @@ import { resolveCommunityColor } from "@aresocial/shared/design";
 import { formatCount, formatMonthYear } from "@aresocial/shared/format";
 import type { CommunityPostSort } from "@aresocial/shared/validations/api";
 import { ComposePrompt } from "@/components/composer/compose-prompt";
+import { FlairFilter } from "@/components/flairs/flair-filter";
 import { PostList } from "@/components/post/post-list";
+import { SearchOverlay } from "@/components/search/search-overlay";
 import {
   Avatar,
   Button,
@@ -47,6 +53,7 @@ import {
 import { UserName } from "@/components/user/user-name";
 import { useInvite, useMembership } from "@/hooks/use-communities";
 import { useRsvp } from "@/hooks/use-events";
+import { useModerationPanel } from "@/hooks/use-moderation";
 import { postKeys, useCommunity, useCommunityPosts } from "@/hooks/use-posts";
 import { errorMessage, isApiError } from "@/lib/errors";
 import { useSession } from "@/providers/session";
@@ -58,21 +65,27 @@ const SORTS = [
   { value: "controversial", label: "Controversial", icon: Flame },
 ] as const;
 
-/** A community's page (#173), in its colour, like the web's on a phone: a Posts / About switch. */
+/**
+ * A community's page (#173), in its colour, like the web's on a phone: a
+ * Posts / About switch. `?flair=id` (a post's flair chip, #320) opens the
+ * feed filtered by that flair.
+ */
 export default function CommunityScreen() {
-  const { name } = useLocalSearchParams<{ name: string }>();
+  const params = useLocalSearchParams<{ name: string; flair?: string }>();
+  const name = params.name;
   const community = useCommunity(name);
   const [tab, setTab] = useState<"posts" | "about">("posts");
   const [sort, setSort] = useState<CommunityPostSort>("new");
-  const posts = useCommunityPosts(name, sort);
+  const [flair, setFlair] = useState<string | null>(params.flair || null);
+  const posts = useCommunityPosts(name, sort, flair);
 
   return (
     <CommunityTheme name={name} style={{ flex: 1 }}>
-      <Stack.Screen options={{ title: `c/${name}` }} />
+      <Stack.Screen options={{ title: `c/${name}`, headerRight: () => <CommunitySearchButton name={name} /> }} />
       {community.data ? (
         <PostList
           query={posts}
-          queryKey={postKeys.community(name, sort)}
+          queryKey={postKeys.community(name, sort, flair)}
           context="community"
           header={
             <View className="gap-4 pb-3">
@@ -89,6 +102,7 @@ export default function CommunityScreen() {
               {tab === "posts" && (
                 <>
                   <SegmentedControl label="Sort posts" value={sort} onChange={setSort} options={SORTS} />
+                  <FlairFilter flairs={community.data.community.flairs} value={flair} onChange={setFlair} />
                   {community.data.community.isClosed ? (
                     <ClosedNotice />
                   ) : (
@@ -102,11 +116,11 @@ export default function CommunityScreen() {
             </View>
           }
           footer={tab === "about" ? <About data={community.data} /> : undefined}
-          empty={{
-            icon: MessageCircle,
-            title: "No posts yet",
-            description: `Be the first to share something with c/${name}.`,
-          }}
+          empty={
+            flair
+              ? { icon: Tag, title: "No posts with this flair", description: "Pick another flair, or All to see every post." }
+              : { icon: MessageCircle, title: "No posts yet", description: `Be the first to share something with c/${name}.` }
+          }
         />
       ) : community.isPending ? (
         <View accessibilityLabel="Loading community" className="gap-3 p-3">
@@ -138,6 +152,20 @@ export default function CommunityScreen() {
   );
 }
 
+/** Search from a community's page (#268): its first suggestion searches inside the community, like the web. */
+function CommunitySearchButton({ name }: { name: string }) {
+  const [open, setOpen] = useState(false);
+  const { colors } = useTheme();
+  return (
+    <>
+      <Pressable accessibilityRole="button" accessibilityLabel="Search" onPress={() => setOpen(true)} hitSlop={8} className="size-9 items-center justify-center">
+        <Search size={20} color={colors.fg} />
+      </Pressable>
+      <SearchOverlay open={open} onClose={() => setOpen(false)} community={name} />
+    </>
+  );
+}
+
 function CommunityHeader({ data }: { data: CommunityResponse }) {
   const { community, events } = data;
   const { status, user } = useSession();
@@ -162,8 +190,19 @@ function CommunityHeader({ data }: { data: CommunityResponse }) {
         {community.isNsfw && <Chip tone="danger" icon={ShieldAlert} label="NSFW" />}
       </View>
       {community.description && <Text className="mt-3 font-body text-[15px] leading-6 text-fg-muted">{community.description}</Text>}
-      <View className="mt-4 flex-row">
+      <View className="mt-4 flex-row flex-wrap gap-2">
         <MembershipButton data={data} isOwner={isOwner} />
+        {data.viewer.canManageSettings && (
+          <Button
+            variant="outline"
+            icon={Settings}
+            onPress={() => router.push({ pathname: "/community-settings/[name]", params: { name: community.name } })}
+            accessibilityLabel={`Settings for c/${community.name}`}
+          >
+            Settings
+          </Button>
+        )}
+        {data.viewer.hasModerationAccess && <ModToolsButton name={community.name} />}
       </View>
     </View>
   );
@@ -217,6 +256,22 @@ function MembershipButton({ data, isOwner }: { data: CommunityResponse; isOwner:
         </Button>
       </Sheet>
     </>
+  );
+}
+
+/** "Mod tools" for the community's moderators (#270), with the number of reports waiting. */
+function ModToolsButton({ name }: { name: string }) {
+  const panel = useModerationPanel(name);
+  const pending = panel.data?.pendingReports ?? 0;
+  return (
+    <Button
+      variant="outline"
+      icon={Shield}
+      onPress={() => router.push({ pathname: "/moderation/[name]", params: { name } })}
+      accessibilityLabel={pending > 0 ? `Mod tools, ${pending} reports waiting` : "Mod tools"}
+    >
+      {pending > 0 ? `Mod tools · ${pending}` : "Mod tools"}
+    </Button>
   );
 }
 
@@ -327,7 +382,7 @@ function About({ data }: { data: CommunityResponse }) {
               <View key={mod.userId} className="flex-row items-center gap-3">
                 <Avatar name={mod.handle} uri={mod.image} size="sm" />
                 <Text numberOfLines={1} className="flex-1 font-body-semibold text-sm text-fg">
-                  <UserName username={mod.username} label={mod.handle} className="font-body-semibold text-sm text-fg" />
+                  <UserName username={mod.username} label={mod.handle} badge={mod.badge} className="font-body-semibold text-sm text-fg" />
                 </Text>
                 {mod.userId === community.ownerId && <Chip tone="tint" icon={Crown} label="Owner" />}
               </View>

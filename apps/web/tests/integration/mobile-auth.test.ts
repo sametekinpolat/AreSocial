@@ -7,18 +7,16 @@ import { sendNewSignInEmail, sendPasswordResetEmail } from "@/lib/mail";
 import { hashRefreshToken, signAccessToken } from "@/lib/mobile-auth/tokens";
 import {
   authenticateBearer,
-  listMobileSessions,
   mobileLogin,
   mobileLogout,
   mobileLogoutEverywhere,
   mobileRefresh,
   REFRESH_REUSE_GRACE_MS,
-  revokeAllMobileSessions,
-  revokeMobileSession,
 } from "@/lib/services/mobile-auth";
 import { requestPasswordReset, resetPassword } from "@/lib/services/password-reset";
 import { changePassword } from "@/lib/services/settings";
-import type { MobileLoginResponse } from "@aresocial/shared/api";
+import type { MobileSignedIn } from "@aresocial/shared/api";
+import { signedOutMessage } from "@aresocial/shared/sessions";
 import { expectFail, expectOk, makeUser } from "./factories";
 
 /**
@@ -43,9 +41,10 @@ const loginInput = (identifier: string | null, password = PASSWORD) => ({
   platform: "android",
 });
 
-async function signIn(user: { email: string | null }): Promise<MobileLoginResponse> {
+async function signIn(user: { email: string | null }): Promise<MobileSignedIn> {
   const result = await mobileLogin(loginInput(user.email), ip());
   if (!result.ok) expect.fail(`Expected sign-in, got ${result.code}: ${result.error}`);
+  if (result.data.status !== "signed_in") expect.fail("Expected sign-in, got a two-factor challenge");
   return result.data;
 }
 
@@ -73,11 +72,10 @@ describe("mobileLogin", () => {
     expect(row.refreshTokenHash).toBe(hashRefreshToken(data.refreshToken));
     expect(row.refreshTokenHash).not.toContain(data.refreshToken.split(".")[1]);
 
-    expect(sendNewSignInEmail).toHaveBeenCalledWith(user.email, {
-      name: "Pixel 8",
-      platform: "ANDROID",
-      at: row.createdAt,
-    });
+    expect(sendNewSignInEmail).toHaveBeenCalledWith(
+      user.email,
+      expect.objectContaining({ label: "Pixel 8 (Android)", kind: "mobile", at: row.createdAt })
+    );
   });
 
   it("signs in by username too, in any case", async () => {
@@ -116,14 +114,15 @@ describe("mobileLogin", () => {
 
   it("strips invisible characters from the device name", async () => {
     const user = await makePasswordUser();
-    const data = expectOk(await mobileLogin({ ...loginInput(user.email), deviceName: " Maya​'s\nPhone " }, ip()));
+    const data = expectOk(await mobileLogin({ ...loginInput(user.email), deviceName: " Maya​'s\nPhone " }, ip())) as MobileSignedIn;
     expect((await sessionRow(sessionIdOf(data.refreshToken))).deviceName).toBe("Maya's Phone");
   });
 
   it("reports onboarding that isn't finished, and the API refuses until it is", async () => {
-    const user = await makePasswordUser({ username: null });
+    const user = await makePasswordUser();
+    await prisma.user.update({ where: { id: user.id }, data: { mustSetPassword: true } });
     const data = await signIn(user);
-    expect(data.onboarding).toMatchObject({ needsUsername: true, complete: false });
+    expect(data.onboarding).toMatchObject({ mustSetPassword: true, needsUsername: false, complete: false });
 
     expectFail(await authAs(data.accessToken), "ONBOARDING_REQUIRED");
     expect(expectOk(await authAs(data.accessToken, { allowIncompleteOnboarding: true })).userId).toBe(user.id);
@@ -237,6 +236,7 @@ describe("mobileRefresh", () => {
     const after = await sessionRow(sessionIdOf(first.refreshToken));
     expect(after.refreshTokenHash).toBe(hashRefreshToken(next.refreshToken));
     expect(after.lastIp).toBe("10.9.9.9");
+    expect(after.signInIp).toBe(before.signInIp);
     expect(after.lastUsedAt.getTime()).toBeGreaterThanOrEqual(before.lastUsedAt.getTime());
   });
 
@@ -389,7 +389,34 @@ describe("ending sessions", () => {
     expectOk(await changePassword(user.id, { currentPassword: PASSWORD, password: STRONG, confirm: STRONG }));
     expect((await sessionRow(sessionIdOf(data.refreshToken))).revokedReason).toBe("PASSWORD_CHANGED");
     expectFail(await authAs(data.accessToken), "UNAUTHORIZED");
-    expectFail(await mobileRefresh({ refreshToken: data.refreshToken }, ip()), "UNAUTHORIZED");
+    const refused = await mobileRefresh({ refreshToken: data.refreshToken }, ip());
+    expectFail(refused, "UNAUTHORIZED");
+    // The app shows why on its login screen (#303).
+    expect(refused).toMatchObject({ error: signedOutMessage("password_changed") });
+  });
+
+  it("says when the session was signed out from another device, and nothing more otherwise (#303)", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const user = await makePasswordUser();
+    const revoked = await signIn(user);
+    await prisma.mobileSession.update({
+      where: { id: sessionIdOf(revoked.refreshToken) },
+      data: { revokedAt: new Date(), revokedReason: "REVOKED" },
+    });
+    expect(await mobileRefresh({ refreshToken: revoked.refreshToken }, ip())).toMatchObject({
+      ok: false,
+      error: signedOutMessage("signed_out_elsewhere"),
+    });
+
+    const loggedOut = await signIn(user);
+    await prisma.mobileSession.update({
+      where: { id: sessionIdOf(loggedOut.refreshToken) },
+      data: { revokedAt: new Date(), revokedReason: "LOGOUT" },
+    });
+    expect(await mobileRefresh({ refreshToken: loggedOut.refreshToken }, ip())).toMatchObject({
+      ok: false,
+      error: signedOutMessage(),
+    });
   });
 
   it("resetting the password ends mobile sessions at once", async () => {
@@ -420,48 +447,6 @@ describe("ending sessions", () => {
     await prisma.user.delete({ where: { id: user.id } });
     expectFail(await authAs(data.accessToken), "UNAUTHORIZED");
     expectFail(await mobileRefresh({ refreshToken: data.refreshToken }, ip()), "UNAUTHORIZED");
-  });
-});
-
-describe("Settings → Devices", () => {
-  it("lists active devices, newest use first", async () => {
-    const user = await makePasswordUser();
-    const phone = await signIn(user);
-    const tablet = expectOk(await mobileLogin({ ...loginInput(user.email), deviceName: "iPad", platform: "ios" }, ip()));
-    expectOk(await mobileLogout({ refreshToken: phone.refreshToken }));
-
-    const devices = await listMobileSessions(user.id);
-    expect(devices).toEqual([
-      expect.objectContaining({ id: sessionIdOf(tablet.refreshToken), deviceName: "iPad", platform: "IOS" }),
-    ]);
-  });
-
-  it("revokes one device, and only the owner can", async () => {
-    const user = await makePasswordUser();
-    const other = await makePasswordUser();
-    const data = await signIn(user);
-    const id = sessionIdOf(data.refreshToken);
-
-    expectFail(await revokeMobileSession(other.id, id), "NOT_FOUND");
-    expectOk(await authAs(data.accessToken));
-
-    expectOk(await revokeMobileSession(user.id, id));
-    expect((await sessionRow(id)).revokedReason).toBe("REVOKED");
-    expectFail(await authAs(data.accessToken), "UNAUTHORIZED");
-    expectFail(await revokeMobileSession(user.id, id), "NOT_FOUND");
-    expectFail(await revokeMobileSession(user.id, "not-an-id"), "NOT_FOUND");
-  });
-
-  it("revokes all devices without touching the web session version", async () => {
-    const user = await makePasswordUser();
-    const phone = await signIn(user);
-    const tablet = await signIn(user);
-
-    expect(expectOk(await revokeAllMobileSessions(user.id))).toBeUndefined();
-    expectFail(await authAs(phone.accessToken), "UNAUTHORIZED");
-    expectFail(await authAs(tablet.accessToken), "UNAUTHORIZED");
-    expect(await listMobileSessions(user.id)).toEqual([]);
-    expect((await prisma.user.findUniqueOrThrow({ where: { id: user.id } })).sessionVersion).toBe(0);
   });
 });
 

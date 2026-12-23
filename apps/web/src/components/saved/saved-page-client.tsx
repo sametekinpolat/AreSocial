@@ -10,7 +10,7 @@ import { Item, ItemList, ItemMeta, MetaDot } from "@/components/ui/item-list";
 import { PageHeader } from "@/components/ui/page-header";
 import { RelativeTime } from "@/components/ui/relative-time";
 import { SegmentedControl, type SegmentedOption } from "@/components/ui/segmented-control";
-import { CommunityAvatar } from "@/components/community/community-avatar";
+import { Avatar } from "@/components/ui/avatar";
 import { PostCard } from "@/components/post/post-card";
 import { UserLink } from "@/components/user/user-link";
 import { useOptimisticSave } from "@/hooks/use-optimistic-save";
@@ -70,7 +70,7 @@ function SavedCommentRow({ comment, onUnsaved }: { comment: SavedCommentItem; on
 
   return (
     <Item
-      leading={<CommunityAvatar name={comment.communityName} size="sm" />}
+      leading={<Avatar name={comment.authorHandle} src={comment.authorImage} size="sm" />}
       actions={
         <Button
           variant="ghost"

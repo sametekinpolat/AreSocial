@@ -27,10 +27,34 @@ Run everything from the repo root:
 | `pnpm test`, `pnpm test:coverage` | Unit tests in every workspace |
 | `pnpm test:integration`, `pnpm test:e2e` | Web integration and end-to-end tests |
 | `pnpm --filter @aresocial/mobile start` | Expo dev server for the app (see `apps/mobile/README.md`) |
+| `pnpm dev:all` (`scripts\dev.bat`) | Web, worker and Expo together, to test `development` on a phone (see below) |
+| `pnpm apk:build`, `pnpm apk:install` (`scripts\*-apk.bat`) | Build a staging APK and install it over USB (see `docs/deployment.md`) |
 
 To run a command in one workspace: `pnpm --filter @aresocial/web <script>`, `pnpm --filter @aresocial/mobile <script>` or `pnpm --filter @aresocial/shared <script>`.
 
 The web app's environment file is `apps/web/.env` (see `apps/web/.env.example`). The mobile app's is `apps/mobile/.env` (see `apps/mobile/.env.example`).
+
+## Develop against a phone
+
+`scripts\dev.bat` (or `pnpm dev:all`) starts everything needed to try the `development` branch on a phone with the dev client installed. It:
+
+1. checks that `apps/web/.env` exists, that Postgres, Redis and the S3 store in it answer, and that ports 3000 and 8081 are free. If not, it says which and starts nothing;
+2. switches to `development` and pulls it; with uncommitted changes it stops before touching git. Then it runs `pnpm install --frozen-lockfile`, applies new migrations (`prisma migrate deploy`) and regenerates the Prisma client;
+3. links the phone. With one plugged in over USB (USB debugging on, this computer allowed) it runs `adb reverse` for both ports, so the app reaches the API at `localhost` even without Wi-Fi. Otherwise it uses this computer's current address on the local network and prints it. Either way the address is passed to Expo directly: `apps/mobile/.env` is not changed, and a stale address there doesn't matter;
+4. runs the web dev server (`[web]`) and the media worker (`[worker]`) in its window, and Expo in a window of its own where its hotkeys work (`r` reloads the app). Ctrl+C in the first window, or any of the three stopping, stops all of them.
+
+Options:
+
+- `--no-update`: don't switch or pull: run the checkout as it is, on any branch. Dependencies and migrations are still brought up to date.
+- `--build-client`: first build the dev client and install it on the USB phone (`expo run:android`). Needed once, and again after a native package is added or updated. To build it as an APK file instead (to keep, or to install on a phone that isn't plugged in), use `scripts\build-dev-apk.bat`; see [Android builds](deployment.md#dev-app).
+
+The dev client is a separate app, **AreSocial Dev** (`com.aresocial.app.dev`, scheme `aresocial-dev://`), so it installs next to the staging AreSocial app and neither replaces the other. Website links keep opening the staging app. A dev client from before this split was installed as `com.aresocial.app`; uninstall that once (`adb uninstall com.aresocial.app`, which signs you out of it) and install the staging APK again.
+
+If something goes wrong:
+
+- *Isn't answering at …*: start the service's Docker container in WSL.
+- *Port … is already in use*: an earlier run, or a `pnpm dev` in another terminal, is still open. The message names the process.
+- The app can't reach the API over Wi-Fi: the phone must be on the same network, and Windows Firewall must allow Node on private networks. Some networks (guest, university) block devices from reaching each other; use USB instead.
 
 ## Shared code
 

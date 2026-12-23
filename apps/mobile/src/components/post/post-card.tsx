@@ -72,9 +72,7 @@ export const PostCard = memo(function PostCard({ post, context = "feed" }: { pos
       >
         <MetaRow post={post} context={context} />
 
-        {post.flair && (
-          <Chip label={post.flair.name} tone="tint" color={post.flair.colorHex} className="-mt-1" />
-        )}
+        {post.flair && <FlairChip post={post} flair={post.flair} />}
 
         {detail ? (
           <View className="gap-3">
@@ -118,6 +116,20 @@ export const PostCard = memo(function PostCard({ post, context = "feed" }: { pos
   );
 });
 
+/** The post's flair (#320): opens its community's feed filtered by it, like the web's link. */
+function FlairChip({ post, flair }: { post: PostCardData; flair: NonNullable<PostCardData["flair"]> }) {
+  return (
+    <Chip
+      label={flair.name}
+      tone="tint"
+      color={flair.colorHex}
+      className="-mt-1"
+      accessibilityLabel={`${flair.name} posts in c/${post.communityName}`}
+      onPress={() => router.push({ pathname: "/communities/[name]", params: { name: post.communityName, flair: flair.id } })}
+    />
+  );
+}
+
 /** The event ticket with a working RSVP (#163). */
 function PostEvent({ event }: { event: PostEventInfo }) {
   const { toggle, isPending } = useRsvp(event);
@@ -147,7 +159,7 @@ function MetaRow({ post, context }: { post: FeedPostData | PostCardData; context
               c/{post.communityName}
             </Text>
             <Text numberOfLines={1} className="font-body text-xs text-fg-muted">
-              <UserName username={post.authorUsername} label={post.authorHandle} className="font-body text-xs text-fg-muted" />
+              <UserName username={post.authorUsername} label={post.authorHandle} badge={post.authorBadge} className="font-body text-xs text-fg-muted" />
               <Text className="text-fg-subtle">{"  •  "}</Text>
               <RelativeTime date={post.createdAt} className="font-body text-xs text-fg-muted" />
             </Text>
@@ -161,11 +173,11 @@ function MetaRow({ post, context }: { post: FeedPostData | PostCardData; context
             accessibilityRole={post.authorUsername ? "link" : undefined}
             accessibilityLabel={handleLabel(post.authorHandle, post.authorUsername)}
           >
-            <Avatar name={post.authorHandle} />
+            <Avatar name={post.authorHandle} uri={post.authorImage} />
           </Pressable>
           <View className="flex-1">
             <Text numberOfLines={1} className="font-body-bold text-sm text-fg">
-              <UserName username={post.authorUsername} label={post.authorHandle} className="font-body-bold text-sm text-fg" />
+              <UserName username={post.authorUsername} label={post.authorHandle} badge={post.authorBadge} className="font-body-bold text-sm text-fg" />
             </Text>
             <RelativeTime date={post.createdAt} suffix numberOfLines={1} className="font-body text-xs text-fg-muted" />
           </View>

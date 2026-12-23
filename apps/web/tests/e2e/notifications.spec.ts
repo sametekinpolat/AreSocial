@@ -17,7 +17,7 @@ test.describe("notification badge", () => {
       `INSERT INTO "Notification" (id, "userId", type, "isRead") VALUES (gen_random_uuid(), $1, 'REPLY', false)`,
       [userId]
     );
-    // The badge also checks every 30 seconds; coming back to the tab checks at once.
+    // Changes made outside the app reach the badge when you come back to the tab (#340).
     await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
     await expect(badge).toHaveText("1");
   });

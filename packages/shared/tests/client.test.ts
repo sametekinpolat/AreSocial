@@ -99,6 +99,19 @@ describe("createApiClient", () => {
     await expect(api.me.get()).rejects.toMatchObject({ code: "UNAUTHORIZED", status: 401 });
     expect(store.value).toBeNull();
     expect(onSignedOut).toHaveBeenCalledOnce();
+    expect(onSignedOut).toHaveBeenCalledWith("UNAUTHORIZED");
+  });
+
+  it("passes on why the server ended the session (#303)", async () => {
+    const store = memoryStore(tokens(1));
+    const why = "You've been signed out because your password was changed. Log in again to continue.";
+    const { fetch } = server({
+      "POST /auth/refresh": () => ({ status: 401, body: { error: { code: "UNAUTHORIZED", message: why } } }),
+      "GET /me": () => error(401, "UNAUTHORIZED"),
+    });
+    const { api, onSignedOut } = client(store, fetch);
+    await expect(api.me.get()).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    expect(onSignedOut).toHaveBeenCalledWith(why);
   });
 
   it("keeps the session when the network fails", async () => {
@@ -194,6 +207,57 @@ describe("createApiClient", () => {
     await expect(api.events.rsvp("e1", true)).rejects.toMatchObject({ code: "UNAUTHORIZED" });
     await expect(api.communities.create({ name: "Chess" })).rejects.toMatchObject({ code: "UNAUTHORIZED" });
     expect(calls).toHaveLength(1);
+  });
+
+  it("keeps this phone signed in after a password change, with the new access token (#269)", async () => {
+    const store = memoryStore(tokens(1));
+    const { fetch, calls } = server({
+      "PUT /me/password": () => ({
+        status: 200,
+        body: { message: "Password changed.", accessToken: "access-new", accessTokenExpiresAt: inMinutes(15) },
+      }),
+      "POST /me/password/add": () => ({ status: 200, body: { message: "Password set." } }),
+      "GET /me": () => ({ status: 200, body: { user: { id: "u1" } } }),
+    });
+    const { api } = client(store, fetch);
+    const input = { currentPassword: "old", password: "new-password-1", confirm: "new-password-1" };
+    await expect(api.me.settings.changePassword(input)).resolves.toEqual({ message: "Password changed." });
+    expect(calls[0]).toMatchObject({ key: "PUT /me/password", auth: "Bearer access-1", body: input });
+    expect(store.value).toMatchObject({ accessToken: "access-new", refreshToken: "refresh-1" });
+    await api.me.get();
+    expect(calls.at(-1)).toMatchObject({ key: "GET /me", auth: "Bearer access-new" });
+
+    await api.me.settings.addPassword({ password: "pw", confirm: "pw" });
+    expect(calls.at(-1)).toMatchObject({ key: "POST /me/password/add", body: { password: "pw", confirm: "pw" } });
+  });
+
+  it("keeps this phone signed in through a two-factor change (#350)", async () => {
+    const store = memoryStore(tokens(1));
+    const proof = { password: "pw", code: "123456" };
+    const { fetch, calls } = server({
+      "POST /me/two-factor/methods/totp/confirm": () => ({
+        status: 200,
+        body: { message: "On.", recoveryCodes: ["a"], accessToken: "access-new", accessTokenExpiresAt: tokens(1).accessTokenExpiresAt },
+      }),
+      "DELETE /me/two-factor/methods/email": () => ({ status: 200, body: { message: "Removed." } }),
+    });
+    const { api } = client(store, fetch);
+    await expect(api.me.twoFactor.confirm("totp", "123456")).resolves.toEqual({ message: "On.", recoveryCodes: ["a"] });
+    expect(calls[0]).toMatchObject({ auth: "Bearer access-1", body: { code: "123456" } });
+    expect(store.value).toMatchObject({ accessToken: "access-new", refreshToken: "refresh-1" });
+
+    // A change that ends no session leaves the tokens alone.
+    await api.me.twoFactor.remove("email", proof);
+    expect(calls.at(-1)).toMatchObject({ key: "DELETE /me/two-factor/methods/email", auth: "Bearer access-new", body: proof });
+    expect(store.value).toMatchObject({ accessToken: "access-new" });
+  });
+
+  it("sends this phone's remembered-device token in a header, never in the URL (#350)", async () => {
+    const fetch = vi.fn<FetchLike>(async () => ({ ok: true, status: 200, text: async () => "{}", json: async () => ({ items: [] }) }) as never);
+    await client(memoryStore(tokens(1)), fetch).api.me.trustedDevices.list("remembered-token");
+    const [url, init] = fetch.mock.calls[0];
+    expect(url).not.toContain("remembered-token");
+    expect(init?.headers).toMatchObject({ "x-trusted-device": "remembered-token" });
   });
 
   it("clears local tokens on logout even if the server can't be reached", async () => {

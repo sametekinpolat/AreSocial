@@ -3,6 +3,8 @@
 import { useMemo, useState } from "react";
 import { Bell, CalendarDays, Images, Users, Heart, MessageCircle, PenLine, Plus, Search, Settings, Shield, Sparkles } from "lucide-react";
 import { ModPreview } from "./mod-preview";
+import { MessagesPreview } from "./messages-preview";
+import { RealtimeProvider } from "@/components/realtime-provider";
 import { EditorPreview, useDemoVideoUrl } from "./editor-preview";
 import { Section } from "./section";
 import { SettingsPreview } from "./settings-preview";
@@ -38,7 +40,7 @@ const PALETTE = [
 ] as const;
 
 export function StyleguideClient({ posts: mockPosts }: { posts: Posts }) {
-  const [tab, setTab] = useState<"editor" | "feed" | "kit" | "community" | "mod" | "communities" | "profile" | "settings" | "post" | "notifications" | "feedback">("kit");
+  const [tab, setTab] = useState<"editor" | "feed" | "kit" | "community" | "mod" | "communities" | "profile" | "settings" | "post" | "notifications" | "messages" | "feedback">("kit");
   const [vote, setVote] = useState<VoteValue | null>(null);
   const [community, setCommunity] = useState<string>(COMMUNITY_SWATCHES[2]);
 
@@ -56,16 +58,16 @@ export function StyleguideClient({ posts: mockPosts }: { posts: Posts }) {
   const homeFeed = useMemo(() => ({ items: posts, nextCursor: null }), [posts]);
   const communityFeed = useMemo(
     () => ({
-      items: posts.map((p, i) => ({ ...p, isPinned: i === 1, flair: i === 1 ? { name: "Guide", colorHex: "#A66BFF" } : null })),
+      items: posts.map((p, i) => ({ ...p, isPinned: i === 1, flair: i === 1 ? { id: "flair-guide", name: "Guide", colorHex: "#A66BFF" } : null })),
       nextCursor: null,
     }),
     [posts]
   );
 
   return (
+    <RealtimeProvider initial={{ messages: 2, notifications: 3 }} enabled={false}>
     <AppShell
       userCommunities={[{ name: "runners" }, { name: "webdev" }, { name: "foodies" }, { name: "photography" }]}
-      unreadNotifications={3}
     >
       <div className="mx-auto max-w-[1080px] px-3 pt-4 sm:px-6 md:pt-8">
         <SegmentedControl
@@ -83,6 +85,7 @@ export function StyleguideClient({ posts: mockPosts }: { posts: Posts }) {
             { value: "settings", label: "Settings", icon: Settings },
             { value: "post", label: "Post page", icon: MessageCircle },
             { value: "notifications", label: "Notifications", icon: Bell },
+            { value: "messages", label: "Messages", icon: MessageCircle },
             { value: "feedback", label: "Feedback", icon: Sparkles },
           ]}
         />
@@ -94,6 +97,8 @@ export function StyleguideClient({ posts: mockPosts }: { posts: Posts }) {
         <FeedbackPreview />
       ) : tab === "notifications" ? (
         <NotificationsPreview />
+      ) : tab === "messages" ? (
+        <MessagesPreview />
       ) : tab === "post" ? (
         <PostPreview post={posts[0]} />
       ) : tab === "communities" ? (
@@ -120,6 +125,12 @@ export function StyleguideClient({ posts: mockPosts }: { posts: Posts }) {
               { id: "r2", title: "Share routes responsibly", description: "Don't post private addresses or people's live locations.", displayOrder: 2 },
               { id: "r3", title: "No spam or ads", description: null, displayOrder: 3 },
             ],
+            flairs: [
+              { id: "flair-guide", name: "Guide", colorHex: "#A66BFF" },
+              { id: "flair-meetup", name: "Meetup", colorHex: null },
+              { id: "flair-question", name: "Question", colorHex: "#08B785" },
+            ],
+            flairRequired: false,
           }}
           feed={communityFeed}
           moderators={[
@@ -132,6 +143,7 @@ export function StyleguideClient({ posts: mockPosts }: { posts: Posts }) {
           canManagePosts={false}
           hasModerationAccess={false}
           currentSort="new"
+          currentFlair={null}
           currentUserId={null}
         />
       ) : tab === "feed" ? (
@@ -324,5 +336,6 @@ export function StyleguideClient({ posts: mockPosts }: { posts: Posts }) {
         </div>
       )}
     </AppShell>
+    </RealtimeProvider>
   );
 }

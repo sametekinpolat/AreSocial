@@ -43,3 +43,32 @@ export const ChangePasswordSchema = z
     message: "Pick a password you haven't used here before",
     path: ["password"],
   });
+
+/**
+ * Notification types a phone can turn off for push (#273). MENTION isn't
+ * sent yet (#62), so it isn't offered.
+ */
+export const PUSH_NOTIFICATION_TYPES = [
+  "REPLY",
+  "DIRECT_MESSAGE",
+  "COMMUNITY_INVITE",
+  "COMMUNITY_EVENT",
+  "REPORTS",
+  "URGENT_REPORT",
+  "BADGE_REVOKED",
+  "MALWARE_BLOCKED",
+] as const;
+export type PushNotificationType = (typeof PUSH_NOTIFICATION_TYPES)[number];
+
+/**
+ * `POST /api/v1/me/push-token`: this phone's Expo push token, and the types
+ * it mutes. Leave `mutedTypes` out to keep the saved ones (the app sends
+ * its token on every launch).
+ */
+export const PushTokenSchema = z.object({
+  token: z
+    .string()
+    .max(200)
+    .regex(/^Expo(nent)?PushToken\[[\w-]+\]$/, { message: "That isn't an Expo push token" }),
+  mutedTypes: z.array(z.enum(PUSH_NOTIFICATION_TYPES)).max(PUSH_NOTIFICATION_TYPES.length).optional(),
+});

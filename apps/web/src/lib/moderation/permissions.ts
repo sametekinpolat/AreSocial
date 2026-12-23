@@ -1,3 +1,4 @@
+import { canUseGlobalModeratorTools } from "@/lib/moderation/global-moderator";
 import { prisma } from "@/lib/prisma";
 
 export type ModerationContext = {
@@ -24,7 +25,8 @@ export async function getModerationContext(
   communityId: string
 ): Promise<ModerationContext> {
   const [globalMod, community, modRecord] = await Promise.all([
-    prisma.globalModerator.findUnique({ where: { userId }, select: { userId: true } }),
+    // Global powers need an authenticator app (#348).
+    canUseGlobalModeratorTools(userId),
     prisma.community.findUnique({ where: { id: communityId }, select: { ownerId: true, name: true } }),
     prisma.communityModerator.findUnique({
       where: { userId_communityId: { userId, communityId } },
@@ -32,7 +34,7 @@ export async function getModerationContext(
     }),
   ]);
 
-  const isGlobal = globalMod !== null;
+  const isGlobal = globalMod;
   const isOwner = community?.ownerId === userId;
   const isMod = modRecord !== null;
 
@@ -59,7 +61,8 @@ export async function getModeratorScope(userId: string): Promise<{
   assignedCommunityIds: string[];
 }> {
   const [globalMod, modRecords] = await Promise.all([
-    prisma.globalModerator.findUnique({ where: { userId }, select: { userId: true } }),
+    // Global powers need an authenticator app (#348).
+    canUseGlobalModeratorTools(userId),
     prisma.communityModerator.findMany({
       where: { userId },
       select: { communityId: true },
@@ -67,7 +70,7 @@ export async function getModeratorScope(userId: string): Promise<{
   ]);
 
   return {
-    isGlobalModerator: globalMod !== null,
+    isGlobalModerator: globalMod,
     assignedCommunityIds: modRecords.map((r) => r.communityId),
   };
 }

@@ -22,7 +22,8 @@ export type MediaJobName =
   | "reconcile"
   | "data-export"
   | "data-export-expire"
-  | "event-notify";
+  | "event-notify"
+  | "push-send";
 
 export function redisConnection(): ConnectionOptions {
   return {

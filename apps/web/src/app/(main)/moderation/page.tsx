@@ -1,15 +1,15 @@
 import type { Metadata } from "next";
-import { redirect } from "next/navigation";
-import { auth } from "@/auth";
 import Link from "next/link";
-import { Archive, Award, ChevronRight, Flag, Shield } from "lucide-react";
+import { Archive, Award, ChevronRight, Flag, Shield, Upload, UserRound } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { EmptyState } from "@/components/ui/empty-state";
 import { CommunityAvatar } from "@/components/community/community-avatar";
 import { formatCount } from "@/lib/format";
-import { getPlatformModerationOverview, isGlobalModerator } from "@/lib/services/moderation";
+import { getPlatformModerationOverview } from "@/lib/services/moderation";
 import { getPlatformReports } from "@/lib/services/reports";
+import { globalModeratorPage } from "@/lib/moderation/page-access";
+import { TwoFactorPrompt } from "@/components/moderation/two-factor-prompt";
 import { PlatformReports } from "@/components/moderation/platform-reports";
 
 export const dynamic = "force-dynamic";
@@ -17,15 +17,12 @@ export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Mod tools" };
 
 export default async function GlobalModerationPage() {
-  const session = await auth();
-  if (!session?.user?.id) redirect("/login");
-
-  // Only global moderators can access this page
-  if (!(await isGlobalModerator(session.user.id))) redirect("/");
+  const { userId, ready } = await globalModeratorPage();
+  if (!ready) return <TwoFactorPrompt />;
 
   const [communities, platformReports] = await Promise.all([
     getPlatformModerationOverview(),
-    getPlatformReports(session.user.id),
+    getPlatformReports(userId),
   ]);
   const withReports = communities.filter((c) => c.pendingReports > 0).length;
   const reports = platformReports.ok ? platformReports.data : [];
@@ -33,7 +30,7 @@ export default async function GlobalModerationPage() {
 
   return (
     <div className="mx-auto w-full max-w-3xl px-4 py-5 sm:py-8">
-      <header className="mb-5 flex items-center gap-3">
+      <header className="mb-5 flex flex-wrap items-center gap-3">
         <span className="flex size-14 shrink-0 items-center justify-center rounded-[1.2rem] bg-spectrum text-white shadow-float">
           <Shield className="size-7" />
         </span>
@@ -44,7 +41,13 @@ export default async function GlobalModerationPage() {
             {withReports !== 1 ? "ies" : "y"} with open reports
           </p>
         </div>
-        <div className="ml-auto flex shrink-0 gap-2">
+        {/* Below the title on narrow screens, beside it from sm up. */}
+        <div className="flex flex-wrap gap-2 sm:ml-auto">
+          <Button asChild variant="outline" size="sm">
+            <Link href="/moderation/accounts">
+              <UserRound /> Accounts
+            </Link>
+          </Button>
           <Button asChild variant="outline" size="sm">
             <Link href="/moderation/badges">
               <Award /> Badges
@@ -53,6 +56,11 @@ export default async function GlobalModerationPage() {
           <Button asChild variant="outline" size="sm">
             <Link href="/moderation/evidence">
               <Archive /> Evidence
+            </Link>
+          </Button>
+          <Button asChild variant="outline" size="sm">
+            <Link href="/moderation/uploads">
+              <Upload /> Uploads
             </Link>
           </Button>
         </div>

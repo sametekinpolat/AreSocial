@@ -4,6 +4,7 @@ import { auth } from "@/auth";
 import { getCommunityMeta } from "@/lib/services/communities";
 import { getModerationContext } from "@/lib/moderation/permissions";
 import { getModeratedCommunity, getModerationPanel } from "@/lib/services/moderation";
+import { ProtectAccountPrompt } from "@/components/auth/protect-account-prompt";
 import { ModerationPanel } from "@/components/moderation/panel";
 
 export const dynamic = "force-dynamic";
@@ -33,6 +34,7 @@ export default async function CommunityModerationPage({ params }: { params: Para
       community={{ ...community, status: community.status as string }}
       ctx={ctx}
       {...panel}
+      notice={<ProtectAccountPrompt userId={session.user.id} />}
     />
   );
 }

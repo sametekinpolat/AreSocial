@@ -1,3 +1,4 @@
+import { markSignUpProven } from "@/lib/services/membership";
 import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { hashEmailToken, newEmailToken, VERIFICATION_TTL_MS } from "@/lib/tokens";
@@ -55,7 +56,7 @@ export async function hasSignupProof(email: string, now = new Date()) {
   return row !== null;
 }
 
-type ContinueAccount = Omit<LoginAccount, "emailVerified" | "sessionVersion">;
+type ContinueAccount = Omit<LoginAccount, "emailVerified">;
 
 /**
  * Verifies the email and returns the account to sign in, if `token` (from the
@@ -76,7 +77,16 @@ export async function signInAfterVerification(token: unknown, proof: unknown, no
 
   const user = await prisma.user.findFirst({
     where: { email: link.identifier },
-    select: { id: true, name: true, email: true, username: true, emailVerified: true, mustSetPassword: true, mustChooseUsername: true },
+    select: {
+      id: true,
+      name: true,
+      email: true,
+      username: true,
+      emailVerified: true,
+      mustSetPassword: true,
+      mustChooseUsername: true,
+      sessionVersion: true,
+    },
   });
   if (!user) return null;
 
@@ -85,11 +95,40 @@ export async function signInAfterVerification(token: unknown, proof: unknown, no
     const { count } = await tx.verificationToken.deleteMany({ where: { token: proofHash } });
     if (count !== 1) return false;
     await tx.verificationToken.deleteMany({ where: { token: tokenHash } });
-    if (!user.emailVerified) await tx.user.update({ where: { id: user.id }, data: { emailVerified: now } });
+    if (!user.emailVerified) {
+      await tx.user.update({ where: { id: user.id }, data: { emailVerified: now } });
+      await markSignUpProven(tx, user.id, now);
+    }
     return true;
   });
   if (!spent) return null;
 
-  const { id, name, email, username, mustSetPassword, mustChooseUsername } = user;
-  return { id, name, email, username, mustSetPassword, mustChooseUsername };
+  const { id, name, email, username, mustSetPassword, mustChooseUsername, sessionVersion } = user;
+  return { id, name, email, username, mustSetPassword, mustChooseUsername, sessionVersion };
+}
+
+/** What a waiting "check your email" page learns from its proof (#306). */
+export type SignupProofStatus = { status: "pending" } | { status: "verified"; email: string };
+
+const PENDING: SignupProofStatus = { status: "pending" };
+
+/**
+ * Whether the sign-up that `proof` belongs to has verified its email, so the
+ * waiting page can move on (#306). Only the holder of the proof learns
+ * anything: a missing, wrong or expired proof answers `pending`, exactly
+ * like a sign-up still waiting, so this can't be used to find out whether
+ * an address is registered or verified. Read-only: nothing is spent.
+ */
+export async function signupProofStatus(proof: unknown, now = new Date()): Promise<SignupProofStatus> {
+  if (typeof proof !== "string" || !proof || proof.length > 200) return PENDING;
+  const row = await prisma.verificationToken.findUnique({
+    where: { token: hashEmailToken(proof) },
+    select: { identifier: true, expires: true },
+  });
+  const prefix = proofIdentifier("");
+  if (!row || row.expires < now || !row.identifier.startsWith(prefix)) return PENDING;
+
+  const email = row.identifier.slice(prefix.length);
+  const user = await prisma.user.findFirst({ where: { email }, select: { email: true, emailVerified: true } });
+  return user?.emailVerified && user.email ? { status: "verified", email: user.email } : PENDING;
 }

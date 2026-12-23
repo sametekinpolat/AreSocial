@@ -9,10 +9,12 @@
 export type ServiceErrorCode =
   | "INVALID" // 400 — input failed validation
   | "FORBIDDEN" // 403 — signed in, but not allowed
+  | "HIDDEN_BY_USER" // 403 — the user hid this list on their profile (#317); not "no activity"
   | "NOT_FOUND" // 404
   | "CONFLICT" // 409 — duplicate, already done, wrong state
   | "RATE_LIMITED" // 429 — too many attempts; try again later
-  | "INTERNAL"; // 500 — unexpected failure (already logged)
+  | "INTERNAL" // 500 — unexpected failure (already logged)
+  | "UNAVAILABLE"; // 503 — turned off for now, e.g. an upload switch (#331); the message says why
 
 export type ServiceOk<T> = { ok: true; message: string; data: T };
 export type ServiceFail = { ok: false; code: ServiceErrorCode; error: string };

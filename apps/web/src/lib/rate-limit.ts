@@ -1,44 +1,8 @@
 import { RateLimiterAbstract, RateLimiterMemory, RateLimiterRedis, RateLimiterRes } from 'rate-limiter-flexible';
-import Redis, { RedisOptions } from 'ioredis';
+import Redis from 'ioredis';
+import { buildRedisOptions } from '@/lib/redis-options';
+import { TWO_FACTOR_LIMITS } from '@aresocial/shared/validations/two-factor';
 
-function buildRedisOptions(): RedisOptions {
-  const commonOptions: RedisOptions = {
-    enableOfflineQueue: false,
-    maxRetriesPerRequest: 1,
-  };
-
-  const redisUrl = process.env.REDIS_URL;
-  if (!redisUrl) {
-    return {
-      ...commonOptions,
-      host: '127.0.0.1',
-      port: 6379,
-    };
-  }
-
-  try {
-    const parsed = new URL(redisUrl);
-    const dbFromPath = parsed.pathname && parsed.pathname !== '/'
-      ? Number(parsed.pathname.slice(1))
-      : undefined;
-
-    return {
-      ...commonOptions,
-      host: parsed.hostname || '127.0.0.1',
-      port: parsed.port ? Number(parsed.port) : 6379,
-      username: parsed.username || undefined,
-      password: parsed.password || undefined,
-      db: Number.isNaN(dbFromPath) ? undefined : dbFromPath,
-      ...(parsed.protocol === 'rediss:' ? { tls: {} } : {}),
-    };
-  } catch {
-    return {
-      ...commonOptions,
-      host: '127.0.0.1',
-      port: 6379,
-    };
-  }
-}
 
 const redisClient = new Redis(buildRedisOptions());
 let redisReady = false;
@@ -200,9 +164,25 @@ export const emailRateLimit = makeLimiter({
 
 // Password-reset requests (#36): 5 per 15 minutes per IP. Each address can
 // also get only one email per 5 minutes (emailRateLimit, keyed by address).
+// A "check your email" page asks whether the email is verified yet (#306):
+// one page polls about 70 times in 15 minutes, and a campus network shares
+// one IP, so the limit is per IP and generous.
+export const verificationStatusRateLimit = makeLimiter({
+  keyPrefix: 'verification_status',
+  points: 600,
+  duration: 600,
+});
+
 export const passwordResetRateLimit = makeLimiter({
   keyPrefix: 'password_reset',
   points: 5,
+  duration: 900,
+});
+
+// "This wasn't me" links (#266): opening and confirming, 10 per 15 minutes per IP.
+export const notMeRateLimit = makeLimiter({
+  keyPrefix: 'not_me',
+  points: 10,
   duration: 900,
 });
 
@@ -236,6 +216,27 @@ export const loginAccountRateLimit = makeLimiter({
   keyPrefix: 'login-account',
   points: 10,
   duration: 3600,
+});
+
+// Two-factor authentication (#348), per account. Wrong codes count
+// failures only; the tenth in an hour sets the 15-minute lock and is then
+// forgotten. Email codes: 3 sends per 10 minutes.
+export const twoFactorWrongCodeRateLimit = makeLimiter({
+  keyPrefix: 'two-factor-wrong',
+  points: TWO_FACTOR_LIMITS.wrongCodesPerHour,
+  duration: 3600,
+});
+
+export const twoFactorLockRateLimit = makeLimiter({
+  keyPrefix: 'two-factor-lock',
+  points: 1,
+  duration: TWO_FACTOR_LIMITS.lockMinutes * 60,
+});
+
+export const twoFactorEmailRateLimit = makeLimiter({
+  keyPrefix: 'two-factor-email',
+  points: TWO_FACTOR_LIMITS.emailSendsPerWindow,
+  duration: TWO_FACTOR_LIMITS.emailSendWindowMinutes * 60,
 });
 
 /**
@@ -343,6 +344,10 @@ export const actionRateLimits = {
   rsvp: makeLimiter({ keyPrefix: 'act_rsvp', points: 60, duration: 600 }),
   /** Blocking and unblocking. */
   block: makeLimiter({ keyPrefix: 'act_block', points: 30, duration: 600 }),
+  /** Direct messages (#59): a fast conversation fits, a spam script doesn't. */
+  message: makeLimiter({ keyPrefix: 'act_message', points: 30, duration: 60 }),
+  /** Signing sessions out from Settings → Devices (#266). */
+  session: makeLimiter({ keyPrefix: 'act_session', points: 20, duration: 600 }),
 } as const;
 
 export type ActionLimit = keyof typeof actionRateLimits;

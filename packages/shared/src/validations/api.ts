@@ -21,10 +21,11 @@ const cursor = z
 /** `?cursor=` of any paginated list. */
 export const PageQuerySchema = z.object({ cursor });
 
-/** `GET /api/v1/communities/{name}/posts?sort=&cursor=` */
+/** `GET /api/v1/communities/{name}/posts?sort=&cursor=&flair=` (`flair`: a flair id, #320). */
 export const CommunityPostsQuerySchema = z.object({
   sort: z.enum(COMMUNITY_POST_SORTS).default("new"),
   cursor,
+  flair: z.uuid({ error: "That flair doesn't exist." }).optional(),
 });
 
 export const COMMUNITY_DIRECTORY_SORTS = ["new", "popular"] as const;
@@ -136,7 +137,7 @@ export const UserParamsSchema = z.object({
 
 /** What a report is about (#163): a post, a comment or a user, by id. */
 export const ReportTargetSchema = z.object({
-  kind: z.enum(["post", "comment", "user"], { error: "Send kind: post, comment or user." }),
+  kind: z.enum(["post", "comment", "user", "message"], { error: "Send kind: post, comment, user or message." }),
   id: z.uuid({ error: "That doesn't exist." }),
 });
 
@@ -169,3 +170,128 @@ export const InviteParamsSchema = z.object({ id: z.uuid() });
 
 /** Body of `PUT /api/v1/invites/{id}`: accept (join) or decline. */
 export const InviteAnswerBodySchema = z.object({ accept: z.boolean({ error: "Send accept: true or false." }) });
+
+/* ── Community settings (#271) ───────────────────────────────────────── */
+
+/** `{name}/{id}` of `/api/v1/communities/{name}/rules/{id}`. */
+export const CommunityRuleParamsSchema = CommunityParamsSchema.extend({
+  id: z.uuid({ error: "That rule doesn't exist." }),
+});
+
+/** `{name}/{userId}` of `/api/v1/communities/{name}/moderators/{userId}`. */
+export const CommunityModeratorParamsSchema = CommunityParamsSchema.extend({
+  userId: z.uuid({ error: "That moderator doesn't exist." }),
+});
+
+/** Body of `POST` and `PATCH /api/v1/communities/{name}/rules[/{id}]`, the web's rule form. */
+export const RuleBodySchema = z.object({
+  title: z.string({ error: "Rule title is required." }).trim().min(1, "Rule title is required.").max(100, "Title is too long."),
+  description: z.string().trim().max(500, "Description is too long.").nullish(),
+});
+
+/** `{name}/{id}` of `/api/v1/communities/{name}/flairs/{id}` (#320). */
+export const CommunityFlairParamsSchema = CommunityParamsSchema.extend({
+  id: z.uuid({ error: "That flair doesn't exist." }),
+});
+
+/** Body of `PUT /api/v1/communities/{name}/rules/order`: every rule id, first rule first. */
+export const RuleOrderBodySchema = z.object({
+  ids: z.array(z.uuid({ error: "That rule doesn't exist." }), { error: "Send the rule ids in order." }).max(100),
+});
+
+/** What a moderator may do: manage posts, mute and ban, edit rules. */
+export const ModeratorPermissionsSchema = z.object(
+  {
+    canManagePosts: z.boolean(),
+    canRestrictUsers: z.boolean(),
+    canManageSettings: z.boolean(),
+  },
+  { error: "Send the moderator's permissions." }
+);
+
+/** Body of `POST /api/v1/communities/{name}/moderators`: add a member to the team. */
+export const AddModeratorBodySchema = z.object({
+  username: z.string({ error: "Enter a username." }).trim().min(1, "Enter a username.").max(64, "Enter a username."),
+  permissions: ModeratorPermissionsSchema,
+});
+
+/** Body of `PATCH /api/v1/communities/{name}/moderators/{userId}`. */
+export const ModeratorPermissionsBodySchema = z.object({ permissions: ModeratorPermissionsSchema });
+
+/** Body of `PUT /api/v1/communities/{name}/status`: close (with an optional reason) or reopen. */
+export const CommunityStatusBodySchema = z.object({
+  closed: z.boolean({ error: "Send closed: true or false." }),
+  reason: z.string().trim().max(500, "Keep the reason under 500 characters.").optional().transform((s) => s || undefined),
+});
+
+/** Body of `POST /api/v1/communities/{name}/transfer`: the new owner, who must be a member. */
+export const TransferBodySchema = z.object({
+  username: z.string({ error: "Enter a username." }).trim().min(1, "Enter a username.").max(64, "Enter a username."),
+});
+
+/** Body of `DELETE /api/v1/communities/{name}`: the community's name typed again, as the web asks. */
+export const DeleteCommunityBodySchema = z.object({
+  confirmName: z.string({ error: "Type the community's name to confirm." }),
+});
+
+/** `DELETE /api/v1/me/sessions/{kind}/{id}` (#266): a browser or a phone. */
+export const SessionParamsSchema = z.object({
+  kind: z.enum(["web", "mobile"], { error: "That device isn't signed in." }),
+  id: z.uuid({ error: "That device isn't signed in." }),
+});
+
+/* ── Community moderation (#270) ─────────────────────────────────────── */
+
+/** `{name}/{id}` of `/api/v1/communities/{name}/moderation/{reports|posts|comments|restrictions}/{id}`. */
+export const ModerationItemParamsSchema = CommunityParamsSchema.extend({
+  id: z.uuid({ error: "That doesn't exist." }),
+});
+
+/** A moderator's note, shown in the mod log (and to the user for mutes and bans). */
+const modReason = z
+  .string()
+  .trim()
+  .max(500, "Keep the reason under 500 characters.")
+  .optional()
+  .transform((s) => s || undefined);
+
+export const REPORT_USER_ACTIONS = ["none", "mute_1d", "mute_2d", "mute_7d", "ban"] as const;
+export type ReportUserActionKey = (typeof REPORT_USER_ACTIONS)[number];
+
+/**
+ * Body of `POST /api/v1/communities/{name}/moderation/reports/{id}`: dismiss
+ * it, or resolve it with an action against the reported user, like the web's
+ * Resolve and Dismiss. Resolving removes the reported post or comment.
+ */
+export const ReportDecisionBodySchema = z.discriminatedUnion(
+  "decision",
+  [
+    z.object({ decision: z.literal("dismiss") }),
+    z.object({
+      decision: z.literal("resolve"),
+      action: z.enum(REPORT_USER_ACTIONS, { error: "Pick an action." }).default("none"),
+      reason: modReason,
+    }),
+  ],
+  { error: "Send decision: resolve or dismiss." }
+);
+
+/** Body of `POST …/moderation/posts/{id}/remove` and `…/comments/{id}/remove`. */
+export const RemovalBodySchema = z.object({ reason: modReason });
+
+/** Body of `PUT …/moderation/posts/{id}/pin`: sets, never toggles. */
+export const PinBodySchema = z.object({ pinned: z.boolean({ error: "Send pinned: true or false." }) });
+
+/** Body of `PUT …/moderation/posts/{id}/link-preview` (#104). */
+export const LinkPreviewHiddenBodySchema = z.object({ hidden: z.boolean({ error: "Send hidden: true or false." }) });
+
+/**
+ * Body of `POST /api/v1/communities/{name}/moderation/restrictions`: mute
+ * (for `days`, or until lifted without it) or ban someone by username.
+ */
+export const RestrictionBodySchema = z.object({
+  username: z.string({ error: "Enter a username." }).trim().min(1, "Enter a username.").max(64, "Enter a username."),
+  type: z.enum(["MUTE", "BAN"], { error: "Send type: MUTE or BAN." }),
+  reason: modReason,
+  days: z.number().int().min(1, "Mute for at least a day.").max(365, "Mute for at most a year.").optional(),
+});

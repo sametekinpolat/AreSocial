@@ -3,7 +3,8 @@
 import * as React from "react";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { KeyRound, Link2, Loader2, LogOut, Mail, MailCheck, Smartphone } from "lucide-react";
+import { useSession } from "next-auth/react";
+import { GraduationCap, KeyRound, Link2, Loader2, LogOut, Mail, MailCheck, Monitor, Smartphone } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { Field } from "@/components/ui/field";
@@ -13,20 +14,29 @@ import { Input } from "@/components/ui/input";
 import { RelativeTime } from "@/components/ui/relative-time";
 import { SectionCard } from "@/components/ui/section-card";
 import { toast } from "@/components/ui/toast";
-import { GithubIcon } from "@/components/auth/oauth-buttons";
+import { ProviderIcon } from "@/components/auth/provider-icons";
+import { OAUTH_PROVIDER_INFO, isOAuthProvider } from "@/lib/auth-providers";
 import { PasswordInput, PasswordStrengthMeter } from "@/components/auth/password-input";
 import { useConfirm } from "@/hooks/use-confirm";
 import { usePasswordStrength } from "@/hooks/use-password-strength";
 import {
   cancelEmailChangeAction,
+  cancelMembershipChangeAction,
   changePasswordAction,
+  chooseUniversityContactAction,
+  requestMembershipChangeAction,
   requestEmailChangeAction,
-  revokeAllMobileSessionsAction,
-  revokeMobileSessionAction,
+  endOtherSessionsAction,
+  endSessionAction,
 } from "@/actions/settings";
 import { addPasswordAction, connectProviderAction, disconnectProviderAction } from "@/actions/sign-in-methods";
+import { TrustedDevices } from "@/components/settings/trusted-devices";
+import { TwoFactorCard } from "@/components/settings/two-factor-card";
 import type { AccountSettings as AccountSettingsData } from "@/lib/services/settings";
+import type { TrustedDeviceItem, TwoFactorStatus } from "@aresocial/shared/api";
 import { AUTH_LIMITS } from "@aresocial/shared/validations/auth";
+import { universityEmailMessage } from "@aresocial/shared/university";
+import { sessionOrigin, type DeviceSession } from "@aresocial/shared/sessions";
 
 type Props = Pick<
   AccountSettingsData,
@@ -35,41 +45,214 @@ type Props = Pick<
   | "email"
   | "emailVerified"
   | "pendingEmail"
+  | "universityEmail"
+  | "universityEmailVerifiedAt"
+  | "pendingUniversityEmail"
+  | "contactIsUniversity"
+  | "onlyUniversityEmail"
   | "hasPassword"
   | "linkedProviders"
   | "availableProviders"
-  | "mobileDevices"
+  | "devices"
 >;
 
-const PROVIDERS: Record<string, { label: string; icon: React.ReactNode }> = {
-  github: { label: "GitHub", icon: <GithubIcon /> },
-};
-const providerInfo = (id: string) =>
-  PROVIDERS[id] ?? { label: id.charAt(0).toUpperCase() + id.slice(1), icon: <Link2 /> };
+/** Label and icon from the shared provider list (#38); a provider since removed from it still shows. */
+const providerInfo = (id: string): { label: string; icon: React.ReactNode } =>
+  isOAuthProvider(id)
+    ? { label: OAUTH_PROVIDER_INFO[id].label, icon: <ProviderIcon provider={id} /> }
+    : { label: id.charAt(0).toUpperCase() + id.slice(1), icon: <Link2 /> };
 
 /** From the URL after a Connect round trip (#147): `?connected=1` or `?signInError=<Auth.js code>`. */
 export type ConnectOutcome = { connected?: boolean; signInError?: string | null };
 
-export function AccountSettings({ settings, connect = {} }: { settings: Props; connect?: ConnectOutcome }) {
+export function AccountSettings({
+  settings,
+  connect = {},
+  universityDomains,
+  twoFactor,
+  trustedDevices,
+}: {
+  settings: Props;
+  connect?: ConnectOutcome;
+  /** The allowed university domains (#274), from the server's config. */
+  universityDomains: string[];
+  twoFactor: TwoFactorStatus;
+  /** Devices that skip the two-factor code (#349). */
+  trustedDevices: TrustedDeviceItem[];
+}) {
+  const universityProven = settings.universityEmail !== null && settings.universityEmailVerifiedAt !== null;
   return (
     <>
-      <EmailCard email={settings.email} verified={settings.emailVerified !== null} pending={settings.pendingEmail} />
+      <ContactEmailCard
+        email={settings.email}
+        verified={settings.emailVerified !== null}
+        pending={settings.pendingEmail}
+        universityEmail={settings.universityEmail}
+        canUseUniversity={universityProven && !settings.contactIsUniversity}
+        contactIsUniversity={settings.contactIsUniversity}
+        onlyUniversityEmail={settings.onlyUniversityEmail}
+      />
+      <UniversityEmailCard
+        email={settings.universityEmail}
+        verified={settings.universityEmailVerifiedAt !== null}
+        pending={settings.pendingUniversityEmail}
+        domains={universityDomains}
+      />
       <PasswordCard settings={settings} />
+      <TwoFactorCard status={twoFactor} hasPassword={settings.hasPassword} />
       <LinkedAccountsCard
         hasPassword={settings.hasPassword}
         providers={settings.linkedProviders}
         available={settings.availableProviders}
         outcome={connect}
       />
-      <DevicesCard devices={settings.mobileDevices} />
+      <DevicesCard devices={settings.devices} trusted={trustedDevices} />
     </>
   );
 }
 
-/* ── Email ───────────────────────────────────────────────────────────────── */
+/* ── University email (#274) ─────────────────────────────────────────────── */
 
-function EmailCard({ email, verified, pending }: { email: string | null; verified: boolean; pending: string | null }) {
+/**
+ * The membership address: proves the account belongs to the university.
+ * Read-only; it can only move to another university address, proven again
+ * by a link (a student who becomes staff, for example).
+ */
+function UniversityEmailCard({
+  email,
+  verified,
+  pending,
+  domains,
+}: {
+  email: string | null;
+  verified: boolean;
+  pending: string | null;
+  domains: string[];
+}) {
   const router = useRouter();
+  const [isPending, startTransition] = useTransition();
+  const [error, setError] = useState<string | null>(null);
+  const [value, setValue] = useState("");
+  const [changing, setChanging] = useState(!email);
+
+  function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const formData = new FormData(e.currentTarget);
+    startTransition(async () => {
+      const result = await requestMembershipChangeAction(formData);
+      setError(result.error ?? null);
+      if (result.error) return;
+      setValue("");
+      setChanging(false);
+      toast.fromResult(result);
+      router.refresh();
+    });
+  }
+
+  function cancel() {
+    startTransition(async () => {
+      const result = await cancelMembershipChangeAction();
+      toast.fromResult(result);
+      router.refresh();
+    });
+  }
+
+  return (
+    <SectionCard
+      icon={<GraduationCap />}
+      title="University email"
+      description="Shows your account belongs to the university. It isn't shown to anyone else."
+    >
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-control bg-surface-2 px-3 py-2.5">
+        <span className="min-w-0 truncate text-sm font-semibold">{email ?? "No university email yet"}</span>
+        {email && <Chip tone={verified ? "success" : "warning"}>{verified ? "Confirmed" : "Not confirmed"}</Chip>}
+      </div>
+
+      {pending && (
+        <div className="mb-4 flex flex-wrap items-center gap-2">
+          <InlineAlert tone="info" className="flex-1">
+            Check <strong>{pending}</strong> for a confirmation link. Your current university email stays until you open it.
+          </InlineAlert>
+          <Button type="button" variant="ghost" size="sm" onClick={cancel} disabled={isPending}>
+            Cancel change
+          </Button>
+        </div>
+      )}
+
+      {changing ? (
+        <form onSubmit={handleSubmit} className="space-y-3">
+          <Field
+            id="new-university-email"
+            label={email ? "New university email" : "Your university email"}
+            error={error ?? undefined}
+            hint={`${universityEmailMessage(domains)} We'll send a link to it.`}
+          >
+            <Input
+              id="new-university-email"
+              name="email"
+              type="email"
+              autoComplete="email"
+              autoCapitalize="none"
+              spellCheck={false}
+              placeholder={`you@${domains[0] ?? "university.edu"}`}
+              required
+              value={value}
+              onChange={(e) => setValue(e.target.value)}
+              disabled={isPending}
+              aria-invalid={error ? true : undefined}
+              aria-describedby={error ? "new-university-email-error" : undefined}
+            />
+          </Field>
+          <div className="flex justify-end gap-2">
+            {email && (
+              <Button type="button" variant="ghost" size="sm" onClick={() => setChanging(false)} disabled={isPending}>
+                Cancel
+              </Button>
+            )}
+            <Button type="submit" size="sm" disabled={!value.trim() || isPending}>
+              {isPending ? <Loader2 className="animate-spin" /> : <MailCheck />}
+              Send link
+            </Button>
+          </div>
+        </form>
+      ) : (
+        <div className="flex justify-end">
+          <Button type="button" variant="outline" size="sm" onClick={() => setChanging(true)}>
+            Change to another university address
+          </Button>
+        </div>
+      )}
+    </SectionCard>
+  );
+}
+
+/* ── Contact email (#274) ────────────────────────────────────────────────── */
+
+/**
+ * Where emails go and the address you can sign in with: the university
+ * address, or a personal one confirmed by a link. A personal address keeps
+ * a way back in after the university mailbox closes.
+ */
+function ContactEmailCard({
+  email,
+  verified,
+  pending,
+  universityEmail,
+  canUseUniversity,
+  contactIsUniversity,
+  onlyUniversityEmail,
+}: {
+  email: string | null;
+  verified: boolean;
+  pending: string | null;
+  universityEmail: string | null;
+  /** The university address is proven, and isn't the contact address now. */
+  canUseUniversity: boolean;
+  contactIsUniversity: boolean;
+  onlyUniversityEmail: boolean;
+}) {
+  const router = useRouter();
+  const { update } = useSession();
   const [isPending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [value, setValue] = useState("");
@@ -95,12 +278,48 @@ function EmailCard({ email, verified, pending }: { email: string | null; verifie
     });
   }
 
+  function pickUniversity() {
+    startTransition(async () => {
+      const result = await chooseUniversityContactAction();
+      toast.fromResult(result);
+      if (result.error) return;
+      // The top bar and menus read the address from the session.
+      await update({});
+      router.refresh();
+    });
+  }
+
   return (
-    <SectionCard icon={<Mail />} title="Email" description="Where we send sign-in and account emails.">
+    <SectionCard
+      icon={<Mail />}
+      title="Contact email"
+      description="Sign in with it or your username. Password resets and security emails go here."
+    >
+      {onlyUniversityEmail && (
+        <InlineAlert tone="info" className="mb-4">
+          Your university email is your only email, and it may close after you graduate. Add a personal email, or connect
+          a sign-in below, so you can always get back in.
+        </InlineAlert>
+      )}
+
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-control bg-surface-2 px-3 py-2.5">
         <span className="min-w-0 truncate text-sm font-semibold">{email ?? "No email"}</span>
-        {email && <Chip tone={verified ? "success" : "warning"}>{verified ? "Verified" : "Not verified"}</Chip>}
+        <span className="flex flex-wrap items-center gap-1.5">
+          {email && contactIsUniversity && <Chip tone="neutral">University</Chip>}
+          {email && <Chip tone={verified ? "success" : "warning"}>{verified ? "Verified" : "Not verified"}</Chip>}
+        </span>
       </div>
+
+      {canUseUniversity && (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+          <p className="min-w-0 text-sm text-fg-muted">
+            Use <strong className="text-fg">{universityEmail}</strong> instead.
+          </p>
+          <Button type="button" variant="outline" size="sm" onClick={pickUniversity} disabled={isPending}>
+            Use my university email
+          </Button>
+        </div>
+      )}
 
       {pending && (
         <div className="mb-4 flex flex-wrap items-center gap-2">
@@ -116,9 +335,9 @@ function EmailCard({ email, verified, pending }: { email: string | null; verifie
       <form onSubmit={handleSubmit} className="space-y-3">
         <Field
           id="new-email"
-          label={pending ? "Use a different email" : "New email"}
+          label={pending ? "Use a different personal email" : contactIsUniversity ? "Add a personal email" : "New personal email"}
           error={error ?? undefined}
-          hint="We'll send a link to the new address. Nothing changes until you open it."
+          hint="Any address you read. We'll send it a link. Nothing changes until you open it."
         >
           <Input
             id="new-email"
@@ -451,19 +670,19 @@ function AddPasswordCard({ settings }: { settings: Props }) {
 
 /* ── Devices ─────────────────────────────────────────────────────────────── */
 
-const PLATFORM_LABEL: Record<Props["mobileDevices"][number]["platform"], string> = { IOS: "iOS", ANDROID: "Android" };
-
 /**
- * Phones signed in to the app (#160). Sessions don't expire, so this is where
- * a lost or unknown device gets signed out. The new-sign-in email links here.
+ * Every browser and phone signed in to the account (#160, #266), with where
+ * it was last used from (from its IP address only). Sessions only end when
+ * signed out, so this is where an unknown one gets ended; the new sign-in
+ * email links here.
  */
-function DevicesCard({ devices }: { devices: Props["mobileDevices"] }) {
+function DevicesCard({ devices, trusted }: { devices: DeviceSession[]; trusted: TrustedDeviceItem[] }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [busy, setBusy] = useState<string | null>(null);
   const { isArmed, confirm } = useConfirm();
 
-  function run(key: string, action: () => ReturnType<typeof revokeAllMobileSessionsAction>) {
+  function run(key: string, action: () => ReturnType<typeof endOtherSessionsAction>) {
     if (!confirm(key)) return;
     setBusy(key);
     startTransition(async () => {
@@ -473,13 +692,14 @@ function DevicesCard({ devices }: { devices: Props["mobileDevices"] }) {
     });
   }
 
+  const others = devices.filter((device) => !device.current).length;
   const allArmed = isArmed("all");
   const signOutAll =
-    devices.length > 1 ? (
+    others > 0 ? (
       <Button
         variant={allArmed ? "danger" : "ghost"}
         size="sm"
-        onClick={() => run("all", revokeAllMobileSessionsAction)}
+        onClick={() => run("all", endOtherSessionsAction)}
         disabled={isPending}
       >
         {busy === "all" ? <Loader2 className="animate-spin" /> : <LogOut />}
@@ -493,42 +713,51 @@ function DevicesCard({ devices }: { devices: Props["mobileDevices"] }) {
       className="scroll-mt-20"
       icon={<Smartphone />}
       title="Devices"
-      description="Phones signed in with the AreSocial app. If you don't recognise one, sign it out and change your password."
+      description="Browsers and phones signed in to your account. Locations are approximate and come from the IP address. If you don't recognise one, sign it out and change your password."
       action={signOutAll}
     >
       {devices.length === 0 ? (
-        <p className="text-sm text-fg-muted">No phones are signed in.</p>
+        <p className="text-sm text-fg-muted">Nothing else is signed in.</p>
       ) : (
         <ul className="divide-y divide-line">
           {devices.map((device) => {
-            const armed = isArmed(device.id);
+            const key = `${device.kind}:${device.id}`;
+            const armed = isArmed(key);
             return (
-              <li key={device.id} className="flex items-center gap-3 py-2.5 first:pt-0 last:pb-0">
+              <li key={key} className="flex items-center gap-3 py-2.5 first:pt-0 last:pb-0">
                 <IconBadge tone="neutral" size="sm" className="[&_svg]:size-4">
-                  <Smartphone />
+                  {device.kind === "web" ? <Monitor /> : <Smartphone />}
                 </IconBadge>
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-semibold">{device.deviceName}</p>
+                  <p className="flex items-center gap-2 truncate text-sm font-semibold">
+                    <span className="truncate">{device.label}</span>
+                    {device.current && <Chip>This device</Chip>}
+                  </p>
                   <p className="text-xs text-fg-muted">
-                    {PLATFORM_LABEL[device.platform]} · active <RelativeTime date={device.lastUsedAt} suffix /> · signed in{" "}
+                    {device.kind === "mobile" && device.platform ? `${device.platform} · ` : ""}
+                    active <RelativeTime date={device.lastUsedAt} suffix /> · signed in{" "}
                     <RelativeTime date={device.createdAt} suffix />
                   </p>
+                  <p className="truncate text-xs text-fg-muted">{sessionOrigin(device)}</p>
                 </div>
-                <Button
-                  variant={armed ? "danger" : "ghost"}
-                  size="sm"
-                  onClick={() => run(device.id, () => revokeMobileSessionAction(device.id))}
-                  disabled={isPending}
-                  aria-label={armed ? `Tap again to sign out ${device.deviceName}` : `Sign out ${device.deviceName}`}
-                >
-                  {busy === device.id ? <Loader2 className="animate-spin" /> : <LogOut />}
-                  {armed ? "Tap again" : "Sign out"}
-                </Button>
+                {!device.current && (
+                  <Button
+                    variant={armed ? "danger" : "ghost"}
+                    size="sm"
+                    onClick={() => run(key, () => endSessionAction(device.kind, device.id))}
+                    disabled={isPending}
+                    aria-label={armed ? `Tap again to sign out ${device.label}` : `Sign out ${device.label}`}
+                  >
+                    {busy === key ? <Loader2 className="animate-spin" /> : <LogOut />}
+                    {armed ? "Tap again" : "Sign out"}
+                  </Button>
+                )}
               </li>
             );
           })}
         </ul>
       )}
+      <TrustedDevices devices={trusted} />
     </SectionCard>
   );
 }

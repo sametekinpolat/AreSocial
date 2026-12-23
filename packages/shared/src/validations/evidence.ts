@@ -21,6 +21,8 @@ export const EVIDENCE_ACTIONS = [
   "LEGAL_HOLD_RELEASE",
   "BLOCK_FILE",
   "UNBLOCK_FILE",
+  "RECORD_LOOKUP",
+  "RECORD_EXPORT",
 ] as const;
 export type EvidenceActionName = (typeof EVIDENCE_ACTIONS)[number];
 
@@ -60,3 +62,22 @@ export const EvidenceLogQuerySchema = z.object({
   /** The id of the last entry already shown. */
   cursor: z.uuid().optional(),
 });
+
+/** "Activity records" lookups (#267): every search and export needs a reason, which is logged. */
+export const RecordLookupSchema = z.object({
+  q: z
+    .string()
+    .trim()
+    .min(1, "Type a username, an email, a post link or an id.")
+    .max(EVIDENCE_LIMITS.queryMax),
+  reason: reason("the lookup, such as a legal request number or a takeover report"),
+});
+
+export const LEGAL_HOLD_KINDS = ["USER", "POST", "COMMENT"] as const;
+export type LegalHoldKindName = (typeof LEGAL_HOLD_KINDS)[number];
+
+/** Keeps a user's, a post's or a comment's activity records past the retention period (#267). */
+export const RecordHoldSchema = z.discriminatedUnion("hold", [
+  z.object({ kind: z.enum(LEGAL_HOLD_KINDS), targetId: z.uuid(), hold: z.literal(true), reason: reason("the legal hold") }),
+  z.object({ kind: z.enum(LEGAL_HOLD_KINDS), targetId: z.uuid(), hold: z.literal(false) }),
+]);

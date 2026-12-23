@@ -9,6 +9,7 @@
     "./rich-text/editor": "./src/rich-text/editor/index.ts",
     "./rich-text/*": "./src/rich-text/*.ts",
     "./reports/*": "./src/reports/*.ts",
+    "./two-factor": "./src/two-factor.ts",
     "./result": "./src/result.ts",
     "./api": "./src/api.ts",
     "./posts": "./src/posts.ts",
@@ -16,10 +17,19 @@
     "./client": "./src/client/index.ts",
     "./password-strength": "./src/password-strength.ts",
     "./format": "./src/format.ts",
+    "./linkify": "./src/linkify.ts",
+    "./event-stream": "./src/event-stream.ts",
+    "./message-format": "./src/message-format.ts",
     "./search-syntax": "./src/search-syntax.ts",
     "./comments": "./src/comments.ts",
     "./badges": "./src/badges.ts",
-    "./composer": "./src/composer/index.ts"
+    "./composer": "./src/composer/index.ts",
+    "./sessions": "./src/sessions.ts",
+    "./legal": "./src/legal.ts",
+    "./preferences": "./src/preferences.ts",
+    "./university": "./src/university.ts",
+    "./upload-switches": "./src/upload-switches.ts",
+    "./verification-status": "./src/verification-status.ts"
   },
   "scripts": {
     "lint": "eslint",

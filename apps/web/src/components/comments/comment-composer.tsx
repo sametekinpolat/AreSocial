@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from "react";
 import dynamic from "next/dynamic";
+import { useSession } from "next-auth/react";
 import { MessageCircle } from "lucide-react";
 import { InlineAlert } from "@/components/ui/inline-alert";
 import { Avatar } from "@/components/ui/avatar";
@@ -50,6 +51,9 @@ export function CommentComposer({
   const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
   const isReply = !!parentCommentId;
+  // The viewer's own photo (#265), from the session like the top bar, so a
+  // new photo shows here as soon as the header does.
+  const viewerImage = useSession().data?.user?.image;
 
   if (!viewerHandle) {
     return (
@@ -87,7 +91,7 @@ export function CommentComposer({
 
   return (
     <div className={cn("flex gap-3", className)}>
-      {!isReply && <Avatar name={viewerHandle} size="sm" className="mt-1 hidden sm:flex" />}
+      {!isReply && <Avatar name={viewerHandle} src={viewerImage} size="sm" className="mt-1 hidden sm:flex" />}
       <div className="min-w-0 flex-1 space-y-2">
         {open || isReply ? (
           <CommentEditor

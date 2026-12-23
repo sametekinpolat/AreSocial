@@ -23,6 +23,8 @@ const MESSAGES: Record<ActionLimit, string> = {
   event: "You're creating events too fast. Please try again later.",
   rsvp: "Too many RSVP changes. Please wait a few minutes and try again.",
   block: "Too many block changes. Please wait a few minutes and try again.",
+  message: "You're sending messages too fast. Please wait a minute and try again.",
+  session: "Too many sign-outs. Please wait a few minutes and try again.",
 };
 
 /** Spends one `kind` action for `userId`; a failure to return when the limit is used up. */

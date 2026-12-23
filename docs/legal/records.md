@@ -1,0 +1,80 @@
+# Activity records and legal holds (#267)
+
+Turkish law (5651 and its regulations) expects a hosting provider to be able
+to say, when a court or the authorities ask, which account published a
+piece of content and from where. AreSocial keeps that in one append-only
+table, `ContentOrigin`, and nowhere else.
+
+## What is recorded
+
+One row per action, written in the same database transaction as the action
+itself: if the row can't be written, the action fails.
+
+| Action | `targetId` |
+| --- | --- |
+| `SIGN_UP` | the new user |
+| `POST_CREATE`, `POST_EDIT` | the post |
+| `COMMENT_CREATE`, `COMMENT_EDIT` | the comment |
+| `MEDIA_UPLOAD` | the upload |
+| `COMMUNITY_CREATE` | the community |
+| `REPORT_CREATE` | the report |
+| `INVITE_SEND` | the invite |
+
+Each row holds the account, time, IP address, source port (when the proxy
+supplies it, see [deployment](../deployment.md#activity-records-267)), the
+app (`WEB`, `MOBILE`, `SYSTEM` for scripts), the web or mobile session and
+the user agent. Votes, saves, follows and reading are **not** recorded.
+
+Rows have no foreign keys, so they outlive the account and the content; a
+database trigger refuses every `UPDATE`.
+
+## Sign-ins (#266)
+
+Every browser and app sign-in is a `WebSession` or `MobileSession` row:
+when it started and was last used, the address it signed in from and the
+last one seen, the approximate place and network looked up locally from
+that address, the browser or device, and when and why it ended. Ending a
+session marks it ended; the row stays for the retention period below,
+counted from when it ended. The owner sees their own in Settings → Devices
+and in `sessions.json`; global moderators see them in the same lookup as
+activity records (and in its CSV as `WEB_SIGN_IN` / `APP_SIGN_IN` rows).
+
+## Who can see them
+
+- **The user:** their own rows, in "Download your data"
+  (`activity-records.json`).
+- **Global moderators:** Moderation → Evidence → Activity records, by
+  username, email, post link or id. A reason is required; every lookup and
+  CSV export is written to the evidence access log (`RECORD_LOOKUP`,
+  `RECORD_EXPORT`) with the reason and the ids of the rows shown.
+- **Nobody else.** Community moderators can't see them, there is no
+  `/api/v1` route, and the values are never written to application logs or
+  sent to a third party.
+
+## How long
+
+`LEGAL_RECORD_RETENTION_DAYS`, default 730 days (2 years). The worker's
+daily `legal-records-expire` job deletes older rows, and sessions that
+ended that long ago, except those on legal hold (an account hold covers its
+sessions too).
+
+## Legal hold
+
+A global moderator can hold an account's rows or a post's or comment's
+rows, with a reason (e.g. the request number). Held rows never expire until
+the hold is released. Placing and releasing are written to the access log
+(`LEGAL_HOLD`, `LEGAL_HOLD_RELEASE`).
+
+## Privacy notice wording
+
+> To meet our legal obligations, when you sign up, post, comment, upload a
+> file, report, invite someone or create a community, we record the IP
+> address and port, the app and the time. We also keep a record of each
+> device you sign in with: its IP addresses, an approximate city and network
+> worked out from them on our own servers (never your device's GPS, and no
+> address is sent to anyone else), and when it was used and signed out.
+> You can see and sign out your devices in Settings → Devices. Only our
+> platform staff can see these records, only when they give a reason, and
+> every look is logged. We keep them for 2 years after the action or the
+> sign-out, or longer when a court or authority asks us to. You can download
+> your own records in "Download your data".

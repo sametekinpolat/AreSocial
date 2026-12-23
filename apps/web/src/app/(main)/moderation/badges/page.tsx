@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
-import { redirect } from "next/navigation";
-import { auth } from "@/auth";
-import { isGlobalModerator } from "@/lib/services/moderation";
+import { globalModeratorPage } from "@/lib/moderation/page-access";
+import { TwoFactorPrompt } from "@/components/moderation/two-factor-prompt";
 import { listBadges } from "@/lib/services/badges";
 import { BadgesScreen } from "@/components/badges/badges-screen";
 
@@ -10,10 +9,9 @@ export const metadata: Metadata = { title: "Badges" };
 
 /** Badge definitions and assignments (#138). Global moderators only. */
 export default async function BadgesPage() {
-  const session = await auth();
-  if (!session?.user?.id) redirect("/login");
-  if (!(await isGlobalModerator(session.user.id))) redirect("/");
+  const { userId, ready } = await globalModeratorPage();
+  if (!ready) return <TwoFactorPrompt />;
 
-  const badges = await listBadges(session.user.id);
+  const badges = await listBadges(userId);
   return <BadgesScreen badges={badges.ok ? badges.data : []} />;
 }

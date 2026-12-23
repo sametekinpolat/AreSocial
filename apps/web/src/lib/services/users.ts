@@ -14,6 +14,8 @@ import type { FeedPostData } from "@aresocial/shared/posts";
 import { getJoinedAmong } from "@/lib/services/communities";
 import { onboardingOf } from "@/lib/services/mobile-auth";
 import { usernameSchema } from "@aresocial/shared/validations/auth";
+import { profileHiddenMessage, type ProfileSection } from "@aresocial/shared/validations/profile-privacy";
+import { getProfileVisibility, type ProfileVisibility } from "@/lib/services/profile-privacy";
 
 const PROFILE_PAGE_SIZE = 20;
 
@@ -77,6 +79,7 @@ const profileCommentSelect = {
   upvotes: true,
   downvotes: true,
   createdAt: true,
+  user: { select: { image: true } },
   post: { select: { id: true, title: true, community: { select: { name: true } } } },
 } satisfies Prisma.CommentSelect;
 
@@ -89,27 +92,37 @@ function toProfileComment(c: Prisma.CommentGetPayload<{ select: typeof profileCo
     postId: c.post.id,
     postTitle: c.post.title,
     communityName: c.post.community.name,
+    // Profiles of hidden accounts aren't served at all, so the owner is listed.
+    authorImage: c.user.image,
   };
 }
 
 /**
  * A profile's header, stats, communities and moderated communities: what
- * the web page and `GET /api/v1/users/{username}` share (#163).
+ * the web page and `GET /api/v1/users/{username}` share (#163). Lists the
+ * user hid from this viewer (#317) come back empty, with a `null` count.
  */
-export async function getProfileOverview(user: ProfileUser, viewerId: string | null) {
+export async function getProfileOverview(
+  user: ProfileUser,
+  viewerId: string | null,
+  visibility?: ProfileVisibility
+) {
+  const { hidden, hiddenFromOthers } = visibility ?? (await getProfileVisibility(user.id, viewerId));
   const [viewerHasBlocked, postCount, commentCount, memberships, moderations, badges] = await Promise.all([
     hasBlocked(viewerId, user.id),
-    prisma.post.count({ where: { userId: user.id, ...visiblePostWhere } }),
-    prisma.comment.count({ where: visibleCommentsOf(user.id) }),
-    prisma.communityMember.findMany({
-      where: { userId: user.id, community: { isUserProfile: false } },
-      orderBy: { joinedAt: "desc" },
-      select: {
-        community: {
-          select: { id: true, name: true, description: true, isNsfw: true, memberCount: true },
-        },
-      },
-    }),
+    hidden.posts ? null : prisma.post.count({ where: { userId: user.id, ...visiblePostWhere } }),
+    hidden.comments ? null : prisma.comment.count({ where: visibleCommentsOf(user.id) }),
+    hidden.communities
+      ? null
+      : prisma.communityMember.findMany({
+          where: { userId: user.id, community: { isUserProfile: false } },
+          orderBy: { joinedAt: "desc" },
+          select: {
+            community: {
+              select: { id: true, name: true, description: true, isNsfw: true, memberCount: true },
+            },
+          },
+        }),
     prisma.communityModerator.findMany({
       where: { userId: user.id, community: { isUserProfile: false } },
       select: { community: { select: { name: true, ownerId: true } } },
@@ -118,7 +131,7 @@ export async function getProfileOverview(user: ProfileUser, viewerId: string | n
   ]);
 
   // Which of these communities the viewer is in, for the Join buttons.
-  const communityIds = memberships.map((m) => m.community.id);
+  const communityIds = (memberships ?? []).map((m) => m.community.id);
   const isOwnProfile = viewerId === user.id;
   const viewerJoinedIds = isOwnProfile
     ? communityIds
@@ -141,8 +154,12 @@ export async function getProfileOverview(user: ProfileUser, viewerId: string | n
     /** The viewer blocked this user: the page shows none of their posts or comments. */
     viewerHasBlocked,
     viewerJoinedIds,
-    stats: { posts: postCount, comments: commentCount, communities: memberships.length },
-    communities: memberships.map(({ community: c }) => ({
+    /** Lists the user hid from this viewer (#317): show the "made their … private" message instead. */
+    hidden,
+    /** Lists hidden from others that this viewer (the owner or a global moderator) still sees. */
+    hiddenFromOthers,
+    stats: { posts: postCount, comments: commentCount, communities: memberships?.length ?? null },
+    communities: (memberships ?? []).map(({ community: c }) => ({
       id: c.id,
       name: c.name,
       description: c.description,
@@ -160,28 +177,30 @@ export async function getProfileOverview(user: ProfileUser, viewerId: string | n
 
 /** Everything the profile page shows about `user` (from `findProfileUser`). */
 export async function getUserProfile(user: ProfileUser, viewerId: string | null) {
+  const visibility = await getProfileVisibility(user.id, viewerId);
+  const { hidden } = visibility;
   const [overview, posts, comments] = await Promise.all([
-    getProfileOverview(user, viewerId),
-    findPostCards(
-      {
-        where: { userId: user.id, ...visiblePostWhere },
-        orderBy: { createdAt: "desc" },
-        take: PROFILE_PAGE_SIZE,
-      },
-      viewerId
-    ),
-    prisma.comment.findMany({
-      where: visibleCommentsOf(user.id),
-      orderBy: { createdAt: "desc" },
-      take: PROFILE_PAGE_SIZE,
-      select: profileCommentSelect,
-    }),
+    getProfileOverview(user, viewerId, visibility),
+    hidden.posts
+      ? []
+      : findPostCards(
+          {
+            where: { userId: user.id, ...visiblePostWhere },
+            orderBy: { createdAt: "desc" },
+            take: PROFILE_PAGE_SIZE,
+          },
+          viewerId
+        ),
+    hidden.comments
+      ? []
+      : prisma.comment.findMany({
+          where: visibleCommentsOf(user.id),
+          orderBy: { createdAt: "desc" },
+          take: PROFILE_PAGE_SIZE,
+          select: profileCommentSelect,
+        }),
   ]);
-  return {
-    ...overview,
-    posts,
-    comments: (overview.viewerHasBlocked ? [] : comments).map(toProfileComment),
-  };
+  return { ...overview, posts, comments: (overview.viewerHasBlocked ? [] : comments).map(toProfileComment) };
 }
 
 /**
@@ -202,6 +221,12 @@ async function visibleProfileUser(
 
 const PROFILE_NOT_FOUND = "This account doesn't exist or isn't available.";
 
+/** `403 HIDDEN_BY_USER` (#317) when the user hid this list from the viewer, so it never reads as "no activity". */
+async function hiddenFromViewer(user: ProfileUser, viewerId: string | null, section: ProfileSection) {
+  const { hidden } = await getProfileVisibility(user.id, viewerId);
+  return hidden[section] ? fail("HIDDEN_BY_USER", profileHiddenMessage(user.username ?? displayName(user), section)) : null;
+}
+
 /** `GET /api/v1/users/{username}` (#163). */
 export async function getProfileForApi(
   username: string,
@@ -210,8 +235,18 @@ export async function getProfileForApi(
   const found = await visibleProfileUser(username, viewerId);
   if (!found.ok) return found;
   const user = found.data;
-  const { user: u, isOwnProfile, viewerHasBlocked, viewerJoinedIds, stats, communities, moderates, badges } =
-    await getProfileOverview(user, viewerId);
+  const {
+    user: u,
+    isOwnProfile,
+    viewerHasBlocked,
+    viewerJoinedIds,
+    hidden,
+    hiddenFromOthers,
+    stats,
+    communities,
+    moderates,
+    badges,
+  } = await getProfileOverview(user, viewerId);
   const joined = new Set(viewerJoinedIds);
   return ok("Profile loaded.", {
     user: {
@@ -226,6 +261,8 @@ export async function getProfileForApi(
     },
     isOwnProfile,
     viewerHasBlocked,
+    hidden,
+    hiddenFromOthers,
     stats,
     communities: communities.map((c) => ({ ...c, viewerIsMember: joined.has(c.id) })),
     moderates,
@@ -245,6 +282,8 @@ export async function getProfilePostsPage(
   const found = await visibleProfileUser(username, viewerId);
   if (!found.ok) return found;
   const user = found.data;
+  const hiddenPosts = await hiddenFromViewer(user, viewerId, "posts");
+  if (hiddenPosts) return hiddenPosts;
   if (await hasBlocked(viewerId, user.id)) return ok("Posts loaded.", { items: [], nextCursor: null });
   return getUserPostsPage(user.id, viewerId, cursor);
 }
@@ -258,6 +297,8 @@ export async function getProfileCommentsPage(
   const found = await visibleProfileUser(username, viewerId);
   if (!found.ok) return found;
   const user = found.data;
+  const hiddenComments = await hiddenFromViewer(user, viewerId, "comments");
+  if (hiddenComments) return hiddenComments;
   if (await hasBlocked(viewerId, user.id)) return ok("Comments loaded.", { items: [], nextCursor: null });
 
   const scope = `user-comments:${user.id}`;

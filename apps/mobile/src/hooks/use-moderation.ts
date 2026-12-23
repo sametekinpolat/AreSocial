@@ -1,0 +1,100 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { MessageResponse } from "@aresocial/shared/api";
+import { useToast } from "@/components/ui";
+import { api } from "@/lib/api";
+import { errorMessage } from "@/lib/errors";
+import { useSession } from "@/providers/session";
+
+/**
+ * Community moderation (#270): the queue and the daily actions, the web's
+ * moderation panel. The server checks every permission; the app only hides
+ * what a moderator can't do.
+ */
+
+export const moderationKeys = { panel: (name: string) => ["moderation", name.toLowerCase()] as const };
+
+/** `enabled: false` skips it, e.g. on a community the viewer doesn't moderate. */
+export function useModerationPanel(name: string, { enabled = true } = {}) {
+  const { status } = useSession();
+  return useQuery({
+    queryKey: moderationKeys.panel(name),
+    queryFn: () => api.communities.moderation.panel(name),
+    enabled: enabled && status === "signed-in",
+  });
+}
+
+/**
+ * One moderation action. A toast says how it went. Removing or pinning
+ * changes what feeds and post pages show, so everything is refetched, like
+ * the web refreshing its pages; restrictions only touch the queue.
+ */
+function useModAction<V>(name: string, run: (vars: V) => Promise<MessageResponse>, { refetchAll = true } = {}) {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  return useMutation({
+    mutationFn: run,
+    onSuccess: ({ message }) => {
+      toast(message, "success");
+      return refetchAll ? queryClient.invalidateQueries() : queryClient.invalidateQueries({ queryKey: moderationKeys.panel(name) });
+    },
+    onError: (e) => toast(errorMessage(e), "danger"),
+  });
+}
+
+export type ReportDecision = { id: string; decision: "dismiss" } | { id: string; decision: "resolve"; action: Parameters<typeof api.communities.moderation.resolveReport>[2]; reason?: string };
+
+export function useDecideReport(name: string) {
+  return useModAction(name, (d: ReportDecision) =>
+    d.decision === "dismiss"
+      ? api.communities.moderation.dismissReport(name, d.id)
+      : api.communities.moderation.resolveReport(name, d.id, d.action, d.reason)
+  );
+}
+
+export function useRemoveContent(name: string) {
+  return useModAction(name, ({ kind, id, reason }: { kind: "post" | "comment"; id: string; reason?: string }) =>
+    kind === "post" ? api.communities.moderation.removePost(name, id, reason) : api.communities.moderation.removeComment(name, id, reason)
+  );
+}
+
+/** Gives a post another flair, or none (#320). */
+export function useSetPostFlair(name: string) {
+  return useModAction(name, ({ id, flairId }: { id: string; flairId: string | null }) => api.communities.moderation.setPostFlair(name, id, flairId));
+}
+
+export function useSetPinned(name: string) {
+  return useModAction(name, ({ id, pinned }: { id: string; pinned: boolean }) => api.communities.moderation.setPinned(name, id, pinned));
+}
+
+/** Hides or shows one post's link preview (#104). */
+export function useSetLinkPreviewHidden(name: string) {
+  return useModAction(name, ({ id, hidden }: { id: string; hidden: boolean }) =>
+    api.communities.moderation.setLinkPreviewHidden(name, id, hidden)
+  );
+}
+
+/** Global moderators: removes a link preview's image from every post with that link (#104). */
+export function useRemoveLinkPreviewImage(name: string) {
+  return useModAction(name, (id: string) => api.communities.moderation.removeLinkPreviewImage(name, id));
+}
+
+export function useRestrict(name: string) {
+  return useModAction(name, (input: Parameters<typeof api.communities.moderation.restrict>[1]) => api.communities.moderation.restrict(name, input), {
+    refetchAll: false,
+  });
+}
+
+export function useLiftRestriction(name: string) {
+  return useModAction(name, (id: string) => api.communities.moderation.lift(name, id), { refetchAll: false });
+}
+
+/** A removed post's photos. Signed URLs expire quickly, so they're never kept once the viewer closes. */
+export function useHiddenPhotos(name: string, postId: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ["moderation", name.toLowerCase(), "photos", postId],
+    queryFn: () => api.communities.moderation.hiddenPhotos(name, postId),
+    enabled,
+    gcTime: 0,
+    staleTime: 0,
+  });
+}

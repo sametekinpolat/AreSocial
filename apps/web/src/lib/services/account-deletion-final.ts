@@ -1,3 +1,4 @@
+import { endSessionsArgs } from "@/lib/services/sessions";
 import { MediaPurpose, PostStatus } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { sendAccountDeletedEmail } from "@/lib/mail";
@@ -77,11 +78,12 @@ export async function finalizeAccountDeletion(userId: string, now = new Date()):
     if (!locked.length) return null;
     const user = await tx.user.findUniqueOrThrow({
       where: { id: userId },
-      select: { username: true, email: true, name: true, deletionRemovesContent: true },
+      select: { username: true, email: true, universityEmail: true, name: true, deletionRemovesContent: true },
     });
 
     // "Also remove my posts and comments": the same as the author deleting
-    // them. Nothing is erased; photos go to the evidence vault.
+    // them, messages included. Nothing is erased; photos go to the evidence
+    // vault. Kept messages stay with the other person under "Deleted account".
     let restricted = 0;
     if (user.deletionRemovesContent) {
       await tx.post.updateMany({
@@ -89,23 +91,52 @@ export async function finalizeAccountDeletion(userId: string, now = new Date()):
         data: { isDeleted: true, status: PostStatus.REMOVED },
       });
       await tx.comment.updateMany({ where: { userId, isDeleted: false }, data: { isDeleted: true } });
+      // Their direct messages (#59) show as "Message deleted", like a message they deleted.
+      await tx.message.updateMany({ where: { senderId: userId, deletedAt: null }, data: { deletedAt: new Date() } });
       restricted = await restrictMedia(tx, { OR: [{ post: { userId } }, { comment: { userId } }] }, "ADMINS");
     }
 
     await tx.deletedAccount.upsert({
       where: { id: userId },
-      create: { id: userId, username: user.username, email: user.email, name: user.name, reservesUsername: true },
-      update: { username: user.username, email: user.email, name: user.name, reservesUsername: true },
+      // The university address can't open a new account while this row is
+      // kept (#274), like the username.
+      create: {
+        id: userId,
+        username: user.username,
+        email: user.email,
+        universityEmail: user.universityEmail,
+        name: user.name,
+        reservesUsername: true,
+      },
+      update: {
+        username: user.username,
+        email: user.email,
+        universityEmail: user.universityEmail,
+        name: user.name,
+        reservesUsername: true,
+      },
     });
 
     // Everything that was only about the person.
     await tx.account.deleteMany({ where: { userId } });
     await tx.session.deleteMany({ where: { userId } });
-    await tx.mobileSession.deleteMany({ where: { userId } });
+    // Session records stay until the legal retention period ends (#266);
+    // they were ended when the deletion was requested, this only makes sure.
+    await tx.mobileSession.updateMany(endSessionsArgs(userId, "ACCOUNT_DELETION"));
+    await tx.webSession.updateMany(endSessionsArgs(userId, "ACCOUNT_DELETION"));
     // Email verification, sign-up proof and password reset links.
     const identifiers = [resetIdentifier(userId), ...(user.email ? [user.email, proofIdentifier(user.email)] : [])];
     await tx.verificationToken.deleteMany({ where: { identifier: { in: identifiers } } });
     await tx.userPreference.deleteMany({ where: { userId } });
+    // Two-factor authentication (#348): secrets, codes, challenges, remembered devices and email codes.
+    await tx.twoFactorMethod.deleteMany({ where: { userId } });
+    await tx.recoveryCode.deleteMany({ where: { userId } });
+    await tx.twoFactorChallenge.deleteMany({ where: { userId } });
+    await tx.trustedDevice.deleteMany({ where: { userId } });
+    await tx.verificationToken.deleteMany({ where: { identifier: `2fa:${userId}` } });
+    // Sign-up choices (#308): only about the person, and in their data export until now.
+    await tx.preferenceChange.deleteMany({ where: { userId } });
+    await tx.policyAcceptance.deleteMany({ where: { userId } });
     await tx.communityModerator.deleteMany({ where: { userId } });
     await tx.communityMember.deleteMany({ where: { userId } });
     await tx.communityInvite.deleteMany({ where: { OR: [{ inviterId: userId }, { inviteeId: userId }] } });
@@ -126,11 +157,16 @@ export async function finalizeAccountDeletion(userId: string, now = new Date()):
         username: null,
         email: null,
         emailVerified: null,
+        universityEmail: null,
+        universityEmailVerifiedAt: null,
         image: null,
         bannerImageUrl: null,
         passwordHash: null,
         mustSetPassword: false,
         mustChooseUsername: false,
+        twoFactorEnabledAt: null,
+        twoFactorResetAt: null,
+        twoFactorResetCancelHash: null,
         deletedAt: now,
       },
     });

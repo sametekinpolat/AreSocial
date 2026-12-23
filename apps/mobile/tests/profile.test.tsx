@@ -1,15 +1,16 @@
+import { NOTHING_HIDDEN } from "@aresocial/shared/validations/profile-privacy";
 import { ACCOUNT_BEING_DELETED } from "@aresocial/shared/validations/account-deletion";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import type { QueryClient } from "@tanstack/react-query";
 import { router } from "expo-router";
 import type { UserProfileResponse } from "@aresocial/shared/api";
 import { ApiRequestError } from "@aresocial/shared/client";
-import EditProfileScreen from "@/app/(app)/edit-profile";
 import ProfileScreen from "@/app/(app)/u/[username]";
 import { PostCard } from "@/components/post/post-card";
 import { api } from "@/lib/api";
 import { useSession } from "@/providers/session";
-import { makePost } from "./fixtures";
+import { LECTURER_BADGE, makePost } from "./fixtures";
+import { GLOBAL_MODERATOR_BADGE } from "@aresocial/shared/badges";
 import { TestProviders, testQueryClient } from "./providers";
 
 jest.mock("expo-router", () => ({
@@ -53,6 +54,8 @@ function makeProfile(overrides: Partial<UserProfileResponse> = {}): UserProfileR
     },
     isOwnProfile: false,
     viewerHasBlocked: false,
+    hidden: NOTHING_HIDDEN,
+    hiddenFromOthers: NOTHING_HIDDEN,
     stats: { posts: 1, comments: 1, communities: 1 },
     communities: [{ id: "c1", name: "cs_students", description: "CS at uni", isNsfw: false, memberCount: 42, viewerIsMember: true }],
     moderates: [{ name: "cs_students", role: "owner" }],
@@ -72,7 +75,7 @@ beforeEach(() => {
   jest.mocked(api.users.posts).mockResolvedValue({ items: [makePost({ title: "Engines and looms", authorHandle: "ada" })], nextCursor: null });
   jest.mocked(api.users.comments).mockResolvedValue({
     items: [
-      { id: "k1", body: "Notes on the engine", score: 5, createdAt: "2026-12-01T10:00:00.000Z", postId: "p9", postTitle: "Analytical", communityName: "cs_students" },
+      { id: "k1", body: "Notes on the engine", score: 5, createdAt: "2026-12-01T10:00:00.000Z", postId: "p9", postTitle: "Analytical", communityName: "cs_students", authorImage: null },
     ],
     nextCursor: "next",
   });
@@ -115,7 +118,7 @@ describe("profile screen", () => {
     jest.mocked(api.users.get).mockResolvedValue(makeProfile({ isOwnProfile: true }));
     await wrap(<ProfileScreen />);
     await fireEvent.press(await screen.findByRole("button", { name: "Edit profile" }));
-    expect(router.push).toHaveBeenCalledWith("/edit-profile");
+    expect(router.push).toHaveBeenCalledWith("/settings");
     expect(screen.getByText("That's you")).toBeOnTheScreen();
   });
 
@@ -124,6 +127,38 @@ describe("profile screen", () => {
     await wrap(<ProfileScreen />);
     expect(await screen.findByText(/You blocked u\/ada/)).toBeOnTheScreen();
     expect(api.users.posts).not.toHaveBeenCalled();
+  });
+
+  it("shows a notice in place of the lists they hid, and doesn't fetch them (#317)", async () => {
+    jest.mocked(api.users.get).mockResolvedValue(
+      makeProfile({
+        hidden: { posts: true, comments: true, communities: true },
+        stats: { posts: null, comments: null, communities: null },
+        communities: [],
+      })
+    );
+    await wrap(<ProfileScreen />);
+    expect(await screen.findByText("u/ada has made their posts private.")).toBeOnTheScreen();
+    expect(screen.getByRole("button", { name: "Posts: private" })).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole("tab", { name: "Comments" }));
+    expect(screen.getByText("u/ada has made their comments private.")).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole("tab", { name: "Communities" }));
+    expect(screen.getByText("u/ada has made their communities private.")).toBeOnTheScreen();
+    // Moderated communities stay listed.
+    await fireEvent.press(screen.getByRole("tab", { name: "About" }));
+    expect(screen.getByText("Owner")).toBeOnTheScreen();
+    expect(api.users.posts).not.toHaveBeenCalled();
+    expect(api.users.comments).not.toHaveBeenCalled();
+  });
+
+  it("marks lists hidden from others on your own profile (#317)", async () => {
+    signedIn({ id: "u-ada", username: "ada", name: "Ada Lovelace" });
+    jest.mocked(api.users.get).mockResolvedValue(
+      makeProfile({ isOwnProfile: true, hiddenFromOthers: { posts: true, comments: false, communities: false } })
+    );
+    await wrap(<ProfileScreen />);
+    expect(await screen.findByText("Engines and looms")).toBeOnTheScreen();
+    expect(screen.getByText("Hidden from others. Only you and global moderators can see this list.")).toBeOnTheScreen();
   });
 
   it("says the account isn't available on a 404", async () => {
@@ -153,33 +188,18 @@ describe("author names (#183)", () => {
     expect(screen.queryByText(/u\/user_3f9a2c/)).toBeNull();
     expect(screen.queryByRole("link", { name: "user_3f9a2c" })).toBeNull();
   });
-});
 
-describe("edit profile", () => {
-  it("saves the display name and goes back", async () => {
-    signedIn({ id: "u-ada", username: "ada", name: "Ada" });
-    jest.mocked(api.me.updateProfile).mockResolvedValue({ user: { id: "u-ada", username: "ada", name: "Ada Lovelace" } });
-    await wrap(<EditProfileScreen />);
-    const save = screen.getByRole("button", { name: "Save" });
-    expect(save).toBeDisabled();
-    await fireEvent.changeText(screen.getByLabelText("Display name"), "  Ada Lovelace ");
-    await fireEvent.press(save);
-    await waitFor(() => expect(api.me.updateProfile).toHaveBeenCalledWith({ name: "Ada Lovelace" }));
-    await waitFor(() => expect(router.back).toHaveBeenCalled());
-    expect(reload).toHaveBeenCalled();
-  });
-
-  it("shows the server's error", async () => {
-    signedIn({ id: "u-ada", username: "ada", name: null });
-    jest.mocked(api.me.updateProfile).mockRejectedValue(new ApiRequestError("INVALID", "Display name cannot exceed 50 characters", 400));
-    await wrap(<EditProfileScreen />);
-    await fireEvent.changeText(screen.getByLabelText("Display name"), "Ada");
-    await fireEvent.press(screen.getByRole("button", { name: "Save" }));
-    expect(await screen.findByText("Display name cannot exceed 50 characters")).toBeOnTheScreen();
-  });
-
-  it("sends guests to sign in", async () => {
-    await wrap(<EditProfileScreen />);
-    expect(screen.getByText("redirect:/login")).toBeOnTheScreen();
+  it("shows all of their badges in the order the API sends (#304)", async () => {
+    const team = { id: "b2", name: "Founder", description: "Started AreSocial", icon: "sparkles", color: "event", category: "PLATFORM_TEAM" } as const;
+    jest.mocked(api.users.get).mockResolvedValue(makeProfile({ badges: [LECTURER_BADGE, GLOBAL_MODERATOR_BADGE, team] }));
+    await wrap(<ProfileScreen />);
+    await screen.findByText("Ada Lovelace");
+    const badges = screen.getAllByTestId("user-badge");
+    expect(badges.map((b) => b.props.accessibilityLabel)).toEqual([
+      "Lecturer: Verified university staff",
+      "Global moderator: Moderates AreSocial as a whole.",
+      "Founder: Started AreSocial",
+    ]);
+    expect(screen.queryByRole("button", { name: /Assign badge/ })).toBeNull();
   });
 });

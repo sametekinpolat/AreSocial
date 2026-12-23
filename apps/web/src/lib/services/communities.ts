@@ -1,4 +1,6 @@
+import { recordOrigin } from "@/lib/services/content-origin";
 import { prisma } from "@/lib/prisma";
+import { signalUnread } from "@/lib/realtime/bus";
 import { staffBadgeOf, staffBadgeSelect } from "@/lib/queries/badges";
 import { CommunityStatus, InviteStatus, NotificationType } from "@/generated/prisma/client";
 import { AddRuleSchema, CreateCommunitySchema, InviteUserSchema } from "@aresocial/shared/validations/community";
@@ -180,6 +182,7 @@ export async function getCommunityOverview(name: string, viewerId: string | null
     where: { name },
     include: {
       rules: { orderBy: { displayOrder: "asc" } },
+      flairs: { where: { active: true }, select: { id: true, name: true, colorHex: true }, orderBy: [{ displayOrder: "asc" }, { createdAt: "asc" }] },
     },
   });
   if (!community) return null;
@@ -210,6 +213,9 @@ export async function getCommunityOverview(name: string, viewerId: string | null
         displayOrder: r.displayOrder,
       })),
       createdAt: community.createdAt.toISOString(),
+      flairs: community.flairs,
+      // Every flair retired: nobody could post, so it isn't required (see getComposerFlairs).
+      flairRequired: community.flairRequired && community.flairs.length > 0,
     },
     moderators: moderators.map((m) => ({
       userId: m.userId,
@@ -222,7 +228,9 @@ export async function getCommunityOverview(name: string, viewerId: string | null
       isMember: member,
       canManageSettings: modCtx?.canManageSettings ?? false,
       canManagePosts: modCtx?.canManagePosts ?? false,
+      canRestrictUsers: modCtx?.canRestrictUsers ?? false,
       hasModerationAccess: modCtx?.hasAnyAccess ?? false,
+      isGlobalModerator: modCtx?.isGlobalModerator ?? false,
     },
   };
 }
@@ -299,6 +307,7 @@ export async function createCommunity(
         select: { id: true },
       });
       await tx.communityMember.create({ data: { userId, communityId: community.id } });
+      await recordOrigin(tx, "COMMUNITY_CREATE", community.id, userId);
       await tx.communityModerator.create({
         data: {
           userId,
@@ -495,16 +504,18 @@ export async function sendInvite(
 /** Days after a declined invite before the same community can invite again (#212). */
 export const INVITE_COOLDOWN_DAYS = 14;
 
-function createInvite(communityId: string, inviterId: string, inviteeId: string) {
-  return prisma.$transaction(async (tx) => {
+async function createInvite(communityId: string, inviterId: string, inviteeId: string) {
+  await prisma.$transaction(async (tx) => {
     const invite = await tx.communityInvite.create({
       data: { communityId, inviterId, inviteeId, status: InviteStatus.PENDING },
       select: { id: true },
     });
+    await recordOrigin(tx, "INVITE_SEND", invite.id, inviterId);
     await tx.notification.create({
       data: { userId: inviteeId, actorId: inviterId, type: NotificationType.COMMUNITY_INVITE, inviteId: invite.id },
     });
   });
+  await signalUnread([inviteeId]);
 }
 
 export async function respondToInvite(

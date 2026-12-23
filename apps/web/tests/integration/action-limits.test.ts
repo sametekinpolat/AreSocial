@@ -19,6 +19,8 @@ const SIZES: Record<ActionLimit, { points: number; duration: number }> = {
   event: { points: 10, duration: 3600 },
   rsvp: { points: 60, duration: 600 },
   block: { points: 30, duration: 600 },
+  message: { points: 30, duration: 60 },
+  session: { points: 20, duration: 600 },
 };
 
 describe("limitAction", () => {

@@ -50,9 +50,15 @@ compose --profile jobs pull web worker jobs
 
 log "starting databases, storage, antivirus and the tunnel"
 compose up -d --wait postgres redis
-# On the very first start clamd needs a few minutes to download its
-# signatures; uploads in that window fail their scan and must be retried.
-compose up -d seaweedfs clamav cloudflared
+compose up -d seaweedfs cloudflared
+# Uploads are scanned (#102) and the media health check fails while clamd is
+# down, so wait for it. Instant when it's already running; on the very first
+# start it downloads its signatures, which takes a few minutes (the image's
+# own health check, clamdcheck.sh).
+if ! compose up -d --wait --wait-timeout 600 clamav; then
+  log "clamav isn't healthy: nothing else changed, ${PREVIOUS:-the old version} keeps running"
+  exit 1
+fi
 
 log "running migrations"
 if ! compose run --rm jobs; then

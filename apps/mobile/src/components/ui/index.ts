@@ -1,6 +1,7 @@
 export * from "./avatar";
 export * from "./button";
 export * from "./card";
+export * from "./checkbox";
 export * from "./chip";
 export * from "./empty-state";
 export * from "./field";
@@ -15,4 +16,5 @@ export * from "./side-sheet";
 export * from "./skeleton";
 export * from "./text";
 export * from "./toast";
+export * from "./user-badge";
 export * from "./tones";

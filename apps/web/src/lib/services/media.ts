@@ -1,3 +1,4 @@
+import { originRow } from "@/lib/services/content-origin";
 import { randomUUID } from "node:crypto";
 import type { UploadStatus, UploadTicket } from "@aresocial/shared/api";
 import { z } from "zod";
@@ -11,7 +12,6 @@ import {
   MEDIA_RULES,
   UploadIdsSchema,
   checkMediaFile,
-  isPurposeEnabled,
   type MediaPurpose,
 } from "@aresocial/shared/validations/media";
 import {
@@ -37,6 +37,7 @@ import {
 import { getModerationContext } from "@/lib/moderation/permissions";
 import { enqueueProcessMedia } from "@/lib/media/queue";
 import { recordEvidenceAccess } from "@/lib/services/evidence";
+import { uploadSwitchRefusal } from "@/lib/services/upload-switches";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -68,13 +69,16 @@ export async function createUpload(userId: string, input: unknown): Promise<Serv
   if (!parsed.success) return invalid(parsed.error, "Upload is not valid.");
   const { purpose, mimeType, size } = parsed.data;
 
-  if (!isPurposeEnabled(purpose)) return fail("INVALID", "This kind of upload isn't available yet.");
   const problem = checkMediaFile(purpose, { type: mimeType, size });
   if (problem) return fail("INVALID", problem);
   if (!isMediaConfigured()) {
     console.error("createUpload failed", new MediaNotConfiguredError(["see .env.example"]));
     return unavailable();
   }
+
+  // Runtime switch (#331). Only new tickets are refused: uploads under way may finish.
+  const paused = await uploadSwitchRefusal(purpose);
+  if (paused) return paused;
 
   const { success } = await checkRateLimit(uploadRateLimit, userId);
   if (!success) return fail("RATE_LIMITED", "You're uploading too fast. Please wait a few minutes.");
@@ -90,17 +94,20 @@ export async function createUpload(userId: string, input: unknown): Promise<Serv
     const id = randomUUID();
     const key = sourceKey(userId, id);
     const signed = await presignUpload(key, mimeType, size);
-    await prisma.media.create({
-      data: {
-        id,
-        userId,
-        purpose,
-        type: MEDIA_RULES[purpose].kind === "video" ? MediaType.VIDEO : MediaType.IMAGE,
-        sourceKey: key,
-        declaredMime: mimeType,
-        declaredSize: size,
-      },
-    });
+    await prisma.$transaction([
+      prisma.media.create({
+        data: {
+          id,
+          userId,
+          purpose,
+          type: MEDIA_RULES[purpose].kind === "video" ? MediaType.VIDEO : MediaType.IMAGE,
+          sourceKey: key,
+          declaredMime: mimeType,
+          declaredSize: size,
+        },
+      }),
+      originRow("MEDIA_UPLOAD", id, userId),
+    ]);
     return ok("Upload ready.", { id, uploadUrl: signed.url, headers: signed.headers, expiresIn: signed.expiresIn });
   });
 }

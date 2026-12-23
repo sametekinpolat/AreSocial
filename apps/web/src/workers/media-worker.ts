@@ -34,10 +34,15 @@ import {
 import { buildDataExport, expireDataExports, failDataExport } from "@/lib/services/data-export";
 import { notifyEventMembers } from "@/lib/services/events";
 import { pruneOldNotifications } from "@/lib/services/notifications";
+import { pushProvider, sendPendingPushes } from "@/lib/services/push";
 import { finalizeDueAccountDeletions } from "@/lib/services/account-deletion-final";
 import { getMediaConfig } from "@/lib/media/config";
 import { isScannerEnabled } from "@/lib/media/clamav";
 import { prisma } from "@/lib/prisma";
+import { updateGeoipDatabases } from "@/lib/geoip-update";
+import { expireActivityRecords } from "@/lib/services/legal-records";
+import { eraseExpiredMessages } from "@/lib/services/messages";
+import { runTwoFactorMaintenance } from "@/lib/services/two-factor";
 
 // Fail fast on a missing setting instead of failing every job.
 getMediaConfig();
@@ -83,8 +88,18 @@ const worker = new Worker(
         return finalizeDueAccountDeletions();
       case "notifications-prune":
         return { pruned: await pruneOldNotifications() };
+      case "geoip-update":
+        return updateGeoipDatabases();
+      case "legal-records-expire":
+        return expireActivityRecords();
+      case "messages-expire":
+        return eraseExpiredMessages();
+      case "two-factor":
+        return runTwoFactorMaintenance();
       case "event-notify":
         return notifyEventMembers((job.data as EventNotifyJob).eventId);
+      case "push-send":
+        return sendPendingPushes();
       default:
         throw new UnrecoverableError(`Unknown media job: ${job.name}`);
     }
@@ -129,6 +144,22 @@ await mediaQueue().upsertJobScheduler("notifications-prune", { every: 24 * HOUR 
 // Final deletion of accounts past their 30-day grace period (#144). An
 // account that fails is retried on the next run.
 await mediaQueue().upsertJobScheduler("account-deletion", { every: 24 * HOUR }, { name: "account-deletion" });
+// Deletes activity records past LEGAL_RECORD_RETENTION_DAYS, unless on legal hold (#267).
+await mediaQueue().upsertJobScheduler("legal-records-expire", { every: 24 * HOUR }, { name: "legal-records-expire" });
+// Erases the text of direct messages deleted or removed longer ago than
+// MEDIA_EVIDENCE_RETENTION_DAYS, unless on legal hold or still reported (#59).
+await mediaQueue().upsertJobScheduler("messages-expire", { every: 24 * HOUR }, { name: "messages-expire" });
+// Moderators' 2FA resets take effect after 72 hours; spent sign-in challenges go (#348).
+await mediaQueue().upsertJobScheduler("two-factor", { every: HOUR }, { name: "two-factor" });
+// Push notifications (#273): what's new since each phone's last push.
+// Off unless PUSH_NOTIFICATIONS=expo: no push provider is chosen yet.
+if (pushProvider() === "expo") {
+  await mediaQueue().upsertJobScheduler("push-send", { every: 10 * 1000 }, { name: "push-send", opts: { attempts: 1 } });
+} else {
+  await mediaQueue().removeJobScheduler("push-send");
+}
+// Fresh GeoLite2 files for session locations (#266); does nothing without a MaxMind key.
+await mediaQueue().upsertJobScheduler("geoip-update", { every: 7 * 24 * HOUR }, { name: "geoip-update" });
 
 console.log(
   `media worker ready: concurrency ${concurrency}, antivirus ${isScannerEnabled() ? "on" : "off"}`

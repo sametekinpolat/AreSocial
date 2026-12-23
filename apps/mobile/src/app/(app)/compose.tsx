@@ -18,22 +18,25 @@ import {
 import type { FeedPostData } from "@aresocial/shared/posts";
 import { fromPlainText } from "@aresocial/shared/rich-text/plain-text";
 import { POST_LIMITS } from "@aresocial/shared/validations/post";
+import { flairProblem } from "@aresocial/shared/validations/flair";
 import {
   MEDIA_LIMITS,
-  PHOTO_UPLOADS_ENABLED,
-  VIDEO_UPLOADS_ENABLED,
   checkMediaFile,
   formatMb,
   type MediaKind,
 } from "@aresocial/shared/validations/media";
 import { CommunityPicker } from "@/components/composer/community-picker";
+import { FlairPicker } from "@/components/flairs/flair-picker";
 import { MediaDraftView } from "@/components/composer/media-draft";
 import { EditorLayout } from "@/components/editor/editor-layout";
 import { EditorToolbar, ToolButton } from "@/components/editor/editor-toolbar";
 import { RichTextEditor } from "@/components/editor/rich-text-editor";
 import { useRichTextEditor } from "@/components/editor/use-rich-text-editor";
 import { Button, EmptyState, InlineAlert, Sheet, Skeleton, Text, useToast } from "@/components/ui";
+import { UPLOAD_KINDS, uploadBadge, uploadNotice, uploadsAllowed } from "@aresocial/shared/upload-switches";
+import { useUploadSwitches } from "@/hooks/use-app-config";
 import { useEditPost, useJoinedCommunities, usePhotoUploads, useSubmitPost } from "@/hooks/use-composer";
+import { useCommunityFlairs } from "@/hooks/use-flairs";
 import { usePost } from "@/hooks/use-posts";
 import { cx } from "@/lib/cx";
 import { errorMessage } from "@/lib/errors";
@@ -48,7 +51,8 @@ const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).sli
 /**
  * The full-screen composer (#180), laid out like the web's mobile "sheet"
  * composer: Close · New post · Post on top, then the community, the title,
- * the body and the post's media, with the toolbar riding on the keyboard.
+ * the post's flair (#320), the body and its media, with the toolbar riding
+ * on the keyboard.
  * `?community=name` preselects a community (from its page); `?edit=id`
  * edits your own post instead. Drafts aren't kept, like the web; leaving
  * with something unsaved asks first.
@@ -95,7 +99,7 @@ function NewPost({ community }: { community?: string }) {
   return <Composer communities={communities.data} preselected={preselected} />;
 }
 
-/** Editing your own post, like the web's inline editor: its title, body and media. */
+/** Editing your own post, like the web's inline editor: its title, flair, body and media. */
 function EditPost({ id }: { id: string }) {
   const { status, user } = useSession();
   const post = usePost(id);
@@ -174,6 +178,13 @@ function Composer({
   const create = useSubmitPost();
   const edit = useEditPost(editing?.id ?? "");
   const [community, setCommunity] = useState<JoinedCommunity | null>(preselected);
+  // Flair (#320): the picked community's choices. A flair belongs to its community, so switching clears it.
+  const flairChoice = useCommunityFlairs(community?.name ?? null).data ?? null;
+  const initialFlairId = editing?.flair?.id ?? null;
+  const [flairId, setFlairId] = useState<string | null>(initialFlairId);
+  const flairChanged = flairId !== initialFlairId;
+  // An edit is checked only when the flair changed: a post can keep what it had.
+  const flairWhy = editing && !flairChanged ? null : flairProblem(flairChoice, flairId);
   const [title, setTitle] = useState(editing?.title ?? "");
   const [titleFocused, setTitleFocused] = useState(!editing);
   const [media, setMedia] = useState<Media | null>(initialMedia);
@@ -182,13 +193,15 @@ function Composer({
   /** Set when leaving for good (posted, or discard confirmed): then nothing asks. */
   const [exit, setExit] = useState<{ action?: Parameters<typeof navigation.dispatch>[0] } | null>(null);
 
+  // Runtime upload switches (#331), checked again each time the composer opens.
+  const { switches, refresh: refreshSwitches } = useUploadSwitches({ refreshOnMount: true });
   const pending = create.isPending || edit.isPending;
   const draft: PostDraft<PickedFile> = { title, content: editor.read.content, bodyLength: editor.read.length, media };
-  const problem = editor.read.error ?? draftProblem(draft);
+  const problem = editor.read.error ?? draftProblem(draft, { switches }) ?? flairWhy;
   // A new post asks before closing once anything is written; an edit, once anything changed.
   const snapshot = (d: PostDraft<PickedFile>) => JSON.stringify([d.title.trim(), d.content, mediaPayload(d.media)]);
   const [unchanged] = useState(() => snapshot(draft));
-  const unsaved = editing ? snapshot(draft) !== unchanged : !isDraftEmpty(draft);
+  const unsaved = editing ? snapshot(draft) !== unchanged || flairChanged : !isDraftEmpty(draft);
 
   /* ── Leaving ─────────────────────────────────────────────────────── */
 
@@ -215,15 +228,22 @@ function Composer({
 
   /* ── Media ───────────────────────────────────────────────────────── */
 
-  const uploads = usePhotoUploads((localId: string, upload: UploadState) =>
-    setMedia((prev) => (prev?.kind === "photos" ? { kind: "photos", photos: prev.photos.map((p) => (p.id === localId ? { ...p, upload } : p)) } : prev))
-  );
+  const uploads = usePhotoUploads((localId: string, upload: UploadState) => {
+    // A refusal may mean uploads were just paused (#331): show the new state.
+    if (upload.status === "failed") refreshSwitches();
+    setMedia((prev) => (prev?.kind === "photos" ? { kind: "photos", photos: prev.photos.map((p) => (p.id === localId ? { ...p, upload } : p)) } : prev));
+  });
+  // Paused kinds (and photos turned off) get a notice; video that is off just shows "Soon".
+  const uploadNotices = UPLOAD_KINDS.flatMap((kind) => {
+    const { state } = switches[kind];
+    const show = state === "maintenance" || (state === "off" && kind === "photos");
+    return show ? [{ kind, text: uploadNotice(switches, kind) }] : [];
+  });
 
   function mediaDisabled(kind: MediaKind) {
     if (pending) return true;
     if (media && media.kind !== kind) return true; // one media kind per post
-    if (kind === "photos") return !PHOTO_UPLOADS_ENABLED;
-    if (kind === "video") return !VIDEO_UPLOADS_ENABLED;
+    if (kind === "photos" || kind === "video") return !uploadsAllowed(switches, kind);
     return false;
   }
 
@@ -278,11 +298,12 @@ function Composer({
     const read = await editor.flush();
     if (read.error) return setError(read.error);
     const latest: PostDraft<PickedFile> = { title, content: read.content, bodyLength: read.length, media };
-    const why = draftProblem(latest);
+    const why = draftProblem(latest, { switches }) ?? flairWhy;
     if (why) return setError(why);
     setError(null);
     if (editing) {
-      edit.mutate(editPayload(latest, initialMedia), {
+      // The flair is sent only when it changed (null removes it).
+      edit.mutate({ ...editPayload(latest, initialMedia), ...(flairChanged ? { flairId } : {}) }, {
         onSuccess: () => {
           toast("Post updated", "success");
           setExit({});
@@ -292,7 +313,7 @@ function Composer({
       return;
     }
     create.mutate(
-      { ...draftPayload(latest), communityId: community.id },
+      { ...draftPayload(latest), communityId: community.id, ...(flairId ? { flairId } : {}) },
       {
         onSuccess: () => {
           toast("Your post is now live in the feed.", "success");
@@ -318,7 +339,7 @@ function Composer({
         icon={ImagePlus}
         active={media?.kind === "photos"}
         disabled={mediaDisabled("photos")}
-        badge={PHOTO_UPLOADS_ENABLED ? undefined : "Soon"}
+        badge={uploadBadge(switches, "photos")}
         onPress={() => setPhotoSourceOpen(true)}
       />
       <ToolButton
@@ -326,7 +347,7 @@ function Composer({
         icon={Clapperboard}
         active={media?.kind === "video"}
         disabled={mediaDisabled("video")}
-        badge={VIDEO_UPLOADS_ENABLED ? undefined : "Soon"}
+        badge={uploadBadge(switches, "video")}
         onPress={() => {}}
       />
     </>
@@ -356,7 +377,26 @@ function Composer({
         }
       >
         {/* A post stays in its community: shown, not changeable, while editing. */}
-        <CommunityPicker communities={communities} selected={community} onSelect={setCommunity} disabled={pending || !!editing} />
+        <CommunityPicker
+          communities={communities}
+          selected={community}
+          onSelect={(next) => {
+            if (next.id !== community?.id) setFlairId(null);
+            setCommunity(next);
+          }}
+          disabled={pending || !!editing}
+        />
+        {flairChoice && (
+          <FlairPicker
+            flairs={flairChoice.flairs}
+            // Like the web: an edit can drop the flair unless one is required and the post had one.
+            required={flairChoice.required && (!editing || !!editing.flair)}
+            current={editing?.flair}
+            value={flairId}
+            onChange={setFlairId}
+            disabled={pending}
+          />
+        )}
         {error && <InlineAlert tone="danger">{error}</InlineAlert>}
         <TitleInput
           value={title}
@@ -371,6 +411,9 @@ function Composer({
           <RichTextEditor editor={editor} />
         </View>
         {editor.read.error && <InlineAlert tone="danger">{editor.read.error}</InlineAlert>}
+        {uploadNotices.map(({ kind, text }) => (
+          <InlineAlert key={kind}>{text}</InlineAlert>
+        ))}
         {media && (
           <MediaDraftView
             media={media}

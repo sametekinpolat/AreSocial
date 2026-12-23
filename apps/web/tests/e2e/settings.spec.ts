@@ -1,6 +1,6 @@
-import { as, expect, test, toast, visible } from "./fixtures";
+import { as, expect, logIn, test, toast, visible } from "./fixtures";
 import { USERS } from "./data";
-import { idOf, query } from "./db";
+import { idOf, query, verificationTokenFor } from "./db";
 
 test.describe("settings", () => {
   test.use(as("outsider"));
@@ -18,6 +18,49 @@ test.describe("settings", () => {
     await expect(field).toHaveValue(name);
     await page.goto(`/u/${USERS.outsider.username}`);
     await expect(page.getByRole("main")).toContainText(name);
+  });
+
+  test("shows a new display name and contact email in the shell without signing in again (#287)", async ({ page }) => {
+    const { email } = USERS.outsider;
+    const userId = await idOf("User", "username", USERS.outsider.username);
+    const stamp = Date.now().toString(36);
+    const name = `Olive ${stamp}`;
+    const personal = `olive.${stamp}@example.org`;
+    const menuEmail = async (address: string) => {
+      await page.getByRole("button", { name: "Account menu" }).click();
+      await expect(page.getByRole("menu").getByText(address, { exact: true })).toBeVisible();
+      await page.keyboard.press("Escape");
+    };
+
+    try {
+      await query(`UPDATE "User" SET "universityEmail" = $2, "universityEmailVerifiedAt" = now() WHERE id = $1`, [userId, email]);
+
+      await page.goto("/settings/profile");
+      await page.getByRole("textbox", { name: "Display name (optional)" }).fill(name);
+      await page.getByRole("button", { name: "Save", exact: true }).click();
+      await expect(toast(page, "Profile saved")).toBeVisible();
+      // Only the phone layout's account drawer shows the display name.
+      const desktop = page.viewportSize()!;
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.getByRole("button", { name: "Your account" }).click();
+      await expect(page.getByRole("link", { name: `${name}, view your profile` })).toBeVisible();
+      await page.keyboard.press("Escape");
+      await page.setViewportSize(desktop);
+
+      // Opening the emailed link is a full page load: the session is still loading when the page mounts.
+      const identifier = `email-change:${userId}:${personal}`;
+      await query(`INSERT INTO "VerificationToken" (identifier, token, expires) VALUES ($1, $1, now() + interval '1 hour')`, [identifier]);
+      await page.goto(`/confirm-email?token=${await verificationTokenFor(identifier)}`);
+      await expect(page.getByText("Email updated")).toBeVisible();
+      await page.getByRole("link", { name: "Back to settings" }).click();
+      await menuEmail(personal);
+
+      await page.getByRole("button", { name: "Use my university email" }).click();
+      await expect(toast(page, `Emails now go to ${email}.`)).toBeVisible();
+      await menuEmail(email);
+    } finally {
+      await query(`UPDATE "User" SET name = $2, email = $3 WHERE id = $1`, [userId, USERS.outsider.name, email]);
+    }
   });
 
   test("saves the theme to the account", async ({ page }) => {
@@ -59,6 +102,67 @@ test.describe("settings", () => {
     await expect(card).toContainText("You can ask for a new copy after");
   });
 
+  test("chooses the contact address and moves the university address (#274)", async ({ page }) => {
+    const { email } = USERS.outsider;
+    const userId = await idOf("User", "username", USERS.outsider.username);
+    const stamp = Date.now().toString(36);
+    const personal = `oscar.${stamp}@example.org`;
+    const reset = () =>
+      query(`UPDATE "User" SET email = $2::text, "universityEmail" = $2::text, "universityEmailVerifiedAt" = now() WHERE id = $1`, [
+        userId,
+        email,
+      ]);
+    const clearLinks = () => query(`DELETE FROM "VerificationToken" WHERE identifier LIKE '%:' || $1 || ':%'`, [userId]);
+    await reset();
+    await clearLinks();
+    await query(`DELETE FROM "Account" WHERE "userId" = $1`, [userId]);
+
+    try {
+      await page.goto("/settings/account");
+      const contact = page.locator("section").filter({ has: page.getByRole("heading", { name: "Contact email" }) });
+      const university = page.locator("section").filter({ has: page.getByRole("heading", { name: "University email" }) });
+
+      // The university address is the only email: a reminder, and nothing to switch back to.
+      await expect(contact).toContainText("Your university email is your only email");
+      await expect(contact.getByRole("button", { name: "Use my university email" })).toHaveCount(0);
+      await expect(university).toContainText(email);
+      await expect(university.getByText("Confirmed", { exact: true })).toBeVisible();
+
+      // Adding a personal address waits for its link.
+      await contact.getByLabel("Add a personal email").fill(personal);
+      await contact.getByRole("button", { name: "Send link" }).click();
+      await expect(contact).toContainText(`Check ${personal} for a confirmation link.`);
+      await contact.getByRole("button", { name: "Cancel change" }).click();
+      await expect(contact).not.toContainText(`Check ${personal}`);
+
+      // As if the link was opened: the personal address is the contact one, and the reminder goes.
+      await query(`UPDATE "User" SET email = $2 WHERE id = $1`, [userId, personal]);
+      await page.reload();
+      await expect(contact).toContainText(personal);
+      await expect(contact).not.toContainText("Your university email is your only email");
+      await contact.getByRole("button", { name: "Use my university email" }).click();
+      await expect(toast(page, `Emails now go to ${email}.`)).toBeVisible();
+      await expect(contact.getByText("University", { exact: true })).toBeVisible();
+
+      // Only to another university address, proven by a link.
+      await university.getByRole("button", { name: "Change to another university address" }).click();
+      const field = university.getByLabel("New university email");
+      await field.fill(personal);
+      await university.getByRole("button", { name: "Send link" }).click();
+      await expect(university.getByText(/^Use your university email/)).toBeVisible();
+      const next = `oscar.${stamp}@staff.e2e.test`;
+      await field.fill(next);
+      await university.getByRole("button", { name: "Send link" }).click();
+      await expect(university).toContainText(`Check ${next} for a confirmation link.`);
+      await university.getByRole("button", { name: "Cancel change" }).click();
+      await expect(university).not.toContainText(`Check ${next}`);
+      await expect(university).toContainText(email);
+    } finally {
+      await reset();
+      await clearLinks();
+    }
+  });
+
   test("connects and disconnects GitHub, keeping a way to sign in (#147)", async ({ page }) => {
     const userId = await idOf("User", "username", USERS.outsider.username);
     await query(`DELETE FROM "Account" WHERE "userId" = $1`, [userId]);
@@ -70,6 +174,8 @@ test.describe("settings", () => {
     // page (`<div hidden id="S:0">`) next to the shown one, so pick the shown card.
     const card = visible(page.locator("#sign-in-methods"));
     await expect(card.getByText("Email & password")).toBeVisible();
+    // Microsoft has no keys on the e2e server, so it isn't offered (#38).
+    await expect(card.getByRole("button", { name: /Microsoft/ })).toHaveCount(0);
     await card.getByRole("button", { name: "Connect GitHub", exact: true }).click();
     // Wait until the page itself is on GitHub, not only for a request to it:
     // the action's redirect can be fetched before the browser navigates, and
@@ -100,5 +206,35 @@ test.describe("settings", () => {
     await page.goto("/login?error=OAuthAccountNotLinked");
     await expect(page).toHaveURL(/\/settings\/account\?signInError=OAuthAccountNotLinked#sign-in-methods$/);
     await expect(visible(page.getByText("already connected to a different AreSocial account"))).toBeVisible();
+  });
+
+  test("lists this browser and another sign-in, and signs the other one out at once (#266)", async ({ page, browser, baseURL }) => {
+    const userId = await idOf("User", "username", USERS.outsider.username);
+    // Another browser signs in as the same user.
+    const other = await browser.newContext({ baseURL, storageState: { cookies: [], origins: [] }, userAgent: "Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0" });
+    const otherPage = await other.newPage();
+    await logIn(otherPage, USERS.outsider.username);
+    await expect(otherPage).not.toHaveURL(/\/login/);
+    const [{ id: otherId }] = await query<{ id: string }>(
+      `SELECT id FROM "WebSession" WHERE "userId" = $1 AND "revokedAt" IS NULL ORDER BY "createdAt" DESC LIMIT 1`,
+      [userId]
+    );
+
+    await page.goto("/settings/account");
+    const card = visible(page.locator("#devices"));
+    await expect(card.getByText("This device")).toBeVisible();
+    const row = card.getByRole("listitem").filter({ hasText: "Firefox on Linux" });
+    await expect(row).toContainText("Unknown location");
+    await row.getByRole("button", { name: "Sign out Firefox on Linux" }).click();
+    await row.getByRole("button", { name: "Tap again to sign out Firefox on Linux" }).click();
+    await expect(toast(page, "Device signed out.")).toBeVisible();
+    await expect(card.getByText("Firefox on Linux")).toHaveCount(0);
+
+    // The other browser is signed out on its very next request.
+    await otherPage.goto("/settings/account");
+    await expect(otherPage).toHaveURL(/\/login/);
+    const [ended] = await query<{ revokedReason: string }>(`SELECT "revokedReason" FROM "WebSession" WHERE id = $1`, [otherId]);
+    expect(ended.revokedReason).toBe("REVOKED");
+    await other.close();
   });
 });
