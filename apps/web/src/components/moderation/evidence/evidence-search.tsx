@@ -20,6 +20,7 @@ import { RelativeTime } from "@/components/ui/relative-time";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
 import { useConfirm } from "@/hooks/use-confirm";
+import { callAction } from "@/lib/call-action";
 import type { EvidenceRecord } from "@/lib/services/evidence";
 import { EVIDENCE_LIMITS } from "@aresocial/shared/validations/evidence";
 import { FileHash } from "./file-hash";
@@ -54,7 +55,7 @@ export function EvidenceSearch({ onChanged, initial }: { onChanged: Refresh; ini
     if (!q) return;
     setMessage(null);
     startTransition(async () => {
-      const result = await searchEvidenceAction(q);
+      const result = await callAction(() => searchEvidenceAction(q));
       if (!result.ok) {
         setMessage({ type: "error", text: result.error });
         return;
@@ -136,7 +137,7 @@ function EvidenceItem({
   function act(run: () => Promise<{ error?: string; success?: string }>, after: () => void, blockedList = false) {
     setMessage(null);
     startTransition(async () => {
-      const result = await run();
+      const result = await callAction(run);
       if (result.error) {
         setMessage({ type: "error", text: result.error });
         return;
@@ -150,7 +151,7 @@ function EvidenceItem({
   const openFile = () =>
     act(
       async () => {
-        const result = await openEvidenceFileAction(record.id);
+        const result = await callAction(() => openEvidenceFileAction(record.id));
         if (result.ok) setFile({ url: result.data.url, minutes: Math.round(result.data.expiresInSeconds / 60) });
         return { error: result.error };
       },

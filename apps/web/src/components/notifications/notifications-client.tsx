@@ -37,6 +37,7 @@ import { CommunityAvatar } from "@/components/community/community-avatar";
 import { MarkdownContent } from "@/components/markdown-content";
 import { markAllReadAction, markReadAction, type SerializedNotification } from "@/actions/notifications";
 import { respondToInviteAction } from "@/actions/communities";
+import { callAction } from "@/lib/call-action";
 import { groupByAge, handleLabel } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { COMMUNITY_DELETION } from "@aresocial/shared/communities";
@@ -109,12 +110,20 @@ export function NotificationsClient({ notifications: initial }: { notifications:
   function markRead(id: string) {
     if (items.find((n) => n.id === id)?.isRead) return;
     update(id, { isRead: true });
-    startTransition(() => markReadAction(id));
+    startTransition(async () => {
+      const failed = await callAction(() => markReadAction(id));
+      if (failed) update(id, { isRead: false });
+    });
   }
 
   function markAllRead() {
+    const marked = new Set(items.filter((n) => !n.isRead).map((n) => n.id));
     setItems((prev) => prev.map((n) => ({ ...n, isRead: true })));
-    startTransition(() => markAllReadAction());
+    startTransition(async () => {
+      const failed = await callAction(() => markAllReadAction());
+      // No message: they show as unread again, with the button.
+      if (failed) setItems((prev) => prev.map((n) => (marked.has(n.id) ? { ...n, isRead: false } : n)));
+    });
   }
 
   return (
@@ -382,7 +391,7 @@ function InviteActions({
   function respond(accept: boolean) {
     setError(null);
     startTransition(async () => {
-      const result = await respondToInviteAction(n.inviteId!, accept);
+      const result = await callAction(() => respondToInviteAction(n.inviteId!, accept));
       if (result.error) {
         setError(result.error);
         return;

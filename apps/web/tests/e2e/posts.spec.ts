@@ -1,4 +1,4 @@
-import { as, expect, test } from "./fixtures";
+import { as, expect, test, visible } from "./fixtures";
 import { COMMUNITY, PHOTO_POST, WELCOME_POST } from "./data";
 
 test.describe("posting and commenting", () => {
@@ -279,6 +279,7 @@ test.describe("posting and commenting", () => {
     await expect(page.getByText("No saved posts yet")).toBeVisible();
 
     await page.reload();
-    await expect(page.getByText("No saved posts yet")).toBeVisible();
+    // Right after a load, React can still hold a hidden copy of the streamed page.
+    await expect(visible(page.getByText("No saved posts yet"))).toBeVisible();
   });
 });

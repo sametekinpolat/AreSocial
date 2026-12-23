@@ -14,6 +14,7 @@ import {
 import { EmptyState } from "@/components/ui/empty-state";
 import { InlineAlert } from "@/components/ui/inline-alert";
 import { RelativeTime } from "@/components/ui/relative-time";
+import { callAction } from "@/lib/call-action";
 import type { EvidenceLogEntry, EvidenceLogPage } from "@/lib/services/evidence";
 import { EVIDENCE_ACTIONS, type EvidenceActionName } from "@aresocial/shared/validations/evidence";
 import { FileHash } from "./file-hash";
@@ -91,7 +92,7 @@ export function AccessLog({
 
   const more = () =>
     startTransition(async () => {
-      const result = await getEvidenceLogAction({ ...filter, cursor: page.nextCursor ?? undefined });
+      const result = await callAction(() => getEvidenceLogAction({ ...filter, cursor: page.nextCursor ?? undefined }));
       if (!result.ok) return setError(result.error);
       setError(null);
       onMore({ ...result.data, entries: [...page.entries, ...result.data.entries] });

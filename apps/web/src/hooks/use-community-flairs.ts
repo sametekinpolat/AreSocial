@@ -18,6 +18,7 @@ export function useCommunityFlairs(communityId: string | null, initial?: Communi
   useEffect(() => {
     if (!communityId || loaded?.communityId === communityId) return;
     let cancelled = false;
+    // eslint-disable-next-line no-restricted-syntax -- a failed request means no flairs to offer
     getComposerFlairsAction(communityId, by).then(
       (choice) => !cancelled && setLoaded({ communityId, choice }),
       () => !cancelled && setLoaded({ communityId, choice: { flairs: [], required: false } })

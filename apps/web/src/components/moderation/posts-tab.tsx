@@ -10,6 +10,7 @@ import { FlairPicker } from "@/components/flairs/flair-picker";
 import { pinPostAction, removeLinkPreviewImageAction, removePostAction, setLinkPreviewHiddenAction } from "@/actions/moderation";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
+import { callAction } from "@/lib/call-action";
 import { slugify } from "@/lib/utils";
 import { MetaDot, ItemMeta, Item, ItemList } from "@/components/ui/item-list";
 import { SegmentedControl } from "@/components/ui/segmented-control";
@@ -72,7 +73,7 @@ export function PostsTab({ communityId, communityName, posts: initial, flairs = 
   function handleRemove(postId: string, reason: string | undefined) {
     setMessage(null);
     startTransition(async () => {
-      const result = await removePostAction(postId, communityId, reason);
+      const result = await callAction(() => removePostAction(postId, communityId, reason));
       if (result.error) {
         setMessage({ type: "error", text: result.error });
         return;
@@ -86,7 +87,7 @@ export function PostsTab({ communityId, communityName, posts: initial, flairs = 
   function handlePin(postId: string, pin: boolean) {
     setMessage(null);
     startTransition(async () => {
-      const result = await pinPostAction(postId, communityId, pin);
+      const result = await callAction(() => pinPostAction(postId, communityId, pin));
       if (result.error) {
         setMessage({ type: "error", text: result.error });
         return;
@@ -100,7 +101,7 @@ export function PostsTab({ communityId, communityName, posts: initial, flairs = 
   function run(postId: string, action: () => Promise<{ error?: string; success?: string }>, change: Partial<Post>) {
     setMessage(null);
     startTransition(async () => {
-      const result = await action();
+      const result = await callAction(action);
       if (result.error) {
         setMessage({ type: "error", text: result.error });
         return;

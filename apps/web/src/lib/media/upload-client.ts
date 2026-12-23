@@ -1,5 +1,6 @@
 import { completeUploadAction, createUploadAction, getUploadStatusesAction } from "@/actions/media";
 import { createUploader, UploadError, type UploadState } from "@aresocial/shared/composer";
+import { callAction } from "@/lib/call-action";
 import type { MediaPurpose } from "@aresocial/shared/validations/media";
 
 /**
@@ -19,9 +20,9 @@ function unwrap<T>(result: { ok: true; data: T } | { ok: false; error: string })
 
 const uploader = createUploader<File>({
   describe: (file) => ({ type: file.type, size: file.size }),
-  createUpload: async (input) => unwrap(await createUploadAction(input)),
-  complete: async (id) => unwrap(await completeUploadAction(id)),
-  statuses: async (ids) => unwrap(await getUploadStatusesAction(ids)),
+  createUpload: async (input) => unwrap(await callAction(() => createUploadAction(input))),
+  complete: async (id) => unwrap(await callAction(() => completeUploadAction(id))),
+  statuses: async (ids) => unwrap(await callAction(() => getUploadStatusesAction(ids))),
   put: (ticket, file, signal, onProgress) =>
     // XHR rather than fetch: fetch has no upload progress.
     new Promise((resolve, reject) => {

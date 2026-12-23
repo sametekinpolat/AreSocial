@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { signOut, useSession } from "next-auth/react";
+import { useSession } from "next-auth/react";
 import { Ban, Bookmark, LogOut, Settings } from "lucide-react";
 import type { BadgeDisplay } from "@aresocial/shared/badges";
 import { LegalLinks } from "@/components/legal/legal-links";
@@ -10,6 +10,7 @@ import { MenuItem } from "@/components/ui/menu-item";
 import { ThemeSwitch } from "@/components/ui/mode-toggle";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { UserBadge } from "@/components/ui/user-badge";
+import { signOutOrToast } from "@/lib/sign-out";
 
 /**
  * The account drawer behind the avatar tab on phones (#305), as the app's:
@@ -74,7 +75,7 @@ export function AccountDrawer({
 
           <ThemeSwitch />
 
-          <MenuItem icon={LogOut} onClick={() => signOut()}>
+          <MenuItem icon={LogOut} onClick={signOutOrToast}>
             Sign out
           </MenuItem>
 

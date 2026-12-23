@@ -3,10 +3,11 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { signOut, useSession } from "next-auth/react";
+import { useSession } from "next-auth/react";
 import { LegalLinks } from "@/components/legal/legal-links";
 import type { BadgeDisplay } from "@aresocial/shared/badges";
 import { AccountDrawer } from "@/components/account-drawer";
+import { signOutOrToast } from "@/lib/sign-out";
 import { buildNavItems, type NavItem } from "@/lib/nav-items";
 import {
   Bell,
@@ -144,7 +145,7 @@ function UserMenu() {
           <ThemeSwitch />
         </div>
         <DropdownMenuSeparator />
-        <DropdownMenuItem variant="destructive" onClick={() => signOut()}>
+        <DropdownMenuItem variant="destructive" onClick={signOutOrToast}>
           <LogOut /> Log out
         </DropdownMenuItem>
       </DropdownMenuContent>

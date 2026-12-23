@@ -19,6 +19,7 @@ import { Chip } from "@/components/ui/chip";
 import { SwitchCard } from "@/components/ui/switch";
 import { Input } from "@/components/ui/input";
 import { HandleInput } from "@/components/ui/handle-input";
+import { callAction } from "@/lib/call-action";
 import { normalizeUsername } from "@/lib/username";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
@@ -80,7 +81,7 @@ export function GovernanceTab({ community, moderators: initial, ctx }: Governanc
   function run(action: () => Promise<{ error?: string; success?: string }>, onSuccess: () => void, fallback: string) {
     setMessage(null);
     startTransition(async () => {
-      const result = await action();
+      const result = await callAction(action);
       if (result.error) {
         setMessage({ type: "error", text: result.error });
         return;
@@ -94,12 +95,12 @@ export function GovernanceTab({ community, moderators: initial, ctx }: Governanc
     e.preventDefault();
     setMessage(null);
     startTransition(async () => {
-      const result = await assignModeratorAction(assignUsername, community.id, assignPerms);
+      const result = await callAction(() => assignModeratorAction(assignUsername, community.id, assignPerms));
       if (result.error) {
         setMessage({ type: "error", text: result.error });
         return;
       }
-      const added = result.moderator;
+      const added = "moderator" in result ? result.moderator : undefined;
       if (added) {
         setModerators((prev) =>
           prev.some((m) => m.userId === added.userId)
@@ -156,7 +157,7 @@ export function GovernanceTab({ community, moderators: initial, ctx }: Governanc
     if (deleteConfirmText !== community.name) return;
     setMessage(null);
     startTransition(async () => {
-      const result = await deleteCommunityAction(community.id);
+      const result = await callAction(() => deleteCommunityAction(community.id));
       if (result.error) {
         setMessage({ type: "error", text: result.error });
         return;

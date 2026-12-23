@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, useTransition } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
@@ -26,6 +26,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { InlineAlert } from "@/components/ui/inline-alert";
+import { RetryAlert } from "@/components/ui/retry-alert";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
 import { useAutoHeight } from "@/hooks/use-auto-height";
@@ -90,6 +91,7 @@ export function ConversationView({
   // A conversation about to start shows what arrived until it moves to its address.
   const messages = id ? loaded : outbox.sent;
   const [loadingOlder, startLoadingOlder] = useTransition();
+  const [olderError, setOlderError] = useState<string | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const top = useRef<HTMLDivElement>(null);
   /** Set before a change that should keep the view where it is (older messages added above). */
@@ -123,6 +125,7 @@ export function ConversationView({
       const upTo = synced.current?.id;
       if (!upTo || upTo === markedUpTo.current || document.visibilityState !== "visible") return;
       try {
+        // eslint-disable-next-line no-restricted-syntax -- caught below
         await markConversationReadAction(id, upTo);
         markedUpTo.current = upTo;
       } catch {
@@ -150,6 +153,7 @@ export function ConversationView({
   useCatchUp(async () => {
     if (!id) return;
     const gap = gapCount();
+    // eslint-disable-next-line no-restricted-syntax -- useCatchUp catches it and tries again
     const result = await loadConversationAction(id);
     if (!result.ok) return;
     const page = result.data;
@@ -160,6 +164,7 @@ export function ConversationView({
       stick.current = true;
       setMessages((list) => mergeMessages(list.filter((m) => compareMessages(m, newest!) > 0), page.messages));
       setCursor(page.nextCursor);
+      setOlderError(null);
     } else {
       setMessages((list) => mergeMessages(list, page.messages));
     }
@@ -197,25 +202,31 @@ export function ConversationView({
     if (el) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < STICK_PX;
   };
 
+  const loadOlder = useCallback(() => {
+    if (!id || !cursor) return;
+    startLoadingOlder(async () => {
+      const list = replaced.current;
+      const result = await callAction(() => loadConversationAction(id, cursor));
+      if (list !== replaced.current) return;
+      if (!result.ok) return setOlderError(result.error);
+      setOlderError(null);
+      const el = scroller.current;
+      keepOffset.current = el ? el.scrollHeight - el.scrollTop : null;
+      setMessages((list) => [...result.data.messages.filter((m) => !list.some((o) => o.id === m.id)), ...list]);
+      setCursor(result.data.nextCursor);
+    });
+  }, [id, cursor]);
+
   useEffect(() => {
     const sentinel = top.current;
-    if (!id || !cursor || !sentinel) return;
+    // After an error, "Try again" loads them: the top is still in view, so this would ask without end.
+    if (!cursor || !sentinel || loadingOlder || olderError) return;
     const observer = new IntersectionObserver(([entry]) => {
-      if (!entry?.isIntersecting || loadingOlder) return;
-      startLoadingOlder(async () => {
-        const list = replaced.current;
-        const result = await loadConversationAction(id, cursor);
-        if (list !== replaced.current) return;
-        if (!result.ok) return void toast.error(result.error);
-        const el = scroller.current;
-        keepOffset.current = el ? el.scrollHeight - el.scrollTop : null;
-        setMessages((list) => [...result.data.messages.filter((m) => !list.some((o) => o.id === m.id)), ...list]);
-        setCursor(result.data.nextCursor);
-      });
+      if (entry?.isIntersecting) loadOlder();
     });
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [id, cursor, loadingOlder]);
+  }, [cursor, loadingOlder, olderError, loadOlder]);
 
   /* ── Sending ── */
   useEffect(() => {
@@ -269,6 +280,7 @@ export function ConversationView({
       <div ref={scroller} onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto px-3 py-3 md:px-5">
         <div ref={top} aria-hidden className="h-px" />
         {loadingOlder && <p className="py-2 text-center text-xs text-fg-subtle">Loading older messages…</p>}
+        {olderError && !loadingOlder && <RetryAlert onRetry={loadOlder}>{olderError}</RetryAlert>}
         {messages.length === 0 && pending.length === 0 && (
           <p className="py-10 text-center text-sm text-fg-muted">
             {canSend.allowed ? "Say hello to start the conversation." : "No messages yet."}
@@ -385,7 +397,7 @@ function MessageBubble({ message, mine, other }: { message: DirectMessage; mine:
   };
   const remove = () =>
     startDeleting(async () => {
-      const result = await deleteMessageAction(message.id);
+      const result = await callAction(() => deleteMessageAction(message.id));
       if (!result.ok) return void toast.error(result.error);
       setConfirming(false);
     });

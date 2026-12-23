@@ -6,6 +6,7 @@ import { getEvidenceLogAction, listBlockedFilesAction } from "@/actions/evidence
 import { InlineAlert } from "@/components/ui/inline-alert";
 import { PageHeader } from "@/components/ui/page-header";
 import { SectionCard } from "@/components/ui/section-card";
+import { callAction } from "@/lib/call-action";
 import type { BlockedFile, EvidenceLogPage } from "@/lib/services/evidence";
 import type { ActiveLegalHold } from "@/lib/services/legal-records";
 import { ActivityRecords } from "./activity-records";
@@ -39,9 +40,11 @@ export function EvidenceScreen({
   const [filter, setFilter] = useState<LogFilter>({});
 
   const loadLog = useCallback(async (next: LogFilter) => {
-    setFilter(next);
-    const result = await getEvidenceLogAction(next);
-    if (result.ok) setLog(result.data);
+    const result = await callAction(() => getEvidenceLogAction(next));
+    if (result.ok) {
+      setFilter(next);
+      setLog(result.data);
+    }
     return result;
   }, []);
 
@@ -50,7 +53,7 @@ export function EvidenceScreen({
       await Promise.all([
         loadLog(filter),
         blockedList &&
-          listBlockedFilesAction().then((r) => {
+          callAction(() => listBlockedFilesAction()).then((r) => {
             if (r.ok) setBlocked(r.data);
           }),
       ]);

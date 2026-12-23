@@ -6,7 +6,14 @@ import { APP_UPDATED_MESSAGE, NETWORK_MESSAGE, UNEXPECTED_MESSAGE } from "@areso
  * an error the server answered with, e.g. to skip a `router.refresh()`: when
  * that can't reach the server, Next leaves the page with a full navigation.
  */
-export type RequestFailure = { ok: false; code: "INTERNAL"; error: string; requestFailed: true };
+export type RequestFailure = {
+  ok: false;
+  code: "INTERNAL";
+  error: string;
+  requestFailed: true;
+  /** Never set: lets callers read `success` from actions that answer `{ error, success }`. */
+  success?: undefined;
+};
 
 /**
  * Calls a server action from the browser (#370). When the request itself

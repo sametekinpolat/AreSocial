@@ -1,6 +1,7 @@
 "use client";
 
 import { HandleInput } from "@/components/ui/handle-input";
+import { callAction } from "@/lib/call-action";
 import { normalizeUsername } from "@/lib/username";
 import { toast } from "@/components/ui/toast";
 import { useState, useTransition } from "react";
@@ -65,7 +66,7 @@ export function RestrictionsTab({ communityId, restrictions, canRestrictUsers }:
   function handleRevoke(restrictionId: string) {
     setMessage(null);
     startTransition(async () => {
-      const result = await revokeRestrictionAction(restrictionId, communityId);
+      const result = await callAction(() => revokeRestrictionAction(restrictionId, communityId));
       if (result.error) {
         setMessage({ type: "error", text: result.error });
         return;
@@ -82,10 +83,11 @@ export function RestrictionsTab({ communityId, restrictions, canRestrictUsers }:
     const expiresAt = muteDays > 0 ? new Date(Date.now() + muteDays * 86_400_000).toISOString() : undefined;
 
     startTransition(async () => {
-      const result =
+      const result = await callAction(() =>
         kind === "BAN"
-          ? await banUserAction(target, communityId, reason.trim() || undefined)
-          : await muteUserAction(target, communityId, reason.trim() || undefined, expiresAt);
+          ? banUserAction(target, communityId, reason.trim() || undefined)
+          : muteUserAction(target, communityId, reason.trim() || undefined, expiresAt)
+      );
       if (result.error) {
         setMessage({ type: "error", text: result.error });
         return;
