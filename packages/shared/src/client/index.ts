@@ -198,6 +198,9 @@ export type ApiClientOptions = {
 /** The password and a code, for changes that weaken two-factor authentication (`TwoFactorProofSchema`). */
 export type TwoFactorProofInput = { password: string; code: string };
 
+/** A new address with the password, and a code when 2FA is on (#394). */
+export type AddressChangeInput = { email: string; password: string; code?: string };
+
 type Auth = "none" | "optional" | "required";
 type RequestOptions = { method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"; body?: unknown; query?: Record<string, string | undefined>; headers?: Record<string, string>; auth?: Auth };
 
@@ -451,9 +454,6 @@ export function createApiClient(options: ApiClientOptions) {
         /** Sets the avatar and/or banner from finished uploads (purpose AVATAR / BANNER). */
         setImages: (input: { avatarId?: string; bannerId?: string }) =>
           request<ProfileImagesResponse>("/me/images", { method: "PUT", body: input, auth: "required" }),
-        /** Emails a confirmation link to the new address; nothing changes until it's opened. */
-        requestEmailChange: (email: string) => post<MessageResponse>("/me/email", { email }, "required"),
-        cancelEmailChange: () => request<MessageResponse>("/me/email", { method: "DELETE", auth: "required" }),
         /**
          * Changes the password (#269). Every other session ends; this one
          * stays signed in with the new access token stored here.
@@ -581,14 +581,14 @@ export function createApiClient(options: ApiClientOptions) {
       email: {
         get: () => request<EmailAddresses>("/me/email", { auth: "required" }),
         /** Emails a link to a personal address; it becomes the contact address once opened. */
-        addContact: (email: string) => post<MessageResponse>("/me/email", { email }, "required"),
+        addContact: (input: AddressChangeInput) => post<MessageResponse>("/me/email", input, "required"),
         cancelContact: () => request<MessageResponse>("/me/email", { method: "DELETE", auth: "required" }),
         /** Makes the university address the contact address again. */
         useUniversity: () => post<EmailAddresses>("/me/email/use-university", {}, "required"),
       },
       universityEmail: {
         /** Emails a link to another university address, e.g. student to staff. */
-        change: (email: string) => post<MessageResponse>("/me/university-email", { email }, "required"),
+        change: (input: AddressChangeInput) => post<MessageResponse>("/me/university-email", input, "required"),
         cancel: () => request<void>("/me/university-email", { method: "DELETE", auth: "required" }),
       },
     },

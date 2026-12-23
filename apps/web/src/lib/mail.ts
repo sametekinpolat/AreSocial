@@ -1,5 +1,6 @@
 import { istanbulTime } from "@/lib/istanbul-time";
 import nodemailer from "nodemailer";
+import { supportEmail } from "@/lib/support";
 import { TWO_FACTOR_LIMITS } from "@aresocial/shared/validations/two-factor";
 
 const APP_URL = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
@@ -280,6 +281,67 @@ export const sendSignInMethodEmail = async (email: string, change: { change: "ad
         <p>If this was you, there's nothing to do.</p>
         <p>If it wasn't, review your sign-in methods and change your password:</p>
         <p><a href="${link}">Open Settings → Account</a></p>
+      `,
+  });
+};
+
+/* ── Email address changes (#394) ──────────────────────────────────────── */
+
+/** `newEmail` is partly hidden: this goes to the address the account had before. */
+type EmailChangeNotice = { kind: "contact" | "membership"; newEmail: string };
+
+const ADDRESS_NAME = { contact: "contact email", membership: "university email" } as const;
+
+/**
+ * To the current contact address, when someone asks to change an address of
+ * the account. `notMeToken` is the "This wasn't me" link of the session that
+ * asked (#266); it cancels the change (#395).
+ */
+export const sendEmailChangeRequestedEmail = async (email: string, change: EmailChangeNotice, notMeToken: string | null) => {
+  const settings = `${APP_URL}/settings/account`;
+  const notMe = notMeToken ? `${APP_URL}/security/not-me?token=${notMeToken}` : null;
+  const name = ADDRESS_NAME[change.kind];
+  await deliver({
+    to: email,
+    subject: `Someone asked to change your ${name} - AreSocial`,
+    link: notMe ?? settings,
+    html: `
+        <h2>Someone asked to change your ${name}</h2>
+        <p>Your AreSocial account's ${name} will change to <strong>${escapeHtml(change.newEmail)}</strong> once the link we sent there is opened.</p>
+        <p>If this was you, there's nothing to do here.</p>
+        ${
+          notMe
+            ? `<p>If it wasn't, someone else may be signed in to your account and know your password:</p><p><a href="${notMe}">This wasn't me</a></p><p>That link cancels the change, signs your account out everywhere and sends you a link to choose a new password. Use it before the change is done.</p>`
+            : `<p>If it wasn't, <a href="${APP_URL}/forgot-password">choose a new password</a> at once. That cancels the change.</p>`
+        }
+      `,
+  });
+};
+
+/**
+ * To the address that was the contact one until now, once the change is
+ * done. No undo link: "This wasn't me" would send the password reset to the
+ * new address, and the old mailbox may be the reason for the change.
+ */
+export const sendEmailChangedEmail = async (email: string, change: EmailChangeNotice & { contactMoved: boolean }) => {
+  const settings = `${APP_URL}/settings/account`;
+  const support = supportEmail();
+  const name = ADDRESS_NAME[change.kind];
+  const help = support ? ` If you can't get in, write to <a href="mailto:${escapeHtml(support)}">${escapeHtml(support)}</a>.` : "";
+  await deliver({
+    to: email,
+    subject: `Your ${name} was changed - AreSocial`,
+    link: settings,
+    html: `
+        <h2>Your ${name} was changed</h2>
+        <p>Your AreSocial account's ${name} is now <strong>${escapeHtml(change.newEmail)}</strong>.</p>
+        ${change.contactMoved ? "<p>Password resets and security emails go there from now on, not to this address.</p>" : ""}
+        <p>If this was you, there's nothing to do.</p>
+        ${
+          change.contactMoved
+            ? `<p>If it wasn't, sign in with your username at once, then change your password and your email in <a href="${settings}">Settings → Account</a>.${help}</p>`
+            : `<p>If it wasn't, <a href="${APP_URL}/forgot-password">choose a new password</a> at once.${help}</p>`
+        }
       `,
   });
 };

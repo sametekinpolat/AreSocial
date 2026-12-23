@@ -4,7 +4,7 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { KeyRound, Loader2, Mail, ShieldCheck, Smartphone } from "lucide-react";
 import type { TwoFactorStatus } from "@aresocial/shared/api";
-import { defaultCodeSource, FEW_RECOVERY_CODES, groupKey, type CodeSource } from "@aresocial/shared/two-factor";
+import { FEW_RECOVERY_CODES, groupKey } from "@aresocial/shared/two-factor";
 import { TWO_FACTOR_METHODS, type TwoFactorMethodName } from "@aresocial/shared/validations/two-factor";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
@@ -17,7 +17,8 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { toast } from "@/components/ui/toast";
 import { PasswordInput } from "@/components/auth/password-input";
-import { CodeInput, TwoFactorCodeField } from "@/components/auth/two-factor-code-field";
+import { CodeInput } from "@/components/auth/two-factor-code-field";
+import { IdentityProofFields, useIdentityProof } from "@/components/settings/identity-proof";
 import { RecoveryCodes } from "@/components/settings/recovery-codes";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { istanbulTime } from "@/lib/istanbul-time";
@@ -402,11 +403,8 @@ function AddMethod({
 /** Removing a method, new recovery codes and turning 2FA off: the password and a code. */
 function ConfirmChange({ task, methods, onDone }: { task: Exclude<Task, { kind: "add" }>; methods: TwoFactorMethodName[]; onDone: Done }) {
   const [isPending, startTransition] = useTransition();
-  const [password, setPassword] = useState("");
-  const [source, setSource] = useState<CodeSource>(defaultCodeSource(methods));
-  const [code, setCode] = useState("");
+  const proof = useIdentityProof(methods);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
 
   const text = {
     remove: {
@@ -431,28 +429,11 @@ function ConfirmChange({ task, methods, onDone }: { task: Exclude<Task, { kind: 
     return task.kind === "codes" ? renewRecoveryCodesAction(proof) : disableTwoFactorAction(proof);
   }
 
-  function changeSource(next: CodeSource) {
-    setSource(next);
-    setCode("");
-    setError(null);
-    setNotice(null);
-  }
-
-  function emailCode() {
-    changeSource("email");
-    startTransition(async () => {
-      const result = await emailTwoFactorCodeAction();
-      if ("error" in result) setError(result.error);
-      else setNotice(result.success);
-    });
-  }
-
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
-    setNotice(null);
     startTransition(async () => {
-      const result = await run({ password, code });
+      const result = await run({ password: proof.password, code: proof.code });
       if ("error" in result) setError(result.error);
       else onDone(result);
     });
@@ -467,32 +448,12 @@ function ConfirmChange({ task, methods, onDone }: { task: Exclude<Task, { kind: 
       <SheetBody>
         <form onSubmit={handleSubmit} className="space-y-4">
           {error && <InlineAlert tone="danger">{error}</InlineAlert>}
-          {notice && <InlineAlert tone="info">{notice}</InlineAlert>}
-          <Field id="two-factor-proof-password" label="Your password">
-            <PasswordInput
-              id="two-factor-proof-password"
-              autoComplete="current-password"
-              required
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              disabled={isPending}
-            />
-          </Field>
-          <TwoFactorCodeField
-            id="two-factor-proof-code"
-            methods={methods}
-            source={source}
-            onSourceChange={changeSource}
-            onEmailCode={emailCode}
-            value={code}
-            onValueChange={setCode}
-            disabled={isPending}
-          />
+          <IdentityProofFields id="two-factor-proof" proof={proof} disabled={isPending} onChange={() => setError(null)} />
           <Button
             type="submit"
             variant={task.kind === "codes" ? "primary" : "danger"}
             className="w-full"
-            disabled={isPending || !password || !code.trim()}
+            disabled={isPending || !proof.ready}
           >
             {isPending && <Loader2 className="animate-spin" />}
             {text.button}

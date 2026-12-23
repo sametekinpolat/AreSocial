@@ -68,6 +68,14 @@ export const resetIdentifier = (userId: string) => `${RESET_PREFIX}${userId}`;
 export const parseResetIdentifier = (identifier: string) =>
   identifier.startsWith(RESET_PREFIX) ? identifier.slice(RESET_PREFIX.length) : null;
 
+/**
+ * Reset links went to the contact address: when it changes, whoever reads
+ * the old mailbox must not be able to use them (#394).
+ */
+export async function cancelResetLinks(tx: Tx, userId: string): Promise<void> {
+  await tx.verificationToken.deleteMany({ where: { identifier: resetIdentifier(userId) } });
+}
+
 // ─── Securing an account ─────────────────────────────────────────────────────
 
 /**

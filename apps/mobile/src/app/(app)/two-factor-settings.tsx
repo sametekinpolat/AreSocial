@@ -4,12 +4,13 @@ import * as Clipboard from "expo-clipboard";
 import { Stack, router, useLocalSearchParams, usePreventRemove } from "expo-router";
 import { Copy, ExternalLink } from "lucide-react-native";
 import type { TwoFactorStatus } from "@aresocial/shared/api";
-import { defaultCodeSource, groupKey, type CodeSource } from "@aresocial/shared/two-factor";
+import { groupKey } from "@aresocial/shared/two-factor";
 import { AUTH_LIMITS } from "@aresocial/shared/validations/auth";
 import { TWO_FACTOR_METHODS, type TwoFactorMethodName } from "@aresocial/shared/validations/two-factor";
 import { PasswordInput } from "@/components/auth/password-input";
 import { SignInRequired } from "@/components/auth/sign-in-required";
-import { CodeInput, TwoFactorCodeField } from "@/components/auth/two-factor-code-field";
+import { CodeInput } from "@/components/auth/two-factor-code-field";
+import { IdentityProofFields, useIdentityProof } from "@/components/settings/identity-proof";
 import { RecoveryCodes } from "@/components/settings/recovery-codes";
 import type { TwoFactorTask } from "@/components/settings/two-factor-card";
 import { TWO_FACTOR_METHOD } from "@/components/settings/two-factor-methods";
@@ -267,15 +268,10 @@ function ConfirmChange({
   status: TwoFactorStatus;
   onDone: Done;
 }) {
-  const { remove, renewCodes, turnOff, emailCode } = useTwoFactorActions();
-  const methods = status.methods.map((m) => m.method);
-  const [password, setPassword] = useState("");
-  const [source, setSource] = useState<CodeSource>(defaultCodeSource(methods));
-  const [code, setCode] = useState("");
+  const { remove, renewCodes, turnOff } = useTwoFactorActions();
+  const proof = useIdentityProof(status.methods.map((m) => m.method));
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
   const saving = remove.isPending || renewCodes.isPending || turnOff.isPending;
-  const pending = saving || emailCode.isPending;
   const onError = (e: unknown) => setError(errorMessage(e));
 
   if (!status.enabled || (task === "remove" && !method)) {
@@ -296,44 +292,22 @@ function ConfirmChange({
     },
   }[task];
 
-  function changeSource(next: CodeSource) {
-    setSource(next);
-    setCode("");
-    setError(null);
-    setNotice(null);
-  }
-
   function submit() {
-    if (!password || !code.trim() || pending) return;
+    if (!proof.ready || saving) return;
     setError(null);
-    setNotice(null);
-    const proof = { password, code };
+    const input = { password: proof.password, code: proof.code };
     const callbacks = { onSuccess: onDone, onError };
-    if (task === "remove") remove.mutate({ method: method!, proof }, callbacks);
-    else if (task === "codes") renewCodes.mutate(proof, callbacks);
-    else turnOff.mutate(proof, callbacks);
+    if (task === "remove") remove.mutate({ method: method!, proof: input }, callbacks);
+    else if (task === "codes") renewCodes.mutate(input, callbacks);
+    else turnOff.mutate(input, callbacks);
   }
 
   return (
     <>
       <Heading title={text.title} description={text.description} />
       {error && <InlineAlert tone="danger">{error}</InlineAlert>}
-      {notice && <InlineAlert tone="tint">{notice}</InlineAlert>}
-      <PasswordField value={password} onChange={setPassword} editable={!pending} />
-      <TwoFactorCodeField
-        methods={methods}
-        source={source}
-        onSourceChange={changeSource}
-        onEmailCode={() => {
-          changeSource("email");
-          emailCode.mutate(undefined, { onSuccess: (r) => setNotice(r.message), onError });
-        }}
-        value={code}
-        onValueChange={setCode}
-        onSubmit={submit}
-        disabled={pending}
-      />
-      <Button block variant={task === "codes" ? "primary" : "danger"} loading={saving} disabled={!password || !code.trim() || pending} onPress={submit}>
+      <IdentityProofFields id="two-factor" proof={proof} disabled={saving} onChange={() => setError(null)} onSubmit={submit} />
+      <Button block variant={task === "codes" ? "primary" : "danger"} loading={saving} disabled={!proof.ready || saving} onPress={submit}>
         {text.button}
       </Button>
     </>

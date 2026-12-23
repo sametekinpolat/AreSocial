@@ -135,7 +135,7 @@ describe("securing an account", () => {
     expect(await prisma.verificationToken.count({ where: { identifier: { in: [contact, resetIdentifier(user.id)] } } })).toBe(2);
 
     expectOk(await reset(resetToken));
-    expectOk(await requestEmailChange(user.id, { email: "second@example.com" }));
+    expectOk(await requestEmailChange(user.id, { email: "second@example.com", password: STRONG }));
     expect((await getAccountSettings(user.id))?.pendingEmail).toBe("second@example.com");
   });
 });
@@ -166,7 +166,9 @@ describe("a link opened while the account is being secured", () => {
       const results = linkFirst ? await race(user.id, open, secure) : (await race(user.id, secure, open)).reverse();
       const [opened, secured] = results as [Awaited<ReturnType<typeof open>>, Awaited<ReturnType<typeof secure>>];
 
-      expectOk(secured);
+      // A contact change that wins ends the reset links sent to the old address (#394).
+      if (kind === "contact" && opened.ok) expectFail(secured, "NOT_FOUND");
+      else expectOk(secured);
       const row = await prisma.user.findUniqueOrThrow({ where: { id: user.id } });
       const applied = (kind === "contact" ? row.email : row.universityEmail) === email;
       if (opened.ok) expect(applied).toBe(true);

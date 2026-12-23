@@ -1,5 +1,5 @@
 import { as, expect, logIn, test, toast, visible } from "./fixtures";
-import { USERS } from "./data";
+import { E2E_PASSWORD, USERS } from "./data";
 import { idOf, query, verificationTokenFor } from "./db";
 
 test.describe("settings", () => {
@@ -130,6 +130,11 @@ test.describe("settings", () => {
 
       // Adding a personal address waits for its link.
       await contact.getByLabel("Add a personal email").fill(personal);
+      // Not without the password (#394).
+      await contact.getByLabel("Your password").fill("not-the-password");
+      await contact.getByRole("button", { name: "Send link" }).click();
+      await expect(contact).toContainText("Your password is incorrect.");
+      await contact.getByLabel("Your password").fill(E2E_PASSWORD);
       await contact.getByRole("button", { name: "Send link" }).click();
       await expect(contact).toContainText(`Check ${personal} for a confirmation link.`);
       await contact.getByRole("button", { name: "Cancel change" }).click();
@@ -148,6 +153,7 @@ test.describe("settings", () => {
       await university.getByRole("button", { name: "Change to another university address" }).click();
       const field = university.getByLabel("New university email");
       await field.fill(personal);
+      await university.getByLabel("Your password").fill(E2E_PASSWORD);
       await university.getByRole("button", { name: "Send link" }).click();
       await expect(university.getByText(/^Use your university email/)).toBeVisible();
       const next = `oscar.${stamp}@staff.e2e.test`;

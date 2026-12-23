@@ -21,6 +21,9 @@ export const CODE_SOURCE_TEXT: Record<CodeSource, { label: string; hint: string 
   recovery: { label: "Recovery code", hint: "One of the codes you saved, like k7m2p-x9q4w. Each works once." },
 };
 
+/** Shown instead of a form that asks for the password, when the account has none (#394). */
+export const SET_PASSWORD_FIRST = "Set a password first. We ask for it before changing your email.";
+
 /** What "Copy", "Download" and "Share" give for a new set of recovery codes. */
 export const recoveryCodesText = (codes: readonly string[]) =>
   `AreSocial recovery codes\n\nEach code works once, instead of a code from your app or email.\nKeep them somewhere safe and private.\n\n${codes.join("\n")}\n`;

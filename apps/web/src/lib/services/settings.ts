@@ -2,21 +2,25 @@ import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
 import { configuredOAuthProviders } from "@/lib/auth-providers";
 import { deleteExpiredTokens, hashEmailToken, newEmailToken } from "@/lib/tokens";
-import { sendEmailChangeEmail } from "@/lib/mail";
+import { sendEmailChangedEmail, sendEmailChangeEmail, sendEmailChangeRequestedEmail } from "@/lib/mail";
 import { passwordStrengthError } from "@aresocial/shared/password-strength";
 import { checkRateLimit, emailRateLimit, loginRateLimit } from "@/lib/rate-limit";
 import { BCRYPT_ROUNDS } from "@/lib/services/account";
 import {
   ADDRESS_CHANGE_CANCELLED,
   cancelPendingLinks,
+  cancelResetLinks,
   changeIdentifier,
   lockAccount,
   parseChangeIdentifier,
   pendingChange,
+  type ChangeKind,
 } from "@/lib/services/account-tokens";
 import { fail, guard, invalid, isUniqueViolation, ok, type ServiceResult } from "@/lib/services/result";
 import { issueSessionProof, RAISE_SESSION_VERSION } from "@/lib/services/session-version";
 import { endSessionsArgs, listSessions, type CurrentSession } from "@/lib/services/sessions";
+import { issueNotMeToken } from "@/lib/services/not-me";
+import { confirmIdentity, maskEmail } from "@/lib/services/two-factor";
 import { universityAddressHeld } from "@/lib/services/membership";
 import { universityEmailDomains } from "@/lib/university";
 import { isUniversityEmail, universityEmailMessage } from "@aresocial/shared/university";
@@ -143,11 +147,45 @@ export async function updatePreferences(userId: string, input: { theme: unknown 
 
 // ─── Email change ────────────────────────────────────────────────────────────
 
+/** A new address, with the proof `confirmIdentity` asks for. */
+export type AddressChangeInput = { email: unknown; password?: unknown; code?: unknown };
+
 /**
- * Sends a confirmation link to the new address. The account keeps its
- * current email until that link is opened (see `confirmEmailChange`).
+ * Tells the current contact address that a change was asked for (#394), with
+ * the "This wasn't me" link of the session that asked. The change goes on
+ * even if this fails.
  */
-export async function requestEmailChange(userId: string, input: { email: unknown }): Promise<ServiceResult> {
+async function notifyChangeRequested(userId: string, to: string | null, kind: ChangeKind, email: string, acting: CurrentSession) {
+  if (!to) return;
+  try {
+    const notMe = acting ? await issueNotMeToken(acting.kind, acting.id, userId) : null;
+    void sendEmailChangeRequestedEmail(to, { kind, newEmail: maskEmail(email) }, notMe).catch((error) =>
+      console.error("sendEmailChangeRequestedEmail failed", error)
+    );
+  } catch (error) {
+    console.error("notifyChangeRequested failed", error);
+  }
+}
+
+/** Tells the address that was the contact one until now that a change is done (#394). */
+function notifyChanged(to: string | null, change: { kind: ChangeKind; email: string; contactMoved: boolean }) {
+  if (!to) return;
+  const { kind, email, contactMoved } = change;
+  void sendEmailChangedEmail(to, { kind, newEmail: maskEmail(email), contactMoved }).catch((error) =>
+    console.error("sendEmailChangedEmail failed", error)
+  );
+}
+
+/**
+ * Sends a confirmation link to the new address, once the owner has proven
+ * who they are (#394). The account keeps its current email until that link
+ * is opened (see `confirmEmailChange`).
+ */
+export async function requestEmailChange(
+  userId: string,
+  input: AddressChangeInput,
+  acting: CurrentSession = null
+): Promise<ServiceResult> {
   const parsed = EmailChangeSchema.safeParse(input);
   if (!parsed.success) return invalid(parsed.error, "Enter a valid email address.");
   const { email } = parsed.data;
@@ -163,6 +201,10 @@ export async function requestEmailChange(userId: string, input: { email: unknown
   if (user.universityEmail && isUniversityEmail(email, universityEmailDomains())) {
     return fail("INVALID", "Use a personal address here. To change your university email, use “Change university email”.");
   }
+
+  // Before anything that says something about other accounts or uses the email limit.
+  const proven = await confirmIdentity(userId, input);
+  if (!proven.ok) return proven;
 
   const taken = await prisma.user.findUnique({ where: { email }, select: { id: true } });
   if (taken) return fail("CONFLICT", "That email is already in use.");
@@ -186,6 +228,7 @@ export async function requestEmailChange(userId: string, input: { email: unknown
       }),
     ]);
     await sendEmailChangeEmail(email, token);
+    await notifyChangeRequested(userId, user.email, "contact", email, acting);
     return ok(`We sent a confirmation link to ${email}.`);
   });
 }
@@ -205,7 +248,8 @@ const BAD_CHANGE_LINK = "This link is invalid or was already used.";
  * Opens an email-change link: swaps in the new contact address, already
  * verified. A membership-change link (#274) replaces the university
  * address instead, and the contact address with it when that was the old
- * university address.
+ * university address. The old contact address is told, and reset links sent
+ * to it stop working when it is no longer the contact one (#394).
  */
 export async function confirmEmailChange(
   token: string | undefined
@@ -235,16 +279,17 @@ export async function confirmEmailChange(
         await lockAccount(tx, target.userId);
         // Deleting the row claims it: a link cancelled in the meantime (#395) changes nothing.
         const { count } = await tx.verificationToken.deleteMany({ where: { token: hash } });
-        if (count !== 1) return false;
-        if (target.kind === "contact") {
-          await tx.user.update({ where: { id: target.userId }, data: { email: target.email, emailVerified: now } });
-          return true;
-        }
+        if (count !== 1) return null;
         const user = await tx.user.findUnique({
           where: { id: target.userId },
           select: { email: true, universityEmail: true },
         });
-        if (!user) return false;
+        if (!user) return null;
+        if (target.kind === "contact") {
+          await tx.user.update({ where: { id: target.userId }, data: { email: target.email, emailVerified: now } });
+          await cancelResetLinks(tx, target.userId);
+          return { oldEmail: user.email, contactMoved: true };
+        }
         const moveContact = !user.email || sameAddress(user.email, user.universityEmail);
         await tx.user.update({
           where: { id: target.userId },
@@ -254,9 +299,11 @@ export async function confirmEmailChange(
             ...(moveContact ? { email: target.email, emailVerified: now } : {}),
           },
         });
-        return true;
+        if (moveContact) await cancelResetLinks(tx, target.userId);
+        return { oldEmail: user.email, contactMoved: moveContact };
       });
       if (!changed) return fail("NOT_FOUND", BAD_CHANGE_LINK);
+      notifyChanged(changed.oldEmail, { ...target, contactMoved: changed.contactMoved });
       if (target.kind === "membership") {
         return ok("Your university email is updated", { email: target.email, kind: "membership" as const });
       }
@@ -276,18 +323,27 @@ const UNIVERSITY_EMAIL_UNAVAILABLE = "That university email can't be used for th
 /**
  * Starts changing the membership address: only to another university
  * address (e.g. a student who becomes staff), proven again by a link.
- * The old address stays until the link is opened.
+ * The old address stays until the link is opened. Needs the same proof as a
+ * contact address change (#394).
  */
-export async function requestMembershipChange(userId: string, input: { email: unknown }): Promise<ServiceResult> {
+export async function requestMembershipChange(
+  userId: string,
+  input: AddressChangeInput,
+  acting: CurrentSession = null
+): Promise<ServiceResult> {
   const parsed = EmailChangeSchema.safeParse(input);
   if (!parsed.success) return invalid(parsed.error, "Enter a valid email address.");
   const email = parsed.data.email.toLowerCase();
   const domains = universityEmailDomains();
   if (!isUniversityEmail(email, domains)) return fail("INVALID", universityEmailMessage(domains));
 
-  const user = await prisma.user.findUnique({ where: { id: userId }, select: { universityEmail: true } });
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: { email: true, universityEmail: true } });
   if (!user) return fail("NOT_FOUND", "Account not found.");
   if (sameAddress(user.universityEmail, email)) return fail("CONFLICT", "That's already your university email.");
+
+  const proven = await confirmIdentity(userId, input);
+  if (!proven.ok) return proven;
+
   const contactTaken = await prisma.user.findFirst({ where: { email, NOT: { id: userId } }, select: { id: true } });
   if (contactTaken || (await universityAddressHeld(email, userId))) return fail("CONFLICT", UNIVERSITY_EMAIL_UNAVAILABLE);
 
@@ -308,6 +364,7 @@ export async function requestMembershipChange(userId: string, input: { email: un
       }),
     ]);
     await sendEmailChangeEmail(email, token);
+    await notifyChangeRequested(userId, user.email, "membership", email, acting);
     return ok(`We sent a confirmation link to ${email}.`);
   });
 }
@@ -322,7 +379,8 @@ export async function cancelMembershipChange(userId: string): Promise<ServiceRes
 /**
  * Makes the proven university address the contact address again (#274):
  * where sign-in by email, password resets and security emails go. A
- * pending personal address change is dropped.
+ * pending personal address change is dropped. The account already proved the
+ * address, so no password is needed; the old contact address is told (#394).
  */
 export async function useUniversityAsContact(userId: string): Promise<ServiceResult<{ email: string }>> {
   const user = await prisma.user.findUnique({
@@ -338,14 +396,17 @@ export async function useUniversityAsContact(userId: string): Promise<ServiceRes
 
   return guard("useUniversityAsContact", "Couldn't change your contact address. Please try again.", async () => {
     try {
-      await prisma.$transaction([
-        prisma.user.update({ where: { id: userId }, data: { email, emailVerified: new Date() } }),
-        prisma.verificationToken.deleteMany({ where: pendingChange("contact", userId) }),
-      ]);
+      await prisma.$transaction(async (tx) => {
+        await lockAccount(tx, userId);
+        await tx.user.update({ where: { id: userId }, data: { email, emailVerified: new Date() } });
+        await tx.verificationToken.deleteMany({ where: pendingChange("contact", userId) });
+        await cancelResetLinks(tx, userId);
+      });
     } catch (error) {
       if (isUniqueViolation(error)) return fail("CONFLICT", UNIVERSITY_EMAIL_UNAVAILABLE);
       throw error;
     }
+    notifyChanged(user.email, { kind: "contact", email, contactMoved: true });
     return ok(`Emails now go to ${email}.`, { email });
   });
 }

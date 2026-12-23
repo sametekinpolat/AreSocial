@@ -28,7 +28,7 @@ import type { EmailAddresses, MessageResponse } from "@aresocial/shared/api";
 import { DEFAULT_UPLOAD_SWITCHES } from "@aresocial/shared/upload-switches";
 import type { AppConfig } from "@aresocial/shared/university";
 import { expectFail, expectOk, makeGlobalModerator, makeUser, AGREED } from "./factories";
-import { ctx, errorCode, json, makeAppUser, postJson, request, tokenFor } from "./api-helpers";
+import { ctx, errorCode, json, makeAppUser, PASSWORD as APP_PASSWORD, postJson, request, tokenFor } from "./api-helpers";
 
 /**
  * University-only membership (#274), with the real domains. Sign-up, the
@@ -93,7 +93,7 @@ describe("sign-up", () => {
   it("gives one university address one account, without saying so", async () => {
     const ali = await member();
     // Ali moves the contact address to a personal one; the university address stays his.
-    expectOk(await requestEmailChange(ali.id, { email: "ali.personal@gmail.com" }));
+    expectOk(await requestEmailChange(ali.id, { email: "ali.personal@gmail.com", password: PASSWORD }));
     expectOk(await confirmEmailChange(lastLink(sendEmailChangeEmail)));
 
     const again = await signUp("ALI@istanbularel.edu.tr", "ali_two");
@@ -139,7 +139,7 @@ describe("contact address", () => {
     const ali = await member();
     expect(await getAccountSettings(ali.id)).toMatchObject({ contactIsUniversity: true, onlyUniversityEmail: true });
 
-    expectOk(await requestEmailChange(ali.id, { email: "ali.personal@gmail.com" }));
+    expectOk(await requestEmailChange(ali.id, { email: "ali.personal@gmail.com", password: PASSWORD }));
     expect(sendEmailChangeEmail).toHaveBeenLastCalledWith("ali.personal@gmail.com", expect.any(String));
     expect(expectOk(await confirmEmailChange(lastLink(sendEmailChangeEmail)))).toEqual({ email: "ali.personal@gmail.com", kind: "contact" });
     expect(await prisma.user.findUniqueOrThrow({ where: { id: ali.id } })).toMatchObject({
@@ -161,7 +161,7 @@ describe("contact address", () => {
 
   it("isn't a university address: that is the membership address's job", async () => {
     const ali = await member();
-    expectFail(await requestEmailChange(ali.id, { email: "other@arel.edu.tr" }), "INVALID");
+    expectFail(await requestEmailChange(ali.id, { email: "other@arel.edu.tr", password: PASSWORD }), "INVALID");
     expect(sendEmailChangeEmail).not.toHaveBeenCalled();
   });
 
@@ -175,8 +175,8 @@ describe("contact address", () => {
 describe("membership address", () => {
   it("changes only to another university address, proven again; the contact address follows it", async () => {
     const ali = await member();
-    expectFail(await requestMembershipChange(ali.id, { email: "ali@gmail.com" }), "INVALID");
-    expectOk(await requestMembershipChange(ali.id, { email: "ali.hoca@arel.edu.tr" }));
+    expectFail(await requestMembershipChange(ali.id, { email: "ali@gmail.com", password: PASSWORD }), "INVALID");
+    expectOk(await requestMembershipChange(ali.id, { email: "ali.hoca@arel.edu.tr", password: PASSWORD }));
     expect(await getAccountSettings(ali.id)).toMatchObject({ pendingUniversityEmail: "ali.hoca@arel.edu.tr" });
     // Nothing changes before the link is opened.
     expect(await prisma.user.findUniqueOrThrow({ where: { id: ali.id } })).toMatchObject({ universityEmail: "ali@istanbularel.edu.tr" });
@@ -190,9 +190,9 @@ describe("membership address", () => {
 
   it("leaves a personal contact address where it is", async () => {
     const ali = await member();
-    expectOk(await requestEmailChange(ali.id, { email: "ali.personal@gmail.com" }));
+    expectOk(await requestEmailChange(ali.id, { email: "ali.personal@gmail.com", password: PASSWORD }));
     expectOk(await confirmEmailChange(lastLink(sendEmailChangeEmail)));
-    expectOk(await requestMembershipChange(ali.id, { email: "ali.hoca@arel.edu.tr" }));
+    expectOk(await requestMembershipChange(ali.id, { email: "ali.hoca@arel.edu.tr", password: PASSWORD }));
     expectOk(await confirmEmailChange(lastLink(sendEmailChangeEmail)));
     expect(await prisma.user.findUniqueOrThrow({ where: { id: ali.id } })).toMatchObject({
       universityEmail: "ali.hoca@arel.edu.tr",
@@ -203,7 +203,7 @@ describe("membership address", () => {
   it("refuses an address another account holds, without naming it", async () => {
     await member("veli@istanbularel.edu.tr", "veli");
     const ali = await member();
-    expect(await requestMembershipChange(ali.id, { email: "Veli@istanbularel.edu.tr" })).toEqual({
+    expect(await requestMembershipChange(ali.id, { email: "Veli@istanbularel.edu.tr", password: PASSWORD })).toEqual({
       ok: false,
       code: "CONFLICT",
       error: "That university email can't be used for this account.",
@@ -217,7 +217,7 @@ describe("membership address", () => {
       await createBadge(mod.id, { name: "Lecturer", description: "Verified staff.", icon: "graduation-cap", color: "tint", category: "UNIVERSITY_STAFF" })
     );
     const hoca = await member("hoca@arel.edu.tr", "hoca");
-    expectOk(await requestEmailChange(hoca.id, { email: "hoca.home@gmail.com" }));
+    expectOk(await requestEmailChange(hoca.id, { email: "hoca.home@gmail.com", password: PASSWORD }));
     expectOk(await confirmEmailChange(lastLink(sendEmailChangeEmail)));
 
     expect(expectOk(await requestStaffVerification(hoca.id, { badgeId, email: "hoca@arel.edu.tr" })).granted).toBe(true);
@@ -265,7 +265,7 @@ describe("API", () => {
       onlyUniversityEmail: true,
     });
 
-    await json<MessageResponse>(await addContactRoute(postJson("/api/v1/me/email", { email: "app.me@gmail.com" }, { token }), ctx()), 200);
+    await json<MessageResponse>(await addContactRoute(postJson("/api/v1/me/email", { email: "app.me@gmail.com", password: APP_PASSWORD }, { token }), ctx()), 200);
     expect(await json<EmailAddresses>(await addresses(), 200)).toMatchObject({ pendingEmail: "app.me@gmail.com" });
     expectOk(await confirmEmailChange(lastLink(sendEmailChangeEmail)));
 
