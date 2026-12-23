@@ -19,7 +19,7 @@ import { TwoFactorCard } from "./two-factor-card";
 export function AccountSection({ settings }: { settings: MySettingsResponse }) {
   return (
     <>
-      <EmailCards contactVerified={settings.emailVerified} />
+      <EmailCards contactVerified={settings.emailVerified} hasPassword={settings.hasPassword} />
       <PasswordCard settings={settings} />
       <TwoFactorCard hasPassword={settings.hasPassword} />
       <DevicesCard />

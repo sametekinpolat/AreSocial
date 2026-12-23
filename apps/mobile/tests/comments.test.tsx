@@ -113,12 +113,12 @@ describe("post comments", () => {
   });
 
   it("shows why a comment was refused, in the bar", async () => {
-    jest.mocked(api.posts.comment).mockRejectedValue(new ApiRequestError("FORBIDDEN", "You are muted in this community and cannot comment.", 403));
+    jest.mocked(api.posts.comment).mockRejectedValue(new ApiRequestError("FORBIDDEN", "You are muted in this community and can't post or comment.", 403));
     await renderPost();
     await screen.findByLabelText("Comment");
     await typeInto("Comment", "<html>\n<p>Hello</p>\n</html>");
     await fireEvent.press(screen.getByRole("button", { name: "Send comment" }));
-    expect(await screen.findByText("You are muted in this community and cannot comment.")).toBeOnTheScreen();
+    expect(await screen.findByText("You are muted in this community and can't post or comment.")).toBeOnTheScreen();
     // What was written stays in the field.
     expect(screen.getByLabelText("Comment").props.editorApi.html).toContain("Hello");
   });

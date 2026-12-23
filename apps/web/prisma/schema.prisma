@@ -257,6 +257,7 @@ model User {
   notifications   Notification[]            @relation("UserNotification")
   triggeredNotifs Notification[]            @relation("NotificationActor")
 
+  eventsCreated       Event[]            @relation("EventCreator")
   eventParticipations EventParticipant[]
   dataExports         DataExport[]
   policyAcceptances   PolicyAcceptance[]
@@ -502,11 +503,10 @@ model CommunityModerator {
   canRestrictUsers  Boolean  @default(false)
   assignedAt        DateTime @default(now())
 
-  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  community     Community @relation(fields: [communityId], references: [id], onDelete: Cascade)
-  eventsCreated Event[]
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  community Community @relation(fields: [communityId], references: [id], onDelete: Cascade)
 
-  @@id([userId, communityId]) // Allows the composite reference for Events
+  @@id([userId, communityId])
   @@index([communityId])
 }
 
@@ -1219,7 +1219,9 @@ model Event {
   createdAt   DateTime @default(now())
 
   community    Community          @relation(fields: [communityId], references: [id], onDelete: Cascade)
-  creatorMod   CommunityModerator @relation(fields: [creatorId, communityId], references: [userId, communityId])
+  /// The account, not its moderator role: the role can end while the event
+  /// stays (#398). createEvent checks that the creator may create events.
+  creator      User               @relation("EventCreator", fields: [creatorId], references: [id], onDelete: Restrict)
   post         Post?              @relation(fields: [postId], references: [id])
   participants EventParticipant[]
 

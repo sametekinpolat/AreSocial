@@ -162,3 +162,28 @@ export async function checkSessionToken(token: JWT, event: JwtEvent): Promise<JW
   }
   return token;
 }
+
+/** Whose session a browser's cookie holds, and whether it still counts. */
+export type BrowserSession =
+  | { status: "none" }
+  | { status: "ended"; userId: string }
+  /** Still signed in, but the account waits for deletion (#144): it can only cancel. */
+  | { status: "deleting"; userId: string }
+  | { status: "active"; userId: string; sid: string };
+
+/**
+ * The full session check for a decoded cookie, outside auth(): connecting a
+ * provider (#392) happens inside Auth.js's own callback, which only decodes
+ * the cookie. A cookie that decodes may belong to a session that has ended.
+ *
+ * `sessionVersion` is compared now, not up to `sessionRecheckMinutes` later.
+ * Errors are thrown, so a caller can't take "couldn't check" for an answer.
+ */
+export async function checkBrowserSession(token: JWT | null, client: ClientInfo = NO_CLIENT): Promise<BrowserSession> {
+  if (!token?.id) return { status: "none" };
+  const userId = token.id;
+  const checked = await checkSessionToken({ ...token, checkedAt: undefined }, { signedIn: false, client });
+  if (!checked?.sid) return { status: "ended", userId };
+  if (checked.deletionScheduledAt) return { status: "deleting", userId };
+  return { status: "active", userId, sid: checked.sid };
+}

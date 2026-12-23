@@ -19,7 +19,7 @@ import { GET as checkResetRoute, POST as resetRoute } from "@/app/api/v1/auth/re
 import { POST as confirmEmailRoute } from "@/app/api/v1/auth/confirm-email/route";
 import { POST as verifyStaffRoute } from "@/app/api/v1/auth/verify-staff/route";
 import { GET as meRoute } from "@/app/api/v1/me/route";
-import { ctx, errorCode, json, makeAppUser, postJson, request, tokenFor } from "./api-helpers";
+import { ctx, errorCode, json, makeAppUser, PASSWORD, postJson, request, tokenFor } from "./api-helpers";
 import { expectOk, makeGlobalModerator, makeUser, AGREED } from "./factories";
 
 /** Email links opened in the app (#272): each wraps the same service as the web's page. */
@@ -74,8 +74,8 @@ describe("/api/v1/auth/reset-password", () => {
 
 describe("POST /api/v1/auth/confirm-email", () => {
   it("applies an email change signed out, once", async () => {
-    const user = await makeUser();
-    expectOk(await requestEmailChange(user.id, { email: "new@example.test" }));
+    const user = await makeAppUser();
+    expectOk(await requestEmailChange(user.id, { email: "new@example.test", password: PASSWORD }));
     const token = lastToken(sendEmailChangeEmail);
     const confirm = () => confirmEmailRoute(postJson("/api/v1/auth/confirm-email", { token }), ctx());
 

@@ -18,8 +18,7 @@ import {
 } from "@/lib/comments";
 import { decodeCursor, encodeCursor } from "@/lib/pagination";
 import { isBlockedBetween, noBlockWith } from "@/lib/services/blocks";
-import { activeRestrictionWhere } from "@/lib/services/restrictions";
-import { closedFail, isClosed } from "@/lib/services/community-access";
+import { closedFail, isClosed, writeProblem } from "@/lib/services/community-access";
 import { bump, setVoteChange, type VoteValue } from "@/lib/services/votes";
 import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
 import { postAccess } from "@/lib/services/posts";
@@ -321,23 +320,12 @@ export async function createComment(
 
   const post = await prisma.post.findUnique({
     where: { id: postId, ...visiblePostWhere },
-    select: { title: true, userId: true, community: { select: { id: true, name: true, status: true } } },
+    select: { title: true, userId: true, community: { select: { id: true, name: true } } },
   });
   if (!post) return fail("NOT_FOUND", "Post not found.");
-  if (isClosed(post.community.status)) return closedFail();
 
-  const restriction = await prisma.communityRestriction.findFirst({
-    where: { communityId: post.community.id, userId, ...activeRestrictionWhere() },
-    select: { type: true },
-  });
-  if (restriction) {
-    return fail(
-      "FORBIDDEN",
-      restriction.type === "BAN"
-        ? "You are banned from this community."
-        : "You are muted in this community and cannot comment."
-    );
-  }
+  const denied = await writeProblem(userId, post.community.id);
+  if (denied) return denied;
 
   let parentAuthorId: string | null = null;
   if (parentCommentId) {
@@ -413,14 +401,14 @@ async function findOwnComment(userId: string, commentId: string, verb: "edit" | 
       body: true,
       content: true,
       ...locationSelect,
-      post: { select: { title: true, community: { select: { name: true, status: true } } } },
+      post: { select: { title: true, community: { select: { id: true, name: true } } } },
     },
   });
   if (!comment) return fail("NOT_FOUND", "Comment not found.");
   if (comment.userId !== userId) return fail("FORBIDDEN", `You cannot ${verb} this comment.`);
-  // Deleting your own comment still works in a closed community (#196); editing doesn't.
-  if (verb === "edit" && isClosed(comment.post.community.status)) return closedFail();
-  return comment;
+  // Deleting your own comment still works in a closed community (#196) or while banned or muted (#400); editing doesn't.
+  const denied = verb === "edit" ? await writeProblem(userId, comment.post.community.id) : null;
+  return denied ?? comment;
 }
 
 export async function editComment(

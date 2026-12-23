@@ -13,6 +13,7 @@ import {
   updateProfile,
   // Not a React hook, whatever its name says.
   useUniversityAsContact as setUniversityAsContact,
+  type AddressChangeInput,
 } from "@/lib/services/settings";
 import { requestDataExport } from "@/lib/services/data-export";
 import { limitAction } from "@/lib/action-limits";
@@ -60,11 +61,12 @@ export async function updateThemeAction(theme: string): Promise<ActionState> {
   return toActionState(await updatePreferences(userId, { theme }));
 }
 
-export async function requestEmailChangeAction(formData: FormData): Promise<ActionState> {
-  const userId = await viewerId();
-  if (!userId) return SIGNED_OUT;
+/** Needs the password, and a code when 2FA is on (#394). */
+export async function requestEmailChangeAction(input: AddressChangeInput): Promise<ActionState> {
+  const me = await viewer();
+  if (!me) return SIGNED_OUT;
 
-  const result = await requestEmailChange(userId, { email: formData.get("email") });
+  const result = await requestEmailChange(me.userId, input, me.current);
   if (result.ok) revalidatePath("/settings/account");
   return toActionState(result);
 }
@@ -78,12 +80,12 @@ export async function cancelEmailChangeAction(): Promise<ActionState> {
   return toActionState(result);
 }
 
-/** A new university (membership) address, proven by a link (#274). */
-export async function requestMembershipChangeAction(formData: FormData): Promise<ActionState> {
-  const userId = await viewerId();
-  if (!userId) return SIGNED_OUT;
+/** A new university (membership) address, proven by a link (#274). The same proof as a contact address. */
+export async function requestMembershipChangeAction(input: AddressChangeInput): Promise<ActionState> {
+  const me = await viewer();
+  if (!me) return SIGNED_OUT;
 
-  const result = await requestMembershipChange(userId, { email: formData.get("email") });
+  const result = await requestMembershipChange(me.userId, input, me.current);
   if (result.ok) revalidatePath("/settings/account");
   return toActionState(result);
 }
@@ -129,6 +131,8 @@ export async function changePasswordAction(formData: FormData): Promise<ActionSt
     await updateSession({ sessionProof: result.data.sessionProof } as unknown as Partial<Session>).catch((error) =>
       console.error("changePasswordAction: session refresh failed", error)
     );
+    // The change cancels pending email and staff links (#395), and ends the other devices.
+    revalidatePath("/settings/account");
   }
   return toActionState(result);
 }

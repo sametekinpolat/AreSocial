@@ -649,17 +649,20 @@ async function checkPassword(userId: string, input: unknown): Promise<ServiceRes
   return ok("");
 }
 
-/** The password and a current code (or a recovery code), for changes that weaken or reset protection. */
-async function checkProof(userId: string, input: unknown, now: Date): Promise<ServiceResult> {
+/**
+ * Proof that the account's owner is asking, not someone at a device left
+ * signed in: the password, and a current code (or a recovery code) when 2FA
+ * is on. For changes that could cost the owner the account, such as a new
+ * email address (#394). Input: `{ password, code? }`.
+ */
+export async function confirmIdentity(userId: string, input: unknown, now = new Date()): Promise<ServiceResult> {
   // The two halves are read and checked apart: the password in
   // checkPassword, the code only by the code checks (TwoFactorProofSchema is
   // the same shape, for clients).
   const fields: Record<string, unknown> = typeof input === "object" && input !== null ? { ...input } : {};
+  if (!(await twoFactorEnabled(userId))) return checkPassword(userId, input);
   const code = TwoFactorCodeSchema.safeParse(fields.code);
   if (!code.success) return invalid(code.error, "Enter a code.");
-  const user = await prisma.user.findUnique({ where: { id: userId }, select: { twoFactorEnabledAt: true } });
-  if (!user) return fail("NOT_FOUND", "Account not found.");
-  if (!user.twoFactorEnabledAt) return fail("CONFLICT", "Two-factor authentication is off.");
   if (await isLocked(userId)) return fail("RATE_LIMITED", LOCKED);
   const password = await checkPassword(userId, input);
   if (!password.ok) return password;
@@ -671,6 +674,12 @@ async function checkProof(userId: string, input: unknown, now: Date): Promise<Se
   }
   await clearRateLimit(twoFactorWrongCodeRateLimit, userId);
   return ok("");
+}
+
+/** The same proof for changes to 2FA itself, which has to be on. */
+async function checkProof(userId: string, input: unknown, now: Date): Promise<ServiceResult> {
+  if (!(await twoFactorEnabled(userId))) return fail("CONFLICT", "Two-factor authentication is off.");
+  return confirmIdentity(userId, input, now);
 }
 
 /** Removes a method. The last one can't be removed: turn 2FA off instead. */

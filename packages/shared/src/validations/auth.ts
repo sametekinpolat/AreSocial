@@ -26,6 +26,8 @@ export const AUTH_LIMITS = {
   sessionRecheckMinutes: 5,
   /** How long the proof that keeps the current session after a password change stays usable. */
   sessionProofTtlMinutes: 5,
+  /** Connecting GitHub or Microsoft (#392): how long after entering the password the provider has to send the person back. */
+  connectProofTtlMinutes: 10,
 } as const;
 
 export const passwordSchema = (min: number) =>

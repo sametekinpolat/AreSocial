@@ -128,7 +128,7 @@ describe("POST /api/v1/posts/{id}/comments", () => {
     await prisma.communityRestriction.create({ data: { communityId: community.id, userId: viewer.id, moderatorId: author.id, type } });
     const response = await create(post.id, { body: "Hi" }, token);
     const body = await json<{ error: { code: string; message: string } }>(response, 403);
-    expect(body.error.message).toBe(type === "BAN" ? "You are banned from this community." : "You are muted in this community and cannot comment.");
+    expect(body.error.message).toBe(type === "BAN" ? "You are banned from this community." : "You are muted in this community and can't post or comment.");
   });
 
   it("refuses replies where either side blocked the other, and unknown posts or parents", async () => {

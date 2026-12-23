@@ -35,6 +35,8 @@ export default defineConfig({
     },
     globalSetup: ["tests/integration/global-setup.ts"],
     setupFiles: ["tests/integration/setup.ts"],
+    // It imports "next/server" without an extension, which only Vite resolves (#392).
+    server: { deps: { inline: ["next-auth"] } },
     // One shared database: files run one after another.
     fileParallelism: false,
     testTimeout: 30_000,

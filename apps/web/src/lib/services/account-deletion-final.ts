@@ -4,7 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { sendAccountDeletedEmail } from "@/lib/mail";
 import { requestMediaRelocation, restrictMedia } from "@/lib/media/access";
 import { deleteObjects } from "@/lib/media/storage";
-import { resetIdentifier } from "@/lib/services/password-reset";
+import { cancelPendingLinks } from "@/lib/services/account-tokens";
 import { proofIdentifier } from "@/lib/services/signup-proof";
 
 /**
@@ -23,32 +23,38 @@ import { proofIdentifier } from "@/lib/services/signup-proof";
  * they did during the grace period (see lib/queries/account-visibility.ts).
  */
 
-/** Accounts finished per run, at most; the next run takes the rest. */
+/**
+ * Accounts finished per run, at most; the next run takes the rest. Failed ones
+ * don't count, or they would keep the oldest places and block the others (#398).
+ */
 const BATCH = 100;
 
 export type FinalDeletionRun = { deleted: number; failed: number };
 
 /** The worker's "account-deletion" job: every account past its grace period. */
 export async function finalizeDueAccountDeletions(now = new Date()): Promise<FinalDeletionRun> {
-  const due = await prisma.user.findMany({
-    where: { deletionScheduledAt: { lte: now }, deletedAt: null },
-    orderBy: { deletionScheduledAt: "asc" },
-    take: BATCH,
-    select: { id: true },
-  });
+  const failed: string[] = [];
   let deleted = 0;
-  let failed = 0;
-  // One account at a time, each in its own transaction: one failure doesn't
-  // hold back the others, and it's retried on the next run.
-  for (const { id } of due) {
-    try {
-      if (await finalizeAccountDeletion(id, now)) deleted++;
-    } catch (error) {
-      failed++;
-      console.error(`Final deletion of account ${id} failed`, error);
+  while (deleted < BATCH) {
+    const due = await prisma.user.findMany({
+      where: { deletionScheduledAt: { lte: now }, deletedAt: null, id: { notIn: failed } },
+      orderBy: { deletionScheduledAt: "asc" },
+      take: BATCH - deleted,
+      select: { id: true },
+    });
+    if (!due.length) break;
+    // One account at a time, each in its own transaction: one failure doesn't
+    // hold back the others, and it's retried on the next run.
+    for (const { id } of due) {
+      try {
+        if (await finalizeAccountDeletion(id, now)) deleted++;
+      } catch (error) {
+        failed.push(id);
+        console.error(`Final deletion of account ${id} failed`, error);
+      }
     }
   }
-  return { deleted, failed };
+  return { deleted, failed: failed.length };
 }
 
 /**
@@ -124,9 +130,11 @@ export async function finalizeAccountDeletion(userId: string, now = new Date()):
     // they were ended when the deletion was requested, this only makes sure.
     await tx.mobileSession.updateMany(endSessionsArgs(userId, "ACCOUNT_DELETION"));
     await tx.webSession.updateMany(endSessionsArgs(userId, "ACCOUNT_DELETION"));
-    // Email verification, sign-up proof and password reset links.
-    const identifiers = [resetIdentifier(userId), ...(user.email ? [user.email, proofIdentifier(user.email)] : [])];
-    await tx.verificationToken.deleteMany({ where: { identifier: { in: identifiers } } });
+    // Email verification and sign-up proof links, then every link that could change the account.
+    if (user.email) {
+      await tx.verificationToken.deleteMany({ where: { identifier: { in: [user.email, proofIdentifier(user.email)] } } });
+    }
+    await cancelPendingLinks(tx, userId);
     await tx.userPreference.deleteMany({ where: { userId } });
     // Two-factor authentication (#348): secrets, codes, challenges, remembered devices and email codes.
     await tx.twoFactorMethod.deleteMany({ where: { userId } });

@@ -30,7 +30,7 @@ jest.mock("@/lib/api", () => ({
     me: {
       updateProfile: jest.fn(),
       sessions: { list: jest.fn(), end: jest.fn(), endOthers: jest.fn() },
-      twoFactor: { get: jest.fn(async () => ({ enabled: false, methods: [], recoveryCodesLeft: 0, required: false, suggested: false, pendingResetAt: null })) },
+      twoFactor: { emailCode: jest.fn(), get: jest.fn(async () => ({ enabled: false, methods: [], recoveryCodesLeft: 0, required: false, suggested: false, pendingResetAt: null })) },
       trustedDevices: { list: jest.fn(async () => ({ items: [] })) },
       email: { get: jest.fn(), addContact: jest.fn(), cancelContact: jest.fn(), useUniversity: jest.fn() },
       universityEmail: { change: jest.fn(), cancel: jest.fn() },
@@ -208,14 +208,50 @@ describe("settings: account (#269)", () => {
       .mockResolvedValueOnce({ message: "We sent a confirmation link to ada@example.com." });
     await open("account");
     expect(await screen.findByText(/only email, and it may close after you graduate/)).toBeOnTheScreen();
+    // The password is asked for once an address is typed (#394).
+    expect(screen.queryByLabelText("Your password")).toBeNull();
     await fireEvent.changeText(screen.getByLabelText("Add a personal email"), "taken@example.com");
+    expect(screen.getAllByRole("button", { name: "Send link" })[0]).toBeDisabled();
+    await fireEvent.changeText(screen.getByLabelText("Your password"), "my-password");
     await fireEvent.press(screen.getAllByRole("button", { name: "Send link" })[0]);
     expect(await screen.findByText("That email is already in use.")).toBeOnTheScreen();
 
     await fireEvent.changeText(screen.getByLabelText("Add a personal email"), "ada@example.com");
     await fireEvent.press(screen.getAllByRole("button", { name: "Send link" })[0]);
-    await waitFor(() => expect(api.me.email.addContact).toHaveBeenLastCalledWith("ada@example.com"));
+    await waitFor(() => expect(api.me.email.addContact).toHaveBeenLastCalledWith({ email: "ada@example.com", password: "my-password" }));
     expect(await screen.findByText("We sent a confirmation link to ada@example.com.")).toBeOnTheScreen();
+  });
+
+  it("asks for a code too when two-factor authentication is on (#394)", async () => {
+    jest.mocked(api.me.twoFactor.get).mockResolvedValueOnce({
+      enabled: true,
+      methods: [{ method: "email", addedAt: "2026-12-01T10:00:00.000Z" }],
+      recoveryCodesLeft: 10,
+      required: false,
+      suggested: false,
+      pendingResetAt: null,
+    });
+    jest.mocked(api.me.twoFactor.emailCode).mockResolvedValue({ message: "We sent a code to a•••@istanbularel.edu.tr." });
+    jest.mocked(api.me.email.addContact).mockResolvedValue({ message: "We sent a confirmation link to ada@example.com." });
+    await open("account");
+    await fireEvent.changeText(await screen.findByLabelText("Add a personal email"), "ada@example.com");
+    await fireEvent.changeText(screen.getByLabelText("Your password"), "my-password");
+    const send = () => screen.getAllByRole("button", { name: "Send link" })[0];
+    expect(send()).toBeDisabled();
+    await fireEvent.press(screen.getByRole("button", { name: "Send a new code" }));
+    expect(await screen.findByText("We sent a code to a•••@istanbularel.edu.tr.")).toBeOnTheScreen();
+    await fireEvent.changeText(screen.getByLabelText("Code from your email"), "123456");
+    await fireEvent.press(send());
+    await waitFor(() =>
+      expect(api.me.email.addContact).toHaveBeenCalledWith({ email: "ada@example.com", password: "my-password", code: "123456" })
+    );
+  });
+
+  it("asks for a password first on an account without one (#394)", async () => {
+    jest.mocked(api.me.settings.get).mockResolvedValue(settings({ hasPassword: false }));
+    await open("account");
+    expect(await screen.findByText(/^Set a password first\./)).toBeOnTheScreen();
+    expect(screen.queryByLabelText("Add a personal email")).toBeNull();
   });
 
   it("shows a pending contact change and cancels it", async () => {
@@ -243,9 +279,10 @@ describe("settings: account (#269)", () => {
     await open("account");
     await fireEvent.press(await screen.findByRole("button", { name: "Change to another university address" }));
     await fireEvent.changeText(screen.getByLabelText("New university email"), "ada@arel.edu.tr");
+    await fireEvent.changeText(screen.getByLabelText("Your password"), "my-password");
     const buttons = screen.getAllByRole("button", { name: "Send link" });
     await fireEvent.press(buttons[buttons.length - 1]);
-    await waitFor(() => expect(api.me.universityEmail.change).toHaveBeenCalledWith("ada@arel.edu.tr"));
+    await waitFor(() => expect(api.me.universityEmail.change).toHaveBeenCalledWith({ email: "ada@arel.edu.tr", password: "my-password" }));
     expect(await screen.findByText("We sent a confirmation link to ada@arel.edu.tr.")).toBeOnTheScreen();
   });
 
@@ -298,6 +335,9 @@ describe("settings: password (#269)", () => {
     expect(await screen.findByText("Password changed. Other devices were signed out.")).toBeOnTheScreen();
     expect(screen.getByLabelText("Current password")).toHaveDisplayValue("");
     expect(api.me.sessions.list).toHaveBeenCalledTimes(2);
+    // The server cancels pending email and staff links (#395), so those cards reload too.
+    expect(api.me.email.get).toHaveBeenCalledTimes(2);
+    expect(api.me.settings.staff.get).toHaveBeenCalledTimes(2);
   });
 
   it("sets a first password on an account without one", async () => {

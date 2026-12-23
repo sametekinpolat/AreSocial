@@ -5,7 +5,7 @@ import { Prisma, PostStatus } from "@/generated/prisma/client";
 import { CreatePostSchema, UpdatePostSchema } from "@aresocial/shared/validations/post";
 import type { PostMediaInput } from "@aresocial/shared/validations/media";
 import { MAX_PINNED_POSTS, activePinWhere, findPostCards, visiblePostWhere } from "@/lib/queries/post-card";
-import { closedFail, isBannedFrom, isClosed } from "@/lib/services/community-access";
+import { closedFail, isClosed, writeProblem } from "@/lib/services/community-access";
 import { bump, setVoteChange, type VoteValue } from "@/lib/services/votes";
 import { noBlockWith } from "@/lib/services/blocks";
 import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
@@ -253,11 +253,11 @@ export async function createPost(
     // Only where the author is a member (#195): there is no fallback community.
     const membership = await prisma.communityMember.findUnique({
       where: { userId_communityId: { userId, communityId } },
-      select: { community: { select: { status: true } } },
+      select: { userId: true },
     });
     if (!membership) return fail("FORBIDDEN", "You are not a member of that community.");
-    if (isClosed(membership.community.status)) return closedFail();
-    if (await isBannedFrom(userId, communityId)) return fail("FORBIDDEN", "You are banned from this community.");
+    const denied = await writeProblem(userId, communityId);
+    if (denied) return denied;
     const flairProblem = await checkPostFlair(communityId, flairId);
     if (flairProblem) return flairProblem;
 
@@ -307,13 +307,12 @@ async function findOwnPost(userId: string, postId: string, verb: "edit" | "delet
   if (!postId) return fail("NOT_FOUND", "Post could not be found.");
   const post = await prisma.post.findUnique({
     where: { id: postId },
-    select: { userId: true, isDeleted: true, community: { select: { status: true } } },
+    select: { userId: true, isDeleted: true, communityId: true },
   });
   if (!post || post.isDeleted) return fail("NOT_FOUND", "Post could not be found.");
   if (post.userId !== userId) return fail("FORBIDDEN", `You are not allowed to ${verb} this post.`);
-  // Deleting your own post still works in a closed community (#196); editing doesn't.
-  if (verb === "edit" && isClosed(post.community.status)) return closedFail();
-  return null;
+  // Deleting your own post still works in a closed community (#196) or while banned or muted (#400); editing doesn't.
+  return verb === "edit" ? writeProblem(userId, post.communityId) : null;
 }
 
 /** Link preview row for a link post, or null (removed by the author, or none could be requested). */

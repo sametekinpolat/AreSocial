@@ -83,6 +83,13 @@ Turning 2FA off, removing a method and making new recovery codes need the
 password **and** a current code (a recovery code works too). The last method
 can't be removed; turn 2FA off instead.
 
+Changing the contact or university address needs the same proof when 2FA is
+on, and the password alone when it is off (#394): `confirmIdentity()` in
+`services/two-factor.ts`. Email codes go to the contact address, so a new
+address would otherwise hand over the second step too. So does connecting
+GitHub or Microsoft (#392), which skip it: see
+[connecting providers](connecting-providers.md).
+
 Changes are emailed with a "This wasn't me" link for the session that made
 them. That link replaces the session's earlier one (from its sign-in email),
 so the newest email always holds the working link.

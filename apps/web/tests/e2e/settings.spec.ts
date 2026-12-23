@@ -1,5 +1,5 @@
 import { as, expect, logIn, test, toast, visible } from "./fixtures";
-import { USERS } from "./data";
+import { E2E_PASSWORD, USERS } from "./data";
 import { idOf, query, verificationTokenFor } from "./db";
 
 test.describe("settings", () => {
@@ -130,6 +130,11 @@ test.describe("settings", () => {
 
       // Adding a personal address waits for its link.
       await contact.getByLabel("Add a personal email").fill(personal);
+      // Not without the password (#394).
+      await contact.getByLabel("Your password").fill("not-the-password");
+      await contact.getByRole("button", { name: "Send link" }).click();
+      await expect(contact).toContainText("Your password is incorrect.");
+      await contact.getByLabel("Your password").fill(E2E_PASSWORD);
       await contact.getByRole("button", { name: "Send link" }).click();
       await expect(contact).toContainText(`Check ${personal} for a confirmation link.`);
       await contact.getByRole("button", { name: "Cancel change" }).click();
@@ -148,6 +153,7 @@ test.describe("settings", () => {
       await university.getByRole("button", { name: "Change to another university address" }).click();
       const field = university.getByLabel("New university email");
       await field.fill(personal);
+      await university.getByLabel("Your password").fill(E2E_PASSWORD);
       await university.getByRole("button", { name: "Send link" }).click();
       await expect(university.getByText(/^Use your university email/)).toBeVisible();
       const next = `oscar.${stamp}@staff.e2e.test`;
@@ -177,6 +183,9 @@ test.describe("settings", () => {
     // Microsoft has no keys on the e2e server, so it isn't offered (#38).
     await expect(card.getByRole("button", { name: /Microsoft/ })).toHaveCount(0);
     await card.getByRole("button", { name: "Connect GitHub", exact: true }).click();
+    // It asks for the password first (#392).
+    await card.getByLabel("Your password").fill(E2E_PASSWORD);
+    await card.getByRole("button", { name: "Continue to GitHub" }).click();
     // Wait until the page itself is on GitHub, not only for a request to it:
     // the action's redirect can be fetched before the browser navigates, and
     // a navigation still on its way would cut off the page.goto below.
@@ -206,6 +215,13 @@ test.describe("settings", () => {
     await page.goto("/login?error=OAuthAccountNotLinked");
     await expect(page).toHaveURL(/\/settings\/account\?signInError=OAuthAccountNotLinked#sign-in-methods$/);
     await expect(visible(page.getByText("already connected to a different AreSocial account"))).toBeVisible();
+  });
+
+  test("explains a GitHub sign-in that skipped the password (#392)", async ({ page }) => {
+    // Where the signIn callback sends it.
+    await page.goto("/login?error=ConnectNotConfirmed");
+    await expect(page).toHaveURL(/\/settings\/account\?signInError=ConnectNotConfirmed#sign-in-methods$/);
+    await expect(visible(page.getByText("Nothing was connected. Choose Connect below and confirm with your password."))).toBeVisible();
   });
 
   test("lists this browser and another sign-in, and signs the other one out at once (#266)", async ({ page, browser, baseURL }) => {
