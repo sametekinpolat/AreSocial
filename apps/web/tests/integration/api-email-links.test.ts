@@ -4,8 +4,10 @@ import type {
   EmailLinkResponse,
   MessageResponse,
   PasswordResetLinkResponse,
+  SignUpLinkResponse,
   StaffConfirmedResponse,
   VerificationSentResponse,
+  VerifyEmailResponse,
 } from "@aresocial/shared/api";
 import { prisma } from "@/lib/prisma";
 import { sendEmailChangeEmail, sendPasswordResetEmail, sendStaffVerificationEmail, sendVerificationEmail } from "@/lib/mail";
@@ -16,6 +18,8 @@ import { requestStaffVerification } from "@/lib/services/staff-verification";
 import { POST as registerRoute } from "@/app/api/v1/auth/register/route";
 import { POST as loginRoute } from "@/app/api/v1/auth/login/route";
 import { POST as verifyEmailRoute } from "@/app/api/v1/auth/verify-email/route";
+import { POST as checkSignUpRoute } from "@/app/api/v1/auth/verify-email/check/route";
+import { POST as refuseSignUpRoute } from "@/app/api/v1/auth/verify-email/refuse/route";
 import { GET as checkResetRoute, POST as resetRoute } from "@/app/api/v1/auth/reset-password/route";
 import { GET as checkEmailRoute, POST as confirmEmailRoute } from "@/app/api/v1/auth/confirm-email/route";
 import { POST as refuseEmailRoute } from "@/app/api/v1/auth/confirm-email/refuse/route";
@@ -33,7 +37,7 @@ const login = (identifier: string, password: string) =>
   loginRoute(postJson("/api/v1/auth/login", { identifier, password, deviceName: "Phone", platform: "android" }));
 
 describe("POST /api/v1/auth/verify-email", () => {
-  it("verifies a new account once, so it can sign in", async () => {
+  it("shows the account, then verifies it with its password, so it can sign in (#397)", async () => {
     await json<VerificationSentResponse>(
       await registerRoute(postJson("/api/v1/auth/register", { email: "ada@example.test", username: "ada", password: STRONG, confirmPassword: STRONG, ...AGREED }), ctx()),
       201
@@ -41,14 +45,36 @@ describe("POST /api/v1/auth/verify-email", () => {
     const token = lastToken(sendVerificationEmail);
     expect(await errorCode(await login("ada", STRONG), 403)).toBe("EMAIL_NOT_VERIFIED");
 
-    const verified = await json<MessageResponse>(await verifyEmailRoute(postJson("/api/v1/auth/verify-email", { token }), ctx()), 200);
-    expect(verified.message).toMatch(/verified/);
+    const check = async () => json<SignUpLinkResponse>(await checkSignUpRoute(postJson("/api/v1/auth/verify-email/check", { token }), ctx()), 200);
+    expect(await check()).toEqual({ username: "ada", verified: false, sameDevice: false });
+    // Checking changed nothing; neither does the token alone, as older apps send it.
+    const verify = (body: object) => verifyEmailRoute(postJson("/api/v1/auth/verify-email", { token, ...body }), ctx());
+    expect(await errorCode(await verify({}), 400)).toBe("INVALID");
+    expect(await errorCode(await verify({ password: "not-the-password" }), 403)).toBe("FORBIDDEN");
+    expect(await errorCode(await login("ada", STRONG), 403)).toBe("EMAIL_NOT_VERIFIED");
+
+    const verified = await json<VerifyEmailResponse>(await verify({ password: STRONG }), 200);
+    expect(verified).toEqual({ status: "verified", email: "ada@example.test", message: expect.stringMatching(/verified/) });
+    expect((await check()).verified).toBe(true);
     await json(await login("ada", STRONG), 200);
   });
 
   it("refuses a missing or unknown token", async () => {
     expect(await errorCode(await verifyEmailRoute(postJson("/api/v1/auth/verify-email", {}), ctx()), 400)).toBe("INVALID");
     expect(await errorCode(await verifyEmailRoute(postJson("/api/v1/auth/verify-email", { token: "nope" }), ctx()), 400)).toBe("INVALID");
+  });
+});
+
+describe("POST /api/v1/auth/verify-email/refuse (#397)", () => {
+  it("deletes the unverified sign-up, once", async () => {
+    await json(
+      await registerRoute(postJson("/api/v1/auth/register", { email: "ada@example.test", username: "ada", password: STRONG, confirmPassword: STRONG, ...AGREED }), ctx()),
+      201
+    );
+    const refuse = () => refuseSignUpRoute(postJson("/api/v1/auth/verify-email/refuse", { token: lastToken(sendVerificationEmail) }), ctx());
+    await json<MessageResponse>(await refuse(), 200);
+    expect(await prisma.user.count()).toBe(0);
+    expect(await errorCode(await refuse(), 400)).toBe("INVALID");
   });
 });
 

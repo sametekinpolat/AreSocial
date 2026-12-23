@@ -74,3 +74,38 @@ export const EMAIL_LINK_TEXT = {
   otherAccount: (username: string | null) =>
     `You're logged in to another account. Log in as ${linkAccountName(username)} to confirm this.`,
 } as const;
+
+/* ── The sign-up link (#397) ──────────────────────────────────────────────── */
+
+/** What a sign-up link is for, before anything changes. */
+export type SignUpLinkDetails = {
+  /** The account it verifies; null only for old accounts without one. */
+  username: string | null;
+  /** The account is verified already: there is nothing left to confirm. */
+  verified: boolean;
+  /** Opened where the sign-up was made: no password needed. */
+  sameDevice: boolean;
+};
+
+export const SIGN_UP_LINK_TEXT = {
+  heading: "Verify your email",
+  description: (username: string | null) =>
+    username
+      ? `This link verifies the account u/${username}. Enter its password to finish signing up.`
+      : "Enter your account's password to finish signing up.",
+  sameDeviceDescription: (username: string | null) =>
+    username ? `This link verifies the account u/${username} and logs you in.` : "This link verifies your account and logs you in.",
+  sameDeviceAction: "Verify my email",
+  password: "Password",
+  forgot: "Forgot your password?",
+  action: "Verify and log in",
+  refuse: "I didn't sign up",
+  refusedHeading: "Sign-up cancelled",
+  refused: "The account was deleted, and the link no longer works. You can still sign up with this address yourself.",
+  cannotRefuse: "This account can't be cancelled here any more.",
+  verifiedHeading: "You're verified",
+  verified: "Your email is verified. Log in to continue.",
+  alreadyVerified: "Your email was already verified. Log in to continue.",
+  wrongPassword:
+    "That isn't this account's password. If you don't recognise the username, someone else may have signed up with your address: choose “I didn't sign up”.",
+} as const;

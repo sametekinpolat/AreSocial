@@ -7,7 +7,8 @@ import {
   sendStaffVerificationEmail,
   sendVerificationEmail,
 } from "@/lib/mail";
-import { registerUser, verifyEmailToken } from "@/lib/services/account";
+import { registerUser } from "@/lib/services/account";
+import { verifySignUpWithPassword } from "@/lib/services/signup-link";
 import { verifyPasswordLogin } from "@/lib/services/login";
 import { requestPasswordReset } from "@/lib/services/password-reset";
 import { createBadge } from "@/lib/services/badges";
@@ -59,7 +60,7 @@ afterEach(() => {
 /** A member who signed up and opened the link. */
 async function member(email = "ali@istanbularel.edu.tr", username = "ali") {
   expectOk(await signUp(email, username));
-  expect(await verifyEmailToken(lastLink(sendVerificationEmail))).toEqual({ ok: true });
+  expect(await verifySignUpWithPassword(lastLink(sendVerificationEmail), PASSWORD)).toMatchObject({ ok: true });
   return prisma.user.findUniqueOrThrow({ where: { username } });
 }
 
@@ -69,7 +70,7 @@ describe("sign-up", () => {
     const created = await prisma.user.findUniqueOrThrow({ where: { username: "ali" } });
     expect(created).toMatchObject({ email: "ali@istanbularel.edu.tr", universityEmail: "ali@istanbularel.edu.tr", universityEmailVerifiedAt: null });
 
-    expect(await verifyEmailToken(lastLink(sendVerificationEmail))).toEqual({ ok: true });
+    expect(await verifySignUpWithPassword(lastLink(sendVerificationEmail), PASSWORD)).toMatchObject({ ok: true });
     const proven = await prisma.user.findUniqueOrThrow({ where: { id: created.id } });
     expect(proven.universityEmailVerifiedAt).toBeInstanceOf(Date);
     expect(proven.emailVerified).toBeInstanceOf(Date);

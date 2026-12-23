@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import { expect, logIn, test } from "./fixtures";
 import { E2E_PASSWORD, PROVISIONED, RENAME_REQUIRED, USERS } from "./data";
-import { query, verificationTokenFor } from "./db";
+import { one, query, verificationTokenFor } from "./db";
 import { createHash } from "node:crypto";
 
 test.describe("authentication", () => {
@@ -159,26 +159,57 @@ test.describe("authentication", () => {
     await expect(page.getByRole("main").getByText(`Hey ${username}`)).toBeVisible();
   });
 
-  test("the link on another device only verifies; a scanner's visit doesn't spend it (#155)", async ({ page, browser }) => {
+  /** The confirm step of a sign-up link opened away from the browser that registered (#397). */
+  async function confirmWithPassword(page: Page, username: string, password = E2E_PASSWORD) {
+    await expect(page.getByText(`This link verifies the account u/${username}.`, { exact: false })).toBeVisible();
+    await page.getByLabel("Password", { exact: true }).fill(password);
+    await page.getByRole("button", { name: "Verify and log in" }).click();
+  }
+
+  test("opening the link on another device changes nothing until the password is entered (#397)", async ({ page, browser }) => {
     const username = `e2e_dev_${Date.now().toString(36)}`;
     const email = await register(page, username);
     const token = await verificationTokenFor(email);
 
-    // Another browser (or a mail scanner) opens the link first: verified, not signed in.
+    // Another browser (or a mail scanner) opens the link first: nothing is verified.
     const other = await browser.newContext();
     const otherPage = await other.newPage();
     await otherPage.goto(`/verify?token=${token}`);
-    await expect(otherPage.getByText("Your email is confirmed. Log in to get started.")).toBeVisible();
-    await otherPage.goto(`/verify?token=${token}`);
-    await expect(otherPage.getByText("Your email was already confirmed.", { exact: false })).toBeVisible();
-    await otherPage.goto("/settings/profile");
-    await expect(otherPage).toHaveURL(/\/login/);
+    await expect(otherPage.getByRole("button", { name: "I didn't sign up" })).toBeVisible();
+    await expect(otherPage.getByText(email)).toHaveCount(0);
+    const verified = async () => (await one<{ emailVerified: Date | null }>(`SELECT "emailVerified" FROM "User" WHERE username = $1`, [username])).emailVerified;
+    expect(await verified()).toBeNull();
+
+    await confirmWithPassword(otherPage, username, "not-the-right-password");
+    await expect(otherPage.getByText("That isn't this account's password.", { exact: false })).toBeVisible();
+    expect(await verified()).toBeNull();
+
+    await confirmWithPassword(otherPage, username);
+    await expect(otherPage).toHaveURL(/\/$/);
+    await expect(otherPage.getByRole("main").getByText(`Hey ${username}`)).toBeVisible();
+    expect(await verified()).not.toBeNull();
     await other.close();
 
     // The browser that registered still continues straight in.
     await page.goto(`/verify?token=${token}`);
     await expect(page).toHaveURL(/\/$/);
     await expect(page.getByRole("main").getByText(`Hey ${username}`)).toBeVisible();
+  });
+
+  test("someone who didn't sign up can cancel the sign-up from the link (#397)", async ({ page, browser }) => {
+    const username = `e2e_ref_${Date.now().toString(36)}`;
+    const email = await register(page, username);
+    const token = await verificationTokenFor(email);
+
+    const other = await browser.newContext();
+    const otherPage = await other.newPage();
+    await otherPage.goto(`/verify?token=${token}`);
+    await otherPage.getByRole("button", { name: "I didn't sign up" }).click();
+    await expect(otherPage.getByRole("heading", { name: "Sign-up cancelled" })).toBeVisible();
+    await otherPage.goto(`/verify?token=${token}`);
+    await expect(otherPage.getByRole("heading", { name: "That link didn't work" })).toBeVisible();
+    await other.close();
+    expect(await query(`SELECT 1 FROM "User" WHERE username = $1`, [username])).toHaveLength(0);
   });
 
   test("the waiting tab moves on by itself when the link signs in from another tab (#306)", async ({ page, context }) => {
@@ -196,14 +227,15 @@ test.describe("authentication", () => {
     await expect(page.getByRole("main").getByText(`Hey ${username}`)).toBeVisible();
   });
 
-  test("the waiting page offers to log in when the link was opened on another device (#306)", async ({ page, browser }) => {
+  test("the waiting page offers to log in when the email was verified on another device (#306)", async ({ page, browser }) => {
     const username = `e2e_away_${Date.now().toString(36)}`;
     const email = await register(page, username);
 
     const other = await browser.newContext();
     const otherPage = await other.newPage();
     await otherPage.goto(`/verify?token=${await verificationTokenFor(email)}`);
-    await expect(otherPage.getByText("Your email is confirmed. Log in to get started.")).toBeVisible();
+    await confirmWithPassword(otherPage, username);
+    await expect(otherPage.getByRole("main").getByText(`Hey ${username}`)).toBeVisible();
     await other.close();
 
     // Verified, but never signed in by itself: the email waits on the login form.

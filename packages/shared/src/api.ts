@@ -1,7 +1,7 @@
 import type { TwoFactorMethodName } from "./validations/two-factor";
 import type { ServiceErrorCode } from "./result";
 import type { BadgeDisplay } from "./badges";
-import type { EmailLinkDetails } from "./email-links";
+import type { EmailLinkDetails, SignUpLinkDetails } from "./email-links";
 import type { FeedPostData, LinkPreview } from "./posts";
 import type { SearchOperator } from "./search-syntax";
 import type { PushNotificationType } from "./validations/settings";
@@ -223,10 +223,14 @@ export type VerificationStatusResponse =
 /**
  * `POST /api/v1/auth/verify-email` (#272, #306). With the sign-up proof of
  * the device that registered, the link signs in too (`signed_in`, tokens
- * included); otherwise it only verifies. `message` is in both, for app
- * builds that only read it.
+ * included). With the account's password (#397) it verifies; log in next with
+ * `email` and that password. `message` is in both, for app builds that only
+ * read it.
  */
-export type VerifyEmailResponse = ({ status: "verified" } | MobileLoginResponse) & MessageResponse;
+export type VerifyEmailResponse = ({ status: "verified"; email: string } | MobileLoginResponse) & MessageResponse;
+
+/** `POST /api/v1/auth/verify-email/check` (#397): which account a sign-up link is for, and whether this device made the sign-up. */
+export type SignUpLinkResponse = SignUpLinkDetails;
 
 /** `GET /api/v1/auth/username-available?username=` */
 export type UsernameAvailability =

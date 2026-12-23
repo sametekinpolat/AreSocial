@@ -44,7 +44,8 @@ async function deliver({ to, subject, html, link }: { to: string; subject: strin
   }
 }
 
-export const sendVerificationEmail = async (email: string, token: string) => {
+/** The sign-up link. Opening it only shows the account; see signup-link.ts (#397). */
+export const sendVerificationEmail = async (email: string, token: string, username: string | null, ttlMinutes: number) => {
   const link = `${APP_URL}/verify?token=${token}`;
   await deliver({
     to: email,
@@ -52,8 +53,9 @@ export const sendVerificationEmail = async (email: string, token: string) => {
     link,
     html: `
         <h2>Welcome to AreSocial!</h2>
-        <p>Please click the link below to verify your email and activate your account.</p>
+        <p>${username ? `The account <strong>u/${escapeHtml(username)}</strong> was` : "An account was"} created with this address. If that was you, open the link to verify your email and finish signing up.</p>
         <p><a href="${link}">Verify my email</a></p>
+        <p>The link expires in ${ttlMinutes} minutes. If you didn't sign up, ignore this email, or open the link and choose “I didn't sign up”.</p>
       `,
   });
 };

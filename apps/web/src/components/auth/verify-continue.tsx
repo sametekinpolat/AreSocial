@@ -5,6 +5,7 @@ import { ArrowRight, BadgeCheck } from "lucide-react";
 import { continueAfterVerifyAction } from "@/actions/verify";
 import { Button } from "@/components/ui/button";
 import { AuthShell } from "@/components/auth/auth-shell";
+import { VerifyConfirm } from "@/components/auth/verify-confirm";
 import { VerifyStatus } from "@/components/auth/verify-status";
 import { useFinishSignIn } from "@/hooks/use-finish-sign-in";
 import { announceVerifiedSignIn } from "@/lib/verification-channel";
@@ -37,6 +38,7 @@ export function VerifyContinue({ token }: { token: string }) {
     void finish("/");
   }, [signedIn, finish]);
 
+  if (result && "confirm" in result) return <VerifyConfirm token={token} username={result.confirm.username} />;
   if (result && !("signedIn" in result)) return <VerifyStatus result={result} />;
 
   return (

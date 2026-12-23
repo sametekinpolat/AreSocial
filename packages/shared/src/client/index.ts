@@ -41,6 +41,7 @@ import type {
   UsernameAvailability,
   VerificationSentResponse,
   VerificationStatusResponse,
+  SignUpLinkResponse,
   VerifyEmailResponse,
   LinkPreviewState,
   UploadStatus,
@@ -398,15 +399,23 @@ export function createApiClient(options: ApiClientOptions) {
       /** Email links opened in the app (#272). Each token is used once and never stored. */
       emailLinks: {
         /**
-         * With `device` (the sign-up proof the register call returned, #306),
-         * the link also signs in when this device registered: the tokens are
-         * stored and `status` is `signed_in`.
+         * With `proof` (the sign-up proof the register call returned, #306)
+         * and the device, the link also signs in when this device registered:
+         * the tokens are stored and `status` is `signed_in`. With `password`
+         * (#397) it only verifies; log in next.
          */
-        async verifyEmail(token: string, device?: { proof: string; deviceName: string; platform: "ios" | "android" }) {
-          const data = await post<VerifyEmailResponse>("/auth/verify-email", { token, ...device }, "none");
+        async verifyEmail(
+          token: string,
+          using: { proof: string; deviceName: string; platform: "ios" | "android" } | { password: string }
+        ) {
+          const data = await post<VerifyEmailResponse>("/auth/verify-email", { token, ...using }, "none");
           if (data.status === "signed_in") await storeSignIn(data);
           return data;
         },
+        /** What a sign-up link is for (#397). Spends nothing. */
+        checkSignUp: (token: string, proof?: string) => post<SignUpLinkResponse>("/auth/verify-email/check", { token, proof }, "none"),
+        /** "I didn't sign up": deletes the unverified sign-up. */
+        refuseSignUp: (token: string) => post<MessageResponse>("/auth/verify-email/refuse", { token }, "none"),
         checkReset: (token: string) => request<PasswordResetLinkResponse>("/auth/reset-password", { query: { token }, auth: "none" }),
         resetPassword: (input: { token: string; password: string; confirm: string }) =>
           post<MessageResponse>("/auth/reset-password", input, "none"),
