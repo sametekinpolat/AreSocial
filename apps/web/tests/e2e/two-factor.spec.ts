@@ -23,8 +23,15 @@ const appCode = (secret: string, ahead = 0) => totpCode(secret, totpStep(Date.no
 const homeOf = (page: Page, username: string) => page.getByRole("main").getByText(`Hey ${username}`);
 const codeStep = (page: Page) => page.getByRole("heading", { name: "Two-factor authentication" });
 
-/** Ends the session in this browser and keeps the remembered-device cookie, like logging out. */
-const signOut = (page: Page) => page.context().clearCookies({ name: /session-token/ });
+/**
+ * Ends the session in this browser and keeps the remembered-device cookie, like logging out.
+ * The session itself stays valid, so a refetch still in flight would write its cookie back and
+ * /login would redirect home: leaving the page first cancels it.
+ */
+async function signOut(page: Page) {
+  await page.goto("about:blank");
+  await page.context().clearCookies({ name: /session-token/ });
+}
 
 /** The database keeps only a hash of an emailed code, so this swaps in the hash of a known one. */
 async function emailedCode(username: string) {

@@ -213,7 +213,9 @@ export function createApiClient(options: ApiClientOptions) {
   const now = options.now ?? Date.now;
   const early = options.refreshEarlyMs ?? 60_000;
   const timeoutMs = options.timeoutMs ?? 15_000;
-  const base = options.baseUrl.replace(/\/+$/, "");
+  // A loop, not /\/+$/: that regex is quadratic on long runs of slashes (CodeQL js/polynomial-redos).
+  let base = options.baseUrl;
+  while (base.endsWith("/")) base = base.slice(0, -1);
   let refreshing: Promise<StoredTokens | null> | null = null;
 
   async function send(path: string, { method = "GET", body, query, headers: extra }: RequestOptions, accessToken?: string) {
