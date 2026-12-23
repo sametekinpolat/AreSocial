@@ -22,6 +22,7 @@ import { ensureLinkPreview } from "@/lib/media/link-preview-store";
 import { normalizeUsername } from "@/lib/username";
 import { activeRestrictionWhere } from "@/lib/services/restrictions";
 import { decidedByTeam, notifyModeration, notifyRole, parseReason } from "@/lib/services/moderation-notices";
+import { findReplacement, handOverCommunity, isLeaving, lockOwnership } from "@/lib/services/community-handover";
 import { endMembership, isBannedFrom, lockMembership } from "@/lib/services/community-access";
 import { fail, guard, invalid, ok, type ServiceFail, type ServiceResult } from "@/lib/services/result";
 import { ModeratorPermissionsSchema } from "@aresocial/shared/validations/api";
@@ -93,6 +94,8 @@ async function banTargetProblem(
 }
 
 const bannedTarget = (username: string | null) => fail("CONFLICT", `u/${username} is banned from this community.`);
+const leavingTarget = (username: string | null) =>
+  fail("CONFLICT", `u/${username}'s account is being deleted, so they can't take this role.`);
 
 // ─── Reads ────────────────────────────────────────────────────────────────────
 
@@ -1015,6 +1018,7 @@ export async function assignModerator(
       if (!member) {
         return fail("CONFLICT", `u/${target.username} needs to join the community before they can moderate it.`);
       }
+      if (await isLeaving(target.id, tx)) return leavingTarget(target.username);
       const key = { userId_communityId: { userId: target.id, communityId } };
       const already = await tx.communityModerator.findUnique({ where: key, select: { userId: true } });
       await tx.communityModerator.upsert({
@@ -1116,7 +1120,11 @@ export async function updateModeratorPermissions(
 
 // ─── Governance: community lifecycle ─────────────────────────────────────────
 
-/** Closes (`open = false`) or reopens a community. Owners and global mods only. */
+/**
+ * Closes (`open = false`) or reopens a community. Owners and global mods only.
+ * When its owner's account is gone or being deleted, reopening gives it to a
+ * moderator or member, as restoring does; with nobody left it stays closed (#409).
+ */
 export async function setCommunityOpen(
   userId: string,
   communityId: string,
@@ -1142,7 +1150,14 @@ export async function setCommunityOpen(
   }
 
   return guard(open ? "reopenCommunity" : "closeCommunity", "Something went wrong.", async () => {
-    await prisma.$transaction(async (tx) => {
+    let told: string[] = [];
+    let takenOver = "";
+    const refused = await prisma.$transaction(async (tx) => {
+      if (open) await lockOwnership(tx);
+      const newOwner = open ? await findReplacement(tx, communityId) : null;
+      if (newOwner === "nobody") {
+        return fail("CONFLICT", "This community can't be reopened: its owner's account is gone and nobody else can take over.");
+      }
       await tx.community.update({ where: { id: communityId }, data: { status: target } });
       await writeModLog(tx, {
         communityId,
@@ -1150,8 +1165,16 @@ export async function setCommunityOpen(
         action: open ? ModActionType.REOPEN_COMMUNITY : ModActionType.CLOSE_COMMUNITY,
         ...(open ? {} : { details: { reason: reason ?? null } }),
       });
+      if (newOwner) {
+        const { id: newOwnerId, username } = newOwner.user;
+        told = await handOverCommunity(tx, { communityId, newOwnerId, moderatorId: userId, details: { reopened: true } });
+        if (username) takenOver = ` u/${username} is its new owner.`;
+      }
+      return null;
     });
-    return ok(open ? "Community reopened." : "Community closed.", { communityName: ctx.communityName });
+    if (refused) return refused;
+    await signalUnread(told);
+    return ok(open ? `Community reopened.${takenOver}` : "Community closed.", { communityName: ctx.communityName });
   });
 }
 
@@ -1176,6 +1199,7 @@ export async function transferOwnership(
   return guard("transferOwnership", "Something went wrong.", async () => {
     let told: string[] = [];
     const refused = await prisma.$transaction(async (tx) => {
+      await lockOwnership(tx);
       await lockMembership(tx, newOwner.id, communityId);
       if (await isBannedFrom(newOwner.id, communityId, tx)) return bannedTarget(newOwner.username);
       const isMember = await tx.communityMember.findUnique({
@@ -1185,6 +1209,7 @@ export async function transferOwnership(
       if (!isMember) {
         return fail("CONFLICT", `u/${newOwner.username} needs to be a member of c/${community.name} first.`);
       }
+      if (await isLeaving(newOwner.id, tx)) return leavingTarget(newOwner.username);
       // Checked again in the write: of two transfers at once, only one makes, and tells, a new owner (#537).
       const { count } = await tx.community.updateMany({
         where: { id: communityId, ownerId: userId, ...liveCommunityWhere },

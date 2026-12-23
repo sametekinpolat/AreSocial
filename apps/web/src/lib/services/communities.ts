@@ -13,6 +13,7 @@ import { decodeCursor, encodeCursor, type Cursor } from "@/lib/pagination";
 import { fail, guard, invalid, isUniqueViolation, ok, type ServiceResult } from "@/lib/services/result";
 import { isBlockedBetween } from "@/lib/services/blocks";
 import { banProblem, closedFail, isBannedFrom, isClosed, joinProblem, lockMembership } from "@/lib/services/community-access";
+import { isLeaving, lockOwnership } from "@/lib/services/community-handover";
 import { listedUserWhere } from "@/lib/queries/account-visibility";
 import { liveCommunityWhere, realCommunity } from "@/lib/queries/community-visibility";
 
@@ -302,7 +303,10 @@ export async function createCommunity(
   const { name, description, isNsfw } = validated.data;
 
   try {
-    await prisma.$transaction(async (tx) => {
+    const refused = await prisma.$transaction(async (tx) => {
+      // A request still running when they asked to delete their account (#409).
+      await lockOwnership(tx);
+      if (await isLeaving(userId, tx)) return fail("FORBIDDEN", "Your account is being deleted.");
       const community = await tx.community.create({
         data: { name, description, isNsfw, ownerId: userId },
         select: { id: true },
@@ -318,7 +322,9 @@ export async function createCommunity(
           canRestrictUsers: true,
         },
       });
+      return null;
     });
+    if (refused) return refused;
     // The web form uses the name to navigate to the new community.
     return ok(name, { name });
   } catch (error) {

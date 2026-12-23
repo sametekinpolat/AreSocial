@@ -1,10 +1,10 @@
 import bcrypt from "bcryptjs";
-import { CommunityStatus, ModActionType } from "@/generated/prisma/client";
+import { ModActionType } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { sendAccountDeletionCancelledEmail, sendAccountDeletionRequestedEmail } from "@/lib/mail";
 import { checkRateLimit, loginRateLimit } from "@/lib/rate-limit";
 import { signalUnread } from "@/lib/realtime/bus";
-import { findNewOwner, handOverCommunity } from "@/lib/services/community-handover";
+import { findNewOwner, handOverOwnedCommunities } from "@/lib/services/community-handover";
 import { endSessionsArgs } from "@/lib/services/sessions";
 import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
 import { RAISE_SESSION_VERSION } from "@/lib/services/session-version";
@@ -143,31 +143,15 @@ export async function requestAccountDeletion(
   }
 
   const scheduledAt = new Date(now + ACCOUNT_DELETION.graceDays * DAY_MS);
-  const reason = { reason: "account_deletion" };
 
   return guard("requestAccountDeletion", "Couldn't schedule the deletion. Please try again.", async () => {
-    const told: string[] = [];
-    await prisma.$transaction(async (tx) => {
-      for (const community of plan.data.communities) {
-        if (community.newOwner) {
-          const newOwner = await handOverCommunity(tx, {
-            communityId: community.id,
-            newOwnerId: community.newOwner.id,
-            moderatorId: userId,
-            details: reason,
-          });
-          told.push(...newOwner);
-        } else {
-          await tx.community.update({ where: { id: community.id }, data: { status: CommunityStatus.CLOSED } });
-          await tx.modLog.create({
-            data: { communityId: community.id, moderatorId: userId, action: ModActionType.CLOSE_COMMUNITY, details: reason },
-          });
-        }
-      }
+    const told = await prisma.$transaction(async (tx) => {
+      // Worked out again here, not taken from the plan: either may have changed since (#409).
+      const newOwners = await handOverOwnedCommunities(tx, userId);
       if (plan.data.isGlobalModerator) {
         await tx.globalModerator.delete({ where: { userId } });
         await tx.modLog.create({
-          data: { communityId: null, moderatorId: userId, action: ModActionType.GLOBAL_MODERATOR_STEP_DOWN, details: reason },
+          data: { communityId: null, moderatorId: userId, action: ModActionType.GLOBAL_MODERATOR_STEP_DOWN, details: { reason: "account_deletion" } },
         });
       }
       await tx.user.update({
@@ -176,6 +160,7 @@ export async function requestAccountDeletion(
       });
       await tx.mobileSession.updateMany(endSessionsArgs(userId, "ACCOUNT_DELETION"));
       await tx.webSession.updateMany(endSessionsArgs(userId, "ACCOUNT_DELETION"));
+      return newOwners;
     });
     await signalUnread(told);
     if (user.email) await sendAccountDeletionRequestedEmail(user.email, scheduledAt);
