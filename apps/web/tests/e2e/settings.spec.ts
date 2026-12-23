@@ -51,6 +51,7 @@ test.describe("settings", () => {
       const identifier = `email-change:${userId}:${personal}`;
       await query(`INSERT INTO "VerificationToken" (identifier, token, expires) VALUES ($1, $1, now() + interval '1 hour')`, [identifier]);
       await page.goto(`/confirm-email?token=${await verificationTokenFor(identifier)}`);
+      await page.getByRole("button", { name: "Confirm email" }).click();
       await expect(page.getByText("Email updated")).toBeVisible();
       await page.getByRole("link", { name: "Back to settings" }).click();
       await menuEmail(personal);
@@ -155,7 +156,7 @@ test.describe("settings", () => {
       await field.fill(personal);
       await university.getByLabel("Your password").fill(E2E_PASSWORD);
       await university.getByRole("button", { name: "Send link" }).click();
-      await expect(university.getByText(/^Use your university email/)).toBeVisible();
+      await expect(university.getByRole("alert")).toContainText("Use your university email");
       const next = `oscar.${stamp}@staff.e2e.test`;
       await field.fill(next);
       await university.getByRole("button", { name: "Send link" }).click();

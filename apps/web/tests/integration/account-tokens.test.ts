@@ -84,18 +84,18 @@ describe("securing an account", () => {
 
     expect(await getAccountSettings(user.id)).toMatchObject({ pendingEmail: null, pendingUniversityEmail: null });
     expect((await getStaffVerificationState(user.id)).pending).toBeNull();
-    expectFail(await confirmEmailChange(mine.contact), "NOT_FOUND");
-    expectFail(await confirmEmailChange(mine.membership), "NOT_FOUND");
-    expectFail(await confirmStaffVerification(mine.staff), "NOT_FOUND");
+    expectFail(await confirmEmailChange(user.id, mine.contact), "NOT_FOUND");
+    expectFail(await confirmEmailChange(user.id, mine.membership), "NOT_FOUND");
+    expectFail(await confirmStaffVerification(user.id, mine.staff), "NOT_FOUND");
     expectFail(await checkPasswordResetToken(mine.reset), "NOT_FOUND");
     const after = await prisma.user.findUniqueOrThrow({ where: { id: user.id } });
     expect(after).toMatchObject({ email: before.email, universityEmail: before.universityEmail });
     expect(await prisma.userBadge.count({ where: { userId: user.id } })).toBe(0);
 
     expectOk(await checkPasswordResetToken(theirs.reset));
-    expectOk(await confirmEmailChange(theirs.contact));
-    expectOk(await confirmEmailChange(theirs.membership));
-    expectOk(await confirmStaffVerification(theirs.staff));
+    expectOk(await confirmEmailChange(other.id, theirs.contact));
+    expectOk(await confirmEmailChange(other.id, theirs.membership));
+    expectOk(await confirmStaffVerification(other.id, theirs.staff));
   });
 
   it("\"This wasn't me\" sends a new reset link that works", async () => {
@@ -161,7 +161,7 @@ describe("a link opened while the account is being secured", () => {
       const email = `race-${kind}-${linkFirst}@example.test`;
       const token = await link(changeIdentifier(kind, user.id, email));
       const resetToken = await link(resetIdentifier(user.id));
-      const open = () => confirmEmailChange(token);
+      const open = () => confirmEmailChange(user.id, token);
       const secure = () => reset(resetToken);
       const results = linkFirst ? await race(user.id, open, secure) : (await race(user.id, secure, open)).reverse();
       const [opened, secured] = results as [Awaited<ReturnType<typeof open>>, Awaited<ReturnType<typeof secure>>];
@@ -199,7 +199,7 @@ describe("a link opened while the account is being secured", () => {
       return row;
     }) as never);
     try {
-      expectFail(await confirmStaffVerification(token), "NOT_FOUND");
+      expectFail(await confirmStaffVerification(user.id, token), "NOT_FOUND");
     } finally {
       spy.mockRestore();
     }

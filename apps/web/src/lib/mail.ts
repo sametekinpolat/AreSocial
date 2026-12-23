@@ -78,8 +78,14 @@ export const sendSignUpAttemptEmail = async (email: string) => {
   });
 };
 
+/** "u/ada" in an email; an account always has a username before it can ask for a link. */
+const accountName = (username: string | null) => (username ? `u/${escapeHtml(username)}` : "Someone");
+
+/** Links that change an account only show what they are for; the page has the buttons (#393). */
+const NOT_YOU = "Opening the link changes nothing until you confirm there. If it wasn't you, ignore this email, or open the link and choose “I didn't ask for this”.";
+
 /** Sent to the *new* address when someone changes their account email. */
-export const sendEmailChangeEmail = async (email: string, token: string) => {
+export const sendEmailChangeEmail = async (email: string, token: string, username: string | null) => {
   const link = `${APP_URL}/confirm-email?token=${token}`;
   await deliver({
     to: email,
@@ -87,15 +93,21 @@ export const sendEmailChangeEmail = async (email: string, token: string) => {
     link,
     html: `
         <h2>Confirm your new email</h2>
-        <p>Someone asked to use this address for their AreSocial account. If that was you, confirm it below.</p>
-        <p><a href="${link}">Use this email</a></p>
-        <p>If it wasn't you, ignore this email and nothing will change.</p>
+        <p><strong>${accountName(username)}</strong> asked to use this address for their AreSocial account. If that was you, log in and confirm it.</p>
+        <p><a href="${link}">Review and confirm</a></p>
+        <p>${NOT_YOU}</p>
       `,
   });
 };
 
 /** Staff verification (#138): sent to the staff address the user entered. */
-export const sendStaffVerificationEmail = async (email: string, token: string, title: string, ttlHours: number) => {
+export const sendStaffVerificationEmail = async (
+  email: string,
+  token: string,
+  title: string,
+  ttlHours: number,
+  username: string | null
+) => {
   const link = `${APP_URL}/verify-staff?token=${token}`;
   await deliver({
     to: email,
@@ -103,9 +115,9 @@ export const sendStaffVerificationEmail = async (email: string, token: string, t
     link,
     html: `
         <h2>Confirm your staff email</h2>
-        <p>Someone asked to show the title <strong>${escapeHtml(title)}</strong> on their AreSocial account, using this university staff address. If that was you, confirm it below.</p>
-        <p><a href="${link}">Confirm and show my title</a></p>
-        <p>The link expires in ${ttlHours} hours. If it wasn't you, ignore this email and nothing will change.</p>
+        <p><strong>${accountName(username)}</strong> asked to show the title <strong>${escapeHtml(title)}</strong> on their AreSocial account, using this university staff address. If that was you, log in and confirm it.</p>
+        <p><a href="${link}">Review and confirm</a></p>
+        <p>The link expires in ${ttlHours} hours. ${NOT_YOU}</p>
       `,
   });
 };
@@ -307,7 +319,7 @@ export const sendEmailChangeRequestedEmail = async (email: string, change: Email
     link: notMe ?? settings,
     html: `
         <h2>Someone asked to change your ${name}</h2>
-        <p>Your AreSocial account's ${name} will change to <strong>${escapeHtml(change.newEmail)}</strong> once the link we sent there is opened.</p>
+        <p>Your AreSocial account's ${name} will change to <strong>${escapeHtml(change.newEmail)}</strong> once the link we sent there is confirmed.</p>
         <p>If this was you, there's nothing to do here.</p>
         ${
           notMe

@@ -111,7 +111,7 @@ function VerifyForm({ state, titles }: { state: StaffVerificationResponse; title
     <View className="gap-4">
       {state.pending && (
         <View className="gap-2">
-          <InlineAlert tone="tint">{`Check ${state.pending.email} for a confirmation link. Your title shows once you open it.`}</InlineAlert>
+          <InlineAlert tone="tint">{`Check ${state.pending.email} for a confirmation link. Your title shows once you confirm it there.`}</InlineAlert>
           <View className="flex-row justify-end">
             <Button
               size="sm"

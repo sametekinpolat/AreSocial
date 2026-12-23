@@ -1,6 +1,7 @@
 import type { TwoFactorMethodName } from "./validations/two-factor";
 import type { ServiceErrorCode } from "./result";
 import type { BadgeDisplay } from "./badges";
+import type { EmailLinkDetails } from "./email-links";
 import type { FeedPostData, LinkPreview } from "./posts";
 import type { SearchOperator } from "./search-syntax";
 import type { PushNotificationType } from "./validations/settings";
@@ -802,6 +803,9 @@ export type PushSettingsResponse = {
 
 /** `GET /api/v1/auth/reset-password?token=`: whose password the link resets. */
 export type PasswordResetLinkResponse = { email: string | null; username: string | null; minLength: number };
+
+/** `GET /api/v1/auth/confirm-email?token=` and `/auth/verify-staff?token=` (#393): what the link would change, and for whom. */
+export type EmailLinkResponse = EmailLinkDetails;
 
 /** `POST /api/v1/auth/confirm-email`: the address now in use. */
 export type ConfirmEmailResponse = { email: string; kind: "contact" | "membership"; message: string };

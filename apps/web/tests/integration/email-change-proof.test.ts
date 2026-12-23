@@ -67,7 +67,7 @@ describe.each(changes)("asking for a new $kind address", ({ kind, ask, email }) 
     expect(await prisma.verificationToken.count()).toBe(0);
 
     expectOk(await ask(user.id, { email, password: PASSWORD }));
-    expect(sendEmailChangeEmail).toHaveBeenCalledWith(email, expect.any(String));
+    expect(sendEmailChangeEmail).toHaveBeenCalledWith(email, expect.any(String), user.username);
   });
 
   it("needs a code too when 2FA is on", async () => {
@@ -104,7 +104,7 @@ describe.each(changes)("asking for a new $kind address", ({ kind, ask, email }) 
     expect(change).toEqual({ kind, newEmail: `n•••@${email.split("@")[1]}` });
 
     expectOk(await confirmNotMe(notMe, ip()));
-    expectFail(await confirmEmailChange(lastChangeToken()), "NOT_FOUND");
+    expectFail(await confirmEmailChange(user.id, lastChangeToken()), "NOT_FOUND");
     expect(await prisma.user.findUniqueOrThrow({ where: { id: user.id } })).toMatchObject({ email: "old@example.com", universityEmail: UNIVERSITY });
   });
 
@@ -115,7 +115,7 @@ describe.each(changes)("asking for a new $kind address", ({ kind, ask, email }) 
     vi.mocked(sendEmailChangedEmail).mockRejectedValueOnce(new Error("SMTP down"));
     try {
       expectOk(await ask(user.id, { email, password: PASSWORD }));
-      expectOk(await confirmEmailChange(lastChangeToken()));
+      expectOk(await confirmEmailChange(user.id, lastChangeToken()));
     } finally {
       log.mockRestore();
     }
@@ -155,7 +155,7 @@ describe("once the change is done", () => {
     expectOk(await checkPasswordResetToken(old));
     expect(sendEmailChangedEmail).not.toHaveBeenCalled();
 
-    expectOk(await confirmEmailChange(lastChangeToken()));
+    expectOk(await confirmEmailChange(user.id, lastChangeToken()));
     expect(sendEmailChangedEmail).toHaveBeenCalledExactlyOnceWith("old@example.com", {
       kind: "contact",
       newEmail: "n•••@example.com",
@@ -168,7 +168,7 @@ describe("once the change is done", () => {
     const user = await member("personal@example.com");
     const reset = await resetToken("personal@example.com");
     expectOk(await requestMembershipChange(user.id, { email: "ada@arel.edu.tr", password: PASSWORD }));
-    expectOk(await confirmEmailChange(lastChangeToken()));
+    expectOk(await confirmEmailChange(user.id, lastChangeToken()));
     expect(sendEmailChangedEmail).toHaveBeenCalledExactlyOnceWith("personal@example.com", {
       kind: "membership",
       newEmail: "a•••@arel.edu.tr",
@@ -181,7 +181,7 @@ describe("once the change is done", () => {
     const user = await member(UNIVERSITY);
     const reset = await resetToken(UNIVERSITY);
     expectOk(await requestMembershipChange(user.id, { email: "ada@arel.edu.tr", password: PASSWORD }));
-    expectOk(await confirmEmailChange(lastChangeToken()));
+    expectOk(await confirmEmailChange(user.id, lastChangeToken()));
     expect(sendEmailChangedEmail).toHaveBeenCalledExactlyOnceWith(UNIVERSITY, expect.objectContaining({ kind: "membership", contactMoved: true }));
     expectFail(await checkPasswordResetToken(reset), "NOT_FOUND");
   });
@@ -212,7 +212,7 @@ describe("the API", () => {
     await json(await contact({ email: "phone@example.com", password: APP_PASSWORD }), 200);
     expect(sendEmailChangeRequestedEmail).toHaveBeenLastCalledWith(user.email, expect.anything(), expect.any(String));
 
-    expectOk(await confirmEmailChange(lastChangeToken()));
+    expectOk(await confirmEmailChange(user.id, lastChangeToken()));
     await json(await meRoute(request("/api/v1/me", { token }), ctx()), 200);
   });
 });

@@ -196,7 +196,7 @@ describe("token types stay apart", () => {
     await request(user.email);
     const resetToken = lastToken();
     expect(await verifyEmailToken(resetToken)).toMatchObject({ ok: false });
-    expectFail(await confirmEmailChange(resetToken), "NOT_FOUND");
+    expectFail(await confirmEmailChange(user.id, resetToken), "NOT_FOUND");
     expect(sendVerificationEmail).not.toHaveBeenCalled();
     expectOk(await checkPasswordResetToken(resetToken));
   });
