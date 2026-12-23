@@ -38,7 +38,12 @@ function publisher(): Redis {
 function subscriber(): Redis {
   if (!bus.sub) {
     // Queue SUBSCRIBE until connected, and resubscribe after a reconnect.
-    const sub = new Redis({ ...buildRedisOptions(), enableOfflineQueue: true, maxRetriesPerRequest: null });
+    const sub = new Redis({
+      ...buildRedisOptions(),
+      enableOfflineQueue: true,
+      maxRetriesPerRequest: null,
+      commandTimeout: undefined,
+    });
     sub.on("error", () => {});
     sub.on("message", (channel: string, raw: string) => {
       if (!channel.startsWith(CHANNEL)) return;
@@ -73,8 +78,9 @@ async function send(userIds: string[], message: BusMessage): Promise<void> {
     try {
       const pipeline = pub.pipeline();
       for (const id of ids) pipeline.publish(CHANNEL + id, raw);
-      await pipeline.exec();
-      return;
+      // Each command reports its own error, such as a timeout.
+      const results = await pipeline.exec();
+      if (results?.every(([error]) => !error)) return;
     } catch {
       // Fall through: at least this process's streams get it.
     }

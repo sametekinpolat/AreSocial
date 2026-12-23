@@ -1,4 +1,6 @@
-import { Queue, type ConnectionOptions } from "bullmq";
+import { Queue, type ConnectionOptions, type JobsOptions } from "bullmq";
+import { FAIL_FAST_REDIS } from "@/lib/redis-options";
+import { withTimeout } from "@/lib/with-timeout";
 
 /**
  * Media job queue (BullMQ on the app's Redis). The web app only enqueues;
@@ -25,6 +27,7 @@ export type MediaJobName =
   | "event-notify"
   | "push-send";
 
+/** The worker's connection: waits for Redis as long as it takes. */
 export function redisConnection(): ConnectionOptions {
   return {
     url: process.env.REDIS_URL || "redis://127.0.0.1:6379",
@@ -33,11 +36,11 @@ export function redisConnection(): ConnectionOptions {
   };
 }
 
-const globalForQueue = globalThis as unknown as { mediaQueue?: Queue };
+const globalForQueue = globalThis as unknown as { mediaQueue?: Queue; webMediaQueue?: Queue };
 
-export function mediaQueue(): Queue {
-  globalForQueue.mediaQueue ??= new Queue(MEDIA_QUEUE, {
-    connection: redisConnection(),
+function createQueue(connection: ConnectionOptions): Queue {
+  return new Queue(MEDIA_QUEUE, {
+    connection,
     defaultJobOptions: {
       attempts: 3,
       backoff: { type: "exponential", delay: 5_000 },
@@ -46,15 +49,81 @@ export function mediaQueue(): Queue {
       removeOnFail: { age: 24 * 60 * 60, count: 5_000 },
     },
   });
-  return globalForQueue.mediaQueue;
 }
 
-/** Queues processing; the job id is the media id, so a retried "complete" never queues twice. */
+/**
+ * The queue that waits for Redis without a limit: for the worker's schedules
+ * and jobs no request waits for. Everything else uses `withMediaQueue`.
+ */
+export function mediaQueue(): Queue {
+  return (globalForQueue.mediaQueue ??= createQueue(redisConnection()));
+}
+
+/** How long a request waits for the queue's connection to Redis. */
+const QUEUE_CONNECT_MS = 2_000;
+
+function webMediaQueue(): Queue {
+  if (globalForQueue.webMediaQueue) return globalForQueue.webMediaQueue;
+  const queue = createQueue({ ...redisConnection(), ...FAIL_FAST_REDIS });
+  globalForQueue.webMediaQueue = queue;
+  // Failures reach the caller through the command; without a listener BullMQ prints each retry.
+  queue.on("error", () => {});
+  // BullMQ keeps a failed first handshake for good, so the next call needs a new queue.
+  queue.waitUntilReady().catch(() => {
+    if (globalForQueue.webMediaQueue === queue) globalForQueue.webMediaQueue = undefined;
+    queue.close().catch(() => {});
+  });
+  return queue;
+}
+
+/** When the queue was last found unreachable; null while it works. */
+let queueDownSince: number | null = null;
+
+/**
+ * Runs `work` on the queue, and rejects within seconds when Redis is down,
+ * never reached or not answering (#448), so callers can use their fallback.
+ * The connection is checked first: a job refused because Redis was never
+ * reached isn't added later. Logs once when an outage starts and once when
+ * it ends.
+ */
+export async function withMediaQueue<T>(work: (queue: Queue) => Promise<T>): Promise<T> {
+  try {
+    const queue = webMediaQueue();
+    await withTimeout(queue.waitUntilReady(), QUEUE_CONNECT_MS);
+    const result = await work(queue);
+    if (queueDownSince !== null) {
+      console.info(`The job queue is reachable again after ${Math.round((Date.now() - queueDownSince) / 1000)}s.`);
+      queueDownSince = null;
+    }
+    return result;
+  } catch (error) {
+    if (queueDownSince === null) {
+      queueDownSince = Date.now();
+      console.error(`ERROR: The job queue is unreachable. Reason: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    throw error;
+  }
+}
+
+/** Adds one job, or rejects within seconds. */
+async function enqueue(name: MediaJobName, data: object, options?: JobsOptions): Promise<void> {
+  await withMediaQueue((queue) => queue.add(name, data, options));
+}
+
+/**
+ * Queues processing; the job id is the media id, so a retried "complete"
+ * never queues twice. Finished jobs go at once: a late job that found
+ * nothing to do would otherwise block that retry (#448).
+ */
 export async function enqueueProcessMedia(mediaId: string) {
-  await mediaQueue().add("process", { mediaId } satisfies ProcessMediaJob, { jobId: `process-${mediaId}` });
+  await enqueue("process", { mediaId } satisfies ProcessMediaJob, { jobId: `process-${mediaId}`, removeOnComplete: true });
 }
 
-/** Fetches a link preview (#104). Callers claim the row first, so one fetch runs at a time. */
+/**
+ * Fetches a link preview (#104). Callers claim the row first, so one fetch
+ * runs at a time. Unlike the others it waits for Redis: no request waits for
+ * it, and nothing else would fetch the preview later (#448).
+ */
 export async function enqueueLinkPreview(previewId: string) {
   await mediaQueue().add("link-preview", { previewId } satisfies LinkPreviewJob, { attempts: 2 });
 }
@@ -64,7 +133,7 @@ export async function enqueueLinkPreview(previewId: string) {
  * of waiting for the next scheduled sweep. Concurrent runs are harmless.
  */
 export async function enqueueRelocateMedia() {
-  await mediaQueue().add("relocate", {});
+  await enqueue("relocate", {});
 }
 
 /**
@@ -73,7 +142,7 @@ export async function enqueueRelocateMedia() {
  * (UnrecoverableError); other errors are retried.
  */
 export async function enqueueDataExport(exportId: string) {
-  await mediaQueue().add("data-export", { exportId } satisfies DataExportJob, { jobId: `data-export-${exportId}` });
+  await enqueue("data-export", { exportId } satisfies DataExportJob, { jobId: `data-export-${exportId}` });
 }
 
 /**
@@ -81,5 +150,5 @@ export async function enqueueDataExport(exportId: string) {
  * the event id, so it is queued once; a retry skips members already notified.
  */
 export async function enqueueEventNotifications(eventId: string) {
-  await mediaQueue().add("event-notify", { eventId } satisfies EventNotifyJob, { jobId: `event-notify-${eventId}` });
+  await enqueue("event-notify", { eventId } satisfies EventNotifyJob, { jobId: `event-notify-${eventId}` });
 }

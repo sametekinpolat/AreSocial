@@ -108,6 +108,10 @@ someone was using. Images are tagged with the full commit SHA and with
    uploads and images don't work: look at
    `docker logs aresocial-cloudflared-1` and `aresocial-seaweedfs-1`.
 
+If Redis can't be reached, both health checks answer 503 within a few
+seconds. The site itself keeps running; what works without Redis is listed in
+[media/README.md](media/README.md#when-redis-is-down-448).
+
 Pull requests that change `deploy/` or the workflow build the images
 without pushing them, to catch a broken Dockerfile before it reaches `main`.
 

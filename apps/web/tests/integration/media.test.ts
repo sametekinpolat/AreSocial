@@ -107,7 +107,7 @@ const fakeQueue = vi.hoisted(() => ({
 vi.mock("@/lib/media/queue", () => ({
   enqueueProcessMedia: enqueue,
   enqueueRelocateMedia: enqueueRelocate,
-  mediaQueue: () => ({
+  withMediaQueue: async (work: (queue: unknown) => unknown) => work({
     getJobCounts: async () => ({ waiting: fakeQueue.waiting.length, active: 0, delayed: 0, failed: fakeQueue.failed }),
     getWorkers: async () => fakeQueue.workers,
     getWaiting: async () => fakeQueue.waiting.slice(0, 1),
