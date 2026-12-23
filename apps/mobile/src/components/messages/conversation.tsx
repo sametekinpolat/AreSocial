@@ -1,20 +1,26 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Alert, AppState, FlatList, Pressable, View } from "react-native";
-import { router, useFocusEffect } from "expo-router";
+import { useFocusEffect } from "expo-router";
 import * as Clipboard from "expo-clipboard";
 import { KeyboardStickyView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { Copy, Flag, RotateCcw, Send, Trash2 } from "lucide-react-native";
+import { Copy, Flag, RotateCcw, Send, Trash2, X } from "lucide-react-native";
 import type { DirectMessage, MessageEligibility, MessagePerson } from "@aresocial/shared/api";
 import { goneLabel, newDay, timeLabel } from "@aresocial/shared/message-format";
 import { compareMessages } from "@aresocial/shared/message-merge";
 import { MESSAGE_LIMITS } from "@aresocial/shared/validations/messages";
 import { openReport } from "@/components/safety/safety-menu-items";
 import { InlineAlert, Input, MenuItem, Sheet, Text, useToast } from "@/components/ui";
-import { catchUpConversation, messageKeys, useDeleteMessage, useMarkConversationRead, useSendMessage } from "@/hooks/use-messages";
+import {
+  catchUpConversation,
+  messageKeys,
+  useDeleteMessage,
+  useMarkConversationRead,
+  useOutbox,
+  type UnsentMessage,
+} from "@/hooks/use-messages";
 import { cx } from "@/lib/cx";
-import { errorMessage } from "@/lib/errors";
 import { setOpenConversation } from "@/lib/open-conversation";
 import { useCatchUp, useRealtime, useStreamEvents } from "@/providers/realtime";
 import { useSession } from "@/providers/session";
@@ -28,8 +34,7 @@ import { MessageText } from "./message-parts";
  * a `conversationId` it's one about to start: the first message creates it.
  */
 
-type Pending = { tempId: string; body: string; createdAt: string; failed: boolean };
-type Row = { kind: "sent"; message: DirectMessage } | { kind: "pending"; item: Pending };
+type Row = { kind: "sent"; message: DirectMessage } | { kind: "pending"; item: UnsentMessage };
 
 /** The count shows within this many characters of the limit. */
 const COUNT_FROM = 200;
@@ -51,11 +56,9 @@ export function Conversation({
 }) {
   const { user } = useSession();
   const viewerId = user?.id ?? null;
-  const toast = useToast();
   const insets = useSafeAreaInsets();
-  const [pending, setPending] = useState<Pending[]>([]);
   const [menuFor, setMenuFor] = useState<DirectMessage | null>(null);
-  const send = useSendMessage(conversationId ? { conversationId } : { to: other.id });
+  const outbox = useOutbox(other.id, conversationId);
   const markRead = useMarkConversationRead();
 
   const queryClient = useQueryClient();
@@ -138,33 +141,10 @@ export function Conversation({
     if (event.message.senderId !== viewerId) read();
   });
 
-  const deliver = (item: Pending) =>
-    send.mutate(item.body, {
-      onSuccess: ({ message }) => {
-        setPending((list) => list.filter((p) => p.tempId !== item.tempId));
-        // The first message created the conversation: move to its address.
-        if (!conversationId) router.replace(`/messages/${message.conversationId}`);
-      },
-      onError: (e) => {
-        toast(errorMessage(e), "danger");
-        setPending((list) => list.map((p) => (p.tempId === item.tempId ? { ...p, failed: true } : p)));
-      },
-    });
-
-  const submit = (body: string) => {
-    const item = { tempId: `${Date.now()}-${Math.random()}`, body, createdAt: new Date().toISOString(), failed: false };
-    setPending((list) => [...list, item]);
-    deliver(item);
-  };
-  const retry = (item: Pending) => {
-    setPending((list) => list.map((p) => (p.tempId === item.tempId ? { ...p, failed: false } : p)));
-    deliver(item);
-  };
-
   // Oldest first for the day separators; the list shows them inverted (newest at the bottom).
   const rows: Row[] = [
     ...messages.map((message) => ({ kind: "sent" as const, message })),
-    ...pending.map((item) => ({ kind: "pending" as const, item })),
+    ...outbox.unsent.map((item) => ({ kind: "pending" as const, item })),
   ];
   const dates = rows.map((r) => (r.kind === "sent" ? r.message.createdAt : r.item.createdAt));
   const inverted = [...rows].reverse();
@@ -177,7 +157,7 @@ export function Conversation({
         maintainVisibleContentPosition={{ minIndexForVisible: 0, autoscrollToTopThreshold: FOLLOW_WITHIN }}
         accessibilityLabel="Messages"
         data={inverted}
-        keyExtractor={(r) => (r.kind === "sent" ? r.message.id : r.item.tempId)}
+        keyExtractor={(r) => (r.kind === "sent" ? r.message.id : `unsent-${r.item.id}`)}
         renderItem={({ item: row, index }) => {
           const day = newDay(dates, rows.length - 1 - index);
           return (
@@ -190,7 +170,7 @@ export function Conversation({
               {row.kind === "sent" ? (
                 <Bubble message={row.message} mine={row.message.senderId === viewerId} onMenu={() => setMenuFor(row.message)} />
               ) : (
-                <PendingBubble item={row.item} onRetry={() => retry(row.item)} />
+                <PendingBubble item={row.item} onRetry={() => outbox.retry(row.item)} onRemove={() => outbox.remove(row.item)} />
               )}
             </View>
           );
@@ -213,7 +193,7 @@ export function Conversation({
       <KeyboardStickyView offset={{ closed: 0, opened: insets.bottom }}>
         <View style={{ paddingBottom: insets.bottom }} className="border-t border-line bg-surface">
           {canSend.allowed ? (
-            <Composer onSend={submit} />
+            <Composer onSend={outbox.send} />
           ) : (
             <View className="p-3">
               <InlineAlert tone="neutral">{canSend.reason ?? "You can't send messages here."}</InlineAlert>
@@ -255,7 +235,7 @@ function Bubble({ message, mine, onMenu }: { message: DirectMessage; mine: boole
   );
 }
 
-function PendingBubble({ item, onRetry }: { item: Pending; onRetry: () => void }) {
+function PendingBubble({ item, onRetry, onRemove }: { item: UnsentMessage; onRetry: () => void; onRemove: () => void }) {
   const { colors } = useTheme();
   return (
     <View className="items-end">
@@ -263,10 +243,22 @@ function PendingBubble({ item, onRetry }: { item: Pending; onRetry: () => void }
         <MessageText text={item.body} className="font-body text-[15px] leading-6 text-tint-fg" />
       </View>
       {item.failed ? (
-        <Pressable accessibilityRole="button" onPress={onRetry} className="mt-0.5 flex-row items-center gap-1" hitSlop={8}>
-          <RotateCcw size={12} color={colors.danger} />
-          <Text className="font-body-semibold text-xs text-danger">Not sent. Retry</Text>
-        </Pressable>
+        <View className="mt-0.5 flex-row items-center gap-4">
+          <Pressable accessibilityRole="button" onPress={onRetry} className="flex-row items-center gap-1" hitSlop={8}>
+            <RotateCcw size={12} color={colors.danger} />
+            <Text className="font-body-semibold text-xs text-danger">Not sent. Retry</Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Remove unsent message"
+            onPress={onRemove}
+            className="flex-row items-center gap-1"
+            hitSlop={8}
+          >
+            <X size={12} color={colors["fg-muted"]} />
+            <Text className="font-body-semibold text-xs text-fg-muted">Remove</Text>
+          </Pressable>
+        </View>
       ) : (
         <Text className="mt-0.5 font-body text-xs text-fg-subtle">Sending…</Text>
       )}
@@ -312,7 +304,7 @@ function MessageMenu({
                   {
                     text: "Delete",
                     style: "destructive",
-                    onPress: () => remove.mutate(message, { onError: (e) => toast(errorMessage(e), "danger") }),
+                    onPress: () => remove.mutate(message),
                   },
                 ]);
               }}

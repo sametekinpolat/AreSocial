@@ -1,15 +1,28 @@
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type InfiniteData, type QueryClient, type QueryKey } from "@tanstack/react-query";
+import {
+  notifyManager,
+  useInfiniteQuery,
+  useMutation,
+  useMutationState,
+  useQuery,
+  useQueryClient,
+  type InfiniteData,
+  type QueryClient,
+  type QueryKey,
+} from "@tanstack/react-query";
 import type {
   ConversationResponse,
   ConversationSummary,
   DirectMessage,
   InboxResponse,
+  MessageEligibility,
   StreamEvent,
   UnreadCounts,
 } from "@aresocial/shared/api";
 import { compareMessages, leavesHole, mergeInbox, mergeMessages } from "@aresocial/shared/message-merge";
 import type { WhoCanMessage } from "@aresocial/shared/validations/messages";
+import { useToast } from "@/components/ui";
 import { api } from "@/lib/api";
+import { errorMessage } from "@/lib/errors";
 import { useSession } from "@/providers/session";
 import { notificationKeys } from "./use-notifications";
 
@@ -22,6 +35,8 @@ export const messageKeys = {
   conversations: ["messages", "conversation"] as const,
   conversation: (id: string) => ["messages", "conversation", id] as const,
   unread: ["messages", "unread"] as const,
+  /** Messages being sent to a person, and those that failed. */
+  send: (userId: string) => ["messages", "send", userId] as const,
   eligibility: (userId: string) => ["messages", "can-message", userId] as const,
   settings: ["messages", "settings"] as const,
 };
@@ -91,24 +106,78 @@ export function useCanMessage(userId: string | undefined, enabled = true) {
   });
 }
 
-/** A reply, or the first message to someone (which starts the conversation). */
-export function useSendMessage(target: { conversationId: string } | { to: string }) {
+type Outgoing = { body: string };
+export type UnsentMessage = { id: number; body: string; createdAt: string; failed: boolean };
+
+/**
+ * Messages to one person (#383): a reply, or without a `conversationId` the
+ * first message, which starts the conversation. `unsent` has those on their
+ * way or failed, in order. They live in the query client's mutation cache, by
+ * person: they outlast the screen, and signing out clears them.
+ */
+export function useOutbox(to: string, conversationId: string | null) {
   const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (body: string) =>
-      "conversationId" in target ? api.conversations.reply(target.conversationId, body) : api.messages.send(target.to, body),
-    onSuccess: ({ message }) => {
+  const toast = useToast();
+  const mutations = queryClient.getMutationCache();
+  const mutationKey = messageKeys.send(to);
+  /** The mutation of one message; none after signing out, which clears them all. */
+  const mutationOf = (sent: Outgoing) => mutations.find({ mutationKey, predicate: (m) => m.state.variables === sent });
+  const { mutate } = useMutation({
+    mutationKey,
+    // One at a time, so they arrive in the order they were written.
+    scope: { id: mutationKey.join(":") },
+    // A failed message stays until it is retried or removed.
+    gcTime: Infinity,
+    mutationFn: ({ body }: Outgoing) =>
+      conversationId ? api.conversations.reply(conversationId, body) : api.messages.send(to, body),
+    // Here and not in `mutate`, whose callbacks run only for the latest message and while the screen is open.
+    onSuccess: ({ message }, sent) => {
+      const mutation = mutationOf(sent);
+      if (!mutation) return;
       addMessage(queryClient, message);
-      if (!("conversationId" in target)) void queryClient.invalidateQueries({ queryKey: messageKeys.eligibility(target.to) });
+      // Only once the chat has been told about the message, so it never disappears in between.
+      notifyManager.schedule(() => mutations.remove(mutation));
+      if (conversationId) return;
+      const queryKey = messageKeys.eligibility(to);
+      queryClient.setQueryData<MessageEligibility>(queryKey, (data) => data && { ...data, conversationId: message.conversationId });
+      void queryClient.invalidateQueries({ queryKey });
+    },
+    onError: (error, sent) => {
+      if (mutationOf(sent)) toast(errorMessage(error), "danger");
     },
   });
+  const unsent = useMutationState({
+    // One that arrived stays until it's removed above.
+    filters: { mutationKey, predicate: ({ state }) => state.status !== "idle" },
+    select: ({ mutationId, state }): UnsentMessage => ({
+      id: mutationId,
+      body: (state.variables as Outgoing).body,
+      createdAt: new Date(state.submittedAt).toISOString(),
+      failed: state.status === "error",
+    }),
+  });
+
+  const send = (body: string) => mutate({ body });
+  /** False when it's already gone, like on a second tap. */
+  const remove = ({ id }: UnsentMessage) => {
+    const mutation = mutations.find({ mutationKey, predicate: (m) => m.mutationId === id });
+    if (mutation) mutations.remove(mutation);
+    return !!mutation;
+  };
+  /** Sends a failed message again, after those already waiting. */
+  const retry = (item: UnsentMessage) => {
+    if (remove(item)) send(item.body);
+  };
+  return { unsent, send, retry, remove };
 }
 
 export function useDeleteMessage() {
   const queryClient = useQueryClient();
+  const toast = useToast();
   return useMutation({
     mutationFn: (message: DirectMessage) => api.messages.delete(message.id),
     onSuccess: (_, message) => markGone(queryClient, message.conversationId, message.id, "deleted"),
+    onError: (error) => toast(errorMessage(error), "danger"),
   });
 }
 

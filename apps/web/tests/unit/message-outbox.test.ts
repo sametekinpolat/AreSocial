@@ -1,0 +1,100 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { DirectMessage } from "@aresocial/shared/api";
+import { claimOutbox, outboxOf, removeUnsent, retryUnsent, sendMessage, takeSent } from "@/lib/messages/outbox";
+
+/** Messages on their way (#383): in order, one at a time per person, each settled by its own answer. */
+
+const stored = (body: string): DirectMessage => ({
+  id: `id-${body}`,
+  conversationId: "c1",
+  senderId: "me",
+  body,
+  createdAt: "2026-12-23T10:00:00.000Z",
+  state: "visible",
+});
+
+/** Sends that wait until the test answers them. */
+function server() {
+  const asked: { body: string; answer: (message: DirectMessage | null) => void; lose: () => void }[] = [];
+  const deliver = (body: string) =>
+    new Promise<DirectMessage | null>((resolve, reject) => asked.push({ body, answer: resolve, lose: () => reject(new Error("offline")) }));
+  const nth = async (n: number) => {
+    await vi.waitFor(() => expect(asked.length).toBeGreaterThan(n));
+    return asked[n]!;
+  };
+  return { asked, deliver, nth };
+}
+const unsent = (to = "deniz") => outboxOf(to).unsent.map((m) => [m.body, m.failed]);
+const settled = (expected: [string, boolean][]) => vi.waitFor(() => expect(unsent()).toEqual(expected));
+
+let account = 0;
+beforeEach(() => claimOutbox(`account-${++account}`));
+
+describe("message outbox", () => {
+  it("sends one at a time per person, in order", async () => {
+    const { asked, deliver, nth } = server();
+    sendMessage("deniz", "one", deliver);
+    sendMessage("deniz", "two", deliver);
+    sendMessage("ece", "hello", deliver);
+    await nth(1);
+    expect(asked.map((a) => a.body)).toEqual(["one", "hello"]);
+    asked[0]!.answer(stored("one"));
+    expect((await nth(2)).body).toBe("two");
+    expect(unsent()).toEqual([["two", false]]);
+  });
+
+  it("marks only the message that failed, also when the request is lost, and goes on", async () => {
+    const { deliver, nth } = server();
+    for (const body of ["one", "two", "three"]) sendMessage("deniz", body, deliver);
+    (await nth(0)).answer(null);
+    (await nth(1)).lose();
+    (await nth(2)).answer(stored("three"));
+    await settled([["one", true], ["two", true]]);
+    expect(outboxOf("deniz").sent.map((m) => m.body)).toEqual(["three"]);
+  });
+
+  it("retries several in a row at the end, and removes one", async () => {
+    const { asked, deliver, nth } = server();
+    for (const body of ["one", "two", "three"]) sendMessage("deniz", body, deliver);
+    for (const n of [0, 1, 2]) (await nth(n)).answer(null);
+    await settled([["one", true], ["two", true], ["three", true]]);
+    const [one, two, three] = outboxOf("deniz").unsent;
+    retryUnsent("deniz", one!, deliver);
+    retryUnsent("deniz", one!, deliver); // A double click sends it once.
+    retryUnsent("deniz", two!, deliver);
+    removeUnsent("deniz", three!.id);
+    expect(unsent()).toEqual([["one", false], ["two", false]]);
+    (await nth(3)).answer(stored("one"));
+    (await nth(4)).answer(null);
+    await settled([["two", true]]);
+    expect(asked.slice(3).map((a) => a.body)).toEqual(["one", "two"]);
+  });
+
+  it("hands over what arrived before and after the conversation opens, once", async () => {
+    const { deliver, nth } = server();
+    sendMessage("deniz", "one", deliver);
+    sendMessage("deniz", "two", deliver);
+    (await nth(0)).answer(stored("one"));
+    await settled([["two", false]]);
+    const got: string[] = [];
+    const stop = takeSent("deniz", (messages) => got.push(...messages.map((m) => m.body!)));
+    (await nth(1)).answer(stored("two"));
+    await settled([]);
+    expect(got).toEqual(["one", "two"]);
+    expect(outboxOf("deniz").sent).toEqual([]);
+    stop();
+  });
+
+  it("drops everything for another account, and never sends what was waiting", async () => {
+    const { asked, deliver, nth } = server();
+    sendMessage("deniz", "one", deliver);
+    sendMessage("deniz", "two", deliver);
+    await nth(0);
+    claimOutbox("someone-else");
+    expect(unsent()).toEqual([]);
+    asked[0]!.answer(stored("one"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(asked).toHaveLength(1);
+    expect(outboxOf("deniz")).toEqual({ unsent: [], sent: [] });
+  });
+});
