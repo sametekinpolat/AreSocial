@@ -263,7 +263,7 @@ function Thumbnail({
         disabled={disabled}
         onPress={onCaption}
         hitSlop={4}
-        className={cx("absolute bottom-1 left-1 size-7 items-center justify-center rounded-full", hasCaption ? "bg-tint" : "bg-black/60")}
+        className={cx("absolute bottom-1 left-1 size-7 items-center justify-center rounded-full", hasCaption ? "bg-tint" : "bg-overlay")}
       >
         <Type size={14} color="#fff" />
       </Pressable>
@@ -273,7 +273,7 @@ function Thumbnail({
         disabled={disabled}
         onPress={onRemove}
         hitSlop={4}
-        className="absolute right-1 top-1 size-7 items-center justify-center rounded-full bg-black/60"
+        className="absolute right-1 top-1 size-7 items-center justify-center rounded-full bg-overlay"
       >
         <X size={14} color="#fff" />
       </Pressable>
@@ -295,7 +295,7 @@ function UploadOverlay({
   if (!upload || upload.status === "ready") return null;
   if (upload.status === "failed") {
     return (
-      <View className="absolute inset-0 items-center justify-center gap-1 bg-black/60 p-1">
+      <View className="absolute inset-0 items-center justify-center gap-1 bg-overlay p-1">
         <Text numberOfLines={2} className="text-center font-body text-[11px] text-white">
           {upload.error}
         </Text>
@@ -318,7 +318,7 @@ function UploadOverlay({
   return (
     <View
       accessibilityLabel={`${label}: ${upload.status === "uploading" ? `uploading, ${text}` : "processing"}`}
-      className="absolute inset-0 items-center justify-center gap-1 bg-black/40"
+      className="absolute inset-0 items-center justify-center gap-1 bg-overlay"
     >
       <ActivityIndicator size="small" color="#fff" />
       <Text className="font-body-semibold text-[11px] text-white">{text}</Text>
