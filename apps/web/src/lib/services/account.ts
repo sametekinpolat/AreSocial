@@ -163,9 +163,10 @@ export async function resendVerificationEmail(email: string, ip: string): Promis
   if (!allowed) return fail("RATE_LIMITED", "Too many emails sent. Please wait before trying again.");
   if (!email || typeof email !== "string") return fail("INVALID", "No email provided.");
 
-  const existingUser = await prisma.user.findFirst({ where: { email }, select: { username: true, emailVerified: true } });
-  if (existingUser && !existingUser.emailVerified) {
-    void sendFreshVerificationEmail(email, existingUser.username).catch((err) => console.error("Resend error:", err));
+  const existingUser = await prisma.user.findFirst({ where: { email }, select: { email: true, username: true, emailVerified: true } });
+  if (existingUser?.email && !existingUser.emailVerified) {
+    // The stored address, not the typed one: capitals may differ, and links and proofs are kept by address.
+    void sendFreshVerificationEmail(existingUser.email, existingUser.username).catch((err) => console.error("Resend error:", err));
   }
   return ok(RESEND_MESSAGE);
 }

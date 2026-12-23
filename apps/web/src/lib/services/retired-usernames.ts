@@ -8,7 +8,7 @@ import { prisma } from "@/lib/prisma";
  */
 export async function isUsernameRetired(username: string): Promise<boolean> {
   const row = await prisma.deletedAccount.findFirst({
-    where: { reservesUsername: true, username: { equals: username, mode: "insensitive" } },
+    where: { reservesUsername: true, username },
     select: { id: true },
   });
   return row !== null;

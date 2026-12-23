@@ -194,7 +194,7 @@ export async function requestEmailChange(
 
   const user = await prisma.user.findUnique({ where: { id: userId }, select: { username: true, email: true, universityEmail: true } });
   if (!user) return fail("NOT_FOUND", "Account not found.");
-  if (user.email === email) return fail("CONFLICT", "That's already your email.");
+  if (sameAddress(user.email, email)) return fail("CONFLICT", "That's already your email.");
   // A contact address is a personal one (#274): university addresses are
   // membership addresses, changed with requestMembershipChange.
   if (sameAddress(email, user.universityEmail)) {

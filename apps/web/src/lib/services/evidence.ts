@@ -2,6 +2,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { MediaAccess, Prisma, type EvidenceAction } from "@/generated/prisma/client";
 import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
+import { accountIds } from "@/lib/services/account-lookup";
 import { isGlobalModerator } from "@/lib/services/moderation";
 import { PRIVATE_URL_TTL_SECONDS, evidenceRetentionDays } from "@/lib/media/config";
 import { displayVariant } from "@/lib/media/keys";
@@ -73,16 +74,6 @@ export type EvidenceRecord = {
   /** Whether there is a file to open (see openEvidenceFile). */
   hasFile: boolean;
 };
-
-/** Ids of live and deleted accounts with this username or email (case ignored). */
-async function accountIds(field: "username" | "email", value: string): Promise<string[]> {
-  const where = { [field]: { equals: value, mode: "insensitive" as const } };
-  const [live, deleted] = await Promise.all([
-    prisma.user.findMany({ where, select: { id: true } }),
-    prisma.deletedAccount.findMany({ where, select: { id: true } }),
-  ]);
-  return [...new Set([...live, ...deleted].map((a) => a.id))];
-}
 
 /** The evidence filter for a lookup, and what the log should name as its target. */
 async function resolveLookup(lookup: EvidenceLookup): Promise<{

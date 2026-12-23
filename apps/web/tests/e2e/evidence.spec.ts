@@ -1,6 +1,8 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { as, expect, test, toast, USERS } from "./fixtures";
+import { severalAccountsText } from "@/lib/evidence/query";
 import { idOf, query } from "./db";
+import { newUser } from "./new-user";
 
 /** The evidence screen for global moderators (#103). */
 test.describe("evidence", () => {
@@ -62,6 +64,26 @@ test.describe("evidence", () => {
     await expect(toast(page, "File unblocked.")).toBeVisible();
     await expect(entry).toHaveCount(0);
     await expect(log.getByRole("listitem").first()).toContainText("Unblocked a file");
+  });
+
+  test("says when an email matches a deleted account and a newer one", async ({ page }) => {
+    const { email } = await newUser();
+    const lookUp = async () => {
+      await page.locator("#records-q").fill(email.toUpperCase());
+      await page.locator("#records-reason").fill("Legal request e2e/417");
+      await page.getByRole("button", { name: "Look up" }).click();
+      await expect(page.getByText(/No activity records|\d+ records? for/)).toBeVisible();
+    };
+    const notice = page.getByText(severalAccountsText(2));
+
+    await page.goto("/moderation/evidence");
+    await lookUp();
+    await expect(notice).toHaveCount(0);
+
+    await query(`INSERT INTO "DeletedAccount" (id, username, email) VALUES ($1, $2, $3)`, [randomUUID(), "e2e_before", email]);
+    await page.reload();
+    await lookUp();
+    await expect(notice).toBeVisible();
   });
 });
 
