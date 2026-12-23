@@ -1,5 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { Client } from "pg";
+import { describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
+import { getHomeFeed } from "@/lib/services/posts";
 import { makeCommunity, makePost, makeUser } from "./factories";
 
 /**
@@ -49,6 +51,7 @@ async function realisticPosts(): Promise<{ communityId: string; userId: string }
       communityId: community.id,
       userId: user.id,
       title: `Post ${i}`,
+      status: "PUBLISHED" as const,
       upvotes: (i * 37) % 500,
       downvotes: (i * 11) % 50,
       createdAt: new Date(now - i * 60_000),
@@ -77,6 +80,40 @@ async function realisticComments(): Promise<{ postId: string; parentId: string }
   return { postId: post.id, parentId: parent.id };
 }
 
+type SentQuery = { text: string; values: unknown[] };
+
+/** The queries Prisma really sends while `run` runs, as the driver gets them. */
+async function sentQueries(run: () => Promise<unknown>): Promise<SentQuery[]> {
+  const spy = vi.spyOn(Client.prototype, "query");
+  try {
+    await run();
+    return spy.mock.calls.map(([query]) => query as unknown as SentQuery);
+  } finally {
+    spy.mockRestore();
+  }
+}
+
+/**
+ * Handwritten SQL isn't enough here: the index of #197 fitted
+ * `status = 'PUBLISHED'`, but not the cast Prisma sends for it.
+ */
+describe("the queries Prisma sends for the home feed (#387)", () => {
+  it.each(["guest", "signed in"])("read the posts by index and count only their comments (%s)", async (viewer) => {
+    const { userId } = await realisticPosts();
+    const queries = await sentQueries(() => getHomeFeed(viewer === "guest" ? null : userId));
+
+    const posts = queries.filter((q) => q.text.includes('FROM "public"."Post"'));
+    expect(posts).toHaveLength(1);
+    const feedPlan = await plan(posts[0].text, ...posts[0].values);
+    expect(feedPlan).toContain("Post_not_deleted_createdAt_id_idx");
+    expect(feedPlan).not.toContain('"Comment"');
+
+    const comments = queries.filter((q) => q.text.includes('FROM "public"."Comment"'));
+    expect(comments).toHaveLength(1);
+    expect(comments[0].text).toMatch(/"postId" (IN|= ANY)/);
+  });
+});
+
 describe("hot query indexes (#197)", () => {
   it.each([
     [
@@ -93,7 +130,7 @@ describe("hot query indexes (#197)", () => {
     [
       "home feed, newest first",
       `SELECT id FROM "Post" WHERE status = 'PUBLISHED' AND "isDeleted" = false ORDER BY "createdAt" DESC, id DESC LIMIT 26`,
-      "Post_visible_createdAt_id_idx",
+      "Post_not_deleted_createdAt_id_idx",
       async () => (await realisticPosts()).communityId,
     ],
     [

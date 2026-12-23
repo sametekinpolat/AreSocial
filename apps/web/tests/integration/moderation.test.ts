@@ -32,6 +32,7 @@ import {
   makeComment,
   makeCommunity,
   makeGlobalModerator,
+  makeImageUpload,
   makeModerator,
   makePost,
   makeUser,
@@ -296,6 +297,37 @@ describe("reports", () => {
     expect(overview.map((c) => [c.name, c.pendingReports])).toEqual([
       ["arel", 1],
       [quiet.name, 0],
+    ]);
+  });
+
+  it("counts each post's ready photos and each community's pending reports (#387)", async () => {
+    const w = await reported();
+    const photos = await makePost(w.owner, w.community, "Photos");
+    const plain = await makePost(w.owner, w.community, "Plain");
+    for (const status of ["READY", "READY", "FAILED"] as const) {
+      const photo = await makeImageUpload(w.owner, { status });
+      await prisma.media.update({ where: { id: photo.id }, data: { postId: photos.id } });
+    }
+    const { posts } = await getModerationPanel(w.community.id, w.owner.id);
+    expect(posts.find((p) => p.id === photos.id)?.mediaCount).toBe(2);
+    expect(posts.find((p) => p.id === plain.id)?.mediaCount).toBe(0);
+
+    // The busiest community comes first, and handled reports don't count.
+    const busy = await makeCommunity(w.owner, "busy");
+    const done = await makeCommunity(w.owner, "done");
+    const report = (communityId: string, status: "PENDING" | "RESOLVED") => ({
+      communityId,
+      status,
+      reporterId: w.owner.id,
+      customReason: "Spam",
+    });
+    await prisma.report.createMany({
+      data: [report(busy.id, "PENDING"), report(busy.id, "PENDING"), report(busy.id, "RESOLVED"), report(done.id, "RESOLVED")],
+    });
+    expect((await getPlatformModerationOverview()).map((c) => [c.name, c.pendingReports])).toEqual([
+      ["busy", 2],
+      ["arel", 1],
+      ["done", 0],
     ]);
   });
 });

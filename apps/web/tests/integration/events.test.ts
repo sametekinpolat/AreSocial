@@ -120,6 +120,34 @@ describe("RSVPs", () => {
     expect((await getUpcomingEvents(community.id, member.id))[0].participantCount).toBe(0);
   });
 
+  it("gives every event its own participant number, in the list and on cards (#387)", async () => {
+    const { owner, member, community, input } = await setup();
+    const create = async (title: string, hours: number) =>
+      expectOk(await createEvent(owner.id, input({ title, startTime: hoursFromNow(hours), endTime: hoursFromNow(hours + 1) })));
+    const empty = await create("Empty", 1);
+    const one = await create("One", 2);
+    const two = await create("Two", 3);
+    await prisma.eventParticipant.createMany({
+      data: [
+        { eventId: one.eventId, userId: member.id },
+        { eventId: two.eventId, userId: member.id },
+        { eventId: two.eventId, userId: owner.id },
+      ],
+    });
+
+    expect((await getUpcomingEvents(community.id, null)).map((e) => [e.id, e.participantCount])).toEqual([
+      [empty.eventId, 0],
+      [one.eventId, 1],
+      [two.eventId, 2],
+    ]);
+    const cards = await getHomeFeed(null);
+    expect(Object.fromEntries(cards.map((p) => [p.id, p.event?.participantCount]))).toEqual({
+      [empty.postId]: 0,
+      [one.postId]: 1,
+      [two.postId]: 2,
+    });
+  });
+
   it("refuses RSVPs to ended events and hides them from upcoming", async () => {
     const { owner, member, community } = await setup();
     const ended = await prisma.event.create({

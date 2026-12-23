@@ -490,4 +490,39 @@ describe("feeds", () => {
 
     expect((await getPost(post.id, null))?.commentCount).toBe(1);
   });
+
+  it("gives every post on a page its own comment number (#387)", async () => {
+    const owner = await makeUser();
+    const leaving = await makeUser();
+    const community = await makeCommunity(owner);
+    const none = await makePost(owner, community, "None");
+    const several = await makePost(owner, community, "Several");
+    const onlyDeleted = await makePost(owner, community, "Only deleted");
+    const mixed = await makePost(owner, community, "Mixed");
+    await prisma.comment.createMany({
+      data: [
+        ...["a", "b", "c"].map((body) => ({ postId: several.id, userId: owner.id, body })),
+        { postId: onlyDeleted.id, userId: owner.id, body: "gone", isDeleted: true },
+        { postId: mixed.id, userId: owner.id, body: "live" },
+        { postId: mixed.id, userId: owner.id, body: "gone", isDeleted: true },
+        { postId: mixed.id, userId: leaving.id, body: "by an account that is leaving" },
+      ],
+    });
+    const numbers = async () =>
+      Object.fromEntries((await getHomeFeed(null)).map((p) => [p.id, p.commentCount]));
+
+    const expected = { [none.id]: 0, [several.id]: 3, [onlyDeleted.id]: 0, [mixed.id]: 2 };
+    expect(await numbers()).toEqual(expected);
+
+    // Waiting for deletion, but keeping its content: still counted (#144).
+    const leave = (deletionRemovesContent: boolean) =>
+      prisma.user.update({
+        where: { id: leaving.id },
+        data: { deletionScheduledAt: new Date(Date.now() + 86_400_000), deletionRemovesContent },
+      });
+    await leave(false);
+    expect(await numbers()).toEqual(expected);
+    await leave(true);
+    expect(await numbers()).toEqual({ ...expected, [mixed.id]: 1 });
+  });
 });
