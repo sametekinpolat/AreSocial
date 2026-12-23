@@ -244,7 +244,8 @@ describe("the community page", () => {
   });
 
   it("lets moderators schedule events and members RSVP and invite, on the About tab", async () => {
-    const start = new Date(Date.now() + 86_400_000).toISOString();
+    // Just after midnight on the 15th in Istanbul (#360).
+    const start = "2100-01-14T22:00:00.000Z";
     mocked.communities.get.mockResolvedValue(
       community({
         viewer: { isMember: true, canManagePosts: true },
@@ -257,6 +258,10 @@ describe("the community page", () => {
     mocked.communities.invite.mockResolvedValue({ message: "Invite sent to ada." });
     await wrap(<CommunityScreen />);
     await fireEvent.press(await screen.findByText("About"));
+
+    expect(screen.getByText("Jan")).toBeOnTheScreen();
+    expect(screen.getByText("15")).toBeOnTheScreen();
+    expect(screen.getByText("01:00 · 2 going")).toBeOnTheScreen();
 
     await fireEvent.press(screen.getByRole("button", { name: "Schedule an event" }));
     expect(router.push).toHaveBeenCalledWith({ pathname: "/schedule-event", params: { name: "cs_students" } });
@@ -385,7 +390,7 @@ describe("scheduling an event", () => {
     expect(input.title).toBe("Study night");
     expect(input.description).toBeUndefined();
     expect(Date.parse(input.endTime) - Date.parse(input.startTime)).toBe(3 * 3_600_000);
-    expect(input.startTime).toMatch(/Z$/);
+    expect(input.startTime).toMatch(/T15:00:00\.000Z$/); // 18:00 in Istanbul (#360)
     expect(Date.parse(input.startTime)).toBeGreaterThan(Date.now());
     await waitFor(() => expect(router.replace).toHaveBeenCalledWith({ pathname: "/posts/[id]", params: { id: "p9" } }));
     expect(client.getQueryState(communityKeys.detail("cs_students"))?.isInvalidated).toBe(true);

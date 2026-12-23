@@ -1,7 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { CalendarCheck, CalendarPlus, Clock, Users } from "lucide-react";
+import { deviceSharesEventZone, EVENT_TIME_ZONE_LABEL, eventTimeParts } from "@aresocial/shared/event-time";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
@@ -12,12 +13,12 @@ export function announceRsvp(result: { error?: string }, wasGoing: boolean) {
   else toast.success(wasGoing ? "You're no longer going" : "You're going! 🎉");
 }
 
-const MONTH = new Intl.DateTimeFormat("en", { month: "short" });
-const WEEKDAY = new Intl.DateTimeFormat("en", { weekday: "long" });
-const TIME = new Intl.DateTimeFormat("en", { hour: "2-digit", minute: "2-digit" });
+const noopSubscribe = () => () => {};
 
 /**
  * Event "ticket": zest date stub + details, separated by a perforated edge.
+ * Times are Istanbul time for everyone (#360). A viewer in another zone is
+ * told so once the page is ready, because the server can't know their zone.
  */
 export function EventTicket({
   startTime,
@@ -36,10 +37,11 @@ export function EventTicket({
   disabled?: boolean;
   className?: string;
 }) {
-  const start = new Date(startTime);
-  const end = new Date(endTime);
+  const start = eventTimeParts(startTime);
+  const end = eventTimeParts(endTime);
+  const showZone = useSyncExternalStore(noopSubscribe, () => !deviceSharesEventZone(startTime), () => false);
   const [now] = useState(() => Date.now());
-  const isPast = end.getTime() < now;
+  const isPast = new Date(endTime).getTime() < now;
 
   return (
     <div
@@ -50,9 +52,9 @@ export function EventTicket({
     >
       {/* Date stub */}
       <div className="flex w-20 shrink-0 flex-col items-center justify-center bg-event py-3 text-event-fg">
-        <span className="text-xs font-bold uppercase tracking-[0.14em]">{MONTH.format(start)}</span>
+        <span className="text-xs font-bold uppercase tracking-[0.14em]">{start.month}</span>
         <span className="font-display text-4xl font-extrabold leading-none tracking-tight">
-          {start.getDate()}
+          {start.day}
         </span>
       </div>
 
@@ -65,11 +67,12 @@ export function EventTicket({
       {/* Details */}
       <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-3 px-4 py-3">
         <div className="min-w-0 space-y-1 text-sm">
-          <p className="font-semibold" suppressHydrationWarning>{WEEKDAY.format(start)}</p>
-          <p className="flex items-center gap-1.5 text-fg-muted" suppressHydrationWarning>
+          <p className="font-semibold">{start.weekday}</p>
+          <p className="flex items-center gap-1.5 text-fg-muted">
             <Clock className="size-3.5" />
-            {TIME.format(start)} – {TIME.format(end)}
+            {start.time} – {end.time}
           </p>
+          {showZone && <p className="text-xs text-fg-subtle">{EVENT_TIME_ZONE_LABEL}</p>}
           <p className="flex items-center gap-1.5 text-fg-muted">
             <Users className="size-3.5" />
             {participantCount} going
