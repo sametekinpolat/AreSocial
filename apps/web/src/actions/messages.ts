@@ -9,6 +9,7 @@ import type {
   MessagingSettingsResponse,
   ReportedMessageContext,
 } from "@aresocial/shared/api";
+import { ReadQuerySchema } from "@aresocial/shared/validations/messages";
 import { limitAction } from "@/lib/action-limits";
 import { withWebOrigin } from "@/lib/web-origin";
 import {
@@ -72,10 +73,12 @@ export async function replyAction(conversationId: string, body: string): Promise
   return result.ok ? { ok: true, data: result.data.message } : { ok: false, error: result.error };
 }
 
-export async function markConversationReadAction(conversationId: string): Promise<void> {
+/** Read up to `upTo`, the newest message the reader has loaded with nothing missing before it. */
+export async function markConversationReadAction(conversationId: string, upTo: string): Promise<void> {
   const userId = await viewer();
-  if (!userId) return;
-  await markConversationRead(userId, conversationId);
+  const parsed = ReadQuerySchema.safeParse({ upTo });
+  if (!userId || !parsed.success) return;
+  await markConversationRead(userId, conversationId, parsed.data.upTo);
 }
 
 export async function deleteMessageAction(messageId: string): Promise<Result<undefined>> {

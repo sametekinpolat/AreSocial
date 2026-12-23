@@ -24,7 +24,7 @@ function setup(initial: StoredTokens | null = tokens(1)) {
   const fetch: FetchLike = vi.fn(async (url, init) => {
     calls.push({ method: init.method, url, auth: init.headers.authorization, body: init.body && JSON.parse(init.body) });
     if (url.endsWith("/auth/refresh")) return { status: 200, ok: true, json: async () => ({ ...tokens(2), onboarding: {} }) };
-    const empty = init.method === "PUT" && url.endsWith("/read");
+    const empty = init.method === "PUT" && new URL(url).pathname.endsWith("/read");
     const status = empty || init.method === "DELETE" ? 204 : 200;
     return { status, ok: true, json: async () => ({}) };
   });
@@ -39,6 +39,7 @@ describe("direct messages client (#341)", () => {
     await api.conversations.get("abc", "m-1");
     await api.conversations.reply("abc", "Hi");
     await expect(api.conversations.read("abc")).resolves.toBeUndefined();
+    await expect(api.conversations.read("abc", "m-5")).resolves.toBeUndefined();
     await api.messages.send("u-2", "Hello");
     await expect(api.messages.delete("m-9")).resolves.toBeUndefined();
     await api.messages.canMessage("u-2");
@@ -52,6 +53,7 @@ describe("direct messages client (#341)", () => {
       "GET /conversations/abc?cursor=m-1",
       "POST /conversations/abc/messages",
       "PUT /conversations/abc/read",
+      "PUT /conversations/abc/read?upTo=m-5",
       "POST /messages",
       "DELETE /messages/m-9",
       "GET /messages/can-message/u-2",
@@ -60,8 +62,8 @@ describe("direct messages client (#341)", () => {
       "GET /me/unread",
     ]);
     expect(calls[2]!.body).toEqual({ body: "Hi" });
-    expect(calls[4]!.body).toEqual({ to: "u-2", body: "Hello" });
-    expect(calls[8]!.body).toEqual({ whoCanMessage: "MESSAGED_ONLY" });
+    expect(calls[5]!.body).toEqual({ to: "u-2", body: "Hello" });
+    expect(calls[9]!.body).toEqual({ whoCanMessage: "MESSAGED_ONLY" });
     expect(calls.every((c) => c.auth === "Bearer access-1")).toBe(true);
   });
 

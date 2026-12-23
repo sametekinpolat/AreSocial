@@ -817,8 +817,9 @@ export function createApiClient(options: ApiClientOptions) {
         request<ConversationResponse>(`/conversations/${encodeURIComponent(id)}`, { query: { cursor }, auth: "required" }),
       reply: (id: string, body: string) =>
         post<SendMessageResponse>(`/conversations/${encodeURIComponent(id)}/messages`, { body }, "required"),
-      /** Marks it read, with its notification. */
-      read: (id: string) => request<void>(`/conversations/${encodeURIComponent(id)}/read`, { method: "PUT", auth: "required" }),
+      /** Marks it read up to the message `upTo` (all of it without one), with its notification. */
+      read: (id: string, upTo?: string) =>
+        request<void>(`/conversations/${encodeURIComponent(id)}/read`, { method: "PUT", query: { upTo }, auth: "required" }),
     },
     /** Direct messages (#59, #341): one message. */
     messages: {

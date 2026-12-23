@@ -303,10 +303,6 @@ export async function sendMessage(
           select: messageSelect,
         });
         await tx.conversation.update({ where: { id: conversationId }, data: { lastMessageAt: now } });
-        await tx.conversationParticipant.update({
-          where: { conversationId_userId: { conversationId, userId: senderId } },
-          data: { lastReadAt: now },
-        });
         await recordOrigin(tx, "MESSAGE_SEND", message.id, senderId);
         await raiseNotification(tx, recipientId, senderId, conversationId, now);
         return message;
@@ -478,14 +474,30 @@ export async function getConversation(
   });
 }
 
-/** Marks everything in the conversation read, with its notification. */
-export async function markConversationRead(userId: string, conversationId: string): Promise<ServiceResult> {
-  const now = new Date();
-  const { count } = await prisma.conversationParticipant.updateMany({
-    where: { conversationId, userId },
-    data: { lastReadAt: now },
+/**
+ * Marks the conversation read, with its notification. With `upTo`, only up
+ * to that message: the newest one the reader has loaded with nothing missing
+ * before it (#377). Anything newer stays unread, and so does the
+ * notification. The mark never moves back, so a tab that is behind can't
+ * undo one that is ahead. Without `upTo` (older app builds) everything is read.
+ */
+export async function markConversationRead(userId: string, conversationId: string, upTo?: string): Promise<ServiceResult> {
+  if (!(await otherParticipant(userId, conversationId))) return NOT_FOUND();
+  let readAt = new Date();
+  if (upTo) {
+    const message = await prisma.message.findFirst({ where: { id: upTo, conversationId }, select: { createdAt: true } });
+    if (!message) return fail("INVALID", "That message isn't in this conversation.");
+    readAt = message.createdAt;
+  }
+  await prisma.conversationParticipant.updateMany({
+    where: { conversationId, userId, OR: [{ lastReadAt: null }, { lastReadAt: { lt: readAt } }] },
+    data: { lastReadAt: readAt },
   });
-  if (count === 0) return NOT_FOUND();
+  if (upTo && (await unreadByConversation(userId, [conversationId])).size > 0) {
+    // No `read` event: other tabs would show the whole conversation as read.
+    await signalUnread([userId]);
+    return ok("");
+  }
   await prisma.notification.updateMany({
     where: { userId, conversationId, type: NotificationType.DIRECT_MESSAGE, isRead: false },
     data: { isRead: true },

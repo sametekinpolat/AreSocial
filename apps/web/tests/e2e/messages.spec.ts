@@ -1,7 +1,7 @@
 import { expect, test } from "./fixtures";
 import { storageStatePath, USERS } from "./data";
 import { idOf, query } from "./db";
-import type { BrowserContext, Page } from "@playwright/test";
+import type { Browser, BrowserContext, Page } from "@playwright/test";
 
 /** The open conversation's messages; the inbox preview repeats their text. */
 const thread = (page: Page) => page.getByRole("list", { name: "Messages" });
@@ -39,14 +39,15 @@ test.describe("direct messages", () => {
     await clean();
   });
 
-  test("two people message each other, then one blocks the other", async ({ browser, baseURL }) => {
-    // Each person in their own browser, both signed in by auth.setup.
-    const open = async (user: "member" | "outsider") => {
-      const context = await browser.newContext({ baseURL, storageState: storageStatePath(user) });
-      contexts.push(context);
-      return context.newPage();
-    };
-    const [member, outsider] = await Promise.all([open("member"), open("outsider")]);
+  /** Someone in their own browser, signed in by auth.setup. */
+  const open = async (browser: Browser, user: "member" | "outsider") => {
+    const context = await browser.newContext({ baseURL: test.info().project.use.baseURL, storageState: storageStatePath(user) });
+    contexts.push(context);
+    return context.newPage();
+  };
+
+  test("two people message each other, then one blocks the other", async ({ browser }) => {
+    const [member, outsider] = await Promise.all([open(browser, "member"), open(browser, "outsider")]);
 
     // The outsider waits in their inbox.
     await outsider.goto("/messages");
@@ -89,5 +90,70 @@ test.describe("direct messages", () => {
     await member.reload();
     await expect(member.getByText("You can't message this person.")).toBeVisible();
     await expect(member.getByRole("button", { name: "Send" })).toHaveCount(0);
+  });
+
+  test("an open chat catches up after a gap, and only then is it read (#377)", async ({ browser }) => {
+    const [memberId, outsiderId] = await Promise.all([
+      idOf("User", "username", USERS.member.username),
+      idOf("User", "username", USERS.outsider.username),
+    ]);
+    const [conversation] = await query<{ id: string }>(
+      `INSERT INTO "Conversation" (id, "pairKey", "startedById", "lastMessageAt") VALUES (gen_random_uuid(), $1, $2, now()) RETURNING id`,
+      [[memberId, outsiderId].sort().join(":"), memberId]
+    );
+    const id = conversation!.id;
+    await query(`INSERT INTO "ConversationParticipant" ("conversationId", "userId") VALUES ($1, $2), ($1, $3)`, [id, memberId, outsiderId]);
+    /** Written straight to the database: the stream never announces it, like a message sent during a gap. */
+    const write = async (body: string) => {
+      const [row] = await query<{ id: string }>(
+        `INSERT INTO "Message" (id, "conversationId", "senderId", body, "createdAt")
+         VALUES (gen_random_uuid(), $1, $2, $3, (now() AT TIME ZONE 'UTC')) RETURNING id`,
+        [id, memberId, body]
+      );
+      await query(`UPDATE "Conversation" SET "lastMessageAt" = (now() AT TIME ZONE 'UTC') WHERE id = $1`, [id]);
+      return row!.id;
+    };
+    const unread = async () => {
+      const [row] = await query<{ n: number }>(
+        `SELECT COUNT(*)::int AS n FROM "Message" m JOIN "ConversationParticipant" p ON p."conversationId" = m."conversationId" AND p."userId" = $2
+         WHERE m."conversationId" = $1 AND m."senderId" <> $2 AND m."createdAt" > COALESCE(p."lastReadAt", '-infinity'::timestamp)`,
+        [id, outsiderId]
+      );
+      return row!.n;
+    };
+    const first = await write("Exam at 14:00 in A101");
+
+    // The outsider reads the chat while their stream can't connect.
+    const outsider = await open(browser, "outsider");
+    await outsider.context().route("**/api/stream", (route) => route.abort());
+    await outsider.goto(`/messages/${id}`);
+    await expect(thread(outsider).getByText("Exam at 14:00 in A101", { exact: true })).toBeVisible();
+    await expect.poll(unread).toBe(0);
+
+    // Meanwhile the message is deleted and another one sent. Going offline hides both.
+    // The session check still gets its answer: failing it makes the header look signed out until a reload (#423).
+    const session = await (await outsider.request.get("/api/auth/session")).json();
+    await outsider.context().route("**/api/auth/session", (route) => route.fulfill({ json: session }));
+    await outsider.context().setOffline(true);
+    await query(`UPDATE "Message" SET "deletedAt" = (now() AT TIME ZONE 'UTC') WHERE id = $1`, [first]);
+    await write("The exam moved to B204");
+    await outsider.getByLabel("Message", { exact: true }).fill("An unfinished reply");
+    // Coming back to the tab while still offline marks nothing read and breaks nothing.
+    await outsider.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await outsider.waitForTimeout(1_500);
+    await expect(thread(outsider).getByText("Exam at 14:00 in A101", { exact: true })).toBeVisible();
+    expect(await unread()).toBe(1);
+
+    // Back online, the stream reconnects by itself and the chat catches up.
+    await outsider.context().unroute("**/api/stream");
+    await outsider.context().setOffline(false);
+    await expect(thread(outsider).getByText("The exam moved to B204", { exact: true })).toBeVisible({ timeout: 20_000 });
+    await expect(thread(outsider).getByText("Exam at 14:00 in A101", { exact: true })).toHaveCount(0);
+    await expect(thread(outsider).getByText("Message deleted")).toBeVisible();
+    await expect(outsider.getByLabel("Message", { exact: true })).toHaveValue("An unfinished reply");
+    const inbox = outsider.getByRole("region", { name: "Conversations" });
+    await expect(inbox.getByText("The exam moved to B204")).toBeVisible();
+    await expect.poll(unread).toBe(0);
+    await expect(outsider.locator('header a[aria-label="Messages"]')).toBeVisible();
   });
 });
