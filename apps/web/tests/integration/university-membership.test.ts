@@ -12,7 +12,7 @@ import { verifyPasswordLogin } from "@/lib/services/login";
 import { requestPasswordReset } from "@/lib/services/password-reset";
 import { createBadge } from "@/lib/services/badges";
 import { requestStaffVerification } from "@/lib/services/staff-verification";
-import { disconnectProvider, providerSignInAllowed } from "@/lib/services/sign-in-methods";
+import { disconnectProvider, providerSignInError } from "@/lib/services/sign-in-methods";
 import {
   confirmEmailChange,
   getAccountSettings,
@@ -113,15 +113,15 @@ describe("sign-up", () => {
 });
 
 describe("provider sign-in", () => {
-  it("creates nothing for an unlinked provider account, and goes ahead when linked or linking", async () => {
+  it("creates nothing for an unlinked provider account, and goes ahead when linked", async () => {
     const ali = await member();
     const github = { provider: "github", providerAccountId: "12345" };
 
-    expect(await providerSignInAllowed({ ...github, signedInUserId: null })).toBe(false);
-    // Signed in: Settings → Sign-in methods links it.
-    expect(await providerSignInAllowed({ ...github, signedInUserId: ali.id })).toBe(true);
+    // Connecting one while signed in: connect-provider.test.ts (#392).
+    const signedOut = { ...github, session: { status: "none" }, connectProof: undefined } as const;
+    expect(await providerSignInError(signedOut)).toBe("OAuthNotLinked");
     await prisma.account.create({ data: { userId: ali.id, type: "oauth", ...github } });
-    expect(await providerSignInAllowed({ ...github, signedInUserId: null })).toBe(true);
+    expect(await providerSignInError(signedOut)).toBeNull();
   });
 
   it("removes a provider only while another way in remains", async () => {

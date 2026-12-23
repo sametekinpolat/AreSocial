@@ -6,7 +6,12 @@ import { LoginForm } from "@/components/auth/login-form";
 import { InlineAlert } from "@/components/ui/inline-alert";
 import { supportEmail } from "@/lib/support";
 import { safeCallbackUrl } from "@/lib/auth-redirect";
-import { OAUTH_NOT_LINKED, OAUTH_NOT_LINKED_MESSAGE } from "@/lib/services/sign-in-methods";
+import {
+  OAUTH_NOT_LINKED,
+  OAUTH_NOT_LINKED_MESSAGE,
+  SESSION_ENDED,
+  SESSION_ENDED_MESSAGE,
+} from "@/lib/services/sign-in-methods";
 
 export const metadata: Metadata = { title: "Log in" };
 
@@ -14,6 +19,8 @@ export const metadata: Metadata = { title: "Log in" };
 const SIGN_IN_ERRORS: Record<string, string> = {
   // Providers never create accounts (#274).
   [OAUTH_NOT_LINKED]: OAUTH_NOT_LINKED_MESSAGE,
+  // Signed out while connecting a provider, or an old cookie was in the way (#392).
+  [SESSION_ENDED]: SESSION_ENDED_MESSAGE,
   // A provider account whose email already has an AreSocial account: never
   // merged silently (#147).
   OAuthAccountNotLinked:
