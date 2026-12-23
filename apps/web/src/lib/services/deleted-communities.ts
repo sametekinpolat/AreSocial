@@ -6,7 +6,7 @@ import { canUseGlobalModeratorTools } from "@/lib/moderation/global-moderator";
 import { writeModLog } from "@/lib/moderation/guard";
 import { prisma } from "@/lib/prisma";
 import { signalUnread } from "@/lib/realtime/bus";
-import { findNewOwner, handOverCommunity } from "@/lib/services/community-handover";
+import { findReplacement, handOverCommunity, lockOwnership } from "@/lib/services/community-handover";
 import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
 
 /**
@@ -64,27 +64,25 @@ export async function restoreCommunity(userId: string, input: unknown, now = new
   let told: string[] = [];
   const result = await guard("restoreCommunity", "The community could not be restored. Please try again.", () =>
     prisma.$transaction(async (tx) => {
+      await lockOwnership(tx);
       // Two restores at once: the second waits here, then finds nothing deleted.
       await tx.$queryRaw`SELECT id FROM "Community" WHERE id = ${communityId}::uuid FOR UPDATE`;
       const community = await tx.community.findUnique({
         where: { id: communityId, isUserProfile: false, deletedAt: { not: null } },
         select: {
           name: true,
-          ownerId: true,
           deletedAt: true,
           deletedById: true,
-          owner: { select: { deletionScheduledAt: true, deletedAt: true } },
         },
       });
       if (!community) return fail("NOT_FOUND", "There's no deleted community to restore.");
-      const { name, ownerId, owner, deletedAt, deletedById } = community;
+      const { name, deletedAt, deletedById } = community;
       if (deletedAt! <= restoreCutoff(now)) {
         return fail("CONFLICT", `c/${name} was deleted more than ${COMMUNITY_RESTORE_DAYS} days ago and can't be restored.`);
       }
 
-      const ownerLeft = owner.deletionScheduledAt !== null || owner.deletedAt !== null;
-      const newOwner = ownerLeft ? await findNewOwner(ownerId, communityId, tx) : null;
-      if (ownerLeft && !newOwner) {
+      const newOwner = await findReplacement(tx, communityId);
+      if (newOwner === "nobody") {
         return fail("CONFLICT", `c/${name} can't be restored: its owner's account is gone and nobody else can take over.`);
       }
 

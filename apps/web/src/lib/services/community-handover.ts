@@ -1,18 +1,46 @@
-import { ModActionType, type Prisma } from "@/generated/prisma/client";
+import { CommunityStatus, ModActionType, type Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { writeModLog } from "@/lib/moderation/guard";
+import { realCommunity } from "@/lib/queries/community-visibility";
 import { notifyRole } from "@/lib/services/moderation-notices";
 import { isBannedFrom, lockMembership, notBannedFrom } from "@/lib/services/community-access";
 
 /**
  * Giving a community to someone else when its owner leaves: on account
- * deletion (#144), and when a deleted community comes back without its
- * owner (#399).
+ * deletion (#144), and when a deleted (#399) or closed (#409) community comes
+ * back without its owner. An active community always has an owner who can act.
  */
 
 type Db = Prisma.TransactionClient | typeof prisma;
 
 export type NewOwner = { user: { id: string; username: string | null }; via: "moderator" | "member" };
+
+/**
+ * Everything that makes someone an owner, brings a community back or starts
+ * an owner's account deletion takes this lock before it checks who is
+ * leaving, so two of them can't cross (#409). One lock for all communities:
+ * these are rare, and they can't deadlock on each other. Take it before
+ * lockMembership; it is held until the transaction ends.
+ */
+export async function lockOwnership(tx: Prisma.TransactionClient) {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('community-ownership'))`;
+}
+
+/** Their account is waiting for deletion, or already deleted: they can't be given a community or a role in one. */
+export async function isLeaving(userId: string, db: Db = prisma): Promise<boolean> {
+  return (await db.user.count({ where: { id: userId, deletionScheduledAt: { not: null } } })) > 0;
+}
+
+/**
+ * Who has to take over before this community comes back: `null` when its
+ * owner can still act, "nobody" when they can't and there is no one else.
+ * Call lockOwnership first.
+ */
+export async function findReplacement(tx: Prisma.TransactionClient, communityId: string): Promise<NewOwner | "nobody" | null> {
+  const { ownerId } = await tx.community.findUniqueOrThrow({ where: { id: communityId }, select: { ownerId: true } });
+  if (!(await isLeaving(ownerId, tx))) return null;
+  return (await findNewOwner(ownerId, communityId, tx)) ?? "nobody";
+}
 
 /**
  * Who takes over from the leaving owner: the longest-serving moderator, or
@@ -60,4 +88,31 @@ export async function handOverCommunity(
     details,
   });
   return notifyRole(tx, { userId: newOwnerId, communityId, change: "OWNER_LEFT" });
+}
+
+/**
+ * Gives every community the leaving user owns to the next person, or closes
+ * it when nobody is left. Runs when they ask for the deletion, and again at
+ * the final deletion for anything they still own (#409). A closed community
+ * stays closed, also with a new owner. Returns who to pass to `signalUnread`.
+ */
+export async function handOverOwnedCommunities(tx: Prisma.TransactionClient, userId: string): Promise<string[]> {
+  await lockOwnership(tx);
+  const owned = await tx.community.findMany({
+    where: { ownerId: userId, ...realCommunity },
+    orderBy: { name: "asc" },
+    select: { id: true, status: true },
+  });
+  const details = { reason: "account_deletion" };
+  const told: string[] = [];
+  for (const { id: communityId, status } of owned) {
+    const next = await findNewOwner(userId, communityId, tx);
+    if (next) {
+      told.push(...(await handOverCommunity(tx, { communityId, newOwnerId: next.user.id, moderatorId: userId, details })));
+    } else if (status !== CommunityStatus.CLOSED) {
+      await tx.community.update({ where: { id: communityId }, data: { status: CommunityStatus.CLOSED } });
+      await writeModLog(tx, { communityId, moderatorId: userId, action: ModActionType.CLOSE_COMMUNITY, details });
+    }
+  }
+  return told;
 }

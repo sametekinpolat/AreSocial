@@ -140,6 +140,24 @@ docker compose ps
 docker compose logs -f --tail=100 web worker
 ```
 
+### Communities without an owner who can act (#409)
+
+The app no longer creates these, but older ones can exist. This only reads:
+
+```sh
+docker compose exec -T -e PGOPTIONS='-c default_transaction_read_only=on' postgres psql -U aresocial -d <database> <<'SQL'
+SELECT c.name, c.status,
+       CASE WHEN u."deletedAt" IS NULL THEN 'being deleted' ELSE 'deleted' END AS owner_account
+FROM "Community" c
+JOIN "User" u ON u.id = c."ownerId"
+WHERE NOT c."isUserProfile" AND c."deletedAt" IS NULL AND u."deletionScheduledAt" IS NOT NULL
+ORDER BY c.status, c.name;
+SQL
+```
+
+- **`ACTIVE`:** as a global moderator, close the community and reopen it. Reopening gives it to its longest-serving moderator, or else its longest-standing member, and tells them. If nobody can take over, it stays closed.
+- **`CLOSED`:** nothing to do. It gets a new owner when it is reopened.
+
 ## Secrets and settings
 
 | Where | What |
