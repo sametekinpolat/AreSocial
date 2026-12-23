@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { CommunityStatus, type Prisma } from "@/generated/prisma/client";
+import { BANNED_MESSAGE } from "@aresocial/shared/restrictions";
 import { activeRestrictionWhere } from "@/lib/services/restrictions";
 import { fail, type ServiceFail } from "@/lib/services/result";
 
@@ -22,7 +23,7 @@ export function closedFail(): ServiceFail {
 }
 
 function bannedFail(): ServiceFail {
-  return fail("FORBIDDEN", "You are banned from this community.");
+  return fail("FORBIDDEN", BANNED_MESSAGE);
 }
 
 export async function isBannedFrom(userId: string, communityId: string, db: Db = prisma): Promise<boolean> {
@@ -31,6 +32,56 @@ export async function isBannedFrom(userId: string, communityId: string, db: Db =
     select: { id: true },
   });
   return ban !== null;
+}
+
+/** For people who could be given a community or a role in it (#401): not banned there. */
+export const notBannedFrom = (communityId: string) =>
+  ({ receivedRestrictions: { none: { communityId, type: "BAN", ...activeRestrictionWhere() } } }) satisfies Prisma.UserWhereInput;
+
+/**
+ * Why a ban stops the user from taking part without writing (#401): votes,
+ * RSVPs and sending invites. A mute doesn't stop these. Taking something
+ * back (removing a vote, cancelling an RSVP) never asks this.
+ */
+export async function banProblem(userId: string, communityId: string, db: Db = prisma): Promise<ServiceFail | null> {
+  return (await isBannedFrom(userId, communityId, db)) ? bannedFail() : null;
+}
+
+/**
+ * Everything that gives a person a place in a community (joining, a
+ * moderator role, ownership) and everything that bans them takes this lock
+ * and checks again inside it, so the two can't cross (#401). Held until the
+ * transaction ends.
+ */
+export async function lockMembership(tx: Prisma.TransactionClient, userId: string, communityId: string) {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`membership:${userId}:${communityId}`}))`;
+}
+
+/**
+ * Ends a banned person's part in the community (#401): the membership, the
+ * moderator role and RSVPs to events that haven't ended. Returns what was
+ * removed, for the mod log. The member count follows by trigger.
+ */
+export async function endMembership(tx: Prisma.TransactionClient, userId: string, communityId: string) {
+  const key = { userId_communityId: { userId, communityId } };
+  const upcoming = { userId, event: { communityId, endTime: { gt: new Date() } } };
+  const [member, moderator, rsvps] = [
+    await tx.communityMember.findUnique({ where: key, select: { joinedAt: true } }),
+    await tx.communityModerator.findUnique({
+      where: key,
+      select: { canManagePosts: true, canRestrictUsers: true, canManageSettings: true, assignedAt: true },
+    }),
+    await tx.eventParticipant.findMany({ where: upcoming, select: { eventId: true } }),
+  ];
+  const cancelledEventIds = rsvps.map((r) => r.eventId);
+  await tx.eventParticipant.deleteMany({ where: { userId, eventId: { in: cancelledEventIds } } });
+  await tx.communityModerator.deleteMany({ where: { userId, communityId } });
+  await tx.communityMember.deleteMany({ where: { userId, communityId } });
+  return {
+    joinedAt: member?.joinedAt.toISOString() ?? null,
+    removedModerator: moderator && { ...moderator, assignedAt: moderator.assignedAt.toISOString() },
+    cancelledEventIds,
+  };
 }
 
 /**

@@ -38,7 +38,7 @@ async function currentUserId() {
 
 /**
  * Refreshes the community's moderation page (and, with `alsoCommunity`, its
- * public page) after a successful change.
+ * public page and the directory) after a successful change.
  */
 function refresh(
   result: ServiceResult<{ communityName: string }>,
@@ -47,7 +47,10 @@ function refresh(
   if (result.ok) {
     const base = `/communities/${result.data.communityName}`;
     revalidatePath(`${base}/moderation`);
-    if (alsoCommunity) revalidatePath(base);
+    if (alsoCommunity) {
+      revalidatePath(base);
+      revalidatePath("/communities");
+    }
   }
   return toActionState(result);
 }
@@ -74,7 +77,7 @@ export async function resolveReportWithActionAction(
 ): Promise<ModerationResult> {
   const userId = await currentUserId();
   if (!userId) return NOT_SIGNED_IN;
-  return refresh(await resolveReportWithAction(userId, reportId, communityId, userAction, reason));
+  return refresh(await resolveReportWithAction(userId, reportId, communityId, userAction, reason), { alsoCommunity: true });
 }
 
 // ─── Post Moderation ──────────────────────────────────────────────────────────
@@ -149,7 +152,8 @@ export async function banUserAction(
 ): Promise<ModerationResult> {
   const userId = await currentUserId();
   if (!userId) return NOT_SIGNED_IN;
-  return refresh(await restrictUser(userId, { targetUsername, communityId, type: "BAN", reason }));
+  // The member count and the team can change (#401).
+  return refresh(await restrictUser(userId, { targetUsername, communityId, type: "BAN", reason }), { alsoCommunity: true });
 }
 
 export async function revokeRestrictionAction(

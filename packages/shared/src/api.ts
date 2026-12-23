@@ -1,6 +1,7 @@
 import type { TwoFactorMethodName } from "./validations/two-factor";
 import type { ServiceErrorCode } from "./result";
 import type { BadgeDisplay } from "./badges";
+import type { EmailLinkDetails, SignUpLinkDetails } from "./email-links";
 import type { FeedPostData, LinkPreview } from "./posts";
 import type { SearchOperator } from "./search-syntax";
 import type { PushNotificationType } from "./validations/settings";
@@ -166,6 +167,8 @@ export type CommunityResponse = {
   /** The viewer's place in the community; all `false` for guests. */
   viewer: {
     isMember: boolean;
+    /** Banned here (#401): show that instead of Join. Missing from servers before it. */
+    isBanned?: boolean;
     canManageSettings: boolean;
     canManagePosts: boolean;
     /** Mute and ban (#270). */
@@ -220,10 +223,14 @@ export type VerificationStatusResponse =
 /**
  * `POST /api/v1/auth/verify-email` (#272, #306). With the sign-up proof of
  * the device that registered, the link signs in too (`signed_in`, tokens
- * included); otherwise it only verifies. `message` is in both, for app
- * builds that only read it.
+ * included). With the account's password (#397) it verifies; log in next with
+ * `email` and that password. `message` is in both, for app builds that only
+ * read it.
  */
-export type VerifyEmailResponse = ({ status: "verified" } | MobileLoginResponse) & MessageResponse;
+export type VerifyEmailResponse = ({ status: "verified"; email: string } | MobileLoginResponse) & MessageResponse;
+
+/** `POST /api/v1/auth/verify-email/check` (#397): which account a sign-up link is for, and whether this device made the sign-up. */
+export type SignUpLinkResponse = SignUpLinkDetails;
 
 /** `GET /api/v1/auth/username-available?username=` */
 export type UsernameAvailability =
@@ -802,6 +809,9 @@ export type PushSettingsResponse = {
 
 /** `GET /api/v1/auth/reset-password?token=`: whose password the link resets. */
 export type PasswordResetLinkResponse = { email: string | null; username: string | null; minLength: number };
+
+/** `GET /api/v1/auth/confirm-email?token=` and `/auth/verify-staff?token=` (#393): what the link would change, and for whom. */
+export type EmailLinkResponse = EmailLinkDetails;
 
 /** `POST /api/v1/auth/confirm-email`: the address now in use. */
 export type ConfirmEmailResponse = { email: string; kind: "contact" | "membership"; message: string };

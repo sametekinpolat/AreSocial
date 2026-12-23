@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Pressable, View } from "react-native";
 import { Stack, router, useLocalSearchParams } from "expo-router";
 import {
+  Ban,
   CalendarCheck,
   CalendarDays,
   CalendarPlus,
@@ -25,9 +26,11 @@ import {
   UserPlus,
   Users,
   UsersRound,
+  type LucideIcon,
 } from "lucide-react-native";
 import type { CommunityEvent, CommunityResponse } from "@aresocial/shared/api";
 import { resolveCommunityColor } from "@aresocial/shared/design";
+import { BANNED_MESSAGE } from "@aresocial/shared/restrictions";
 import { formatCount, formatMonthYear } from "@aresocial/shared/format";
 import type { CommunityPostSort } from "@aresocial/shared/validations/api";
 import { ComposePrompt } from "@/components/composer/compose-prompt";
@@ -104,7 +107,7 @@ export default function CommunityScreen() {
                   <SegmentedControl label="Sort posts" value={sort} onChange={setSort} options={SORTS} />
                   <FlairFilter flairs={community.data.community.flairs} value={flair} onChange={setFlair} />
                   {community.data.community.isClosed ? (
-                    <ClosedNotice />
+                    <Notice icon={Lock} text="This community is closed. You can still read its posts, but nothing new can be added." />
                   ) : (
                     <>
                       <JoinCallout data={community.data} />
@@ -220,6 +223,7 @@ function MembershipButton({ data, isOwner }: { data: CommunityResponse; isOwner:
   if (isOwner) return <Chip tone="tint" selected icon={Crown} label="Owner" accessibilityLabel={`You own c/${community.name}`} />;
   // Closed (#196): nobody can join; members can still leave.
   if (!viewer.isMember && community.isClosed) return null;
+  if (!viewer.isMember && viewer.isBanned) return <Chip tone="danger" icon={Ban} label="Banned" />;
   if (!viewer.isMember) {
     return (
       <Button icon={Plus} onPress={() => setMember(true)} disabled={isPending} accessibilityLabel={`Join c/${community.name}`}>
@@ -275,15 +279,13 @@ function ModToolsButton({ name }: { name: string }) {
   );
 }
 
-/** Instead of the Join box and composer in a closed community (#196), like the web's banner. */
-function ClosedNotice() {
+/** Instead of the Join box and composer: a closed community (#196) or a ban (#401), like the web. */
+function Notice({ icon: Icon, text }: { icon: LucideIcon; text: string }) {
   const { colors } = useTheme();
   return (
     <View accessibilityRole="text" className="flex-row items-start gap-2 rounded-card border border-line bg-surface-2 p-4">
-      <Lock size={16} color={colors["fg-muted"]} style={{ marginTop: 2 }} />
-      <Text className="flex-1 font-body-medium text-sm text-fg-muted">
-        This community is closed. You can still read its posts, but nothing new can be added.
-      </Text>
+      <Icon size={16} color={colors["fg-muted"]} style={{ marginTop: 2 }} />
+      <Text className="flex-1 font-body-medium text-sm text-fg-muted">{text}</Text>
     </View>
   );
 }
@@ -298,6 +300,7 @@ function JoinCallout({ data }: { data: CommunityResponse }) {
   const { setMember, isPending } = useMembership(community.name, { isMember: viewer.isMember, memberCount: community.memberCount });
   const signedIn = status === "signed-in";
   if (signedIn && viewer.isMember) return null;
+  if (signedIn && viewer.isBanned) return <Notice icon={Ban} text={BANNED_MESSAGE} />;
   return (
     <View className="flex-row items-center gap-3 rounded-card border border-tint-line bg-tint-softer p-4">
       <Avatar name={community.name} shape="squircle" color={resolveCommunityColor(community.name)} />

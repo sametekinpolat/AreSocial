@@ -5,7 +5,7 @@ import { CreateEventSchema } from "@aresocial/shared/validations/events";
 import { MAX_PINNED_POSTS, NO_USER, activePinWhere, visiblePostWhere } from "@/lib/queries/post-card";
 import { fromPlainText, toPlainText } from "@aresocial/shared/rich-text/plain-text";
 import { enqueueEventNotifications } from "@/lib/media/queue";
-import { closedFail, isClosed, writeProblem } from "@/lib/services/community-access";
+import { banProblem, closedFail, isClosed, writeProblem } from "@/lib/services/community-access";
 import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
 
 /** Next events that haven't ended, soonest first, with the viewer's RSVP. */
@@ -125,7 +125,7 @@ export async function toggleRsvp(
 ): Promise<ServiceResult<{ going: boolean; post: { id: string; title: string } | null }>> {
   const event = await prisma.event.findUnique({
     where: { id: eventId },
-    select: { endTime: true, community: { select: { status: true } }, post: { select: { id: true, title: true } } },
+    select: { endTime: true, communityId: true, community: { select: { status: true } }, post: { select: { id: true, title: true } } },
   });
   if (!event) return fail("NOT_FOUND", "Event not found.");
   if (isClosed(event.community.status)) return closedFail();
@@ -133,6 +133,9 @@ export async function toggleRsvp(
 
   const key = { eventId_userId: { eventId, userId } };
   const existing = await prisma.eventParticipant.findUnique({ where: key });
+  // Cancelling still works while banned (#401).
+  const denied = existing ? null : await banProblem(userId, event.communityId);
+  if (denied) return denied;
 
   return guard("toggleRsvp", "Something went wrong.", async () => {
     if (existing) {
@@ -155,11 +158,14 @@ export async function setRsvp(
 ): Promise<ServiceResult<{ going: boolean; participantCount: number }>> {
   const event = await prisma.event.findUnique({
     where: { id: eventId },
-    select: { endTime: true, community: { select: { status: true } } },
+    select: { endTime: true, communityId: true, community: { select: { status: true } } },
   });
   if (!event) return fail("NOT_FOUND", "This event doesn't exist.");
   if (isClosed(event.community.status)) return closedFail();
   if (new Date() > event.endTime) return fail("CONFLICT", "This event has already ended.");
+  // Cancelling still works while banned (#401).
+  const denied = going ? await banProblem(userId, event.communityId) : null;
+  if (denied) return denied;
 
   return guard("setRsvp", "Something went wrong.", async () => {
     const key = { eventId_userId: { eventId, userId } };

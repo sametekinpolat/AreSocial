@@ -26,7 +26,7 @@ Include:
 - **Where**: web or mobile app, browser or device, and the branch or version
 - Screenshots, logs or error messages, if you have them
 
-> **Security issues:** don't open a public issue. Contact the maintainers privately (see the repository's profile) and give us time to fix it before it is disclosed.
+> **Security issues:** don't open a public issue. Email [sametekinpolat@hotmail.com](mailto:sametekinpolat@hotmail.com) instead, and give us time to fix it before it is disclosed.
 
 ### Proposing a feature or change
 

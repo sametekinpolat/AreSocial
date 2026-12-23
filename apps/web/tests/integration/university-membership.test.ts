@@ -7,7 +7,8 @@ import {
   sendStaffVerificationEmail,
   sendVerificationEmail,
 } from "@/lib/mail";
-import { registerUser, verifyEmailToken } from "@/lib/services/account";
+import { registerUser } from "@/lib/services/account";
+import { verifySignUpWithPassword } from "@/lib/services/signup-link";
 import { verifyPasswordLogin } from "@/lib/services/login";
 import { requestPasswordReset } from "@/lib/services/password-reset";
 import { createBadge } from "@/lib/services/badges";
@@ -59,7 +60,7 @@ afterEach(() => {
 /** A member who signed up and opened the link. */
 async function member(email = "ali@istanbularel.edu.tr", username = "ali") {
   expectOk(await signUp(email, username));
-  expect(await verifyEmailToken(lastLink(sendVerificationEmail))).toEqual({ ok: true });
+  expect(await verifySignUpWithPassword(lastLink(sendVerificationEmail), PASSWORD)).toMatchObject({ ok: true });
   return prisma.user.findUniqueOrThrow({ where: { username } });
 }
 
@@ -69,7 +70,7 @@ describe("sign-up", () => {
     const created = await prisma.user.findUniqueOrThrow({ where: { username: "ali" } });
     expect(created).toMatchObject({ email: "ali@istanbularel.edu.tr", universityEmail: "ali@istanbularel.edu.tr", universityEmailVerifiedAt: null });
 
-    expect(await verifyEmailToken(lastLink(sendVerificationEmail))).toEqual({ ok: true });
+    expect(await verifySignUpWithPassword(lastLink(sendVerificationEmail), PASSWORD)).toMatchObject({ ok: true });
     const proven = await prisma.user.findUniqueOrThrow({ where: { id: created.id } });
     expect(proven.universityEmailVerifiedAt).toBeInstanceOf(Date);
     expect(proven.emailVerified).toBeInstanceOf(Date);
@@ -94,7 +95,7 @@ describe("sign-up", () => {
     const ali = await member();
     // Ali moves the contact address to a personal one; the university address stays his.
     expectOk(await requestEmailChange(ali.id, { email: "ali.personal@gmail.com", password: PASSWORD }));
-    expectOk(await confirmEmailChange(lastLink(sendEmailChangeEmail)));
+    expectOk(await confirmEmailChange(ali.id, lastLink(sendEmailChangeEmail)));
 
     const again = await signUp("ALI@istanbularel.edu.tr", "ali_two");
     expect(again).toMatchObject({ ok: true, message: "Account created. Check your email to verify it." });
@@ -140,8 +141,8 @@ describe("contact address", () => {
     expect(await getAccountSettings(ali.id)).toMatchObject({ contactIsUniversity: true, onlyUniversityEmail: true });
 
     expectOk(await requestEmailChange(ali.id, { email: "ali.personal@gmail.com", password: PASSWORD }));
-    expect(sendEmailChangeEmail).toHaveBeenLastCalledWith("ali.personal@gmail.com", expect.any(String));
-    expect(expectOk(await confirmEmailChange(lastLink(sendEmailChangeEmail)))).toEqual({ email: "ali.personal@gmail.com", kind: "contact" });
+    expect(sendEmailChangeEmail).toHaveBeenLastCalledWith("ali.personal@gmail.com", expect.any(String), "ali");
+    expect(expectOk(await confirmEmailChange(ali.id, lastLink(sendEmailChangeEmail)))).toEqual({ email: "ali.personal@gmail.com", kind: "contact" });
     expect(await prisma.user.findUniqueOrThrow({ where: { id: ali.id } })).toMatchObject({
       email: "ali.personal@gmail.com",
       universityEmail: "ali@istanbularel.edu.tr",
@@ -178,10 +179,10 @@ describe("membership address", () => {
     expectFail(await requestMembershipChange(ali.id, { email: "ali@gmail.com", password: PASSWORD }), "INVALID");
     expectOk(await requestMembershipChange(ali.id, { email: "ali.hoca@arel.edu.tr", password: PASSWORD }));
     expect(await getAccountSettings(ali.id)).toMatchObject({ pendingUniversityEmail: "ali.hoca@arel.edu.tr" });
-    // Nothing changes before the link is opened.
+    // Nothing changes before the link is confirmed.
     expect(await prisma.user.findUniqueOrThrow({ where: { id: ali.id } })).toMatchObject({ universityEmail: "ali@istanbularel.edu.tr" });
 
-    expect(expectOk(await confirmEmailChange(lastLink(sendEmailChangeEmail)))).toEqual({ email: "ali.hoca@arel.edu.tr", kind: "membership" });
+    expect(expectOk(await confirmEmailChange(ali.id, lastLink(sendEmailChangeEmail)))).toEqual({ email: "ali.hoca@arel.edu.tr", kind: "membership" });
     expect(await prisma.user.findUniqueOrThrow({ where: { id: ali.id } })).toMatchObject({
       universityEmail: "ali.hoca@arel.edu.tr",
       email: "ali.hoca@arel.edu.tr",
@@ -191,9 +192,9 @@ describe("membership address", () => {
   it("leaves a personal contact address where it is", async () => {
     const ali = await member();
     expectOk(await requestEmailChange(ali.id, { email: "ali.personal@gmail.com", password: PASSWORD }));
-    expectOk(await confirmEmailChange(lastLink(sendEmailChangeEmail)));
+    expectOk(await confirmEmailChange(ali.id, lastLink(sendEmailChangeEmail)));
     expectOk(await requestMembershipChange(ali.id, { email: "ali.hoca@arel.edu.tr", password: PASSWORD }));
-    expectOk(await confirmEmailChange(lastLink(sendEmailChangeEmail)));
+    expectOk(await confirmEmailChange(ali.id, lastLink(sendEmailChangeEmail)));
     expect(await prisma.user.findUniqueOrThrow({ where: { id: ali.id } })).toMatchObject({
       universityEmail: "ali.hoca@arel.edu.tr",
       email: "ali.personal@gmail.com",
@@ -218,7 +219,7 @@ describe("membership address", () => {
     );
     const hoca = await member("hoca@arel.edu.tr", "hoca");
     expectOk(await requestEmailChange(hoca.id, { email: "hoca.home@gmail.com", password: PASSWORD }));
-    expectOk(await confirmEmailChange(lastLink(sendEmailChangeEmail)));
+    expectOk(await confirmEmailChange(hoca.id, lastLink(sendEmailChangeEmail)));
 
     expect(expectOk(await requestStaffVerification(hoca.id, { badgeId, email: "hoca@arel.edu.tr" })).granted).toBe(true);
     expect(sendStaffVerificationEmail).not.toHaveBeenCalled();
@@ -267,7 +268,7 @@ describe("API", () => {
 
     await json<MessageResponse>(await addContactRoute(postJson("/api/v1/me/email", { email: "app.me@gmail.com", password: APP_PASSWORD }, { token }), ctx()), 200);
     expect(await json<EmailAddresses>(await addresses(), 200)).toMatchObject({ pendingEmail: "app.me@gmail.com" });
-    expectOk(await confirmEmailChange(lastLink(sendEmailChangeEmail)));
+    expectOk(await confirmEmailChange(user.id, lastLink(sendEmailChangeEmail)));
 
     expect(
       await json<EmailAddresses>(await useUniversityRoute(postJson("/api/v1/me/email/use-university", {}, { token }), ctx()), 200)

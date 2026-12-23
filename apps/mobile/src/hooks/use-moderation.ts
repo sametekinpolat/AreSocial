@@ -26,16 +26,17 @@ export function useModerationPanel(name: string, { enabled = true } = {}) {
 /**
  * One moderation action. A toast says how it went. Removing or pinning
  * changes what feeds and post pages show, so everything is refetched, like
- * the web refreshing its pages; restrictions only touch the queue.
+ * the web refreshing its pages. So does a ban (#401): the member count, the
+ * team and event numbers. Mutes and lifting a restriction only touch the queue.
  */
-function useModAction<V>(name: string, run: (vars: V) => Promise<MessageResponse>, { refetchAll = true } = {}) {
+function useModAction<V>(name: string, run: (vars: V) => Promise<MessageResponse>, { refetchAll = () => true }: { refetchAll?: (vars: V) => boolean } = {}) {
   const queryClient = useQueryClient();
   const toast = useToast();
   return useMutation({
     mutationFn: run,
-    onSuccess: ({ message }) => {
+    onSuccess: ({ message }, vars) => {
       toast(message, "success");
-      return refetchAll ? queryClient.invalidateQueries() : queryClient.invalidateQueries({ queryKey: moderationKeys.panel(name) });
+      return refetchAll(vars) ? queryClient.invalidateQueries() : queryClient.invalidateQueries({ queryKey: moderationKeys.panel(name) });
     },
     onError: (e) => toast(errorMessage(e), "danger"),
   });
@@ -80,12 +81,12 @@ export function useRemoveLinkPreviewImage(name: string) {
 
 export function useRestrict(name: string) {
   return useModAction(name, (input: Parameters<typeof api.communities.moderation.restrict>[1]) => api.communities.moderation.restrict(name, input), {
-    refetchAll: false,
+    refetchAll: (input) => input.type === "BAN",
   });
 }
 
 export function useLiftRestriction(name: string) {
-  return useModAction(name, (id: string) => api.communities.moderation.lift(name, id), { refetchAll: false });
+  return useModAction(name, (id: string) => api.communities.moderation.lift(name, id), { refetchAll: () => false });
 }
 
 /** A removed post's photos. Signed URLs expire quickly, so they're never kept once the viewer closes. */

@@ -32,6 +32,17 @@ describe("checkSessionToken", () => {
     expect(await later(token)).toMatchObject({ id: user.id, sessionVersion: 3 });
   });
 
+  it("carries the profile photo from sign-in, and picks up a new one on recheck", async () => {
+    const user = await makeUser();
+    await prisma.user.update({ where: { id: user.id }, data: { image: "https://media.test/one.webp" } });
+    const token = await signedInToken(user.id);
+    expect(token.picture).toBe("https://media.test/one.webp");
+
+    // Changed in the app or another browser: no update() in this one.
+    await prisma.user.update({ where: { id: user.id }, data: { image: "https://media.test/two.webp" } });
+    expect((await later(token))!.picture).toBe("https://media.test/two.webp");
+  });
+
   it("refuses tokens issued before web sessions existed (#266), whatever their version", async () => {
     const user = await makePasswordUser();
     expect(await later({ id: user.id })).toBeNull();

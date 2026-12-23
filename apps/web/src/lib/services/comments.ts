@@ -18,7 +18,7 @@ import {
 } from "@/lib/comments";
 import { decodeCursor, encodeCursor } from "@/lib/pagination";
 import { isBlockedBetween, noBlockWith } from "@/lib/services/blocks";
-import { closedFail, isClosed, writeProblem } from "@/lib/services/community-access";
+import { banProblem, closedFail, isClosed, writeProblem } from "@/lib/services/community-access";
 import { bump, setVoteChange, type VoteValue } from "@/lib/services/votes";
 import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
 import { postAccess } from "@/lib/services/posts";
@@ -301,7 +301,7 @@ function findReachableComment(userId: string, commentId: string) {
       user: noBlockWith(userId),
       post: { ...visiblePostWhere, user: noBlockWith(userId) },
     },
-    select: { userId: true, ...locationSelect, post: { select: { title: true, community: { select: { name: true, status: true } } } } },
+    select: { userId: true, ...locationSelect, post: { select: { title: true, communityId: true, community: { select: { name: true, status: true } } } } },
   });
 }
 
@@ -487,6 +487,9 @@ export async function setCommentVote(
   const comment = await findReachableComment(userId, commentId);
   if (!comment) return fail("NOT_FOUND", "Comment not found.");
   if (isClosed(comment.post.community.status)) return closedFail();
+  // A ban stops voting, but not taking a vote back (#401).
+  const denied = value === 0 ? null : await banProblem(userId, comment.post.communityId);
+  if (denied) return denied;
 
   return guard("setCommentVote", "Something went wrong.", () =>
     prisma.$transaction(async (tx) => {

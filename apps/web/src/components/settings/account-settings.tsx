@@ -263,7 +263,7 @@ function UniversityEmailCard({
       {pending && (
         <div className="mb-4 flex flex-wrap items-center gap-2">
           <InlineAlert tone="info" className="flex-1">
-            Check <strong>{pending}</strong> for a confirmation link. Your current university email stays until you open it.
+            Check <strong>{pending}</strong> for a confirmation link. Your current university email stays until you confirm it there.
           </InlineAlert>
           <Button type="button" variant="ghost" size="sm" onClick={cancel} disabled={isPending}>
             Cancel change
@@ -382,7 +382,7 @@ function ContactEmailCard({
       {pending && (
         <div className="mb-4 flex flex-wrap items-center gap-2">
           <InlineAlert tone="info" className="flex-1">
-            Check <strong>{pending}</strong> for a confirmation link. Your current email keeps working until you open it.
+            Check <strong>{pending}</strong> for a confirmation link. Your current email keeps working until you confirm it there.
           </InlineAlert>
           <Button type="button" variant="ghost" size="sm" onClick={cancel} disabled={isPending}>
             Cancel change
@@ -393,7 +393,7 @@ function ContactEmailCard({
       <AddressForm
         id="new-email"
         label={pending ? "Use a different personal email" : contactIsUniversity ? "Add a personal email" : "New personal email"}
-        hint="Any address you read. We'll send it a link. Nothing changes until you open it."
+        hint="Any address you read. We'll send it a link. Nothing changes until you confirm it there."
         placeholder="you@example.com"
         hasPassword={hasPassword}
         twoFactorMethods={twoFactorMethods}

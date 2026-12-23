@@ -6,6 +6,7 @@ import { createBadge, revokeBadge, setBadgeActive } from "@/lib/services/badges"
 import {
   cancelStaffVerification,
   changeStaffTitle,
+  checkStaffVerification,
   confirmStaffVerification,
   getStaffVerificationState,
   requestStaffVerification,
@@ -86,25 +87,25 @@ describe("staff verification (#138)", () => {
     // Once allowed again, a new request replaces the first link.
     await emailRateLimit.delete(`staff-verify:${user.id}`);
     expectOk(await requestStaffVerification(user.id, { badgeId: professor, email: "ada@uni.edu.tr" }));
-    expectFail(await confirmStaffVerification(first), "NOT_FOUND");
+    expectFail(await confirmStaffVerification(user.id, first), "NOT_FOUND");
     expect(await held(user.id)).toHaveLength(0);
     await emailRateLimit.delete(`staff-verify:${user.id}`);
     expectOk(await requestStaffVerification(user.id, { badgeId: professor, email: "ada@uni.edu.tr" }));
     const third = lastToken();
-    // An expired link fails and is used up.
+    // An expired link fails, however often it is opened.
     await prisma.verificationToken.updateMany({ data: { expires: new Date(Date.now() - 1000) } });
-    expectFail(await confirmStaffVerification(third), "INVALID");
-    expectFail(await confirmStaffVerification(third), "NOT_FOUND");
+    expectFail(await confirmStaffVerification(user.id, third), "INVALID");
+    expectFail(await checkStaffVerification(third, user.id), "INVALID");
     expect(await held(user.id)).toHaveLength(0);
   });
 
-  it("grants the chosen title when the link is opened", async () => {
+  it("grants the chosen title when the link is confirmed", async () => {
     const { professor } = await setup();
     const user = await makeUser();
     expectOk(await requestStaffVerification(user.id, { badgeId: professor, email: "ada@uni.edu.tr" }));
-    expect(expectOk(await confirmStaffVerification(lastToken())).title).toBe("Professor");
+    expect(expectOk(await confirmStaffVerification(user.id, lastToken())).title).toBe("Professor");
     expect(await held(user.id)).toMatchObject([{ badgeId: professor, source: "SELF_VERIFIED", verifiedEmail: "ada@uni.edu.tr" }]);
-    expectFail(await confirmStaffVerification(lastToken()), "NOT_FOUND");
+    expectFail(await confirmStaffVerification(user.id, lastToken()), "NOT_FOUND");
     expect((await getStaffVerificationState(user.id)).current).toMatchObject({ name: "Professor", selfVerified: true });
   });
 
@@ -119,13 +120,13 @@ describe("staff verification (#138)", () => {
     expect(!refused.ok && refused.error).not.toContain(first.username!);
     expect(sendStaffVerificationEmail).not.toHaveBeenCalled();
 
-    // A link sent before the address was taken is refused when opened.
+    // A link sent before the address was taken is refused when confirmed.
     const third = await makeUser();
     expectOk(await requestStaffVerification(third.id, { badgeId: lecturer, email: "grace@uni.edu.tr" }));
     const token = lastToken();
     const fourth = await makeUser({ email: "grace@uni.edu.tr" });
     expectOk(await requestStaffVerification(fourth.id, { badgeId: lecturer, email: "grace@uni.edu.tr" }));
-    expectFail(await confirmStaffVerification(token), "CONFLICT");
+    expectFail(await confirmStaffVerification(third.id, token), "CONFLICT");
     expect(await held(third.id)).toHaveLength(0);
   });
 
@@ -149,7 +150,8 @@ describe("staff verification (#138)", () => {
 
     expectOk(await requestStaffVerification(user.id, { badgeId: professor, email: "ada@uni.edu.tr" }));
     expectOk(await setBadgeActive(mod.id, professor, false));
-    expectFail(await confirmStaffVerification(lastToken()), "NOT_FOUND");
+    expectFail(await checkStaffVerification(lastToken(), user.id), "NOT_FOUND");
+    expectFail(await confirmStaffVerification(user.id, lastToken()), "NOT_FOUND");
   });
 
   it("cancels a pending request", async () => {
@@ -158,7 +160,7 @@ describe("staff verification (#138)", () => {
     expectOk(await requestStaffVerification(user.id, { badgeId: lecturer, email: "ada@uni.edu.tr" }));
     expectOk(await cancelStaffVerification(user.id));
     expect((await getStaffVerificationState(user.id)).pending).toBeNull();
-    expectFail(await confirmStaffVerification(lastToken()), "NOT_FOUND");
+    expectFail(await confirmStaffVerification(user.id, lastToken()), "NOT_FOUND");
   });
 
   it("lets verified staff change title without verifying again, logged; moderator-given titles can't", async () => {

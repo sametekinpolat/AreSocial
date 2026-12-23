@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { ArrowRight, BadgeCheck, CircleAlert } from "lucide-react";
+import { EMAIL_LINK_TEXT, SIGN_UP_LINK_TEXT } from "@aresocial/shared/email-links";
 import { Button } from "@/components/ui/button";
 import { AuthShell } from "@/components/auth/auth-shell";
 import type { VerifyResult } from "@/actions/verify";
@@ -8,14 +9,14 @@ import type { VerifyResult } from "@/actions/verify";
 export function VerifyStatus({ result }: { result: VerifyResult }) {
   const success = result.ok
     ? result.alreadyVerified
-      ? "Your email was already confirmed. Log in to continue."
-      : "Your email is confirmed. Log in to get started."
+      ? SIGN_UP_LINK_TEXT.alreadyVerified
+      : SIGN_UP_LINK_TEXT.verified
     : undefined;
   return (
     <AuthShell
       icon={success ? <BadgeCheck /> : <CircleAlert />}
       iconTone={success ? "success" : "danger"}
-      title={success ? "You're verified" : "That link didn't work"}
+      title={success ? SIGN_UP_LINK_TEXT.verifiedHeading : EMAIL_LINK_TEXT.badHeading}
       description={success ?? (result.ok ? undefined : result.error)}
     >
       <Button asChild size="md" className="w-full">

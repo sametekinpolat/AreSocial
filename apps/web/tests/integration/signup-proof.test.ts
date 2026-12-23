@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { sendVerificationEmail } from "@/lib/mail";
 import { hashEmailToken } from "@/lib/tokens";
-import { registerUser, resendVerificationEmail, verifyEmailToken } from "@/lib/services/account";
+import { registerUser, resendVerificationEmail } from "@/lib/services/account";
+import { verifySignUpWithPassword } from "@/lib/services/signup-link";
 import { newSignupProof, signInAfterVerification } from "@/lib/services/signup-proof";
 import { makeUser, AGREED } from "./factories";
 
@@ -65,13 +66,11 @@ describe("signing in from the verification link (#155)", () => {
     expect(await signInAfterVerification(again.token, again.proof)).toBeNull();
   });
 
-  it("a scanner opening the link first verifies but doesn't spend the human's click", async () => {
+  it("still continues straight in after another device verified with the password", async () => {
     const { proof, token } = await registerWithProof();
 
-    expect(await verifyEmailToken(token)).toEqual({ ok: true });
+    expect(await verifySignUpWithPassword(token, STRONG)).toMatchObject({ ok: true });
     expect((await user()).emailVerified).toBeInstanceOf(Date);
-    // Another device opening it later gets a friendly answer, not an error.
-    expect(await verifyEmailToken(token)).toEqual({ ok: true, alreadyVerified: true });
     // The browser that registered still continues straight in.
     expect(await signInAfterVerification(token, proof)).toMatchObject({ username: "ada" });
   });

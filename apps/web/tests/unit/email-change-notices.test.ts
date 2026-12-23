@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const sendMail = vi.hoisted(() => vi.fn(async () => ({})));
 vi.mock("nodemailer", () => ({ default: { createTransport: () => ({ sendMail }) } }));
 
-import { sendEmailChangedEmail, sendEmailChangeRequestedEmail } from "@/lib/mail";
+import { sendEmailChangedEmail, sendEmailChangeEmail, sendEmailChangeRequestedEmail, sendStaffVerificationEmail } from "@/lib/mail";
 
 const ENV = { SMTP_HOST: "smtp.test", SMTP_PORT: "587", SMTP_USER: "u", SMTP_PASSWORD: "p", SUPPORT_EMAIL: "help@example.com" };
 
@@ -40,5 +40,19 @@ describe("sendEmailChangedEmail", () => {
     await sendEmailChangedEmail("old@example.test", { kind: "membership", newEmail: "n•••@example.com", contactMoved: false });
     expect(lastMail().html).toContain("/forgot-password");
     expect(lastMail().html).not.toContain("mailto:");
+  });
+});
+
+describe("emails with a confirm link (#393)", () => {
+  it.each([
+    ["an address change", "/confirm-email", () => sendEmailChangeEmail("new@example.test", "TOKEN123", "ada")],
+    ["a staff title", "/verify-staff", () => sendStaffVerificationEmail("new@example.test", "TOKEN123", "Professor", 24, "ada")],
+  ])("name the account for %s and say that opening changes nothing", async (_name, path, send) => {
+    await send();
+    expect(lastMail().to).toBe("new@example.test");
+    expect(lastMail().html).toContain(`${path}?token=TOKEN123`);
+    expect(lastMail().html).toContain("u/ada");
+    expect(lastMail().html).toContain("Opening the link changes nothing until you confirm there.");
+    expect(lastMail().html).toContain("I didn't ask for this");
   });
 });

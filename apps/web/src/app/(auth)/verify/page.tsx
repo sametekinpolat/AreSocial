@@ -1,23 +1,22 @@
 import type { Metadata } from "next";
 import { cookies } from "next/headers";
-import { verifyEmailToken } from "@/lib/services/account";
+import { VerifyLink } from "@/components/auth/verify-link";
+import { linkToken } from "@/lib/api/email-links";
+import { checkSignUpLink } from "@/lib/services/signup-link";
 import { SIGNUP_PROOF_COOKIE } from "@/lib/services/signup-proof";
-import { VerifyContinue } from "@/components/auth/verify-continue";
-import { VerifyStatus } from "@/components/auth/verify-status";
 
 export const metadata: Metadata = { title: "Verify email" };
 
-export default async function VerifyPage(props: {
-  searchParams: Promise<{ token?: string }>;
-}) {
-  const { token } = await props.searchParams;
+/**
+ * The sign-up link. Only shows what the link is for: mail scanners open
+ * links, so opening the page changes nothing (#397). The browser that
+ * registered continues straight in through a server action (#155); any other
+ * asks for the account's password.
+ */
+export default async function VerifyPage(props: { searchParams: Promise<{ token?: string | string[] }> }) {
+  const token = linkToken((await props.searchParams).token);
+  const proof = (await cookies()).get(SIGNUP_PROOF_COOKIE)?.value;
+  const link = await checkSignUpLink(token, proof);
 
-  // The browser that registered continues straight in (#155). A page render
-  // can't set the session cookie, so the page hands over to a server action
-  // and changes nothing itself.
-  const hasProof = (await cookies()).has(SIGNUP_PROOF_COOKIE);
-  if (token && hasProof) return <VerifyContinue token={token} />;
-
-  // Any other browser, or a mail scanner: verify only.
-  return <VerifyStatus result={await verifyEmailToken(token)} />;
+  return <VerifyLink key={token} token={token ?? ""} link={link} />;
 }
