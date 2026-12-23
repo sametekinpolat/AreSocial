@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { Check, Flag, Trash2, X } from "lucide-react";
+import { Check, Flag, Images, Trash2, X } from "lucide-react";
 import { reviewPlatformReportAction } from "@/actions/reports";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
@@ -12,6 +12,7 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { toast } from "@/components/ui/toast";
 import { useConfirm } from "@/hooks/use-confirm";
 import type { PlatformDecision, PlatformReport } from "@/lib/services/reports";
+import { HiddenPhotos } from "./hidden-photos";
 import { ReportSummary } from "./report-summary";
 import { ReportedMessageButton } from "./reported-message-sheet";
 
@@ -35,6 +36,18 @@ function communityChip(report: PlatformReport) {
         </Chip>
       )}
     </>
+  );
+}
+
+function ReportedPhotos({ postId, count }: { postId: string; count: number }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="mt-2 space-y-2">
+      <Button size="sm" variant="soft" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <Images /> {open ? "Hide photos" : `View ${count} photo${count !== 1 ? "s" : ""}`}
+      </Button>
+      {open && <HiddenPhotos postId={postId} />}
+    </div>
   );
 }
 
@@ -164,6 +177,8 @@ export function PlatformReports({ reports: initial }: { reports: PlatformReport[
                   extraChips={communityChip(report)}
                   messageAction={report.message && <ReportedMessageButton reportId={report.id} />}
                 />
+                {/* The post's page is gone with its community (#399). */}
+                {report.post && report.post.photoCount > 0 && <ReportedPhotos postId={report.post.id} count={report.post.photoCount} />}
               </Item>
             );
           })}

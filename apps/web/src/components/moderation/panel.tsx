@@ -194,6 +194,7 @@ export function ModerationPanel({
             flairs={flairs}
             canManagePosts={ctx.canManagePosts}
             isGlobalModerator={ctx.isGlobalModerator}
+            communityDeleted={community.isDeleted}
           />
         )}
         {activeTab === "comments" && (

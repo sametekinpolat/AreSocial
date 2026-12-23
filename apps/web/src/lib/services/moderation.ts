@@ -1,6 +1,7 @@
 import { canUseGlobalModeratorTools } from "@/lib/moderation/global-moderator";
 import { randomUUID } from "node:crypto";
 import { prisma } from "@/lib/prisma";
+import { signalUnread } from "@/lib/realtime/bus";
 import { settleAlerts } from "@/lib/services/report-alerts";
 import {
   CommunityStatus,
@@ -9,6 +10,7 @@ import {
   MediaPurpose,
   MediaStatus,
   ModActionType,
+  NotificationType,
   PostStatus,
   Prisma,
   ReportStatus,
@@ -1080,7 +1082,7 @@ export async function transferOwnership(
 /**
  * Deletes the community. Owner only. It's hidden, not erased (#399): its
  * posts, reports and mod log stay for the global moderators, and it keeps
- * its name. See lib/queries/community-visibility.ts.
+ * its name. Its other moderators are told, with a push; members aren't. See lib/queries/community-visibility.ts.
  */
 export async function deleteCommunity(userId: string, communityId: string): Promise<ServiceResult> {
   const community = await prisma.community.findUnique({
@@ -1091,16 +1093,26 @@ export async function deleteCommunity(userId: string, communityId: string): Prom
   if (community.ownerId !== userId) return fail("FORBIDDEN", "Only the owner can delete this community.");
 
   return guard("deleteCommunity", "Something went wrong.", async () => {
-    const deleted = await prisma.$transaction(async (tx) => {
+    const told = await prisma.$transaction(async (tx) => {
       // Checked again in the write: two deletes at once log one entry, and a new owner's community stays.
       const { count } = await tx.community.updateMany({
         where: { id: communityId, ownerId: userId, ...liveCommunityWhere },
         data: { deletedAt: new Date(), deletedById: userId },
       });
-      if (count === 0) return false;
+      if (count === 0) return null;
       await writeModLog(tx, { communityId, moderatorId: userId, action: ModActionType.DELETE_COMMUNITY });
-      return true;
+      const moderators = await tx.communityModerator.findMany({
+        where: { communityId, userId: { not: userId } },
+        select: { userId: true },
+      });
+      const ids = moderators.map((m) => m.userId);
+      await tx.notification.createMany({
+        data: ids.map((id) => ({ userId: id, type: NotificationType.COMMUNITY_DELETED, communityId })),
+      });
+      return ids;
     });
-    return deleted ? ok("Community deleted.") : fail("NOT_FOUND", "Community not found.");
+    if (!told) return fail("NOT_FOUND", "Community not found.");
+    await signalUnread(told);
+    return ok("Community deleted.");
   });
 }

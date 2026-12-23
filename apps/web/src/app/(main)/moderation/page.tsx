@@ -7,9 +7,12 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { CommunityAvatar } from "@/components/community/community-avatar";
 import { formatCount } from "@/lib/format";
 import { getPlatformModerationOverview } from "@/lib/services/moderation";
+import { getDeletedCommunities } from "@/lib/services/deleted-communities";
 import { getPlatformReports } from "@/lib/services/reports";
 import { globalModeratorPage } from "@/lib/moderation/page-access";
+import { COMMUNITY_RESTORE_DAYS } from "@aresocial/shared/communities";
 import { TwoFactorPrompt } from "@/components/moderation/two-factor-prompt";
+import { DeletedCommunities } from "@/components/moderation/deleted-communities";
 import { PlatformReports } from "@/components/moderation/platform-reports";
 
 export const dynamic = "force-dynamic";
@@ -20,11 +23,13 @@ export default async function GlobalModerationPage() {
   const { userId, ready } = await globalModeratorPage();
   if (!ready) return <TwoFactorPrompt />;
 
-  const [communities, platformReports] = await Promise.all([
+  const [communities, deletedCommunities, platformReports] = await Promise.all([
     getPlatformModerationOverview(),
+    getDeletedCommunities(userId),
     getPlatformReports(userId),
   ]);
   const withReports = communities.filter((c) => c.pendingReports > 0).length;
+  const deleted = deletedCommunities.ok ? deletedCommunities.data : [];
   const reports = platformReports.ok ? platformReports.data : [];
   const pendingSiteWide = reports.filter((r) => r.platformStatus === "PENDING").length;
 
@@ -111,6 +116,20 @@ export default async function GlobalModerationPage() {
             </li>
           ))}
         </ul>
+      )}
+
+      {deleted.length > 0 && (
+        <section aria-labelledby="deleted-communities" className="mt-8 space-y-3">
+          <div>
+            <h2 id="deleted-communities" className="font-display text-lg font-semibold">
+              Deleted communities
+            </h2>
+            <p className="text-sm text-fg-muted">
+              Hidden from everyone else. You can restore one for {COMMUNITY_RESTORE_DAYS} days after it was deleted.
+            </p>
+          </div>
+          <DeletedCommunities communities={deleted} />
+        </section>
       )}
     </div>
   );

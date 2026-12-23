@@ -289,7 +289,7 @@ export async function getPlatformReports(userId: string) {
       rule: { select: { title: true } },
       reporter: { select: { id: true, username: true } },
       reportedUser: { select: { id: true, username: true } },
-      post: { select: { id: true, title: true, body: true, linkUrl: true, isDeleted: true, community: { select: { name: true } } } },
+      post: { select: { id: true, title: true, body: true, linkUrl: true, isDeleted: true, community: { select: { name: true } }, _count: { select: { media: { where: { status: "READY" } } } } } },
       comment: {
         select: {
           id: true,
@@ -311,7 +311,15 @@ export async function getPlatformReports(userId: string) {
         ...r,
         community: community && { name: community.name },
         communityDeleted,
-        post: post && { ...post, body: communityDeleted ? post.body : null, linkUrl: communityDeleted ? post.linkUrl : null },
+        post: post && {
+          id: post.id,
+          title: post.title,
+          isDeleted: post.isDeleted,
+          community: post.community,
+          body: communityDeleted ? post.body : null,
+          linkUrl: communityDeleted ? post.linkUrl : null,
+          photoCount: communityDeleted ? post._count.media : 0,
+        },
         platformStatus: r.platformStatus!,
         aboutYou,
         reporter: aboutYou ? null : reporter,

@@ -26,7 +26,8 @@ export const EVIDENCE_ACTIONS = [
 ] as const;
 export type EvidenceActionName = (typeof EVIDENCE_ACTIONS)[number];
 
-const reason = (what: string) =>
+/** A reason a global moderator must give, which is logged. */
+export const reason = (what: string) =>
   z
     .string()
     .trim()
