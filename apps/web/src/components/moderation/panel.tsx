@@ -16,7 +16,7 @@ import { CommentsTab } from "./comments-tab";
 import { RestrictionsTab } from "./restrictions-tab";
 import { ModLogTab } from "./mod-log-tab";
 import { SettingsTab } from "./settings-tab";
-import { GovernanceTab } from "./governance-tab";
+import { GovernanceTab, type Moderator } from "./governance-tab";
 import type { ModerationContext } from "@/lib/moderation/permissions";
 
 // ─── Types mirrored from server page queries ──────────────────────────────────
@@ -71,14 +71,6 @@ type Rule = {
   title: string;
   description: string | null;
   displayOrder: number;
-};
-
-type Moderator = {
-  userId: string;
-  canManageSettings: boolean;
-  canManagePosts: boolean;
-  canRestrictUsers: boolean;
-  user: { id: string; username: string | null };
 };
 
 type PanelProps = {
