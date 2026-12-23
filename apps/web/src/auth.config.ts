@@ -1,5 +1,5 @@
 import type { NextAuthConfig } from "next-auth";
-import { safeCallbackUrl } from "@/lib/auth-redirect";
+import { AUTH_PAGES, safeCallbackUrl } from "@/lib/auth-redirect";
 import { LEGAL_PAGES } from "@aresocial/shared/legal";
 
 export const authConfig = {
@@ -10,7 +10,7 @@ export const authConfig = {
   callbacks: {
     authorized({ auth, request: { nextUrl } }) {
       const isLoggedIn = !!auth?.user;
-      const isAuthRoute = ['/login', '/register', '/forgot-password'].some((path) => nextUrl.pathname.startsWith(path));
+      const isAuthRoute = AUTH_PAGES.some((path) => nextUrl.pathname.startsWith(path));
       const isOnboardingRoute = nextUrl.pathname.startsWith('/onboarding') || nextUrl.pathname.startsWith('/verify');
 
       if (isAuthRoute) {
