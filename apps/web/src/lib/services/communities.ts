@@ -532,6 +532,7 @@ async function createInvite(communityId: string, inviterId: string, inviteeId: s
   await signalUnread([inviteeId]);
 }
 
+/** Accepts (joins) or declines an invite. Its notification is read with the answer (#549). */
 export async function respondToInvite(
   userId: string,
   inviteId: string,
@@ -547,6 +548,11 @@ export async function respondToInvite(
     return fail("CONFLICT", "This invite has already been responded to.");
   }
 
+  const readNotification = {
+    where: { userId, inviteId, isRead: false },
+    data: { isRead: true },
+  } satisfies Prisma.NotificationUpdateManyArgs;
+
   return guard("respondToInvite", "Something went wrong while responding to the invite.", async () => {
     if (accept) {
       const { communityId } = invite;
@@ -561,12 +567,17 @@ export async function respondToInvite(
           update: {},
           create: { userId, communityId },
         });
+        await tx.notification.updateMany(readNotification);
         return null;
       });
       if (problem) return problem;
     } else {
-      await prisma.communityInvite.update({ where: { id: inviteId }, data: { status: InviteStatus.REJECTED } });
+      await prisma.$transaction([
+        prisma.communityInvite.update({ where: { id: inviteId }, data: { status: InviteStatus.REJECTED } }),
+        prisma.notification.updateMany(readNotification),
+      ]);
     }
+    await signalUnread([userId]);
     return ok(accept ? "You joined the community." : "Invite declined.");
   });
 }

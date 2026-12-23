@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
+import * as bus from "@/lib/realtime/bus";
 import { blockUser } from "@/lib/services/blocks";
 import { sendInvite } from "@/lib/services/communities";
 import { GET as listRoute } from "@/app/api/v1/me/notifications/route";
@@ -121,6 +122,28 @@ describe("PUT /api/v1/invites/{id}", () => {
     expect(await prisma.communityMember.count({ where: { userId: me.id, communityId: community.id } })).toBe(0);
   });
 
+  it.each([true, false])("reads only the invite's own notification, and tells open screens (accept: %s, #549)", async (accept) => {
+    const me = await makeAppUser();
+    const other = await makeAppUser();
+    const host = await makeUser();
+    const { community, inviteId } = await invite(host, me);
+    expectOk(await sendInvite(host.id, { communityId: community.id, communityName: community.name, inviteeUsername: other.username }));
+    await invite(await makeUser(), me);
+    const token = await tokenFor(me);
+    const otherToken = await tokenFor(other);
+    expect(await unread(token)).toBe(2);
+
+    const signal = vi.spyOn(bus, "signalUnread");
+    await json(await answer(inviteId, accept, token), 200);
+    expect(signal).toHaveBeenCalledWith([me.id]);
+
+    const { items } = await list(token);
+    expect(items.find((n) => n.inviteId === inviteId)?.isRead).toBe(true);
+    expect(items.find((n) => n.inviteId !== inviteId)?.isRead).toBe(false);
+    expect(await unread(token)).toBe(1);
+    expect(await unread(otherToken)).toBe(1);
+  });
+
   it("refuses someone else's invite, a closed community, bad input and guests", async () => {
     const me = await makeAppUser();
     const owner = await makeUser();
@@ -136,5 +159,7 @@ describe("PUT /api/v1/invites/{id}", () => {
     await prisma.community.update({ where: { id: community.id }, data: { status: "CLOSED" } });
     expect(await errorCode(await answer(inviteId, true, token), 403)).toBeTruthy();
     expect(await prisma.communityMember.count({ where: { userId: me.id, communityId: community.id } })).toBe(0);
+    // A refused answer leaves the notification unread (#549).
+    expect(await unread(token)).toBe(1);
   });
 });
