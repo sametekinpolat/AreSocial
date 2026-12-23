@@ -24,6 +24,8 @@ declare module "next-auth" {
     mustChooseUsername?: boolean;
     /** Set by the "two-factor" provider (#348): said in the new sign-in email. Never stored in the token. */
     twoFactorNote?: SignInTwoFactorNote;
+    /** The account's sessionVersion when the sign-in was checked (#396). */
+    sessionVersion?: number;
   }
 }
 

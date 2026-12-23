@@ -15,7 +15,6 @@ import {
   getCommentReplies,
   getPostComments,
   setCommentVote,
-  toggleSaveComment,
   type CommentLocation,
 } from "@/lib/services/comments";
 import { toActionState, type ActionState, type ServiceResult } from "@/lib/services/result";
@@ -95,16 +94,4 @@ export async function voteCommentAction(
 
   const result = await setCommentVote(session.user.id, commentId, value);
   return result.ok ? result.data : { error: result.error };
-}
-
-export async function saveCommentAction(
-  commentId: string
-): Promise<CommentActionResult & { saved?: boolean }> {
-  const session = await auth();
-  if (!session?.user?.id) return { error: "You must be logged in to save." };
-  const limited = await limitAction("save", session.user.id);
-  if (limited) return toActionState(limited);
-
-  const result = await toggleSaveComment(session.user.id, commentId);
-  return result.ok ? { success: result.message, saved: result.data.saved } : { error: result.error };
 }

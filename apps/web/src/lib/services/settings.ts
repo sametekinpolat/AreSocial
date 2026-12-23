@@ -448,6 +448,8 @@ export async function useUniversityAsContact(userId: string): Promise<ServiceRes
 
 // ─── Password change ─────────────────────────────────────────────────────────
 
+const WRONG_CURRENT_PASSWORD = "Your current password is incorrect.";
+
 export async function changePassword(
   userId: string,
   input: { currentPassword: unknown; password: unknown; confirm: unknown },
@@ -472,7 +474,7 @@ export async function changePassword(
   if (!allowed) return fail("RATE_LIMITED", "Too many attempts. Please wait a minute and try again.");
 
   const matches = await bcrypt.compare(parsed.data.currentPassword, user.passwordHash);
-  if (!matches) return fail("INVALID", "Your current password is incorrect.");
+  if (!matches) return fail("INVALID", WRONG_CURRENT_PASSWORD);
 
   const weak = passwordStrengthError(parsed.data.password, [user.username, user.email, user.name]);
   if (weak) return fail("INVALID", weak);
@@ -485,8 +487,11 @@ export async function changePassword(
     // phone that made the change moves to the new version, so its refresh
     // token keeps working (#269).
     const keepMobile = keep.mobileSessionId ?? null;
-    const { sessionVersion, cancelled } = await prisma.$transaction(async (tx) => {
+    const changed = await prisma.$transaction(async (tx) => {
       await lockAccount(tx, userId);
+      // The password checked above must still be the account's (#396).
+      const current = await tx.user.findUnique({ where: { id: userId }, select: { passwordHash: true } });
+      if (current?.passwordHash !== user.passwordHash) return null;
       const cancelled = await cancelPendingLinks(tx, userId);
       const { sessionVersion } = await tx.user.update({
         where: { id: userId },
@@ -500,6 +505,8 @@ export async function changePassword(
       }
       return { sessionVersion, cancelled };
     });
+    if (!changed) return fail("INVALID", WRONG_CURRENT_PASSWORD);
+    const { sessionVersion, cancelled } = changed;
     const message = "Password changed. Other devices were signed out.";
     return ok(cancelled.addressChange ? `${message} ${ADDRESS_CHANGE_CANCELLED}` : message, {
       sessionProof: issueSessionProof(userId, sessionVersion),

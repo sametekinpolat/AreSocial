@@ -31,6 +31,7 @@ import { useCardDoubleTap } from "@/components/post/double-tap-upvote";
 import { EventTicket, announceRsvp } from "@/components/post/event-ticket";
 import { deletePostAction, getPostBodyAction, savePostAction, updatePostAction, votePostAction } from "@/actions/posts";
 import { rsvpEventAction } from "@/actions/events";
+import { callAction } from "@/lib/call-action";
 import { cn, slugify } from "@/lib/utils";
 import { formatCount } from "@/lib/format";
 import { UserLink } from "@/components/user/user-link";
@@ -145,7 +146,7 @@ export function PostCard({
     }
     setIsLoadingEdit(true);
     startTransition(async () => {
-      const result = await getPostBodyAction(post.id);
+      const result = await callAction(() => getPostBodyAction(post.id));
       setIsLoadingEdit(false);
       if ("error" in result) {
         setActionError(result.error ?? "Couldn't load the post.");
@@ -205,17 +206,14 @@ export function PostCard({
     }
     if (!eventState) return;
     const prev = eventState;
-    setEventState({
-      ...eventState,
-      isParticipating: !eventState.isParticipating,
-      participantCount: eventState.isParticipating
-        ? eventState.participantCount - 1
-        : eventState.participantCount + 1,
-    });
+    const going = !prev.isParticipating;
+    setEventState({ ...prev, isParticipating: going, participantCount: prev.participantCount + (going ? 1 : -1) });
     startRsvpTransition(async () => {
-      const result = await rsvpEventAction(eventState.id, post.communityName);
-      if (result.error) setEventState(prev);
-      announceRsvp(result, prev.isParticipating);
+      const result = await callAction(() => rsvpEventAction(prev.id, post.communityName, going));
+      setEventState(
+        "error" in result ? prev : { ...prev, isParticipating: result.going, participantCount: result.participantCount }
+      );
+      announceRsvp(result);
     });
   }
 
@@ -244,7 +242,7 @@ export function PostCard({
     setActionError(null);
 
     startTransition(async () => {
-      const result = await updatePostAction(formData);
+      const result = await callAction(() => updatePostAction(formData));
       setIsSaving(false);
       if (result.error) {
         setActionError(result.error);
@@ -264,7 +262,7 @@ export function PostCard({
     setActionError(null);
 
     startTransition(async () => {
-      const result = await deletePostAction(formData);
+      const result = await callAction(() => deletePostAction(formData));
       setIsDeleting(false);
       if (result.error) {
         // Close the sheet so the card's error shows.

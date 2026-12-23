@@ -185,7 +185,15 @@ export function ModerationPanel({
       </nav>
 
       <div role="tabpanel">
-        {activeTab === "reports" && <ReportsTab communityId={community.id} communityName={community.name} reports={reports} />}
+        {activeTab === "reports" && (
+          <ReportsTab
+            communityId={community.id}
+            communityName={community.name}
+            reports={reports}
+            canManagePosts={ctx.canManagePosts}
+            canRestrictUsers={ctx.canRestrictUsers}
+          />
+        )}
         {activeTab === "posts" && (
           <PostsTab
             communityId={community.id}

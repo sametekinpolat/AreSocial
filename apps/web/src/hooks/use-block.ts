@@ -2,6 +2,7 @@
 
 import { useTransition } from "react";
 import { useRouter } from "next/navigation";
+import { callAction } from "@/lib/call-action";
 import { toast } from "@/components/ui/toast";
 import { blockUserAction, unblockUserAction } from "@/actions/blocks";
 
@@ -12,7 +13,7 @@ export function useBlock(userId: string, handle: string) {
 
   function run(action: (id: string) => Promise<{ error?: string; success?: string }>, done: string) {
     startTransition(async () => {
-      const result = await action(userId);
+      const result = await callAction(() => action(userId));
       if (result.error) {
         toast.error(result.error);
         return;

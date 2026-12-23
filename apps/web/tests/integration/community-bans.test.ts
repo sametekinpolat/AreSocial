@@ -5,7 +5,7 @@ import { getDeletionPlan, requestAccountDeletion } from "@/lib/services/account-
 import { deleteComment, setCommentVote } from "@/lib/services/comments";
 import { getCommunityOverview, getCommunitySummary, joinCommunity, respondToInvite, sendInvite, setMembership } from "@/lib/services/communities";
 import { lockMembership } from "@/lib/services/community-access";
-import { createEvent, setRsvp, toggleRsvp } from "@/lib/services/events";
+import { createEvent, setRsvp } from "@/lib/services/events";
 import { assignModerator, resolveReportWithAction, restrictUser, revokeRestriction, transferOwnership } from "@/lib/services/moderation";
 import { deletePost, setPostVote } from "@/lib/services/posts";
 import { reportComment } from "@/lib/services/reports";
@@ -187,7 +187,6 @@ describe("while banned", () => {
 
     expect(await joinCommunity(id, w.community.id)).toMatchObject(BANNED);
     expect(await setMembership(id, w.community.id, true)).toMatchObject(BANNED);
-    expect(await toggleRsvp(id, w.upcoming)).toMatchObject(BANNED);
     expect(await setRsvp(id, w.upcoming, true)).toMatchObject(BANNED);
     expect(await sendInvite(id, invite)).toMatchObject(BANNED);
     for (const value of [1, -1] as const) {
@@ -239,11 +238,9 @@ describe("while banned", () => {
 
     expect(expectOk(await setPostVote(w.member.id, post.id, 0))).toMatchObject({ upvotes: 1, myVote: null });
     expect(expectOk(await setCommentVote(w.member.id, comment.id, 0))).toMatchObject({ upvotes: 1, myVote: null });
-    // An RSVP from before #401, both ways of cancelling.
-    for (const cancel of [() => toggleRsvp(w.member.id, w.upcoming), () => setRsvp(w.member.id, w.upcoming, false)]) {
-      await prisma.eventParticipant.create({ data: { eventId: w.upcoming, userId: w.member.id } });
-      expect(expectOk<{ going: boolean }>(await cancel()).going).toBe(false);
-    }
+    // An RSVP from before #401.
+    await prisma.eventParticipant.create({ data: { eventId: w.upcoming, userId: w.member.id } });
+    expect(expectOk(await setRsvp(w.member.id, w.upcoming, false)).going).toBe(false);
     expectOk(await deleteComment(w.member.id, ownComment.id));
     expectOk(await deletePost(w.member.id, ownPost.id));
   });

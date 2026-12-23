@@ -57,6 +57,11 @@ function proofVersion(userId: string, proof: unknown, now: number): number | nul
 type JwtEvent = {
   /** Set only on sign-in. */
   signedIn: boolean;
+  /**
+   * On sign-in: the account's version when the sign-in was checked (#396).
+   * If it has been raised since, the sign-in is refused.
+   */
+  sessionVersion?: number;
   trigger?: "signIn" | "signUp" | "update";
   /** The payload of `update()`; untrusted. Only its signed `sessionProof` is read. */
   session?: unknown;
@@ -94,6 +99,8 @@ export async function checkSessionToken(token: JWT, event: JwtEvent): Promise<JW
       select: { image: true, sessionVersion: true, deletionScheduledAt: true },
     });
     if (!row) return null;
+    const checkedVersion = event.sessionVersion ?? row.sessionVersion;
+    if (checkedVersion !== row.sessionVersion) return null;
     // authorize() returns no image; read here, it covers every way to sign in.
     token.picture = row.image;
     token.sessionVersion = row.sessionVersion;
@@ -104,7 +111,9 @@ export async function checkSessionToken(token: JWT, event: JwtEvent): Promise<JW
       token.sid = event.previousSid as string;
       return token;
     }
-    token.sid = await startWebSession(token.id, client);
+    const sid = await startWebSession(token.id, client, checkedVersion);
+    if (!sid) return null;
+    token.sid = sid;
     if (event.notify !== false) await sendSignInAlert("web", token.sid, new Date(now), event.twoFactorNote);
     return token;
   }

@@ -4,6 +4,7 @@ import { useRef, useState, useTransition } from "react";
 import { ArrowBigDown, ArrowBigUp } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { formatCount } from "@/lib/format";
+import { callAction } from "@/lib/call-action";
 import { toast } from "@/components/ui/toast";
 
 import { applyVote, targetVote, type VoteResult, type VoteValue } from "@/lib/votes";
@@ -49,7 +50,7 @@ export function useOptimisticVote({
     setState(applyVote(prev, target));
     const id = ++latest.current;
     startTransition(async () => {
-      const result = await send(target).catch(() => ({ error: "Couldn't save your vote. Please try again." }));
+      const result = await callAction(() => send(target));
       if (id !== latest.current) return; // a newer click owns the state now
       if ("error" in result && result.error) {
         setState(prev);

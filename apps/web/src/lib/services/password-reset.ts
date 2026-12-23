@@ -12,9 +12,10 @@ import {
   parseResetIdentifier,
   resetIdentifier,
 } from "@/lib/services/account-tokens";
+import { clearFailedLogins } from "@/lib/services/login";
 import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
 import { RAISE_SESSION_VERSION } from "@/lib/services/session-version";
-import { endSessionsArgs } from "@/lib/services/sessions";
+import { clearNotMeLinks, endSessionsArgs } from "@/lib/services/sessions";
 import { AUTH_LIMITS, ForgotPasswordSchema, ResetPasswordSchema } from "@aresocial/shared/validations/auth";
 
 /**
@@ -151,6 +152,8 @@ export async function resetPassword(
       if (count !== 1) return null;
       // Nothing emailed before the reset may change the account after it (#395).
       const cancelled = await cancelPendingLinks(tx, user.id);
+      // An older "This wasn't me" link would turn the new password off (#396).
+      await clearNotMeLinks(tx, user.id);
       await tx.user.update({
         where: { id: user.id },
         data: {
@@ -168,6 +171,8 @@ export async function resetPassword(
       return cancelled;
     });
     if (!cancelled) return fail("NOT_FOUND", BAD_LINK);
+    // Failures with the old password must not block the new one (#396).
+    await clearFailedLogins(user.id);
     const notice = cancelled.addressChange ? ` ${ADDRESS_CHANGE_CANCELLED}` : "";
     return ok(`Your password is changed.${notice} Log in with your new password.`);
   });

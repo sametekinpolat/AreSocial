@@ -1,6 +1,7 @@
 import { as, expect, test, toast, visible } from "./fixtures";
 import { COMMUNITY, USERS, WELCOME_POST } from "./data";
 import { idOf, query } from "./db";
+import { resolveBlockedReason } from "@aresocial/shared/reports/permissions";
 
 const panelUrl = `/communities/${COMMUNITY.name}/moderation`;
 
@@ -135,5 +136,68 @@ test.describe("reports about the owner (#142)", () => {
     await expect(row.getByText(USERS.member.username)).toHaveCount(0);
     await expect(row.getByRole("button", { name: "Resolve" })).toHaveCount(0);
     await expect(row.getByRole("button", { name: "Dismiss" })).toHaveCount(0);
+  });
+});
+
+test.describe("resolving reports with fewer permissions (#407)", () => {
+  test.use(as("member"));
+
+  const setModerator = async (canManagePosts: boolean, canRestrictUsers: boolean) =>
+    query(
+      `INSERT INTO "CommunityModerator" ("userId", "communityId", "canManagePosts", "canRestrictUsers", "canManageSettings")
+       VALUES ($1, $2, $3, $4, false)
+       ON CONFLICT ("userId", "communityId") DO UPDATE SET "canManagePosts" = $3, "canRestrictUsers" = $4`,
+      [...(await Promise.all([idOf("User", "username", USERS.member.username), idOf("Community", "name", COMMUNITY.name)])), canManagePosts, canRestrictUsers]
+    );
+  test.afterEach(async () => {
+    await query(`DELETE FROM "CommunityModerator" WHERE "userId" = $1`, [await idOf("User", "username", USERS.member.username)]);
+  });
+
+  /** A comment by the outsider on a new post, reported by the owner; returns its text. */
+  async function reportedComment() {
+    const text = `Reported comment ${Date.now()}`;
+    const [outsiderId, ownerId, communityId] = await Promise.all([
+      idOf("User", "username", USERS.outsider.username),
+      idOf("User", "username", USERS.owner.username),
+      idOf("Community", "name", COMMUNITY.name),
+    ]);
+    await query(
+      `WITH p AS (
+         INSERT INTO "Post" (id, title, status, "communityId", "userId", "updatedAt")
+         VALUES (gen_random_uuid(), $1, 'PUBLISHED', $2, $3, now()) RETURNING id
+       ), c AS (
+         INSERT INTO "Comment" (id, body, "postId", "userId", "updatedAt")
+         SELECT gen_random_uuid(), $1, p.id, $4, now() FROM p RETURNING id
+       )
+       INSERT INTO "Report" (id, "reporterId", "communityId", "reportedUserId", "commentId", category, status)
+       SELECT gen_random_uuid(), $3, $2, $4, c.id, 'SPAM', 'PENDING' FROM c`,
+      [text, communityId, ownerId, outsiderId]
+    );
+    return text;
+  }
+
+  test("without 'manage posts', Resolve is off with the reason and Dismiss works", async ({ page }) => {
+    await setModerator(false, true);
+    const text = await reportedComment();
+    await page.goto(panelUrl);
+    const row = page.getByRole("tabpanel").getByRole("listitem").filter({ hasText: text });
+
+    await expect(row.getByRole("button", { name: "Resolve" })).toBeDisabled();
+    await expect(row.getByText(resolveBlockedReason("comment", false)!)).toBeVisible();
+    await row.getByRole("button", { name: "Dismiss" }).click();
+    await expect(toast(page, "Report dismissed.")).toBeVisible();
+  });
+
+  test("without 'restrict users', resolving offers only No action", async ({ page }) => {
+    await setModerator(true, false);
+    const text = await reportedComment();
+    await page.goto(panelUrl);
+    const row = page.getByRole("tabpanel").getByRole("listitem").filter({ hasText: text });
+
+    await row.getByRole("button", { name: "Resolve" }).click();
+    await expect(row.getByRole("radio")).toHaveCount(1);
+    await expect(row.getByRole("radio", { name: /No action/ })).toBeVisible();
+    await row.getByRole("button", { name: "Confirm" }).click();
+    await expect(toast(page, "Report resolved.")).toBeVisible();
   });
 });

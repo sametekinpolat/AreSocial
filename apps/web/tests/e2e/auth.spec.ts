@@ -269,7 +269,8 @@ test.describe("authentication", () => {
     await expect(page.getByRole("main").getByText(`Hey ${username}`)).toBeVisible();
 
     await otherPage.getByRole("button", { name: "Sign out everywhere" }).click();
-    await expect(otherPage.getByText("Every session on your account is signed out, on the web and in the app.")).toBeVisible();
+    await expect(otherPage.getByText("Your old password no longer works.")).toBeVisible();
+    await expect(otherPage.getByRole("link", { name: "Send a new link" })).toBeVisible();
 
     await page.goto("/settings/account");
     await expect(page).toHaveURL(/\/login/);

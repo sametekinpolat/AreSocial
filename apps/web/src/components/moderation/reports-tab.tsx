@@ -15,6 +15,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 import type { ReportCategoryKey } from "@aresocial/shared/reports/categories";
+import { resolveBlockedReason } from "@aresocial/shared/reports/permissions";
 import { ReportSummary } from "./report-summary";
 import { Item, ItemList } from "@/components/ui/item-list";
 import { SegmentedControl } from "@/components/ui/segmented-control";
@@ -47,6 +48,10 @@ type ReportsTabProps = {
   communityId: string;
   communityName: string;
   reports: ModerationReport[];
+  /** Resolving a post or comment report removes it (#407). */
+  canManagePosts: boolean;
+  /** Mutes and bans need "restrict users". */
+  canRestrictUsers: boolean;
 };
 
 const USER_ACTIONS: { value: ReportUserAction; label: string; hint: string; danger?: boolean }[] = [
@@ -59,13 +64,14 @@ const USER_ACTIONS: { value: ReportUserAction; label: string; hint: string; dang
 
 const STATUS_LABEL: Record<Status, string> = { PENDING: "Pending", RESOLVED: "Resolved", DISMISSED: "Dismissed" };
 
-export function ReportsTab({ communityId, communityName, reports: initial }: ReportsTabProps) {
+export function ReportsTab({ communityId, communityName, reports: initial, canManagePosts, canRestrictUsers }: ReportsTabProps) {
   const [reports, setReports] = useState(initial);
   const [statusFilter, setStatusFilter] = useState<Status>("PENDING");
   const [message, setMessage] = useState<ActionMessage>(null);
   const [resolving, setResolving] = useState<{ reportId: string; action: ReportUserAction; reason: string } | null>(null);
   const [isPending, startTransition] = useTransition();
 
+  const userActions = canRestrictUsers ? USER_ACTIONS : USER_ACTIONS.filter((o) => o.value === "none");
   const displayed = reports.filter((r) => r.status === statusFilter);
   const countOf = (s: Status) => reports.filter((r) => r.status === s).length;
 
@@ -128,6 +134,11 @@ export function ReportsTab({ communityId, communityName, reports: initial }: Rep
           {displayed.map((report) => {
             const isResolving = resolving?.reportId === report.id;
             const reportedName = displayName(report.reportedUser, "Unknown user");
+            const blocked =
+              report.status === "PENDING" && !report.aboutYou
+                ? resolveBlockedReason(report.comment ? "comment" : report.post ? "post" : null, canManagePosts)
+                : null;
+            const blockedId = `resolve-blocked-${report.id}`;
 
             return (
               <Item
@@ -141,7 +152,8 @@ export function ReportsTab({ communityId, communityName, reports: initial }: Rep
                     <>
                       <Button
                         size="sm"
-                        disabled={isPending}
+                        disabled={isPending || blocked !== null}
+                        aria-describedby={blocked ? blockedId : undefined}
                         onClick={() => {
                           setMessage(null);
                           setResolving({ reportId: report.id, action: "none", reason: "" });
@@ -169,7 +181,11 @@ export function ReportsTab({ communityId, communityName, reports: initial }: Rep
                   ) : null
                 }
                 footer={
-                  isResolving && resolving ? (
+                  blocked ? (
+                    <p id={blockedId} className="text-xs text-fg-muted">
+                      {blocked}
+                    </p>
+                  ) : isResolving && resolving ? (
                     <div className="space-y-3 rounded-[1.1rem] border border-tint-line bg-tint-softer p-3 sm:p-4">
                       <p className="text-sm font-semibold">
                         Action against <span className="text-tint-text">{reportedName}</span>
@@ -180,7 +196,7 @@ export function ReportsTab({ communityId, communityName, reports: initial }: Rep
                         </p>
                       )}
                       <div role="radiogroup" aria-label="Action" className="grid grid-cols-2 gap-2 sm:grid-cols-5">
-                        {USER_ACTIONS.map((opt) => {
+                        {userActions.map((opt) => {
                           const checked = resolving.action === opt.value;
                           return (
                             <button

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
-import { createEvent, getUpcomingEvents, notifyEventMembers, toggleRsvp } from "@/lib/services/events";
+import { createEvent, getUpcomingEvents, notifyEventMembers, setRsvp } from "@/lib/services/events";
 import { setPostPinned } from "@/lib/services/moderation";
 import { getCommunityPosts, getHomeFeed } from "@/lib/services/posts";
 import { enqueueEventNotifications } from "@/lib/media/queue";
@@ -106,17 +106,21 @@ describe("createEvent", () => {
 });
 
 describe("RSVPs", () => {
-  it("toggles attendance and shows it to the viewer", async () => {
+  it("sets attendance, shows it to the viewer, and the same value twice changes nothing (#370)", async () => {
     const { owner, member, community, input } = await setup();
     const { eventId } = expectOk(await createEvent(owner.id, input()));
 
-    expect(expectOk(await toggleRsvp(member.id, eventId)).going).toBe(true);
+    for (let i = 0; i < 2; i++) {
+      expect(expectOk(await setRsvp(member.id, eventId, true))).toMatchObject({ going: true, participantCount: 1 });
+    }
     expect(await getUpcomingEvents(community.id, member.id)).toEqual([
       expect.objectContaining({ id: eventId, participantCount: 1, isParticipating: true }),
     ]);
     expect((await getUpcomingEvents(community.id, owner.id))[0].isParticipating).toBe(false);
 
-    expect(expectOk(await toggleRsvp(member.id, eventId)).going).toBe(false);
+    for (let i = 0; i < 2; i++) {
+      expect(expectOk(await setRsvp(member.id, eventId, false))).toMatchObject({ going: false, participantCount: 0 });
+    }
     expect((await getUpcomingEvents(community.id, member.id))[0].participantCount).toBe(0);
   });
 
@@ -160,8 +164,8 @@ describe("RSVPs", () => {
       },
     });
 
-    expectFail(await toggleRsvp(member.id, ended.id), "CONFLICT");
-    expectFail(await toggleRsvp(member.id, "00000000-0000-0000-0000-000000000000"), "NOT_FOUND");
+    expectFail(await setRsvp(member.id, ended.id, true), "CONFLICT");
+    expectFail(await setRsvp(member.id, "00000000-0000-0000-0000-000000000000", true), "NOT_FOUND");
     expect(await getUpcomingEvents(community.id, member.id)).toEqual([]);
   });
 });
