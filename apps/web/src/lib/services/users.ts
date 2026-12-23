@@ -16,6 +16,7 @@ import { onboardingOf } from "@/lib/services/mobile-auth";
 import { usernameSchema } from "@aresocial/shared/validations/auth";
 import { profileHiddenMessage, type ProfileSection } from "@aresocial/shared/validations/profile-privacy";
 import { getProfileVisibility, type ProfileVisibility } from "@/lib/services/profile-privacy";
+import { realCommunity } from "@/lib/queries/community-visibility";
 
 const PROFILE_PAGE_SIZE = 20;
 
@@ -115,7 +116,7 @@ export async function getProfileOverview(
     hidden.communities
       ? null
       : prisma.communityMember.findMany({
-          where: { userId: user.id, community: { isUserProfile: false } },
+          where: { userId: user.id, community: realCommunity },
           orderBy: { joinedAt: "desc" },
           select: {
             community: {
@@ -124,7 +125,7 @@ export async function getProfileOverview(
           },
         }),
     prisma.communityModerator.findMany({
-      where: { userId: user.id, community: { isUserProfile: false } },
+      where: { userId: user.id, community: realCommunity },
       select: { community: { select: { name: true, ownerId: true } } },
     }),
     getProfileBadges(user.id),

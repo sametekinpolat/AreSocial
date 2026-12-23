@@ -710,7 +710,7 @@ export function createApiClient(options: ApiClientOptions) {
           request<MessageResponse>(`/communities/${encodeURIComponent(name)}/status`, { method: "PUT", body: { closed, reason }, auth: "required" }),
         transfer: (name: string, username: string) =>
           post<MessageResponse>(`/communities/${encodeURIComponent(name)}/transfer`, { username }, "required"),
-        /** Deletes the community; `confirmName` must be its name. Owner only. */
+        /** Deletes the community: hides it from everyone, erasing nothing (#399). `confirmName` must be its name. Owner only. */
         delete: (name: string, confirmName: string) =>
           request<MessageResponse>(`/communities/${encodeURIComponent(name)}`, { method: "DELETE", body: { confirmName }, auth: "required" }),
       },

@@ -12,7 +12,7 @@ import { removeLinkPreviewImage } from "@/lib/services/moderation";
 export const DELETE = withApi(
   { auth: "required", params: ModerationItemParamsSchema },
   async ({ viewerId, params }): Promise<ApiResult<MessageResponse>> => {
-    const community = await findModeratedCommunity(params.name);
+    const community = await findModeratedCommunity(params.name, viewerId);
     if ("ok" in community) return community;
     return asMessage(await removeLinkPreviewImage(viewerId, params.id));
   }

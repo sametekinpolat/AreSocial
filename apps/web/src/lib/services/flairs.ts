@@ -10,6 +10,7 @@ import {
 } from "@aresocial/shared/validations/flair";
 import { fail, guard, invalid, isUniqueViolation, ok, type ServiceFail, type ServiceResult } from "@/lib/services/result";
 import { isFail, requirePermission, writeModLog, type InCommunity } from "@/lib/moderation/guard";
+import { liveCommunityWhere } from "@/lib/queries/community-visibility";
 
 /**
  * Post flairs (#320). Moderators who can manage settings create, rename,
@@ -28,7 +29,7 @@ const order = [{ displayOrder: "asc" }, { createdAt: "asc" }] as const;
 
 /** The flairs authors can pick, in display order. */
 export async function getActiveFlairs(communityId: string): Promise<FlairOption[]> {
-  return prisma.postFlair.findMany({ where: { communityId, active: true }, select: optionSelect, orderBy: [...order] });
+  return prisma.postFlair.findMany({ where: { communityId, active: true, community: liveCommunityWhere }, select: optionSelect, orderBy: [...order] });
 }
 
 /** Every flair, retired ones too, with how many posts carry each: the settings list. */

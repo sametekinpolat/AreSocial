@@ -21,6 +21,7 @@ import {
   TriangleAlert,
   Users,
 } from "lucide-react-native";
+import { COMMUNITY_DELETION } from "@aresocial/shared/communities";
 import type { CommunityRule, CommunitySettingsResponse, ModeratorPermissionSet, TeamModerator } from "@aresocial/shared/api";
 import { isHexColor } from "@aresocial/shared/design";
 import { FLAIR_LIMITS, type ManagedFlair } from "@aresocial/shared/validations/flair";
@@ -506,7 +507,7 @@ function DangerZone({ data }: { data: CommunitySettingsResponse }) {
 
   return (
     <SectionCard title="Danger zone" icon={TriangleAlert}>
-      <Text variant="small">{"These can't be undone."}</Text>
+      <Text variant="small">Only the owner can do these.</Text>
       <View className="gap-2">
         <Text variant="label">Transfer ownership</Text>
         <Text variant="small">Hand c/{name} to another member.</Text>
@@ -518,7 +519,11 @@ function DangerZone({ data }: { data: CommunitySettingsResponse }) {
       <View className="gap-2 border-t border-line pt-4">
         <Text className="font-body-semibold text-sm text-danger">Delete community</Text>
         <Text variant="small">
-          Deletes c/{name} with all its posts, comments and events. Type <Text className="font-body-bold text-sm text-fg">{name}</Text> to confirm.
+          {COMMUNITY_DELETION.effect} {COMMUNITY_DELETION.undo}
+        </Text>
+        <Text variant="small">{COMMUNITY_DELETION.alternative}</Text>
+        <Text variant="small">
+          Type <Text className="font-body-bold text-sm text-fg">{name}</Text> to confirm.
         </Text>
         <Input value={typed} onChangeText={setTyped} placeholder={name} accessibilityLabel={`Type ${name} to confirm`} autoCapitalize="none" autoCorrect={false} />
         <Button

@@ -526,9 +526,10 @@ describe("governance (owner-only actions)", () => {
     expectFail(await deleteCommunity(w.globalMod.id, w.community.id), "FORBIDDEN");
     expectOk(await deleteCommunity(w.owner.id, w.community.id));
 
-    expect(await prisma.community.count({ where: { id: w.community.id } })).toBe(0);
-    expect(await prisma.post.count()).toBe(0);
-    expect(await prisma.modLog.count()).toBe(0);
-    expect(await prisma.report.count()).toBe(0);
+    // Hidden, not erased (#399): see deleted-communities.test.ts.
+    expect((await prisma.community.findUniqueOrThrow({ where: { id: w.community.id } })).deletedAt).not.toBeNull();
+    expect(await prisma.post.count()).toBe(1);
+    expect(await prisma.report.count()).toBe(1);
+    expect((await modLogActions()).at(-1)).toBe("DELETE_COMMUNITY");
   });
 });

@@ -18,8 +18,13 @@ export type ReportSummaryData = {
   /** Null when the viewer is the reported user: who reported them stays hidden (#142). */
   reporter: Person | null;
   reportedUser: Person | null;
-  post: (PostRef & { isDeleted?: boolean }) | null;
+  post: (PostRef & { isDeleted?: boolean; body?: string | null; linkUrl?: string | null }) | null;
   comment: { id: string; body: string; isDeleted?: boolean; post: PostRef } | null;
+  /**
+   * Set when the community was deleted (#399): the post's page is gone, so its
+   * text shows here and the links open the community's mod tools instead.
+   */
+  deletedCommunityName?: string | null;
   /** A direct message (#59). Its text isn't here: global moderators open it on purpose, and that's logged. */
   message?: { id: string; createdAt: Date; deletedAt: Date | null; removedAt: Date | null } | null;
 };
@@ -43,6 +48,8 @@ export function ReportSummary({
   const kind = reportKind(report);
   const reportedName = displayName(report.reportedUser, "Unknown user");
   const detail = report.category ? describeDetail(report.category, report.categoryDetail) : null;
+  const contentHref = (post: PostRef) =>
+    report.deletedCommunityName ? `/communities/${report.deletedCommunityName}/moderation` : postPath(post.communityName, post.id, post.title);
   const removed = report.post?.isDeleted || report.comment?.isDeleted || !!report.message?.removedAt;
 
   return (
@@ -81,19 +88,23 @@ export function ReportSummary({
             {report.comment.body}
           </p>
           <Link
-            href={postPath(report.comment.post.communityName, report.comment.post.id, report.comment.post.title)}
+            href={contentHref(report.comment.post)}
             className="mt-1 inline-block text-xs font-semibold text-tint-text hover:underline"
           >
             On “{report.comment.post.title}”
           </Link>
         </>
       ) : report.post ? (
-        <Link
-          href={postPath(report.post.communityName, report.post.id, report.post.title)}
-          className="mt-2 block font-semibold leading-snug hover:underline"
-        >
-          {report.post.title}
-        </Link>
+        <>
+          <Link href={contentHref(report.post)} className="mt-2 block font-semibold leading-snug hover:underline">
+            {report.post.title}
+          </Link>
+          {(report.post.body || report.post.linkUrl) && (
+            <p className="mt-2 max-h-80 overflow-y-auto whitespace-pre-wrap break-words rounded-control bg-surface-2 px-3 py-2 text-sm">
+              {[report.post.body, report.post.linkUrl].filter(Boolean).join("\n\n")}
+            </p>
+          )}
+        </>
       ) : report.reportedUser?.username ? (
         <Link href={`/u/${report.reportedUser.username}`} className="mt-2 block font-semibold hover:underline">
           {reportedName}

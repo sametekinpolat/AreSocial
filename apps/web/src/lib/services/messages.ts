@@ -28,6 +28,7 @@ import { recordEvidenceAccess } from "@/lib/services/evidence";
 import { activeHolds } from "@/lib/services/legal-records";
 import { isGlobalModerator } from "@/lib/services/moderation";
 import { fail, guard, invalid, isUniqueViolation, ok, type ServiceResult } from "@/lib/services/result";
+import { realCommunity } from "@/lib/queries/community-visibility";
 
 /**
  * Direct messages (#59): one-to-one conversations.
@@ -140,7 +141,7 @@ const refuse = (code: Eligibility["code"], reason: string, conversationId: strin
 /** Shares a community with them; profile communities don't count. */
 async function sharesCommunity(a: string, b: string) {
   const n = await prisma.community.count({
-    where: { isUserProfile: false, AND: [{ members: { some: { userId: a } } }, { members: { some: { userId: b } } }] },
+    where: { ...realCommunity, AND: [{ members: { some: { userId: a } } }, { members: { some: { userId: b } } }] },
   });
   return n > 0;
 }
@@ -156,7 +157,7 @@ async function isStaffOrModeratorFor(senderId: string, recipientId: string) {
     prisma.globalModerator.count({ where: { userId: senderId } }),
     prisma.community.count({
       where: {
-        isUserProfile: false,
+        ...realCommunity,
         members: { some: { userId: recipientId } },
         OR: [{ ownerId: senderId }, { moderators: { some: { userId: senderId } } }],
       },

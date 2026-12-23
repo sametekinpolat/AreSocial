@@ -16,7 +16,7 @@ export function ModPreview() {
   return (
     <div className="space-y-10">
       <ModerationPanel
-        community={{ id: "c1", name: "runners", status: "ACTIVE", ownerId: "u1" }}
+        community={{ id: "c1", name: "runners", status: "ACTIVE", ownerId: "u1", isDeleted: false}}
         ctx={{
           communityName: "runners",
           isGlobalModerator: false,

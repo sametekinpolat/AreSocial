@@ -19,13 +19,13 @@ export const GET = withApi(
 );
 
 /**
- * Deletes the community with all its posts, comments and events (#271). The
- * owner only, with the name typed again as `confirmName`, like the web.
+ * Deletes the community: hides it with all its posts, comments and events
+ * (#271, #399). The owner only, with the name typed again as `confirmName`, like the web.
  */
 export const DELETE = withApi(
   { auth: "required", params: CommunityParamsSchema, body: DeleteCommunityBodySchema },
   async ({ viewerId, params, body }): Promise<ApiResult<MessageResponse>> => {
-    const community = await findModeratedCommunity(params.name);
+    const community = await findModeratedCommunity(params.name, viewerId);
     if ("ok" in community) return community;
     if (body.confirmName.trim() !== community.name) return apiFail("INVALID", `Type ${community.name} to confirm.`);
     return asMessage(await deleteCommunity(viewerId, community.id));

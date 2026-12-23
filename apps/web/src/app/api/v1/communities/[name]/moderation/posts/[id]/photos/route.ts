@@ -13,7 +13,7 @@ import { prisma } from "@/lib/prisma";
 export const GET = withApi(
   { auth: "required", params: ModerationItemParamsSchema },
   async ({ viewerId, params }): Promise<ApiResult<HiddenPhotosResponse>> => {
-    const community = await findModeratedCommunity(params.name);
+    const community = await findModeratedCommunity(params.name, viewerId);
     if ("ok" in community) return community;
     const post = await prisma.post.findUnique({ where: { id: params.id }, select: { communityId: true } });
     if (post?.communityId !== community.id) return apiFail("NOT_FOUND", "Post not found.");

@@ -9,7 +9,7 @@ import { deleteRule, updateRule } from "@/lib/services/moderation";
 export const PATCH = withApi(
   { auth: "required", params: CommunityRuleParamsSchema, body: RuleBodySchema },
   async ({ viewerId, params, body }): Promise<ApiResult<MessageResponse>> => {
-    const community = await findModeratedCommunity(params.name);
+    const community = await findModeratedCommunity(params.name, viewerId);
     if ("ok" in community) return community;
     return asMessage(await updateRule(viewerId, params.id, community.id, body));
   }
@@ -19,7 +19,7 @@ export const PATCH = withApi(
 export const DELETE = withApi(
   { auth: "required", params: CommunityRuleParamsSchema },
   async ({ viewerId, params }): Promise<ApiResult<MessageResponse>> => {
-    const community = await findModeratedCommunity(params.name);
+    const community = await findModeratedCommunity(params.name, viewerId);
     if ("ok" in community) return community;
     return asMessage(await deleteRule(viewerId, params.id, community.id));
   }

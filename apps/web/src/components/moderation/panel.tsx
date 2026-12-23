@@ -82,7 +82,7 @@ type Moderator = {
 };
 
 type PanelProps = {
-  community: { id: string; name: string; status: string; ownerId: string };
+  community: { id: string; name: string; status: string; ownerId: string; isDeleted: boolean };
   ctx: ModerationContext;
   reports: ModerationReport[];
   posts: Post[];
@@ -146,12 +146,18 @@ export function ModerationPanel({
     // TODO: pass the moderator-chosen colour once Community has a colour field.
     <CommunityTheme name={community.name} color={null} className="mx-auto w-full max-w-4xl px-4 py-5 sm:py-8">
       <PageHeader
-        back={{ href: `/communities/${community.name}`, label: `Back to c/${community.name}` }}
+        back={
+          // A deleted community's page is gone (#399); only global moderators get here.
+          community.isDeleted
+            ? { href: "/moderation", label: "Back to moderation" }
+            : { href: `/communities/${community.name}`, label: `Back to c/${community.name}` }
+        }
         leading={<CommunityAvatar name={community.name} size="lg" />}
         eyebrow={`c/${community.name}`}
         title="Mod tools"
         badges={
           <>
+            {community.isDeleted && <Chip tone="danger">Deleted</Chip>}
             {community.status === "CLOSED" && <Chip tone="danger">Closed</Chip>}
             {ctx.isGlobalModerator && <Chip tone="solid">Platform mod</Chip>}
             {ctx.isCommunityOwner && <Chip tone="warning">Owner</Chip>}

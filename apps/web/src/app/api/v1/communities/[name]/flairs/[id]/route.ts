@@ -10,7 +10,7 @@ import { deleteFlair, updateFlair } from "@/lib/services/flairs";
 export const PATCH = withApi(
   { auth: "required", params: CommunityFlairParamsSchema, body: UpdateFlairBodySchema },
   async ({ viewerId, params, body }): Promise<ApiResult<MessageResponse>> => {
-    const community = await findModeratedCommunity(params.name);
+    const community = await findModeratedCommunity(params.name, viewerId);
     if ("ok" in community) return community;
     return asMessage(await updateFlair(viewerId, community.id, params.id, body));
   }
@@ -20,7 +20,7 @@ export const PATCH = withApi(
 export const DELETE = withApi(
   { auth: "required", params: CommunityFlairParamsSchema },
   async ({ viewerId, params }): Promise<ApiResult<MessageResponse>> => {
-    const community = await findModeratedCommunity(params.name);
+    const community = await findModeratedCommunity(params.name, viewerId);
     if ("ok" in community) return community;
     return asMessage(await deleteFlair(viewerId, community.id, params.id));
   }

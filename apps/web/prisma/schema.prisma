@@ -222,10 +222,11 @@ model User {
   media    Media[]
 
   // Community and Ownership Relations
-  ownedCommunities Community[]          @relation("CommunityOwner")
-  linkedCommunity  Community?           @relation("UserLinkedCommunity")
-  memberships      CommunityMember[]
-  moderations      CommunityModerator[]
+  ownedCommunities   Community[]          @relation("CommunityOwner")
+  deletedCommunities Community[]          @relation("CommunityDeletedBy")
+  linkedCommunity    Community?           @relation("UserLinkedCommunity")
+  memberships        CommunityMember[]
+  moderations        CommunityModerator[]
 
   // Invites
   invitesSent     CommunityInvite[] @relation("Inviter")
@@ -424,8 +425,13 @@ model Community {
   /// database trigger; never written by the app.
   searchText    Unsupported("text")?
   createdAt     DateTime             @default(now())
+  /// Deleted by its owner (#399): hidden from everyone but global moderators,
+  /// with every row kept. See lib/queries/community-visibility.ts.
+  deletedAt     DateTime?
+  deletedById   String?              @db.Uuid
 
   owner      User  @relation("CommunityOwner", fields: [ownerId], references: [id])
+  deletedBy  User? @relation("CommunityDeletedBy", fields: [deletedById], references: [id], onDelete: SetNull)
   linkedUser User? @relation("UserLinkedCommunity", fields: [linkedUserId], references: [id], onDelete: Cascade)
 
   rules         CommunityRule[]
@@ -540,7 +546,7 @@ model ModLog {
   details         Json? // Maps to Postgres JSONB automatically
   createdAt       DateTime      @default(now())
 
-  community     Community? @relation(fields: [communityId], references: [id], onDelete: Cascade)
+  community     Community? @relation(fields: [communityId], references: [id], onDelete: Restrict)
   moderator     User       @relation("ModWhoActed", fields: [moderatorId], references: [id])
   targetUser    User?      @relation("TargetedUser", fields: [targetUserId], references: [id])
   targetPost    Post?      @relation(fields: [targetPostId], references: [id])
@@ -548,6 +554,8 @@ model ModLog {
 
   @@index([communityId])
   @@index([moderatorId])
+  @@index([targetPostId])
+  @@index([targetCommentId])
 }
 
 model UserBlock {
@@ -616,7 +624,7 @@ model Post {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  community   Community    @relation(fields: [communityId], references: [id], onDelete: Cascade)
+  community   Community    @relation(fields: [communityId], references: [id], onDelete: Restrict)
   user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
   flair       PostFlair?   @relation(fields: [flairId], references: [id])
   linkPreview LinkPreview? @relation(fields: [linkPreviewId], references: [id], onDelete: SetNull)
@@ -838,7 +846,7 @@ model Report {
   createdAt      DateTime        @default(now())
 
   reporter      User           @relation("Reporter", fields: [reporterId], references: [id])
-  community     Community?     @relation(fields: [communityId], references: [id], onDelete: Cascade)
+  community     Community?     @relation(fields: [communityId], references: [id], onDelete: Restrict)
   reportedUser  User?          @relation("ReportedUser", fields: [reportedUserId], references: [id])
   post          Post?          @relation(fields: [postId], references: [id])
   comment       Comment?       @relation(fields: [commentId], references: [id])
@@ -850,6 +858,8 @@ model Report {
   @@index([communityId])
   @@index([platformStatus])
   @@index([messageId])
+  @@index([postId])
+  @@index([commentId])
 }
 
 /// Site-wide reasons to report something (#113). Labels and follow-up
@@ -967,6 +977,7 @@ model Media {
 
   @@index([userId, status])
   @@index([postId, position])
+  @@index([commentId])
   @@index([status, uploadedAt])
   @@index([access, location])
   @@index([sha256])

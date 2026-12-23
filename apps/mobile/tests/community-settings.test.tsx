@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-
 import { Alert, type AlertButton } from "react-native";
 import type { QueryClient } from "@tanstack/react-query";
 import { router } from "expo-router";
+import { COMMUNITY_DELETION } from "@aresocial/shared/communities";
 import type { CommunitySettingsResponse } from "@aresocial/shared/api";
 import { ApiRequestError } from "@aresocial/shared/client";
 import { COMMUNITY_SWATCHES } from "@aresocial/shared/design";
@@ -234,6 +235,9 @@ describe("status and danger zone", () => {
   it("deletes only once the name is typed, then leaves for the directory", async () => {
     await wrap();
     expect(await screen.findByRole("button", { name: "Delete community" })).toBeDisabled();
+    // The same words as the web (#399).
+    expect(screen.getByText(`${COMMUNITY_DELETION.effect} ${COMMUNITY_DELETION.undo}`)).toBeOnTheScreen();
+    expect(screen.getByText(COMMUNITY_DELETION.alternative)).toBeOnTheScreen();
     await fireEvent.changeText(screen.getByLabelText("Type cs_students to confirm"), "cs_students");
     await fireEvent.press(button("Delete community"));
     await waitFor(() => expect(settings.delete).toHaveBeenCalledWith("cs_students", "cs_students"));

@@ -8,6 +8,7 @@ import { endSessionsArgs } from "@/lib/services/sessions";
 import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
 import { RAISE_SESSION_VERSION } from "@/lib/services/session-version";
 import { ACCOUNT_DELETION, DeletionRequestSchema } from "@aresocial/shared/validations/account-deletion";
+import { realCommunity } from "@/lib/queries/community-visibility";
 
 /**
  * Deleting your account (#144), first part: the request, the grace period
@@ -83,7 +84,7 @@ export async function getDeletionPlan(userId: string): Promise<ServiceResult<Del
   if (!user) return fail("NOT_FOUND", "Account not found.");
 
   const owned = await prisma.community.findMany({
-    where: { ownerId: userId, isUserProfile: false },
+    where: { ownerId: userId, ...realCommunity },
     orderBy: { name: "asc" },
     select: { id: true, name: true },
   });

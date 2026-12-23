@@ -16,7 +16,7 @@ import { prisma } from "@/lib/prisma";
 export const GET = withApi(
   { auth: "required", params: CommunityParamsSchema },
   async ({ viewerId, params }): Promise<ApiResult<CommunitySettingsResponse>> => {
-    const community = await findModeratedCommunity(params.name);
+    const community = await findModeratedCommunity(params.name, viewerId);
     if ("ok" in community) return community;
     const ctx = await getModerationContext(viewerId, community.id);
     if (!ctx.hasAnyAccess) return apiFail("FORBIDDEN", "You don't moderate this community.");

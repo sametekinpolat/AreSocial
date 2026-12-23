@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { CommunityStatus, type Prisma } from "@/generated/prisma/client";
 import { BANNED_MESSAGE } from "@aresocial/shared/restrictions";
+import { liveCommunityWhere } from "@/lib/queries/community-visibility";
 import { activeRestrictionWhere } from "@/lib/services/restrictions";
 import { fail, type ServiceFail } from "@/lib/services/result";
 
@@ -86,13 +87,13 @@ export async function endMembership(tx: Prisma.TransactionClient, userId: string
 
 /**
  * Whether the user may become a member (#212): the community exists, isn't
- * a hidden profile community, is open, and the user isn't banned from it.
+ * deleted (#399) or a hidden profile community, is open, and the user isn't banned from it.
  * Shared by joining on the web, the API's membership PUT and accepting an
  * invite, so none of them is a way around the others.
  */
 export async function joinProblem(userId: string, communityId: string, db: Db = prisma): Promise<ServiceFail | null> {
   const community = await db.community.findUnique({
-    where: { id: communityId },
+    where: { id: communityId, ...liveCommunityWhere },
     select: { isUserProfile: true, status: true },
   });
   if (!community || community.isUserProfile) return fail("NOT_FOUND", "This community doesn't exist.");
@@ -110,9 +111,10 @@ export async function joinProblem(userId: string, communityId: string, db: Db = 
 export async function writeProblem(userId: string, communityId: string, db: Db = prisma): Promise<ServiceFail | null> {
   const community = await db.community.findUnique({
     where: { id: communityId },
-    select: { status: true, restrictions: { where: { userId, ...activeRestrictionWhere() }, select: { type: true } } },
+    select: { status: true, deletedAt: true, restrictions: { where: { userId, ...activeRestrictionWhere() }, select: { type: true } } },
   });
   if (!community) return null;
+  if (community.deletedAt) return fail("NOT_FOUND", "This community doesn't exist.");
   if (isClosed(community.status)) return closedFail();
   if (community.restrictions.some((r) => r.type === "BAN")) return bannedFail();
   if (community.restrictions.length) return fail("FORBIDDEN", "You are muted in this community and can't post or comment.");
