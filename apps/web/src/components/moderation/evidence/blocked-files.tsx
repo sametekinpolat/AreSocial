@@ -12,6 +12,7 @@ import { Item, ItemList } from "@/components/ui/item-list";
 import { RelativeTime } from "@/components/ui/relative-time";
 import { toast } from "@/components/ui/toast";
 import { useConfirm } from "@/hooks/use-confirm";
+import { callAction } from "@/lib/call-action";
 import type { BlockedFile } from "@/lib/services/evidence";
 import { EVIDENCE_LIMITS } from "@aresocial/shared/validations/evidence";
 import { FileHash } from "./file-hash";
@@ -28,7 +29,7 @@ export function BlockedFiles({ files, onChanged }: { files: BlockedFile[]; onCha
   function run(call: () => Promise<{ error?: string; success?: string }>, after?: () => void) {
     setMessage(null);
     startTransition(async () => {
-      const result = await call();
+      const result = await callAction(call);
       if (result.error) {
         setMessage({ type: "error", text: result.error });
         return;

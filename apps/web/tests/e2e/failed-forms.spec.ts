@@ -1,37 +1,17 @@
 import { randomUUID } from "node:crypto";
 import type { Locator, Page } from "@playwright/test";
-import bcrypt from "bcryptjs";
 import { NETWORK_MESSAGE, UNEXPECTED_MESSAGE } from "@aresocial/shared/request-errors";
 import { codeHash } from "@/lib/two-factor/crypto";
 import { breakRequests, expectSamePage, mark, open, repair } from "./broken-requests";
 import { E2E_PASSWORD, USERS } from "./data";
 import { idOf, one, query, verificationTokenFor } from "./db";
 import { as, expect, logIn, test, toast, visible } from "./fixtures";
+import { newUser, signedIn } from "./new-user";
 
 /**
  * #370, the forms: when a request fails, sign-in, onboarding, settings,
  * community, event and badge forms show an error and keep what was entered.
  */
-
-/** An account of its own, so the seeded users stay as they are. */
-async function newUser(columns: Record<string, unknown> = {}) {
-  const username = `e2e_ff_${randomUUID().slice(0, 8)}`;
-  const user = { id: randomUUID(), username, email: `${username}@e2e.test`, name: "Fay Form", ...columns };
-  const row = { ...user, passwordHash: await bcrypt.hash(E2E_PASSWORD, 4), emailVerified: new Date() };
-  const names = Object.keys(row);
-  await query(
-    `INSERT INTO "User" (${names.map((n) => `"${n}"`).join(", ")}) VALUES (${names.map((_, i) => `$${i + 1}`).join(", ")})`,
-    Object.values(row)
-  );
-  return user;
-}
-
-async function signedIn(page: Page) {
-  const user = await newUser();
-  await logIn(page, user.username);
-  await page.waitForURL((url) => !url.pathname.startsWith("/login"));
-  return user;
-}
 
 const networkError = (scope: Page | Locator) => visible(scope.getByText(NETWORK_MESSAGE));
 const home = (page: Page, username: string) => page.getByRole("main").getByText(`Hey ${username}`);

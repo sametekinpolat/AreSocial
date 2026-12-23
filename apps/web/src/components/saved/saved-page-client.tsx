@@ -15,6 +15,7 @@ import { PostCard } from "@/components/post/post-card";
 import { UserLink } from "@/components/user/user-link";
 import { useOptimisticSave } from "@/hooks/use-optimistic-save";
 import { getSavedCommentsAction, getSavedPostsAction, setCommentSavedAction } from "@/actions/saved";
+import { callAction } from "@/lib/call-action";
 import { formatCount } from "@/lib/format";
 import { cn, slugify } from "@/lib/utils";
 import type { Page, SavedCommentItem } from "@aresocial/shared/api";
@@ -37,8 +38,9 @@ function usePagedList<T extends { id: string }>(
 
   const more = () =>
     startTransition(async () => {
-      if (!page.nextCursor) return;
-      const result = await load(page.nextCursor);
+      const cursor = page.nextCursor;
+      if (!cursor) return;
+      const result = await callAction(() => load(cursor));
       if (!result.ok) return setError(result.error);
       setError(null);
       setPage((prev) => ({ items: [...prev.items, ...result.data.items], nextCursor: result.data.nextCursor }));

@@ -15,6 +15,7 @@ import { Field } from "@/components/ui/field";
 import { ActionAlert, type ActionMessage } from "@/components/ui/inline-alert";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { callAction } from "@/lib/call-action";
 import type { ActiveLegalHold, ActivityRecord, RecordLookup, SessionRecord } from "@/lib/services/legal-records";
 import { EVIDENCE_LIMITS, type LegalHoldKindName } from "@aresocial/shared/validations/evidence";
 
@@ -62,7 +63,7 @@ export function ActivityRecords({ holds: initialHolds, onChanged }: { holds: Act
     if (!ready) return;
     setMessage(null);
     startTransition(async () => {
-      const found = await lookUpActivityRecordsAction({ q, reason });
+      const found = await callAction(() => lookUpActivityRecordsAction({ q, reason }));
       if (!found.ok) return setMessage({ type: "error", text: found.error });
       setResult({ ...found.data, query: q.trim() });
       await onChanged();
@@ -72,7 +73,7 @@ export function ActivityRecords({ holds: initialHolds, onChanged }: { holds: Act
   function exportCsv() {
     setMessage(null);
     startTransition(async () => {
-      const file = await exportActivityRecordsAction({ q, reason });
+      const file = await callAction(() => exportActivityRecordsAction({ q, reason }));
       if (!file.ok) return setMessage({ type: "error", text: file.error });
       const url = URL.createObjectURL(new Blob([file.data.csv], { type: "text/csv;charset=utf-8" }));
       const link = document.createElement("a");
@@ -87,10 +88,10 @@ export function ActivityRecords({ holds: initialHolds, onChanged }: { holds: Act
   function hold(kind: LegalHoldKindName, targetId: string, on: boolean) {
     setMessage(null);
     startTransition(async () => {
-      const changed = await setRecordLegalHoldAction({ kind, targetId, hold: on, reason: on ? reason : undefined });
+      const changed = await callAction(() => setRecordLegalHoldAction({ kind, targetId, hold: on, reason: on ? reason : undefined }));
       if (!changed.ok) return setMessage({ type: "error", text: changed.error });
       setMessage({ type: "success", text: changed.success });
-      const list = await listLegalHoldsAction();
+      const list = await callAction(() => listLegalHoldsAction());
       if (list.ok) setHolds(list.data);
       setResult((prev) =>
         prev && {

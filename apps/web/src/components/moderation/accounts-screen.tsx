@@ -15,6 +15,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
 import { useConfirm } from "@/hooks/use-confirm";
 import { cancelTwoFactorResetAction, lookUpAccountAction, requestTwoFactorResetAction } from "@/actions/moderated-accounts";
+import { callAction } from "@/lib/call-action";
 import { istanbulTime } from "@/lib/istanbul-time";
 import type { ModeratedAccount } from "@/lib/services/two-factor";
 
@@ -28,9 +29,10 @@ export function AccountsScreen() {
   function load(username: string) {
     setError(null);
     startTransition(async () => {
-      const result = await lookUpAccountAction(username);
-      setAccount(result.ok ? result.data : null);
+      const result = await callAction(() => lookUpAccountAction(username));
       if (!result.ok) setError(result.error);
+      // A failed request says nothing about the account, so the one shown stays (#370).
+      if (!("requestFailed" in result)) setAccount(result.ok ? result.data : null);
     });
   }
 
@@ -82,7 +84,7 @@ function TwoFactorReset({ account, onChanged }: { account: ModeratedAccount; onC
     if (!confirm("reset")) return;
     setError(null);
     startTransition(async () => {
-      const result = await requestTwoFactorResetAction(account.id, note);
+      const result = await callAction(() => requestTwoFactorResetAction(account.id, note));
       if (!result.ok) return setError(result.error);
       setNote("");
       toast.success(result.message);
@@ -94,7 +96,7 @@ function TwoFactorReset({ account, onChanged }: { account: ModeratedAccount; onC
     if (!confirm("cancel")) return;
     setError(null);
     startTransition(async () => {
-      const result = await cancelTwoFactorResetAction(account.id);
+      const result = await callAction(() => cancelTwoFactorResetAction(account.id));
       if (!result.ok) return setError(result.error);
       toast.success(result.message);
       onChanged();

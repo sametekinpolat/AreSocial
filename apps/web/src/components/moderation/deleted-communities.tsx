@@ -11,6 +11,7 @@ import { ActionAlert, type ActionMessage } from "@/components/ui/inline-alert";
 import { Input } from "@/components/ui/input";
 import { Item, ItemList, ItemMeta, MetaDot } from "@/components/ui/item-list";
 import { toast } from "@/components/ui/toast";
+import { callAction } from "@/lib/call-action";
 import { displayName, formatShortDate } from "@/lib/format";
 import type { DeletedCommunity } from "@/lib/services/deleted-communities";
 import { EVIDENCE_LIMITS } from "@aresocial/shared/validations/evidence";
@@ -71,7 +72,7 @@ function RestoreForm({ community, onClose }: { community: DeletedCommunity; onCl
         e.preventDefault();
         setMessage(null);
         startTransition(async () => {
-          const result = await restoreCommunityAction({ communityId: community.id, reason });
+          const result = await callAction(() => restoreCommunityAction({ communityId: community.id, reason }));
           if (result.error) {
             setMessage({ type: "error", text: result.error });
             return;

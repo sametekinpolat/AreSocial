@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { callAction } from "@/lib/call-action";
 import { cn } from "@/lib/utils";
 import type { ReportCategoryKey } from "@aresocial/shared/reports/categories";
 import { resolveBlockedReason } from "@aresocial/shared/reports/permissions";
@@ -81,7 +82,7 @@ export function ReportsTab({ communityId, communityName, reports: initial, canMa
     const { reportId, action, reason } = resolving;
     setMessage(null);
     startTransition(async () => {
-      const result = await resolveReportWithActionAction(reportId, communityId, action, reason.trim() || undefined);
+      const result = await callAction(() => resolveReportWithActionAction(reportId, communityId, action, reason.trim() || undefined));
       if (result.error) {
         setMessage({ type: "error", text: result.error });
         return;
@@ -95,7 +96,7 @@ export function ReportsTab({ communityId, communityName, reports: initial, canMa
   function dismiss(reportId: string) {
     setMessage(null);
     startTransition(async () => {
-      const result = await dismissReportAction(reportId, communityId);
+      const result = await callAction(() => dismissReportAction(reportId, communityId));
       if (result.error) {
         setMessage({ type: "error", text: result.error });
         return;

@@ -9,6 +9,7 @@ import { InlineAlert } from "@/components/ui/inline-alert";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Chip } from "@/components/ui/chip";
 import { useMediaQuery } from "@/hooks/use-media-query";
+import { callAction } from "@/lib/call-action";
 import { cn } from "@/lib/utils";
 import { MessageText, PersonLine, goneLabel, newDay, timeLabel } from "@/components/messages/message-parts";
 
@@ -29,7 +30,7 @@ export function ReportedMessageButton({ reportId }: { reportId: string }) {
     setOpen(true);
     setError(null);
     startLoading(async () => {
-      const result = await reportedMessageContextAction(reportId);
+      const result = await callAction(() => reportedMessageContextAction(reportId));
       if (result.ok) setContext(result.data);
       else setError(result.error);
     });
