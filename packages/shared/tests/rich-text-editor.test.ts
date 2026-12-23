@@ -150,6 +150,15 @@ describe("editor HTML", () => {
     ]);
   });
 
+  it("reads odd input without slowing down", () => {
+    const n = 50_000;
+    for (const odd of ["<A" + "0".repeat(n), "<a".repeat(n), `<a ${"-".repeat(n)}>`, `<a ${" ".repeat(n)}>`]) {
+      const start = performance.now();
+      editorHtmlToBlocks(odd);
+      expect(performance.now() - start).toBeLessThan(1000);
+    }
+  });
+
   it("drops empty lines left at the end", () => {
     expect(joinEditorParts([{ kind: "html", html: "<html>\n<p>hi</p>\n<br>\n<br>\n</html>" }]).doc.content).toEqual([p(t("hi"))]);
   });

@@ -169,13 +169,14 @@ function decode(s: string): string {
   });
 }
 
+// `<` and `>` in text and attributes arrive escaped, so a tag never spans either (and reading stays linear).
 function tokenize(html: string): Token[] {
   const tokens: Token[] = [];
-  const re = /<(\/?)([a-zA-Z][a-zA-Z0-9]*)([^>]*?)(\/?)>|([^<]+)|(<)/g;
+  const re = /<(\/?)([a-zA-Z][a-zA-Z0-9]*)((?:[^a-zA-Z0-9<>][^<>]*)?)>|([^<]+)|(<)/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(html))) {
-    if (m[5] !== undefined || m[6] !== undefined) {
-      tokens.push({ kind: "text", text: decode(m[5] ?? m[6]) });
+    if (m[4] !== undefined || m[5] !== undefined) {
+      tokens.push({ kind: "text", text: decode(m[4] ?? m[5]) });
       continue;
     }
     const tag = m[2].toLowerCase();
@@ -184,9 +185,9 @@ function tokenize(html: string): Token[] {
       continue;
     }
     const attrs: Record<string, string> = {};
-    for (const a of m[3].matchAll(/([a-zA-Z-]+)\s*=\s*"([^"]*)"/g)) attrs[a[1].toLowerCase()] = decode(a[2]);
+    for (const a of m[3].matchAll(/(?:^|\s)([a-zA-Z-]+)\s*=\s*"([^"]*)"/g)) attrs[a[1].toLowerCase()] = decode(a[2]);
     tokens.push({ kind: "open", tag, attrs });
-    if (m[4] || tag === "br" || tag === "img") tokens.push({ kind: "close", tag });
+    if (m[3].endsWith("/") || tag === "br" || tag === "img") tokens.push({ kind: "close", tag });
   }
   return tokens;
 }
