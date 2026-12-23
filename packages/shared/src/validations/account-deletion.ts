@@ -26,3 +26,6 @@ export type DeletionRequestInput = z.input<typeof DeletionRequestSchema>;
  * and the message of the API's 404 for it, which the app shows the same way.
  */
 export const ACCOUNT_BEING_DELETED = "This account is being deleted.";
+
+/** The label on someone waiting for deletion in a community's moderator team (#409). */
+export const ACCOUNT_BEING_DELETED_LABEL = "Account being deleted";

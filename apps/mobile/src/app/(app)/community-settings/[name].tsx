@@ -22,6 +22,7 @@ import {
   Users,
 } from "lucide-react-native";
 import { COMMUNITY_DELETION } from "@aresocial/shared/communities";
+import { ACCOUNT_BEING_DELETED_LABEL } from "@aresocial/shared/validations/account-deletion";
 import type { CommunityRule, CommunitySettingsResponse, ModeratorPermissionSet, TeamModerator } from "@aresocial/shared/api";
 import { isHexColor } from "@aresocial/shared/design";
 import { FLAIR_LIMITS, type ManagedFlair } from "@aresocial/shared/validations/flair";
@@ -424,9 +425,12 @@ function TeamSection({ data }: { data: CommunitySettingsResponse }) {
           <View key={m.userId} className="gap-2 rounded-card border border-line p-3">
             <View className="flex-row items-center gap-3">
               <Avatar name={m.username ?? "?"} uri={m.image} size="sm" />
-              <Text numberOfLines={1} className="flex-1 font-body-semibold text-[15px] text-fg">
-                {handle(m)}
-              </Text>
+              <View className="flex-1 items-start gap-1">
+                <Text numberOfLines={1} className="font-body-semibold text-[15px] text-fg">
+                  {handle(m)}
+                </Text>
+                {m.isLeaving && <Chip label={ACCOUNT_BEING_DELETED_LABEL} />}
+              </View>
               {m.isOwner ? (
                 <Chip tone="warning" icon={Crown} label="Owner" />
               ) : (

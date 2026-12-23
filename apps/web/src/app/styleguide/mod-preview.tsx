@@ -61,7 +61,7 @@ export function ModPreview() {
         flairs={[{ id: "flair-guide", name: "Guide", colorHex: "#A66BFF" }]}
         moderators={[
           { userId: "u1", canManageSettings: true, canManagePosts: true, canRestrictUsers: true, user: u("deniz.k") },
-          { userId: "u4", canManageSettings: false, canManagePosts: true, canRestrictUsers: true, user: u("selin") },
+          { userId: "u4", canManageSettings: false, canManagePosts: true, canRestrictUsers: true, user: u("selin"), isLeaving: true },
         ]}
       />
 

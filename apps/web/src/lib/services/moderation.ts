@@ -201,7 +201,7 @@ export async function getModerationPanel(communityId: string, viewerId: string) 
         canManageSettings: true,
         canManagePosts: true,
         canRestrictUsers: true,
-        user: { select: { id: true, username: true } },
+        user: { select: { id: true, username: true, deletionScheduledAt: true } },
       },
     }),
     // Active flairs (#320): what a moderator can give a post.
@@ -235,7 +235,8 @@ export async function getModerationPanel(communityId: string, viewerId: string) 
     restrictions: restrictions.map((r) => ({ ...r, type: r.type as string })),
     modLogs: modLogs.map((l) => ({ ...l, action: l.action as string })),
     rules,
-    moderators,
+    // Only that they're leaving (#409), not when.
+    moderators: moderators.map(({ user: { deletionScheduledAt, ...user }, ...m }) => ({ ...m, user, isLeaving: deletionScheduledAt !== null })),
     flairs,
   };
 }

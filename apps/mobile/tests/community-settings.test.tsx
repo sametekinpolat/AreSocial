@@ -179,6 +179,16 @@ describe("post flairs (#320)", () => {
 });
 
 describe("moderator team", () => {
+  it("marks only someone whose account is being deleted (#409)", async () => {
+    const [me, ada] = makeSettings().moderators;
+    // An older server doesn't send the field.
+    settings.get.mockResolvedValue(makeSettings({ moderators: [me, { ...ada, isLeaving: true }, { ...ada, userId: "u-bo", username: "bo" }] }));
+    await wrap();
+    expect(await screen.findByText("u/bo")).toBeOnTheScreen();
+    expect(screen.getAllByText("Account being deleted")).toHaveLength(1);
+    expect(button("Remove u/ada")).toBeOnTheScreen();
+  });
+
   it("changes a moderator's permissions and removes them", async () => {
     await wrap();
     await fireEvent(await screen.findByLabelText("Members permission for u/ada"), "valueChange", true);

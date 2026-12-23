@@ -546,7 +546,14 @@ export type InviteResponse = { status: "ACCEPTED" | "REJECTED"; message: string 
 export type ModeratorPermissionSet = { canManagePosts: boolean; canRestrictUsers: boolean; canManageSettings: boolean };
 
 /** One member of the moderator team. The owner always has every permission. */
-export type TeamModerator = ModeratorPermissionSet & { userId: string; username: string | null; image: string | null; isOwner: boolean };
+export type TeamModerator = ModeratorPermissionSet & {
+  userId: string;
+  username: string | null;
+  image: string | null;
+  isOwner: boolean;
+  /** Their account is waiting for deletion (#409). Missing from older servers. */
+  isLeaving?: boolean;
+};
 
 /**
  * `GET /api/v1/communities/{name}/settings`: the web's Rules and Team &

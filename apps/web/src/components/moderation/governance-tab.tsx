@@ -1,6 +1,7 @@
 "use client";
 
 import { COMMUNITY_DELETION } from "@aresocial/shared/communities";
+import { ACCOUNT_BEING_DELETED_LABEL } from "@aresocial/shared/validations/account-deletion";
 import { toast } from "@/components/ui/toast";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
@@ -31,9 +32,11 @@ import { UserAvatar } from "./mod-ui";
 
 type Perms = { canManageSettings: boolean; canManagePosts: boolean; canRestrictUsers: boolean };
 
-type Moderator = Perms & {
+export type Moderator = Perms & {
   userId: string;
   user: { id: string; username: string | null };
+  /** Their account is waiting for deletion (#409). */
+  isLeaving?: boolean;
 };
 
 type GovernanceTabProps = {
@@ -190,6 +193,7 @@ export function GovernanceTab({ community, moderators: initial, ctx }: Governanc
                     <UserAvatar user={mod.user} />
                     <div className="min-w-0 flex-1">
                       <p className="truncate font-semibold">{displayName(mod.user, mod.userId)}</p>
+                      {mod.isLeaving && <Chip>{ACCOUNT_BEING_DELETED_LABEL}</Chip>}
                     </div>
                     {isOwner ? (
                       <Chip tone="warning">
