@@ -18,6 +18,7 @@ import type {
   PushSettingsResponse,
   PasswordResetLinkResponse,
   ConfirmEmailResponse,
+  EmailLinkResponse,
   StaffConfirmedResponse,
   MySettingsResponse,
   ProfileImagesResponse,
@@ -409,8 +410,13 @@ export function createApiClient(options: ApiClientOptions) {
         checkReset: (token: string) => request<PasswordResetLinkResponse>("/auth/reset-password", { query: { token }, auth: "none" }),
         resetPassword: (input: { token: string; password: string; confirm: string }) =>
           post<MessageResponse>("/auth/reset-password", input, "none"),
-        confirmEmail: (token: string) => post<ConfirmEmailResponse>("/auth/confirm-email", { token }, "none"),
-        verifyStaff: (token: string) => post<StaffConfirmedResponse>("/auth/verify-staff", { token }, "none"),
+        /** What an email-change or staff link is for (#393). Spends nothing. Confirming needs the account that asked; refusing doesn't. */
+        checkEmail: (token: string) => request<EmailLinkResponse>("/auth/confirm-email", { query: { token } }),
+        confirmEmail: (token: string) => post<ConfirmEmailResponse>("/auth/confirm-email", { token }, "required"),
+        refuseEmail: (token: string) => post<MessageResponse>("/auth/confirm-email/refuse", { token }, "none"),
+        checkStaff: (token: string) => request<EmailLinkResponse>("/auth/verify-staff", { query: { token } }),
+        verifyStaff: (token: string) => post<StaffConfirmedResponse>("/auth/verify-staff", { token }, "required"),
+        refuseStaff: (token: string) => post<MessageResponse>("/auth/verify-staff/refuse", { token }, "none"),
       },
       usernameAvailable: (username: string) =>
         request<UsernameAvailability>("/auth/username-available", { query: { username }, auth: "none" }),

@@ -18,6 +18,7 @@
     "./password-strength": "./src/password-strength.ts",
     "./format": "./src/format.ts",
     "./linkify": "./src/linkify.ts",
+    "./email-links": "./src/email-links.ts",
     "./event-stream": "./src/event-stream.ts",
     "./message-format": "./src/message-format.ts",
     "./search-syntax": "./src/search-syntax.ts",

@@ -9,8 +9,8 @@ import { useSession } from "@/providers/session";
 type Outcome = { ok: true; message: string } | { ok: false; message: string };
 
 /**
- * An email link opened in the app (#272): verify an email, confirm an email
- * change, or a staff title. Nothing happens until the button is pressed, so
+ * A sign-up link opened in the app (#272); links that change an existing
+ * account use <EmailLinkConfirmScreen> (#393). Nothing happens until the button is pressed, so
  * a mail scanner that opens the link can't use it up. The token is sent once
  * and kept only in this screen.
  */

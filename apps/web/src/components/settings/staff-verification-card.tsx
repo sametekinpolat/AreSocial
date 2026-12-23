@@ -92,7 +92,7 @@ function VerifyForm({ state, titles }: { state: StaffVerificationState; titles: 
       {state.pending && (
         <div className="flex flex-wrap items-center gap-2">
           <InlineAlert tone="info" className="flex-1">
-            Check <strong>{state.pending.email}</strong> for a confirmation link. Your title shows once you open it.
+            Check <strong>{state.pending.email}</strong> for a confirmation link. Your title shows once you confirm it there.
           </InlineAlert>
           <Button type="button" variant="ghost" size="sm" onClick={cancel} disabled={isPending}>
             Cancel request

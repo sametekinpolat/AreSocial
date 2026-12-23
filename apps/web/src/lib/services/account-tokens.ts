@@ -76,6 +76,11 @@ export async function cancelResetLinks(tx: Tx, userId: string): Promise<void> {
   await tx.verificationToken.deleteMany({ where: { identifier: resetIdentifier(userId) } });
 }
 
+// ─── Confirming ──────────────────────────────────────────────────────────────
+
+/** Said when someone confirms a link that another account asked for (#393). */
+export const WRONG_LINK_ACCOUNT = "This link is for another account. Log in to the account that asked for it.";
+
 // ─── Securing an account ─────────────────────────────────────────────────────
 
 /**

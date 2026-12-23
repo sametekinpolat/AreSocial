@@ -210,7 +210,7 @@ function ContactEmailCard({
       )}
       {pending && (
         <PendingNotice
-          message={`Check ${pending} for a confirmation link. Your current email keeps working until you open it.`}
+          message={`Check ${pending} for a confirmation link. Your current email keeps working until you confirm it there.`}
           busy={busy}
           onCancel={() =>
             cancelContact.mutate(undefined, { onSuccess: (r) => toast(r.message, "success"), onError: (e) => toast(errorMessage(e), "danger") })
@@ -220,7 +220,7 @@ function ContactEmailCard({
       <LinkForm
         label={pending ? "Use a different personal email" : contactIsUniversity ? "Add a personal email" : "New personal email"}
         nativeID="new-email-label"
-        hint="Any address you read. We'll send it a link. Nothing changes until you open it."
+        hint="Any address you read. We'll send it a link. Nothing changes until you confirm it there."
         placeholder="you@example.com"
         busy={busy}
         sending={addContact.isPending}
@@ -264,7 +264,7 @@ function UniversityEmailCard({
       />
       {pending && (
         <PendingNotice
-          message={`Check ${pending} for a confirmation link. Your current university email stays until you open it.`}
+          message={`Check ${pending} for a confirmation link. Your current university email stays until you confirm it there.`}
           busy={busy}
           onCancel={() =>
             cancelUniversity.mutate(undefined, {

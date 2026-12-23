@@ -5,17 +5,18 @@ import { checkRateLimit, emailRateLimit } from "@/lib/rate-limit";
 import { staffEmailDomains } from "@/lib/staff-domains";
 import { deleteExpiredTokens, hashEmailToken, newEmailToken } from "@/lib/tokens";
 import { fail, guard, invalid, isUniqueViolation, ok, type ServiceResult } from "@/lib/services/result";
-import { parseStaffVerifyIdentifier, pendingStaffVerification, staffVerifyIdentifier } from "@/lib/services/account-tokens";
+import { parseStaffVerifyIdentifier, pendingStaffVerification, staffVerifyIdentifier, WRONG_LINK_ACCOUNT } from "@/lib/services/account-tokens";
 import { listActiveBadges, logBadgeAction } from "@/lib/services/badges";
 import { badgeDisplaySelect } from "@/lib/queries/badges";
+import { EMAIL_LINK_TEXT, type EmailLinkDetails } from "@aresocial/shared/email-links";
 import { BADGE_LIMITS, StaffVerificationSchema, isStaffEmail, toBadgeDisplay, type BadgeDisplay } from "@aresocial/shared/badges";
 import { z } from "zod";
 
 /*
  * Self-service staff verification (#138). A user picks a university staff
  * title and proves a staff email address, either because their verified
- * account email is already on a staff domain or by opening a link sent to
- * the staff address. One staff address verifies one account
+ * account email is already on a staff domain or by confirming a link sent to
+ * the staff address (#393). One staff address verifies one account
  * (UserBadge.verifiedEmail is unique), and a revoked address can't be used
  * again. Nothing here lets a user remove their own title.
  */
@@ -32,7 +33,7 @@ export type StaffVerificationState = {
   titles: BadgeDisplay[];
   /** The user's current staff title, if any. */
   current: (BadgeDisplay & { selfVerified: boolean }) | null;
-  /** A link waiting to be opened: the address it went to and the title it grants. */
+  /** A link waiting to be confirmed: the address it went to and the title it grants. */
   pending: { email: string; badgeId: string; expires: Date } | null;
 };
 
@@ -136,7 +137,7 @@ export async function requestStaffVerification(
     activeStaffTitle(prisma, badgeId),
     prisma.user.findUnique({
       where: { id: userId },
-      select: { email: true, emailVerified: true, universityEmail: true, universityEmailVerifiedAt: true },
+      select: { username: true, email: true, emailVerified: true, universityEmail: true, universityEmailVerifiedAt: true },
     }),
   ]);
   if (!user) return fail("NOT_FOUND", "Account not found.");
@@ -173,7 +174,7 @@ export async function requestStaffVerification(
         },
       }),
     ]);
-    await sendStaffVerificationEmail(email, token, badge.name, BADGE_LIMITS.staffVerifyTtlMs / 3_600_000);
+    await sendStaffVerificationEmail(email, token, badge.name, BADGE_LIMITS.staffVerifyTtlMs / 3_600_000, user.username);
     return ok(`We sent a confirmation link to ${email}.`, { granted: false });
   });
 }
@@ -185,29 +186,74 @@ export async function cancelStaffVerification(userId: string): Promise<ServiceRe
   });
 }
 
-/** Opens a staff confirmation link. Works signed out: the token says who it's for. */
-export async function confirmStaffVerification(token: string | undefined): Promise<ServiceResult<{ title: string }>> {
-  if (!token) return fail("INVALID", "This link is missing its token.");
+const BAD_STAFF_LINK = "This link is invalid or was already used.";
+const TITLE_RETIRED = "That title was retired. Request verification again and pick another.";
+
+/** What a staff link is for, while it is good. Changes nothing, not even for an expired link. */
+async function findStaffLink(token: string | undefined) {
+  if (!token) return fail("INVALID", EMAIL_LINK_TEXT.missingToken);
   const hash = hashEmailToken(token);
   const row = await prisma.verificationToken.findUnique({ where: { token: hash } });
   const target = row ? parseStaffVerifyIdentifier(row.identifier) : null;
-  if (!row || !target) return fail("NOT_FOUND", "This link is invalid or was already used.");
+  if (!row || !target) return fail("NOT_FOUND", BAD_STAFF_LINK);
   if (row.expires.getTime() < Date.now()) {
-    await prisma.verificationToken.delete({ where: { token: hash } }).catch(() => {});
     return fail("INVALID", "This link has expired. Request a new one from your settings.");
   }
+  return ok("", { hash, ...target });
+}
+
+/** For the confirm step (#393): the account, title and address of a staff link. Mail scanners open links, so it spends nothing. */
+export async function checkStaffVerification(
+  token: string | undefined,
+  viewerId: string | null
+): Promise<ServiceResult<EmailLinkDetails>> {
+  const link = await findStaffLink(token);
+  if (!link.ok) return link;
+  const { userId, badgeId, email } = link.data;
+  const [user, badge] = await Promise.all([
+    prisma.user.findUnique({ where: { id: userId }, select: { username: true } }),
+    activeStaffTitle(prisma, badgeId),
+  ]);
+  if (!user) return fail("NOT_FOUND", BAD_STAFF_LINK);
+  if (!badge) return fail("NOT_FOUND", TITLE_RETIRED);
+  return ok("", { kind: "staff", username: user.username, email, title: badge.name, yours: userId === viewerId });
+}
+
+/** "I didn't ask for this" (#393): ends the request. Works signed out, since whoever got the email may have no account. */
+export async function refuseStaffVerification(token: string | undefined): Promise<ServiceResult> {
+  const link = await findStaffLink(token);
+  if (!link.ok) return link;
+  return guard("refuseStaffVerification", "Couldn't cancel the request. Please try again.", async () => {
+    const { count } = await prisma.verificationToken.deleteMany({ where: { token: link.data.hash } });
+    return count === 1 ? ok(EMAIL_LINK_TEXT.refused) : fail("NOT_FOUND", BAD_STAFF_LINK);
+  });
+}
+
+/**
+ * Confirms a staff link. `userId` is the signed-in account and must be the
+ * one that asked: holding the link isn't enough (#393). Another account is
+ * refused without using the link up.
+ */
+export async function confirmStaffVerification(
+  userId: string,
+  token: string | undefined
+): Promise<ServiceResult<{ title: string }>> {
+  const link = await findStaffLink(token);
+  if (!link.ok) return link;
+  const { hash, ...target } = link.data;
+  if (target.userId !== userId) return fail("FORBIDDEN", WRONG_LINK_ACCOUNT);
 
   return guard("confirmStaffVerification", "Couldn't verify your title. Please try again.", async () => {
     // The link is used up whatever happens next. Deleting the row claims it:
     // a link cancelled in the meantime (#395) grants nothing.
     const { count } = await prisma.verificationToken.deleteMany({ where: { token: hash } });
-    if (count !== 1) return fail("NOT_FOUND", "This link is invalid or was already used.");
+    if (count !== 1) return fail("NOT_FOUND", BAD_STAFF_LINK);
     // The domain list may have changed since the link was sent.
     if (!isStaffEmail(target.email, staffEmailDomains())) {
       return fail("INVALID", "This address is no longer on a university staff domain.");
     }
     const badge = await activeStaffTitle(prisma, target.badgeId);
-    if (!badge) return fail("NOT_FOUND", "That title was retired. Request verification again and pick another.");
+    if (!badge) return fail("NOT_FOUND", TITLE_RETIRED);
     const result = await grant(target.userId, badge, target.email);
     return result.ok ? ok(result.message, { title: badge.name }) : result;
   });

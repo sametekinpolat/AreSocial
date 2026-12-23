@@ -12,7 +12,7 @@ import { TestProviders, testQueryClient } from "./providers";
 
 const mockParams: { token?: string } = {};
 jest.mock("expo-router", () => ({
-  router: { replace: jest.fn(), back: jest.fn() },
+  router: { replace: jest.fn(), push: jest.fn(), back: jest.fn() },
   useLocalSearchParams: () => mockParams,
   useNavigation: () => ({ getParent: () => undefined }),
   Stack: { Screen: () => null },
@@ -20,7 +20,17 @@ jest.mock("expo-router", () => ({
 jest.mock("@/lib/api", () => ({
   api: {
     auth: {
-      emailLinks: { verifyEmail: jest.fn(), checkReset: jest.fn(), resetPassword: jest.fn(), confirmEmail: jest.fn(), verifyStaff: jest.fn() },
+      emailLinks: {
+        verifyEmail: jest.fn(),
+        checkReset: jest.fn(),
+        resetPassword: jest.fn(),
+        checkEmail: jest.fn(),
+        confirmEmail: jest.fn(),
+        refuseEmail: jest.fn(),
+        checkStaff: jest.fn(),
+        verifyStaff: jest.fn(),
+        refuseStaff: jest.fn(),
+      },
     },
   },
 }));
@@ -102,25 +112,9 @@ describe("email links in the app (#272)", () => {
     expect(router.replace).toHaveBeenCalledWith({ pathname: "/login", params: { email: "ada@arel.edu.tr", verified: "1" } });
   });
 
-  it("shows the server's error for a used link", async () => {
-    jest.mocked(api.auth.emailLinks.verifyStaff).mockRejectedValue(new ApiRequestError("NOT_FOUND", "This link is invalid or was already used.", 404));
-    await open(VerifyStaffScreen, "tok-2");
-    await fireEvent.press(screen.getByRole("button", { name: "Verify my title" }));
-    expect(await screen.findByText("This link is invalid or was already used.")).toBeOnTheScreen();
-  });
-
   it("says when the token is missing", async () => {
     await open(VerifyEmailScreen);
     expect(screen.getByText("This link is missing its token.")).toBeOnTheScreen();
-  });
-
-  it("confirms an email change and refreshes a signed-in account", async () => {
-    session("signed-in");
-    jest.mocked(api.auth.emailLinks.confirmEmail).mockResolvedValue({ email: "new@example.test", kind: "contact", message: "Your email is updated" });
-    await open(ConfirmEmailScreen, "tok-3");
-    await fireEvent.press(screen.getByRole("button", { name: "Confirm email" }));
-    expect(await screen.findByText("You'll sign in with new@example.test from now on.")).toBeOnTheScreen();
-    await waitFor(() => expect(reload).toHaveBeenCalled());
   });
 
   it("resets the password from the link and signs this phone out", async () => {
@@ -142,5 +136,59 @@ describe("email links in the app (#272)", () => {
     expect(await screen.findByText("This link has expired.")).toBeOnTheScreen();
     await fireEvent.press(screen.getByRole("button", { name: "Request a new link" }));
     expect(router.replace).toHaveBeenCalledWith("/forgot-password");
+  });
+});
+
+describe("the confirm step (#393)", () => {
+  const email = (yours: boolean) => ({ kind: "contact" as const, username: "ada", email: "new@example.test", yours });
+  const staff = (yours: boolean) => ({ kind: "staff" as const, username: "ada", email: "ada@uni.edu.tr", title: "Professor", yours });
+
+  it("shows an email change, and applies it only on the button", async () => {
+    session("signed-in");
+    jest.mocked(api.auth.emailLinks.checkEmail).mockResolvedValue(email(true));
+    jest.mocked(api.auth.emailLinks.confirmEmail).mockResolvedValue({ email: "new@example.test", kind: "contact", message: "Your email is updated" });
+    await open(ConfirmEmailScreen, "tok-3");
+    expect(await screen.findByText("u/ada")).toBeOnTheScreen();
+    expect(screen.getByText("new@example.test")).toBeOnTheScreen();
+    expect(api.auth.emailLinks.confirmEmail).not.toHaveBeenCalled();
+    await fireEvent.press(screen.getByRole("button", { name: "Confirm email" }));
+    expect(await screen.findByText("You'll sign in with new@example.test from now on.")).toBeOnTheScreen();
+    expect(api.auth.emailLinks.confirmEmail).toHaveBeenCalledWith("tok-3");
+    await waitFor(() => expect(reload).toHaveBeenCalled());
+  });
+
+  it("asks to log in as the account that asked when signed out", async () => {
+    jest.mocked(api.auth.emailLinks.checkStaff).mockResolvedValue(staff(false));
+    await open(VerifyStaffScreen, "tok-2");
+    await fireEvent.press(await screen.findByRole("button", { name: "Log in as u/ada to confirm" }));
+    expect(router.push).toHaveBeenCalledWith("/login");
+    expect(screen.getByText("Professor")).toBeOnTheScreen();
+    expect(screen.queryByRole("button", { name: "Confirm my title" })).toBeNull();
+  });
+
+  it("can't be confirmed from another account", async () => {
+    session("signed-in");
+    jest.mocked(api.auth.emailLinks.checkStaff).mockResolvedValue(staff(false));
+    await open(VerifyStaffScreen, "tok-2");
+    expect(await screen.findByText("You're logged in to another account. Log in as u/ada to confirm this.")).toBeOnTheScreen();
+    expect(screen.queryByRole("button", { name: "Confirm my title" })).toBeNull();
+  });
+
+  it("lets anyone with the link refuse it", async () => {
+    jest.mocked(api.auth.emailLinks.checkStaff).mockResolvedValue(staff(false));
+    jest.mocked(api.auth.emailLinks.refuseStaff).mockResolvedValue({ message: "ok" });
+    await open(VerifyStaffScreen, "tok-2");
+    await fireEvent.press(await screen.findByRole("button", { name: "I didn't ask for this" }));
+    expect(await screen.findByText("Nothing was changed, and the link no longer works.")).toBeOnTheScreen();
+    expect(api.auth.emailLinks.refuseStaff).toHaveBeenCalledWith("tok-2");
+    expect(api.auth.emailLinks.verifyStaff).not.toHaveBeenCalled();
+  });
+
+  it("shows the server's error for a used link, and says when the token is missing", async () => {
+    jest.mocked(api.auth.emailLinks.checkStaff).mockRejectedValue(new ApiRequestError("NOT_FOUND", "This link is invalid or was already used.", 404));
+    await open(VerifyStaffScreen, "tok-2");
+    expect(await screen.findByText("This link is invalid or was already used.")).toBeOnTheScreen();
+    await open(ConfirmEmailScreen);
+    expect(screen.getByText("This link is missing its token.")).toBeOnTheScreen();
   });
 });

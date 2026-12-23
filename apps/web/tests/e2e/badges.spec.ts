@@ -53,6 +53,9 @@ test.describe.serial("user badges", () => {
       await expect(card.getByText(`Check ${STAFF_EMAIL} for a confirmation link.`, { exact: false })).toBeVisible();
 
       await page.goto(`/verify-staff?token=${await staffTokenFor(userId)}`);
+      await expect(page.getByRole("heading", { name: "Confirm your staff title" })).toBeVisible();
+      await expect(page.getByText(STAFF_EMAIL)).toBeVisible();
+      await page.getByRole("button", { name: "Confirm my title" }).click();
       await expect(page.getByRole("heading", { name: "Staff email confirmed" })).toBeVisible();
 
       const communityId = await idOf("Community", "name", COMMUNITY.name);
