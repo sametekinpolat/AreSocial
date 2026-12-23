@@ -4,7 +4,7 @@ import { createComment } from "@/lib/services/comments";
 import { reportComment, reportPost } from "@/lib/services/reports";
 import { createPost } from "@/lib/services/posts";
 import { leaveCommunity } from "@/lib/services/communities";
-import { createEvent, toggleRsvp } from "@/lib/services/events";
+import { createEvent, setRsvp } from "@/lib/services/events";
 import {
   assignModerator,
   deleteCommunity,
@@ -391,7 +391,7 @@ describe("governance (owner-only actions)", () => {
         endTime: hoursFromNow(26),
       })
     );
-    expectOk(await toggleRsvp(w.member.id, eventId));
+    expectOk(await setRsvp(w.member.id, eventId, true));
     await prisma.event.create({
       data: {
         communityId: w.community.id,

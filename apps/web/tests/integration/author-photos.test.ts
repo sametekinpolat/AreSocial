@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { blockUser } from "@/lib/services/blocks";
-import { toggleSaveComment } from "@/lib/services/comments";
+import { setCommentSaved } from "@/lib/services/comments";
 import { GET as postRoute } from "@/app/api/v1/posts/[id]/route";
 import { GET as commentsRoute } from "@/app/api/v1/posts/[id]/comments/route";
 import { GET as profileCommentsRoute } from "@/app/api/v1/users/[username]/comments/route";
@@ -25,7 +25,7 @@ async function scene() {
   await join(viewer, community);
   const post = await makePost(author, community);
   const comment = await makeComment(author, post, "With a photo");
-  expectOk(await toggleSaveComment(viewer.id, comment.id));
+  expectOk(await setCommentSaved(viewer.id, comment.id, true));
   return { author, viewer, post, comment, token: await tokenFor(viewer) };
 }
 

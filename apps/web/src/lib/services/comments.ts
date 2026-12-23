@@ -451,27 +451,6 @@ export async function deleteComment(
   });
 }
 
-/** Saves the comment, or unsaves it if already saved. */
-export async function toggleSaveComment(
-  userId: string,
-  commentId: string
-): Promise<ServiceResult<{ saved: boolean }>> {
-  const comment = await findReachableComment(userId, commentId);
-  if (!comment) return fail("NOT_FOUND", "Comment not found.");
-
-  const key = { userId_commentId: { userId, commentId } };
-  const existing = await prisma.savedComment.findUnique({ where: key });
-
-  return guard<{ saved: boolean }>("toggleSaveComment", "Something went wrong.", async () => {
-    if (existing) {
-      await prisma.savedComment.delete({ where: key });
-      return ok("Comment unsaved.", { saved: false });
-    }
-    await prisma.savedComment.create({ data: { userId, commentId } });
-    return ok("Comment saved.", { saved: true });
-  });
-}
-
 // ─── API (#178): set, never toggle ───────────────────────────────────────────
 
 /**

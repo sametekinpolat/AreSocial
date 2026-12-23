@@ -206,17 +206,14 @@ export function PostCard({
     }
     if (!eventState) return;
     const prev = eventState;
-    setEventState({
-      ...eventState,
-      isParticipating: !eventState.isParticipating,
-      participantCount: eventState.isParticipating
-        ? eventState.participantCount - 1
-        : eventState.participantCount + 1,
-    });
+    const going = !prev.isParticipating;
+    setEventState({ ...prev, isParticipating: going, participantCount: prev.participantCount + (going ? 1 : -1) });
     startRsvpTransition(async () => {
-      const result = await rsvpEventAction(eventState.id, post.communityName);
-      if (result.error) setEventState(prev);
-      announceRsvp(result, prev.isParticipating);
+      const result = await callAction(() => rsvpEventAction(prev.id, post.communityName, going));
+      setEventState(
+        "error" in result ? prev : { ...prev, isParticipating: result.going, participantCount: result.participantCount }
+      );
+      announceRsvp(result);
     });
   }
 

@@ -22,7 +22,7 @@ import {
   sendInvite,
   setMembership,
 } from "@/lib/services/communities";
-import { createEvent, notifyEventMembers, setRsvp, toggleRsvp } from "@/lib/services/events";
+import { createEvent, notifyEventMembers, setRsvp } from "@/lib/services/events";
 import { getComposerFlairs } from "@/lib/services/flairs";
 import { canMessage, setWhoCanMessage } from "@/lib/services/messages";
 import {
@@ -268,7 +268,6 @@ describe("what people can do afterwards", () => {
       leaveCommunity: await leaveCommunity(w.member.id, communityId),
       sendInvite: await sendInvite(w.member.id, { communityId, communityName, inviteeUsername: w.globalMod.username }),
       respondToInvite: await respondToInvite(w.outsider.id, invite.id, true),
-      toggleRsvp: await toggleRsvp(w.member.id, w.eventId),
       setRsvp: await setRsvp(w.member.id, w.eventId, true),
       createEvent: await createEvent(w.mod.id, event),
       reportPost: await reportPost(w.outsider.id, w.post.id, { category: "SPAM" }),

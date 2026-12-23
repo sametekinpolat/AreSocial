@@ -32,15 +32,16 @@ import { VoteControl, useOptimisticVote } from "@/components/post/vote-control";
 import { DoubleTapText } from "@/components/post/double-tap-upvote";
 import { CommentComposer, CommentEditor } from "@/components/comments/comment-composer";
 import { useConfirm } from "@/hooks/use-confirm";
+import { useOptimisticSave } from "@/hooks/use-optimistic-save";
 import { useShare } from "@/hooks/use-share";
 import { toast } from "@/components/ui/toast";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import {
   deleteCommentAction,
   editCommentAction,
-  saveCommentAction,
   voteCommentAction,
 } from "@/actions/comments";
+import { setCommentSavedAction } from "@/actions/saved";
 import { callAction } from "@/lib/call-action";
 import type { CommentData, CommentNode } from "@/lib/comments";
 import { commentDoc } from "@aresocial/shared/rich-text/comment";
@@ -237,7 +238,6 @@ function CommentBody({ node, onCollapse }: { node: CommentNode; onCollapse?: () 
   const [isReporting, setIsReporting] = useState(false);
   // Older comments are Markdown; they open converted in the editor (#156).
   const [doc, setDoc] = useState(() => commentDoc(node));
-  const [isSaved, setIsSaved] = useState(node.isSaved);
   const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
   const { confirm, isArmed } = useConfirm();
@@ -262,18 +262,14 @@ function CommentBody({ node, onCollapse }: { node: CommentNode; onCollapse?: () 
     });
   }
 
-  const toggleSave = asMember(() => {
-    const prev = isSaved;
-    setIsSaved(!prev);
-    startTransition(async () => {
-      const result = await saveCommentAction(node.id);
-      if (result.error) {
-        setIsSaved(prev);
-        toast.error(result.error);
-      } else {
-        toast.success(prev ? "Removed from saved" : "Comment saved");
-      }
-    });
+  const {
+    saved: isSaved,
+    toggle: toggleSave,
+    isPending: isSaving,
+  } = useOptimisticSave({
+    isSaved: node.isSaved,
+    send: (saved) => setCommentSavedAction(node.id, saved),
+    onChange: (saved) => toast.success(saved ? "Comment saved" : "Removed from saved"),
   });
 
   return (
@@ -339,7 +335,8 @@ function CommentBody({ node, onCollapse }: { node: CommentNode; onCollapse?: () 
             type="button"
             variant="ghost"
             size="icon-sm"
-            onClick={toggleSave}
+            onClick={asMember(toggleSave)}
+            disabled={isSaving}
             aria-pressed={isSaved}
             aria-label={isSaved ? "Unsave comment" : "Save comment"}
             className={cn(isSaved && "text-tint-text")}
