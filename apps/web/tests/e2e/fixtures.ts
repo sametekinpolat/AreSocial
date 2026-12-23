@@ -16,9 +16,12 @@ export const test = base.extend({
 
 export { expect };
 
+/** The login page with a return address. */
+export const loginTo = (returnTo: string) => `/login?callbackUrl=${encodeURIComponent(returnTo)}`;
+
 /** Signs in through the real login form and waits to leave it. */
-export async function logIn(page: Page, identifier: string, password = E2E_PASSWORD) {
-  await page.goto("/login");
+export async function logIn(page: Page, identifier: string, password = E2E_PASSWORD, loginPage = "/login") {
+  await page.goto(loginPage);
   await page.getByLabel("Email or username").fill(identifier);
   await page.getByLabel("Password", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Log in" }).click();

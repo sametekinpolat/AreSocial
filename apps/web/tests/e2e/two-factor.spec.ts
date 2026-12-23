@@ -13,7 +13,7 @@ import {
   TWO_FACTOR_RECOVERY_CODES,
 } from "./data";
 import { idOf, one, query } from "./db";
-import { as, expect, logIn, test, toast } from "./fixtures";
+import { as, expect, logIn, loginTo, test, toast } from "./fixtures";
 
 /** Two-factor authentication on the web (#349): turning it on, each way to sign in, and the moderator prompt. */
 
@@ -86,7 +86,7 @@ test.describe("two-factor authentication (#349)", () => {
     await expect(card.getByText("On", { exact: true })).toBeVisible();
 
     await signOut(page);
-    await logIn(page, username);
+    await logIn(page, username, E2E_PASSWORD, loginTo("/settings/account#two-factor"));
     await expect(codeStep(page)).toBeVisible();
     await expect(page.getByLabel("Remember this device for 30 days")).not.toBeChecked();
     // Only the authenticator is set up, so there is no code to email.
@@ -96,12 +96,14 @@ test.describe("two-factor authentication (#349)", () => {
     await expect(page.getByText("That code isn't right. Check it and try again.")).toBeVisible();
     await page.getByLabel("Authenticator code").fill(appCode(secret, 1));
     await page.getByRole("button", { name: "Continue", exact: true }).click();
-    await expect(homeOf(page, username)).toBeVisible();
+    // The code step keeps the return address (#402).
+    await expect(page).toHaveURL("/settings/account#two-factor");
   });
 
   test("signs in with an emailed code, and an expired sign-in goes back to the password", async ({ page }) => {
     const { username } = TWO_FACTOR_EMAIL;
-    await logIn(page, username);
+    // Not a page of ours, so it ends on the home page (#402).
+    await logIn(page, username, E2E_PASSWORD, loginTo("/\t/evil.example"));
     // Email codes are its only method, so the first code is sent at once.
     await expect(page.getByText(/^We sent a code to /)).toBeVisible();
     await query(`UPDATE "TwoFactorChallenge" SET "expiresAt" = now() - interval '1 minute' WHERE "userId" = $1`, [await userId(username)]);

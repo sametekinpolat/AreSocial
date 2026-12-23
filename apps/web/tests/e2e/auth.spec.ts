@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { expect, logIn, test } from "./fixtures";
+import { expect, logIn, loginTo, test } from "./fixtures";
 import { E2E_PASSWORD, PROVISIONED, RENAME_REQUIRED, USERS } from "./data";
 import { one, query, verificationTokenFor } from "./db";
 import { createHash } from "node:crypto";
@@ -15,6 +15,21 @@ test.describe("authentication", () => {
 
     await expect(page).toHaveURL(/\/settings\/profile$/);
     await expect(page.getByRole("heading", { name: "Settings", level: 1 })).toBeVisible();
+  });
+
+  test("returns to the same page, query and # part after login (#402)", async ({ page }) => {
+    await logIn(page, USERS.member.email, E2E_PASSWORD, loginTo("/search?q=ada&type=people#results"));
+    await expect(page).toHaveURL("/search?q=ada&type=people#results");
+  });
+
+  test("goes home when the return address isn't a page of ours (#402)", async ({ page }) => {
+    const unusual = loginTo("/\t/evil.example");
+    await logIn(page, USERS.member.email, E2E_PASSWORD, unusual);
+    await expect(page.getByRole("main").getByText(`Hey ${USERS.member.username}`)).toBeVisible();
+    await expect(page).toHaveURL("/");
+    // Already signed in, the route guard decides instead of the form.
+    await page.goto(unusual);
+    await expect(page).toHaveURL("/");
   });
 
   test("explains a provider sign-in whose email already has an account (#147)", async ({ page }) => {
