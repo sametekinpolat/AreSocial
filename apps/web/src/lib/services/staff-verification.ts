@@ -5,6 +5,7 @@ import { checkRateLimit, emailRateLimit } from "@/lib/rate-limit";
 import { staffEmailDomains } from "@/lib/staff-domains";
 import { deleteExpiredTokens, hashEmailToken, newEmailToken } from "@/lib/tokens";
 import { fail, guard, invalid, isUniqueViolation, ok, type ServiceResult } from "@/lib/services/result";
+import { parseStaffVerifyIdentifier, pendingStaffVerification, staffVerifyIdentifier } from "@/lib/services/account-tokens";
 import { listActiveBadges, logBadgeAction } from "@/lib/services/badges";
 import { badgeDisplaySelect } from "@/lib/queries/badges";
 import { BADGE_LIMITS, StaffVerificationSchema, isStaffEmail, toBadgeDisplay, type BadgeDisplay } from "@aresocial/shared/badges";
@@ -18,18 +19,6 @@ import { z } from "zod";
  * (UserBadge.verifiedEmail is unique), and a revoked address can't be used
  * again. Nothing here lets a user remove their own title.
  */
-
-const STAFF_VERIFY_PREFIX = "staff-verify:";
-const staffVerifyIdentifier = (userId: string, badgeId: string, email: string) =>
-  `${STAFF_VERIFY_PREFIX}${userId}:${badgeId}:${email}`;
-
-function parseStaffVerifyIdentifier(identifier: string) {
-  if (!identifier.startsWith(STAFF_VERIFY_PREFIX)) return null;
-  const [userId, badgeId, ...rest] = identifier.slice(STAFF_VERIFY_PREFIX.length).split(":");
-  const email = rest.join(":");
-  if (!userId || !badgeId || !email) return null;
-  return { userId, badgeId, email };
-}
 
 /** Said for an address that another account verified or that was revoked; it never names the account. */
 const EMAIL_UNAVAILABLE = "This staff email can't be used to verify this account. If you think that's wrong, contact the moderators.";
@@ -56,7 +45,7 @@ export async function getStaffVerificationState(userId: string): Promise<StaffVe
       select: { source: true, badge: { select: badgeDisplaySelect } },
     }),
     prisma.verificationToken.findFirst({
-      where: { identifier: { startsWith: `${STAFF_VERIFY_PREFIX}${userId}:` }, expires: { gt: new Date() } },
+      where: { ...pendingStaffVerification(userId), expires: { gt: new Date() } },
       select: { identifier: true, expires: true },
     }),
   ]);
@@ -175,7 +164,7 @@ export async function requestStaffVerification(
     await deleteExpiredTokens();
     await prisma.$transaction([
       // Only the latest request counts.
-      prisma.verificationToken.deleteMany({ where: { identifier: { startsWith: `${STAFF_VERIFY_PREFIX}${userId}:` } } }),
+      prisma.verificationToken.deleteMany({ where: pendingStaffVerification(userId) }),
       prisma.verificationToken.create({
         data: {
           identifier: staffVerifyIdentifier(userId, badge.id, email),
@@ -191,7 +180,7 @@ export async function requestStaffVerification(
 
 export async function cancelStaffVerification(userId: string): Promise<ServiceResult> {
   return guard("cancelStaffVerification", "Couldn't cancel the request.", async () => {
-    await prisma.verificationToken.deleteMany({ where: { identifier: { startsWith: `${STAFF_VERIFY_PREFIX}${userId}:` } } });
+    await prisma.verificationToken.deleteMany({ where: pendingStaffVerification(userId) });
     return ok("Request cancelled.");
   });
 }
@@ -209,8 +198,10 @@ export async function confirmStaffVerification(token: string | undefined): Promi
   }
 
   return guard("confirmStaffVerification", "Couldn't verify your title. Please try again.", async () => {
-    // The link is used up whatever happens next.
-    await prisma.verificationToken.delete({ where: { token: hash } }).catch(() => {});
+    // The link is used up whatever happens next. Deleting the row claims it:
+    // a link cancelled in the meantime (#395) grants nothing.
+    const { count } = await prisma.verificationToken.deleteMany({ where: { token: hash } });
+    if (count !== 1) return fail("NOT_FOUND", "This link is invalid or was already used.");
     // The domain list may have changed since the link was sent.
     if (!isStaffEmail(target.email, staffEmailDomains())) {
       return fail("INVALID", "This address is no longer on a university staff domain.");

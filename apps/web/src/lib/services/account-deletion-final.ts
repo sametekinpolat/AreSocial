@@ -4,7 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { sendAccountDeletedEmail } from "@/lib/mail";
 import { requestMediaRelocation, restrictMedia } from "@/lib/media/access";
 import { deleteObjects } from "@/lib/media/storage";
-import { resetIdentifier } from "@/lib/services/password-reset";
+import { cancelPendingLinks } from "@/lib/services/account-tokens";
 import { proofIdentifier } from "@/lib/services/signup-proof";
 
 /**
@@ -124,9 +124,11 @@ export async function finalizeAccountDeletion(userId: string, now = new Date()):
     // they were ended when the deletion was requested, this only makes sure.
     await tx.mobileSession.updateMany(endSessionsArgs(userId, "ACCOUNT_DELETION"));
     await tx.webSession.updateMany(endSessionsArgs(userId, "ACCOUNT_DELETION"));
-    // Email verification, sign-up proof and password reset links.
-    const identifiers = [resetIdentifier(userId), ...(user.email ? [user.email, proofIdentifier(user.email)] : [])];
-    await tx.verificationToken.deleteMany({ where: { identifier: { in: identifiers } } });
+    // Email verification and sign-up proof links, then every link that could change the account.
+    if (user.email) {
+      await tx.verificationToken.deleteMany({ where: { identifier: { in: [user.email, proofIdentifier(user.email)] } } });
+    }
+    await cancelPendingLinks(tx, userId);
     await tx.userPreference.deleteMany({ where: { userId } });
     // Two-factor authentication (#348): secrets, codes, challenges, remembered devices and email codes.
     await tx.twoFactorMethod.deleteMany({ where: { userId } });

@@ -199,7 +199,8 @@ export function useSignOutDevices() {
 /**
  * Password (#269). Changing it ends every other session; this phone stays
  * signed in (the client stores the new access token), so the Devices list
- * is reloaded.
+ * is reloaded. It also cancels pending email and staff links (#395), so
+ * those cards are too.
  */
 export function usePasswordActions() {
   const queryClient = useQueryClient();
@@ -207,6 +208,8 @@ export function usePasswordActions() {
     Promise.all([
       queryClient.invalidateQueries({ queryKey: settingsKeys.all, exact: true }),
       queryClient.invalidateQueries({ queryKey: settingsKeys.devices }),
+      queryClient.invalidateQueries({ queryKey: settingsKeys.email }),
+      queryClient.invalidateQueries({ queryKey: settingsKeys.staff }),
     ]);
   return {
     change: useMutation({

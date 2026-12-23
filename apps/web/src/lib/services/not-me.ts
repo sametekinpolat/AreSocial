@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { checkRateLimit, notMeRateLimit } from "@/lib/rate-limit";
 import { sendPasswordResetLink } from "@/lib/services/password-reset";
 import { fail, ok, type ServiceResult } from "@/lib/services/result";
+import { cancelPendingLinks, lockAccount } from "@/lib/services/account-tokens";
 import { RAISE_SESSION_VERSION } from "@/lib/services/session-version";
 import { endSessionsArgs } from "@/lib/services/sessions";
 import { hashEmailToken, newEmailToken } from "@/lib/tokens";
@@ -107,7 +108,8 @@ export async function checkNotMeToken(token: unknown, ip: string, now = new Date
 
 /**
  * "This wasn't me": ends every session of the account at once, uses up
- * every "This wasn't me" link it has, and emails a password reset link.
+ * every "This wasn't me" link it has, cancels the other emailed links that
+ * could change the account, and emails a password reset link.
  */
 export async function confirmNotMe(token: unknown, ip: string, now = new Date()): Promise<ServiceResult> {
   const { success } = await checkRateLimit(notMeRateLimit, ip);
@@ -116,11 +118,14 @@ export async function confirmNotMe(token: unknown, ip: string, now = new Date())
   if (!session) return fail("NOT_FOUND", BAD_LINK);
 
   const user = await prisma.$transaction(async (tx) => {
+    await lockAccount(tx, session.userId);
     // Spending the token first makes a double press a no-op.
     const spend = { where: { id: session.id, notMeTokenHash: { not: null } }, data: { notMeTokenHash: null, notMeExpiresAt: null } };
     const { count } =
       session.kind === "web" ? await tx.webSession.updateMany(spend) : await tx.mobileSession.updateMany(spend);
     if (count === 0) return null;
+    // Links asked for by whoever signed in must not outlive their session (#395).
+    await cancelPendingLinks(tx, session.userId);
 
     const clearTokens = { where: { userId: session.userId, notMeTokenHash: { not: null } }, data: { notMeTokenHash: null, notMeExpiresAt: null } };
     await tx.webSession.updateMany(clearTokens);
