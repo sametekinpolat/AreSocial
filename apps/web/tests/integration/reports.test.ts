@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import {
   getPlatformReports,
   getReportOptions,
+  ownReportError,
   reportComment,
   reportPost,
   reportUser,
@@ -368,6 +369,18 @@ describe("reports about moderators (#142)", () => {
     expect(await prisma.report.findUniqueOrThrow({ where: { id: report.id } })).toMatchObject({ status: "PENDING" });
     expect(await prisma.post.findUniqueOrThrow({ where: { id: s.ownerPost.id } })).toMatchObject({ isDeleted: false });
     expect(await prisma.communityRestriction.count()).toBe(0);
+  });
+
+  it("say so first, even to a moderator who can't manage posts (#407)", async () => {
+    const s = await setup();
+    const mod = await makeUser({ username: "flagless" });
+    await makeModerator(mod, s.community);
+    const comment = await makeComment(mod, s.post, "by a moderator");
+    expectOk(await reportComment(s.reporter.id, comment.id, ruleReport(s.rule.id)));
+    const report = await prisma.report.findFirstOrThrow();
+
+    const result = await resolveReportWithAction(mod.id, report.id, s.community.id, "none");
+    expect(result).toEqual(ownReportError());
   });
 
   it("can be handled by another moderator of the community", async () => {
