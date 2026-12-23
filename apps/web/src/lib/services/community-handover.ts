@@ -1,6 +1,7 @@
 import { ModActionType, type Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { writeModLog } from "@/lib/moderation/guard";
+import { notifyRole } from "@/lib/services/moderation-notices";
 import { isBannedFrom, lockMembership, notBannedFrom } from "@/lib/services/community-access";
 
 /**
@@ -35,11 +36,11 @@ export async function findNewOwner(leavingUserId: string, communityId: string, d
   return member && { user: member.user, via: "member" };
 }
 
-/** Makes them the owner with every moderator permission, and logs it. */
+/** Makes them the owner with every moderator permission, logs it and tells them (#537). Returns who to pass to `signalUnread`. */
 export async function handOverCommunity(
   tx: Prisma.TransactionClient,
   handOver: { communityId: string; newOwnerId: string; moderatorId: string; details: Record<string, unknown> }
-): Promise<void> {
+): Promise<string[]> {
   const { communityId, newOwnerId, moderatorId, details } = handOver;
   const full = { canManageSettings: true, canManagePosts: true, canRestrictUsers: true };
   // Banned since they were picked: stop, and the next try picks someone else (#401).
@@ -58,4 +59,5 @@ export async function handOverCommunity(
     targetUserId: newOwnerId,
     details,
   });
+  return notifyRole(tx, { userId: newOwnerId, communityId, change: "OWNER_LEFT" });
 }

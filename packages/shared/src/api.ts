@@ -1,7 +1,7 @@
 import type { TwoFactorMethodName } from "./validations/two-factor";
 import type { ServiceErrorCode } from "./result";
 import type { BadgeDisplay } from "./badges";
-import type { ModerationNotice } from "./moderation";
+import type { ModerationNotice, RoleNotice } from "./moderation";
 import type { EmailLinkDetails, SignUpLinkDetails } from "./email-links";
 import type { FeedPostData, LinkPreview } from "./posts";
 import type { SearchOperator } from "./search-syntax";
@@ -482,7 +482,8 @@ export type AppNotification = {
     | "BADGE_REVOKED"
     | "MALWARE_BLOCKED"
     | "COMMUNITY_DELETED"
-    | "MODERATION";
+    | "MODERATION"
+    | "COMMUNITY_ROLE";
   /**
    * One general sentence for the type, e.g. "Someone replied to you.", to show when this
    * build doesn't know the type (#444). Missing from servers older than this field.
@@ -519,6 +520,8 @@ export type AppNotification = {
    * `note`. Show it with `moderationNoticeText()`. Missing from servers older than this field.
    */
   moderation?: ModerationNotice | null;
+  /** COMMUNITY_ROLE (#537): your new role or its end. Show it with `roleNoticeText()`. */
+  role?: RoleNotice | null;
   /** DIRECT_MESSAGE (#59): the conversation to open. */
   conversationId: string | null;
   /**

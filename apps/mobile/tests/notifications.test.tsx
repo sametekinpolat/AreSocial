@@ -136,6 +136,15 @@ describe("a moderation decision (#537)", () => {
   });
 });
 
+describe("a new role (#537)", () => {
+  const n: AppNotification = { ...base, type: "COMMUNITY_ROLE", summary: "Your role in a community changed.", communityName: "chess", role: { change: "MODERATOR_ADDED" } };
+
+  it("says what changed, or its summary when this app can't read it", () => {
+    expect(notificationText(n)).toBe("You are now a moderator of c/chess.");
+    expect(notificationText({ ...n, role: { change: "HELPER" } as never })).toBe(n.summary);
+  });
+});
+
 describe("a deleted community (#399)", () => {
   const deleted: AppNotification = {
     ...base, id: "n9", type: "COMMUNITY_DELETED", actorHandle: null, actorUsername: null, postId: null, postTitle: null, communityName: "chess", excerpt: null, href: null,
@@ -234,6 +243,10 @@ describe("what a tap opens (#425)", () => {
       { fields: { communityName: "chess", moderation: ban, href: "/communities/chess" }, opens: { screen: "/communities/chess" } },
       { fields: { moderation: { ...ban, restriction: null, removed: "message", byTeam: true } }, opens: null },
     ],
+    COMMUNITY_ROLE: [
+      { fields: { communityName: "chess", role: { change: "OWNER" }, href: "/communities/chess/moderation" }, opens: { screen: "/moderation/chess" } },
+      { fields: { communityName: "chess", role: { change: "MODERATOR_REMOVED" }, href: "/communities/chess" }, opens: { screen: "/communities/chess" } },
+    ],
   };
   const all = Object.entries(cases).flatMap(([type, list]) =>
     list.map(({ fields, opens }) => ({ n: { ...bare, ...fields, type: type as AppNotification["type"] }, type, href: fields.href ?? "nothing", opens }))
@@ -245,8 +258,9 @@ describe("what a tap opens (#425)", () => {
   };
 
   // An older server sends no href; the app then finds the same target itself.
+  // Such a server never sends COMMUNITY_ROLE (#537), which is newer than href.
   describe.each([["with the server's link", true], ["from a server that sends no link", false]])("%s", (_, sent) => {
-    it.each(all)("$type about $href: marks it read and opens its target", async ({ n, opens }) => {
+    it.each(sent ? all : all.filter(({ type }) => type !== "COMMUNITY_ROLE"))("$type about $href: marks it read and opens its target", async ({ n, opens }) => {
       const row = await show(sent ? n : { ...n, href: undefined });
       expect(row.props.accessibilityHint).toBe(opens ? undefined : "Marks it as read");
       await fireEvent.press(row);

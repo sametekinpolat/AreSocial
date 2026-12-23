@@ -13,6 +13,7 @@ import {
   Gavel,
   Mail,
   MessageCircle,
+  Shield,
   ShieldAlert,
   ShieldX,
   Trash2,
@@ -39,7 +40,7 @@ import { respondToInviteAction } from "@/actions/communities";
 import { groupByAge, handleLabel } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { COMMUNITY_DELETION } from "@aresocial/shared/communities";
-import { moderationNoticeText } from "@aresocial/shared/moderation";
+import { moderationNoticeText, roleNoticeText } from "@aresocial/shared/moderation";
 import { known, UNKNOWN_NOTIFICATION, warnUnknown } from "@aresocial/shared/unknown";
 import { REPORT_CATEGORIES, type ReportCategoryKey } from "@aresocial/shared/reports/categories";
 
@@ -60,6 +61,7 @@ const KINDS: Record<Kind, { icon: LucideIcon; tone: Tone; label: string; filter:
   MALWARE_BLOCKED: { icon: ShieldX, tone: "danger", label: "Antivirus", filter: "all" },
   COMMUNITY_DELETED: { icon: Trash2, tone: "danger", label: "Community", filter: "all" },
   MODERATION: { icon: Gavel, tone: "warning", label: "Moderation", filter: "all" },
+  COMMUNITY_ROLE: { icon: Shield, tone: "tint", label: "Your role", filter: "all" },
 };
 
 /** Null for a type newer than this tab (#444), after a deploy. */
@@ -315,6 +317,7 @@ function Message({ n }: { n: Notification }) {
         </>
       )}
       {n.type === "MODERATION" && (moderationNoticeText(n) ?? n.summary)}
+      {n.type === "COMMUNITY_ROLE" && (roleNoticeText(n) ?? n.summary)}
       {!kindOf(n) && (n.summary || UNKNOWN_NOTIFICATION.text)}
     </p>
   );

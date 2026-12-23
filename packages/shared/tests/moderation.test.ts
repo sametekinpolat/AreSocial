@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { MOD_REASON_MAX, ModReasonSchema, moderationNoticeText, reasonLabel, type ModerationNotice } from "../src/moderation";
+import { MOD_REASON_MAX, ModReasonSchema, moderationNoticeText, reasonLabel, roleNoticeText, type ModerationNotice } from "../src/moderation";
+import { BANNED_MESSAGE, restrictionMessage } from "../src/restrictions";
 import { PUSH_NOTIFICATION_TYPES } from "../src/validations/settings";
 
 /** What people read about a moderation decision (#537). */
@@ -39,6 +40,31 @@ describe("moderationNoticeText", () => {
     expect(say({ removed: "event" as never })).toBeNull();
     expect(say({})).toBeNull();
     expect(moderationNoticeText({ communityName: null, postTitle: null, note: null })).toBeNull();
+  });
+});
+
+describe("roleNoticeText", () => {
+  it.each([
+    ["MODERATOR_ADDED", "You are now a moderator of c/chess."],
+    ["MODERATOR_REMOVED", "You are no longer a moderator of c/chess."],
+    ["OWNER", "You are now the owner of c/chess."],
+    ["OWNER_LEFT", "You are now the owner of c/chess, because its previous owner left."],
+  ] as const)("describes %s", (change, text) => expect(roleNoticeText({ role: { change }, communityName: "chess" })).toBe(text));
+
+  it("is null for what this build can't read", () => {
+    expect(roleNoticeText({ role: { change: "HELPER" as never }, communityName: "chess" })).toBeNull();
+    expect(roleNoticeText({ communityName: "chess" })).toBeNull();
+  });
+});
+
+describe("restrictionMessage", () => {
+  const expiresAt = new Date("2026-12-30T11:00:00.000Z");
+  it("adds the end and the reason, where there are any", () => {
+    expect(restrictionMessage({ type: "BAN", expiresAt: null, reason: null })).toBe(BANNED_MESSAGE);
+    expect(restrictionMessage({ type: "BAN", expiresAt: null, reason: "Threats" })).toBe(`${BANNED_MESSAGE} Reason: Threats`);
+    expect(restrictionMessage({ type: "MUTE", expiresAt, reason: "Spam" })).toBe(
+      "You are muted in this community and can't post or comment. This ends on 30 Dec 2026, 14:00 (Istanbul time). Reason: Spam"
+    );
   });
 });
 

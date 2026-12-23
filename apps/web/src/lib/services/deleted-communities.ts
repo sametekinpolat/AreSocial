@@ -95,12 +95,13 @@ export async function restoreCommunity(userId: string, input: unknown, now = new
         action: ModActionType.RESTORE_COMMUNITY,
         details: { reason, deletedAt: deletedAt!.toISOString(), deletedById },
       });
-      if (newOwner) {
-        await handOverCommunity(tx, { communityId, newOwnerId: newOwner.user.id, moderatorId: userId, details: { restored: true } });
-      }
+      const promoted = newOwner
+        ? await handOverCommunity(tx, { communityId, newOwnerId: newOwner.user.id, moderatorId: userId, details: { restored: true } })
+        : [];
       // "c/… was deleted" isn't true any more.
       const alerts = { type: NotificationType.COMMUNITY_DELETED, communityId };
-      told = (await tx.notification.findMany({ where: alerts, select: { userId: true } })).map((n) => n.userId);
+      const alerted = await tx.notification.findMany({ where: alerts, select: { userId: true } });
+      told = [...new Set([...promoted, ...alerted.map((n) => n.userId)])];
       await tx.notification.deleteMany({ where: alerts });
 
       const takenOver = newOwner?.user.username ? ` u/${newOwner.user.username} is its new owner.` : "";

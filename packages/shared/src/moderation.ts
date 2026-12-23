@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { EVENT_TIME_ZONE, EVENT_TIME_ZONE_LABEL } from "./event-time";
+import { formatDateTime } from "./event-time";
 
 /**
  * Telling people about moderation decisions (#537): the reasons moderators
@@ -37,17 +37,6 @@ export const ModerationNoticeSchema = z.object({
 });
 export type ModerationNotice = z.infer<typeof ModerationNoticeSchema>;
 
-// Istanbul time, named, so the web server, the browser and the phone print the same text.
-const UNTIL = new Intl.DateTimeFormat("en-GB", {
-  day: "numeric",
-  month: "short",
-  year: "numeric",
-  hour: "2-digit",
-  minute: "2-digit",
-  hourCycle: "h23",
-  timeZone: EVENT_TIME_ZONE,
-});
-
 /** What a MODERATION notification says, reason included, or null when this build can't read it (show `summary`). */
 export function moderationNoticeText(n: {
   moderation?: ModerationNotice | null;
@@ -73,7 +62,7 @@ export function moderationNoticeText(n: {
   if (restriction?.type === "BAN") did.push(`banned you${where("from")}`);
   if (restriction?.type === "MUTE") {
     const end = restriction.until
-      ? `until ${UNTIL.format(new Date(restriction.until))} (${EVENT_TIME_ZONE_LABEL})`
+      ? `until ${formatDateTime(restriction.until)}`
       : "until a moderator lifts it";
     did.push(`muted you${where("in")} ${end}`);
   }
@@ -83,4 +72,26 @@ export function moderationNoticeText(n: {
   // Lifting something needs no explanation.
   const reason = n.note ? ` Reason: ${n.note}` : lifted ? "" : " No reason was given.";
   return `${byTeam ? "The AreSocial team" : "A moderator"} ${did.join(" and ")}.${reason}`;
+}
+
+/**
+ * `Notification.details` of a COMMUNITY_ROLE notification. OWNER_LEFT: they
+ * became the owner because the previous one's account is gone or going.
+ */
+export const RoleNoticeSchema = z.object({
+  change: z.enum(["MODERATOR_ADDED", "MODERATOR_REMOVED", "OWNER", "OWNER_LEFT"]),
+});
+export type RoleNotice = z.infer<typeof RoleNoticeSchema>;
+
+/** What a COMMUNITY_ROLE notification says, or null when this build can't read it (show `summary`). */
+export function roleNoticeText(n: { role?: RoleNotice | null; communityName: string | null }): string | null {
+  const parsed = RoleNoticeSchema.safeParse(n.role);
+  if (!parsed.success) return null;
+  const community = n.communityName ? `c/${n.communityName}` : "a community";
+  return {
+    MODERATOR_ADDED: `You are now a moderator of ${community}.`,
+    MODERATOR_REMOVED: `You are no longer a moderator of ${community}.`,
+    OWNER: `You are now the owner of ${community}.`,
+    OWNER_LEFT: `You are now the owner of ${community}, because its previous owner left.`,
+  }[parsed.data.change];
 }
