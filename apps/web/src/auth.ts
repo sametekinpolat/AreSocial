@@ -48,6 +48,9 @@ export class TwoFactorRequired extends CredentialsSignin {
   }
 }
 
+/** The account's sessions were ended between the code and the new session (#396). */
+const SIGN_IN_EXPIRED = "This sign-in has expired. Enter your password again.";
+
 /** The code step failed; `message` is for the page. `code` says whether to go back to the password. */
 export class TwoFactorFailed extends CredentialsSignin {
   constructor(readonly reason: ServiceErrorCode, readonly userMessage: string) {
@@ -236,6 +239,7 @@ export const { handlers, signIn, signOut, auth, unstable_update } = NextAuth({
           username: account.username ?? undefined,
           mustSetPassword: account.mustSetPassword,
           mustChooseUsername: account.mustChooseUsername,
+          sessionVersion: account.sessionVersion,
         };
       }
     }),
@@ -263,6 +267,7 @@ export const { handlers, signIn, signOut, auth, unstable_update } = NextAuth({
           username: account.username ?? undefined,
           mustSetPassword: account.mustSetPassword,
           mustChooseUsername: account.mustChooseUsername,
+          sessionVersion: account.sessionVersion,
           twoFactorNote: note,
         };
       },
@@ -286,6 +291,7 @@ export const { handlers, signIn, signOut, auth, unstable_update } = NextAuth({
           username: account.username ?? undefined,
           mustSetPassword: account.mustSetPassword,
           mustChooseUsername: account.mustChooseUsername,
+          sessionVersion: account.sessionVersion,
         };
       },
     }),
@@ -319,8 +325,14 @@ export const { handlers, signIn, signOut, auth, unstable_update } = NextAuth({
         notify: params.account?.provider !== "email-verification",
         // How the second step was passed, for the sign-in email (#348).
         twoFactorNote: params.user?.twoFactorNote,
+        sessionVersion: params.user?.sessionVersion,
         checkWebSession: (sid, userId, client) => checkWebSessionOnce(sid, userId, client.ip, client.userAgent),
       });
+      // Auth.js would report a sign-in without a session as a success (#396).
+      if (!checked && signedIn && params.account?.type === "credentials") {
+        if (params.account.provider === "two-factor") throw new TwoFactorFailed("NOT_FOUND", SIGN_IN_EXPIRED);
+        throw new CredentialsSignin();
+      }
       // A session that was valid and has now ended: tell the browser (#303).
       if (!checked && !signedIn && token.id) await markSignedOut(token.sid, token.id);
       return checked;
