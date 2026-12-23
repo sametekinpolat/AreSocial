@@ -323,8 +323,14 @@ createPost(link) ──▶ attaches the same row (never waits for it)
   the same guard and re-encoded to WebP like a photo
   (`LINK_PREVIEW_IMAGE_RULE`), so readers' browsers never contact the
   linked site and nothing in the file survives.
-- **Text is cleaned**: entities decoded, control and bidi-override
-  characters removed, lengths capped (title 200, description 300, site 80).
+- **One pass over the page** (`link-metadata.ts`): `htmlparser2` reads it
+  once and stops at the end of the head. Together with the size limit and a
+  cap on open elements, this bounds the work for any page. Broken HTML is
+  read as browsers read it: text after an unclosed comment is ignored, and
+  the first of a repeated attribute counts.
+- **Text is cleaned**: entities decoded once (by the parser), control and
+  bidi-override characters removed, lengths capped (title 200, description
+  300, site 80).
 - **Lifecycle**: PENDING → READY (a page with a title or an image) or
   FAILED (user-safe reason). READY is refreshed after 7 days, keeping the
   old preview until the new one is in (a failed refresh keeps it); FAILED
