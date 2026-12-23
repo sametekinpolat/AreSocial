@@ -14,6 +14,7 @@ import type { OAuthProvider } from "@/lib/auth-providers";
 import { TwoFactorStep, type TwoFactorChallenge } from "@/components/auth/two-factor-step";
 import { useFinishSignIn } from "@/hooks/use-finish-sign-in";
 import { loginAction, sendTwoFactorEmailCodeAction } from "@/actions/auth";
+import { callAction } from "@/lib/call-action";
 
 export function LoginForm({
   callbackUrl,
@@ -47,8 +48,10 @@ export function LoginForm({
     const formData = new FormData(e.currentTarget);
 
     startTransition(async () => {
-      const result = await loginAction(formData);
-      if (result?.requiresVerification) {
+      const result = await callAction(() => loginAction(formData));
+      if ("requestFailed" in result) {
+        setError(result.error);
+      } else if (result?.requiresVerification) {
         const email = result.email ?? String(formData.get("identifier") ?? "");
         router.push(`/verify-email?email=${encodeURIComponent(email)}`);
       } else if (result?.error) {
@@ -57,7 +60,7 @@ export function LoginForm({
         const { challenge, methods } = result.twoFactor;
         setIdentifier(String(formData.get("identifier") ?? ""));
         // With only email codes there is one thing to do, so the code is already on its way.
-        const sent = methods.includes("totp") ? null : await sendTwoFactorEmailCodeAction(challenge);
+        const sent = methods.includes("totp") ? null : await callAction(() => sendTwoFactorEmailCodeAction(challenge));
         setSecondStep({
           challenge,
           methods,

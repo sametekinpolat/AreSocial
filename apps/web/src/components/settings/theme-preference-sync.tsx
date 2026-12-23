@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react";
 import { useTheme } from "next-themes";
 import { updateThemeAction } from "@/actions/settings";
+import { callAction } from "@/lib/call-action";
 import type { ThemePreference } from "@aresocial/shared/validations/settings";
 
 const SAVE_DELAY_MS = 600;
@@ -32,7 +33,7 @@ export function ThemePreferenceSync({ userId, saved }: { userId: string; saved: 
     // Debounced so flicking through options saves once; a newer change cancels this.
     const timer = setTimeout(() => {
       lastSaved.current = theme;
-      void updateThemeAction(theme);
+      void callAction(() => updateThemeAction(theme)); // fails quietly
     }, SAVE_DELAY_MS);
     return () => clearTimeout(timer);
   }, [theme]);

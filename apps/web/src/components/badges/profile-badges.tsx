@@ -11,6 +11,7 @@ import { toast } from "@/components/ui/toast";
 import { UserBadge } from "@/components/ui/user-badge";
 import { BadgePicker } from "@/components/badges/badge-picker";
 import { assignBadgeAction, revokeBadgeAction } from "@/actions/badges";
+import { callAction } from "@/lib/call-action";
 import { BADGE_LIMITS, type BadgeDisplay } from "@aresocial/shared/badges";
 
 export type BadgeAdmin = {
@@ -88,7 +89,7 @@ function AssignSheet({
   const submit = () =>
     startTransition(async () => {
       if (!badgeId) return setError("Pick a badge.");
-      const result = await assignBadgeAction({ badgeId, userId });
+      const result = await callAction(() => assignBadgeAction({ badgeId, userId }));
       if (!result.ok) return setError(result.error);
       toast.success(result.message);
       setBadgeId(null);
@@ -137,7 +138,7 @@ function RevokeSheet({
   const submit = () =>
     startTransition(async () => {
       if (!badge) return;
-      const result = await revokeBadgeAction({ badgeId: badge.id, userId, reason });
+      const result = await callAction(() => revokeBadgeAction({ badgeId: badge.id, userId, reason }));
       if (!result.ok) return setError(result.error);
       toast.success(result.message);
       setReason("");

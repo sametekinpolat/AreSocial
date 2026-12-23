@@ -7,6 +7,7 @@ import { SIGN_UP_LINK_TEXT } from "@aresocial/shared/email-links";
 import { AUTH_LIMITS } from "@aresocial/shared/validations/auth";
 import { loginAction } from "@/actions/auth";
 import { refuseSignUpAction, verifyWithPasswordAction } from "@/actions/verify";
+import { callAction } from "@/lib/call-action";
 import { AuthShell } from "@/components/auth/auth-shell";
 import { PasswordInput } from "@/components/auth/password-input";
 import { TwoFactorStep, type TwoFactorChallenge } from "@/components/auth/two-factor-step";
@@ -34,14 +35,15 @@ export function VerifyConfirm({ token, username }: { token: string; username: st
     const password = String(new FormData(e.currentTarget).get("password") ?? "");
 
     startTransition(async () => {
-      const verified = await verifyWithPasswordAction(token, password);
+      const verified = await callAction(() => verifyWithPasswordAction(token, password));
       if (!verified.ok) return setError(verified.error);
 
       const credentials = new FormData();
       credentials.set("identifier", verified.email);
       credentials.set("password", password);
-      const login = await loginAction(credentials);
-      if (login.success) await finish("/");
+      const login = await callAction(() => loginAction(credentials));
+      if ("requestFailed" in login) setOutcome("verified");
+      else if (login.success) await finish("/");
       else if (login.twoFactor) setSecondStep(login.twoFactor);
       // Verified all the same: the login page takes it from here.
       else setOutcome("verified");
@@ -51,7 +53,7 @@ export function VerifyConfirm({ token, username }: { token: string; username: st
   function refuse() {
     setError(null);
     startTransition(async () => {
-      const result = await refuseSignUpAction(token);
+      const result = await callAction(() => refuseSignUpAction(token));
       if (result.error) setError(result.error);
       else setOutcome("refused");
     });

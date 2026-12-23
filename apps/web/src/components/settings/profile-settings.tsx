@@ -18,6 +18,7 @@ import { CommunityTheme } from "@/components/community/community-theme";
 import { ReadOnlyRow } from "@/components/settings/read-only-row";
 import { updateProfileAction } from "@/actions/settings";
 import { applyProfileImagesAction } from "@/actions/media";
+import { callAction } from "@/lib/call-action";
 import { UploadError, uploadMedia, type UploadState } from "@/lib/media/upload-client";
 import { uploadNotice } from "@aresocial/shared/upload-switches";
 import { refreshUploadSwitches, useUploadSwitches } from "@/hooks/use-upload-switches";
@@ -119,10 +120,12 @@ function ImagesCard({ username, image, banner }: { username: string; image: stri
         bannerPick ? uploadMedia(bannerPick.file, "BANNER", { onState: onState("banner") }) : null,
       ]);
       setStep("saving");
-      const result = await applyProfileImagesAction({
-        avatarId: avatarUpload?.mediaId,
-        bannerId: bannerUpload?.mediaId,
-      });
+      const result = await callAction(() =>
+        applyProfileImagesAction({
+          avatarId: avatarUpload?.mediaId,
+          bannerId: bannerUpload?.mediaId,
+        })
+      );
       if (result.error) {
         setError(result.error);
         return;
@@ -232,7 +235,7 @@ function DisplayNameCard({ name, username }: { name: string | null; username: st
     if (!changed) return;
     const formData = new FormData(e.currentTarget);
     startTransition(async () => {
-      const result = await updateProfileAction(formData);
+      const result = await callAction(() => updateProfileAction(formData));
       if (result.error) {
         setError(result.error);
         return;

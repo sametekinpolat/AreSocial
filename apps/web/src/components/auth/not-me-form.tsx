@@ -6,6 +6,7 @@ import { Loader2, LogOut } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { InlineAlert } from "@/components/ui/inline-alert";
 import { confirmNotMeAction } from "@/actions/auth";
+import { callAction } from "@/lib/call-action";
 import { AUTH_LIMITS } from "@aresocial/shared/validations/auth";
 import { istanbulTime } from "@/lib/istanbul-time";
 import type { NotMeLink, NotMeNext } from "@/lib/services/not-me";
@@ -21,7 +22,7 @@ export function NotMeForm({ token, signIn }: { token: string; signIn: NotMeLink 
   function confirm() {
     setError(null);
     startTransition(async () => {
-      const result = await confirmNotMeAction(token);
+      const result = await callAction(() => confirmNotMeAction(token));
       if (result.ok) setNext(result.data.next);
       else setError(result.error);
     });

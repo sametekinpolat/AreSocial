@@ -9,6 +9,7 @@ import { SessionRefresh } from "@/components/settings/session-refresh";
 import { Button } from "@/components/ui/button";
 import { InlineAlert } from "@/components/ui/inline-alert";
 import { loginHref } from "@/lib/auth-redirect";
+import { callAction } from "@/lib/call-action";
 import type { ActionState } from "@/lib/services/result";
 
 type LinkAction = (token: string) => Promise<ActionState>;
@@ -74,7 +75,7 @@ export function EmailLinkConfirm({
   function run(action: LinkAction, done: NonNullable<typeof outcome>) {
     setError(null);
     startTransition(async () => {
-      const result = await action(token);
+      const result = await callAction(() => action(token));
       if (result.error) setError(result.error);
       else setOutcome(done);
     });

@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { CommunityCard } from "@/components/community/community-card";
 import { createCommunityAction } from "@/actions/communities";
+import { callAction } from "@/lib/call-action";
 import { COMMUNITY_LIMITS } from "@aresocial/shared/validations/community";
 
 const { nameMin, nameMax, namePattern, descriptionMax } = COMMUNITY_LIMITS;
@@ -47,7 +48,8 @@ export function CreateCommunityForm({ onSuccess, initialName = "" }: { onSuccess
     formData.set("description", description);
 
     startTransition(async () => {
-      const result = await createCommunityAction(formData);
+      const result = await callAction(() => createCommunityAction(formData));
+      if ("requestFailed" in result) return setError(result.error);
       if (result.error) {
         setError(result.error);
         return;

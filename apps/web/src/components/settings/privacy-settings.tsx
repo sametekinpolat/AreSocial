@@ -15,6 +15,7 @@ import { SectionCard } from "@/components/ui/section-card";
 import { toast } from "@/components/ui/toast";
 import { useBlock } from "@/hooks/use-block";
 import { requestDataExportAction } from "@/actions/settings";
+import { callAction } from "@/lib/call-action";
 import { formatShortDate, handleLabel } from "@/lib/format";
 import type { BlockedUser } from "@/lib/services/blocks";
 import type { DataExportState } from "@/lib/services/data-export";
@@ -64,18 +65,19 @@ function DataExportCard({ state, size }: { state: DataExportState; size: string 
   // The worker finishes in the background; refresh until it does.
   useEffect(() => {
     if (!preparing) return;
-    const timer = setInterval(() => router.refresh(), PENDING_REFRESH_MS);
+    // Without a connection, Next would leave the page to refresh it (#370).
+    const timer = setInterval(() => navigator.onLine && router.refresh(), PENDING_REFRESH_MS);
     return () => clearInterval(timer);
   }, [preparing, router]);
 
   function request() {
     startTransition(async () => {
-      const result = await requestDataExportAction();
+      const result = await callAction(() => requestDataExportAction());
       if (result.error) {
         toast.error(result.error);
         return;
       }
-      toast.success(result.success ?? "We're preparing your data.");
+      toast.success(("success" in result && result.success) || "We're preparing your data.");
       router.refresh();
     });
   }

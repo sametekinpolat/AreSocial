@@ -13,6 +13,7 @@ import { ProviderIcon } from "@/components/auth/provider-icons";
 import { OAUTH_PROVIDER_INFO, type OAuthProvider } from "@/lib/auth-providers";
 import { PasswordInput } from "@/components/auth/password-input";
 import { reauthenticateAction, requestAccountDeletionAction } from "@/actions/account-deletion";
+import { callAction } from "@/lib/call-action";
 import type { CommunityHandOver, DeletionPlan } from "@/lib/services/account-deletion";
 import { ACCOUNT_DELETION } from "@aresocial/shared/validations/account-deletion";
 
@@ -69,11 +70,13 @@ export function DeleteAccountForm({
     if (!canSubmit) return;
     setError(null);
     startTransition(async () => {
-      const result = await requestAccountDeletionAction({
-        confirmUsername: username,
-        password: plan.hasPassword ? password : undefined,
-        removeContent,
-      });
+      const result = await callAction(() =>
+        requestAccountDeletionAction({
+          confirmUsername: username,
+          password: plan.hasPassword ? password : undefined,
+          removeContent,
+        })
+      );
       if (result?.error) setError(result.error);
     });
   }
@@ -187,7 +190,7 @@ export function DeleteAccountForm({
                     size="sm"
                     onClick={() =>
                       startTransition(async () => {
-                        const result = await reauthenticateAction(provider);
+                        const result = await callAction(() => reauthenticateAction(provider));
                         if (result.error) setError(result.error);
                       })
                     }

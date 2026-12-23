@@ -5,10 +5,11 @@ import { AtSign, Check, Loader2, X } from "lucide-react";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { checkUsernameAvailability } from "@/actions/auth";
+import { callAction } from "@/lib/call-action";
 import { AUTH_LIMITS, usernameSchema } from "@aresocial/shared/validations/auth";
 
 export type UsernameAvailability =
-  | { status: "idle" | "checking" | "available" | "taken" }
+  | { status: "idle" | "checking" | "available" | "taken" | "unknown" }
   | { status: "invalid"; message: string };
 
 /** True while the name can't be submitted: taken or breaking the rules. */
@@ -17,10 +18,11 @@ export const usernameBlocked = (a: UsernameAvailability) => a.status === "taken"
 /**
  * Debounced "is this username free?" check. The rules are checked here first
  * with the same schema the server uses, so a name that breaks them is never
- * shown as available (#140); only valid names go to the server.
+ * shown as available (#140); only valid names go to the server. If the
+ * check fails, the status is `unknown` and the server decides on submit.
  */
 export function useUsernameAvailability(username: string, delay = 450): UsernameAvailability {
-  const [result, setResult] = useState<{ name: string; status: "available" | "taken" | "invalid"; message?: string } | null>(
+  const [result, setResult] = useState<{ name: string; status: "available" | "taken" | "invalid" | "unknown"; message?: string } | null>(
     null,
   );
   const name = username.trim();
@@ -32,10 +34,12 @@ export function useUsernameAvailability(username: string, delay = 450): Username
     if (!checkable || ruleError) return;
     let cancelled = false;
     const id = setTimeout(async () => {
-      const check = await checkUsernameAvailability(name);
-      if (cancelled || !check) return;
+      const check = await callAction(() => checkUsernameAvailability(name));
+      if (cancelled) return;
       setResult(
-        check.status === "invalid"
+        !check || "requestFailed" in check
+          ? { name, status: "unknown" }
+          : check.status === "invalid"
           ? { name, status: "invalid", message: check.message }
           : { name, status: check.status },
       );

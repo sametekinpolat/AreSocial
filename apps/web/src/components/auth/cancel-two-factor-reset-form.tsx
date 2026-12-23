@@ -6,6 +6,7 @@ import { Loader2, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { InlineAlert } from "@/components/ui/inline-alert";
 import { cancelTwoFactorResetByLinkAction } from "@/actions/two-factor";
+import { callAction } from "@/lib/call-action";
 import { istanbulTime } from "@/lib/istanbul-time";
 
 /** The confirmation step of the emailed "Cancel the reset" link (#349). */
@@ -17,7 +18,7 @@ export function CancelTwoFactorResetForm({ token, takesEffectAt }: { token: stri
   function cancel() {
     setError(null);
     startTransition(async () => {
-      const result = await cancelTwoFactorResetByLinkAction(token);
+      const result = await callAction(() => cancelTwoFactorResetByLinkAction(token));
       if ("error" in result) setError(result.error);
       else setDone(result.success);
     });
