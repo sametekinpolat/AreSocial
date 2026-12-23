@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { DataExportResponse, ProfilePrivacyResponse } from "@aresocial/shared/api";
+import type { DataExportResponse, MeResponse, MySettingsResponse, ProfilePrivacyResponse, UserProfileResponse } from "@aresocial/shared/api";
 import type { AddressChangeInput } from "@aresocial/shared/client";
 import type { ProfilePrivacyInput } from "@aresocial/shared/validations/profile-privacy";
 import type { SessionKind } from "@aresocial/shared/sessions";
@@ -12,8 +12,8 @@ import { twoFactorKeys } from "./use-two-factor";
 
 /**
  * Settings (#269): the web's Settings → Profile, Preferences, Account and
- * Privacy. Every change that shows elsewhere (name, photo) reloads the
- * session's account and the lists that show it, so it appears at once.
+ * Privacy. A change that shows elsewhere (name, photo) is applied from the
+ * API's answer, so it appears at once even if the reload after it fails (#375).
  */
 export const settingsKeys = {
   all: ["me", "settings"] as const,
@@ -54,24 +54,45 @@ export function useMySettings() {
   return useQuery({ queryKey: settingsKeys.all, queryFn: () => api.me.settings.get() });
 }
 
-/** Reloads the account everywhere it shows: header, profile, post cards, comments. */
-function useRefreshAccount() {
+/**
+ * Shows a saved name or photo in the menus, Settings and your profile, then
+ * reloads everything that carries it. Nothing waits for that: the save worked.
+ */
+function useApplyToAccount() {
   const queryClient = useQueryClient();
-  const { reload, user } = useSession();
-  return async () => {
-    await reload();
-    await queryClient.invalidateQueries({ queryKey: settingsKeys.all, exact: true });
-    if (user?.username) await queryClient.invalidateQueries({ queryKey: profileKeys.detail(user.username) });
-    await queryClient.invalidateQueries({ queryKey: ["posts"] });
-    await queryClient.invalidateQueries({ queryKey: ["comments"] });
+  const { reload, updateAccount, user } = useSession();
+  return (
+    account: Partial<Pick<MeResponse["user"], "name" | "image">>,
+    profile: Partial<Pick<MySettingsResponse, "name" | "image" | "bannerImageUrl">> = account
+  ) => {
+    updateAccount({ user: account });
+    queryClient.setQueryData<MySettingsResponse>(settingsKeys.all, (old) => old && { ...old, ...profile });
+    void reload();
+    void queryClient.invalidateQueries({ queryKey: settingsKeys.all, exact: true });
+    if (user?.username) {
+      const key = profileKeys.detail(user.username);
+      queryClient.setQueryData<UserProfileResponse>(key, (old) => old && { ...old, user: { ...old.user, ...profile } });
+      void queryClient.invalidateQueries({ queryKey: key });
+    }
+    void queryClient.invalidateQueries({ queryKey: ["posts"] });
+    void queryClient.invalidateQueries({ queryKey: ["comments"] });
   };
+}
+
+/** Saves your display name. */
+export function useUpdateProfile() {
+  const apply = useApplyToAccount();
+  return useMutation({
+    mutationFn: (name: string) => api.me.updateProfile({ name }),
+    onSuccess: ({ user }) => apply({ name: user.name }),
+  });
 }
 
 export type SaveStep = "idle" | "uploading" | "processing" | "saving";
 
 /** Uploads the picked avatar and/or banner (in parallel, like the web), then applies them. */
 export function useSaveProfileImages(onStep: (step: SaveStep) => void) {
-  const refresh = useRefreshAccount();
+  const apply = useApplyToAccount();
   return useMutation({
     mutationFn: async ({ avatar, banner }: { avatar: PickedFile | null; banner: PickedFile | null }) => {
       onStep("uploading");
@@ -88,7 +109,7 @@ export function useSaveProfileImages(onStep: (step: SaveStep) => void) {
       onStep("saving");
       return api.me.settings.setImages({ avatarId: a?.mediaId, bannerId: b?.mediaId });
     },
-    onSuccess: refresh,
+    onSuccess: ({ image, bannerImageUrl }) => apply({ image }, { image, bannerImageUrl }),
     onSettled: () => onStep("idle"),
   });
 }
@@ -100,7 +121,7 @@ export function useEmailAddresses() {
 
 export function useEmailActions() {
   const queryClient = useQueryClient();
-  const { reload } = useSession();
+  const { reload, updateAccount } = useSession();
   const settled = () =>
     Promise.all([
       queryClient.invalidateQueries({ queryKey: settingsKeys.email }),
@@ -114,11 +135,11 @@ export function useEmailActions() {
     cancelContact: useMutation({ mutationFn: () => api.me.email.cancelContact(), onSuccess: settled }),
     useUniversity: useMutation({
       mutationFn: () => api.me.email.useUniversity(),
-      onSuccess: async (addresses) => {
+      onSuccess: (addresses) => {
         queryClient.setQueryData(settingsKeys.email, addresses);
-        await settled();
-        // The sidebar and menus show the account's email.
-        await reload();
+        updateAccount({ user: { email: addresses.email } });
+        void settled();
+        void reload();
       },
     }),
     changeUniversity: useMutation({ mutationFn: (input: AddressChangeInput) => api.me.universityEmail.change(input), onSuccess: settled, onError }),

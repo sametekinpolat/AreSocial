@@ -9,8 +9,7 @@ import { ProfileSettingsSchema, SETTINGS_LIMITS } from "@aresocial/shared/valida
 import { Avatar, Button, Field, InlineAlert, Input, SectionCard, Text, useToast } from "@/components/ui";
 import { uploadNotice } from "@aresocial/shared/upload-switches";
 import { useUploadSwitches } from "@/hooks/use-app-config";
-import { useUpdateProfile } from "@/hooks/use-profile";
-import { useSaveProfileImages, type SaveStep } from "@/hooks/use-settings";
+import { useSaveProfileImages, useUpdateProfile, type SaveStep } from "@/hooks/use-settings";
 import { errorMessage } from "@/lib/errors";
 import { mediaUrl } from "@/lib/media";
 import { pickProfileImage, type PickedFile } from "@/lib/uploads";

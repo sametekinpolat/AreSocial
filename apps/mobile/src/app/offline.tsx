@@ -1,28 +1,54 @@
-import { useState } from "react";
-import { WifiOff } from "lucide-react-native";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { AppState } from "react-native";
+import { CircleAlert, WifiOff } from "lucide-react-native";
 import { Button, SectionCard, Screen } from "@/components/ui";
 import { useSession } from "@/providers/session";
 
-/** Shown when the saved session can't be checked because the server is unreachable. */
+const TEXT = {
+  connection: {
+    icon: WifiOff,
+    title: "Can't reach AreSocial",
+    description: "Check your connection and try again. You're still signed in.",
+  },
+  server: {
+    icon: CircleAlert,
+    title: "Something went wrong on our side",
+    description: "Wait a minute and try again. You're still signed in.",
+  },
+};
+
+/**
+ * Shown when there is a saved session but no account to show yet, because it
+ * couldn't be checked. Returning to the app checks again (#375).
+ */
 export default function Offline() {
-  const { reload, signOut } = useSession();
-  const [retrying, setRetrying] = useState(false);
+  const { reload, signOut, offlineReason } = useSession();
+  const [checking, setChecking] = useState(false);
+  const running = useRef(false);
+
+  const check = useCallback(async () => {
+    if (running.current) return;
+    running.current = true;
+    setChecking(true);
+    try {
+      await reload();
+    } finally {
+      running.current = false;
+      setChecking(false);
+    }
+  }, [reload]);
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state === "active") void check();
+    });
+    return () => subscription.remove();
+  }, [check]);
+
   return (
     <Screen className="justify-center">
-      <SectionCard
-        icon={WifiOff}
-        title="Can't reach AreSocial"
-        description="Check your connection and try again. You're still signed in."
-      >
-        <Button
-          block
-          loading={retrying}
-          onPress={async () => {
-            setRetrying(true);
-            await reload();
-            setRetrying(false);
-          }}
-        >
+      <SectionCard {...TEXT[offlineReason]}>
+        <Button block loading={checking} onPress={check}>
           Try again
         </Button>
         <Button block variant="ghost" onPress={signOut}>

@@ -95,7 +95,8 @@ If the phone can't connect:
 - tokens are kept only in SecureStore (Keychain / Keystore), never in AsyncStorage or logs;
 - the access token is refreshed shortly before it expires;
 - if the server refuses the refresh, the app signs out and says why;
-- network errors never sign you out: the app shows an offline screen;
+- network and server errors never sign you out. Once your account is loaded, a failed reload changes nothing on screen; the offline screen shows only when there is no account to show yet (at launch or right after logging in), and it checks again when you return to the app;
+- a saved change to your account is shown with `updateAccount` from the API's answer. Call `reload()` after it without waiting for it;
 - signing out is immediate on any connection, and the server session is ended in the background, also after a restart (`src/lib/pending-sign-outs.ts`);
 - every sign-in and sign-out goes through the API client, so requests of the last account can't affect the next one.
 

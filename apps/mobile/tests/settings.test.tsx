@@ -59,6 +59,7 @@ const signIn = (signedIn = true) =>
     status: signedIn ? "signed-in" : "signed-out",
     user: signedIn ? { id: "u-ada", username: "ada", name: "Ada", image: null } : null,
     reload,
+    updateAccount: jest.fn(),
   } as unknown as ReturnType<typeof useSession>);
 
 const settings = (overrides: Partial<MySettingsResponse> = {}): MySettingsResponse => ({

@@ -123,6 +123,17 @@ describe("createApiClient", () => {
     expect(onSignedOut).toHaveBeenCalledWith(why);
   });
 
+  it("still says so when the device can't delete the tokens (#375)", async () => {
+    const store = memoryStore(tokens(1));
+    store.clear = async () => {
+      throw new Error("keychain locked");
+    };
+    const { fetch } = server({ "POST /auth/refresh": () => error(401, "UNAUTHORIZED"), "GET /me": () => error(401, "UNAUTHORIZED") });
+    const { api, onSignedOut } = client(store, fetch);
+    await expect(api.me.get()).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    expect(onSignedOut).toHaveBeenCalledOnce();
+  });
+
   it("keeps the session when the network fails", async () => {
     const store = memoryStore(tokens(1, 0));
     const fetch: FetchLike = vi.fn(async () => {

@@ -1,7 +1,6 @@
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import type { ProfileComment } from "@aresocial/shared/api";
 import { api } from "@/lib/api";
-import { useSession } from "@/providers/session";
 import { nextCursor, postListOptions } from "./use-posts";
 
 /**
@@ -33,20 +32,5 @@ export function useProfileComments(username: string, enabled = true) {
     initialPageParam: undefined as string | undefined,
     getNextPageParam: nextCursor<ProfileComment>,
     enabled,
-  });
-}
-
-/** Saves your display name, then refreshes your session and profile. */
-export function useUpdateProfile() {
-  const queryClient = useQueryClient();
-  const { reload, user } = useSession();
-  return useMutation({
-    mutationFn: (name: string) => api.me.updateProfile({ name }),
-    onSuccess: async () => {
-      await reload();
-      if (user?.username) await queryClient.invalidateQueries({ queryKey: profileKeys.detail(user.username) });
-      // Post cards carry the author's display name.
-      await queryClient.invalidateQueries({ queryKey: ["posts"] });
-    },
   });
 }
