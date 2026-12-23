@@ -392,6 +392,34 @@ there too.
 - Restore: `./scripts/restore.sh backups/<file>.dump`. It stops web and
   worker, replaces the whole database and starts them again.
 
+**Did last night's backup work?** A dump is checked before it gets its
+`.dump` name, and any failed step, the off-server copy included, logs
+`backup FAILED`. A good night ends with `done`:
+
+```sh
+cd /opt/aresocial && export IMAGE_TAG=$(cat .deployed-tag)
+docker compose logs --since 24h backup
+```
+
+Older dumps are deleted only once a new one passed its check, and older
+off-server copies only after a successful copy. The next try is the next
+night. After fixing the cause (often a full disk), run `backup-now.sh`. If
+only the copy failed, the dump is still in `backups/`.
+
+**Get told when backups stop:** set `BACKUP_PING_URL` in `backup.env` to a
+check at an uptime service that expects one call a day, then run
+`docker compose up -d backup`. It is called only after everything succeeded,
+so the service also notices a stopped container. A manual backup calls it too.
+
+**Check one file** (reads all of it, touches no database; no output means
+it is readable):
+
+```sh
+docker compose exec -T backup pg_restore --file=/dev/null /backups/<file>.dump
+```
+
+This doesn't prove that the data is right; only a restore does.
+
 **Test a restore** without touching staging, into a throwaway database:
 
 ```sh
