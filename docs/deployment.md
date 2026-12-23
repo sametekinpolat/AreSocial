@@ -103,7 +103,10 @@ someone was using. Images are tagged with the full commit SHA and with
      is marked failed;
    - removes app images older than the previous version.
 5. The workflow checks that `https://aresocial.sametekinpolat.com/api/health`
-   reports the new commit.
+   reports the new commit, and that storage answers at the public media
+   address. If only the media check fails, the new version is live but
+   uploads and images don't work: look at
+   `docker logs aresocial-cloudflared-1` and `aresocial-seaweedfs-1`.
 
 Pull requests that change `deploy/` or the workflow build the images
 without pushing them, to catch a broken Dockerfile before it reaches `main`.

@@ -113,6 +113,9 @@ services:
 
   # S3-compatible storage, the same as in development. The app's key may do
   # everything; anonymous visitors may only read the public media bucket.
+  # By default it listens on one network's address only. -s3.ip.bind opens the
+  # S3 port on both, so the tunnel (edge) reaches it as well as the app (data);
+  # the internal ports (master, volume, filer) stay off the edge network.
   seaweedfs:
     <<: *common
     image: ${SEAWEEDFS_IMAGE:-chrislusf/seaweedfs:latest}
@@ -130,7 +133,7 @@ services:
           {"name": "anonymous", "actions": ["Read:$$S3_MEDIA_BUCKET"]}
         ]}
         JSON
-        exec weed server -dir=/data -s3 -s3.port=8333 -s3.config=/tmp/s3.json -volume.max=0 -master.volumeSizeLimitMB=1024
+        exec weed server -dir=/data -s3 -s3.port=8333 -s3.ip.bind=0.0.0.0 -s3.config=/tmp/s3.json -volume.max=0 -master.volumeSizeLimitMB=1024
     volumes: [seaweedfs:/data]
     mem_limit: 768m
     networks: [edge, data]
