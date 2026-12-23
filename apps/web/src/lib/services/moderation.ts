@@ -19,6 +19,7 @@ import { removalAccess, requestMediaRelocation, restrictMedia } from "@/lib/medi
 import { ensureLinkPreview } from "@/lib/media/link-preview-store";
 import { normalizeUsername } from "@/lib/username";
 import { activeRestrictionWhere } from "@/lib/services/restrictions";
+import { endMembership, isBannedFrom, lockMembership } from "@/lib/services/community-access";
 import { fail, guard, invalid, ok, type ServiceFail, type ServiceResult } from "@/lib/services/result";
 import { ModeratorPermissionsSchema } from "@aresocial/shared/validations/api";
 import { ownReportError } from "@/lib/services/reports";
@@ -56,6 +57,32 @@ async function hasActiveRestriction(communityId: string, userId: string, type: R
   });
   return existing !== null;
 }
+
+/**
+ * Why this person can't be banned (#401), or `null`. The owner and global
+ * moderators never can; a moderator only by someone who governs the
+ * community. Call it inside the ban's transaction, after lockMembership.
+ */
+async function banTargetProblem(
+  tx: Prisma.TransactionClient,
+  targetUserId: string,
+  communityId: string,
+  actor: { canGovernCommunity: boolean }
+): Promise<ServiceFail | null> {
+  const community = await tx.community.findUnique({ where: { id: communityId }, select: { ownerId: true } });
+  if (community?.ownerId === targetUserId) return fail("FORBIDDEN", "The community's owner can't be banned.");
+  if (await tx.globalModerator.findUnique({ where: { userId: targetUserId }, select: { userId: true } })) {
+    return fail("FORBIDDEN", "Global moderators can't be banned from a community.");
+  }
+  if (actor.canGovernCommunity) return null;
+  const moderator = await tx.communityModerator.findUnique({
+    where: { userId_communityId: { userId: targetUserId, communityId } },
+    select: { userId: true },
+  });
+  return moderator ? fail("FORBIDDEN", "Only the owner or a global moderator can ban a moderator.") : null;
+}
+
+const bannedTarget = (username: string | null) => fail("CONFLICT", `u/${username} is banned from this community.`);
 
 // ─── Reads ────────────────────────────────────────────────────────────────────
 
@@ -320,7 +347,13 @@ export async function resolveReportWithAction(
 
   return guard("resolveReportWithAction", "Something went wrong.", async () => {
     let hidden = 0;
-    await prisma.$transaction(async (tx) => {
+    const refused = await prisma.$transaction(async (tx) => {
+      // Before any write, so a refused ban leaves the report pending (#401).
+      if (isBan && targetUserId) {
+        await lockMembership(tx, targetUserId, communityId);
+        const problem = await banTargetProblem(tx, targetUserId, communityId, ctx);
+        if (problem) return problem;
+      }
       await tx.report.update({ where: { id: reportId }, data: { status: ReportStatus.RESOLVED } });
 
       if (report.postId) {
@@ -392,10 +425,13 @@ export async function resolveReportWithAction(
             reason: reason ?? null,
             restrictionId: restriction.id,
             expiresAt: expiresAt?.toISOString() ?? null,
+            ...(isBan ? await endMembership(tx, targetUserId, communityId) : {}),
           },
         });
       }
+      return null;
     });
+    if (refused) return refused;
 
     requestMediaRelocation(hidden);
     await settleAlerts(communityId);
@@ -670,7 +706,12 @@ export async function restrictUser(
   }
 
   return guard(isBan ? "banUser" : "muteUser", "Something went wrong.", async () => {
-    await prisma.$transaction(async (tx) => {
+    const refused = await prisma.$transaction(async (tx) => {
+      if (isBan) {
+        await lockMembership(tx, target.id, communityId);
+        const problem = await banTargetProblem(tx, target.id, communityId, ctx);
+        if (problem) return problem;
+      }
       const restriction = await tx.communityRestriction.create({
         data: {
           communityId,
@@ -688,10 +729,12 @@ export async function restrictUser(
         action: isBan ? ModActionType.BAN_USER : ModActionType.MUTE_USER,
         targetUserId: target.id,
         details: isBan
-          ? { reason: reason ?? null, restrictionId: restriction.id }
+          ? { reason: reason ?? null, restrictionId: restriction.id, ...(await endMembership(tx, target.id, communityId)) }
           : { reason: reason ?? null, restrictionId: restriction.id, expiresAt: expiresAt ?? null },
       });
+      return null;
     });
+    if (refused) return refused;
     return ok(isBan ? "User banned." : "User muted.", { communityName: ctx.communityName });
   });
 }
@@ -834,16 +877,17 @@ export async function assignModerator(
   if (!target) return fail("NOT_FOUND", `No user called u/${normalizeUsername(targetUsername)}.`);
   if (target.id === userId) return fail("INVALID", "You cannot reassign your own moderator record this way.");
 
-  const member = await prisma.communityMember.findUnique({
-    where: { userId_communityId: { userId: target.id, communityId } },
-    select: { userId: true },
-  });
-  if (!member) {
-    return fail("CONFLICT", `u/${target.username} needs to join the community before they can moderate it.`);
-  }
-
   return guard("assignModerator", "Something went wrong.", async () => {
-    await prisma.$transaction(async (tx) => {
+    const refused = await prisma.$transaction(async (tx) => {
+      await lockMembership(tx, target.id, communityId);
+      if (await isBannedFrom(target.id, communityId, tx)) return bannedTarget(target.username);
+      const member = await tx.communityMember.findUnique({
+        where: { userId_communityId: { userId: target.id, communityId } },
+        select: { userId: true },
+      });
+      if (!member) {
+        return fail("CONFLICT", `u/${target.username} needs to join the community before they can moderate it.`);
+      }
       await tx.communityModerator.upsert({
         where: { userId_communityId: { userId: target.id, communityId } },
         update: permissions,
@@ -856,7 +900,9 @@ export async function assignModerator(
         targetUserId: target.id,
         details: { permissions },
       });
+      return null;
     });
+    if (refused) return refused;
     return ok(`u/${target.username} is now a moderator.`, {
       communityName: ctx.communityName,
       moderator: {
@@ -992,17 +1038,18 @@ export async function transferOwnership(
   if (!newOwner) return fail("NOT_FOUND", `No user called u/${normalizeUsername(newOwnerUsername)}.`);
   if (newOwner.id === userId) return fail("INVALID", "You are already the owner.");
 
-  const isMember = await prisma.communityMember.findUnique({
-    where: { userId_communityId: { userId: newOwner.id, communityId } },
-    select: { userId: true },
-  });
-  if (!isMember) {
-    return fail("CONFLICT", `u/${newOwner.username} needs to be a member of c/${community.name} first.`);
-  }
-
   const fullPermissions = { canManageSettings: true, canManagePosts: true, canRestrictUsers: true };
   return guard("transferOwnership", "Something went wrong.", async () => {
-    await prisma.$transaction(async (tx) => {
+    const refused = await prisma.$transaction(async (tx) => {
+      await lockMembership(tx, newOwner.id, communityId);
+      if (await isBannedFrom(newOwner.id, communityId, tx)) return bannedTarget(newOwner.username);
+      const isMember = await tx.communityMember.findUnique({
+        where: { userId_communityId: { userId: newOwner.id, communityId } },
+        select: { userId: true },
+      });
+      if (!isMember) {
+        return fail("CONFLICT", `u/${newOwner.username} needs to be a member of c/${community.name} first.`);
+      }
       await tx.community.update({ where: { id: communityId }, data: { ownerId: newOwner.id } });
       await tx.communityModerator.upsert({
         where: { userId_communityId: { userId: newOwner.id, communityId } },
@@ -1015,7 +1062,9 @@ export async function transferOwnership(
         action: ModActionType.TRANSFER_COMMUNITY_OWNERSHIP,
         targetUserId: newOwner.id,
       });
+      return null;
     });
+    if (refused) return refused;
     return ok(`c/${community.name} now belongs to u/${newOwner.username}.`, { communityName: community.name });
   });
 }
