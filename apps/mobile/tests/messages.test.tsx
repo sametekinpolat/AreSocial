@@ -18,6 +18,7 @@ import { MessageButton } from "@/components/messages/message-button";
 import { WhoCanMessageCard } from "@/components/settings/who-can-message-card";
 import { applyStreamEvent, messageKeys } from "@/hooks/use-messages";
 import { notificationKeys } from "@/hooks/use-notifications";
+import { profileKeys } from "@/hooks/use-profile";
 import { api } from "@/lib/api";
 import { startLiveStream, type StreamFetch } from "@/lib/live-stream";
 import { setOpenConversation, setStreamLive } from "@/lib/open-conversation";
@@ -367,6 +368,69 @@ describe("several messages at once (#383)", () => {
     await act(async () => rejects[1]!(new ApiRequestError("RATE_LIMITED", "Second delete failed", 429)));
     expect(await screen.findByText("Second delete failed")).toBeTruthy();
     alert.mockRestore();
+  });
+});
+
+describe("a failed load before the first message (#374)", () => {
+  const offline = new ApiRequestError("NETWORK", "Offline", 0);
+  const ERROR = "Couldn't start this conversation";
+  const profile = {
+    user: { id: "u-deniz", username: "deniz", name: null, image: null },
+    badges: [],
+  } as unknown as Awaited<ReturnType<typeof api.users.get>>;
+
+  beforeEach(() => {
+    mockParams.username = "deniz";
+    jest.mocked(api.users.get).mockReset().mockResolvedValue(profile);
+    jest.mocked(api.messages.canMessage).mockReset().mockResolvedValue({ allowed: true, reason: null, conversationId: null });
+  });
+
+  it.each([
+    ["the profile", profileKeys.detail("deniz"), () => jest.mocked(api.users.get).mockRejectedValue(offline)],
+    ["the permission", messageKeys.eligibility("u-deniz"), () => jest.mocked(api.messages.canMessage).mockRejectedValue(offline)],
+  ])("keeps the text and an unsent message when refreshing %s fails", async (_, queryKey, fail) => {
+    jest.mocked(api.messages.send).mockRejectedValue(new ApiRequestError("RATE_LIMITED", "Slow down", 429));
+    await wrap(<NewConversationScreen />);
+    await fireEvent.changeText(await screen.findByLabelText("Message"), "Hi Deniz");
+    await fireEvent.press(screen.getByLabelText("Send"));
+    expect(await screen.findByText("Not sent. Retry")).toBeOnTheScreen();
+    await fireEvent.changeText(screen.getByLabelText("Message"), "Are you coming on");
+
+    fail();
+    await act(async () => client.invalidateQueries({ queryKey }));
+    await waitFor(() => expect(client.getQueryState(queryKey)?.status).toBe("error"));
+    await act(() => new Promise((drawn) => setTimeout(drawn, 0)));
+
+    expect(screen.queryByText(ERROR)).toBeNull();
+    expect(screen.getByLabelText("Message")).toHaveProp("value", "Are you coming on");
+    expect(screen.getByText("Hi Deniz")).toBeOnTheScreen();
+    expect(screen.getByText("Not sent. Retry")).toBeOnTheScreen();
+  });
+
+  it("shows the error for whichever didn't load, and opens after trying again", async () => {
+    jest.mocked(api.users.get).mockRejectedValueOnce(offline);
+    jest.mocked(api.messages.canMessage).mockRejectedValueOnce(offline);
+    await wrap(<NewConversationScreen />);
+    expect(await screen.findByText(ERROR)).toBeOnTheScreen();
+    // The profile loads now, and then the permission fails.
+    await fireEvent.press(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(client.getQueryState(messageKeys.eligibility("u-deniz"))?.status).toBe("error"));
+    await fireEvent.press(await screen.findByRole("button", { name: "Try again" }));
+    expect(await screen.findByLabelText("Message")).toBeOnTheScreen();
+  });
+
+  it("tries both again when the profile's refresh failed too", async () => {
+    client.setQueryData(profileKeys.detail("deniz"), profile);
+    jest.mocked(api.users.get).mockRejectedValueOnce(offline);
+    jest.mocked(api.messages.canMessage).mockRejectedValueOnce(offline);
+    await wrap(<NewConversationScreen />);
+    expect(await screen.findByText(ERROR)).toBeOnTheScreen();
+    await waitFor(() => expect(client.getQueryState(profileKeys.detail("deniz"))?.status).toBe("error"));
+    await act(() => new Promise((drawn) => setTimeout(drawn, 0)));
+    await fireEvent.press(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByLabelText("Message")).toBeOnTheScreen();
+    expect(api.users.get).toHaveBeenCalledTimes(2);
+    expect(api.messages.canMessage).toHaveBeenCalledTimes(2);
   });
 });
 
