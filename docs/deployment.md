@@ -447,7 +447,24 @@ Double-click `scripts\build-apk.bat` (or run `pnpm apk:build`). It:
    folder.
 
 `build-apk.bat --skip-git-checks` builds whatever is checked out, named
-`…-dev.apk`, for your own phone only.
+`…-dev.apk`, for your own phone only. The one exception is an app that has
+to go out before the server:
+
+### App before server
+
+Merging to `main` deploys the server at once. When a release sends something
+older apps can't handle (see
+[unknown values](api/README.md#unknown-values)), the app goes first:
+
+1. On a clean `development`, equal to `origin/development`, run
+   `pnpm apk:build --skip-git-checks` and share that APK. It is signed and
+   talks to staging like any other; only the name ends in `-dev`. The app must
+   still work with the server as it is now.
+2. Wait until people have installed it.
+3. Merge `development` into `main`.
+
+The first release with `COMMUNITY_DELETED` notifications (#399) needs this:
+apps from before #444 can't open their Alerts tab once they get one.
 
 ### Dev app
 

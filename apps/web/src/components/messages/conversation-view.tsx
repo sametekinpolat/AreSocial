@@ -33,7 +33,7 @@ import { useBlock } from "@/hooks/use-block";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { compareMessages, leavesHole, mergeMessages } from "@/lib/messages/merge";
 import { cn } from "@/lib/utils";
-import { GONE_LABEL, MessageText, PersonLine, newDay, timeLabel } from "./message-parts";
+import { MessageText, PersonLine, goneLabel, newDay, timeLabel } from "./message-parts";
 
 /**
  * One conversation (#340): the other person, the messages (older ones load
@@ -386,7 +386,7 @@ function MessageBubble({ message, mine, other }: { message: DirectMessage; mine:
           !visible && "bg-transparent italic text-fg-subtle ring-1 ring-line"
         )}
       >
-        {visible ? <MessageText text={message.body ?? ""} /> : <p>{GONE_LABEL[message.state as "deleted" | "removed"]}</p>}
+        {visible ? <MessageText text={message.body ?? ""} /> : <p>{goneLabel(message.state)}</p>}
         <time dateTime={message.createdAt} className={cn("mt-0.5 block text-[11px] opacity-70", mine && "text-right")}>
           {timeLabel(message.createdAt)}
         </time>

@@ -71,6 +71,16 @@ beforeEach(() => {
   flairs.mockResolvedValue({ flairs: [], required: false });
 });
 
+describe("editing a post with something newer than the app (#444)", () => {
+  it("sends you to the website instead of dropping it", async () => {
+    getPost.mockResolvedValue(makePost({ id: "p1", authorId: "u-ada", content: { type: "doc", content: [{ type: "poll" }] } as never }));
+    await wrap(<ComposeScreen />);
+    expect(await screen.findByText("Edit this post on the website")).toBeOnTheScreen();
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    expect(editPost).not.toHaveBeenCalled();
+  });
+});
+
 describe("editing a post's flair (#320)", () => {
   const EXAM = { id: "f1", name: "Exam", colorHex: "#FF4A47" };
   const retiredPost = makePost({ id: "p1", title: "Old notes", authorId: "u-ada", communityName: "art", flair: { id: "f-old", name: "Old", colorHex: null } });

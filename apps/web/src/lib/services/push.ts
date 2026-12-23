@@ -1,7 +1,8 @@
 import type { PushSettingsResponse } from "@aresocial/shared/api";
 import { PushTokenSchema, type PushNotificationType } from "@aresocial/shared/validations/settings";
 import { prisma } from "@/lib/prisma";
-import { NotificationType } from "@/generated/prisma/client";
+import type { NotificationType } from "@/generated/prisma/client";
+import { NOTIFICATION_TEXT } from "@/lib/services/notification-text";
 import { countUnreadNotifications, visibleNotificationWhere } from "@/lib/services/notifications";
 import { guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
 
@@ -71,19 +72,6 @@ export function pushProvider(): "expo" | null {
 export const PUSH_MAX_AGE_MS = 60 * 60 * 1000;
 /** Expo accepts up to 100 messages a request. */
 const EXPO_BATCH = 100;
-
-const PUSH_TEXT: Record<NotificationType, { title: string; body: string }> = {
-  REPLY: { title: "New reply", body: "Someone replied to you." },
-  MENTION: { title: "New mention", body: "Someone mentioned you." },
-  DIRECT_MESSAGE: { title: "New message", body: "You have a new message." },
-  COMMUNITY_INVITE: { title: "Community invite", body: "You're invited to join a community." },
-  COMMUNITY_EVENT: { title: "New event", body: "There's a new event in one of your communities." },
-  REPORTS: { title: "Reports waiting", body: "Reports are waiting for your review." },
-  URGENT_REPORT: { title: "Urgent report", body: "An urgent report needs your review." },
-  BADGE_REVOKED: { title: "Badge removed", body: "A moderator removed one of your badges." },
-  MALWARE_BLOCKED: { title: "Upload blocked", body: "The antivirus blocked an upload." },
-  COMMUNITY_DELETED: { title: "Community deleted", body: "A community you moderate was deleted." },
-};
 
 export type ExpoMessage = {
   to: string;
@@ -170,7 +158,7 @@ async function messageFor(due: Due, now: Date, badge: number): Promise<ExpoMessa
     : latest.conversationId
       ? `/messages/${latest.conversationId}`
       : "/notifications";
-  return { ...base, ...PUSH_TEXT[latest.type], data: { url } };
+  return { ...base, ...NOTIFICATION_TEXT[latest.type], data: { url } };
 }
 
 export type PushRun = { sent: number; removed: number; failed: number };

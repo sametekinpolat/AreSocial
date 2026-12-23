@@ -7,6 +7,7 @@ import { COMMUNITY_DELETION } from "@aresocial/shared/communities";
 import { handleLabel } from "@aresocial/shared/format";
 import { REPORT_CATEGORIES, type ReportCategoryKey } from "@aresocial/shared/reports/categories";
 import { markdownToDoc } from "@aresocial/shared/rich-text/markdown";
+import { known, UNKNOWN_NOTIFICATION, warnUnknown } from "@aresocial/shared/unknown";
 import { RichText } from "@/components/rich-text/rich-text";
 import { Avatar, Button, Chip, EmptyState, InlineAlert, RelativeTime, SegmentedControl, Skeleton, Text, useToast } from "@/components/ui";
 import { useAnswerInvite, useMarkAllRead, useMarkRead, useNotifications } from "@/hooks/use-notifications";
@@ -30,6 +31,9 @@ const KINDS: Record<Kind, { icon: LucideIcon; label: string }> = {
   MALWARE_BLOCKED: { icon: ShieldX, label: "Antivirus" },
   COMMUNITY_DELETED: { icon: Trash2, label: "Community" },
 };
+
+/** Null for a type newer than this app (#444). */
+const kindOf = (n: AppNotification) => known(KINDS, n.type, "notification type") ?? null;
 
 /** The sentence for a notification, in the web's words. */
 export function notificationText(n: AppNotification) {
@@ -66,6 +70,9 @@ export function notificationText(n: AppNotification) {
       return `The antivirus blocked an upload from ${actor}${n.note ? `: ${n.note}` : ""}`;
     case "COMMUNITY_DELETED":
       return `c/${n.communityName ?? "a community"} ${COMMUNITY_DELETION.notice}`;
+    default:
+      n.type satisfies never;
+      return n.summary || UNKNOWN_NOTIFICATION.text;
   }
 }
 
@@ -76,9 +83,13 @@ function reportCategoryLabel(category: string | null): string | null {
 /**
  * Where tapping a notification goes: its post, or the community. Report
  * alerts open the community; its reports are handled on the website.
- * Message notifications open the conversation.
+ * Message notifications open the conversation. A type this app doesn't know
+ * opens its post or conversation, like its push does (#444).
  */
 function open(n: AppNotification) {
+  if (!kindOf(n) && !n.postId && n.conversationId) {
+    return router.push({ pathname: "/messages/[id]", params: { id: n.conversationId } });
+  }
   // Direct messages (#341): the conversation, or the inbox.
   if (n.type === "DIRECT_MESSAGE") {
     if (n.conversationId) router.push({ pathname: "/messages/[id]", params: { id: n.conversationId } });
@@ -174,13 +185,16 @@ export function NotificationList() {
 function NotificationRow({ n, first }: { n: AppNotification; first: boolean }) {
   const { colors } = useTheme();
   const markRead = useMarkRead();
-  const kind = KINDS[n.type];
-  const Icon = kind.icon;
+  const kind = kindOf(n);
+  const Icon = kind?.icon ?? Bell;
   const excerpt = useMemo(() => (n.excerpt ? markdownToDoc(n.excerpt) : null), [n.excerpt]);
   const text = notificationText(n);
   // A deleted community has no page to open (#399); tapping only marks it read.
-  const canOpen = n.type !== "COMMUNITY_DELETED" && !!(n.postId || n.inviteCommunityName || n.communityName);
-  const canPress = canOpen || (n.type === "COMMUNITY_DELETED" && !n.isRead);
+  // The same for an unknown type with no post or conversation (#444).
+  const canOpen = kind
+    ? n.type !== "COMMUNITY_DELETED" && !!(n.postId || n.inviteCommunityName || n.communityName)
+    : !!(n.postId || n.conversationId);
+  const canPress = canOpen || ((!kind || n.type === "COMMUNITY_DELETED") && !n.isRead);
 
   const onPress = () => {
     if (!n.isRead) markRead.mutate(n.id);
@@ -202,7 +216,7 @@ function NotificationRow({ n, first }: { n: AppNotification; first: boolean }) {
           {excerpt && <RichText doc={excerpt} preview />}
           <View className="flex-row items-center gap-1.5">
             <Icon size={13} color={colors["fg-subtle"]} />
-            <Text className="font-body text-xs text-fg-subtle">{kind.label} ·</Text>
+            <Text className="font-body text-xs text-fg-subtle">{kind?.label ?? UNKNOWN_NOTIFICATION.label} ·</Text>
             <RelativeTime date={n.createdAt} suffix className="font-body text-xs text-fg-subtle" />
           </View>
         </View>
@@ -237,6 +251,12 @@ function InviteActions({ n }: { n: AppNotification }) {
         <Chip label="Declined" />
       </View>
     );
+  }
+
+  // A status newer than this app (#444): there may be nothing left to answer.
+  if (n.inviteStatus !== "PENDING") {
+    warnUnknown("invite status", n.inviteStatus);
+    return null;
   }
 
   const respond = (accept: boolean) =>

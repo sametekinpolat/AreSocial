@@ -3,6 +3,7 @@ import { View, useColorScheme, type ViewProps } from "react-native";
 import * as SecureStore from "expo-secure-store";
 import { vars } from "nativewind";
 import { resolveCommunityColor, themeColors, type ColorScheme, type ThemeColors } from "@aresocial/shared/design";
+import { warnUnknown } from "@aresocial/shared/unknown";
 
 /**
  * Fills the colour variables behind `bg-surface`, `text-fg`, `bg-tint`...
@@ -69,6 +70,8 @@ export function ThemeProvider({ children, scheme }: { children: ReactNode; schem
   }, []);
 
   const setPreference = useCallback((next: ThemePreference) => {
+    // The account may have a theme this app doesn't know yet (#444): keep the current one.
+    if (!isPreference(next)) return warnUnknown("theme", next);
     setState(next);
     void SecureStore.setItemAsync(PREFERENCE_KEY, next).catch(() => {});
   }, []);

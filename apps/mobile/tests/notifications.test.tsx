@@ -125,6 +125,54 @@ describe("a deleted community (#399)", () => {
   });
 });
 
+describe("a type newer than the app (#444)", () => {
+  const unknown = {
+    ...base, id: "n8", type: "JOIN_REQUEST", summary: "Someone asked to join your community.", actorHandle: null, actorUsername: null, postId: null, postTitle: null, commentId: null, communityName: "chess", excerpt: null,
+  } as unknown as AppNotification;
+  const show = async (...items: AppNotification[]) => {
+    jest.mocked(api.me.notifications.list).mockResolvedValue(response(items));
+    await wrap();
+  };
+  beforeEach(() => void jest.spyOn(console, "warn").mockImplementation(() => {}));
+
+  it("shows its summary among the others, and tapping only marks it read", async () => {
+    await show(base, unknown, read);
+    expect(await screen.findByText("2 unread")).toBeOnTheScreen();
+    expect(screen.getByText("u/maya replied in “Exam tips”")).toBeOnTheScreen();
+    expect(screen.getByText("New event in c/chess: “Spring tournament”")).toBeOnTheScreen();
+    expect(screen.getByText("Notification ·")).toBeOnTheScreen();
+
+    await fireEvent.press(screen.getByRole("button", { name: "Unread. Someone asked to join your community." }));
+    expect(api.me.notifications.read).toHaveBeenCalledWith("n8");
+    expect(router.push).not.toHaveBeenCalled();
+    expect(await screen.findByText("1 unread")).toBeOnTheScreen();
+  });
+
+  it("has a sentence without a summary, and filters and marks all read", async () => {
+    await show({ ...unknown, summary: undefined }, read);
+    await fireEvent.press(await screen.findByRole("tab", { name: /Unread/ }));
+    expect(screen.getByText("You have a new notification")).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole("button", { name: "Mark all read" }));
+    expect(await screen.findByText("You're all caught up")).toBeOnTheScreen();
+  });
+
+  it.each([
+    ["post", { postId: "p7" }, { pathname: "/posts/[id]", params: { id: "p7" } }],
+    ["conversation", { conversationId: "c7" }, { pathname: "/messages/[id]", params: { id: "c7" } }],
+  ])("opens its %s when it has one", async (_, ids, target) => {
+    await show({ ...unknown, ...ids });
+    await fireEvent.press(await screen.findByRole("button", { name: /Someone asked to join/ }));
+    expect(router.push).toHaveBeenCalledWith(target);
+    expect(api.me.notifications.read).toHaveBeenCalledWith("n8");
+  });
+
+  it("offers no answer to an invite with an unknown status", async () => {
+    await show({ ...invite, inviteStatus: "EXPIRED" as never });
+    expect(await screen.findByText("u/host invited you to join c/chess")).toBeOnTheScreen();
+    expect(screen.queryByRole("button", { name: /Accept|Decline/ })).toBeNull();
+  });
+});
+
 describe("the Notifications tab", () => {
   it("lists notifications with the unread count, and opens a post, marking it read", async () => {
     await wrap();

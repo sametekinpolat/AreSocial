@@ -38,6 +38,7 @@ import { respondToInviteAction } from "@/actions/communities";
 import { groupByAge, handleLabel } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { COMMUNITY_DELETION } from "@aresocial/shared/communities";
+import { known, UNKNOWN_NOTIFICATION, warnUnknown } from "@aresocial/shared/unknown";
 import { REPORT_CATEGORIES, type ReportCategoryKey } from "@aresocial/shared/reports/categories";
 
 type Notification = SerializedNotification;
@@ -58,6 +59,10 @@ const KINDS: Record<Kind, { icon: LucideIcon; tone: Tone; label: string; filter:
   COMMUNITY_DELETED: { icon: Trash2, tone: "danger", label: "Community", filter: "all" },
 };
 
+/** Null for a type newer than this tab (#444), after a deploy. */
+const kindOf = (n: Notification) => known(KINDS, n.type, "notification type") ?? null;
+const UNKNOWN_KIND = { icon: Bell, tone: "neutral", label: UNKNOWN_NOTIFICATION.label } as const;
+
 const FILTERS: { value: Filter; label: string; icon: LucideIcon }[] = [
   { value: "all", label: "All", icon: Bell },
   { value: "unread", label: "Unread", icon: BellRing },
@@ -67,7 +72,7 @@ const FILTERS: { value: Filter; label: string; icon: LucideIcon }[] = [
 ];
 
 const matches = (n: Notification, f: Filter) =>
-  f === "all" || (f === "unread" ? !n.isRead : KINDS[n.type].filter === f);
+  f === "all" || (f === "unread" ? !n.isRead : kindOf(n)?.filter === f);
 
 const EMPTY: Record<Filter, { title: string; description: string }> = {
   all: { title: "Nothing here yet", description: "Replies, mentions, invites and events will show up here." },
@@ -177,7 +182,7 @@ function NotificationItem({
   onRead: () => void;
   onInviteResolved: (status: "ACCEPTED" | "REJECTED") => void;
 }) {
-  const kind = KINDS[n.type];
+  const kind = kindOf(n) ?? UNKNOWN_KIND;
   const Icon = kind.icon;
   const community = n.communityName ?? n.inviteCommunityName;
   const showInvite = n.type === "COMMUNITY_INVITE" && n.inviteId;
@@ -306,6 +311,7 @@ function Message({ n }: { n: Notification }) {
           {community(n.communityName)} {COMMUNITY_DELETION.notice}
         </>
       )}
+      {!kindOf(n) && (n.summary || UNKNOWN_NOTIFICATION.text)}
     </p>
   );
 }
@@ -358,6 +364,12 @@ function InviteActions({
         <Chip>Declined</Chip>
       </div>
     );
+  }
+
+  // A status newer than this tab (#444): there may be nothing left to answer.
+  if (n.inviteStatus !== "PENDING") {
+    warnUnknown("invite status", n.inviteStatus);
+    return null;
   }
 
   function respond(accept: boolean) {

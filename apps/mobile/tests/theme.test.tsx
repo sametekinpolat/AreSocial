@@ -1,12 +1,34 @@
 import { Text } from "react-native";
-import { render, screen } from "@testing-library/react-native";
+import * as SecureStore from "expo-secure-store";
+import { act, render, screen } from "@testing-library/react-native";
 import { themeColors } from "@aresocial/shared/design";
-import { CommunityTheme, ThemeProvider, useTheme } from "@/theme/theme-provider";
+import { CommunityTheme, ThemeProvider, useTheme, useThemePreference, type ThemePreference } from "@/theme/theme-provider";
 
 function Probe({ id }: { id: string }) {
   const { scheme, colors } = useTheme();
   return <Text testID={id}>{`${scheme} ${colors.canvas} ${colors.tint} ${colors["tint-fg"]}`}</Text>;
 }
+
+describe("a theme newer than the app (#444)", () => {
+  it("keeps the current one, and isn't saved", async () => {
+    jest.spyOn(console, "warn").mockImplementation(() => {});
+    let setPreference!: (next: ThemePreference) => void;
+    function Grab() {
+      setPreference = useThemePreference().setPreference;
+      return null;
+    }
+    await render(
+      <ThemeProvider>
+        <Grab />
+        <Probe id="probe" />
+      </ThemeProvider>
+    );
+    await act(async () => setPreference("dark"));
+    await act(async () => setPreference("sepia" as never));
+    expect(screen.getByTestId("probe")).toHaveTextContent(/^dark /);
+    expect(await SecureStore.getItemAsync("aresocial.theme")).toBe("dark");
+  });
+});
 
 describe("ThemeProvider", () => {
   it("uses the shared tokens for the chosen scheme", async () => {

@@ -15,6 +15,19 @@ Request and response types live in `@aresocial/shared` (`packages/shared/src/api
 - Every response has `Cache-Control: no-store`.
 - Every route is built with `withApi()` (`apps/web/src/lib/api/with-api.ts`). It handles authentication, onboarding, the rate limit, input validation and errors, so a route only calls a service.
 
+### Unknown values
+
+Installed apps update only when their owner installs a new APK, so an older app often talks to a newer server (#444).
+
+**Apps** must accept values and fields they don't know, and show a fallback:
+
+- Look values up with `known()` (`@aresocial/shared/unknown`), never with a bare `TABLE[value]`. It also logs the unknown value in development builds.
+- A notification `type`: a bell, "Notification" and the `summary` the server sends. Rich text: `readableDoc()` (`rich-text/unknown.ts`) keeps the text. Never open something for editing when `hasUnknownRichText()` says saving would lose part of it.
+
+**The server** may add values and optional fields to `/api/v1`. It may not remove or rename them, or change what they mean.
+
+A value that older apps can't handle safely needs an app release first: share the APK, wait until people have installed it, then deploy the server ([how](../deployment.md#app-before-server)).
+
 ### Authentication
 
 Sign in through `/api/v1/auth/login` and send the access token as `Authorization: Bearer <accessToken>`. How tokens work, how long they last and how to refresh them: [docs/auth/mobile-sessions.md](../auth/mobile-sessions.md). The API reads only this header, never cookies.
@@ -126,7 +139,7 @@ Paths are relative to `/api/v1`. Types are in `@aresocial/shared/api` unless not
 | `GET` | `/api/v1/me/communities` | required | — | `JoinedCommunity[]` | Communities you joined, most recently joined first: the composer's picker |
 | `GET` | `/api/v1/me/saved/posts` | required | query `cursor` | `Page<FeedPostData>` | Your saved posts, newest saved first (#108). Private: only ever your own. Removed, deleted and blocked posts drop out |
 | `GET` | `/api/v1/me/saved/comments` | required | query `cursor` | `Page<SavedCommentItem>` | Your saved comments, newest saved first, with the post and who wrote them (#108). Same rules as saved posts |
-| `GET` | `/api/v1/me/notifications` | required | — | `NotificationsResponse` | Your latest 50 notifications, newest first, and `unread` (#163). Same list as the web: nothing from or about someone blocked either way. Open posts by `postId` and communities by name. Moderators also get `REPORTS` ("`reportCount` reports waiting", one per community, or `siteWide` for global moderators) and `URGENT_REPORT` (one per report, with `reportCategory`) alerts (#146); they never name the reporter and are marked read once the reports are handled. `BADGE_REVOKED` (#138) carries `badgeName` (null once the badge is deleted) and the moderator's reason in `note`. `COMMUNITY_DELETED` (#399) tells a community's moderators that its owner deleted `communityName`; there is no page to open, and it goes away when the community is restored |
+| `GET` | `/api/v1/me/notifications` | required | — | `NotificationsResponse` | Your latest 50 notifications, newest first, and `unread` (#163). `summary` is one general sentence for the type, to show when the app doesn't know it ([unknown values](#unknown-values)). Same list as the web: nothing from or about someone blocked either way. Open posts by `postId` and communities by name. Moderators also get `REPORTS` ("`reportCount` reports waiting", one per community, or `siteWide` for global moderators) and `URGENT_REPORT` (one per report, with `reportCategory`) alerts (#146); they never name the reporter and are marked read once the reports are handled. `BADGE_REVOKED` (#138) carries `badgeName` (null once the badge is deleted) and the moderator's reason in `note`. `COMMUNITY_DELETED` (#399) tells a community's moderators that its owner deleted `communityName`; there is no page to open, and it goes away when the community is restored |
 | `GET` | `/api/v1/me/notifications/unread` | required | — | `UnreadCountResponse` | For the Alerts badge |
 | `POST` | `/api/v1/me/notifications/{id}/read` | required | — | 204 | Marks one read. Safe to retry; other people's ids change nothing |
 | `POST` | `/api/v1/me/notifications/read-all` | required | — | 204 | Marks all read |

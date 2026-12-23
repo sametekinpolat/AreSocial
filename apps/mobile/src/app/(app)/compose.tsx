@@ -17,6 +17,7 @@ import {
 } from "@aresocial/shared/composer";
 import type { FeedPostData } from "@aresocial/shared/posts";
 import { fromPlainText } from "@aresocial/shared/rich-text/plain-text";
+import { hasUnknownRichText } from "@aresocial/shared/rich-text/unknown";
 import { POST_LIMITS } from "@aresocial/shared/validations/post";
 import { flairProblem } from "@aresocial/shared/validations/flair";
 import {
@@ -127,6 +128,17 @@ function EditPost({ id }: { id: string }) {
           ) : (
             <EmptyState icon={FileX} title="You can only edit your own posts" />
           )}
+        </View>
+      </SafeAreaView>
+    );
+  }
+  // Saving from here would drop what this app doesn't know (#444).
+  if (hasUnknownRichText(post.data.content)) {
+    return (
+      <SafeAreaView edges={["top", "bottom"]} className="flex-1 bg-canvas">
+        <CloseBar title="Edit post" onClose={() => router.back()} />
+        <View className="flex-1 justify-center p-6">
+          <EmptyState icon={Globe} title="Edit this post on the website" description="It has something this version of the app can't edit yet." />
         </View>
       </SafeAreaView>
     );

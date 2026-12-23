@@ -6,7 +6,7 @@ import { KeyboardStickyView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Copy, Flag, RotateCcw, Send, Trash2 } from "lucide-react-native";
 import type { DirectMessage, MessageEligibility, MessagePerson } from "@aresocial/shared/api";
-import { GONE_LABEL, newDay, timeLabel } from "@aresocial/shared/message-format";
+import { goneLabel, newDay, timeLabel } from "@aresocial/shared/message-format";
 import { MESSAGE_LIMITS } from "@aresocial/shared/validations/messages";
 import { openReport } from "@/components/safety/safety-menu-items";
 import { InlineAlert, Input, MenuItem, Sheet, Text, useToast } from "@/components/ui";
@@ -174,7 +174,7 @@ function Bubble({ message, mine, onMenu }: { message: DirectMessage; mine: boole
             className={cx("font-body text-[15px] leading-6", mine ? "text-tint-fg" : "text-fg")}
           />
         ) : (
-          <Text className="font-body text-[15px] italic text-fg-subtle">{GONE_LABEL[message.state as "deleted" | "removed"]}</Text>
+          <Text className="font-body text-[15px] italic text-fg-subtle">{goneLabel(message.state)}</Text>
         )}
         <Text className={cx("mt-0.5 font-body text-[11px] opacity-70", mine && visible ? "text-right text-tint-fg" : "text-fg-muted")}>
           {timeLabel(message.createdAt)}
