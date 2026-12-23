@@ -262,6 +262,9 @@ describe("rich text and media", () => {
       })
     );
 
+    const { content } = await prisma.post.findUniqueOrThrow({ where: { id: postId } });
+    expect(content).not.toBeNull();
+
     expectOk(await updatePost(owner.id, postId, { title: "Run (edited)", content: "" }));
 
     expect(await prisma.post.findUniqueOrThrow({ where: { id: postId } })).toMatchObject({
@@ -270,8 +273,11 @@ describe("rich text and media", () => {
       content: null,
       linkUrl: "https://example.org",
     });
-    expect(await prisma.postEditHistory.findMany({ where: { postId } })).toEqual([
-      expect.objectContaining({ previousTitle: "Run", previousLinkUrl: "https://example.org" }),
+    // The history keeps the formatting too (#434); a version without a body has none.
+    expectOk(await updatePost(owner.id, postId, { title: "Run (again)", content: "" }));
+    expect(await prisma.postEditHistory.findMany({ where: { postId }, orderBy: { changedAt: "asc" } })).toEqual([
+      expect.objectContaining({ previousTitle: "Run", previousContent: content, previousLinkUrl: "https://example.org" }),
+      expect.objectContaining({ previousTitle: "Run (edited)", previousBody: null, previousContent: null }),
     ]);
   });
 });

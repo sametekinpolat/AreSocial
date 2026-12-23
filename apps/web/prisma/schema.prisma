@@ -745,6 +745,8 @@ model PostEditHistory {
   postId          String   @db.Uuid
   previousTitle   String
   previousBody    String?
+  /// The previous document, when the previous version had one (#434).
+  previousContent Json?
   /// Link embed before the edit (photos removed in an edit become MediaEvidence).
   previousLinkUrl String?
   changedAt       DateTime @default(now())
