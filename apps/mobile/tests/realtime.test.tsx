@@ -221,6 +221,8 @@ describe("returning to the app", () => {
     await setAppState("active");
     await waitFor(() => expect(loadedIds()).toEqual(range(31, 80).map((m) => m.id)));
 
+    // The cache has them a moment before the screen does.
+    await screen.findByText("text 80");
     const list = screen.getByLabelText("Messages");
     await act(async () => (list.props as React.ComponentProps<typeof FlatList>).onEndReached?.({ distanceFromEnd: 0 }));
     await waitFor(() => expect(loadedIds()).toEqual(range(1, 80).map((m) => m.id)));
