@@ -22,8 +22,11 @@ export default {
   theme: {
     // Only the design system's colours, no Tailwind defaults.
     // `white` is the ink-0 primitive, for text on solid danger/success fills (as on the web).
-    colors: { transparent: "transparent", white: "#ffffff", ...colors, brand: BRAND },
+    // `black` is only for text on a `white` fill, which stays white in dark mode.
+    colors: { transparent: "transparent", white: "#ffffff", black: "#000000", ...colors, brand: BRAND },
     extend: {
+      // Steps the web's Tailwind 4 has and Tailwind 3 doesn't (#433).
+      spacing: { "7.5": "1.875rem", "13": "3.25rem" },
       borderRadius: {
         chip: `${RADII.chip}px`,
         control: `${RADII.control}px`,
