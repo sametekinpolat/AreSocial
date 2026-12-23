@@ -168,7 +168,8 @@ model User {
   /// Lowercase a–z, 0–9 and _ (see usernameSchema). citext, so uniqueness
   /// and lookups ignore case (#140).
   username                  String?              @unique @db.Citext
-  email                     String?              @unique
+  /// citext: one account per address, looked up ignoring case (#417).
+  email                     String?              @unique @db.Citext
   emailVerified             DateTime?
   /// The university address that proved membership (#274): set at sign-up,
   /// one account per address (citext, so case doesn't matter). `email` is the
@@ -1132,8 +1133,9 @@ model DataExport {
 model DeletedAccount {
   /// The former User.id.
   id               String   @id @db.Uuid
-  username         String?
-  email            String?
+  /// Both citext, like on User. An email can repeat: it may sign up again.
+  username         String?  @db.Citext
+  email            String?  @db.Citext
   /// The membership address (#274), kept by the final deletion so it can't
   /// open a new account while this row exists (reservesUsername rows only).
   universityEmail  String?  @db.Citext
@@ -1146,6 +1148,8 @@ model DeletedAccount {
   reservesUsername Boolean  @default(false)
 
   @@index([deletedAt])
+  @@index([username])
+  @@index([email])
   @@index([universityEmail])
 }
 

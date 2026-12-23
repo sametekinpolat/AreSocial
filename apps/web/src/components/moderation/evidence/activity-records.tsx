@@ -12,10 +12,11 @@ import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Field } from "@/components/ui/field";
-import { ActionAlert, type ActionMessage } from "@/components/ui/inline-alert";
+import { ActionAlert, InlineAlert, type ActionMessage } from "@/components/ui/inline-alert";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { callAction } from "@/lib/call-action";
+import { severalAccountsText } from "@/lib/evidence/query";
 import type { ActiveLegalHold, ActivityRecord, RecordLookup, SessionRecord } from "@/lib/services/legal-records";
 import { EVIDENCE_LIMITS, type LegalHoldKindName } from "@aresocial/shared/validations/evidence";
 
@@ -145,6 +146,10 @@ export function ActivityRecords({ holds: initialHolds, onChanged }: { holds: Act
       </form>
 
       <ActionAlert message={message} />
+
+      {result?.matchedAccounts && result.matchedAccounts > 1 ? (
+        <InlineAlert>{severalAccountsText(result.matchedAccounts)}</InlineAlert>
+      ) : null}
 
       {result &&
         (result.records.length === 0 && result.sessions.length === 0 ? (

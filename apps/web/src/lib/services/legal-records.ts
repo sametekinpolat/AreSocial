@@ -1,7 +1,8 @@
 import type { LegalHoldKind, OriginAction, OriginClient } from "@/generated/prisma/client";
-import { parseEvidenceQuery } from "@/lib/evidence/query";
+import { parseEvidenceQuery, severalAccountsText } from "@/lib/evidence/query";
 import { legalRecordRetentionDays } from "@/lib/legal-retention";
 import { prisma } from "@/lib/prisma";
+import { accountIds } from "@/lib/services/account-lookup";
 import { recordEvidenceAccess } from "@/lib/services/evidence";
 import { isGlobalModerator } from "@/lib/services/moderation";
 import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
@@ -60,20 +61,13 @@ export type RecordLookup = {
   sessions: SessionRecord[];
   /** The account looked up, when the search named exactly one. */
   userId: string | null;
+  /** How many accounts the username or email matched; null for other searches. */
+  matchedAccounts: number | null;
   /** When unheld records are deleted: this many days after they were written. */
   retentionDays: number;
   /** More rows matched than are shown. */
   truncated: boolean;
 };
-
-async function accountIds(field: "username" | "email", value: string): Promise<string[]> {
-  const where = { [field]: { equals: value, mode: "insensitive" as const } };
-  const [live, deleted] = await Promise.all([
-    prisma.user.findMany({ where, select: { id: true } }),
-    prisma.deletedAccount.findMany({ where, select: { id: true } }),
-  ]);
-  return [...new Set([...live, ...deleted].map((a) => a.id))];
-}
 
 /** Active holds, as the sets of user ids and content ids they cover. */
 export async function activeHolds() {
@@ -129,13 +123,18 @@ async function resolve(q: string) {
   if (!lookup || lookup.kind === "hash") return null;
   switch (lookup.kind) {
     case "post":
-      return { where: { targetId: lookup.postId }, userId: null, postId: lookup.postId };
+      return { where: { targetId: lookup.postId }, userId: null, postId: lookup.postId, matchedAccounts: null };
     case "id":
-      return { where: { OR: [{ targetId: lookup.id }, { userId: lookup.id }] }, userId: null, postId: null };
+      return { where: { OR: [{ targetId: lookup.id }, { userId: lookup.id }] }, userId: null, postId: null, matchedAccounts: null };
     case "email":
     case "username": {
       const ids = await accountIds(lookup.kind, lookup.kind === "email" ? lookup.email : lookup.username);
-      return { where: { userId: { in: ids } }, userId: ids.length === 1 ? ids[0] : null, postId: null };
+      return {
+        where: { userId: { in: ids } },
+        userId: ids.length === 1 ? ids[0] : null,
+        postId: null,
+        matchedAccounts: ids.length,
+      };
     }
   }
 }
@@ -191,6 +190,7 @@ async function lookUp(
       query: q,
       reason,
       userId: target.userId,
+      matchedAccounts: target.matchedAccounts,
       sessions,
       retentionDays: legalRecordRetentionDays(),
       truncated: rows.length > shown.length,
@@ -233,9 +233,10 @@ export async function exportActivityRecords(
 ): Promise<ServiceResult<{ filename: string; csv: string }>> {
   const result = await lookUp(actorId, input, "RECORD_EXPORT");
   if (!result.ok) return result;
-  const { records, query, reason } = result.data;
+  const { records, query, reason, matchedAccounts } = result.data;
   const lines = [
     `# AreSocial activity records for "${query.replace(/"/g, "'")}", exported ${new Date().toISOString()}. Reason: ${reason.replace(/[\r\n]/g, " ")}`,
+    ...(matchedAccounts && matchedAccounts > 1 ? [`# ${severalAccountsText(matchedAccounts)}`] : []),
     CSV_COLUMNS.join(","),
     ...records.map((r) =>
       [r.createdAt, r.action, r.targetId, r.userId, r.username, r.client, r.sessionId, r.ip, r.port, r.userAgent]

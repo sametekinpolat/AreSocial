@@ -179,7 +179,7 @@ async function buildContext(
   const scopeName = inOp?.value ?? params.community;
   const community = scopeName
     ? await prisma.community.findFirst({
-        where: { name: { equals: scopeName, mode: "insensitive" }, ...realCommunity },
+        where: { name: scopeName, ...realCommunity },
         select: { id: true, name: true },
       })
     : null;
@@ -193,7 +193,7 @@ async function buildContext(
   const author = byOp
     ? await prisma.user.findFirst({
         // Not an account waiting for deletion (#144): its content shows as [deleted].
-        where: { username: { equals: byOp.value, mode: "insensitive" }, ...listedUserWhere },
+        where: { username: byOp.value, ...listedUserWhere },
         select: { id: true, username: true },
       })
     : null;

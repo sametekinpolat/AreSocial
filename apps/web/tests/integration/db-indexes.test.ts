@@ -1,6 +1,7 @@
 import { Client } from "pg";
 import { describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
+import { accountIds } from "@/lib/services/account-lookup";
 import { getHomeFeed } from "@/lib/services/posts";
 import { makeCommunity, makePost, makeUser } from "./factories";
 
@@ -175,6 +176,21 @@ describe("the queries Prisma sends for the home feed (#387)", () => {
     const comments = queries.filter((q) => q.text.includes('FROM "public"."Comment"'));
     expect(comments).toHaveLength(1);
     expect(comments[0].text).toMatch(/"postId" (IN|= ANY)/);
+  });
+});
+
+describe("the account lookups Prisma sends (#417)", () => {
+  it("find usernames and emails by index", async () => {
+    const people = await manyPeople("lookups");
+    await prisma.deletedAccount.createMany({ data: people });
+    await prisma.$executeRawUnsafe(`ANALYZE "User", "DeletedAccount"`);
+
+    for (const field of ["username", "email"] as const) {
+      const queries = await sentQueries(() => accountIds(field, "LOOKUPS_7"));
+      const plans = await Promise.all(queries.map((q) => plan(q.text, ...q.values)));
+      expect(plans.join("\n")).toContain(`User_${field}_key`);
+      expect(plans.join("\n")).toContain(`DeletedAccount_${field}_idx`);
+    }
   });
 });
 

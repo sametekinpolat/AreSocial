@@ -11,6 +11,12 @@ const UNPROTECTED_ACTION =
   'CallExpression[callee.name=/Action$|^checkUsernameAvailability$/]:not([callee.name="callAction"]):not(CallExpression[callee.name="callAction"] *)';
 const CLIENT_FILE = 'Program:has(> ExpressionStatement[directive="use client"])';
 
+/** Prisma's "ignore case" mode (#417). A later no-restricted-syntax replaces an earlier one, so every list includes this. */
+const INSENSITIVE_MODE = {
+  selector: 'Property[key.name="mode"]:has(Literal[value="insensitive"], Identifier[name="insensitive"])',
+  message: "Compare with plain equals on a citext column. For a prefix match, use escapeLike() (src/lib/search/query.ts).",
+};
+
 const eslintConfig = defineConfig([
   ...nextVitals,
   ...nextTs,
@@ -28,11 +34,13 @@ const eslintConfig = defineConfig([
     "playwright-report/**",
     "test-results/**",
   ]),
+  { rules: { "no-restricted-syntax": ["error", INSENSITIVE_MODE] } },
   {
     files: ["src/components/**", "src/hooks/**", "src/app/**"],
     rules: {
       "no-restricted-syntax": [
         "error",
+        INSENSITIVE_MODE,
         ...[
           `AwaitExpression ${UNPROTECTED_ACTION}`,
           `MemberExpression > ${UNPROTECTED_ACTION}`,

@@ -4,6 +4,7 @@ import { signalUnread } from "@/lib/realtime/bus";
 import { isGlobalModerator } from "@/lib/services/moderation";
 import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
 import { listedUserWhere } from "@/lib/queries/account-visibility";
+import { escapeLike } from "@/lib/search/query";
 import { badgeDisplaySelect } from "@/lib/queries/badges";
 import {
   AssignBadgeSchema,
@@ -312,7 +313,9 @@ export async function findUsersForBadges(moderatorId: string, query: unknown) {
   const q = typeof query === "string" ? query.trim().replace(/^u\//i, "").replace(/^@/, "") : "";
   if (q.length < 2) return ok("Type at least two characters.", []);
   const users = await prisma.user.findMany({
-    where: { username: { startsWith: q, mode: "insensitive" }, ...listedUserWhere },
+    // A prefix match is a LIKE, even on citext, and Prisma makes it case-sensitive without the mode.
+    // eslint-disable-next-line no-restricted-syntax -- escaped prefix
+    where: { username: { startsWith: escapeLike(q), mode: "insensitive" }, ...listedUserWhere },
     orderBy: { username: "asc" },
     take: 8,
     select: { id: true, username: true, name: true, image: true },
