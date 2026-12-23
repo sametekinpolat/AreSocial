@@ -17,4 +17,6 @@ export const NOTIFICATION_TEXT: Record<NotificationType, { title: string; body: 
   BADGE_REVOKED: { title: "Badge removed", body: "A moderator removed one of your badges." },
   MALWARE_BLOCKED: { title: "Upload blocked", body: "The antivirus blocked an upload." },
   COMMUNITY_DELETED: { title: "Community deleted", body: "A community you moderate was deleted." },
+  MODERATION: { title: "Moderation decision", body: "A moderator made a decision about you or your content." },
+  COMMUNITY_ROLE: { title: "Community role", body: "Your role in a community changed." },
 };

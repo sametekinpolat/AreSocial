@@ -1,6 +1,7 @@
 import type { TwoFactorMethodName } from "./validations/two-factor";
 import type { ServiceErrorCode } from "./result";
 import type { BadgeDisplay } from "./badges";
+import type { ModerationNotice } from "./moderation";
 import type { EmailLinkDetails, SignUpLinkDetails } from "./email-links";
 import type { FeedPostData, LinkPreview } from "./posts";
 import type { SearchOperator } from "./search-syntax";
@@ -480,7 +481,8 @@ export type AppNotification = {
     | "URGENT_REPORT"
     | "BADGE_REVOKED"
     | "MALWARE_BLOCKED"
-    | "COMMUNITY_DELETED";
+    | "COMMUNITY_DELETED"
+    | "MODERATION";
   /**
    * One general sentence for the type, e.g. "Someone replied to you.", to show when this
    * build doesn't know the type (#444). Missing from servers older than this field.
@@ -512,6 +514,11 @@ export type AppNotification = {
    */
   badgeName: string | null;
   note: string | null;
+  /**
+   * MODERATION (#537): what a moderator did to you or your content; the reason is in
+   * `note`. Show it with `moderationNoticeText()`. Missing from servers older than this field.
+   */
+  moderation?: ModerationNotice | null;
   /** DIRECT_MESSAGE (#59): the conversation to open. */
   conversationId: string | null;
   /**

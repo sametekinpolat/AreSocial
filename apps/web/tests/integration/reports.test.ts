@@ -262,7 +262,7 @@ describe("the global moderators' queue", () => {
     expectOk(await reportPost(other.id, s.post.id, ruleReport(s.rule.id)));
     const [siteWide, communityOnly] = await prisma.report.findMany({ orderBy: { createdAt: "asc" } });
 
-    expectOk(await reviewPlatformReport(s.globalMod.id, siteWide.id, "remove"));
+    expectOk(await reviewPlatformReport(s.globalMod.id, siteWide.id, "remove", "Breaks the rules"));
 
     expect(await prisma.post.findUniqueOrThrow({ where: { id: s.post.id } })).toMatchObject({
       status: "REMOVED",
@@ -281,7 +281,7 @@ describe("the global moderators' queue", () => {
     expectOk(await reportUser(s.reporter.id, s.author.id, HARASSING_ME));
     const report = await prisma.report.findFirstOrThrow();
 
-    expectFail(await reviewPlatformReport(s.globalMod.id, report.id, "remove"), "INVALID");
+    expectFail(await reviewPlatformReport(s.globalMod.id, report.id, "remove", "Breaks the rules"), "INVALID");
     expectOk(await reviewPlatformReport(s.globalMod.id, report.id, "dismiss"));
 
     expect(await prisma.report.findUniqueOrThrow({ where: { id: report.id } })).toMatchObject({
@@ -420,7 +420,7 @@ describe("reports about moderators (#142)", () => {
       expect.objectContaining({ aboutYou: true, reporter: null }),
     ]);
     expectFail(await reviewPlatformReport(s.globalMod.id, report.id, "dismiss"), "FORBIDDEN");
-    expectFail(await reviewPlatformReport(s.globalMod.id, report.id, "remove"), "FORBIDDEN");
+    expectFail(await reviewPlatformReport(s.globalMod.id, report.id, "remove", "Breaks the rules"), "FORBIDDEN");
     // Global moderators can moderate any community, so the community queue refuses them too.
     expectFail(await reviewReport(s.globalMod.id, report.id, s.community.id, "dismiss"), "FORBIDDEN");
 

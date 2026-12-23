@@ -268,6 +268,9 @@ export async function collectUserData(userId: string): Promise<CollectedExport |
         type: true,
         postId: true,
         commentId: true,
+        note: true,
+        details: true,
+        community: { select: { name: true } },
         isRead: true,
         createdAt: true,
         actor: { select: { username: true } },
@@ -489,6 +492,8 @@ export async function collectUserData(userId: string): Promise<CollectedExport |
       from: n.actor?.username ?? null,
       postId: n.postId,
       commentId: n.commentId,
+      // A moderation decision about them (#537), with its reason.
+      ...(n.type === "MODERATION" && { community: n.community?.name ?? null, decision: n.details, reason: n.note }),
       read: n.isRead,
       createdAt: n.createdAt,
     })),

@@ -3,17 +3,21 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { MOD_REASON_MAX, reasonLabel } from "@aresocial/shared/moderation";
 
-/** Inline "remove with optional reason" confirmation used by the posts and comments tabs. */
+/** Inline "remove with a reason" confirmation. The reason is shown to the author (#537). */
 export function RemovalForm({
   id,
   what,
+  reasonRequired = false,
   isPending,
   onConfirm,
   onCancel,
 }: {
   id: string;
-  what: "post" | "comment";
+  what: "post" | "comment" | "message";
+  /** The AreSocial team always gives one. */
+  reasonRequired?: boolean;
   isPending: boolean;
   onConfirm: (reason: string | undefined) => void;
   onCancel: () => void;
@@ -28,18 +32,20 @@ export function RemovalForm({
       }}
     >
       <label htmlFor={`removal-${id}`} className="block text-xs font-semibold text-fg-muted">
-        Why is this {what} being removed? (optional)
+        {reasonLabel(reasonRequired, `Why is this ${what} being removed?`)}
       </label>
       <Input
         id={`removal-${id}`}
         autoFocus
         value={reason}
         onChange={(e) => setReason(e.target.value)}
+        required={reasonRequired}
+        maxLength={MOD_REASON_MAX}
         placeholder="Breaks rule 2: no spam"
         disabled={isPending}
       />
       <div className="flex gap-2">
-        <Button type="submit" size="sm" variant="danger" disabled={isPending} className="max-sm:flex-1">
+        <Button type="submit" size="sm" variant="danger" disabled={isPending || (reasonRequired && !reason.trim())} className="max-sm:flex-1">
           {isPending ? "Removing…" : `Remove ${what}`}
         </Button>
         <Button type="button" size="sm" variant="ghost" disabled={isPending} onClick={onCancel}>

@@ -1,0 +1,59 @@
+import { describe, expect, it } from "vitest";
+import { MOD_REASON_MAX, ModReasonSchema, moderationNoticeText, reasonLabel, type ModerationNotice } from "../src/moderation";
+import { PUSH_NOTIFICATION_TYPES } from "../src/validations/settings";
+
+/** What people read about a moderation decision (#537). */
+
+const nothing: ModerationNotice = { removed: null, restriction: null, lifted: null, byTeam: false };
+const say = (moderation: Partial<ModerationNotice>, rest: { communityName?: string | null; postTitle?: string | null; note?: string | null } = {}) =>
+  moderationNoticeText({ communityName: "chess", postTitle: null, note: "Rule 2", ...rest, moderation: { ...nothing, ...moderation } });
+const until = "2026-12-30T11:00:00.000Z";
+
+describe("moderationNoticeText", () => {
+  it.each<[string, Partial<ModerationNotice>, string]>([
+    ["a post", { removed: "post" }, "A moderator removed your post from c/chess. Reason: Rule 2"],
+    ["a comment", { removed: "comment" }, "A moderator removed your comment in c/chess. Reason: Rule 2"],
+    ["a ban", { restriction: { type: "BAN", until: null } }, "A moderator banned you from c/chess. Reason: Rule 2"],
+    ["a mute", { restriction: { type: "MUTE", until } }, "A moderator muted you in c/chess until 30 Dec 2026, 14:00 (Istanbul time). Reason: Rule 2"],
+    ["an open mute", { restriction: { type: "MUTE", until: null } }, "A moderator muted you in c/chess until a moderator lifts it. Reason: Rule 2"],
+    [
+      "a removal with a ban",
+      { removed: "comment", restriction: { type: "BAN", until: null } },
+      "A moderator removed your comment in c/chess and banned you from the community. Reason: Rule 2",
+    ],
+  ])("describes %s", (_, notice, text) => expect(say(notice)).toBe(text));
+
+  it("names the post, the AreSocial team and a missing reason", () => {
+    expect(say({ removed: "post", byTeam: true }, { postTitle: "Notes", note: null })).toBe(
+      "The AreSocial team removed your post “Notes” from c/chess. No reason was given."
+    );
+    expect(say({ removed: "message", byTeam: true }, { communityName: null })).toBe("The AreSocial team removed a message you sent. Reason: Rule 2");
+  });
+
+  it("asks for no reason when something is lifted", () => {
+    expect(say({ lifted: "BAN" }, { note: null })).toBe("A moderator lifted your ban from c/chess.");
+    expect(say({ lifted: "MUTE" }, { note: null })).toBe("A moderator lifted your mute in c/chess.");
+  });
+
+  it("is null for what this build can't read", () => {
+    expect(say({ removed: "event" as never })).toBeNull();
+    expect(say({})).toBeNull();
+    expect(moderationNoticeText({ communityName: null, postTitle: null, note: null })).toBeNull();
+  });
+});
+
+describe("reasons", () => {
+  it("trims, treats blank as none and limits the length", () => {
+    expect(ModReasonSchema.parse("  Spam ")).toBe("Spam");
+    expect(ModReasonSchema.parse("   ")).toBeUndefined();
+    expect(ModReasonSchema.safeParse("x".repeat(MOD_REASON_MAX)).success).toBe(true);
+    expect(ModReasonSchema.safeParse("x".repeat(MOD_REASON_MAX + 1)).success).toBe(false);
+  });
+
+  it("always says who reads it", () => {
+    expect(reasonLabel(true)).toBe("Reason (shown to the user)");
+    expect(reasonLabel(false, "Why?")).toBe("Why? (optional, shown to the user)");
+  });
+});
+
+it("can't be muted on a phone", () => expect(PUSH_NOTIFICATION_TYPES).not.toContain("MODERATION"));

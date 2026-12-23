@@ -6,6 +6,7 @@ import { toast } from "@/components/ui/toast";
 import { useState, useTransition } from "react";
 import { Ban, MicOff, ShieldCheck, Undo2 } from "lucide-react";
 import { banUserAction, muteUserAction, revokeRestrictionAction } from "@/actions/moderation";
+import { MOD_REASON_MAX, reasonLabel } from "@aresocial/shared/moderation";
 import { RESTRICTION_EFFECTS } from "@aresocial/shared/restrictions";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
@@ -119,12 +120,12 @@ export function RestrictionsTab({ communityId, restrictions, canRestrictUsers }:
               <HandleInput id="restrict-username" value={username} onChange={(e) => setUsername(e.target.value)} required />
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="restrict-reason">
-                Reason <span className="font-normal text-fg-subtle">(optional)</span>
-              </Label>
+              <Label htmlFor="restrict-reason">{reasonLabel(kind === "BAN")}</Label>
               <Input
                 id="restrict-reason"
                 value={reason}
+                required={kind === "BAN"}
+                maxLength={MOD_REASON_MAX}
                 onChange={(e) => setReason(e.target.value)}
                 placeholder="Repeated rule violations"
               />
@@ -146,7 +147,7 @@ export function RestrictionsTab({ communityId, restrictions, canRestrictUsers }:
           <Button
             type="submit"
             variant={kind === "BAN" ? "danger" : "primary"}
-            disabled={isPending || !username.trim()}
+            disabled={isPending || !username.trim() || (kind === "BAN" && !reason.trim())}
             className="self-start max-sm:w-full"
           >
             {isPending ? "Saving…" : kind === "BAN" ? "Ban member" : "Mute member"}

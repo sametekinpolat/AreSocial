@@ -1,12 +1,13 @@
 import { useMemo, useState } from "react";
 import { Pressable, View } from "react-native";
 import { router, type Href } from "expo-router";
-import { AtSign, BadgeMinus, Bell, BellRing, CalendarDays, Check, CheckCheck, CloudOff, Flag, Mail, MessageCircle, ShieldAlert, ShieldX, Trash2, UserPlus, type LucideIcon } from "lucide-react-native";
+import { AtSign, BadgeMinus, Bell, BellRing, CalendarDays, Check, CheckCheck, CloudOff, Flag, Gavel, Mail, MessageCircle, ShieldAlert, ShieldX, Trash2, UserPlus, type LucideIcon } from "lucide-react-native";
 import type { AppNotification } from "@aresocial/shared/api";
 import { COMMUNITY_DELETION } from "@aresocial/shared/communities";
 import { handleLabel } from "@aresocial/shared/format";
 import { REPORT_CATEGORIES, type ReportCategoryKey } from "@aresocial/shared/reports/categories";
 import { markdownToDoc } from "@aresocial/shared/rich-text/markdown";
+import { moderationNoticeText } from "@aresocial/shared/moderation";
 import { known, UNKNOWN_NOTIFICATION, warnUnknown } from "@aresocial/shared/unknown";
 import { RichText } from "@/components/rich-text/rich-text";
 import { Avatar, Button, Chip, EmptyState, InlineAlert, RelativeTime, SegmentedControl, Skeleton, Text, useToast } from "@/components/ui";
@@ -32,6 +33,7 @@ const KINDS: Record<Kind, { icon: LucideIcon; label: string }> = {
   BADGE_REVOKED: { icon: BadgeMinus, label: "Badge" },
   MALWARE_BLOCKED: { icon: ShieldX, label: "Antivirus" },
   COMMUNITY_DELETED: { icon: Trash2, label: "Community" },
+  MODERATION: { icon: Gavel, label: "Moderation" },
 };
 
 /** Null for a type newer than this app (#444). */
@@ -72,6 +74,8 @@ export function notificationText(n: AppNotification) {
       return `The antivirus blocked an upload from ${actor}${n.note ? `: ${n.note}` : ""}`;
     case "COMMUNITY_DELETED":
       return `c/${n.communityName ?? "a community"} ${COMMUNITY_DELETION.notice}`;
+    case "MODERATION":
+      return moderationNoticeText(n) ?? (n.summary || UNKNOWN_NOTIFICATION.text);
     default:
       n.type satisfies never;
       return n.summary || UNKNOWN_NOTIFICATION.text;

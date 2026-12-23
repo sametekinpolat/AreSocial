@@ -275,7 +275,7 @@ describe("bans and mutes", () => {
     expect(await errorCode(await restrict(community.name, { username: author.username, type: "KICK" }, ownerToken), 400)).toBe("INVALID");
     expect(await errorCode(await restrict(community.name, { username: author.username, type: "MUTE", days: 0 }, ownerToken), 400)).toBe("INVALID");
 
-    await json<MessageResponse>(await restrict(community.name, { username: author.username, type: "BAN" }, ownerToken), 201);
+    await json<MessageResponse>(await restrict(community.name, { username: author.username, type: "BAN", reason: "Threats" }, ownerToken), 201);
     const ban = await prisma.communityRestriction.findFirstOrThrow({ where: { communityId: community.id } });
     expect(await errorCode(await lift(community.name, ban.id, modToken), 403)).toBe("FORBIDDEN");
   });

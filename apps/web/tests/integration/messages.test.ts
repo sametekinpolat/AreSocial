@@ -432,7 +432,7 @@ describe("reports", () => {
     expect(context.messages[MESSAGE_LIMITS.reportContext]).toMatchObject({ id: target.id, text: "bulk 12" });
     expect(await prisma.evidenceAccessLog.count({ where: { actorId: mod.id, action: "VIEW_MESSAGES" } })).toBe(1);
 
-    expectOk(await reviewPlatformReport(mod.id, report.id, "remove"));
+    expectOk(await reviewPlatformReport(mod.id, report.id, "remove", "Breaks the rules"));
     const shown = expectOk(await getConversation(ada.id, target.conversationId)).messages.find((m) => m.id === target.id);
     expect(shown).toMatchObject({ state: "removed", body: null });
     expect(await prisma.modLog.count({ where: { moderatorId: mod.id, action: "REMOVE_MESSAGE" } })).toBe(1);

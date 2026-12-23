@@ -168,7 +168,7 @@ describe("restoring without its owner", () => {
     const w = await setup();
     const banned = await makeAppUser();
     expectOk(await joinCommunity(banned.id, w.community.id));
-    expectOk(await restrictUser(w.owner.id, { targetUsername: banned.username!, communityId: w.community.id, type: "BAN" }));
+    expectOk(await restrictUser(w.owner.id, { targetUsername: banned.username!, communityId: w.community.id, type: "BAN", reason: "Threats" }));
     expectOk(await deleteCommunity(w.owner.id, w.community.id));
     await leave(w.owner);
     await leave(w.mod);

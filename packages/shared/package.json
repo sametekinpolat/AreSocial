@@ -12,6 +12,7 @@
     "./two-factor": "./src/two-factor.ts",
     "./communities": "./src/communities.ts",
     "./restrictions": "./src/restrictions.ts",
+    "./moderation": "./src/moderation.ts",
     "./request-errors": "./src/request-errors.ts",
     "./result": "./src/result.ts",
     "./api": "./src/api.ts",

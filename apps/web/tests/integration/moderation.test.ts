@@ -141,6 +141,7 @@ describe("restricting users", () => {
     targetUsername,
     communityId,
     type: "BAN" as const,
+    reason: "Spam",
   });
 
   it("only lets users with canRestrictUsers mute or ban", async () => {
@@ -310,7 +311,7 @@ describe("reports", () => {
 
   it("bans permanently and refuses a second ban", async () => {
     const w = await reported();
-    expectOk(await restrictUser(w.owner.id, { targetUsername: "member", communityId: w.community.id, type: "BAN" }));
+    expectOk(await restrictUser(w.owner.id, { targetUsername: "member", communityId: w.community.id, type: "BAN", reason: "Spam" }));
 
     expectFail(await resolveReportWithAction(w.owner.id, w.report.id, w.community.id, "ban"), "CONFLICT");
     expect((await prisma.report.findUniqueOrThrow({ where: { id: w.report.id } })).status).toBe("PENDING");
@@ -584,7 +585,7 @@ describe("governance (owner-only actions)", () => {
     const comment = await makeComment(w.member, post);
     await reportComment(w.outsider.id, comment.id, { category: "SPAM" });
     await removePost(w.postsMod.id, post.id, w.community.id);
-    await restrictUser(w.owner.id, { targetUsername: "member", communityId: w.community.id, type: "BAN" });
+    await restrictUser(w.owner.id, { targetUsername: "member", communityId: w.community.id, type: "BAN", reason: "Spam" });
 
     expectFail(await deleteCommunity(w.globalMod.id, w.community.id), "FORBIDDEN");
     expectOk(await deleteCommunity(w.owner.id, w.community.id));

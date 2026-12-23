@@ -80,6 +80,9 @@ test.describe("banning a member (#401)", () => {
     await panel.getByRole("tab", { name: "Ban", exact: true }).click();
     await expect(panel.getByText("Removed from the community. Can't join, post or comment.")).toBeVisible();
     await panel.getByLabel("Username").fill(target);
+    // Shown to them, and a ban needs one (#537).
+    await expect(panel.getByRole("button", { name: "Ban member" })).toBeDisabled();
+    await panel.getByLabel("Reason (shown to the user)").fill("Threats");
     await panel.getByRole("button", { name: "Ban member" }).click();
     await expect(toast(page, "User banned.")).toBeVisible();
     const row = panel.getByRole("listitem").filter({ hasText: target });
@@ -97,6 +100,8 @@ test.describe("banning a member (#401)", () => {
     await visible(their.getByRole("link", { name: WELCOME_POST.title })).click();
     await expect(visible(their.getByLabel(BANNED))).toBeVisible();
     await expect(their.getByRole("button", { name: `Join c/${COMMUNITY.name}` })).toHaveCount(0);
+    await their.goto("/notifications");
+    await expect(visible(their.getByText(`A moderator banned you from c/${COMMUNITY.name}. Reason: Threats`)).first()).toBeVisible();
     await theirs.close();
 
     await page.goto(panelUrl);
@@ -199,5 +204,44 @@ test.describe("resolving reports with fewer permissions (#407)", () => {
     await expect(row.getByRole("radio", { name: /No action/ })).toBeVisible();
     await row.getByRole("button", { name: "Confirm" }).click();
     await expect(toast(page, "Report resolved.")).toBeVisible();
+  });
+});
+
+test.describe("the site-wide report queue (#537)", () => {
+  test.use(as("admin"));
+
+  test("removing needs a reason, which the author then reads", async ({ page, browser }) => {
+    const title = `Site-wide report ${Date.now()}`;
+    const [ownerId, memberId, communityId] = await Promise.all([
+      idOf("User", "username", USERS.owner.username),
+      idOf("User", "username", USERS.member.username),
+      idOf("Community", "name", COMMUNITY.name),
+    ]);
+    await query(
+      `WITH p AS (
+         INSERT INTO "Post" (id, title, status, "communityId", "userId", "updatedAt")
+         VALUES (gen_random_uuid(), $1, 'PUBLISHED', $2, $3, now()) RETURNING id
+       )
+       INSERT INTO "Report" (id, "reporterId", "communityId", "reportedUserId", "postId", category, status, "platformStatus")
+       SELECT gen_random_uuid(), $4, $2, $3, p.id, 'HATE', 'PENDING', 'PENDING' FROM p`,
+      [title, communityId, memberId, ownerId]
+    );
+
+    await page.goto("/moderation");
+    const row = page.getByRole("listitem").filter({ hasText: title });
+    await row.getByRole("button", { name: "Remove", exact: true }).click();
+    await expect(row.getByRole("button", { name: "Remove post" })).toBeDisabled();
+    await row.getByLabel("Why is this post being removed? (shown to the user)").fill("Hate speech");
+    await row.getByRole("button", { name: "Remove post" }).click();
+    await expect(toast(page, "Removed and resolved.")).toBeVisible();
+    await expect(row).toHaveCount(0);
+
+    const theirs = await browser.newContext(as("member"));
+    const their = await theirs.newPage();
+    await their.goto("/notifications");
+    const notice = visible(their.getByRole("link", { name: `The AreSocial team removed your post “${title}” from c/${COMMUNITY.name}. Reason: Hate speech` }));
+    await notice.click();
+    await expect(their).toHaveURL(new RegExp(`/communities/${COMMUNITY.name}$`));
+    await theirs.close();
   });
 });

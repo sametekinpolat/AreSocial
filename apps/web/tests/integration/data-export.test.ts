@@ -112,6 +112,9 @@ describe("buildDataExport", () => {
       data: { communityId: club.id, userId: alice.id, moderatorId: bob.id, type: "MUTE", reason: "Cool down" },
     });
     await prisma.notification.create({ data: { userId: alice.id, actorId: bob.id, type: "REPLY", postId: alicePost.id } });
+    await prisma.notification.create({
+      data: { userId: alice.id, type: "MODERATION", communityId: club.id, note: "Off topic", details: { removed: "post", restriction: null, lifted: null, byTeam: false } },
+    });
 
     // Bob's own activity, which must not leak into Alice's export.
     const bobOnAlice = await makeComment(bob, alicePost, "Bob's comment on Alice's post");

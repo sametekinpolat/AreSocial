@@ -3,6 +3,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { router } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
 import type { AppNotification, NotificationsResponse } from "@aresocial/shared/api";
+import type { ModerationNotice } from "@aresocial/shared/moderation";
 import { ApiRequestError } from "@aresocial/shared/client";
 import NotificationsTab from "@/app/(app)/(tabs)/notifications";
 import { notificationText } from "@/components/notifications/notification-list";
@@ -115,6 +116,26 @@ describe("notificationText", () => {
   });
 });
 
+describe("a moderation decision (#537)", () => {
+  const notice: AppNotification = {
+    ...base, id: "n10", type: "MODERATION", summary: "A moderator made a decision about you or your content.", actorHandle: null, actorUsername: null,
+    postId: null, commentId: null, communityName: "chess", postTitle: "Selling notes", excerpt: null, note: "Rule 2",
+    moderation: { removed: "post", restriction: null, lifted: null, byTeam: false }, href: "/communities/chess",
+  };
+
+  it("says what was done and why, and opens the community", async () => {
+    jest.mocked(api.me.notifications.list).mockResolvedValue(response([notice]));
+    await wrap();
+    await fireEvent.press(await screen.findByRole("button", { name: "Unread. A moderator removed your post “Selling notes” from c/chess. Reason: Rule 2" }));
+    expect(router.push).toHaveBeenCalledWith("/communities/chess");
+  });
+
+  it("falls back to the summary for a decision this app can't read", () => {
+    expect(notificationText({ ...notice, moderation: { ...notice.moderation, removed: "event" } as never })).toBe(notice.summary);
+    expect(notificationText({ ...notice, moderation: null })).toBe(notice.summary);
+  });
+});
+
 describe("a deleted community (#399)", () => {
   const deleted: AppNotification = {
     ...base, id: "n9", type: "COMMUNITY_DELETED", actorHandle: null, actorUsername: null, postId: null, postTitle: null, communityName: "chess", excerpt: null, href: null,
@@ -183,6 +204,7 @@ describe("what a tap opens (#425)", () => {
   };
   type Case = { fields: Partial<AppNotification>; opens: { screen: string } | { page: string } | null };
   const post = "/communities/chess/comments/p1/exam-tips";
+  const ban: ModerationNotice = { removed: null, restriction: { type: "BAN", until: null }, lifted: null, byTeam: false };
 
   /** Links as the server sends them. By type, so a new type without a case fails the type check. */
   const cases: Record<AppNotification["type"], Case[]> = {
@@ -208,6 +230,10 @@ describe("what a tap opens (#425)", () => {
       { fields: { actorHandle: "[deleted]" }, opens: null },
     ],
     COMMUNITY_DELETED: [{ fields: { communityName: "chess" }, opens: null }],
+    MODERATION: [
+      { fields: { communityName: "chess", moderation: ban, href: "/communities/chess" }, opens: { screen: "/communities/chess" } },
+      { fields: { moderation: { ...ban, restriction: null, removed: "message", byTeam: true } }, opens: null },
+    ],
   };
   const all = Object.entries(cases).flatMap(([type, list]) =>
     list.map(({ fields, opens }) => ({ n: { ...bare, ...fields, type: type as AppNotification["type"] }, type, href: fields.href ?? "nothing", opens }))
