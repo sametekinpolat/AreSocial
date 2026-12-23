@@ -33,7 +33,7 @@ import {
 
 type Person = { id: string; username: string | null };
 type Place = { id: string; name: string };
-const BANNED = { ok: false, code: "FORBIDDEN", error: "You are banned from this community." };
+const BANNED = { ok: false, code: "FORBIDDEN", error: expect.stringMatching(/^You are banned from this community\./) };
 
 /** A community with a member, an event they go to, one that has ended, and one elsewhere. */
 async function setup() {

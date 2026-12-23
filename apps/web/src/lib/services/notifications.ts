@@ -6,7 +6,7 @@ import { NotificationType, type Prisma } from "@/generated/prisma/client";
 import { noBlockWith } from "@/lib/services/blocks";
 import { waitingReportCounts } from "@/lib/services/report-alerts";
 import { NOTIFICATION_TEXT } from "@/lib/services/notification-text";
-import { ModerationNoticeSchema, type ModerationNotice } from "@aresocial/shared/moderation";
+import { ModerationNoticeSchema, RoleNoticeSchema, type ModerationNotice, type RoleNotice } from "@aresocial/shared/moderation";
 import { signalUnread } from "@/lib/realtime/bus";
 import { liveCommunityWhere } from "@/lib/queries/community-visibility";
 
@@ -27,7 +27,8 @@ export type SerializedNotification = {
     | "BADGE_REVOKED"
     | "MALWARE_BLOCKED"
     | "COMMUNITY_DELETED"
-    | "MODERATION";
+    | "MODERATION"
+    | "COMMUNITY_ROLE";
   /** One general sentence for the type, for apps that don't know it yet (#444). */
   summary: string;
   isRead: boolean;
@@ -58,6 +59,8 @@ export type SerializedNotification = {
   note: string | null;
   /** MODERATION (#537): what was done; `note` is the reason. Null if it can't be read. */
   moderation: ModerationNotice | null;
+  /** COMMUNITY_ROLE (#537): what changed. Null if it can't be read. */
+  role: RoleNotice | null;
   /** DIRECT_MESSAGE (#59): the conversation it's about. */
   conversationId: string | null;
   href: string | null;
@@ -121,6 +124,12 @@ export async function listNotifications(userId: string): Promise<SerializedNotif
     // Report alerts open the reports queue they're about.
     if (isReportAlert) href = n.communityId ? `/communities/${communityName}/moderation` : "/moderation";
     if (isModeration) href = communityName ? `/communities/${communityName}` : null;
+    // A new role opens the moderation tools it comes with.
+    const role = n.type === "COMMUNITY_ROLE" ? (RoleNoticeSchema.safeParse(n.details).data ?? null) : null;
+    if (n.type === "COMMUNITY_ROLE" && communityName) {
+      const moderates = role && role.change !== "MODERATOR_REMOVED";
+      href = `/communities/${communityName}${moderates ? "/moderation" : ""}`;
+    }
     // Antivirus alerts open the uploader's profile, while it's listed.
     const actorListed = n.actor && authorState(n.actor) === "listed" ? n.actor.username : null;
     if (n.type === "MALWARE_BLOCKED") href = actorListed ? `/u/${actorListed}` : null;
@@ -152,6 +161,7 @@ export async function listNotifications(userId: string): Promise<SerializedNotif
       badgeName: n.badge?.name ?? null,
       note: n.type === "BADGE_REVOKED" || n.type === "MALWARE_BLOCKED" || isModeration ? n.note : null,
       moderation: isModeration ? (ModerationNoticeSchema.safeParse(n.details).data ?? null) : null,
+      role,
       conversationId: n.conversationId,
       href,
     };

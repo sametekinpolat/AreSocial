@@ -17,7 +17,7 @@ const reply: SerializedNotification = {
   id: "n1", type: "REPLY", summary: "Someone replied to you.", isRead: false, createdAt: new Date().toISOString(),
   actorHandle: "maya", actorUsername: "maya", postId: "p1", postTitle: "Exam tips", communityName: "cs", commentId: null,
   inviteCommunityName: null, inviteId: null, inviteStatus: null, excerpt: null, reportCount: null, reportCategory: null,
-  siteWide: false, badgeName: null, note: null, moderation: null, conversationId: null, href: null,
+  siteWide: false, badgeName: null, note: null, moderation: null, role: null, conversationId: null, href: null,
 };
 const joinRequest = { ...reply, id: "n2", type: "JOIN_REQUEST" as never, summary: "Someone asked to join your community.", actorHandle: null };
 const list = (...notifications: SerializedNotification[]) => renderToStaticMarkup(createElement(NotificationsClient, { notifications }));
@@ -45,6 +45,12 @@ describe("notifications", () => {
     };
     expect(list(notice)).toContain("The AreSocial team removed your post “Exam tips” from c/cs. No reason was given.");
     expect(list({ ...notice, moderation: null })).toContain("A moderator made a decision.");
+  });
+
+  it("shows a new role, or its summary when it can't be read (#537)", () => {
+    const notice = { ...reply, type: "COMMUNITY_ROLE" as const, summary: "Your role changed.", actorHandle: null, role: { change: "OWNER" as const } };
+    expect(list(notice)).toContain("You are now the owner of c/cs.");
+    expect(list({ ...notice, role: null })).toContain("Your role changed.");
   });
 
   it("offers no answer to an invite with an unknown status", () => {

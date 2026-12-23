@@ -18,6 +18,7 @@ export const PUSH_TYPE_LABELS: Record<PushNotificationType, { label: string; hin
   BADGE_REVOKED: { label: "Badges", hint: "When a moderator removes one of your badges" },
   MALWARE_BLOCKED: { label: "Antivirus alerts", hint: "For global moderators: an upload was blocked as malware" },
   COMMUNITY_DELETED: { label: "Deleted communities", hint: "For moderators: the owner deleted a community you moderate" },
+  COMMUNITY_ROLE: { label: "Community roles", hint: "When you become a moderator or an owner, or stop being a moderator" },
 };
 
 /**

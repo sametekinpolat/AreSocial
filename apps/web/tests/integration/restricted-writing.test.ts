@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { formatDateTime } from "@aresocial/shared/event-time";
 import { prisma } from "@/lib/prisma";
 import { createComment, deleteComment, editComment, setCommentVote } from "@/lib/services/comments";
 import { getUserCommunities, sendInvite } from "@/lib/services/communities";
@@ -21,7 +22,23 @@ const MESSAGE = {
 } as const;
 type Kind = keyof typeof MESSAGE;
 
-const refused = (type: Kind) => ({ ok: false, code: "FORBIDDEN", error: MESSAGE[type] });
+const refusedWith = (error: string) => ({ ok: false, code: "FORBIDDEN", error });
+const refused = (type: Kind) => refusedWith(MESSAGE[type]);
+
+it("says until when and why, for the restriction that lasts longest (#537)", async () => {
+  const w = await setup();
+  const comment = () => createComment(w.writer.id, { postId: w.post.id, body: "One more" });
+  const row = { communityId: w.community.id, userId: w.writer.id, moderatorId: w.owner.id };
+  const expiresAt = new Date(Date.now() + 86_400_000);
+  await prisma.communityRestriction.create({ data: { ...row, type: "MUTE", expiresAt, reason: "Spam" } });
+  expect(await comment()).toMatchObject(refusedWith(`${MESSAGE.MUTE} This ends on ${formatDateTime(expiresAt)}. Reason: Spam`));
+  await prisma.communityRestriction.create({ data: { ...row, type: "MUTE", reason: "More spam" } });
+  expect(await comment()).toMatchObject(refusedWith(`${MESSAGE.MUTE} Reason: More spam`));
+  await prisma.communityRestriction.create({ data: { ...row, type: "BAN", reason: "Threats" } });
+  expect(await comment()).toMatchObject(refusedWith(`${MESSAGE.BAN} Reason: Threats`));
+  // Refusals that aren't about writing use the same words.
+  expect(await setPostVote(w.writer.id, w.post.id, 1)).toMatchObject(refusedWith(`${MESSAGE.BAN} Reason: Threats`));
+});
 
 /** `writer` moderates posts, so they could also announce events. */
 async function setup() {

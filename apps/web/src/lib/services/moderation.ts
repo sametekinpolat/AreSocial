@@ -21,7 +21,7 @@ import { removalAccess, requestMediaRelocation, restrictMedia } from "@/lib/medi
 import { ensureLinkPreview } from "@/lib/media/link-preview-store";
 import { normalizeUsername } from "@/lib/username";
 import { activeRestrictionWhere } from "@/lib/services/restrictions";
-import { decidedByTeam, notifyModeration, parseReason } from "@/lib/services/moderation-notices";
+import { decidedByTeam, notifyModeration, notifyRole, parseReason } from "@/lib/services/moderation-notices";
 import { endMembership, isBannedFrom, lockMembership } from "@/lib/services/community-access";
 import { fail, guard, invalid, ok, type ServiceFail, type ServiceResult } from "@/lib/services/result";
 import { ModeratorPermissionsSchema } from "@aresocial/shared/validations/api";
@@ -1004,6 +1004,7 @@ export async function assignModerator(
   if (target.id === userId) return fail("INVALID", "You cannot reassign your own moderator record this way.");
 
   return guard("assignModerator", "Something went wrong.", async () => {
+    let told: string[] = [];
     const refused = await prisma.$transaction(async (tx) => {
       await lockMembership(tx, target.id, communityId);
       if (await isBannedFrom(target.id, communityId, tx)) return bannedTarget(target.username);
@@ -1014,8 +1015,10 @@ export async function assignModerator(
       if (!member) {
         return fail("CONFLICT", `u/${target.username} needs to join the community before they can moderate it.`);
       }
+      const key = { userId_communityId: { userId: target.id, communityId } };
+      const already = await tx.communityModerator.findUnique({ where: key, select: { userId: true } });
       await tx.communityModerator.upsert({
-        where: { userId_communityId: { userId: target.id, communityId } },
+        where: key,
         update: permissions,
         create: { userId: target.id, communityId, ...permissions },
       });
@@ -1026,9 +1029,12 @@ export async function assignModerator(
         targetUserId: target.id,
         details: { permissions },
       });
+      // Changed permissions alone aren't news (#537).
+      if (!already) told = await notifyRole(tx, { userId: target.id, communityId, change: "MODERATOR_ADDED" });
       return null;
     });
     if (refused) return refused;
+    await signalUnread(told);
     return ok(`u/${target.username} is now a moderator.`, {
       communityName: ctx.communityName,
       moderator: {
@@ -1061,17 +1067,19 @@ export async function removeModerator(
   if (!modRecord) return fail("NOT_FOUND", "User is not a moderator of this community.");
 
   return guard("removeModerator", "Something went wrong.", async () => {
-    await prisma.$transaction(async (tx) => {
-      await tx.communityModerator.delete({
-        where: { userId_communityId: { userId: targetUserId, communityId } },
-      });
+    const told = await prisma.$transaction(async (tx) => {
+      const { count } = await tx.communityModerator.deleteMany({ where: { userId: targetUserId, communityId } });
+      if (count === 0) return null;
       await writeModLog(tx, {
         communityId,
         moderatorId: userId,
         action: ModActionType.REMOVE_MODERATOR,
         targetUserId,
       });
+      return targetUserId === userId ? [] : notifyRole(tx, { userId: targetUserId, communityId, change: "MODERATOR_REMOVED" });
     });
+    if (!told) return fail("NOT_FOUND", "User is not a moderator of this community.");
+    await signalUnread(told);
     return ok("Moderator removed.", { communityName: ctx.communityName });
   });
 }
@@ -1166,6 +1174,7 @@ export async function transferOwnership(
 
   const fullPermissions = { canManageSettings: true, canManagePosts: true, canRestrictUsers: true };
   return guard("transferOwnership", "Something went wrong.", async () => {
+    let told: string[] = [];
     const refused = await prisma.$transaction(async (tx) => {
       await lockMembership(tx, newOwner.id, communityId);
       if (await isBannedFrom(newOwner.id, communityId, tx)) return bannedTarget(newOwner.username);
@@ -1176,7 +1185,12 @@ export async function transferOwnership(
       if (!isMember) {
         return fail("CONFLICT", `u/${newOwner.username} needs to be a member of c/${community.name} first.`);
       }
-      await tx.community.update({ where: { id: communityId }, data: { ownerId: newOwner.id } });
+      // Checked again in the write: of two transfers at once, only one makes, and tells, a new owner (#537).
+      const { count } = await tx.community.updateMany({
+        where: { id: communityId, ownerId: userId, ...liveCommunityWhere },
+        data: { ownerId: newOwner.id },
+      });
+      if (count === 0) return fail("CONFLICT", "The community changed meanwhile. Reload and try again.");
       await tx.communityModerator.upsert({
         where: { userId_communityId: { userId: newOwner.id, communityId } },
         update: fullPermissions,
@@ -1188,9 +1202,11 @@ export async function transferOwnership(
         action: ModActionType.TRANSFER_COMMUNITY_OWNERSHIP,
         targetUserId: newOwner.id,
       });
+      told = await notifyRole(tx, { userId: newOwner.id, communityId, change: "OWNER" });
       return null;
     });
     if (refused) return refused;
+    await signalUnread(told);
     return ok(`c/${community.name} now belongs to u/${newOwner.username}.`, { communityName: community.name });
   });
 }

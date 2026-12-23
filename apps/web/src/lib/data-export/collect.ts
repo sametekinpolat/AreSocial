@@ -494,6 +494,7 @@ export async function collectUserData(userId: string): Promise<CollectedExport |
       commentId: n.commentId,
       // A moderation decision about them (#537), with its reason.
       ...(n.type === "MODERATION" && { community: n.community?.name ?? null, decision: n.details, reason: n.note }),
+      ...(n.type === "COMMUNITY_ROLE" && { community: n.community?.name ?? null, role: n.details }),
       read: n.isRead,
       createdAt: n.createdAt,
     })),

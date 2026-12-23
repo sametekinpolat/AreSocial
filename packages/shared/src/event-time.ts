@@ -22,6 +22,11 @@ const DATE = formatter({ day: "2-digit", month: "2-digit", year: "numeric" });
 // A calendar date has no zone: it is read and printed in UTC.
 const DAY_LABEL = new Intl.DateTimeFormat(LOCALE, { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
 
+const DATE_TIME = formatter({ day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+
+/** "30 Dec 2026, 14:00 (Istanbul time)": a moment inside a sentence. */
+export const formatDateTime = (at: string | Date) => `${DATE_TIME.format(new Date(at))} (${EVENT_TIME_ZONE_LABEL})`;
+
 const MINUTE = 60_000;
 const DAY_MINUTES = 24 * 60;
 

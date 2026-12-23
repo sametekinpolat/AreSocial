@@ -1,7 +1,7 @@
 import type { Prisma } from "@/generated/prisma/client";
 import { NotificationType } from "@/generated/prisma/client";
 import { fail, invalid, type ServiceFail } from "@/lib/services/result";
-import { ModReasonSchema, REASON_REQUIRED_MESSAGE, type ModerationNotice } from "@aresocial/shared/moderation";
+import { ModReasonSchema, REASON_REQUIRED_MESSAGE, type ModerationNotice, type RoleNotice } from "@aresocial/shared/moderation";
 
 /**
  * Telling people about moderation decisions (#537). One notice per decision,
@@ -62,5 +62,16 @@ export async function notifyModeration(
       details,
     },
   });
+  return [userId];
+}
+
+/** Tells someone about their new role in a community, or its end, in the same transaction. Returns who to pass to `signalUnread`. */
+export async function notifyRole(
+  tx: Prisma.TransactionClient,
+  notice: { userId: string; communityId: string; change: RoleNotice["change"] }
+): Promise<string[]> {
+  const { userId, communityId, change } = notice;
+  const details: RoleNotice = { change };
+  await tx.notification.create({ data: { userId, type: NotificationType.COMMUNITY_ROLE, communityId, details } });
   return [userId];
 }

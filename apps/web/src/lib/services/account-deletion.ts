@@ -3,6 +3,7 @@ import { CommunityStatus, ModActionType } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { sendAccountDeletionCancelledEmail, sendAccountDeletionRequestedEmail } from "@/lib/mail";
 import { checkRateLimit, loginRateLimit } from "@/lib/rate-limit";
+import { signalUnread } from "@/lib/realtime/bus";
 import { findNewOwner, handOverCommunity } from "@/lib/services/community-handover";
 import { endSessionsArgs } from "@/lib/services/sessions";
 import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
@@ -145,15 +146,17 @@ export async function requestAccountDeletion(
   const reason = { reason: "account_deletion" };
 
   return guard("requestAccountDeletion", "Couldn't schedule the deletion. Please try again.", async () => {
+    const told: string[] = [];
     await prisma.$transaction(async (tx) => {
       for (const community of plan.data.communities) {
         if (community.newOwner) {
-          await handOverCommunity(tx, {
+          const newOwner = await handOverCommunity(tx, {
             communityId: community.id,
             newOwnerId: community.newOwner.id,
             moderatorId: userId,
             details: reason,
           });
+          told.push(...newOwner);
         } else {
           await tx.community.update({ where: { id: community.id }, data: { status: CommunityStatus.CLOSED } });
           await tx.modLog.create({
@@ -174,6 +177,7 @@ export async function requestAccountDeletion(
       await tx.mobileSession.updateMany(endSessionsArgs(userId, "ACCOUNT_DELETION"));
       await tx.webSession.updateMany(endSessionsArgs(userId, "ACCOUNT_DELETION"));
     });
+    await signalUnread(told);
     if (user.email) await sendAccountDeletionRequestedEmail(user.email, scheduledAt);
     return ok(`Your account will be deleted on ${scheduledAt.toDateString()}.`, { scheduledAt: scheduledAt.toISOString() });
   });

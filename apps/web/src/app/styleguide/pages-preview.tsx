@@ -209,6 +209,7 @@ export function NotificationsPreview() {
     badgeName: null,
     note: null,
     moderation: null,
+    role: null,
     conversationId: null,
     href: null,
     ...extra,
@@ -238,6 +239,7 @@ export function NotificationsPreview() {
           href: "/styleguide",
         }),
         n("n14", "MODERATION", 24 * 5, { communityName: "night_owls", moderation: { removed: null, restriction: null, lifted: "BAN", byTeam: true }, isRead: true, href: "/styleguide" }),
+        n("n15", "COMMUNITY_ROLE", 8, { communityName: "boardgames", role: { change: "OWNER_LEFT" }, href: "/styleguide" }),
         // A type this build doesn't know (#444).
         n("n12", "JOIN_REQUEST" as SerializedNotification["type"], 1, { summary: "Someone asked to join your community." }),
       ]}
