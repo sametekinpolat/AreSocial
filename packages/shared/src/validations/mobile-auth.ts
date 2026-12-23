@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { LoginSchema } from "./auth";
+import { AUTH_LIMITS, LoginSchema } from "./auth";
 import { TrustedDeviceTokenSchema } from "./two-factor";
 
 /** Mobile sign-in (#160). */
@@ -43,13 +43,20 @@ const signupProofSchema = z.string().min(1).max(128);
 /** `POST /api/v1/auth/verification-status` (#306). */
 export const VerificationStatusSchema = z.object({ proof: signupProofSchema });
 
+const linkTokenSchema = z.string().min(1).max(200);
+
+/** `POST /api/v1/auth/verify-email/check` (#397): the link's token, and this device's sign-up proof if it has one. */
+export const CheckSignUpLinkSchema = z.object({ token: linkTokenSchema, proof: signupProofSchema.optional() });
+
 /**
- * `POST /api/v1/auth/verify-email` (#272, #306): the link's token, and the
- * app's sign-up proof with the device, to sign in at once.
+ * `POST /api/v1/auth/verify-email` (#272): the link's token, with either the
+ * app's sign-up proof and the device, to sign in at once (#306), or the
+ * account's password (#397).
  */
 export const VerifyEmailLinkSchema = z.object({
-  token: z.string().min(1).max(200),
+  token: linkTokenSchema,
   proof: signupProofSchema.optional(),
+  password: z.string().min(1).max(AUTH_LIMITS.passwordMax).optional(),
   deviceName: deviceNameSchema.optional(),
   platform: z.enum(MOBILE_PLATFORMS).optional(),
 });

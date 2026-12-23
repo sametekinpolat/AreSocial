@@ -2,7 +2,7 @@ import bcrypt from "bcryptjs";
 import { describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { sendPasswordResetEmail, sendVerificationEmail } from "@/lib/mail";
-import { verifyEmailToken } from "@/lib/services/account";
+import { verifySignUpWithPassword } from "@/lib/services/signup-link";
 import { POST as registerRoute } from "@/app/api/v1/auth/register/route";
 import { POST as resendRoute } from "@/app/api/v1/auth/resend-verification/route";
 import { POST as forgotRoute } from "@/app/api/v1/auth/forgot-password/route";
@@ -59,7 +59,7 @@ describe("POST /api/v1/auth/register", () => {
       username: "ada",
       emailVerified: null,
     });
-    expect(sendVerificationEmail).toHaveBeenCalledWith("ada@example.test", expect.any(String));
+    expect(sendVerificationEmail).toHaveBeenCalledWith("ada@example.test", expect.any(String), "ada", 60);
   });
 
   it("refuses a sign-up without the policy agreements, and records them when given (#308)", async () => {
@@ -81,7 +81,7 @@ describe("POST /api/v1/auth/register", () => {
       login(postJson("/api/v1/auth/login", { identifier: "ada", password: STRONG, deviceName: "Phone", platform: "ios" }));
 
     expect(await errorCode(await attempt(), 403)).toBe("EMAIL_NOT_VERIFIED");
-    await verifyEmailToken(vi.mocked(sendVerificationEmail).mock.lastCall![1]);
+    await verifySignUpWithPassword(vi.mocked(sendVerificationEmail).mock.lastCall![1], STRONG);
     await json(await attempt(), 200);
   });
 
@@ -115,7 +115,7 @@ describe("POST /api/v1/auth/resend-verification", () => {
     );
     expect(new Set(answers.map((a) => a.message)).size).toBe(1);
     await vi.waitFor(() => expect(sendVerificationEmail).toHaveBeenCalledTimes(1));
-    expect(sendVerificationEmail).toHaveBeenCalledWith("waiting@example.test", expect.any(String));
+    expect(sendVerificationEmail).toHaveBeenCalledWith("waiting@example.test", expect.any(String), expect.any(String), 60);
   });
 
   it("answers 400 without an email", async () => {

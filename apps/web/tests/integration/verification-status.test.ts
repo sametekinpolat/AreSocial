@@ -3,7 +3,8 @@ import type { MobileSignedIn, VerificationSentResponse, VerificationStatusRespon
 import { prisma } from "@/lib/prisma";
 import { sendVerificationEmail } from "@/lib/mail";
 import { hashEmailToken } from "@/lib/tokens";
-import { registerUser, verifyEmailToken } from "@/lib/services/account";
+import { registerUser } from "@/lib/services/account";
+import { verifySignUpWithPassword } from "@/lib/services/signup-link";
 import { newSignupProof, SIGNUP_PROOF_COOKIE, signupProofStatus } from "@/lib/services/signup-proof";
 import { POST as registerRoute } from "@/app/api/v1/auth/register/route";
 import { POST as statusRoute } from "@/app/api/v1/auth/verification-status/route";
@@ -57,16 +58,16 @@ beforeEach(() => {
 });
 
 describe("signupProofStatus", () => {
-  it("answers verified, with the email, only to the proof's holder once the link is opened", async () => {
+  it("answers verified, with the email, only to the proof's holder once the email is verified", async () => {
     const { proof, token } = await register();
     expect(await signupProofStatus(proof)).toEqual({ status: "pending" });
-    await verifyEmailToken(token);
+    await verifySignUpWithPassword(token, STRONG);
     expect(await signupProofStatus(proof)).toEqual({ status: "verified", email: "ada@example.test" });
   });
 
   it("answers pending, like a waiting sign-up, for a missing, wrong, expired or foreign value", async () => {
     const { proof, token } = await register();
-    await verifyEmailToken(token);
+    await verifySignUpWithPassword(token, STRONG);
     expect(await signupProofStatus(undefined)).toEqual({ status: "pending" });
     expect(await signupProofStatus("")).toEqual({ status: "pending" });
     expect(await signupProofStatus(newSignupProof())).toEqual({ status: "pending" });
@@ -78,11 +79,11 @@ describe("signupProofStatus", () => {
 });
 
 describe("GET /verify/status (web)", () => {
-  it("reads the proof cookie: pending, then verified when the link was opened elsewhere", async () => {
+  it("reads the proof cookie: pending, then verified when it was verified elsewhere", async () => {
     const { proof, token } = await register();
     browser.cookie = proof;
     expect(await webStatus()).toEqual({ status: "pending" });
-    await verifyEmailToken(token);
+    await verifySignUpWithPassword(token, STRONG);
     expect(await webStatus()).toEqual({ status: "verified", email: "ada@example.test" });
   });
 
@@ -94,7 +95,7 @@ describe("GET /verify/status (web)", () => {
 
   it("reveals nothing without the cookie or with a wrong one", async () => {
     const { token } = await register();
-    await verifyEmailToken(token);
+    await verifySignUpWithPassword(token, STRONG);
     expect(await webStatus()).toEqual({ status: "pending" });
     browser.cookie = newSignupProof();
     expect(await webStatus()).toEqual({ status: "pending" });
@@ -119,7 +120,7 @@ describe("the app's sign-up proof (#306)", () => {
   it("POST /auth/verification-status: pending, then verified; a wrong proof stays pending", async () => {
     const { proof, token } = await registerInApp();
     expect(await appStatus(proof)).toEqual({ status: "pending" });
-    await json(await verifyEmailRoute(postJson("/api/v1/auth/verify-email", { token }), ctx()), 200);
+    await json(await verifyEmailRoute(postJson("/api/v1/auth/verify-email", { token, password: STRONG }), ctx()), 200);
     expect(await appStatus(proof)).toEqual({ status: "verified", email: "ada@example.test" });
     expect(await appStatus(newSignupProof())).toEqual({ status: "pending" });
     expect(await errorCode(await statusRoute(postJson("/api/v1/auth/verification-status", {}), ctx()), 400)).toBe("INVALID");
@@ -143,16 +144,16 @@ describe("the app's sign-up proof (#306)", () => {
     expect(await prisma.mobileSession.count({ where: { userId: user.id, deviceName: "Pixel 8" } })).toBe(1);
   });
 
-  it("never signs in with the link alone, another sign-up's proof, or without the device", async () => {
+  it("does nothing with the link alone (#397), another sign-up's proof, or without the device", async () => {
     const ada = await registerInApp();
     const bob = await registerInApp("bob@example.test", "bob");
 
-    const verifyOnly = async (body: object) => {
-      const result = await json<VerifyEmailResponse>(await verifyEmailRoute(postJson("/api/v1/auth/verify-email", body), ctx()), 200);
-      expect(result).toEqual({ status: expect.stringMatching(/^verified$/), message: expect.stringMatching(/verified/) });
-    };
-    await verifyOnly({ token: ada.token, proof: bob.proof, deviceName: "Pixel 8", platform: "android" });
-    await verifyOnly({ token: bob.token, proof: bob.proof });
+    const refused = async (body: object) =>
+      expect(await errorCode(await verifyEmailRoute(postJson("/api/v1/auth/verify-email", body), ctx()), 400)).toBe("INVALID");
+    await refused({ token: ada.token });
+    await refused({ token: ada.token, proof: bob.proof, deviceName: "Pixel 8", platform: "android" });
+    await refused({ token: bob.token, proof: bob.proof });
+    expect(await prisma.user.count({ where: { emailVerified: { not: null } } })).toBe(0);
     expect(await prisma.mobileSession.count()).toBe(0);
   });
 });

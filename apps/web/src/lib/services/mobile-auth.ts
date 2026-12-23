@@ -25,7 +25,7 @@ import { RAISE_SESSION_VERSION } from "@/lib/services/session-version";
 import { endSessionsArgs, locationColumns, signedOutReason } from "@/lib/services/sessions";
 import { signedOutMessage } from "@aresocial/shared/sessions";
 import { sendSignInAlert } from "@/lib/services/not-me";
-import { verifyEmailToken } from "@/lib/services/account";
+import { checkSignUpLink, verifySignUpWithPassword } from "@/lib/services/signup-link";
 import { signInAfterVerification } from "@/lib/services/signup-proof";
 import { beginSecondStep, completeSecondStep, twoFactorEnabled } from "@/lib/services/two-factor";
 import type { SignInTwoFactorNote } from "@/lib/mail";
@@ -186,19 +186,21 @@ export async function startMobileSession(
 
 /* ── Sign-up link ────────────────────────────────────────────────────────── */
 
-const VERIFIED = "Your email is verified. Log in to continue.";
-const ALREADY_VERIFIED = "Your email was already verified. Log in to continue.";
+/** For app versions from before the password step (#397), which only send the token. */
+const LINK_PASSWORD_REQUIRED = "Enter your password to verify this account. If the app doesn't ask for it, update it or open the link in your browser.";
 
 /**
  * The sign-up verification link opened in the app (#272, #306). With the
  * proof the register call gave this device, and the device's name, the link
  * also signs in: link + proof is the web's "same browser" rule (#155), so
  * someone who registered with another person's address is never signed in
- * when that person clicks. Without a matching proof, it only verifies.
+ * when that person clicks. Without a matching proof it needs the account's
+ * password (#397), and only verifies: the app then logs in as usual, so the
+ * second step and the sign-in alert work like for any other sign-in.
  */
 export async function mobileVerifyEmail(input: z.infer<typeof VerifyEmailLinkSchema>, ip: string): Promise<ApiResult<VerifyEmailResponse>> {
   return guardConfig<VerifyEmailResponse>(async () => {
-    const { token, proof, deviceName, platform } = input;
+    const { token, proof, password, deviceName, platform } = input;
     if (proof && deviceName && platform) {
       const account = await signInAfterVerification(token, proof);
       // Only brand-new accounts get here; never skip a second step (#348).
@@ -207,9 +209,15 @@ export async function mobileVerifyEmail(input: z.infer<typeof VerifyEmailLinkSch
         return apiOk({ ...session, message: "Your email is verified. Welcome!" });
       }
     }
-    const result = await verifyEmailToken(token);
-    if (!result.ok) return apiFail("INVALID", result.error);
-    return apiOk({ status: "verified" as const, message: result.alreadyVerified ? ALREADY_VERIFIED : VERIFIED });
+    if (!password) {
+      const link = await checkSignUpLink(token);
+      return link.ok ? apiFail("INVALID", LINK_PASSWORD_REQUIRED) : link;
+    }
+
+    const { success: allowed } = await checkRateLimit(loginRateLimit, ip);
+    if (!allowed) return apiFail("RATE_LIMITED", "Too many sign-in attempts. Please try again later.");
+    const result = await verifySignUpWithPassword(token, password);
+    return result.ok ? apiOk({ status: "verified" as const, email: result.data.email, message: result.message }) : result;
   });
 }
 

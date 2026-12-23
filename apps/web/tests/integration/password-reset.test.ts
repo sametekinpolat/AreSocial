@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { sendPasswordResetEmail, sendVerificationEmail } from "@/lib/mail";
 import { emailRateLimit } from "@/lib/rate-limit";
-import { verifyEmailToken } from "@/lib/services/account";
+import { checkSignUpLink, refuseSignUp } from "@/lib/services/signup-link";
 import { checkPasswordResetToken, requestPasswordReset, resetPassword } from "@/lib/services/password-reset";
 import { confirmEmailChange } from "@/lib/services/settings";
 import { checkSessionToken } from "@/lib/services/session-version";
@@ -195,7 +195,8 @@ describe("token types stay apart", () => {
 
     await request(user.email);
     const resetToken = lastToken();
-    expect(await verifyEmailToken(resetToken)).toMatchObject({ ok: false });
+    expect(await checkSignUpLink(resetToken)).toMatchObject({ ok: false });
+    expect(await refuseSignUp(resetToken)).toMatchObject({ ok: false });
     expectFail(await confirmEmailChange(user.id, resetToken), "NOT_FOUND");
     expect(sendVerificationEmail).not.toHaveBeenCalled();
     expectOk(await checkPasswordResetToken(resetToken));
