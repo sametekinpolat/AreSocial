@@ -87,6 +87,9 @@ If the phone can't connect:
 
 **Styling** uses NativeWind (Tailwind 3 classes) with the same role names as the web (`bg-surface`, `text-fg-muted`, `bg-tint`…). There is no default Tailwind palette, so raw colours can't sneak in. Opacity modifiers such as `bg-tint/40` don't work with these variables: use the `tint-soft` / `tint-softer` roles instead.
 
+- Components that accept a `className` combine it with their own classes through `cx` (`src/lib/cx.ts`), so the caller's class wins, like the web's `cn`.
+- The web uses Tailwind 4, so a class copied from it may not exist here. Tailwind skips such a class silently, but `tests/classes.test.ts` reports it.
+
 **Sessions** follow [docs/auth/mobile-sessions.md](../../docs/auth/mobile-sessions.md):
 
 - tokens are kept only in SecureStore (Keychain / Keystore), never in AsyncStorage or logs;
