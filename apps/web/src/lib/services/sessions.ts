@@ -93,8 +93,8 @@ export async function checkWebSession(
 
 /**
  * Whether a session is still signed in, without noting a visit: for a live
- * event stream (#59) checking again every few minutes. `kind` is how it
- * signed in.
+ * event stream (#59), which checks before every event (#458). `kind` is how
+ * it signed in.
  */
 export async function sessionStillActive(kind: SessionKind, sessionId: unknown, userId: string): Promise<boolean> {
   if (!isUuid(sessionId)) return false;

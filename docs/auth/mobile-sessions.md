@@ -82,6 +82,8 @@ The list is only used to end sessions, never to sign in. If the app is closed be
 
 That's one indexed lookup per request, so ending a session takes effect immediately instead of when the access token expires. A Redis cache can be added if load ever needs it.
 
+The live streams (`/api/v1/stream`, and `/api/stream` on the web) stay open after that check, so they look the session up again right before sending any event (`sessionStillActive` in `services/sessions.ts`, #458). Once the session has ended, however it ended, nothing more is sent and the stream closes. The same happens when the lookup fails or takes longer than 5 seconds: the client reconnects and loads what it missed. An idle stream of an ended session sends nothing, and closes within 5 minutes.
+
 `/api/v1` reads only the `Authorization` header, never cookies, so a signed-in browser can't be used by another site to call it (no cross-site request forgery).
 
 ## Shared password check
