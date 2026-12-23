@@ -7,7 +7,7 @@ import {
   disconnectProvider,
   linkedSignInProviders,
   onProviderLinked,
-  providerSignInAllowed,
+  providerSignInError,
 } from "@/lib/services/sign-in-methods";
 import { getAccountSettings } from "@/lib/services/settings";
 import { expectFail, expectOk, makeUser } from "./factories";
@@ -146,13 +146,12 @@ describe("Microsoft (#38)", () => {
 
   it("signs in nobody with an unlinked Microsoft account, and creates nothing", async () => {
     const user = await makeUser();
-    expect(await providerSignInAllowed({ ...microsoft, signedInUserId: null })).toBe(false);
-    // Signed in: Settings → Sign-in methods links it to them.
-    expect(await providerSignInAllowed({ ...microsoft, signedInUserId: user.id })).toBe(true);
+    const signedOut = { ...microsoft, session: { status: "none" }, connectProof: undefined } as const;
+    expect(await providerSignInError(signedOut)).toBe("OAuthNotLinked");
     expect(await prisma.account.count()).toBe(0);
 
     await link(user.id, microsoft.provider, microsoft.providerAccountId);
-    expect(await providerSignInAllowed({ ...microsoft, signedInUserId: null })).toBe(true);
+    expect(await providerSignInError(signedOut)).toBeNull();
   });
 
   it("links one Microsoft account to one AreSocial account only", async () => {

@@ -37,7 +37,7 @@ import type { AccountSettings as AccountSettingsData } from "@/lib/services/sett
 import type { TrustedDeviceItem, TwoFactorStatus } from "@aresocial/shared/api";
 import { AUTH_LIMITS } from "@aresocial/shared/validations/auth";
 import { universityEmailMessage } from "@aresocial/shared/university";
-import { SET_PASSWORD_FIRST } from "@aresocial/shared/two-factor";
+import { SET_PASSWORD_BEFORE_CONNECT, SET_PASSWORD_FIRST } from "@aresocial/shared/two-factor";
 import type { TwoFactorMethodName } from "@aresocial/shared/validations/two-factor";
 import { sessionOrigin, type DeviceSession } from "@aresocial/shared/sessions";
 
@@ -110,6 +110,7 @@ export function AccountSettings({
       <TwoFactorCard status={twoFactor} hasPassword={settings.hasPassword} />
       <LinkedAccountsCard
         hasPassword={settings.hasPassword}
+        twoFactorMethods={twoFactorMethods}
         providers={settings.linkedProviders}
         available={settings.availableProviders}
         outcome={connect}
@@ -502,20 +503,25 @@ const CONNECT_ERRORS: Record<string, string> = {
   OAuthAccountNotLinked:
     "That account is already connected to a different AreSocial account. Sign in with it to use that account, or disconnect it there first.",
   AccessDenied: "The sign-in was cancelled or refused, so nothing was connected.",
+  // CONNECT_NOT_CONFIRMED (#392): the sign-in didn't start here, or took too long.
+  ConnectNotConfirmed: "Nothing was connected. Choose Connect below and confirm with your password.",
 };
 
 /**
  * Ways to sign in (#147). Connected providers can be disconnected, as long
  * as one way to sign in is left; providers this deployment offers can be
- * connected. Every change sends a security email.
+ * connected, after the password and a code when 2FA is on (#392). Every
+ * change sends a security email.
  */
 function LinkedAccountsCard({
   hasPassword,
+  twoFactorMethods,
   providers,
   available,
   outcome,
 }: {
   hasPassword: boolean;
+  twoFactorMethods: TwoFactorMethodName[];
   providers: string[];
   available: string[];
   outcome: ConnectOutcome;
@@ -524,6 +530,8 @@ function LinkedAccountsCard({
   const [isPending, startTransition] = useTransition();
   const [busy, setBusy] = useState<string | null>(null);
   const { isArmed, confirm } = useConfirm();
+  /** The provider whose Connect was pressed: its row asks for the password. */
+  const [connecting, setConnecting] = useState<string | null>(null);
 
   const signInError = outcome.signInError ?? null;
   const connectError = signInError ? (CONNECT_ERRORS[signInError] ?? "Connecting that account didn't work. Please try again.") : null;
@@ -531,16 +539,6 @@ function LinkedAccountsCard({
 
   const methods = (hasPassword ? 1 : 0) + providers.length;
   const notConnected = available.filter((p) => !providers.includes(p));
-
-  function connect(provider: string) {
-    setBusy(provider);
-    startTransition(async () => {
-      // Redirects to the provider when it works.
-      const result = await connectProviderAction(provider);
-      if (result?.error) toast.fromResult(result);
-      setBusy(null);
-    });
-  }
 
   function disconnect(provider: string) {
     if (!confirm(provider)) return;
@@ -604,15 +602,90 @@ function LinkedAccountsCard({
           const { label, icon } = providerInfo(id);
           return (
             <MethodRow key={id} icon={icon} label={label}>
-              <Button variant="outline" size="sm" onClick={() => connect(id)} disabled={isPending} aria-label={`Connect ${label}`}>
-                {busy === id && <Loader2 className="animate-spin" />}
-                Connect
-              </Button>
+              {connecting === id ? (
+                <ConnectForm
+                  provider={id}
+                  label={label}
+                  hasPassword={hasPassword}
+                  twoFactorMethods={twoFactorMethods}
+                  onCancel={() => setConnecting(null)}
+                />
+              ) : (
+                <Button variant="outline" size="sm" onClick={() => setConnecting(id)} disabled={isPending} aria-label={`Connect ${label}`}>
+                  Connect
+                </Button>
+              )}
             </MethodRow>
           );
         })}
       </ul>
     </SectionCard>
+  );
+}
+
+/** The password, and a code when 2FA is on, before going to the provider (#392). */
+function ConnectForm({
+  provider,
+  label,
+  hasPassword,
+  twoFactorMethods,
+  onCancel,
+}: {
+  provider: string;
+  label: string;
+  hasPassword: boolean;
+  twoFactorMethods: TwoFactorMethodName[];
+  onCancel: () => void;
+}) {
+  const router = useRouter();
+  const [isPending, startTransition] = useTransition();
+  const [error, setError] = useState<string | null>(null);
+  const proof = useIdentityProof(twoFactorMethods);
+
+  function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!proof.ready || isPending) return;
+    setError(null);
+    startTransition(async () => {
+      // Redirects to the provider when it works.
+      const result = await connectProviderAction(provider, {
+        password: proof.password,
+        ...(twoFactorMethods.length > 0 ? { code: proof.code } : {}),
+      });
+      if (!result?.error) return;
+      setError(result.error);
+      // 2FA may have been turned on since the page loaded.
+      router.refresh();
+    });
+  }
+
+  const cancel = (
+    <Button type="button" variant="ghost" size="sm" onClick={onCancel} disabled={isPending}>
+      Cancel
+    </Button>
+  );
+
+  if (!hasPassword) {
+    return (
+      <div className="basis-full space-y-3">
+        <InlineAlert tone="info">{SET_PASSWORD_BEFORE_CONNECT}</InlineAlert>
+        <div className="flex justify-end">{cancel}</div>
+      </div>
+    );
+  }
+
+  return (
+    <form onSubmit={handleSubmit} className="basis-full space-y-3">
+      {error && <InlineAlert tone="danger">{error}</InlineAlert>}
+      <IdentityProofFields id={`connect-${provider}`} proof={proof} disabled={isPending} onChange={() => setError(null)} />
+      <div className="flex justify-end gap-2">
+        {cancel}
+        <Button type="submit" size="sm" disabled={!proof.ready || isPending}>
+          {isPending && <Loader2 className="animate-spin" />}
+          Continue to {label}
+        </Button>
+      </div>
+    </form>
   );
 }
 

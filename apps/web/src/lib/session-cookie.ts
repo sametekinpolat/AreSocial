@@ -1,5 +1,9 @@
 const SESSION_COOKIES = ["authjs.session-token", "__Secure-authjs.session-token"];
 
+/** The session cookie, or one of the chunks Auth.js splits a long one into. */
+export const isSessionCookie = (name: string): boolean =>
+  SESSION_COOKIES.some((cookie) => name === cookie || name.startsWith(`${cookie}.`));
+
 /** A Set-Cookie that writes a session token (or one of its chunks), rather than clearing it. */
 export function writesSessionCookie(setCookie: string): boolean {
   const [pair] = setCookie.split(";");
@@ -7,8 +11,7 @@ export function writesSessionCookie(setCookie: string): boolean {
   if (at < 0) return false;
   const name = pair.slice(0, at).trim();
   const value = pair.slice(at + 1).trim();
-  const isSession = SESSION_COOKIES.some((cookie) => name === cookie || name.startsWith(`${cookie}.`));
-  return isSession && value !== "" && !/;\s*max-age=0\s*(;|$)/i.test(setCookie);
+  return isSessionCookie(name) && value !== "" && !/;\s*max-age=0\s*(;|$)/i.test(setCookie);
 }
 
 /**

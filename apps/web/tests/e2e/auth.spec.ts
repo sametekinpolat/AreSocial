@@ -18,6 +18,8 @@ test.describe("authentication", () => {
   });
 
   test("explains a provider sign-in whose email already has an account (#147)", async ({ page }) => {
+    await page.goto("/login?error=SessionEnded");
+    await expect(page.getByText("You had been signed out, so that didn't go through. Log in and try again.")).toBeVisible();
     await page.goto("/login?error=OAuthAccountNotLinked");
     await expect(page.getByText("An account with that email already exists.")).toBeVisible();
   });

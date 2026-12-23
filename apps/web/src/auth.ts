@@ -5,10 +5,10 @@ import CredentialsProvider from "next-auth/providers/credentials";
 import { PrismaAdapter } from "@auth/prisma-adapter";
 import { prisma } from "@/lib/prisma";
 import { authConfig } from "@/auth.config";
-import { checkSessionToken } from "@/lib/services/session-version";
+import { checkBrowserSession, checkSessionToken, type BrowserSession } from "@/lib/services/session-version";
 import { verifyPasswordLogin } from "@/lib/services/login";
 import { LoginSchema } from "@aresocial/shared/validations/auth";
-import { OAUTH_NOT_LINKED, onProviderLinked, providerSignInAllowed } from "@/lib/services/sign-in-methods";
+import { mayConnect, onProviderLinked, providerSignInError, SESSION_ENDED } from "@/lib/services/sign-in-methods";
 import { signInAfterVerification } from "@/lib/services/signup-proof";
 import { beginSecondStep, completeSecondStep, twoFactorEnabled } from "@/lib/services/two-factor";
 import type { TwoFactorMethodName } from "@aresocial/shared/validations/two-factor";
@@ -18,9 +18,10 @@ import { githubIPv4Fetch, githubUserinfoRequest } from "@/lib/github-fetch";
 import { microsoftProvider } from "@/lib/auth/microsoft";
 import { isProviderConfigured } from "@/lib/auth-providers";
 import { cookies, headers } from "next/headers";
-import { decode } from "next-auth/jwt";
+import { decode, type JWT } from "next-auth/jwt";
 import { cache } from "react";
 import { ipFromHeaders } from "@/lib/request-ip";
+import { isSessionCookie } from "@/lib/session-cookie";
 import { SIGNED_OUT_COOKIE, SIGNED_OUT_COOKIE_MAX_AGE_S, UNKNOWN_REASON } from "@/lib/signed-out";
 import {
   checkWebSession,
@@ -68,15 +69,24 @@ async function trustedDeviceCookie(): Promise<string | null> {
 
 /**
  * Providers never create accounts (#274): every account signs up with its
- * university email. The signIn callback already turns away unlinked
- * provider sign-ins (providerSignInAllowed); this is the backstop, so no
- * path through Auth.js can create a user. Linking in Settings creates none.
+ * university email. And only an active session that confirmed it in Settings
+ * can link one (#392); Auth.js itself links to whoever the cookie names,
+ * even if that session has ended. The signIn callback already turns both
+ * away (providerSignInError); this is the backstop where the rows are
+ * written, so no path through Auth.js gets around it.
  */
-function noAccountCreation(adapter: Adapter): Adapter {
+function guardedAdapter(adapter: Adapter): Adapter {
   return {
     ...adapter,
     createUser() {
       throw new Error("Accounts are created by signing up with a university email (#274).");
+    },
+    async linkAccount(account) {
+      if (!mayConnect(await browserSession(), account, await connectProofCookie())) {
+        throw new Error("Connecting a provider needs an active session that confirmed it in Settings (#392).");
+      }
+      await adapter.linkAccount!(account);
+      await clearCookies((name) => name === CONNECT_PROOF_COOKIE);
     },
   };
 }
@@ -92,40 +102,52 @@ async function requestClient(): Promise<ClientInfo> {
 }
 
 /**
+ * What the browser's session cookie says, if it has a readable one. It only
+ * decodes: the session may have ended, so never act on this alone.
+ */
+async function sessionCookieToken(): Promise<JWT | null> {
+  try {
+    const jar = await cookies();
+    for (const name of ["__Secure-authjs.session-token", "authjs.session-token"]) {
+      const raw = jar.get(name)?.value;
+      if (raw) return await decode({ token: raw, secret: process.env.AUTH_SECRET!, salt: name });
+    }
+  } catch {
+    // No request, or an unreadable cookie: nobody is signed in.
+  }
+  return null;
+}
+
+/**
  * The WebSession id in the browser's current session cookie, if any. Read
  * on sign-in so connecting a provider in Settings (#147), which signs in
  * again, keeps the browser's session row (#266), and by the live event
  * stream (#59), which checks that row again while it stays open.
  */
 export async function previousSid(): Promise<string | undefined> {
-  try {
-    const jar = await cookies();
-    for (const name of ["__Secure-authjs.session-token", "authjs.session-token"]) {
-      const raw = jar.get(name)?.value;
-      if (!raw) continue;
-      const token = await decode({ token: raw, secret: process.env.AUTH_SECRET!, salt: name });
-      return typeof token?.sid === "string" ? token.sid : undefined;
-    }
-  } catch {
-    // No request, or an unreadable cookie: a fresh session it is.
-  }
-  return undefined;
+  const token = await sessionCookieToken();
+  return typeof token?.sid === "string" ? token.sid : undefined;
 }
 
-/** The account signed in in this browser, if any: a provider sign-in then links to it (#147). */
-async function signedInUserId(): Promise<string | null> {
-  try {
-    const jar = await cookies();
-    for (const name of ["__Secure-authjs.session-token", "authjs.session-token"]) {
-      const raw = jar.get(name)?.value;
-      if (!raw) continue;
-      const token = await decode({ token: raw, secret: process.env.AUTH_SECRET!, salt: name });
-      return typeof token?.sub === "string" ? token.sub : null;
-    }
-  } catch {
-    // No request, or an unreadable cookie: nobody is signed in.
+/** The session in this browser, checked against the database now (#392). */
+async function browserSession(): Promise<BrowserSession> {
+  return checkBrowserSession(await sessionCookieToken(), await requestClient());
+}
+
+/** The proof that Settings asked for the password before connecting a provider (#392). */
+export const CONNECT_PROOF_COOKIE = "aresocial.connect-proof";
+
+async function connectProofCookie(): Promise<string | undefined> {
+  return (await cookies()).get(CONNECT_PROOF_COOKIE)?.value;
+}
+
+/** Removes cookies from the browser; only where cookies can be written (actions and route handlers). */
+async function clearCookies(which: (name: string) => boolean) {
+  const jar = await cookies();
+  for (const { name } of jar.getAll()) {
+    // A __Secure- cookie can only be replaced by a secure one.
+    if (which(name)) jar.set(name, "", { path: "/", maxAge: 0, httpOnly: true, sameSite: "lax", secure: name.startsWith("__Secure-") });
   }
-  return null;
 }
 
 /**
@@ -161,7 +183,7 @@ const checkWebSessionOnce = cache(
 
 export const { handlers, signIn, signOut, auth, unstable_update } = NextAuth({
   ...authConfig,
-  adapter: noAccountCreation(PrismaAdapter(prisma)),
+  adapter: guardedAdapter(PrismaAdapter(prisma)),
   session: { strategy: "jwt", maxAge: WEB_SESSION_MAX_AGE_S },
   providers: [
     // OAuth providers exist only when their keys are set (#38): without
@@ -305,14 +327,18 @@ export const { handlers, signIn, signOut, auth, unstable_update } = NextAuth({
     },
     async signIn({ user, account }) {
       // Providers never create accounts (#274): an unlinked provider
-      // account signs in nobody, unless someone signed in is linking it.
+      // account signs in nobody, unless an active session is connecting it (#392).
       if (account && (account.type === "oauth" || account.type === "oidc")) {
-        const allowed = await providerSignInAllowed({
+        const error = await providerSignInError({
           provider: account.provider,
           providerAccountId: account.providerAccountId,
-          signedInUserId: await signedInUserId(),
+          session: await browserSession(),
+          connectProof: await connectProofCookie(),
         });
-        if (!allowed) return `/login?error=${OAUTH_NOT_LINKED}`;
+        // The proxy can't see that a session ended: with its cookie still
+        // there, it would send /login to Settings and lose the message.
+        if (error === SESSION_ENDED) await clearCookies(isSessionCookie);
+        if (error) return `/login?error=${error}`;
       }
 
       const dbUser = await prisma.user.findUnique({
