@@ -11,7 +11,7 @@ import { useCatchUp, useStreamEvents } from "@/components/realtime-provider";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { RelativeTime } from "@/components/ui/relative-time";
-import { mergeInbox } from "@/lib/messages/merge";
+import { mergeInbox } from "@aresocial/shared/message-merge";
 import { cn } from "@/lib/utils";
 import { Avatar } from "@/components/ui/avatar";
 import { UserBadge } from "@/components/ui/user-badge";

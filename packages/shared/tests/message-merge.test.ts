@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { ConversationSummary, DirectMessage } from "@aresocial/shared/api";
-import { compareMessages, leavesHole, mergeInbox, mergeMessages } from "@/lib/messages/merge";
+import type { ConversationSummary, DirectMessage } from "../src/api";
+import { compareMessages, leavesHole, mergeInbox, mergeMessages } from "../src/message-merge";
 
 /** Catching up after a gap in the live stream (#377). */
 

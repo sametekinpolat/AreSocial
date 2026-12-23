@@ -31,7 +31,7 @@ import { toast } from "@/components/ui/toast";
 import { useAutoHeight } from "@/hooks/use-auto-height";
 import { useBlock } from "@/hooks/use-block";
 import { useMediaQuery } from "@/hooks/use-media-query";
-import { compareMessages, leavesHole, mergeMessages } from "@/lib/messages/merge";
+import { compareMessages, leavesHole, mergeMessages } from "@aresocial/shared/message-merge";
 import { cn } from "@/lib/utils";
 import { MessageText, PersonLine, goneLabel, newDay, timeLabel } from "./message-parts";
 
