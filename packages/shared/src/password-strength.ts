@@ -18,7 +18,7 @@ const zxcvbn = new ZxcvbnFactory({
 });
 
 /** Words tied to this site that should never make a password stronger. */
-const SITE_WORDS = ["arel", "aresocial", "sociarel", "arelsocial"];
+const SITE_WORDS = ["arel", "aresocial", "arelsocial"];
 
 export type PasswordStrength = {
   score: Score;
