@@ -5,7 +5,7 @@ import { CreateEventSchema } from "@aresocial/shared/validations/events";
 import { MAX_PINNED_POSTS, NO_USER, activePinWhere, visiblePostWhere } from "@/lib/queries/post-card";
 import { fromPlainText, toPlainText } from "@aresocial/shared/rich-text/plain-text";
 import { enqueueEventNotifications } from "@/lib/media/queue";
-import { assertCommunityOpen, closedFail, isClosed } from "@/lib/services/community-access";
+import { closedFail, isClosed, writeProblem } from "@/lib/services/community-access";
 import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
 
 /** Next events that haven't ended, soonest first, with the viewer's RSVP. */
@@ -72,8 +72,9 @@ export async function createEvent(
   if (!mod?.canManagePosts) {
     return fail("FORBIDDEN", "Unauthorized: you must be a moderator with post management permission.");
   }
-  const closed = await assertCommunityOpen(communityId);
-  if (closed) return closed;
+  // An event publishes a post, so a ban or mute stops it too (#400).
+  const denied = await writeProblem(userId, communityId);
+  if (denied) return denied;
 
   const start = new Date(validated.data.startTime);
   const end = new Date(validated.data.endTime);
