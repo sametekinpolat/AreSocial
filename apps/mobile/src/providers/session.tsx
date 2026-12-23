@@ -1,5 +1,5 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { Platform } from "react-native";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { AppState, Platform } from "react-native";
 import * as Device from "expo-device";
 import { useQueryClient } from "@tanstack/react-query";
 import type { TwoFactorMethodName } from "@aresocial/shared/validations/two-factor";
@@ -8,6 +8,8 @@ import { ApiRequestError } from "@aresocial/shared/client";
 import { MOBILE_AUTH_LIMITS } from "@aresocial/shared/validations/mobile-auth";
 import { api, onSignedOut } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
+import { pendingSignOuts, SIGN_OUT_RETRY_MS } from "@/lib/pending-sign-outs";
+import { stopPushes } from "@/lib/push";
 import { secureTokens } from "@/lib/secure-tokens";
 import { signupProofStore } from "@/lib/signup-proof";
 import { trustedDeviceStore } from "@/lib/trusted-device";
@@ -55,11 +57,12 @@ type Session = {
   device(): { deviceName: string; platform: "ios" | "android" };
   /** Takes over a sign-in the API client already stored, e.g. from the sign-up link (#306). */
   adoptSignIn(data: MobileSignedIn): Promise<void>;
+  /** Signs out on this phone at once; the server session is ended in the background (#372). */
   signOut(): Promise<void>;
   /** Re-reads the account, for example after an onboarding step. */
   reload(): Promise<void>;
   setOnboarding(onboarding: Onboarding): void;
-  /** Forgets the local session without calling the server (it already ended it). `notice` is shown on sign-in. */
+  /** Signs out after the server ended the session itself. `notice` is shown on sign-in. */
   forget(notice?: string): Promise<void>;
 };
 
@@ -90,8 +93,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [secondStep, setSecondStep] = useState<SecondStep | null>(null);
   const [secondStepEnded, setSecondStepEnded] = useState<string | null>(null);
 
+  // Goes up when the account on this phone changes, so a slow `/me` of the last one is ignored (#372).
+  const account = useRef(0);
+
   const reset = useCallback(
     (message: string | null) => {
+      account.current++;
       setUser(null);
       setOnboarding(null);
       setDeletion(null);
@@ -103,9 +110,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   );
 
   const reload = useCallback(async () => {
-    if (!(await secureTokens.get())) return reset(null);
+    const started = account.current;
+    const saved = await secureTokens.get();
+    if (account.current !== started) return;
+    if (!saved) return reset(null);
     try {
       const me = await api.me.get();
+      if (account.current !== started) return;
       setUser(me.user);
       setOnboarding(me.onboarding);
       setDeletion(me.deletion ?? null);
@@ -113,30 +124,66 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       if (me.preferences) setPreference(me.preferences.theme);
       setStatus("signed-in");
     } catch (error) {
+      if (account.current !== started) return;
       if (error instanceof ApiRequestError && error.code === "NETWORK") setStatus("offline");
       else if (error instanceof ApiRequestError && error.code === "UNAUTHORIZED") reset(null);
       else setStatus("offline");
     }
   }, [reset, setPreference]);
 
+  /** The one way out: nothing here waits for the network (#372). */
+  const leave = useCallback(
+    async (message: string | null) => {
+      // Memory is empty even if deleting fails; the next launch then finds the token on the list.
+      await api.auth.signOut(pendingSignOuts.add).catch(() => {});
+      reset(message);
+      void stopPushes();
+      void pendingSignOuts.finish();
+    },
+    [reset]
+  );
+
   // Restore the saved session once, then follow the client's sign-outs.
   useEffect(() => {
     let alive = true;
-    void secureTokens.get().then((saved) => {
+    void secureTokens.get().then(async (saved) => {
+      // Closed in the middle of signing out: finish that instead.
+      const left = !!saved && (await pendingSignOuts.has(saved.refreshToken));
       if (!alive) return;
-      if (saved) void reload();
+      if (left) void leave(null);
+      else if (saved) void reload();
       else reset(null);
     });
     // The server's message says why, e.g. the password was changed (#303).
-    const unsubscribe = onSignedOut((message) => reset(message));
+    const unsubscribe = onSignedOut((message) => {
+      reset(message);
+      void stopPushes();
+    });
     return () => {
       alive = false;
       unsubscribe();
     };
-  }, [reload, reset]);
+  }, [reload, reset, leave]);
+
+  // End sessions the server couldn't be told about yet: now, on return to the app, and while it is open.
+  useEffect(() => {
+    const finish = () => void pendingSignOuts.finish();
+    finish();
+    const timer = setInterval(finish, SIGN_OUT_RETRY_MS);
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state === "active") finish();
+    });
+    return () => {
+      clearInterval(timer);
+      subscription.remove();
+    };
+  }, []);
 
   const adopt = useCallback(
     async (data: MobileSignedIn) => {
+      account.current++;
+      // The server can be reached now, so an earlier sign-out can be finished.
+      void pendingSignOuts.finish();
       // A sign-up proof has served once anyone signs in (#306).
       void signupProofStore.clear();
       setNotice(null);
@@ -211,24 +258,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       },
       device,
       adoptSignIn: adopt,
-      async signOut() {
-        try {
-          await api.auth.logout();
-        } catch {
-          // Offline: the local session is gone anyway. The server session
-          // stays listed under Settings → Devices on the web, where it can be
-          // signed out.
-        }
-        reset(null);
-      },
+      signOut: () => leave(null),
       reload,
       setOnboarding,
-      async forget(message) {
-        await secureTokens.clear();
-        reset(message ?? null);
-      },
+      forget: (message) => leave(message ?? null),
     }),
-    [status, user, onboarding, deletion, notice, secondStep, secondStepEnded, reload, reset, adopt, duringSecondStep]
+    [status, user, onboarding, deletion, notice, secondStep, secondStepEnded, reload, leave, adopt, duringSecondStep]
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

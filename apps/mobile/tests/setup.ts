@@ -75,4 +75,7 @@ jest.mock("expo-notifications", () => ({
   addNotificationResponseReceivedListener: jest.fn(() => ({ remove: jest.fn() })),
   getLastNotificationResponse: jest.fn(() => null),
   setBadgeCountAsync: jest.fn(async () => true),
+  setAutoServerRegistrationEnabledAsync: jest.fn(async () => undefined),
+  unregisterForNotificationsAsync: jest.fn(async () => undefined),
+  dismissAllNotificationsAsync: jest.fn(async () => undefined),
 }));
