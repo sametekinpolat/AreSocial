@@ -8,7 +8,7 @@ import { resolveCommunityColor } from "@aresocial/shared/design";
 import { formatCount, postPath } from "@aresocial/shared/format";
 import type { FeedPostData } from "@aresocial/shared/posts";
 import { hasUnknownRichText } from "@aresocial/shared/rich-text/unknown";
-import { CommentBar, type ComposerMode } from "@/components/comments/comment-bar";
+import { CommentBar, type CommentBarHandle, type ComposerMode } from "@/components/comments/comment-bar";
 import { CommentItem, type CommentThreadContext } from "@/components/comments/comment-item";
 import { useKeyboardScroll, useRevealRow } from "@/components/layout/keyboard-list";
 import { PostCard } from "@/components/post/post-card";
@@ -89,6 +89,7 @@ function PostWithComments({ post, refreshing, onRefresh }: { post: FeedPostData;
   const list = useRef<FlatList<CommentRow>>(null);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const [mode, setMode] = useState<ComposerMode>({ kind: "new" });
+  const bar = useRef<CommentBarHandle>(null);
   const scrollTo = useRef<string | null>(null);
   const [, rerender] = useReducer((n: number) => n + 1, 0);
   const renderScroll = useKeyboardScroll();
@@ -99,6 +100,12 @@ function PostWithComments({ post, refreshing, onRefresh }: { post: FeedPostData;
   const reveal = useRevealRow(list, rows.findIndex((r) => !r.more && r.node.id === replyTo), replyTo);
   const visibleCount = post.commentCount;
   const nextCursor = comments.data?.nextCursor;
+
+  // The bar is replaced: what is in it is kept first (#428).
+  const switchTo = async (next: ComposerMode) => {
+    await bar.current?.save();
+    setMode(next);
+  };
 
   const ctx: CommentThreadContext = {
     postId: post.id,
@@ -113,11 +120,11 @@ function PostWithComments({ post, refreshing, onRefresh }: { post: FeedPostData;
         if (!next.delete(cid)) next.add(cid);
         return next;
       }),
-    onReply: (parent: CommentData) => setMode({ kind: "reply", parent }),
+    onReply: (parent: CommentData) => void switchTo({ kind: "reply", parent }),
     onEdit: (comment: CommentData) => {
       // Saving from here would drop what this app doesn't know (#444).
       if (hasUnknownRichText(comment.content)) return toast("This version of the app can't edit this comment. Edit it on the website.", "warning");
-      setMode({ kind: "edit", comment });
+      void switchTo({ kind: "edit", comment });
     },
     onMoreReplies: (id: string) => {
       if (!moreReplies.isPending) moreReplies.mutate(id);
@@ -245,6 +252,7 @@ function PostWithComments({ post, refreshing, onRefresh }: { post: FeedPostData;
       <KeyboardStickyView offset={{ closed: 0, opened: insets.bottom }}>
         <View style={{ paddingBottom: insets.bottom }} className="bg-surface">
           <CommentBar
+            ref={bar}
             key={mode.kind === "reply" ? `reply:${mode.parent.id}` : mode.kind === "edit" ? `edit:${mode.comment.id}` : "new"}
             postId={post.id}
             mode={mode}
