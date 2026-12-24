@@ -193,6 +193,24 @@ describe("cancelling", () => {
   });
 });
 
+describe("when email is down (#404)", () => {
+  it("still schedules the deletion, and still cancels it", async () => {
+    const user = await makeAppUser();
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(sendAccountDeletionRequestedEmail).mockRejectedValueOnce(new Error("Email not sent (ECONNECTION)"));
+    vi.mocked(sendAccountDeletionCancelledEmail).mockRejectedValueOnce(new Error("Email not sent (ECONNECTION)"));
+    try {
+      const { scheduledAt } = expectOk(await requestAccountDeletion(user.id, confirm(user)));
+      expect(await getDeletionStatus(user.id)).toMatchObject({ scheduledAt });
+      expectOk(await cancelAccountDeletion(user.id));
+      expect(await getDeletionStatus(user.id)).toBeNull();
+      await vi.waitFor(() => expect(log).toHaveBeenCalledTimes(2));
+    } finally {
+      log.mockRestore();
+    }
+  });
+});
+
 describe("web sessions", () => {
   it("carry the pending deletion from sign-in, and lose it on update after cancelling", async () => {
     const user = await makeAppUser();

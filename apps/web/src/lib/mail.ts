@@ -5,7 +5,16 @@ import { TWO_FACTOR_LIMITS } from "@aresocial/shared/validations/two-factor";
 
 const APP_URL = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
 
-/** Sends one email. Without SMTP config the link is only logged, for local testing. */
+/** The longest one send may take, below the 15 seconds after which the app gives up on a request. */
+const SEND_TIMEOUT_MS = 10_000;
+/** The port that is encrypted from the start. Others, like 587, switch to encryption with STARTTLS. */
+const IMPLICIT_TLS_PORT = 465;
+
+/**
+ * Sends one email, or throws within SEND_TIMEOUT_MS (#404). Callers decide
+ * what a failure means: tell the person, or log it when the email is only a
+ * notice. Without SMTP config the link is only logged, for local testing.
+ */
 async function deliver({ to, subject, html, link }: { to: string; subject: string; html: string; link: string }) {
   const hasSmtpConfig = Boolean(
     process.env.SMTP_HOST && process.env.SMTP_PORT && process.env.SMTP_USER && process.env.SMTP_PASSWORD
@@ -25,22 +34,26 @@ async function deliver({ to, subject, html, link }: { to: string; subject: strin
     return;
   }
 
+  const port = Number(process.env.SMTP_PORT);
+  const transporter = nodemailer.createTransport({
+    host: process.env.SMTP_HOST,
+    port,
+    secure: port === IMPLICIT_TLS_PORT,
+    requireTLS: true,
+    auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASSWORD },
+  });
   try {
-    const transporter = nodemailer.createTransport({
-      host: process.env.SMTP_HOST,
-      port: Number(process.env.SMTP_PORT),
-      secure: false,
-      auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASSWORD },
-    });
     await transporter.sendMail({
       from: process.env.SMTP_FROM_EMAIL || '"AreSocial" <noreply@example.com>',
       to,
       subject,
       html,
+      signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
     });
-  } catch (err) {
-    // Subjects can carry user-supplied text: pass it as an argument, never as the format string.
-    console.error('Failed to send "%s". (Did you configure SMTP in .env?)', subject, err);
+  } catch (error) {
+    // Callers log this. Only codes: the subject can hold a 2FA code, and a server's reply can quote the message.
+    const { code, responseCode } = error as { code?: string; responseCode?: number };
+    throw new Error(`Email not sent (${[code, responseCode].filter(Boolean).join(" ") || "unknown error"})`);
   }
 }
 

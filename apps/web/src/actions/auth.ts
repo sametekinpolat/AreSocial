@@ -173,7 +173,7 @@ function toVerificationForm(result: ServiceResult<VerificationSent>): FormResult
 
 export async function resendVerificationEmailAction(email: string) {
   const result = await resendVerificationEmail(email, await getIp());
-  return result.ok ? { success: true as const } : { error: result.error };
+  return result.ok ? { success: result.message } : { error: result.error };
 }
 
 export async function registerAction(formData: FormData) {

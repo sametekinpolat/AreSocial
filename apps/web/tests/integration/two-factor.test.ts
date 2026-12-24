@@ -28,6 +28,7 @@ import {
   renewRecoveryCodes,
   requestTwoFactorReset,
   runTwoFactorMaintenance,
+  sendSettingsEmailCode,
   sendSignInEmailCode,
   shouldSuggestTwoFactor,
   startEmailSetup,
@@ -197,6 +198,38 @@ describe("email codes and recovery codes", () => {
 
     if (older !== newer) expectFail(await completeSecondStep({ challenge, code: older }, MOBILE), "INVALID");
     expectOk(await completeSecondStep({ challenge, code: newer }, MOBILE));
+  });
+
+  it("says when a code can't be sent, and what else works (#404)", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const failOnce = () => vi.mocked(sendTwoFactorCodeEmail).mockRejectedValueOnce(new Error("Email not sent (EAUTH 535)"));
+    try {
+      const user = await makeEmailUser();
+      const { challenge } = await challengeFor(user);
+      failOnce();
+      expect(await sendSignInEmailCode({ challenge })).toMatchObject({
+        code: "INTERNAL",
+        error: "We couldn't send the code. Use a recovery code, or try again in a few minutes.",
+      });
+      await addAuthenticatorApp(user);
+      failOnce();
+      expect(await sendSettingsEmailCode(user.id)).toMatchObject({
+        code: "INTERNAL",
+        error: "We couldn't send the code. Use your authenticator app or a recovery code, or try again in a few minutes.",
+      });
+
+      // While setting up there is no other code yet; asking again carries on with the setup.
+      const newcomer = await makePasswordUser();
+      const notSent = { code: "INTERNAL", error: "We couldn't send the code. Please try again in a few minutes." };
+      failOnce();
+      expect(await startEmailSetup(newcomer.id, { password: PASSWORD })).toMatchObject(notSent);
+      failOnce();
+      expect(await sendSettingsEmailCode(newcomer.id)).toMatchObject(notSent);
+      expectOk(await startEmailSetup(newcomer.id, { password: PASSWORD }));
+      expectOk(await confirmMethod(newcomer.id, "email", { code: lastEmailCode() }, null));
+    } finally {
+      log.mockRestore();
+    }
   });
 
   it("sends at most 3 codes in 10 minutes", async () => {

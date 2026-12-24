@@ -99,6 +99,32 @@ describe("staff verification (#138)", () => {
     expect(await held(user.id)).toHaveLength(0);
   });
 
+  it("says when the link can't be sent, and keeps only an earlier request (#404)", async () => {
+    const { lecturer, professor } = await setup();
+    const user = await makeUser();
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const failOnce = () => vi.mocked(sendStaffVerificationEmail).mockRejectedValueOnce(new Error("Email not sent (ECONNECTION)"));
+    try {
+      failOnce();
+      expect(await requestStaffVerification(user.id, { badgeId: lecturer, email: "ada@uni.edu.tr" })).toMatchObject({
+        code: "INTERNAL",
+        error: "We couldn't send the email. Please try again in a few minutes.",
+      });
+      expect((await getStaffVerificationState(user.id)).pending).toBeNull();
+
+      await emailRateLimit.delete(`staff-verify:${user.id}`);
+      expectOk(await requestStaffVerification(user.id, { badgeId: lecturer, email: "ada@uni.edu.tr" }));
+      const earlier = lastToken();
+      await emailRateLimit.delete(`staff-verify:${user.id}`);
+      failOnce();
+      expectFail(await requestStaffVerification(user.id, { badgeId: professor, email: "ada@uni.edu.tr" }), "INTERNAL");
+      expect((await getStaffVerificationState(user.id)).pending).toMatchObject({ badgeId: lecturer });
+      expect(expectOk(await confirmStaffVerification(user.id, earlier)).title).toBe("Lecturer");
+    } finally {
+      log.mockRestore();
+    }
+  });
+
   it("grants the chosen title when the link is confirmed", async () => {
     const { professor } = await setup();
     const user = await makeUser();

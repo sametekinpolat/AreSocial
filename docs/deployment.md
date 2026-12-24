@@ -362,6 +362,7 @@ Brevo free plan: 300 emails a day.
 2. Brevo → SMTP & API → SMTP: copy the login into `SMTP_USER` and create an
    SMTP key for `SMTP_PASSWORD`.
 3. `SMTP_FROM_EMAIL` must use the verified domain.
+4. `SMTP_PORT` is 587 (STARTTLS) or 465 (TLS). The connection must be encrypted.
 
 ### 4. Sign-in providers (optional)
 
