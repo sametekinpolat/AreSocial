@@ -9,6 +9,7 @@ import { formatCount } from "@/lib/format";
 import { getPlatformModerationOverview } from "@/lib/services/moderation";
 import { getDeletedCommunities } from "@/lib/services/deleted-communities";
 import { getPlatformReports } from "@/lib/services/reports";
+import { countReportQueue } from "@/lib/moderation/report-queue";
 import { globalModeratorPage } from "@/lib/moderation/page-access";
 import { COMMUNITY_RESTORE_DAYS } from "@aresocial/shared/communities";
 import { TwoFactorPrompt } from "@/components/moderation/two-factor-prompt";
@@ -23,15 +24,16 @@ export default async function GlobalModerationPage() {
   const { userId, ready } = await globalModeratorPage("/moderation");
   if (!ready) return <TwoFactorPrompt />;
 
-  const [communities, deletedCommunities, platformReports] = await Promise.all([
-    getPlatformModerationOverview(),
+  const [communities, deletedCommunities, platformReports, reportCounts] = await Promise.all([
+    getPlatformModerationOverview(userId),
     getDeletedCommunities(userId),
     getPlatformReports(userId),
+    countReportQueue(null, userId),
   ]);
   const withReports = communities.filter((c) => c.pendingReports > 0).length;
   const deleted = deletedCommunities.ok ? deletedCommunities.data : [];
   const reports = platformReports.ok ? platformReports.data : [];
-  const pendingSiteWide = reports.filter((r) => r.platformStatus === "PENDING").length;
+  const pendingSiteWide = reportCounts.PENDING;
 
   return (
     <div className="mx-auto w-full max-w-3xl px-4 py-5 sm:py-8">
@@ -81,7 +83,7 @@ export default async function GlobalModerationPage() {
             Communities decide separately; their decision doesn&apos;t close a report here.
           </p>
         </div>
-        <PlatformReports reports={reports} />
+        <PlatformReports reports={reports} counts={reportCounts} />
       </section>
 
       <h2 className="mb-3 font-display text-lg font-semibold">Communities</h2>

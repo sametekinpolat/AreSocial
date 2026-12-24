@@ -144,6 +144,44 @@ test.describe("reports about the owner (#142)", () => {
   });
 });
 
+test.describe("a queue with more than 100 pending reports (#410)", () => {
+  test.use(as("owner"));
+  const NOTE = "Queue report";
+  const clear = () => query(`DELETE FROM "Report" WHERE "customReason" LIKE $1`, [`${NOTE} %`]);
+  test.beforeEach(clear);
+  test.afterEach(clear);
+
+  test("shows the real count, and the next report moves up without a reload", async ({ page }) => {
+    const [ownerId, memberId, communityId] = await Promise.all([
+      idOf("User", "username", USERS.owner.username),
+      idOf("User", "username", USERS.member.username),
+      idOf("Community", "name", COMMUNITY.name),
+    ]);
+    // Older than every other report, so they come first.
+    await query(
+      `INSERT INTO "Report" (id, "reporterId", "communityId", "reportedUserId", category, "customReason", status, "createdAt")
+       SELECT gen_random_uuid(), $1, $2, $3, 'SPAM', $4 || ' ' || i || '.', 'PENDING', timestamp '2020-01-01' + i * interval '1 minute'
+       FROM generate_series(1, 101) i`,
+      [ownerId, communityId, memberId, NOTE]
+    );
+
+    await page.goto(panelUrl);
+    const panel = page.getByRole("tabpanel");
+    const row = (i: number) => panel.getByRole("listitem").filter({ hasText: `${NOTE} ${i}.` });
+    const total = async () => Number(/Showing 100 of (\d+)\./.exec(await panel.getByText(/^Showing 100 of/).innerText())?.[1]);
+    await expect(row(1)).toBeVisible();
+    await expect(row(101)).toHaveCount(0);
+    const before = await total();
+    expect(before).toBeGreaterThanOrEqual(101);
+
+    await row(1).getByRole("button", { name: "Dismiss" }).click();
+    await expect(toast(page, "Report dismissed.")).toBeVisible();
+    await expect(row(1)).toHaveCount(0);
+    await expect(row(101)).toBeVisible();
+    await expect(panel.getByRole("tab", { name: "Pending" })).toContainText(String(before - 1));
+  });
+});
+
 test.describe("reports about removed content (#456)", () => {
   test.use(as("owner"));
 
