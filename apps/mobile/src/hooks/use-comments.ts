@@ -16,6 +16,7 @@ import { api } from "@/lib/api";
 import type { RichTextDoc } from "@aresocial/shared/rich-text/schema";
 import { errorMessage } from "@/lib/errors";
 import { nextVote, type VoteCounts, type VoteValue } from "@/lib/votes";
+import { commentDraftKey, useCommentDrafts } from "@/providers/comment-drafts";
 import { useSession } from "@/providers/session";
 import { patchCachedPost } from "./use-posts";
 import { announceScore } from "./use-vote";
@@ -87,23 +88,48 @@ export function useSignedIn() {
   };
 }
 
+/**
+ * What happened to a sent draft (#428). In the mutation's own handlers, so
+ * it's also handled when the bar shows another comment or the post is closed.
+ */
+function useSentDraft() {
+  const drafts = useCommentDrafts();
+  const toast = useToast();
+  return {
+    sent: drafts.sent,
+    failed: (key: string, what: string, error: unknown) => {
+      const reason = errorMessage(error);
+      if (!drafts.failed(key, reason) && reason) toast(`${what} ${reason}`, "danger");
+    },
+  };
+}
+
 /** Adding a comment or reply. The new comment joins the cached list, so it appears in place. */
 export function useAddComment(postId: string) {
   const queryClient = useQueryClient();
+  const draft = useSentDraft();
+  const key = (input: { parentCommentId?: string }) => commentDraftKey(postId, { replyTo: input.parentCommentId });
   return useMutation({
     mutationFn: (input: { content: RichTextDoc; parentCommentId?: string }) => api.posts.comment(postId, input),
-    onSuccess: (comment) => {
+    onSuccess: (comment, input) => {
       updateLists(queryClient, postId, (list) => addSentComment(list, comment));
       bumpCommentCount(queryClient, postId, 1);
+      draft.sent(key(input));
     },
+    onError: (error, input) => draft.failed(key(input), input.parentCommentId ? "Your reply wasn't sent." : "Your comment wasn't sent.", error),
   });
 }
 
 export function useEditComment(postId: string) {
   const queryClient = useQueryClient();
+  const draft = useSentDraft();
   return useMutation({
     mutationFn: ({ id, content }: { id: string; content: RichTextDoc }) => api.comments.edit(id, content),
-    onSuccess: (comment) => patchComment(queryClient, postId, comment.id, () => comment),
+    onSuccess: (comment, { id }) => {
+      patchComment(queryClient, postId, comment.id, () => comment);
+      draft.sent(commentDraftKey(postId, { edit: id }));
+    },
+    onError: (error, { id }) => draft.failed(commentDraftKey(postId, { edit: id }), "Your edit wasn't saved.", error),
   });
 }
 

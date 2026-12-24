@@ -10,6 +10,7 @@ import { catchUpConversation } from "@/hooks/use-messages";
 import { postKeys } from "@/hooks/use-posts";
 import { api } from "@/lib/api";
 import { useCatchUp } from "@/providers/realtime";
+import { CommentDraftsProvider } from "@/providers/comment-drafts";
 import { makeComment, makePost } from "./fixtures";
 import { TestProviders, testQueryClient } from "./providers";
 
@@ -25,6 +26,8 @@ jest.mock("expo-router", () => {
     useLocalSearchParams: () => ({ id: "p1" }),
     useFocusEffect: (effect: () => void) => useEffect(effect, [effect]),
     Stack: { Screen: () => null },
+    useIsFocused: () => true,
+    usePreventRemove: jest.fn(),
   };
 });
 jest.mock("expo-clipboard", () => ({ setStringAsync: jest.fn() }));
@@ -153,7 +156,9 @@ describe("a post's comments", () => {
   const open = async () => {
     await render(
       <TestProviders client={client}>
-        <PostScreen />
+        <CommentDraftsProvider>
+          <PostScreen />
+        </CommentDraftsProvider>
       </TestProviders>
     );
     await screen.findByText("Second");

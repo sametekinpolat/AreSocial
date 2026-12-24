@@ -1,7 +1,8 @@
 import { Alert } from "react-native";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import type { QueryClient } from "@tanstack/react-query";
-import { router } from "expo-router";
+import { router, useIsFocused, usePreventRemove } from "expo-router";
+import { KeyboardController } from "react-native-keyboard-controller";
 import { ApiRequestError } from "@aresocial/shared/client";
 import type { CommentData, CommentList } from "@aresocial/shared/comments";
 import { SIMPLIFIED_NOTICE } from "@aresocial/shared/rich-text/editor";
@@ -10,6 +11,7 @@ import PostScreen from "@/app/(app)/posts/[id]";
 import { commentKeys } from "@/hooks/use-comments";
 import { postKeys } from "@/hooks/use-posts";
 import { api } from "@/lib/api";
+import { CommentDraftsProvider } from "@/providers/comment-drafts";
 import { useSession } from "@/providers/session";
 import { makeComment, makePost } from "./fixtures";
 import { TestProviders, testQueryClient } from "./providers";
@@ -18,6 +20,8 @@ jest.mock("expo-router", () => ({
   router: { push: jest.fn() },
   useLocalSearchParams: () => ({ id: "p1" }),
   Stack: { Screen: () => null },
+  useIsFocused: jest.fn(() => true),
+  usePreventRemove: jest.fn(),
 }));
 jest.mock("@/lib/config", () => ({ API_URL: "http://192.168.1.20:3000", isApiConfigured: true }));
 jest.mock("@/lib/api", () => ({
@@ -52,7 +56,9 @@ let client: QueryClient;
 const renderPost = () =>
   render(
     <TestProviders client={client}>
-      <PostScreen />
+      <CommentDraftsProvider>
+        <PostScreen />
+      </CommentDraftsProvider>
     </TestProviders>
   );
 const signedIn = (yes: boolean) =>
@@ -273,5 +279,313 @@ describe("comment pages (#205)", () => {
     expect(await screen.findByText("Page two")).toBeOnTheScreen();
     expect(screen.getByText("Welcome")).toBeOnTheScreen();
     expect(screen.queryByRole("button", { name: "Load more comments" })).toBeNull();
+  });
+});
+
+describe("unsent comments (#428)", () => {
+  const html = (inner: string) => `<html>\n<p>${inner}</p>\n</html>`;
+  const mine = (id: string, body: string) => makeComment({ id, authorId: ME, authorHandle: "me", body, createdAt: "2026-12-01T14:00:00.000Z" });
+  const refused = () => new ApiRequestError("FORBIDDEN", "You are muted.", 403);
+  const api_ = (label: string) => screen.getByLabelText(label).props.editorApi as { html?: string; calls: unknown[][]; getHTML: () => Promise<string> };
+  const shown = (label: string) => screen.getByLabelText(label).props.defaultValue as string;
+  const press = async (name: string, at = 0) => fireEvent.press((await screen.findAllByRole("button", { name }))[at]);
+  const reply = (to = "host") => press(`Reply to u/${to}`);
+  const editMine = async () => {
+    await press("More actions", 1);
+    await press("Edit");
+  };
+  /** The user taps the field and types; the words aren't read yet. */
+  const write = async (label: string, inner: string) => {
+    await act(async () => screen.getByLabelText(label).props.onFocus());
+    await typeInto(label, html(inner));
+  };
+  const paused = () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 350))));
+  /** A send that waits for the test to answer it. */
+  const held = () => {
+    let answer!: { resolve: (c: CommentData) => void; reject: (e: unknown) => void };
+    jest.mocked(api.posts.comment).mockImplementationOnce(() => new Promise((resolve, reject) => (answer = { resolve, reject })));
+    return { resolve: (c: CommentData) => act(async () => answer.resolve(c)), reject: (e: unknown) => act(async () => answer.reject(e)) };
+  };
+  /** The app around the post, which can be closed and opened again, or be open twice. */
+  const app = (posts = 1) => (
+    <TestProviders client={client}>
+      <CommentDraftsProvider>
+        {Array.from({ length: posts }, (_, i) => (
+          <PostScreen key={i} />
+        ))}
+      </CommentDraftsProvider>
+    </TestProviders>
+  );
+  const open = async () => {
+    const view = await render(app());
+    await screen.findByText("Thanks!");
+    return {
+      close: () => view.rerender(app(0)),
+      reopen: async () => {
+        await view.rerender(app());
+        await screen.findByText("Thanks!");
+      },
+      twice: () => view.rerender(app(2)),
+      redraw: () => view.rerender(app()),
+    };
+  };
+  let alert: jest.SpyInstance;
+  beforeEach(() => {
+    alert = jest.spyOn(Alert, "alert").mockImplementation(() => {});
+    jest.mocked(useIsFocused).mockReturnValue(true);
+  });
+  const choose = (text: string) => act(async () => alert.mock.lastCall![2].find((b: { text: string }) => b.text === text).onPress?.());
+
+  it("keeps a comment, its formatting and the last words when Reply is tapped", async () => {
+    await open();
+    await write("Comment", "Long <b>answer</b>");
+    await reply();
+    expect(shown("Reply")).not.toContain("answer");
+    expect(api_("Reply").calls).toContainEqual(["focus"]);
+    await press("Cancel");
+    expect(shown("Comment")).toContain("Long <b>answer</b>");
+    expect(api_("Comment").calls).not.toContainEqual(["focus"]);
+    expect(alert).not.toHaveBeenCalled();
+  });
+
+  it("waits for words that are still being read when Reply is tapped", async () => {
+    await open();
+    await write("Comment", "Slow words");
+    let answer!: (html: string) => void;
+    const read = jest.fn(() => new Promise<string>((resolve) => (answer = resolve)));
+    api_("Comment").getHTML = read;
+    await paused();
+    expect(read).toHaveBeenCalledTimes(1);
+    await reply();
+    await act(async () => answer(html("Slow words")));
+    expect(screen.getByText("Replying to u/host")).toBeOnTheScreen();
+    await press("Cancel");
+    expect(shown("Comment")).toContain("Slow words");
+  });
+
+  it("keeps separate drafts for replies and edits", async () => {
+    await open();
+    await reply("host");
+    await write("Reply", "to host");
+    await reply("me");
+    await write("Reply", "to me");
+    await editMine();
+    await write("Edit comment", "Thanks, all!");
+    await reply("host");
+    expect(shown("Reply")).toContain("to host");
+    await reply("me");
+    expect(shown("Reply")).toContain("to me");
+    await editMine();
+    expect(shown("Edit comment")).toContain("Thanks, all!");
+    expect(alert).not.toHaveBeenCalled();
+  });
+
+  it("gives the text back when the post is opened again", async () => {
+    const post = await open();
+    await write("Comment", "Not sent yet");
+    await paused();
+    await post.close();
+    await post.reopen();
+    expect(shown("Comment")).toContain("Not sent yet");
+    expect(api_("Comment").calls).not.toContainEqual(["focus"]);
+  });
+
+  it("reads the last words before going back, and still goes back when it can't", async () => {
+    const guard = () => jest.mocked(usePreventRemove).mock.lastCall!;
+    const back = async () => {
+      const repeat = jest.fn();
+      await act(async () => guard()[1]!({ repeat } as never));
+      return repeat;
+    };
+    const post = await open();
+    expect(guard()[0]).toBe(false);
+    await write("Comment", "Last words");
+    expect(guard()[0]).toBe(true);
+    expect(await back()).toHaveBeenCalledTimes(1);
+    await post.close();
+    await post.reopen();
+    expect(shown("Comment")).toContain("Last words");
+
+    await write("Comment", "Unreadable");
+    api_("Comment").getHTML = async () => Promise.reject(new Error("Failed to parse HTML"));
+    expect(await back()).toHaveBeenCalledTimes(1);
+    await post.close();
+    await post.reopen();
+    expect(shown("Comment")).toContain("Last words");
+  });
+
+  it("asks before X discards a reply, and not when there is nothing to lose", async () => {
+    await open();
+    await reply();
+    await press("Cancel");
+    expect(alert).not.toHaveBeenCalled();
+
+    await reply();
+    await write("Reply", "Half a reply");
+    await press("Cancel");
+    expect(alert).toHaveBeenCalledWith("Discard this reply?", "What you wrote won't be saved.", expect.any(Array));
+    await choose("Keep editing");
+    expect(api_("Reply").html).toContain("Half a reply");
+    await press("Cancel");
+    await choose("Discard");
+    expect(screen.queryByText("Replying to u/host")).toBeNull();
+    await reply();
+    expect(shown("Reply")).not.toContain("Half");
+  });
+
+  it("asks before X discards an edit only when it changed something", async () => {
+    await open();
+    await editMine();
+    await write("Edit comment", "Thanks!");
+    await press("Cancel");
+    expect(alert).not.toHaveBeenCalled();
+
+    await editMine();
+    await write("Edit comment", "Thanks a lot!");
+    await press("Cancel");
+    expect(alert).toHaveBeenCalledWith("Discard your changes?", "Your edits won't be saved.", expect.any(Array));
+    await choose("Discard");
+    await editMine();
+    expect(shown("Edit comment")).toContain("Thanks!");
+  });
+
+  it("says when a comment failed after switching or leaving, and keeps it", async () => {
+    const post = await open();
+    let answer = held();
+    await write("Comment", "Hello");
+    await press("Send comment");
+    await reply();
+    await answer.reject(refused());
+    expect(screen.getByText("Your comment wasn't sent. You are muted.")).toBeOnTheScreen();
+    await press("Cancel");
+    expect(shown("Comment")).toContain("Hello");
+    expect(screen.getByText("You are muted.")).toBeOnTheScreen();
+
+    answer = held();
+    await reply();
+    await write("Reply", "Hi host");
+    await press("Send comment");
+    await post.close();
+    await answer.reject(refused());
+    expect(screen.getByText("Your reply wasn't sent. You are muted.")).toBeOnTheScreen();
+    await post.reopen();
+    await reply();
+    expect(shown("Reply")).toContain("Hi host");
+  });
+
+  it("says so too when another screen covers the post", async () => {
+    const post = await open();
+    const answer = held();
+    await write("Comment", "Hello");
+    await press("Send comment");
+    jest.mocked(useIsFocused).mockReturnValue(false);
+    await post.redraw();
+    await answer.reject(refused());
+    expect(screen.getByText("Your comment wasn't sent. You are muted.")).toBeOnTheScreen();
+  });
+
+  it("leaves the reply being written alone when the comment before it is sent", async () => {
+    await open();
+    const answer = held();
+    await write("Comment", "First");
+    await press("Send comment");
+    await reply();
+    await write("Reply", "Second");
+    const dismiss = jest.spyOn(KeyboardController, "dismiss").mockClear();
+    await answer.resolve(mine("new", "First"));
+    expect(await screen.findByText("First")).toBeOnTheScreen();
+    expect(screen.getByText("Replying to u/host")).toBeOnTheScreen();
+    expect(api_("Reply").html).toContain("Second");
+    expect(dismiss).not.toHaveBeenCalled();
+    await press("Cancel");
+    await choose("Discard");
+    expect(shown("Comment")).not.toContain("First");
+  });
+
+  it("closes a reply that is being sent without asking, and can't send it twice", async () => {
+    await open();
+    const answer = held();
+    await reply();
+    await write("Reply", "On its way");
+    await press("Send comment");
+    await press("Cancel");
+    expect(alert).not.toHaveBeenCalled();
+    await reply();
+    expect(shown("Reply")).toContain("On its way");
+    expect(screen.getByRole("button", { name: "Send comment" })).toBeDisabled();
+    await answer.resolve(mine("new", "On its way"));
+    expect(shown("Reply")).not.toContain("On its way");
+    expect(api.posts.comment).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps what was typed while the comment was being sent", async () => {
+    await open();
+    const answer = held();
+    await write("Comment", "One");
+    await press("Send comment");
+    await write("Comment", "One and two");
+    await answer.resolve(mine("new", "One"));
+    await paused();
+    expect(api_("Comment").html).toContain("One and two");
+    await reply();
+    await press("Cancel");
+    expect(shown("Comment")).toContain("One and two");
+  });
+
+  it("empties the bar when only the last read was missing", async () => {
+    await open();
+    const answer = held();
+    await write("Comment", "One");
+    await press("Send comment");
+    await write("Comment", "One");
+    await answer.resolve(mine("new", "One"));
+    await paused();
+    expect(shown("Comment")).not.toContain("One");
+    expect(api_("Comment").html).toBeUndefined();
+  });
+
+  it("shows the same draft in two copies of a post, and none once it's sent", async () => {
+    const post = await open();
+    await write("Comment", "Shared");
+    await paused();
+    await post.twice();
+    const fields = () => screen.getAllByLabelText("Comment");
+    expect(fields()).toHaveLength(2);
+    expect(fields()[1].props.defaultValue).toContain("Shared");
+
+    await act(async () => fields()[1].props.onFocus());
+    fields()[1].props.editorApi.html = html("Shared more");
+    await act(async () => fields()[1].props.onChangeText({ nativeEvent: { value: "" } }));
+    await paused();
+    expect(fields()[0].props.defaultValue).toContain("Shared more");
+
+    jest.mocked(api.posts.comment).mockResolvedValue(mine("new", "Shared more"));
+    await press("Send comment", 1);
+    for (const field of fields()) {
+      expect(field.props.defaultValue).not.toContain("Shared");
+      expect(field.props.editorApi.html).toBeUndefined();
+    }
+  });
+
+  it("drops every draft when the account signs out, also when an answer comes later", async () => {
+    const post = await open();
+    const answer = held();
+    await write("Comment", "Private words");
+    await press("Send comment");
+    const session = (id: string | null) =>
+      jest.mocked(useSession).mockReturnValue({ status: id ? "signed-in" : "signed-out", user: id ? { id } : null } as ReturnType<typeof useSession>);
+    session(null);
+    await post.redraw();
+    session("u-other");
+    await post.redraw();
+    expect(shown("Comment")).not.toContain("Private");
+    await answer.reject(refused());
+    expect(screen.queryByText(/You are muted/)).toBeNull();
+    expect(shown("Comment")).not.toContain("Private");
+    expect(screen.getByRole("button", { name: "Send comment" })).toBeDisabled();
+
+    session(ME);
+    await post.redraw();
+    expect(shown("Comment")).not.toContain("Private");
   });
 });
