@@ -17,7 +17,8 @@ import {
   RestrictionType,
 } from "@/generated/prisma/client";
 import { isFail, requirePermission, writeModLog, type InCommunity } from "@/lib/moderation/guard";
-import { removalAccess, requestMediaRelocation, restrictMedia } from "@/lib/media/access";
+import { closeReports, hideContent, lockContent, type ContentTarget } from "@/lib/moderation/hide-content";
+import { requestMediaRelocation } from "@/lib/media/access";
 import { ensureLinkPreview } from "@/lib/media/link-preview-store";
 import { normalizeUsername } from "@/lib/username";
 import { activeRestrictionWhere } from "@/lib/services/restrictions";
@@ -125,8 +126,8 @@ export async function getModerationPanel(communityId: string, viewerId: string) 
         createdAt: true,
         reporter: { select: { id: true, username: true } },
         reportedUser: { select: { id: true, username: true } },
-        post: { select: { id: true, title: true } },
-        comment: { select: { id: true, body: true, post: { select: { id: true, title: true } } } },
+        post: { select: { id: true, title: true, isDeleted: true } },
+        comment: { select: { id: true, body: true, isDeleted: true, post: { select: { id: true, title: true } } } },
         rule: { select: { title: true } },
       },
     }),
@@ -348,8 +349,9 @@ const alreadyRestricted = (isBan: boolean) =>
  * Resolves a report: removes the reported post or comment (if any) and
  * optionally mutes or bans the reported user, who gets one notice for all
  * of it (#537); a ban needs a reason. Other pending reports about
- * the removed post or comment are resolved with it. Removing needs "manage
- * posts" (#407), restricting needs "restrict users".
+ * the post or comment are resolved with it, the site-wide side too when a
+ * global moderator decides (#456). Removing needs "manage posts" (#407),
+ * restricting needs "restrict users".
  */
 export async function resolveReportWithAction(
   userId: string,
@@ -375,6 +377,11 @@ export async function resolveReportWithAction(
   const isBan = userAction === "ban";
   const restrictionType = isBan ? RestrictionType.BAN : RestrictionType.MUTE;
   const targetUserId = report.reportedUserId;
+  const target: ContentTarget | null = report.postId
+    ? { postId: report.postId }
+    : report.commentId
+      ? { commentId: report.commentId }
+      : null;
 
   if (restricting) {
     if (!targetUserId) return fail("INVALID", "No user associated with this report to restrict.");
@@ -401,6 +408,8 @@ export async function resolveReportWithAction(
         if (problem) return problem;
         if (await hasActiveRestriction(communityId, targetUserId, restrictionType, tx)) return alreadyRestricted(isBan);
       }
+      // Every path locks the content before its reports, so two moderators can't block each other (#456).
+      if (target) await lockContent(tx, target);
       // Only one of two moderators at once decides, so there is one notice (#537).
       const { count: decided } = await tx.report.updateMany({
         where: { id: reportId, status: ReportStatus.PENDING },
@@ -409,48 +418,15 @@ export async function resolveReportWithAction(
       if (decided === 0) return fail("CONFLICT", "This report has already been reviewed.");
       let removed: "post" | "comment" | null = null;
 
-      if (report.postId) {
-        // Already removed (by the author or another moderator): nothing more to hide.
-        const { count } = await tx.post.updateMany({
-          where: { id: report.postId, isDeleted: false },
-          data: { status: PostStatus.REMOVED, isDeleted: true },
-        });
-        if (count > 0) {
-          removed = "post";
-          hidden += await restrictMedia(tx, { postId: report.postId }, removalAccess(ctx));
-          await writeModLog(tx, {
-            communityId,
-            moderatorId: userId,
-            action: ModActionType.REMOVE_POST,
-            targetPostId: report.postId,
-            details: { reason, via: "report_resolve" },
-          });
-        }
-        await tx.report.updateMany({
-          where: { postId: report.postId, status: ReportStatus.PENDING },
-          data: { status: ReportStatus.RESOLVED },
-        });
-      }
-
-      if (report.commentId) {
-        await tx.report.updateMany({
-          where: { commentId: report.commentId, status: ReportStatus.PENDING },
-          data: { status: ReportStatus.RESOLVED },
-        });
-        const { count } = await tx.comment.updateMany({
-          where: { id: report.commentId, isDeleted: false },
-          data: { isDeleted: true, removedByMod: true },
-        });
-        if (count > 0) {
-          removed = "comment";
-          hidden += await restrictMedia(tx, { commentId: report.commentId }, removalAccess(ctx));
-          await writeModLog(tx, {
-            communityId,
-            moderatorId: userId,
-            action: ModActionType.REMOVE_COMMENT,
-            targetCommentId: report.commentId,
-            details: { reason, via: "report_resolve" },
-          });
+      if (target) {
+        const decision = { target, actorId: userId, communityId, isGlobalModerator: ctx.isGlobalModerator };
+        const done = await hideContent(tx, { ...decision, details: { reason, via: "report_resolve" } });
+        if (done) {
+          removed = "postId" in target ? "post" : "comment";
+          hidden = done.hiddenMedia;
+        } else {
+          // Already gone (by the author or another moderator): the other reports are answered all the same.
+          await closeReports(tx, decision);
         }
       }
 
@@ -517,6 +493,10 @@ export async function resolveReportWithAction(
 
 // ─── Posts & comments ────────────────────────────────────────────────────────
 
+/** "Post removed. 3 reports closed.", so the moderator knows the queue is done too (#456). */
+const removedMessage = (what: string, reports: number) =>
+  `${what} removed.${reports > 0 ? ` ${reports} report${reports === 1 ? "" : "s"} closed.` : ""}`;
+
 export async function removePost(
   userId: string,
   postId: string,
@@ -545,19 +525,14 @@ export async function removePost(
   return guard("removePost", "Something went wrong.", async () => {
     const done = await prisma.$transaction(async (tx) => {
       // Checked again in the write: two moderators at once log and send one removal (#537).
-      const { count } = await tx.post.updateMany({
-        where: { id: postId, isDeleted: false },
-        data: { status: PostStatus.REMOVED, isDeleted: true },
-      });
-      if (count === 0) return null;
-      const restricted = await restrictMedia(tx, { postId }, removalAccess(ctx));
-      await writeModLog(tx, {
+      const removal = await hideContent(tx, {
+        target: { postId },
+        actorId: userId,
         communityId,
-        moderatorId: userId,
-        action: ModActionType.REMOVE_POST,
-        targetPostId: postId,
+        isGlobalModerator: ctx.isGlobalModerator,
         details: { reason },
       });
+      if (!removal) return null;
       const told = await notifyModeration(tx, {
         userId: post.userId,
         moderatorId: userId,
@@ -567,12 +542,13 @@ export async function removePost(
         removed: "post",
         byTeam: decidedByTeam(ctx),
       });
-      return { restricted, told };
+      return { ...removal, told };
     });
     if (!done) return fail("CONFLICT", "Post has already been removed.");
     await signalUnread(done.told);
-    requestMediaRelocation(done.restricted);
-    return ok("Post removed.", { communityName: ctx.communityName });
+    requestMediaRelocation(done.hiddenMedia);
+    await settleAlerts(communityId);
+    return ok(removedMessage("Post", done.closedReports.length), { communityName: ctx.communityName });
   });
 }
 
@@ -599,19 +575,15 @@ export async function removeComment(
 
   return guard("removeComment", "Something went wrong.", async () => {
     const done = await prisma.$transaction(async (tx) => {
-      const { count } = await tx.comment.updateMany({
-        where: { id: commentId, isDeleted: false },
-        data: { isDeleted: true, removedByMod: true },
-      });
-      if (count === 0) return null;
-      const restricted = await restrictMedia(tx, { commentId }, removalAccess(ctx));
-      await writeModLog(tx, {
+      // Checked again in the write: two moderators at once log and send one removal (#537).
+      const removal = await hideContent(tx, {
+        target: { commentId },
+        actorId: userId,
         communityId,
-        moderatorId: userId,
-        action: ModActionType.REMOVE_COMMENT,
-        targetCommentId: commentId,
+        isGlobalModerator: ctx.isGlobalModerator,
         details: { reason },
       });
+      if (!removal) return null;
       const told = await notifyModeration(tx, {
         userId: comment.userId,
         moderatorId: userId,
@@ -621,12 +593,13 @@ export async function removeComment(
         removed: "comment",
         byTeam: decidedByTeam(ctx),
       });
-      return { restricted, told };
+      return { ...removal, told };
     });
     if (!done) return fail("NOT_FOUND", "Comment not found.");
     await signalUnread(done.told);
-    requestMediaRelocation(done.restricted);
-    return ok("Comment removed.", { communityName: ctx.communityName });
+    requestMediaRelocation(done.hiddenMedia);
+    await settleAlerts(communityId);
+    return ok(removedMessage("Comment", done.closedReports.length), { communityName: ctx.communityName });
   });
 }
 

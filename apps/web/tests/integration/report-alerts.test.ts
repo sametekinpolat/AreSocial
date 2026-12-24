@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { reportComment, reportPost, reviewPlatformReport } from "@/lib/services/reports";
-import { resolveReportWithAction, reviewReport } from "@/lib/services/moderation";
+import { removeComment, removePost, resolveReportWithAction, reviewReport } from "@/lib/services/moderation";
 import { countUnreadNotifications, listNotifications } from "@/lib/services/notifications";
 import type { ReportInput } from "@aresocial/shared/validations/report";
 import {
@@ -135,6 +135,22 @@ describe("when reports are handled", () => {
     expectOk(await resolveReportWithAction(w.owner.id, reports[1].id, w.community.id, "none"));
     expect(await alerts(w.mod)).toEqual([expect.objectContaining({ isRead: true, reportCount: 0 })]);
     expect(await countUnreadNotifications(w.owner.id)).toBe(0);
+  });
+
+  it("marks waiting and urgent alerts read when the content is removed directly (#456)", async () => {
+    const w = await setup();
+    expectOk(await reportPost(w.reporter.id, w.post.id, ruleReport(w.rule.id)));
+    expectOk(await reportComment(w.reporter.id, w.comment.id, VIOLENCE));
+    expect(await countUnreadNotifications(w.mod.id)).toBe(2);
+
+    expectOk(await removePost(w.owner.id, w.post.id, w.community.id));
+    // The comment's report is about something else.
+    expect((await alerts(w.mod)).filter((a) => !a.isRead).map((a) => a.type).sort()).toEqual(["REPORTS", "URGENT_REPORT"]);
+
+    expectOk(await removeComment(w.owner.id, w.comment.id, w.community.id));
+    for (const mod of [w.mod, w.owner]) expect((await alerts(mod)).every((a) => a.isRead)).toBe(true);
+    // The global moderators still have to decide on the urgent one.
+    expect((await alerts(w.globalMod)).map((a) => a.isRead)).toEqual([false]);
   });
 
   it("marks an urgent alert read when its report is handled, on each side", async () => {

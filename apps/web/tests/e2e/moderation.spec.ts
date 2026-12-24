@@ -144,6 +144,66 @@ test.describe("reports about the owner (#142)", () => {
   });
 });
 
+test.describe("reports about removed content (#456)", () => {
+  test.use(as("owner"));
+
+  /** A member's post with two pending reports; `isDeleted` as if its author had deleted it. */
+  async function reportedPost(isDeleted = false) {
+    const title = `Reported post ${Date.now()}`;
+    const [memberId, outsiderId, ownerId, communityId] = await Promise.all([
+      idOf("User", "username", USERS.member.username),
+      idOf("User", "username", USERS.outsider.username),
+      idOf("User", "username", USERS.owner.username),
+      idOf("Community", "name", COMMUNITY.name),
+    ]);
+    await query(
+      `WITH p AS (
+         INSERT INTO "Post" (id, title, status, "isDeleted", "communityId", "userId", "updatedAt")
+         VALUES (gen_random_uuid(), $1, $6::"PostStatus", $7, $2, $3, now()) RETURNING id
+       )
+       INSERT INTO "Report" (id, "reporterId", "communityId", "reportedUserId", "postId", category, status)
+       SELECT gen_random_uuid(), r::uuid, $2, $3, p.id, 'SPAM', 'PENDING' FROM p, unnest(ARRAY[$4, $5]) r`,
+      [title, communityId, memberId, outsiderId, ownerId, isDeleted ? "REMOVED" : "PUBLISHED", isDeleted]
+    );
+    return title;
+  }
+
+  test("removing a post on the Posts tab closes its reports", async ({ page }) => {
+    const title = await reportedPost();
+    await page.goto(panelUrl);
+    const panel = page.getByRole("tabpanel");
+    const row = panel.getByRole("listitem").filter({ hasText: title });
+    await expect(row).toHaveCount(2);
+
+    await page.getByRole("tab", { name: "Posts" }).click();
+    await row.getByRole("button", { name: "Remove" }).click();
+    await page.getByRole("button", { name: /^Remove post$/ }).click();
+    await expect(toast(page, "Post removed. 2 reports closed.")).toBeVisible();
+
+    await page.getByRole("tab", { name: "Reports" }).click();
+    await expect(panel.getByRole("tab", { name: "Pending" })).toBeVisible();
+    await expect(row).toHaveCount(0);
+    await panel.getByRole("tab", { name: "Resolved" }).click();
+    await expect(row).toHaveCount(2);
+    await expect(row.first().getByText("Removed", { exact: true })).toBeVisible();
+  });
+
+  test("a post its author deleted is marked, and resolving one report updates the others", async ({ page }) => {
+    const title = await reportedPost(true);
+    await page.goto(panelUrl);
+    const row = page.getByRole("tabpanel").getByRole("listitem").filter({ hasText: title });
+    await expect(row).toHaveCount(2);
+    await expect(row.first().getByText("Removed", { exact: true })).toBeVisible();
+
+    await row.first().getByRole("button", { name: "Resolve" }).click();
+    await expect(row.first().getByRole("radio", { name: /No action/ })).toContainText("Mark as handled");
+    await expect(row.first().getByText(/Resolving removes/)).toHaveCount(0);
+    await row.first().getByRole("button", { name: "Confirm" }).click();
+    await expect(toast(page, "Report resolved.")).toBeVisible();
+    await expect(row).toHaveCount(0);
+  });
+});
+
 test.describe("resolving reports with fewer permissions (#407)", () => {
   test.use(as("member"));
 

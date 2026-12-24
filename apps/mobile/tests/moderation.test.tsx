@@ -82,7 +82,7 @@ function makePanel(overrides: Partial<ModerationPanelResponse> = {}): Moderation
         reporter: { id: "u-ali", username: "ali" },
         reportedUser: { id: "u-maya", username: "maya" },
         post: null,
-        comment: { id: "cm1", body: "You are all idiots", post: { id: "p1", title: "Exam tips" } },
+        comment: { id: "cm1", body: "You are all idiots", isDeleted: false, post: { id: "p1", title: "Exam tips" } },
         rule: null,
       },
     ],
@@ -164,6 +164,29 @@ describe("mod tools screen", () => {
     await waitFor(() => expect(mod.resolveReport).toHaveBeenCalledWith("cs_students", "r1", "mute_7d", "Rude"));
   });
 
+  it.each(["post", "comment"] as const)("marks a reported %s that is already gone, and doesn't offer to remove it (#456)", async (kind) => {
+    const [report] = makePanel().reports;
+    const gone =
+      kind === "comment"
+        ? { ...report, comment: { ...report.comment!, isDeleted: true } }
+        : { ...report, comment: null, post: { id: "p1", title: "Exam tips", isDeleted: true } };
+    mod.panel.mockResolvedValue(makePanel({ reports: [gone] }));
+    await wrap(<ModerationScreen />);
+    expect(await screen.findByText("Removed")).toBeOnTheScreen();
+    await fireEvent.press(button("Resolve"));
+    expect(screen.queryByText(/Resolving removes/)).toBeNull();
+    expect(screen.getByText("Mark as handled")).toBeOnTheScreen();
+    expect(screen.queryByLabelText("Reason")).toBeNull();
+    await fireEvent.press(button("Confirm"));
+    await waitFor(() => expect(mod.resolveReport).toHaveBeenCalledWith("cs_students", "r1", "none", undefined));
+  });
+
+  it("shows no Removed chip while the reported content is still up", async () => {
+    await wrap(<ModerationScreen />);
+    await screen.findByText("You are all idiots");
+    expect(screen.queryByText("Removed")).toBeNull();
+  });
+
   it("takes a reason when resolving only removes the content (#537)", async () => {
     await wrap(<ModerationScreen />);
     await fireEvent.press(await screen.findByRole("button", { name: "Resolve" }));
@@ -187,7 +210,7 @@ describe("mod tools screen", () => {
 
     it.each([
       ["comment", commentReport],
-      ["post", { ...commentReport, comment: null, post: { id: "p1", title: "Exam tips" } }],
+      ["post", { ...commentReport, comment: null, post: { id: "p1", title: "Exam tips", isDeleted: false } }],
     ])("can't resolve a %s report, says why and can still dismiss", async (kind, report) => {
       mod.panel.mockResolvedValue(makePanel({ permissions, reports: [report] }));
       await wrap(<ModerationScreen />);

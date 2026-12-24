@@ -108,6 +108,26 @@ describe("GET /api/v1/communities/{name}/moderation", () => {
   });
 });
 
+describe("removing reported content (#456)", () => {
+  it("closes its reports, says how many, and drops pendingReports", async () => {
+    const { community, post, comment, author, reporter, member, ownerToken } = await setup();
+    await fileReport(reporter.id, community, { postId: post.id }, author.id);
+    await fileReport(member.id, community, { postId: post.id }, author.id);
+    await fileReport(reporter.id, community, { commentId: comment.id }, author.id);
+    const load = async () => json<ModerationPanelResponse>(await panel(community.name, ownerToken), 200);
+    const before = await load();
+    expect(before.pendingReports).toBe(3);
+    expect(before.reports.map((r) => (r.post ?? r.comment)!.isDeleted)).toEqual([false, false, false]);
+
+    expect(await json<MessageResponse>(await removePost(community.name, post.id, {}, ownerToken), 200)).toEqual({ message: "Post removed. 2 reports closed." });
+    expect((await load()).pendingReports).toBe(1);
+    expect(await json<MessageResponse>(await removeComment(community.name, comment.id, {}, ownerToken), 200)).toEqual({ message: "Comment removed. 1 report closed." });
+    const after = await load();
+    expect(after.pendingReports).toBe(0);
+    expect(after.reports.map((r) => (r.post ?? r.comment)!.isDeleted)).toEqual([true, true, true]);
+  });
+});
+
 describe("POST …/moderation/reports/{id}", () => {
   it("dismisses a report once", async () => {
     const { community, post, author, reporter, ownerToken } = await setup();
