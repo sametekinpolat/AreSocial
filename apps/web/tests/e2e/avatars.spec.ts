@@ -62,7 +62,7 @@ test("a photo that failed before React loaded shows the same initials as no phot
   expect((await look(avatar)).tag).toBe("IMG");
 
   scripts.release();
-  await expect.poll(async () => (await look(avatar)).tag).toBe("SPAN");
+  await expect(avatar).toHaveJSProperty("tagName", "SPAN");
   const fallback = await look(avatar);
 
   await query(`UPDATE "User" SET image = NULL WHERE id = $1`, [user.id]);
@@ -89,7 +89,7 @@ test("a photo that fails on a page in use shows the initials", async ({ page }) 
   expect((await look(avatar)).tag).toBe("IMG");
 
   photo.release();
-  await expect.poll(async () => (await look(avatar)).tag).toBe("SPAN");
+  await expect(avatar).toHaveJSProperty("tagName", "SPAN");
 });
 
 test("a new photo is tried after one that failed, and a photo that loads stays", async ({ page }) => {
@@ -100,7 +100,7 @@ test("a new photo is tried after one that failed, and a photo that loads stays",
 
   await page.goto("/settings/profile");
   const avatar = avatarIn(page.getByRole("main"), user.username);
-  await expect.poll(async () => (await look(avatar)).tag).toBe("SPAN");
+  await expect(avatar).toHaveJSProperty("tagName", "SPAN");
 
   await page.locator('input[type="file"]').first().setInputFiles({ name: "avatar.png", mimeType: "image/png", buffer: PNG });
   await expect(avatar).toHaveAttribute("src", /^blob:/);
