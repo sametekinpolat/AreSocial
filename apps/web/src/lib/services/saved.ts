@@ -5,7 +5,7 @@ import { findPostCards, visibleCommentWhere, visiblePostWhere } from "@/lib/quer
 import { DELETED_AUTHOR, authorState, authorStateSelect } from "@/lib/queries/account-visibility";
 import { noBlockWith } from "@/lib/services/blocks";
 import { fail, guard, ok, type ServiceResult } from "@/lib/services/result";
-import { decodeCursor, encodeCursor, type Cursor } from "@/lib/pagination";
+import { decodeCursor, encodeCursor, type DecodedCursor } from "@/lib/pagination";
 import type { FeedPostData } from "@aresocial/shared/posts";
 import type { Page, SavedCommentItem } from "@aresocial/shared/api";
 
@@ -53,17 +53,9 @@ export async function setPostSaved(
 const INVALID_CURSOR = "That page link is not valid. Reload the page and try again.";
 
 /** Keyset filter for "saved before the cursor": newest first, the id breaks ties. */
-function savedBefore(cursor: Cursor | null, idField: "postId" | "commentId") {
+function savedBefore(cursor: DecodedCursor<"date"> | null, idField: "postId" | "commentId") {
   if (!cursor) return {};
-  const at = new Date(String(cursor.value));
-  return { OR: [{ savedAt: { lt: at } }, { savedAt: at, [idField]: { lt: cursor.id } }] };
-}
-
-/** The decoded cursor, or `"invalid"` when it is malformed or has a bad date. */
-function readCursor(raw: string | null | undefined, scope: string): Cursor | null | "invalid" {
-  const cursor = decodeCursor(raw, scope);
-  if (cursor === "invalid" || !cursor) return cursor;
-  return typeof cursor.value === "string" && !Number.isNaN(new Date(cursor.value).getTime()) ? cursor : "invalid";
+  return { OR: [{ savedAt: { lt: cursor.value } }, { savedAt: cursor.value, [idField]: { lt: cursor.id } }] };
 }
 
 function nextCursorOf<T extends { savedAt: Date }>(rows: T[], scope: string, idOf: (row: T) => string): string | null {
@@ -79,7 +71,7 @@ export async function getSavedPostsPage(
   rawCursor?: string | null
 ): Promise<ServiceResult<Page<FeedPostData>>> {
   const scope = `saved-posts:${userId}`;
-  const cursor = readCursor(rawCursor, scope);
+  const cursor = decodeCursor(rawCursor, scope, "date");
   if (cursor === "invalid") return fail("INVALID", INVALID_CURSOR);
 
   const rows = await prisma.savedPost.findMany({
@@ -101,7 +93,7 @@ export async function getSavedCommentsPage(
   rawCursor?: string | null
 ): Promise<ServiceResult<Page<SavedCommentItem>>> {
   const scope = `saved-comments:${userId}`;
-  const cursor = readCursor(rawCursor, scope);
+  const cursor = decodeCursor(rawCursor, scope, "date");
   if (cursor === "invalid") return fail("INVALID", INVALID_CURSOR);
 
   const rows = await prisma.savedComment.findMany({
