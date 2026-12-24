@@ -1,25 +1,25 @@
 /**
  * Settings a deployed server can't run without (#249). Checked once at
- * startup by the web server (instrumentation.ts) and the media worker, but
- * only where DEPLOY_ENV is set (staging or production). Local development,
- * CI and the e2e build leave it unset and keep their fallbacks.
+ * startup by the web server (instrumentation.ts), the media worker and the
+ * storage setup (scripts/media-setup.ts, in the "jobs" container), but only
+ * where DEPLOY_ENV is set (staging or production). Local development, CI and
+ * the e2e build leave it unset and keep their fallbacks.
  *
  * Each process has its own list (#449): it stops for a setting it needs, and
- * never for one that only the other process uses.
+ * never for one that only another process uses. deploy/docker-compose.yml
+ * gives each container its settings, so a new one goes there as well.
  */
 
 type Env = Record<string, string | undefined>;
 
-export type DeployRole = "web" | "worker";
+export type DeployRole = "web" | "worker" | "jobs";
 
-const PROCESS: Record<DeployRole, string> = { web: "web server", worker: "media worker" };
+const PROCESS: Record<DeployRole, string> = { web: "web server", worker: "media worker", jobs: "setup jobs" };
 
-/** Needed by both. Grouped so the error says what each missing variable is for. */
-const SHARED: Record<string, string[]> = {
+/** Needed by all. Grouped so the error says what each missing variable is for. */
+const APP: Record<string, string[]> = {
   database: ["DATABASE_URL"],
   redis: ["REDIS_URL"],
-  "app links": ["NEXT_PUBLIC_APP_URL"],
-  email: ["SMTP_HOST", "SMTP_PORT", "SMTP_USER", "SMTP_PASSWORD", "SMTP_FROM_EMAIL"],
   "media storage": [
     "S3_ENDPOINT",
     "S3_REGION",
@@ -32,17 +32,22 @@ const SHARED: Record<string, string[]> = {
   ],
 };
 
+/** Needed by the web server and the worker. */
+const SERVER: Record<string, string[]> = {
+  ...APP,
+  "app links": ["NEXT_PUBLIC_APP_URL"],
+  email: ["SMTP_HOST", "SMTP_PORT", "SMTP_USER", "SMTP_PASSWORD", "SMTP_FROM_EMAIL"],
+};
+
 const REQUIRED: Record<DeployRole, Record<string, string[]>> = {
   web: {
-    ...SHARED,
+    ...SERVER,
     "web sign-in": ["AUTH_SECRET", "AUTH_URL"],
     "mobile sign-in": ["MOBILE_JWT_KEYS"],
     "two-factor secrets": ["TWO_FACTOR_ENCRYPTION_KEY"],
-    // Read by scripts/media-setup.ts, which only warns; checked here so a
-    // deploy without it still fails.
-    "storage setup": ["APP_ORIGIN"],
   },
-  worker: SHARED,
+  worker: SERVER,
+  jobs: { ...APP, "storage setup": ["APP_ORIGIN"] },
 };
 
 const DEPLOY_ENVS = ["staging", "production"];
