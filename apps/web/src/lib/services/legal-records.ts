@@ -1,12 +1,16 @@
-import type { LegalHoldKind, OriginAction, OriginClient } from "@/generated/prisma/client";
-import { parseEvidenceQuery, severalAccountsText } from "@/lib/evidence/query";
+import { createHash } from "node:crypto";
+import type { LegalHoldKind, OriginAction, OriginClient, Prisma } from "@/generated/prisma/client";
+import { exactCount, parseEvidenceQuery, recordPeriodText, severalAccountsText } from "@/lib/evidence/query";
 import { legalRecordRetentionDays } from "@/lib/legal-retention";
 import { prisma } from "@/lib/prisma";
 import { accountIds } from "@/lib/services/account-lookup";
 import { recordEvidenceAccess } from "@/lib/services/evidence";
 import { isGlobalModerator } from "@/lib/services/moderation";
 import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
-import { RecordHoldSchema, RecordLookupSchema } from "@aresocial/shared/validations/evidence";
+import { WEB_SESSION_TOUCH_MS } from "@/lib/services/sessions";
+import { eventTimeToDate } from "@aresocial/shared/event-time";
+import { EVIDENCE_LIMITS, RecordHoldSchema, RecordLookupSchema } from "@aresocial/shared/validations/evidence";
+import { MOBILE_AUTH_LIMITS } from "@aresocial/shared/validations/mobile-auth";
 
 /**
  * Activity records for legal requests (#267): where posts, comments and
@@ -18,8 +22,15 @@ import { RecordHoldSchema, RecordLookupSchema } from "@aresocial/shared/validati
  */
 
 const NOT_FOUND = () => fail("NOT_FOUND", "Not found.");
-/** One lookup shows at most this many rows; narrow it to see more. */
-export const RECORD_LOOKUP_LIMIT = 500;
+/** An export reads this many rows at a time. */
+const RECORD_BATCH = 1_000;
+/** The most a whole lookup or export may take. After that it fails, and no file is made. */
+const RECORD_READ_TIMEOUT_MS = 30_000;
+const NEWEST_FIRST = [{ createdAt: "desc" }, { id: "desc" }] satisfies Prisma.ContentOriginOrderByWithRelationInput[];
+
+type Db = Prisma.TransactionClient | typeof prisma;
+
+const countLabel = (n: number, one: string) => `${exactCount(n)} ${one}${n === 1 ? "" : "s"}`;
 
 export type ActivityRecord = {
   id: string;
@@ -42,6 +53,8 @@ export type ActivityRecord = {
 /** A browser or app sign-in of the account looked up (#266). */
 export type SessionRecord = {
   id: string;
+  userId: string;
+  username: string | null;
   kind: "web" | "mobile";
   /** Browser user agent, or the app's device name and platform. */
   client: string;
@@ -57,7 +70,7 @@ export type SessionRecord = {
 
 export type RecordLookup = {
   records: ActivityRecord[];
-  /** Sign-ins of the account, when the search named exactly one (newest first). */
+  /** Sign-ins of the accounts the search named (newest first); none for a post or other item. */
   sessions: SessionRecord[];
   /** The account looked up, when the search named exactly one. */
   userId: string | null;
@@ -65,13 +78,13 @@ export type RecordLookup = {
   matchedAccounts: number | null;
   /** When unheld records are deleted: this many days after they were written. */
   retentionDays: number;
-  /** More rows matched than are shown. */
-  truncated: boolean;
+  /** How many records match; `records` holds the newest of them. */
+  total: number;
 };
 
 /** Active holds, as the sets of user ids and content ids they cover. */
-export async function activeHolds() {
-  const holds = await prisma.legalHold.findMany({ where: { releasedAt: null }, select: { kind: true, targetId: true } });
+export async function activeHolds(db: Db = prisma) {
+  const holds = await db.legalHold.findMany({ where: { releasedAt: null }, select: { kind: true, targetId: true } });
   return {
     users: holds.filter((h) => h.kind === "USER").map((h) => h.targetId),
     content: holds.filter((h) => h.kind !== "USER").map((h) => h.targetId),
@@ -80,6 +93,7 @@ export async function activeHolds() {
 
 const SESSION_FIELDS = {
   id: true,
+  userId: true,
   createdAt: true,
   lastUsedAt: true,
   signInIp: true,
@@ -91,15 +105,45 @@ const SESSION_FIELDS = {
   revokedReason: true,
 } as const;
 
-/** All of an account's web and app sign-ins, ended ones included, newest first. */
-async function accountSessions(userId: string): Promise<SessionRecord[]> {
-  const [web, mobile] = await Promise.all([
-    prisma.webSession.findMany({ where: { userId }, select: { ...SESSION_FIELDS, userAgent: true } }),
-    prisma.mobileSession.findMany({ where: { userId }, select: { ...SESSION_FIELDS, deviceName: true, platform: true } }),
-  ]);
+type Period = { from?: string; to?: string };
+/** A period's first moment, and the first one after it. */
+type Bounds = { start?: Date; end?: Date };
+
+/** A period's days are Istanbul days. */
+function periodBounds({ from, to }: Period): Bounds {
+  const dayStart = (day: string) => eventTimeToDate(day, "00:00") ?? undefined;
+  const dayAfter = (day: string) => new Date(Date.parse(`${day}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+  return { start: from ? dayStart(from) : undefined, end: to ? dayStart(dayAfter(to)) : undefined };
+}
+
+/**
+ * The accounts' web and app sign-ins, ended ones included, newest first.
+ * With a period, those that started before it ended and were last used, or
+ * ended, after it began. `lastUsedAt` runs behind by up to the time between
+ * two writes, so that much is allowed for.
+ */
+async function accountSessions(db: Db, accounts: Account[], { start, end }: Bounds): Promise<SessionRecord[]> {
+  const where = (writtenEveryMs: number) => ({
+    userId: { in: accounts.map((a) => a.id) },
+    createdAt: { lt: end },
+    ...(start && {
+      OR: [{ revokedAt: { gte: start } }, { revokedAt: null, lastUsedAt: { gte: new Date(start.getTime() - writtenEveryMs) } }],
+    }),
+  });
+  const web = await db.webSession.findMany({
+    where: where(WEB_SESSION_TOUCH_MS),
+    select: { ...SESSION_FIELDS, userAgent: true },
+  });
+  const mobile = await db.mobileSession.findMany({
+    where: where(MOBILE_AUTH_LIMITS.accessTokenMinutes * 60_000),
+    select: { ...SESSION_FIELDS, deviceName: true, platform: true },
+  });
+  const usernames = new Map(accounts.map((a) => [a.id, a.username]));
   type Row = (typeof web)[number] | (typeof mobile)[number];
   const row = (s: Row, kind: SessionRecord["kind"], client: string): SessionRecord => ({
     id: s.id,
+    userId: s.userId,
+    username: usernames.get(s.userId) ?? null,
     kind,
     client,
     signedInAt: s.createdAt,
@@ -117,107 +161,163 @@ async function accountSessions(userId: string): Promise<SessionRecord[]> {
   ].sort((a, b) => b.signedInAt.getTime() - a.signedInAt.getTime());
 }
 
-/** Which rows a search means, and which single account it names, if any. */
-async function resolve(q: string) {
+type Account = { id: string; username: string | null; deleted: boolean };
+
+/** Who these ids are or were. Ids of no known account are left out. */
+async function accountsById(db: Db, ids: string[]): Promise<Account[]> {
+  const live = await db.user.findMany({ where: { id: { in: ids } }, select: { id: true, username: true, deletedAt: true } });
+  const deleted = await db.deletedAccount.findMany({ where: { id: { in: ids } }, select: { id: true, username: true } });
+  const kept = new Map(deleted.map((d) => [d.id, d.username]));
+  return [
+    ...live.map((u) => ({ id: u.id, username: u.username ?? kept.get(u.id) ?? null, deleted: !!u.deletedAt })),
+    ...deleted.filter((d) => !live.some((u) => u.id === d.id)).map((d) => ({ ...d, deleted: true })),
+  ];
+}
+
+type Target = {
+  where: Prisma.ContentOriginWhereInput;
+  /** The accounts the search names; null when it names one item, such as a post. */
+  accountIds: string[] | null;
+  postId: string | null;
+  matchedAccounts: number | null;
+};
+
+/** Which rows a search means, and which accounts it names, if any. */
+async function resolve(q: string): Promise<Target | null> {
   const lookup = parseEvidenceQuery(q);
   if (!lookup || lookup.kind === "hash") return null;
   switch (lookup.kind) {
     case "post":
-      return { where: { targetId: lookup.postId }, userId: null, postId: lookup.postId, matchedAccounts: null };
-    case "id":
-      return { where: { OR: [{ targetId: lookup.id }, { userId: lookup.id }] }, userId: null, postId: null, matchedAccounts: null };
+      return { where: { targetId: lookup.postId }, accountIds: null, postId: lookup.postId, matchedAccounts: null };
+    case "id": {
+      const isAccount = (await accountsById(prisma, [lookup.id])).length > 0;
+      return {
+        where: { OR: [{ targetId: lookup.id }, { userId: lookup.id }] },
+        accountIds: isAccount ? [lookup.id] : null,
+        postId: null,
+        matchedAccounts: null,
+      };
+    }
     case "email":
     case "username": {
       const ids = await accountIds(lookup.kind, lookup.kind === "email" ? lookup.email : lookup.username);
-      return {
-        where: { userId: { in: ids } },
-        userId: ids.length === 1 ? ids[0] : null,
-        postId: null,
-        matchedAccounts: ids.length,
-      };
+      return { where: { userId: { in: ids } }, accountIds: ids, postId: null, matchedAccounts: ids.length };
     }
   }
 }
 
-/** Runs and logs a lookup; `action` says whether it was looked at or exported. */
-async function lookUp(
-  actorId: string,
-  input: unknown,
-  action: "RECORD_LOOKUP" | "RECORD_EXPORT"
-): Promise<ServiceResult<RecordLookup & { query: string; reason: string }>> {
+type Lookup = { target: Target; where: Prisma.ContentOriginWhereInput; bounds: Bounds; q: string; reason: string } & Period;
+
+/** Who may look, what they typed, and what it means. Reads no records yet. */
+async function openLookup(actorId: string, input: unknown): Promise<ServiceResult<Lookup>> {
   if (!(await isGlobalModerator(actorId))) return NOT_FOUND();
   const parsed = RecordLookupSchema.safeParse(input);
   if (!parsed.success) return invalid(parsed.error, "Give a search and a reason.");
-  const { q, reason } = parsed.data;
+  const { q, reason, from, to } = parsed.data;
   const target = await resolve(q);
   if (!target) return fail("INVALID", "Search by username, email, post link or id.");
-
-  return guard("lookUpRecords", "The records could not be loaded.", async () => {
-    const rows = await prisma.contentOrigin.findMany({
-      where: target.where,
-      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-      take: RECORD_LOOKUP_LIMIT + 1,
-    });
-    const shown = rows.slice(0, RECORD_LOOKUP_LIMIT);
-    const userIds = [...new Set(shown.map((r) => r.userId))];
-    const [live, deleted, holds, sessions] = await Promise.all([
-      prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, username: true, deletedAt: true } }),
-      prisma.deletedAccount.findMany({ where: { id: { in: userIds } }, select: { id: true, username: true } }),
-      activeHolds(),
-      target.userId ? accountSessions(target.userId) : Promise.resolve([]),
-    ]);
-    const name = (id: string) => {
-      const user = live.find((u) => u.id === id);
-      const gone = deleted.find((d) => d.id === id);
-      return { username: user?.username ?? gone?.username ?? null, accountDeleted: !user || !!user.deletedAt };
-    };
-
-    // Logged before anything is shown: no log, no results.
-    await recordEvidenceAccess(prisma, actorId, {
-      action,
-      targetUserId: target.userId,
-      targetPostId: target.postId,
-      details: {
-        query: q,
-        reason,
-        found: shown.length,
-        recordIds: shown.map((r) => r.id),
-        sessionIds: sessions.map((s) => s.id),
-      },
-    });
-
-    return ok("Records loaded.", {
-      query: q,
-      reason,
-      userId: target.userId,
-      matchedAccounts: target.matchedAccounts,
-      sessions,
-      retentionDays: legalRecordRetentionDays(),
-      truncated: rows.length > shown.length,
-      records: shown.map((r) => ({
-        id: r.id,
-        action: r.action,
-        targetId: r.targetId,
-        userId: r.userId,
-        ...name(r.userId),
-        client: r.client,
-        sessionId: r.webSessionId ?? r.mobileSessionId,
-        ip: r.ip,
-        port: r.port,
-        userAgent: r.userAgent,
-        createdAt: r.createdAt,
-        held: holds.users.includes(r.userId) || holds.content.includes(r.targetId),
-      })),
-    });
-  });
+  const bounds = periodBounds({ from, to });
+  const where = { AND: [target.where, { createdAt: { gte: bounds.start, lt: bounds.end } }] };
+  return ok("Search read.", { target, where, bounds, q, reason, from, to });
 }
+
+/**
+ * One fixed view of the database for a whole lookup or export, so that new
+ * records and the daily expiry can't change it halfway.
+ */
+const snapshot = <T>(work: (tx: Prisma.TransactionClient) => Promise<T>) =>
+  prisma.$transaction(work, { isolationLevel: "RepeatableRead", timeout: RECORD_READ_TIMEOUT_MS });
+
+const singleId = (ids: string[] | null) => (ids?.length === 1 ? ids[0] : null);
 
 /** Activity records by username, email, post link or id. Reason required; logged. */
 export async function lookUpActivityRecords(actorId: string, input: unknown): Promise<ServiceResult<RecordLookup>> {
-  return lookUp(actorId, input, "RECORD_LOOKUP");
+  const opened = await openLookup(actorId, input);
+  if (!opened.ok) return opened;
+  const { target, where, bounds, q, reason, from, to } = opened.data;
+
+  return guard("lookUpActivityRecords", "The records could not be loaded.", () =>
+    snapshot(async (tx) => {
+      const total = await tx.contentOrigin.count({ where });
+      const rows = await tx.contentOrigin.findMany({ where, orderBy: NEWEST_FIRST, take: EVIDENCE_LIMITS.recordsShown });
+      const people = await accountsById(tx, [...new Set([...rows.map((r) => r.userId), ...(target.accountIds ?? [])])]);
+      const byId = new Map(people.map((a) => [a.id, a]));
+      const sessions = await accountSessions(tx, people.filter((a) => target.accountIds?.includes(a.id)), bounds);
+      const holds = await activeHolds(tx);
+      const held = { users: new Set(holds.users), content: new Set(holds.content) };
+
+      // Logged before anything is shown: no log, no results.
+      await recordEvidenceAccess(tx, actorId, {
+        action: "RECORD_LOOKUP",
+        targetUserId: singleId(target.accountIds),
+        targetPostId: target.postId,
+        details: {
+          query: q,
+          reason,
+          from: from ?? null,
+          to: to ?? null,
+          total,
+          found: rows.length,
+          recordIds: rows.map((r) => r.id),
+          sessionIds: sessions.map((s) => s.id),
+        },
+      });
+
+      return ok("Records loaded.", {
+        userId: singleId(target.accountIds),
+        matchedAccounts: target.matchedAccounts,
+        sessions,
+        retentionDays: legalRecordRetentionDays(),
+        total,
+        records: rows.map((r) => ({
+          id: r.id,
+          action: r.action,
+          targetId: r.targetId,
+          userId: r.userId,
+          username: byId.get(r.userId)?.username ?? null,
+          accountDeleted: byId.get(r.userId)?.deleted ?? true,
+          client: r.client,
+          sessionId: r.webSessionId ?? r.mobileSessionId,
+          ip: r.ip,
+          port: r.port,
+          userAgent: r.userAgent,
+          createdAt: r.createdAt,
+          held: held.users.has(r.userId) || held.content.has(r.targetId),
+        })),
+      });
+    })
+  );
 }
 
-const CSV_COLUMNS = ["time_utc", "action", "target_id", "user_id", "username", "client", "session_id", "ip", "port", "user_agent"];
+/** Every matching row, newest first, read in batches that continue after the last row's time and id. */
+async function readAll(db: Db, where: Prisma.ContentOriginWhereInput, batch: number) {
+  const rows: Awaited<ReturnType<typeof db.contentOrigin.findMany>> = [];
+  for (;;) {
+    const last = rows.at(-1);
+    const page = await db.contentOrigin.findMany({
+      where: last
+        ? {
+            AND: [
+              where,
+              // The first line lets the index skip what was read already.
+              { createdAt: { lte: last.createdAt } },
+              { OR: [{ createdAt: { lt: last.createdAt } }, { id: { lt: last.id } }] },
+            ],
+          }
+        : where,
+      orderBy: NEWEST_FIRST,
+      take: batch,
+    });
+    for (const row of page) rows.push(row);
+    if (page.length < batch) return rows;
+  }
+}
+
+/** The last four are filled in for sign-ins only. */
+const CSV_COLUMNS = [
+  "time_utc", "action", "target_id", "user_id", "username", "client", "session_id", "ip", "port", "user_agent",
+  "last_used_utc", "last_ip", "ended_utc", "end_reason",
+];
 
 const csvCell = (value: unknown) => {
   const text = value === null || value === undefined ? "" : value instanceof Date ? value.toISOString() : String(value);
@@ -225,33 +325,91 @@ const csvCell = (value: unknown) => {
   const safe = /^[=+\-@\t\r]/.test(text) ? `'${text}` : text;
   return `"${safe.replace(/"/g, '""')}"`;
 };
+const csvRow = (cells: unknown[]) => cells.map(csvCell).join(",");
 
-/** The same lookup as a CSV file, e.g. to hand to the authorities. Logged as an export. */
+/** What the file says about itself, one `#` line each: what was asked for and how much was found (#414). */
+function csvHeader(lookup: Lookup, accounts: Account[], records: number, sessions: number): string[] {
+  const { target } = lookup;
+  const names = accounts.map((a) => `${a.username ? `u/${a.username}` : "no username"} (${a.id}${a.deleted ? ", deleted" : ""})`);
+  return [
+    `AreSocial activity records for "${lookup.q}"`,
+    ...(target.matchedAccounts && target.matchedAccounts > 1 ? [severalAccountsText(target.matchedAccounts)] : []),
+    `Accounts: ${target.accountIds ? names.join("; ") || "none matched this search" : "not an account search"}`,
+    `Period: ${recordPeriodText(lookup) ?? "all dates"}`,
+    `Exported: ${new Date().toISOString()}. Times in the rows are UTC.`,
+    `Reason: ${lookup.reason}`,
+    `Activity records: ${records}`,
+    `Sign-ins: ${target.accountIds ? sessions : "not included, because the search was not for an account"}`,
+    `Records older than ${legalRecordRetentionDays()} days are deleted unless they are on legal hold.`,
+  ].map((line) => `# ${line.replace(/[\r\n]+/g, " ")}`);
+}
+
+/**
+ * Every matching record as a CSV file, e.g. to hand to the authorities.
+ * Never cut off (#414): above the limit it is refused. Logged as an export,
+ * with the file's SHA-256, before the file is handed out.
+ */
 export async function exportActivityRecords(
   actorId: string,
-  input: unknown
+  input: unknown,
+  /** Smaller in tests. */
+  { limit = EVIDENCE_LIMITS.recordsExported, batch = RECORD_BATCH }: { limit?: number; batch?: number } = {}
 ): Promise<ServiceResult<{ filename: string; csv: string }>> {
-  const result = await lookUp(actorId, input, "RECORD_EXPORT");
-  if (!result.ok) return result;
-  const { records, query, reason, matchedAccounts } = result.data;
-  const lines = [
-    `# AreSocial activity records for "${query.replace(/"/g, "'")}", exported ${new Date().toISOString()}. Reason: ${reason.replace(/[\r\n]/g, " ")}`,
-    ...(matchedAccounts && matchedAccounts > 1 ? [`# ${severalAccountsText(matchedAccounts)}`] : []),
-    CSV_COLUMNS.join(","),
-    ...records.map((r) =>
-      [r.createdAt, r.action, r.targetId, r.userId, r.username, r.client, r.sessionId, r.ip, r.port, r.userAgent]
-        .map(csvCell)
-        .join(",")
-    ),
-    // Sign-ins (#266): the session id is the target; ip is the sign-in address.
-    ...result.data.sessions.map((s) =>
-      [s.signedInAt, s.kind === "web" ? "WEB_SIGN_IN" : "APP_SIGN_IN", s.id, result.data.userId, records[0]?.username ?? null, s.kind === "web" ? "WEB" : "MOBILE", s.id, s.signInIp, null, s.client]
-        .map(csvCell)
-        .join(",")
-    ),
-  ];
-  const stamp = new Date().toISOString().slice(0, 10);
-  return ok("Records exported.", { filename: `activity-records-${stamp}.csv`, csv: `${lines.join("\r\n")}\r\n` });
+  const opened = await openLookup(actorId, input);
+  if (!opened.ok) return opened;
+  const { target, where, bounds, q, reason, from, to } = opened.data;
+
+  return guard("exportActivityRecords", "The records could not be exported. If this happens again, choose a shorter period.", () =>
+    snapshot(async (tx) => {
+      const total = await tx.contentOrigin.count({ where });
+      if (total > limit) {
+        return fail(
+          "INVALID",
+          `${exactCount(total)} records match, and one export holds at most ${exactCount(limit)}. Choose a shorter period and export it in parts.`
+        );
+      }
+      const rows = await readAll(tx, where, batch);
+      if (rows.length !== total) throw new Error(`Read ${rows.length} of ${total} activity records`);
+      const people = await accountsById(tx, [...new Set([...rows.map((r) => r.userId), ...(target.accountIds ?? [])])]);
+      const usernames = new Map(people.map((a) => [a.id, a.username]));
+      const searched = people.filter((a) => target.accountIds?.includes(a.id));
+      const sessions = await accountSessions(tx, searched, bounds);
+
+      const lines = [
+        ...csvHeader(opened.data, searched, rows.length, sessions.length),
+        CSV_COLUMNS.join(","),
+        ...rows.map((r) =>
+          csvRow([
+            r.createdAt, r.action, r.targetId, r.userId, usernames.get(r.userId), r.client,
+            r.webSessionId ?? r.mobileSessionId, r.ip, r.port, r.userAgent, null, null, null, null,
+          ])
+        ),
+        // Sign-ins (#266): the session id is the target; ip is the sign-in address.
+        ...sessions.map((s) =>
+          csvRow([
+            s.signedInAt, s.kind === "web" ? "WEB_SIGN_IN" : "APP_SIGN_IN", s.id, s.userId, s.username, s.kind === "web" ? "WEB" : "MOBILE",
+            s.id, s.signInIp, null, s.client, s.lastUsedAt, s.lastIp, s.endedAt, s.endReason,
+          ])
+        ),
+      ];
+      const csv = `${lines.join("\r\n")}\r\n`;
+
+      // Counts and the file's hash, not every id: log entries are kept forever.
+      await recordEvidenceAccess(tx, actorId, {
+        action: "RECORD_EXPORT",
+        sha256: createHash("sha256").update(csv).digest("hex"),
+        targetUserId: singleId(target.accountIds),
+        targetPostId: target.postId,
+        details: { query: q, reason, from: from ?? null, to: to ?? null, total, found: rows.length, sessions: sessions.length },
+      });
+
+      const stamp = new Date().toISOString().slice(0, 10);
+      return ok(
+        `Exported ${countLabel(rows.length, "activity record")} and ${countLabel(sessions.length, "sign-in")}.`,
+        { filename: `activity-records-${stamp}.csv`, csv }
+      );
+    })
+  );
 }
 
 /* ── Legal hold ──────────────────────────────────────────────────────────── */

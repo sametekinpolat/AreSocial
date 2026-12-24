@@ -16,8 +16,9 @@ import { ActionAlert, InlineAlert, type ActionMessage } from "@/components/ui/in
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { callAction } from "@/lib/call-action";
-import { severalAccountsText } from "@/lib/evidence/query";
+import { exactCount, recordPeriodText, severalAccountsText } from "@/lib/evidence/query";
 import type { ActiveLegalHold, ActivityRecord, RecordLookup, SessionRecord } from "@/lib/services/legal-records";
+import { EVENT_TIME_ZONE_LABEL } from "@aresocial/shared/event-time";
 import { EVIDENCE_LIMITS, type LegalHoldKindName } from "@aresocial/shared/validations/evidence";
 
 const ACTION_LABEL: Record<ActivityRecord["action"], string> = {
@@ -53,20 +54,23 @@ type Refresh = () => Promise<void>;
 export function ActivityRecords({ holds: initialHolds, onChanged }: { holds: ActiveLegalHold[]; onChanged: Refresh }) {
   const [q, setQ] = useState("");
   const [reason, setReason] = useState("");
-  const [result, setResult] = useState<(RecordLookup & { query: string }) | null>(null);
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [result, setResult] = useState<(RecordLookup & { query: string; period: string | null }) | null>(null);
   const [holds, setHolds] = useState(initialHolds);
   const [message, setMessage] = useState<ActionMessage>(null);
   const [isPending, startTransition] = useTransition();
   const ready = q.trim().length > 0 && reason.trim().length >= EVIDENCE_LIMITS.reasonMin;
+  const input = { q, reason, from: from || undefined, to: to || undefined };
 
   function lookUp(e: React.FormEvent) {
     e.preventDefault();
     if (!ready) return;
     setMessage(null);
     startTransition(async () => {
-      const found = await callAction(() => lookUpActivityRecordsAction({ q, reason }));
+      const found = await callAction(() => lookUpActivityRecordsAction(input));
       if (!found.ok) return setMessage({ type: "error", text: found.error });
-      setResult({ ...found.data, query: q.trim() });
+      setResult({ ...found.data, query: q.trim(), period: recordPeriodText(input) });
       await onChanged();
     });
   }
@@ -74,7 +78,7 @@ export function ActivityRecords({ holds: initialHolds, onChanged }: { holds: Act
   function exportCsv() {
     setMessage(null);
     startTransition(async () => {
-      const file = await callAction(() => exportActivityRecordsAction({ q, reason }));
+      const file = await callAction(() => exportActivityRecordsAction(input));
       if (!file.ok) return setMessage({ type: "error", text: file.error });
       const url = URL.createObjectURL(new Blob([file.data.csv], { type: "text/csv;charset=utf-8" }));
       const link = document.createElement("a");
@@ -82,6 +86,7 @@ export function ActivityRecords({ holds: initialHolds, onChanged }: { holds: Act
       link.download = file.data.filename;
       link.click();
       URL.revokeObjectURL(url);
+      setMessage({ type: "success", text: file.success });
       await onChanged();
     });
   }
@@ -122,6 +127,17 @@ export function ActivityRecords({ holds: initialHolds, onChanged }: { holds: Act
             spellCheck={false}
           />
         </Field>
+        <div className="space-y-1.5">
+          <div className="grid grid-cols-2 gap-2">
+            <Field label="From" id="records-from" optional>
+              <Input id="records-from" type="date" value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} />
+            </Field>
+            <Field label="To" id="records-to" optional>
+              <Input id="records-to" type="date" value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} />
+            </Field>
+          </div>
+          <p className="text-xs text-fg-subtle">Both days count in full, in {EVENT_TIME_ZONE_LABEL}. Leave empty for all dates.</p>
+        </div>
         <Field
           label="Reason"
           id="records-reason"
@@ -157,14 +173,18 @@ export function ActivityRecords({ holds: initialHolds, onChanged }: { holds: Act
             size="sm"
             icon={<FileSearch />}
             title="No activity records"
-            description={`Nothing recorded for “${result.query}”. Records are kept for ${result.retentionDays} days unless on legal hold.`}
+            description={`Nothing recorded for “${result.query}”${result.period ? `, ${result.period}` : ""}. Records are kept for ${result.retentionDays} days unless on legal hold.`}
           />
         ) : (
           <div className={isPending ? "space-y-2 opacity-60 transition-opacity" : "space-y-2"}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-sm text-fg-muted" aria-live="polite">
-                {result.records.length} record{result.records.length === 1 ? "" : "s"} for “{result.query}”
-                {result.truncated && " (newest shown; narrow the search for older ones)"}
+                {result.total > result.records.length && `Showing the newest ${exactCount(result.records.length)} of `}
+                {exactCount(result.total)} record{result.total === 1 ? "" : "s"} for “{result.query}”
+                {result.period && `, ${result.period}`}
+                {result.total > EVIDENCE_LIMITS.recordsExported
+                  ? `. Pick a shorter period to see older ones or to export: a file holds at most ${exactCount(EVIDENCE_LIMITS.recordsExported)}.`
+                  : result.total > result.records.length && ". Pick a period to see older ones; the export includes all of them."}
               </p>
               {result.userId && (
                 <Button
@@ -233,7 +253,7 @@ export function ActivityRecords({ holds: initialHolds, onChanged }: { holds: Act
                 </tbody>
               </table>
             </div>
-            {result.sessions.length > 0 && <SessionTable sessions={result.sessions} />}
+            {result.sessions.length > 0 && <SessionTable sessions={result.sessions} showAccount={!result.userId} />}
             <p className="text-xs text-fg-muted">
               Records not on legal hold are deleted {result.retentionDays} days after they were written. A hold uses the
               reason above.
@@ -262,8 +282,8 @@ export function ActivityRecords({ holds: initialHolds, onChanged }: { holds: Act
   );
 }
 
-/** The account's browser and app sign-ins (#266), ended ones included. */
-function SessionTable({ sessions }: { sessions: SessionRecord[] }) {
+/** Browser and app sign-ins (#266), ended ones included; `showAccount` when the search matched several accounts. */
+function SessionTable({ sessions, showAccount }: { sessions: SessionRecord[]; showAccount: boolean }) {
   return (
     <div className="space-y-1">
       <p className="text-sm font-semibold">Sign-ins</p>
@@ -281,7 +301,10 @@ function SessionTable({ sessions }: { sessions: SessionRecord[] }) {
           <tbody className="divide-y divide-line">
             {sessions.map((s) => (
               <tr key={s.id} className="align-top">
-                <td className="whitespace-nowrap px-2 py-1.5">{utc(s.signedInAt)}</td>
+                <td className="whitespace-nowrap px-2 py-1.5">
+                  {utc(s.signedInAt)}
+                  {showAccount && <span className="block text-fg-muted">{s.username ? `u/${s.username}` : s.userId}</span>}
+                </td>
                 <td className="max-w-56 px-2 py-1.5">
                   <span className="block truncate" title={s.client}>
                     {s.client}

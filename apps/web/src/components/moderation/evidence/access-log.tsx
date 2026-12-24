@@ -15,6 +15,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { InlineAlert } from "@/components/ui/inline-alert";
 import { RelativeTime } from "@/components/ui/relative-time";
 import { callAction } from "@/lib/call-action";
+import { exactCount, recordPeriodText } from "@/lib/evidence/query";
 import type { EvidenceLogEntry, EvidenceLogPage } from "@/lib/services/evidence";
 import { EVIDENCE_ACTIONS, type EvidenceActionName } from "@aresocial/shared/validations/evidence";
 import { FileHash } from "./file-hash";
@@ -35,7 +36,20 @@ const ACTION_LABEL: Record<EvidenceActionName, string> = {
 
 const ALL = "all";
 const text = (value: unknown) => (typeof value === "string" ? value : JSON.stringify(value));
-const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+const count = (n: number, one: string, many: string) => `${exactCount(n)} ${n === 1 ? one : many}`;
+
+/** What an activity records entry was about. Entries from before #414 have no period and no total. */
+function records(verb: string, d: Record<string, unknown>): string {
+  const found = Number(d.found ?? 0);
+  const total = Number(d.total ?? found);
+  const period = recordPeriodText({ from: d.from as string | null, to: d.to as string | null });
+  return [
+    `${verb} activity records for “${text(d.query)}”${period ? `, ${period}` : ""}: ${count(total, "record", "records")}`,
+    total > found ? ` (newest ${exactCount(found)} shown)` : "",
+    typeof d.sessions === "number" ? ` and ${count(d.sessions, "sign-in", "sign-ins")}` : "",
+    `. Reason: “${text(d.reason)}”`,
+  ].join("");
+}
 
 /** One sentence for an entry, from its action and details. */
 function describe(entry: EvidenceLogEntry): string {
@@ -60,9 +74,9 @@ function describe(entry: EvidenceLogEntry): string {
     case "UNBLOCK_FILE":
       return "Unblocked a file";
     case "RECORD_LOOKUP":
-      return `Looked up activity records for “${text(d.query)}”: ${count(Number(d.found ?? 0), "record", "records")}. Reason: “${text(d.reason)}”`;
+      return records("Looked up", d);
     case "RECORD_EXPORT":
-      return `Exported activity records for “${text(d.query)}”: ${count(Number(d.found ?? 0), "record", "records")}. Reason: “${text(d.reason)}”`;
+      return records("Exported", d);
   }
 }
 

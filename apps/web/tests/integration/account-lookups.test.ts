@@ -225,7 +225,7 @@ describe("activity records and evidence", () => {
     });
     const csv = async (q: string) => expectOk(await exportActivityRecords(mod.id, { q, reason: REASON })).csv.split("\r\n");
     expect((await csv("same@example.test"))[1]).toBe(`# ${severalAccountsText(2)}`);
-    expect((await csv("u/after"))[1]).toMatch(/^time_utc,/);
+    expect((await csv("u/after")).join()).not.toContain(severalAccountsText(2));
     expect(expectOk(await lookUpActivityRecords(mod.id, { q: after.id, reason: REASON })).matchedAccounts).toBeNull();
   });
 });
