@@ -266,6 +266,19 @@ describe("buildDataExport", () => {
     expect(sendDataExportReadyEmail).toHaveBeenCalledWith("ready@example.test", row.expiresAt);
   });
 
+  it("is ready even when its email can't be sent (#404)", async () => {
+    const user = await makeUser();
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(sendDataExportReadyEmail).mockRejectedValueOnce(new Error("Email not sent (ECONNECTION)"));
+    try {
+      const { id } = await exportOf(user.id);
+      expect(await prisma.dataExport.findUniqueOrThrow({ where: { id } })).toMatchObject({ status: "READY" });
+      expect(log).toHaveBeenCalledTimes(1);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
   it("runs once: a second run of the same job does nothing", async () => {
     const user = await makeUser();
     const { id } = await exportOf(user.id);

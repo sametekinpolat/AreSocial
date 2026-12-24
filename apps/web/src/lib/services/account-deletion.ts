@@ -163,7 +163,12 @@ export async function requestAccountDeletion(
       return newOwners;
     });
     await signalUnread(told);
-    if (user.email) await sendAccountDeletionRequestedEmail(user.email, scheduledAt);
+    // Only a notice (#404): the deletion is already scheduled, whether or not it can be sent.
+    if (user.email) {
+      void sendAccountDeletionRequestedEmail(user.email, scheduledAt).catch((error) =>
+        console.error("sendAccountDeletionRequestedEmail failed", error)
+      );
+    }
     return ok(`Your account will be deleted on ${scheduledAt.toDateString()}.`, { scheduledAt: scheduledAt.toISOString() });
   });
 }
@@ -181,7 +186,9 @@ export async function cancelAccountDeletion(userId: string): Promise<ServiceResu
       where: { id: userId, deletionScheduledAt: { not: null }, deletedAt: null },
       data: { deletionScheduledAt: null, deletionRemovesContent: false },
     });
-    if (count > 0 && user.email) await sendAccountDeletionCancelledEmail(user.email);
+    if (count > 0 && user.email) {
+      void sendAccountDeletionCancelledEmail(user.email).catch((error) => console.error("sendAccountDeletionCancelledEmail failed", error));
+    }
     return ok("Deletion cancelled. Welcome back!");
   });
 }

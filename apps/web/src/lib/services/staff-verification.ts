@@ -3,9 +3,16 @@ import { prisma } from "@/lib/prisma";
 import { sendStaffVerificationEmail } from "@/lib/mail";
 import { checkRateLimit, emailRateLimit } from "@/lib/rate-limit";
 import { staffEmailDomains } from "@/lib/staff-domains";
-import { deleteExpiredTokens, hashEmailToken, newEmailToken } from "@/lib/tokens";
+import { hashEmailToken } from "@/lib/tokens";
 import { fail, guard, invalid, isUniqueViolation, ok, type ServiceResult } from "@/lib/services/result";
-import { parseStaffVerifyIdentifier, pendingStaffVerification, staffVerifyIdentifier, WRONG_LINK_ACCOUNT } from "@/lib/services/account-tokens";
+import {
+  LINK_NOT_SENT,
+  parseStaffVerifyIdentifier,
+  pendingStaffVerification,
+  sendPendingLink,
+  staffVerifyIdentifier,
+  WRONG_LINK_ACCOUNT,
+} from "@/lib/services/account-tokens";
 import { listActiveBadges, logBadgeAction } from "@/lib/services/badges";
 import { badgeDisplaySelect } from "@/lib/queries/badges";
 import { EMAIL_LINK_TEXT, type EmailLinkDetails } from "@aresocial/shared/email-links";
@@ -160,21 +167,13 @@ export async function requestStaffVerification(
   const { success: allowed } = await checkRateLimit(emailRateLimit, `staff-verify:${userId}`);
   if (!allowed) return fail("RATE_LIMITED", "We just sent a link. Please wait a few minutes before trying again.");
 
-  return guard("requestStaffVerification", "Couldn't send the confirmation email. Please try again.", async () => {
-    const token = newEmailToken();
-    await deleteExpiredTokens();
-    await prisma.$transaction([
-      // Only the latest request counts.
-      prisma.verificationToken.deleteMany({ where: pendingStaffVerification(userId) }),
-      prisma.verificationToken.create({
-        data: {
-          identifier: staffVerifyIdentifier(userId, badge.id, email),
-          token: hashEmailToken(token),
-          expires: new Date(Date.now() + BADGE_LIMITS.staffVerifyTtlMs),
-        },
-      }),
-    ]);
-    await sendStaffVerificationEmail(email, token, badge.name, BADGE_LIMITS.staffVerifyTtlMs / 3_600_000, user.username);
+  return guard("requestStaffVerification", LINK_NOT_SENT, async () => {
+    await sendPendingLink({
+      identifier: staffVerifyIdentifier(userId, badge.id, email),
+      pending: pendingStaffVerification(userId),
+      ttlMs: BADGE_LIMITS.staffVerifyTtlMs,
+      send: (token) => sendStaffVerificationEmail(email, token, badge.name, BADGE_LIMITS.staffVerifyTtlMs / 3_600_000, user.username),
+    });
     return ok(`We sent a confirmation link to ${email}.`, { granted: false });
   });
 }

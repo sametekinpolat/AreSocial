@@ -188,7 +188,10 @@ export async function buildDataExport(exportId: string, now = new Date()): Promi
     }
 
     const user = await prisma.user.findUnique({ where: { id: request.userId }, select: { email: true } });
-    if (user?.email) await sendDataExportReadyEmail(user.email, expiresAt);
+    if (user?.email) {
+      // Only a notice (#404): the export is ready in Settings, and a retry would skip it.
+      await sendDataExportReadyEmail(user.email, expiresAt).catch((error) => console.error("sendDataExportReadyEmail failed", error));
+    }
     return { status: "ready", bytes };
   } catch (error) {
     if (error instanceof ZipTooLargeError || error instanceof ExportTimeoutError) {

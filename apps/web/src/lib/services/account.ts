@@ -57,11 +57,29 @@ export async function deleteStaleUnverifiedAccounts(now = Date.now()): Promise<n
 }
 
 const SIGN_UP_SENT = "Account created. Check your email to verify it.";
+const SIGN_UP_NOT_SENT = "Account created but failed to send verification email. Please try logging in and requesting a new one.";
+
+/**
+ * Sends the email that ends a sign-up and answers with the real result
+ * (#404). A new and an existing address both end here, so their answers are
+ * the same, also while email is down (#213).
+ */
+async function finishSignUp(email: string, send: () => Promise<void>): Promise<ServiceResult<VerificationSent>> {
+  try {
+    await send();
+    return ok(SIGN_UP_SENT, { email, emailSent: true });
+  } catch (error) {
+    console.error("Sign-up email failed:", error);
+    return ok(SIGN_UP_NOT_SENT, { email, emailSent: false });
+  }
+}
 
 /**
  * Creates a password account and emails a verification link. No session or
  * tokens: the user verifies, then signs in. If the email fails, the account
  * still exists and `emailSent` is false, so the client can offer a resend.
+ * An address that already has an account gets `emailSent: false` too when its
+ * note fails, or the difference would give the account away.
  *
  * `signupProof` is the value of the web's "same browser" cookie, or the
  * app's stored proof (#306): opening the link in that browser or app signs
@@ -116,8 +134,7 @@ export async function registerUser(
     if (byEmail?.emailVerified || held) {
       // Awaited like the verification email below, so both answers take
       // about as long.
-      await sendSignUpAttemptEmail(email).catch((err) => console.error("Sign-up attempt email failed:", err));
-      return ok(SIGN_UP_SENT, { email, emailSent: true });
+      return finishSignUp(email, () => sendSignUpAttemptEmail(email));
     }
 
     const userEmail = await prisma.$transaction(async (tx) => {
@@ -133,15 +150,7 @@ export async function registerUser(
       return user.email!;
     });
 
-    try {
-      await sendFreshVerificationEmail(userEmail, username);
-      return ok(SIGN_UP_SENT, { email: userEmail, emailSent: true });
-    } catch {
-      return ok(
-        "Account created but failed to send verification email. Please try logging in and requesting a new one.",
-        { email: userEmail, emailSent: false }
-      );
-    }
+    return finishSignUp(userEmail, () => sendFreshVerificationEmail(userEmail, username));
   } catch (error) {
     // Two sign-ups racing for the same name, or an unverified OAuth account
     // holding the email: the unique index decides.
@@ -151,7 +160,7 @@ export async function registerUser(
   }
 }
 
-const RESEND_MESSAGE = "If that account still needs verifying, a new link is on its way.";
+const RESEND_MESSAGE = "If that account still needs verifying, we'll try to send a new link. If nothing arrives in a few minutes, try again.";
 
 /**
  * Sends a fresh verification link. The answer is the same whether the

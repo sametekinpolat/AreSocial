@@ -1,7 +1,7 @@
 import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
 import { configuredOAuthProviders } from "@/lib/auth-providers";
-import { deleteExpiredTokens, hashEmailToken, newEmailToken } from "@/lib/tokens";
+import { hashEmailToken } from "@/lib/tokens";
 import { sendEmailChangedEmail, sendEmailChangeEmail, sendEmailChangeRequestedEmail } from "@/lib/mail";
 import { passwordStrengthError } from "@aresocial/shared/password-strength";
 import { checkRateLimit, emailRateLimit, loginRateLimit } from "@/lib/rate-limit";
@@ -11,9 +11,11 @@ import {
   cancelPendingLinks,
   cancelResetLinks,
   changeIdentifier,
+  LINK_NOT_SENT,
   lockAccount,
   parseChangeIdentifier,
   pendingChange,
+  sendPendingLink,
   WRONG_LINK_ACCOUNT,
   type ChangeKind,
 } from "@/lib/services/account-tokens";
@@ -214,22 +216,13 @@ export async function requestEmailChange(
   const { success: allowed } = await checkRateLimit(emailRateLimit, `email-change:${userId}`);
   if (!allowed) return fail("RATE_LIMITED", "We just sent a link. Please wait a few minutes before trying again.");
 
-  return guard("requestEmailChange", "Couldn't send the confirmation email. Please try again.", async () => {
-    // Stored hashed, like every emailed token (#213).
-    const token = newEmailToken();
-    await deleteExpiredTokens();
-    await prisma.$transaction([
-      // Only the latest request counts.
-      prisma.verificationToken.deleteMany({ where: pendingChange("contact", userId) }),
-      prisma.verificationToken.create({
-        data: {
-          identifier: changeIdentifier("contact", userId, email),
-          token: hashEmailToken(token),
-          expires: new Date(Date.now() + SETTINGS_LIMITS.emailChangeTtlMs),
-        },
-      }),
-    ]);
-    await sendEmailChangeEmail(email, token, user.username);
+  return guard("requestEmailChange", LINK_NOT_SENT, async () => {
+    await sendPendingLink({
+      identifier: changeIdentifier("contact", userId, email),
+      pending: pendingChange("contact", userId),
+      ttlMs: SETTINGS_LIMITS.emailChangeTtlMs,
+      send: (token) => sendEmailChangeEmail(email, token, user.username),
+    });
     await notifyChangeRequested(userId, user.email, "contact", email, acting);
     return ok(`We sent a confirmation link to ${email}.`);
   });
@@ -385,20 +378,13 @@ export async function requestMembershipChange(
   const { success: allowed } = await checkRateLimit(emailRateLimit, `membership-change:${userId}`);
   if (!allowed) return fail("RATE_LIMITED", "We just sent a link. Please wait a few minutes before trying again.");
 
-  return guard("requestMembershipChange", "Couldn't send the confirmation email. Please try again.", async () => {
-    const token = newEmailToken();
-    await deleteExpiredTokens();
-    await prisma.$transaction([
-      prisma.verificationToken.deleteMany({ where: pendingChange("membership", userId) }),
-      prisma.verificationToken.create({
-        data: {
-          identifier: changeIdentifier("membership", userId, email),
-          token: hashEmailToken(token),
-          expires: new Date(Date.now() + SETTINGS_LIMITS.emailChangeTtlMs),
-        },
-      }),
-    ]);
-    await sendEmailChangeEmail(email, token, user.username);
+  return guard("requestMembershipChange", LINK_NOT_SENT, async () => {
+    await sendPendingLink({
+      identifier: changeIdentifier("membership", userId, email),
+      pending: pendingChange("membership", userId),
+      ttlMs: SETTINGS_LIMITS.emailChangeTtlMs,
+      send: (token) => sendEmailChangeEmail(email, token, user.username),
+    });
     await notifyChangeRequested(userId, user.email, "membership", email, acting);
     return ok(`We sent a confirmation link to ${email}.`);
   });

@@ -1,3 +1,4 @@
+import { router } from "expo-router";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import Register from "@/app/(auth)/register";
 import { emailFieldState } from "@/components/auth/university-email-field";
@@ -86,6 +87,21 @@ describe("register screen (#274)", () => {
       expect(api.auth.register).toHaveBeenCalledWith(
         expect.objectContaining({ acceptTerms: true, acknowledgePrivacy: true, platformUpdateEmails: false })
       )
+    );
+  });
+
+  it("opens the \"couldn't send\" screen when the email failed (#404)", async () => {
+    jest.mocked(api.auth.register).mockResolvedValue({ email: "ada@arel.edu.tr", emailSent: false, signupProof: null } as never);
+    await open();
+    await fireEvent.changeText(screen.getByLabelText("Username"), "ada");
+    await fireEvent.changeText(screen.getByLabelText("Email"), "ada@arel.edu.tr");
+    await fireEvent.changeText(screen.getByLabelText("Password"), STRONG);
+    await fireEvent.changeText(screen.getByLabelText("Confirm password"), STRONG);
+    await fireEvent.press(screen.getByRole("checkbox", { name: "I agree to the Terms of Service" }));
+    await fireEvent.press(screen.getByRole("checkbox", { name: "I have read the Privacy Policy" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Create account" }));
+    await waitFor(() =>
+      expect(router.replace).toHaveBeenCalledWith({ pathname: "/check-email", params: { email: "ada@arel.edu.tr", sent: "0" } })
     );
   });
 

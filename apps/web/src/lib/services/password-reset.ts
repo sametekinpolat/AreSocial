@@ -74,7 +74,7 @@ export async function sendPasswordResetLink(user: { id: string; email: string })
     }),
   ]);
   // Not awaited: waiting for SMTP would make known addresses answer slower
-  // than unknown ones. `deliver` logs its own failures.
+  // than unknown ones. A failure is only logged, for the same reason.
   void sendPasswordResetEmail(user.email, token, AUTH_LIMITS.passwordResetTtlMinutes).catch((error) =>
     console.error("sendPasswordResetEmail failed", error)
   );

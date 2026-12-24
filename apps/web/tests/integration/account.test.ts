@@ -103,6 +103,24 @@ describe("registerUser", () => {
     expect(await prisma.user.count({ where: { username: "intruder" } })).toBe(0);
   });
 
+  it("answers a new and an existing address the same when email is down (#404)", async () => {
+    await makeUser({ email: "owner@example.test" });
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(sendVerificationEmail).mockRejectedValueOnce(new Error("Email not sent (ETIMEDOUT)"));
+    vi.mocked(sendSignUpAttemptEmail).mockRejectedValueOnce(new Error("Email not sent (ETIMEDOUT)"));
+    try {
+      const fresh = await register({ email: "nobody@example.test", username: "nobody" });
+      const taken = await register({ email: "owner@example.test", username: "intruder" });
+      expect(fresh).toEqual({ ok: true, message: expect.stringContaining("failed to send"), data: { email: "nobody@example.test", emailSent: false } });
+      expect(taken).toEqual({ ...fresh, data: { email: "owner@example.test", emailSent: false } });
+      expect(log).toHaveBeenCalledTimes(2);
+    } finally {
+      log.mockRestore();
+    }
+    // The new account is there, so a resend can finish it.
+    expect(await prisma.user.count({ where: { email: "nobody@example.test", emailVerified: null } })).toBe(1);
+  });
+
   it("hands an unverified sign-up's email to the next sign-up (#213)", async () => {
     await register({ username: "squatter" });
     const firstToken = vi.mocked(sendVerificationEmail).mock.lastCall![1];

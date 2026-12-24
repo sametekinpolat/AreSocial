@@ -44,6 +44,8 @@ accounts; they refuse any account with 2FA on as a backstop.
 - 10 wrong codes in an hour (per account, any challenge, and settings) lock
   the second step for 15 minutes and email the account, telling it to change
   the password, since whoever tried knew it.
+- 3 emailed codes in 10 minutes per account. One that couldn't be sent counts
+  too; the answer then says so and names the other ways in (#404).
 
 ## Remember this device
 

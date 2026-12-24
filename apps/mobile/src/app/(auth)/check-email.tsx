@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
-import { MailCheck, RefreshCw } from "lucide-react-native";
+import { MailCheck, MailWarning, RefreshCw } from "lucide-react-native";
 import { AuthHeader } from "@/components/layout/auth-header";
 import { Button, InlineAlert, Screen, SectionCard, Text } from "@/components/ui";
 import { api } from "@/lib/api";
@@ -74,7 +74,11 @@ export default function CheckEmail() {
         }
       />
       {message && <InlineAlert tone={message.tone}>{message.text}</InlineAlert>}
-      <SectionCard icon={MailCheck} title="Didn't get it?" description="Can't find it? Check spam, or resend after a minute.">
+      <SectionCard
+        icon={failed ? MailWarning : MailCheck}
+        title={failed ? "Send it again" : "Didn't get it?"}
+        description={failed ? undefined : "Can't find it? Check spam, or resend after a minute."}
+      >
         <Button block variant="soft" icon={RefreshCw} loading={pending} disabled={!email || wait > 0} onPress={resend}>
           {wait > 0 ? `Resend in ${wait}s` : "Resend email"}
         </Button>
