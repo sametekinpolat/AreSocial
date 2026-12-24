@@ -374,10 +374,16 @@ createPost(link) ──▶ attaches the same row (never waits for it)
 - Workers are stateless: they share nothing but Redis, Postgres and the
   store, and every job is safe to run twice. On one server, run more with
   `docker compose up -d --scale worker=2`; on another server, start the
-  worker image there with the same `.env` (reaching Postgres, Redis and the
-  store). Tune `MEDIA_WORKER_CONCURRENCY` (jobs per worker) and
-  `MEDIA_SHARP_THREADS` per core count; the scheduled jobs are registered
-  once in Redis, so extra workers don't run them twice.
+  worker image there (reaching Postgres, Redis and the store) with
+  `DEPLOY_ENV` and the settings the worker needs, not the whole `.env`: the
+  required ones are listed in docs/deployment.md ("Secrets and settings").
+  Also copy the optional ones the worker reads, with the same values:
+  `S3_FORCE_PATH_STYLE`, `CLAMAV_HOST`, `CLOUDFLARE_ZONE_ID`,
+  `CLOUDFLARE_PURGE_TOKEN`, `MAXMIND_*`, `PUSH_NOTIFICATIONS`,
+  `EXPO_ACCESS_TOKEN`, `SUPPORT_EMAIL`, `DATA_EXPORT_*` and the
+  `*_RETENTION_DAYS` settings. Tune `MEDIA_WORKER_CONCURRENCY` (jobs per
+  worker) and `MEDIA_SHARP_THREADS` per core count; the scheduled jobs are
+  registered once in Redis, so extra workers don't run them twice.
 - Rendition keys are unique per upload and immutable, so the CDN caches
   them for a long time. Hiding or deleting media removes it from the public
   bucket, and every such removal (`deleteObjects` on the media bucket: the
