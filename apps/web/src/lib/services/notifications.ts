@@ -36,6 +36,8 @@ export type SerializedNotification = {
   actorHandle: string | null;
   /** For "u/"; `null` when the actor has no username (#183). */
   actorUsername: string | null;
+  /** The actor's profile photo; `null` without one, or while their account waits for deletion (#563). */
+  actorImage: string | null;
   postId: string | null;
   postTitle: string | null;
   communityName: string | null;
@@ -92,7 +94,7 @@ export async function listNotifications(userId: string): Promise<SerializedNotif
     orderBy: { createdAt: "desc" },
     take: LIST_LIMIT,
     include: {
-      actor: { select: { id: true, username: true, name: true, ...authorStateSelect } },
+      actor: { select: { id: true, username: true, name: true, image: true, ...authorStateSelect } },
       post: { select: { id: true, title: true, community: { select: { name: true } } } },
       comment: { select: { id: true, body: true, isDeleted: true, user: { select: authorStateSelect } } },
       invite: { select: { id: true, status: true, community: { select: { name: true } } } },
@@ -141,9 +143,10 @@ export async function listNotifications(userId: string): Promise<SerializedNotif
       summary: NOTIFICATION_TEXT[n.type].body,
       isRead: n.isRead,
       createdAt: n.createdAt.toISOString(),
-      // An actor waiting for deletion (#144) shows as [deleted], with no link.
+      // An actor waiting for deletion (#144) shows as [deleted], with no link or photo.
       actorHandle: n.actor ? (authorState(n.actor) === "listed" ? displayName(n.actor, "someone") : DELETED_AUTHOR) : null,
       actorUsername: n.actor && authorState(n.actor) === "listed" ? n.actor.username : null,
+      actorImage: n.actor && authorState(n.actor) === "listed" ? n.actor.image : null,
       postId,
       postTitle,
       communityName,

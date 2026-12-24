@@ -15,7 +15,7 @@ import { RichTextContent } from "@/components/rich-text/rich-text-content";
 
 const reply: SerializedNotification = {
   id: "n1", type: "REPLY", summary: "Someone replied to you.", isRead: false, createdAt: new Date().toISOString(),
-  actorHandle: "maya", actorUsername: "maya", postId: "p1", postTitle: "Exam tips", communityName: "cs", commentId: null,
+  actorHandle: "maya", actorUsername: "maya", actorImage: null, postId: "p1", postTitle: "Exam tips", communityName: "cs", commentId: null,
   inviteCommunityName: null, inviteId: null, inviteStatus: null, excerpt: null, reportCount: null, reportCategory: null,
   siteWide: false, badgeName: null, note: null, moderation: null, role: null, conversationId: null, href: null,
 };

@@ -3,6 +3,7 @@ import { NotificationType } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { deleteComment } from "@/lib/services/comments";
 import { sendInvite } from "@/lib/services/communities";
+import { removePost } from "@/lib/services/moderation";
 import {
   countUnreadNotifications,
   listNotifications,
@@ -10,8 +11,11 @@ import {
   markNotificationRead,
   pruneOldNotifications,
 } from "@/lib/services/notifications";
+import { reportPost } from "@/lib/services/reports";
 import { postPath } from "@/lib/utils";
-import { expectOk, makeComment, makeCommunity, makePost, makeUser } from "./factories";
+import { ALL_PERMISSIONS, expectOk, join, makeComment, makeCommunity, makeModerator, makePost, makeUser } from "./factories";
+
+const PHOTO = "https://cdn.example.test/avatars/maya.webp";
 
 describe("notifications", () => {
   it("links replies to the comment on its post, with an excerpt", async () => {
@@ -35,6 +39,45 @@ describe("notifications", () => {
 
     await deleteComment(replier.id, comment.id);
     expect((await listNotifications(author.id))[0].excerpt).toBeNull();
+  });
+
+  it("has the person's photo, unless they have none or are waiting for deletion (#563)", async () => {
+    const author = await makeUser();
+    const replier = await makeUser();
+    const post = await makePost(author, await makeCommunity(author));
+    await makeComment(replier, post);
+    const actorImage = async () => (await listNotifications(author.id))[0].actorImage;
+    const update = (data: { image?: string; deletionScheduledAt?: Date | null }) => prisma.user.update({ where: { id: replier.id }, data });
+    expect(await actorImage()).toBeNull();
+
+    await update({ image: PHOTO });
+    expect(await actorImage()).toBe(PHOTO);
+
+    await update({ deletionScheduledAt: new Date() });
+    expect(await actorImage()).toBeNull();
+
+    // Cancelling the deletion brings it back.
+    await update({ deletionScheduledAt: null });
+    expect(await actorImage()).toBe(PHOTO);
+  });
+
+  it("never sends the photo of a reporter or moderator (#563)", async () => {
+    const [owner, mod, author, reporter] = [await makeUser(), await makeUser(), await makeUser(), await makeUser()];
+    const community = await makeCommunity(owner);
+    await makeModerator(mod, community, ALL_PERMISSIONS);
+    await join(author, community);
+    const post = await makePost(author, community);
+    await prisma.user.updateMany({ data: { image: PHOTO } });
+    await prisma.notification.deleteMany();
+
+    expectOk(await reportPost(reporter.id, post.id, { category: "VIOLENCE", detail: "SOMEONE_ELSE" }));
+    expectOk(await removePost(mod.id, post.id, community.id, "Rule 2"));
+
+    const alerts = await listNotifications(owner.id);
+    const notices = await listNotifications(author.id);
+    expect(alerts.map((n) => n.type)).toContain("URGENT_REPORT");
+    expect(notices.map((n) => n.type)).toEqual(["MODERATION"]);
+    expect(JSON.stringify([...alerts, ...notices])).not.toContain(PHOTO);
   });
 
   it("has a summary for every type, for apps that don't know it (#444)", async () => {

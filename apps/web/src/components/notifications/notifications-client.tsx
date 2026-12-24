@@ -202,7 +202,7 @@ function NotificationItem({
   const showInvite = n.type === "COMMUNITY_INVITE" && n.inviteId;
 
   const visual = n.actorHandle ? (
-    <Avatar name={n.actorHandle} size="md" />
+    <Avatar name={n.actorHandle} src={n.actorImage} size="md" />
   ) : community ? (
     <CommunityAvatar name={community} size="md" />
   ) : (
