@@ -122,7 +122,7 @@ export async function settleReportAlerts(communityId: string | null): Promise<vo
 }
 
 /** Reports about someone else, from the viewer's side. */
-const notAbout = (userId: string): Prisma.ReportWhereInput => ({
+export const notAbout = (userId: string): Prisma.ReportWhereInput => ({
   OR: [{ reportedUserId: null }, { reportedUserId: { not: userId } }],
 });
 

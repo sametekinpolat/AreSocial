@@ -10,6 +10,10 @@ export const EVIDENCE_LIMITS = {
   results: 100,
   blockedFiles: 200,
   logPageSize: 50,
+  /** Activity records shown on the screen, newest first; the total is shown too. */
+  recordsShown: 500,
+  /** Activity records in one CSV. More are refused, never cut off: export a shorter period. */
+  recordsExported: 50_000,
 } as const;
 
 /** Everything a global moderator can do with evidence; each is written to the access log. */
@@ -64,15 +68,23 @@ export const EvidenceLogQuerySchema = z.object({
   cursor: z.uuid().optional(),
 });
 
-/** "Activity records" lookups (#267): every search and export needs a reason, which is logged. */
-export const RecordLookupSchema = z.object({
-  q: z
-    .string()
-    .trim()
-    .min(1, "Type a username, an email, a post link or an id.")
-    .max(EVIDENCE_LIMITS.queryMax),
-  reason: reason("the lookup, such as a legal request number or a takeover report"),
-});
+/**
+ * "Activity records" lookups (#267): every search and export needs a reason,
+ * which is logged. `from` and `to` are calendar days in Istanbul time, both
+ * included in full (#414); without them all dates match.
+ */
+export const RecordLookupSchema = z
+  .object({
+    q: z
+      .string()
+      .trim()
+      .min(1, "Type a username, an email, a post link or an id.")
+      .max(EVIDENCE_LIMITS.queryMax),
+    reason: reason("the lookup, such as a legal request number or a takeover report"),
+    from: z.iso.date("The first day isn't a date.").optional(),
+    to: z.iso.date("The last day isn't a date.").optional(),
+  })
+  .refine((l) => !l.from || !l.to || l.from <= l.to, "The first day can't be after the last day.");
 
 export const LEGAL_HOLD_KINDS = ["USER", "POST", "COMMENT"] as const;
 export type LegalHoldKindName = (typeof LEGAL_HOLD_KINDS)[number];

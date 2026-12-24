@@ -82,6 +82,13 @@ const LOCKED = `Too many wrong codes. Try again in ${TWO_FACTOR_LIMITS.lockMinut
 const WRONG_CODE = "That code isn't right. Check it and try again.";
 const EMAIL_LIMITED = `You can get ${TWO_FACTOR_LIMITS.emailSendsPerWindow} codes every ${TWO_FACTOR_LIMITS.emailSendWindowMinutes} minutes. Use the newest one, or wait a few minutes.`;
 
+/** Said when a code couldn't be emailed (#404), with what else works. `methods` is empty while the first one is being set up. */
+function codeNotSent(methods: { type: TwoFactorMethodType }[]): string {
+  if (methods.length === 0) return "We couldn't send the code. Please try again in a few minutes.";
+  const other = methods.some((m) => m.type === "TOTP") ? "your authenticator app or a recovery code" : "a recovery code";
+  return `We couldn't send the code. Use ${other}, or try again in a few minutes.`;
+}
+
 /** Where an email code for this account is kept: VerificationToken, newest only. */
 const emailCodeIdentifier = (userId: string) => `2fa:${userId}`;
 
@@ -160,8 +167,11 @@ async function recordWrongCode(userId: string): Promise<void> {
   if (user?.email) void sendTwoFactorLockedEmail(user.email).catch((error) => console.error("sendTwoFactorLockedEmail failed", error));
 }
 
-/** Emails a new code and makes it the only one that works. */
-async function emailCode(userId: string, email: string, now: Date): Promise<ServiceResult> {
+/**
+ * Emails a new code and makes it the only one that works. `others` is what
+ * the person can use instead when it can't be sent.
+ */
+async function emailCode(userId: string, email: string, others: { type: TwoFactorMethodType }[], now: Date): Promise<ServiceResult> {
   const { success } = await checkRateLimit(twoFactorEmailRateLimit, userId);
   if (!success) return fail("RATE_LIMITED", EMAIL_LIMITED);
   const code = newEmailCode();
@@ -176,7 +186,13 @@ async function emailCode(userId: string, email: string, now: Date): Promise<Serv
       },
     }),
   ]);
-  void sendTwoFactorCodeEmail(email, code).catch((error) => console.error("sendTwoFactorCodeEmail failed", error));
+  try {
+    await sendTwoFactorCodeEmail(email, code);
+  } catch (error) {
+    // The code stays valid: a server that answered too late may still deliver it.
+    console.error("sendTwoFactorCodeEmail failed", error);
+    return fail("INTERNAL", codeNotSent(others));
+  }
   return ok(`We sent a code to ${maskEmail(email)}.`);
 }
 
@@ -273,7 +289,7 @@ export async function sendSignInEmailCode(input: unknown, now = new Date()): Pro
   if (!methods.some((m) => m.type === "EMAIL") || !challenge.user.email) {
     return fail("FORBIDDEN", "Email codes aren't turned on for this account. Use your authenticator app or a recovery code.");
   }
-  return emailCode(challenge.userId, challenge.user.email, now);
+  return emailCode(challenge.userId, challenge.user.email, methods, now);
 }
 
 /** The account a passed second step signs in, with how it was passed. */
@@ -521,15 +537,16 @@ export async function startEmailSetup(userId: string, input: unknown, now = new 
   const existing = await prisma.twoFactorMethod.findUnique({ where: { userId_type: { userId, type: "EMAIL" } }, select: { confirmedAt: true } });
   if (existing?.confirmedAt) return fail("CONFLICT", "Email codes are already set up.");
   if (!existing) await prisma.twoFactorMethod.create({ data: { userId, type: "EMAIL" }, select: { id: true } });
-  return emailCode(userId, user.email, now);
+  return emailCode(userId, user.email, [], now);
 }
 
 /** A code by email for confirming a change in Settings, for accounts with email codes or setting them up. */
 export async function sendSettingsEmailCode(userId: string, now = new Date()): Promise<ServiceResult> {
   const user = await prisma.user.findUnique({ where: { id: userId }, select: { email: true } });
-  const method = await prisma.twoFactorMethod.findUnique({ where: { userId_type: { userId, type: "EMAIL" } }, select: { id: true } });
+  const method = await prisma.twoFactorMethod.findUnique({ where: { userId_type: { userId, type: "EMAIL" } }, select: { confirmedAt: true } });
   if (!user?.email || !method) return fail("FORBIDDEN", "Email codes aren't set up. Use your authenticator app or a recovery code.");
-  return emailCode(userId, user.email, now);
+  // Not confirmed yet: this code is for setting the method up, so no other code can replace it.
+  return emailCode(userId, user.email, method.confirmedAt ? await confirmedMethods(userId) : [], now);
 }
 
 export type TwoFactorChanged = {

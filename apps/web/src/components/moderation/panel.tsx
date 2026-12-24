@@ -9,7 +9,9 @@ import { StatTile } from "@/components/ui/stat-tile";
 import type { Tone } from "@/components/ui/tones";
 import { CommunityAvatar } from "@/components/community/community-avatar";
 import { CommunityTheme } from "@/components/community/community-theme";
-import { ReportsTab, type ModerationReport } from "./reports-tab";
+import type { CommunityReport } from "@/lib/services/moderation";
+import type { ReportPage } from "./report-queue";
+import { ReportsTab } from "./reports-tab";
 import { PostsTab } from "./posts-tab";
 import type { FlairOption } from "@aresocial/shared/validations/flair";
 import { CommentsTab } from "./comments-tab";
@@ -76,7 +78,8 @@ type Rule = {
 type PanelProps = {
   community: { id: string; name: string; status: string; ownerId: string; isDeleted: boolean };
   ctx: ModerationContext;
-  reports: ModerationReport[];
+  /** The first page of pending reports (#410). */
+  reports: ReportPage<CommunityReport>;
   posts: Post[];
   comments: Comment[];
   restrictions: Restriction[];
@@ -113,7 +116,7 @@ export function ModerationPanel({
 }: PanelProps) {
   const [activeTab, setActiveTab] = useState<Tab>("reports");
 
-  const pendingReports = reports.filter((r) => r.status === "PENDING").length;
+  const pendingReports = reports.counts.PENDING;
 
   const tabs = (
     [

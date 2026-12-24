@@ -9,8 +9,8 @@ import { NO_USER } from "@/lib/queries/post-card";
 import type { Prisma } from "@/generated/prisma/client";
 import type { CommunityListItem, Page } from "@aresocial/shared/api";
 import { COMMUNITY_DIRECTORY_SORTS, type CommunityDirectorySort } from "@aresocial/shared/validations/api";
-import { decodeCursor, encodeCursor, type Cursor } from "@/lib/pagination";
-import { fail, guard, invalid, isUniqueViolation, ok, type ServiceResult } from "@/lib/services/result";
+import { decodeCursor, encodeCursor, type DecodedCursor } from "@/lib/pagination";
+import { fail, guard, invalid, isUniqueViolation, ok, unexpected, type ServiceResult } from "@/lib/services/result";
 import { isBlockedBetween } from "@/lib/services/blocks";
 import { banProblem, closedFail, isBannedFrom, isClosed, joinProblem, lockMembership } from "@/lib/services/community-access";
 import { isLeaving, lockOwnership } from "@/lib/services/community-handover";
@@ -73,14 +73,12 @@ const DIRECTORY_ORDER = {
   popular: [{ memberCount: "desc" }, { id: "desc" }],
 } satisfies Record<CommunityDirectorySort, Prisma.CommunityOrderByWithRelationInput[]>;
 
-function afterDirectoryCursor(sort: CommunityDirectorySort, cursor: Cursor): Prisma.CommunityWhereInput | null {
-  if (sort === "new") {
-    const at = typeof cursor.value === "string" ? new Date(cursor.value) : null;
-    if (!at || Number.isNaN(at.getTime())) return null;
-    return { OR: [{ createdAt: { lt: at } }, { createdAt: at, id: { lt: cursor.id } }] };
-  }
-  if (typeof cursor.value !== "number") return null;
-  return { OR: [{ memberCount: { lt: cursor.value } }, { memberCount: cursor.value, id: { lt: cursor.id } }] };
+function afterDirectoryCursor(
+  sort: CommunityDirectorySort,
+  { value, id }: DecodedCursor<"date" | "count">
+): Prisma.CommunityWhereInput {
+  const field = sort === "new" ? "createdAt" : "memberCount";
+  return { OR: [{ [field]: { lt: value } }, { [field]: value, id: { lt: id } }] };
 }
 
 /**
@@ -94,10 +92,9 @@ export async function listCommunitiesPage(
   rawCursor?: string | null
 ): Promise<ServiceResult<Page<CommunityListItem>>> {
   const scope = `communities:${sort}`;
-  const cursor = decodeCursor(rawCursor, scope);
+  const cursor = decodeCursor(rawCursor, scope, sort === "new" ? "date" : "count");
   if (cursor === "invalid") return fail("INVALID", "That page link is not valid. Reload and try again.");
   const after = cursor ? afterDirectoryCursor(sort, cursor) : {};
-  if (!after) return fail("INVALID", "That page link is not valid. Reload and try again.");
 
   const rows = await prisma.community.findMany({
     where: { AND: [realCommunity, after] },
@@ -329,8 +326,7 @@ export async function createCommunity(
     return ok(name, { name });
   } catch (error) {
     if (isUniqueViolation(error)) return fail("CONFLICT", "This community name is already taken.");
-    console.error("createCommunity failed", error);
-    return fail("INTERNAL", "Something went wrong while creating the community.");
+    return unexpected("createCommunity", "Something went wrong while creating the community.", error);
   }
 }
 
@@ -345,8 +341,7 @@ export async function joinCommunity(userId: string, communityId: string): Promis
     });
   } catch (error) {
     if (isUniqueViolation(error)) return fail("CONFLICT", "You are already a member of this community.");
-    console.error("joinCommunity failed", error);
-    return fail("INTERNAL", "Something went wrong while joining the community.");
+    return unexpected("joinCommunity", "Something went wrong while joining the community.", error);
   }
 }
 

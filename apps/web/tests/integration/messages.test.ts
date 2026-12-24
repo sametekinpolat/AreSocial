@@ -423,7 +423,7 @@ describe("reports", () => {
     const report = await prisma.report.findFirstOrThrow({ where: { messageId: target.id } });
 
     // The queue never carries the text.
-    const queue = expectOk(await getPlatformReports(mod.id));
+    const queue = expectOk(await getPlatformReports(mod.id)).items;
     expect(JSON.stringify(queue)).not.toContain("bulk 12");
 
     expectFail(await getReportedMessageContext(notMod.id, report.id), "FORBIDDEN");

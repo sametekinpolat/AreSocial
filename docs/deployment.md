@@ -57,7 +57,9 @@ on the same server.
 internal networks with no internet access; `web`, `worker`, `clamav` (for
 signature updates) and `backup` (for rclone) also have an outbound one. So
 a broken tunnel or web container can't reach more than it must, and the
-databases can't call out.
+databases can't call out. Storage offers only its S3 service to the other
+containers (#450). The tunnel may point only to `web:3000` and
+`seaweedfs:8333`.
 
 **Antivirus.** The worker scans every upload with the `clamav` service
 (`CLAMAV_HOST=clamav`, set in the compose file). A deploy waits for it to
@@ -93,8 +95,11 @@ someone was using. Images are tagged with the full commit SHA and with
 4. **deploy** (GitHub Environment `staging`): copies `deploy/` to the server
    and runs `deploy.sh <sha>`, which
    - pulls the new images;
-   - starts Postgres, Redis and SeaweedFS if they aren't running;
-   - runs `prisma migrate deploy` and the bucket setup as a one-off job.
+   - starts Postgres, Redis and SeaweedFS if they aren't running, and waits
+     until they are ready. If storage isn't ready within 3 minutes, the deploy
+     stops here;
+   - runs `prisma migrate deploy` and the storage setup as a one-off job. The
+     setup creates missing buckets, then writes, reads and deletes a test file.
      **If that fails, the deploy stops** and the running version keeps serving;
    - starts the new web and worker containers;
    - checks `/api/health` (database and Redis) and `/api/health/media`
@@ -114,6 +119,9 @@ seconds. The site itself keeps running; what works without Redis is listed in
 
 Pull requests that change `deploy/` or the workflow build the images
 without pushing them, to catch a broken Dockerfile before it reaches `main`.
+They also run `deploy/storage-check.sh`, which starts the real storage service
+on its own and checks it. It works on any machine with Docker, and removes
+what it created.
 
 **Migrations and rollbacks.** A rollback puts the old code back but not the
 old schema. Keep migrations compatible with the version before: add columns
@@ -132,6 +140,38 @@ exist). The previous tag is also in `/opt/aresocial/.previous-tag`, and
 `docker-compose.yml` (#449). Put that version's file
 (`git show <sha>:deploy/docker-compose.yml`) in `/opt/aresocial` first, and run
 `./deploy.sh <sha>` there. The workflow would copy the current file again.
+
+### When storage isn't ready (#450)
+
+The deploy stops before web and worker change, so the site keeps running. But
+storage itself may already have restarted with the new settings, so photos and
+uploads can be down. Look at `docker logs aresocial-seaweedfs-1`. To go back,
+put the `docker-compose.yml` of the last good deploy in `/opt/aresocial`
+(`git show <sha>:deploy/docker-compose.yml`), then:
+
+```sh
+cd /opt/aresocial && export IMAGE_TAG=$(cat .deployed-tag)
+docker compose up -d --wait seaweedfs
+```
+
+Rolling back the app doesn't change storage: it always runs with the current
+`docker-compose.yml`.
+
+### Update the storage version
+
+SeaweedFS is pinned to one version and digest in `deploy/docker-compose.yml`,
+because its options and its files can differ between versions. To update it:
+
+1. Read the release notes of every version in between.
+2. Change the version and the digest (shown on Docker Hub) in a pull request.
+   The storage check runs there, but with new files only, so also try the new
+   version on a copy of existing files.
+3. Copy the storage volume before the release: there is no other copy of the
+   media.
+4. Expect photos and uploads to be down for up to a minute while it restarts.
+
+To undo it, put the old version back the same way. If the newer version changed
+the files so that the older one can't read them, restore the copy.
 
 ### Add the demo content
 
@@ -362,6 +402,7 @@ Brevo free plan: 300 emails a day.
 2. Brevo → SMTP & API → SMTP: copy the login into `SMTP_USER` and create an
    SMTP key for `SMTP_PASSWORD`.
 3. `SMTP_FROM_EMAIL` must use the verified domain.
+4. `SMTP_PORT` is 587 (STARTTLS) or 465 (TLS). The connection must be encrypted.
 
 ### 4. Sign-in providers (optional)
 

@@ -188,6 +188,28 @@ describe("POST /api/v1/communities/{name}/events", () => {
   });
 });
 
+describe("where an event was posted from (#412)", () => {
+  it("records the announcement with the app's session, address and port", async () => {
+    const { owner, community, ownerToken } = await setup();
+    const session = await prisma.mobileSession.findFirstOrThrow({ where: { userId: owner.id } });
+    const req = postJson(`/api/v1/communities/${community.name}/events`, eventBody(), { token: ownerToken, ip: "198.51.100.4" });
+    req.headers.set("x-client-port", "40001");
+
+    const { postId } = await json<CreateEventResponse>(await createEventRoute(req, ctx({ name: community.name })), 201);
+    const recorded = await prisma.contentOrigin.findMany({ where: { targetId: postId } });
+    expect(recorded).toHaveLength(1);
+    expect(recorded[0]).toMatchObject({
+      action: "POST_CREATE",
+      userId: owner.id,
+      client: "MOBILE",
+      mobileSessionId: session.id,
+      webSessionId: null,
+      ip: "198.51.100.4",
+      port: 40001,
+    });
+  });
+});
+
 describe("PUT /api/v1/events/{id}/rsvp", () => {
   async function withEvent() {
     const s = await setup();

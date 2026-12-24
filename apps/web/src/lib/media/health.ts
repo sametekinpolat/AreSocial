@@ -2,6 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { MediaBucket, MediaStatus } from "@/generated/prisma/client";
 import { withMediaQueue } from "@/lib/media/queue";
 import { isScannerEnabled, pingScanner } from "@/lib/media/clamav";
+import { pingStorage } from "@/lib/media/storage";
 
 /**
  * Is the media pipeline keeping up? (#102)
@@ -30,6 +31,7 @@ export type MediaHealth = {
   problems: string[];
   queue: { workers: number; waiting: number; active: number; delayed: number; failed: number; oldestWaitingMs: number | null };
   backlog: { stuckProcessing: number; pendingDeletions: number; unarchivedEvidence: number; hiddenInPublicBucket: number };
+  storage: { reachable: boolean };
   /** null when no scanner is configured (CLAMAV_HOST unset). */
   antivirus: { reachable: boolean } | null;
   checkedAt: string;
@@ -38,7 +40,7 @@ export type MediaHealth = {
 export async function getMediaHealth(now = new Date()): Promise<MediaHealth> {
   const ago = (ms: number) => new Date(now.getTime() - ms);
 
-  const [[counts, workers, [oldest]], stuckProcessing, pendingDeletions, unarchivedEvidence, misplaced, scanner] = await Promise.all([
+  const [[counts, workers, [oldest]], stuckProcessing, pendingDeletions, unarchivedEvidence, misplaced, scanner, storage] = await Promise.all([
     withMediaQueue((queue) =>
       Promise.all([queue.getJobCounts("waiting", "active", "delayed", "failed"), queue.getWorkers(), queue.getWaiting(0, 0)])
     ),
@@ -48,6 +50,7 @@ export async function getMediaHealth(now = new Date()): Promise<MediaHealth> {
     // Hidden media still in the public bucket: the relocate sweep is behind.
     prisma.media.count({ where: { access: { not: "PUBLIC" }, location: MediaBucket.MEDIA, status: MediaStatus.READY } }),
     isScannerEnabled() ? pingScanner() : Promise.resolve(null),
+    pingStorage(),
   ]);
   const oldestWaitingMs = oldest ? now.getTime() - oldest.timestamp : null;
 
@@ -63,6 +66,7 @@ export async function getMediaHealth(now = new Date()): Promise<MediaHealth> {
   if (misplaced) problems.push(`${misplaced} hidden media items are still in the public bucket.`);
   // Uploads wait (and retry) while the scanner is down, so this is an outage.
   if (scanner === false) problems.push("The antivirus scanner (ClamAV) isn't answering.");
+  if (!storage) problems.push("Media storage isn't answering.");
 
   return {
     healthy: problems.length === 0,
@@ -76,6 +80,7 @@ export async function getMediaHealth(now = new Date()): Promise<MediaHealth> {
       oldestWaitingMs,
     },
     backlog: { stuckProcessing, pendingDeletions, unarchivedEvidence, hiddenInPublicBucket: misplaced },
+    storage: { reachable: storage },
     antivirus: scanner === null ? null : { reachable: scanner },
     checkedAt: now.toISOString(),
   };

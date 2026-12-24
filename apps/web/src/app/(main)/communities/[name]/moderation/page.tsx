@@ -3,7 +3,7 @@ import { notFound, redirect } from "next/navigation";
 import { auth } from "@/auth";
 import { getCommunityMeta } from "@/lib/services/communities";
 import { getModerationContext } from "@/lib/moderation/permissions";
-import { getModeratedCommunity, getModerationPanel } from "@/lib/services/moderation";
+import { getCommunityReports, getModeratedCommunity, getModerationPanel } from "@/lib/services/moderation";
 import { ProtectAccountPrompt } from "@/components/auth/protect-account-prompt";
 import { ModerationPanel } from "@/components/moderation/panel";
 
@@ -27,13 +27,19 @@ export default async function CommunityModerationPage({ params }: { params: Para
   const ctx = await getModerationContext(session.user.id, community.id);
   if (!ctx.hasAnyAccess) redirect(`/communities/${name}`);
 
-  const panel = await getModerationPanel(community.id, session.user.id);
+  const [panel, reports] = await Promise.all([
+    getModerationPanel(community.id),
+    getCommunityReports(session.user.id, community.id, { status: "PENDING" }),
+  ]);
+  // The role ended since the check above.
+  if (!reports.ok) redirect(`/communities/${name}`);
 
   return (
     <ModerationPanel
       community={{ ...community, status: community.status as string }}
       ctx={ctx}
       {...panel}
+      reports={reports.data}
       notice={<ProtectAccountPrompt userId={session.user.id} />}
     />
   );

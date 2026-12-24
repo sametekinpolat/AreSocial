@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react-native";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import { router } from "expo-router";
 import CheckEmail from "@/app/(auth)/check-email";
 import { api } from "@/lib/api";
@@ -72,5 +72,18 @@ describe("check your email (#306)", () => {
     expect(await screen.findByText(/Open it, then come back and log in/)).toBeOnTheScreen();
     await sleep(50);
     expect(api.auth.verificationStatus).not.toHaveBeenCalled();
+  });
+});
+
+describe("when the email couldn't be sent (#404)", () => {
+  it("says so without blaming the spam folder, and offers to send it again", async () => {
+    jest.mocked(api.auth.resendVerification).mockResolvedValue({ message: "We'll try to send a new link." });
+    await open({ email: "ada@arel.edu.tr", sent: "0" });
+    expect(await screen.findByText("Your account is ready")).toBeOnTheScreen();
+    expect(screen.getByText(/We couldn't send the confirmation link to ada@arel.edu.tr/)).toBeOnTheScreen();
+    expect(screen.queryByText(/spam/i)).toBeNull();
+
+    await fireEvent.press(screen.getByRole("button", { name: "Resend email" }));
+    expect(await screen.findByText("We'll try to send a new link.")).toBeOnTheScreen();
   });
 });

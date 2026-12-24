@@ -46,7 +46,7 @@ export function CommunityPicker({
         </Text>
         <ChevronsUpDown size={14} color={colors["fg-muted"]} />
       </Pressable>
-      <Sheet open={open} onClose={() => setOpen(false)} title="Post to">
+      <Sheet open={open} onClose={() => setOpen(false)} title="Post to" scroll={false}>
         <ScrollView className="max-h-96" keyboardShouldPersistTaps="handled">
           {communities.length === 0 && <Text variant="muted">There are no communities you can post in right now.</Text>}
           {communities.map((c) => {

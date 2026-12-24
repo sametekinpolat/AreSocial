@@ -13,17 +13,23 @@ itself: if the row can't be written, the action fails.
 | Action | `targetId` |
 | --- | --- |
 | `SIGN_UP` | the new user |
-| `POST_CREATE`, `POST_EDIT` | the post |
+| `POST_CREATE`, `POST_EDIT` | the post, including event announcements |
 | `COMMENT_CREATE`, `COMMENT_EDIT` | the comment |
 | `MEDIA_UPLOAD` | the upload |
 | `COMMUNITY_CREATE` | the community |
 | `REPORT_CREATE` | the report |
 | `INVITE_SEND` | the invite |
+| `MESSAGE_SEND` | the direct message |
 
 Each row holds the account, time, IP address, source port (when the proxy
 supplies it, see [deployment](../deployment.md#activity-records-267)), the
 app (`WEB`, `MOBILE`, `SYSTEM` for scripts), the web or mobile session and
-the user agent. Votes, saves, follows and reading are **not** recorded.
+the user agent. Votes, saves, follows, event RSVPs and reading are **not**
+recorded.
+
+Events created before this fix (#412) have no record of where they were
+posted from. None were added afterwards: a made-up row would look like real
+evidence.
 
 Rows have no foreign keys, so they outlive the account and the content; a
 database trigger refuses every `UPDATE`.
@@ -38,18 +44,48 @@ session marks it ended; the row stays for the retention period below,
 counted from when it ended. The owner sees their own in Settings → Devices
 and in `sessions.json`; global moderators see them in the same lookup as
 activity records (and in its CSV as `WEB_SIGN_IN` / `APP_SIGN_IN` rows).
+Sign-ins are part of a search for an account, by username, email or id, and
+cover every account it matches. A search for a post or another single item
+has none, and its CSV says so.
 
 ## Who can see them
 
 - **The user:** their own rows, in "Download your data"
   (`activity-records.json`).
 - **Global moderators:** Moderation → Evidence → Activity records, by
-  username, email, post link or id. A reason is required; every lookup and
-  CSV export is written to the evidence access log (`RECORD_LOOKUP`,
-  `RECORD_EXPORT`) with the reason and the ids of the rows shown.
+  username, email, post link or id, and optionally for a period. A reason
+  is required; every lookup and CSV export is written to the evidence
+  access log (see below).
 - **Nobody else.** Community moderators can't see them, there is no
   `/api/v1` route, and the values are never written to application logs or
   sent to a third party.
+
+## Lookup and export (#414)
+
+- **Period.** "From" and "To" are calendar days in Istanbul time, and both
+  count in full. The times in the rows are UTC. A sign-in belongs to a
+  period if it started before the period ended and was last used, or ended,
+  after it began. "Last used" is stored with a delay (up to 5 minutes on the
+  web, 15 in the app), so a sign-in last used that shortly before the period
+  is included too.
+- **Screen.** Shows the newest 500 records and how many match in total.
+- **CSV.** Has every matching record, read from one fixed view of the
+  database, or isn't made at all. Above 50,000 records it is refused: export
+  shorter periods instead. It is also refused if it takes longer than 30
+  seconds. The limits are in `EVIDENCE_LIMITS` and `legal-records.ts`.
+- **What the file says about itself.** It starts with `#` lines: the search,
+  the accounts it matched (or that none did), the period, when it was
+  exported, the reason, the number of records and sign-ins, and that older
+  records are deleted unless on legal hold.
+- **Access log.** `RECORD_LOOKUP` keeps the search, period, reason, total and
+  the ids of the rows shown. `RECORD_EXPORT` keeps the search, period,
+  reason, the counts and the file's SHA-256 instead of every id, so a file
+  can later be checked against the log. A refused export isn't logged,
+  because nothing was handed out.
+
+Exports made before this change stopped at the 500 newest records without
+saying so. A `RECORD_EXPORT` entry with exactly 500 records was probably cut
+short.
 
 ## How long
 
@@ -67,9 +103,10 @@ the hold is released. Placing and releasing are written to the access log
 
 ## Privacy notice wording
 
-> To meet our legal obligations, when you sign up, post, comment, upload a
-> file, report, invite someone or create a community, we record the IP
-> address and port, the app and the time. We also keep a record of each
+> To meet our legal obligations, when you sign up, post, comment, schedule
+> an event, send a direct message, upload a file, report, invite someone or
+> create a community, we record the IP address and port, the app and the
+> time. We also keep a record of each
 > device you sign in with: its IP addresses, an approximate city and network
 > worked out from them on our own servers (never your device's GPS, and no
 > address is sent to anyone else), and when it was used and signed out.

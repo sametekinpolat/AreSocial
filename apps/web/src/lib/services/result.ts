@@ -1,5 +1,7 @@
 import type { ZodError } from "zod";
 import { Prisma } from "@/generated/prisma/client";
+import { UNAVAILABLE_MESSAGE } from "@aresocial/shared/request-errors";
+import { isUnavailable } from "@/lib/unavailable";
 import type { ServiceErrorCode, ServiceFail, ServiceOk, ServiceResult } from "@aresocial/shared/result";
 
 /**
@@ -29,9 +31,15 @@ export function invalid(error: ZodError, fallback: string, prefix = ""): Service
 }
 
 /**
- * Runs the write part of a service. Unexpected errors are logged under
- * `label` and turned into an INTERNAL failure with `fallback` as the text.
+ * The answer to an error nobody expected, logged under `label`: INTERNAL with
+ * `fallback` as the text, or UNAVAILABLE when the database can't answer (#388).
  */
+export function unexpected(label: string, fallback: string, error: unknown): ServiceFail {
+  console.error(`${label} failed`, error);
+  return isUnavailable(error) ? fail("UNAVAILABLE", UNAVAILABLE_MESSAGE) : fail("INTERNAL", fallback);
+}
+
+/** Runs the write part of a service; what it throws becomes a failure (see `unexpected`). */
 export async function guard<T>(
   label: string,
   fallback: string,
@@ -40,8 +48,7 @@ export async function guard<T>(
   try {
     return await run();
   } catch (error) {
-    console.error(`${label} failed`, error);
-    return fail("INTERNAL", fallback);
+    return unexpected(label, fallback, error);
   }
 }
 

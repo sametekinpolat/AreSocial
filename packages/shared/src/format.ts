@@ -45,6 +45,11 @@ export function formatCount(n: number) {
   return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}m`;
 }
 
+/** A count that may have stopped early: "200+" when there are more (#389), "200" otherwise. */
+export function formatTotal(n: number, more = false) {
+  return `${formatCount(n)}${more ? "+" : ""}`;
+}
+
 export function initialsFrom(name: string | null | undefined) {
   const clean = (name ?? "").replace(/^[@cu]\//, "").trim();
   if (!clean) return "?";

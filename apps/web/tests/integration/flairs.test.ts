@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { GET as flairsRoute, POST as addFlairRoute } from "@/app/api/v1/communities/[name]/flairs/route";
 import { DELETE as deleteFlairRoute, PATCH as editFlairRoute } from "@/app/api/v1/communities/[name]/flairs/[id]/route";
@@ -12,8 +12,10 @@ import { PATCH as editPostRoute } from "@/app/api/v1/posts/[id]/route";
 import type { CommunityFlairsResponse, CommunitySettingsResponse, MessageResponse, Page } from "@aresocial/shared/api";
 import type { FeedPostData } from "@aresocial/shared/posts";
 import { FLAIR_LIMITS, FLAIR_REQUIRED_MESSAGE } from "@aresocial/shared/validations/flair";
+import { COMMUNITY_POST_SORTS } from "@aresocial/shared/validations/api";
 import { parseSearchParams } from "@aresocial/shared/validations/search";
-import { createPost, getCommunityPostsPage, updatePost } from "@/lib/services/posts";
+import { loadCommunityPostsAction } from "@/actions/feed";
+import { FEED_PAGE_SIZE, createPost, getCommunityPostsPage, updatePost } from "@/lib/services/posts";
 import { createFlair, setFlairRequired, updateFlair } from "@/lib/services/flairs";
 import { search } from "@/lib/services/search";
 import { expectFail, expectOk, join, makeCommunity, makeModerator, makePost } from "./factories";
@@ -23,6 +25,9 @@ import { ctx, errorCode, json, makeAppUser, patchJson, postJson, putJson, reques
  * Post flairs (#320): who manages them, the required-flair rule, retiring
  * and deleting, moderators changing a post's flair, and the feed filter.
  */
+
+// The feed action reads the web session; these tests browse as a guest.
+vi.mock("@/auth", () => ({ auth: async () => null }));
 
 async function setup() {
   const owner = await makeAppUser();
@@ -251,6 +256,81 @@ describe("filtering by flair", () => {
     expect(api.items.map((p) => p.title)).toEqual(["An event"]);
     const all = expectOk(await getCommunityPostsPage(community.id, "new", null));
     expect(all.items).toHaveLength(3);
+  });
+
+  it.each(COMMUNITY_POST_SORTS)("pages a flair to its last post in %s order, over the API and on the web (#359)", async (sort) => {
+    const { owner, member, community } = await setup();
+    const question = await flair(owner, community, "Question");
+    const event = await flair(owner, community, "Event");
+    const start = Date.now() - 86_400_000;
+    // Two full batches and a bit; votes tie often, so the id has to break ties.
+    const count = 2 * FEED_PAGE_SIZE + 5;
+    const rows = Array.from({ length: count }, (_, i) => ({ flairId: question, i, isPinned: i === 3 }));
+    const others = Array.from({ length: 5 }, (_, i) => ({ flairId: i % 2 ? event : null, i: count + i, isPinned: false }));
+    await prisma.post.createMany({
+      data: [...rows, ...others].map(({ flairId, i, isPinned }) => ({
+        title: `Post ${i}`,
+        userId: member.id,
+        communityId: community.id,
+        status: "PUBLISHED" as const,
+        flairId,
+        isPinned,
+        upvotes: i % 4,
+        downvotes: i % 3,
+        createdAt: new Date(start + i * 1000),
+      })),
+    });
+    const expected = await prisma.post.findMany({ where: { flairId: question }, select: { id: true, isPinned: true } });
+    const pinned = expected.find((p) => p.isPinned)!.id;
+
+    const overApi = async (cursor?: string) =>
+      json<Page<FeedPostData>>(
+        await communityPostsRoute(
+          request(`${base(community.name)}/posts`, { query: { sort, flair: question, ...(cursor && { cursor }) } }),
+          ctx({ name: community.name })
+        ),
+        200
+      );
+    // The web renders the first batch on the server and loads the rest through the action.
+    const onWeb = async (cursor?: string) =>
+      expectOk(
+        cursor
+          ? await loadCommunityPostsAction(community.id, sort, cursor, question)
+          : await getCommunityPostsPage(community.id, sort, null, null, question)
+      );
+
+    for (const load of [overApi, onWeb]) {
+      const pages = [await load()];
+      while (pages.at(-1)!.nextCursor && pages.length < 10) pages.push(await load(pages.at(-1)!.nextCursor!));
+      const ids = pages.map((p) => p.items.map((i) => i.id));
+      expect(ids.map((batch) => batch.length)).toEqual([FEED_PAGE_SIZE + 1, FEED_PAGE_SIZE, 4]);
+      expect(ids[0][0]).toBe(pinned);
+      expect(ids.flat().sort()).toEqual(expected.map((p) => p.id).sort());
+    }
+  });
+
+  it("refuses a cursor from another flair, sort or community", async () => {
+    const { owner, member, community } = await setup();
+    const question = await flair(owner, community, "Question");
+    const event = await flair(owner, community, "Event");
+    await prisma.post.createMany({
+      data: Array.from({ length: FEED_PAGE_SIZE + 1 }, (_, i) => ({
+        title: `Post ${i}`,
+        userId: member.id,
+        communityId: community.id,
+        status: "PUBLISHED" as const,
+        flairId: question,
+      })),
+    });
+    const { nextCursor } = expectOk(await getCommunityPostsPage(community.id, "top", null, null, question));
+    expect(nextCursor).not.toBeNull();
+    expectOk(await getCommunityPostsPage(community.id, "top", null, nextCursor, question));
+
+    const other = await makeCommunity(owner);
+    expectFail(await getCommunityPostsPage(community.id, "top", null, nextCursor, event), "INVALID");
+    expectFail(await getCommunityPostsPage(community.id, "top", null, nextCursor), "INVALID");
+    expectFail(await getCommunityPostsPage(community.id, "controversial", null, nextCursor, question), "INVALID");
+    expectFail(await getCommunityPostsPage(other.id, "top", null, nextCursor, question), "INVALID");
   });
 
   it("supports flair: in search, together with in:", async () => {

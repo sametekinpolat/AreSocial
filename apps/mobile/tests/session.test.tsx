@@ -2,6 +2,7 @@ import { Text } from "react-native";
 import { act, render, screen, waitFor } from "@testing-library/react-native";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ApiRequestError } from "@aresocial/shared/client";
+import { UNAVAILABLE_MESSAGE } from "@aresocial/shared/request-errors";
 import { api, onSignedOut } from "@/lib/api";
 import { secureTokens } from "@/lib/secure-tokens";
 import { trustedDeviceStore } from "@/lib/trusted-device";
@@ -96,9 +97,12 @@ describe("SessionProvider", () => {
     expect(session.deletion).toBeNull();
   });
 
-  it("stays signed in, offline, when the server can't be reached", async () => {
+  it.each([
+    ["the server can't be reached", new ApiRequestError("NETWORK", "offline", 0)],
+    ["its database can't answer (#388)", new ApiRequestError("UNAVAILABLE", UNAVAILABLE_MESSAGE, 503)],
+  ])("stays signed in, offline, when %s", async (_, failure) => {
     await secureTokens.set(tokens);
-    jest.mocked(api.me.get).mockRejectedValue(new ApiRequestError("NETWORK", "offline", 0));
+    jest.mocked(api.me.get).mockRejectedValue(failure);
     await mount();
     await waitFor(() => expect(status()).toHaveTextContent("offline|"));
     expect(await secureTokens.get()).toEqual(tokens);

@@ -141,6 +141,25 @@ describe("post body size (#211)", () => {
   });
 });
 
+describe("blank space (#443)", () => {
+  const messy = (text: string) => {
+    const blank = { type: "codeBlock", attrs: { language: null }, content: [{ type: "text", text: "\n\n\n" }] };
+    return { type: "doc", content: [{ type: "paragraph" }, ...doc(text).content, blank, { type: "paragraph" }] };
+  };
+  const stored = async (id: string) => (await prisma.post.findUniqueOrThrow({ where: { id }, select: { content: true } })).content;
+
+  it("is not saved with new and edited posts, and is left out of posts stored before", async () => {
+    const { community, token } = await setup();
+    const post = await json<FeedPostData>(await create({ title: "Hello", content: messy("First"), bodyLength: 5, communityId: community.id }, token), 201);
+    expect(await stored(post.id)).toEqual(doc("First"));
+    await json<FeedPostData>(await edit(post.id, { title: "Hello", content: messy("Second"), bodyLength: 6 }, token), 200);
+    expect(await stored(post.id)).toEqual(doc("Second"));
+
+    await prisma.post.update({ where: { id: post.id }, data: { content: messy("Old") } });
+    expect((await json<FeedPostData>(await get(post.id), 200)).content).toEqual(doc("Old"));
+  });
+});
+
 describe("PATCH and DELETE /api/v1/posts/{id}", () => {
   it("edits your own post, keeping media unless it's sent", async () => {
     const { author, community, token } = await setup();

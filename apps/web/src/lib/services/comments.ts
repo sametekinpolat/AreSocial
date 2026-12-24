@@ -4,6 +4,7 @@ import { signalUnread } from "@/lib/realtime/bus";
 import { NotificationType, Prisma } from "@/generated/prisma/client";
 import { CommentBodySchema } from "@aresocial/shared/validations/post";
 import type { RichTextDoc } from "@aresocial/shared/rich-text/schema";
+import { tidyDoc } from "@aresocial/shared/rich-text/tidy";
 import { displayName } from "@/lib/format";
 import { NO_USER, visibleCommentWhere, visiblePostWhere } from "@/lib/queries/post-card";
 import { DELETED_AUTHOR, authorState, authorStateSelect } from "@/lib/queries/account-visibility";
@@ -16,7 +17,7 @@ import {
   type CommentSort,
   type CommentsPage,
 } from "@/lib/comments";
-import { decodeCursor, encodeCursor } from "@/lib/pagination";
+import { decodeCursor, encodeCursor, type DecodedCursor } from "@/lib/pagination";
 import { isBlockedBetween, noBlockWith } from "@/lib/services/blocks";
 import { banProblem, closedFail, isClosed, writeProblem } from "@/lib/services/community-access";
 import { bump, setVoteChange, type VoteValue } from "@/lib/services/votes";
@@ -117,7 +118,8 @@ function toCommentData(c: CommentRow, blocks: Awaited<ReturnType<typeof blocksOf
   return {
     ...base,
     body: c.body,
-    content: (c.content as RichTextDoc | null) ?? null,
+    // Stored ones may hold blank space from before #443; apps already installed don't remove it.
+    content: c.content ? tidyDoc(c.content as RichTextDoc) : null,
     upvotes: c.upvotes,
     downvotes: c.downvotes,
     authorId: hidden ? "" : c.userId,
@@ -153,26 +155,28 @@ const SCORE = Prisma.sql`CASE WHEN "isDeleted" THEN 0 ELSE upvotes - downvotes E
  * then oldest), new or old. Ties break on id, so the cursor is exact.
  * Pinned comments come first, on the first page only.
  */
-async function topLevelIds(postId: string, sort: CommentSort, after: { value: string | number; id: string } | null) {
+async function topLevelIds(postId: string, sort: CommentSort, after: DecodedCursor<"date" | "score-date"> | null) {
   const where = Prisma.sql`"postId" = ${postId}::uuid AND "parentCommentId" IS NULL AND NOT "isPinned"`;
   type Row = { id: string; score: number; createdAt: Date };
   const take = COMMENT_PAGE_SIZE + 1;
+  const from = after?.value;
+  const { score, at } = from && !(from instanceof Date) ? from : { score: 0, at: from };
+  const createdAt = at?.toISOString();
   let rows: Row[];
   if (sort === "best") {
-    const [score, at] = after ? String(after.value).split("|") : [];
     const keyset = after
-      ? Prisma.sql`AND (${SCORE} < ${Number(score)}::int OR (${SCORE} = ${Number(score)}::int AND ("createdAt", id) > (${at}::timestamp, ${after.id}::uuid)))`
+      ? Prisma.sql`AND (${SCORE} < ${score}::int OR (${SCORE} = ${score}::int AND ("createdAt", id) > (${createdAt}::timestamp, ${after.id}::uuid)))`
       : Prisma.empty;
     rows = await prisma.$queryRaw<Row[]>`
       SELECT id, ${SCORE} AS score, "createdAt" FROM "Comment" WHERE ${where} ${keyset}
       ORDER BY score DESC, "createdAt", id LIMIT ${take}`;
   } else if (sort === "new") {
-    const keyset = after ? Prisma.sql`AND ("createdAt", id) < (${String(after.value)}::timestamp, ${after.id}::uuid)` : Prisma.empty;
+    const keyset = after ? Prisma.sql`AND ("createdAt", id) < (${createdAt}::timestamp, ${after.id}::uuid)` : Prisma.empty;
     rows = await prisma.$queryRaw<Row[]>`
       SELECT id, 0 AS score, "createdAt" FROM "Comment" WHERE ${where} ${keyset}
       ORDER BY "createdAt" DESC, id DESC LIMIT ${take}`;
   } else {
-    const keyset = after ? Prisma.sql`AND ("createdAt", id) > (${String(after.value)}::timestamp, ${after.id}::uuid)` : Prisma.empty;
+    const keyset = after ? Prisma.sql`AND ("createdAt", id) > (${createdAt}::timestamp, ${after.id}::uuid)` : Prisma.empty;
     rows = await prisma.$queryRaw<Row[]>`
       SELECT id, 0 AS score, "createdAt" FROM "Comment" WHERE ${where} ${keyset}
       ORDER BY "createdAt", id LIMIT ${take}`;
@@ -226,7 +230,7 @@ export async function getPostComments(
   viewerId: string | null,
   { sort = "best", cursor }: { sort?: CommentSort; cursor?: string | null } = {}
 ): Promise<ServiceResult<CommentsPage>> {
-  const after = decodeCursor(cursor, `comments:${postId}:${sort}`);
+  const after = decodeCursor(cursor, `comments:${postId}:${sort}`, sort === "best" ? "score-date" : "date");
   if (after === "invalid") return fail("INVALID", "That page link is not valid.");
   const [page, pinned] = await Promise.all([
     topLevelIds(postId, sort, after),

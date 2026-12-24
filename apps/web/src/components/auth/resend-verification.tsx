@@ -27,10 +27,10 @@ export function ResendVerification({ email }: { email: string | null }) {
     setMessage(null);
     startTransition(async () => {
       const res = await callAction(() => resendVerificationEmailAction(email));
-      if (res?.error) {
+      if (res.error !== undefined) {
         setMessage({ type: "error", text: res.error });
       } else {
-        setMessage({ type: "success", text: "New link sent. It can take a minute to arrive." });
+        setMessage({ type: "success", text: res.success });
         setWait(COOLDOWN);
       }
     });

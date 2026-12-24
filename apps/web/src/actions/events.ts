@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { auth } from "@/auth";
+import { withWebOrigin } from "@/lib/web-origin";
 import { limitAction } from "@/lib/action-limits";
 import { postPath } from "@/lib/utils";
 import { RsvpBodySchema } from "@aresocial/shared/validations/api";
@@ -18,14 +19,14 @@ export async function createEventAction(formData: FormData): Promise<EventAction
   const limited = await limitAction("event", session.user.id);
   if (limited) return toActionState(limited);
 
-  const result = await createEvent(session.user.id, {
+  const result = await withWebOrigin(() => createEvent(session.user.id, {
     communityId: formData.get("communityId"),
     communityName: formData.get("communityName"),
     title: formData.get("title"),
     description: formData.get("description") || undefined,
     startTime: formData.get("startTime"),
     endTime: formData.get("endTime"),
-  });
+  }));
   if (!result.ok) return { error: result.error };
 
   revalidatePath(`/communities/${result.data.communityName}`);

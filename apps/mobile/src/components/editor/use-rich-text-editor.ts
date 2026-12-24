@@ -42,6 +42,7 @@ export function useRichTextEditor(initial?: RichTextDoc | null) {
   const link = useRef<OnLinkDetected | null>(null);
   const dirty = useRef(new Set<string>());
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const reading = useRef<Promise<unknown>>(Promise.resolve());
 
   useEffect(() => () => clearTimer(timer), []);
 
@@ -63,7 +64,7 @@ export function useRichTextEditor(initial?: RichTextDoc | null) {
   function readSoon(key: string) {
     dirty.current.add(key);
     clearTimer(timer);
-    timer.current = setTimeout(() => void collect(), READ_DELAY_MS);
+    timer.current = setTimeout(() => void collect().catch(() => {}), READ_DELAY_MS);
   }
 
   /** A field reports its text as it loads: its HTML then is how it writes the untouched post. */
@@ -76,11 +77,25 @@ export function useRichTextEditor(initial?: RichTextDoc | null) {
   }
 
   /** Fetches the HTML of every field changed since the last read. */
-  async function collect(): Promise<Record<string, FieldHtml>> {
+  function collect(): Promise<Record<string, FieldHtml>> {
     clearTimer(timer);
+    // After a read that is still running: its words would be missing here (#428).
+    const next = reading.current.catch(() => {}).then(collectNow);
+    reading.current = next;
+    return next;
+  }
+
+  async function collectNow(): Promise<Record<string, FieldHtml>> {
     const keys = [...dirty.current];
     dirty.current.clear();
-    const fetched = await Promise.all(keys.map(async (k) => [k, await htmlOf(k)] as const));
+    let fetched;
+    try {
+      fetched = await Promise.all(keys.map(async (k) => [k, await htmlOf(k)] as const));
+    } catch (error) {
+      // Still unread, for the next try.
+      keys.forEach((k) => dirty.current.add(k));
+      throw error;
+    }
     setTyping(false);
     for (const [key, html] of fetched) if (typeof html === "string") store(key, { html });
     if (keys.length) setFields(latest.current);

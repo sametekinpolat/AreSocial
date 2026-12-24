@@ -1,7 +1,7 @@
 "use client";
 
-import { ErrorView } from "@/components/error-view";
+import { ErrorView, type ErrorPageProps } from "@/components/error-view";
 
-export default function Error(props: { error: Error & { digest?: string }; reset: () => void }) {
+export default function Error(props: ErrorPageProps) {
   return <ErrorView {...props} />;
 }

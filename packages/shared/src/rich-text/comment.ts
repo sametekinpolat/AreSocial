@@ -1,5 +1,6 @@
 import { markdownToDoc } from "./markdown";
 import { toPlainText } from "./plain-text";
+import { tidyDoc } from "./tidy";
 import type { MarkType, RichTextBlock, RichTextDoc, RichTextInline, RichTextListItem } from "./schema";
 
 /**
@@ -41,13 +42,13 @@ function blocks(list: RichTextBlock[]): RichTextBlock[] {
       case "orderedList":
         return [{ ...b, content: items(b.content) }];
       case "table":
-        // One line per row, cells separated by " · ".
-        return b.content.map((row) => {
+        // One line per row with text, cells separated by " · ".
+        return b.content.flatMap((row) => {
           const text = row.content
             .map((cell) => toPlainText({ type: "doc", content: cell.content }).replace(/\s+/g, " "))
             .filter(Boolean)
             .join(" · ");
-          return paragraph(text ? [{ type: "text", text }] : undefined);
+          return text ? [paragraph([{ type: "text", text }])] : [];
         });
     }
   });
@@ -64,8 +65,9 @@ export function toCommentDoc(doc: RichTextDoc): RichTextDoc {
 
 /**
  * What a comment shows: its document, or for comments written before the
- * editor (#156), its Markdown `body` as a document.
+ * editor (#156), its Markdown `body` as a document. Without blank space
+ * nobody needs, which older ones may still hold (#443).
  */
 export function commentDoc(comment: { content?: RichTextDoc | null; body: string | null }): RichTextDoc {
-  return comment.content ?? markdownToDoc(comment.body ?? "");
+  return tidyDoc(comment.content ?? markdownToDoc(comment.body ?? ""));
 }

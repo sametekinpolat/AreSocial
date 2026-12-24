@@ -151,7 +151,7 @@ services:
     networks: [data]
     depends_on:
       postgres: { condition: service_healthy }
-      seaweedfs: { condition: service_started }
+      seaweedfs: { condition: service_healthy }
 
   postgres:
     <<: *common
@@ -185,12 +185,14 @@ services:
 
   # S3-compatible storage, the same as in development. The app's key may do
   # everything; anonymous visitors may only read the public media bucket.
-  # By default it listens on one network's address only. -s3.ip.bind opens the
-  # S3 port on both, so the tunnel (edge) reaches it as well as the app (data);
-  # the internal ports (master, volume, filer) stay off the edge network.
+  # -s3.ip.bind opens the S3 port on both networks: the app (data) and the
+  # tunnel (edge) use it. Everything else stays inside the container; -ip must
+  # match -ip.bind, because its parts find each other by that address (#450).
+  # The version is pinned because these options differ between versions. How to
+  # update it: docs/deployment.md, "Update the storage version".
   seaweedfs:
     <<: *common
-    image: ${SEAWEEDFS_IMAGE:-chrislusf/seaweedfs:latest}
+    image: chrislusf/seaweedfs:4.58@sha256:f26673b1a6c7545d8b68f70513ebe07b71d2c5d1173357039e5b679bcb5ea168
     environment:
       S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:?set in .env}
       S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:?set in .env}
@@ -205,10 +207,18 @@ services:
           {"name": "anonymous", "actions": ["Read:$$S3_MEDIA_BUCKET"]}
         ]}
         JSON
-        exec weed server -dir=/data -s3 -s3.port=8333 -s3.ip.bind=0.0.0.0 -s3.config=/tmp/s3.json -volume.max=0 -master.volumeSizeLimitMB=1024
+        exec weed server -dir=/data -ip=127.0.0.1 -ip.bind=127.0.0.1 -s3 -s3.port=8333 -s3.ip.bind=0.0.0.0 -s3.port.iceberg=0 -s3.port.lance=0 -s3.config=/tmp/s3.json -volume.max=0 -master.volumeSizeLimitMB=1024
     volumes: [seaweedfs:/data]
     mem_limit: 768m
     networks: [edge, data]
+    # S3 answers some seconds before files can be read, so this also asks the
+    # master, which is ready last. A start takes about half a minute.
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS -m 3 -o /dev/null http://127.0.0.1:8333/healthz && curl -fsS -m 3 -o /dev/null http://127.0.0.1:9333/cluster/healthz"]
+      interval: 5s
+      timeout: 8s
+      retries: 12
+      start_period: 60s
 
   clamav:
     <<: *common

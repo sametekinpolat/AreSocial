@@ -4,6 +4,7 @@ import { auth } from "@/auth";
 import { checkRateLimit, verificationStatusRateLimit } from "@/lib/rate-limit";
 import { getRequestIp } from "@/lib/request-ip";
 import { SIGNUP_PROOF_COOKIE, signupProofStatus } from "@/lib/services/signup-proof";
+import { withUnavailable } from "@/lib/unavailable";
 
 /**
  * The web's "check your email" page asks whether it can move on (#306).
@@ -15,7 +16,7 @@ import { SIGNUP_PROOF_COOKIE, signupProofStatus } from "@/lib/services/signup-pr
  * anywhere else. A missing, wrong or expired cookie answers `pending`, so it
  * reveals nothing about addresses.
  */
-export async function GET() {
+export const GET = withUnavailable(async () => {
   const { success } = await checkRateLimit(verificationStatusRateLimit, await getRequestIp());
   if (!success) return Response.json({ error: "Too many checks. Please wait a moment." }, { status: 429, headers: NO_STORE });
 
@@ -24,6 +25,6 @@ export async function GET() {
     ? { status: "signed-in" }
     : await signupProofStatus((await cookies()).get(SIGNUP_PROOF_COOKIE)?.value);
   return Response.json(status, { headers: NO_STORE });
-}
+});
 
 const NO_STORE = { "Cache-Control": "no-store" };

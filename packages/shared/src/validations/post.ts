@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { RichTextError, sanitizeRichText, type RichTextDoc } from "../rich-text/schema";
+import { RichTextError, countNodes, sanitizeRichText, type RichTextDoc } from "../rich-text/schema";
 import { autolinkDoc } from "../rich-text/autolink";
 import { fromPlainText, toPlainText } from "../rich-text/plain-text";
 import { markdownToDoc } from "../rich-text/markdown";
@@ -13,6 +13,8 @@ export const POST_LIMITS = {
   titleMax: 120,
   /** Counted on the body's plain text, so formatting never uses up the limit. */
   bodyMax: 2000,
+  /** The document's size as JSON, link addresses included. The API's request limit for posts is the same. */
+  contentMaxBytes: 128 * 1024,
 } as const;
 
 /**
@@ -24,7 +26,17 @@ export const BODY_LOST_MESSAGE = "The text of your post didn't come through. Ple
 export const COMMENT_LIMITS = {
   /** Counted on the comment's plain text, like posts (#156). */
   bodyMax: 300,
+  /** Paragraphs, items, pieces of text… Real comments of 300 characters stay far below it. */
+  maxNodes: 400,
+  /** The document's size as JSON, like the API's general request limit. */
+  contentMaxBytes: 16 * 1024,
 } as const;
+
+/** The text is within its limit, but its formatting or link addresses are too much. */
+const tooMuchFormatting = (what: "post" | "comment") => `Your ${what} is too long. Shorten it or remove some links or formatting.`;
+
+/** Size in UTF-8. Neither `TextEncoder` nor `Buffer` exists everywhere this runs. */
+const jsonBytes = (doc: RichTextDoc) => encodeURIComponent(JSON.stringify(doc)).replace(/%../g, "x").length;
 
 /** FormData sends JSON as a string; other clients may send the object itself. */
 function parseJsonField(value: unknown, ctx: z.RefinementCtx, label: string): unknown {
@@ -76,14 +88,16 @@ function toBody(
   } else if (typeof input.body === "string") {
     content = fromPlainText(input.body.trim());
   }
+  const tooBig = !!content && jsonBytes(content) > POST_LIMITS.contentMaxBytes;
   // Bare URLs become links even when no space followed them in the editor.
   if (content) content = autolinkDoc(content);
 
   const body = toPlainText(content);
-  if (body.length > POST_LIMITS.bodyMax) {
+  if (body.length > POST_LIMITS.bodyMax || tooBig) {
     // Report it on the field the client actually sent.
     const field = rawContent !== null && rawContent !== undefined ? "content" : "body";
-    ctx.addIssue({ code: "custom", path: [field], message: "Post content is too long." });
+    const message = body.length > POST_LIMITS.bodyMax ? "Post content is too long." : tooMuchFormatting("post");
+    ctx.addIssue({ code: "custom", path: [field], message });
   }
   if ((input.bodyLength ?? 0) > 0 && body.length === 0) {
     ctx.addIssue({ code: "custom", path: ["content"], message: BODY_LOST_MESSAGE });
@@ -152,7 +166,7 @@ export const CommentBodySchema = z
       return z.NEVER;
     }
     const field = rawContent !== null && rawContent !== undefined ? "content" : "body";
-    if (content) content = autolinkDoc(toCommentDoc(content));
+    if (content) content = toCommentDoc(content);
     const body = toPlainText(content);
     if (!content || !body) {
       ctx.addIssue({ code: "custom", path: [field], message: "Comment cannot be empty." });
@@ -162,5 +176,9 @@ export const CommentBodySchema = z
       ctx.addIssue({ code: "custom", path: [field], message: `Comments can be at most ${COMMENT_LIMITS.bodyMax} characters.` });
       return z.NEVER;
     }
-    return { content, body };
+    if (countNodes(content) > COMMENT_LIMITS.maxNodes || jsonBytes(content) > COMMENT_LIMITS.contentMaxBytes) {
+      ctx.addIssue({ code: "custom", path: [field], message: tooMuchFormatting("comment") });
+      return z.NEVER;
+    }
+    return { content: autolinkDoc(content), body };
   });

@@ -23,6 +23,7 @@ import { GeistMono_400Regular } from "@expo-google-fonts/geist-mono";
 import { ToastProvider } from "@/components/ui";
 import { createQueryClient } from "@/lib/query-client";
 import { screenAccess } from "@/lib/routing";
+import { CommentDraftsProvider } from "@/providers/comment-drafts";
 import { RealtimeProvider } from "@/providers/realtime";
 import { SessionProvider, useSession } from "@/providers/session";
 import { ThemeProvider, useTheme } from "@/theme/theme-provider";
@@ -65,7 +66,9 @@ export default function RootLayout() {
                 {/* One live connection for unread counts and messages (#341). */}
                 <RealtimeProvider>
                   <ToastProvider>
-                    <RootNavigator />
+                    <CommentDraftsProvider>
+                      <RootNavigator />
+                    </CommentDraftsProvider>
                   </ToastProvider>
                 </RealtimeProvider>
               </SessionProvider>

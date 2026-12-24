@@ -11,6 +11,7 @@ import { prisma } from "@/lib/prisma";
 import { POST as contactRoute } from "@/app/api/v1/me/email/route";
 import { POST as universityRoute } from "@/app/api/v1/me/university-email/route";
 import { GET as meRoute } from "@/app/api/v1/me/route";
+import { emailRateLimit } from "@/lib/rate-limit";
 import { confirmNotMe } from "@/lib/services/not-me";
 import { checkPasswordResetToken, requestPasswordReset } from "@/lib/services/password-reset";
 import {
@@ -106,6 +107,31 @@ describe.each(changes)("asking for a new $kind address", ({ kind, ask, email }) 
     expectOk(await confirmNotMe(notMe, ip()));
     expectFail(await confirmEmailChange(user.id, lastChangeToken()), "NOT_FOUND");
     expect(await prisma.user.findUniqueOrThrow({ where: { id: user.id } })).toMatchObject({ email: "old@example.com", universityEmail: UNIVERSITY });
+  });
+
+  it("says when the link can't be sent, and keeps only an earlier request (#404)", async () => {
+    const user = await member("old@example.com");
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const failOnce = () => vi.mocked(sendEmailChangeEmail).mockRejectedValueOnce(new Error("Email not sent (ECONNECTION)"));
+    const askAgain = async (address: string) => {
+      await emailRateLimit.delete(`${kind === "contact" ? "email" : "membership"}-change:${user.id}`);
+      return ask(user.id, { email: address, password: PASSWORD });
+    };
+    try {
+      failOnce();
+      expect(await askAgain(email)).toMatchObject({ code: "INTERNAL", error: "We couldn't send the email. Please try again in a few minutes." });
+      expect(await prisma.verificationToken.count()).toBe(0);
+      expect(sendEmailChangeRequestedEmail).not.toHaveBeenCalled();
+
+      expectOk(await askAgain(email));
+      const earlier = lastChangeToken();
+      failOnce();
+      expectFail(await askAgain(`other.${email}`), "INTERNAL");
+      expect(await prisma.verificationToken.count()).toBe(1);
+      expect(expectOk(await confirmEmailChange(user.id, earlier)).email).toBe(email);
+    } finally {
+      log.mockRestore();
+    }
   });
 
   it("goes on when a notice can't be sent", async () => {

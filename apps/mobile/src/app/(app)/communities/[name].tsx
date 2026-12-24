@@ -119,6 +119,7 @@ export default function CommunityScreen() {
               )}
             </View>
           }
+          keyboardAware
           footer={tab === "about" ? <About data={community.data} /> : undefined}
           empty={
             flair

@@ -1,4 +1,6 @@
 import type { Prisma } from "@/generated/prisma/client";
+import { prisma } from "@/lib/prisma";
+import { deleteExpiredTokens, hashEmailToken, newEmailToken } from "@/lib/tokens";
 
 /**
  * The emailed links that can change an existing account (#395). They live in
@@ -59,6 +61,40 @@ export function parseStaffVerifyIdentifier(identifier: string) {
   const user = split(identifier, STAFF_VERIFY_PREFIX);
   const badge = user && split(user.rest, "");
   return badge ? { userId: user.first, badgeId: badge.first, email: badge.rest } : null;
+}
+
+// ─── Sending ─────────────────────────────────────────────────────────────────
+
+/** Shown when a link the person is waiting for couldn't be sent. Matches the 5-minute limit on asking again. */
+export const LINK_NOT_SENT = "We couldn't send the email. Please try again in a few minutes.";
+
+/**
+ * Stores a new link and emails it with `send`. Once it is sent, it replaces
+ * the account's earlier ones (`pending`): only the latest request counts. If
+ * sending fails, the new link is removed, the earlier one stays, and this
+ * throws (#404).
+ */
+export async function sendPendingLink(link: {
+  identifier: string;
+  pending: { identifier: { startsWith: string } };
+  ttlMs: number;
+  send: (token: string) => Promise<void>;
+}): Promise<void> {
+  // Stored hashed, like every emailed token (#213).
+  const token = newEmailToken();
+  const hash = hashEmailToken(token);
+  await deleteExpiredTokens();
+  // Stored before sending, so securing the account in the meantime (#395) ends this link too.
+  await prisma.verificationToken.create({
+    data: { identifier: link.identifier, token: hash, expires: new Date(Date.now() + link.ttlMs) },
+  });
+  try {
+    await link.send(token);
+  } catch (error) {
+    await prisma.verificationToken.deleteMany({ where: { token: hash } });
+    throw error;
+  }
+  await prisma.verificationToken.deleteMany({ where: { ...link.pending, token: { not: hash } } });
 }
 
 // ─── Password reset (#36) ────────────────────────────────────────────────────

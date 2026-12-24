@@ -1,11 +1,12 @@
 import { prisma } from "@/lib/prisma";
 import { signalUnread } from "@/lib/realtime/bus";
-import { NotificationType, PostStatus, Prisma } from "@/generated/prisma/client";
+import { NotificationType, Prisma } from "@/generated/prisma/client";
 import { CreateEventSchema } from "@aresocial/shared/validations/events";
 import { MAX_PINNED_POSTS, NO_USER, activePinWhere, participantCounts, visiblePostWhere } from "@/lib/queries/post-card";
 import { fromPlainText, toPlainText } from "@aresocial/shared/rich-text/plain-text";
 import { enqueueEventNotifications } from "@/lib/media/queue";
 import { banProblem, closedFail, isClosed, writeProblem } from "@/lib/services/community-access";
+import { insertPost } from "@/lib/services/insert-post";
 import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
 import { liveCommunityWhere } from "@/lib/queries/community-visibility";
 
@@ -46,7 +47,7 @@ function announcementBody(description: string | undefined) {
 
 /**
  * Creates the event and its announcement post (with the author's
- * self-vote). The post is pinned while the event is upcoming, unless the
+ * self-vote and activity record, see insertPost). The post is pinned while the event is upcoming, unless the
  * community already has MAX_PINNED_POSTS pins (#202). Members are notified
  * in the background, in batches (#204), so a big community doesn't hold
  * the request or the transaction.
@@ -83,20 +84,12 @@ export async function createEvent(
   return guard("createEvent", "Something went wrong while creating the event.", async () => {
     const pins = await prisma.post.count({ where: { communityId, ...visiblePostWhere, ...activePinWhere() } });
     const event = await prisma.$transaction(async (tx) => {
-      const post = await tx.post.create({
-        data: {
-          title: `[Event] ${title}`,
-          ...announcementBody(description),
-          status: PostStatus.PUBLISHED,
-          communityId,
-          userId,
-          isPinned: pins < MAX_PINNED_POSTS,
-          upvotes: 1,
-        },
-        select: { id: true },
+      const post = await insertPost(tx, userId, {
+        title: `[Event] ${title}`,
+        ...announcementBody(description),
+        communityId,
+        isPinned: pins < MAX_PINNED_POSTS,
       });
-
-      await tx.postVote.create({ data: { userId, postId: post.id, voteValue: 1 } });
 
       const created = await tx.event.create({
         data: {

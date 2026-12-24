@@ -303,16 +303,13 @@ export async function getProfileCommentsPage(
   if (await hasBlocked(viewerId, user.id)) return ok("Comments loaded.", { items: [], nextCursor: null });
 
   const scope = `user-comments:${user.id}`;
-  const cursor = decodeCursor(rawCursor, scope);
-  const invalidCursor = fail("INVALID", "That page link is not valid. Reload the profile and try again.");
-  if (cursor === "invalid") return invalidCursor;
-  const at = cursor && typeof cursor.value === "string" ? new Date(cursor.value) : null;
-  if (cursor && (!at || Number.isNaN(at.getTime()))) return invalidCursor;
+  const cursor = decodeCursor(rawCursor, scope, "date");
+  if (cursor === "invalid") return fail("INVALID", "That page link is not valid. Reload the profile and try again.");
   const rows = await prisma.comment.findMany({
     where: {
       AND: [
         visibleCommentsOf(user.id),
-        at && cursor ? { OR: [{ createdAt: { lt: at } }, { createdAt: at, id: { lt: cursor.id } }] } : {},
+        cursor ? { OR: [{ createdAt: { lt: cursor.value } }, { createdAt: cursor.value, id: { lt: cursor.id } }] } : {},
       ],
     },
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],

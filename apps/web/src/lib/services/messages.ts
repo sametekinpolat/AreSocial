@@ -383,18 +383,17 @@ export async function countUnreadConversations(userId: string): Promise<number> 
 
 /** The inbox: the user's conversations, newest first, minus those with someone they blocked. */
 export async function listConversations(userId: string, rawCursor?: string | null): Promise<ServiceResult<InboxResponse>> {
-  const cursor = decodeCursor(rawCursor, INBOX);
+  const cursor = decodeCursor(rawCursor, INBOX, "date");
   if (cursor === "invalid") return fail("INVALID", "That page link is not valid.");
   const blocked = await prisma.userBlock.findMany({ where: { blockerId: userId }, select: { blockedId: true } });
-  const after = cursor ? new Date(String(cursor.value)) : null;
 
   const rows = await prisma.conversationParticipant.findMany({
     where: {
       userId,
       conversation: {
         participants: { none: { userId: { in: blocked.map((b) => b.blockedId) } } },
-        ...(after && cursor
-          ? { OR: [{ lastMessageAt: { lt: after } }, { lastMessageAt: after, id: { lt: cursor.id } }] }
+        ...(cursor
+          ? { OR: [{ lastMessageAt: { lt: cursor.value } }, { lastMessageAt: cursor.value, id: { lt: cursor.id } }] }
           : {}),
       },
     },
@@ -440,19 +439,18 @@ export async function getConversation(
   conversationId: string,
   rawCursor?: string | null
 ): Promise<ServiceResult<ConversationResponse>> {
-  const cursor = decodeCursor(rawCursor, MESSAGES);
+  const cursor = decodeCursor(rawCursor, MESSAGES, "date");
   if (cursor === "invalid") return fail("INVALID", "That page link is not valid.");
   const otherId = await otherParticipant(userId, conversationId);
   if (!otherId) return NOT_FOUND();
-  const before = cursor ? new Date(String(cursor.value)) : null;
 
   const [other, rows, canSend] = await Promise.all([
     prisma.user.findUniqueOrThrow({ where: { id: otherId }, select: personSelect }),
     prisma.message.findMany({
       where: {
         conversationId,
-        ...(before && cursor
-          ? { OR: [{ createdAt: { lt: before } }, { createdAt: before, id: { lt: cursor.id } }] }
+        ...(cursor
+          ? { OR: [{ createdAt: { lt: cursor.value } }, { createdAt: cursor.value, id: { lt: cursor.id } }] }
           : {}),
       },
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],

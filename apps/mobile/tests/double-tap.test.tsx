@@ -13,6 +13,7 @@ import { commentKeys } from "@/hooks/use-comments";
 import { postKeys } from "@/hooks/use-posts";
 import { api } from "@/lib/api";
 import { useSession } from "@/providers/session";
+import { CommentDraftsProvider } from "@/providers/comment-drafts";
 import { makeComment, makePost } from "./fixtures";
 import { TestProviders, testQueryClient } from "./providers";
 
@@ -20,6 +21,8 @@ jest.mock("expo-router", () => ({
   router: { push: jest.fn() },
   useLocalSearchParams: () => ({ id: "p1" }),
   Stack: { Screen: () => null },
+  useIsFocused: () => true,
+  usePreventRemove: jest.fn(),
 }));
 jest.mock("@/lib/config", () => ({ API_URL: "http://192.168.1.20:3000", isApiConfigured: true }));
 jest.mock("@/lib/api", () => ({
@@ -165,7 +168,9 @@ describe("double-tap to upvote a comment (#109)", () => {
     jest.mocked(api.posts.comments).mockResolvedValue({ items: comments, nextCursor: null });
     await render(
       <TestProviders client={client}>
-        <PostScreen />
+        <CommentDraftsProvider>
+          <PostScreen />
+        </CommentDraftsProvider>
       </TestProviders>
     );
     await screen.findByText("Nice one");

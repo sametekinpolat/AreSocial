@@ -63,6 +63,8 @@ import type {
   SearchResponse,
   SearchSuggestionsResponse,
   ModerationPanelResponse,
+  ModerationReportsResponse,
+  ModerationReportStatus,
   HiddenPhotosResponse,
   PasswordChangedResponse,
   ConversationResponse,
@@ -841,6 +843,9 @@ export function createApiClient(options: ApiClientOptions) {
         /** Reports, posts, comments, bans and mutes, the mod log and your permissions. */
         panel: (name: string) =>
           request<ModerationPanelResponse>(`/communities/${encodeURIComponent(name)}/moderation`, { auth: "required" }),
+        /** Reports of one status, a page at a time (#410), with the queue's counts. */
+        reports: (name: string, query: { status: ModerationReportStatus; cursor?: string }) =>
+          request<ModerationReportsResponse>(`${modPath(name)}/reports`, { query, auth: "required" }),
         /** Dismisses a pending report. */
         dismissReport: (name: string, id: string) =>
           post<MessageResponse>(`${modPath(name)}/reports/${encodeURIComponent(id)}`, { decision: "dismiss" }, "required"),

@@ -158,11 +158,14 @@ test.describe("posting and commenting", () => {
 
     await upvote.click();
     await expect(upvote).toHaveAttribute("aria-pressed", "true");
+    // The button shows the vote at once and stays disabled until it is saved.
+    await expect(upvote).toBeEnabled();
     await page.reload();
     await expect(card.getByRole("button", { name: "Upvote" })).toHaveAttribute("aria-pressed", "true");
 
     await card.getByRole("button", { name: "Upvote" }).click();
     await expect(card.getByRole("button", { name: "Upvote" })).toHaveAttribute("aria-pressed", "false");
+    await expect(upvote).toBeEnabled();
   });
 
   test("double-clicking a photo upvotes once, and a second double-click leaves the vote (#109)", async ({ page }) => {

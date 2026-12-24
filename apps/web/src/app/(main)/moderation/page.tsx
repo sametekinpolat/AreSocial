@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { Archive, Award, ChevronRight, Flag, Shield, Upload, UserRound } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
@@ -23,15 +24,16 @@ export default async function GlobalModerationPage() {
   const { userId, ready } = await globalModeratorPage("/moderation");
   if (!ready) return <TwoFactorPrompt />;
 
-  const [communities, deletedCommunities, platformReports] = await Promise.all([
-    getPlatformModerationOverview(),
+  const [communities, deletedCommunities, reports] = await Promise.all([
+    getPlatformModerationOverview(userId),
     getDeletedCommunities(userId),
     getPlatformReports(userId),
   ]);
   const withReports = communities.filter((c) => c.pendingReports > 0).length;
   const deleted = deletedCommunities.ok ? deletedCommunities.data : [];
-  const reports = platformReports.ok ? platformReports.data : [];
-  const pendingSiteWide = reports.filter((r) => r.platformStatus === "PENDING").length;
+  // The role ended since the check above.
+  if (!reports.ok) redirect("/");
+  const pendingSiteWide = reports.data.counts.PENDING;
 
   return (
     <div className="mx-auto w-full max-w-3xl px-4 py-5 sm:py-8">
@@ -81,7 +83,7 @@ export default async function GlobalModerationPage() {
             Communities decide separately; their decision doesn&apos;t close a report here.
           </p>
         </div>
-        <PlatformReports reports={reports} />
+        <PlatformReports reports={reports.data} />
       </section>
 
       <h2 className="mb-3 font-display text-lg font-semibold">Communities</h2>

@@ -1,7 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { search, searchSuggestions, type SearchResults } from "@/lib/services/search";
-import { parseSearchParams, SEARCH_LIMITS } from "@aresocial/shared/validations/search";
+import { parseSearchParams, SEARCH_LIMITS, SEARCH_TYPES } from "@aresocial/shared/validations/search";
 import { expectOk, join, makeCommunity, makeUser } from "./factories";
 
 /** A fresh IP per call, so the per-IP rate limit never interferes here. */
@@ -545,5 +545,158 @@ describe("search operators (#126)", () => {
     const suggestions = expectOk(await searchSuggestions(parseSearchParams({ q: "quick by:quick_ada" }), { viewerId: null, ip: ip() }));
     expect(suggestions.posts.map((p) => p.title.map((s) => s.text).join(""))).toEqual(["Quick post by Ada"]);
     expect(suggestions.communities).toEqual([]);
+  });
+});
+
+describe("broad searches (#389)", () => {
+  const { pageSize, maxPages, rankMax } = SEARCH_LIMITS;
+  const max = pageSize * maxPages;
+
+  /** Many posts at once, newest first; `body` and `from` (minutes ago) as given. */
+  async function posts(communityId: string, userId: string, count: number, extra: { title?: string; from?: number; isNsfw?: boolean; isDeleted?: boolean } = {}) {
+    const { title = "Kampus news", from = 0, ...fields } = extra;
+    const now = Date.now();
+    await prisma.post.createMany({
+      data: Array.from({ length: count }, (_, i) => ({
+        title,
+        communityId,
+        userId,
+        status: "PUBLISHED" as const,
+        upvotes: (i * 37) % 101,
+        createdAt: new Date(now - (from + i + 1) * 60_000),
+        ...fields,
+      })),
+    });
+  }
+
+  async function comments(postId: string, userId: string, count: number, body = "kampus talk") {
+    const now = Date.now();
+    await prisma.comment.createMany({
+      data: Array.from({ length: count }, (_, i) => ({ postId, userId, body, createdAt: new Date(now - (i + 1) * 60_000) })),
+    });
+  }
+
+  it("counts posts exactly up to the last result that can be opened, and says when there are more", async () => {
+    const author = await makeUser();
+    const c = await community("bigone");
+    await posts(c.id, author.id, max - 1);
+    expect(await run({ q: "ka" })).toMatchObject({ total: max - 1, pageCount: maxPages, more: { posts: false } });
+
+    await posts(c.id, author.id, 1, { from: max });
+    expect(await run({ q: "ka" })).toMatchObject({ total: max, counts: { posts: max }, pageCount: maxPages, more: { posts: false } });
+
+    await posts(c.id, author.id, 1, { from: max + 1 });
+    const over = await run({ q: "ka", page: String(maxPages) });
+    expect(over).toMatchObject({ total: max, counts: { posts: max }, pageCount: maxPages, page: maxPages });
+    expect(over.more).toEqual({ posts: true, comments: false, communities: false, users: false });
+    expect(over.items).toHaveLength(pageSize);
+  });
+
+  it("does the same for comments, communities and people", async () => {
+    const author = await makeUser({ username: "someone" });
+    const c = await community("bigone");
+    const p = await post(c, "Thread", { author });
+    const names = Array.from({ length: max }, (_, i) => `kampus_${i}`);
+    await comments(p.id, author.id, max);
+    await prisma.community.createMany({ data: names.map((name) => ({ name, ownerId: author.id })) });
+    await prisma.user.createMany({ data: names.map((username) => ({ username, email: `${username}@example.test` })) });
+
+    const full = { posts: 0, comments: max, communities: max, users: max };
+    expect(await run({ q: "kampus" })).toMatchObject({ counts: full, more: { comments: false, communities: false, users: false } });
+
+    await comments(p.id, author.id, 1);
+    await prisma.community.create({ data: { name: "kampus_more", ownerId: author.id } });
+    await prisma.user.create({ data: { username: "kampus_more", email: "kampus_more@example.test" } });
+    for (const type of ["comments", "communities", "users"] as const) {
+      expect(await run({ q: "kampus", type })).toMatchObject({
+        type,
+        total: max,
+        pageCount: maxPages,
+        counts: full,
+        more: { posts: false, comments: true, communities: true, users: true },
+      });
+    }
+  });
+
+  it("applies block, NSFW and deleted rules before counting and before ranking", async () => {
+    const viewer = await makeUser();
+    const blocked = await makeUser();
+    const author = await makeUser();
+    await prisma.userBlock.create({ data: { blockerId: viewer.id, blockedId: blocked.id } });
+    const c = await community("bigone");
+    // More hidden matches than are ranked, all newer than the ones the viewer may see.
+    await posts(c.id, blocked.id, rankMax);
+    await posts(c.id, author.id, 5, { isNsfw: true });
+    await posts(c.id, author.id, 5, { isDeleted: true });
+    await posts(c.id, author.id, 3, { title: "Kampus visible", from: rankMax + 10 });
+    const p = await post(c, "Thread", { author });
+    await comments(p.id, blocked.id, rankMax);
+    await comments(p.id, author.id, 2, "kampus visible");
+
+    const seen = await run({ q: "ka" }, viewer);
+    expect(seen).toMatchObject({ counts: { posts: 3, comments: 2 }, more: { posts: false, comments: false } });
+    expect(await postTitles("ka", {}, viewer)).toEqual(["Kampus visible", "Kampus visible", "Kampus visible"]);
+    expect((await run({ q: "ka", type: "comments" }, viewer)).items).toHaveLength(2);
+  });
+
+  it("ranks every match up to the limit, and only the newest above it", async () => {
+    const author = await makeUser();
+    const c = await community("bigone");
+    await posts(c.id, author.id, rankMax - 1);
+    const best = await post(c, "Kampus kampus kampus", { author, createdAt: new Date(Date.now() - (rankMax + 5) * 60_000) });
+
+    // All ranked by the database at once, as before the limit.
+    const all = await prisma.$queryRaw<{ id: string }[]>`
+      SELECT id FROM "Post" p
+      ORDER BY ts_rank_cd(p."searchVector", to_tsquery('public.aresocial_search', 'ka:*')) DESC,
+        (p.upvotes - p.downvotes) DESC, p."createdAt" DESC, p.id
+      LIMIT ${max}`;
+    const pages = await Promise.all(Array.from({ length: maxPages }, (_, i) => run({ q: "ka", page: String(i + 1) })));
+    expect(pages.flatMap((p) => p.items.map((item) => item.id))).toEqual(all.map((r) => r.id));
+    expect(all[0].id).toBe(best.id);
+
+    await posts(c.id, author.id, 1);
+    expect((await run({ q: "ka" })).items.map((i) => i.id)).not.toContain(best.id);
+    // A second word brings it back, and so does everything that isn't ranked by text.
+    expect((await run({ q: '"kampus kampus"' })).items.map((i) => i.id)).toEqual([best.id]);
+    await prisma.post.update({ where: { id: best.id }, data: { upvotes: 1000 } });
+    expect((await run({ q: "ka", sort: "top" })).items[0].id).toBe(best.id);
+    expect((await run({ q: "in:bigone" })).items[0].id).toBe(best.id);
+  });
+
+  it("finds two letters only at the start of a word in people's names", async () => {
+    const named = await makeUser({ username: "student42" });
+    await prisma.user.update({ where: { id: named.id }, data: { name: "Ada Kaya" } });
+    const dotted = await makeUser({ username: "student43" });
+    await prisma.user.update({ where: { id: dotted.id }, data: { name: "A.Kâmil" } });
+    // Close enough for the similarity test alone, but no word starts with "ka".
+    const near = await makeUser({ username: "student44" });
+    await prisma.user.update({ where: { id: near.id }, data: { name: "Erka K" } });
+    for (const username of ["kaan", "ada_ka", "erkan"]) await makeUser({ username });
+    await community("erkanfans");
+
+    expect((await usernames("ka")).sort()).toEqual(["ada_ka", "kaan", "student42", "student43"]);
+    expect((await run({ q: "ka", type: "users" })).counts.users).toBe(4);
+    expect(await usernames("kan")).toContain("erkan");
+    // Communities are few, so they still match anywhere.
+    expect(await communityNames("ka")).toEqual(["erkanfans"]);
+
+    const quick = expectOk(await searchSuggestions({ q: "ka", nsfw: false }, { viewerId: null, ip: ip() }));
+    expect(quick.users.map((u) => u.username)).not.toContain("erkan");
+  });
+
+  it("matches one-letter words at the start of a word too", async () => {
+    for (const username of ["ali_baran", "ali_can"]) await makeUser({ username });
+    expect(await usernames("a b")).toEqual(["ali_baran"]);
+  });
+
+  it("fails once when both the results and the counts fail", async () => {
+    // An error nobody handles would fail the whole test run.
+    const broken = vi.spyOn(prisma, "$queryRaw").mockImplementation((() => Promise.reject(new Error("database is slow"))) as never);
+    try {
+      for (const type of SEARCH_TYPES) await expect(run({ q: "ka", type })).rejects.toThrow("database is slow");
+    } finally {
+      broken.mockRestore();
+    }
   });
 });

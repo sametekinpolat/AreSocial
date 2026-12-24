@@ -28,12 +28,11 @@ export function ModPreview() {
           canGovernCommunity: true,
           hasAnyAccess: true,
         }}
-        reports={[
+        reports={{ nextCursor: null, counts: { PENDING: 2, RESOLVED: 0, DISMISSED: 0, aboutYou: 1 }, items: [
           { id: "rp1", status: "PENDING", category: null, categoryDetail: null, platformStatus: null, customReason: "Keeps posting the same shoe link in every thread.", aboutModerator: false, aboutYou: false, createdAt: ago(2), reporter: u("selin"), reportedUser: u("shoe.deals"), post: { id: "p9", title: "50% off running shoes — this week only!!!", isDeleted: true }, comment: null, rule: { title: "No spam or ads" } },
           { id: "rp2", status: "PENDING", category: "HARASSMENT", categoryDetail: "SOMEONE_ELSE", platformStatus: "PENDING", customReason: "Third time this week they've gone after slower runners.", aboutModerator: false, aboutYou: false, createdAt: ago(5), reporter: u("mert"), reportedUser: u("pace.police"), post: null, comment: { id: "cm1", body: "If you can't do sub-5 you shouldn't even call yourself a runner.", isDeleted: false, post: { id: "p2", title: "Best budget GPS watch in 2026?" } }, rule: null },
-          { id: "rp3", status: "RESOLVED", category: "SPAM", categoryDetail: null, platformStatus: "RESOLVED", customReason: null, aboutModerator: false, aboutYou: false, createdAt: ago(40), reporter: u("deniz.k"), reportedUser: u("old.troll"), post: null, comment: null, rule: null },
           { id: "rp4", status: "PENDING", category: null, categoryDetail: null, platformStatus: "PENDING", aboutModerator: true, aboutYou: true, customReason: "Pinned their own event over everyone else's.", createdAt: ago(8), reporter: null, reportedUser: u("you"), post: { id: "p3", title: "Saturday long run: meet at the pier", isDeleted: false }, comment: null, rule: { title: "Be fair with pins" } },
-        ]}
+        ] }}
         posts={[
           { id: "p1", title: "Sunday long run — who's in? 18k along the coast", status: "PUBLISHED", isPinned: true, isDeleted: false, createdAt: ago(3), user: u("deniz.k"), mediaCount: 0, linkUrl: null, linkPreviewHiddenByMod: false, previewHasImage: false, flair: null },
           { id: "p2", title: "Best budget GPS watch in 2026?", status: "PUBLISHED", isPinned: false, isDeleted: false, createdAt: ago(9), user: u("aylin"), mediaCount: 0, linkUrl: "https://example.com/gps-watches", linkPreviewHiddenByMod: false, previewHasImage: true, flair: null },

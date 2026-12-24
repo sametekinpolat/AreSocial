@@ -144,6 +144,90 @@ test.describe("reports about the owner (#142)", () => {
   });
 });
 
+test.describe("a queue with several pages (#410)", () => {
+  test.use(as("owner"));
+  const NOTE = "Queue report";
+  const clear = () => query(`DELETE FROM "Report" WHERE "customReason" LIKE $1`, [`${NOTE} %`]);
+  test.beforeEach(async () => {
+    await clear();
+    const [ownerId, memberId, communityId] = await Promise.all([
+      idOf("User", "username", USERS.owner.username),
+      idOf("User", "username", USERS.member.username),
+      idOf("Community", "name", COMMUNITY.name),
+    ]);
+    // Urgent and older than every other report, so they come first.
+    await query(
+      `INSERT INTO "Report" (id, "reporterId", "communityId", "reportedUserId", category, "customReason", status, "createdAt")
+       SELECT gen_random_uuid(), $1, $2, $3, 'VIOLENCE', $4 || ' ' || i || '.', 'PENDING', timestamp '2020-01-01' + i * interval '1 minute'
+       FROM generate_series(1, 61) i`,
+      [ownerId, communityId, memberId, NOTE]
+    );
+  });
+  test.afterEach(clear);
+
+  test("loads the next page, and a report decided there leaves the list", async ({ page }) => {
+    await page.goto(panelUrl);
+    const panel = page.getByRole("tabpanel");
+    const row = (i: number) => panel.getByRole("listitem").filter({ hasText: `${NOTE} ${i}.` });
+    const pending = panel.getByRole("tab", { name: "Pending" });
+    const total = async () => Number(/\d+/.exec(await pending.innerText())?.[0]);
+    await expect(row(30)).toBeVisible();
+    await expect(row(31)).toHaveCount(0);
+    const before = await total();
+    expect(before).toBeGreaterThanOrEqual(61);
+
+    await panel.getByRole("button", { name: "Load more" }).click();
+    await expect(row(60)).toBeVisible();
+    await expect(row(61)).toHaveCount(0);
+
+    await row(45).getByRole("button", { name: "Dismiss" }).click();
+    await expect(toast(page, "Report dismissed.")).toBeVisible();
+    await expect(row(45)).toHaveCount(0);
+    // Both pages stay loaded, and the next report moves up.
+    await expect(row(61)).toBeVisible();
+    await expect(row(1)).toBeVisible();
+    await expect.poll(total).toBe(before - 1);
+
+    await panel.getByRole("tab", { name: "Dismissed" }).click();
+    await expect(row(1)).toHaveCount(0);
+    await expect.poll(async () => {
+      if (await row(45).count()) return true;
+      await panel.getByRole("button", { name: "Load more" }).click({ timeout: 1000 }).catch(() => {});
+      return false;
+    }).toBe(true);
+  });
+
+  test("a report someone else handled meanwhile leaves the list", async ({ page }) => {
+    await page.goto(panelUrl);
+    const panel = page.getByRole("tabpanel");
+    const row = (i: number) => panel.getByRole("listitem").filter({ hasText: `${NOTE} ${i}.` });
+    await expect(row(2)).toBeVisible();
+    await query(`UPDATE "Report" SET status = 'RESOLVED' WHERE "customReason" = $1`, [`${NOTE} 2.`]);
+
+    await row(2).getByRole("button", { name: "Dismiss" }).click();
+    await expect(panel.getByText("This report has already been reviewed.")).toBeVisible();
+    await expect(row(2)).toHaveCount(0);
+    await expect(row(31)).toBeVisible();
+  });
+
+  test("the site-wide queue loads more too", async ({ browser }) => {
+    await query(`UPDATE "Report" SET "platformStatus" = 'PENDING' WHERE "customReason" LIKE $1`, [`${NOTE} %`]);
+    const context = await browser.newContext(as("admin"));
+    const page = await context.newPage();
+    await page.goto("/moderation");
+    const queue = page.getByRole("region", { name: "Site-wide reports" });
+    const row = (i: number) => queue.getByRole("listitem").filter({ hasText: `${NOTE} ${i}.` });
+    await expect(row(30)).toBeVisible();
+    await expect(row(31)).toHaveCount(0);
+    await queue.getByRole("button", { name: "Load more" }).click();
+    await row(31).getByRole("button", { name: "Dismiss" }).click();
+    await expect(toast(page, "Report dismissed.")).toBeVisible();
+    await expect(row(31)).toHaveCount(0);
+    await expect(row(61)).toBeVisible();
+    await context.close();
+  });
+});
+
 test.describe("reports about removed content (#456)", () => {
   test.use(as("owner"));
 

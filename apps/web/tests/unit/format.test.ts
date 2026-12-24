@@ -5,6 +5,7 @@ import {
   formatMonthYear,
   formatRelativeDate,
   formatShortDate,
+  formatTotal,
   groupByAge,
   handleLabel,
   initialsFrom,
@@ -58,6 +59,14 @@ describe("formatCount", () => {
     [-1250, "-1.3k"],
   ])("%i → %s", (n, expected) => {
     expect(formatCount(n)).toBe(expected);
+  });
+});
+
+describe("formatTotal", () => {
+  it("adds a plus only when there are more", () => {
+    expect(formatTotal(200)).toBe("200");
+    expect(formatTotal(200, false)).toBe("200");
+    expect(formatTotal(200, true)).toBe("200+");
   });
 });
 

@@ -1,5 +1,6 @@
 import { auth } from "@/auth";
 import { getDataExportDownloadUrl } from "@/lib/services/data-export";
+import { withUnavailable } from "@/lib/unavailable";
 
 export const dynamic = "force-dynamic";
 
@@ -10,7 +11,7 @@ const PRIVATE = { "Cache-Control": "private, no-store" };
  * to a short-lived signed link, made fresh on every click. A route rather
  * than a server action, so a plain link (or the mobile app) can use it.
  */
-export async function GET() {
+export const GET = withUnavailable(async () => {
   const session = await auth();
   const userId = session?.user?.id;
   if (!userId) return Response.json({ error: "Please log in." }, { status: 401, headers: PRIVATE });
@@ -21,4 +22,4 @@ export async function GET() {
     return Response.json({ error: result.error }, { status, headers: PRIVATE });
   }
   return new Response(null, { status: 303, headers: { ...PRIVATE, Location: result.data.url } });
-}
+});

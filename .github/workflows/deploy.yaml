@@ -6,7 +6,8 @@ name: Deploy staging
 #   it on main, which the staging environment requires.
 # - Run it by hand from main to redeploy, to roll back (give an existing
 #   image tag), or to add the demo content.
-# - Pull requests that touch the images only build them, as a check.
+# - Pull requests that touch the images only build them and check the storage
+#   service, without deploying.
 on:
   workflow_call: {}
   workflow_dispatch:
@@ -113,6 +114,16 @@ jobs:
             APP_COMMIT=${{ steps.version.outputs.commit }}
           cache-from: type=gha,scope=worker
           cache-to: type=gha,scope=worker,mode=max
+
+  storage-check:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+      - name: Start storage and check it
+        run: ./deploy/storage-check.sh
 
   deploy:
     needs: build

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { EVENT_TIME_ZONE_LABEL } from "@aresocial/shared/event-time";
 import { SHA256_PATTERN } from "@aresocial/shared/validations/media";
 
 /**
@@ -32,3 +33,13 @@ export function parseEvidenceQuery(raw: string): EvidenceLookup | null {
 /** Shown above a lookup, and in its CSV, when a username or email fits more than one account. */
 export const severalAccountsText = (count: number) =>
   `${count} accounts matched, for example a deleted account and a newer one with the same email. Check the user of each record.`;
+
+/** "1,240": these numbers are evidence, so never "1.2k". */
+export const exactCount = (n: number) => n.toLocaleString("en-GB");
+
+/** "2026-03-01 to 2026-03-31 (whole days, Istanbul time)", for a lookup, its CSV and the access log; null without a period. */
+export function recordPeriodText({ from, to }: { from?: string | null; to?: string | null }): string | null {
+  if (!from && !to) return null;
+  const days = from && to ? `${from} to ${to}` : from ? `from ${from}` : `until ${to}`;
+  return `${days} (whole days, ${EVENT_TIME_ZONE_LABEL})`;
+}

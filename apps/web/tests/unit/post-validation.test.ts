@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { BODY_LOST_MESSAGE, CreatePostSchema, POST_LIMITS, UpdatePostSchema } from "@aresocial/shared/validations/post";
+import { BODY_LOST_MESSAGE, COMMENT_LIMITS, CreatePostSchema, POST_LIMITS, UpdatePostSchema } from "@aresocial/shared/validations/post";
 import { MEDIA_LIMITS } from "@aresocial/shared/validations/media";
+import { MAX_BODY_BYTES, POST_BODY_LIMIT } from "@/lib/api/respond";
 import { moveById } from "@/hooks/use-sortable";
 import { EMPTY_DRAFT, draftProblem, draftToFormData, isDraftEmpty, type PostDraft } from "@/lib/post-draft";
 
@@ -44,6 +45,25 @@ describe("CreatePostSchema", () => {
     expect(firstMessage(CreatePostSchema.safeParse({ communityId: "c1", title: "Hello", content: { type: "paragraph" } }))).toBe("Post content is not valid.");
     const long = { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "x".repeat(POST_LIMITS.bodyMax + 1) }] }] };
     expect(firstMessage(CreatePostSchema.safeParse({ communityId: "c1", title: "Hello", content: long }))).toBe("Post content is too long.");
+  });
+
+  it("saves the body without blank space (#443)", () => {
+    const code = (text: string) => ({ type: "codeBlock", attrs: { language: null }, content: [{ type: "text", text }] });
+    const messy = { type: "doc", content: [...content.content, code("\n".repeat(5000)), { type: "paragraph" }] };
+    for (const r of [CreatePostSchema.safeParse({ communityId: "c1", title: "Hello", content: messy }), UpdatePostSchema.safeParse({ title: "Hello", content: messy })]) {
+      expect(r.success && r.data).toMatchObject({ content, body: "Hello" });
+    }
+    const blank = CreatePostSchema.safeParse({ communityId: "c1", title: "Hello", content: { type: "doc", content: [code("\n\n")] } });
+    expect(blank.success && blank.data).toMatchObject({ content: null, body: "" });
+  });
+
+  it("limits the size of the document like the API's request limit (#443)", () => {
+    expect(POST_LIMITS.contentMaxBytes).toBe(POST_BODY_LIMIT.maxBodyBytes);
+    expect(COMMENT_LIMITS.contentMaxBytes).toBe(MAX_BODY_BYTES);
+    const link = (i: number) => ({ type: "text", text: `${i} `, marks: [{ type: "link", attrs: { href: `https://example.com/${"x".repeat(1900)}` } }] });
+    const links = (n: number) => ({ type: "doc", content: [{ type: "paragraph", content: Array.from({ length: n }, (_, i) => link(i)) }] });
+    expect(CreatePostSchema.safeParse({ communityId: "c1", title: "Hello", content: links(60) }).success).toBe(true);
+    expect(firstMessage(CreatePostSchema.safeParse({ communityId: "c1", title: "Hello", content: links(70) }))).toBe(POST_BODY_LIMIT.tooLargeMessage);
   });
 
   it("validates the title as before", () => {

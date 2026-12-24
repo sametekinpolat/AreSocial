@@ -30,7 +30,7 @@ export const EXPORT_FILES = {
   "events.json": "Community events you signed up for: the event id, community, when it was created, its times and when you signed up.",
   "messages.json": "Direct messages you sent and received.",
   "activity-records.json":
-    "Where your posts, comments, uploads, communities, reports, invites and sign-up came from, as kept for legal requests: the action, when, the IP address and port, and the browser or app. Kept for a limited time, then deleted. Only global moderators can look these up, with a stated reason, and only for a legal request, an account takeover or a serious harm case.",
+    "Where your posts (including event announcements), comments, direct messages, uploads, communities, reports, invites and sign-up came from, as kept for legal requests: the action, when, the IP address and port, and the browser or app. Kept for a limited time, then deleted. Only global moderators can look these up, with a stated reason, and only for a legal request, an account takeover or a serious harm case.",
   "sessions.json":
     "Every browser and app you signed in with (Settings → Devices), including ended ones: when it started and was last used, the address it signed in from and the last one seen, the approximate place and network looked up from that address, and when and why it ended. Kept for the same limited time as activity records.",
   "media.json":

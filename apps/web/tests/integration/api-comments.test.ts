@@ -171,6 +171,31 @@ describe("PATCH and DELETE /api/v1/comments/{id}", () => {
   });
 });
 
+describe("blank space (#443)", () => {
+  const text = (t: string) => ({ type: "text", text: t });
+  const p = (t: string) => ({ type: "paragraph", content: [text(t)] });
+  const doc = (...content: object[]) => ({ type: "doc", content });
+  const blank = { type: "codeBlock", attrs: { language: null }, content: [text("\n\n\n")] };
+  const messy = (t: string) => doc({ type: "paragraph" }, p(`${t} `), blank, { type: "paragraph" });
+  const stored = (id: string) => prisma.comment.findUniqueOrThrow({ where: { id }, select: { body: true, content: true } });
+
+  it("is not saved with new and edited comments", async () => {
+    const { post, token } = await setup();
+    const made = await json<CommentData>(await create(post.id, { content: messy("hi") }, token), 201);
+    expect(await stored(made.id)).toEqual({ body: "hi", content: doc(p("hi")) });
+    await json<CommentData>(await edit(made.id, { content: messy("hello") }, token), 200);
+    expect(await stored(made.id)).toEqual({ body: "hello", content: doc(p("hello")) });
+  });
+
+  it("is left out of comments stored before", async () => {
+    const { viewer, post } = await setup();
+    const old = await makeComment(viewer, post, "old");
+    await prisma.comment.update({ where: { id: old.id }, data: { content: messy("old") } });
+    const { items } = await json<CommentsPage>(await list(post.id), 200);
+    expect(items[0].content).toEqual(doc(p("old")));
+  });
+});
+
 describe("PUT /api/v1/comments/{id}/vote and /save", () => {
   it("sets votes idempotently, moving counts and the author's comment karma", async () => {
     const { author, post, token } = await setup();

@@ -1,9 +1,10 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { MessageResponse } from "@aresocial/shared/api";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { MessageResponse, ModerationReport, ModerationReportStatus } from "@aresocial/shared/api";
 import { useToast } from "@/components/ui";
 import { api } from "@/lib/api";
-import { errorMessage } from "@/lib/errors";
+import { errorMessage, isApiError } from "@/lib/errors";
 import { useSession } from "@/providers/session";
+import { nextCursor } from "./use-posts";
 
 /**
  * Community moderation (#270): the queue and the daily actions, the web's
@@ -11,7 +12,11 @@ import { useSession } from "@/providers/session";
  * what a moderator can't do.
  */
 
-export const moderationKeys = { panel: (name: string) => ["moderation", name.toLowerCase()] as const };
+export const moderationKeys = {
+  panel: (name: string) => ["moderation", name.toLowerCase()] as const,
+  /** Under the panel's key, so whatever refreshes the panel refreshes its reports. */
+  reports: (name: string, status: ModerationReportStatus) => ["moderation", name.toLowerCase(), "reports", status] as const,
+};
 
 /** `enabled: false` skips it, e.g. on a community the viewer doesn't moderate. */
 export function useModerationPanel(name: string, { enabled = true } = {}) {
@@ -23,11 +28,24 @@ export function useModerationPanel(name: string, { enabled = true } = {}) {
   });
 }
 
+/** A community's reports of one status, a page at a time (#410). Each page has the counts of the whole queue. */
+export function useModerationReports(name: string, status: ModerationReportStatus) {
+  const session = useSession();
+  return useInfiniteQuery({
+    queryKey: moderationKeys.reports(name, status),
+    queryFn: ({ pageParam }) => api.communities.moderation.reports(name, { status, cursor: pageParam }),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: nextCursor<ModerationReport>,
+    enabled: session.status === "signed-in",
+  });
+}
+
 /**
  * One moderation action. A toast says how it went. Removing or pinning
  * changes what feeds and post pages show, so everything is refetched, like
  * the web refreshing its pages. So does a ban (#401): the member count, the
  * team and event numbers. Mutes and lifting a restriction only touch the queue.
+ * A conflict means someone else was first, so the queue is refetched too (#410).
  */
 function useModAction<V>(name: string, run: (vars: V) => Promise<MessageResponse>, { refetchAll = () => true }: { refetchAll?: (vars: V) => boolean } = {}) {
   const queryClient = useQueryClient();
@@ -38,7 +56,10 @@ function useModAction<V>(name: string, run: (vars: V) => Promise<MessageResponse
       toast(message, "success");
       return refetchAll(vars) ? queryClient.invalidateQueries() : queryClient.invalidateQueries({ queryKey: moderationKeys.panel(name) });
     },
-    onError: (e) => toast(errorMessage(e), "danger"),
+    onError: (e) => {
+      toast(errorMessage(e), "danger");
+      if (isApiError(e, "CONFLICT")) return queryClient.invalidateQueries({ queryKey: moderationKeys.panel(name) });
+    },
   });
 }
 

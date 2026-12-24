@@ -2,6 +2,7 @@
 
 import * as React from "react"
 
+import { formatTotal } from "@/lib/format"
 import { cn } from "@/lib/utils"
 import { solidTone } from "./tones"
 
@@ -11,6 +12,8 @@ type Option<T extends string> = {
   icon?: React.ComponentType<{ className?: string }>
   /** Small number badge, e.g. pending items. */
   count?: number
+  /** There are more than `count`: shown as "200+". */
+  countMore?: boolean
   /** Highlight the count (e.g. something needs attention). */
   alert?: boolean
 }
@@ -54,7 +57,7 @@ function SegmentedControl<T extends string>({
       aria-label={ariaLabel}
       className={cn("scrollbar-none relative -mx-1 flex gap-1.5 overflow-x-auto px-1 py-0.5", className)}
     >
-      {options.map(({ value: v, label, icon: Icon, count, alert }) => {
+      {options.map(({ value: v, label, icon: Icon, count, countMore, alert }) => {
         const active = v === value
         return (
           <button
@@ -81,7 +84,7 @@ function SegmentedControl<T extends string>({
                   active ? "bg-current/15" : alert ? solidTone.danger : "bg-surface-2"
                 )}
               >
-                {count}
+                {countMore ? formatTotal(count, true) : count}
               </span>
             )}
           </button>

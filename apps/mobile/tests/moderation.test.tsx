@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import type { QueryClient } from "@tanstack/react-query";
-import type { CommunityResponse, ModerationPanelResponse } from "@aresocial/shared/api";
+import type { CommunityResponse, ModerationPanelResponse, ModerationReport, ModerationReportsResponse } from "@aresocial/shared/api";
 import { ApiRequestError } from "@aresocial/shared/client";
 import { resolveBlockedReason } from "@aresocial/shared/reports/permissions";
 import ModerationScreen from "@/app/(app)/moderation/[name]";
@@ -29,6 +29,7 @@ jest.mock("@/lib/api", () => ({
       settings: { flairs: jest.fn() },
       moderation: {
         panel: jest.fn(),
+        reports: jest.fn(),
         dismissReport: jest.fn(),
         resolveReport: jest.fn(),
         removePost: jest.fn(),
@@ -117,6 +118,14 @@ function makePanel(overrides: Partial<ModerationPanelResponse> = {}): Moderation
   };
 }
 
+/** A page of reports; by default the panel's own. */
+const makePage = (items: ModerationReport[], overrides: Partial<ModerationReportsResponse> = {}): ModerationReportsResponse => ({
+  items,
+  nextCursor: null,
+  counts: { PENDING: items.length, RESOLVED: 0, DISMISSED: 0, aboutYou: 0 },
+  ...overrides,
+});
+
 function community(viewer: Partial<CommunityResponse["viewer"]>): CommunityResponse {
   return {
     community: { id: "c1", name: "cs_students", description: null, isNsfw: false, ownerId: "u-owner", memberCount: 3, rules: [], createdAt: "2026-01-01T00:00:00Z", isClosed: false, flairs: [], flairRequired: false },
@@ -131,6 +140,7 @@ beforeEach(() => {
   client = testQueryClient();
   mockSession.status = "signed-in";
   mod.panel.mockResolvedValue(makePanel());
+  mod.reports.mockImplementation(async (_name, { status }) => makePage(status === "PENDING" ? makePanel().reports : []));
   jest.mocked(api.communities.settings.flairs).mockResolvedValue({ flairs: [], required: false });
   for (const fn of [mod.dismissReport, mod.resolveReport, mod.removePost, mod.removeComment, mod.setPinned, mod.setPostFlair, mod.restrict, mod.lift]) {
     (fn as jest.Mock).mockResolvedValue({ message: "Done." });
@@ -170,7 +180,7 @@ describe("mod tools screen", () => {
       kind === "comment"
         ? { ...report, comment: { ...report.comment!, isDeleted: true } }
         : { ...report, comment: null, post: { id: "p1", title: "Exam tips", isDeleted: true } };
-    mod.panel.mockResolvedValue(makePanel({ reports: [gone] }));
+    mod.reports.mockResolvedValue(makePage([gone]));
     await wrap(<ModerationScreen />);
     expect(await screen.findByText("Removed")).toBeOnTheScreen();
     await fireEvent.press(button("Resolve"));
@@ -204,6 +214,83 @@ describe("mod tools screen", () => {
     expect(screen.queryByRole("tab", { name: "Bans & mutes" })).toBeNull();
   });
 
+  describe("a queue with several pages (#410)", () => {
+    const [base] = makePanel().reports;
+    const report = (id: string, overrides: Partial<ModerationReport> = {}): ModerationReport => ({ ...base!, id, customReason: `Note ${id}`, ...overrides });
+    const counts = { PENDING: 31, RESOLVED: 240, DISMISSED: 7, aboutYou: 2 };
+
+    it("shows the server's counts and loads the next page", async () => {
+      mod.reports.mockImplementation(async (_name, { cursor }) =>
+        cursor ? makePage([report("b")], { counts }) : makePage([report("a")], { counts, nextCursor: "next" })
+      );
+      await wrap(<ModerationScreen />);
+      expect(await screen.findByText("Note a")).toBeOnTheScreen();
+      for (const label of ["Pending 31", "Resolved 240", "Dismissed 7", "2 about you, handled by others"]) {
+        expect(screen.getByText(label)).toBeOnTheScreen();
+      }
+      await fireEvent.press(button("Load more"));
+      expect(await screen.findByText("Note b")).toBeOnTheScreen();
+      expect(screen.getByText("Note a")).toBeOnTheScreen();
+      expect(mod.reports).toHaveBeenLastCalledWith("cs_students", { status: "PENDING", cursor: "next" });
+      expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+    });
+
+    it("drops a report decided on the second page, and keeps the first page", async () => {
+      let decided = false;
+      mod.reports.mockImplementation(async (_name, { cursor }) => {
+        const current = decided ? { ...counts, PENDING: 30 } : counts;
+        if (!cursor) return makePage([report("a")], { counts: current, nextCursor: "next" });
+        return makePage(decided ? [report("c")] : [report("b"), report("c")], { counts: current });
+      });
+      (mod.dismissReport as jest.Mock).mockImplementation(async () => {
+        decided = true;
+        return { message: "Done." };
+      });
+      await wrap(<ModerationScreen />);
+      await fireEvent.press(await screen.findByRole("button", { name: "Load more" }));
+      expect(await screen.findByText("Note b")).toBeOnTheScreen();
+      await fireEvent.press(screen.getAllByRole("button", { name: "Dismiss" })[1]!);
+      await waitFor(() => expect(mod.dismissReport).toHaveBeenCalledWith("cs_students", "b"));
+      expect(await screen.findByText("Pending 30")).toBeOnTheScreen();
+      expect(screen.queryByText("Note b")).toBeNull();
+      expect(screen.getByText("Note a")).toBeOnTheScreen();
+      expect(screen.getByText("Note c")).toBeOnTheScreen();
+    });
+
+    it("loads a status when its filter is chosen", async () => {
+      mod.reports.mockImplementation(async (_name, { status }) =>
+        status === "RESOLVED" ? makePage([report("done", { status })], { counts }) : makePage([], { counts: { ...counts, PENDING: 0, aboutYou: 0 } })
+      );
+      await wrap(<ModerationScreen />);
+      expect(await screen.findByText("All caught up")).toBeOnTheScreen();
+      await fireEvent.press(screen.getByText("Resolved 240"));
+      expect(await screen.findByText("Note done")).toBeOnTheScreen();
+      expect(screen.queryByText("All caught up")).toBeNull();
+      expect(screen.queryByText(/handled by others/)).toBeNull();
+    });
+
+    it("drops a report that someone else handled first, and closes its sheet", async () => {
+      mod.resolveReport.mockRejectedValue(new ApiRequestError("CONFLICT", "This report has already been reviewed.", 409));
+      await wrap(<ModerationScreen />);
+      await fireEvent.press(await screen.findByRole("button", { name: "Resolve" }));
+      mod.reports.mockResolvedValue(makePage([]));
+      await fireEvent.press(button("Confirm"));
+      expect(await screen.findByText("This report has already been reviewed.")).toBeOnTheScreen();
+      expect(await screen.findByText("All caught up")).toBeOnTheScreen();
+      expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull();
+    });
+
+    it("offers to try again when the reports don't load", async () => {
+      mod.reports.mockRejectedValue(new ApiRequestError("INTERNAL", "Something went wrong.", 500));
+      await wrap(<ModerationScreen />);
+      const retry = await screen.findByRole("button", { name: "Try again" });
+      expect(screen.queryByText("All caught up")).toBeNull();
+      mod.reports.mockResolvedValue(makePage([report("a")]));
+      await fireEvent.press(retry);
+      expect(await screen.findByText("Note a")).toBeOnTheScreen();
+    });
+  });
+
   describe("without 'manage posts' (#407)", () => {
     const permissions = { ...ALL, isCommunityOwner: false, canGovernCommunity: false, canManagePosts: false };
     const [commentReport] = makePanel().reports;
@@ -212,7 +299,8 @@ describe("mod tools screen", () => {
       ["comment", commentReport],
       ["post", { ...commentReport, comment: null, post: { id: "p1", title: "Exam tips", isDeleted: false } }],
     ])("can't resolve a %s report, says why and can still dismiss", async (kind, report) => {
-      mod.panel.mockResolvedValue(makePanel({ permissions, reports: [report] }));
+      mod.panel.mockResolvedValue(makePanel({ permissions }));
+      mod.reports.mockResolvedValue(makePage([report]));
       await wrap(<ModerationScreen />);
       expect(await screen.findByRole("button", { name: "Resolve" })).toBeDisabled();
       expect(screen.getByText(resolveBlockedReason(kind as "post" | "comment", false)!)).toBeOnTheScreen();
@@ -221,7 +309,8 @@ describe("mod tools screen", () => {
     });
 
     it("can resolve a report about a person", async () => {
-      mod.panel.mockResolvedValue(makePanel({ permissions, reports: [{ ...commentReport, comment: null }] }));
+      mod.panel.mockResolvedValue(makePanel({ permissions }));
+      mod.reports.mockResolvedValue(makePage([{ ...commentReport, comment: null }]));
       await wrap(<ModerationScreen />);
       expect(await screen.findByRole("button", { name: "Resolve" })).toBeEnabled();
       expect(screen.queryByText(/don't have permission/)).toBeNull();

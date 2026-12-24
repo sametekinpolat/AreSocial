@@ -136,6 +136,22 @@ describe("search results", () => {
     expect(screen.getByText("1 result for “tips”")).toBeOnTheScreen();
   });
 
+  it("shows 200+ where the server stopped counting (#389)", async () => {
+    mockParams.q = "ka";
+    search.run.mockResolvedValue(
+      results({
+        total: 200,
+        counts: { posts: 200, comments: 200, communities: 0, users: 3 },
+        more: { posts: true, comments: false, communities: false, users: false },
+      } as Partial<SearchResponse>)
+    );
+    await wrap(<SearchScreen />);
+    expect(await screen.findByText("200+ results for “ka”", {}, SLOW)).toBeOnTheScreen();
+    expect(screen.getByRole("tab", { name: "Posts 200+" })).toBeOnTheScreen();
+    expect(screen.getByRole("tab", { name: "Comments 200" })).toBeOnTheScreen();
+    expect(screen.getByRole("tab", { name: "People 3" })).toBeOnTheScreen();
+  });
+
   it("switches tab and sort through the route params", async () => {
     mockParams.q = "tips";
     await wrap(<SearchScreen />);

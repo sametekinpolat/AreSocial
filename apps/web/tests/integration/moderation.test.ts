@@ -11,6 +11,7 @@ import {
   deleteCommunity,
   deleteRule,
   getModerationPanel,
+  getPanelReports,
   getPlatformModerationOverview,
   removeComment,
   removeModerator,
@@ -322,11 +323,11 @@ describe("reports", () => {
     const w = await reported();
     const quiet = await makeCommunity(w.owner, "quiet");
 
-    const panel = await getModerationPanel(w.community.id, w.owner.id);
-    expect(panel.reports).toEqual([expect.objectContaining({ id: w.report.id, status: "PENDING" })]);
+    const [panel, reports] = await Promise.all([getModerationPanel(w.community.id), getPanelReports(w.community.id, w.owner.id)]);
+    expect(reports).toEqual([expect.objectContaining({ id: w.report.id, status: "PENDING" })]);
     expect(panel.moderators).toHaveLength(6);
 
-    const overview = await getPlatformModerationOverview();
+    const overview = await getPlatformModerationOverview(w.globalMod.id);
     expect(overview.map((c) => [c.name, c.pendingReports])).toEqual([
       ["arel", 1],
       [quiet.name, 0],
@@ -341,7 +342,7 @@ describe("reports", () => {
       const photo = await makeImageUpload(w.owner, { status });
       await prisma.media.update({ where: { id: photo.id }, data: { postId: photos.id } });
     }
-    const { posts } = await getModerationPanel(w.community.id, w.owner.id);
+    const { posts } = await getModerationPanel(w.community.id);
     expect(posts.find((p) => p.id === photos.id)?.mediaCount).toBe(2);
     expect(posts.find((p) => p.id === plain.id)?.mediaCount).toBe(0);
 
@@ -357,7 +358,7 @@ describe("reports", () => {
     await prisma.report.createMany({
       data: [report(busy.id, "PENDING"), report(busy.id, "PENDING"), report(busy.id, "RESOLVED"), report(done.id, "RESOLVED")],
     });
-    expect((await getPlatformModerationOverview()).map((c) => [c.name, c.pendingReports])).toEqual([
+    expect((await getPlatformModerationOverview(w.globalMod.id)).map((c) => [c.name, c.pendingReports])).toEqual([
       ["busy", 2],
       ["arel", 1],
       ["done", 0],
@@ -448,9 +449,9 @@ describe("removing content directly closes its reports (#456)", () => {
     expect(await statuses(onPost.id)).toEqual(["PENDING", "PENDING"]);
     expect(await statuses(onComment.id)).toEqual(["PENDING", "PENDING"]);
 
-    const panel = await getModerationPanel(w.community.id, w.owner.id);
-    expect(panel.reports.find((r) => r.id === onPost.id)!.post!.isDeleted).toBe(true);
-    expect(panel.reports.find((r) => r.id === onComment.id)!.comment!.isDeleted).toBe(false);
+    const reports = await getPanelReports(w.community.id, w.owner.id);
+    expect(reports.find((r) => r.id === onPost.id)!.post!.isDeleted).toBe(true);
+    expect(reports.find((r) => r.id === onComment.id)!.comment!.isDeleted).toBe(false);
   });
 
   it("resolving a report about a comment that is already gone closes the others, without a second removal", async () => {

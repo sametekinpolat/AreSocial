@@ -9,7 +9,7 @@ import {
   reportUser,
   reviewPlatformReport,
 } from "@/lib/services/reports";
-import { getModerationPanel, resolveReportWithAction, reviewReport } from "@/lib/services/moderation";
+import { getPanelReports, resolveReportWithAction, reviewReport } from "@/lib/services/moderation";
 import { REPORT_LIMITS, type ReportInput } from "@aresocial/shared/validations/report";
 import {
   expectFail,
@@ -70,7 +70,7 @@ describe("community-rule reports", () => {
       status: "PENDING",
       platformStatus: null,
     });
-    expect(expectOk(await getPlatformReports(s.globalMod.id))).toEqual([]);
+    expect(expectOk(await getPlatformReports(s.globalMod.id)).items).toEqual([]);
   });
 
   it("need a rule from this community", async () => {
@@ -104,8 +104,8 @@ describe("site-wide reports", () => {
       status: "PENDING",
       platformStatus: "PENDING",
     });
-    expect((await getModerationPanel(s.community.id, s.globalMod.id)).reports).toHaveLength(1);
-    expect(expectOk(await getPlatformReports(s.globalMod.id))).toHaveLength(1);
+    expect(await getPanelReports(s.community.id, s.globalMod.id)).toHaveLength(1);
+    expect(expectOk(await getPlatformReports(s.globalMod.id)).items).toHaveLength(1);
   });
 
   it("store the follow-up answer, which some categories require", async () => {
@@ -129,8 +129,8 @@ describe("site-wide reports", () => {
     expect(reports.every((r) => r.communityId === null && r.platformStatus === "PENDING")).toBe(true);
     // The profile's owner is the reported user: they must not see these.
     const profile = await prisma.community.findFirstOrThrow({ where: { isUserProfile: true } });
-    expect((await getModerationPanel(profile.id, s.globalMod.id)).reports).toEqual([]);
-    expect(expectOk(await getPlatformReports(s.globalMod.id))).toHaveLength(2);
+    expect(await getPanelReports(profile.id, s.globalMod.id)).toEqual([]);
+    expect(expectOk(await getPlatformReports(s.globalMod.id)).items).toHaveLength(2);
   });
 
   it("in Other need a note, and reach global moderators like any category", async () => {
@@ -235,7 +235,7 @@ describe("the global moderators' queue", () => {
     const report = await prisma.report.findFirstOrThrow();
 
     expectOk(await reviewReport(s.owner.id, report.id, s.community.id, "dismiss"));
-    expect(expectOk(await getPlatformReports(s.globalMod.id))[0]).toMatchObject({
+    expect(expectOk(await getPlatformReports(s.globalMod.id)).items[0]).toMatchObject({
       status: "DISMISSED",
       platformStatus: "PENDING",
     });
@@ -299,7 +299,7 @@ describe("the global moderators' queue", () => {
     const s = await setup();
     expectOk(await reportComment(s.reporter.id, s.comment.id, HARASSING_ME));
 
-    expect(expectOk(await getPlatformReports(s.globalMod.id))).toEqual([
+    expect(expectOk(await getPlatformReports(s.globalMod.id)).items).toEqual([
       expect.objectContaining({
         category: "HARASSMENT",
         categoryDetail: "ME",
@@ -335,7 +335,7 @@ describe("reports about moderators (#142)", () => {
       status: "PENDING",
       platformStatus: "PENDING",
     });
-    expect(expectOk(await getPlatformReports(s.globalMod.id))).toEqual([
+    expect(expectOk(await getPlatformReports(s.globalMod.id)).items).toEqual([
       expect.objectContaining({ aboutModerator: true, rule: { title: "Be kind" }, aboutYou: false }),
     ]);
   });
@@ -400,10 +400,10 @@ describe("reports about moderators (#142)", () => {
     const s = await withStaff();
     expectOk(await reportPost(s.reporter.id, s.ownerPost.id, ruleReport(s.rule.id)));
 
-    const ownerView = (await getModerationPanel(s.community.id, s.owner.id)).reports;
+    const ownerView = await getPanelReports(s.community.id, s.owner.id);
     expect(ownerView).toEqual([expect.objectContaining({ aboutYou: true, reporter: null })]);
 
-    const coModView = (await getModerationPanel(s.community.id, s.coMod.id)).reports;
+    const coModView = await getPanelReports(s.community.id, s.coMod.id);
     expect(coModView).toEqual([expect.objectContaining({ aboutYou: false, reporter: { id: s.reporter.id, username: "reporter" } })]);
   });
 
@@ -416,7 +416,7 @@ describe("reports about moderators (#142)", () => {
     expectOk(await reportPost(s.reporter.id, post.id, HATE));
     const report = await prisma.report.findFirstOrThrow();
 
-    expect(expectOk(await getPlatformReports(s.globalMod.id))).toEqual([
+    expect(expectOk(await getPlatformReports(s.globalMod.id)).items).toEqual([
       expect.objectContaining({ aboutYou: true, reporter: null }),
     ]);
     expectFail(await reviewPlatformReport(s.globalMod.id, report.id, "dismiss"), "FORBIDDEN");
