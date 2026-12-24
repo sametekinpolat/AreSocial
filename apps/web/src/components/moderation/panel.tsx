@@ -13,6 +13,7 @@ import type { CommunityReport } from "@/lib/services/moderation";
 import type { ReportPage } from "./report-queue";
 import { ReportsTab } from "./reports-tab";
 import { PostsTab } from "./posts-tab";
+import { closedLabel } from "@aresocial/shared/communities";
 import type { FlairOption } from "@aresocial/shared/validations/flair";
 import { CommentsTab } from "./comments-tab";
 import { RestrictionsTab } from "./restrictions-tab";
@@ -76,7 +77,7 @@ type Rule = {
 };
 
 type PanelProps = {
-  community: { id: string; name: string; status: string; ownerId: string; isDeleted: boolean };
+  community: { id: string; name: string; status: string; ownerId: string; closedByPlatform: boolean; platformCloseReason: string | null; isDeleted: boolean };
   ctx: ModerationContext;
   /** The first page of pending reports (#410). */
   reports: ReportPage<CommunityReport>;
@@ -153,7 +154,7 @@ export function ModerationPanel({
         badges={
           <>
             {community.isDeleted && <Chip tone="danger">Deleted</Chip>}
-            {community.status === "CLOSED" && <Chip tone="danger">Closed</Chip>}
+            {community.status === "CLOSED" && <Chip tone="danger">{closedLabel(community)}</Chip>}
             {ctx.isGlobalModerator && <Chip tone="solid">Platform mod</Chip>}
             {ctx.isCommunityOwner && <Chip tone="warning">Owner</Chip>}
             {ctx.isCommunityModerator && !ctx.isCommunityOwner && <Chip tone="tint">Moderator</Chip>}

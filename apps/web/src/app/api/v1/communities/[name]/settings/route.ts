@@ -1,4 +1,5 @@
 import type { CommunitySettingsResponse } from "@aresocial/shared/api";
+import { canReopenCommunity } from "@aresocial/shared/communities";
 import { CommunityParamsSchema } from "@aresocial/shared/validations/api";
 import { apiFail, apiOk, type ApiResult } from "@/lib/api/respond";
 import { findModeratedCommunity } from "@/lib/api/moderation";
@@ -41,12 +42,20 @@ export const GET = withApi(
     ]);
 
     return apiOk({
-      community: { id: community.id, name: community.name, ownerId: community.ownerId, isClosed: community.status === "CLOSED" },
+      community: {
+        id: community.id,
+        name: community.name,
+        ownerId: community.ownerId,
+        isClosed: community.status === "CLOSED",
+        closedByPlatform: community.closedByPlatform,
+        platformCloseReason: community.platformCloseReason,
+      },
       permissions: {
         isGlobalModerator: ctx.isGlobalModerator,
         isCommunityOwner: ctx.isCommunityOwner,
         canManageSettings: ctx.canManageSettings,
         canGovernCommunity: ctx.canGovernCommunity,
+        canReopen: ctx.canGovernCommunity && canReopenCommunity(community, ctx),
       },
       rules,
       flairs,

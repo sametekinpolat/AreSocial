@@ -32,6 +32,7 @@ export async function getDeletedCommunities(userId: string, now = new Date()) {
       id: true,
       name: true,
       status: true,
+      closedByPlatform: true,
       memberCount: true,
       deletedAt: true,
       deletedBy: { select: { id: true, username: true } },

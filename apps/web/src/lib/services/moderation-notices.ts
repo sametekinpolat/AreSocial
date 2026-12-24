@@ -9,10 +9,10 @@ import { ModReasonSchema, REASON_REQUIRED_MESSAGE, type ModerationNotice, type R
  */
 
 /** Checks a moderator's reason, for every caller: web actions don't go through the API's schemas. */
-export function parseReason(input: unknown, required = false): { reason: string | null } | ServiceFail {
+export function parseReason(input: unknown, required = false, requiredMessage: string = REASON_REQUIRED_MESSAGE): { reason: string | null } | ServiceFail {
   const parsed = ModReasonSchema.safeParse(input);
   if (!parsed.success) return invalid(parsed.error, "That reason isn't valid.");
-  if (required && !parsed.data) return fail("INVALID", REASON_REQUIRED_MESSAGE);
+  if (required && !parsed.data) return fail("INVALID", requiredMessage);
   return { reason: parsed.data ?? null };
 }
 
@@ -41,7 +41,7 @@ export async function notifyModeration(
   } & Pick<ModerationNotice, "byTeam"> &
     Partial<ModerationNotice>
 ): Promise<string[]> {
-  const { userId, moderatorId, communityId, postId, commentId, reason, byTeam, removed, restriction, lifted } = notice;
+  const { userId, moderatorId, communityId, postId, commentId, reason, byTeam, removed, restriction, lifted, community: closure } = notice;
   if (!userId || userId === moderatorId) return [];
   const user = await tx.user.findUnique({ where: { id: userId }, select: { deletedAt: true } });
   if (!user || user.deletedAt) return [];
@@ -50,7 +50,7 @@ export async function notifyModeration(
     ? await tx.community.findUnique({ where: { id: communityId }, select: { isUserProfile: true } })
     : null;
 
-  const details: ModerationNotice = { removed: removed ?? null, restriction: restriction ?? null, lifted: lifted ?? null, byTeam };
+  const details: ModerationNotice = { removed: removed ?? null, restriction: restriction ?? null, lifted: lifted ?? null, byTeam, ...(closure && { community: closure }) };
   await tx.notification.create({
     data: {
       userId,

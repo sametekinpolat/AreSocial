@@ -14,6 +14,7 @@ import { toast } from "@/components/ui/toast";
 import { callAction } from "@/lib/call-action";
 import { displayName, formatShortDate } from "@/lib/format";
 import type { DeletedCommunity } from "@/lib/services/deleted-communities";
+import { closedLabel } from "@aresocial/shared/communities";
 import { EVIDENCE_LIMITS } from "@aresocial/shared/validations/evidence";
 
 /** Deleted communities (#399) for global moderators: who deleted them, when, and Restore while it's possible. */
@@ -40,7 +41,7 @@ export function DeletedCommunities({ communities }: { communities: DeletedCommun
             <Link href={`/communities/${c.name}/moderation`} className="truncate hover:underline">
               c/{c.name}
             </Link>
-            {c.status === "CLOSED" && <Chip tone="danger">Closed</Chip>}
+            {c.status === "CLOSED" && <Chip tone="danger">{closedLabel(c)}</Chip>}
           </p>
           <ItemMeta>
             <span>

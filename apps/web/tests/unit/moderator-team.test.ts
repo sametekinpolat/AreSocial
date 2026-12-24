@@ -14,7 +14,7 @@ describe("the moderator team", () => {
   it("marks only someone whose account is being deleted (#409)", () => {
     const html = renderToStaticMarkup(
       createElement(GovernanceTab, {
-        community: { id: "c1", name: "campus", status: "ACTIVE", ownerId: "ada" },
+        community: { id: "c1", name: "campus", status: "ACTIVE", ownerId: "ada", closedByPlatform: false, platformCloseReason: null },
         moderators: [person("ada", false), person("ben", true), person("cem")],
         ctx: { isGlobalModerator: false, isCommunityOwner: true, canGovernCommunity: true },
       })

@@ -34,6 +34,8 @@ import type {
   ModerationReportStatus,
   ModerationRestriction,
 } from "@aresocial/shared/api";
+import { closedLabel } from "@aresocial/shared/communities";
+import { modLogDetails } from "@aresocial/shared/moderation";
 import { describeDetail, REPORT_CATEGORIES, type ReportCategoryKey } from "@aresocial/shared/reports/categories";
 import { resolveBlockedReason } from "@aresocial/shared/reports/permissions";
 import { displayName, formatShortDate } from "@aresocial/shared/format";
@@ -134,7 +136,7 @@ function Panel({ data, tab, setTab }: { data: ModerationPanelResponse; tab: Tab;
     <Screen>
       <View className="gap-4">
         <View className="flex-row flex-wrap gap-2">
-          {data.community.isClosed && <Chip tone="danger" label="Closed" />}
+          {data.community.isClosed && <Chip tone="danger" label={closedLabel(data.community)} />}
           {can.isGlobalModerator && <Chip tone="tint" selected label="Platform mod" />}
           {can.isCommunityOwner && <Chip tone="warning" label="Owner" />}
           {can.isCommunityModerator && !can.isCommunityOwner && <Chip tone="tint" label="Moderator" />}
@@ -599,9 +601,6 @@ const ACTIONS: Record<string, { label: string; icon: LucideIcon }> = {
   DISMISS_REPORT: { label: "dismissed a report", icon: X },
 };
 
-const reasonOf = (details: unknown) =>
-  details && typeof details === "object" && "reason" in details && typeof details.reason === "string" ? details.reason : null;
-
 function ModLogTab({ entries }: { entries: ModLogEntry[] }) {
   const { colors } = useTheme();
   if (entries.length === 0) return <EmptyState icon={ScrollText} title="Nothing logged yet" description="Every moderator action shows up here." />;
@@ -609,7 +608,7 @@ function ModLogTab({ entries }: { entries: ModLogEntry[] }) {
     <View className="gap-2">
       {entries.map((e) => {
         const action = ACTIONS[e.action] ?? { label: e.action.toLowerCase().replace(/_/g, " "), icon: ScrollText };
-        const reason = reasonOf(e.details);
+        const { reason, forPlatform } = modLogDetails(e.details);
         const target = e.targetPost?.title ?? e.targetComment?.body ?? null;
         return (
           <Card key={e.id} className="flex-row gap-3 p-3">
@@ -617,6 +616,7 @@ function ModLogTab({ entries }: { entries: ModLogEntry[] }) {
             <View className="min-w-0 flex-1 gap-0.5">
               <Text className="font-body text-sm text-fg">
                 <Text className="font-body-semibold text-sm text-fg">{person(e.moderator)}</Text> {action.label}
+                {forPlatform && " for AreSocial"}
                 {e.targetUser && <Text className="font-body-semibold text-sm text-fg"> {person(e.targetUser)}</Text>}
               </Text>
               {target && (
@@ -624,7 +624,7 @@ function ModLogTab({ entries }: { entries: ModLogEntry[] }) {
                   {target}
                 </Text>
               )}
-              {reason && <Text className="font-body text-xs italic text-fg-muted">“{reason}”</Text>}
+              {reason && <Text className="font-body text-xs italic text-fg-muted">{reason}</Text>}
               <Meta>{formatShortDate(e.createdAt)}</Meta>
             </View>
           </Card>

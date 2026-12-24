@@ -11,7 +11,7 @@ import { getPlatformModerationOverview } from "@/lib/services/moderation";
 import { getDeletedCommunities } from "@/lib/services/deleted-communities";
 import { getPlatformReports } from "@/lib/services/reports";
 import { globalModeratorPage } from "@/lib/moderation/page-access";
-import { COMMUNITY_RESTORE_DAYS } from "@aresocial/shared/communities";
+import { closedLabel, COMMUNITY_RESTORE_DAYS } from "@aresocial/shared/communities";
 import { TwoFactorPrompt } from "@/components/moderation/two-factor-prompt";
 import { DeletedCommunities } from "@/components/moderation/deleted-communities";
 import { PlatformReports } from "@/components/moderation/platform-reports";
@@ -102,7 +102,7 @@ export default async function GlobalModerationPage() {
                 <div className="min-w-0 flex-1">
                   <p className="flex items-center gap-2 truncate font-semibold">
                     c/{c.name}
-                    {c.status === "CLOSED" && <Chip tone="danger">Closed</Chip>}
+                    {c.status === "CLOSED" && <Chip tone="danger">{closedLabel(c)}</Chip>}
                   </p>
                   <p className="text-xs text-fg-subtle">
                     {formatCount(c.memberCount)} member{c.memberCount !== 1 ? "s" : ""}

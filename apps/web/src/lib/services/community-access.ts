@@ -9,7 +9,8 @@ import { fail, type ServiceFail } from "@/lib/services/result";
  * Closed communities (#196) are a read-only archive: their posts, comments
  * and events stay readable, but nothing new can be added. No new posts,
  * comments, edits, votes, members, invites, events or RSVPs. Leaving, saving
- * and deleting your own content still work, and moderators can reopen it.
+ * and deleting your own content still work, and its owner or the
+ * global moderators can reopen it; only the latter after they closed it (#408).
  */
 export const COMMUNITY_CLOSED_MESSAGE = "This community is closed. You can still read it, but nothing new can be added.";
 

@@ -389,3 +389,41 @@ test.describe("the site-wide report queue (#537)", () => {
     await theirs.close();
   });
 });
+
+test.describe("closing a community for AreSocial (#408)", () => {
+  test.use(as("admin"));
+  const REASON = "Used to harass a student";
+
+  test("needs a reason, and the owner reads it instead of being able to reopen", async ({ page, browser }) => {
+    const club = `closed_${Date.now()}`;
+    await query(`INSERT INTO "Community" (id, name, "ownerId") VALUES (gen_random_uuid(), $1, $2)`, [
+      club,
+      await idOf("User", "username", USERS.owner.username),
+    ]);
+    const panel = page.getByRole("tabpanel");
+    await page.goto(`/communities/${club}/moderation`);
+    await page.getByRole("tab", { name: "Team & community" }).click();
+    await expect(panel.getByRole("button", { name: "Close community" })).toBeDisabled();
+    await panel.getByLabel("Reason (shown to the owner)").fill(REASON);
+    await panel.getByRole("button", { name: "Close community" }).click();
+    await panel.getByRole("button", { name: "Tap again to close" }).click();
+    await expect(toast(page, "Community closed.")).toBeVisible();
+    await expect(panel.getByText("Closed by AreSocial")).toBeVisible();
+    await expect(panel.getByRole("button", { name: "Reopen community" })).toBeVisible();
+    await page.goto("/moderation");
+    await expect(page.getByRole("link", { name: new RegExp(club) })).toContainText("Closed by AreSocial");
+
+    const context = await browser.newContext(as("owner"));
+    const owner = await context.newPage();
+    await owner.goto("/notifications");
+    await expect(owner.getByText(`The AreSocial team closed your community c/${club}. Reason: ${REASON}`)).toBeVisible();
+    await owner.goto(`/communities/${club}/moderation`);
+    await owner.getByRole("tab", { name: "Team & community" }).click();
+    await expect(owner.getByText("The AreSocial team closed this community. Its owner can't reopen it.")).toContainText(`Reason: ${REASON}`);
+    await expect(owner.getByRole("button", { name: "Reopen community" })).toHaveCount(0);
+    await owner.getByRole("tab", { name: "Mod log" }).click();
+    await expect(owner.getByRole("tabpanel")).toContainText("closed the community for AreSocial");
+    await expect(owner.getByRole("tabpanel")).toContainText(REASON);
+    await context.close();
+  });
+});
