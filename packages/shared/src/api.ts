@@ -631,7 +631,10 @@ type SearchPage<T> = { items: T[]; total: number; page: number; pageCount: numbe
 export type SearchResponse = {
   query: string;
   sort: "relevance" | "new" | "top";
+  /** At most 200 each, the last result that can be opened. */
   counts: Record<"posts" | "comments" | "communities" | "users", number>;
+  /** Types with more matches than `counts` says: shown as "200+" (#389). Older servers don't send it. */
+  more?: Record<"posts" | "comments" | "communities" | "users", boolean>;
   community: { name: string } | null;
   operators: SearchOperator[];
 } & (

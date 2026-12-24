@@ -40,7 +40,7 @@ import { Item, ItemList, ItemMeta, MetaDot } from "@/components/ui/item-list";
 import { PageHeader } from "@/components/ui/page-header";
 import { RelativeTime } from "@/components/ui/relative-time";
 import { SegmentedControl, type SegmentedOption } from "@/components/ui/segmented-control";
-import { formatCount } from "@/lib/format";
+import { formatCount, formatTotal } from "@/lib/format";
 import { searchHref } from "@/lib/search/url";
 import { UserBadge } from "@/components/ui/user-badge";
 import type { CommentSearchHit, SearchResults, UserSearchHit } from "@/lib/services/search";
@@ -115,6 +115,7 @@ export function SearchPageClient({
     value: t,
     ...TYPE_LABELS[t],
     count: results && params.q && !tooShort ? results.counts[t] : undefined,
+    countMore: results?.more[t],
   }));
   const sortOptions: SegmentedOption<SearchSort>[] = (["relevance", "new", "top"] as const).map((s) => ({
     value: s,
@@ -130,7 +131,7 @@ export function SearchPageClient({
         title="Search"
         description={
           results && params.q && !tooShort
-            ? `${formatCount(results.total)} ${results.total === 1 ? "result" : "results"} for “${params.q}”`
+            ? `${formatTotal(results.total, results.more[results.type])} ${results.total === 1 ? "result" : "results"} for “${params.q}”`
             : "Find posts, comments, communities and people."
         }
       />

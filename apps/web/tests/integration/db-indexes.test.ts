@@ -208,6 +208,11 @@ describe("hot query indexes (#197)", () => {
       "comment_search_idx",
     ],
     [
+      "two-letter people search (#389)",
+      `SELECT id FROM "User" u WHERE (search_normalize('ka') <% u."searchText" AND u."searchText" ~ ('(^|[^[:alnum:]])' || search_normalize('ka')))`,
+      "user_search_trgm_idx",
+    ],
+    [
       "home feed, newest first",
       `SELECT id FROM "Post" WHERE status = 'PUBLISHED' AND "isDeleted" = false ORDER BY "createdAt" DESC, id DESC LIMIT 26`,
       "Post_not_deleted_createdAt_id_idx",

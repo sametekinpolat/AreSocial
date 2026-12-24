@@ -58,6 +58,10 @@ import { realCommunity } from "@/lib/queries/community-visibility";
  * naming a community or person that doesn't exist is searched as text.
  * With `in:`, `by:` or `time:`, the query may have no other words: the
  * results are then everything those operators allow.
+ *
+ * A broad query costs little more than a narrow one (#389): counting stops
+ * just past the last result that can be opened, and relevance ranks only the
+ * newest matches. Both happen after the rules above have been applied.
  */
 
 export type SearchViewer = { viewerId: string | null; ip: string };
@@ -102,7 +106,9 @@ export type UserSearchHit = {
   badge: BadgeDisplay | null;
 };
 
+/** Matches of each type, at most `MAX_RESULTS`; `SearchMore` says where there are more. */
 export type SearchCounts = Record<SearchType, number>;
+export type SearchMore = Record<SearchType, boolean>;
 
 type Page<T> = { items: T[]; total: number; page: number; pageCount: number };
 
@@ -110,6 +116,7 @@ export type SearchResults = {
   query: string;
   sort: SearchSort;
   counts: SearchCounts;
+  more: SearchMore;
   /** The community the search is scoped to, if any (and if it exists). */
   community: { name: string } | null;
   /**
@@ -142,7 +149,7 @@ type Context = {
   authorHides: { posts: boolean; comments: boolean };
   since: Date | null;
   /** Normalised in SQL; escaped for LIKE here. */
-  likeTerms: string[];
+  nameTerms: NameTerm[];
   /** The whole query, for ranking names that match it. */
   phrase: string;
   communityId: string | null;
@@ -152,7 +159,16 @@ type Context = {
   viewerId: string | null;
 };
 
+/** A word to find in names. */
+type NameTerm = { text: string; letters: number };
+
+/** Words with fewer letters can't use the trigram index to look inside other words. */
+const TRIGRAM = 3;
+
+const nameTerm = (term: string): NameTerm => ({ text: escapeLike(term), letters: [...term].length });
+
 const NO_COUNTS: SearchCounts = { posts: 0, comments: 0, communities: 0, users: 0 };
+const NO_MORE: SearchMore = { posts: false, comments: false, communities: false, users: false };
 
 type Built = {
   ctx: Context | null;
@@ -245,7 +261,7 @@ async function buildContext(
       authorId: author?.id ?? null,
       authorHides: { posts: authorHides.posts, comments: authorHides.comments },
       since: timeOp ? new Date(now - SEARCH_TIME_DAYS[timeOp.value] * 86_400_000) : null,
-      likeTerms: (nameTerms.length ? nameTerms : terms).map(escapeLike),
+      nameTerms: (nameTerms.length ? nameTerms : terms).map(nameTerm),
       phrase: escapeLike(terms.join(" ")),
       communityId: community?.id ?? null,
       flairId: flair?.id ?? null,
@@ -268,6 +284,35 @@ function notBlocked(ctx: Context, userColumn: Prisma.Sql) {
 const offsetFor = (page: number) => (page - 1) * SEARCH_LIMITS.pageSize;
 const pageCountFor = (total: number) =>
   Math.min(SEARCH_LIMITS.maxPages, Math.max(1, Math.ceil(total / SEARCH_LIMITS.pageSize)));
+
+/** The last result that can be opened. */
+const MAX_RESULTS = SEARCH_LIMITS.pageSize * SEARCH_LIMITS.maxPages;
+
+/** How many rows `from` has, counted no further than one past the last result that can be opened (#389). */
+async function countUpToMax(from: Prisma.Sql) {
+  const [row] = await prisma.$queryRaw<{ n: number }[]>`
+    SELECT count(*)::int AS n FROM (SELECT 1 ${from} LIMIT ${MAX_RESULTS + 1}) m`;
+  return row?.n ?? 0;
+}
+
+/**
+ * Relevance looks at the newest matches only (#389): scoring every match of
+ * a broad query is slow. With fewer matches than that, all are ranked.
+ * Without words there is nothing to score, so everything stays in.
+ */
+const ranksNewest = (ctx: Context, sort: SearchSort) => sort === "relevance" && Boolean(ctx.tsQuery);
+
+/** Ids of the newest matches in `from`, best first; `row` is the posts' or comments' alias there. */
+function rankNewest(row: Prisma.Sql, from: Prisma.Sql) {
+  return Prisma.sql`
+    SELECT m.id FROM (
+      SELECT ${row}.id, ${row}."searchVector" AS vector, s.query, ${row}.upvotes - ${row}.downvotes AS score, ${row}."createdAt"
+      ${from}
+      ORDER BY ${row}."createdAt" DESC, ${row}.id DESC
+      LIMIT ${SEARCH_LIMITS.rankMax}
+    ) m
+    ORDER BY ts_rank_cd(m.vector, m.query) DESC, m.score DESC, m."createdAt" DESC, m.id`;
+}
 
 // ─── Posts ───────────────────────────────────────────────────────────────────
 
@@ -325,11 +370,6 @@ const POST_ORDER: Record<SearchSort, Prisma.Sql> = {
   top: Prisma.sql`(p.upvotes - p.downvotes) DESC, p."createdAt" DESC, p.id`,
 };
 
-async function countPosts(ctx: Context) {
-  const [row] = await prisma.$queryRaw<{ n: number }[]>`SELECT count(*)::int AS n ${postsFrom(ctx)}`;
-  return row?.n ?? 0;
-}
-
 const HEADLINE_TITLE = `HighlightAll=true, StartSel="${HIGHLIGHT_START}", StopSel="${HIGHLIGHT_END}"`;
 const HEADLINE_BODY = `MaxWords=35, MinWords=15, MaxFragments=2, FragmentDelimiter=" … ", StartSel="${HIGHLIGHT_START}", StopSel="${HIGHLIGHT_END}"`;
 
@@ -351,8 +391,7 @@ async function postHighlights(ctx: Context, ids: string[]) {
 
 async function findPostIds(ctx: Context, sort: SearchSort, limit: number, offset: number) {
   const rows = await prisma.$queryRaw<{ id: string }[]>`
-    SELECT p.id ${postsFrom(ctx)}
-    ORDER BY ${POST_ORDER[sort]}
+    ${ranksNewest(ctx, sort) ? rankNewest(Prisma.sql`p`, postsFrom(ctx)) : Prisma.sql`SELECT p.id ${postsFrom(ctx)} ORDER BY ${POST_ORDER[sort]}`}
     LIMIT ${limit} OFFSET ${offset}`;
   return rows.map((r) => r.id);
 }
@@ -405,15 +444,9 @@ const COMMENT_ORDER: Record<SearchSort, Prisma.Sql> = {
   top: Prisma.sql`(cm.upvotes - cm.downvotes) DESC, cm."createdAt" DESC, cm.id`,
 };
 
-async function countComments(ctx: Context) {
-  const [row] = await prisma.$queryRaw<{ n: number }[]>`SELECT count(*)::int AS n ${commentsFrom(ctx)}`;
-  return row?.n ?? 0;
-}
-
 async function findCommentIds(ctx: Context, sort: SearchSort, limit: number, offset: number) {
   const rows = await prisma.$queryRaw<{ id: string }[]>`
-    SELECT cm.id ${commentsFrom(ctx)}
-    ORDER BY ${COMMENT_ORDER[sort]}
+    ${ranksNewest(ctx, sort) ? rankNewest(Prisma.sql`cm`, commentsFrom(ctx)) : Prisma.sql`SELECT cm.id ${commentsFrom(ctx)} ORDER BY ${COMMENT_ORDER[sort]}`}
     LIMIT ${limit} OFFSET ${offset}`;
   return rows.map((r) => r.id);
 }
@@ -467,15 +500,20 @@ async function commentHits(ctx: Context, ids: string[]): Promise<CommentSearchHi
 
 // ─── Communities ─────────────────────────────────────────────────────────────
 
-/** Every word appears in the name or description, or nearly does (a small typo). */
-function termsMatch(column: Prisma.Sql, likeTerms: string[]) {
-  return Prisma.join(
-    likeTerms.map(
-      (t) =>
-        Prisma.sql`(${column} LIKE '%' || search_normalize(${t}) || '%' OR search_normalize(${t}) <% ${column})`
-    ),
-    " AND "
-  );
+/** The word appears in the name or description, or nearly does (a small typo). */
+function termMatches(column: Prisma.Sql, { text }: NameTerm) {
+  return Prisma.sql`(${column} LIKE '%' || search_normalize(${text}) || '%' OR search_normalize(${text}) <% ${column})`;
+}
+
+/**
+ * A short word starts a word of the text: "ka" finds "kaan" and "ada_ka", not
+ * "erkan" (#389). Looking for so few letters anywhere reads every row. The
+ * similarity test adds nothing to two letters except the use of the index.
+ * Terms are only letters and digits, so they are safe inside the pattern.
+ */
+function startsWord(column: Prisma.Sql, { text, letters }: NameTerm) {
+  const starts = Prisma.sql`${column} ~ ('(^|[^[:alnum:]])' || search_normalize(${text}))`;
+  return letters === 2 ? Prisma.sql`(search_normalize(${text}) <% ${column} AND ${starts})` : starts;
 }
 
 /** Names equal to the query rank first, then names starting with it, then the closest. */
@@ -494,7 +532,7 @@ function communitiesFrom(ctx: Context) {
     FROM "Community" c
     WHERE NOT c."isUserProfile" AND c."deletedAt" IS NULL
       ${ctx.nsfw ? Prisma.empty : Prisma.sql`AND NOT c."isNsfw"`}
-      AND ${termsMatch(Prisma.sql`c."searchText"`, ctx.likeTerms)}`;
+      AND ${Prisma.join(ctx.nameTerms.map((t) => termMatches(Prisma.sql`c."searchText"`, t)), " AND ")}`;
 }
 
 /** Member count, kept by a trigger (#207). */
@@ -509,11 +547,6 @@ function communityOrder(ctx: Context, sort: SearchSort) {
     case "relevance":
       return Prisma.sql`${nameRank(Prisma.sql`c.name`, Prisma.sql`c."searchText"`, ctx.phrase)} DESC, ${MEMBERS} DESC, c.id`;
   }
-}
-
-async function countCommunities(ctx: Context) {
-  const [row] = await prisma.$queryRaw<{ n: number }[]>`SELECT count(*)::int AS n ${communitiesFrom(ctx)}`;
-  return row?.n ?? 0;
 }
 
 async function findCommunityIds(ctx: Context, sort: SearchSort, limit: number, offset: number) {
@@ -553,11 +586,12 @@ async function communityHits(ctx: Context, ids: string[]): Promise<CommunitySear
 // ─── Users ───────────────────────────────────────────────────────────────────
 
 function usersFrom(ctx: Context) {
+  const text = Prisma.sql`u."searchText"`;
   return Prisma.sql`
     FROM "User" u
     WHERE u.username IS NOT NULL
       AND u."deletionScheduledAt" IS NULL
-      AND ${termsMatch(Prisma.sql`u."searchText"`, ctx.likeTerms)}
+      AND ${Prisma.join(ctx.nameTerms.map((t) => (t.letters < TRIGRAM ? startsWord(text, t) : termMatches(text, t))), " AND ")}
       ${notBlocked(ctx, Prisma.sql`u.id`)}`;
 }
 
@@ -570,11 +604,6 @@ function userOrder(ctx: Context, sort: SearchSort) {
     case "relevance":
       return Prisma.sql`${nameRank(Prisma.sql`u.username`, Prisma.sql`u."searchText"`, ctx.phrase)} DESC, (u."postKarma" + u."commentKarma") DESC, u.id`;
   }
-}
-
-async function countUsers(ctx: Context) {
-  const [row] = await prisma.$queryRaw<{ n: number }[]>`SELECT count(*)::int AS n ${usersFrom(ctx)}`;
-  return row?.n ?? 0;
 }
 
 async function findUserIds(ctx: Context, sort: SearchSort, limit: number, offset: number) {
@@ -603,16 +632,21 @@ async function userHits(ids: string[]): Promise<UserSearchHit[]> {
 
 // ─── Entry points ────────────────────────────────────────────────────────────
 
-async function countAll(ctx: Context): Promise<SearchCounts> {
+async function countAll(ctx: Context): Promise<{ counts: SearchCounts; more: SearchMore }> {
   // A scoped search only looks at that community's posts and comments.
   const names = !ctx.communityId && namesSearchable(ctx);
   const [posts, comments, communities, users] = await Promise.all([
-    countPosts(ctx),
-    countComments(ctx),
-    names ? countCommunities(ctx) : Promise.resolve(0),
-    names ? countUsers(ctx) : Promise.resolve(0),
+    countUpToMax(postsFrom(ctx)),
+    countUpToMax(commentsFrom(ctx)),
+    names ? countUpToMax(communitiesFrom(ctx)) : Promise.resolve(0),
+    names ? countUpToMax(usersFrom(ctx)) : Promise.resolve(0),
   ]);
-  return { posts, comments, communities, users };
+  const shown = (n: number) => Math.min(n, MAX_RESULTS);
+  const beyond = (n: number) => n > MAX_RESULTS;
+  return {
+    counts: { posts: shown(posts), comments: shown(comments), communities: shown(communities), users: shown(users) },
+    more: { posts: beyond(posts), comments: beyond(comments), communities: beyond(communities), users: beyond(users) },
+  };
 }
 
 /**
@@ -638,36 +672,41 @@ export async function search(params: SearchParams, viewer: SearchViewer): Promis
   const type: SearchType = community && wanted !== "comments" ? "posts" : wanted;
 
   if (!ctx) {
-    return ok("", { ...base, type, items: [], total: 0, pageCount: 1, counts: NO_COUNTS } as SearchResults);
+    return ok("", { ...base, type, items: [], total: 0, pageCount: 1, counts: NO_COUNTS, more: NO_MORE } as SearchResults);
   }
 
   const offset = offsetFor(params.page);
   const limit = SEARCH_LIMITS.pageSize;
-  const counts = countAll(ctx);
+  // Awaited together with the results, so when both fail neither error is left unhandled (#389).
+  const counted = countAll(ctx);
 
   if (type === "posts") {
-    const ids = await findPostIds(ctx, params.sort, limit, offset);
-    const [items, c] = await Promise.all([postHits(ctx, ids), counts]);
-    return ok("", { ...base, type, items, total: c.posts, pageCount: pageCountFor(c.posts), counts: c });
+    const [items, c] = await Promise.all([
+      findPostIds(ctx, params.sort, limit, offset).then((ids) => postHits(ctx, ids)),
+      counted,
+    ]);
+    return ok("", { ...base, ...c, type, items, total: c.counts.posts, pageCount: pageCountFor(c.counts.posts) });
   }
   if (type === "comments") {
-    const ids = await findCommentIds(ctx, params.sort, limit, offset);
-    const [items, c] = await Promise.all([commentHits(ctx, ids), counts]);
-    return ok("", { ...base, type, items, total: c.comments, pageCount: pageCountFor(c.comments), counts: c });
+    const [items, c] = await Promise.all([
+      findCommentIds(ctx, params.sort, limit, offset).then((ids) => commentHits(ctx, ids)),
+      counted,
+    ]);
+    return ok("", { ...base, ...c, type, items, total: c.counts.comments, pageCount: pageCountFor(c.counts.comments) });
   }
   if (!namesSearchable(ctx)) {
     // by:, time: or operators alone: no communities or people to show.
-    const c = await counts;
-    return ok("", { ...base, type, items: [], total: 0, pageCount: 1, counts: c } as SearchResults);
+    return ok("", { ...base, ...(await counted), type, items: [], total: 0, pageCount: 1 } as SearchResults);
   }
   if (type === "communities") {
-    const ids = await findCommunityIds(ctx, params.sort, limit, offset);
-    const [items, c] = await Promise.all([communityHits(ctx, ids), counts]);
-    return ok("", { ...base, type, items, total: c.communities, pageCount: pageCountFor(c.communities), counts: c });
+    const [items, c] = await Promise.all([
+      findCommunityIds(ctx, params.sort, limit, offset).then((ids) => communityHits(ctx, ids)),
+      counted,
+    ]);
+    return ok("", { ...base, ...c, type, items, total: c.counts.communities, pageCount: pageCountFor(c.counts.communities) });
   }
-  const ids = await findUserIds(ctx, params.sort, limit, offset);
-  const [items, c] = await Promise.all([userHits(ids), counts]);
-  return ok("", { ...base, type, items, total: c.users, pageCount: pageCountFor(c.users), counts: c });
+  const [items, c] = await Promise.all([findUserIds(ctx, params.sort, limit, offset).then(userHits), counted]);
+  return ok("", { ...base, ...c, type, items, total: c.counts.users, pageCount: pageCountFor(c.counts.users) });
 }
 
 export type SearchSuggestions = {
