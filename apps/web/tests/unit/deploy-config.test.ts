@@ -9,16 +9,20 @@ import { isBetaAllowed } from "@/lib/beta-access";
 import { buildInfo, buildLabel } from "@/lib/build-info";
 import { securityHeaders } from "@/lib/security-headers";
 
-const BOTH = [
-  "DATABASE_URL", "REDIS_URL", "NEXT_PUBLIC_APP_URL",
-  "SMTP_HOST", "SMTP_PORT", "SMTP_USER", "SMTP_PASSWORD", "SMTP_FROM_EMAIL",
+const APP = [
+  "DATABASE_URL", "REDIS_URL",
   "S3_ENDPOINT", "S3_REGION", "S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY",
   "S3_UPLOAD_BUCKET", "S3_MEDIA_BUCKET", "S3_VAULT_BUCKET", "MEDIA_PUBLIC_BASE_URL",
 ];
-const WEB_ONLY = ["AUTH_SECRET", "AUTH_URL", "MOBILE_JWT_KEYS", "TWO_FACTOR_ENCRYPTION_KEY", "APP_ORIGIN"];
+const SERVER = [...APP, "NEXT_PUBLIC_APP_URL", "SMTP_HOST", "SMTP_PORT", "SMTP_USER", "SMTP_PASSWORD", "SMTP_FROM_EMAIL"];
+const REQUIRED = {
+  web: [...SERVER, "AUTH_SECRET", "AUTH_URL", "MOBILE_JWT_KEYS", "TWO_FACTOR_ENCRYPTION_KEY"],
+  worker: SERVER,
+  jobs: [...APP, "APP_ORIGIN"],
+};
 const filled = (names: string[]): Record<string, string> => Object.fromEntries(names.map((name) => [name, "x"]));
-const COMPLETE = { web: filled([...BOTH, ...WEB_ONLY]), worker: filled(BOTH) };
-const ROLES = ["web", "worker"] as const;
+const COMPLETE = { web: filled(REQUIRED.web), worker: filled(REQUIRED.worker), jobs: filled(REQUIRED.jobs) };
+const ROLES = ["web", "worker", "jobs"] as const;
 const names = (missing: string[]) => missing.map((m) => m.split(" ")[0]).sort();
 
 describe("required settings on a deployed server (#249, #449)", () => {
@@ -32,18 +36,18 @@ describe("required settings on a deployed server (#249, #449)", () => {
     expect(() => checkDeployEnv(role, { ...COMPLETE[role], DEPLOY_ENV: "staging" })).not.toThrow();
   });
 
-  it("asks each process for its own settings and no others", () => {
-    expect(names(missingDeployEnv("web", {}))).toEqual([...BOTH, ...WEB_ONLY].sort());
-    expect(names(missingDeployEnv("worker", {}))).toEqual([...BOTH].sort());
+  it.each(ROLES)("%s: asks for its own settings and no others", (role) => {
+    expect(names(missingDeployEnv(role, {}))).toEqual([...REQUIRED[role]].sort());
   });
 
   it.each([
     ["web", "web server"],
     ["worker", "media worker"],
+    ["jobs", "setup jobs"],
   ] as const)("%s: names the process, and each missing or blank variable with what it is for", (role, process) => {
-    const env = { ...COMPLETE[role], DEPLOY_ENV: "staging", SMTP_PASSWORD: " ", REDIS_URL: undefined };
+    const env = { ...COMPLETE[role], DEPLOY_ENV: "staging", S3_REGION: " ", REDIS_URL: undefined };
     expect(() => checkDeployEnv(role, env)).toThrow(
-      `Missing settings for the staging ${process}: REDIS_URL (redis), SMTP_PASSWORD (email).`
+      `Missing settings for the staging ${process}: REDIS_URL (redis), S3_REGION (media storage).`
     );
   });
 
@@ -107,6 +111,56 @@ describe("the staging .env template", () => {
     expect(required.length).toBeGreaterThan(0);
     expect([...new Set(required)].filter((name) => !listed.has(name))).toEqual([]);
     expect(listed.has("IMAGE_REPO")).toBe(true);
+  });
+});
+
+describe("the settings each container gets (#449)", () => {
+  const root = join(__dirname, "../../../..");
+  const read = (path: string) => readFileSync(join(root, path), "utf8").replaceAll("\r\n", "\n");
+  const compose = read("deploy/docker-compose.yml");
+  /** The lines nested under the first line that matches. */
+  const block = (text: string, header: RegExp) => {
+    const lines = text.split("\n");
+    const start = lines.findIndex((line) => header.test(line));
+    if (start < 0) throw new Error(`${header} isn't in docker-compose.yml`);
+    const indent = (line: string) => line.search(/\S/);
+    const end = lines.findIndex((line, i) => i > start && line.trim() !== "" && indent(line) <= indent(lines[start]));
+    return lines.slice(start + 1, end < 0 ? undefined : end).join("\n");
+  };
+  const keys = (text: string) => [...text.matchAll(/^\s+([A-Z][A-Z0-9_]*):/gm)].map((m) => m[1]);
+  const settingsOf = (service: string) => {
+    const env = block(block(compose, new RegExp(`^  ${service}:$`)), /^\s+environment:$/);
+    const merged = [...(env.match(/<<: (.*)/)?.[1] ?? "").matchAll(/\*([\w-]+)/g)].map((m) => m[1]);
+    return new Set([...merged.flatMap((anchor) => keys(block(compose, new RegExp(`: &${anchor}$`)))), ...keys(env)]);
+  };
+
+  it.each(ROLES)("%s gets every setting it refuses to start without", (role) => {
+    const given = settingsOf(role);
+    expect(REQUIRED[role].filter((name) => !given.has(name))).toEqual([]);
+    expect(given.has("DEPLOY_ENV")).toBe(true);
+  });
+
+  it("never gives a container the whole .env", () => {
+    expect(compose).not.toMatch(/env_file:\s*(\[\s*)?["']?(\.\/)?\.env\b/);
+    expect(compose).not.toMatch(/^\s+-\s+(path:\s*)?["']?(\.\/)?\.env["']?\s*$/m);
+  });
+
+  it.each(["worker", "jobs"])("%s gets none of the settings only the web server or the tunnel uses", (service) => {
+    const own = /^(AUTH_|MOBILE_JWT_|TWO_FACTOR_|MEDIA_HEALTH_TOKEN|CLOUDFLARE_TUNNEL|POSTGRES_)/;
+    expect([...settingsOf(service)].filter((name) => own.test(name))).toEqual([]);
+  });
+
+  it("web gets none of the settings only the worker, the tunnel or the database uses", () => {
+    expect([...settingsOf("web")].filter((name) => /^(CLOUDFLARE_|MAXMIND_|EXPO_|POSTGRES_)/.test(name))).toEqual([]);
+  });
+
+  it("passes on every setting in the templates, so none is forgotten", () => {
+    const given = new Set(ROLES.flatMap((role) => [...settingsOf(role)]));
+    const template = read("deploy/.env.staging.example") + "\n" + read("apps/web/.env.example");
+    const listed = [...template.matchAll(/^#?\s*([A-Z][A-Z0-9_]+)=/gm)].map((m) => m[1]);
+    const forgotten = listed.filter((name) => !given.has(name) && !compose.includes(`\${${name}`));
+    // Set in the image: deploy/Dockerfile.
+    expect([...new Set(forgotten)]).toEqual(["GEOIP_DIR"]);
   });
 });
 

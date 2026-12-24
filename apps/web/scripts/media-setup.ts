@@ -19,7 +19,11 @@ import {
   PutBucketLifecycleConfigurationCommand,
   PutBucketPolicyCommand,
 } from "@aws-sdk/client-s3";
+import { checkDeployEnv } from "@/lib/deploy-env";
 import { storageClient } from "@/lib/media/storage";
+
+// Stops a deploy that lacks a setting (#449): the steps below only warn.
+checkDeployEnv("jobs");
 
 const { config, s3 } = storageClient();
 const origins = (process.env.APP_ORIGIN || "http://localhost:3000").split(",").map((o) => o.trim()).filter(Boolean);
