@@ -62,6 +62,7 @@ const TONES: Tone[] = ["neutral", "tint", "event", "success", "warning", "danger
 function Kit() {
   const toast = useToast();
   const [sheet, setSheet] = useState(false);
+  const [formSheet, setFormSheet] = useState(false);
   const [segment, setSegment] = useState<"new" | "top">("new");
   const [checked, setChecked] = useState(false);
   return (
@@ -147,9 +148,12 @@ function Kit() {
         <Skeleton className="h-16 rounded-card" />
         <Skeleton className="size-10 rounded-chip" />
       </Card>
-      <View className="flex-row gap-2">
+      <View className="flex-row flex-wrap gap-2">
         <Button variant="outline" onPress={() => setSheet(true)}>
           Open sheet
+        </Button>
+        <Button variant="outline" onPress={() => setFormSheet(true)}>
+          Long form
         </Button>
         <Button variant="soft" onPress={() => toast("Saved.", "success")}>
           Show toast
@@ -159,6 +163,17 @@ function Kit() {
         <Text variant="muted">Sheets slide up from the bottom.</Text>
         <Button block onPress={() => setSheet(false)}>
           Done
+        </Button>
+      </Sheet>
+      {/* Taller than the space above the keyboard: every field and the button stay in reach (#365). */}
+      <Sheet open={formSheet} onClose={() => setFormSheet(false)} title="A long form">
+        {["First", "Second", "Third", "Fourth", "Fifth", "Sixth"].map((name) => (
+          <Field key={name} label={`${name} field`}>
+            <Input accessibilityLabel={`${name} field`} />
+          </Field>
+        ))}
+        <Button block onPress={() => setFormSheet(false)}>
+          Save
         </Button>
       </Sheet>
     </View>

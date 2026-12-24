@@ -7,6 +7,7 @@ export * from "./empty-state";
 export * from "./field";
 export * from "./inline-alert";
 export * from "./input";
+export * from "./keyboard-scroll-view";
 export * from "./menu-item";
 export * from "./relative-time";
 export * from "./screen";

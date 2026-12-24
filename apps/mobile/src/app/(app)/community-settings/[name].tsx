@@ -182,6 +182,8 @@ function RuleForm({ draft, pending, onSave, onCancel }: { draft: RuleDraft; pend
           accessibilityLabel="Rule description"
           maxLength={500}
           multiline
+          textAlignVertical="top"
+          className="h-28 py-3"
         />
       </Field>
       <Button block loading={pending} disabled={!title.trim()} onPress={() => onSave({ id: draft.id, title, description })}>

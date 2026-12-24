@@ -74,7 +74,7 @@ If the phone can't connect:
 | Path | What it is |
 | --- | --- |
 | `src/app/` | Screens (Expo Router). `_layout.tsx` shows the groups the session allows (`src/lib/routing.ts`): `(app)` for reading, `(auth)` as a modal while signed out, `(onboarding)`, or `offline`. |
-| `src/components/ui/` | The native UI kit. Screens are built only from it. |
+| `src/components/ui/` | The native UI kit. Screens are built only from it. Forms go in `Screen`, `FormScreen` (`src/components/layout/`) or `Sheet`, which keep the field being typed in and the buttons reachable while the keyboard is open (#365). |
 | `src/components/post/`, `src/components/rich-text/` | Post card, media, event ticket, the infinite post list, and the native rich-text renderer. |
 | `src/hooks/use-posts.ts` | Feed, post and community queries (TanStack Query, API cursors). |
 | `src/components/comments/`, `src/hooks/use-comments.ts` | The comment thread, the comment bar, and their queries and writes. `src/lib/comment-rows.ts` turns the reply tree into list rows. |
