@@ -2,38 +2,61 @@ import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { register } from "@/instrumentation";
 import { checkDeployEnv, missingDeployEnv } from "@/lib/deploy-env";
 import { isBetaAllowed } from "@/lib/beta-access";
 import { buildInfo, buildLabel } from "@/lib/build-info";
 import { securityHeaders } from "@/lib/security-headers";
 
-const COMPLETE: Record<string, string> = Object.fromEntries(
-  [
-    "DATABASE_URL", "REDIS_URL", "AUTH_SECRET", "AUTH_URL", "NEXT_PUBLIC_APP_URL", "MOBILE_JWT_KEYS", "TWO_FACTOR_ENCRYPTION_KEY",
-    "SMTP_HOST", "SMTP_PORT", "SMTP_USER", "SMTP_PASSWORD", "SMTP_FROM_EMAIL",
-    "S3_ENDPOINT", "S3_REGION", "S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY",
-    "S3_UPLOAD_BUCKET", "S3_MEDIA_BUCKET", "S3_VAULT_BUCKET", "MEDIA_PUBLIC_BASE_URL", "APP_ORIGIN",
-  ].map((name) => [name, "x"])
-);
+const BOTH = [
+  "DATABASE_URL", "REDIS_URL", "NEXT_PUBLIC_APP_URL",
+  "SMTP_HOST", "SMTP_PORT", "SMTP_USER", "SMTP_PASSWORD", "SMTP_FROM_EMAIL",
+  "S3_ENDPOINT", "S3_REGION", "S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY",
+  "S3_UPLOAD_BUCKET", "S3_MEDIA_BUCKET", "S3_VAULT_BUCKET", "MEDIA_PUBLIC_BASE_URL",
+];
+const WEB_ONLY = ["AUTH_SECRET", "AUTH_URL", "MOBILE_JWT_KEYS", "TWO_FACTOR_ENCRYPTION_KEY", "APP_ORIGIN"];
+const filled = (names: string[]): Record<string, string> => Object.fromEntries(names.map((name) => [name, "x"]));
+const COMPLETE = { web: filled([...BOTH, ...WEB_ONLY]), worker: filled(BOTH) };
+const ROLES = ["web", "worker"] as const;
+const names = (missing: string[]) => missing.map((m) => m.split(" ")[0]).sort();
 
-describe("required settings on a deployed server (#249)", () => {
-  it("checks nothing without DEPLOY_ENV, so local runs and CI keep their fallbacks", () => {
-    expect(() => checkDeployEnv({})).not.toThrow();
+describe("required settings on a deployed server (#249, #449)", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it.each(ROLES)("%s: checks nothing without DEPLOY_ENV, so local runs and CI keep their fallbacks", (role) => {
+    expect(() => checkDeployEnv(role, {})).not.toThrow();
   });
 
-  it("passes when everything is set", () => {
-    expect(missingDeployEnv(COMPLETE)).toEqual([]);
-    expect(() => checkDeployEnv({ ...COMPLETE, DEPLOY_ENV: "staging" })).not.toThrow();
+  it.each(ROLES)("%s: passes with only the settings it needs", (role) => {
+    expect(() => checkDeployEnv(role, { ...COMPLETE[role], DEPLOY_ENV: "staging" })).not.toThrow();
   });
 
-  it("names each missing or blank variable and what it is for", () => {
-    const env = { ...COMPLETE, DEPLOY_ENV: "staging", SMTP_PASSWORD: " ", REDIS_URL: undefined };
-    expect(() => checkDeployEnv(env)).toThrow(/REDIS_URL \(redis\), SMTP_PASSWORD \(email\)/);
+  it("asks each process for its own settings and no others", () => {
+    expect(names(missingDeployEnv("web", {}))).toEqual([...BOTH, ...WEB_ONLY].sort());
+    expect(names(missingDeployEnv("worker", {}))).toEqual([...BOTH].sort());
   });
 
-  it("refuses an unknown DEPLOY_ENV", () => {
-    expect(() => checkDeployEnv({ ...COMPLETE, DEPLOY_ENV: "prod" })).toThrow(/staging, production/);
+  it.each([
+    ["web", "web server"],
+    ["worker", "media worker"],
+  ] as const)("%s: names the process, and each missing or blank variable with what it is for", (role, process) => {
+    const env = { ...COMPLETE[role], DEPLOY_ENV: "staging", SMTP_PASSWORD: " ", REDIS_URL: undefined };
+    expect(() => checkDeployEnv(role, env)).toThrow(
+      `Missing settings for the staging ${process}: REDIS_URL (redis), SMTP_PASSWORD (email).`
+    );
+  });
+
+  it.each(ROLES)("%s: refuses an unknown DEPLOY_ENV", (role) => {
+    expect(() => checkDeployEnv(role, { ...COMPLETE[role], DEPLOY_ENV: "prod" })).toThrow(/staging, production/);
+  });
+
+  it("stops the web server at startup when a setting only it needs is missing", async () => {
+    for (const [name, value] of Object.entries(COMPLETE.web)) vi.stubEnv(name, value);
+    vi.stubEnv("NEXT_RUNTIME", "nodejs");
+    vi.stubEnv("DEPLOY_ENV", "staging");
+    vi.stubEnv("AUTH_SECRET", "");
+    await expect(register()).rejects.toThrow("staging web server: AUTH_SECRET (web sign-in).");
   });
 });
 
@@ -74,9 +97,8 @@ describe("the staging .env template", () => {
   const template = readFileSync(join(deploy, ".env.staging.example"), "utf8");
   const listed = new Set([...template.matchAll(/^#?\s*([A-Z][A-Z0-9_]+)=/gm)].map((m) => m[1]));
 
-  it("lists every setting the server refuses to start without", () => {
-    const missing = missingDeployEnv({}).map((m) => m.split(" ")[0]);
-    expect(missing.filter((name) => !listed.has(name))).toEqual([]);
+  it.each(ROLES)("lists every setting the %s process refuses to start without", (role) => {
+    expect(names(missingDeployEnv(role, {})).filter((name) => !listed.has(name))).toEqual([]);
   });
 
   it("lists every value docker-compose.yml requires from it", () => {

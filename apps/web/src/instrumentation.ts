@@ -5,7 +5,7 @@
 export async function register() {
   if (process.env.NEXT_RUNTIME !== "nodejs") return;
   const { checkDeployEnv } = await import("@/lib/deploy-env");
-  checkDeployEnv();
+  checkDeployEnv("web");
   const { checkStaffDomainsConfig } = await import("@/lib/staff-domains");
   checkStaffDomainsConfig();
   const { checkUniversityDomainsConfig } = await import("@/lib/university");
