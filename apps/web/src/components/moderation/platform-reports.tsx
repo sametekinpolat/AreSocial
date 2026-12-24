@@ -13,6 +13,8 @@ import { toast } from "@/components/ui/toast";
 import { callAction } from "@/lib/call-action";
 import type { PlatformDecision, PlatformReport } from "@/lib/services/reports";
 import { HiddenPhotos } from "./hidden-photos";
+import type { ReportCounts } from "@/lib/moderation/report-queue";
+import { QueueNote } from "./queue-note";
 import { RemovalForm } from "./removal-form";
 import { ReportSummary } from "./report-summary";
 import { ReportedMessageButton } from "./reported-message-sheet";
@@ -55,10 +57,10 @@ function ReportedPhotos({ postId, count }: { postId: string; count: number }) {
 /**
  * Site-wide reports for global moderators (#113). Their decision is kept
  * apart from the community's, so a report a community moderator dismissed
- * still waits here.
+ * still waits here. A decision reloads the list, so the next ones move up
+ * (#410).
  */
-export function PlatformReports({ reports: initial }: { reports: PlatformReport[] }) {
-  const [reports, setReports] = useState(initial);
+export function PlatformReports({ reports, counts }: { reports: PlatformReport[]; counts: ReportCounts }) {
   const [filter, setFilter] = useState<Status>("PENDING");
   const [message, setMessage] = useState<ActionMessage>(null);
   const [isPending, startTransition] = useTransition();
@@ -66,7 +68,6 @@ export function PlatformReports({ reports: initial }: { reports: PlatformReport[
   const [removing, setRemoving] = useState<string | null>(null);
 
   const shown = reports.filter((r) => r.platformStatus === filter);
-  const countOf = (s: Status) => reports.filter((r) => r.platformStatus === s).length;
 
   function decide(report: PlatformReport, decision: PlatformDecision, reason?: string) {
     setMessage(null);
@@ -77,19 +78,6 @@ export function PlatformReports({ reports: initial }: { reports: PlatformReport[
         return;
       }
       setRemoving(null);
-      const next: Status = decision === "dismiss" ? "DISMISSED" : "RESOLVED";
-      setReports((prev) =>
-        prev.map((r) => {
-          if (r.id === report.id) return { ...r, platformStatus: next };
-          // Removing the content settles every pending report about it.
-          const sameItem =
-            (report.post && r.post?.id === report.post.id) ||
-            (report.comment && r.comment?.id === report.comment.id) ||
-            (report.message && r.message?.id === report.message.id);
-          if (decision === "remove" && sameItem && r.platformStatus === "PENDING") return { ...r, platformStatus: "RESOLVED" };
-          return r;
-        })
-      );
       toast.success(("success" in result && result.success) || "Saved");
     });
   }
@@ -107,7 +95,7 @@ export function PlatformReports({ reports: initial }: { reports: PlatformReport[
         options={(["PENDING", "RESOLVED", "DISMISSED"] as const).map((s) => ({
           value: s,
           label: STATUS_LABEL[s],
-          count: countOf(s),
+          count: counts[s],
         }))}
       />
 
@@ -117,7 +105,7 @@ export function PlatformReports({ reports: initial }: { reports: PlatformReport[
         <EmptyState
           size="sm"
           icon={<Flag />}
-          title={filter === "PENDING" ? "All caught up" : `No ${STATUS_LABEL[filter].toLowerCase()} reports`}
+          title={filter === "PENDING" ? "All caught up" : `No ${counts[filter] > 0 ? "recent " : ""}${STATUS_LABEL[filter].toLowerCase()} reports`}
           description={filter === "PENDING" ? "Reports about AreSocial's own rules show up here." : undefined}
         />
       ) : (
@@ -200,6 +188,11 @@ export function PlatformReports({ reports: initial }: { reports: PlatformReport[
           })}
         </ItemList>
       )}
+      <QueueNote
+        shown={shown.filter((r) => filter !== "PENDING" || !r.aboutYou).length}
+        total={counts[filter]}
+        pending={filter === "PENDING"}
+      />
     </div>
   );
 }

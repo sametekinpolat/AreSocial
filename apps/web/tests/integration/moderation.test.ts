@@ -326,7 +326,7 @@ describe("reports", () => {
     expect(panel.reports).toEqual([expect.objectContaining({ id: w.report.id, status: "PENDING" })]);
     expect(panel.moderators).toHaveLength(6);
 
-    const overview = await getPlatformModerationOverview();
+    const overview = await getPlatformModerationOverview(w.globalMod.id);
     expect(overview.map((c) => [c.name, c.pendingReports])).toEqual([
       ["arel", 1],
       [quiet.name, 0],
@@ -357,7 +357,7 @@ describe("reports", () => {
     await prisma.report.createMany({
       data: [report(busy.id, "PENDING"), report(busy.id, "PENDING"), report(busy.id, "RESOLVED"), report(done.id, "RESOLVED")],
     });
-    expect((await getPlatformModerationOverview()).map((c) => [c.name, c.pendingReports])).toEqual([
+    expect((await getPlatformModerationOverview(w.globalMod.id)).map((c) => [c.name, c.pendingReports])).toEqual([
       ["busy", 2],
       ["arel", 1],
       ["done", 0],

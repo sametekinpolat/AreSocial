@@ -18,6 +18,8 @@ import { callAction } from "@/lib/call-action";
 import { cn } from "@/lib/utils";
 import type { ReportCategoryKey } from "@aresocial/shared/reports/categories";
 import { resolveBlockedReason } from "@aresocial/shared/reports/permissions";
+import type { ReportCounts } from "@/lib/moderation/report-queue";
+import { QueueNote } from "./queue-note";
 import { ReportSummary } from "./report-summary";
 import { Item, ItemList } from "@/components/ui/item-list";
 import { SegmentedControl } from "@/components/ui/segmented-control";
@@ -49,7 +51,9 @@ type Status = "PENDING" | "RESOLVED" | "DISMISSED";
 type ReportsTabProps = {
   communityId: string;
   communityName: string;
+  /** In the queue's order. A decision reloads them, so the next ones move up (#410). */
   reports: ModerationReport[];
+  counts: ReportCounts;
   /** Resolving a post or comment report removes it (#407). */
   canManagePosts: boolean;
   /** Mutes and bans need "restrict users". */
@@ -68,25 +72,9 @@ const USER_ACTIONS: { value: ReportUserAction; label: string; hint: string; dang
 const removesOf = (r: ModerationReport) =>
   r.post && !r.post.isDeleted ? "post" : r.comment && !r.comment.isDeleted ? "comment" : null;
 
-/** Resolving also closes the other pending reports about the same post or comment, and removes it. */
-function afterResolve(reports: ModerationReport[], resolved: ModerationReport): ModerationReport[] {
-  return reports.map((r) => {
-    if (r.id === resolved.id && !r.post && !r.comment) return { ...r, status: "RESOLVED" };
-    const same = (r.post && r.post.id === resolved.post?.id) || (r.comment && r.comment.id === resolved.comment?.id);
-    if (!same) return r;
-    return {
-      ...r,
-      status: r.status === "PENDING" ? "RESOLVED" : r.status,
-      post: r.post && { ...r.post, isDeleted: true },
-      comment: r.comment && { ...r.comment, isDeleted: true },
-    };
-  });
-}
-
 const STATUS_LABEL: Record<Status, string> = { PENDING: "Pending", RESOLVED: "Resolved", DISMISSED: "Dismissed" };
 
-export function ReportsTab({ communityId, communityName, reports: initial, canManagePosts, canRestrictUsers }: ReportsTabProps) {
-  const [reports, setReports] = useState(initial);
+export function ReportsTab({ communityId, communityName, reports, counts, canManagePosts, canRestrictUsers }: ReportsTabProps) {
   const [statusFilter, setStatusFilter] = useState<Status>("PENDING");
   const [message, setMessage] = useState<ActionMessage>(null);
   const [resolving, setResolving] = useState<{ reportId: string; action: ReportUserAction; reason: string } | null>(null);
@@ -94,7 +82,6 @@ export function ReportsTab({ communityId, communityName, reports: initial, canMa
 
   const userActions = canRestrictUsers ? USER_ACTIONS : USER_ACTIONS.filter((o) => o.value === "none");
   const displayed = reports.filter((r) => r.status === statusFilter);
-  const countOf = (s: Status) => reports.filter((r) => r.status === s).length;
 
   function confirmResolve() {
     if (!resolving) return;
@@ -106,10 +93,6 @@ export function ReportsTab({ communityId, communityName, reports: initial, canMa
         setMessage({ type: "error", text: result.error });
         return;
       }
-      setReports((prev) => {
-        const resolved = prev.find((r) => r.id === reportId);
-        return resolved ? afterResolve(prev, resolved) : prev;
-      });
       setResolving(null);
       toast.success(result.success ?? "Report resolved.");
     });
@@ -123,7 +106,6 @@ export function ReportsTab({ communityId, communityName, reports: initial, canMa
         setMessage({ type: "error", text: result.error });
         return;
       }
-      setReports((prev) => prev.map((r) => (r.id === reportId ? { ...r, status: "DISMISSED" } : r)));
       toast.success(result.success ?? "Report dismissed.");
     });
   }
@@ -141,7 +123,7 @@ export function ReportsTab({ communityId, communityName, reports: initial, canMa
         options={(["PENDING", "RESOLVED", "DISMISSED"] as const).map((s) => ({
           value: s,
           label: STATUS_LABEL[s],
-          count: countOf(s),
+          count: counts[s],
         }))}
       />
 
@@ -150,7 +132,7 @@ export function ReportsTab({ communityId, communityName, reports: initial, canMa
       {displayed.length === 0 ? (
         <EmptyState size="sm"
           icon={<Flag />}
-          title={statusFilter === "PENDING" ? "All caught up" : `No ${STATUS_LABEL[statusFilter].toLowerCase()} reports`}
+          title={statusFilter === "PENDING" ? "All caught up" : `No ${counts[statusFilter] > 0 ? "recent " : ""}${STATUS_LABEL[statusFilter].toLowerCase()} reports`}
           description={statusFilter === "PENDING" ? "New reports from members will show up here." : undefined}
         />
       ) : (
@@ -305,6 +287,11 @@ export function ReportsTab({ communityId, communityName, reports: initial, canMa
           })}
         </ItemList>
       )}
+      <QueueNote
+        shown={displayed.filter((r) => statusFilter !== "PENDING" || !r.aboutYou).length}
+        total={counts[statusFilter]}
+        pending={statusFilter === "PENDING"}
+      />
     </div>
   );
 }

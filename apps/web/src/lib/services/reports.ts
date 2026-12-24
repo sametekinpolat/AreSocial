@@ -5,13 +5,14 @@ import { prisma } from "@/lib/prisma";
 import { alertModerators, settleAlerts } from "@/lib/services/report-alerts";
 import { requestMediaRelocation } from "@/lib/media/access";
 import { closeReports, hideContent, lockContent, type ContentTarget } from "@/lib/moderation/hide-content";
+import { listReportQueue } from "@/lib/moderation/report-queue";
 import { checkRateLimit, reportRateLimit } from "@/lib/rate-limit";
 import { COMMUNITY_RULE } from "@aresocial/shared/reports/categories";
 import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
 import { notifyModeration, parseReason } from "@/lib/services/moderation-notices";
 import { signalUnread } from "@/lib/realtime/bus";
 import { announceRemoval, removeMessage } from "@/lib/services/messages";
-import { REPORT_LIMITS, ReportInputSchema, type ReportInput } from "@aresocial/shared/validations/report";
+import { ReportInputSchema, type ReportInput } from "@aresocial/shared/validations/report";
 import { liveCommunityWhere } from "@/lib/queries/community-visibility";
 
 /**
@@ -266,18 +267,17 @@ async function requireGlobalModerator(userId: string) {
 export type PlatformStatusFilter = "PENDING" | "RESOLVED" | "DISMISSED";
 
 /**
- * Site-wide reports and reports about a community's moderators, newest
- * first. Global moderators only. A report about the viewer comes without
- * its reporter, and can't be acted on (#142). Reports from a deleted
- * community (#399) stay, with the post's text, since its page is gone.
+ * Site-wide reports and reports about a community's moderators, in the
+ * queue's order (`listReportQueue`). Global moderators only. A report about
+ * the viewer comes without its reporter, and can't be acted on (#142).
+ * Reports from a deleted community (#399) stay, with the post's text, since
+ * its page is gone.
  */
 export async function getPlatformReports(userId: string) {
   if (!(await requireGlobalModerator(userId))) return fail("FORBIDDEN", "Only global moderators can see this.");
 
-  const reports = await prisma.report.findMany({
-    where: { platformStatus: { not: null } },
-    orderBy: { createdAt: "desc" },
-    take: REPORT_LIMITS.platformQueueMax,
+  const reports = await listReportQueue(null, userId, (page) => prisma.report.findMany({
+    ...page,
     select: {
       id: true,
       category: true,
@@ -304,7 +304,7 @@ export async function getPlatformReports(userId: string) {
       // Never the text: moderators open it with its context, and that view is logged (#59).
       message: { select: { id: true, createdAt: true, deletedAt: true, removedAt: true } },
     },
-  });
+  }));
   return ok(
     "",
     reports.map(({ reportedUserId, reporter, community, post, ...r }) => {

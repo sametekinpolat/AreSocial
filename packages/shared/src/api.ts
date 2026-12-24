@@ -737,12 +737,15 @@ export type ModLogEntry = {
 
 /**
  * `GET /api/v1/communities/{name}/moderation`: the web's moderation panel,
- * newest first, at most 100 of each list and 200 log entries. Lists the
+ * newest first, at most 100 of each list and 200 log entries. Reports start
+ * with up to 100 pending ones: urgent first, then oldest first, then those
+ * about the viewer. The 30 newest handled ones follow (#410). Lists the
  * viewer may not act on (posts without `canManagePosts`) come empty.
  */
 export type ModerationPanelResponse = {
   community: { id: string; name: string; ownerId: string; isClosed: boolean };
   permissions: ModerationPermissions;
+  /** All pending reports the viewer can act on, also those not in `reports`; without those about the viewer. */
   pendingReports: number;
   reports: ModerationReport[];
   posts: ModerationPost[];

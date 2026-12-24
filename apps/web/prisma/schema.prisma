@@ -869,8 +869,9 @@ model Report {
   notifications Notification[]
 
   @@index([status])
-  @@index([communityId])
-  @@index([platformStatus])
+  /// The moderation queues (#410): by status, in date order.
+  @@index([communityId, status, createdAt, id])
+  @@index([platformStatus, createdAt, id])
   @@index([messageId])
   @@index([postId])
   @@index([commentId])

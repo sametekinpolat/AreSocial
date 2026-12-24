@@ -28,6 +28,7 @@ export function ModPreview() {
           canGovernCommunity: true,
           hasAnyAccess: true,
         }}
+        reportCounts={{ PENDING: 2, RESOLVED: 1, DISMISSED: 0 }}
         reports={[
           { id: "rp1", status: "PENDING", category: null, categoryDetail: null, platformStatus: null, customReason: "Keeps posting the same shoe link in every thread.", aboutModerator: false, aboutYou: false, createdAt: ago(2), reporter: u("selin"), reportedUser: u("shoe.deals"), post: { id: "p9", title: "50% off running shoes — this week only!!!", isDeleted: true }, comment: null, rule: { title: "No spam or ads" } },
           { id: "rp2", status: "PENDING", category: "HARASSMENT", categoryDetail: "SOMEONE_ELSE", platformStatus: "PENDING", customReason: "Third time this week they've gone after slower runners.", aboutModerator: false, aboutYou: false, createdAt: ago(5), reporter: u("mert"), reportedUser: u("pace.police"), post: null, comment: { id: "cm1", body: "If you can't do sub-5 you shouldn't even call yourself a runner.", isDeleted: false, post: { id: "p2", title: "Best budget GPS watch in 2026?" } }, rule: null },

@@ -336,7 +336,7 @@ describe("moderation afterwards", () => {
     const panel = await getModerationPanel(w.community.id, w.globalMod.id);
     expect(panel.posts.map((p) => p.id)).toContain(w.post.id);
     expect(panel.modLogs.map((l) => l.action)).toContain("DELETE_COMMUNITY");
-    expect((await getPlatformModerationOverview()).map((c) => c.name)).toEqual([w.other.name]);
+    expect((await getPlatformModerationOverview(w.globalMod.id)).map((c) => c.name)).toEqual([w.other.name]);
   });
 
   it("keeps a site-wide report open, readable and decidable", async () => {

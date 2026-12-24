@@ -4,8 +4,9 @@ import { COMMUNITY_RULE, REPORT_CATEGORIES, REPORT_CATEGORY_KEYS, type ReportCat
 /** Shared with the report form so UI limits never drift from validation. */
 export const REPORT_LIMITS = {
   noteMax: 500,
-  /** Reports listed at once in the global moderators' queue. */
-  platformQueueMax: 100,
+  /** Listed at once in a moderation queue (#410): the pending reports to handle first, then the newest handled ones. */
+  queuePendingMax: 100,
+  queueHandledMax: 30,
 } as const;
 
 /**

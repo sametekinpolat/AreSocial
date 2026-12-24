@@ -2,7 +2,7 @@ import { canUseGlobalModeratorTools } from "@/lib/moderation/global-moderator";
 import { randomUUID } from "node:crypto";
 import { prisma } from "@/lib/prisma";
 import { signalUnread } from "@/lib/realtime/bus";
-import { settleAlerts } from "@/lib/services/report-alerts";
+import { notAbout, settleAlerts } from "@/lib/services/report-alerts";
 import {
   CommunityStatus,
   MediaAccess,
@@ -18,6 +18,7 @@ import {
 } from "@/generated/prisma/client";
 import { isFail, requirePermission, writeModLog, type InCommunity } from "@/lib/moderation/guard";
 import { closeReports, hideContent, lockContent, type ContentTarget } from "@/lib/moderation/hide-content";
+import { countReportQueue, listReportQueue } from "@/lib/moderation/report-queue";
 import { requestMediaRelocation } from "@/lib/media/access";
 import { ensureLinkPreview } from "@/lib/media/link-preview-store";
 import { normalizeUsername } from "@/lib/username";
@@ -105,15 +106,14 @@ const MOD_LOG_LIMIT = 200;
 
 /**
  * Everything the moderation panel shows. Callers check `ctx.hasAnyAccess`
- * first. Reports about the viewer come marked `aboutYou`, without their
- * reporter (#142).
+ * first. Reports come in the queue's order (`listReportQueue`), with
+ * `reportCounts` for all of them; those about the viewer are marked
+ * `aboutYou`, without their reporter (#142).
  */
 export async function getModerationPanel(communityId: string, viewerId: string) {
-  const [reports, posts, comments, restrictions, modLogs, rules, moderators, flairs] = await Promise.all([
-    prisma.report.findMany({
-      where: { communityId },
-      orderBy: { createdAt: "desc" },
-      take: PANEL_LIMIT,
+  const [reports, reportCounts, posts, comments, restrictions, modLogs, rules, moderators, flairs] = await Promise.all([
+    listReportQueue(communityId, viewerId, (page) => prisma.report.findMany({
+      ...page,
       select: {
         id: true,
         status: true,
@@ -130,7 +130,8 @@ export async function getModerationPanel(communityId: string, viewerId: string) 
         comment: { select: { id: true, body: true, isDeleted: true, post: { select: { id: true, title: true } } } },
         rule: { select: { title: true } },
       },
-    }),
+    })),
+    countReportQueue(communityId, viewerId),
     prisma.post.findMany({
       where: { communityId },
       orderBy: { createdAt: "desc" },
@@ -226,6 +227,7 @@ export async function getModerationPanel(communityId: string, viewerId: string) 
       const aboutYou = reportedUserId === viewerId;
       return { ...r, status: r.status as string, aboutYou, reporter: aboutYou ? null : reporter };
     }),
+    reportCounts,
     posts: posts.map(({ linkPreview, ...p }) => ({
       ...p,
       status: p.status as string,
@@ -268,35 +270,33 @@ export async function isGlobalModerator(userId: string): Promise<boolean> {
   return canUseGlobalModeratorTools(userId);
 }
 
-/** Every community with its pending-report count, most reports first. Global mods only. */
-export async function getPlatformModerationOverview() {
-  const communities = await prisma.community.findMany({
-    where: realCommunity,
-    orderBy: { createdAt: "desc" },
-    take: PANEL_LIMIT,
-    select: {
-      id: true,
-      name: true,
-      status: true,
-      memberCount: true,
-    },
-  });
-  // Counted for the listed communities only (#387).
-  const reports = await prisma.report.groupBy({
+/**
+ * Communities with the number of reports waiting for the viewer. Every one
+ * with waiting reports comes first, most reports first (#410), then the
+ * newest others. Global mods only.
+ */
+export async function getPlatformModerationOverview(viewerId: string) {
+  const waiting = await prisma.report.groupBy({
     by: ["communityId"],
-    where: { communityId: { in: communities.map((c) => c.id) }, status: ReportStatus.PENDING },
+    where: { status: ReportStatus.PENDING, community: realCommunity, ...notAbout(viewerId) },
     _count: { _all: true },
   });
-  const pending = new Map(reports.map((r) => [r.communityId, r._count._all]));
-  return communities
-    .map((c) => ({
-      id: c.id,
-      name: c.name,
-      status: c.status as string,
-      pendingReports: pending.get(c.id) ?? 0,
-      memberCount: c.memberCount,
-    }))
-    .sort((a, b) => b.pendingReports - a.pendingReports);
+  const pending = new Map(waiting.map((r) => [r.communityId!, r._count._all]));
+  const ids = [...pending.keys()];
+  const list = (where: Prisma.CommunityWhereInput, take?: number) =>
+    prisma.community.findMany({
+      where: { ...realCommunity, ...where },
+      orderBy: { createdAt: "desc" },
+      take,
+      select: { id: true, name: true, status: true, memberCount: true },
+    });
+  const [withReports, others] = await Promise.all([
+    list({ id: { in: ids } }),
+    list({ id: { notIn: ids } }, Math.max(0, PANEL_LIMIT - ids.length)),
+  ]);
+  return [...withReports, ...others]
+    .map((c) => ({ ...c, status: c.status as string, pendingReports: pending.get(c.id) ?? 0 }))
+    .sort((x, y) => y.pendingReports - x.pendingReports);
 }
 
 // ─── Reports ─────────────────────────────────────────────────────────────────
@@ -317,18 +317,22 @@ export async function reviewReport(
 
   const resolve = outcome === "resolve";
   return guard(`${outcome}Report`, "Something went wrong.", async () => {
-    await prisma.$transaction(async (tx) => {
-      await tx.report.update({
-        where: { id: reportId },
+    const decided = await prisma.$transaction(async (tx) => {
+      // Of two moderators at once, the first decision stands (#410).
+      const { count } = await tx.report.updateMany({
+        where: { id: reportId, status: ReportStatus.PENDING },
         data: { status: resolve ? ReportStatus.RESOLVED : ReportStatus.DISMISSED },
       });
+      if (count === 0) return false;
       await writeModLog(tx, {
         communityId,
         moderatorId: userId,
         action: resolve ? ModActionType.RESOLVE_REPORT : ModActionType.DISMISS_REPORT,
         details: { reportId },
       });
+      return true;
     });
+    if (!decided) return fail("CONFLICT", "This report has already been reviewed.");
     await settleAlerts(communityId);
     return ok(resolve ? "Report resolved." : "Report dismissed.", { communityName: ctx.communityName });
   });

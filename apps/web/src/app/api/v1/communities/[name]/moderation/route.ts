@@ -33,7 +33,7 @@ export const GET = withApi(
         canManageSettings: ctx.canManageSettings,
         canGovernCommunity: ctx.canGovernCommunity,
       },
-      pendingReports: reports.filter((r) => r.status === "PENDING").length,
+      pendingReports: panel.reportCounts.PENDING,
       reports,
       posts: ctx.canManagePosts ? panel.posts.map((p) => ({ ...p, createdAt: p.createdAt.toISOString() })) : [],
       comments: ctx.canManagePosts ? panel.comments.map((c) => ({ ...c, createdAt: c.createdAt.toISOString() })) : [],
