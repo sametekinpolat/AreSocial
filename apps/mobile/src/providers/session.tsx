@@ -11,7 +11,7 @@ import { api, onSignedOut } from "@/lib/api";
 import { errorMessage, isApiError } from "@/lib/errors";
 import { pendingSignOuts, SIGN_OUT_RETRY_MS } from "@/lib/pending-sign-outs";
 import { stopPushes } from "@/lib/push";
-import { secureTokens } from "@/lib/secure-tokens";
+import { onSessionSaved, readSavedSession } from "@/lib/secure-tokens";
 import { signupProofStore } from "@/lib/signup-proof";
 import { trustedDeviceStore } from "@/lib/trusted-device";
 import { useThemePreference } from "@/theme/theme-provider";
@@ -22,10 +22,17 @@ import { useThemePreference } from "@/theme/theme-provider";
  * `onboarding`, like the web's route guards.
  */
 
-export type SessionStatus = "loading" | "signed-out" | "signed-in" | "offline";
+/** `storage-error`: the phone didn't let the app read the saved session, which is kept (#373). */
+export type SessionStatus = "loading" | "signed-out" | "signed-in" | "offline" | "storage-error";
 
 /** Why a saved session couldn't be checked: nothing answered, or the answer was an error (#375). */
 export type OfflineReason = "connection" | "server";
+
+/** After signing out of a session that couldn't be read (#373). */
+const SESSION_LEFT_OPEN =
+  "You're signed out on this phone. The old session may still be listed in Settings → Account → Devices, where you can end it.";
+/** The phone refused to store the session, so it lasts until the app closes (#373). */
+const SESSION_NOT_SAVED = "Your phone couldn't save your session. You may need to log in again next time you open the app.";
 
 /** What a successful change did to the account, taken from the API's answer. */
 export type AccountChanges = { user?: Partial<MeResponse["user"]>; onboarding?: Onboarding; deletion?: null };
@@ -49,7 +56,7 @@ type Session = {
   onboarding: Onboarding | null;
   /** Set while the account waits for deletion (#144): only the cancel screen shows. */
   deletion: AccountDeletionStatus | null;
-  /** Why the user was signed out, when the server ended the session. */
+  /** What to know about the session: why the server ended it, or a problem with this phone's storage (#373). */
   notice: string | null;
   dismissNotice(): void;
   /** `two_factor`: the password was right and `secondStep` is set; ask for the code next (#350). */
@@ -110,6 +117,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const loaded = useRef(false);
   // Goes up with every `/me` and every saved change, so an older answer can't undo a newer one.
   const latestRead = useRef(0);
+  // Whether the last try to read the saved session failed, and whether the last save did (#373).
+  const unreadable = useRef(false);
+  const unsaved = useRef(false);
 
   const reset = useCallback(
     (message: string | null) => {
@@ -125,13 +135,49 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     [queryClient]
   );
 
+  /** The one way out: nothing here waits for the network (#372). */
+  const leave = useCallback(
+    async (message: string | null) => {
+      // Noted first: a "Try again" that is still running changes it.
+      const lost = unreadable.current;
+      let known = false;
+      // Memory is empty even if deleting fails; the next launch then finds the token on the list.
+      await api.auth
+        .signOut((refreshToken) => {
+          known = true;
+          return pendingSignOuts.add(refreshToken);
+        })
+        .catch(() => {});
+      // Without its token, the server can't be told to end the session (#373).
+      reset(message ?? (lost && !known ? SESSION_LEFT_OPEN : null));
+      void stopPushes();
+      void pendingSignOuts.finish();
+    },
+    [reset]
+  );
+
   const reload = useCallback(async () => {
     const started = account.current;
     const read = ++latestRead.current;
     const outdated = () => account.current !== started || latestRead.current !== read;
-    const saved = await secureTokens.get();
+    let saved;
+    try {
+      saved = await readSavedSession();
+    } catch {
+      if (outdated()) return;
+      unreadable.current = true;
+      if (!loaded.current) setStatus("storage-error");
+      return;
+    }
     if (outdated()) return;
+    unreadable.current = false;
     if (!saved) return reset(null);
+    if (!loaded.current) {
+      // Closed in the middle of signing out: finish that instead.
+      const left = await pendingSignOuts.has(saved.refreshToken);
+      if (outdated()) return;
+      if (left) return leave(null);
+    }
     try {
       const me = await api.me.get();
       if (outdated()) return;
@@ -152,7 +198,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       setOfflineReason(isApiError(error, "NETWORK") ? "connection" : "server");
       setStatus("offline");
     }
-  }, [reset, setPreference]);
+  }, [reset, leave, setPreference]);
 
   const updateAccount = useCallback((changes: AccountChanges) => {
     latestRead.current++;
@@ -161,39 +207,27 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     if (changes.deletion === null) setDeletion(null);
   }, []);
 
-  /** The one way out: nothing here waits for the network (#372). */
-  const leave = useCallback(
-    async (message: string | null) => {
-      // Memory is empty even if deleting fails; the next launch then finds the token on the list.
-      await api.auth.signOut(pendingSignOuts.add).catch(() => {});
-      reset(message);
-      void stopPushes();
-      void pendingSignOuts.finish();
-    },
-    [reset]
-  );
-
   // Restore the saved session once, then follow the client's sign-outs.
   useEffect(() => {
-    let alive = true;
-    void secureTokens.get().then(async (saved) => {
-      // Closed in the middle of signing out: finish that instead.
-      const left = !!saved && (await pendingSignOuts.has(saved.refreshToken));
-      if (!alive) return;
-      if (left) void leave(null);
-      else if (saved) void reload();
-      else reset(null);
-    });
+    const reads = latestRead;
+    void Promise.resolve().then(reload);
     // The server's message says why, e.g. the password was changed (#303).
     const unsubscribe = onSignedOut((message) => {
       reset(message);
       void stopPushes();
     });
+    const stopListening = onSessionSaved((saved) => {
+      if (unsaved.current === !saved) return;
+      unsaved.current = !saved;
+      setNotice((current) => (saved ? (current === SESSION_NOT_SAVED ? null : current) : SESSION_NOT_SAVED));
+    });
     return () => {
-      alive = false;
+      // A read that is still running has nothing to update any more.
+      reads.current++;
       unsubscribe();
+      stopListening();
     };
-  }, [reload, reset, leave]);
+  }, [reload, reset]);
 
   // End sessions the server couldn't be told about yet: now, on return to the app, and while it is open.
   useEffect(() => {
@@ -218,7 +252,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       void pendingSignOuts.finish();
       // A sign-up proof has served once anyone signs in (#306).
       void signupProofStore.clear();
-      setNotice(null);
+      setNotice(unsaved.current ? SESSION_NOT_SAVED : null);
       setSecondStepEnded(null);
       setOnboardingState(data.onboarding);
       // reload() signs in once it knows the account's state, so an account

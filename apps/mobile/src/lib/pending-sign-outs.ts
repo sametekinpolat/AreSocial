@@ -1,6 +1,6 @@
 import * as SecureStore from "expo-secure-store";
 import { api } from "@/lib/api";
-import { SECURE_OPTIONS } from "@/lib/secure-tokens";
+import { SECURE_OPTIONS, withTimeLimit } from "@/lib/secure-tokens";
 
 /**
  * Sessions signed out on this phone that the server hasn't confirmed yet
@@ -19,7 +19,7 @@ let finishing: Promise<void> | null = null;
 /** Empty too when the list is damaged or can't be read: nothing here may stop a sign-out or a launch. */
 async function list(): Promise<string[]> {
   try {
-    const saved: unknown = JSON.parse((await SecureStore.getItemAsync(KEY, SECURE_OPTIONS)) ?? "[]");
+    const saved: unknown = JSON.parse((await withTimeLimit(SecureStore.getItemAsync(KEY, SECURE_OPTIONS))) ?? "[]");
     return Array.isArray(saved) ? saved.filter((token): token is string => typeof token === "string") : [];
   } catch {
     return [];
@@ -30,8 +30,8 @@ async function list(): Promise<string[]> {
 function change(update: (tokens: string[]) => string[]): Promise<void> {
   const run = lastChange.then(async () => {
     const tokens = update(await list());
-    if (tokens.length) await SecureStore.setItemAsync(KEY, JSON.stringify(tokens), SECURE_OPTIONS);
-    else await SecureStore.deleteItemAsync(KEY, SECURE_OPTIONS);
+    if (tokens.length) await withTimeLimit(SecureStore.setItemAsync(KEY, JSON.stringify(tokens), SECURE_OPTIONS));
+    else await withTimeLimit(SecureStore.deleteItemAsync(KEY, SECURE_OPTIONS));
   });
   lastChange = run.catch(() => {});
   return run;
