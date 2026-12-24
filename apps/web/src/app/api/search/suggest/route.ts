@@ -3,6 +3,7 @@ import { auth } from "@/auth";
 import { getRequestIp } from "@/lib/request-ip";
 import type { ServiceErrorCode } from "@/lib/services/result";
 import { searchSuggestions } from "@/lib/services/search";
+import { isUnavailable, withUnavailable } from "@/lib/unavailable";
 import { SuggestParamsSchema } from "@aresocial/shared/validations/search";
 
 /** Results depend on who is asking (blocks, memberships), so never share a cached copy. */
@@ -25,7 +26,7 @@ const STATUS: Record<ServiceErrorCode, number> = {
  * rather than a server action, so the mobile app can call it too.
  * Signed-out visitors can search; visibility rules live in the service.
  */
-export async function GET(request: NextRequest) {
+export const GET = withUnavailable(async (request: NextRequest) => {
   // Repeated keys arrive as arrays, so the schema can take the first one like the search page does.
   const { searchParams } = request.nextUrl;
   const raw = Object.fromEntries([...new Set(searchParams.keys())].map((key) => [key, searchParams.getAll(key)]));
@@ -43,7 +44,8 @@ export async function GET(request: NextRequest) {
     }
     return Response.json(result.data, { headers: PRIVATE });
   } catch (error) {
+    if (isUnavailable(error)) throw error;
     console.error("search suggestions failed", error);
     return Response.json({ error: "Search isn't available right now. Please try again." }, { status: 500, headers: PRIVATE });
   }
-}
+});

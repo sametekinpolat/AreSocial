@@ -7,7 +7,7 @@ import "./globals.css";
  * Last resort when the root layout itself fails (#143). It replaces the
  * whole document, so it keeps to plain markup: no providers, no app shell.
  */
-export default function GlobalError({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
+export default function GlobalError({ error, retry }: { error: Error & { digest?: string }; retry: () => void }) {
   useEffect(() => {
     console.error(error);
   }, [error]);
@@ -22,7 +22,7 @@ export default function GlobalError({ error, reset }: { error: Error & { digest?
           <div className="flex justify-center gap-2">
             <button
               type="button"
-              onClick={reset}
+              onClick={retry}
               className="rounded-full bg-tint px-5 py-2.5 font-semibold text-tint-fg"
             >
               Try again

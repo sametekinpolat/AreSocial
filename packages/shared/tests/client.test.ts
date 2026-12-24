@@ -282,7 +282,7 @@ describe("createApiClient", () => {
 
   describe("staying signed in on bad connections (#208)", () => {
     it("keeps the tokens when the refresh fails with anything but 401", async () => {
-      for (const failure of [error(400, "INVALID"), error(429, "RATE_LIMITED"), error(500, "INTERNAL")]) {
+      for (const failure of [error(400, "INVALID"), error(429, "RATE_LIMITED"), error(500, "INTERNAL"), error(503, "UNAVAILABLE")]) {
         const store = memoryStore(tokens(1, 0));
         const { fetch } = server({ "POST /auth/refresh": () => failure });
         const { api, onSignedOut } = client(store, fetch);

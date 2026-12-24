@@ -1,5 +1,6 @@
 import { unstable_isUnrecognizedActionError, unstable_rethrow } from "next/navigation";
-import { APP_UPDATED_MESSAGE, NETWORK_MESSAGE, UNEXPECTED_MESSAGE } from "@aresocial/shared/request-errors";
+import { APP_UPDATED_MESSAGE, NETWORK_MESSAGE, UNAVAILABLE_MESSAGE, UNEXPECTED_MESSAGE } from "@aresocial/shared/request-errors";
+import { hasUnavailableDigest } from "@/lib/unavailable";
 
 /**
  * A server action whose request failed. `requestFailed` tells it apart from
@@ -33,6 +34,7 @@ export async function callAction<T>(call: () => Promise<T>): Promise<T | Request
 
 function failureMessage(error: unknown) {
   if (unstable_isUnrecognizedActionError(error)) return APP_UPDATED_MESSAGE;
+  if (hasUnavailableDigest(error)) return UNAVAILABLE_MESSAGE;
   // `fetch` rejects with a TypeError when there is no connection.
   return error instanceof TypeError ? NETWORK_MESSAGE : UNEXPECTED_MESSAGE;
 }

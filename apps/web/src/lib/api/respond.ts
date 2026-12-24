@@ -1,4 +1,6 @@
 import type { ApiError, ApiErrorCode } from "@aresocial/shared/api";
+import { UNAVAILABLE_MESSAGE } from "@aresocial/shared/request-errors";
+import { RETRY_AFTER } from "@/lib/unavailable";
 
 /**
  * Responses for `/api/v1` route handlers (#160). #161 builds the `withApi`
@@ -36,6 +38,8 @@ export function respond<T>(result: ApiResult<T>, okStatus = 200): Response {
   const body: ApiError = { error: { code: result.code, message: result.error } };
   const headers: Record<string, string> = { ...NO_STORE };
   if (result.code === "UNAUTHORIZED") headers["WWW-Authenticate"] = 'Bearer realm="aresocial"';
+  // Not for the other UNAVAILABLE answers, e.g. uploads that are switched off.
+  if (result.error === UNAVAILABLE_MESSAGE) Object.assign(headers, RETRY_AFTER);
   return Response.json(body, { status: API_STATUS[result.code], headers });
 }
 
