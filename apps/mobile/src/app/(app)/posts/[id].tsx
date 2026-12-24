@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useReducer, useRef, useState } from "react";
 import { FlatList, Pressable, RefreshControl, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Stack, router, useLocalSearchParams } from "expo-router";
@@ -10,13 +10,14 @@ import type { FeedPostData } from "@aresocial/shared/posts";
 import { hasUnknownRichText } from "@aresocial/shared/rich-text/unknown";
 import { CommentBar, type ComposerMode } from "@/components/comments/comment-bar";
 import { CommentItem, type CommentThreadContext } from "@/components/comments/comment-item";
+import { useKeyboardScroll, useRevealRow } from "@/components/layout/keyboard-list";
 import { PostCard } from "@/components/post/post-card";
 import { Avatar, Button, Chip, EmptyState, SegmentedControl, Skeleton, Text, useToast } from "@/components/ui";
 import { useComments, useMoreComments, useMoreReplies } from "@/hooks/use-comments";
 import { usePost } from "@/hooks/use-posts";
 import { commentRows, rowKey, type CommentRow } from "@/lib/comment-rows";
 import { errorMessage, isApiError } from "@/lib/errors";
-import { KeyboardStickyView } from "react-native-keyboard-controller";
+import { KeyboardController, KeyboardStickyView } from "react-native-keyboard-controller";
 import { siteUrl } from "@/lib/links";
 import { useSession } from "@/providers/session";
 import { useTheme } from "@/theme/theme-provider";
@@ -30,7 +31,8 @@ const SORTS = [
 /**
  * A post's page (#173) with its comments (#178). Opens at once from a list's
  * copy of the post, then refreshes. Missing, removed and blocked posts get
- * the web's messages. The comment bar stays above the keyboard.
+ * the web's messages. The comment bar stays above the keyboard, and the
+ * comments move up with it (#562).
  */
 export default function PostScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -88,9 +90,13 @@ function PostWithComments({ post, refreshing, onRefresh }: { post: FeedPostData;
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const [mode, setMode] = useState<ComposerMode>({ kind: "new" });
   const scrollTo = useRef<string | null>(null);
+  const [, rerender] = useReducer((n: number) => n + 1, 0);
+  const renderScroll = useKeyboardScroll();
 
   const tree = buildCommentTree(comments.data?.items ?? [], sort);
   const rows = commentRows(tree, collapsed);
+  const replyTo = mode.kind === "reply" ? mode.parent.id : null;
+  const reveal = useRevealRow(list, rows.findIndex((r) => !r.more && r.node.id === replyTo), replyTo);
   const visibleCount = post.commentCount;
   const nextCursor = comments.data?.nextCursor;
 
@@ -119,10 +125,14 @@ function PostWithComments({ post, refreshing, onRefresh }: { post: FeedPostData;
     loadingReplies: moreReplies.isPending ? (moreReplies.variables ?? null) : null,
   };
 
-  // A sent comment is scrolled into view once it's in the list.
+  // A sent comment is scrolled into view once it's in the list and the
+  // keyboard has closed: until then the keyboard sets the scroll position.
   const sent = (comment: CommentData) => {
     setMode({ kind: "new" });
-    scrollTo.current = comment.id;
+    void KeyboardController.dismiss().then(() => {
+      scrollTo.current = comment.id;
+      rerender();
+    });
   };
   useEffect(() => {
     const index = scrollTo.current ? rows.findIndex((r) => r.node.id === scrollTo.current) : -1;
@@ -184,9 +194,16 @@ function PostWithComments({ post, refreshing, onRefresh }: { post: FeedPostData;
     <View className="flex-1 bg-canvas">
       <FlatList
         ref={list}
+        testID="comments"
         data={rows}
         keyExtractor={rowKey}
-        renderItem={({ item }) => <CommentItem row={item} ctx={ctx} />}
+        renderScrollComponent={renderScroll}
+        {...reveal.listProps}
+        renderItem={({ item }) => (
+          <View onLayout={(e) => reveal.onRowLayout(rowKey(item), e)}>
+            <CommentItem row={item} ctx={ctx} />
+          </View>
+        )}
         ListHeaderComponent={header}
         ListEmptyComponent={empty}
         ListFooterComponent={
