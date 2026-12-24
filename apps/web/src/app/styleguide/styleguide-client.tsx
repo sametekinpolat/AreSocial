@@ -251,6 +251,8 @@ export function StyleguideClient({ posts: mockPosts }: { posts: Posts }) {
               <Avatar name="can_eats" size="md" />
               <Avatar name="Selin Yılmaz" size="lg" />
               <Avatar name="aresocial" size="xl" />
+              {/* No such file: a photo that can't be loaded shows the initials. */}
+              <Avatar name="broken photo" src="/styleguide/no-such-photo.webp" size="lg" />
               <CommunityAvatar name="runners" size="lg" />
               <CommunityAvatar name="webdev" size="lg" />
             </div>

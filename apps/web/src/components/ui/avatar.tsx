@@ -1,3 +1,5 @@
+"use client"
+
 import * as React from "react"
 
 import { cn } from "@/lib/utils"
@@ -28,6 +30,7 @@ type AvatarProps = {
 /**
  * Avatar with image, or a colourful initials fallback whose colour is
  * stable per name — so the same person/community always looks the same.
+ * A photo that can't be loaded falls back to the initials.
  */
 function Avatar({
   name,
@@ -38,6 +41,9 @@ function Avatar({
   ring = false,
   className,
 }: AvatarProps) {
+  // The address that failed, not a flag: a new photo is tried again.
+  const [failedSrc, setFailedSrc] = React.useState<string | null>(null)
+  const photo = src && src !== failedSrc ? src : null
   const bg = color ?? colorFromString(name)
   const fg = readableForeground(bg)
 
@@ -52,7 +58,7 @@ function Avatar({
         className
       )}
       style={
-        src
+        photo
           ? undefined
           : {
               backgroundColor: bg,
@@ -61,9 +67,18 @@ function Avatar({
             }
       }
     >
-      {src ? (
+      {photo ? (
         // eslint-disable-next-line @next/next/no-img-element -- remote avatars from OAuth providers
-        <img src={src} alt={name} className="size-full object-cover" />
+        <img
+          // A photo in the server's HTML can fail before React listens for errors.
+          ref={(img) => {
+            if (img?.complete && img.naturalWidth === 0) setFailedSrc(photo)
+          }}
+          src={photo}
+          alt={name}
+          onError={() => setFailedSrc(photo)}
+          className="size-full object-cover"
+        />
       ) : (
         <span aria-label={name} role="img">
           {initialsFrom(name)}
