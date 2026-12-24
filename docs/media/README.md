@@ -92,8 +92,10 @@ editable yet (#101).
 2. Fill the `S3_*` and `MEDIA_PUBLIC_BASE_URL` variables in `apps/web/.env` (see
    `apps/web/.env.example`).
 3. `pnpm media:setup` creates the three buckets, the upload bucket's CORS
-   rule and 1-day expiry, and public read on the media bucket. It prints `skip`
-   for anything your server doesn't support. Set those by hand.
+   rule and 1-day expiry, and public read on the media bucket. It fails when
+   a bucket can't be created or a test file can't be written, read and deleted;
+   it keeps trying for a minute first. It prints `WARN` for a rule your server
+   doesn't support. Set those by hand.
 4. `pnpm prisma migrate dev` applies the media migrations.
 5. Run `pnpm dev` and `pnpm worker:media` side by side. Redis must be
    running, because the queue lives there.
@@ -414,7 +416,8 @@ worker and for jobs that no request waits for, such as link previews.
 
 ## Health and alerts (#102)
 
-`getMediaHealth` checks that the pipeline keeps up: a worker is
+`getMediaHealth` checks that the pipeline keeps up: storage answers within
+3 seconds (#450), a worker is
 connected, no job has waited over 5 minutes, at most 50 jobs failed
 recently (BullMQ keeps failures for 24 hours), no upload has been
 processing for 15 minutes, and nothing has waited over 30 minutes for

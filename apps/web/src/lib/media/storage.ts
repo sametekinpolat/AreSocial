@@ -2,6 +2,7 @@ import {
   CopyObjectCommand,
   DeleteObjectsCommand,
   GetObjectCommand,
+  HeadBucketCommand,
   HeadObjectCommand,
   ListObjectsV2Command,
   NoSuchKey,
@@ -271,7 +272,19 @@ function isNotFoundStatus(error: unknown): boolean {
   return status === 404;
 }
 
-/** For the setup script. */
+/** True when the store answers for the media bucket within a few seconds (#450). */
+export async function pingStorage(timeoutMs = 3_000): Promise<boolean> {
+  try {
+    const { config, s3 } = clients();
+    await s3.send(new HeadBucketCommand({ Bucket: config.mediaBucket }), { abortSignal: AbortSignal.timeout(timeoutMs) });
+    return true;
+  } catch (error) {
+    console.error("media storage didn't answer", error);
+    return false;
+  }
+}
+
+/** For the storage setup (setup.ts). */
 export function storageClient() {
   return clients();
 }

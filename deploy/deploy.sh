@@ -4,9 +4,9 @@
 #   ./deploy.sh <tag>            deploy (or roll back to) that tag
 #   ./deploy.sh <tag> --seed     and add the demo content afterwards
 #
-# Order: pull, start the databases, migrate (a failure stops here and the
-# running version keeps serving), start the new web and worker, check
-# health. If the health check fails, the previous tag is put back.
+# Order: pull, start the databases and storage, migrate and set up storage (a
+# failure stops here and the running version keeps serving), start the new web
+# and worker, check health. If that fails, the previous tag is put back.
 # Migrations are not undone by a rollback, so they must keep working with
 # the previous version (add first, remove in a later release).
 set -euo pipefail
@@ -50,7 +50,13 @@ compose --profile jobs pull web worker jobs
 
 log "starting databases, storage, antivirus and the tunnel"
 compose up -d --wait postgres redis
-compose up -d seaweedfs cloudflared
+compose up -d cloudflared
+# The app can't work without storage, so nothing else changes until it is
+# ready (#450). Instant when it's already running.
+if ! compose up -d --wait --wait-timeout 180 seaweedfs; then
+  log "storage isn't ready: web and worker didn't change (${PREVIOUS:-nothing} is running)"
+  exit 1
+fi
 # Uploads are scanned (#102) and the media health check fails while clamd is
 # down, so wait for it. Instant when it's already running; on the very first
 # start it downloads its signatures, which takes a few minutes (the image's
@@ -60,9 +66,9 @@ if ! compose up -d --wait --wait-timeout 600 clamav; then
   exit 1
 fi
 
-log "running migrations"
+log "running migrations and storage setup"
 if ! compose run --rm jobs; then
-  log "migrations FAILED: nothing else changed, ${PREVIOUS:-the old version} keeps running"
+  log "migrations or storage setup FAILED: nothing else changed, ${PREVIOUS:-the old version} keeps running"
   exit 1
 fi
 

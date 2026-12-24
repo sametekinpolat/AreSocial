@@ -31,6 +31,7 @@ const { proxy, direct } = await vi.hoisted(async () => {
 const uploads = vi.hoisted(() => new Map<string, Buffer>());
 vi.mock("@/lib/media/storage", () => ({
   SourceTooLargeError: class extends Error {},
+  pingStorage: vi.fn(async () => true),
   presignUpload: vi.fn(async (key: string) => ({ url: `https://s3.test/${key}`, headers: {}, expiresIn: 300 })),
   headUpload: vi.fn(async (key: string) => (uploads.has(key) ? { size: uploads.get(key)!.byteLength } : null)),
   readUpload: vi.fn(async (key: string) => uploads.get(key) ?? null),
