@@ -148,6 +148,16 @@ describe("the report form", () => {
     expect(router.back).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["1", true],
+    [undefined, false],
+  ])("says that moderators can still read a message you can't (#461): hidden=%s", async (hidden, shown) => {
+    Object.assign(mockParams, { kind: "message", id: "m1", subject: "this message from u/deniz", hidden });
+    await wrap(<ReportScreen />);
+    expect(await screen.findByText(/What's wrong with this message from u\/deniz\?/)).toBeOnTheScreen();
+    expect(!!screen.queryByText("You can't see this message any more, but moderators can still read it.")).toBe(shown);
+  });
+
   it("says why the form can't open, for example on your own post", async () => {
     Object.assign(mockParams, { kind: "post", id: "p1" });
     jest.mocked(api.reports.options).mockRejectedValue(new ApiRequestError("INVALID", "You can't report your own post.", 400));

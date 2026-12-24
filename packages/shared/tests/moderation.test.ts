@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MOD_REASON_MAX, ModReasonSchema, moderationNoticeText, reasonLabel, roleNoticeText, type ModerationNotice } from "../src/moderation";
+import { MOD_REASON_MAX, ModReasonSchema, modLogDetails, moderationNoticeText, reasonLabel, roleNoticeText, type ModerationNotice } from "../src/moderation";
 import { BANNED_MESSAGE, restrictionMessage } from "../src/restrictions";
 import { PUSH_NOTIFICATION_TYPES } from "../src/validations/settings";
 
@@ -40,6 +40,22 @@ describe("moderationNoticeText", () => {
     expect(say({ removed: "event" as never })).toBeNull();
     expect(say({})).toBeNull();
     expect(moderationNoticeText({ communityName: null, postTitle: null, note: null })).toBeNull();
+  });
+});
+
+describe("a closed community (#408)", () => {
+  it("says who closed or reopened it", () => {
+    expect(say({ community: "CLOSED", byTeam: true })).toBe("The AreSocial team closed your community c/chess. Reason: Rule 2");
+    expect(say({ community: "REOPENED", byTeam: true }, { note: null })).toBe("The AreSocial team reopened your community c/chess.");
+  });
+});
+
+describe("modLogDetails", () => {
+  it("gives the reason ready to print, and never the server's own code", () => {
+    expect(modLogDetails({ reason: "Spam" })).toEqual({ reason: "“Spam”", forPlatform: false });
+    expect(modLogDetails({ reason: "Spam", byPlatform: true }).forPlatform).toBe(true);
+    expect(modLogDetails({ reason: "account_deletion" }).reason).toBe("Account being deleted");
+    for (const details of [null, "x", {}, { reason: null }, { reason: 5 }]) expect(modLogDetails(details)).toEqual({ reason: null, forPlatform: false });
   });
 });
 

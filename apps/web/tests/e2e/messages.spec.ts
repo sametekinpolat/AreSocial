@@ -1,7 +1,7 @@
 import { expect, test } from "./fixtures";
 import { storageStatePath, USERS } from "./data";
 import { idOf, query } from "./db";
-import type { Browser, BrowserContext, Page } from "@playwright/test";
+import { devices, type Browser, type BrowserContext, type BrowserContextOptions, type Locator, type Page } from "@playwright/test";
 import { NETWORK_MESSAGE } from "@aresocial/shared/request-errors";
 
 /** The open conversation's messages; the inbox preview repeats their text. */
@@ -41,8 +41,8 @@ test.describe("direct messages", () => {
   });
 
   /** Someone in their own browser, signed in by auth.setup. */
-  const open = async (browser: Browser, user: "member" | "outsider") => {
-    const context = await browser.newContext({ baseURL: test.info().project.use.baseURL, storageState: storageStatePath(user) });
+  const open = async (browser: Browser, user: "member" | "outsider", options: BrowserContextOptions = {}) => {
+    const context = await browser.newContext({ ...options, baseURL: test.info().project.use.baseURL, storageState: storageStatePath(user) });
     contexts.push(context);
     return context.newPage();
   };
@@ -173,6 +173,114 @@ test.describe("direct messages", () => {
       "The exam moved to room 204",
       "See you there",
     ]);
+  });
+
+  test("the recipient reports a message they can't read any more, also by holding it on a phone (#461)", async ({ browser }) => {
+    const [memberId, outsiderId] = await Promise.all([
+      idOf("User", "username", USERS.member.username),
+      idOf("User", "username", USERS.outsider.username),
+    ]);
+    const [conversation] = await query<{ id: string }>(
+      `INSERT INTO "Conversation" (id, "pairKey", "startedById", "lastMessageAt") VALUES (gen_random_uuid(), $1, $2, now()) RETURNING id`,
+      [[memberId, outsiderId].sort().join(":"), memberId]
+    );
+    const id = conversation!.id;
+    await query(`INSERT INTO "ConversationParticipant" ("conversationId", "userId") VALUES ($1, $2), ($1, $3)`, [id, memberId, outsiderId]);
+    const write = (body: string, secondsAgo: number) =>
+      query(
+        `INSERT INTO "Message" (id, "conversationId", "senderId", body, "createdAt")
+         VALUES (gen_random_uuid(), $1, $2, $3, (now() AT TIME ZONE 'UTC') - make_interval(secs => $4))`,
+        [id, memberId, body, secondsAgo]
+      );
+    // The first one is taller than a phone's screen.
+    await write("A long line of an unpleasant message. ".repeat(110).trim(), 20);
+    await write("Go away", 10);
+
+    const phone = devices["Pixel 7"];
+    const [member, outsider] = await Promise.all([
+      open(browser, "member"),
+      open(browser, "outsider", { viewport: phone.viewport, userAgent: phone.userAgent, hasTouch: true, isMobile: true }),
+    ]);
+    await Promise.all([member.goto(`/messages/${id}`), outsider.goto(`/messages/${id}`)]);
+
+    const menu = outsider.getByRole("dialog", { name: "Message options" });
+    /** Keeps a real finger on the message until its menu opens; lifting it leaves the menu open. */
+    const touch = await outsider.context().newCDPSession(outsider);
+    const hold = async (item: Locator) => {
+      // Again while the page is still starting up.
+      await expect(async () => {
+        await item.scrollIntoViewIfNeeded({ timeout: 1_000 });
+        const at = (await item.boundingBox({ timeout: 1_000 }))!;
+        const [from, to] = [Math.max(at.y, 0), Math.min(at.y + at.height, outsider.viewportSize()!.height)];
+        await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: at.x + 20, y: (from + to) / 2 }] });
+        try {
+          await expect(menu).toBeAttached({ timeout: 1_500 });
+        } finally {
+          await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+        }
+      }).toPass();
+      await expect(menu.getByRole("button").first()).toBeVisible();
+    };
+    const box = async (slot: string) => (await outsider.locator(`[data-slot="${slot}"]`).boundingBox())!;
+    /** The menu is on screen, right above or below the message. */
+    const expectBeside = async () => {
+      await expect(async () => {
+        const [actions, copy] = [await box("focus-menu"), await box("focus-menu-item-copy")];
+        const height = outsider.viewportSize()!.height;
+        for (const b of [actions, copy]) {
+          expect(b.y).toBeGreaterThanOrEqual(0);
+          expect(b.y + b.height).toBeLessThanOrEqual(height);
+        }
+        const gap = Math.max(copy.y - (actions.y + actions.height), actions.y - (copy.y + copy.height));
+        expect(gap).toBeGreaterThanOrEqual(0);
+        expect(gap).toBeLessThan(16);
+      }).toPass();
+    };
+
+    // While it can be read: copy or report. A tap outside closes the menu.
+    const short = thread(outsider).getByText("Go away", { exact: true });
+    await hold(short);
+    await expect(menu.getByRole("button")).toHaveText(["Copy text", "Report message"]);
+    await expectBeside();
+    await outsider.touchscreen.tap(5, 5);
+    await expect(menu).toHaveCount(0);
+    await hold(thread(outsider).getByText(/^A long line/));
+    await expectBeside();
+    await outsider.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+
+    // Deleted while the menu is open: only the report is left.
+    await hold(short);
+    await thread(member).getByText("Go away", { exact: true }).hover();
+    await thread(member).getByRole("button", { name: "Message options" }).last().click();
+    await member.getByRole("menuitem", { name: "Delete" }).click();
+    await member.getByRole("button", { name: "Delete", exact: true }).click();
+    await expect(thread(member).getByText("Message deleted")).toBeVisible();
+    await expect(menu.getByRole("button")).toHaveText(["Report message"]);
+    await expectBeside();
+    // The copy grew with the message: nothing of it is cut off.
+    const cut = await outsider
+      .locator('[data-slot="focus-menu-item-copy"]')
+      .evaluate((el) => [el.scrollHeight - el.clientHeight, el.scrollWidth - el.clientWidth]);
+    expect(Math.max(...cut)).toBeLessThanOrEqual(1);
+    // The sender has nothing left to do with it.
+    await expect(thread(member).getByRole("button", { name: "Message options" })).toHaveCount(1);
+
+    await menu.getByRole("button", { name: "Report message" }).click();
+    const form = outsider.getByRole("dialog", { name: "Report message" });
+    await expect(form.getByText("You can't see this message any more, but moderators can still read it.")).toBeVisible();
+    await form.getByRole("button", { name: /^Spam/ }).click();
+    await form.getByRole("button", { name: "Send report" }).click();
+    await expect(outsider.getByText("Report sent", { exact: true })).toBeVisible();
+    const reports = await query(
+      `SELECT 1 FROM "Report" r JOIN "Message" m ON m.id = r."messageId" WHERE m."conversationId" = $1 AND r."reporterId" = $2`,
+      [id, outsiderId]
+    );
+    expect(reports).toHaveLength(1);
+
+    // A screen reader gets a button instead of holding.
+    await thread(outsider).getByRole("button", { name: "Message options" }).last().press("Enter");
+    await expect(menu.getByRole("button")).toHaveText(["Report message"]);
   });
 
   test("an open chat catches up after a gap, and only then is it read (#377)", async ({ browser }) => {

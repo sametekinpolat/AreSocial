@@ -1,18 +1,18 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ComponentRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Alert, AppState, FlatList, Pressable, View } from "react-native";
 import { useFocusEffect } from "expo-router";
 import * as Clipboard from "expo-clipboard";
-import { KeyboardStickyView } from "react-native-keyboard-controller";
+import { KeyboardController, KeyboardStickyView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Copy, Flag, RotateCcw, Send, Trash2, X } from "lucide-react-native";
 import type { DirectMessage, MessageEligibility, MessagePerson } from "@aresocial/shared/api";
-import { goneLabel, newDay, timeLabel } from "@aresocial/shared/message-format";
+import { goneLabel, messageActions, newDay, timeLabel } from "@aresocial/shared/message-format";
 import { compareMessages } from "@aresocial/shared/message-merge";
 import { MESSAGE_LIMITS } from "@aresocial/shared/validations/messages";
 import { useFollowNewest, useKeyboardScroll } from "@/components/layout/keyboard-list";
 import { openReport } from "@/components/safety/safety-menu-items";
-import { InlineAlert, Input, MenuItem, Sheet, Text, useToast } from "@/components/ui";
+import { FocusMenu, focusBackdrop, InlineAlert, Input, MenuItem, Text, useToast, type FocusRect } from "@/components/ui";
 import {
   catchUpConversation,
   messageKeys,
@@ -26,7 +26,7 @@ import { setOpenConversation } from "@/lib/open-conversation";
 import { useCatchUp, useRealtime, useStreamEvents } from "@/providers/realtime";
 import { useSession } from "@/providers/session";
 import { useTheme } from "@/theme/theme-provider";
-import { MessageText } from "./message-parts";
+import { MessageText, personName } from "./message-parts";
 
 /**
  * One conversation (#341), like the web's (#340): the messages, newest at
@@ -59,7 +59,10 @@ export function Conversation({
   const { user } = useSession();
   const viewerId = user?.id ?? null;
   const insets = useSafeAreaInsets();
-  const [menuFor, setMenuFor] = useState<DirectMessage | null>(null);
+  /** The held message's id and place; the message itself is read live, since it can be deleted meanwhile. */
+  const [menuFor, setMenuFor] = useState<{ id: string; rect: FocusRect } | null>(null);
+  const held = messages.find((m) => m.id === menuFor?.id);
+  const menuOpen = !!held && messageActions(held.state, held.senderId === viewerId).any;
   const outbox = useOutbox(other.id, conversationId);
   const markRead = useMarkConversationRead();
 
@@ -154,7 +157,7 @@ export function Conversation({
   const inverted = [...rows].reverse();
 
   return (
-    <View className="flex-1 bg-canvas">
+    <View className="flex-1 bg-canvas" style={focusBackdrop(menuOpen)}>
       <FlatList
         ref={list}
         inverted
@@ -173,7 +176,7 @@ export function Conversation({
                 </Text>
               )}
               {row.kind === "sent" ? (
-                <Bubble message={row.message} mine={row.message.senderId === viewerId} onMenu={() => setMenuFor(row.message)} />
+                <Bubble message={row.message} mine={row.message.senderId === viewerId} held={menuOpen && row.message.id === held.id} onMenu={(rect) => setMenuFor({ id: row.message.id, rect })} />
               ) : (
                 <PendingBubble item={row.item} onRetry={() => outbox.retry(row.item)} onRemove={() => outbox.remove(row.item)} />
               )}
@@ -206,36 +209,80 @@ export function Conversation({
           )}
         </View>
       </KeyboardStickyView>
-      <MessageMenu message={menuFor} other={other} mine={menuFor?.senderId === viewerId} onClose={() => setMenuFor(null)} />
+      {held && menuFor && (
+        <MessageMenu
+          open={menuOpen}
+          rect={menuFor.rect}
+          message={held}
+          other={other}
+          mine={held.senderId === viewerId}
+          onClose={() => setMenuFor(null)}
+        />
+      )}
     </View>
   );
 }
 
-function Bubble({ message, mine, onMenu }: { message: DirectMessage; mine: boolean; onMenu: () => void }) {
-  const visible = message.state === "visible";
+function Bubble({
+  message,
+  mine,
+  held,
+  onMenu,
+}: {
+  message: DirectMessage;
+  mine: boolean;
+  /** Its menu is open. */
+  held: boolean;
+  onMenu: (rect: FocusRect) => void;
+}) {
+  const bubble = useRef<ComponentRef<typeof View>>(null);
+  const hasMenu = messageActions(message.state, mine).any;
+  const measure = () => bubble.current?.measureInWindow((x, y, width, height) => onMenu({ x, y, width, height }));
+  const openMenu = async () => {
+    // The chat moves when the keyboard closes: measure after that.
+    if (KeyboardController.isVisible()) await KeyboardController.dismiss();
+    measure();
+  };
   return (
     <View className={cx("flex-row", mine ? "justify-end" : "justify-start")}>
       <Pressable
-        onLongPress={visible ? onMenu : undefined}
+        ref={bubble}
+        // Deleted while held: the menu follows its new size.
+        onLayout={held ? measure : undefined}
+        onLongPress={hasMenu ? () => void openMenu() : undefined}
         delayLongPress={400}
-        accessibilityHint={visible ? "Long press for options" : undefined}
-        className={cx(
-          "max-w-[80%] rounded-2xl px-3.5 py-2",
-          !visible ? "border border-line" : mine ? "rounded-br-md bg-tint" : "rounded-bl-md bg-surface-2"
-        )}
+        accessibilityHint={hasMenu ? "Long press for options" : undefined}
+        className="max-w-[80%]"
       >
-        {visible ? (
-          <MessageText
-            text={message.body ?? ""}
-            className={cx("font-body text-[15px] leading-6", mine ? "text-tint-fg" : "text-fg")}
-          />
-        ) : (
-          <Text className="font-body text-[15px] italic text-fg-subtle">{goneLabel(message.state)}</Text>
-        )}
-        <Text className={cx("mt-0.5 font-body text-[11px] opacity-70", mine && visible ? "text-right text-tint-fg" : "text-fg-muted")}>
-          {timeLabel(message.createdAt)}
-        </Text>
+        <BubbleContent message={message} mine={mine} />
       </Pressable>
+    </View>
+  );
+}
+
+/** What a bubble shows, in the chat and in focus above the message's menu. */
+function BubbleContent({ message, mine, focused }: { message: DirectMessage; mine: boolean; focused?: boolean }) {
+  const visible = message.state === "visible";
+  return (
+    <View
+      className={cx(
+        "rounded-2xl px-3.5 py-2",
+        !visible ? "border border-line" : mine ? "rounded-br-md bg-tint" : "rounded-bl-md bg-surface-2",
+        // Transparent in the chat; in focus the blurred chat would show through.
+        !visible && focused && "bg-canvas"
+      )}
+    >
+      {visible ? (
+        <MessageText
+          text={message.body ?? ""}
+          className={cx("font-body text-[15px] leading-6", mine ? "text-tint-fg" : "text-fg")}
+        />
+      ) : (
+        <Text className="font-body text-[15px] italic text-fg-subtle">{goneLabel(message.state)}</Text>
+      )}
+      <Text className={cx("mt-0.5 font-body text-[11px] opacity-70", mine && visible ? "text-right text-tint-fg" : "text-fg-muted")}>
+        {timeLabel(message.createdAt)}
+      </Text>
     </View>
   );
 }
@@ -271,63 +318,74 @@ function PendingBubble({ item, onRetry, onRemove }: { item: UnsentMessage; onRet
   );
 }
 
-/** Long press on a message: Copy, then Delete (yours) or Report (theirs). */
+/** Long press on a message: Copy while it has text, then Delete (yours) or Report (theirs). */
 function MessageMenu({
+  open,
+  rect,
   message,
   other,
   mine,
   onClose,
 }: {
-  message: DirectMessage | null;
+  open: boolean;
+  rect: FocusRect;
+  message: DirectMessage;
   other: MessagePerson;
   mine: boolean;
   onClose: () => void;
 }) {
   const toast = useToast();
   const remove = useDeleteMessage();
+  const actions = messageActions(message.state, mine);
   return (
-    <Sheet open={!!message} onClose={onClose} title="Message">
-      {message && (
-        <View>
+    <FocusMenu
+      open={open}
+      onClose={onClose}
+      label="Message options"
+      rect={rect}
+      item={<BubbleContent message={message} mine={mine} focused />}
+      align={mine ? "right" : "left"}
+    >
+      {actions.copy && (
+        <MenuItem
+          icon={Copy}
+          label="Copy text"
+          onPress={() => {
+            onClose();
+            void Clipboard.setStringAsync(message.body ?? "").then(() => toast("Copied", "success"));
+          }}
+        />
+        )}
+        {actions.delete && (
           <MenuItem
-            icon={Copy}
-            label="Copy text"
+            icon={Trash2}
+            label="Delete"
+            danger
             onPress={() => {
               onClose();
-              void Clipboard.setStringAsync(message.body ?? "").then(() => toast("Copied", "success"));
+              Alert.alert("Delete this message?", "It disappears for both of you and shows as “Message deleted”.", [
+                { text: "Cancel", style: "cancel" },
+                {
+                  text: "Delete",
+                  style: "destructive",
+                  onPress: () => remove.mutate(message),
+                },
+              ]);
             }}
           />
-          {mine ? (
-            <MenuItem
-              icon={Trash2}
-              label="Delete"
-              danger
-              onPress={() => {
-                onClose();
-                Alert.alert("Delete this message?", "It disappears for both of you and shows as “Message deleted”.", [
-                  { text: "Cancel", style: "cancel" },
-                  {
-                    text: "Delete",
-                    style: "destructive",
-                    onPress: () => remove.mutate(message),
-                  },
-                ]);
-              }}
-            />
-          ) : (
-            <MenuItem
-              icon={Flag}
-              label="Report message"
-              danger
-              onPress={() => {
-                onClose();
-                openReport("message", message.id, `this message from u/${other.handle}`);
-              }}
-            />
-          )}
-        </View>
-      )}
-    </Sheet>
+        )}
+        {actions.report && (
+          <MenuItem
+            icon={Flag}
+            label="Report message"
+            danger
+            onPress={() => {
+              onClose();
+              openReport("message", message.id, `this message from ${personName(other)}`, message.state !== "visible");
+            }}
+          />
+        )}
+    </FocusMenu>
   );
 }
 

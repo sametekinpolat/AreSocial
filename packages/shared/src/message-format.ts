@@ -11,6 +11,21 @@ const GONE_LABEL: Record<Exclude<DirectMessage["state"], "visible">, string> = {
 /** How a message shows when its text is gone, or when this build doesn't know its state (#444). */
 export const goneLabel = (state: string): string => known(GONE_LABEL, state, "message state") ?? "Message unavailable";
 
+/**
+ * What a message's menu offers (#461), the same on the web and in the app.
+ * A message you received can be reported also when you can't read it any
+ * more; the server decides whether its text is still kept. Nothing for a
+ * message a moderator removed, or a state this build doesn't know.
+ */
+export function messageActions(state: string, mine: boolean): { copy: boolean; delete: boolean; report: boolean; any: boolean } {
+  const visible = state === "visible";
+  const report = !mine && (visible || state === "deleted");
+  return { copy: visible, delete: visible && mine, report, any: visible || report };
+}
+
+/** On the report form, for a message the reporter can't read any more. */
+export const HIDDEN_MESSAGE_NOTE = "You can't see this message any more, but moderators can still read it.";
+
 /** The one-line preview in the inbox. */
 export function previewOf(message: DirectMessage | null, viewerId: string | null): string {
   if (!message) return "";

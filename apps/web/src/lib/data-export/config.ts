@@ -1,3 +1,5 @@
+import { tmpdir } from "node:os";
+
 /**
  * Limits for "Download your data" (#157). Shared by the service, the worker
  * and the settings page, so the numbers shown to users are the ones enforced.
@@ -25,13 +27,21 @@ export const DATA_EXPORT_LIMITS = {
  * can be changed without a code change:
  *  - maxBytes: DATA_EXPORT_MAX_MB (3 GB). Kept under 4 GB, the limit of a
  *    ZIP without the ZIP64 extension.
- *  - timeoutMs: DATA_EXPORT_TIMEOUT_MINUTES (30).
+ *  - timeoutMs: DATA_EXPORT_TIMEOUT_MINUTES (30), from start to upload.
  */
 export function dataExportJobLimits() {
   return {
     maxBytes: Math.min(envNumber("DATA_EXPORT_MAX_MB", 3072) * MB, 4000 * MB),
     timeoutMs: envNumber("DATA_EXPORT_TIMEOUT_MINUTES", 30) * 60 * 1000,
   };
+}
+
+/**
+ * Where ZIPs are built (#390): a disk volume on the server, because the
+ * container's temp folder is in memory. The temp folder elsewhere.
+ */
+export function dataExportDir(): string {
+  return process.env.DATA_EXPORT_DIR?.trim() || tmpdir();
 }
 
 /** Vault key of an export. Not a media key, so media reconciliation leaves it alone. */

@@ -667,7 +667,7 @@ describe("governance (owner-only actions)", () => {
     expectFail(await removeModerator(w.globalMod.id, w.owner.id, w.community.id), "CONFLICT");
   });
 
-  it("lets the owner or a global mod close and reopen the community", async () => {
+  it("lets the owner close, and the owner or a global mod reopen, the community", async () => {
     const w = await world();
 
     expectOk(await setCommunityOpen(w.owner.id, w.community.id, false, "maintenance"));

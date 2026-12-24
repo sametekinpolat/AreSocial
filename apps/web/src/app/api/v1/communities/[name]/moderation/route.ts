@@ -27,7 +27,7 @@ export const GET = withApi(
       waitingReportCounts(viewerId, [community.id]),
     ]);
     return apiOk({
-      community: { id: community.id, name: community.name, ownerId: community.ownerId, isClosed: community.status === "CLOSED" },
+      community: { id: community.id, name: community.name, ownerId: community.ownerId, isClosed: community.status === "CLOSED", closedByPlatform: community.closedByPlatform },
       permissions: {
         isGlobalModerator: ctx.isGlobalModerator,
         isCommunityOwner: ctx.isCommunityOwner,

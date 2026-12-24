@@ -5,7 +5,7 @@ import { redisAvailable } from "./api-helpers";
 import { expectFail, expectOk, hoursFromNow, join, makeCommunity, makeUser } from "./factories";
 import { GET as healthRoute } from "@/app/api/health/route";
 import { GET as mediaHealthRoute } from "@/app/api/health/media/route";
-import { enqueueLinkPreview, MEDIA_QUEUE, mediaQueue, withMediaQueue } from "@/lib/media/queue";
+import { enqueueLinkPreview, EXPORT_QUEUE, MEDIA_QUEUE, mediaQueue, withMediaQueue } from "@/lib/media/queue";
 import { processMedia } from "@/lib/media/processor";
 import { prisma } from "@/lib/prisma";
 import { checkRateLimit, loginRateLimit } from "@/lib/rate-limit";
@@ -46,13 +46,14 @@ if (!hasRedis && process.env.REQUIRE_REDIS) throw new Error("REQUIRE_REDIS is se
 /** The app gives up on a request after 15 s. */
 const ANSWER_MS = 10_000;
 
-const queues = globalThis as unknown as { mediaQueue?: Queue; webMediaQueue?: Queue };
+const queues = globalThis as unknown as { mediaQueue?: Queue; webMediaQueue?: Queue; webExportQueue?: Queue };
 const inspect = new Queue(MEDIA_QUEUE, { connection: { url: direct } });
+const inspectExports = new Queue(EXPORT_QUEUE, { connection: { url: direct } });
 
 /** The next call opens a new connection, as after a restart. */
 async function forgetQueues() {
-  const open = [queues.mediaQueue, queues.webMediaQueue];
-  queues.mediaQueue = queues.webMediaQueue = undefined;
+  const open = [queues.mediaQueue, queues.webMediaQueue, queues.webExportQueue];
+  queues.mediaQueue = queues.webMediaQueue = queues.webExportQueue = undefined;
   await Promise.all(open.map((queue) => queue?.close()));
 }
 
@@ -123,6 +124,8 @@ describe.skipIf(!hasRedis)("while Redis is away (#448)", () => {
     await forgetQueues();
     await inspect.obliterate({ force: true });
     await inspect.close();
+    await inspectExports.obliterate({ force: true });
+    await inspectExports.close();
     await proxy.stop();
   });
 
@@ -173,7 +176,7 @@ describe.skipIf(!hasRedis)("while Redis is away (#448)", () => {
       await restoreRedis();
       await queueRecovers();
       const { id } = expectOk(await requestDataExport(user.id));
-      expect(await inspect.getJob(`data-export-${id}`)).toBeTruthy();
+      expect(await inspectExports.getJob(`data-export-${id}`)).toBeTruthy();
     });
 
     it("answers 503 on both health routes", async () => {

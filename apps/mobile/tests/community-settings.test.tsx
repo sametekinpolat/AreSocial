@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-
 import { Alert, type AlertButton } from "react-native";
 import type { QueryClient } from "@tanstack/react-query";
 import { router } from "expo-router";
-import { COMMUNITY_DELETION } from "@aresocial/shared/communities";
+import { COMMUNITY_CLOSURE, COMMUNITY_DELETION } from "@aresocial/shared/communities";
 import type { CommunitySettingsResponse } from "@aresocial/shared/api";
 import { ApiRequestError } from "@aresocial/shared/client";
 import { COMMUNITY_SWATCHES } from "@aresocial/shared/design";
@@ -231,6 +231,36 @@ describe("status and danger zone", () => {
     await act(async () => client.invalidateQueries());
     await fireEvent.press(await screen.findByRole("button", { name: "Reopen community" }));
     await waitFor(() => expect(settings.setClosed).toHaveBeenCalledWith("cs_students", false, undefined));
+  });
+
+  const closed = { id: "c1", name: "cs_students", ownerId: "u-ada", isClosed: true };
+  const GLOBAL = { ...OWNER, isGlobalModerator: true, isCommunityOwner: false };
+
+  it("shows the owner why AreSocial closed it instead of the button (#408)", async () => {
+    settings.get.mockResolvedValue(
+      makeSettings({
+        community: { ...closed, closedByPlatform: true, platformCloseReason: "Harassment" },
+        permissions: { ...OWNER, canReopen: false },
+      })
+    );
+    await wrap();
+    expect(await screen.findByText(`${COMMUNITY_CLOSURE.byPlatform} Reason: Harassment`)).toBeOnTheScreen();
+    expect(screen.getByText("Closed by AreSocial")).toBeOnTheScreen();
+    expect(screen.queryByRole("button", { name: "Reopen community" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Close for AreSocial" })).toBeNull();
+    expect(button("Delete community")).toBeOnTheScreen();
+  });
+
+  it("asks a global moderator for a reason, also on a community its owner closed (#408)", async () => {
+    settings.get.mockResolvedValue(makeSettings({ community: { ...closed, closedByPlatform: false }, permissions: { ...GLOBAL, canReopen: true } }));
+    await wrap();
+    expect(await screen.findByRole("button", { name: "Reopen community" })).toBeOnTheScreen();
+    expect(button("Close for AreSocial")).toBeDisabled();
+    await fireEvent.changeText(screen.getByLabelText(COMMUNITY_CLOSURE.reasonLabel), "Harassment");
+    await fireEvent.press(button("Close for AreSocial"));
+    expect(jest.mocked(Alert.alert).mock.lastCall![1]).toBe(COMMUNITY_CLOSURE.effect);
+    await pressAlert("Close");
+    await waitFor(() => expect(settings.setClosed).toHaveBeenCalledWith("cs_students", true, "Harassment"));
   });
 
   it("transfers ownership after asking", async () => {

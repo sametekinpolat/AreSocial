@@ -12,13 +12,24 @@ import { makeUser } from "./factories";
 
 export const PASSWORD = "api-Password-for-tests-1";
 
-/** A fresh IP per request, so the general per-IP limit only matters where a test wants it. */
-export const freshIp = () => `10.161.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250) + 1}`;
+const FRESH_IPS = 250 * 250;
+let freshIpSeq = Math.floor(Math.random() * FRESH_IPS);
+
+/**
+ * A fresh IP per request, so per-IP limits only matter where a test wants
+ * them. Counts up, so none repeats within a test file: some limits allow a
+ * single request. Each file starts at a random one, because the counters in
+ * Redis outlive it.
+ */
+export const freshIp = () => {
+  const n = freshIpSeq++ % FRESH_IPS;
+  return `10.161.${Math.floor(n / 250)}.${(n % 250) + 1}`;
+};
 
 /**
  * An IP for a test that uses up a limit on purpose. Outside freshIp's range:
  * an exhausted address stays blocked in Redis for the limit's window, and a
- * later test's random freshIp() must never land on it.
+ * later test's freshIp() must never land on it.
  */
 export const limitTestIp = () => `10.162.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250) + 1}`;
 

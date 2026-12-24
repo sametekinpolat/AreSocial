@@ -109,8 +109,12 @@ type MessageRow = Prisma.MessageGetPayload<{ select: typeof messageSelect }>;
 /** Removed with the sender's content ("Also remove my posts and comments", #144). */
 const removedWithAccount = (sender: AuthorStateFields) => sender.deletionScheduledAt !== null && sender.deletionRemovesContent;
 
+/**
+ * A message its sender deleted stays "deleted" when a moderator removes it
+ * later: in a conversation of two, a new label would say who reported it (#461).
+ */
 export function toMessage(m: MessageRow): DirectMessage {
-  const state = m.removedAt ? "removed" : m.deletedAt || removedWithAccount(m.sender) ? "deleted" : "visible";
+  const state = m.deletedAt ? "deleted" : m.removedAt ? "removed" : removedWithAccount(m.sender) ? "deleted" : "visible";
   return {
     id: m.id,
     conversationId: m.conversationId,
@@ -512,6 +516,7 @@ export async function markConversationRead(userId: string, conversationId: strin
 /**
  * Deletes one of your own messages: both people see "Message deleted". The
  * text is kept, hidden, as evidence, and erased after the retention period.
+ * Until then the other person can report it (#461).
  */
 export async function deleteMessage(userId: string, messageId: string): Promise<ServiceResult> {
   const message = await prisma.message.findUnique({
@@ -609,7 +614,11 @@ export async function getReportedMessageContext(
       reportId,
       messageId,
       participants: participants.map((p) => toPerson(p.user)),
-      messages: [...before.reverse(), at, ...after].map((m) => ({ ...toMessage(m), text: m.body })),
+      messages: [...before.reverse(), at, ...after].map((m) => {
+        const message = toMessage(m);
+        // Moderators see a removal also when the sender had deleted the message first.
+        return { ...message, state: m.removedAt ? "removed" : message.state, text: m.body };
+      }),
     });
   });
 }
@@ -623,13 +632,13 @@ export async function removeMessage(tx: Prisma.TransactionClient, moderatorId: s
   return count > 0;
 }
 
-/** Tells both people's open screens that a message was removed. */
+/** Tells both people's open screens that a message was removed, unless its sender had deleted it: nothing changes for them. */
 export async function announceRemoval(messageId: string): Promise<void> {
   const message = await prisma.message.findUnique({
     where: { id: messageId },
-    select: { conversationId: true, conversation: { select: { participants: { select: { userId: true } } } } },
+    select: { conversationId: true, deletedAt: true, conversation: { select: { participants: { select: { userId: true } } } } },
   });
-  if (!message) return;
+  if (!message || message.deletedAt) return;
   const ids = message.conversation.participants.map((p) => p.userId);
   await publishEvent(ids, { type: "message-deleted", conversationId: message.conversationId, messageId, state: "removed" });
   await signalUnread(ids);

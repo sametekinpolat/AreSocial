@@ -8,7 +8,8 @@ import { setCommunityOpen } from "@/lib/services/moderation";
 /**
  * Closes (`{ closed: true, reason? }`) or reopens a community (#271). A
  * closed community stays readable, but nothing new can be added. Owners and
- * global moderators only.
+ * global moderators only; after a closure by a global moderator the owner
+ * can't reopen it (#408).
  */
 export const PUT = withApi(
   { auth: "required", params: CommunityParamsSchema, body: CommunityStatusBodySchema },

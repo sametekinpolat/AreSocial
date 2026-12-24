@@ -28,6 +28,7 @@ import { decidedByTeam, notifyModeration, notifyRole, parseReason } from "@/lib/
 import { findReplacement, handOverCommunity, isLeaving, lockOwnership } from "@/lib/services/community-handover";
 import { endMembership, isBannedFrom, lockMembership } from "@/lib/services/community-access";
 import { fail, guard, invalid, ok, type ServiceFail, type ServiceResult } from "@/lib/services/result";
+import { canReopenCommunity, COMMUNITY_CLOSURE, governsForPlatform } from "@aresocial/shared/communities";
 import { ModeratorPermissionsSchema } from "@aresocial/shared/validations/api";
 import { resolveBlockedReason } from "@aresocial/shared/reports/permissions";
 import { ownReportError } from "@/lib/services/reports";
@@ -275,7 +276,7 @@ export async function getModerationPanel(communityId: string) {
 export async function getModeratedCommunity(name: string, viewerId: string) {
   const community = await prisma.community.findUnique({
     where: { name },
-    select: { id: true, name: true, ownerId: true, status: true, deletedAt: true },
+    select: { id: true, name: true, ownerId: true, status: true, closedByPlatform: true, platformCloseReason: true, deletedAt: true },
   });
   if (!community) return null;
   const { deletedAt, ...data } = community;
@@ -312,7 +313,7 @@ export async function getPlatformModerationOverview(viewerId: string) {
       where: { ...realCommunity, ...where },
       orderBy: { createdAt: "desc" },
       take,
-      select: { id: true, name: true, status: true, memberCount: true },
+      select: { id: true, name: true, status: true, closedByPlatform: true, memberCount: true },
     });
   const [withReports, others] = await Promise.all([
     list({ id: { in: ids } }),
@@ -1124,6 +1125,9 @@ export async function updateModeratorPermissions(
 
 /**
  * Closes (`open = false`) or reopens a community. Owners and global mods only.
+ * A global moderator who isn't the owner acts for AreSocial (#408): closing
+ * needs a reason, also works on a community that is already closed, and only
+ * global moderators other than the owner can undo it. The owner is told.
  * When its owner's account is gone or being deleted, reopening gives it to a
  * moderator or member, as restoring does; with nobody left it stays closed (#409).
  */
@@ -1131,46 +1135,70 @@ export async function setCommunityOpen(
   userId: string,
   communityId: string,
   open: boolean,
-  reason?: string
+  reason?: unknown
 ): Promise<ServiceResult<InCommunity>> {
-  const ctx = await requirePermission(
-    userId,
-    communityId,
-    "canGovernCommunity",
-    open ? "Unauthorized." : "Unauthorized: only owners and global moderators can close communities."
-  );
+  const denied = open ? "Unauthorized." : "Unauthorized: only owners and global moderators can close communities.";
+  const ctx = await requirePermission(userId, communityId, "canGovernCommunity", denied);
   if (isFail(ctx)) return ctx;
-
-  const community = await prisma.community.findUnique({
-    where: { id: communityId },
-    select: { status: true },
-  });
-  if (!community) return fail("NOT_FOUND", "Community not found.");
-  const target = open ? CommunityStatus.ACTIVE : CommunityStatus.CLOSED;
-  if (community.status === target) {
-    return fail("CONFLICT", open ? "Community is already active." : "Community is already closed.");
-  }
 
   return guard(open ? "reopenCommunity" : "closeCommunity", "Something went wrong.", async () => {
     let told: string[] = [];
     let takenOver = "";
     const refused = await prisma.$transaction(async (tx) => {
-      if (open) await lockOwnership(tx);
-      const newOwner = open ? await findReplacement(tx, communityId) : null;
+      // Two requests at once, or a transfer: the second waits here, then decides on what the first left (#408).
+      await lockOwnership(tx);
+      const { ownerId, status, closedByPlatform } = await tx.community.findUniqueOrThrow({
+        where: { id: communityId },
+        select: { ownerId: true, status: true, closedByPlatform: true },
+      });
+      const viewer = { isGlobalModerator: ctx.isGlobalModerator, isCommunityOwner: ownerId === userId };
+      if (!viewer.isGlobalModerator && !viewer.isCommunityOwner) return fail("FORBIDDEN", denied);
+      const byPlatform = governsForPlatform(viewer);
+
+      if (!open) {
+        if (status === CommunityStatus.CLOSED && (closedByPlatform || !byPlatform)) {
+          return fail("CONFLICT", "Community is already closed.");
+        }
+        const parsed = parseReason(reason, byPlatform, COMMUNITY_CLOSURE.reasonRequired);
+        if (isFail(parsed)) return parsed;
+        await tx.community.update({
+          where: { id: communityId },
+          data: { status: CommunityStatus.CLOSED, closedByPlatform: byPlatform, platformCloseReason: byPlatform ? parsed.reason : null },
+        });
+        await writeModLog(tx, {
+          communityId,
+          moderatorId: userId,
+          action: ModActionType.CLOSE_COMMUNITY,
+          details: { reason: parsed.reason, ...(byPlatform && { byPlatform }) },
+        });
+        if (byPlatform) {
+          told = await notifyModeration(tx, { userId: ownerId, moderatorId: userId, communityId, reason: parsed.reason, byTeam: true, community: "CLOSED" });
+        }
+        return null;
+      }
+
+      if (status === CommunityStatus.ACTIVE) return fail("CONFLICT", "Community is already active.");
+      if (!canReopenCommunity({ closedByPlatform }, viewer)) return fail("FORBIDDEN", COMMUNITY_CLOSURE.byPlatform);
+      const newOwner = await findReplacement(tx, communityId);
       if (newOwner === "nobody") {
         return fail("CONFLICT", "This community can't be reopened: its owner's account is gone and nobody else can take over.");
       }
-      await tx.community.update({ where: { id: communityId }, data: { status: target } });
+      await tx.community.update({
+        where: { id: communityId },
+        data: { status: CommunityStatus.ACTIVE, closedByPlatform: false, platformCloseReason: null },
+      });
       await writeModLog(tx, {
         communityId,
         moderatorId: userId,
-        action: open ? ModActionType.REOPEN_COMMUNITY : ModActionType.CLOSE_COMMUNITY,
-        ...(open ? {} : { details: { reason: reason ?? null } }),
+        action: ModActionType.REOPEN_COMMUNITY,
+        ...(byPlatform && { details: { byPlatform } }),
       });
       if (newOwner) {
         const { id: newOwnerId, username } = newOwner.user;
         told = await handOverCommunity(tx, { communityId, newOwnerId, moderatorId: userId, details: { reopened: true } });
         if (username) takenOver = ` u/${username} is its new owner.`;
+      } else if (byPlatform) {
+        told = await notifyModeration(tx, { userId: ownerId, moderatorId: userId, communityId, reason: null, byTeam: true, community: "REOPENED" });
       }
       return null;
     });

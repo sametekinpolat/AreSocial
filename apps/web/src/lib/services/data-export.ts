@@ -1,16 +1,14 @@
-import { randomUUID } from "node:crypto";
-import { rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import type { FileHandle } from "node:fs/promises";
 import { UnrecoverableError } from "bullmq";
 import { prisma } from "@/lib/prisma";
 import { DataExportStatus } from "@/generated/prisma/client";
-import { enqueueDataExport } from "@/lib/media/queue";
+import { enqueueDataExport, isDataExportQueued } from "@/lib/media/queue";
 import { deleteObjects, presignDownload, putPrivateFile, readObject } from "@/lib/media/storage";
 import { sendDataExportReadyEmail } from "@/lib/mail";
 import { collectUserData } from "@/lib/data-export/collect";
-import { DATA_EXPORT_LIMITS, dataExportJobLimits, dataExportKey } from "@/lib/data-export/config";
+import { DATA_EXPORT_LIMITS, dataExportDir, dataExportJobLimits, dataExportKey } from "@/lib/data-export/config";
 import { exportReadme } from "@/lib/data-export/files";
+import { openTempFile } from "@/lib/data-export/temp-file";
 import { ZipTooLargeError, ZipWriter } from "@/lib/data-export/zip";
 import { fail, guard, ok, type ServiceResult } from "@/lib/services/result";
 
@@ -130,8 +128,6 @@ const FAILURE = {
   ERROR: "Something went wrong while preparing your data. Please try again later.",
 } as const;
 
-class ExportTimeoutError extends Error {}
-
 /**
  * Worker job: builds the ZIP for one request. Safe to run again: anything
  * but a PENDING request is left alone. Size and time limits fail the request
@@ -142,38 +138,36 @@ export async function buildDataExport(exportId: string, now = new Date()): Promi
     where: { id: exportId },
     select: { id: true, userId: true, status: true },
   });
+  const key = dataExportKey(exportId);
+  // The account went away; an earlier run may have uploaded the ZIP already.
+  if (!request) await deleteObjects("VAULT", [key]);
   if (!request || request.status !== DataExportStatus.PENDING) return { status: "skipped" };
 
   const limits = dataExportJobLimits();
-  const deadline = Date.now() + limits.timeoutMs;
-  const checkTime = () => {
-    if (Date.now() > deadline) throw new ExportTimeoutError();
-  };
+  // Covers storage too, so one hanging transfer can't hold up the next exports.
+  const signal = AbortSignal.timeout(limits.timeoutMs);
 
-  const path = join(tmpdir(), `aresocial-export-${exportId}-${randomUUID()}.zip`);
-  let zip: ZipWriter | null = null;
+  let file: FileHandle | null = null;
   try {
     const data = await collectUserData(request.userId);
     if (!data) return { status: "skipped" };
-    checkTime();
+    signal.throwIfAborted();
 
-    zip = await ZipWriter.create(path, limits.maxBytes, now);
+    file = await openTempFile(dataExportDir());
+    const zip = new ZipWriter(file, limits.maxBytes, now);
     await zip.add("README.md", Buffer.from(exportReadme(now), "utf8"));
     for (const [name, value] of Object.entries(data.files)) {
       await zip.add(name, Buffer.from(JSON.stringify(value, null, 2), "utf8"));
-      checkTime();
+      signal.throwIfAborted();
     }
-    for (const file of data.media) {
+    for (const photo of data.media) {
       // A rendition gone from storage (cleanup race) is skipped, not fatal.
-      const body = await readObject(file.bucket, file.key, DATA_EXPORT_LIMITS.maxMediaFileBytes);
-      if (body) await zip.add(file.path, body, { compress: false });
-      checkTime();
+      const body = await readObject(photo.bucket, photo.key, DATA_EXPORT_LIMITS.maxMediaFileBytes, signal);
+      if (body) await zip.add(photo.path, body, { compress: false });
+      signal.throwIfAborted();
     }
     const bytes = await zip.finish();
-    zip = null;
-
-    const key = dataExportKey(exportId);
-    await putPrivateFile("VAULT", key, path, "application/zip");
+    await putPrivateFile("VAULT", key, file, "application/zip", signal);
 
     const readyAt = new Date();
     const expiresAt = new Date(readyAt.getTime() + DATA_EXPORT_LIMITS.keepMs);
@@ -182,8 +176,10 @@ export async function buildDataExport(exportId: string, now = new Date()): Promi
       data: { status: DataExportStatus.READY, objectKey: key, sizeBytes: BigInt(bytes), readyAt, expiresAt },
     });
     if (updated.count === 0) {
-      // The request (or the account) went away while we worked.
-      await deleteObjects("VAULT", [key]);
+      // The request (or the account) went away while we worked. If another run
+      // of this job finished first, the file is the one people download.
+      const ready = await prisma.dataExport.count({ where: { id: exportId, status: DataExportStatus.READY } });
+      if (!ready) await deleteObjects("VAULT", [key]);
       return { status: "discarded" };
     }
 
@@ -194,7 +190,7 @@ export async function buildDataExport(exportId: string, now = new Date()): Promi
     }
     return { status: "ready", bytes };
   } catch (error) {
-    if (error instanceof ZipTooLargeError || error instanceof ExportTimeoutError) {
+    if (error instanceof ZipTooLargeError || signal.aborted) {
       const reason = error instanceof ZipTooLargeError ? FAILURE.TOO_LARGE : FAILURE.TIMEOUT;
       console.error(`data export ${exportId} failed: ${error instanceof ZipTooLargeError ? "too large" : "timed out"}`);
       await failDataExport(exportId, reason);
@@ -202,22 +198,34 @@ export async function buildDataExport(exportId: string, now = new Date()): Promi
     }
     throw error;
   } finally {
-    await zip?.abort();
-    await rm(path, { force: true });
+    await file?.close().catch(() => {});
   }
 }
 
-/** Marks a request failed (out of retries, or over a limit). */
+/**
+ * Marks a request failed (out of retries, or over a limit), and deletes the
+ * ZIP if it was uploaded before the job stopped. The key is kept until then,
+ * so expireDataExports tries again when storage doesn't answer now.
+ */
 export async function failDataExport(exportId: string, reason: string = FAILURE.ERROR) {
-  await prisma.dataExport.updateMany({
+  const key = dataExportKey(exportId);
+  const { count } = await prisma.dataExport.updateMany({
     where: { id: exportId, status: DataExportStatus.PENDING },
-    data: { status: DataExportStatus.FAILED, failureReason: reason },
+    data: { status: DataExportStatus.FAILED, failureReason: reason, objectKey: key },
   });
+  if (count === 0) return;
+  try {
+    await deleteObjects("VAULT", [key]);
+    await prisma.dataExport.updateMany({ where: { id: exportId, status: DataExportStatus.FAILED }, data: { objectKey: null } });
+  } catch (error) {
+    console.error(`data export ${exportId}: its file couldn't be deleted yet`, error);
+  }
 }
 
 /**
- * Scheduled: deletes ZIPs past their expiry, and fails requests stuck in
- * PENDING well past the time limit (a worker that died without retrying).
+ * Scheduled: deletes ZIPs past their expiry and those of failed requests, and
+ * fails requests stuck in PENDING well past the time limit whose job is gone.
+ * Requests that still wait for their turn are left alone (#390).
  */
 export async function expireDataExports(now = new Date()): Promise<{ expired: number; failed: number }> {
   const due = await prisma.dataExport.findMany({
@@ -235,12 +243,25 @@ export async function expireDataExports(now = new Date()): Promise<{ expired: nu
       ).count
     : 0;
 
+  const leftover = await prisma.dataExport.findMany({
+    where: { status: DataExportStatus.FAILED, objectKey: { not: null } },
+    select: { id: true, objectKey: true },
+  });
+  if (leftover.length) {
+    await deleteObjects("VAULT", leftover.map((d) => d.objectKey!));
+    await prisma.dataExport.updateMany({ where: { id: { in: leftover.map((d) => d.id) } }, data: { objectKey: null } });
+  }
+
   const stuckBefore = new Date(now.getTime() - 2 * dataExportJobLimits().timeoutMs - 60 * 60 * 1000);
-  const failed = (
-    await prisma.dataExport.updateMany({
-      where: { status: DataExportStatus.PENDING, requestedAt: { lt: stuckBefore } },
-      data: { status: DataExportStatus.FAILED, failureReason: FAILURE.ERROR },
-    })
-  ).count;
+  const old = await prisma.dataExport.findMany({
+    where: { status: DataExportStatus.PENDING, requestedAt: { lt: stuckBefore } },
+    select: { id: true },
+  });
+  let failed = 0;
+  for (const { id } of old) {
+    if (await isDataExportQueued(id)) continue;
+    await failDataExport(id);
+    failed += 1;
+  }
   return { expired, failed };
 }

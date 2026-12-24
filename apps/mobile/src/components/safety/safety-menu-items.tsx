@@ -3,9 +3,9 @@ import { Ban, Flag } from "lucide-react-native";
 import type { ReportTargetKind } from "@aresocial/shared/api";
 import { MenuItem } from "@/components/ui";
 
-/** Opens the report form (#163) for a post, comment or user. */
-export function openReport(kind: ReportTargetKind, id: string, subject: string) {
-  router.push({ pathname: "/report", params: { kind, id, subject } });
+/** Opens the report form (#163) for a post, comment, user or message. `hidden`: a message you can't read any more (#461). */
+export function openReport(kind: ReportTargetKind, id: string, subject: string, hidden = false) {
+  router.push({ pathname: "/report", params: { kind, id, subject, ...(hidden && { hidden: "1" }) } });
 }
 
 /**

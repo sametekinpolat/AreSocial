@@ -20,6 +20,7 @@
     "./design": "./src/design/index.ts",
     "./client": "./src/client/index.ts",
     "./password-strength": "./src/password-strength.ts",
+    "./focus-menu": "./src/focus-menu.ts",
     "./format": "./src/format.ts",
     "./linkify": "./src/linkify.ts",
     "./email-links": "./src/email-links.ts",

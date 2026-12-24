@@ -808,7 +808,7 @@ export function createApiClient(options: ApiClientOptions) {
           }),
         removeModerator: (name: string, userId: string) =>
           request<MessageResponse>(`/communities/${encodeURIComponent(name)}/moderators/${encodeURIComponent(userId)}`, { method: "DELETE", auth: "required" }),
-        /** Closes (with an optional reason) or reopens. */
+        /** Closes (global moderators need a reason) or reopens. */
         setClosed: (name: string, closed: boolean, reason?: string) =>
           request<MessageResponse>(`/communities/${encodeURIComponent(name)}/status`, { method: "PUT", body: { closed, reason }, auth: "required" }),
         transfer: (name: string, username: string) =>

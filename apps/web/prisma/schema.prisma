@@ -427,6 +427,11 @@ model Community {
   /// New posts must carry one of the community's active flairs (#320).
   flairRequired Boolean              @default(false)
   status        CommunityStatus      @default(ACTIVE)
+  /// Closed by the global moderators (#408): the owner can't reopen it. Only
+  /// ever set while CLOSED; who did it and when is in the mod log.
+  closedByPlatform    Boolean @default(false)
+  /// Why, shown to the owner and the community's moderators.
+  platformCloseReason String?
   /// Members, kept by a database trigger on CommunityMember (#207); never written by the app.
   memberCount   Int                  @default(0)
   /// Visible posts (published, not deleted), kept by a database trigger on Post (#207).
