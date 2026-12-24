@@ -12,7 +12,7 @@ import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/res
 import type { FeedPostData } from "@aresocial/shared/posts";
 import type { Page } from "@aresocial/shared/api";
 import { COMMUNITY_POST_SORTS, type CommunityPostSort } from "@aresocial/shared/validations/api";
-import { decodeCursor, encodeCursor, type Cursor } from "@/lib/pagination";
+import { decodeCursor, encodeCursor, type DecodedCursor } from "@/lib/pagination";
 import type { RichTextDoc } from "@aresocial/shared/rich-text/schema";
 import { MediaAttachError, attachPostImages, checkPostImages, removePostImages, replacePostImages } from "@/lib/media/post-images";
 import { requestMediaRelocation, restrictMedia } from "@/lib/media/access";
@@ -34,15 +34,9 @@ function sortOrder(sort: CommunityPostSort): Prisma.PostOrderByWithRelationInput
 }
 
 /** Posts that come after the cursor in `sort` order. */
-function afterCursor(sort: CommunityPostSort, cursor: Cursor): Prisma.PostWhereInput | null {
-  if (sort === "new") {
-    const at = typeof cursor.value === "string" ? new Date(cursor.value) : null;
-    if (!at || Number.isNaN(at.getTime())) return null;
-    return { OR: [{ createdAt: { lt: at } }, { createdAt: at, id: { lt: cursor.id } }] };
-  }
-  if (typeof cursor.value !== "number") return null;
+function afterCursor(sort: CommunityPostSort, { value, id }: DecodedCursor<"date" | "count">): Prisma.PostWhereInput {
   const field = SORT_FIELD[sort];
-  return { OR: [{ [field]: { lt: cursor.value } }, { [field]: cursor.value, id: { lt: cursor.id } }] };
+  return { OR: [{ [field]: { lt: value } }, { [field]: value, id: { lt: id } }] };
 }
 
 function cursorOf(scope: string, sort: CommunityPostSort, post: FeedPostData): string {
@@ -67,10 +61,9 @@ async function feedPage(
   viewerId: string | null,
   { pinnedFirst = false }: { pinnedFirst?: boolean } = {}
 ): Promise<ServiceResult<Page<FeedPostData>>> {
-  const cursor = decodeCursor(rawCursor, scope);
+  const cursor = decodeCursor(rawCursor, scope, sort === "new" ? "date" : "count");
   if (cursor === "invalid") return fail("INVALID", INVALID_CURSOR);
   const after = cursor ? afterCursor(sort, cursor) : {};
-  if (!after) return fail("INVALID", INVALID_CURSOR);
 
   const orderBy = sortOrder(sort);
   const pinnedIds = pinnedFirst
