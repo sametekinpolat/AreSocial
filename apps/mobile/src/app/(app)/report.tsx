@@ -11,6 +11,7 @@ import {
   type CategoryDefinition,
   type ReportCategoryKey,
 } from "@aresocial/shared/reports/categories";
+import { HIDDEN_MESSAGE_NOTE } from "@aresocial/shared/message-format";
 import { REPORT_LIMITS } from "@aresocial/shared/validations/report";
 import { FormScreen } from "@/components/layout/form-screen";
 import { Button, Chip, EmptyState, Field, InlineAlert, Input, Skeleton, Text, useToast } from "@/components/ui";
@@ -29,18 +30,19 @@ type Choice = typeof COMMUNITY_RULE | ReportCategoryKey;
  * Report a post, comment or user (#113, #163), like the web's report sheet:
  * what's wrong, then the details. "Breaks c/name rules" goes to that
  * community's moderators; the site-wide categories also reach the AreSocial
- * team. Opened with `?kind=post|comment|user&id=…&subject=…`.
+ * team. Opened with `?kind=post|comment|user|message&id=…&subject=…`, and
+ * `hidden=1` for a message the reporter can't read any more (#461).
  */
 export default function ReportScreen() {
-  const params = useLocalSearchParams<{ kind?: string; id?: string; subject?: string }>();
+  const params = useLocalSearchParams<{ kind?: string; id?: string; subject?: string; hidden?: string }>();
   const { status } = useSession();
   if (status !== "signed-in") return <SignInRequired />;
   if (!params.kind || !KINDS.includes(params.kind) || !params.id) return <Redirect href="/" />;
   const target: ReportTargetRef = { kind: params.kind as ReportTargetKind, id: params.id };
-  return <ReportForm target={target} subject={params.subject || `this ${target.kind}`} />;
+  return <ReportForm target={target} subject={params.subject || `this ${target.kind}`} hidden={params.hidden === "1"} />;
 }
 
-function ReportForm({ target, subject }: { target: ReportTargetRef; subject: string }) {
+function ReportForm({ target, subject, hidden }: { target: ReportTargetRef; subject: string; hidden: boolean }) {
   const options = useReportOptions(target);
   const [choice, setChoice] = useState<Choice | null>(null);
 
@@ -50,6 +52,7 @@ function ReportForm({ target, subject }: { target: ReportTargetRef; subject: str
       <Text variant="muted">
         {`What's wrong with ${subject}? Moderators see who sent a report; ${target.kind === "user" ? "the user" : "the author"} never does.`}
       </Text>
+      {hidden && <InlineAlert tone="tint">{HIDDEN_MESSAGE_NOTE}</InlineAlert>}
       {options.data ? (
         choice ? (
           <DetailsStep target={target} choice={choice} community={options.data.community} onBack={() => setChoice(null)} />

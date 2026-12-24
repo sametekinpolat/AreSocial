@@ -28,8 +28,9 @@ import { liveCommunityWhere } from "@/lib/queries/community-visibility";
  *   moderator can't close a report the global moderators still need to see;
  * - site-wide category with no community (a profile, or a post on someone's
  *   own profile): the global moderators only;
- * - a direct message: the global moderators only, and only one of the two
- *   people in the conversation can report it.
+ * - a direct message: the global moderators only, and only the person in the
+ *   conversation who received it can report it, for as long as its text is
+ *   kept (#461).
  *
  * Reports about the community's own owner or moderators (#142) also go to
  * the global moderators, whatever the reason, so someone independent always
@@ -100,17 +101,16 @@ async function resolveTarget(target: ReportTarget, reporterId: string): Promise<
       return ok("", { community: null, reportedUserId: user.id, postId: null, commentId: null, messageId: null });
     }
     case "message": {
-      // Only someone in the conversation can see the message, so only they can report it.
+      // Only someone in the conversation can report a message, whether or not they can still read it (#461).
       const message = await prisma.message.findFirst({
-        where: {
-          id: target.messageId,
-          deletedAt: null,
-          removedAt: null,
-          conversation: { participants: { some: { userId: reporterId } } },
-        },
-        select: { senderId: true },
+        where: { id: target.messageId, conversation: { participants: { some: { userId: reporterId } } } },
+        select: { senderId: true, body: true, removedAt: true },
       });
       if (!message) return fail("NOT_FOUND", "Message not found.");
+      // Before the message's state, which would tell its sender about a moderator's decision.
+      if (message.senderId === reporterId) return selfReportError(target);
+      if (message.removedAt) return fail("CONFLICT", "A moderator already removed this message.");
+      if (message.body === null) return fail("CONFLICT", "This message is no longer kept, so it can't be reported.");
       return ok("", {
         community: null,
         reportedUserId: message.senderId,
