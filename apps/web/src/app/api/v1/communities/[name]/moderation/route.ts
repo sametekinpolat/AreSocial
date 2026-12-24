@@ -1,10 +1,11 @@
-import type { ModerationPanelResponse, ModerationReportStatus, ModerationRestriction } from "@aresocial/shared/api";
+import type { ModerationPanelResponse, ModerationRestriction } from "@aresocial/shared/api";
 import { CommunityParamsSchema } from "@aresocial/shared/validations/api";
 import { apiFail, apiOk, type ApiResult } from "@/lib/api/respond";
 import { findModeratedCommunity } from "@/lib/api/moderation";
 import { withApi } from "@/lib/api/with-api";
 import { getModerationContext } from "@/lib/moderation/permissions";
-import { getModerationPanel } from "@/lib/services/moderation";
+import { waitingReportCounts } from "@/lib/services/report-alerts";
+import { getModerationPanel, getPanelReports } from "@/lib/services/moderation";
 
 /**
  * A community's moderation queue (#270), the web's moderation panel: reports,
@@ -20,8 +21,11 @@ export const GET = withApi(
     const ctx = await getModerationContext(viewerId, community.id);
     if (!ctx.hasAnyAccess) return apiFail("FORBIDDEN", "You don't moderate this community.");
 
-    const panel = await getModerationPanel(community.id, viewerId);
-    const reports = panel.reports.map((r) => ({ ...r, status: r.status as ModerationReportStatus, createdAt: r.createdAt.toISOString() }));
+    const [panel, reports, waiting] = await Promise.all([
+      getModerationPanel(community.id),
+      getPanelReports(community.id, viewerId),
+      waitingReportCounts(viewerId, [community.id]),
+    ]);
     return apiOk({
       community: { id: community.id, name: community.name, ownerId: community.ownerId, isClosed: community.status === "CLOSED" },
       permissions: {
@@ -33,8 +37,8 @@ export const GET = withApi(
         canManageSettings: ctx.canManageSettings,
         canGovernCommunity: ctx.canGovernCommunity,
       },
-      pendingReports: panel.reportCounts.PENDING,
-      reports,
+      pendingReports: waiting.get(community.id) ?? 0,
+      reports: reports.map((r) => ({ ...r, createdAt: r.createdAt.toISOString() })),
       posts: ctx.canManagePosts ? panel.posts.map((p) => ({ ...p, createdAt: p.createdAt.toISOString() })) : [],
       comments: ctx.canManagePosts ? panel.comments.map((c) => ({ ...c, createdAt: c.createdAt.toISOString() })) : [],
       restrictions: ctx.canRestrictUsers

@@ -333,7 +333,7 @@ describe("moderation afterwards", () => {
 
     expect(await getModeratedCommunity(w.community.name, w.globalMod.id)).toMatchObject({ isDeleted: true });
     expect((await getModerationContext(w.globalMod.id, w.community.id)).hasAnyAccess).toBe(true);
-    const panel = await getModerationPanel(w.community.id, w.globalMod.id);
+    const panel = await getModerationPanel(w.community.id);
     expect(panel.posts.map((p) => p.id)).toContain(w.post.id);
     expect(panel.modLogs.map((l) => l.action)).toContain("DELETE_COMMUNITY");
     expect((await getPlatformModerationOverview(w.globalMod.id)).map((c) => c.name)).toEqual([w.other.name]);
@@ -342,7 +342,7 @@ describe("moderation afterwards", () => {
   it("keeps a site-wide report open, readable and decidable", async () => {
     const w = await setup();
     expectOk(await reportPost(w.outsider.id, w.post.id, { category: "SPAM" }));
-    const queue = async () => expectOk(await getPlatformReports(w.globalMod.id));
+    const queue = async () => expectOk(await getPlatformReports(w.globalMod.id)).items;
     expect(await queue()).toMatchObject([{ communityDeleted: false, post: { body: null } }]);
 
     expectOk(await deleteCommunity(w.owner.id, w.community.id));

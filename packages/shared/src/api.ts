@@ -692,6 +692,16 @@ export type ModerationReport = {
   rule: { title: string } | null;
 };
 
+/** Every report in a queue by status, not only the loaded ones. `PENDING` leaves out those about the viewer, which `aboutYou` counts. */
+export type ModerationReportCounts = Record<ModerationReportStatus, number> & { aboutYou: number };
+
+/**
+ * `GET …/moderation/reports?status=&cursor=` (#410): one status at a time.
+ * Pending ones come urgent first, then oldest first, then those about the
+ * viewer; handled ones newest first.
+ */
+export type ModerationReportsResponse = Page<ModerationReport> & { counts: ModerationReportCounts };
+
 export type ModerationPost = {
   id: string;
   title: string;
@@ -742,7 +752,8 @@ export type ModLogEntry = {
  * `GET /api/v1/communities/{name}/moderation`: the web's moderation panel,
  * newest first, at most 100 of each list and 200 log entries. Reports start
  * with up to 100 pending ones: urgent first, then oldest first, then those
- * about the viewer. The 30 newest handled ones follow (#410). Lists the
+ * about the viewer. The 30 newest handled ones follow (#410); all of them
+ * are in `GET …/moderation/reports`. Lists the
  * viewer may not act on (posts without `canManagePosts`) come empty.
  */
 export type ModerationPanelResponse = {

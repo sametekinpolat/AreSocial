@@ -9,8 +9,9 @@ import { StatTile } from "@/components/ui/stat-tile";
 import type { Tone } from "@/components/ui/tones";
 import { CommunityAvatar } from "@/components/community/community-avatar";
 import { CommunityTheme } from "@/components/community/community-theme";
-import type { ReportCounts } from "@/lib/moderation/report-queue";
-import { ReportsTab, type ModerationReport } from "./reports-tab";
+import type { CommunityReport } from "@/lib/services/moderation";
+import type { ReportPage } from "./report-queue";
+import { ReportsTab } from "./reports-tab";
 import { PostsTab } from "./posts-tab";
 import type { FlairOption } from "@aresocial/shared/validations/flair";
 import { CommentsTab } from "./comments-tab";
@@ -77,8 +78,8 @@ type Rule = {
 type PanelProps = {
   community: { id: string; name: string; status: string; ownerId: string; isDeleted: boolean };
   ctx: ModerationContext;
-  reports: ModerationReport[];
-  reportCounts: ReportCounts;
+  /** The first page of pending reports (#410). */
+  reports: ReportPage<CommunityReport>;
   posts: Post[];
   comments: Comment[];
   restrictions: Restriction[];
@@ -104,7 +105,6 @@ export function ModerationPanel({
   community,
   ctx,
   reports,
-  reportCounts,
   posts,
   comments,
   restrictions,
@@ -116,7 +116,7 @@ export function ModerationPanel({
 }: PanelProps) {
   const [activeTab, setActiveTab] = useState<Tab>("reports");
 
-  const pendingReports = reportCounts.PENDING;
+  const pendingReports = reports.counts.PENDING;
 
   const tabs = (
     [
@@ -185,7 +185,6 @@ export function ModerationPanel({
             communityId={community.id}
             communityName={community.name}
             reports={reports}
-            counts={reportCounts}
             canManagePosts={ctx.canManagePosts}
             canRestrictUsers={ctx.canRestrictUsers}
           />

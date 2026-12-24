@@ -26,6 +26,8 @@ const LISTS: [scope: string, kind: CursorKind][] = [
   [`user-comments:${ID}`, "date"],
   [`saved-posts:${ID}`, "date"],
   [`saved-comments:${ID}`, "date"],
+  ...["urgent", "others", "about-you"].map((group): [string, CursorKind] => [`reports:${ID}:PENDING:${group}`, "date"]),
+  [`reports:${ID}:DISMISSED:all`, "date"],
   ["inbox", "date"],
   ["messages", "date"],
 ];

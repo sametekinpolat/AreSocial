@@ -18,7 +18,8 @@ import {
 } from "@/generated/prisma/client";
 import { isFail, requirePermission, writeModLog, type InCommunity } from "@/lib/moderation/guard";
 import { closeReports, hideContent, lockContent, type ContentTarget } from "@/lib/moderation/hide-content";
-import { countReportQueue, listReportQueue } from "@/lib/moderation/report-queue";
+import { countReportQueue, INVALID_REPORT_CURSOR, listReportPage, listReportQueue } from "@/lib/moderation/report-queue";
+import type { ModerationReportStatus } from "@aresocial/shared/api";
 import { requestMediaRelocation } from "@/lib/media/access";
 import { ensureLinkPreview } from "@/lib/media/link-preview-store";
 import { normalizeUsername } from "@/lib/username";
@@ -104,34 +105,62 @@ const leavingTarget = (username: string | null) =>
 const PANEL_LIMIT = 100;
 const MOD_LOG_LIMIT = 200;
 
+type ReportQuery = Pick<Prisma.ReportFindManyArgs, "where" | "orderBy" | "take">;
+
+/** A community queue's reports; those about the viewer are marked `aboutYou`, without their reporter (#142). */
+const findQueueReports = (viewerId: string) => async (query: ReportQuery) => {
+  const reports = await prisma.report.findMany({
+    ...query,
+    select: {
+      id: true,
+      status: true,
+      category: true,
+      categoryDetail: true,
+      platformStatus: true,
+      aboutModerator: true,
+      reportedUserId: true,
+      customReason: true,
+      createdAt: true,
+      reporter: { select: { id: true, username: true } },
+      reportedUser: { select: { id: true, username: true } },
+      post: { select: { id: true, title: true, isDeleted: true } },
+      comment: { select: { id: true, body: true, isDeleted: true, post: { select: { id: true, title: true } } } },
+      rule: { select: { title: true } },
+    },
+  });
+  return reports.map(({ reportedUserId, reporter, ...r }) => {
+    const aboutYou = reportedUserId === viewerId;
+    return { ...r, aboutYou, reporter: aboutYou ? null : reporter };
+  });
+};
+
 /**
- * Everything the moderation panel shows. Callers check `ctx.hasAnyAccess`
- * first. Reports come in the queue's order (`listReportQueue`), with
- * `reportCounts` for all of them; those about the viewer are marked
- * `aboutYou`, without their reporter (#142).
+ * A page of the community's reports with one status, and the counts of all
+ * (#410). For its moderators; access is checked on every page.
  */
-export async function getModerationPanel(communityId: string, viewerId: string) {
-  const [reports, reportCounts, posts, comments, restrictions, modLogs, rules, moderators, flairs] = await Promise.all([
-    listReportQueue(communityId, viewerId, (page) => prisma.report.findMany({
-      ...page,
-      select: {
-        id: true,
-        status: true,
-        category: true,
-        categoryDetail: true,
-        platformStatus: true,
-        aboutModerator: true,
-        reportedUserId: true,
-        customReason: true,
-        createdAt: true,
-        reporter: { select: { id: true, username: true } },
-        reportedUser: { select: { id: true, username: true } },
-        post: { select: { id: true, title: true, isDeleted: true } },
-        comment: { select: { id: true, body: true, isDeleted: true, post: { select: { id: true, title: true } } } },
-        rule: { select: { title: true } },
-      },
-    })),
-    countReportQueue(communityId, viewerId),
+export async function getCommunityReports(
+  userId: string,
+  communityId: string,
+  query: { status: ModerationReportStatus; cursor?: string | null }
+) {
+  const ctx = await requirePermission(userId, communityId, "hasAnyAccess");
+  if (isFail(ctx)) return ctx;
+  const [page, counts] = await Promise.all([
+    listReportPage(communityId, userId, query, findQueueReports(userId)),
+    countReportQueue(communityId, userId),
+  ]);
+  return page === "invalid" ? fail("INVALID", INVALID_REPORT_CURSOR) : ok("", { ...page, counts });
+}
+
+export type CommunityReport = Extract<Awaited<ReturnType<typeof getCommunityReports>>, { ok: true }>["data"]["items"][number];
+
+/** The panel's own report list (`listReportQueue`), for installed apps without pages. Callers check `ctx.hasAnyAccess` first. */
+export const getPanelReports = (communityId: string, viewerId: string) =>
+  listReportQueue(communityId, viewerId, findQueueReports(viewerId));
+
+/** What the moderation panel shows besides the reports. Callers check `ctx.hasAnyAccess` first. */
+export async function getModerationPanel(communityId: string) {
+  const [posts, comments, restrictions, modLogs, rules, moderators, flairs] = await Promise.all([
     prisma.post.findMany({
       where: { communityId },
       orderBy: { createdAt: "desc" },
@@ -223,11 +252,6 @@ export async function getModerationPanel(communityId: string, viewerId: string) 
   const mediaCounts = new Map(media.map((m) => [m.postId, m._count._all]));
 
   return {
-    reports: reports.map(({ reportedUserId, reporter, ...r }) => {
-      const aboutYou = reportedUserId === viewerId;
-      return { ...r, status: r.status as string, aboutYou, reporter: aboutYou ? null : reporter };
-    }),
-    reportCounts,
     posts: posts.map(({ linkPreview, ...p }) => ({
       ...p,
       status: p.status as string,
