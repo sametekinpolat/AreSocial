@@ -12,6 +12,8 @@ export const SEARCH_LIMITS = {
   pageSize: 20,
   /** Deeper pages aren't served; refine the search instead. */
   maxPages: 10,
+  /** Relevance ranks at most this many posts or comments, the newest that match (#389). */
+  rankMax: 1000,
   /** Quick search in the header (#125). */
   suggest: { communities: 3, users: 3, posts: 5 },
 } as const;

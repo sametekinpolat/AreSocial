@@ -3,7 +3,7 @@ import { ActivityIndicator, FlatList, Pressable, TextInput, View } from "react-n
 import { Stack, router, useLocalSearchParams } from "expo-router";
 import { Clock, CloudOff, FileText, Flame, MessageSquare, Search, SearchX, Sparkles, Users, UsersRound, X, type LucideIcon } from "lucide-react-native";
 import type { CommentSearchHit, CommunitySearchHit, PostSearchHit, SearchResponse, UserSearchHit } from "@aresocial/shared/api";
-import { formatCount, formatKarma } from "@aresocial/shared/format";
+import { formatKarma, formatTotal } from "@aresocial/shared/format";
 import { SEARCH_LIMITS, SEARCH_TYPES, parseSearchParams, type SearchSort, type SearchType } from "@aresocial/shared/validations/search";
 import { CommunityCard } from "@/components/community/community-card";
 import { PostCard } from "@/components/post/post-card";
@@ -63,7 +63,7 @@ export default function SearchScreen() {
           <Chip
             key={t}
             icon={TYPES[t].icon}
-            label={first && canSearch(params.q) ? `${TYPES[t].label} ${formatCount(first.counts[t])}` : TYPES[t].label}
+            label={first && canSearch(params.q) ? `${TYPES[t].label} ${formatTotal(first.counts[t], first.more?.[t])}` : TYPES[t].label}
             selected={type === t}
             accessibilityRole="tab"
             onPress={() => go({ type: t })}
@@ -77,7 +77,7 @@ export default function SearchScreen() {
       </View>
       {first && canSearch(params.q) && (
         <Text variant="small">
-          {formatCount(first.total)} {first.total === 1 ? "result" : "results"} for “{params.q}”
+          {formatTotal(first.total, first.more?.[first.type])} {first.total === 1 ? "result" : "results"} for “{params.q}”
         </Text>
       )}
     </View>
