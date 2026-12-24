@@ -91,6 +91,9 @@ WORKDIR /app/apps/web
 # The weekly "geoip-update" job writes here (#266): the geoip volume.
 ENV GEOIP_DIR=/data/geoip
 RUN mkdir -p /data/geoip && chown node:node /data/geoip
+# Data exports are built here (#390): the exports volume, on disk.
+ENV DATA_EXPORT_DIR=/data/exports
+RUN mkdir -p /data/exports && chown node:node /data/exports && chmod 700 /data/exports
 # Read-only for the node user: nothing here needs writing at runtime (tsx
 # caches in /tmp).
 USER node

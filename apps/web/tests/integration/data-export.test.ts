@@ -1,15 +1,19 @@
-import { readFile } from "node:fs/promises";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { mkdtemp, readdir, rm, type FileHandle } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join as joinPath } from "node:path";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { UnrecoverableError } from "bullmq";
 import { prisma } from "@/lib/prisma";
 import { sendDataExportReadyEmail } from "@/lib/mail";
 import {
   buildDataExport,
   expireDataExports,
+  failDataExport,
   getDataExportDownloadUrl,
   getDataExportState,
   requestDataExport,
 } from "@/lib/services/data-export";
+import { deleteObjects, putPrivateFile } from "@/lib/media/storage";
 import { DATA_EXPORT_LIMITS, dataExportKey } from "@/lib/data-export/config";
 import { EXPORT_FILES } from "@/lib/data-export/files";
 import { blockUser } from "@/lib/services/blocks";
@@ -32,8 +36,10 @@ vi.mock("@/lib/media/storage", () => {
   const bucket = (kind: string) => (kind === "VAULT" ? store.vault : store.media);
   return {
     readObject: vi.fn(async (kind: string, key: string) => bucket(kind).get(key) ?? null),
-    putPrivateFile: vi.fn(async (kind: string, key: string, path: string) => {
-      bucket(kind).set(key, await readFile(path));
+    putPrivateFile: vi.fn(async (kind: string, key: string, file: FileHandle) => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of file.createReadStream({ start: 0, autoClose: false })) chunks.push(chunk as Buffer);
+      bucket(kind).set(key, Buffer.concat(chunks));
     }),
     presignDownload: vi.fn(
       async (kind: string, key: string, fileName: string) => `https://s3.test/${kind.toLowerCase()}/${key}?name=${fileName}`
@@ -43,8 +49,10 @@ vi.mock("@/lib/media/storage", () => {
 });
 
 const enqueueDataExport = vi.hoisted(() => vi.fn(async (exportId: string) => void exportId));
+const queuedExports = vi.hoisted(() => new Set<string>());
 vi.mock("@/lib/media/queue", () => ({
   enqueueDataExport,
+  isDataExportQueued: async (id: string) => queuedExports.has(id),
   enqueueProcessMedia: vi.fn(async () => {}),
   enqueueRelocateMedia: vi.fn(async () => {}),
   enqueueLinkPreview: vi.fn(async () => {}),
@@ -53,7 +61,18 @@ vi.mock("@/lib/media/queue", () => ({
 beforeEach(() => {
   store.media.clear();
   store.vault.clear();
+  queuedExports.clear();
   delete process.env.DATA_EXPORT_MAX_MB;
+  delete process.env.DATA_EXPORT_TIMEOUT_MINUTES;
+});
+
+let dir: string;
+beforeAll(async () => {
+  dir = process.env.DATA_EXPORT_DIR = await mkdtemp(joinPath(tmpdir(), "export-test-"));
+});
+afterAll(async () => {
+  delete process.env.DATA_EXPORT_DIR;
+  await rm(dir, { recursive: true, force: true });
 });
 
 const HOUR = 3_600_000;
@@ -396,5 +415,92 @@ describe("expireDataExports", () => {
     const muchLater = new Date(Date.now() + 3 * 24 * HOUR);
     expect(await expireDataExports(muchLater)).toEqual({ expired: 0, failed: 1 });
     expect((await prisma.dataExport.findUniqueOrThrow({ where: { id } })).status).toBe("FAILED");
+  });
+
+  it("leaves a request alone while its job still waits (#390)", async () => {
+    const { id } = expectOk(await requestDataExport((await makeUser()).id));
+    queuedExports.add(id);
+    const muchLater = new Date(Date.now() + 3 * 24 * HOUR);
+    expect(await expireDataExports(muchLater)).toEqual({ expired: 0, failed: 0 });
+    expect((await prisma.dataExport.findUniqueOrThrow({ where: { id } })).status).toBe("PENDING");
+  });
+});
+
+describe("nothing is left behind (#390)", () => {
+  const rowOf = (id: string) => prisma.dataExport.findUniqueOrThrow({ where: { id } });
+  const request = async () => expectOk(await requestDataExport((await makeUser()).id)).id;
+
+  it("has no file in the folder during the upload, or after success or an error", async () => {
+    const id = await request();
+    const during: string[][] = [];
+    vi.mocked(putPrivateFile).mockImplementationOnce(async () => {
+      during.push(await readdir(dir));
+      throw new Error("storage is down");
+    });
+    await expect(buildDataExport(id)).rejects.toThrow("storage is down");
+    expect(during).toEqual([[]]);
+    expect(await readdir(dir)).toEqual([]);
+    expect((await rowOf(id)).status).toBe("PENDING");
+
+    expect(await buildDataExport(id)).toMatchObject({ status: "ready" });
+    expect(await readdir(dir)).toEqual([]);
+  });
+
+  it("deletes the uploaded ZIP when the request fails", async () => {
+    const id = await request();
+    store.vault.set(dataExportKey(id), Buffer.from("zip"));
+    await failDataExport(id);
+    expect(store.vault.size).toBe(0);
+    expect(await rowOf(id)).toMatchObject({ status: "FAILED", objectKey: null });
+  });
+
+  it("deletes it later when storage doesn't answer", async () => {
+    const id = await request();
+    store.vault.set(dataExportKey(id), Buffer.from("zip"));
+    vi.spyOn(console, "error").mockImplementationOnce(() => {});
+    vi.mocked(deleteObjects).mockRejectedValueOnce(new Error("storage is down"));
+    await failDataExport(id);
+    expect(store.vault.size).toBe(1);
+    await expireDataExports();
+    expect(store.vault.size).toBe(0);
+    expect(await rowOf(id)).toMatchObject({ status: "FAILED", objectKey: null });
+  });
+
+  it("never touches a ready export", async () => {
+    const { id } = await exportOf((await makeUser()).id);
+    await failDataExport(id);
+    expect(store.vault.has(dataExportKey(id))).toBe(true);
+    expect(await rowOf(id)).toMatchObject({ status: "READY", objectKey: dataExportKey(id) });
+  });
+
+  it("deletes the uploaded ZIP when the account went away before a retry", async () => {
+    const id = await request();
+    store.vault.set(dataExportKey(id), Buffer.from("zip"));
+    await prisma.dataExport.delete({ where: { id } });
+    expect(await buildDataExport(id)).toEqual({ status: "skipped" });
+    expect(store.vault.size).toBe(0);
+  });
+
+  it("keeps the ZIP when another run of the same job finished first", async () => {
+    const id = await request();
+    vi.mocked(putPrivateFile).mockImplementationOnce(async (_kind, key) => {
+      store.vault.set(key, Buffer.from("zip"));
+      await prisma.dataExport.update({ where: { id }, data: { status: "READY", objectKey: key } });
+    });
+    expect(await buildDataExport(id)).toEqual({ status: "discarded" });
+    expect(store.vault.has(dataExportKey(id))).toBe(true);
+  });
+
+  it("fails for good when the upload hangs past the time limit", async () => {
+    const id = await request();
+    process.env.DATA_EXPORT_TIMEOUT_MINUTES = String(3 / 60);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(putPrivateFile).mockImplementationOnce(
+      (_kind, _key, _file, _type, signal) =>
+        new Promise((_resolve, reject) => signal!.addEventListener("abort", () => reject(signal!.reason)))
+    );
+    await expect(buildDataExport(id)).rejects.toBeInstanceOf(UnrecoverableError);
+    expect(await rowOf(id)).toMatchObject({ status: "FAILED", failureReason: expect.stringMatching(/took too long/) });
+    vi.mocked(console.error).mockRestore();
   });
 });

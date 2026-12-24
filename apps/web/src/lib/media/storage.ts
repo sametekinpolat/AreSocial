@@ -10,8 +10,8 @@ import {
   PutObjectCommand,
   S3Client,
 } from "@aws-sdk/client-s3";
-import { createReadStream } from "node:fs";
-import { stat } from "node:fs/promises";
+import type { FileHandle } from "node:fs/promises";
+import { addAbortSignal, type Readable } from "node:stream";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { purgeMediaFromCdn } from "@/lib/media/cdn";
 import { getMediaConfig, PRIVATE_URL_TTL_SECONDS, UPLOAD_URL_TTL_SECONDS, type MediaStorageConfig } from "@/lib/media/config";
@@ -100,11 +100,11 @@ export async function readUpload(key: string, maxBytes: number): Promise<Buffer 
 }
 
 /** Reads any object into memory, up to `maxBytes`; `null` if it isn't there. */
-export async function readObject(kind: BucketKind, key: string, maxBytes: number): Promise<Buffer | null> {
+export async function readObject(kind: BucketKind, key: string, maxBytes: number, signal?: AbortSignal): Promise<Buffer | null> {
   const { config, s3 } = clients();
   let body;
   try {
-    const res = await s3.send(new GetObjectCommand({ Bucket: bucketName(config, kind), Key: key }));
+    const res = await s3.send(new GetObjectCommand({ Bucket: bucketName(config, kind), Key: key }), { abortSignal: signal });
     if ((res.ContentLength ?? 0) > maxBytes) throw new SourceTooLargeError();
     body = res.Body;
   } catch (error) {
@@ -112,6 +112,9 @@ export async function readObject(kind: BucketKind, key: string, maxBytes: number
     throw error;
   }
   if (!body) return null;
+
+  // The request's own signal may stop counting once the answer has started.
+  if (signal) addAbortSignal(signal, body as Readable);
 
   const chunks: Buffer[] = [];
   let total = 0;
@@ -130,18 +133,19 @@ export async function readObject(kind: BucketKind, key: string, maxBytes: number
  * Uploads a local file into a private bucket (data exports, #157). Served
  * only through presignDownload, as an attachment.
  */
-export async function putPrivateFile(kind: Exclude<BucketKind, "MEDIA">, key: string, path: string, contentType: string) {
+export async function putPrivateFile(kind: Exclude<BucketKind, "MEDIA">, key: string, file: FileHandle, contentType: string, signal?: AbortSignal) {
   const { config, s3 } = clients();
-  const { size } = await stat(path);
+  const { size } = await file.stat();
   await s3.send(
     new PutObjectCommand({
       Bucket: bucketName(config, kind),
       Key: key,
-      Body: createReadStream(path),
+      Body: file.createReadStream({ start: 0, autoClose: false }),
       ContentType: contentType,
       ContentLength: size,
       CacheControl: "private, no-store",
-    })
+    }),
+    { abortSignal: signal }
   );
 }
 

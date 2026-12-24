@@ -1,25 +1,28 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, open, readdir, readFile, rm, type FileHandle } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { dosDateTime, ZipTooLargeError, ZipWriter } from "@/lib/data-export/zip";
+import { openTempFile } from "@/lib/data-export/temp-file";
 import { EXPORT_FILES, exportReadme, MEDIA_FOLDER } from "@/lib/data-export/files";
-import { dataExportJobLimits, dataExportKey } from "@/lib/data-export/config";
+import { dataExportDir, dataExportJobLimits, dataExportKey } from "@/lib/data-export/config";
 import { mediaIdOfKey } from "@/lib/media/keys";
 import { readZip } from "../helpers/read-zip";
 
 let dir: string;
+let file: FileHandle;
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "zip-test-"));
+  file = await open(join(dir, "a.zip"), "w");
 });
 afterEach(async () => {
+  await file.close();
   await rm(dir, { recursive: true, force: true });
 });
 
 describe("ZipWriter", () => {
   it("writes an archive that reads back with the same contents", async () => {
-    const path = join(dir, "a.zip");
-    const zip = await ZipWriter.create(path, 10 * 1024 * 1024);
+    const zip = new ZipWriter(file, 10 * 1024 * 1024);
     const json = Buffer.from(JSON.stringify({ hello: "dünya", list: Array(200).fill("repeat") }), "utf8");
     const photo = Buffer.from(Array.from({ length: 5000 }, (_, i) => (i * 7919) % 256));
     await zip.add("README.md", Buffer.from("# Hi"));
@@ -28,7 +31,7 @@ describe("ZipWriter", () => {
     await zip.add("empty.json", Buffer.alloc(0));
     const size = await zip.finish();
 
-    const bytes = await readFile(path);
+    const bytes = await readFile(join(dir, "a.zip"));
     expect(bytes.byteLength).toBe(size);
     const files = readZip(bytes);
     expect([...files.keys()]).toEqual(["README.md", "posts.json", "media/ğ.webp", "empty.json"]);
@@ -40,17 +43,15 @@ describe("ZipWriter", () => {
   });
 
   it("refuses to grow past the size limit", async () => {
-    const zip = await ZipWriter.create(join(dir, "b.zip"), 1000);
+    const zip = new ZipWriter(file, 1000);
     await zip.add("small.txt", Buffer.from("ok"));
     await expect(zip.add("big.bin", Buffer.alloc(2000, 1), { compress: false })).rejects.toBeInstanceOf(ZipTooLargeError);
-    await zip.abort();
   });
 
   it("refuses duplicate names", async () => {
-    const zip = await ZipWriter.create(join(dir, "c.zip"), 1000);
+    const zip = new ZipWriter(file, 1000);
     await zip.add("a.json", Buffer.from("1"));
     await expect(zip.add("a.json", Buffer.from("2"))).rejects.toThrow(/Duplicate/);
-    await zip.abort();
   });
 
   it("encodes MS-DOS dates", () => {
@@ -59,6 +60,19 @@ describe("ZipWriter", () => {
     expect(time).toBe((14 << 11) | (30 << 5) | 29);
     // Dates before 1980 can't be stored; they clamp to 1980.
     expect(dosDateTime(new Date(1970, 0, 1)).date >> 9).toBe(0);
+  });
+});
+
+describe("openTempFile (#390)", () => {
+  it("can be written and read back, but has no name in the folder", async () => {
+    const temp = await openTempFile(dir);
+    expect(await readdir(dir)).toEqual(["a.zip"]);
+    await temp.writeFile("personal");
+    const chunks: Buffer[] = [];
+    for await (const chunk of temp.createReadStream({ start: 0, autoClose: false })) chunks.push(chunk as Buffer);
+    expect(Buffer.concat(chunks).toString()).toBe("personal");
+    await temp.close();
+    expect(await readdir(dir)).toEqual(["a.zip"]);
   });
 });
 
@@ -76,6 +90,15 @@ describe("export README", () => {
 });
 
 describe("export config", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("builds exports in DATA_EXPORT_DIR, or the temp folder without it (#390)", () => {
+    vi.stubEnv("DATA_EXPORT_DIR", " ");
+    expect(dataExportDir()).toBe(tmpdir());
+    vi.stubEnv("DATA_EXPORT_DIR", "/data/exports");
+    expect(dataExportDir()).toBe("/data/exports");
+  });
+
   it("keeps exports out of media reconciliation", () => {
     const key = dataExportKey("3f2a1c4e-0b5d-4c8e-9f7a-1234567890ab");
     expect(key).toBe("exports/3f2a1c4e-0b5d-4c8e-9f7a-1234567890ab.zip");

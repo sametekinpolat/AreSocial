@@ -260,7 +260,8 @@ SHA-256 with `findMediaEvidence`, which returns signed vault URLs.
 
 ### Jobs
 
-All are BullMQ job schedulers, upserted by every worker:
+All are BullMQ job schedulers, upserted by every worker, except the ones "on
+request". `data-export` has its own queue, `exports`; the rest share `media`:
 
 | Job | Every | Does |
 | --- | --- | --- |
@@ -270,8 +271,8 @@ All are BullMQ job schedulers, upserted by every worker:
 | `expire` | 24 h | `expireEvidence`: erases evidence and deleted-account records past the retention period, unless on legal hold |
 | `link-preview` | on request | `fetchLinkPreview`: fetches a link's page and image (see Link previews) |
 | `link-preview-prune` | 24 h | `pruneUnusedLinkPreviews`: deletes previews no post uses that are untouched for 30 days, and queues their images for `purge` (see Link previews) |
-| `data-export` | on request | `buildDataExport` (#157): writes a user's "Download your data" ZIP into the vault and emails them. Over `DATA_EXPORT_MAX_MB` or `DATA_EXPORT_TIMEOUT_MINUTES` it fails without retrying |
-| `data-export-expire` | 1 h | `expireDataExports`: deletes export ZIPs past their 7 days, and fails requests stuck in PENDING |
+| `data-export` | on request | `buildDataExport` (#157): writes a user's "Download your data" ZIP into the vault and emails them. Over `DATA_EXPORT_MAX_MB` or `DATA_EXPORT_TIMEOUT_MINUTES` it fails without retrying. Runs one at a time per worker, next to the other jobs (see Data exports) |
+| `data-export-expire` | 1 h | `expireDataExports`: deletes export ZIPs past their 7 days, and any left by failed requests; fails requests stuck in PENDING whose job is gone, never ones still waiting |
 | `account-deletion` | 24 h | `finalizeDueAccountDeletions` (#144): empties accounts past their 30-day grace period, writes `DeletedAccount` (which holds the username and the university address), deletes their badges, staff title, staff address and push tokens (#413), removes their content if they asked, and emails the old address. Finishes up to 100 accounts per run. Safe to run twice; a failed account doesn't take up one of those places and is retried on the next run |
 | `deleted-communities` | 24 h | `hideDeletedCommunityPhotos` (#399): once a deleted community can't be restored any more (30 days), its photos are for global moderators only and leave the public bucket |
 | `notifications-prune` | 24 h | `pruneOldNotifications` (#62): deletes notifications older than `NOTIFICATION_RETENTION_DAYS` (90 by default), except unread report alerts |
@@ -370,6 +371,19 @@ createPost(link) ──▶ attaches the same row (never waits for it)
   - A harmful link itself (phishing and the like) is handled by removing the
     post.
 
+## Data exports (#157, #390)
+
+- **On disk, not in memory.** The ZIP is built in `DATA_EXPORT_DIR`: the
+  `exports` volume in Docker, the system temp folder elsewhere.
+- **Nothing stays behind.** The file loses its name as soon as it is opened
+  (`temp-file.ts`), so the system frees it when the worker closes it or stops.
+  The folder always looks empty; `df` shows the space in use, `du` doesn't.
+- **Own queue.** One export runs at a time per worker, so exports wait for each
+  other and never take a slot from uploads or moderation.
+- **Always ready or failed.** An export starts over when its worker stops, up
+  to twice. After that, or after three errors, the request is marked failed and
+  its uploaded ZIP, if any, is deleted.
+
 ## Scaling notes
 
 - The web app does only small JSON work per upload. Bandwidth goes
@@ -418,7 +432,7 @@ worker and for jobs that no request waits for, such as link previews.
 
 `getMediaHealth` checks that the pipeline keeps up: storage answers within
 3 seconds (#450), a worker is
-connected, no job has waited over 5 minutes, at most 50 jobs failed
+connected to both queues, no job has waited over 5 minutes (exports may), at most 50 jobs failed
 recently (BullMQ keeps failures for 24 hours), no upload has been
 processing for 15 minutes, and nothing has waited over 30 minutes for
 deletion or for its move into the vault, and no hidden media is still in
