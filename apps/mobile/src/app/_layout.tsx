@@ -35,10 +35,10 @@ void SplashScreen.preventAutoHideAsync();
  * - (auth): sign-in and registration, a modal over the app while signed out,
  *   so logging in returns to the screen underneath;
  * - (onboarding): replaces everything until a signed-in account finishes it;
- * - offline: a saved session that can't be checked yet.
+ * - offline: a saved session that can't be checked or read yet.
  */
 export default function RootLayout() {
-  const [fontsLoaded] = useFonts({
+  const [fontsLoaded, fontError] = useFonts({
     Figtree_400Regular,
     Figtree_500Medium,
     Figtree_600SemiBold,
@@ -53,7 +53,8 @@ export default function RootLayout() {
   });
   const [queryClient] = useState(createQueryClient);
 
-  if (!fontsLoaded) return null;
+  // Without a font, text uses the phone's own (#373).
+  if (!fontsLoaded && !fontError) return null;
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <KeyboardProvider>

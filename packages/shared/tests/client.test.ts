@@ -359,12 +359,17 @@ describe("cachedTokenStore (#208)", () => {
     expect(get).not.toHaveBeenCalled();
   });
 
-  it("keeps memory unchanged when the persisted write fails", async () => {
+  it("keeps new tokens in memory when the phone can't save them, and says so (#373)", async () => {
     const inner = memoryStore(tokens(1));
-    const store = cachedTokenStore({ ...inner, set: async () => Promise.reject(new Error("keychain locked")) });
-    expect(await store.get()).toEqual(tokens(1));
-    await expect(store.set(tokens(2))).rejects.toThrow("keychain locked");
-    expect(await store.get()).toEqual(tokens(1));
+    const save = vi.fn(inner.set).mockRejectedValueOnce(new Error("keychain locked"));
+    const onSaved = vi.fn();
+    const store = cachedTokenStore({ ...inner, set: save }, onSaved);
+    await store.set(tokens(2));
+    expect(await store.get()).toEqual(tokens(2));
+    expect(inner.value).toEqual(tokens(1));
+    await store.set(tokens(3));
+    expect(inner.value).toEqual(tokens(3));
+    expect(onSaved.mock.calls).toEqual([[false], [true]]);
   });
 
   it("doesn't let a slow first read overwrite a newer write", async () => {

@@ -134,12 +134,15 @@ export interface TokenStore {
 /**
  * Keeps the tokens in memory after the first read (#208), so requests don't
  * call the Keychain/Keystore each time; `store` stays the persisted copy.
- * Writes go to the store first, so memory never holds tokens the store
- * refused. They run one after the other, and a write that `clear()` overtook
+ * Writes run one after the other, and a write that `clear()` overtook
  * doesn't come back into memory (#372). Use the returned store everywhere the
  * app touches tokens.
+ *
+ * Tokens the store refuses are still kept in memory (#373): the server has
+ * already replaced the old ones, and using those again would end the session.
+ * `set` doesn't fail then; `onSaved` hears whether the last write was kept.
  */
-export function cachedTokenStore(store: TokenStore): TokenStore {
+export function cachedTokenStore(store: TokenStore, onSaved?: (saved: boolean) => void): TokenStore {
   let cached: StoredTokens | null | undefined;
   let loading: Promise<StoredTokens | null> | null = null;
   // Bumped on every write, so a slow first read can't overwrite newer tokens.
@@ -171,8 +174,13 @@ export function cachedTokenStore(store: TokenStore): TokenStore {
     },
     async set(tokens) {
       const mine = ++version;
-      await inOrder(() => store.set(tokens));
-      if (version === mine) cached = tokens;
+      const saved = await inOrder(() => store.set(tokens)).then(
+        () => true,
+        () => false
+      );
+      if (version !== mine) return;
+      cached = tokens;
+      onSaved?.(saved);
     },
     async clear() {
       version++;
@@ -424,7 +432,8 @@ export function createApiClient(options: ApiClientOptions) {
   }
 
   function storeSignIn(data: MobileSignedIn) {
-    nextSession();
+    // First, so the last account can't come back at the next launch if this save fails (#373).
+    void dropSession().catch(() => {});
     return options.tokens.set({
       accessToken: data.accessToken,
       accessTokenExpiresAt: data.accessTokenExpiresAt,

@@ -96,6 +96,7 @@ If the phone can't connect:
 - the access token is refreshed shortly before it expires;
 - if the server refuses the refresh, the app signs out and says why;
 - network and server errors never sign you out. Once your account is loaded, a failed reload changes nothing on screen; the offline screen shows only when there is no account to show yet (at launch or right after logging in), and it checks again when you return to the app;
+- a phone problem never signs you out either (#373). If the saved session can't be read, the app tries again for about a second, then keeps it and shows the offline screen with "Try again" and "Sign out". If the session can't be saved, it stays in memory until the app closes, and a notice says so. Calls to secure storage for the session give up after 5 seconds;
 - a saved change to your account is shown with `updateAccount` from the API's answer. Call `reload()` after it without waiting for it;
 - signing out is immediate on any connection, and the server session is ended in the background, also after a restart (`src/lib/pending-sign-outs.ts`);
 - every sign-in and sign-out goes through the API client, so requests of the last account can't affect the next one.
