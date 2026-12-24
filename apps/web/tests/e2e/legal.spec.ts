@@ -26,6 +26,9 @@ test.describe("legal pages (#307)", () => {
       const footer = page.getByRole("navigation", { name: "About and policies" });
       await expect(footer.getByRole("link")).toHaveCount(4);
       await expect(footer.locator('[aria-current="page"]')).toHaveAttribute("href", path);
+      // NOTICE requires copies to keep this credit and link.
+      await expect(page.getByText(/AreSocial © 2026 Samet Ekin Polat/)).toBeVisible();
+      await expect(page.getByRole("link", { name: "Source code" })).toHaveAttribute("href", "https://github.com/sametekinpolat/AreSocial");
     });
   }
 

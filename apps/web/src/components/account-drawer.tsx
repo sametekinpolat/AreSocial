@@ -5,6 +5,7 @@ import { useSession } from "next-auth/react";
 import { Ban, Bookmark, LogOut, Settings } from "lucide-react";
 import type { BadgeDisplay } from "@aresocial/shared/badges";
 import { LegalLinks } from "@/components/legal/legal-links";
+import { SourceCredit } from "@/components/legal/source-credit";
 import { Avatar } from "@/components/ui/avatar";
 import { MenuItem } from "@/components/ui/menu-item";
 import { ThemeSwitch } from "@/components/ui/mode-toggle";
@@ -14,7 +15,7 @@ import { signOutOrToast } from "@/lib/sign-out";
 
 /**
  * The account drawer behind the avatar tab on phones (#305), as the app's:
- * your profile, the account pages, the theme, Sign out, then the policies.
+ * your profile, the account pages, the theme, Sign out, then the policies and the source.
  * Delete account is only in Settings.
  */
 export function AccountDrawer({
@@ -80,6 +81,7 @@ export function AccountDrawer({
           </MenuItem>
 
           <LegalLinks className="justify-center border-t border-line pt-4" />
+          <SourceCredit className="justify-center text-center" />
         </div>
       </SheetContent>
     </Sheet>

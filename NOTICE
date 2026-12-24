@@ -5,6 +5,26 @@ AreSocial is licensed under the GNU Affero General Public License, version 3
 only (AGPL-3.0-only). See LICENCE. It comes with no warranty, as the licence
 explains.
 
+Additional terms
+----------------
+These terms are added under section 7 of the licence.
+
+1. Attribution (section 7(b)). Copies and modified versions must keep this
+   author attribution in the legal notices they show to users, for example on
+   an About page:
+
+   - the name AreSocial and its author, Samet Ekin Polat
+   - a working link to https://github.com/sametekinpolat/AreSocial
+
+   You may restyle, move or translate it, or write "Based on AreSocial", as
+   long as users can easily find and read it. It doesn't replace the offer of
+   your own version's source that section 13 of the licence requires.
+
+2. Names and logos (section 7(e)). The licence gives no rights to use the
+   AreSocial name or logo as the name or brand of your own version or service.
+   You may use the name for the attribution above and to say truthfully that
+   your version is based on AreSocial.
+
 Earlier versions
 ----------------
 AreSocial was released under the GNU General Public License, version 3 only
