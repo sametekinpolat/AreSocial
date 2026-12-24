@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { formatDateTime } from "./event-time";
+import { ACCOUNT_BEING_DELETED_LABEL } from "./validations/account-deletion";
 
 /**
  * Telling people about moderation decisions (#537): the reasons moderators
@@ -24,6 +25,18 @@ export const ModReasonSchema = z
   .optional()
   .transform((s) => s || undefined);
 
+const ModLogDetailsSchema = z.object({ reason: z.string().nullish(), byPlatform: z.boolean().optional() });
+
+/** The parts of a mod log entry's `details` that both clients show: the reason, ready to print, and whether it was done for AreSocial (#408). */
+export function modLogDetails(details: unknown): { reason: string | null; forPlatform: boolean } {
+  const { reason, byPlatform } = ModLogDetailsSchema.safeParse(details).data ?? {};
+  return {
+    // Written by the server when an owner's account deletion closed or handed over the community, not by a person.
+    reason: !reason ? null : reason === "account_deletion" ? ACCOUNT_BEING_DELETED_LABEL : `“${reason}”`,
+    forPlatform: byPlatform ?? false,
+  };
+}
+
 /* ── Notices ─────────────────────────────────────────────────────────────── */
 
 /** `Notification.details` of a MODERATION notification: everything one decision did. */
@@ -34,6 +47,8 @@ export const ModerationNoticeSchema = z.object({
   lifted: z.enum(["MUTE", "BAN"]).nullable(),
   /** A global moderator decided, not the community's own team. Never who. */
   byTeam: z.boolean(),
+  /** Their community was closed or reopened by the AreSocial team (#408). */
+  community: z.enum(["CLOSED", "REOPENED"]).optional(),
 });
 export type ModerationNotice = z.infer<typeof ModerationNoticeSchema>;
 
@@ -46,7 +61,7 @@ export function moderationNoticeText(n: {
 }): string | null {
   const parsed = ModerationNoticeSchema.safeParse(n.moderation);
   if (!parsed.success) return null;
-  const { removed, restriction, lifted, byTeam } = parsed.data;
+  const { removed, restriction, lifted, byTeam, community } = parsed.data;
   // Said once, with the first thing that was done.
   let place = n.communityName ? `c/${n.communityName}` : null;
   const where = (preposition: "in" | "from") => {
@@ -67,10 +82,11 @@ export function moderationNoticeText(n: {
     did.push(`muted you${where("in")} ${end}`);
   }
   if (lifted) did.push(lifted === "BAN" ? `lifted your ban${where("from")}` : `lifted your mute${where("in")}`);
+  if (community) did.push(`${community === "CLOSED" ? "closed" : "reopened"} your community${n.communityName ? ` c/${n.communityName}` : ""}`);
   if (!did.length) return null;
 
-  // Lifting something needs no explanation.
-  const reason = n.note ? ` Reason: ${n.note}` : lifted ? "" : " No reason was given.";
+  // Lifting or reopening something needs no explanation.
+  const reason = n.note ? ` Reason: ${n.note}` : lifted || community === "REOPENED" ? "" : " No reason was given.";
   return `${byTeam ? "The AreSocial team" : "A moderator"} ${did.join(" and ")}.${reason}`;
 }
 

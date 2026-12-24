@@ -1,6 +1,7 @@
 "use client";
 
-import { COMMUNITY_DELETION } from "@aresocial/shared/communities";
+import { canReopenCommunity, closedLabel, COMMUNITY_CLOSURE, COMMUNITY_DELETION, governsForPlatform } from "@aresocial/shared/communities";
+import { MOD_REASON_MAX } from "@aresocial/shared/moderation";
 import { ACCOUNT_BEING_DELETED_LABEL } from "@aresocial/shared/validations/account-deletion";
 import { toast } from "@/components/ui/toast";
 import { useState, useTransition } from "react";
@@ -25,7 +26,7 @@ import { normalizeUsername } from "@/lib/username";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 import { SectionCard } from "@/components/ui/section-card";
-import { ActionAlert, type ActionMessage } from "@/components/ui/inline-alert";
+import { ActionAlert, InlineAlert, type ActionMessage } from "@/components/ui/inline-alert";
 import { displayName } from "@/lib/format";
 import { useConfirm } from "@/hooks/use-confirm";
 import { UserAvatar } from "./mod-ui";
@@ -40,7 +41,7 @@ export type Moderator = Perms & {
 };
 
 type GovernanceTabProps = {
-  community: { id: string; name: string; status: string; ownerId: string };
+  community: { id: string; name: string; status: string; ownerId: string; closedByPlatform: boolean; platformCloseReason: string | null };
   moderators: Moderator[];
   ctx: {
     isGlobalModerator: boolean;
@@ -58,7 +59,10 @@ const PERMS: { key: keyof Perms; label: string; hint: string }[] = [
 export function GovernanceTab({ community, moderators: initial, ctx }: GovernanceTabProps) {
   const router = useRouter();
   const [moderators, setModerators] = useState(initial);
-  const [communityStatus, setCommunityStatus] = useState(community.status);
+  /** Null while open. */
+  const [closure, setClosure] = useState(
+    community.status === "ACTIVE" ? null : { byPlatform: community.closedByPlatform, reason: community.platformCloseReason }
+  );
   const [message, setMessage] = useState<ActionMessage>(null);
   const [isPending, startTransition] = useTransition();
   const { isArmed, confirm } = useConfirm(4000);
@@ -133,13 +137,21 @@ export function GovernanceTab({ community, moderators: initial, ctx }: Governanc
     );
   }
 
-  function handleToggleStatus() {
-    if (communityStatus === "ACTIVE") {
-      if (!confirm("close")) return;
-      run(() => closeCommunityAction(community.id, closeReason.trim() || undefined), () => setCommunityStatus("CLOSED"), "Community closed.");
-    } else {
-      run(() => reopenCommunityAction(community.id), () => setCommunityStatus("ACTIVE"), "Community reopened.");
-    }
+  function handleClose() {
+    if (!confirm("close")) return;
+    const reason = closeReason.trim();
+    run(
+      () => closeCommunityAction(community.id, reason || undefined),
+      () => {
+        setClosure({ byPlatform: forPlatform, reason: forPlatform ? reason : null });
+        setCloseReason("");
+      },
+      "Community closed."
+    );
+  }
+
+  function handleReopen() {
+    run(() => reopenCommunityAction(community.id), () => setClosure(null), "Community reopened.");
   }
 
   function handleTransfer(e: React.FormEvent) {
@@ -169,7 +181,10 @@ export function GovernanceTab({ community, moderators: initial, ctx }: Governanc
     });
   }
 
-  const isClosed = communityStatus !== "ACTIVE";
+  const isClosed = closure !== null;
+  // A global moderator closes for AreSocial, except in their own community (#408).
+  const forPlatform = governsForPlatform(ctx);
+  const closeReasonLabel = forPlatform ? COMMUNITY_CLOSURE.reasonLabel : "Reason for closing (optional)";
 
   return (
     <div className="space-y-5">
@@ -277,34 +292,45 @@ export function GovernanceTab({ community, moderators: initial, ctx }: Governanc
           title="Community status"
           description="Closed communities stay readable, but nobody can post or join."
           icon={isClosed ? <DoorClosed /> : <DoorOpen />}
-          action={<Chip tone={isClosed ? "danger" : "success"}>{isClosed ? "Closed" : "Open"}</Chip>}
+          action={<Chip tone={isClosed ? "danger" : "success"}>{closure ? closedLabel({ closedByPlatform: closure.byPlatform }) : "Open"}</Chip>}
         >
-          <div className="flex flex-col gap-2 sm:flex-row">
-            {!isClosed && (
-              <Input
-                aria-label="Reason for closing (optional)"
-                placeholder="Reason for closing (optional)"
-                value={closeReason}
-                onChange={(e) => setCloseReason(e.target.value)}
-                className="sm:flex-1"
-              />
+          <div className="space-y-4">
+            {closure?.byPlatform && (
+              <InlineAlert>
+                {COMMUNITY_CLOSURE.byPlatform}
+                {closure.reason && <> Reason: {closure.reason}</>}
+              </InlineAlert>
             )}
-            <Button
-              variant={isClosed ? "primary" : isArmed("close") ? "danger" : "outline"}
-              disabled={isPending}
-              onClick={handleToggleStatus}
-              className="shrink-0"
-            >
-              {isClosed ? (
-                <>
-                  <DoorOpen /> Reopen community
-                </>
-              ) : (
-                <>
-                  <DoorClosed /> {isArmed("close") ? "Tap again to close" : "Close community"}
-                </>
-              )}
-            </Button>
+            {closure && canReopenCommunity({ closedByPlatform: closure.byPlatform }, ctx) && (
+              <Button disabled={isPending} onClick={handleReopen}>
+                <DoorOpen /> Reopen community
+              </Button>
+            )}
+            {(!closure || (forPlatform && !closure.byPlatform)) && (
+              <div className="space-y-2">
+                {forPlatform && (
+                  <p className="text-sm text-fg-muted">{closure ? COMMUNITY_CLOSURE.ownerCanReopen : COMMUNITY_CLOSURE.effect}</p>
+                )}
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <Input
+                    aria-label={closeReasonLabel}
+                    placeholder={closeReasonLabel}
+                    maxLength={MOD_REASON_MAX}
+                    value={closeReason}
+                    onChange={(e) => setCloseReason(e.target.value)}
+                    className="sm:flex-1"
+                  />
+                  <Button
+                    variant={isArmed("close") ? "danger" : "outline"}
+                    disabled={isPending || (forPlatform && !closeReason.trim())}
+                    onClick={handleClose}
+                    className="shrink-0"
+                  >
+                    <DoorClosed /> {isArmed("close") ? "Tap again to close" : closure ? "Close for AreSocial" : "Close community"}
+                  </Button>
+                </div>
+              </div>
+            )}
           </div>
         </SectionCard>
       )}
@@ -347,7 +373,7 @@ export function GovernanceTab({ community, moderators: initial, ctx }: Governanc
             <p className="text-sm text-fg-muted">
               {COMMUNITY_DELETION.effect} {COMMUNITY_DELETION.undo}
             </p>
-            <p className="text-sm text-fg-muted">{COMMUNITY_DELETION.alternative}</p>
+            {!isClosed && <p className="text-sm text-fg-muted">{COMMUNITY_DELETION.alternative}</p>}
             <p className="text-sm text-fg-muted">
               Type{" "}
               <span className="font-mono font-semibold text-fg">{community.name}</span> to confirm.

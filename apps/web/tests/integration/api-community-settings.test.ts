@@ -55,7 +55,7 @@ describe("GET /api/v1/communities/{name}/settings", () => {
     const { owner, community, ownerToken } = await setup();
     await prisma.communityRule.create({ data: { communityId: community.id, title: "Be kind", displayOrder: 0 } });
     const data = await json<CommunitySettingsResponse>(await settings(community.name, ownerToken), 200);
-    expect(data.permissions).toEqual({ isGlobalModerator: false, isCommunityOwner: true, canManageSettings: true, canGovernCommunity: true });
+    expect(data.permissions).toEqual({ isGlobalModerator: false, isCommunityOwner: true, canManageSettings: true, canGovernCommunity: true, canReopen: true });
     expect(data.rules).toEqual([expect.objectContaining({ title: "Be kind", description: null, displayOrder: 0 })]);
     expect(data.moderators).toEqual([
       { userId: owner.id, username: owner.username, image: null, isOwner: true, isLeaving: false, canManagePosts: true, canRestrictUsers: true, canManageSettings: true },

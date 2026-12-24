@@ -165,7 +165,7 @@ describe("reopening a community", () => {
     expect(await stateOf(w.community)).toEqual({ ownerId: w.mod.id, status: "ACTIVE" });
     expect(await ownerNotices(w.mod)).toEqual([{ change: "OWNER_LEFT" }]);
     expect(await logsOf(w.community)).toEqual([
-      { action: "REOPEN_COMMUNITY", moderatorId: w.globalMod.id, targetUserId: null, details: null },
+      { action: "REOPEN_COMMUNITY", moderatorId: w.globalMod.id, targetUserId: null, details: { byPlatform: true } },
       { action: "TRANSFER_COMMUNITY_OWNERSHIP", moderatorId: w.globalMod.id, targetUserId: w.mod.id, details: { reopened: true } },
     ]);
   });
@@ -189,7 +189,7 @@ describe("reopening a community", () => {
     await leave(w.owner, -1);
     await prisma.user.update({ where: { id: w.owner.id }, data: { deletedAt: new Date(), username: null } });
     expect(await ownerless()).toHaveLength(1);
-    expectOk(await setCommunityOpen(w.globalMod.id, w.community.id, false));
+    expectOk(await setCommunityOpen(w.globalMod.id, w.community.id, false, "Harassment"));
     expectOk(await setCommunityOpen(w.globalMod.id, w.community.id, true));
     expect(await ownerless()).toEqual([]);
   });

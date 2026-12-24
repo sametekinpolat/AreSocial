@@ -563,12 +563,22 @@ export type TeamModerator = ModeratorPermissionSet & {
  * viewer can manage the team (owner or global moderator).
  */
 export type CommunitySettingsResponse = {
-  community: { id: string; name: string; ownerId: string; isClosed: boolean };
+  community: {
+    id: string;
+    name: string;
+    ownerId: string;
+    isClosed: boolean;
+    /** Closed by the AreSocial team (#408), and why. Missing from older servers. */
+    closedByPlatform?: boolean;
+    platformCloseReason?: string | null;
+  };
   permissions: {
     isGlobalModerator: boolean;
     isCommunityOwner: boolean;
     canManageSettings: boolean;
     canGovernCommunity: boolean;
+    /** False for the owner of a community the AreSocial team closed (#408). Missing from older servers. */
+    canReopen?: boolean;
   };
   rules: CommunityRule[];
   /** Every flair, retired ones too, in display order (#320). */
@@ -757,7 +767,8 @@ export type ModLogEntry = {
  * viewer may not act on (posts without `canManagePosts`) come empty.
  */
 export type ModerationPanelResponse = {
-  community: { id: string; name: string; ownerId: string; isClosed: boolean };
+  /** `closedByPlatform`: closed by the AreSocial team (#408). Missing from older servers. */
+  community: { id: string; name: string; ownerId: string; isClosed: boolean; closedByPlatform?: boolean };
   permissions: ModerationPermissions;
   /** All pending reports the viewer can act on, also those not in `reports`; without those about the viewer. */
   pendingReports: number;

@@ -380,6 +380,25 @@ describe("mod tools screen", () => {
     expect(screen.getByText("“Off topic”")).toBeOnTheScreen();
   });
 
+  it("says when AreSocial closed the community, there and in the log (#408)", async () => {
+    const base = makePanel();
+    const close = { ...base.modLog[0]!, action: "CLOSE_COMMUNITY", targetPost: null };
+    mod.panel.mockResolvedValue({
+      ...base,
+      community: { ...base.community, isClosed: true, closedByPlatform: true },
+      modLog: [
+        { ...close, id: "l2", details: { reason: "Harassment", byPlatform: true } },
+        { ...close, id: "l3", details: { reason: "account_deletion" } },
+      ],
+    });
+    await wrap(<ModerationScreen />);
+    expect(await screen.findByText("Closed by AreSocial")).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole("tab", { name: "Mod log" }));
+    expect(screen.getByText(/closed the community for AreSocial/)).toBeOnTheScreen();
+    expect(screen.getByText("Account being deleted")).toBeOnTheScreen();
+    expect(screen.queryByText(/account_deletion/)).toBeNull();
+  });
+
   it("explains when you don't moderate the community", async () => {
     mod.panel.mockRejectedValue(new ApiRequestError("FORBIDDEN", "You don't moderate this community.", 403));
     await wrap(<ModerationScreen />);

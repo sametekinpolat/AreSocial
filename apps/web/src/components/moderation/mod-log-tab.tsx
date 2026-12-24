@@ -7,6 +7,7 @@ import type { Tone } from "@/components/ui/tones";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { EmptyState } from "@/components/ui/empty-state";
 import { displayName } from "@/lib/format";
+import { modLogDetails } from "@aresocial/shared/moderation";
 
 type ModLogEntry = {
   id: string;
@@ -92,6 +93,7 @@ export function ModLogTab({ entries }: { entries: ModLogEntry[] }) {
               {items.map((entry) => {
                 const meta = ACTIONS[entry.action] ?? { ...FALLBACK, label: entry.action.toLowerCase().replace(/_/g, " ") };
                 const Icon = meta.icon;
+                const { reason, forPlatform } = modLogDetails(entry.details);
                 return (
                   <li key={entry.id} className="flex gap-3 rounded-control p-2">
                     <IconBadge tone={meta.tone} size="sm">
@@ -100,16 +102,14 @@ export function ModLogTab({ entries }: { entries: ModLogEntry[] }) {
                     <div className="min-w-0 flex-1">
                       <p className="text-sm leading-snug">
                         <span className="font-semibold">{displayName(entry.moderator, "A mod")}</span>{" "}
-                        <span className="text-fg-muted">{meta.label}</span>
+                        <span className="text-fg-muted">{meta.label}{forPlatform && " for AreSocial"}</span>
                         {entry.targetUser && <span className="font-semibold"> {displayName(entry.targetUser)}</span>}
                       </p>
-                      {entry.action === "RESTORE_COMMUNITY" && (
-                        <p className="mt-0.5 text-sm text-fg-muted">“{(entry.details as { reason: string }).reason}”</p>
-                      )}
                       {entry.targetPost && <p className="mt-0.5 truncate text-sm text-fg-muted">“{entry.targetPost.title}”</p>}
                       {entry.targetComment && (
                         <p className="mt-0.5 line-clamp-1 text-sm text-fg-muted">“{entry.targetComment.body}”</p>
                       )}
+                      {reason && <p className="mt-0.5 break-words text-sm italic text-fg-muted">{reason}</p>}
                     </div>
                     <time className="shrink-0 pt-0.5 text-xs tabular-nums text-fg-subtle" dateTime={new Date(entry.createdAt).toISOString()}>
                       {TIME.format(new Date(entry.createdAt))}

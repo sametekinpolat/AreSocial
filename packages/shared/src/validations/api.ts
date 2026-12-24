@@ -219,10 +219,10 @@ export const AddModeratorBodySchema = z.object({
 /** Body of `PATCH /api/v1/communities/{name}/moderators/{userId}`. */
 export const ModeratorPermissionsBodySchema = z.object({ permissions: ModeratorPermissionsSchema });
 
-/** Body of `PUT /api/v1/communities/{name}/status`: close (with an optional reason) or reopen. */
+/** Body of `PUT /api/v1/communities/{name}/status`: close (global moderators need a reason, #408) or reopen. */
 export const CommunityStatusBodySchema = z.object({
   closed: z.boolean({ error: "Send closed: true or false." }),
-  reason: z.string().trim().max(500, "Keep the reason under 500 characters.").optional().transform((s) => s || undefined),
+  reason: ModReasonSchema,
 });
 
 /** Body of `POST /api/v1/communities/{name}/transfer`: the new owner, who must be a member. */

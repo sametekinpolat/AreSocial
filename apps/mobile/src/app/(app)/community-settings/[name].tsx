@@ -21,13 +21,14 @@ import {
   TriangleAlert,
   Users,
 } from "lucide-react-native";
-import { COMMUNITY_DELETION } from "@aresocial/shared/communities";
+import { closedLabel, COMMUNITY_CLOSURE, COMMUNITY_DELETION, governsForPlatform } from "@aresocial/shared/communities";
+import { MOD_REASON_MAX } from "@aresocial/shared/moderation";
 import { ACCOUNT_BEING_DELETED_LABEL } from "@aresocial/shared/validations/account-deletion";
 import type { CommunityRule, CommunitySettingsResponse, ModeratorPermissionSet, TeamModerator } from "@aresocial/shared/api";
 import { isHexColor } from "@aresocial/shared/design";
 import { FLAIR_LIMITS, type ManagedFlair } from "@aresocial/shared/validations/flair";
 import { FlairColorField } from "@/components/flairs/flair-color-field";
-import { Avatar, Button, Chip, EmptyState, Field, Input, Screen, SectionCard, Sheet, Skeleton, Text } from "@/components/ui";
+import { Avatar, Button, Chip, EmptyState, Field, InlineAlert, Input, Screen, SectionCard, Sheet, Skeleton, Text } from "@/components/ui";
 import { useCommunitySettings, useSettingsAction } from "@/hooks/use-community-settings";
 import { api } from "@/lib/api";
 import { errorMessage, isApiError } from "@/lib/errors";
@@ -463,33 +464,56 @@ function TeamSection({ data }: { data: CommunitySettingsResponse }) {
 // ─── Status ──────────────────────────────────────────────────────────────────
 
 function StatusSection({ data }: { data: CommunitySettingsResponse }) {
-  const name = data.community.name;
-  const closed = data.community.isClosed;
+  const { name, isClosed: closed, closedByPlatform = false, platformCloseReason } = data.community;
+  const canReopen = data.permissions.canReopen ?? true;
+  // A global moderator closes for AreSocial, except in their own community (#408).
+  const forPlatform = governsForPlatform(data.permissions);
   const [reason, setReason] = useState("");
   const setClosed = useSettingsAction(name, (close: boolean) => api.communities.settings.setClosed(name, close, close ? reason.trim() || undefined : undefined));
 
   const confirmClose = () =>
-    Alert.alert(`Close c/${name}?`, "It stays readable, but nobody can post, comment, vote or join until you reopen it.", [
-      { text: "Cancel", style: "cancel" },
-      { text: "Close", style: "destructive", onPress: () => setClosed.mutate(true) },
-    ]);
+    Alert.alert(
+      `Close c/${name}?`,
+      forPlatform ? COMMUNITY_CLOSURE.effect : "It stays readable, but nobody can post, comment, vote or join until you reopen it.",
+      [
+        { text: "Cancel", style: "cancel" },
+        { text: "Close", style: "destructive", onPress: () => setClosed.mutate(true, { onSuccess: () => setReason("") }) },
+      ]
+    );
 
   return (
     <SectionCard
       title="Community status"
       icon={closed ? DoorClosed : DoorOpen}
-      action={<Chip tone={closed ? "danger" : "success"} label={closed ? "Closed" : "Open"} />}
+      action={<Chip tone={closed ? "danger" : "success"} label={closed ? closedLabel(data.community) : "Open"} />}
     >
       <Text variant="small">Closed communities stay readable, but nobody can post or join.</Text>
-      {closed ? (
+      {closed && closedByPlatform && (
+        <InlineAlert tone="tint">{`${COMMUNITY_CLOSURE.byPlatform}${platformCloseReason ? ` Reason: ${platformCloseReason}` : ""}`}</InlineAlert>
+      )}
+      {closed && canReopen && (
         <Button icon={DoorOpen} loading={setClosed.isPending} onPress={() => setClosed.mutate(false)}>
           Reopen community
         </Button>
-      ) : (
+      )}
+      {(!closed || (forPlatform && !closedByPlatform)) && (
         <>
-          <Input value={reason} onChangeText={setReason} placeholder="Reason for closing (optional)" accessibilityLabel="Reason for closing" maxLength={500} />
-          <Button variant="outline" icon={DoorClosed} loading={setClosed.isPending} onPress={confirmClose}>
-            Close community
+          {forPlatform && <Text variant="small">{closed ? COMMUNITY_CLOSURE.ownerCanReopen : COMMUNITY_CLOSURE.effect}</Text>}
+          <Input
+            value={reason}
+            onChangeText={setReason}
+            placeholder={forPlatform ? COMMUNITY_CLOSURE.reasonLabel : "Reason for closing (optional)"}
+            accessibilityLabel={forPlatform ? COMMUNITY_CLOSURE.reasonLabel : "Reason for closing"}
+            maxLength={MOD_REASON_MAX}
+          />
+          <Button
+            variant="outline"
+            icon={DoorClosed}
+            loading={setClosed.isPending}
+            disabled={forPlatform && !reason.trim()}
+            onPress={confirmClose}
+          >
+            {closed ? "Close for AreSocial" : "Close community"}
           </Button>
         </>
       )}
@@ -527,7 +551,7 @@ function DangerZone({ data }: { data: CommunitySettingsResponse }) {
         <Text variant="small">
           {COMMUNITY_DELETION.effect} {COMMUNITY_DELETION.undo}
         </Text>
-        <Text variant="small">{COMMUNITY_DELETION.alternative}</Text>
+        {!data.community.isClosed && <Text variant="small">{COMMUNITY_DELETION.alternative}</Text>}
         <Text variant="small">
           Type <Text className="font-body-bold text-sm text-fg">{name}</Text> to confirm.
         </Text>
