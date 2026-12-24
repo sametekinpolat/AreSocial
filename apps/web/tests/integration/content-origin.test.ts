@@ -6,6 +6,8 @@ import { POST as uploadRoute } from "@/app/api/v1/media/uploads/route";
 import { createPost, setPostVote, updatePost } from "@/lib/services/posts";
 import { createComment, editComment } from "@/lib/services/comments";
 import { createCommunity, sendInvite } from "@/lib/services/communities";
+import { createEvent, setRsvp } from "@/lib/services/events";
+import { createEventAction } from "@/actions/events";
 import { reportPost } from "@/lib/services/reports";
 import { registerUser } from "@/lib/services/account";
 import { setPostSaved } from "@/lib/services/saved";
@@ -17,7 +19,7 @@ import {
   lookUpActivityRecords,
   setRecordLegalHold,
 } from "@/lib/services/legal-records";
-import { expectFail, expectOk, join, makeComment, makeCommunity, makeGlobalModerator, makeModerator, makePost, makeUser, AGREED } from "./factories";
+import { expectFail, expectOk, hoursFromNow, join, makeComment, makeCommunity, makeGlobalModerator, makeModerator, makePost, makeUser, AGREED } from "./factories";
 import { json, makeAppUser, postJson, tokenFor } from "./api-helpers";
 import { TEST_ORIGIN } from "./setup";
 
@@ -39,7 +41,15 @@ vi.mock("@/lib/media/queue", () => ({
   enqueueProcessMedia: vi.fn(async () => {}),
   enqueueLinkPreview: vi.fn(async () => {}),
   enqueueRelocateMedia: vi.fn(async () => {}),
+  enqueueEventNotifications: vi.fn(async () => {}),
 }));
+// The browser behind a server action (#412).
+const browser = vi.hoisted(() => ({ userId: null as string | null, sessionId: "", headers: {} as Record<string, string> }));
+vi.mock("@/auth", () => ({
+  auth: async () => (browser.userId ? { user: { id: browser.userId, sessionId: browser.sessionId } } : null),
+}));
+vi.mock("next/headers", () => ({ headers: async () => new Headers(browser.headers) }));
+vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/media/config", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/media/config")>()),
   isMediaConfigured: () => true,
@@ -57,7 +67,19 @@ const web = <T>(work: () => Promise<T>) => runWithOrigin(WEB, work);
 const rows = () => prisma.contentOrigin.findMany({ orderBy: { createdAt: "asc" } });
 const PASSWORD = "Strong-Password-For-Tests-9";
 
-afterEach(() => setFallbackOrigin({ ...TEST_ORIGIN }));
+const eventIn = (community: { id: string; name: string }) => ({
+  communityId: community.id,
+  communityName: community.name,
+  title: "Study night",
+  description: "Bring snacks",
+  startTime: hoursFromNow(24),
+  endTime: hoursFromNow(26),
+});
+
+afterEach(() => {
+  setFallbackOrigin({ ...TEST_ORIGIN });
+  browser.userId = null;
+});
 
 describe("recording", () => {
   it("writes one row per action, with the request's address, port, session and app", async () => {
@@ -152,6 +174,72 @@ describe("recording", () => {
     const result = await runWithOrigin(broken, () => createComment(author.id, { postId: post.id, body: "Lost" }));
     expect(result.ok).toBe(false);
     expect(await prisma.comment.count()).toBe(0);
+  });
+
+  describe("event announcements (#412)", () => {
+    it("records one created on the web, with the browser's address, port and session", async () => {
+      const owner = await makeUser();
+      const club = await makeCommunity(owner);
+      setFallbackOrigin(null); // as in the running app: only withWebOrigin sets one
+      Object.assign(browser, {
+        userId: owner.id,
+        sessionId: WEB.webSessionId,
+        headers: { "x-forwarded-for": WEB.ip, "x-client-port": String(WEB.port), "user-agent": WEB.userAgent },
+      });
+      const form = new FormData();
+      for (const [key, value] of Object.entries(eventIn(club))) form.set(key, value);
+
+      const result = await createEventAction(form);
+      expect(result.error).toBeUndefined();
+      const event = await prisma.event.findUniqueOrThrow({ where: { id: result.eventId } });
+      const recorded = await prisma.contentOrigin.findMany({ where: { targetId: event.postId! } });
+      expect(recorded).toHaveLength(1);
+      expect(recorded[0]).toMatchObject({ ...WEB, action: "POST_CREATE", userId: owner.id });
+    });
+
+    it("publishes no post and no event when the origin is missing or can't be written", async () => {
+      const owner = await makeUser();
+      const club = await makeCommunity(owner);
+      const nothingPublished = async () => {
+        expect(await prisma.post.count()).toBe(0);
+        expect(await prisma.event.count()).toBe(0);
+      };
+
+      expectFail(await runWithOrigin({ ...WEB, webSessionId: "not-a-uuid" }, () => createEvent(owner.id, eventIn(club))), "INTERNAL");
+      await nothingPublished();
+      setFallbackOrigin(null);
+      expectFail(await createEvent(owner.id, eventIn(club)), "INTERNAL");
+      await nothingPublished();
+    });
+
+    it("shows up in the lookup by post link and in the creator's data download", async () => {
+      const admin = await makeUser();
+      await makeGlobalModerator(admin);
+      const owner = await makeUser();
+      const club = await makeCommunity(owner);
+      const { postId } = expectOk(await web(() => createEvent(owner.id, eventIn(club))));
+
+      const link = `https://aresocial.test/c/${club.name}/comments/${postId}/event-study-night`;
+      const found = expectOk(await lookUpActivityRecords(admin.id, { q: link, reason: "Court order 2026/123" }));
+      expect(found.records).toHaveLength(1);
+      expect(found.records[0]).toMatchObject({ action: "POST_CREATE", targetId: postId, username: owner.username, ip: WEB.ip });
+
+      const data = await collectUserData(owner.id);
+      expect(data!.files["activity-records.json"]).toContainEqual(expect.objectContaining({ action: "POST_CREATE", id: postId, ip: WEB.ip }));
+    });
+
+    it("doesn't record RSVPs", async () => {
+      const owner = await makeUser();
+      const guest = await makeUser();
+      const club = await makeCommunity(owner);
+      await join(guest, club);
+      const { eventId } = expectOk(await web(() => createEvent(owner.id, eventIn(club))));
+      const before = await prisma.contentOrigin.count();
+
+      expectOk(await web(() => setRsvp(guest.id, eventId, true)));
+      expectOk(await web(() => setRsvp(guest.id, eventId, false)));
+      expect(await prisma.contentOrigin.count()).toBe(before);
+    });
   });
 
   it("doesn't record votes or saves", async () => {
