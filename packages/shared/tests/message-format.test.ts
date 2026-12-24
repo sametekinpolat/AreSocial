@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dayLabel, newDay, previewOf } from "../src/message-format";
+import { dayLabel, messageActions, newDay, previewOf } from "../src/message-format";
 
 const NOW = new Date(2026, 11, 21, 15, 0);
 const at = (y: number, m: number, d: number, h = 12) => new Date(y, m, d, h).toISOString();
@@ -15,6 +15,21 @@ describe("message format", () => {
   it("puts a separator only where the day changes", () => {
     const dates = [at(2026, 11, 20, 9), at(2026, 11, 20, 10), at(2026, 11, 21, 8)];
     expect(dates.map((_, i) => newDay(dates, i, NOW))).toEqual(["Yesterday", null, "Today"]);
+  });
+
+  it.each([
+    ["visible", true, ["copy", "delete"]],
+    ["visible", false, ["copy", "report"]],
+    ["deleted", true, []],
+    ["deleted", false, ["report"]],
+    ["removed", true, []],
+    ["removed", false, []],
+    ["a newer state", true, []],
+    ["a newer state", false, []],
+  ])("offers the right actions for a %s message, mine: %s (#461)", (state, mine, offered) => {
+    const { any, ...actions } = messageActions(state, mine);
+    expect(Object.entries(actions).flatMap(([name, on]) => (on ? [name] : []))).toEqual(offered);
+    expect(any).toBe(offered.length > 0);
   });
 
   it("previews the last message", () => {

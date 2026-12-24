@@ -20,7 +20,7 @@ import {
   setWhoCanMessage,
 } from "@/lib/services/messages";
 import { countUnreadNotifications, listNotifications } from "@/lib/services/notifications";
-import { getPlatformReports, reportMessage, reviewPlatformReport } from "@/lib/services/reports";
+import { getPlatformReports, getReportOptions, reportMessage, reviewPlatformReport } from "@/lib/services/reports";
 import { expectFail, expectOk, join, makeCommunity, makeGlobalModerator, makeModerator, makeUser } from "./factories";
 
 /** Direct messages (#59). */
@@ -437,6 +437,117 @@ describe("reports", () => {
     expect(shown).toMatchObject({ state: "removed", body: null });
     expect(await prisma.modLog.count({ where: { moderatorId: mod.id, action: "REMOVE_MESSAGE" } })).toBe(1);
     expect((await prisma.report.findUniqueOrThrow({ where: { id: report.id } })).platformStatus).toBe("RESOLVED");
+  });
+});
+
+describe("reporting a message you can't read any more (#461)", () => {
+  const SPAM = { category: "SPAM" } as const;
+  const options = (userId: string, messageId: string) => getReportOptions(userId, { kind: "message", messageId });
+  const pair = async () => {
+    const [ada, ben, eve, mod] = await Promise.all([makeUser(), makeUser(), makeUser(), makeUser()]);
+    await makeGlobalModerator(mod);
+    return { ada, ben, eve, mod };
+  };
+
+  it("lets only the recipient report a deleted message, and never sends them its text", async () => {
+    const { ada, ben, eve, mod } = await pair();
+    const m = await send(ada, ben, "Hidden words");
+    // The form was already open.
+    expectOk(await options(ben.id, m.id));
+    expectOk(await deleteMessage(ada.id, m.id));
+
+    expectFail(await options(eve.id, m.id), "NOT_FOUND");
+    expectFail(await reportMessage(eve.id, m.id, SPAM), "NOT_FOUND");
+    expectFail(await reportMessage(ada.id, m.id, SPAM), "INVALID");
+
+    const seen = [
+      await options(ben.id, m.id),
+      await reportMessage(ben.id, m.id, SPAM),
+      await reportMessage(ben.id, m.id, SPAM),
+      await getConversation(ben.id, m.conversationId),
+      await listConversations(ben.id),
+    ];
+    seen.forEach((result) => expect(result.ok).toBe(true));
+    expect(JSON.stringify(seen)).not.toContain("Hidden words");
+
+    const report = await prisma.report.findFirstOrThrow({ where: { messageId: m.id } });
+    expect(report).toMatchObject({ reporterId: ben.id, reportedUserId: ada.id, platformStatus: "PENDING" });
+    const context = expectOk(await getReportedMessageContext(mod.id, report.id));
+    expect(context.messages).toEqual([expect.objectContaining({ id: m.id, state: "deleted", body: null, text: "Hidden words" })]);
+    expect(await prisma.evidenceAccessLog.count({ where: { actorId: mod.id, action: "VIEW_MESSAGES" } })).toBe(1);
+  });
+
+  it("covers messages hidden with their sender's account, before and after it's gone", async () => {
+    const { ada, ben, mod } = await pair();
+    const waiting = await send(ada, ben, "While waiting");
+    const after = await send(ada, ben, "After it's gone");
+    await prisma.user.update({
+      where: { id: ada.id },
+      data: { deletionScheduledAt: new Date(Date.now() - 1000), deletionRemovesContent: true },
+    });
+    expectOk(await reportMessage(ben.id, waiting.id, SPAM));
+    expect(await finalizeAccountDeletion(ada.id)).toBe(true);
+    expectOk(await reportMessage(ben.id, after.id, SPAM));
+    const report = await prisma.report.findFirstOrThrow({ where: { messageId: after.id } });
+    const context = expectOk(await getReportedMessageContext(mod.id, report.id));
+    expect(context.messages.map((x) => x.text)).toEqual(["While waiting", "After it's gone"]);
+  });
+
+  it("refuses a message a moderator removed, or whose text is erased, and says why", async () => {
+    const { ada, ben, eve } = await pair();
+    const removed = await send(ada, ben, "Removed");
+    const erased = await send(ada, ben, "Erased");
+    await prisma.message.update({ where: { id: removed.id }, data: { removedAt: new Date() } });
+    await prisma.message.update({ where: { id: erased.id }, data: { deletedAt: new Date(), body: null } });
+
+    for (const [id, reason] of [
+      [removed.id, "A moderator already removed this message."],
+      [erased.id, "This message is no longer kept, so it can't be reported."],
+    ] as const) {
+      const refused = { ok: false, code: "CONFLICT", error: reason };
+      expect(await options(ben.id, id)).toMatchObject(refused);
+      expect(await reportMessage(ben.id, id, SPAM)).toMatchObject(refused);
+      // Neither the sender nor anyone else learns the message's state.
+      expectFail(await options(ada.id, id), "INVALID");
+      expectFail(await options(eve.id, id), "NOT_FOUND");
+    }
+    expect(await prisma.report.count({ where: { messageId: { in: [removed.id, erased.id] } } })).toBe(0);
+  });
+
+  it("keeps the text while the report waits, and erases it after the decision", async () => {
+    const { ada, ben, mod } = await pair();
+    const m = await send(ada, ben, "Kept for review");
+    await prisma.message.update({ where: { id: m.id }, data: { deletedAt: new Date(Date.now() - 4000 * DAY_MS) } });
+    expectOk(await reportMessage(ben.id, m.id, SPAM));
+    const body = async () => (await prisma.message.findUniqueOrThrow({ where: { id: m.id } })).body;
+
+    await eraseExpiredMessages();
+    expect(await body()).toBe("Kept for review");
+    const report = await prisma.report.findFirstOrThrow({ where: { messageId: m.id } });
+    expectOk(await reviewPlatformReport(mod.id, report.id, "dismiss"));
+    await eraseExpiredMessages();
+    expect(await body()).toBeNull();
+  });
+
+  it("changes nothing for the two people when a moderator removes a message its sender had deleted", async () => {
+    const { ada, ben, mod } = await pair();
+    const m = await send(ada, ben, "Deleted first");
+    expectOk(await deleteMessage(ada.id, m.id));
+    expectOk(await reportMessage(ben.id, m.id, SPAM));
+    const report = await prisma.report.findFirstOrThrow({ where: { messageId: m.id } });
+    const adaSaw = await eventsFor(
+      ada.id,
+      async () => expectOk(await reviewPlatformReport(mod.id, report.id, "remove", "Breaks the rules")),
+      () => false
+    );
+    expect(adaSaw).toEqual([]);
+    expect((await prisma.message.findUniqueOrThrow({ where: { id: m.id } })).removedAt).not.toBeNull();
+    for (const viewer of [ada, ben]) {
+      expect(expectOk(await getConversation(viewer.id, m.conversationId)).messages[0]).toMatchObject({ state: "deleted", body: null });
+    }
+    // Moderators see the decision.
+    const context = expectOk(await getReportedMessageContext(mod.id, report.id));
+    expect(context.messages[0]).toMatchObject({ state: "removed", text: "Deleted first" });
   });
 });
 

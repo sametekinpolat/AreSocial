@@ -102,6 +102,10 @@ beforeEach(() => {
   setOpenConversation(null);
   setStreamLive(false);
   jest.mocked(api.conversations.read).mockResolvedValue(undefined);
+  // Nothing has a place on the screen in tests; a held message needs one for its menu.
+  jest
+    .requireActual("@react-native/jest-preset/jest/MockNativeMethods")
+    .default.measureInWindow.mockImplementation((done: (...rect: number[]) => void) => done(12, 200, 180, 60));
 });
 
 describe("a message state newer than the app (#444)", () => {
@@ -368,6 +372,51 @@ describe("several messages at once (#383)", () => {
     await act(async () => rejects[1]!(new ApiRequestError("RATE_LIMITED", "Second delete failed", 429)));
     expect(await screen.findByText("Second delete failed")).toBeTruthy();
     alert.mockRestore();
+  });
+});
+
+describe("holding a message (#461)", () => {
+  const OPTIONS = ["Copy text", "Delete", "Report message"];
+  const offered = () => OPTIONS.filter((label) => screen.queryByText(label));
+  const openWith = async (...messages: DirectMessage[]) => {
+    jest.mocked(api.conversations.get).mockResolvedValue(conversation({ messages }));
+    await wrap(<ConversationScreen />);
+  };
+
+  it.each([
+    ["your message", msg("m1", "me", "Hi", 5), "Hi", ["Copy text", "Delete"]],
+    ["their message", msg("m1", "u-deniz", "Hi", 5), "Hi", ["Copy text", "Report message"]],
+    ["your deleted message", msg("m1", "me", null, 5, { state: "deleted" }), "Message deleted", []],
+    ["their deleted message", msg("m1", "u-deniz", null, 5, { state: "deleted" }), "Message deleted", ["Report message"]],
+    ["your removed message", msg("m1", "me", null, 5, { state: "removed" }), "Message removed by a moderator", []],
+    ["their removed message", msg("m1", "u-deniz", null, 5, { state: "removed" }), "Message removed by a moderator", []],
+  ])("offers the right actions for %s", async (_, message, text, actions) => {
+    await openWith(message);
+    await fireEvent(await screen.findByText(text), "longPress");
+    expect(offered()).toEqual(actions);
+    if (!actions.length) return;
+    await fireEvent.press(screen.getByLabelText("Close"));
+    expect(offered()).toEqual([]);
+  });
+
+  it("follows a message that is deleted while its menu is open, and says so on the report form", async () => {
+    await openWith(msg("m1", "u-deniz", "Hi", 5));
+    await fireEvent(await screen.findByText("Hi"), "longPress");
+    expect(offered()).toEqual(["Copy text", "Report message"]);
+    await act(async () =>
+      applyStreamEvent(
+        client,
+        { type: "message-deleted", conversationId: "c1", messageId: "m1", state: "deleted" },
+        { viewerId: "me", openConversationId: "c1" }
+      )
+    );
+    await waitFor(() => expect(offered()).toEqual(["Report message"]));
+    expect(screen.queryByText("Hi")).toBeNull();
+    await fireEvent.press(screen.getByText("Report message"));
+    expect(router.push).toHaveBeenCalledWith({
+      pathname: "/report",
+      params: { kind: "message", id: "m1", subject: "this message from u/deniz", hidden: "1" },
+    });
   });
 });
 

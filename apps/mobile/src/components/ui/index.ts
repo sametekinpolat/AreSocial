@@ -5,6 +5,7 @@ export * from "./checkbox";
 export * from "./chip";
 export * from "./empty-state";
 export * from "./field";
+export * from "./focus-menu";
 export * from "./inline-alert";
 export * from "./input";
 export * from "./keyboard-scroll-view";

@@ -30,7 +30,7 @@ const TITLE = { post: "Report post", comment: "Report comment", user: "Report us
 type Choice = typeof COMMUNITY_RULE | ReportCategoryKey;
 
 /**
- * Report a post, comment or user (#113), in two steps: what's wrong, then
+ * Report a post, comment, user or message (#113), in two steps: what's wrong, then
  * the details. "Breaks c/name rules" goes to that community's moderators;
  * the site-wide categories also reach the global moderators.
  */
@@ -39,12 +39,15 @@ export function ReportSheet({
   onOpenChange,
   target,
   subject,
+  note,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   target: ReportTarget;
   /** Shown in the description, e.g. "u/ada" or "this post". */
   subject: string;
+  /** Something to know before reporting, above the form. */
+  note?: string;
 }) {
   const isDesktop = useMediaQuery("(min-width: 768px)");
 
@@ -58,6 +61,11 @@ export function ReportSheet({
             {target.kind === "user" ? "the user" : "the author"} never does.
           </SheetDescription>
         </SheetHeader>
+        {note && (
+          <div className="px-4">
+            <InlineAlert tone="info">{note}</InlineAlert>
+          </div>
+        )}
         {/* Mounted only while open, so every opening starts from step one. */}
         {open && <ReportForm target={target} onDone={() => onOpenChange(false)} />}
       </SheetContent>

@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
 import { ArrowLeft, Ban, Copy, Flag, MoreHorizontal, RotateCcw, Send, Trash2, User, X } from "lucide-react";
 import type { ConversationResponse, DirectMessage, MessageEligibility, MessagePerson, StreamEvent } from "@aresocial/shared/api";
+import { HIDDEN_MESSAGE_NOTE, messageActions } from "@aresocial/shared/message-format";
 import { MESSAGE_LIMITS } from "@aresocial/shared/validations/messages";
 import {
   deleteMessageAction,
@@ -18,6 +19,7 @@ import { ConfirmSheet } from "@/components/confirm-sheet";
 import { useCatchUp, useRealtime, useStreamEvents } from "@/components/realtime-provider";
 import { ReportSheet } from "@/components/reports/report-sheet";
 import { Button } from "@/components/ui/button";
+import { FocusMenu, FocusMenuItem } from "@/components/ui/focus-menu";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -380,12 +382,17 @@ function ConversationHeader({ other }: { other: MessagePerson }) {
 /* ── One message ─────────────────────────────────────────────────────────── */
 
 function MessageBubble({ message, mine, other }: { message: DirectMessage; mine: boolean; other: MessagePerson }) {
-  const [menuOpen, setMenuOpen] = useState(false);
+  /** The menu on touch screens. */
+  const [focused, setFocused] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [reporting, setReporting] = useState(false);
   const [deleting, startDeleting] = useTransition();
   const press = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const bubble = useRef<HTMLDivElement>(null);
+  const touchOnly = useMediaQuery("(hover: none)");
   const visible = message.state === "visible";
+  const actions = messageActions(message.state, mine);
+  const openFocus = () => setFocused(true);
 
   const copy = async () => {
     try {
@@ -402,59 +409,98 @@ function MessageBubble({ message, mine, other }: { message: DirectMessage; mine:
       setConfirming(false);
     });
 
+  const entries = [
+    actions.copy && { icon: Copy, label: "Copy text", variant: "default" as const, run: copy },
+    actions.delete && { icon: Trash2, label: "Delete", variant: "destructive" as const, run: () => setConfirming(true) },
+    actions.report && { icon: Flag, label: "Report message", variant: "destructive" as const, run: () => setReporting(true) },
+  ].filter((entry) => entry !== false);
+
   // Phones: a long press opens the message's menu.
   const touch = {
     onPointerDown: (e: React.PointerEvent) => {
-      if (e.pointerType !== "touch" || !visible) return;
-      press.current = setTimeout(() => setMenuOpen(true), LONG_PRESS_MS);
+      if (e.pointerType !== "touch" || !actions.any) return;
+      press.current = setTimeout(openFocus, LONG_PRESS_MS);
     },
     onPointerUp: () => clearTimeout(press.current),
     onPointerMove: () => clearTimeout(press.current),
     onPointerCancel: () => clearTimeout(press.current),
   };
 
+  /** The bubble, and its copy in focus, where the blurred chat mustn't show through. */
+  const content = (copy = false) => (
+    <div
+      className={cn(
+        "rounded-2xl px-3.5 py-2 text-sm",
+        mine ? "rounded-br-md bg-tint text-tint-fg" : "rounded-bl-md bg-surface-2 text-fg",
+        !visible && "italic text-fg-subtle ring-1 ring-inset ring-line",
+        !visible && (copy ? "bg-surface" : "bg-transparent")
+      )}
+    >
+      {visible ? <MessageText text={message.body ?? ""} /> : <p>{goneLabel(message.state)}</p>}
+      <time dateTime={message.createdAt} className={cn("mt-0.5 block text-[11px] opacity-70", mine && "text-right")}>
+        {timeLabel(message.createdAt)}
+      </time>
+    </div>
+  );
+
   return (
-    <li className={cn("group flex items-center gap-1", mine ? "flex-row-reverse" : "flex-row")}>
+    <li className={cn("group relative flex items-center gap-1", mine ? "flex-row-reverse" : "flex-row")}>
+      {/* Touch: holding opens the menu, so it doesn't select text. Copy takes the whole message. */}
       <div
         {...touch}
-        className={cn(
-          "max-w-[80%] select-text rounded-2xl px-3.5 py-2 text-sm",
-          mine ? "rounded-br-md bg-tint text-tint-fg" : "rounded-bl-md bg-surface-2 text-fg",
-          !visible && "bg-transparent italic text-fg-subtle ring-1 ring-line"
-        )}
+        ref={bubble}
+        className={cn("max-w-[80%] select-text", actions.any && "[@media(hover:none)]:select-none [@media(hover:none)]:[-webkit-touch-callout:none]")}
       >
-        {visible ? <MessageText text={message.body ?? ""} /> : <p>{goneLabel(message.state)}</p>}
-        <time dateTime={message.createdAt} className={cn("mt-0.5 block text-[11px] opacity-70", mine && "text-right")}>
-          {timeLabel(message.createdAt)}
-        </time>
+        {content()}
       </div>
-      {visible && (
-        <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
-          <DropdownMenuTrigger asChild>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label="Message options"
-              className="opacity-0 focus-visible:opacity-100 group-hover:opacity-100 aria-expanded:opacity-100 [@media(hover:none)]:hidden"
+      {actions.any &&
+        (touchOnly ? (
+          // Holding the message is the way in; a screen reader can't, so it gets a button.
+          <button type="button" className="sr-only" onClick={openFocus}>
+            Message options
+          </button>
+        ) : (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label="Message options"
+                className="opacity-0 focus-visible:opacity-100 group-hover:opacity-100 aria-expanded:opacity-100"
+              >
+                <MoreHorizontal />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align={mine ? "end" : "start"}>
+              {entries.map(({ icon: Icon, label, variant, run }) => (
+                <DropdownMenuItem key={label} variant={variant} onClick={run}>
+                  <Icon /> {label}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ))}
+      {focused && actions.any && (
+        <FocusMenu
+          onClose={() => setFocused(false)}
+          label="Message options"
+          anchor={bubble}
+          item={content(true)}
+          align={mine ? "end" : "start"}
+        >
+          {entries.map(({ icon: Icon, label, variant, run }) => (
+            <FocusMenuItem
+              key={label}
+              variant={variant}
+              onClick={() => {
+                setFocused(false);
+                void run();
+              }}
             >
-              <MoreHorizontal />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align={mine ? "end" : "start"}>
-            <DropdownMenuItem onClick={copy}>
-              <Copy /> Copy text
-            </DropdownMenuItem>
-            {mine ? (
-              <DropdownMenuItem variant="destructive" onClick={() => setConfirming(true)}>
-                <Trash2 /> Delete
-              </DropdownMenuItem>
-            ) : (
-              <DropdownMenuItem variant="destructive" onClick={() => setReporting(true)}>
-                <Flag /> Report message
-              </DropdownMenuItem>
-            )}
-          </DropdownMenuContent>
-        </DropdownMenu>
+              <Icon /> {label}
+            </FocusMenuItem>
+          ))}
+        </FocusMenu>
       )}
       {mine ? (
         <ConfirmSheet
@@ -472,7 +518,8 @@ function MessageBubble({ message, mine, other }: { message: DirectMessage; mine:
           open={reporting}
           onOpenChange={setReporting}
           target={{ kind: "message", messageId: message.id }}
-          subject={`this message from u/${other.handle}`}
+          subject={`this message from ${other.deleted ? other.handle : `u/${other.handle}`}`}
+          note={visible ? undefined : HIDDEN_MESSAGE_NOTE}
         />
       )}
     </li>
