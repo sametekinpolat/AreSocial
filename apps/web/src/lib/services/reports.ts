@@ -1,9 +1,10 @@
 import { canUseGlobalModeratorTools } from "@/lib/moderation/global-moderator";
 import { recordOrigin } from "@/lib/services/content-origin";
-import { MediaAccess, ModActionType, PostStatus, ReportStatus, type Prisma } from "@/generated/prisma/client";
+import { ModActionType, ReportStatus, type Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { alertModerators, settleAlerts } from "@/lib/services/report-alerts";
-import { requestMediaRelocation, restrictMedia } from "@/lib/media/access";
+import { requestMediaRelocation } from "@/lib/media/access";
+import { closeReports, hideContent, lockContent, type ContentTarget } from "@/lib/moderation/hide-content";
 import { checkRateLimit, reportRateLimit } from "@/lib/rate-limit";
 import { COMMUNITY_RULE } from "@aresocial/shared/reports/categories";
 import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
@@ -374,7 +375,10 @@ export async function reviewPlatformReport(
   return guard("reviewPlatformReport", "Something went wrong.", async () => {
     let hidden = 0;
     let told: string[] = [];
+    const target = contentTarget(report);
     const decided = await prisma.$transaction(async (tx) => {
+      // Every path locks the content before its reports, so two moderators can't block each other (#456).
+      if (decision === "remove" && target) await lockContent(tx, target);
       const { count } = await tx.report.updateMany({
         where: { id: reportId, platformStatus: ReportStatus.PENDING },
         data: { platformStatus: outcome, ...(report.communityId === null && { status: outcome }) },
@@ -383,15 +387,17 @@ export async function reviewPlatformReport(
 
       if (decision === "remove") {
         ({ hidden, told } = await removeReportedContent(tx, userId, report, reason));
-        // The content is gone: every open report about it is settled.
-        await tx.report.updateMany({
-          where: { ...itemWhere(report), platformStatus: ReportStatus.PENDING },
-          data: { platformStatus: ReportStatus.RESOLVED },
-        });
-        await tx.report.updateMany({
-          where: { ...itemWhere(report), status: ReportStatus.PENDING },
-          data: { status: ReportStatus.RESOLVED },
-        });
+        if (report.messageId) {
+          // Messages keep their own path: every open report about it is settled, on both sides.
+          await tx.report.updateMany({
+            where: { messageId: report.messageId, platformStatus: ReportStatus.PENDING },
+            data: { platformStatus: ReportStatus.RESOLVED },
+          });
+          await tx.report.updateMany({
+            where: { messageId: report.messageId, status: ReportStatus.PENDING },
+            data: { status: ReportStatus.RESOLVED },
+          });
+        }
       }
 
       await tx.modLog.create({
@@ -418,7 +424,14 @@ export async function reviewPlatformReport(
 
 type Removal = { hidden: number; told: string[] };
 
-/** Removes the reported content and tells its author, unless it is already gone. Returns media hidden and who to signal. */
+/** The post or comment a report is about, or null. */
+const contentTarget = (r: { postId: string | null; commentId: string | null }): ContentTarget | null =>
+  r.postId ? { postId: r.postId } : r.commentId ? { commentId: r.commentId } : null;
+
+/**
+ * Removes the reported content, tells its author unless it is already gone,
+ * and closes the open reports about a post or comment. Returns media hidden and who to signal.
+ */
 async function removeReportedContent(
   tx: Prisma.TransactionClient,
   moderatorId: string,
@@ -431,7 +444,7 @@ async function removeReportedContent(
   },
   reason: string | null
 ): Promise<Removal> {
-  const { communityId, postId, commentId, messageId } = report;
+  const { communityId, messageId } = report;
   const nothing: Removal = { hidden: 0, told: [] };
   const details = { reason, via: "platform_report" };
   const author = { userId: report.reportedUserId, moderatorId, communityId, reason, byTeam: true };
@@ -445,31 +458,15 @@ async function removeReportedContent(
     const message = await tx.message.findUnique({ where: { id: messageId }, select: { deletedAt: true } });
     return message?.deletedAt ? nothing : { hidden: 0, told: await notifyModeration(tx, { ...author, removed: "message" }) };
   }
-  if (postId) {
-    const { count } = await tx.post.updateMany({
-      where: { id: postId, isDeleted: false },
-      data: { status: PostStatus.REMOVED, isDeleted: true },
-    });
-    if (count === 0) return nothing;
-    await tx.modLog.create({
-      data: { communityId, moderatorId, action: ModActionType.REMOVE_POST, targetPostId: postId, details },
-    });
-    return {
-      hidden: await restrictMedia(tx, { postId }, MediaAccess.ADMINS),
-      told: await notifyModeration(tx, { ...author, postId, removed: "post" }),
-    };
+  const target = contentTarget(report);
+  if (!target) return nothing;
+  const decision = { target, actorId: moderatorId, communityId, isGlobalModerator: true };
+  const removal = await hideContent(tx, { ...decision, details });
+  if (!removal) {
+    // Already gone: the other reports about it are answered all the same.
+    await closeReports(tx, decision);
+    return nothing;
   }
-
-  const { count } = await tx.comment.updateMany({
-    where: { id: commentId!, isDeleted: false },
-    data: { isDeleted: true, removedByMod: true },
-  });
-  if (count === 0) return nothing;
-  await tx.modLog.create({
-    data: { communityId, moderatorId, action: ModActionType.REMOVE_COMMENT, targetCommentId: commentId, details },
-  });
-  return {
-    hidden: await restrictMedia(tx, { commentId: commentId! }, MediaAccess.ADMINS),
-    told: await notifyModeration(tx, { ...author, commentId, removed: "comment" }),
-  };
+  const what = "postId" in target ? "post" : "comment";
+  return { hidden: removal.hiddenMedia, told: await notifyModeration(tx, { ...author, ...target, removed: what }) };
 }

@@ -39,8 +39,8 @@ export type ModerationReport = {
   aboutYou: boolean;
   reporter: { id: string; username: string | null } | null;
   reportedUser: { id: string; username: string | null } | null;
-  post: { title: string; id: string } | null;
-  comment: { body: string; id: string; post: { id: string; title: string } } | null;
+  post: { title: string; id: string; isDeleted: boolean } | null;
+  comment: { body: string; id: string; isDeleted: boolean; post: { id: string; title: string } } | null;
   rule: { title: string } | null;
 };
 
@@ -63,6 +63,25 @@ const USER_ACTIONS: { value: ReportUserAction; label: string; hint: string; dang
   { value: "mute_7d", label: "Mute 7 days", hint: RESTRICTION_EFFECTS.MUTE },
   { value: "ban", label: "Ban", hint: RESTRICTION_EFFECTS.BAN, danger: true },
 ];
+
+/** What resolving the report removes: nothing when it's about a person or already gone (#456). */
+const removesOf = (r: ModerationReport) =>
+  r.post && !r.post.isDeleted ? "post" : r.comment && !r.comment.isDeleted ? "comment" : null;
+
+/** Resolving also closes the other pending reports about the same post or comment, and removes it. */
+function afterResolve(reports: ModerationReport[], resolved: ModerationReport): ModerationReport[] {
+  return reports.map((r) => {
+    if (r.id === resolved.id && !r.post && !r.comment) return { ...r, status: "RESOLVED" };
+    const same = (r.post && r.post.id === resolved.post?.id) || (r.comment && r.comment.id === resolved.comment?.id);
+    if (!same) return r;
+    return {
+      ...r,
+      status: r.status === "PENDING" ? "RESOLVED" : r.status,
+      post: r.post && { ...r.post, isDeleted: true },
+      comment: r.comment && { ...r.comment, isDeleted: true },
+    };
+  });
+}
 
 const STATUS_LABEL: Record<Status, string> = { PENDING: "Pending", RESOLVED: "Resolved", DISMISSED: "Dismissed" };
 
@@ -87,7 +106,10 @@ export function ReportsTab({ communityId, communityName, reports: initial, canMa
         setMessage({ type: "error", text: result.error });
         return;
       }
-      setReports((prev) => prev.map((r) => (r.id === reportId ? { ...r, status: "RESOLVED" } : r)));
+      setReports((prev) => {
+        const resolved = prev.find((r) => r.id === reportId);
+        return resolved ? afterResolve(prev, resolved) : prev;
+      });
       setResolving(null);
       toast.success(result.success ?? "Report resolved.");
     });
@@ -140,6 +162,7 @@ export function ReportsTab({ communityId, communityName, reports: initial, canMa
               report.status === "PENDING" && !report.aboutYou
                 ? resolveBlockedReason(report.comment ? "comment" : report.post ? "post" : null, canManagePosts)
                 : null;
+            const removes = removesOf(report);
             const blockedId = `resolve-blocked-${report.id}`;
 
             return (
@@ -192,11 +215,7 @@ export function ReportsTab({ communityId, communityName, reports: initial, canMa
                       <p className="text-sm font-semibold">
                         Action against <span className="text-tint-text">{reportedName}</span>
                       </p>
-                      {(report.post || report.comment) && (
-                        <p className="text-xs text-fg-muted">
-                          Resolving removes the reported {report.post ? "post" : "comment"}.
-                        </p>
-                      )}
+                      {removes && <p className="text-xs text-fg-muted">Resolving removes the reported {removes}.</p>}
                       <div role="radiogroup" aria-label="Action" className="grid grid-cols-2 gap-2 sm:grid-cols-5">
                         {userActions.map((opt) => {
                           const checked = resolving.action === opt.value;
@@ -219,13 +238,13 @@ export function ReportsTab({ communityId, communityName, reports: initial, canMa
                             >
                               <span className={cn("block text-sm font-semibold", opt.danger && "text-danger")}>{opt.label}</span>
                               <span className="block text-xs text-fg-subtle">
-                                {opt.value === "none" && (report.post || report.comment) ? "Remove it, nothing more" : opt.hint}
+                                {opt.value === "none" && removes ? "Remove it, nothing more" : opt.hint}
                               </span>
                             </button>
                           );
                         })}
                       </div>
-                      {(resolving.action !== "none" || report.post || report.comment) && (
+                      {(resolving.action !== "none" || removes) && (
                         <div className="space-y-1.5">
                           <Label htmlFor={`reason-${report.id}`} className="text-xs text-fg-muted">
                             {reasonLabel(resolving.action === "ban")}

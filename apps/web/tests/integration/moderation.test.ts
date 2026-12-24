@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { createComment } from "@/lib/services/comments";
 import { reportComment, reportPost } from "@/lib/services/reports";
-import { createPost } from "@/lib/services/posts";
+import type { Prisma } from "@/generated/prisma/client";
+import { createPost, deletePost } from "@/lib/services/posts";
 import { leaveCommunity } from "@/lib/services/communities";
 import { createEvent, setRsvp } from "@/lib/services/events";
 import {
@@ -361,6 +362,124 @@ describe("reports", () => {
       ["arel", 1],
       ["done", 0],
     ]);
+  });
+});
+
+describe("removing content directly closes its reports (#456)", () => {
+  /** A post and a comment by the member, each with a site-wide and a rule-style report, and reports about other items. */
+  async function reportedWorld() {
+    const w = await world();
+    const post = await makePost(w.member, w.community);
+    const comment = await makeComment(w.member, await makePost(w.owner, w.community), "rude words");
+    const file = (target: { postId?: string; commentId?: string }, data: Partial<Prisma.ReportUncheckedCreateInput> = {}) =>
+      prisma.report.create({
+        data: { reporterId: w.outsider.id, communityId: w.community.id, reportedUserId: w.member.id, category: "SPAM", platformStatus: "PENDING", ...target, ...data },
+      });
+    return { ...w, post, comment, file };
+  }
+  const statuses = async (id: string) => {
+    const { status, platformStatus } = await prisma.report.findUniqueOrThrow({ where: { id } });
+    return [status, platformStatus];
+  };
+  const removal = () => prisma.modLog.findFirstOrThrow({ where: { action: { in: ["REMOVE_POST", "REMOVE_COMMENT"] } } });
+
+  it.each(["post", "comment"] as const)("a community moderator closes the community's side for a %s, and nothing else", async (kind) => {
+    const w = await reportedWorld();
+    const [target, other] = kind === "post" ? [{ postId: w.post.id }, { commentId: w.comment.id }] : [{ commentId: w.comment.id }, { postId: w.post.id }];
+    const siteWide = await w.file(target);
+    const ruleOnly = await w.file(target, { platformStatus: null, reporterId: w.owner.id });
+    const dismissed = await w.file(target, { status: "DISMISSED" });
+    const elsewhere = await w.file(other);
+
+    const result =
+      kind === "post"
+        ? await removePost(w.postsMod.id, w.post.id, w.community.id, "Spam")
+        : await removeComment(w.postsMod.id, w.comment.id, w.community.id, "Spam");
+    expect(result).toMatchObject({ ok: true, message: `${kind === "post" ? "Post" : "Comment"} removed. 2 reports closed.` });
+
+    expect(await statuses(siteWide.id)).toEqual(["RESOLVED", "PENDING"]);
+    expect(await statuses(ruleOnly.id)).toEqual(["RESOLVED", null]);
+    expect(await statuses(dismissed.id)).toEqual(["DISMISSED", "PENDING"]);
+    expect(await statuses(elsewhere.id)).toEqual(["PENDING", "PENDING"]);
+    const { details } = await removal();
+    expect(details).toMatchObject({ reason: "Spam" });
+    expect((details as { closedReports: string[] }).closedReports.sort()).toEqual([siteWide.id, ruleOnly.id].sort());
+  });
+
+  it("a global moderator closes both sides, directly or from the community's queue", async () => {
+    const w = await reportedWorld();
+    const direct = await w.file({ postId: w.post.id });
+    expect(await removePost(w.globalMod.id, w.post.id, w.community.id)).toMatchObject({ message: "Post removed. 1 report closed." });
+    expect(await statuses(direct.id)).toEqual(["RESOLVED", "RESOLVED"]);
+
+    const [first, second] = [await w.file({ commentId: w.comment.id }), await w.file({ commentId: w.comment.id }, { reporterId: w.owner.id })];
+    expectOk(await resolveReportWithAction(w.globalMod.id, first.id, w.community.id, "none"));
+    expect(await statuses(first.id)).toEqual(["RESOLVED", "RESOLVED"]);
+    expect(await statuses(second.id)).toEqual(["RESOLVED", "RESOLVED"]);
+  });
+
+  it.each(["postsMod", "globalMod"] as const)("the %s can't close reports about themself by removing their own post", async (role) => {
+    const w = await reportedWorld();
+    if (role === "globalMod") await join(w.globalMod, w.community);
+    const own = await makePost(w[role], w.community);
+    const report = await w.file({ postId: own.id }, { reportedUserId: w[role].id, aboutModerator: true });
+    expect(await removePost(w[role].id, own.id, w.community.id)).toMatchObject({ ok: true, message: "Post removed." });
+    expect(await statuses(report.id)).toEqual(["PENDING", "PENDING"]);
+    expect((await removal()).details).toEqual({ reason: null });
+  });
+
+  it("a profile's owner can't close reports that only the global moderators review", async () => {
+    const w = await reportedWorld();
+    await prisma.community.update({ where: { id: w.community.id }, data: { isUserProfile: true } });
+    const byOwner = await w.file({ commentId: w.comment.id }, { communityId: null });
+    const byTeam = await w.file({ postId: w.post.id }, { communityId: null });
+    expect(await removeComment(w.owner.id, w.comment.id, w.community.id)).toMatchObject({ ok: true, message: "Comment removed." });
+    expect(await statuses(byOwner.id)).toEqual(["PENDING", "PENDING"]);
+    expectOk(await removePost(w.globalMod.id, w.post.id, w.community.id));
+    expect(await statuses(byTeam.id)).toEqual(["RESOLVED", "RESOLVED"]);
+  });
+
+  it("leaves reports open when the author deletes the content, and when a comment's post is removed", async () => {
+    const w = await reportedWorld();
+    const onPost = await w.file({ postId: w.post.id });
+    const under = await makeComment(w.member, w.post);
+    const onComment = await w.file({ commentId: under.id });
+    expectOk(await deletePost(w.member.id, w.post.id));
+    expect(await statuses(onPost.id)).toEqual(["PENDING", "PENDING"]);
+    expect(await statuses(onComment.id)).toEqual(["PENDING", "PENDING"]);
+
+    const panel = await getModerationPanel(w.community.id, w.owner.id);
+    expect(panel.reports.find((r) => r.id === onPost.id)!.post!.isDeleted).toBe(true);
+    expect(panel.reports.find((r) => r.id === onComment.id)!.comment!.isDeleted).toBe(false);
+  });
+
+  it("resolving a report about a comment that is already gone closes the others, without a second removal", async () => {
+    const w = await reportedWorld();
+    const [first, second] = [await w.file({ commentId: w.comment.id }), await w.file({ commentId: w.comment.id }, { reporterId: w.owner.id })];
+    await prisma.comment.update({ where: { id: w.comment.id }, data: { isDeleted: true } });
+    expectOk(await resolveReportWithAction(w.postsMod.id, first.id, w.community.id, "none"));
+    expect(await statuses(second.id)).toEqual(["RESOLVED", "PENDING"]);
+    expect(await modLogActions()).toEqual(["RESOLVE_REPORT"]);
+    expect((await prisma.comment.findUniqueOrThrow({ where: { id: w.comment.id } })).removedByMod).toBe(false);
+  });
+
+  it("two moderators deciding different reports about one item, or one removing it, never block each other", async () => {
+    const w = await reportedWorld();
+    for (let i = 0; i < 8; i++) {
+      const post = await makePost(w.member, w.community);
+      const reports = [await w.file({ postId: post.id }), await w.file({ postId: post.id }, { reporterId: w.owner.id })];
+      const results = await Promise.all([
+        resolveReportWithAction(w.postsMod.id, reports[0].id, w.community.id, "none"),
+        resolveReportWithAction(w.fullMod.id, reports[1].id, w.community.id, "none"),
+        removePost(w.owner.id, post.id, w.community.id),
+      ]);
+      // Whoever comes second hears that it was already handled, never "Something went wrong."
+      for (const r of results) if (!r.ok) expect(["CONFLICT", "NOT_FOUND"]).toContain(r.code);
+      expect(results.some((r) => r.ok)).toBe(true);
+      expect(await prisma.report.count({ where: { postId: post.id, status: "PENDING" } })).toBe(0);
+      expect(await prisma.modLog.count({ where: { action: "REMOVE_POST", targetPostId: post.id } })).toBe(1);
+      expect(await prisma.notification.count({ where: { type: "MODERATION", userId: w.member.id } })).toBe(i + 1);
+    }
   });
 });
 

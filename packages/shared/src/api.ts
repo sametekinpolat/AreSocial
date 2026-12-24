@@ -683,8 +683,9 @@ export type ModerationReport = {
   createdAt: string;
   reporter: ModPerson | null;
   reportedUser: ModPerson | null;
-  post: { id: string; title: string } | null;
-  comment: { id: string; body: string; post: { id: string; title: string } } | null;
+  /** `isDeleted`: already gone, removed by a moderator or deleted by its author (#456). */
+  post: { id: string; title: string; isDeleted: boolean } | null;
+  comment: { id: string; body: string; isDeleted: boolean; post: { id: string; title: string } } | null;
   rule: { title: string } | null;
 };
 
