@@ -164,19 +164,80 @@ describe("the settings each container gets (#449)", () => {
   });
 });
 
-describe("the staging storage service", () => {
-  it("serves S3 on every network, so the tunnel reaches it too", () => {
-    const compose = readFileSync(join(__dirname, "../../../../deploy/docker-compose.yml"), "utf8");
-    const command = compose.match(/exec weed server .*/)?.[0] ?? "";
-    expect(command).toContain("-s3.ip.bind=0.0.0.0");
-    // -ip.bind would also open the unauthenticated internal ports.
-    expect(command).not.toMatch(/ -ip\.bind/);
+describe("the staging storage service (#450)", () => {
+  const compose = readFileSync(join(__dirname, "../../../../deploy/docker-compose.yml"), "utf8");
+  const flags = (compose.match(/exec weed server .*/)?.[0] ?? "").trim().split(" ");
+
+  it("serves S3 on every network and keeps everything else inside the container", () => {
+    expect(flags).toEqual(expect.arrayContaining(["-s3.ip.bind=0.0.0.0", "-ip=127.0.0.1", "-ip.bind=127.0.0.1"]));
+    expect(flags).toEqual(expect.arrayContaining(["-s3.port.iceberg=0", "-s3.port.lance=0"]));
+  });
+
+  it("runs one exact version, because the options differ between versions", () => {
+    expect(compose).toMatch(/^\s+image: chrislusf\/seaweedfs:\d+\.\d+@sha256:[0-9a-f]{64}\s*$/m);
+  });
+
+  it("publishes no port on the server", () => {
+    expect(compose).not.toMatch(/^\s+ports:/m);
   });
 });
 
-// Runs the real backup.sh with stand-ins for the programs it calls. On Windows
-// that needs a shell on the PATH (run the tests from Git Bash).
+// The scripts below run for real, with stand-ins for the programs they call. On
+// Windows that needs a shell on the PATH (run the tests from Git Bash).
 const noShell = process.platform === "win32" && spawnSync("sh", ["-c", ":"]).error !== undefined;
+
+describe.skipIf(noShell)("the deploy script (#450)", { timeout: 60_000 }, () => {
+  let dir = "";
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  /** Runs deploy.sh; docker commands containing `failing` fail. */
+  function deploy(failing: string) {
+    dir = mkdtempSync(join(tmpdir(), "deploy-test-")).replaceAll("\\", "/");
+    mkdirSync(join(dir, "bin"));
+    const executable = (name: string, text: string) => {
+      writeFileSync(join(dir, name), text.replaceAll("\r\n", "\n"));
+      chmodSync(join(dir, name), 0o755);
+    };
+    executable("deploy.sh", readFileSync(join(__dirname, "../../../../deploy/deploy.sh"), "utf8"));
+    executable("bin/docker", `#!/bin/sh\necho "$IMAGE_TAG $*" >> "$CALLS"\ncase "$*" in *"$FAILING"*) exit 1;; images*) echo x/aresocial-web:new;; esac\n`);
+    executable("bin/sleep", "#!/bin/sh\n");
+    writeFileSync(join(dir, ".deployed-tag"), "old\n");
+    const { status } = spawnSync("sh", ["-c", 'exec bash "$0" new', `${dir}/deploy.sh`], {
+      env: { ...process.env, PATH: `${join(dir, "bin")}${delimiter}${process.env.PATH}`, CALLS: `${dir}/calls`, FAILING: failing },
+    });
+    const calls = readFileSync(join(dir, "calls"), "utf8").trim().split("\n").map((line) => line.replace(" compose", ""));
+    return { status, calls, deployed: readFileSync(join(dir, ".deployed-tag"), "utf8").trim() };
+  }
+  const START_APP = "up -d web worker";
+
+  it.each([
+    ["storage doesn't get ready", "seaweedfs", "run --rm jobs"],
+    ["the storage setup fails", "run --rm jobs", START_APP],
+  ])("stops before the app changes when %s", (_name, failing, never) => {
+    const { status, calls, deployed } = deploy(failing);
+    expect(status).toBe(1);
+    expect(calls.at(-1)).toContain(failing);
+    expect(calls.join("\n")).not.toContain(never);
+    expect(calls.join("\n")).not.toContain(START_APP);
+    expect(deployed).toBe("old");
+  });
+
+  it("starts the app only after storage is ready and set up", () => {
+    const { status, calls, deployed } = deploy("nothing fails");
+    expect(status).toBe(0);
+    const order = ["--wait --wait-timeout 180 seaweedfs", "run --rm jobs", START_APP].map((part) => calls.findIndex((c) => c.includes(part)));
+    expect(order).not.toContain(-1);
+    expect(order).toEqual([...order].sort((x, y) => x - y));
+    expect(deployed).toBe("new");
+  });
+
+  it("still puts the previous version back when the new one isn't healthy", () => {
+    const { status, calls, deployed } = deploy("exec -T web");
+    expect(status).toBe(1);
+    expect(calls).toContain(`old ${START_APP}`);
+    expect(deployed).toBe("old");
+  });
+});
 
 // Starting many small processes is slow on Windows, hence the longer timeout.
 describe.skipIf(noShell)("the database backup script (#249)", { timeout: 60_000 }, () => {

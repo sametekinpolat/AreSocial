@@ -30,7 +30,7 @@ import {
 import { removePost } from "@/lib/services/moderation";
 import { deletePost } from "@/lib/services/posts";
 import { postCardInclude } from "@/lib/queries/post-card";
-import { deleteObjects } from "@/lib/media/storage";
+import { deleteObjects, pingStorage } from "@/lib/media/storage";
 import { processMedia } from "@/lib/media/processor";
 import { MAX_IN_FLIGHT_UPLOADS } from "@/lib/media/config";
 import { listNotifications } from "@/lib/services/notifications";
@@ -68,6 +68,7 @@ vi.mock("@/lib/media/storage", () => {
   const deleteObjects = vi.fn(async (kind: Kind, keys: string[]) => keys.forEach((k) => bucket(kind).delete(k)));
   return {
     SourceTooLargeError: class extends Error {},
+    pingStorage: vi.fn(async () => true),
     presignUpload: vi.fn(async (key: string, contentType: string) => ({
       url: `https://s3.test/uploads/${key}?signed`,
       headers: { "Content-Type": contentType },
@@ -899,7 +900,16 @@ describe("getMediaHealth (#102)", () => {
 
   it("is healthy when workers keep up", async () => {
     await makeImageUpload(await makeUser());
-    expect(await getMediaHealth()).toMatchObject({ healthy: true, problems: [], queue: { workers: 1 } });
+    expect(await getMediaHealth()).toMatchObject({ healthy: true, problems: [], queue: { workers: 1 }, storage: { reachable: true } });
+  });
+
+  it("reports storage that doesn't answer (#450)", async () => {
+    vi.mocked(pingStorage).mockResolvedValueOnce(false);
+    expect(await getMediaHealth()).toMatchObject({
+      healthy: false,
+      problems: ["Media storage isn't answering."],
+      storage: { reachable: false },
+    });
   });
 
   it("reports missing workers, a waiting backlog, failures and stuck work", async () => {
