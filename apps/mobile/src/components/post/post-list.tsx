@@ -1,11 +1,11 @@
 import { useCallback, useMemo, useState, type ReactElement } from "react";
 import { ActivityIndicator, RefreshControl, View } from "react-native";
-import { FlashList } from "@shopify/flash-list";
+import { FlashList, type FlashListProps } from "@shopify/flash-list";
 import { useQueryClient, type InfiniteData, type QueryKey, type UseInfiniteQueryResult } from "@tanstack/react-query";
 import { CloudOff, type LucideIcon } from "lucide-react-native";
 import type { Page } from "@aresocial/shared/api";
 import type { FeedPostData } from "@aresocial/shared/posts";
-import { Button, EmptyState, InlineAlert, Skeleton, Text } from "@/components/ui";
+import { Button, EmptyState, InlineAlert, KeyboardScrollView, Skeleton, Text } from "@/components/ui";
 import { flattenPages, refreshFromTop } from "@/hooks/use-posts";
 import { errorMessage } from "@/lib/errors";
 import { useTheme } from "@/theme/theme-provider";
@@ -29,6 +29,7 @@ export function PostList({
   empty,
   footer,
   hide,
+  keyboardAware = false,
 }: {
   query: UseInfiniteQueryResult<InfiniteData<Page<FeedPostData>>>;
   /** The query's key, so pull to refresh can trim it to the top page. */
@@ -40,6 +41,8 @@ export function PostList({
   footer?: ReactElement;
   /** Leaves matching posts out, e.g. ones unsaved from the Saved list (#108). */
   hide?: (post: FeedPostData) => boolean;
+  /** For a header or footer with a text field, e.g. "Invite someone" (#365). Don't change it while the list is shown. */
+  keyboardAware?: boolean;
 }) {
   const { colors } = useTheme();
   const queryClient = useQueryClient();
@@ -63,6 +66,7 @@ export function PostList({
 
   return (
     <FlashList
+      renderScrollComponent={keyboardAware ? renderKeyboardScroll : undefined}
       data={footer ? [] : posts}
       keyExtractor={keyOf}
       getItemType={itemType}
@@ -106,6 +110,9 @@ export function PostList({
     />
   );
 }
+
+/** The list reaches the bottom of the screen without leaving the safe area free. */
+const renderKeyboardScroll: FlashListProps<FeedPostData>["renderScrollComponent"] = (props) => <KeyboardScrollView {...props} extraKeyboardSpace={0} />;
 
 const Gap = () => <View className="h-3" />;
 

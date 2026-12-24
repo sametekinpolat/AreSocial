@@ -270,6 +270,8 @@ describe("the community page", () => {
     expect(mocked.events.rsvp).toHaveBeenCalledWith("e1", true);
     expect(await screen.findByText(/3 going/)).toBeOnTheScreen();
 
+    // The list makes room for the keyboard (#365).
+    expect(screen.container.queryAll((element) => "bottomOffset" in element.props)[0]?.props).toMatchObject({ keyboardShouldPersistTaps: "handled" });
     await fireEvent.changeText(screen.getByLabelText("Username to invite"), "ada");
     await fireEvent.press(screen.getByRole("button", { name: "Invite" }));
     expect(mocked.communities.invite).toHaveBeenCalledWith("cs_students", "ada");
