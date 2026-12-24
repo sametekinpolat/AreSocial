@@ -164,6 +164,23 @@ describe("the settings each container gets (#449)", () => {
   });
 });
 
+describe("the staging database (#388)", () => {
+  const read = (path: string) => readFileSync(join(__dirname, "../../../..", path), "utf8").replaceAll("\r\n", "\n");
+  const postgres = read("deploy/docker-compose.yml").match(/^  postgres:\n(?: {4}.*\n|\n)+/m)![0];
+  const settings = [...postgres.matchAll(/^ +- -c\n +- (\w+)=(\S+)$/gm)].map((m) => [m[1], m[2]]);
+
+  it("logs slow and failed queries without the values people typed", () => {
+    expect(settings).toContainEqual(["log_min_duration_statement", "1s"]);
+    expect(settings).toContainEqual(["log_parameter_max_length", "0"]);
+    expect(settings).toContainEqual(["log_error_verbosity", "terse"]);
+  });
+
+  it("has every setting explained in the docs", () => {
+    const docs = read("docs/deployment.md");
+    expect(settings.map(([name]) => name).filter((name) => !docs.includes(`| \`${name}\` |`))).toEqual([]);
+  });
+});
+
 describe("the staging storage service (#450)", () => {
   const compose = readFileSync(join(__dirname, "../../../../deploy/docker-compose.yml"), "utf8");
   const flags = (compose.match(/exec weed server .*/)?.[0] ?? "").trim().split(" ");
