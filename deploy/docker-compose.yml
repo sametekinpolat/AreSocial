@@ -161,6 +161,19 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
       POSTGRES_DB: ${POSTGRES_DB:-aresocial}
     volumes: [postgres:/var/lib/postgresql/data]
+    # docs/deployment.md says what these are for (#388). Changing one restarts
+    # the database on the next deploy. The last two keep values, which can be
+    # personal data, out of the log.
+    command:
+      - postgres
+      - -c
+      - shared_buffers=256MB
+      - -c
+      - log_min_duration_statement=1s
+      - -c
+      - log_parameter_max_length=0
+      - -c
+      - log_error_verbosity=terse
     mem_limit: 1g
     networks: [data]
     healthcheck:

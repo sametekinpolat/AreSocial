@@ -20,6 +20,7 @@ import {
   lookUpActivityRecords,
   setRecordLegalHold,
 } from "@/lib/services/legal-records";
+import { UNAVAILABLE_MESSAGE } from "@aresocial/shared/request-errors";
 import { EVIDENCE_LIMITS } from "@aresocial/shared/validations/evidence";
 import { expectFail, expectOk, hoursFromNow, join, makeComment, makeCommunity, makeGlobalModerator, makeModerator, makePost, makeUser, AGREED } from "./factories";
 import { json, makeAppUser, postJson, tokenFor } from "./api-helpers";
@@ -432,6 +433,18 @@ describe("complete exports and periods (#414)", () => {
     expect(refused).toMatchObject({ error: "6 records match, and one export holds at most 5. Choose a shorter period and export it in parts." });
     expect(await prisma.evidenceAccessLog.count({ where: { actorId: admin.id } })).toBe(0);
     expect(readCsv(expectOk(await exportActivityRecords(admin.id, input, { limit: 6, batch: 3 })).csv).rows).toHaveLength(6);
+  });
+
+  it("suggests a shorter period when an export runs out of time (#388)", async () => {
+    const { admin, author } = await scene();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const slow = vi.spyOn(prisma, "$transaction").mockRejectedValue(Object.assign(new Error("Transaction already closed"), { code: "P2028" }));
+    const refused = await exportActivityRecords(admin.id, { q: `u/${author.username}`, reason: REASON });
+    slow.mockRestore();
+    expect(refused).toMatchObject({
+      code: "UNAVAILABLE",
+      error: `${UNAVAILABLE_MESSAGE} If this happens again, choose a shorter period.`,
+    });
   });
 
   it("hands out nothing when the log entry can't be written", async () => {
