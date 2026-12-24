@@ -138,7 +138,8 @@ Every upload is treated as hostile until the worker has re-encoded it.
   check reports clamd when it stops answering.
 - **Isolation.** Parsing happens only in the worker, in its own
   container: non-root, read-only filesystem, no capabilities, CPU and memory
-  limits, and no inbound network (the tunnel can't reach it). Postgres,
+  limits, no inbound network (the tunnel can't reach it), and only the
+  settings it uses (#449). Postgres,
   Redis and storage sit on internal networks with no internet access; see
   `deploy/docker-compose.yml` and docs/deployment.md.
 - **Ownership.** Every service takes `userId` from the session. Another
@@ -376,14 +377,10 @@ createPost(link) ──▶ attaches the same row (never waits for it)
   `docker compose up -d --scale worker=2`; on another server, start the
   worker image there (reaching Postgres, Redis and the store) with
   `DEPLOY_ENV` and the settings the worker needs, not the whole `.env`: the
-  required ones are listed in docs/deployment.md ("Secrets and settings").
-  Also copy the optional ones the worker reads, with the same values:
-  `S3_FORCE_PATH_STYLE`, `CLAMAV_HOST`, `CLOUDFLARE_ZONE_ID`,
-  `CLOUDFLARE_PURGE_TOKEN`, `MAXMIND_*`, `PUSH_NOTIFICATIONS`,
-  `EXPO_ACCESS_TOKEN`, `SUPPORT_EMAIL`, `DATA_EXPORT_*` and the
-  `*_RETENTION_DAYS` settings. Tune `MEDIA_WORKER_CONCURRENCY` (jobs per
-  worker) and `MEDIA_SHARP_THREADS` per core count; the scheduled jobs are
-  registered once in Redis, so extra workers don't run them twice.
+  ones listed for `worker` in `deploy/docker-compose.yml`, with the same
+  values. Tune `MEDIA_WORKER_CONCURRENCY` (jobs per worker) and
+  `MEDIA_SHARP_THREADS` per core count; the scheduled jobs are registered
+  once in Redis, so extra workers don't run them twice.
 - Rendition keys are unique per upload and immutable, so the CDN caches
   them for a long time. Hiding or deleting media removes it from the public
   bucket, and every such removal (`deleteObjects` on the media bucket: the

@@ -25,13 +25,42 @@ x-common: &common
     driver: json-file
     options: { max-size: "10m", max-file: "5" }
 
+# Each app container gets only the settings it uses (#449). A name without a
+# value is taken from .env, and stays unset when .env doesn't have it. A new
+# setting has to be added here too: deploy-config.test.ts fails otherwise.
+
+# web, worker and jobs
+x-app-env: &app-env
+  DEPLOY_ENV: staging
+  DATABASE_URL:
+  REDIS_URL:
+  S3_ENDPOINT:
+  S3_PUBLIC_ENDPOINT:
+  S3_REGION:
+  S3_FORCE_PATH_STYLE:
+  S3_ACCESS_KEY_ID:
+  S3_SECRET_ACCESS_KEY:
+  S3_UPLOAD_BUCKET:
+  S3_MEDIA_BUCKET:
+  S3_VAULT_BUCKET:
+  MEDIA_PUBLIC_BASE_URL:
+
+# web and worker
+x-server-env: &server-env
+  NEXT_PUBLIC_APP_URL:
+  SMTP_HOST:
+  SMTP_PORT:
+  SMTP_USER:
+  SMTP_PASSWORD:
+  SMTP_FROM_EMAIL:
+  # Antivirus for uploads (#102): the clamav service below.
+  CLAMAV_HOST: ${CLAMAV_HOST:-clamav}
+  CLAMAV_PORT:
+  LEGAL_RECORD_RETENTION_DAYS:
+  MEDIA_EVIDENCE_RETENTION_DAYS:
+
 x-app: &app
   <<: *common
-  env_file: .env
-  environment:
-    DEPLOY_ENV: staging
-    # Antivirus for uploads (#102): the clamav service below.
-    CLAMAV_HOST: ${CLAMAV_HOST:-clamav}
   security_opt: ["no-new-privileges:true"]
   cap_drop: [ALL]
 
@@ -39,6 +68,33 @@ services:
   web:
     <<: *app
     image: ${IMAGE_REPO}/aresocial-web:${IMAGE_TAG:?set by deploy.sh}
+    environment:
+      <<: [*app-env, *server-env]
+      AUTH_SECRET:
+      AUTH_URL:
+      AUTH_GITHUB_ID:
+      AUTH_GITHUB_SECRET:
+      AUTH_MICROSOFT_ENTRA_ID_ID:
+      AUTH_MICROSOFT_ENTRA_ID_SECRET:
+      MOBILE_JWT_KEYS:
+      TWO_FACTOR_ENCRYPTION_KEY:
+      TRUSTED_PROXY_HOPS:
+      CLIENT_PORT_HEADER:
+      SUPPORT_EMAIL:
+      BETA_ALLOWED_EMAILS:
+      UNIVERSITY_EMAIL_DOMAINS:
+      UNIVERSITY_STAFF_EMAIL_DOMAINS:
+      SITE_NOINDEX:
+      MEDIA_HEALTH_TOKEN:
+      MEDIA_USER_STORAGE_MB:
+      MEDIA_USER_DAILY_UPLOAD_MB:
+      MEDIA_USER_DAILY_UPLOADS:
+      ANDROID_CERT_SHA256:
+      ANDROID_APP_PACKAGE:
+      IOS_APP_IDS:
+      # Not used any more, but 0.3.1 doesn't start without it. Remove it once
+      # no rollback goes back that far.
+      APP_ORIGIN:
     read_only: true
     tmpfs:
       - /tmp
@@ -55,6 +111,19 @@ services:
   worker:
     <<: *app
     image: ${IMAGE_REPO}/aresocial-worker:${IMAGE_TAG:?set by deploy.sh}
+    environment:
+      <<: [*app-env, *server-env]
+      CLOUDFLARE_ZONE_ID:
+      CLOUDFLARE_PURGE_TOKEN:
+      MAXMIND_ACCOUNT_ID:
+      MAXMIND_LICENSE_KEY:
+      PUSH_NOTIFICATIONS:
+      EXPO_ACCESS_TOKEN:
+      NOTIFICATION_RETENTION_DAYS:
+      DATA_EXPORT_MAX_MB:
+      DATA_EXPORT_TIMEOUT_MINUTES:
+      MEDIA_WORKER_CONCURRENCY:
+      MEDIA_SHARP_THREADS:
     read_only: true
     tmpfs: [/tmp]
     volumes: [geoip:/data/geoip]
@@ -74,6 +143,9 @@ services:
     restart: "no"
     profiles: [jobs]
     image: ${IMAGE_REPO}/aresocial-worker:${IMAGE_TAG:?set by deploy.sh}
+    environment:
+      <<: *app-env
+      APP_ORIGIN:
     command: ["sh", "-c", "./node_modules/.bin/prisma migrate deploy && node --import tsx scripts/media-setup.ts"]
     mem_limit: 1g
     networks: [data]
