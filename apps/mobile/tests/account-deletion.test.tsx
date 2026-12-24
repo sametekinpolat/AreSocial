@@ -64,6 +64,8 @@ describe("Delete account", () => {
     await wrap(<DeleteAccountScreen />);
     expect(await screen.findByText("Goes to u/maya, its longest-serving moderator.")).toBeOnTheScreen();
     expect(screen.getByText("You're its only member, so it will be closed.")).toBeOnTheScreen();
+    // Said before confirming, like on the web (#413).
+    expect(screen.getByText(/If you have a university address, it can't be used to open a new account/)).toBeOnTheScreen();
 
     const submit = button("Delete my account");
     expect(submit.props.accessibilityState).toMatchObject({ disabled: true });

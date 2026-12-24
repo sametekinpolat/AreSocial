@@ -16,10 +16,15 @@ import { proofIdentifier } from "@/lib/services/signup-proof";
  * The User row is emptied, not deleted: posts, comments, votes, reports,
  * restrictions and mod logs point at it, and deleting it would cascade into
  * other people's threads and karma. What identified the person (name,
- * username, email, images, password, sign-in methods) goes; the id, karma
- * and content stay. A DeletedAccount row keeps the old username, email and
- * name for investigations until the evidence retention period ends, and
- * holds the username so no one can take it.
+ * username, email, images, password, sign-in methods, staff title and the
+ * staff address behind it) goes; the id, karma and content stay. A
+ * DeletedAccount row keeps the old username, email addresses and name for
+ * investigations until the evidence retention period ends, and holds the
+ * username and the university address so no one can take them.
+ *
+ * A new table that points at a user needs a decision here: clear it or keep
+ * it. The "every link to a user" test in account-deletion-final.test.ts fails
+ * until there is one (#413).
  *
  * `deletionScheduledAt` stays set, so reads keep showing the content the way
  * they did during the grace period (see lib/queries/account-visibility.ts).
@@ -132,6 +137,8 @@ export async function finalizeAccountDeletion(userId: string, now = new Date()):
     // they were ended when the deletion was requested, this only makes sure.
     await tx.mobileSession.updateMany(endSessionsArgs(userId, "ACCOUNT_DELETION"));
     await tx.webSession.updateMany(endSessionsArgs(userId, "ACCOUNT_DELETION"));
+    // The phones' push addresses hang on those records, but nothing needs them any more (#413).
+    await tx.pushToken.deleteMany({ where: { mobileSession: { userId } } });
     // Email verification and sign-up proof links, then every link that could change the account.
     if (user.email) {
       await tx.verificationToken.deleteMany({ where: { identifier: { in: [user.email, proofIdentifier(user.email)] } } });
@@ -147,6 +154,9 @@ export async function finalizeAccountDeletion(userId: string, now = new Date()):
     // Sign-up choices (#308): only about the person, and in their data export until now.
     await tx.preferenceChange.deleteMany({ where: { userId } });
     await tx.policyAcceptance.deleteMany({ where: { userId } });
+    // Badges and staff titles, with the staff address that verified one (#413).
+    // A revoked address stays blocked: that is RevokedStaffEmail.
+    await tx.userBadge.deleteMany({ where: { userId } });
     // Normally done at the request; this catches a community they still own (#409).
     const newOwners = await handOverOwnedCommunities(tx, userId);
     await tx.communityModerator.deleteMany({ where: { userId } });
@@ -182,7 +192,7 @@ export async function finalizeAccountDeletion(userId: string, now = new Date()):
         deletedAt: now,
       },
     });
-    return { restricted, newOwners };
+    return { restricted, newOwners, hadUniversityAddress: user.universityEmail !== null };
   });
   if (!done) return false;
 
@@ -190,7 +200,9 @@ export async function finalizeAccountDeletion(userId: string, now = new Date()):
   await signalUnread(done.newOwners);
   // To the old address, which is gone from the account now.
   if (before.email) {
-    await sendAccountDeletedEmail(before.email).catch((error) => console.error("Account deleted email failed", error));
+    await sendAccountDeletedEmail(before.email, done.hadUniversityAddress).catch((error) =>
+      console.error("Account deleted email failed", error)
+    );
   }
   return true;
 }

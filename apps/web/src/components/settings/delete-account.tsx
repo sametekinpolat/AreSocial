@@ -99,6 +99,10 @@ export function DeleteAccountForm({
             investigations until the evidence retention period ends.
           </li>
           <li>Your username can&apos;t be taken by anyone else afterwards.</li>
+          <li>
+            If you have a university address, it can&apos;t be used to open a new account while we keep a record of the
+            deleted one. This can take years.
+          </li>
         </ul>
         <p className="mt-3 text-sm text-fg-muted">
           Want a copy first?{" "}

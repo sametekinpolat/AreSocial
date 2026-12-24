@@ -92,6 +92,10 @@ function DeleteForm({ plan }: { plan: DeletionPlanResponse }) {
             Removed posts, comments and photos are kept privately for investigations until the evidence retention period
             ends, like any deleted post. Your username can&apos;t be taken by anyone else afterwards.
           </Text>
+          <Text variant="muted">
+            If you have a university address, it can&apos;t be used to open a new account while we keep a record of the
+            deleted one. This can take years.
+          </Text>
           <Text variant="link" accessibilityRole="link" onPress={() => void openLink(siteUrl("/settings/privacy"), colors)}>
             Download a copy of your data on the website first
           </Text>

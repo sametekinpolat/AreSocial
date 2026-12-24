@@ -19,6 +19,8 @@ test("requests deletion, sees only the cancel screen, cancels and gets the profi
   await logIn(page, username);
   await page.waitForURL((url) => !url.pathname.startsWith("/login"));
   await page.goto("/settings/account/delete");
+  // Said before confirming, like in the app (#413).
+  await expect(page.getByText(/If you have a university address, it can't be used to open a new account/)).toBeVisible();
   await page.getByLabel(/Type your username/).fill(username);
   await page.getByLabel("Your password").fill(E2E_PASSWORD);
   await page.getByRole("button", { name: "Delete my account" }).click();
