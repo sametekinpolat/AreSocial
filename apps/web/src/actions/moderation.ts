@@ -1,11 +1,16 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { z } from "zod";
 import { auth } from "@/auth";
+import type { ModerationReportStatus } from "@aresocial/shared/api";
+import { APP_UPDATED_MESSAGE } from "@aresocial/shared/request-errors";
+import { ModerationReportsQuerySchema } from "@aresocial/shared/validations/api";
 import {
   assignModerator,
   deleteCommunity,
   deleteRule,
+  getCommunityReports,
   removeComment,
   removeModerator,
   removePost,
@@ -24,7 +29,7 @@ import {
 } from "@/lib/services/moderation";
 import { restoreCommunity } from "@/lib/services/deleted-communities";
 import { getRemovedPostMedia, type HiddenMediaItem } from "@/lib/services/media";
-import { toActionState, type ActionState, type ServiceResult } from "@/lib/services/result";
+import { fail, toActionState, type ActionState, type ServiceResult } from "@/lib/services/result";
 
 export type { ReportUserAction };
 
@@ -57,6 +62,15 @@ function refresh(
 }
 
 // ─── Reports ─────────────────────────────────────────────────────────────────
+
+/** The next page of a community's reports (#410); the service checks access each time. */
+export async function getCommunityReportsAction(communityId: string, status: ModerationReportStatus, cursor?: string | null) {
+  const userId = await currentUserId();
+  if (!userId) return fail("FORBIDDEN", "Please log in.");
+  const query = ModerationReportsQuerySchema.safeParse({ status, cursor: cursor ?? undefined });
+  if (!query.success || !z.uuid().safeParse(communityId).success) return fail("INVALID", APP_UPDATED_MESSAGE);
+  return getCommunityReports(userId, communityId, query.data);
+}
 
 export async function resolveReportAction(reportId: string, communityId: string): Promise<ModerationResult> {
   const userId = await currentUserId();

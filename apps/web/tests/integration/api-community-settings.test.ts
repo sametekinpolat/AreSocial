@@ -73,7 +73,7 @@ describe("GET /api/v1/communities/{name}/settings", () => {
     expect(JSON.stringify(data)).not.toContain("deletionScheduledAt");
 
     // The web's panel shows the same.
-    const { moderators } = await getModerationPanel(community.id, owner.id);
+    const { moderators } = await getModerationPanel(community.id);
     expect(moderators.find((m) => m.userId === leaving.id)).toMatchObject({ isLeaving: true });
     expect(moderators.find((m) => m.userId === owner.id)).toMatchObject({ isLeaving: false });
     expect(JSON.stringify(moderators)).not.toContain("deletionScheduledAt");

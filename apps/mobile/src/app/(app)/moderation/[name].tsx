@@ -37,14 +37,16 @@ import type {
 import { describeDetail, REPORT_CATEGORIES, type ReportCategoryKey } from "@aresocial/shared/reports/categories";
 import { resolveBlockedReason } from "@aresocial/shared/reports/permissions";
 import { displayName, formatShortDate } from "@aresocial/shared/format";
+import { REPORT_STATUSES } from "@aresocial/shared/validations/api";
 import { FlairPicker } from "@/components/flairs/flair-picker";
 import { RemovalSheet, ResolveSheet, RestrictSheet } from "@/components/moderation/mod-sheets";
-import { Button, Card, Chip, EmptyState, Screen, Sheet, Skeleton, Text } from "@/components/ui";
+import { Button, Card, Chip, EmptyState, InlineAlert, Screen, Sheet, Skeleton, Text } from "@/components/ui";
 import {
   useDecideReport,
   useHiddenPhotos,
   useLiftRestriction,
   useModerationPanel,
+  useModerationReports,
   useRemoveContent,
   useRestrict,
   useSetPinned,
@@ -76,6 +78,8 @@ export default function ModerationScreen() {
   const { name } = useLocalSearchParams<{ name: string }>();
   const { status } = useSession();
   const panel = useModerationPanel(name);
+  // Loads the first tab along with the panel, not after it.
+  useModerationReports(name, "PENDING");
   const twoFactor = useTwoFactorStatus();
   const [tab, setTab] = useState<Tab>("reports");
   if (status !== "signed-in") return <SignInRequired />;
@@ -187,17 +191,27 @@ function ReportsTab({ data }: { data: ModerationPanelResponse }) {
   const [status, setStatus] = useState<ModerationReportStatus>("PENDING");
   const [resolving, setResolving] = useState<ModerationReport | null>(null);
   const decide = useDecideReport(name);
-  const shown = data.reports.filter((r) => r.status === status);
-  const count = (s: ModerationReportStatus) => data.reports.filter((r) => r.status === s).length;
+  const reports = useModerationReports(name, status);
+  // Its counts show while another status loads.
+  const pending = useModerationReports(name, "PENDING");
+  const counts = (reports.data ?? pending.data)?.pages.at(-1)?.counts;
+  const shown = reports.data?.pages.flatMap((page) => page.items);
 
   return (
     <View className="gap-3">
       <Filters
         value={status}
         onChange={setStatus}
-        options={(["PENDING", "RESOLVED", "DISMISSED"] as const).map((s) => ({ value: s, label: STATUS_LABEL[s], count: count(s) }))}
+        options={REPORT_STATUSES.map((s) => ({ value: s, label: STATUS_LABEL[s], count: counts?.[s] }))}
       />
-      {shown.length === 0 ? (
+      {!shown ? (
+        reports.isPending && (
+          <View accessibilityLabel="Loading reports" className="gap-3">
+            <Skeleton className="h-24 w-full rounded-card" />
+            <Skeleton className="h-24 w-full rounded-card" />
+          </View>
+        )
+      ) : shown.length === 0 ? (
         <EmptyState
           icon={Flag}
           title={status === "PENDING" ? "All caught up" : `No ${STATUS_LABEL[status].toLowerCase()} reports`}
@@ -244,8 +258,26 @@ function ReportsTab({ data }: { data: ModerationPanelResponse }) {
           );
         })
       )}
+      {status === "PENDING" && !!counts?.aboutYou && (
+        <Text variant="small" className="text-center">
+          {counts.aboutYou} about you, handled by others
+        </Text>
+      )}
+      {reports.isError && <InlineAlert tone="danger">{errorMessage(reports.error)}</InlineAlert>}
+      {reports.isError && !shown ? (
+        <Button variant="soft" onPress={() => void reports.refetch()}>
+          Try again
+        </Button>
+      ) : (
+        reports.hasNextPage && (
+          <Button variant="soft" loading={reports.isFetchingNextPage} onPress={() => void reports.fetchNextPage()}>
+            Load more
+          </Button>
+        )
+      )}
       <ResolveSheet
-        open={resolving !== null}
+        // Closes when someone else handled it first, which takes it off the list.
+        open={resolving !== null && !!shown?.some((r) => r.id === resolving.id)}
         target={person(resolving?.reportedUser ?? null)}
         // Nothing left to remove when it's already gone (#456).
         removesContent={resolving?.comment && !resolving.comment.isDeleted ? "comment" : resolving?.post && !resolving.post.isDeleted ? "post" : null}

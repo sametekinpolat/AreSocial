@@ -217,7 +217,7 @@ describe("its photos", () => {
     const photo = await makeImageUpload(w.member);
     await prisma.media.update({ where: { id: photo.id }, data: { postId: w.post.id } });
     expectOk(await reportPost(w.mod.id, w.post.id, { category: "SPAM" }));
-    const queue = async () => expectOk(await getPlatformReports(w.globalMod.id));
+    const queue = async () => expectOk(await getPlatformReports(w.globalMod.id)).items;
     expect(await queue()).toMatchObject([{ post: { photoCount: 0 } }]);
     expectOk(await deleteCommunity(w.owner.id, w.community.id));
     expect(await queue()).toMatchObject([{ post: { photoCount: 1 } }]);

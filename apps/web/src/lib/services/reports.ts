@@ -5,7 +5,8 @@ import { prisma } from "@/lib/prisma";
 import { alertModerators, settleAlerts } from "@/lib/services/report-alerts";
 import { requestMediaRelocation } from "@/lib/media/access";
 import { closeReports, hideContent, lockContent, type ContentTarget } from "@/lib/moderation/hide-content";
-import { listReportQueue } from "@/lib/moderation/report-queue";
+import { countReportQueue, INVALID_REPORT_CURSOR, listReportPage } from "@/lib/moderation/report-queue";
+import type { ModerationReportStatus } from "@aresocial/shared/api";
 import { checkRateLimit, reportRateLimit } from "@/lib/rate-limit";
 import { COMMUNITY_RULE } from "@aresocial/shared/reports/categories";
 import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
@@ -267,17 +268,21 @@ async function requireGlobalModerator(userId: string) {
 export type PlatformStatusFilter = "PENDING" | "RESOLVED" | "DISMISSED";
 
 /**
- * Site-wide reports and reports about a community's moderators, in the
- * queue's order (`listReportQueue`). Global moderators only. A report about
+ * A page of the site-wide reports and reports about a community's moderators
+ * with one status, in the queue's order (`listReportPage`), and the counts of
+ * all. Global moderators only, checked on every page. A report about
  * the viewer comes without its reporter, and can't be acted on (#142).
  * Reports from a deleted community (#399) stay, with the post's text, since
  * its page is gone.
  */
-export async function getPlatformReports(userId: string) {
+export async function getPlatformReports(
+  userId: string,
+  query: { status: ModerationReportStatus; cursor?: string | null } = { status: "PENDING" }
+) {
   if (!(await requireGlobalModerator(userId))) return fail("FORBIDDEN", "Only global moderators can see this.");
 
-  const reports = await listReportQueue(null, userId, (page) => prisma.report.findMany({
-    ...page,
+  const find = (args: Pick<Prisma.ReportFindManyArgs, "where" | "orderBy" | "take">) => prisma.report.findMany({
+    ...args,
     select: {
       id: true,
       category: true,
@@ -304,10 +309,13 @@ export async function getPlatformReports(userId: string) {
       // Never the text: moderators open it with its context, and that view is logged (#59).
       message: { select: { id: true, createdAt: true, deletedAt: true, removedAt: true } },
     },
-  }));
-  return ok(
-    "",
-    reports.map(({ reportedUserId, reporter, community, post, ...r }) => {
+  });
+  const [page, counts] = await Promise.all([listReportPage(null, userId, query, find), countReportQueue(null, userId)]);
+  if (page === "invalid") return fail("INVALID", INVALID_REPORT_CURSOR);
+  return ok("", {
+    nextCursor: page.nextCursor,
+    counts,
+    items: page.items.map(({ reportedUserId, reporter, community, post, ...r }) => {
       const aboutYou = reportedUserId === userId;
       const communityDeleted = community?.deletedAt != null;
       return {
@@ -327,11 +335,11 @@ export async function getPlatformReports(userId: string) {
         aboutYou,
         reporter: aboutYou ? null : reporter,
       };
-    })
-  );
+    }),
+  });
 }
 
-export type PlatformReport = Extract<Awaited<ReturnType<typeof getPlatformReports>>, { ok: true }>["data"][number];
+export type PlatformReport = Extract<Awaited<ReturnType<typeof getPlatformReports>>, { ok: true }>["data"]["items"][number];
 
 export type PlatformDecision = "dismiss" | "resolve" | "remove";
 

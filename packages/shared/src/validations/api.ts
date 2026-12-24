@@ -248,6 +248,14 @@ export const ModerationItemParamsSchema = CommunityParamsSchema.extend({
   id: z.uuid({ error: "That doesn't exist." }),
 });
 
+export const REPORT_STATUSES = ["PENDING", "RESOLVED", "DISMISSED"] as const;
+
+/** `GET /api/v1/communities/{name}/moderation/reports?status=&cursor=` (#410): a queue's reports of one status, a page at a time. */
+export const ModerationReportsQuerySchema = z.object({
+  status: z.enum(REPORT_STATUSES, { error: "Pick pending, resolved or dismissed reports." }).default("PENDING"),
+  cursor,
+});
+
 export const REPORT_USER_ACTIONS = ["none", "mute_1d", "mute_2d", "mute_7d", "ban"] as const;
 export type ReportUserActionKey = (typeof REPORT_USER_ACTIONS)[number];
 
