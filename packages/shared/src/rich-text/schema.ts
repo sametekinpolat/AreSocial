@@ -8,8 +8,11 @@
  *
  * Only the nodes and marks listed below are accepted. `sanitizeRichText`
  * rebuilds a clean document from untrusted input: unknown nodes, marks and
- * attributes are dropped, link targets are checked, and size limits apply.
+ * attributes are dropped, link targets are checked, size limits apply and
+ * blank space nobody needs is removed (`tidyDoc`).
  */
+
+import { tidyDoc } from "./tidy";
 
 export const RICH_TEXT_LIMITS = {
   /** Deepest nesting allowed (doc > list > item > paragraph > …). */
@@ -238,8 +241,15 @@ export function sanitizeRichText(input: unknown, label = "Post content"): RichTe
   }
 
   const content = blocks(children(input), 1);
-  const doc: RichTextDoc = { type: "doc", content };
+  const doc = tidyDoc({ type: "doc", content });
   return isRichTextEmpty(doc) ? null : doc;
+}
+
+/** Nodes in a document, without the document itself: what `maxNodes` limits count. */
+export function countNodes(doc: RichTextDoc): number {
+  const count = (node: RichTextNode): number =>
+    "content" in node && Array.isArray(node.content) ? (node.content as RichTextNode[]).reduce((n, c) => n + 1 + count(c), 0) : 0;
+  return count(doc);
 }
 
 /** True when the document has no visible text and no table. */

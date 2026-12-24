@@ -4,6 +4,7 @@ import { signalUnread } from "@/lib/realtime/bus";
 import { NotificationType, Prisma } from "@/generated/prisma/client";
 import { CommentBodySchema } from "@aresocial/shared/validations/post";
 import type { RichTextDoc } from "@aresocial/shared/rich-text/schema";
+import { tidyDoc } from "@aresocial/shared/rich-text/tidy";
 import { displayName } from "@/lib/format";
 import { NO_USER, visibleCommentWhere, visiblePostWhere } from "@/lib/queries/post-card";
 import { DELETED_AUTHOR, authorState, authorStateSelect } from "@/lib/queries/account-visibility";
@@ -117,7 +118,8 @@ function toCommentData(c: CommentRow, blocks: Awaited<ReturnType<typeof blocksOf
   return {
     ...base,
     body: c.body,
-    content: (c.content as RichTextDoc | null) ?? null,
+    // Stored ones may hold blank space from before #443; apps already installed don't remove it.
+    content: c.content ? tidyDoc(c.content as RichTextDoc) : null,
     upvotes: c.upvotes,
     downvotes: c.downvotes,
     authorId: hidden ? "" : c.userId,

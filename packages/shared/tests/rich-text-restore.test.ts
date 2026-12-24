@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { sanitizeRichText, type RichTextBlock, type RichTextDoc, type RichTextInline, type RichTextMark } from "../src/rich-text/schema";
 import { toCommentDoc } from "../src/rich-text/comment";
+import { tidyDoc } from "../src/rich-text/tidy";
 import { docToEditorHtml, editorHtmlToBlocks, readEditor, splitForEditor, type EditorPart } from "../src/rich-text/editor";
 
 /**
  * Editing a web post in the app (#434): what the author didn't touch is saved
- * exactly as it was, and no words are lost.
+ * exactly as it was, apart from blank space nobody needs (#443), and no
+ * words are lost.
  */
 
 const t = (text: string, ...marks: RichTextMark[]): RichTextInline => (marks.length ? { type: "text", text, marks } : { type: "text", text });
@@ -25,6 +27,7 @@ const table = (...cells: string[]): RichTextBlock => ({
   content: [{ type: "tableRow", content: cells.map((c) => ({ type: "tableCell", content: [p(c)] })) }],
 });
 const doc = (...content: RichTextBlock[]): RichTextDoc => ({ type: "doc", content });
+const tidy = (blocks: RichTextBlock[]) => tidyDoc(doc(...blocks)).content;
 const link: RichTextMark = { type: "link", attrs: { href: "https://a.io/x" } };
 
 /** Everything the web can write that the field can't hold, or holds differently. */
@@ -112,18 +115,18 @@ describe("saving without touching the body", () => {
   describe.each(Object.entries(FIELDS))("%s", (_name, field) => {
     it.each(Object.entries(STRUCTURES))("keeps %s", (_what, blocks) => {
       const content = [p("start"), ...blocks, p("end")];
-      expect(sanitizeRichText(doc(...content))).toEqual(doc(...content)); // the web can save it
-      for (const c of [content, blocks]) expect(edit(c, undefined, field)).toMatchObject({ blocks: c, simplified: false });
+      expect(sanitizeRichText(doc(...content))).toEqual(doc(...tidy(content))); // the web can save it
+      for (const c of [content, blocks]) expect(edit(c, undefined, field)).toMatchObject({ blocks: tidy(c), simplified: false });
     });
   });
 
   it.each(["as written", "Android", "iOS"])("keeps everything before the field reported its own form (%s)", (name) => {
     const all = Object.values(STRUCTURES).flat();
-    expect(edit(all, undefined, FIELDS[name], false)).toMatchObject({ blocks: all, simplified: false });
+    expect(edit(all, undefined, FIELDS[name], false)).toMatchObject({ blocks: tidy(all), simplified: false });
   });
 
   it("keeps comments", () => {
-    const content = toCommentDoc(doc(...Object.values(STRUCTURES).flat()));
+    const content = toCommentDoc(tidyDoc(doc(...Object.values(STRUCTURES).flat())));
     expect(edit(content.content).content).toEqual(content);
   });
 
@@ -140,7 +143,7 @@ describe("editing one part", () => {
       const content = [p("typo one"), ...blocks, p("typo two"), ...blocks, p("typo three")];
       const all3 = (html: string) => html.replace("typo one", "fixed one").replace("typo two", "fixed two").replace("typo three", "fixed three");
       expect(edit(content, all3, field)).toMatchObject({
-        blocks: [p("fixed one"), ...blocks, p("fixed two"), ...blocks, p("fixed three")],
+        blocks: tidy([p("fixed one"), ...blocks, p("fixed two"), ...blocks, p("fixed three")]),
         simplified: false,
       });
     });
@@ -150,7 +153,7 @@ describe("editing one part", () => {
     const content = [p("gone"), ...all, p("x"), ...all];
     const change = (html: string) => html.replace("<p>gone</p>\n", "").replace("<p>x</p>", "<p>x</p>\n<p>new</p>\n<ul>\n<li>new item</li>\n</ul>");
     const { blocks, simplified } = edit(content, change);
-    expect(blocks).toEqual([...all, p("x"), p("new"), ul("new item"), ...all]);
+    expect(blocks).toEqual(tidy([...all, p("x"), p("new"), ul("new item"), ...all]));
     expect(simplified).toBe(false);
   });
 
@@ -272,7 +275,7 @@ describe("any document, any edit", () => {
       if (!words(content).length) continue;
       for (const [name, field] of Object.entries(FIELDS)) {
         const where = `seed ${seed}, ${name}`;
-        expect(edit(content, undefined, field).blocks, where).toEqual(content);
+        expect(edit(content, undefined, field).blocks, where).toEqual(tidy(content));
 
         // Change one word that appears once: only its block may differ.
         const unique = words(content).filter((w) => w !== "same");
@@ -281,7 +284,7 @@ describe("any document, any edit", () => {
         const { blocks } = edit(content, (html) => html.replace(new RegExp(`\\b${target}\\b`), "edited"), field);
         const inTable = !words(blocks).includes("edited");
         expect(words(blocks), where).toEqual(inTable ? words(content) : [...words(content).filter((w) => w !== target), "edited"].sort());
-        const others = content.filter((b) => !words(b).includes(target));
+        const others = tidy(content).filter((b) => !words(b).includes(target));
         const saved = blocks.map((b) => JSON.stringify(b));
         for (const b of others) expect(saved, where).toContain(JSON.stringify(b));
       }

@@ -37,8 +37,19 @@ describe("toCommentDoc (#156)", () => {
 describe("commentDoc", () => {
   it("prefers the document and falls back to the Markdown body of older comments", () => {
     const content = doc(p(text("new"))) as RichTextDoc;
-    expect(commentDoc({ content, body: "ignored" })).toBe(content);
+    expect(commentDoc({ content, body: "ignored" })).toEqual(content);
     expect(commentDoc({ content: null, body: "**old**" })).toEqual(doc(p(text("old", [{ type: "bold" }]))));
+  });
+
+  it("removes blank space older comments still hold (#443)", () => {
+    const code = { type: "codeBlock", attrs: { language: null }, content: [text("\n\n")] };
+    expect(commentDoc({ content: doc(p(text("hi")), code, p()) as RichTextDoc, body: "hi" })).toEqual(doc(p(text("hi"))));
+    expect(commentDoc({ content: null, body: "hi\n\n```\n\n\n```\n\n>\n" })).toEqual(doc(p(text("hi"))));
+  });
+
+  it("keeps blocks this build doesn't know (#444)", () => {
+    const poll = { type: "poll", attrs: { id: 1 } };
+    expect(commentDoc({ content: doc(p(), poll, p()) as unknown as RichTextDoc, body: "" })).toEqual(doc(poll));
   });
 });
 
@@ -70,6 +81,34 @@ describe("CommentBodySchema (#156)", () => {
     const tooLong = CommentBodySchema.safeParse({ content: doc(p(text("a".repeat(max + 1)))) });
     expect(tooLong.success).toBe(false);
     expect(tooLong.error?.issues[0]).toMatchObject({ path: ["content"], message: `Comments can be at most ${max} characters.` });
+  });
+
+  it("saves and counts comments without blank space (#443)", () => {
+    const code = (t: string) => ({ type: "codeBlock", attrs: { language: null }, content: [text(t)] });
+    const emptyRow = { type: "tableRow", content: [{ type: "tableCell", content: [p()] }] };
+    const row = { type: "tableRow", content: [{ type: "tableCell", content: [p(text("cell"))] }] };
+    const out = CommentBodySchema.parse({
+      content: doc(p(text("hi "), { type: "hardBreak" }), code("\n".repeat(5000)), { type: "table", content: [emptyRow, row, emptyRow] }),
+    });
+    expect(out).toEqual({ content: doc(p(text("hi")), p(text("cell"))), body: "hi\n\ncell" });
+    expect(CommentBodySchema.parse({ body: "hi\n\n```\n\n\n```" }).content).toEqual(doc(p(text("hi"))));
+    expect(CommentBodySchema.safeParse({ content: doc(code("\n\n")) }).error?.issues[0].message).toBe("Comment cannot be empty.");
+  });
+
+  it("limits the parts and the size of a comment (#443)", () => {
+    const message = "Your comment is too long. Shorten it or remove some links or formatting.";
+    const list = (count: number) => ({ type: "bulletList", content: Array(count).fill({ type: "listItem", content: [p(text("a"))] }) });
+    // As many list items as the text limit allows.
+    expect(CommentBodySchema.safeParse({ content: doc(list(75)) }).success).toBe(true);
+
+    let quoted: object = p(text("a"));
+    for (let i = 0; i < 9; i++) quoted = { type: "blockquote", content: [quoted] };
+    const nested = CommentBodySchema.safeParse({ content: doc(...Array(COMMENT_LIMITS.maxNodes / 10).fill(quoted)) });
+    expect(nested.error?.issues[0]).toMatchObject({ path: ["content"], message });
+
+    const link = text("a", [{ type: "link", attrs: { href: `https://example.com/${"x".repeat(1900)}` } } as { type: string }]);
+    expect(CommentBodySchema.safeParse({ content: doc(p(...Array(8).fill(link))) }).success).toBe(true);
+    expect(CommentBodySchema.safeParse({ content: doc(p(...Array(9).fill(link))) }).error?.issues[0].message).toBe(message);
   });
 
   it("rejects empty comments and invalid documents", () => {

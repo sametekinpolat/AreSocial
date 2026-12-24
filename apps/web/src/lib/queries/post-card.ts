@@ -8,6 +8,7 @@ import { publicMediaUrl } from "@/lib/media/config";
 import { postExcerpt, type FeedPostData, type PostMedia } from "@aresocial/shared/posts";
 import type { RichTextDoc } from "@aresocial/shared/rich-text/schema";
 import { autolinkDoc } from "@aresocial/shared/rich-text/autolink";
+import { tidyDoc } from "@aresocial/shared/rich-text/tidy";
 import { DELETED_AUTHOR, authorState, authorStateSelect, removesContentWhere } from "@/lib/queries/account-visibility";
 import { staffBadgeOf, staffBadgeSelect } from "@/lib/queries/badges";
 
@@ -156,9 +157,9 @@ function toPostCardData(
     id: p.id,
     title: p.title,
     body: full ? p.body : null,
-    // Sanitized before it was stored (validations/post.ts). Autolinked again so
-    // posts stored before autolinking existed get clickable URLs too.
-    content: full && p.content ? autolinkDoc(p.content as RichTextDoc) : null,
+    // Sanitized before it was stored (validations/post.ts). Tidied and autolinked
+    // again for posts stored before those steps existed (#443, #148).
+    content: full && p.content ? autolinkDoc(tidyDoc(p.content as RichTextDoc)) : null,
     excerpt: postExcerpt(p.body),
     media: toPostMedia(p),
     createdAt: p.createdAt.toISOString(),
