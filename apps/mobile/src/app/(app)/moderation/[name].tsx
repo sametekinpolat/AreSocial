@@ -247,7 +247,8 @@ function ReportsTab({ data }: { data: ModerationPanelResponse }) {
       <ResolveSheet
         open={resolving !== null}
         target={person(resolving?.reportedUser ?? null)}
-        removesContent={resolving?.comment ? "comment" : resolving?.post ? "post" : null}
+        // Nothing left to remove when it's already gone (#456).
+        removesContent={resolving?.comment && !resolving.comment.isDeleted ? "comment" : resolving?.post && !resolving.post.isDeleted ? "post" : null}
         canRestrict={data.permissions.canRestrictUsers}
         pending={decide.isPending}
         onClose={() => setResolving(null)}
@@ -269,6 +270,7 @@ function ReportSummary({ report }: { report: ModerationReport }) {
       <View className="flex-row flex-wrap gap-1.5">
         <Chip tone={kind === "User" ? "warning" : "neutral"} label={kind} />
         {category ? <Chip tone="danger" label={REPORT_CATEGORIES[category].label} /> : report.rule && <Chip tone="danger" label={report.rule.title} />}
+        {(report.post?.isDeleted || report.comment?.isDeleted) && <Chip tone="neutral" label="Removed" />}
         {report.platformStatus && <Chip tone="tint" label="Also sent to AreSocial" />}
       </View>
       {detail && <Text className="font-body-medium text-xs text-fg-muted">{detail}</Text>}

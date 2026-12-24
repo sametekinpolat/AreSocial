@@ -195,6 +195,7 @@ export function NotificationsPreview() {
     isRead: false,
     createdAt: ago(hours),
     actorHandle: null,
+    actorImage: null,
     postId: null,
     postTitle: null,
     communityName: null,

@@ -45,14 +45,15 @@ import { expireActivityRecords } from "@/lib/services/legal-records";
 import { eraseExpiredMessages } from "@/lib/services/messages";
 import { runTwoFactorMaintenance } from "@/lib/services/two-factor";
 
+// A deployed worker stops here when a setting it needs is missing (#249).
+// First, so the error lists all of them and not only the storage ones.
+checkDeployEnv("worker");
+
 // Fail fast on a missing setting instead of failing every job.
 getMediaConfig();
 
 // libvips: no cross-job cache (memory stays flat), and let concurrency come
 // from the job count rather than every job grabbing every core.
-// A deployed worker stops here when a setting is missing (#249).
-checkDeployEnv();
-
 sharp.cache(false);
 sharp.concurrency(Math.max(1, Number(process.env.MEDIA_SHARP_THREADS || 2)));
 

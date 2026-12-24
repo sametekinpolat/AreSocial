@@ -6,6 +6,7 @@ import { InlineAlert } from "@/components/ui/inline-alert";
 import { ModeToggle } from "@/components/ui/mode-toggle";
 import type { FaqDoc, LegalDoc } from "@/content/legal";
 import { LegalLinks } from "@/components/legal/legal-links";
+import { SourceCredit } from "@/components/legal/source-credit";
 
 const UPDATED = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
 
@@ -75,6 +76,7 @@ function LegalFooter({ current }: { current: string }) {
   return (
     <footer className="mx-auto max-w-2xl border-t border-line px-5 py-6 sm:px-8">
       <LegalLinks current={current} />
+      <SourceCredit className="mt-3" />
     </footer>
   );
 }

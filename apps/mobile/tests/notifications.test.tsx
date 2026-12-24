@@ -1,16 +1,22 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
+import { StyleSheet } from "react-native";
 import type { QueryClient } from "@tanstack/react-query";
 import { router } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
 import type { AppNotification, NotificationsResponse } from "@aresocial/shared/api";
 import type { ModerationNotice } from "@aresocial/shared/moderation";
 import { ApiRequestError } from "@aresocial/shared/client";
+import { resolveCommunityColor } from "@aresocial/shared/design";
 import NotificationsTab from "@/app/(app)/(tabs)/notifications";
 import { notificationText } from "@/components/notifications/notification-list";
+import { Avatar } from "@/components/ui";
 import { myCommunitiesKey } from "@/hooks/use-my-communities";
 import { notificationKeys } from "@/hooks/use-notifications";
 import { api } from "@/lib/api";
 import { TestProviders, testQueryClient } from "./providers";
+import { loadAppStyles } from "./styled";
+
+loadAppStyles();
 
 /** The Notifications tab (#163): the web's list, read marks and invite answers. */
 
@@ -113,6 +119,46 @@ describe("notificationText", () => {
     expect(notificationText({ ...alert, type: "URGENT_REPORT", reportCategory: "SELF_HARM" })).toBe(
       "Urgent report in c/cs_students: Self-harm or suicide"
     );
+  });
+});
+
+describe("the picture on a notification (#563)", () => {
+  const PHOTO = "https://cdn.example.com/avatars/maya.webp";
+  const show = async (n: AppNotification) => {
+    jest.mocked(api.me.notifications.list).mockResolvedValue(response([n]));
+    await wrap();
+    await screen.findByText(notificationText(n));
+  };
+
+  it("is the person's photo, or their initials when it can't be loaded", async () => {
+    await show({ ...base, actorImage: PHOTO });
+    expect(screen.getByLabelText("maya").props.source).toEqual([{ uri: PHOTO }]);
+    expect(screen.queryByText("MA")).toBeNull();
+
+    await fireEvent(screen.getByLabelText("maya"), "error", { nativeEvent: { error: "404" } });
+    expect(screen.getByText("MA")).toBeOnTheScreen();
+  });
+
+  it.each([
+    ["without a photo", null],
+    ["from a server that doesn't send photos", undefined],
+  ])("is their initials %s", async (_, actorImage) => {
+    await show({ ...base, actorImage });
+    expect(screen.getByText("MA")).toBeOnTheScreen();
+  });
+
+  it("is the community's, in its colour and shape, when nobody is named", async () => {
+    jest.mocked(api.me.notifications.list).mockResolvedValue(response([read]));
+    await render(
+      <TestProviders client={client}>
+        <NotificationsTab />
+        <Avatar name="expected" shape="squircle" color={resolveCommunityColor("chess")} />
+      </TestProviders>,
+    );
+    await screen.findByText(notificationText(read));
+    const styleOf = (name: string) => StyleSheet.flatten(screen.getByLabelText(name).props.style);
+    expect(styleOf("expected")).toMatchObject({ borderRadius: expect.any(Number) });
+    expect(styleOf("chess")).toEqual(styleOf("expected"));
   });
 });
 

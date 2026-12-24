@@ -46,3 +46,16 @@ export const PLATFORM_UPDATE_EMAILS_COPY = {
   label: "Email me about AreSocial updates",
   hint: "Occasional emails about new features and platform changes. Never marketing.",
 } as const;
+
+/**
+ * The copyright and licence notice with a link to the source, shown on the
+ * web's legal pages and in the account drawer on the web and in the app.
+ * NOTICE requires modified versions to keep the name, author and link.
+ */
+export const SOURCE_CREDIT = {
+  notice: "AreSocial © 2026 Samet Ekin Polat and contributors. Free software, with no warranty.",
+  links: [
+    { label: "Source code", url: "https://github.com/sametekinpolat/AreSocial" },
+    { label: "AGPL-3.0 licence", url: "https://www.gnu.org/licenses/agpl-3.0.html" },
+  ],
+} as const;

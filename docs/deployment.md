@@ -174,8 +174,14 @@ The repository is public, and so are its Actions logs: hosts, users and keys
 are secrets so they are masked, and nothing secret goes into an image.
 
 The web server and worker run with `DEPLOY_ENV=staging` and **refuse to
-start when a required setting is missing**; the error lists them
-(`apps/web/src/lib/deploy-env.ts`).
+start when a required setting is missing**; the error names the process and
+the missing settings. Each process checks only what it uses
+(`apps/web/src/lib/deploy-env.ts`):
+
+| Required by | Settings |
+| --- | --- |
+| Web server and worker | `DATABASE_URL`, `REDIS_URL`, `NEXT_PUBLIC_APP_URL`, `SMTP_*`, `S3_ENDPOINT`, `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, the three `S3_*_BUCKET` names, `MEDIA_PUBLIC_BASE_URL` |
+| Web server only | `AUTH_SECRET`, `AUTH_URL`, `MOBILE_JWT_KEYS`, `TWO_FACTOR_ENCRYPTION_KEY`, `APP_ORIGIN` |
 
 **Add or change a secret:** edit `/opt/aresocial/.env` on the server, then
 restart what reads it:
@@ -185,8 +191,9 @@ cd /opt/aresocial && export IMAGE_TAG=$(cat .deployed-tag)
 docker compose up -d --force-recreate web worker
 ```
 
-A new *required* variable also goes into `deploy-env.ts`,
-`deploy/.env.staging.example` and `apps/web/.env.example`.
+A new *required* variable also goes into `deploy-env.ts` (under the process
+that uses it, or the shared list), `deploy/.env.staging.example` and
+`apps/web/.env.example`.
 
 **`TWO_FACTOR_ENCRYPTION_KEY`** (#348) encrypts every authenticator-app
 secret. Set it once (32 random bytes, base64url; the command is in the

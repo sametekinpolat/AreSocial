@@ -13,6 +13,24 @@ export const SECURE_OPTIONS: SecureStore.SecureStoreOptions = {
   keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY,
 };
 
+/** How long secure storage may take. A call that never answers would hold the launch, or a sign-out, for ever (#373). */
+export const STORAGE_TIMEOUT_MS = 5_000;
+
+export class StorageTimeoutError extends Error {
+  constructor() {
+    super("Secure storage didn't answer.");
+    this.name = "StorageTimeoutError";
+  }
+}
+
+export function withTimeLimit<T>(work: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new StorageTimeoutError()), STORAGE_TIMEOUT_MS);
+  });
+  return Promise.race([work, limit]).finally(() => clearTimeout(timer));
+}
+
 function isStoredTokens(value: unknown): value is StoredTokens {
   const v = value as Partial<StoredTokens> | null;
   return (
@@ -23,7 +41,7 @@ function isStoredTokens(value: unknown): value is StoredTokens {
 /** The persisted copy, read straight from secure storage. */
 export const secureStorage: TokenStore = {
   async get() {
-    const raw = await SecureStore.getItemAsync(KEY, SECURE_OPTIONS);
+    const raw = await withTimeLimit(SecureStore.getItemAsync(KEY, SECURE_OPTIONS));
     if (!raw) return null;
     try {
       const parsed: unknown = JSON.parse(raw);
@@ -33,12 +51,22 @@ export const secureStorage: TokenStore = {
     }
   },
   async set(tokens) {
-    await SecureStore.setItemAsync(KEY, JSON.stringify(tokens), SECURE_OPTIONS);
+    await withTimeLimit(SecureStore.setItemAsync(KEY, JSON.stringify(tokens), SECURE_OPTIONS));
   },
   async clear() {
-    await SecureStore.deleteItemAsync(KEY, SECURE_OPTIONS);
+    await withTimeLimit(SecureStore.deleteItemAsync(KEY, SECURE_OPTIONS));
   },
 };
+
+/** Told after every save whether the phone kept the session (#373). */
+const savedListeners = new Set<(saved: boolean) => void>();
+
+export function onSessionSaved(listener: (saved: boolean) => void) {
+  savedListeners.add(listener);
+  return () => {
+    savedListeners.delete(listener);
+  };
+}
 
 /**
  * What the app uses: secure storage with an in-memory copy (#208), so the
@@ -46,4 +74,24 @@ export const secureStorage: TokenStore = {
  * The API client and the session provider share it, so a sign-out from
  * either is seen by both.
  */
-export const secureTokens = cachedTokenStore(secureStorage);
+export const secureTokens = cachedTokenStore(secureStorage, (saved) => savedListeners.forEach((listener) => listener(saved)));
+
+/** Pauses between tries when a read fails: about a second in all. */
+export const READ_RETRY_PAUSES_MS = [200, 300, 500];
+
+/**
+ * The saved session at launch: a read that fails is tried again, because
+ * storage can fail for a moment (#373). One that never answers isn't: the
+ * user has waited long enough. Throws when it still can't be read.
+ */
+export async function readSavedSession(): Promise<StoredTokens | null> {
+  for (const pause of READ_RETRY_PAUSES_MS) {
+    try {
+      return await secureTokens.get();
+    } catch (error) {
+      if (error instanceof StorageTimeoutError) throw error;
+      await new Promise((resolve) => setTimeout(resolve, pause));
+    }
+  }
+  return secureTokens.get();
+}

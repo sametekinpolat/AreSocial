@@ -61,9 +61,11 @@ export const sendVerificationEmail = async (email: string, token: string, userna
 };
 
 /**
- * Someone tried to register with an address that already has an account
- * (#213). Registration answers the same either way, so the owner hears about
- * it here instead of the stranger learning the account exists.
+ * Someone tried to register with an address that can't open an account: it
+ * belongs to one, or to a deleted one whose record is still kept (#274).
+ * Registration answers the same either way (#213), so the owner hears about
+ * it here instead of the stranger learning the account exists. The text is
+ * true for both cases.
  */
 export const sendSignUpAttemptEmail = async (email: string) => {
   const link = `${APP_URL}/forgot-password`;
@@ -72,10 +74,10 @@ export const sendSignUpAttemptEmail = async (email: string) => {
     subject: "Someone tried to sign up with your email - AreSocial",
     link,
     html: `
-        <h2>You already have an account</h2>
-        <p>Someone just tried to create a new AreSocial account with this email address, which already has one.</p>
-        <p>If that was you, sign in instead. Forgot your password? <a href="${link}">Reset it here</a>.</p>
-        <p>If it wasn't you, you can ignore this email: nothing changed on your account.</p>
+        <h2>This address can't be used for a new account</h2>
+        <p>Someone just tried to create a new AreSocial account with this email address. It belongs to an AreSocial account, or to one that was deleted.</p>
+        <p>If you have an account, sign in with your username or your contact address. Forgot your password? <a href="${link}">Reset it here</a> with your contact address.</p>
+        <p>If it wasn't you, you can ignore this email: nothing changed.</p>
       `,
   });
 };
@@ -262,7 +264,7 @@ export const sendAccountDeletionCancelledEmail = async (email: string) => {
 };
 
 /** The final deletion ran (#144): sent to the old address just before it's cleared. */
-export const sendAccountDeletedEmail = async (email: string) => {
+export const sendAccountDeletedEmail = async (email: string, hadUniversityAddress: boolean) => {
   const link = `${APP_URL}/`;
   await deliver({
     to: email,
@@ -271,7 +273,11 @@ export const sendAccountDeletedEmail = async (email: string) => {
     html: `
         <h2>Your account has been deleted</h2>
         <p>As you asked, your AreSocial account is now deleted. Your profile, email address and sign-in methods are gone.</p>
-        <p>You can sign up again with this email address at any time.</p>
+        <p>${
+          hadUniversityAddress
+            ? "Your university address can't be used to open a new account while we keep a record of the deleted account. This can take years."
+            : "You can sign up again with this address if it's still invited."
+        }</p>
       `,
   });
 };

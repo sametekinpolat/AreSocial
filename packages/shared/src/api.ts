@@ -494,6 +494,8 @@ export type AppNotification = {
   actorHandle: string | null;
   /** For "u/"; `null` when the actor has no username (#183). */
   actorUsername: string | null;
+  /** The actor's profile photo, if any (#563). Missing from servers older than this field. */
+  actorImage?: string | null;
   postId: string | null;
   postTitle: string | null;
   communityName: string | null;
@@ -681,8 +683,9 @@ export type ModerationReport = {
   createdAt: string;
   reporter: ModPerson | null;
   reportedUser: ModPerson | null;
-  post: { id: string; title: string } | null;
-  comment: { id: string; body: string; post: { id: string; title: string } } | null;
+  /** `isDeleted`: already gone, removed by a moderator or deleted by its author (#456). */
+  post: { id: string; title: string; isDeleted: boolean } | null;
+  comment: { id: string; body: string; isDeleted: boolean; post: { id: string; title: string } } | null;
   rule: { title: string } | null;
 };
 

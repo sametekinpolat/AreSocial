@@ -152,7 +152,15 @@ Pull requests that have no linked issue, that weren't agreed in the issue, or th
 
 ## 5. Licence
 
-AreSocial is licensed under the [GNU General Public License v3.0](LICENCE). By contributing, you agree that your contributions are licensed under the same terms.
+AreSocial is licensed under the [GNU Affero General Public License v3.0](LICENCE) (`AGPL-3.0-only`), with the additional terms in [NOTICE](NOTICE).
+
+By opening a pull request, you agree that:
+
+- Your contribution is licensed under `AGPL-3.0-only` with the same additional terms, like the rest of the project.
+- You also give Samet Ekin Polat, the project's owner, a perpetual, worldwide, non-exclusive, royalty-free and irrevocable licence to use, change, distribute and sublicense your contribution, and to release it under other licence terms, including noncommercial or commercial ones.
+- You wrote the contribution, or have the right to submit it on these terms.
+
+You keep the copyright to your work, and versions already released under the AGPL stay available under it.
 
 ---
 

@@ -269,7 +269,7 @@ All are BullMQ job schedulers, upserted by every worker:
 | `link-preview-prune` | 24 h | `pruneUnusedLinkPreviews`: deletes previews no post uses that are untouched for 30 days, and queues their images for `purge` (see Link previews) |
 | `data-export` | on request | `buildDataExport` (#157): writes a user's "Download your data" ZIP into the vault and emails them. Over `DATA_EXPORT_MAX_MB` or `DATA_EXPORT_TIMEOUT_MINUTES` it fails without retrying |
 | `data-export-expire` | 1 h | `expireDataExports`: deletes export ZIPs past their 7 days, and fails requests stuck in PENDING |
-| `account-deletion` | 24 h | `finalizeDueAccountDeletions` (#144): empties accounts past their 30-day grace period, writes `DeletedAccount` (which holds the username), removes their content if they asked, and emails the old address. Finishes up to 100 accounts per run. Safe to run twice; a failed account doesn't take up one of those places and is retried on the next run |
+| `account-deletion` | 24 h | `finalizeDueAccountDeletions` (#144): empties accounts past their 30-day grace period, writes `DeletedAccount` (which holds the username and the university address), deletes their badges, staff title, staff address and push tokens (#413), removes their content if they asked, and emails the old address. Finishes up to 100 accounts per run. Safe to run twice; a failed account doesn't take up one of those places and is retried on the next run |
 | `deleted-communities` | 24 h | `hideDeletedCommunityPhotos` (#399): once a deleted community can't be restored any more (30 days), its photos are for global moderators only and leave the public bucket |
 | `notifications-prune` | 24 h | `pruneOldNotifications` (#62): deletes notifications older than `NOTIFICATION_RETENTION_DAYS` (90 by default), except unread report alerts |
 | `event-notify` | on request | `notifyEventMembers` (#204): tells a new event's community members, 1,000 per insert. Safe to retry: members already notified are skipped. If the queue is down, `createEvent` runs it in the request instead |
@@ -374,10 +374,16 @@ createPost(link) ──▶ attaches the same row (never waits for it)
 - Workers are stateless: they share nothing but Redis, Postgres and the
   store, and every job is safe to run twice. On one server, run more with
   `docker compose up -d --scale worker=2`; on another server, start the
-  worker image there with the same `.env` (reaching Postgres, Redis and the
-  store). Tune `MEDIA_WORKER_CONCURRENCY` (jobs per worker) and
-  `MEDIA_SHARP_THREADS` per core count; the scheduled jobs are registered
-  once in Redis, so extra workers don't run them twice.
+  worker image there (reaching Postgres, Redis and the store) with
+  `DEPLOY_ENV` and the settings the worker needs, not the whole `.env`: the
+  required ones are listed in docs/deployment.md ("Secrets and settings").
+  Also copy the optional ones the worker reads, with the same values:
+  `S3_FORCE_PATH_STYLE`, `CLAMAV_HOST`, `CLOUDFLARE_ZONE_ID`,
+  `CLOUDFLARE_PURGE_TOKEN`, `MAXMIND_*`, `PUSH_NOTIFICATIONS`,
+  `EXPO_ACCESS_TOKEN`, `SUPPORT_EMAIL`, `DATA_EXPORT_*` and the
+  `*_RETENTION_DAYS` settings. Tune `MEDIA_WORKER_CONCURRENCY` (jobs per
+  worker) and `MEDIA_SHARP_THREADS` per core count; the scheduled jobs are
+  registered once in Redis, so extra workers don't run them twice.
 - Rendition keys are unique per upload and immutable, so the CDN caches
   them for a long time. Hiding or deleting media removes it from the public
   bucket, and every such removal (`deleteObjects` on the media bucket: the

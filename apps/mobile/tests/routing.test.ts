@@ -16,8 +16,8 @@ describe("screenAccess", () => {
     expect(screenAccess("signed-in", unfinished)).toEqual({ app: false, auth: false, onboarding: true, offline: false, deletion: false });
   });
 
-  it("shows only the offline screen when a saved session can't be checked", () => {
-    expect(screenAccess("offline", null)).toEqual({ app: false, auth: false, onboarding: false, offline: true, deletion: false });
+  it.each(["offline", "storage-error"] as const)("shows only the offline screen when a saved session can't be checked or read: %s", (status) => {
+    expect(screenAccess(status, null)).toEqual({ app: false, auth: false, onboarding: false, offline: true, deletion: false });
   });
 
   it("shows only the deletion screen while the account waits for deletion (#144)", () => {

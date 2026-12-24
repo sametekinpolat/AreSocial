@@ -10,6 +10,7 @@ import type { DirectMessage, MessageEligibility, MessagePerson } from "@aresocia
 import { goneLabel, newDay, timeLabel } from "@aresocial/shared/message-format";
 import { compareMessages } from "@aresocial/shared/message-merge";
 import { MESSAGE_LIMITS } from "@aresocial/shared/validations/messages";
+import { useFollowNewest, useKeyboardScroll } from "@/components/layout/keyboard-list";
 import { openReport } from "@/components/safety/safety-menu-items";
 import { InlineAlert, Input, MenuItem, Sheet, Text, useToast } from "@/components/ui";
 import {
@@ -30,8 +31,9 @@ import { MessageText } from "./message-parts";
 /**
  * One conversation (#341), like the web's (#340): the messages, newest at
  * the bottom (older ones load as you scroll up, and after a gap in the live
- * stream the newest page loads again, #378), and the composer. Without
- * a `conversationId` it's one about to start: the first message creates it.
+ * stream the newest page loads again, #378), and the composer, which moves
+ * up with the messages when the keyboard opens (#562). Without a
+ * `conversationId` it's one about to start: the first message creates it.
  */
 
 type Row = { kind: "sent"; message: DirectMessage } | { kind: "pending"; item: UnsentMessage };
@@ -63,6 +65,8 @@ export function Conversation({
 
   const queryClient = useQueryClient();
   const list = useRef<FlatList<Row>>(null);
+  const renderScroll = useKeyboardScroll();
+  const follow = useFollowNewest(list, FOLLOW_WITHIN);
 
   /**
    * The newest message with nothing missing before it. Only up to here is it
@@ -128,7 +132,7 @@ export function Conversation({
     if (!conversationId) return;
     const gap = gapCount();
     const { newest, startOver } = await catchUpConversation(queryClient, conversationId, () => synced.current);
-    if (startOver) list.current?.scrollToOffset({ offset: 0, animated: false });
+    if (startOver) follow.toNewest();
     advance(newest);
     syncedAtGap.current = gap;
     if (lastLive.current?.gap === gap && gap === gapCount()) advance(lastLive.current.message);
@@ -154,7 +158,8 @@ export function Conversation({
       <FlatList
         ref={list}
         inverted
-        maintainVisibleContentPosition={{ minIndexForVisible: 0, autoscrollToTopThreshold: FOLLOW_WITHIN }}
+        renderScrollComponent={renderScroll}
+        {...follow.listProps}
         accessibilityLabel="Messages"
         data={inverted}
         keyExtractor={(r) => (r.kind === "sent" ? r.message.id : `unsent-${r.item.id}`)}
