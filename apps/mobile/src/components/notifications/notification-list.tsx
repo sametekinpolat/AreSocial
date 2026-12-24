@@ -4,6 +4,7 @@ import { router, type Href } from "expo-router";
 import { AtSign, BadgeMinus, Bell, BellRing, CalendarDays, Check, CheckCheck, CloudOff, Flag, Gavel, Mail, MessageCircle, Shield, ShieldAlert, ShieldX, Trash2, UserPlus, type LucideIcon } from "lucide-react-native";
 import type { AppNotification } from "@aresocial/shared/api";
 import { COMMUNITY_DELETION } from "@aresocial/shared/communities";
+import { resolveCommunityColor } from "@aresocial/shared/design";
 import { handleLabel } from "@aresocial/shared/format";
 import { REPORT_CATEGORIES, type ReportCategoryKey } from "@aresocial/shared/reports/categories";
 import { markdownToDoc } from "@aresocial/shared/rich-text/markdown";
@@ -204,6 +205,7 @@ function NotificationRow({ n, first }: { n: AppNotification; first: boolean }) {
   const excerpt = useMemo(() => (n.excerpt ? markdownToDoc(n.excerpt) : null), [n.excerpt]);
   const text = notificationText(n);
   const target = targetOf(n);
+  const community = n.communityName ?? n.inviteCommunityName;
   // With nothing to open, a tap still marks it read.
   const canPress = !!target || !n.isRead;
 
@@ -224,7 +226,13 @@ function NotificationRow({ n, first }: { n: AppNotification; first: boolean }) {
         onPress={onPress}
         className="flex-row gap-3 px-3 py-3 active:bg-surface-2"
       >
-        <Avatar name={n.actorHandle ?? n.inviteCommunityName ?? n.communityName ?? "?"} size="md" />
+        {n.actorHandle ? (
+          <Avatar name={n.actorHandle} uri={n.actorImage} />
+        ) : community ? (
+          <Avatar name={community} shape="squircle" color={resolveCommunityColor(community)} />
+        ) : (
+          <Avatar name="?" />
+        )}
         <View className="min-w-0 flex-1 gap-1">
           <Text className="font-body text-[15px] leading-snug text-fg">{text}</Text>
           {excerpt && <RichText doc={excerpt} preview />}
