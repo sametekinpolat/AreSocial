@@ -125,8 +125,10 @@ services:
       MEDIA_WORKER_CONCURRENCY:
       MEDIA_SHARP_THREADS:
     read_only: true
-    tmpfs: [/tmp]
-    volumes: [geoip:/data/geoip]
+    # /tmp is memory and counts towards mem_limit, so it has a size.
+    tmpfs: ["/tmp:size=512m"]
+    # exports: where data exports are built (#390). Nothing stays in it.
+    volumes: [geoip:/data/geoip, exports:/data/exports]
     mem_limit: 1536m
     cpus: 2
     # Outbound: link previews and the GeoLite2 download. More workers:
@@ -276,6 +278,7 @@ volumes:
   postgres:
   redis:
   geoip:
+  exports:
   seaweedfs:
   clamav:
 

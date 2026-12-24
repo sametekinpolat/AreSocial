@@ -1,17 +1,21 @@
 /**
- * Media worker: `pnpm worker:media`. Consumes the "media" queue that the
- * web app fills (see src/lib/media/queue.ts and docs/media/README.md).
+ * Media worker: `pnpm worker:media`. Consumes the "media" and "exports" queues
+ * that the web app fills (see src/lib/media/queue.ts and docs/media/README.md).
  *
  * Run as many copies as you need, on any machine that reaches Postgres,
  * Redis and the S3 store. Each copy processes MEDIA_WORKER_CONCURRENCY jobs
- * at once. In production run it in its own container: no inbound network,
+ * at once, plus one data export. In production run it in its own container: no inbound network,
  * a non-root user, and CPU/memory limits, since it is the one process that
  * parses untrusted files and fetches user-given links (link previews).
  */
+import { access, constants } from "node:fs/promises";
 import sharp from "sharp";
 import { checkDeployEnv } from "@/lib/deploy-env";
 import { UnrecoverableError, Worker, type Job } from "bullmq";
 import {
+  enqueueDataExport,
+  EXPORT_QUEUE,
+  exportQueue,
   MEDIA_QUEUE,
   mediaQueue,
   redisConnection,
@@ -20,9 +24,11 @@ import {
   type LinkPreviewJob,
   type ProcessMediaJob,
 } from "@/lib/media/queue";
-import { failLinkPreview, fetchLinkPreview } from "@/lib/media/link-preview-fetcher";
+import { dataExportDir } from "@/lib/data-export/config";
+import { handleFailedJob } from "@/lib/media/failed-jobs";
+import { fetchLinkPreview } from "@/lib/media/link-preview-fetcher";
 import { pruneUnusedLinkPreviews } from "@/lib/media/link-preview-store";
-import { failMedia, processMedia } from "@/lib/media/processor";
+import { processMedia } from "@/lib/media/processor";
 import {
   archiveEvidence,
   cleanupMedia,
@@ -31,7 +37,7 @@ import {
   reconcileMediaStorage,
   relocateMedia,
 } from "@/lib/services/media";
-import { buildDataExport, expireDataExports, failDataExport } from "@/lib/services/data-export";
+import { buildDataExport, expireDataExports } from "@/lib/services/data-export";
 import { notifyEventMembers } from "@/lib/services/events";
 import { pruneOldNotifications } from "@/lib/services/notifications";
 import { pushProvider, sendPendingPushes } from "@/lib/services/push";
@@ -51,6 +57,7 @@ checkDeployEnv("worker");
 
 // Fail fast on a missing setting instead of failing every job.
 getMediaConfig();
+await access(dataExportDir(), constants.W_OK);
 
 // libvips: no cross-job cache (memory stays flat), and let concurrency come
 // from the job count rather than every job grabbing every core.
@@ -83,7 +90,8 @@ const worker = new Worker(
       case "reconcile":
         return reconcileMediaStorage();
       case "data-export":
-        return buildDataExport((job.data as DataExportJob).exportId);
+        // Queued before exports had their own queue (#390).
+        return enqueueDataExport((job.data as DataExportJob).exportId);
       case "data-export-expire":
         return expireDataExports();
       case "account-deletion":
@@ -111,22 +119,18 @@ const worker = new Worker(
   { connection: redisConnection(), concurrency, lockDuration: 60_000 }
 );
 
-worker.on("failed", async (job, error) => {
-  if (!job) return;
-  console.error(`media job ${job.name}:${job.id} failed (attempt ${job.attemptsMade})`, error);
-  const outOfRetries = job.attemptsMade >= (job.opts.attempts ?? 1);
-  if (job.name === "process" && outOfRetries) {
-    await failMedia((job.data as ProcessMediaJob).mediaId, "Processing failed. Please try again.").catch(() => {});
-  }
-  if (job.name === "link-preview" && outOfRetries) {
-    await failLinkPreview((job.data as LinkPreviewJob).previewId).catch(() => {});
-  }
-  if (job.name === "data-export" && outOfRetries) {
-    await failDataExport((job.data as DataExportJob).exportId).catch(() => {});
-  }
-});
+// One export at a time, next to the jobs above (#390). It starts over when its
+// worker stops, so it may be interrupted twice, for example by deploys.
+const exportWorker = new Worker(
+  EXPORT_QUEUE,
+  async (job: Job) => buildDataExport((job.data as DataExportJob).exportId),
+  { connection: redisConnection(), concurrency: 1, lockDuration: 60_000, maxStalledCount: 2 }
+);
 
-worker.on("error", (error) => console.error("media worker error", error));
+for (const w of [worker, exportWorker]) {
+  w.on("failed", (job, error) => void handleFailedJob(job, error));
+  w.on("error", (error) => console.error(`${w.name} worker error`, error));
+}
 
 // Job schedulers are idempotent, so every worker can upsert them.
 const HOUR = 60 * 60 * 1000;
@@ -173,8 +177,8 @@ console.log(
 
 async function shutdown(signal: string) {
   console.log(`media worker: ${signal}, finishing current jobs...`);
-  await worker.close();
-  await mediaQueue().close();
+  await Promise.all([worker.close(), exportWorker.close()]);
+  await Promise.all([mediaQueue().close(), exportQueue().close()]);
   await prisma.$disconnect();
   process.exit(0);
 }

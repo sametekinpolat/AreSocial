@@ -1,4 +1,4 @@
-import { open, type FileHandle } from "node:fs/promises";
+import type { FileHandle } from "node:fs/promises";
 import { promisify } from "node:util";
 import { crc32, deflateRaw } from "node:zlib";
 
@@ -6,7 +6,7 @@ const deflate = promisify(deflateRaw);
 
 /**
  * A minimal ZIP writer for data exports (#157): entries are written one
- * after another into a file, so memory stays at one entry at a time. Text
+ * after another into an open file, so memory stays at one entry at a time. Text
  * is deflated; photos are stored as they are (already compressed). No
  * ZIP64, so the archive must stay under 4 GB (see dataExportJobLimits).
  */
@@ -52,15 +52,12 @@ export class ZipWriter {
   private offset = 0;
   private names = new Set<string>();
 
-  private constructor(
+  /** `file` must be empty and stays open: the caller closes it. */
+  constructor(
     private file: FileHandle,
     private maxBytes: number,
-    private now: Date
+    private now = new Date()
   ) {}
-
-  static async create(path: string, maxBytes: number, now = new Date()): Promise<ZipWriter> {
-    return new ZipWriter(await open(path, "w"), maxBytes, now);
-  }
 
   /** Bytes written so far. */
   get size(): number {
@@ -115,7 +112,7 @@ export class ZipWriter {
     await this.write(body);
   }
 
-  /** Writes the central directory and closes the file. Returns the archive size. */
+  /** Writes the central directory. Returns the archive size. */
   async finish(): Promise<number> {
     const start = this.offset;
     for (const e of this.entries) {
@@ -143,17 +140,12 @@ export class ZipWriter {
     end.writeUInt32LE(this.offset - start, 12);
     end.writeUInt32LE(start, 16);
     await this.write(end);
-    await this.file.close();
     return this.offset;
   }
 
-  /** Closes the file without finishing it (the caller deletes it). */
-  async abort() {
-    await this.file.close().catch(() => {});
-  }
-
   private async write(chunk: Buffer) {
-    await this.file.write(chunk);
+    // Unlike write(), this never stops halfway, e.g. on a full disk (#390).
+    await this.file.writeFile(chunk);
     this.offset += chunk.byteLength;
   }
 }

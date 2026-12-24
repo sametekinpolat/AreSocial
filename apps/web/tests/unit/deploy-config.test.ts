@@ -128,6 +128,7 @@ describe("the settings each container gets (#449)", () => {
     return lines.slice(start + 1, end < 0 ? undefined : end).join("\n");
   };
   const keys = (text: string) => [...text.matchAll(/^\s+([A-Z][A-Z0-9_]*):/gm)].map((m) => m[1]);
+  const keysOf = (text: string) => [...text.matchAll(/^\s+([\w-]+):/gm)].map((m) => m[1]);
   const settingsOf = (service: string) => {
     const env = block(block(compose, new RegExp(`^  ${service}:$`)), /^\s+environment:$/);
     const merged = [...(env.match(/<<: (.*)/)?.[1] ?? "").matchAll(/\*([\w-]+)/g)].map((m) => m[1]);
@@ -160,7 +161,15 @@ describe("the settings each container gets (#449)", () => {
     const listed = [...template.matchAll(/^#?\s*([A-Z][A-Z0-9_]+)=/gm)].map((m) => m[1]);
     const forgotten = listed.filter((name) => !given.has(name) && !compose.includes(`\${${name}`));
     // Set in the image: deploy/Dockerfile.
-    expect([...new Set(forgotten)]).toEqual(["GEOIP_DIR"]);
+    expect([...new Set(forgotten)]).toEqual(["GEOIP_DIR", "DATA_EXPORT_DIR"]);
+  });
+
+  it("builds data exports on a disk volume, and limits the temp folder in memory (#390)", () => {
+    const worker = block(compose, /^  worker:$/);
+    const dir = read("deploy/Dockerfile").match(/^ENV DATA_EXPORT_DIR=(\S+)$/m)?.[1];
+    expect(worker.match(/volumes: \[(.*)\]/)?.[1].split(", ")).toContain(`exports:${dir}`);
+    expect(keysOf(block(compose, /^volumes:$/))).toContain("exports");
+    expect(worker).toMatch(/tmpfs: \["\/tmp:size=\d+m"\]/);
   });
 });
 

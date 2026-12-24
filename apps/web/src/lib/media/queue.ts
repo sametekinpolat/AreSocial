@@ -9,6 +9,9 @@ import { withTimeout } from "@/lib/with-timeout";
  */
 
 export const MEDIA_QUEUE = "media";
+/** "Download your data" on its own, so a long export never holds up the rest (#390). */
+export const EXPORT_QUEUE = "exports";
+type QueueName = typeof MEDIA_QUEUE | typeof EXPORT_QUEUE;
 
 export type ProcessMediaJob = { mediaId: string };
 export type LinkPreviewJob = { previewId: string };
@@ -36,10 +39,15 @@ export function redisConnection(): ConnectionOptions {
   };
 }
 
-const globalForQueue = globalThis as unknown as { mediaQueue?: Queue; webMediaQueue?: Queue };
+const globalForQueue = globalThis as unknown as {
+  mediaQueue?: Queue;
+  exportQueue?: Queue;
+  webMediaQueue?: Queue;
+  webExportQueue?: Queue;
+};
 
-function createQueue(connection: ConnectionOptions): Queue {
-  return new Queue(MEDIA_QUEUE, {
+function createQueue(name: QueueName, connection: ConnectionOptions): Queue {
+  return new Queue(name, {
     connection,
     defaultJobOptions: {
       attempts: 3,
@@ -56,27 +64,34 @@ function createQueue(connection: ConnectionOptions): Queue {
  * and jobs no request waits for. Everything else uses `withMediaQueue`.
  */
 export function mediaQueue(): Queue {
-  return (globalForQueue.mediaQueue ??= createQueue(redisConnection()));
+  return (globalForQueue.mediaQueue ??= createQueue(MEDIA_QUEUE, redisConnection()));
+}
+
+/** The same for exports. */
+export function exportQueue(): Queue {
+  return (globalForQueue.exportQueue ??= createQueue(EXPORT_QUEUE, redisConnection()));
 }
 
 /** How long a request waits for the queue's connection to Redis. */
 const QUEUE_CONNECT_MS = 2_000;
 
-function webMediaQueue(): Queue {
-  if (globalForQueue.webMediaQueue) return globalForQueue.webMediaQueue;
-  const queue = createQueue({ ...redisConnection(), ...FAIL_FAST_REDIS });
-  globalForQueue.webMediaQueue = queue;
+function webQueue(name: QueueName): Queue {
+  const slot = name === EXPORT_QUEUE ? "webExportQueue" : "webMediaQueue";
+  const open = globalForQueue[slot];
+  if (open) return open;
+  const queue = createQueue(name, { ...redisConnection(), ...FAIL_FAST_REDIS });
+  globalForQueue[slot] = queue;
   // Failures reach the caller through the command; without a listener BullMQ prints each retry.
   queue.on("error", () => {});
   // BullMQ keeps a failed first handshake for good, so the next call needs a new queue.
   queue.waitUntilReady().catch(() => {
-    if (globalForQueue.webMediaQueue === queue) globalForQueue.webMediaQueue = undefined;
+    if (globalForQueue[slot] === queue) globalForQueue[slot] = undefined;
     queue.close().catch(() => {});
   });
   return queue;
 }
 
-/** When the queue was last found unreachable; null while it works. */
+/** When Redis was last found unreachable; null while it works. */
 let queueDownSince: number | null = null;
 
 /**
@@ -86,9 +101,18 @@ let queueDownSince: number | null = null;
  * reached isn't added later. Logs once when an outage starts and once when
  * it ends.
  */
-export async function withMediaQueue<T>(work: (queue: Queue) => Promise<T>): Promise<T> {
+export function withMediaQueue<T>(work: (queue: Queue) => Promise<T>): Promise<T> {
+  return withQueue(MEDIA_QUEUE, work);
+}
+
+/** The same for exports. */
+export function withExportQueue<T>(work: (queue: Queue) => Promise<T>): Promise<T> {
+  return withQueue(EXPORT_QUEUE, work);
+}
+
+async function withQueue<T>(name: QueueName, work: (queue: Queue) => Promise<T>): Promise<T> {
   try {
-    const queue = webMediaQueue();
+    const queue = webQueue(name);
     await withTimeout(queue.waitUntilReady(), QUEUE_CONNECT_MS);
     const result = await work(queue);
     if (queueDownSince !== null) {
@@ -142,7 +166,21 @@ export async function enqueueRelocateMedia() {
  * (UnrecoverableError); other errors are retried.
  */
 export async function enqueueDataExport(exportId: string) {
-  await enqueue("data-export", { exportId } satisfies DataExportJob, { jobId: `data-export-${exportId}` });
+  await withExportQueue((queue) =>
+    queue.add("data-export", { exportId } satisfies DataExportJob, { jobId: dataExportJobId(exportId) })
+  );
+}
+
+const dataExportJobId = (exportId: string) => `data-export-${exportId}`;
+
+/**
+ * Whether an export's job is still waiting, running or due for a retry. For
+ * the worker. Looks in the media queue too: exports were queued there before
+ * #390.
+ */
+export async function isDataExportQueued(exportId: string): Promise<boolean> {
+  const states = await Promise.all([exportQueue(), mediaQueue()].map((queue) => queue.getJobState(dataExportJobId(exportId))));
+  return states.some((state) => !["completed", "failed", "unknown"].includes(state));
 }
 
 /**

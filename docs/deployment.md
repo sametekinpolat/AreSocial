@@ -67,6 +67,13 @@ be healthy before starting web and worker; on the very first start that
 takes a few minutes while it downloads its signatures. A detection alerts
 the global moderators in their notifications.
 
+**Data exports (#390).** The worker builds "Download your data" ZIPs on the
+`exports` volume, one at a time. The volume holds personal data only while an
+export runs, and nothing is left in it afterwards, also after a crash. Don't
+back it up. Keep at least 10 GB of the disk free: a ZIP can be up to
+`DATA_EXPORT_MAX_MB` (3 GB), and the finished copy in storage needs the same
+again for 7 days.
+
 ## Versions
 
 - **Version** (`0.4.0`): set by hand in the root `package.json`, the only
@@ -140,6 +147,10 @@ exist). The previous tag is also in `/opt/aresocial/.previous-tag`, and
 `docker-compose.yml` (#449). Put that version's file
 (`git show <sha>:deploy/docker-compose.yml`) in `/opt/aresocial` first, and run
 `./deploy.sh <sha>` there. The workflow would copy the current file again.
+
+**To a version without the `exports` queue (#390):** it doesn't see exports that
+were waiting there. They are marked failed after about two hours, and people can
+ask again 24 hours after their request.
 
 ### When storage isn't ready (#450)
 

@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { MediaBucket, MediaStatus } from "@/generated/prisma/client";
-import { withMediaQueue } from "@/lib/media/queue";
+import { withExportQueue, withMediaQueue } from "@/lib/media/queue";
 import { isScannerEnabled, pingScanner } from "@/lib/media/clamav";
 import { pingStorage } from "@/lib/media/storage";
 
@@ -30,6 +30,8 @@ export type MediaHealth = {
   healthy: boolean;
   problems: string[];
   queue: { workers: number; waiting: number; active: number; delayed: number; failed: number; oldestWaitingMs: number | null };
+  /** "Download your data" (#390). Waiting is normal here: one export runs at a time. */
+  exports: { workers: number; waiting: number; active: number; failed: number };
   backlog: { stuckProcessing: number; pendingDeletions: number; unarchivedEvidence: number; hiddenInPublicBucket: number };
   storage: { reachable: boolean };
   /** null when no scanner is configured (CLAMAV_HOST unset). */
@@ -40,10 +42,11 @@ export type MediaHealth = {
 export async function getMediaHealth(now = new Date()): Promise<MediaHealth> {
   const ago = (ms: number) => new Date(now.getTime() - ms);
 
-  const [[counts, workers, [oldest]], stuckProcessing, pendingDeletions, unarchivedEvidence, misplaced, scanner, storage] = await Promise.all([
+  const [[counts, workers, [oldest]], [exportCounts, exportWorkers], stuckProcessing, pendingDeletions, unarchivedEvidence, misplaced, scanner, storage] = await Promise.all([
     withMediaQueue((queue) =>
       Promise.all([queue.getJobCounts("waiting", "active", "delayed", "failed"), queue.getWorkers(), queue.getWaiting(0, 0)])
     ),
+    withExportQueue((queue) => Promise.all([queue.getJobCounts("waiting", "active", "failed"), queue.getWorkers()])),
     prisma.media.count({ where: { status: MediaStatus.PROCESSING, uploadedAt: { lt: ago(HEALTH_LIMITS.processingMs) } } }),
     prisma.mediaDeletion.count({ where: { createdAt: { lt: ago(HEALTH_LIMITS.outboxMs) } } }),
     prisma.mediaEvidence.count({ where: { archivedAt: null, deletedAt: { lt: ago(HEALTH_LIMITS.outboxMs) } } }),
@@ -56,10 +59,12 @@ export async function getMediaHealth(now = new Date()): Promise<MediaHealth> {
 
   const problems: string[] = [];
   if (workers.length === 0) problems.push("No media worker is connected.");
+  if (exportWorkers.length === 0) problems.push("No export worker is connected.");
   if (oldestWaitingMs !== null && oldestWaitingMs > HEALTH_LIMITS.oldestWaitingMs) {
     problems.push(`A job has waited ${Math.round(oldestWaitingMs / MINUTE)} minutes.`);
   }
-  if ((counts.failed ?? 0) > HEALTH_LIMITS.failedJobs) problems.push(`${counts.failed} jobs failed recently.`);
+  const failed = (counts.failed ?? 0) + (exportCounts.failed ?? 0);
+  if (failed > HEALTH_LIMITS.failedJobs) problems.push(`${failed} jobs failed recently.`);
   if (stuckProcessing) problems.push(`${stuckProcessing} uploads are stuck processing.`);
   if (pendingDeletions) problems.push(`${pendingDeletions} objects are overdue for deletion.`);
   if (unarchivedEvidence) problems.push(`${unarchivedEvidence} evidence items haven't moved into the vault.`);
@@ -78,6 +83,12 @@ export async function getMediaHealth(now = new Date()): Promise<MediaHealth> {
       delayed: counts.delayed ?? 0,
       failed: counts.failed ?? 0,
       oldestWaitingMs,
+    },
+    exports: {
+      workers: exportWorkers.length,
+      waiting: exportCounts.waiting ?? 0,
+      active: exportCounts.active ?? 0,
+      failed: exportCounts.failed ?? 0,
     },
     backlog: { stuckProcessing, pendingDeletions, unarchivedEvidence, hiddenInPublicBucket: misplaced },
     storage: { reachable: storage },

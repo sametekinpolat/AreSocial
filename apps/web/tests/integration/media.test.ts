@@ -104,6 +104,7 @@ const fakeQueue = vi.hoisted(() => ({
   workers: [{}] as unknown[],
   waiting: [] as { timestamp: number }[],
   failed: 0,
+  exports: { workers: [{}] as unknown[], waiting: 0, failed: 0 },
 }));
 vi.mock("@/lib/media/queue", () => ({
   enqueueProcessMedia: enqueue,
@@ -112,6 +113,10 @@ vi.mock("@/lib/media/queue", () => ({
     getJobCounts: async () => ({ waiting: fakeQueue.waiting.length, active: 0, delayed: 0, failed: fakeQueue.failed }),
     getWorkers: async () => fakeQueue.workers,
     getWaiting: async () => fakeQueue.waiting.slice(0, 1),
+  }),
+  withExportQueue: async (work: (queue: unknown) => unknown) => work({
+    getJobCounts: async () => ({ waiting: fakeQueue.exports.waiting, active: 0, failed: fakeQueue.exports.failed }),
+    getWorkers: async () => fakeQueue.exports.workers,
   }),
 }));
 
@@ -896,11 +901,24 @@ describe("blocked files (#102)", () => {
 });
 
 describe("getMediaHealth (#102)", () => {
-  beforeEach(() => Object.assign(fakeQueue, { workers: [{}], waiting: [], failed: 0 }));
+  beforeEach(() => Object.assign(fakeQueue, { workers: [{}], waiting: [], failed: 0, exports: { workers: [{}], waiting: 0, failed: 0 } }));
 
   it("is healthy when workers keep up", async () => {
     await makeImageUpload(await makeUser());
     expect(await getMediaHealth()).toMatchObject({ healthy: true, problems: [], queue: { workers: 1 }, storage: { reachable: true } });
+  });
+
+  it("accepts exports that wait their turn, but not a missing export worker (#390)", async () => {
+    fakeQueue.exports.waiting = 20;
+    expect(await getMediaHealth()).toMatchObject({ healthy: true, exports: { workers: 1, waiting: 20 } });
+    fakeQueue.exports.workers = [];
+    expect((await getMediaHealth()).problems).toEqual(["No export worker is connected."]);
+  });
+
+  it("counts failed exports with the other failed jobs (#390)", async () => {
+    Object.assign(fakeQueue, { failed: 30 });
+    fakeQueue.exports.failed = 21;
+    expect((await getMediaHealth()).problems).toEqual(["51 jobs failed recently."]);
   });
 
   it("reports storage that doesn't answer (#450)", async () => {
@@ -957,7 +975,7 @@ async function fakeClamd(reply: string): Promise<{ port: number; close: () => Pr
 
 describe("antivirus (#102)", () => {
   let clamd: Awaited<ReturnType<typeof fakeClamd>> | null = null;
-  beforeEach(() => Object.assign(fakeQueue, { workers: [{}], waiting: [], failed: 0 }));
+  beforeEach(() => Object.assign(fakeQueue, { workers: [{}], waiting: [], failed: 0, exports: { workers: [{}], waiting: 0, failed: 0 } }));
   afterEach(async () => {
     delete process.env.CLAMAV_HOST;
     delete process.env.CLAMAV_PORT;
