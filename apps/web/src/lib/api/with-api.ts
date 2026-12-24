@@ -3,6 +3,8 @@ import type { ApiErrorCode } from "@aresocial/shared/api";
 import { apiFail, MAX_BODY_BYTES, readJsonBody, respond, type ApiResult } from "@/lib/api/respond";
 import { limitAction } from "@/lib/action-limits";
 import { originFromHeaders, runWithOrigin } from "@/lib/origin";
+import { isUnavailable } from "@/lib/unavailable";
+import { UNAVAILABLE_MESSAGE } from "@aresocial/shared/request-errors";
 import { apiRateLimit, checkRateLimit, type ActionLimit } from "@/lib/rate-limit";
 import { ipFromHeaders } from "@/lib/request-ip";
 import { authenticateBearer, type MobileAuth } from "@/lib/services/mobile-auth";
@@ -25,7 +27,8 @@ import { authenticateBearer, type MobileAuth } from "@/lib/services/mobile-auth"
  *    the JSON response; failure codes map to HTTP statuses (`API_STATUS`).
  *    A successful result whose data is a `Response` (the event stream) is
  *    sent as it is.
- *    Anything it throws is logged and answered with a plain 500.
+ *    Anything it throws is logged and answered with a plain 500, or a 503
+ *    that says to try again when the database can't answer (#388).
  */
 
 export type AuthMode = "required" | "optional" | "none";
@@ -162,6 +165,7 @@ export function withApi<A extends AuthMode, T, P = undefined, Q = undefined, B =
       return respond(result, options.okStatus);
     } catch (error) {
       console.error(`[api] ${request.method} ${new URL(request.url).pathname} failed:`, error);
+      if (isUnavailable(error)) return respond(apiFail("UNAVAILABLE", UNAVAILABLE_MESSAGE));
       return respond(apiFail("INTERNAL", "Something went wrong on our side. Please try again."));
     }
   };

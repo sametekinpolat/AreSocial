@@ -10,7 +10,7 @@ import type { Prisma } from "@/generated/prisma/client";
 import type { CommunityListItem, Page } from "@aresocial/shared/api";
 import { COMMUNITY_DIRECTORY_SORTS, type CommunityDirectorySort } from "@aresocial/shared/validations/api";
 import { decodeCursor, encodeCursor, type DecodedCursor } from "@/lib/pagination";
-import { fail, guard, invalid, isUniqueViolation, ok, type ServiceResult } from "@/lib/services/result";
+import { fail, guard, invalid, isUniqueViolation, ok, unexpected, type ServiceResult } from "@/lib/services/result";
 import { isBlockedBetween } from "@/lib/services/blocks";
 import { banProblem, closedFail, isBannedFrom, isClosed, joinProblem, lockMembership } from "@/lib/services/community-access";
 import { isLeaving, lockOwnership } from "@/lib/services/community-handover";
@@ -326,8 +326,7 @@ export async function createCommunity(
     return ok(name, { name });
   } catch (error) {
     if (isUniqueViolation(error)) return fail("CONFLICT", "This community name is already taken.");
-    console.error("createCommunity failed", error);
-    return fail("INTERNAL", "Something went wrong while creating the community.");
+    return unexpected("createCommunity", "Something went wrong while creating the community.", error);
   }
 }
 
@@ -342,8 +341,7 @@ export async function joinCommunity(userId: string, communityId: string): Promis
     });
   } catch (error) {
     if (isUniqueViolation(error)) return fail("CONFLICT", "You are already a member of this community.");
-    console.error("joinCommunity failed", error);
-    return fail("INTERNAL", "Something went wrong while joining the community.");
+    return unexpected("joinCommunity", "Something went wrong while joining the community.", error);
   }
 }
 

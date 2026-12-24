@@ -77,7 +77,7 @@ Every error looks like this:
 | `CONFLICT` | 409 | It clashes with the current state |
 | `RATE_LIMITED` | 429 | Too many requests; wait and retry |
 | `INTERNAL` | 500 | Our fault. The details are logged on the server, never sent |
-| `UNAVAILABLE` | 503 | Turned off for now, e.g. an upload switch (#331). The message says why and can be shown as is |
+| `UNAVAILABLE` | 503 | Turned off for now, e.g. an upload switch (#331), or the database can't answer (#388, sent with `Retry-After`). The message says why and can be shown as is |
 
 ### Pagination (infinite scroll)
 

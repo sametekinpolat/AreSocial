@@ -5,7 +5,7 @@ import { isUsernameRetired } from "@/lib/services/retired-usernames";
 import { generateVerificationToken, VERIFICATION_TTL_MS } from "@/lib/tokens";
 import { sendSignUpAttemptEmail, sendVerificationEmail } from "@/lib/mail";
 import { ChooseUsernameSchema, RegisterSchema, SetPasswordSchema } from "@aresocial/shared/validations/auth";
-import { fail, invalid, isUniqueViolation, ok, type ServiceResult } from "@/lib/services/result";
+import { fail, invalid, isUniqueViolation, ok, unexpected, type ServiceResult } from "@/lib/services/result";
 import { checkRateLimit, emailRateLimit, registerRateLimit } from "@/lib/rate-limit";
 import { passwordStrengthError } from "@aresocial/shared/password-strength";
 import { BETA_CLOSED_MESSAGE, isBetaAllowed, isInvitedEmail } from "@/lib/beta-access";
@@ -155,8 +155,7 @@ export async function registerUser(
     // Two sign-ups racing for the same name, or an unverified OAuth account
     // holding the email: the unique index decides.
     if (isUniqueViolation(error)) return fail("CONFLICT", "Username or email already taken");
-    console.error("Registration error:", error);
-    return fail("INTERNAL", "An error occurred during registration");
+    return unexpected("registerUser", "An error occurred during registration", error);
   }
 }
 

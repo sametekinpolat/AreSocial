@@ -1,5 +1,6 @@
 import { auth } from "@/auth";
 import { unreadCounts } from "@/lib/realtime/stream";
+import { withUnavailable } from "@/lib/unavailable";
 
 const PRIVATE = { "Cache-Control": "private, no-store" };
 
@@ -9,8 +10,8 @@ const PRIVATE = { "Cache-Control": "private, no-store" };
  * every 60 s only while the stream can't connect. Cookie sign-in, which
  * `/api/v1/me/unread` (bearer tokens only) doesn't take.
  */
-export async function GET() {
+export const GET = withUnavailable(async () => {
   const session = await auth();
   if (!session?.user?.id) return Response.json({ error: "Not signed in." }, { status: 401, headers: PRIVATE });
   return Response.json(await unreadCounts(session.user.id), { headers: PRIVATE });
-}
+});

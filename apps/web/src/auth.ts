@@ -20,6 +20,7 @@ import { isProviderConfigured } from "@/lib/auth-providers";
 import { cookies, headers } from "next/headers";
 import { decode, type JWT } from "next-auth/jwt";
 import { cache } from "react";
+import { checkedSession, reportFailedCheck, withSessionCheck } from "@/lib/session-check";
 import { ipFromHeaders } from "@/lib/request-ip";
 import { isSessionCookie } from "@/lib/session-cookie";
 import { SIGNED_OUT_COOKIE, SIGNED_OUT_COOKIE_MAX_AGE_S, UNKNOWN_REASON } from "@/lib/signed-out";
@@ -184,7 +185,7 @@ const checkWebSessionOnce = cache(
     checkWebSession(sid, userId, { ip, userAgent })
 );
 
-export const { handlers, signIn, signOut, auth, unstable_update } = NextAuth({
+const nextAuth = NextAuth({
   ...authConfig,
   adapter: guardedAdapter(PrismaAdapter(prisma)),
   session: { strategy: "jwt", maxAge: WEB_SESSION_MAX_AGE_S },
@@ -315,7 +316,7 @@ export const { handlers, signIn, signOut, auth, unstable_update } = NextAuth({
       // Drops tokens issued before a password reset or change (Node only:
       // the proxy runs authConfig without Prisma).
       const signedIn = Boolean(params.user);
-      const checked = await checkSessionToken(token, {
+      const check = checkSessionToken(token, {
         signedIn,
         trigger: params.trigger,
         session: params.session,
@@ -328,6 +329,14 @@ export const { handlers, signIn, signOut, auth, unstable_update } = NextAuth({
         sessionVersion: params.user?.sessionVersion,
         checkWebSession: (sid, userId, client) => checkWebSessionOnce(sid, userId, client.ip, client.userAgent),
       });
+      let checked: JWT | null;
+      try {
+        checked = await check;
+      } catch (error) {
+        // Not an answer: the session may be fine. Keep its cookie, and let the wrappers below refuse the request (#388).
+        if (signedIn || !reportFailedCheck(error)) throw error;
+        return token;
+      }
       // Auth.js would report a sign-in without a session as a success (#396).
       if (!checked && signedIn && params.account?.type === "credentials") {
         if (params.account.provider === "two-factor") throw new TwoFactorFailed("NOT_FOUND", SIGN_IN_EXPIRED);
@@ -381,3 +390,21 @@ export const { handlers, signIn, signOut, auth, unstable_update } = NextAuth({
     },
   }
 });
+
+export const { signIn, signOut } = nextAuth;
+
+/**
+ * The signed-in session, or null when there is none or it has ended. Throws
+ * SessionCheckError when it couldn't be checked (#388), so no caller can take
+ * that for a guest: pages show the error view, actions fail and
+ * `withUnavailable` routes answer 503.
+ */
+export const auth = () => checkedSession(() => nextAuth.auth());
+
+export const unstable_update: typeof nextAuth.unstable_update = (data) =>
+  checkedSession(() => nextAuth.unstable_update(data));
+
+export const handlers = {
+  GET: withSessionCheck(nextAuth.handlers.GET),
+  POST: withSessionCheck(nextAuth.handlers.POST),
+};
