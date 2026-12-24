@@ -95,8 +95,8 @@ someone was using. Images are tagged with the full commit SHA and with
 4. **deploy** (GitHub Environment `staging`): copies `deploy/` to the server
    and runs `deploy.sh <sha>`, which
    - pulls the new images;
-   - starts Postgres, Redis and SeaweedFS if they aren't running, and waits
-     until they are ready. If storage isn't ready within 3 minutes, the deploy
+   - starts Postgres, Redis and SeaweedFS if they aren't running or their
+     settings changed, and waits until they are ready. If storage isn't ready within 3 minutes, the deploy
      stops here;
    - runs `prisma migrate deploy` and the storage setup as a one-off job. The
      setup creates missing buckets, then writes, reads and deletes a test file.
@@ -188,6 +188,43 @@ export IMAGE_TAG=$(cat .deployed-tag)
 docker compose ps
 docker compose logs -f --tail=100 web worker
 ```
+
+### Database settings and slow queries (#388)
+
+Postgres gets its settings from `command` in `docker-compose.yml`:
+
+| Setting | Value | Why |
+| --- | --- | --- |
+| `shared_buffers` | 256 MB | Memory for data that is read often. A quarter of the container's 1 GB; the default is 128 MB |
+| `log_min_duration_statement` | 1 second | Logs every query that takes longer |
+| `log_parameter_max_length` | 0 | Leaves the values out of those lines. They can be search terms, email addresses or messages |
+| `log_error_verbosity` | terse | Logs a failed query with its error, without the extra detail lines, which can hold values too |
+
+**Changing one restarts the database once**, on the next deploy. For those
+seconds the site asks people to try again; nobody is signed out.
+
+To see the slow queries of the last day (long ones continue on the next lines):
+
+```sh
+docker compose logs --no-log-prefix --since 24h postgres | grep -A 8 'duration:'
+```
+
+`$1`, `$2`… stand for the values. A value written into a query by hand, in
+`psql` for example, is logged with it if the query is slow.
+
+The app limits itself too (`apps/web/src/lib/database-pool.ts`):
+
+| | Web server | Worker and scripts |
+| --- | --- | --- |
+| Connections at most | 20 | 5 |
+| Wait for a free connection | 5 seconds | 30 seconds |
+| Longest single query | 10 seconds | 5 minutes |
+
+When the database doesn't answer the health check or requests are waiting for
+a connection, the web server logs `[health] database connections:` with how
+many are in use and how many requests are waiting. Many waiting requests and a
+healthy database mean slow queries: look at those before raising a limit.
+Migrations and backups connect on their own, without these limits.
 
 ### Communities without an owner who can act (#409)
 
