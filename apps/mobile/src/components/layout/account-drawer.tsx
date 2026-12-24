@@ -3,6 +3,7 @@ import { router } from "expo-router";
 import { Ban, Bookmark, LogOut, Palette, PenLine, Settings } from "lucide-react-native";
 import { inlineBadge } from "@aresocial/shared/badges";
 import { LegalLinks } from "@/components/auth/legal-links";
+import { SourceCredit } from "@/components/layout/source-credit";
 import { ThemeSwitch } from "@/components/settings/theme-switch";
 import { Avatar, MenuItem, Sheet, Text, UserBadge } from "@/components/ui";
 import { useProfile } from "@/hooks/use-profile";
@@ -13,7 +14,7 @@ type Href = "/settings" | "/saved" | "/blocked" | "/profile" | "/styleguide" | "
 
 /**
  * The account drawer behind the avatar tab (#305), as the web's on phones:
- * your profile, the account pages, the theme, Sign out, then the policies.
+ * your profile, the account pages, the theme, Sign out, then the policies and the source.
  * Delete account is only in Settings.
  */
 export function AccountDrawer({ open, onClose }: { open: boolean; onClose: () => void }) {
@@ -45,6 +46,7 @@ export function AccountDrawer({ open, onClose }: { open: boolean; onClose: () =>
         <Text variant="small" className="text-center">
           AreSocial {BUILD_LABEL}
         </Text>
+        <SourceCredit />
       </View>
     </Sheet>
   );
