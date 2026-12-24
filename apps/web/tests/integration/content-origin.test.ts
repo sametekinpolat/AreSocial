@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { runWithOrigin, setFallbackOrigin, type RequestOrigin } from "@/lib/origin";
@@ -19,6 +20,7 @@ import {
   lookUpActivityRecords,
   setRecordLegalHold,
 } from "@/lib/services/legal-records";
+import { EVIDENCE_LIMITS } from "@aresocial/shared/validations/evidence";
 import { expectFail, expectOk, hoursFromNow, join, makeComment, makeCommunity, makeGlobalModerator, makeModerator, makePost, makeUser, AGREED } from "./factories";
 import { json, makeAppUser, postJson, tokenFor } from "./api-helpers";
 import { TEST_ORIGIN } from "./setup";
@@ -66,6 +68,17 @@ const WEB: RequestOrigin = {
 const web = <T>(work: () => Promise<T>) => runWithOrigin(WEB, work);
 const rows = () => prisma.contentOrigin.findMany({ orderBy: { createdAt: "asc" } });
 const PASSWORD = "Strong-Password-For-Tests-9";
+
+/** An exported file's `#` lines, column names and rows. */
+function readCsv(csv: string) {
+  const lines = csv.trimEnd().split("\r\n");
+  const start = lines.findIndex((l) => !l.startsWith("#"));
+  return {
+    header: lines.slice(0, start),
+    columns: lines[start],
+    rows: lines.slice(start + 1).map((l) => l.slice(1, -1).split('","')),
+  };
+}
 
 const eventIn = (community: { id: string; name: string }) => ({
   communityId: community.id,
@@ -338,13 +351,193 @@ describe("lookup and export", () => {
 
     const { csv, filename } = expectOk(await exportActivityRecords(admin.id, { q: `u/${author.username}`, reason: REASON }));
     expect(filename).toMatch(/^activity-records-\d{4}-\d{2}-\d{2}\.csv$/);
-    const lines = csv.trim().split("\r\n");
-    expect(lines[0]).toContain(REASON);
-    expect(lines[1]).toBe("time_utc,action,target_id,user_id,username,client,session_id,ip,port,user_agent");
-    expect(lines).toHaveLength(2 + 3);
+    const { header, columns, rows } = readCsv(csv);
+    expect(header).toContain(`# Reason: ${REASON}`);
+    expect(columns).toBe(
+      "time_utc,action,target_id,user_id,username,client,session_id,ip,port,user_agent,last_used_utc,last_ip,ended_utc,end_reason"
+    );
+    expect(rows).toHaveLength(3);
     expect(csv).toContain(`"'=HYPERLINK(""x"")"`);
     const log = await prisma.evidenceAccessLog.findFirstOrThrow({ where: { actorId: admin.id } });
     expect(log.action).toBe("RECORD_EXPORT");
+  });
+});
+
+describe("complete exports and periods (#414)", () => {
+  const REASON = "Court order 2026/414";
+  const MOMENT = new Date("2026-03-10T09:00:00.000Z");
+
+  /** A global moderator and an account with no records or sign-ins yet. */
+  async function scene() {
+    const admin = await makeUser();
+    await makeGlobalModerator(admin);
+    return { admin, author: await makeUser() };
+  }
+  const record = (userId: string, createdAt: Date) =>
+    prisma.contentOrigin.create({ data: { action: "MESSAGE_SEND", targetId: crypto.randomUUID(), userId, client: "WEB", createdAt } });
+  const signIn = (userId: string, data: { createdAt: string; lastUsedAt: string; revokedAt?: string }) =>
+    prisma.webSession.create({ data: { userId, signInIp: "203.0.113.50", lastIp: "203.0.113.51", userAgent: "Firefox", ...data } });
+  /** `count` records, three to each moment, so that batches end between records of the same time. */
+  const many = (userId: string, count: number) =>
+    prisma.contentOrigin.createMany({
+      data: Array.from({ length: count }, (_, i) => ({
+        action: "MESSAGE_SEND" as const,
+        targetId: crypto.randomUUID(),
+        userId,
+        client: "WEB" as const,
+        createdAt: new Date(MOMENT.getTime() + Math.floor(i / 3) * 1000),
+      })),
+    });
+  const lastLog = (actorId: string) =>
+    prisma.evidenceAccessLog.findFirstOrThrow({ where: { actorId }, orderBy: { createdAt: "desc" } });
+
+  it("exports every record once when there are more than the screen shows", async () => {
+    const { admin, author } = await scene();
+    const total = EVIDENCE_LIMITS.recordsShown + 7;
+    await many(author.id, total);
+    const q = `u/${author.username}`;
+
+    const shown = expectOk(await lookUpActivityRecords(admin.id, { q, reason: REASON }));
+    expect(shown.records).toHaveLength(EVIDENCE_LIMITS.recordsShown);
+    expect(shown.total).toBe(total);
+    expect((await lastLog(admin.id)).details).toMatchObject({ total, found: EVIDENCE_LIMITS.recordsShown, from: null, to: null });
+
+    const { csv } = expectOk(await exportActivityRecords(admin.id, { q, reason: REASON }, { batch: 50 }));
+    const { header, rows } = readCsv(csv);
+    const expected = await prisma.contentOrigin.findMany({ where: { userId: author.id }, orderBy: [{ createdAt: "desc" }, { id: "desc" }] });
+    expect(rows.map((r) => r[2])).toEqual(expected.map((r) => r.targetId));
+    expect(header).toEqual(
+      expect.arrayContaining([
+        `# AreSocial activity records for "${q}"`,
+        `# Accounts: u/${author.username} (${author.id})`,
+        "# Period: all dates",
+        `# Activity records: ${total}`,
+        "# Sign-ins: 0",
+        "# Records older than 730 days are deleted unless they are on legal hold.",
+      ])
+    );
+
+    const log = await lastLog(admin.id);
+    expect(log).toMatchObject({ action: "RECORD_EXPORT", targetUserId: author.id, sha256: createHash("sha256").update(csv).digest("hex") });
+    expect(log.details).toEqual({ query: q, reason: REASON, from: null, to: null, total, found: total, sessions: 0 });
+  });
+
+  it("refuses an export above the limit, makes no file and logs none", async () => {
+    const { admin, author } = await scene();
+    await many(author.id, 6);
+    const input = { q: `u/${author.username}`, reason: REASON };
+
+    const refused = await exportActivityRecords(admin.id, input, { limit: 5 });
+    expectFail(refused, "INVALID");
+    expect(refused).toMatchObject({ error: "6 records match, and one export holds at most 5. Choose a shorter period and export it in parts." });
+    expect(await prisma.evidenceAccessLog.count({ where: { actorId: admin.id } })).toBe(0);
+    expect(readCsv(expectOk(await exportActivityRecords(admin.id, input, { limit: 6, batch: 3 })).csv).rows).toHaveLength(6);
+  });
+
+  it("hands out nothing when the log entry can't be written", async () => {
+    const { admin, author } = await scene();
+    await many(author.id, 2);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await prisma.$executeRaw`ALTER TABLE "EvidenceAccessLog" ADD CONSTRAINT "no_log_414" CHECK (false) NOT VALID`;
+    try {
+      const input = { q: `u/${author.username}`, reason: REASON };
+      expectFail(await lookUpActivityRecords(admin.id, input), "INTERNAL");
+      expectFail(await exportActivityRecords(admin.id, input), "INTERNAL");
+    } finally {
+      await prisma.$executeRaw`ALTER TABLE "EvidenceAccessLog" DROP CONSTRAINT "no_log_414"`;
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("counts both days of a period in full, in Istanbul time", async () => {
+    const { admin, author } = await scene();
+    // Istanbul is three hours ahead of UTC.
+    await record(author.id, new Date("2026-02-28T20:59:59.999Z"));
+    const first = await record(author.id, new Date("2026-02-28T21:00:00.000Z"));
+    const last = await record(author.id, new Date("2026-03-31T20:59:59.999Z"));
+    const after = await record(author.id, new Date("2026-03-31T21:00:00.000Z"));
+    const input = { q: `u/${author.username}`, reason: REASON };
+    const ids = async (period: { from?: string; to?: string }) =>
+      expectOk(await lookUpActivityRecords(admin.id, { ...input, ...period })).records.map((r) => r.id);
+
+    expect(await ids({ from: "2026-03-01", to: "2026-03-31" })).toEqual([last.id, first.id]);
+    expect((await lastLog(admin.id)).details).toMatchObject({ from: "2026-03-01", to: "2026-03-31", total: 2 });
+    expect(await ids({ from: "2026-04-01" })).toEqual([after.id]);
+    expect(await ids({ to: "2026-03-31" })).toHaveLength(3);
+    expect(await ids({ from: "2026-03-05", to: "2026-03-05" })).toEqual([]);
+
+    const { header, rows } = readCsv(expectOk(await exportActivityRecords(admin.id, { ...input, from: "2026-03-01", to: "2026-03-31" })).csv);
+    expect(header).toContain("# Period: 2026-03-01 to 2026-03-31 (whole days, Istanbul time)");
+    expect(rows.map((r) => r[2])).toEqual([last.targetId, first.targetId]);
+
+    for (const wrong of [{ from: "2026-04-01", to: "2026-03-31" }, { from: "2026-02-30" }]) {
+      expectFail(await lookUpActivityRecords(admin.id, { ...input, ...wrong }), "INVALID");
+      expectFail(await exportActivityRecords(admin.id, { ...input, ...wrong }), "INVALID");
+    }
+  });
+
+  it("includes the sign-ins that overlap a period, with how they ended", async () => {
+    const { admin, author } = await scene();
+    const march = { from: "2026-03-01", to: "2026-03-31" };
+    const through = await signIn(author.id, { createdAt: "2026-01-05T10:00:00Z", lastUsedAt: "2026-04-20T10:00:00Z", revokedAt: "2026-04-21T10:00:00Z" });
+    const endedIn = await signIn(author.id, { createdAt: "2026-02-01T10:00:00Z", lastUsedAt: "2026-02-20T10:00:00Z", revokedAt: "2026-03-02T10:00:00Z" });
+    // Last written two minutes before the period; it may have been used since.
+    const justBefore = await signIn(author.id, { createdAt: "2026-02-02T10:00:00Z", lastUsedAt: "2026-02-28T20:58:00Z" });
+    await signIn(author.id, { createdAt: "2026-02-03T10:00:00Z", lastUsedAt: "2026-02-28T20:50:00Z" });
+    await signIn(author.id, { createdAt: "2026-02-04T10:00:00Z", lastUsedAt: "2026-02-28T20:58:00Z", revokedAt: "2026-02-28T20:59:00Z" });
+    await signIn(author.id, { createdAt: "2026-03-31T21:00:00Z", lastUsedAt: "2026-04-02T10:00:00Z" });
+    const app = await prisma.mobileSession.create({
+      data: {
+        userId: author.id, refreshTokenHash: "h", sessionVersion: 0, deviceName: "Pixel 8", platform: "ANDROID",
+        createdAt: new Date("2026-02-05T10:00:00Z"), lastUsedAt: new Date("2026-02-28T20:46:00Z"),
+      },
+    });
+
+    const input = { q: `u/${author.username}`, reason: REASON, ...march };
+    const wanted = [app.id, justBefore.id, endedIn.id, through.id];
+    expect(expectOk(await lookUpActivityRecords(admin.id, input)).sessions.map((s) => s.id)).toEqual(wanted);
+
+    // The account has no activity records, and its sign-ins still carry its name.
+    const { header, rows } = readCsv(expectOk(await exportActivityRecords(admin.id, input)).csv);
+    expect(header).toEqual(expect.arrayContaining(["# Activity records: 0", "# Sign-ins: 4"]));
+    expect(rows.map((r) => r[2])).toEqual(wanted);
+    expect(rows.map((r) => r[4])).toEqual(wanted.map(() => author.username));
+    await prisma.webSession.update({ where: { id: endedIn.id }, data: { revokedReason: "LOGOUT" } });
+    const again = readCsv(expectOk(await exportActivityRecords(admin.id, input)).csv).rows;
+    expect(again.find((r) => r[2] === endedIn.id)!.slice(10)).toEqual([
+      "2026-02-20T10:00:00.000Z", "203.0.113.51", "2026-03-02T10:00:00.000Z", "LOGOUT",
+    ]);
+  });
+
+  it("includes sign-ins for an account id and for every matched account, and says when there are none to include", async () => {
+    const { admin, author } = await scene();
+    const other = await makeUser({ email: "shared@example.test" });
+    await prisma.deletedAccount.create({ data: { id: author.id, username: "before_414", email: "shared@example.test" } });
+    const dates = { createdAt: "2026-03-01T10:00:00Z", lastUsedAt: "2026-03-02T10:00:00Z" };
+    const mine = await signIn(author.id, dates);
+    const theirs = await signIn(other.id, { ...dates, createdAt: "2026-03-01T11:00:00Z" });
+    const look = async (q: string) => expectOk(await lookUpActivityRecords(admin.id, { q, reason: REASON }));
+    const file = async (q: string) => readCsv(expectOk(await exportActivityRecords(admin.id, { q, reason: REASON })).csv);
+
+    const byId = await look(author.id);
+    expect(byId.userId).toBe(author.id);
+    expect(byId.sessions.map((s) => s.id)).toEqual([mine.id]);
+    expect((await file(author.id)).rows.map((r) => r[2])).toEqual([mine.id]);
+
+    const both = await look("shared@example.test");
+    expect(both).toMatchObject({ userId: null, matchedAccounts: 2 });
+    expect(both.sessions.map((s) => [s.id, s.username])).toEqual([[theirs.id, other.username], [mine.id, author.username]]);
+    const shared = await file("shared@example.test");
+    expect(shared.rows.map((r) => r[3])).toEqual([other.id, author.id]);
+    const accounts = shared.header.find((l) => l.startsWith("# Accounts: "))!;
+    expect(accounts).toContain(author.id);
+    expect(accounts).toContain(other.id);
+
+    const item = await file(crypto.randomUUID());
+    expect(item.header).toEqual(
+      expect.arrayContaining(["# Accounts: not an account search", "# Sign-ins: not included, because the search was not for an account"])
+    );
+    expect((await file("u/nobody_414")).header).toContain("# Accounts: none matched this search");
   });
 });
 

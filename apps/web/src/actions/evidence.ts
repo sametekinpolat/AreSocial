@@ -62,12 +62,15 @@ export async function getEvidenceLogAction(input: { actorId?: string; action?: s
   return run<EvidenceLogPage>((userId) => getEvidenceLog(userId, input));
 }
 
+/** `from` and `to` are `YYYY-MM-DD` days in Istanbul time. */
+type RecordLookupInput = { q: string; reason: string; from?: string; to?: string };
+
 /** Activity records (#267): reason required; every lookup and export is logged. */
-export async function lookUpActivityRecordsAction(input: { q: string; reason: string }) {
+export async function lookUpActivityRecordsAction(input: RecordLookupInput) {
   return run<RecordLookup>((userId) => lookUpActivityRecords(userId, input));
 }
 
-export async function exportActivityRecordsAction(input: { q: string; reason: string }) {
+export async function exportActivityRecordsAction(input: RecordLookupInput) {
   return run<{ filename: string; csv: string }>((userId) => exportActivityRecords(userId, input));
 }
 

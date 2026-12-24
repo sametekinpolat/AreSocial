@@ -1,4 +1,5 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { as, expect, test, toast, USERS } from "./fixtures";
 import { severalAccountsText } from "@/lib/evidence/query";
 import { idOf, query } from "./db";
@@ -84,6 +85,28 @@ test.describe("evidence", () => {
     await page.reload();
     await lookUp();
     await expect(notice).toBeVisible();
+  });
+
+  test("looks up and exports a period, and logs both", async ({ page }) => {
+    const { email } = await newUser();
+    const period = "2026-03-01 to 2026-03-31 (whole days, Istanbul time)";
+    await page.goto("/moderation/evidence");
+    await page.locator("#records-q").fill(email);
+    await page.locator("#records-from").fill("2026-03-01");
+    await page.locator("#records-to").fill("2026-03-31");
+    await page.locator("#records-reason").fill("Legal request e2e/414");
+    await page.getByRole("button", { name: "Look up" }).click();
+    await expect(page.getByText(`Nothing recorded for “${email}”, ${period}`)).toBeVisible();
+
+    const download = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Export CSV" }).click();
+    const file = await readFile(await (await download).path(), "utf8");
+    expect(file).toContain(`# Period: ${period}`);
+    await expect(page.getByText("Exported 0 activity records and 0 sign-ins.")).toBeVisible();
+
+    const entry = page.getByRole("list", { name: "Access log" }).getByRole("listitem").first();
+    await expect(entry).toContainText(`Exported activity records for “${email}”, ${period}: 0 records and 0 sign-ins.`);
+    await expect(entry.getByTitle(createHash("sha256").update(file).digest("hex"))).toBeVisible();
   });
 });
 
