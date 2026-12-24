@@ -13,17 +13,23 @@ itself: if the row can't be written, the action fails.
 | Action | `targetId` |
 | --- | --- |
 | `SIGN_UP` | the new user |
-| `POST_CREATE`, `POST_EDIT` | the post |
+| `POST_CREATE`, `POST_EDIT` | the post, including event announcements |
 | `COMMENT_CREATE`, `COMMENT_EDIT` | the comment |
 | `MEDIA_UPLOAD` | the upload |
 | `COMMUNITY_CREATE` | the community |
 | `REPORT_CREATE` | the report |
 | `INVITE_SEND` | the invite |
+| `MESSAGE_SEND` | the direct message |
 
 Each row holds the account, time, IP address, source port (when the proxy
 supplies it, see [deployment](../deployment.md#activity-records-267)), the
 app (`WEB`, `MOBILE`, `SYSTEM` for scripts), the web or mobile session and
-the user agent. Votes, saves, follows and reading are **not** recorded.
+the user agent. Votes, saves, follows, event RSVPs and reading are **not**
+recorded.
+
+Events created before this fix (#412) have no record of where they were
+posted from. None were added afterwards: a made-up row would look like real
+evidence.
 
 Rows have no foreign keys, so they outlive the account and the content; a
 database trigger refuses every `UPDATE`.
@@ -67,9 +73,10 @@ the hold is released. Placing and releasing are written to the access log
 
 ## Privacy notice wording
 
-> To meet our legal obligations, when you sign up, post, comment, upload a
-> file, report, invite someone or create a community, we record the IP
-> address and port, the app and the time. We also keep a record of each
+> To meet our legal obligations, when you sign up, post, comment, schedule
+> an event, send a direct message, upload a file, report, invite someone or
+> create a community, we record the IP address and port, the app and the
+> time. We also keep a record of each
 > device you sign in with: its IP addresses, an approximate city and network
 > worked out from them on our own servers (never your device's GPS, and no
 > address is sent to anyone else), and when it was used and signed out.

@@ -8,6 +8,7 @@ import { MAX_PINNED_POSTS, activePinWhere, findPostCards, visiblePostWhere } fro
 import { banProblem, closedFail, isClosed, writeProblem } from "@/lib/services/community-access";
 import { bump, setVoteChange, type VoteValue } from "@/lib/services/votes";
 import { noBlockWith } from "@/lib/services/blocks";
+import { insertPost } from "@/lib/services/insert-post";
 import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
 import type { FeedPostData } from "@aresocial/shared/posts";
 import type { Page } from "@aresocial/shared/api";
@@ -263,24 +264,15 @@ export async function createPost(
     let post: { id: string };
     try {
       post = await prisma.$transaction(async (tx) => {
-        const created = await tx.post.create({
-          data: {
-            title,
-            body: body || null,
-            content: jsonContent(content),
-            linkUrl: media?.kind === "link" ? media.url : null,
-            linkPreviewId,
-            status: PostStatus.PUBLISHED,
-            communityId,
-            flairId,
-            userId,
-            upvotes: 1, // author self-vote
-          },
-          select: { id: true },
+        const created = await insertPost(tx, userId, {
+          title,
+          body: body || null,
+          content: jsonContent(content),
+          linkUrl: media?.kind === "link" ? media.url : null,
+          linkPreviewId,
+          communityId,
+          flairId,
         });
-
-        await tx.postVote.create({ data: { userId, postId: created.id, voteValue: 1 } });
-        await recordOrigin(tx, "POST_CREATE", created.id, userId);
         if (media?.kind === "photos") {
           await attachPostImages(tx, userId, created.id, media.uploadIds, media.captions);
         }
