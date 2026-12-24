@@ -1,5 +1,6 @@
-import { describe, expect, it, vi } from "vitest";
-import { sendAccountDeletedEmail } from "@/lib/mail";
+import { readFileSync } from "node:fs";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { sendAccountDeletedEmail, sendSignUpAttemptEmail, sendVerificationEmail } from "@/lib/mail";
 import { deleteObjects } from "@/lib/media/storage";
 import { prisma } from "@/lib/prisma";
 import { finalizeAccountDeletion, finalizeDueAccountDeletions } from "@/lib/services/account-deletion-final";
@@ -11,7 +12,23 @@ import { getPostComments } from "@/lib/services/comments";
 import { setPostVote } from "@/lib/services/posts";
 import { createEvent, setRsvp } from "@/lib/services/events";
 import { transferOwnership } from "@/lib/services/moderation";
-import { addAuthenticatorApp, expectOk, hoursFromNow, join, makeComment, makeCommunity, makeImageUpload, makeModerator, makePost, makeUser, AGREED } from "./factories";
+import { assignBadge, createBadge, deleteBadge, revokeBadge } from "@/lib/services/badges";
+import { requestStaffVerification } from "@/lib/services/staff-verification";
+import {
+  addAuthenticatorApp,
+  expectFail,
+  expectOk,
+  hoursFromNow,
+  join,
+  makeComment,
+  makeCommunity,
+  makeGlobalModerator,
+  makeImageUpload,
+  makeModerator,
+  makePost,
+  makeUser,
+  AGREED,
+} from "./factories";
 
 // The first step of each account's deletion, so a test can make some of them fail.
 vi.mock("@/lib/media/storage", async (importOriginal) => {
@@ -33,6 +50,19 @@ async function due(user: { id: string }, removesContent = false, daysAgo = 1) {
     data: { deletionScheduledAt: new Date(Date.now() - daysAgo * DAY), deletionRemovesContent: removesContent },
   });
 }
+
+/** A phone that is signed in to the account and gets its pushes. */
+const addPhone = (user: { id: string }) =>
+  prisma.mobileSession.create({
+    data: {
+      userId: user.id,
+      refreshTokenHash: `refresh-${user.id}`,
+      sessionVersion: 0,
+      deviceName: "Pixel 8",
+      platform: "ANDROID",
+      pushToken: { create: { token: `ExponentPushToken[${user.id}]` } },
+    },
+  });
 
 /** A user with everything the final deletion clears, plus content others rely on. */
 async function richAccount() {
@@ -68,6 +98,7 @@ async function richAccount() {
       expires: new Date(Date.now() + DAY),
     })),
   });
+  await addPhone(user);
   return { user, owner, other, community, post, comment, reply, othersPost, photo, avatar };
 }
 
@@ -112,6 +143,11 @@ describe("final deletion", () => {
     expect(await prisma.verificationToken.count({ where: { identifier: before.email! } })).toBe(0);
     expect(await prisma.verificationToken.count({ where: { identifier: { contains: user.id } } })).toBe(0);
     expect(await prisma.media.findUnique({ where: { id: avatar.id } })).toBeNull();
+    // The session record stays (#266), without the phone's push address (#413).
+    expect(await prisma.mobileSession.findFirstOrThrow({ where, include: { pushToken: true } })).toMatchObject({
+      revokedReason: "ACCOUNT_DELETION",
+      pushToken: null,
+    });
 
     // Kept: content, votes, the reply under the comment, the post's photo.
     expect(await prisma.postVote.count({ where: { userId: user.id, postId: othersPost.id } })).toBe(1);
@@ -121,7 +157,8 @@ describe("final deletion", () => {
     expect(items.find((c) => c.id === reply.id)).toMatchObject({ body: "A reply" });
     expect(await prisma.media.findUnique({ where: { id: photo.id } })).toMatchObject({ access: "PUBLIC" });
 
-    expect(vi.mocked(sendAccountDeletedEmail)).toHaveBeenCalledWith(before.email);
+    // This account never had a university address, like an invited guest.
+    expect(vi.mocked(sendAccountDeletedEmail)).toHaveBeenCalledWith(before.email, false);
   });
 
   it("removes content like the author deleting it, and keeps the photos as evidence", async () => {
@@ -281,7 +318,7 @@ describe("final deletion and two-factor authentication (#348)", () => {
 });
 
 describe("after the final deletion", () => {
-  it("lets the email sign up again, but never the username, in any case", async () => {
+  it("lets the email of an account without a university address sign up again, but never the username, in any case", async () => {
     const { user } = await richAccount();
     const { username, email } = await prisma.user.findUniqueOrThrow({ where: { id: user.id } });
     await due(user);
@@ -301,6 +338,28 @@ describe("after the final deletion", () => {
     expect(sameEmail.ok).toBe(true);
   });
 
+  it.each([
+    ["the university address", "mem.ber@arel.edu.tr"],
+    ["a personal address", "mem.ber@gmail.com"],
+  ])("keeps a member's university address reserved when their contact address is %s", async (_, contact) => {
+    const university = "mem.ber@arel.edu.tr";
+    const user = await makeUser({ email: contact });
+    await prisma.user.update({ where: { id: user.id }, data: { universityEmail: university, universityEmailVerifiedAt: new Date() } });
+    await due(user);
+    expect(await finalizeAccountDeletion(user.id)).toBe(true);
+    expect(sendAccountDeletedEmail).toHaveBeenCalledWith(contact, true);
+
+    const again = await registerUser(
+      { email: university, username: "back_again", password: STRONG, confirmPassword: STRONG, ...AGREED },
+      ip()
+    );
+    // The page answers as for any other address; only the mailbox hears why.
+    expect(again).toMatchObject({ ok: true, message: "Account created. Check your email to verify it." });
+    expect(sendSignUpAttemptEmail).toHaveBeenCalledWith(university);
+    expect(sendVerificationEmail).not.toHaveBeenCalled();
+    expect(await prisma.user.count({ where: { username: "back_again" } })).toBe(0);
+  });
+
   it("refuses the username at sign-up and when choosing a new one", async () => {
     const { user } = await richAccount();
     const { username } = await prisma.user.findUniqueOrThrow({ where: { id: user.id } });
@@ -317,5 +376,179 @@ describe("after the final deletion", () => {
   it("doesn't hold usernames of other deleted rows, like stale unverified sign-ups", async () => {
     await prisma.deletedAccount.create({ data: { id: crypto.randomUUID(), username: "stale_name" } });
     expect(await checkUsername("stale_name")).toMatchObject({ status: "available" });
+  });
+});
+
+describe("badges and staff titles (#413)", () => {
+  const STAFF_EMAIL = "ada.yilmaz@uni.edu.tr";
+
+  beforeEach(() => {
+    process.env.UNIVERSITY_STAFF_EMAIL_DOMAINS = "uni.edu.tr";
+  });
+  afterEach(() => {
+    delete process.env.UNIVERSITY_STAFF_EMAIL_DOMAINS;
+  });
+
+  const verify = (user: { id: string }, badgeId: string) => requestStaffVerification(user.id, { badgeId, email: STAFF_EMAIL });
+  /** Makes the staff address the account's own, so asking for the title grants it at once. */
+  const ownStaffAddress = (user: { id: string }) =>
+    prisma.user.update({ where: { id: user.id }, data: { email: STAFF_EMAIL } });
+
+  /** A lecturer who verified their own title and also holds a team badge from a moderator. */
+  async function lecturer() {
+    const mod = await makeUser();
+    await makeGlobalModerator(mod);
+    const badge = async (name: string, category: string) =>
+      expectOk(await createBadge(mod.id, { name, description: `${name}.`, icon: "graduation-cap", color: "tint", category })).badgeId;
+    const title = await badge("Lecturer", "UNIVERSITY_STAFF");
+    const team = await badge("Helper", "PLATFORM_TEAM");
+    const user = await makeUser();
+    await ownStaffAddress(user);
+    expect(expectOk(await verify(user, title)).granted).toBe(true);
+    expectOk(await assignBadge(mod.id, { userId: user.id, badgeId: team }));
+    return { mod, user, title, team };
+  }
+
+  it("go with the account, and the staff address can verify someone else", async () => {
+    const { mod, user, title, team } = await lecturer();
+    expectFail(await deleteBadge(mod.id, team), "CONFLICT");
+    await due(user);
+    expect(await finalizeAccountDeletion(user.id)).toBe(true);
+
+    expect(await prisma.userBadge.count()).toBe(0);
+    // No holder is left, so a moderator can delete the badge.
+    expectOk(await deleteBadge(mod.id, team));
+
+    const other = await makeUser();
+    await ownStaffAddress(other);
+    expect(expectOk(await verify(other, title)).granted).toBe(true);
+  });
+
+  it("stay when the deletion is cancelled", async () => {
+    const { user } = await lecturer();
+    const before = await prisma.userBadge.findMany({ where: { userId: user.id }, orderBy: { id: "asc" } });
+    expect(before).toHaveLength(2);
+    await due(user, false, -3);
+    await finalizeDueAccountDeletions();
+    expectOk(await cancelAccountDeletion(user.id));
+    expect(await prisma.userBadge.findMany({ where: { userId: user.id }, orderBy: { id: "asc" } })).toEqual(before);
+  });
+
+  it("a revoked staff address stays blocked after the deletion", async () => {
+    const { mod, user, title } = await lecturer();
+    expectOk(await revokeBadge(mod.id, { userId: user.id, badgeId: title, reason: "Not a lecturer." }));
+    await due(user);
+    expect(await finalizeAccountDeletion(user.id)).toBe(true);
+
+    const other = await makeUser();
+    await ownStaffAddress(other);
+    expectFail(await verify(other, title), "CONFLICT");
+  });
+
+  it("the migration clears accounts that were already deleted, and nobody else", async () => {
+    const { user, mod, team } = await lecturer();
+    const waiting = await makeUser();
+    const active = await makeUser();
+    for (const { id: userId } of [waiting, active]) expectOk(await assignBadge(mod.id, { userId, badgeId: team }));
+    for (const u of [user, waiting, active]) await addPhone(u);
+    await due(waiting, false, -3);
+    // Deleted before the final deletion cleared badges.
+    await prisma.user.update({ where: { id: user.id }, data: { deletedAt: new Date() } });
+
+    const sql = readFileSync(
+      new URL("../../prisma/migrations/20270115090000_deleted_account_badges/migration.sql", import.meta.url),
+      "utf8"
+    );
+    // Twice: a second run finds nothing to do.
+    for (let run = 0; run < 2; run++) await prisma.$executeRawUnsafe(sql);
+
+    const kept = [waiting.id, active.id].sort();
+    expect((await prisma.userBadge.findMany()).map((b) => b.userId).sort()).toEqual(kept);
+    const phones = await prisma.pushToken.findMany({ include: { mobileSession: true } });
+    expect(phones.map((p) => p.mobileSession.userId).sort()).toEqual(kept);
+  });
+});
+
+/**
+ * Every foreign key to "User", and what the final deletion does with it
+ * (#413). `true`: no row may be left. Text: why the rows stay.
+ *
+ * A new one fails the test below until it is added here, so decide: delete it
+ * in account-deletion-final.ts, or say why it is kept. Tables that reach a
+ * user another way (PushToken through its session, ContentOrigin by a plain
+ * id) are not seen by this test.
+ */
+const LINKS_TO_A_USER: Record<string, true | string> = {
+  "Account.userId": true,
+  "CommunityInvite.inviteeId": true,
+  "CommunityInvite.inviterId": true,
+  "CommunityMember.userId": true,
+  "CommunityModerator.userId": true,
+  "DataExport.userId": true,
+  "EventParticipant.userId": true,
+  "Notification.userId": true,
+  "PolicyAcceptance.userId": true,
+  "PreferenceChange.userId": true,
+  "RecoveryCode.userId": true,
+  "SavedComment.userId": true,
+  "SavedPost.userId": true,
+  "Session.userId": true,
+  "TrustedDevice.userId": true,
+  "TwoFactorChallenge.userId": true,
+  "TwoFactorMethod.userId": true,
+  "UserBadge.userId": true,
+  "UserBlock.blockedId": true,
+  "UserBlock.blockerId": true,
+  "UserPreference.userId": true,
+
+  "Comment.userId": "content, shown as [deleted]",
+  "CommentVote.userId": "other people's karma counts it",
+  "Community.deletedById": "who closed the community",
+  "Community.linkedUserId": "a community, not used for accounts yet",
+  "Community.ownerId": "handed over; a closed community keeps its last owner",
+  "CommunityRestriction.moderatorId": "who decided it",
+  "CommunityRestriction.userId": "moderation record",
+  "ConversationParticipant.userId": "the other person keeps the conversation",
+  "Event.creatorId": "the event belongs to its community (#398)",
+  "GlobalModerator.userId": "already gone: the role ends when the deletion is requested",
+  "Media.userId": "photos of kept content; the avatar and banner are deleted",
+  "Message.removedById": "who removed the message",
+  "Message.senderId": "the other person keeps the conversation",
+  "MobileSession.userId": "legal retention period (#266)",
+  "ModLog.moderatorId": "moderation record",
+  "ModLog.targetUserId": "moderation record",
+  "Notification.actorId": "someone else's notification",
+  "Post.userId": "content, shown as [deleted]",
+  "PostVote.userId": "other people's karma counts it",
+  "Report.reportedUserId": "moderation record",
+  "Report.reporterId": "moderation record",
+  "UploadSwitch.updatedById": "who changed the setting",
+  "UserBadge.grantedById": "someone else's badge",
+  "WebSession.userId": "legal retention period (#266)",
+};
+
+describe("every link to a user (#413)", () => {
+  it("has a decision, and the cleared ones are empty after the final deletion", async () => {
+    const links = await prisma.$queryRaw<{ table: string; column: string }[]>`
+      SELECT c.relname::text AS "table", a.attname::text AS "column"
+      FROM pg_constraint k
+      JOIN pg_class c ON c.oid = k.conrelid
+      JOIN pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = ANY (k.conkey)
+      WHERE k.contype = 'f' AND k.confrelid = '"User"'::regclass`;
+    expect(links.map((l) => `${l.table}.${l.column}`).sort()).toEqual(Object.keys(LINKS_TO_A_USER).sort());
+
+    const { user } = await richAccount();
+    await due(user);
+    expect(await finalizeAccountDeletion(user.id)).toBe(true);
+    const left: string[] = [];
+    for (const { table, column } of links) {
+      if (LINKS_TO_A_USER[`${table}.${column}`] !== true) continue;
+      const [{ n }] = await prisma.$queryRawUnsafe<{ n: number }[]>(
+        `SELECT count(*)::int AS n FROM "${table}" WHERE "${column}" = $1::uuid`,
+        user.id
+      );
+      if (n) left.push(`${table}.${column}`);
+    }
+    expect(left).toEqual([]);
   });
 });
