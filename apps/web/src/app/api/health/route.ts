@@ -1,3 +1,4 @@
+import { poolUse } from "@/lib/database-pool";
 import { prisma } from "@/lib/prisma";
 import { withMediaQueue } from "@/lib/media/queue";
 import { buildInfo } from "@/lib/build-info";
@@ -21,7 +22,9 @@ async function check(work: () => Promise<unknown>): Promise<boolean> {
 /**
  * Liveness for deploys and uptime monitors (#249): 200 when the database and
  * Redis answer, 503 otherwise. Public, and says nothing more than which
- * build is running (the repository is public anyway).
+ * build is running (the repository is public anyway). It uses the same
+ * connections as every request, so a full pool counts as unhealthy; the log
+ * tells that apart from a database that is down (#388).
  */
 export async function GET() {
   const [database, redis] = await Promise.all([
@@ -29,6 +32,8 @@ export async function GET() {
     // Any queue read is a round trip to Redis.
     check(() => withMediaQueue((queue) => queue.getJobCounts("waiting"))),
   ]);
+  const pool = poolUse();
+  if (!database || pool.waiting > 0) console.warn("[health] database connections:", pool);
   const healthy = database && redis;
   return Response.json(
     { healthy, checks: { database, redis }, ...buildInfo() },

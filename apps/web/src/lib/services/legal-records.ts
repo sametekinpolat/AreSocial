@@ -344,6 +344,8 @@ function csvHeader(lookup: Lookup, accounts: Account[], records: number, session
   ].map((line) => `# ${line.replace(/[\r\n]+/g, " ")}`);
 }
 
+const SHORTER_PERIOD = "If this happens again, choose a shorter period.";
+
 /**
  * Every matching record as a CSV file, e.g. to hand to the authorities.
  * Never cut off (#414): above the limit it is refused. Logged as an export,
@@ -359,7 +361,7 @@ export async function exportActivityRecords(
   if (!opened.ok) return opened;
   const { target, where, bounds, q, reason, from, to } = opened.data;
 
-  return guard("exportActivityRecords", "The records could not be exported. If this happens again, choose a shorter period.", () =>
+  const result = await guard("exportActivityRecords", `The records could not be exported. ${SHORTER_PERIOD}`, () =>
     snapshot(async (tx) => {
       const total = await tx.contentOrigin.count({ where });
       if (total > limit) {
@@ -410,6 +412,8 @@ export async function exportActivityRecords(
       );
     })
   );
+  // Out of time looks the same as a busy database (#388): give the advice either way.
+  return !result.ok && result.code === "UNAVAILABLE" ? fail("UNAVAILABLE", `${result.error} ${SHORTER_PERIOD}`) : result;
 }
 
 /* ── Legal hold ──────────────────────────────────────────────────────────── */
