@@ -92,7 +92,7 @@ The live streams (`/api/v1/stream`, and `/api/stream` on the web) stay open afte
 
 - **No timing leak:** bcrypt runs on every attempt, against a throwaway hash when no account matches, so "no such account" takes as long as "wrong password".
 - **Per-account limit:** 10 failures per hour per account (`loginAccountRateLimit`), counted by account id, or by the identifier when no account matches, so made-up accounts behave exactly like real ones. A successful sign-in or a password reset clears it.
-- **Limits per network (#406):** 120 attempts per minute (`loginRateLimit`, two-factor codes included) and 50 wrong passwords per 10 minutes for any account (`loginFailureRateLimit`). They are checked here, so no way of logging in misses them. A successful sign-in clears neither. Guesses sent at the same moment can't get more than 50 answers: past the limit, right and wrong passwords get the same refusal.
+- **Limits per network (#406):** 120 attempts per minute (`loginRateLimit`) and 50 wrong passwords per 10 minutes for any account (`loginFailureRateLimit`). They are checked here, so no way of logging in misses them. A successful sign-in clears neither. The two-factor step has its own 120 a minute (`loginCodeRateLimit`). Guesses sent at the same moment can't get more than 50 answers: past the limit, right and wrong passwords get the same refusal.
 - **Successful sign-ins:** 20 per 10 minutes per account (`loginSuccessRateLimit`), because each one sends an alert email.
 - Email verification is checked only after the password is right, so it reveals nothing to someone guessing.
 

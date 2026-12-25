@@ -98,7 +98,7 @@ Lists come in batches:
 - **General:** 300 requests a minute per signed-in user, or 1,500 a minute per network for guests. Normal scrolling stays far below it.
 - **Per action:** some actions have their own, stricter limits on top. The ones for signed-out people are next.
 - **Signed out (#406):** many people can share one network, such as a campus, so these limits are sized for a crowd, and what must stay tight has a limit of its own. The website and the app share them. An IPv6 `/64` block counts as one network. Defined in `lib/rate-limit.ts`.
-  - Login, per network: 120 attempts a minute, two-factor codes included, and 50 wrong passwords per 10 minutes for any account. A successful login clears neither.
+  - Login, per network: 120 attempts a minute, another 120 two-factor codes, and 50 wrong passwords per 10 minutes for any account. A successful login clears none of them.
   - Login, per account: 10 wrong passwords an hour, and 20 successful logins per 10 minutes, because each one sends an email.
   - Registration, per network: 100 attempts per 10 minutes and 1,000 a day.
   - Verification emails, per address: one resend a minute, and 5 emails an hour for sign-ups and resends together (`AUTH_LIMITS`). Per network: 60 resends per 10 minutes.

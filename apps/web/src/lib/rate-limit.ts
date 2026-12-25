@@ -157,10 +157,19 @@ export async function __resetLimitForTests(limiter: RateLimiterRedis) {
 // tight (wrong passwords, emails to one address) has a limit of its own. Use
 // them through `checkNetworkRateLimit`.
 
-// Login attempts of any kind, two-factor codes included. Checking a password
-// is slow on purpose, so this also bounds the work one network can cause.
+// Login attempts, right or wrong. Checking a password is slow on purpose, so
+// this also bounds the work one network can cause.
 export const loginRateLimit = makeLimiter({
   keyPrefix: 'login',
+  points: 120,
+  duration: 60,
+  inMemoryBlockOnConsumed: 121,
+});
+
+// The code step that follows, counted apart so a crowd with two-factor
+// authentication fits too. Wrong codes have strict limits per account.
+export const loginCodeRateLimit = makeLimiter({
+  keyPrefix: 'login-code',
   points: 120,
   duration: 60,
   inMemoryBlockOnConsumed: 121,

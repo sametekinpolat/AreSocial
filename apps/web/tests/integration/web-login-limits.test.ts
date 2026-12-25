@@ -3,7 +3,7 @@ import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { loginAction, loginTwoFactorAction } from "@/actions/auth";
 import { handlers } from "@/auth";
-import { loginFailureRateLimit, loginRateLimit } from "@/lib/rate-limit";
+import { loginCodeRateLimit, loginFailureRateLimit } from "@/lib/rate-limit";
 import { LOGIN_LIMITED } from "@/lib/services/login";
 import { limitTestIp, redisAvailable } from "./api-helpers";
 import { makeUser } from "./factories";
@@ -80,12 +80,15 @@ describe.skipIf(!hasRedis)("web login limits per network (Redis)", () => {
     expect(await postDirectly("credentials", { identifier: three.email!, password: PASSWORD })).toBeNull();
   });
 
-  it("counts the two-factor step towards all attempts, also when sent directly", async () => {
-    await loginRateLimit.penalty(client.ip, 119);
+  it("allows 120 two-factor codes a minute, from the form and from direct requests together", async () => {
+    await loginCodeRateLimit.penalty(client.ip, 119);
     const step = { challenge: "x".repeat(40), code: "123456" };
     expect(await postDirectly("two-factor", step)).toBe("two_factor_expired");
     expect(await postDirectly("two-factor", step)).toBe("two_factor_failed");
     expect(await loginTwoFactorAction(form(step))).toEqual({ error: LOGIN_LIMITED.NETWORK_BUSY, expired: false });
+    // Codes and passwords are counted apart, so 100 people with two-factor authentication fit in a minute.
+    const user = await makeMember();
+    expect(await loginAction(form({ identifier: user.email!, password: PASSWORD }))).toEqual({ success: true });
   });
 
   it("lets a web login through below the limits", async () => {

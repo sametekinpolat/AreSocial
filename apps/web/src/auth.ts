@@ -6,7 +6,7 @@ import { PrismaAdapter } from "@auth/prisma-adapter";
 import { prisma } from "@/lib/prisma";
 import { authConfig } from "@/auth.config";
 import { checkBrowserSession, checkSessionToken, type BrowserSession } from "@/lib/services/session-version";
-import { checkNetworkRateLimit, loginRateLimit } from "@/lib/rate-limit";
+import { checkNetworkRateLimit, loginCodeRateLimit } from "@/lib/rate-limit";
 import { LOGIN_LIMITED, verifyPasswordLogin, type LoginLimit } from "@/lib/services/login";
 import { LoginSchema } from "@aresocial/shared/validations/auth";
 import { mayConnect, onProviderLinked, providerSignInError, SESSION_ENDED } from "@/lib/services/sign-in-methods";
@@ -259,7 +259,7 @@ const nextAuth = NextAuth({
       credentials: { challenge: {}, code: {}, rememberDevice: {}, trustedDeviceToken: {} },
       async authorize(credentials) {
         const client = await requestClient();
-        const { success: allowed } = await checkNetworkRateLimit(loginRateLimit, client.ip ?? UNKNOWN_IP);
+        const { success: allowed } = await checkNetworkRateLimit(loginCodeRateLimit, client.ip ?? UNKNOWN_IP);
         if (!allowed) throw new TwoFactorFailed("RATE_LIMITED", LOGIN_LIMITED.NETWORK_BUSY);
         const token = typeof credentials?.trustedDeviceToken === "string" ? credentials.trustedDeviceToken : undefined;
         const result = await completeSecondStep(

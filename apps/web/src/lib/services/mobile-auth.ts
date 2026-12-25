@@ -19,7 +19,7 @@ import {
   verifyAccessToken,
 } from "@/lib/mobile-auth/tokens";
 import { prisma } from "@/lib/prisma";
-import { checkNetworkRateLimit, loginRateLimit } from "@/lib/rate-limit";
+import { checkNetworkRateLimit, loginCodeRateLimit } from "@/lib/rate-limit";
 import { LOGIN_LIMITED, verifyPasswordLogin, type LoginAccount } from "@/lib/services/login";
 import { RAISE_SESSION_VERSION } from "@/lib/services/session-version";
 import { endSessionsArgs, locationColumns, signedOutReason } from "@/lib/services/sessions";
@@ -122,7 +122,7 @@ export async function mobileLogin(input: unknown, ip: string): Promise<ApiResult
  */
 export async function mobileLoginTwoFactor(input: unknown, ip: string): Promise<ApiResult<MobileSignedIn>> {
   return guardConfig(async () => {
-    const { success: allowed } = await checkNetworkRateLimit(loginRateLimit, ip);
+    const { success: allowed } = await checkNetworkRateLimit(loginCodeRateLimit, ip);
     if (!allowed) return apiFail("RATE_LIMITED", LOGIN_LIMITED.NETWORK_BUSY);
 
     // The device comes from the challenge; this placeholder only says "an app".
