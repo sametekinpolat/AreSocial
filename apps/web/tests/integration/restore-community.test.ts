@@ -7,7 +7,7 @@ import { deleteCommunity, getModeratedCommunity, restrictUser, setCommunityOpen 
 import { countUnreadNotifications, listNotifications } from "@/lib/services/notifications";
 import { getPost } from "@/lib/services/posts";
 import { getPlatformReports, reportPost } from "@/lib/services/reports";
-import { sendPendingPushes, type ExpoMessage, type ExpoTicket } from "@/lib/services/push";
+import type { ExpoMessage, ExpoTicket } from "@/lib/services/push";
 import { POST as registerRoute } from "@/app/api/v1/me/push-token/route";
 import { ctx, json, makeAppUser, postJson, signInAs } from "./api-helpers";
 import {
@@ -21,6 +21,7 @@ import {
   makeModerator,
   makePost,
 } from "./factories";
+import { pushRun } from "./push-helpers";
 
 /** After a community was deleted (#399): telling its moderators, restoring it, and its photos. */
 
@@ -66,7 +67,7 @@ describe("telling the moderators", () => {
     expect([await listNotifications(w.owner.id), await listNotifications(w.member.id)]).toEqual([[], []]);
 
     const sent: ExpoMessage[] = [];
-    await sendPendingPushes(new Date(), async (messages): Promise<ExpoTicket[]> => {
+    await pushRun(async (messages): Promise<ExpoTicket[]> => {
       sent.push(...messages);
       return messages.map(() => ({ status: "ok", id: "t" }));
     });

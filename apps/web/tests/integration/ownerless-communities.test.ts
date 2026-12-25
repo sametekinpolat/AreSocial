@@ -5,13 +5,14 @@ import { finalizeAccountDeletion } from "@/lib/services/account-deletion-final";
 import { createCommunity } from "@/lib/services/communities";
 import { restoreCommunity } from "@/lib/services/deleted-communities";
 import { assignModerator, deleteCommunity, restrictUser, setCommunityOpen, transferOwnership } from "@/lib/services/moderation";
-import { sendPendingPushes, type ExpoMessage } from "@/lib/services/push";
+import type { ExpoMessage } from "@/lib/services/push";
 import { POST as addModRoute } from "@/app/api/v1/communities/[name]/moderators/route";
 import { PUT as statusRoute } from "@/app/api/v1/communities/[name]/status/route";
 import { POST as transferRoute } from "@/app/api/v1/communities/[name]/transfer/route";
 import { POST as registerRoute } from "@/app/api/v1/me/push-token/route";
 import { PASSWORD, ctx, errorCode, json, makeAppUser, postJson, putJson, signInAs, tokenFor } from "./api-helpers";
 import { ALL_PERMISSIONS, expectFail, expectOk, join, makeCommunity, makeGlobalModerator, makeModerator } from "./factories";
+import { pushRun } from "./push-helpers";
 
 /** An active community always has an owner who can act (#409). */
 
@@ -111,7 +112,7 @@ describe("final deletion of someone who still owns a community", () => {
     ]);
 
     const pushed: ExpoMessage[] = [];
-    await sendPendingPushes(new Date(), async (messages) => {
+    await pushRun(async (messages) => {
       pushed.push(...messages);
       return messages.map((_, i) => ({ status: "ok" as const, id: `ticket-${i}` }));
     });

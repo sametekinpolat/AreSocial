@@ -11,12 +11,16 @@ import { withTimeout } from "@/lib/with-timeout";
 export const MEDIA_QUEUE = "media";
 /** "Download your data" on its own, so a long export never holds up the rest (#390). */
 export const EXPORT_QUEUE = "exports";
-type QueueName = typeof MEDIA_QUEUE | typeof EXPORT_QUEUE;
+/** Push notifications on their own: one run at a time, and no slot taken from the rest (#391). */
+export const PUSH_QUEUE = "pushes";
+type QueueName = typeof MEDIA_QUEUE | typeof EXPORT_QUEUE | typeof PUSH_QUEUE;
 
 export type ProcessMediaJob = { mediaId: string };
 export type LinkPreviewJob = { previewId: string };
 export type DataExportJob = { exportId: string };
 export type EventNotifyJob = { eventId: string };
+/** `sent` pairs Expo's ticket id with our PushToken id; `sentAt` is when the tokens were read (ISO). */
+export type PushReceiptsJob = { sentAt: string; sent: [ticketId: string, pushTokenId: string][] };
 export type MediaJobName =
   | "process"
   | "link-preview"
@@ -27,8 +31,7 @@ export type MediaJobName =
   | "reconcile"
   | "data-export"
   | "data-export-expire"
-  | "event-notify"
-  | "push-send";
+  | "event-notify";
 
 /** The worker's connection: waits for Redis as long as it takes. */
 export function redisConnection(): ConnectionOptions {
@@ -42,8 +45,10 @@ export function redisConnection(): ConnectionOptions {
 const globalForQueue = globalThis as unknown as {
   mediaQueue?: Queue;
   exportQueue?: Queue;
+  pushQueue?: Queue;
   webMediaQueue?: Queue;
   webExportQueue?: Queue;
+  webPushQueue?: Queue;
 };
 
 function createQueue(name: QueueName, connection: ConnectionOptions): Queue {
@@ -72,11 +77,22 @@ export function exportQueue(): Queue {
   return (globalForQueue.exportQueue ??= createQueue(EXPORT_QUEUE, redisConnection()));
 }
 
+/** The same for pushes. */
+export function pushQueue(): Queue {
+  return (globalForQueue.pushQueue ??= createQueue(PUSH_QUEUE, redisConnection()));
+}
+
 /** How long a request waits for the queue's connection to Redis. */
 const QUEUE_CONNECT_MS = 2_000;
 
+const WEB_SLOTS = {
+  [MEDIA_QUEUE]: "webMediaQueue",
+  [EXPORT_QUEUE]: "webExportQueue",
+  [PUSH_QUEUE]: "webPushQueue",
+} as const;
+
 function webQueue(name: QueueName): Queue {
-  const slot = name === EXPORT_QUEUE ? "webExportQueue" : "webMediaQueue";
+  const slot = WEB_SLOTS[name];
   const open = globalForQueue[slot];
   if (open) return open;
   const queue = createQueue(name, { ...redisConnection(), ...FAIL_FAST_REDIS });
@@ -108,6 +124,11 @@ export function withMediaQueue<T>(work: (queue: Queue) => Promise<T>): Promise<T
 /** The same for exports. */
 export function withExportQueue<T>(work: (queue: Queue) => Promise<T>): Promise<T> {
   return withQueue(EXPORT_QUEUE, work);
+}
+
+/** The same for pushes. */
+export function withPushQueue<T>(work: (queue: Queue) => Promise<T>): Promise<T> {
+  return withQueue(PUSH_QUEUE, work);
 }
 
 async function withQueue<T>(name: QueueName, work: (queue: Queue) => Promise<T>): Promise<T> {
@@ -189,4 +210,35 @@ export async function isDataExportQueued(exportId: string): Promise<boolean> {
  */
 export async function enqueueEventNotifications(eventId: string) {
   await enqueue("event-notify", { eventId } satisfies EventNotifyJob, { jobId: `event-notify-${eventId}` });
+}
+
+const PUSH_EVERY_MS = 10_000;
+/** Expo suggests asking for receipts after 15 minutes; it keeps them for a day. */
+const PUSH_RECEIPTS_AFTER_MS = 15 * 60_000;
+
+/**
+ * Starts or stops the "push-send" schedule (#391). For the worker, before it
+ * takes jobs. Only one run is active at a time, however many workers there
+ * are. Until 0.3.5 the schedule was on the media queue, and a rollback puts
+ * it back there: it is removed here, or both would send every push.
+ */
+export async function schedulePushes(on: boolean): Promise<void> {
+  await removeOldPushSchedule();
+  await pushQueue().setGlobalConcurrency(1);
+  if (on) {
+    await pushQueue().upsertJobScheduler("push-send", { every: PUSH_EVERY_MS }, { name: "push-send", opts: { attempts: 1 } });
+  } else {
+    await pushQueue().removeJobScheduler("push-send");
+  }
+}
+
+export async function removeOldPushSchedule(): Promise<void> {
+  await mediaQueue().removeJobScheduler("push-send");
+}
+
+/** Asks for these pushes' receipts later (#391). */
+export async function enqueuePushReceipts(data: PushReceiptsJob): Promise<void> {
+  await withPushQueue((queue) =>
+    queue.add("push-receipts", data, { delay: PUSH_RECEIPTS_AFTER_MS, backoff: { type: "exponential", delay: 60_000 } })
+  );
 }

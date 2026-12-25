@@ -3,7 +3,7 @@ import { postPath } from "@/lib/utils";
 import { displayName } from "@/lib/format";
 import { previewTextOf } from "@/lib/preview-text";
 import { DELETED_AUTHOR, authorState, authorStateSelect } from "@/lib/queries/account-visibility";
-import { NotificationType, type Prisma } from "@/generated/prisma/client";
+import { NotificationType, Prisma } from "@/generated/prisma/client";
 import { noBlockWith } from "@/lib/services/blocks";
 import { waitingReportCounts } from "@/lib/services/report-alerts";
 import { NOTIFICATION_TEXT } from "@/lib/services/notification-text";
@@ -101,6 +101,28 @@ export function visibleNotificationWhere(userId: string) {
     ],
   } satisfies Prisma.NotificationWhereInput;
 }
+
+/** SQL: no block between the notification's owner and this user. */
+const noBlockSql = (user: Prisma.Sql) => Prisma.sql`NOT EXISTS (
+  SELECT 1 FROM "UserBlock" b
+  WHERE (b."blockerId" = n."userId" AND b."blockedId" = ${user}) OR (b."blockerId" = ${user} AND b."blockedId" = n."userId")
+)`;
+
+/**
+ * `visibleNotificationWhere` for a raw query over "Notification" n, for many
+ * users at once (#391). Change both together; a test compares them.
+ */
+export const visibleNotificationSql = Prisma.sql`(
+  (n."actorId" IS NULL OR ${noBlockSql(Prisma.sql`n."actorId"`)})
+  AND (n."postId" IS NULL OR EXISTS (
+    SELECT 1 FROM "Post" np JOIN "Community" nc ON nc.id = np."communityId"
+    WHERE np.id = n."postId" AND nc."deletedAt" IS NULL AND ${noBlockSql(Prisma.sql`np."userId"`)}))
+  AND (n."communityId" IS NULL OR n.type = 'COMMUNITY_DELETED' OR EXISTS (
+    SELECT 1 FROM "Community" nc WHERE nc.id = n."communityId" AND nc."deletedAt" IS NULL))
+  AND (n."inviteId" IS NULL OR EXISTS (
+    SELECT 1 FROM "CommunityInvite" ni JOIN "Community" nc ON nc.id = ni."communityId"
+    WHERE ni.id = n."inviteId" AND nc."deletedAt" IS NULL))
+)`;
 
 /** The user's latest notifications, newest first, with a link for each. */
 export async function listNotifications(userId: string): Promise<SerializedNotification[]> {

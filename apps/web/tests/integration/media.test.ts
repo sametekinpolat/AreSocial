@@ -105,6 +105,7 @@ const fakeQueue = vi.hoisted(() => ({
   waiting: [] as { timestamp: number }[],
   failed: 0,
   exports: { workers: [{}] as unknown[], waiting: 0, failed: 0 },
+  pushes: { workers: [{}] as unknown[], waiting: [] as { timestamp: number; opts: { delay?: number } }[], failed: 0 },
 }));
 vi.mock("@/lib/media/queue", () => ({
   enqueueProcessMedia: enqueue,
@@ -117,6 +118,11 @@ vi.mock("@/lib/media/queue", () => ({
   withExportQueue: async (work: (queue: unknown) => unknown) => work({
     getJobCounts: async () => ({ waiting: fakeQueue.exports.waiting, active: 0, failed: fakeQueue.exports.failed }),
     getWorkers: async () => fakeQueue.exports.workers,
+  }),
+  withPushQueue: async (work: (queue: unknown) => unknown) => work({
+    getJobCounts: async () => ({ waiting: fakeQueue.pushes.waiting.length, active: 0, failed: fakeQueue.pushes.failed }),
+    getWorkers: async () => fakeQueue.pushes.workers,
+    getWaiting: async () => fakeQueue.pushes.waiting.slice(0, 1),
   }),
 }));
 
@@ -901,7 +907,7 @@ describe("blocked files (#102)", () => {
 });
 
 describe("getMediaHealth (#102)", () => {
-  beforeEach(() => Object.assign(fakeQueue, { workers: [{}], waiting: [], failed: 0, exports: { workers: [{}], waiting: 0, failed: 0 } }));
+  beforeEach(() => Object.assign(fakeQueue, { workers: [{}], waiting: [], failed: 0, exports: { workers: [{}], waiting: 0, failed: 0 }, pushes: { workers: [{}], waiting: [], failed: 0 } }));
 
   it("is healthy when workers keep up", async () => {
     await makeImageUpload(await makeUser());
@@ -919,6 +925,17 @@ describe("getMediaHealth (#102)", () => {
     Object.assign(fakeQueue, { failed: 30 });
     fakeQueue.exports.failed = 21;
     expect((await getMediaHealth()).problems).toEqual(["51 jobs failed recently."]);
+  });
+
+  it("reports a missing push worker and a push run that waits too long, but not failed runs (#391)", async () => {
+    const now = new Date();
+    const minutesAgo = (n: number) => now.getTime() - n * 60 * 1000;
+    fakeQueue.pushes.failed = 500;
+    // Receipts wait 15 minutes on purpose.
+    fakeQueue.pushes.waiting = [{ timestamp: minutesAgo(16), opts: { delay: 15 * 60 * 1000 } }];
+    expect(await getMediaHealth(now)).toMatchObject({ healthy: true, pushes: { workers: 1, waiting: 1, failed: 500, oldestWaitingMs: 60_000 } });
+    fakeQueue.pushes = { workers: [], waiting: [{ timestamp: minutesAgo(6), opts: {} }], failed: 0 };
+    expect((await getMediaHealth(now)).problems).toEqual(["No push worker is connected.", "A push run has waited 6 minutes."]);
   });
 
   it("reports storage that doesn't answer (#450)", async () => {
@@ -975,7 +992,7 @@ async function fakeClamd(reply: string): Promise<{ port: number; close: () => Pr
 
 describe("antivirus (#102)", () => {
   let clamd: Awaited<ReturnType<typeof fakeClamd>> | null = null;
-  beforeEach(() => Object.assign(fakeQueue, { workers: [{}], waiting: [], failed: 0, exports: { workers: [{}], waiting: 0, failed: 0 } }));
+  beforeEach(() => Object.assign(fakeQueue, { workers: [{}], waiting: [], failed: 0, exports: { workers: [{}], waiting: 0, failed: 0 }, pushes: { workers: [{}], waiting: [], failed: 0 } }));
   afterEach(async () => {
     delete process.env.CLAMAV_HOST;
     delete process.env.CLAMAV_PORT;
