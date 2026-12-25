@@ -266,9 +266,10 @@ async function raiseNotification(
   tx: Prisma.TransactionClient,
   recipientId: string,
   senderId: string,
-  conversationId: string,
-  now: Date
+  conversationId: string
 ) {
+  // Its own time, not the message's: pushes only look a few seconds back (PUSH_SETTLE_MS, #391).
+  const createdAt = new Date();
   const latest = await tx.notification.findFirst({
     where: { userId: recipientId, type: NotificationType.DIRECT_MESSAGE, conversationId },
     orderBy: { createdAt: "desc" },
@@ -276,10 +277,10 @@ async function raiseNotification(
   });
   if (!latest) {
     await tx.notification.create({
-      data: { userId: recipientId, actorId: senderId, type: NotificationType.DIRECT_MESSAGE, conversationId, createdAt: now },
+      data: { userId: recipientId, actorId: senderId, type: NotificationType.DIRECT_MESSAGE, conversationId, createdAt },
     });
   } else if (latest.isRead) {
-    await tx.notification.update({ where: { id: latest.id }, data: { isRead: false, actorId: senderId, createdAt: now } });
+    await tx.notification.update({ where: { id: latest.id }, data: { isRead: false, actorId: senderId, createdAt } });
   }
 }
 
@@ -309,7 +310,7 @@ export async function sendMessage(
         });
         await tx.conversation.update({ where: { id: conversationId }, data: { lastMessageAt: now } });
         await recordOrigin(tx, "MESSAGE_SEND", message.id, senderId);
-        await raiseNotification(tx, recipientId, senderId, conversationId, now);
+        await raiseNotification(tx, recipientId, senderId, conversationId);
         return message;
       });
     let row: MessageRow;
