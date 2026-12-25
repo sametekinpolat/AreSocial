@@ -97,9 +97,9 @@ someone was using. Images are tagged with the full commit SHA and with
    The deploy is part of the CI run on purpose: the repository's default
    branch is `development`, and a workflow triggered *after* another one
    (`workflow_run`) would count as running on `development`, which the
-   `staging` environment refuses.
+   `deploy` environment refuses.
 3. **build**: both images are built and pushed, tagged with the commit SHA.
-4. **deploy** (GitHub Environment `staging`): copies `deploy/` to the server
+4. **deploy** (GitHub Environment `deploy`): copies `deploy/` to the server
    and runs `deploy.sh <sha>`, which
    - pulls the new images;
    - starts Postgres, Redis and SeaweedFS if they aren't running or their
@@ -260,7 +260,7 @@ SQL
 | Where | What |
 | --- | --- |
 | `/opt/aresocial/.env` on the server (`chmod 600`) | Every app secret: database password, `AUTH_SECRET`, SMTP, S3 keys, tunnel token… Template: `deploy/.env.staging.example` |
-| GitHub → Settings → Environments → `staging` → secrets | `STAGING_SSH_HOST`, `STAGING_SSH_PORT` (optional), `STAGING_SSH_USER`, `STAGING_SSH_KEY`, `STAGING_SSH_KNOWN_HOSTS` |
+| GitHub → Settings → Environments → `deploy` → secrets | `STAGING_SSH_HOST`, `STAGING_SSH_PORT` (optional), `STAGING_SSH_USER`, `STAGING_SSH_KEY`, `STAGING_SSH_KNOWN_HOSTS` |
 | GitHub → Settings → Secrets and variables → Actions → **Variables** | `STAGING_APP_URL`, `STAGING_MEDIA_BASE_URL`, `STAGING_S3_PUBLIC_ENDPOINT` (public; built into the web image) |
 
 The repository is public, and so are its Actions logs: hosts, users and keys
@@ -502,7 +502,7 @@ and `chmod 600 .env`.
 
 ### 6. GitHub
 
-- Environment `staging` with the five `STAGING_SSH_*` secrets, limited to
+- Environment `deploy` with the five `STAGING_SSH_*` secrets, limited to
   the `main` branch (Deployment branches).
 - The three `STAGING_*` variables as **repository** variables (the image
   build doesn't run in the environment, so environment variables don't
