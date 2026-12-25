@@ -8,7 +8,7 @@ import {
   sanitizeRichText,
   type RichTextDoc,
 } from "../src/rich-text/schema";
-import { fromPlainText, toPlainText } from "../src/rich-text/plain-text";
+import { fromPlainText, toPlainText, toPreviewText } from "../src/rich-text/plain-text";
 import { autolinkDoc } from "../src/rich-text/autolink";
 
 const text = (t: string, marks?: unknown[]) => ({ type: "text", text: t, ...(marks ? { marks } : {}) });
@@ -177,6 +177,57 @@ describe("toPlainText", () => {
 
   it("is empty for no document", () => {
     expect(toPlainText(null)).toBe("");
+  });
+});
+
+describe("toPreviewText (#418)", () => {
+  const hidden = (t: string, ...marks: unknown[]) => text(t, [...marks, { type: "spoiler" }]);
+  const li = (...content: unknown[]) => ({ type: "listItem", content });
+  const preview = (...content: unknown[]) => toPreviewText(sanitizeRichText(doc(...content)));
+
+  it("is null when nothing is hidden", () => {
+    expect(toPreviewText(null)).toBeNull();
+    expect(preview(para(text("plain "), text("bold", [{ type: "bold" }])))).toBeNull();
+  });
+
+  it("replaces only the hidden words", () => {
+    expect(preview(para(text("Great film. "), hidden("The captain dies"), text(".")))).toBe("Great film. [spoiler].");
+    expect(preview(para(hidden("everything")))).toBe("[spoiler]");
+  });
+
+  it("makes one marker of neighbouring pieces, line breaks and links included", () => {
+    const link = { type: "link", attrs: { href: "https://example.com" } };
+    expect(
+      preview(para(text("a "), hidden("b", { type: "bold" }), hidden(" c "), hidden("d", link), { type: "hardBreak" }, hidden("e"), text(" f")))
+    ).toBe("a [spoiler] f");
+    expect(preview(para(hidden("a"), text(" and "), hidden("b")))).toBe("[spoiler] and [spoiler]");
+  });
+
+  it("gives the same text before and after web addresses become links", () => {
+    const d = sanitizeRichText(doc(para(hidden("see https://example.com/x now"))))!;
+    expect(toPreviewText(autolinkDoc(d))).toBe("[spoiler]");
+  });
+
+  it("keeps spaces at the edges, so words don't run together", () => {
+    expect(preview(para(text("the"), hidden(" end "), text("is near")))).toBe("the [spoiler] is near");
+  });
+
+  it("covers headings, lists, quotes and tables", () => {
+    const cell = (type: string, ...content: unknown[]) => ({ type, content: [para(...content)] });
+    expect(
+      preview(
+        { type: "heading", attrs: { level: 2 }, content: [hidden("one")] },
+        { type: "bulletList", content: [li(para(text("a "), hidden("two"))), li(para(text("b")))] },
+        { type: "blockquote", content: [para(hidden("three"))] },
+        {
+          type: "table",
+          content: [
+            { type: "tableRow", content: [cell("tableHeader", text("H")), cell("tableHeader", hidden("four"))] },
+            { type: "tableRow", content: [cell("tableCell", hidden("five")), cell("tableCell", text("x"))] },
+          ],
+        }
+      )
+    ).toBe("[spoiler]\n\n- a [spoiler]\n- b\n\n[spoiler]\n\nH\t[spoiler]\n[spoiler]\tx");
   });
 });
 

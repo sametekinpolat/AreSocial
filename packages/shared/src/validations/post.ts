@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { RichTextError, countNodes, sanitizeRichText, type RichTextDoc } from "../rich-text/schema";
 import { autolinkDoc } from "../rich-text/autolink";
-import { fromPlainText, toPlainText } from "../rich-text/plain-text";
+import { fromPlainText, toPlainText, toPreviewText } from "../rich-text/plain-text";
 import { markdownToDoc } from "../rich-text/markdown";
 import { toCommentDoc } from "../rich-text/comment";
 import { PostMediaInputSchema, type PostMediaInput } from "./media";
@@ -59,7 +59,8 @@ const TitleSchema = z
 /**
  * Post body. `content` is the editor's JSON document; `body` is accepted as
  * plain text from clients without the editor. Either way the result is a
- * sanitized document plus the plain text derived from it on the server.
+ * sanitized document plus the plain text derived from it on the server, and
+ * `previewText` when it has spoilers (#418).
  */
 const BodyFields = {
   content: z.unknown().optional(),
@@ -71,7 +72,7 @@ const BodyFields = {
 function toBody(
   input: { content?: unknown; body?: unknown; bodyLength?: number },
   ctx: z.RefinementCtx
-): { content: RichTextDoc | null; body: string } {
+): { content: RichTextDoc | null; body: string; previewText: string | null } {
   let content: RichTextDoc | null = null;
   const rawContent = parseJsonField(input.content, ctx, "Post content");
   if (rawContent !== null && rawContent !== undefined) {
@@ -83,7 +84,7 @@ function toBody(
         path: ["content"],
         message: error instanceof RichTextError ? error.message : "Post content is not valid.",
       });
-      return { content: null, body: "" };
+      return { content: null, body: "", previewText: null };
     }
   } else if (typeof input.body === "string") {
     content = fromPlainText(input.body.trim());
@@ -102,7 +103,7 @@ function toBody(
   if ((input.bodyLength ?? 0) > 0 && body.length === 0) {
     ctx.addIssue({ code: "custom", path: ["content"], message: BODY_LOST_MESSAGE });
   }
-  return { content, body };
+  return { content, body, previewText: toPreviewText(content) };
 }
 
 export const CreatePostSchema = z
@@ -116,10 +117,9 @@ export const CreatePostSchema = z
     flairId: PostFlairFieldSchema,
   })
   .transform((input, ctx) => {
-    const { content, body } = toBody(input, ctx);
-
+    const text = toBody(input, ctx);
     const media = parseMedia(input.media, ctx) ?? null;
-    return { title: input.title, content, body, media, communityId: input.communityId, flairId: input.flairId ?? null };
+    return { title: input.title, ...text, media, communityId: input.communityId, flairId: input.flairId ?? null };
   });
 
 /** `undefined` when no media was sent, `null` for none, else the parsed media. */
@@ -151,11 +151,12 @@ export const UpdatePostSchema = z
  * A comment (#156). `content` is the comment editor's document; `body` is
  * Markdown from clients without the editor (older app builds), converted to a
  * document. Either way it is reduced to the comment subset, and `body`
- * becomes the plain text derived from it, which search and notifications read.
+ * becomes the plain text derived from it, which search reads,
+ * with `previewText` for previews when it has spoilers (#418).
  */
 export const CommentBodySchema = z
   .object({ content: z.unknown().optional(), body: z.unknown().optional() })
-  .transform((input, ctx): { content: RichTextDoc; body: string } => {
+  .transform((input, ctx): { content: RichTextDoc; body: string; previewText: string | null } => {
     const rawContent = parseJsonField(input.content, ctx, "Comment");
     let content: RichTextDoc | null = null;
     try {
@@ -180,5 +181,5 @@ export const CommentBodySchema = z
       ctx.addIssue({ code: "custom", path: [field], message: tooMuchFormatting("comment") });
       return z.NEVER;
     }
-    return { content: autolinkDoc(content), body };
+    return { content: autolinkDoc(content), body, previewText: toPreviewText(content) };
   });

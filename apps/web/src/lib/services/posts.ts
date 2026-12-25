@@ -233,7 +233,7 @@ export async function createPost(
 ): Promise<ServiceResult<{ postId: string }>> {
   const validated = CreatePostSchema.safeParse(input);
   if (!validated.success) return invalid(validated.error, "Post could not be created.");
-  const { title, content, body, media, communityId, flairId } = validated.data;
+  const { title, content, body, previewText, media, communityId, flairId } = validated.data;
 
   // Video processing is a follow-up of #31.
   if (media?.kind === "video") return fail("INVALID", "Video posts are coming soon.");
@@ -267,6 +267,7 @@ export async function createPost(
         const created = await insertPost(tx, userId, {
           title,
           body: body || null,
+          previewText,
           content: jsonContent(content),
           linkUrl: media?.kind === "link" ? media.url : null,
           linkPreviewId,
@@ -331,7 +332,7 @@ export async function updatePost(
   const denied = await findOwnPost(userId, postId, "edit");
   if (denied) return denied;
 
-  const { title, content, body, media, flairId } = validated.data;
+  const { title, content, body, previewText, media, flairId } = validated.data;
   if (flairId !== undefined) {
     const post = await prisma.post.findUniqueOrThrow({ where: { id: postId }, select: { communityId: true, flairId: true } });
     const flairProblem = await checkPostFlair(post.communityId, flairId, post.flairId);
@@ -379,6 +380,7 @@ export async function updatePost(
           data: {
             title,
             body: body || null,
+            previewText,
             content: jsonContent(content),
             ...(flairId !== undefined ? { flairId } : {}),
             ...(changesMedia ? { linkUrl: media?.kind === "link" ? media.url : null, linkPreviewId } : {}),

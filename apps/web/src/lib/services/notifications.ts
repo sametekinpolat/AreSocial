@@ -1,17 +1,32 @@
 import { prisma } from "@/lib/prisma";
 import { postPath } from "@/lib/utils";
 import { displayName } from "@/lib/format";
+import { previewTextOf } from "@/lib/preview-text";
 import { DELETED_AUTHOR, authorState, authorStateSelect } from "@/lib/queries/account-visibility";
 import { NotificationType, type Prisma } from "@/generated/prisma/client";
 import { noBlockWith } from "@/lib/services/blocks";
 import { waitingReportCounts } from "@/lib/services/report-alerts";
 import { NOTIFICATION_TEXT } from "@/lib/services/notification-text";
 import { ModerationNoticeSchema, RoleNoticeSchema, type ModerationNotice, type RoleNotice } from "@aresocial/shared/moderation";
+import { SPOILER_MARKER } from "@aresocial/shared/rich-text/plain-text";
 import { signalUnread } from "@/lib/realtime/bus";
 import { liveCommunityWhere } from "@/lib/queries/community-visibility";
 
 /** Longest reply / mention excerpt sent to the client. */
 const EXCERPT_MAX = 280;
+
+/**
+ * The start of a comment, with its spoilers hidden (#418). Clients read it as
+ * Markdown, where "[spoiler]: word" disappears and "[spoiler](x)" is a link,
+ * so the markers are escaped; the cut never leaves half of one.
+ */
+function commentExcerpt(comment: { body: string; previewText: string | null }): string {
+  const text = previewTextOf(comment);
+  if (comment.previewText === null) return text.slice(0, EXCERPT_MAX);
+  const last = text.lastIndexOf(SPOILER_MARKER, EXCERPT_MAX - 1);
+  const end = last >= 0 && last + SPOILER_MARKER.length > EXCERPT_MAX ? last : EXCERPT_MAX;
+  return text.slice(0, end).replaceAll(SPOILER_MARKER, "\\[spoiler\\]");
+}
 const LIST_LIMIT = 50;
 
 export type SerializedNotification = {
@@ -96,7 +111,7 @@ export async function listNotifications(userId: string): Promise<SerializedNotif
     include: {
       actor: { select: { id: true, username: true, name: true, image: true, ...authorStateSelect } },
       post: { select: { id: true, title: true, community: { select: { name: true } } } },
-      comment: { select: { id: true, body: true, isDeleted: true, user: { select: authorStateSelect } } },
+      comment: { select: { id: true, body: true, previewText: true, isDeleted: true, user: { select: authorStateSelect } } },
       invite: { select: { id: true, status: true, community: { select: { name: true } } } },
       community: { select: { name: true } },
       report: { select: { category: true } },
@@ -156,7 +171,7 @@ export async function listNotifications(userId: string): Promise<SerializedNotif
       inviteStatus: n.invite?.status ?? null,
       excerpt:
         n.comment && (isModeration || (!n.comment.isDeleted && authorState(n.comment.user) !== "removed"))
-          ? n.comment.body.slice(0, EXCERPT_MAX)
+          ? commentExcerpt(n.comment)
           : null,
       reportCount: n.type === "REPORTS" ? (waiting.get(n.communityId) ?? 0) : null,
       reportCategory: n.report?.category ?? null,

@@ -3,6 +3,7 @@ import { getProfileBadges } from "@/lib/services/badges";
 import { isUsernameRetired } from "@/lib/services/retired-usernames";
 import type { Prisma } from "@/generated/prisma/client";
 import { displayName } from "@/lib/format";
+import { previewTextOf } from "@/lib/preview-text";
 import { decodeCursor, encodeCursor } from "@/lib/pagination";
 import { findPostCards, visibleCommentWhere, visiblePostWhere } from "@/lib/queries/post-card";
 import { ACCOUNT_BEING_DELETED } from "@aresocial/shared/validations/account-deletion";
@@ -77,6 +78,7 @@ const visibleCommentsOf = (userId: string) =>
 const profileCommentSelect = {
   id: true,
   body: true,
+  previewText: true,
   upvotes: true,
   downvotes: true,
   createdAt: true,
@@ -87,7 +89,7 @@ const profileCommentSelect = {
 function toProfileComment(c: Prisma.CommentGetPayload<{ select: typeof profileCommentSelect }>): ProfileComment {
   return {
     id: c.id,
-    body: c.body,
+    body: previewTextOf(c),
     score: c.upvotes - c.downvotes,
     createdAt: c.createdAt.toISOString(),
     postId: c.post.id,
