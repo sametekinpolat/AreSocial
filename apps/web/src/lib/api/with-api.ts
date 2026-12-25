@@ -5,7 +5,7 @@ import { limitAction } from "@/lib/action-limits";
 import { originFromHeaders, runWithOrigin } from "@/lib/origin";
 import { isUnavailable } from "@/lib/unavailable";
 import { UNAVAILABLE_MESSAGE } from "@aresocial/shared/request-errors";
-import { apiRateLimit, checkRateLimit, type ActionLimit } from "@/lib/rate-limit";
+import { apiRateLimit, checkNetworkRateLimit, checkRateLimit, guestApiRateLimit, type ActionLimit } from "@/lib/rate-limit";
 import { ipFromHeaders } from "@/lib/request-ip";
 import { authenticateBearer, type MobileAuth } from "@/lib/services/mobile-auth";
 
@@ -106,7 +106,7 @@ async function run<A extends AuthMode, P, Q, B, T>(
   }
 
   // 3. General rate limit.
-  const limit = await checkRateLimit(apiRateLimit, viewer ? `user:${viewer.userId}` : `ip:${ip}`);
+  const limit = viewer ? await checkRateLimit(apiRateLimit, `user:${viewer.userId}`) : await checkNetworkRateLimit(guestApiRateLimit, ip);
   if (!limit.success) return apiFail("RATE_LIMITED", "Too many requests. Please slow down and try again in a minute.");
   if (options.limit && viewer) {
     const refused = await limitAction(options.limit, viewer.userId);

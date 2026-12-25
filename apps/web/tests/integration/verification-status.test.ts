@@ -61,13 +61,13 @@ describe("signupProofStatus", () => {
   it("answers verified, with the email, only to the proof's holder once the email is verified", async () => {
     const { proof, token } = await register();
     expect(await signupProofStatus(proof)).toEqual({ status: "pending" });
-    await verifySignUpWithPassword(token, STRONG);
+    await verifySignUpWithPassword(token, STRONG, ip());
     expect(await signupProofStatus(proof)).toEqual({ status: "verified", email: "ada@example.test" });
   });
 
   it("answers pending, like a waiting sign-up, for a missing, wrong, expired or foreign value", async () => {
     const { proof, token } = await register();
-    await verifySignUpWithPassword(token, STRONG);
+    await verifySignUpWithPassword(token, STRONG, ip());
     expect(await signupProofStatus(undefined)).toEqual({ status: "pending" });
     expect(await signupProofStatus("")).toEqual({ status: "pending" });
     expect(await signupProofStatus(newSignupProof())).toEqual({ status: "pending" });
@@ -83,7 +83,7 @@ describe("GET /verify/status (web)", () => {
     const { proof, token } = await register();
     browser.cookie = proof;
     expect(await webStatus()).toEqual({ status: "pending" });
-    await verifySignUpWithPassword(token, STRONG);
+    await verifySignUpWithPassword(token, STRONG, ip());
     expect(await webStatus()).toEqual({ status: "verified", email: "ada@example.test" });
   });
 
@@ -95,7 +95,7 @@ describe("GET /verify/status (web)", () => {
 
   it("reveals nothing without the cookie or with a wrong one", async () => {
     const { token } = await register();
-    await verifySignUpWithPassword(token, STRONG);
+    await verifySignUpWithPassword(token, STRONG, ip());
     expect(await webStatus()).toEqual({ status: "pending" });
     browser.cookie = newSignupProof();
     expect(await webStatus()).toEqual({ status: "pending" });

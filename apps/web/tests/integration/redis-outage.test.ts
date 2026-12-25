@@ -8,7 +8,7 @@ import { GET as mediaHealthRoute } from "@/app/api/health/media/route";
 import { enqueueLinkPreview, EXPORT_QUEUE, MEDIA_QUEUE, mediaQueue, withMediaQueue } from "@/lib/media/queue";
 import { processMedia } from "@/lib/media/processor";
 import { prisma } from "@/lib/prisma";
-import { checkRateLimit, loginRateLimit } from "@/lib/rate-limit";
+import { checkRateLimit, passwordConfirmRateLimit } from "@/lib/rate-limit";
 import { listen, signalUnread } from "@/lib/realtime/bus";
 import { requestDataExport } from "@/lib/services/data-export";
 import { createEvent } from "@/lib/services/events";
@@ -272,12 +272,12 @@ describe.skipIf(!hasRedis)("while Redis is away (#448)", () => {
   it("keeps rate limits and this process's live updates while Redis is frozen", async () => {
     const heard = vi.fn();
     const stop = listen("user-1", heard);
-    await checkRateLimit(loginRateLimit, "warm-up");
+    await checkRateLimit(passwordConfirmRateLimit, "warm-up");
     await signalUnread(["someone-else"]);
     proxy.freeze();
 
     const attempts = await answersInTime(() =>
-      Promise.all(Array.from({ length: 6 }, () => checkRateLimit(loginRateLimit, "frozen")))
+      Promise.all(Array.from({ length: 6 }, () => checkRateLimit(passwordConfirmRateLimit, "frozen")))
     );
     expect(attempts.filter((attempt) => attempt.success)).toHaveLength(5);
 

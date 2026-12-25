@@ -2,7 +2,7 @@ import type { VerificationStatusResponse } from "@aresocial/shared/api";
 import { VerificationStatusSchema } from "@aresocial/shared/validations/mobile-auth";
 import { apiFail, apiOk, type ApiResult } from "@/lib/api/respond";
 import { withApi } from "@/lib/api/with-api";
-import { checkRateLimit, verificationStatusRateLimit } from "@/lib/rate-limit";
+import { checkNetworkRateLimit, verificationStatusRateLimit } from "@/lib/rate-limit";
 import { signupProofStatus } from "@/lib/services/signup-proof";
 
 /**
@@ -13,7 +13,7 @@ import { signupProofStatus } from "@/lib/services/signup-proof";
 export const POST = withApi(
   { auth: "none", body: VerificationStatusSchema },
   async ({ body, ip }): Promise<ApiResult<VerificationStatusResponse>> => {
-    const { success } = await checkRateLimit(verificationStatusRateLimit, ip);
+    const { success } = await checkNetworkRateLimit(verificationStatusRateLimit, ip);
     if (!success) return apiFail("RATE_LIMITED", "Too many checks. Please wait a moment.");
     return apiOk(await signupProofStatus(body.proof));
   }

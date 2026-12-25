@@ -1,5 +1,6 @@
 import { istanbulTime } from "@/lib/istanbul-time";
 import nodemailer from "nodemailer";
+import { countEmail } from "@/lib/email-counter";
 import { supportEmail } from "@/lib/support";
 import { TWO_FACTOR_LIMITS } from "@aresocial/shared/validations/two-factor";
 
@@ -33,6 +34,9 @@ async function deliver({ to, subject, html, link }: { to: string; subject: strin
 `);
     return;
   }
+
+  // Not awaited: counting must not slow an email down.
+  void countEmail();
 
   const port = Number(process.env.SMTP_PORT);
   const transporter = nodemailer.createTransport({

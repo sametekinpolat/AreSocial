@@ -6,9 +6,7 @@ import { Button } from "@/components/ui/button";
 import { ActionAlert, type ActionMessage } from "@/components/ui/inline-alert";
 import { resendVerificationEmailAction } from "@/actions/auth";
 import { callAction } from "@/lib/call-action";
-
-/** Seconds before another email can be requested. */
-const COOLDOWN = 60;
+import { AUTH_LIMITS } from "@aresocial/shared/validations/auth";
 
 /** "Resend email" with a cooldown so people don't hammer the mailer. */
 export function ResendVerification({ email }: { email: string | null }) {
@@ -31,7 +29,7 @@ export function ResendVerification({ email }: { email: string | null }) {
         setMessage({ type: "error", text: res.error });
       } else {
         setMessage({ type: "success", text: res.success });
-        setWait(COOLDOWN);
+        setWait(AUTH_LIMITS.resendWaitSeconds);
       }
     });
   }

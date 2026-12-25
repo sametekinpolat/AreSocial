@@ -3,7 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { deleteExpiredTokens, hashEmailToken as hashToken, newEmailToken } from "@/lib/tokens";
 import { sendPasswordResetEmail } from "@/lib/mail";
 import { passwordStrengthError } from "@aresocial/shared/password-strength";
-import { checkRateLimit, emailRateLimit, passwordResetRateLimit } from "@/lib/rate-limit";
+import { checkNetworkRateLimit, checkRateLimit, emailRateLimit, passwordResetRateLimit } from "@/lib/rate-limit";
 import { BCRYPT_ROUNDS } from "@/lib/services/account";
 import {
   ADDRESS_CHANGE_CANCELLED,
@@ -12,7 +12,7 @@ import {
   parseResetIdentifier,
   resetIdentifier,
 } from "@/lib/services/account-tokens";
-import { clearFailedLogins } from "@/lib/services/login";
+import { clearLoginLimits } from "@/lib/services/login";
 import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
 import { RAISE_SESSION_VERSION } from "@/lib/services/session-version";
 import { clearNotMeLinks, endSessionsArgs } from "@/lib/services/sessions";
@@ -33,12 +33,12 @@ const SENT_MESSAGE = "If an account uses that email, we sent it a link to reset 
 const BAD_LINK = "This link is invalid or was already used. Request a new one.";
 const EXPIRED_LINK = "This link has expired. Request a new one.";
 
-/** Emails a reset link. `ip` comes from the transport, for the per-IP limit. */
+/** Emails a reset link. `ip` comes from the transport, for the limit per network. */
 export async function requestPasswordReset(input: { email: unknown }, ip: string): Promise<ServiceResult> {
   const parsed = ForgotPasswordSchema.safeParse(input);
   if (!parsed.success) return invalid(parsed.error, "Enter a valid email address.");
 
-  const { success: allowed } = await checkRateLimit(passwordResetRateLimit, ip);
+  const { success: allowed } = await checkNetworkRateLimit(passwordResetRateLimit, ip);
   if (!allowed) return fail("RATE_LIMITED", "Too many requests. Please wait a few minutes and try again.");
 
   // citext: the address matches in any case.
@@ -155,8 +155,8 @@ export async function resetPassword(
       return cancelled;
     });
     if (!cancelled) return fail("NOT_FOUND", BAD_LINK);
-    // Failures with the old password must not block the new one (#396).
-    await clearFailedLogins(user.id);
+    // Logins with the old password must not block the new one (#396).
+    await clearLoginLimits(user.id);
     const notice = cancelled.addressChange ? ` ${ADDRESS_CHANGE_CANCELLED}` : "";
     return ok(`Your password is changed.${notice} Log in with your new password.`);
   });

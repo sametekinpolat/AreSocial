@@ -19,6 +19,10 @@ export const AUTH_LIMITS = {
   passwordMinScore: 3,
   /** How long a password-reset link works. */
   passwordResetTtlMinutes: 60,
+  /** The wait between two "Resend email" presses: the server's limit and the countdown on the button (#406). */
+  resendWaitSeconds: 60,
+  /** Sign-up emails one address can get in an hour, sign-ups and resends together (#406). */
+  signUpEmailsPerHour: 5,
   /**
    * How often a signed-in token is compared with the account's
    * sessionVersion. A password reset signs other devices out within this.

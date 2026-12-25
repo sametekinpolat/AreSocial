@@ -443,7 +443,11 @@ Response Header → for hostname `aresocial-media.sametekinpolat.com`, set
 
 ### 3. Email (Brevo)
 
-Brevo free plan: 300 emails a day.
+Brevo free plan: 300 emails a day. Put the plan's number in
+`EMAIL_DAILY_LIMIT` and raise it when you move to a larger one. The website
+and the worker count their emails together, per day in UTC, and log
+`WARNING: … emails are used` at 70% and `ERROR: the daily email limit is
+reached` at 100% (#406). No email is held back.
 
 1. Brevo → Senders, Domains → add `sametekinpolat.com` and add the DKIM/DMARC
    records it shows in Cloudflare DNS (DNS only, not proxied).

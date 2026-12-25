@@ -4,7 +4,7 @@ import { configuredOAuthProviders } from "@/lib/auth-providers";
 import { hashEmailToken } from "@/lib/tokens";
 import { sendEmailChangedEmail, sendEmailChangeEmail, sendEmailChangeRequestedEmail } from "@/lib/mail";
 import { passwordStrengthError } from "@aresocial/shared/password-strength";
-import { checkRateLimit, emailRateLimit, loginRateLimit } from "@/lib/rate-limit";
+import { checkRateLimit, emailRateLimit, passwordConfirmRateLimit } from "@/lib/rate-limit";
 import { BCRYPT_ROUNDS } from "@/lib/services/account";
 import {
   ADDRESS_CHANGE_CANCELLED,
@@ -455,8 +455,8 @@ export async function changePassword(
   if (!user) return fail("NOT_FOUND", "Account not found.");
   if (!user.passwordHash) return fail("FORBIDDEN", "This account signs in with a linked provider, not a password.");
 
-  // Same budget as sign-in, so this can't be used to guess the current password.
-  const { success: allowed } = await checkRateLimit(loginRateLimit, `password-change:${userId}`);
+  // So this can't be used to guess the current password.
+  const { success: allowed } = await checkRateLimit(passwordConfirmRateLimit, `password-change:${userId}`);
   if (!allowed) return fail("RATE_LIMITED", "Too many attempts. Please wait a minute and try again.");
 
   const matches = await bcrypt.compare(parsed.data.currentPassword, user.passwordHash);

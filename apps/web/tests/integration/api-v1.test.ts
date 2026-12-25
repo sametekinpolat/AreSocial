@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { withApi } from "@/lib/api/with-api";
-import { apiRateLimit } from "@/lib/rate-limit";
+import { apiRateLimit, guestApiRateLimit } from "@/lib/rate-limit";
 import { signAccessToken } from "@/lib/mobile-auth/tokens";
 import { blockUser } from "@/lib/services/blocks";
 import { setPostVote } from "@/lib/services/posts";
@@ -384,9 +384,9 @@ const hasRedis = await redisAvailable();
 if (!hasRedis && process.env.REQUIRE_REDIS) throw new Error("REQUIRE_REDIS is set but Redis is unreachable.");
 
 describe.skipIf(!hasRedis)("general API rate limit (Redis)", () => {
-  it("allows 300 requests a minute per IP for guests, then answers 429", async () => {
+  it("allows 1,500 requests a minute per network for guests, then answers 429", async () => {
     const ip = limitTestIp();
-    await apiRateLimit.penalty(`ip:${ip}`, 299);
+    await guestApiRateLimit.penalty(ip, 1_499);
     await json(await feedPage(undefined, { ip }), 200);
     expect(await errorCode(await feedPage(undefined, { ip }), 429)).toBe("RATE_LIMITED");
     // Another IP is unaffected.

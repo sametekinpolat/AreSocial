@@ -2,7 +2,7 @@ import bcrypt from "bcryptjs";
 import { ModActionType } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { sendAccountDeletionCancelledEmail, sendAccountDeletionRequestedEmail } from "@/lib/mail";
-import { checkRateLimit, loginRateLimit } from "@/lib/rate-limit";
+import { checkRateLimit, passwordConfirmRateLimit } from "@/lib/rate-limit";
 import { signalUnread } from "@/lib/realtime/bus";
 import { findNewOwner, handOverOwnedCommunities } from "@/lib/services/community-handover";
 import { endSessionsArgs } from "@/lib/services/sessions";
@@ -128,7 +128,7 @@ export async function requestAccountDeletion(
 
   if (user.passwordHash) {
     if (!password) return fail("INVALID", "Enter your password.");
-    const { success: allowed } = await checkRateLimit(loginRateLimit, `account-deletion:${userId}`);
+    const { success: allowed } = await checkRateLimit(passwordConfirmRateLimit, `account-deletion:${userId}`);
     if (!allowed) return fail("RATE_LIMITED", "Too many attempts. Please wait a minute and try again.");
     if (!(await bcrypt.compare(password, user.passwordHash))) return fail("INVALID", "Your password is incorrect.");
   } else {

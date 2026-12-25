@@ -7,8 +7,7 @@ import { api } from "@/lib/api";
 import { useVerifiedEmail } from "@/hooks/use-verification-status";
 import { errorMessage } from "@/lib/errors";
 import { signupProofStore } from "@/lib/signup-proof";
-
-const COOLDOWN = 60;
+import { AUTH_LIMITS } from "@aresocial/shared/validations/auth";
 
 /**
  * "Check your email" after registering or onboarding, or when logging in
@@ -53,7 +52,7 @@ export default function CheckEmail() {
     try {
       const result = await api.auth.resendVerification(email);
       setMessage({ tone: "success", text: result.message });
-      setWait(COOLDOWN);
+      setWait(AUTH_LIMITS.resendWaitSeconds);
     } catch (e) {
       setMessage({ tone: "danger", text: errorMessage(e) });
     } finally {

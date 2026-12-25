@@ -4,7 +4,6 @@ import { AuthError } from "next-auth";
 import { cookies } from "next/headers";
 import { signIn } from "@/auth";
 import { linkToken } from "@/lib/api/email-links";
-import { checkRateLimit, loginRateLimit } from "@/lib/rate-limit";
 import { getRequestIp } from "@/lib/request-ip";
 import { toActionState, type ActionState } from "@/lib/services/result";
 import { checkSignUpLink, refuseSignUp, verifySignUpWithPassword } from "@/lib/services/signup-link";
@@ -52,11 +51,9 @@ export async function verifyWithPasswordAction(
   token: string,
   password: string
 ): Promise<{ ok: true; email: string } | { ok: false; error: string }> {
-  const { success: allowed } = await checkRateLimit(loginRateLimit, await getRequestIp());
-  if (!allowed) return { ok: false, error: "Too many login attempts. Please try again later." };
   if (typeof password !== "string" || !password) return { ok: false, error: "Password is required" };
 
-  const result = await verifySignUpWithPassword(linkToken(token), password);
+  const result = await verifySignUpWithPassword(linkToken(token), password, await getRequestIp());
   return result.ok ? { ok: true, email: result.data.email } : { ok: false, error: result.error };
 }
 
