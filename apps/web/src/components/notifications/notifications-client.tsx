@@ -1,6 +1,6 @@
 "use client";
 
-import { startTransition, useMemo, useState, useTransition } from "react";
+import { useMemo, useState, useTransition } from "react";
 import Link from "next/link";
 import {
   AtSign,
@@ -35,8 +35,9 @@ import type { Tone } from "@/components/ui/tones";
 import { toast } from "@/components/ui/toast";
 import { CommunityAvatar } from "@/components/community/community-avatar";
 import { MarkdownContent } from "@/components/markdown-content";
-import { markAllReadAction, markReadAction, type SerializedNotification } from "@/actions/notifications";
+import type { NotificationPage, SerializedNotification } from "@/actions/notifications";
 import { respondToInviteAction } from "@/actions/communities";
+import { useNotificationList } from "@/hooks/use-notification-list";
 import { callAction } from "@/lib/call-action";
 import { groupByAge, handleLabel } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -88,43 +89,26 @@ const EMPTY: Record<Filter, { title: string; description: string }> = {
   events: { title: "No events", description: "New events in your communities will show up here." },
 };
 
-export function NotificationsClient({ notifications: initial }: { notifications: Notification[] }) {
-  const [items, setItems] = useState(initial);
-  const [filter, setFilter] = useState<Filter>("all");
-  const [now] = useState(() => Date.now());
+export function NotificationsClient({ notifications }: { notifications: NotificationPage }) {
+  const { items, unread, now, added, container, markRead, markAllRead, inviteAnswered } = useNotificationList(notifications);
+  const [chosen, setFilter] = useState<Filter>("all");
 
-  const unread = items.filter((n) => !n.isRead).length;
+  // Show a filter only when it has something in it (All and Unread always).
+  const options = FILTERS.filter((f) => f.value === "all" || f.value === "unread" || items.some((n) => matches(n, f.value))).map(
+    (f) => ({
+      ...f,
+      count: f.value === "all" ? undefined : f.value === "unread" ? unread : items.filter((n) => matches(n, f.value)).length,
+      alert: f.value === "unread" && unread > 0,
+    })
+  );
+  // An update can take away the last item of the chosen filter, and the filter with it.
+  const filter = options.some((o) => o.value === chosen) ? chosen : "all";
+  if (filter !== chosen) setFilter(filter);
+
   const groups = useMemo(
     () => groupByAge(items.filter((n) => matches(n, filter)), (n) => n.createdAt, now),
     [items, filter, now]
   );
-
-  // Show a filter only when it has something in it (All and Unread always).
-  const options = FILTERS.filter((f) => f.value === "all" || f.value === "unread" || items.some((n) => matches(n, f.value))).map(
-    (f) => ({ ...f, count: f.value === "all" ? undefined : items.filter((n) => matches(n, f.value)).length, alert: f.value === "unread" && unread > 0 })
-  );
-
-  const update = (id: string, patch: Partial<Notification>) =>
-    setItems((prev) => prev.map((n) => (n.id === id ? { ...n, ...patch } : n)));
-
-  function markRead(id: string) {
-    if (items.find((n) => n.id === id)?.isRead) return;
-    update(id, { isRead: true });
-    startTransition(async () => {
-      const failed = await callAction(() => markReadAction(id));
-      if (failed) update(id, { isRead: false });
-    });
-  }
-
-  function markAllRead() {
-    const marked = new Set(items.filter((n) => !n.isRead).map((n) => n.id));
-    setItems((prev) => prev.map((n) => ({ ...n, isRead: true })));
-    startTransition(async () => {
-      const failed = await callAction(() => markAllReadAction());
-      // No message: they show as unread again, with the button.
-      if (failed) setItems((prev) => prev.map((n) => (marked.has(n.id) ? { ...n, isRead: false } : n)));
-    });
-  }
 
   return (
     <div className="mx-auto max-w-2xl px-4 pb-12 pt-4 sm:px-6 md:pt-8">
@@ -139,6 +123,11 @@ export function NotificationsClient({ notifications: initial }: { notifications:
           )
         }
       />
+
+      <p className="sr-only" aria-live="polite">
+        {/* A new element each time, so the same words are read again. */}
+        {added.count > 0 && <span key={added.load}>{`${added.count} new ${added.count === 1 ? "notification" : "notifications"}`}</span>}
+      </p>
 
       {items.length > 0 && (
         <div className="sticky top-14 z-20 -mx-4 mb-4 bg-canvas/90 px-4 py-2 backdrop-blur-xl sm:-mx-6 sm:px-6 md:top-16">
@@ -160,7 +149,7 @@ export function NotificationsClient({ notifications: initial }: { notifications:
           }
         />
       ) : (
-        <div className="space-y-6">
+        <div ref={container} className="space-y-6">
           {groups.map((group) => (
             <section key={group.label} aria-labelledby={`group-${group.label}`}>
               <h2
@@ -175,7 +164,7 @@ export function NotificationsClient({ notifications: initial }: { notifications:
                     key={n.id}
                     n={n}
                     onRead={() => markRead(n.id)}
-                    onInviteResolved={(status) => update(n.id, { inviteStatus: status, isRead: true })}
+                    onInviteResolved={(status) => inviteAnswered(n.id, status)}
                   />
                 ))}
               </ItemList>

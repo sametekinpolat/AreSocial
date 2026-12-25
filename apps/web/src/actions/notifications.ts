@@ -2,19 +2,22 @@
 
 import { revalidatePath } from "next/cache";
 import { auth } from "@/auth";
+import { ReadAllQuerySchema } from "@aresocial/shared/validations/api";
 import {
-  listNotifications,
+  getNotificationPage,
   markAllNotificationsRead,
   markNotificationRead,
+  type NotificationPage,
   type SerializedNotification,
 } from "@/lib/services/notifications";
 
-export type { SerializedNotification };
+export type { NotificationPage, SerializedNotification };
 
-export async function getNotificationsAction(): Promise<SerializedNotification[]> {
+/** Null when the session has ended, so an open list isn't taken for an empty one (#380). */
+export async function getNotificationsAction(): Promise<NotificationPage | null> {
   const session = await auth();
-  if (!session?.user?.id) return [];
-  return listNotifications(session.user.id);
+  if (!session?.user?.id) return null;
+  return getNotificationPage(session.user.id);
 }
 
 export async function markReadAction(id: string): Promise<void> {
@@ -24,9 +27,12 @@ export async function markReadAction(id: string): Promise<void> {
   revalidatePath("/", "layout");
 }
 
-export async function markAllReadAction(): Promise<void> {
+/** `upTo`: the `createdAt` of the newest notification shown; newer ones stay unread (#380). */
+export async function markAllReadAction(upTo: string): Promise<void> {
   const session = await auth();
   if (!session?.user?.id) return;
-  await markAllNotificationsRead(session.user.id);
+  const parsed = ReadAllQuerySchema.required().safeParse({ upTo });
+  if (!parsed.success) return;
+  await markAllNotificationsRead(session.user.id, parsed.data.upTo);
   revalidatePath("/", "layout");
 }

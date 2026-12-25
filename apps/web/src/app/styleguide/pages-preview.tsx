@@ -11,7 +11,7 @@ import { PostPageClient } from "@/components/post/post-page-client";
 import { MOCK_PHOTOS, SAMPLE_DOC, rich } from "./sample-content";
 import type { CommentData } from "@/lib/comments";
 import { NotificationsClient } from "@/components/notifications/notifications-client";
-import type { SerializedNotification } from "@/actions/notifications";
+import type { NotificationPage, SerializedNotification } from "@/actions/notifications";
 import { Button } from "@/components/ui/button";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { toast } from "@/components/ui/toast";
@@ -184,9 +184,8 @@ export function PostPreview({ post }: { post: PostCardData }) {
   );
 }
 
-/** Mock notifications covering every kind (dev styleguide only). */
-export function NotificationsPreview() {
-  const [base] = useState(() => Date.now());
+/** Mock notifications covering every kind. */
+function sampleNotifications(base: number): NotificationPage {
   const ago = (h: number) => new Date(base - h * 3_600_000).toISOString();
   const n = (id: string, type: SerializedNotification["type"], hours: number, extra: Partial<SerializedNotification> = {}): SerializedNotification => ({
     id,
@@ -218,34 +217,38 @@ export function NotificationsPreview() {
   });
   const post = { postId: "p1", postTitle: "Who's up for a sunrise run along the coast this Saturday?", communityName: "runners", href: "/styleguide" };
 
-  return (
-    <NotificationsClient
-      notifications={[
-        n("n1", "REPLY", 0.2, { ...post, actorHandle: "lena.r", commentId: "k2", excerpt: "Count me in! Is the **lighthouse loop** paved the whole way? I only have road shoes and I'd rather not twist an ankle before the half marathon next month." }),
-        n("n2", "COMMUNITY_INVITE", 1.5, { actorHandle: "mod_ana", inviteCommunityName: "night_owls", inviteId: "i1", inviteStatus: "PENDING", href: "/styleguide" }),
-        n("n3", "MENTION", 5, { ...post, actorHandle: "tomas", excerpt: "@deniz.k knows the route best — ask them." }),
-        n("n4", "COMMUNITY_EVENT", 30, { ...post, communityName: "photography", postTitle: "Golden hour photo walk", isRead: true }),
-        n("n5", "COMMUNITY_INVITE", 50, { actorHandle: "kai", inviteCommunityName: "boardgames", inviteId: "i2", inviteStatus: "ACCEPTED", isRead: true }),
-        n("n6", "REPLY", 24 * 12, { ...post, actorHandle: "spammy_but_long_username", isRead: true, excerpt: "Great post!" }),
-        n("n7", "DIRECT_MESSAGE", 24 * 40, { actorHandle: "lena.r", isRead: true }),
-        n("n8", "URGENT_REPORT", 0.2, { communityName: "runners", reportCategory: "VIOLENCE", href: "/styleguide" }),
-        n("n9", "REPORTS", 3, { communityName: "runners", reportCount: 3, href: "/styleguide" }),
-        n("n10", "BADGE_REVOKED", 24 * 3, { badgeName: "Lecturer", note: "You no longer teach at the university.", isRead: true }),
-        n("n11", "COMMUNITY_DELETED", 24 * 4, { communityName: "night_owls", isRead: true }),
-        n("n13", "MODERATION", 6, {
-          communityName: "runners",
-          postTitle: "Cheap race numbers, message me",
-          note: "Breaks rule 2: no selling.",
-          moderation: { removed: "post", restriction: { type: "MUTE", until: new Date(base + 7 * 86_400_000).toISOString() }, lifted: null, byTeam: false },
-          href: "/styleguide",
-        }),
-        n("n14", "MODERATION", 24 * 5, { communityName: "night_owls", moderation: { removed: null, restriction: null, lifted: "BAN", byTeam: true }, isRead: true, href: "/styleguide" }),
-        n("n15", "COMMUNITY_ROLE", 8, { communityName: "boardgames", role: { change: "OWNER_LEFT" }, href: "/styleguide" }),
-        // A type this build doesn't know (#444).
-        n("n12", "JOIN_REQUEST" as SerializedNotification["type"], 1, { summary: "Someone asked to join your community." }),
-      ]}
-    />
-  );
+  const items = [
+    n("n1", "REPLY", 0.2, { ...post, actorHandle: "lena.r", commentId: "k2", excerpt: "Count me in! Is the **lighthouse loop** paved the whole way? I only have road shoes and I'd rather not twist an ankle before the half marathon next month." }),
+    n("n2", "COMMUNITY_INVITE", 1.5, { actorHandle: "mod_ana", inviteCommunityName: "night_owls", inviteId: "i1", inviteStatus: "PENDING", href: "/styleguide" }),
+    n("n3", "MENTION", 5, { ...post, actorHandle: "tomas", excerpt: "@deniz.k knows the route best — ask them." }),
+    n("n4", "COMMUNITY_EVENT", 30, { ...post, communityName: "photography", postTitle: "Golden hour photo walk", isRead: true }),
+    n("n5", "COMMUNITY_INVITE", 50, { actorHandle: "kai", inviteCommunityName: "boardgames", inviteId: "i2", inviteStatus: "ACCEPTED", isRead: true }),
+    n("n6", "REPLY", 24 * 12, { ...post, actorHandle: "spammy_but_long_username", isRead: true, excerpt: "Great post!" }),
+    n("n7", "DIRECT_MESSAGE", 24 * 40, { actorHandle: "lena.r", isRead: true }),
+    n("n8", "URGENT_REPORT", 0.2, { communityName: "runners", reportCategory: "VIOLENCE", href: "/styleguide" }),
+    n("n9", "REPORTS", 3, { communityName: "runners", reportCount: 3, href: "/styleguide" }),
+    n("n10", "BADGE_REVOKED", 24 * 3, { badgeName: "Lecturer", note: "You no longer teach at the university.", isRead: true }),
+    n("n11", "COMMUNITY_DELETED", 24 * 4, { communityName: "night_owls", isRead: true }),
+    n("n13", "MODERATION", 6, {
+      communityName: "runners",
+      postTitle: "Cheap race numbers, message me",
+      note: "Breaks rule 2: no selling.",
+      moderation: { removed: "post", restriction: { type: "MUTE", until: new Date(base + 7 * 86_400_000).toISOString() }, lifted: null, byTeam: false },
+      href: "/styleguide",
+    }),
+    n("n14", "MODERATION", 24 * 5, { communityName: "night_owls", moderation: { removed: null, restriction: null, lifted: "BAN", byTeam: true }, isRead: true, href: "/styleguide" }),
+    n("n15", "COMMUNITY_ROLE", 8, { communityName: "boardgames", role: { change: "OWNER_LEFT" }, href: "/styleguide" }),
+    // A type this build doesn't know (#444).
+    n("n12", "JOIN_REQUEST" as SerializedNotification["type"], 1, { summary: "Someone asked to join your community." }),
+  ];
+  return { items, unread: items.filter((item) => !item.isRead).length };
+}
+
+/** The notifications page (dev styleguide only). */
+export function NotificationsPreview() {
+  // Made once: the page starts over when it's given another list (#380).
+  const [notifications] = useState(() => sampleNotifications(Date.now()));
+  return <NotificationsClient notifications={notifications} />;
 }
 
 const SKELETONS = {

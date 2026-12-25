@@ -5,7 +5,7 @@ import type { SerializedNotification } from "@/lib/services/notifications";
 import type { RichTextDoc } from "@aresocial/shared/rich-text/schema";
 
 // Server actions pull in Prisma and Auth.js; nothing here calls them.
-vi.mock("@/actions/notifications", () => ({ markAllReadAction: vi.fn(), markReadAction: vi.fn() }));
+vi.mock("@/actions/notifications", () => ({ getNotificationsAction: vi.fn(), markAllReadAction: vi.fn(), markReadAction: vi.fn() }));
 vi.mock("@/actions/communities", () => ({ respondToInviteAction: vi.fn() }));
 
 import { NotificationsClient } from "@/components/notifications/notifications-client";
@@ -20,7 +20,7 @@ const reply: SerializedNotification = {
   siteWide: false, badgeName: null, note: null, moderation: null, role: null, conversationId: null, href: null,
 };
 const joinRequest = { ...reply, id: "n2", type: "JOIN_REQUEST" as never, summary: "Someone asked to join your community.", actorHandle: null };
-const list = (...notifications: SerializedNotification[]) => renderToStaticMarkup(createElement(NotificationsClient, { notifications }));
+const list = (...notifications: SerializedNotification[]) => renderToStaticMarkup(createElement(NotificationsClient, { notifications: { items: notifications, unread: notifications.filter((n) => !n.isRead).length } }));
 
 beforeEach(() => void vi.spyOn(console, "warn").mockImplementation(() => {}));
 

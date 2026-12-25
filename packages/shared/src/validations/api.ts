@@ -166,6 +166,9 @@ export const BlockBodySchema = z.object({ blocked: z.boolean({ error: "Send bloc
 /** `{id}` of `/api/v1/me/notifications/{id}/read`. */
 export const NotificationParamsSchema = z.object({ id: z.uuid() });
 
+/** `?upTo=` of `read-all` (#380): the `createdAt` of the newest notification shown. */
+export const ReadAllQuerySchema = z.object({ upTo: z.iso.datetime().optional() });
+
 /** `{id}` of `/api/v1/invites/{id}`. */
 export const InviteParamsSchema = z.object({ id: z.uuid() });
 

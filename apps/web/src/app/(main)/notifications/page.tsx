@@ -16,10 +16,8 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function NotificationsPage() {
-  const session = await auth();
-  if (!session?.user?.id) redirect(loginHref("/notifications"));
-
   const notifications = await getNotificationsAction();
+  if (!notifications) redirect(loginHref("/notifications"));
 
   return <NotificationsClient notifications={notifications} />;
 }
