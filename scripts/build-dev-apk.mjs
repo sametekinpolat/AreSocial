@@ -7,7 +7,7 @@
  * It's a dev client: it holds no app code of its own. Start the dev server
  * (dev.bat --no-update, or `pnpm --filter @aresocial/mobile start`) and scan
  * its QR code, or pick the server in the app. It installs next to the
- * staging app (its id is com.aresocial.app.dev, see app.config.js) and is
+ * staging app (its id is org.aresocial.app.dev, see app.config.js) and is
  * signed with the debug key, so it never needs the upload key.
  *
  * Rebuild it only when native code changes: a new or updated native package,

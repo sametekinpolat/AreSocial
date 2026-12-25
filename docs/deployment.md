@@ -642,14 +642,14 @@ dev app instead: double-click `scripts\build-dev-apk.bat` (or run
    the folder. `build-dev-apk.bat --install` installs it on the USB phone
    instead.
 
-The dev app is **AreSocial Dev** (`com.aresocial.app.dev`, scheme
+The dev app is **AreSocial Dev** (`org.aresocial.app.dev`, scheme
 `aresocial-dev://`): it installs next to the staging app. It holds no app
 code of its own; start the dev server (`scripts\dev.bat --no-update`) and
 open it from there. Rebuild it only when native code changes (a new or
 updated native package, `app.json` or `app.config.js`).
 
 Pushes: Firebase only delivers to apps registered in its project. Add an
-Android app `com.aresocial.app.dev` to the Firebase project once and
+Android app `org.aresocial.app.dev` to the Firebase project once and
 download `google-services.json` again (it then lists both apps). Until
 then the dev app builds without pushes and says they aren't available.
 
@@ -669,6 +669,10 @@ Plug the phone in over USB and double-click `scripts\install-apk.bat`
   staging app.
 - `install-apk.bat --file <path>`: install a specific APK.
 
+The app's package was `com.aresocial.app` until #616. Android sees
+`org.aresocial.app` as another app: uninstall the old one by hand, or both
+stay on the phone.
+
 ### Open links in the app (#272)
 
 Links to the site (shared posts, profiles, emails) open in the app when
@@ -685,7 +689,7 @@ it's installed. Android checks that the site allows it:
    `/.well-known/assetlinks.json`; without it links open in the browser.
 3. Build the APK: builds whose `EXPO_PUBLIC_API_URL` is `https://` claim
    that host. Check on the phone with
-   `adb shell pm get-app-links com.aresocial.app` (the host should say
+   `adb shell pm get-app-links org.aresocial.app` (the host should say
    `verified`).
 
 The dev app doesn't claim the site's links; its `aresocial-dev://` links

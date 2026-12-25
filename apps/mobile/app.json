@@ -20,7 +20,7 @@
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "com.aresocial.app"
+      "package": "org.aresocial.app"
     },
     "web": {
       "favicon": "./assets/favicon.png"
