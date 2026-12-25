@@ -72,7 +72,7 @@ sharp.concurrency(Math.max(1, Number(process.env.MEDIA_SHARP_THREADS || 2)));
 const concurrency = Math.max(1, Number(process.env.MEDIA_WORKER_CONCURRENCY || 2));
 
 // Push notifications (#273, #391): what's new since each phone's last push.
-// Off unless PUSH_NOTIFICATIONS=expo: no push provider is chosen yet.
+// Off unless PUSH_NOTIFICATIONS=expo.
 await schedulePushes(pushProvider() === "expo");
 
 const worker = new Worker(
