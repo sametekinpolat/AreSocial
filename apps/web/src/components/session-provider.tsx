@@ -1,6 +1,6 @@
 "use client";
 
-import { useContext, useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { Session } from "next-auth";
 import { __NEXTAUTH, getSession, SessionContext, SessionProvider as Provider, useSession } from "next-auth/react";
@@ -17,8 +17,15 @@ const MARKER_POLL_MS = 1500;
 /** At most one focus check this often, however often the window is focused. */
 const FOCUS_CHECK_MS = 5_000;
 const CHANNEL = "aresocial-session";
-/** How soon to ask again when the server couldn't check the session, plus up to half as much, so tabs spread out. */
+/** How soon to ask again when there was no answer about the session, plus up to half as much, so tabs spread out. */
 const RECHECK_MS = 10_000;
+/** The longest `update()` waits for the check after a page load. */
+const UPDATE_WAIT_MS = 5_000;
+
+type SessionValue = NonNullable<React.ContextType<NonNullable<typeof SessionContext>>>;
+
+/** Tells LastKnownSession which session the server rendered the page with. */
+const RememberSession = createContext<(session: Session) => void>(() => {});
 
 export function SessionProvider({ children }: { children: React.ReactNode }) {
   return (
@@ -32,32 +39,113 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
 }
 
 /**
- * While the server can't check the session (#388), `useSession` keeps
- * giving the last one it confirmed, or "loading" when there is none yet, and
- * this asks again until there is an answer. The server refuses every request
- * meanwhile, so this only decides what the page looks like.
+ * The session as the server just read it, for the pages below: they start
+ * with it instead of "loading" until the browser's own check answers (#423).
+ * It adds to the one SessionProvider in the root layout. Don't nest a second
+ * next-auth provider instead: they share one state, and the inner one misses
+ * a session that ends.
+ */
+export function ServerSession({ session, children }: { session: Session | null; children: React.ReactNode }) {
+  const value = useContext(SessionContext!)!;
+  const remember = useContext(RememberSession);
+  useEffect(() => {
+    if (session) remember(session);
+  }, [session, remember]);
+  return (
+    <SessionContext.Provider value={value.status === "loading" ? withSession(value, session) : value}>
+      {children}
+    </SessionContext.Provider>
+  );
+}
+
+const withSession = (value: SessionValue, session: Session | null): SessionValue =>
+  session
+    ? { update: value.update, data: session, status: "authenticated" }
+    : { update: value.update, data: null, status: "unauthenticated" };
+
+/** The session according to the server, null when there is none, or undefined when there was no answer. */
+async function askServer(): Promise<Session | null | undefined> {
+  try {
+    const response = await fetch(`${__NEXTAUTH.basePath}/session`);
+    if (!response.ok) return undefined;
+    const session = (await response.json()) as Session | null;
+    return isUncheckedSession(session) ? undefined : session;
+  } catch {
+    return undefined;
+  }
+}
+
+/** A fresh answer for this tab, as if another tab had asked: without waking the others. */
+const refetch = () => void __NEXTAUTH._getSession({ event: "storage" });
+
+/**
+ * Keeps `useSession` on the last session the server confirmed for as long as
+ * nothing better is known: the server couldn't check it (#388), or next-auth
+ * says there is none, which is also what it says when its request failed
+ * (#423). It asks again until there is an answer, and only a real "no
+ * session" signs the page out. The server checks every request itself, so
+ * this only decides what the page looks like.
  */
 function LastKnownSession({ children }: { children: React.ReactNode }) {
-  const value = useContext(SessionContext!)!;
-  const unchecked = isUncheckedSession(value.data);
+  const value = useContext(SessionContext!)! as SessionValue;
   const [known, setKnown] = useState<Session | null>(null);
-  if (!unchecked && value.status !== "loading" && known !== value.data) setKnown(value.data);
+  const unchecked = isUncheckedSession(value.data);
+  if (value.data && !unchecked && known !== value.data) setKnown(value.data);
+  const doubted = value.status === "unauthenticated" && known !== null;
 
   useEffect(() => {
-    if (!unchecked) return;
-    const timer = setInterval(() => {
-      // As if another tab had asked: a fresh answer for this tab, without waking the others.
-      if (document.visibilityState === "visible") void __NEXTAUTH._getSession({ event: "storage" });
-    }, RECHECK_MS * (1 + Math.random() / 2));
-    return () => clearInterval(timer);
-  }, [unchecked]);
+    if (!unchecked && !doubted) return;
+    let stopped = false;
+    const ask = async () => {
+      if (unchecked) return refetch();
+      const answer = await askServer();
+      if (stopped || answer === undefined) return;
+      if (answer) refetch();
+      else setKnown(null);
+    };
+    const askIfVisible = () => {
+      if (document.visibilityState === "visible") void ask();
+    };
+    if (doubted) void ask();
+    const timer = setInterval(askIfVisible, RECHECK_MS * (1 + Math.random() / 2));
+    document.addEventListener("visibilitychange", askIfVisible);
+    window.addEventListener("online", askIfVisible);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", askIfVisible);
+      window.removeEventListener("online", askIfVisible);
+    };
+  }, [unchecked, doubted]);
 
-  const shown = !unchecked
-    ? value
-    : known
-      ? { ...value, data: known, status: "authenticated" as const }
-      : { ...value, data: null, status: "loading" as const };
-  return <SessionContext.Provider value={shown}>{children}</SessionContext.Provider>;
+  // next-auth ignores update() while it is loading. The page can look signed
+  // in by then, so wait for the check instead of dropping the change.
+  const latest = useRef(value);
+  const waiting = useRef<(() => void)[]>([]);
+  useEffect(() => {
+    latest.current = value;
+    if (value.status !== "loading") waiting.current.splice(0).forEach((go) => go());
+  }, [value]);
+  const update = useCallback(async (data?: unknown) => {
+    if (latest.current.status === "loading") {
+      await new Promise<void>((resolve) => {
+        waiting.current.push(resolve);
+        setTimeout(resolve, UPDATE_WAIT_MS);
+      });
+    }
+    return latest.current.update(data);
+  }, []);
+
+  const shown: SessionValue = known
+    ? { update, data: known, status: "authenticated" }
+    : unchecked || value.status === "loading"
+      ? { update, data: null, status: "loading" }
+      : { update, data: null, status: "unauthenticated" };
+  return (
+    <RememberSession.Provider value={setKnown}>
+      <SessionContext.Provider value={shown}>{children}</SessionContext.Provider>
+    </RememberSession.Provider>
+  );
 }
 
 /** Reads and clears the marker the server sets on a request whose session had ended. */
