@@ -45,8 +45,10 @@ async function phone(user?: Awaited<ReturnType<typeof makeAppUser>>, token = TOK
   return { user, login };
 }
 
-const notify = (userId: string, data: Partial<{ type: NotificationType; actorId: string; postId: string }> = {}) =>
-  prisma.notification.create({ data: { userId, type: data.type ?? NotificationType.BADGE_REVOKED, actorId: data.actorId, postId: data.postId } });
+const notify = (
+  userId: string,
+  { type = NotificationType.BADGE_REVOKED, ...data }: Partial<{ type: NotificationType; actorId: string; postId: string; createdAt: Date }> = {}
+) => prisma.notification.create({ data: { userId, type, ...data } });
 
 beforeEach(async () => {
   await prisma.pushToken.deleteMany();
@@ -293,8 +295,9 @@ describe("push runs for many phones (#391)", () => {
     const post = await makePost(blocker, community);
     const mine = await makePost(ada.user, await makeCommunity(ada.user));
 
-    await notify(ada.user.id, { type: NotificationType.REPLY, postId: mine.id });
-    const badge = await notify(ada.user.id);
+    const reply = await notify(ada.user.id, { type: NotificationType.REPLY, postId: mine.id });
+    // Surely the newest: two made in the same millisecond are ordered by their random ids.
+    const badge = await notify(ada.user.id, { createdAt: new Date(reply.createdAt.getTime() + 1) });
     await notify(ada.user.id, { type: NotificationType.REPLY, actorId: blocker.id });
     await notify(ada.user.id, { type: NotificationType.MENTION, actorId: blocked.id });
     await notify(ada.user.id, { type: NotificationType.COMMUNITY_EVENT, postId: post.id });
