@@ -274,7 +274,7 @@ export function EditorPreview({ demoVideoUrl }: { demoVideoUrl: string | null })
           <div className="mt-3 space-y-3">
             <p className="text-fg-muted">
               <code className="font-mono">Post.content</code> keeps the document; <code className="font-mono">Post.body</code> keeps
-              plain text for search, previews and analytics. Body length: {draft.bodyLength}.
+              plain text for search, moderation and analytics. Body length: {draft.bodyLength}.
             </p>
             <pre className="max-h-72 overflow-auto rounded-control bg-surface-2 p-3 font-mono text-xs">
               {JSON.stringify({ title: draft.title, content: draft.content, media: draft.media }, null, 2)}

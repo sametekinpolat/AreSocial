@@ -14,6 +14,7 @@ import {
   WhoCanMessageSchema,
   type WhoCanMessage,
 } from "@aresocial/shared/validations/messages";
+import { ClientKeySchema } from "@aresocial/shared/client-key";
 import { BadgeCategory, NotificationType, Prisma, ReportStatus } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { displayName } from "@/lib/format";
@@ -27,6 +28,7 @@ import { recordOrigin } from "@/lib/services/content-origin";
 import { recordEvidenceAccess } from "@/lib/services/evidence";
 import { activeHolds } from "@/lib/services/legal-records";
 import { isGlobalModerator } from "@/lib/services/moderation";
+import { createOnce, keyInUse } from "@/lib/services/client-key";
 import { fail, guard, invalid, isUniqueViolation, ok, type ServiceResult } from "@/lib/services/result";
 import { realCommunity } from "@/lib/queries/community-visibility";
 
@@ -102,6 +104,7 @@ const messageSelect = {
   createdAt: true,
   deletedAt: true,
   removedAt: true,
+  clientKey: true,
   sender: { select: authorStateSelect },
 } satisfies Prisma.MessageSelect;
 type MessageRow = Prisma.MessageGetPayload<{ select: typeof messageSelect }>;
@@ -112,8 +115,9 @@ const removedWithAccount = (sender: AuthorStateFields) => sender.deletionSchedul
 /**
  * A message its sender deleted stays "deleted" when a moderator removes it
  * later: in a conversation of two, a new label would say who reported it (#461).
+ * Only `viewerId`'s own messages carry their key (#369).
  */
-export function toMessage(m: MessageRow): DirectMessage {
+export function toMessage(m: MessageRow, viewerId: string | null): DirectMessage {
   const state = m.deletedAt ? "deleted" : m.removedAt ? "removed" : removedWithAccount(m.sender) ? "deleted" : "visible";
   return {
     id: m.id,
@@ -122,6 +126,7 @@ export function toMessage(m: MessageRow): DirectMessage {
     body: state === "visible" ? m.body : null,
     createdAt: m.createdAt.toISOString(),
     state,
+    ...(m.clientKey && m.senderId === viewerId ? { clientKey: m.clientKey } : {}),
   };
 }
 
@@ -266,9 +271,10 @@ async function raiseNotification(
   tx: Prisma.TransactionClient,
   recipientId: string,
   senderId: string,
-  conversationId: string,
-  now: Date
+  conversationId: string
 ) {
+  // Its own time, not the message's: pushes only look a few seconds back (PUSH_SETTLE_MS, #391).
+  const createdAt = new Date();
   const latest = await tx.notification.findFirst({
     where: { userId: recipientId, type: NotificationType.DIRECT_MESSAGE, conversationId },
     orderBy: { createdAt: "desc" },
@@ -276,22 +282,53 @@ async function raiseNotification(
   });
   if (!latest) {
     await tx.notification.create({
-      data: { userId: recipientId, actorId: senderId, type: NotificationType.DIRECT_MESSAGE, conversationId, createdAt: now },
+      data: { userId: recipientId, actorId: senderId, type: NotificationType.DIRECT_MESSAGE, conversationId, createdAt },
     });
   } else if (latest.isRead) {
-    await tx.notification.update({ where: { id: latest.id }, data: { isRead: false, actorId: senderId, createdAt: now } });
+    await tx.notification.update({ where: { id: latest.id }, data: { isRead: false, actorId: senderId, createdAt } });
   }
 }
 
-/** Sends a message to someone, starting the conversation if there is none. */
+/**
+ * Sends a message to someone, starting the conversation if there is none.
+ * With a `clientKey` (one per message), sending it again answers with the
+ * message it stored before (#369).
+ */
 export async function sendMessage(
   senderId: string,
   recipientId: string,
-  rawBody: unknown
+  rawBody: unknown,
+  rawKey?: unknown
 ): Promise<ServiceResult<{ message: DirectMessage }>> {
   const parsed = MessageBodySchema.safeParse(rawBody);
   if (!parsed.success) return invalid(parsed.error, "Write a message.");
-  const body = parsed.data;
+  const key = ClientKeySchema.safeParse(rawKey);
+  if (!key.success) return invalid(key.error, "Couldn't send the message.");
+  return createOnce(
+    key.data,
+    (clientKey) => findSavedMessage(senderId, recipientId, parsed.data, clientKey),
+    () => storeMessage(senderId, recipientId, parsed.data, key.data)
+  );
+}
+
+/** The message an earlier try with this key stored (#369). Nobody is told about it again. */
+async function findSavedMessage(senderId: string, recipientId: string, body: string, clientKey: string) {
+  const saved = await prisma.message.findUnique({
+    where: { senderId_clientKey: { senderId, clientKey } },
+    select: { ...messageSelect, conversation: { select: { pairKey: true } } },
+  });
+  if (!saved) return null;
+  // An erased message has no text left to compare.
+  if (saved.conversation.pairKey !== pairKey(senderId, recipientId) || (saved.body !== null && saved.body !== body)) return keyInUse();
+  return ok("Sent.", { message: toMessage(saved, senderId) });
+}
+
+async function storeMessage(
+  senderId: string,
+  recipientId: string,
+  body: string,
+  clientKey: string | undefined
+): Promise<ServiceResult<{ message: DirectMessage }>> {
 
   const check = await eligibility(senderId, recipientId);
   if (!check.allowed) return fail(check.code ?? "FORBIDDEN", check.reason ?? "You can't message this person.");
@@ -304,12 +341,12 @@ export async function sendMessage(
       prisma.$transaction(async (tx) => {
         const conversationId = await conversationFor(tx, senderId, recipientId, now);
         const message = await tx.message.create({
-          data: { conversationId, senderId, body, createdAt: now },
+          data: { conversationId, senderId, body, clientKey, createdAt: now },
           select: messageSelect,
         });
         await tx.conversation.update({ where: { id: conversationId }, data: { lastMessageAt: now } });
         await recordOrigin(tx, "MESSAGE_SEND", message.id, senderId);
-        await raiseNotification(tx, recipientId, senderId, conversationId, now);
+        await raiseNotification(tx, recipientId, senderId, conversationId);
         return message;
       });
     let row: MessageRow;
@@ -320,8 +357,11 @@ export async function sendMessage(
       if (!isUniqueViolation(error)) throw error;
       row = await write();
     }
-    const message = toMessage(row);
-    await publishEvent([senderId, recipientId], { type: "message", message });
+    const message = toMessage(row, senderId);
+    await Promise.all([
+      publishEvent([senderId], { type: "message", message }),
+      publishEvent([recipientId], { type: "message", message: toMessage(row, recipientId) }),
+    ]);
     await signalUnread([recipientId]);
     return ok("Sent.", { message });
   });
@@ -331,11 +371,12 @@ export async function sendMessage(
 export async function replyInConversation(
   senderId: string,
   conversationId: string,
-  rawBody: unknown
+  rawBody: unknown,
+  clientKey?: unknown
 ): Promise<ServiceResult<{ message: DirectMessage }>> {
   const other = await otherParticipant(senderId, conversationId);
   if (!other) return NOT_FOUND();
-  return sendMessage(senderId, other, rawBody);
+  return sendMessage(senderId, other, rawBody, clientKey);
 }
 
 /** The other person in a one-to-one conversation, or null when `userId` isn't in it. */
@@ -423,7 +464,7 @@ export async function listConversations(userId: string, rawCursor?: string | nul
       {
         id: c.id,
         other: toPerson(other),
-        lastMessage: c.messages[0] ? toMessage(c.messages[0]) : null,
+        lastMessage: c.messages[0] ? toMessage(c.messages[0], userId) : null,
         lastMessageAt: c.lastMessageAt.toISOString(),
         unread: unread.get(c.id) ?? 0,
       },
@@ -468,7 +509,7 @@ export async function getConversation(
   return ok("", {
     id: conversationId,
     other: toPerson(other),
-    messages: page.reverse().map(toMessage),
+    messages: page.reverse().map((m) => toMessage(m, userId)),
     nextCursor:
       rows.length > MESSAGE_LIMITS.pageSize && oldest
         ? encodeCursor({ scope: MESSAGES, value: oldest.createdAt.toISOString(), id: oldest.id })
@@ -615,7 +656,7 @@ export async function getReportedMessageContext(
       messageId,
       participants: participants.map((p) => toPerson(p.user)),
       messages: [...before.reverse(), at, ...after].map((m) => {
-        const message = toMessage(m);
+        const message = toMessage(m, null);
         // Moderators see a removal also when the sender had deleted the message first.
         return { ...message, state: m.removedAt ? "removed" : message.state, text: m.body };
       }),

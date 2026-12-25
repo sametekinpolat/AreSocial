@@ -9,7 +9,9 @@ import { banProblem, closedFail, isClosed, writeProblem } from "@/lib/services/c
 import { bump, setVoteChange, type VoteValue } from "@/lib/services/votes";
 import { noBlockWith } from "@/lib/services/blocks";
 import { insertPost } from "@/lib/services/insert-post";
+import { createOnce, keyInUse, removedSince, sameJson } from "@/lib/services/client-key";
 import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
+import type { DraftChanged } from "@aresocial/shared/client-key";
 import type { FeedPostData } from "@aresocial/shared/posts";
 import type { Page } from "@aresocial/shared/api";
 import { COMMUNITY_POST_SORTS, type CommunityPostSort } from "@aresocial/shared/validations/api";
@@ -195,11 +197,11 @@ export async function getOwnPostBody(
   return ok("", { content: (post.content as RichTextDoc | null) ?? null, body: post.body });
 }
 
-/** Just enough of a visible post to build its canonical URL. */
+/** Where a visible post is: enough to build its canonical URL. */
 export async function getPostLocation(postId: string) {
   return prisma.post.findUnique({
     where: { id: postId, ...visiblePostWhere },
-    select: { id: true, title: true, community: { select: { name: true } } },
+    select: { id: true, title: true, flairId: true, community: { select: { id: true, name: true } } },
   });
 }
 
@@ -220,6 +222,8 @@ export type CreatePostInput = {
   communityId: unknown;
   /** One of the community's active flairs (#320), or null / left out for none. */
   flairId?: unknown;
+  /** One per draft, so sending it again is safe (#369). */
+  clientKey?: unknown;
 };
 
 /** Prisma needs DbNull, not null, to clear a JSON column. */
@@ -227,13 +231,60 @@ function jsonContent(content: RichTextDoc | null) {
   return content ? (content as Prisma.InputJsonValue) : Prisma.DbNull;
 }
 
-export async function createPost(
-  userId: string,
-  input: CreatePostInput
-): Promise<ServiceResult<{ postId: string }>> {
+type NewPost = ReturnType<typeof CreatePostSchema.parse>;
+type CreatedPost = { postId: string } & DraftChanged;
+const POSTED = "Your post is now live in the feed.";
+
+export async function createPost(userId: string, input: CreatePostInput): Promise<ServiceResult<CreatedPost>> {
   const validated = CreatePostSchema.safeParse(input);
   if (!validated.success) return invalid(validated.error, "Post could not be created.");
-  const { title, content, body, media, communityId, flairId } = validated.data;
+  const post = validated.data;
+  return createOnce(
+    post.clientKey,
+    (key) => findSavedPost(userId, key, post),
+    () => savePost(userId, post)
+  );
+}
+
+/** The post an earlier try with this key saved (#369), and whether the draft changed since. */
+async function findSavedPost(userId: string, clientKey: string, draft: NewPost): Promise<ServiceResult<CreatedPost> | null> {
+  const saved = await prisma.post.findUnique({
+    where: { userId_clientKey: { userId, clientKey } },
+    select: {
+      id: true,
+      title: true,
+      body: true,
+      content: true,
+      linkUrl: true,
+      linkPreviewId: true,
+      communityId: true,
+      flairId: true,
+      event: { select: { id: true } },
+      media: { where: { purpose: "POST_IMAGE" }, orderBy: { position: "asc" }, select: { id: true, caption: true } },
+    },
+  });
+  if (!saved) return null;
+  if (saved.event) return keyInUse();
+  if (!(await prisma.post.count({ where: { id: saved.id, ...visiblePostWhere } }))) return removedSince("post");
+
+  const { media } = draft;
+  const link = media?.kind === "link" ? media : null;
+  const photos = media?.kind === "photos" ? media.uploadIds.map((id, i) => ({ id, caption: media.captions?.[i] || null })) : [];
+  const same =
+    saved.title === draft.title &&
+    saved.body === (draft.body || null) &&
+    sameJson(saved.content, draft.content) &&
+    saved.communityId === draft.communityId &&
+    saved.flairId === draft.flairId &&
+    saved.linkUrl === (link?.url ?? null) &&
+    // The author took the link's preview off since. (None may also mean it couldn't be requested.)
+    !(link?.preview === false && saved.linkPreviewId) &&
+    sameJson(saved.media, photos);
+  return ok(POSTED, { postId: saved.id, ...(same ? {} : { draftChanged: true as const }) });
+}
+
+async function savePost(userId: string, draft: NewPost): Promise<ServiceResult<CreatedPost>> {
+  const { title, content, body, previewText, media, communityId, flairId, clientKey } = draft;
 
   // Video processing is a follow-up of #31.
   if (media?.kind === "video") return fail("INVALID", "Video posts are coming soon.");
@@ -267,11 +318,13 @@ export async function createPost(
         const created = await insertPost(tx, userId, {
           title,
           body: body || null,
+          previewText,
           content: jsonContent(content),
           linkUrl: media?.kind === "link" ? media.url : null,
           linkPreviewId,
           communityId,
           flairId,
+          clientKey,
         });
         if (media?.kind === "photos") {
           await attachPostImages(tx, userId, created.id, media.uploadIds, media.captions);
@@ -283,7 +336,7 @@ export async function createPost(
       throw error;
     }
 
-    return ok("Your post is now live in the feed.", { postId: post.id });
+    return ok(POSTED, { postId: post.id });
   });
 }
 
@@ -331,7 +384,7 @@ export async function updatePost(
   const denied = await findOwnPost(userId, postId, "edit");
   if (denied) return denied;
 
-  const { title, content, body, media, flairId } = validated.data;
+  const { title, content, body, previewText, media, flairId } = validated.data;
   if (flairId !== undefined) {
     const post = await prisma.post.findUniqueOrThrow({ where: { id: postId }, select: { communityId: true, flairId: true } });
     const flairProblem = await checkPostFlair(post.communityId, flairId, post.flairId);
@@ -379,6 +432,7 @@ export async function updatePost(
           data: {
             title,
             body: body || null,
+            previewText,
             content: jsonContent(content),
             ...(flairId !== undefined ? { flairId } : {}),
             ...(changesMedia ? { linkUrl: media?.kind === "link" ? media.url : null, linkPreviewId } : {}),

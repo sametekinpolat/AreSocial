@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Pressable, Share, View } from "react-native";
 import { Stack, router } from "expo-router";
 import { Image } from "expo-image";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   ArrowBigUp,
   Ban,
@@ -47,6 +48,7 @@ import {
 } from "@/components/ui";
 import { useBlockActions } from "@/hooks/use-blocks";
 import { MessageButton } from "@/components/messages/message-button";
+import { refreshFromTop } from "@/hooks/use-posts";
 import { profileKeys, useProfile, useProfileComments, useProfilePosts } from "@/hooks/use-profile";
 import { cx } from "@/lib/cx";
 import { errorMessage, isApiError } from "@/lib/errors";
@@ -74,6 +76,9 @@ export function ProfileView({ username }: { username: string }) {
   // #317: posts they hid from you aren't fetched; the tab shows a notice instead.
   const postsHidden = profile.data?.hidden.posts ?? false;
   const posts = useProfilePosts(username, !!profile.data && !blocked && !postsHidden);
+  const queryClient = useQueryClient();
+  const refresh = () =>
+    Promise.all([profile.refetch(), tab === "comments" ? refreshFromTop(queryClient, profileKeys.comments(username)) : undefined]);
 
   return (
     <CommunityTheme name={username} style={{ flex: 1 }}>
@@ -82,6 +87,7 @@ export function ProfileView({ username }: { username: string }) {
         <PostList
           query={posts}
           queryKey={profileKeys.posts(username)}
+          onRefresh={refresh}
           context="feed"
           header={
             <View className="gap-4 pb-3">

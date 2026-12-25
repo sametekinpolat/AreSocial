@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { displayName } from "@/lib/format";
+import { previewTextOf } from "@/lib/preview-text";
 import type { Prisma } from "@/generated/prisma/client";
 import { findPostCards, visibleCommentWhere, visiblePostWhere } from "@/lib/queries/post-card";
 import { DELETED_AUTHOR, authorState, authorStateSelect } from "@/lib/queries/account-visibility";
@@ -106,6 +107,7 @@ export async function getSavedCommentsPage(
       comment: {
         select: {
           body: true,
+          previewText: true,
           upvotes: true,
           downvotes: true,
           createdAt: true,
@@ -119,7 +121,7 @@ export async function getSavedCommentsPage(
     const listed = authorState(c.user) === "listed";
     return {
       id: commentId,
-      body: c.body,
+      body: previewTextOf(c),
       score: c.upvotes - c.downvotes,
       createdAt: c.createdAt.toISOString(),
       postId: c.post.id,

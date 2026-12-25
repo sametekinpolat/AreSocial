@@ -90,7 +90,7 @@ describe("CommentBodySchema (#156)", () => {
     const out = CommentBodySchema.parse({
       content: doc(p(text("hi "), { type: "hardBreak" }), code("\n".repeat(5000)), { type: "table", content: [emptyRow, row, emptyRow] }),
     });
-    expect(out).toEqual({ content: doc(p(text("hi")), p(text("cell"))), body: "hi\n\ncell" });
+    expect(out).toEqual({ content: doc(p(text("hi")), p(text("cell"))), body: "hi\n\ncell", previewText: null });
     expect(CommentBodySchema.parse({ body: "hi\n\n```\n\n\n```" }).content).toEqual(doc(p(text("hi"))));
     expect(CommentBodySchema.safeParse({ content: doc(code("\n\n")) }).error?.issues[0].message).toBe("Comment cannot be empty.");
   });

@@ -1,8 +1,11 @@
 "use client";
 
 import { useMemo, useState, useTransition } from "react";
+import Link from "next/link";
 import { CalendarPlus, MoonStar } from "lucide-react";
 import { eventDateValue, eventTimeToDate } from "@aresocial/shared/event-time";
+import { newClientKey } from "@aresocial/shared/client-key";
+import { EVENT_LIMITS } from "@aresocial/shared/validations/events";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { Input } from "@/components/ui/input";
@@ -23,8 +26,7 @@ type CreateEventFormProps = {
   onCancel?: () => void;
 };
 
-const TITLE_MAX = 120;
-const DESCRIPTION_MAX = 1000;
+const { titleMin, titleMax, descriptionMax } = EVENT_LIMITS;
 const DURATIONS = [1, 2, 3] as const;
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -41,6 +43,10 @@ function addHours(time: string, hours: number) {
  */
 export function CreateEventForm({ communityId, communityName, onSuccess, onCancel }: CreateEventFormProps) {
   const [error, setError] = useState<string | null>(null);
+  /** The event an earlier try had already created, without the latest changes (#369). */
+  const [savedPostId, setSavedPostId] = useState<string | null>(null);
+  // One per event, so trying again after a lost answer never schedules it twice.
+  const [clientKey, setClientKey] = useState(newClientKey);
   const [isPending, startTransition] = useTransition();
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
@@ -61,7 +67,7 @@ export function CreateEventForm({ communityId, communityName, onSuccess, onCance
     return { start: s, end: e, endsNextDay: nextDay };
   }, [date, startTime, endTime]);
 
-  const titleError = title.trim().length < 3 ? "Give it a title (at least 3 characters)." : null;
+  const titleError = title.trim().length < titleMin ? `Give it a title (at least ${titleMin} characters).` : null;
   const timeError = !start || !end
     ? "Pick a date, start and end time."
     : start.getTime() <= now
@@ -82,17 +88,21 @@ export function CreateEventForm({ communityId, communityName, onSuccess, onCance
     if (description.trim()) formData.set("description", description.trim());
     formData.set("startTime", start.toISOString());
     formData.set("endTime", end.toISOString());
+    formData.set("clientKey", clientKey);
 
     setError(null);
+    setSavedPostId(null);
     startTransition(async () => {
       const result = await callAction(() => createEventAction(formData));
       if (result.error) {
         setError(result.error);
+        if ("savedPostId" in result) setSavedPostId(result.savedPostId ?? null);
         return;
       }
       setTitle("");
       setDescription("");
       setTouched(false);
+      setClientKey(newClientKey());
       onSuccess?.();
     });
   }
@@ -125,12 +135,12 @@ export function CreateEventForm({ communityId, communityName, onSuccess, onCance
       </div>
 
       {/* Title */}
-      <Field id="event-title" label="Title" count={title.length} max={TITLE_MAX} error={showTitleError ? titleError : null}>
+      <Field id="event-title" label="Title" count={title.length} max={titleMax} error={showTitleError ? titleError : null}>
         <Input
           id="event-title"
           value={title}
           onChange={(e) => setTitle(e.target.value)}
-          maxLength={TITLE_MAX}
+          maxLength={titleMax}
           placeholder="Sunrise run at the pier"
           disabled={isPending}
           aria-invalid={showTitleError ? true : undefined}
@@ -208,19 +218,31 @@ export function CreateEventForm({ communityId, communityName, onSuccess, onCance
       </fieldset>
 
       {/* Description */}
-      <Field id="event-description" label="Details" optional count={description.length} max={DESCRIPTION_MAX}>
+      <Field id="event-description" label="Details" optional count={description.length} max={descriptionMax}>
         <Textarea
           id="event-description"
           value={description}
           onChange={(e) => setDescription(e.target.value)}
           rows={3}
-          maxLength={DESCRIPTION_MAX}
+          maxLength={descriptionMax}
           placeholder="Where to meet, what to bring…"
           disabled={isPending}
         />
       </Field>
 
-      {error && <InlineAlert tone="danger">{error}</InlineAlert>}
+      {error && (
+        <InlineAlert tone="danger">
+          {error}
+          {savedPostId && (
+            <>
+              {" "}
+              <Link href={`/posts/${savedPostId}`} className="underline">
+                View the event
+              </Link>
+            </>
+          )}
+        </InlineAlert>
+      )}
 
       <div className="flex gap-2">
         {onCancel && (

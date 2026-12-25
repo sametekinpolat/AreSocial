@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 /** What the emails say about using an address again (#413). */
 const sendMail = vi.hoisted(() => vi.fn(async () => ({})));
 vi.mock("nodemailer", () => ({ default: { createTransport: () => ({ sendMail }) } }));
+vi.mock("@/lib/email-counter", () => ({ countEmail: async () => {} }));
 
 import { sendAccountDeletedEmail, sendSignUpAttemptEmail } from "@/lib/mail";
 

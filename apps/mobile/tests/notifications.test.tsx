@@ -355,7 +355,7 @@ describe("the Notifications tab", () => {
     await fireEvent.press(await screen.findByRole("tab", { name: /Unread/ }));
     expect(screen.queryByText("New event in c/chess: “Spring tournament”")).toBeNull();
     await fireEvent.press(screen.getByRole("button", { name: "Mark all read" }));
-    expect(api.me.notifications.readAll).toHaveBeenCalled();
+    expect(api.me.notifications.readAll).toHaveBeenCalledWith(base.createdAt);
     expect(await screen.findByText("You're all caught up")).toBeOnTheScreen();
   });
 

@@ -1,24 +1,20 @@
-import { useCallback } from "react";
-import { useFocusEffect } from "expo-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { TabScreen } from "@/components/layout/tab-screen";
 import { SignInRequired } from "@/components/auth/sign-in-required";
 import { NotificationList } from "@/components/notifications/notification-list";
 import { PushPrompt } from "@/components/notifications/push-prompt";
+import { useLiveNotifications } from "@/hooks/use-live-notifications";
 import { notificationKeys } from "@/hooks/use-notifications";
 import { useSession } from "@/providers/session";
 
-/** Notifications (#163): guests are asked to log in; the list refreshes each time the tab opens. */
+/** Notifications (#163): guests are asked to log in; the list stays current while the tab is open (#376). */
 export default function Notifications() {
   const { status } = useSession();
   const queryClient = useQueryClient();
-  useFocusEffect(
-    useCallback(() => {
-      if (status === "signed-in") void queryClient.invalidateQueries({ queryKey: notificationKeys.list });
-    }, [status, queryClient])
-  );
+  useLiveNotifications();
+  const refresh = () => queryClient.refetchQueries({ queryKey: notificationKeys.list, exact: true });
   return (
-    <TabScreen>
+    <TabScreen onRefresh={status === "signed-in" ? refresh : undefined}>
       {status === "signed-in" ? (
         <>
           <PushPrompt />

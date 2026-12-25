@@ -15,6 +15,7 @@ import { uploader, type PickedFile } from "@/lib/uploads";
 import { useSession } from "@/providers/session";
 import { myCommunitiesKey } from "./use-my-communities";
 import { patchCachedPost, postKeys } from "./use-posts";
+import { useRefreshOwnProfile } from "./use-profile";
 
 /** The composer's server side (#180): where you can post, posting, editing, deleting, uploads and link previews. */
 
@@ -24,8 +25,9 @@ export function useJoinedCommunities() {
   return useQuery({ queryKey: myCommunitiesKey, queryFn: () => api.me.communities(), enabled: status === "signed-in" });
 }
 
-/** Posting. The new post goes to the top of the feed and its community's newest posts. */
+/** Posting. The new post goes to the top of the feed, its community's newest posts and your profile. */
 export function useSubmitPost() {
+  const refreshOwnProfile = useRefreshOwnProfile();
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (input: Parameters<typeof api.posts.create>[0]) => api.posts.create(input),
@@ -33,6 +35,7 @@ export function useSubmitPost() {
       queryClient.setQueryData(postKeys.post(post.id), post);
       void queryClient.invalidateQueries({ queryKey: postKeys.feed });
       void queryClient.invalidateQueries({ queryKey: ["posts", "community", post.communityName] });
+      refreshOwnProfile({ posts: true });
     },
   });
 }
@@ -48,6 +51,7 @@ export function useEditPost(id: string) {
 
 /** Deleting your own post: it leaves every cached list at once, and its page's cache. */
 export function useDeletePost() {
+  const refreshOwnProfile = useRefreshOwnProfile();
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => api.posts.delete(id),
@@ -56,6 +60,7 @@ export function useDeletePost() {
         data ? { ...data, pages: data.pages.map((page) => ({ ...page, items: page.items.filter((p) => p.id !== id) })) } : data
       );
       queryClient.removeQueries({ queryKey: postKeys.post(id), exact: true });
+      refreshOwnProfile();
     },
   });
 }

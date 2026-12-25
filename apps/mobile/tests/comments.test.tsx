@@ -113,6 +113,7 @@ describe("post comments", () => {
     expect(api.posts.comment).toHaveBeenCalledWith("p1", {
       content: doc(p(text("Glad to be "), text("here", [{ type: "bold" }]))),
       parentCommentId: "a",
+      clientKey: expect.any(String),
     });
     expect(await screen.findByText("Glad to be here")).toBeOnTheScreen();
     expect(screen.queryByText("Replying to u/host")).toBeNull();
@@ -471,6 +472,42 @@ describe("unsent comments (#428)", () => {
     await post.reopen();
     await reply();
     expect(shown("Reply")).toContain("Hi host");
+  });
+
+  it("tries again with the same key, and the next comment gets a new one (#369)", async () => {
+    await open();
+    const comment = jest.mocked(api.posts.comment);
+    comment.mockRejectedValueOnce(refused()).mockResolvedValueOnce(mine("new", "Hello")).mockResolvedValueOnce(mine("new2", "Hello"));
+    await write("Comment", "Hello");
+    await press("Send comment");
+    await screen.findByText("You are muted.");
+    await press("Send comment");
+    await waitFor(() => expect(commentCount()).toBe(4));
+    expect(comment.mock.calls[1]).toEqual(comment.mock.calls[0]);
+    await write("Comment", "Hello");
+    await press("Send comment");
+    await waitFor(() => expect(commentCount()).toBe(5));
+    expect(comment.mock.calls[2]![1].clientKey).not.toBe(comment.mock.calls[0]![1].clientKey);
+  });
+
+  it("goes on editing the comment when the first try had worked and the text changed since (#369)", async () => {
+    await open();
+    jest.mocked(api.posts.comment).mockResolvedValue({ ...mine("first", "Hello"), draftChanged: true });
+    jest.mocked(api.comments.edit).mockResolvedValue(mine("first", "Hello all"));
+    await write("Comment", "Hello all");
+    await press("Send comment");
+
+    expect(await screen.findByText("Your first try was already posted. Save to update it with your changes.")).toBeOnTheScreen();
+    expect(screen.getByText("Editing comment")).toBeOnTheScreen();
+    expect(shown("Edit comment")).toContain("Hello all");
+    expect(cachedComment("first").body).toBe("Hello");
+    expect(commentCount()).toBe(4);
+    expect(api.comments.edit).not.toHaveBeenCalled();
+
+    await press("Save changes");
+    await waitFor(() => expect(cachedComment("first").body).toBe("Hello all"));
+    expect(api.comments.edit).toHaveBeenCalledWith("first", doc(p(text("Hello all"))));
+    expect(shown("Comment")).not.toContain("Hello");
   });
 
   it("says so too when another screen covers the post", async () => {

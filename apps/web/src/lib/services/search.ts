@@ -1,5 +1,6 @@
 import { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
+import { previewTextSql } from "@/lib/preview-text";
 import { staffBadgeOf, staffBadgeSelect, staffBadgesFor } from "@/lib/queries/badges";
 import type { BadgeDisplay } from "@aresocial/shared/badges";
 import { findPostCards } from "@/lib/queries/post-card";
@@ -373,14 +374,14 @@ const POST_ORDER: Record<SearchSort, Prisma.Sql> = {
 const HEADLINE_TITLE = `HighlightAll=true, StartSel="${HIGHLIGHT_START}", StopSel="${HIGHLIGHT_END}"`;
 const HEADLINE_BODY = `MaxWords=35, MinWords=15, MaxFragments=2, FragmentDelimiter=" … ", StartSel="${HIGHLIGHT_START}", StopSel="${HIGHLIGHT_END}"`;
 
-/** Matched words marked in titles and body snippets. */
+/** Matched words marked in titles and body snippets. Snippets never show spoilers, though hidden words do match (#418). */
 async function postHighlights(ctx: Context, ids: string[]) {
   if (!ids.length) return new Map<string, PostSearchHit["highlight"]>();
   const rows = await prisma.$queryRaw<{ id: string; title: string; snippet: string | null }[]>`
     SELECT p.id,
       ts_headline(${TS_CONFIG}, p.title, s.query, ${HEADLINE_TITLE}) AS title,
       CASE WHEN p.body IS NULL OR p.body = '' THEN NULL
-           ELSE ts_headline(${TS_CONFIG}, p.body, s.query, ${HEADLINE_BODY}) END AS snippet
+           ELSE ts_headline(${TS_CONFIG}, ${previewTextSql(Prisma.sql`p`)}, s.query, ${HEADLINE_BODY}) END AS snippet
     FROM "Post" p
     CROSS JOIN LATERAL (SELECT ${tsQueryOf(ctx)} AS query) s
     WHERE p.id IN (${Prisma.join(ids.map((id) => Prisma.sql`${id}::uuid`))})`;
@@ -471,8 +472,8 @@ async function commentHits(ctx: Context, ids: string[]): Promise<CommentSearchHi
     }[]
   >`
     SELECT cm.id,
-      ts_headline(${TS_CONFIG}, cm.body, s.query,
-        CASE WHEN length(cm.body) <= ${COMMENT_WHOLE_MAX} THEN ${HEADLINE_TITLE} ELSE ${HEADLINE_BODY} END) AS snippet,
+      ts_headline(${TS_CONFIG}, ${previewTextSql(Prisma.sql`cm`)}, s.query,
+        CASE WHEN length(${previewTextSql(Prisma.sql`cm`)}) <= ${COMMENT_WHOLE_MAX} THEN ${HEADLINE_TITLE} ELSE ${HEADLINE_BODY} END) AS snippet,
       (cm.upvotes - cm.downvotes)::int AS score,
       cm."createdAt",
       -- An author waiting for deletion (#144) shows as [deleted].

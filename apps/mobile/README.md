@@ -83,6 +83,8 @@ If the phone can't connect:
 | `src/lib/secure-tokens.ts` | Session tokens, stored only in the device's secure storage. |
 | `src/lib/api.ts` | The shared API client, with silent token refresh. |
 
+**Fresh content (#376).** Coming back to the app reloads what is older than 30 seconds (`src/lib/query-client.ts`, `src/hooks/use-app-focus.ts`), except lists with more than one page loaded; post lists start again from the top after 30 minutes. A new query that must not reload then, because the answer is logged or a failure would replace a form, needs `refetchOnWindowFocus: false`. So does one whose "Load more" adds to it, once more was loaded. For pull to refresh, use `usePullRefresh`.
+
 **Design tokens** live in `packages/shared/src/design/`. The web's `globals.css` is the reference, and `apps/web/tests/unit/design-tokens.test.ts` fails if the two drift apart. Change a colour in both places.
 
 **Styling** uses NativeWind (Tailwind 3 classes) with the same role names as the web (`bg-surface`, `text-fg-muted`, `bg-tint`…). There is no default Tailwind palette, so raw colours can't sneak in. Opacity modifiers such as `bg-tint/40` don't work with these variables: use the `tint-soft` / `tint-softer` roles instead.

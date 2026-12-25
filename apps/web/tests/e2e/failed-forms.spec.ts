@@ -260,7 +260,7 @@ test.describe("settings", () => {
     await expectSamePage(page);
     await repair(page);
     await page.getByRole("button", { name: "Confirm email" }).click();
-    await expect(page.getByText("Email updated")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Email updated" })).toBeVisible();
   });
 
   test("starting two-factor authentication keeps the password", async ({ page }) => {

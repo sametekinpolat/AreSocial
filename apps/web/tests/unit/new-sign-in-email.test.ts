@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 /** The new sign-in email (#160, #266): labels come from the client, so they must be escaped. */
 const sendMail = vi.hoisted(() => vi.fn(async () => ({})));
 vi.mock("nodemailer", () => ({ default: { createTransport: () => ({ sendMail }) } }));
+vi.mock("@/lib/email-counter", () => ({ countEmail: async () => {} }));
 
 import { sendNewSignInEmail } from "@/lib/mail";
 

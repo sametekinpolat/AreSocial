@@ -88,8 +88,8 @@ describe("contact addresses", () => {
   it("sign in and reset the password in any case, and only for that address", async () => {
     const user = await member("first", "A.b@Example.test");
 
-    expect(await verifyPasswordLogin("a.B@example.TEST", PASSWORD)).toMatchObject({ ok: true, account: { id: user.id } });
-    expect(await verifyPasswordLogin("a_b@example.test", PASSWORD)).toEqual({ ok: false, reason: "INVALID" });
+    expect(await verifyPasswordLogin("a.B@example.TEST", PASSWORD, ip())).toMatchObject({ ok: true, account: { id: user.id } });
+    expect(await verifyPasswordLogin("a_b@example.test", PASSWORD, ip())).toEqual({ ok: false, reason: "INVALID" });
 
     expectOk(await requestPasswordReset({ email: "a_b@example.test" }, ip()));
     expect(sendPasswordResetEmail).not.toHaveBeenCalled();

@@ -55,21 +55,21 @@ export async function loadConversationAction(conversationId: string, cursor?: st
 }
 
 /** A message to someone (from their profile), starting the conversation if needed. */
-export async function sendMessageAction(to: string, body: string): Promise<Result<DirectMessage>> {
+export async function sendMessageAction(to: string, body: string, clientKey?: string): Promise<Result<DirectMessage>> {
   const userId = await viewer();
   if (!userId) return SIGNED_OUT;
   const limited = await limitAction("message", userId);
   if (limited) return { ok: false, error: limited.error };
-  const result = await withWebOrigin(() => sendMessage(userId, to, body));
+  const result = await withWebOrigin(() => sendMessage(userId, to, body, clientKey));
   return result.ok ? { ok: true, data: result.data.message } : { ok: false, error: result.error };
 }
 
-export async function replyAction(conversationId: string, body: string): Promise<Result<DirectMessage>> {
+export async function replyAction(conversationId: string, body: string, clientKey?: string): Promise<Result<DirectMessage>> {
   const userId = await viewer();
   if (!userId) return SIGNED_OUT;
   const limited = await limitAction("message", userId);
   if (limited) return { ok: false, error: limited.error };
-  const result = await withWebOrigin(() => replyInConversation(userId, conversationId, body));
+  const result = await withWebOrigin(() => replyInConversation(userId, conversationId, body, clientKey));
   return result.ok ? { ok: true, data: result.data.message } : { ok: false, error: result.error };
 }
 

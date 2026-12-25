@@ -28,14 +28,14 @@ const commit = git("rev-parse --short=7 HEAD", "local");
 
 /**
  * Two apps. The staging APK (`scripts/build-apk.mjs` sets APP_VARIANT=release)
- * is AreSocial, com.aresocial.app. Everything else (the dev client from
+ * is AreSocial, org.aresocial.app. Everything else (the dev client from
  * `scripts/build-dev-apk.mjs`, `expo run:android`, Expo's dev server) is
- * "AreSocial Dev", com.aresocial.app.dev, with its own aresocial-dev://
+ * "AreSocial Dev", org.aresocial.app.dev, with its own aresocial-dev://
  * scheme, so both install side by side and the dev server's QR code opens
  * the dev app. Only the staging app claims the website's links.
  */
 const release = process.env.APP_VARIANT === "release";
-const PACKAGE = release ? "com.aresocial.app" : "com.aresocial.app.dev";
+const PACKAGE = release ? "org.aresocial.app" : "org.aresocial.app.dev";
 
 /**
  * App Links (#272): the site's https links open in the app. The host is the
@@ -78,7 +78,7 @@ const googleServicesFile = firebaseFileFor(PACKAGE);
 
 /**
  * GOOGLE_SERVICES_FILE, when it has an Android app for this package: the
- * build fails on one without. Add com.aresocial.app.dev as an Android app in
+ * build fails on one without. Add org.aresocial.app.dev as an Android app in
  * the Firebase project and download the file again to get pushes in the dev
  * app; until then it builds without them.
  * @param {string} pkg

@@ -1,17 +1,32 @@
 import { prisma } from "@/lib/prisma";
 import { postPath } from "@/lib/utils";
 import { displayName } from "@/lib/format";
+import { previewTextOf } from "@/lib/preview-text";
 import { DELETED_AUTHOR, authorState, authorStateSelect } from "@/lib/queries/account-visibility";
-import { NotificationType, type Prisma } from "@/generated/prisma/client";
+import { NotificationType, Prisma } from "@/generated/prisma/client";
 import { noBlockWith } from "@/lib/services/blocks";
 import { waitingReportCounts } from "@/lib/services/report-alerts";
 import { NOTIFICATION_TEXT } from "@/lib/services/notification-text";
 import { ModerationNoticeSchema, RoleNoticeSchema, type ModerationNotice, type RoleNotice } from "@aresocial/shared/moderation";
+import { SPOILER_MARKER } from "@aresocial/shared/rich-text/plain-text";
 import { signalUnread } from "@/lib/realtime/bus";
 import { liveCommunityWhere } from "@/lib/queries/community-visibility";
 
 /** Longest reply / mention excerpt sent to the client. */
 const EXCERPT_MAX = 280;
+
+/**
+ * The start of a comment, with its spoilers hidden (#418). Clients read it as
+ * Markdown, where "[spoiler]: word" disappears and "[spoiler](x)" is a link,
+ * so the markers are escaped; the cut never leaves half of one.
+ */
+function commentExcerpt(comment: { body: string; previewText: string | null }): string {
+  const text = previewTextOf(comment);
+  if (comment.previewText === null) return text.slice(0, EXCERPT_MAX);
+  const last = text.lastIndexOf(SPOILER_MARKER, EXCERPT_MAX - 1);
+  const end = last >= 0 && last + SPOILER_MARKER.length > EXCERPT_MAX ? last : EXCERPT_MAX;
+  return text.slice(0, end).replaceAll(SPOILER_MARKER, "\\[spoiler\\]");
+}
 const LIST_LIMIT = 50;
 
 export type SerializedNotification = {
@@ -87,6 +102,36 @@ export function visibleNotificationWhere(userId: string) {
   } satisfies Prisma.NotificationWhereInput;
 }
 
+/** SQL: no block between the notification's owner and this user. */
+const noBlockSql = (user: Prisma.Sql) => Prisma.sql`NOT EXISTS (
+  SELECT 1 FROM "UserBlock" b
+  WHERE (b."blockerId" = n."userId" AND b."blockedId" = ${user}) OR (b."blockerId" = ${user} AND b."blockedId" = n."userId")
+)`;
+
+/**
+ * `visibleNotificationWhere` for a raw query over "Notification" n, for many
+ * users at once (#391). Change both together; a test compares them.
+ */
+export const visibleNotificationSql = Prisma.sql`(
+  (n."actorId" IS NULL OR ${noBlockSql(Prisma.sql`n."actorId"`)})
+  AND (n."postId" IS NULL OR EXISTS (
+    SELECT 1 FROM "Post" np JOIN "Community" nc ON nc.id = np."communityId"
+    WHERE np.id = n."postId" AND nc."deletedAt" IS NULL AND ${noBlockSql(Prisma.sql`np."userId"`)}))
+  AND (n."communityId" IS NULL OR n.type = 'COMMUNITY_DELETED' OR EXISTS (
+    SELECT 1 FROM "Community" nc WHERE nc.id = n."communityId" AND nc."deletedAt" IS NULL))
+  AND (n."inviteId" IS NULL OR EXISTS (
+    SELECT 1 FROM "CommunityInvite" ni JOIN "Community" nc ON nc.id = ni."communityId"
+    WHERE ni.id = n."inviteId" AND nc."deletedAt" IS NULL))
+)`;
+
+/** What a notifications page shows: the latest ones, and how many are unread in total. */
+export type NotificationPage = { items: SerializedNotification[]; unread: number };
+
+export async function getNotificationPage(userId: string): Promise<NotificationPage> {
+  const [items, unread] = await Promise.all([listNotifications(userId), countUnreadNotifications(userId)]);
+  return { items, unread };
+}
+
 /** The user's latest notifications, newest first, with a link for each. */
 export async function listNotifications(userId: string): Promise<SerializedNotification[]> {
   const notifications = await prisma.notification.findMany({
@@ -96,7 +141,7 @@ export async function listNotifications(userId: string): Promise<SerializedNotif
     include: {
       actor: { select: { id: true, username: true, name: true, image: true, ...authorStateSelect } },
       post: { select: { id: true, title: true, community: { select: { name: true } } } },
-      comment: { select: { id: true, body: true, isDeleted: true, user: { select: authorStateSelect } } },
+      comment: { select: { id: true, body: true, previewText: true, isDeleted: true, user: { select: authorStateSelect } } },
       invite: { select: { id: true, status: true, community: { select: { name: true } } } },
       community: { select: { name: true } },
       report: { select: { category: true } },
@@ -156,7 +201,7 @@ export async function listNotifications(userId: string): Promise<SerializedNotif
       inviteStatus: n.invite?.status ?? null,
       excerpt:
         n.comment && (isModeration || (!n.comment.isDeleted && authorState(n.comment.user) !== "removed"))
-          ? n.comment.body.slice(0, EXCERPT_MAX)
+          ? commentExcerpt(n.comment)
           : null,
       reportCount: n.type === "REPORTS" ? (waiting.get(n.communityId) ?? 0) : null,
       reportCategory: n.report?.category ?? null,
@@ -181,8 +226,16 @@ export async function markNotificationRead(userId: string, id: string): Promise<
   await signalUnread([userId]);
 }
 
-export async function markAllNotificationsRead(userId: string): Promise<void> {
-  await prisma.notification.updateMany({ where: { userId, isRead: false }, data: { isRead: true } });
+/**
+ * Marks all the user can see read. With `upTo`, the `createdAt` of the newest
+ * one they were shown, anything newer stays unread (#380). Hidden ones, such
+ * as those from someone they blocked, stay unread for when they come back.
+ */
+export async function markAllNotificationsRead(userId: string, upTo?: string): Promise<void> {
+  await prisma.notification.updateMany({
+    where: { ...visibleNotificationWhere(userId), isRead: false, createdAt: upTo ? { lte: new Date(upTo) } : undefined },
+    data: { isRead: true },
+  });
   await signalUnread([userId]);
 }
 

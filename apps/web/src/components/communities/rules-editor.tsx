@@ -15,6 +15,7 @@ import { ActionAlert, type ActionMessage } from "@/components/ui/inline-alert";
 import { EmptyState } from "@/components/ui/empty-state";
 import { useConfirm } from "@/hooks/use-confirm";
 import { cn } from "@/lib/utils";
+import { RULE_LIMITS } from "@aresocial/shared/validations/community";
 
 export type EditableRule = {
   id: string;
@@ -23,8 +24,7 @@ export type EditableRule = {
   displayOrder: number;
 };
 
-const TITLE_MAX = 100;
-const DESCRIPTION_MAX = 500;
+const { titleMax, descriptionMax } = RULE_LIMITS;
 
 /**
  * Add, reorder and (optionally) delete community rules. Used by the settings
@@ -107,21 +107,21 @@ export function RulesEditor({
         icon={<Plus />}
       >
         <form onSubmit={handleAdd} className="flex flex-col gap-3">
-          <Field id="rule-title" label="Title" count={newTitle.length} max={TITLE_MAX}>
+          <Field id="rule-title" label="Title" count={newTitle.length} max={titleMax}>
             <Input
               id="rule-title"
               value={newTitle}
-              onChange={(e) => setNewTitle(e.target.value.slice(0, TITLE_MAX))}
+              onChange={(e) => setNewTitle(e.target.value.slice(0, titleMax))}
               placeholder="Be kind to each other"
               disabled={isAddPending}
               required
             />
           </Field>
-          <Field id="rule-description" label="Details" optional count={newDescription.length} max={DESCRIPTION_MAX}>
+          <Field id="rule-description" label="Details" optional count={newDescription.length} max={descriptionMax}>
             <Textarea
               id="rule-description"
               value={newDescription}
-              onChange={(e) => setNewDescription(e.target.value.slice(0, DESCRIPTION_MAX))}
+              onChange={(e) => setNewDescription(e.target.value.slice(0, descriptionMax))}
               placeholder="What counts, and what happens if it's broken"
               disabled={isAddPending}
               className="min-h-20"

@@ -5,6 +5,7 @@
   "type": "module",
   "description": "Code shared by the web and mobile apps: schemas, limits, rich text and result types. Runs anywhere: no Next, Node built-ins, DOM or Prisma.",
   "exports": {
+    "./client-key": "./src/client-key.ts",
     "./validations/*": "./src/validations/*.ts",
     "./rich-text/editor": "./src/rich-text/editor/index.ts",
     "./rich-text/*": "./src/rich-text/*.ts",

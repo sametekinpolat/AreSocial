@@ -6,7 +6,8 @@ import { PrismaAdapter } from "@auth/prisma-adapter";
 import { prisma } from "@/lib/prisma";
 import { authConfig } from "@/auth.config";
 import { checkBrowserSession, checkSessionToken, type BrowserSession } from "@/lib/services/session-version";
-import { verifyPasswordLogin } from "@/lib/services/login";
+import { checkNetworkRateLimit, loginCodeRateLimit } from "@/lib/rate-limit";
+import { LOGIN_LIMITED, verifyPasswordLogin, type LoginLimit } from "@/lib/services/login";
 import { LoginSchema } from "@aresocial/shared/validations/auth";
 import { mayConnect, onProviderLinked, providerSignInError, SESSION_ENDED } from "@/lib/services/sign-in-methods";
 import { signInAfterVerification } from "@/lib/services/signup-proof";
@@ -21,7 +22,7 @@ import { cookies, headers } from "next/headers";
 import { decode, type JWT } from "next-auth/jwt";
 import { cache } from "react";
 import { checkedSession, reportFailedCheck, withSessionCheck } from "@/lib/session-check";
-import { ipFromHeaders } from "@/lib/request-ip";
+import { ipFromHeaders, UNKNOWN_IP } from "@/lib/request-ip";
 import { isSessionCookie } from "@/lib/session-cookie";
 import { SIGNED_OUT_COOKIE, SIGNED_OUT_COOKIE_MAX_AGE_S, UNKNOWN_REASON } from "@/lib/signed-out";
 import {
@@ -32,9 +33,14 @@ import {
   type ClientInfo,
 } from "@/lib/services/sessions";
 
-/** Too many failed sign-ins for this account (#160). `code` reaches loginAction. */
-export class AccountRateLimited extends CredentialsSignin {
+/** Too many logins, for this account (#160) or from this network (#406). `userMessage` is for the page. */
+export class LoginRateLimited extends CredentialsSignin {
   code = "rate_limited";
+  readonly userMessage: string;
+  constructor(limit: LoginLimit) {
+    super();
+    this.userMessage = LOGIN_LIMITED[limit];
+  }
 }
 
 /**
@@ -215,17 +221,17 @@ const nextAuth = NextAuth({
         const parsed = LoginSchema.safeParse(credentials);
         if (!parsed.success) return null;
 
-        // Shared with the mobile API: constant-time miss, per-account limit (#160).
-        const result = await verifyPasswordLogin(parsed.data.identifier, parsed.data.password);
+        // Shared with the mobile API: constant-time miss and all limits (#160, #406).
+        const client = await requestClient();
+        const result = await verifyPasswordLogin(parsed.data.identifier, parsed.data.password, client.ip ?? UNKNOWN_IP);
         if (!result.ok) {
-          if (result.reason === "RATE_LIMITED") throw new AccountRateLimited();
+          if (result.reason !== "INVALID") throw new LoginRateLimited(result.reason);
           return null;
         }
 
         const { account } = result;
         // Two-factor authentication (#348): a correct password alone signs
         // in only on a remembered device. Elsewhere it gives a challenge.
-        const client = await requestClient();
         const secondStep = await beginSecondStep(
           account,
           { kind: "web", userAgent: client.userAgent },
@@ -253,6 +259,8 @@ const nextAuth = NextAuth({
       credentials: { challenge: {}, code: {}, rememberDevice: {}, trustedDeviceToken: {} },
       async authorize(credentials) {
         const client = await requestClient();
+        const { success: allowed } = await checkNetworkRateLimit(loginCodeRateLimit, client.ip ?? UNKNOWN_IP);
+        if (!allowed) throw new TwoFactorFailed("RATE_LIMITED", LOGIN_LIMITED.NETWORK_BUSY);
         const token = typeof credentials?.trustedDeviceToken === "string" ? credentials.trustedDeviceToken : undefined;
         const result = await completeSecondStep(
           { challenge: credentials?.challenge, code: credentials?.code, rememberDevice: credentials?.rememberDevice },

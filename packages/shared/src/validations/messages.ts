@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ClientKeySchema } from "../client-key";
 
 /**
  * Direct messages (#59). One set of limits for the server, the website and
@@ -44,11 +45,12 @@ export const MessageBodySchema = z
 export const SendMessageSchema = z.object({
   to: z.uuid("That user doesn't exist."),
   body: MessageBodySchema,
+  clientKey: ClientKeySchema,
 });
 export type SendMessageInput = z.infer<typeof SendMessageSchema>;
 
 /** A reply inside a conversation: `POST /api/v1/conversations/{id}/messages`. */
-export const ReplySchema = z.object({ body: MessageBodySchema });
+export const ReplySchema = z.object({ body: MessageBodySchema, clientKey: ClientKeySchema });
 
 export const WhoCanMessageSchema = z.object({
   whoCanMessage: z.enum(WHO_CAN_MESSAGE, { message: "Pick who can message you." }),

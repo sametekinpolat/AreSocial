@@ -322,9 +322,6 @@ test.describe("direct messages", () => {
     await expect.poll(unread).toBe(0);
 
     // Meanwhile the message is deleted and another one sent. Going offline hides both.
-    // The session check still gets its answer: failing it makes the header look signed out until a reload (#423).
-    const session = await (await outsider.request.get("/api/auth/session")).json();
-    await outsider.context().route("**/api/auth/session", (route) => route.fulfill({ json: session }));
     await outsider.context().setOffline(true);
     await query(`UPDATE "Message" SET "deletedAt" = (now() AT TIME ZONE 'UTC') WHERE id = $1`, [first]);
     await write("The exam moved to B204");

@@ -77,11 +77,14 @@ export function postListOptions(fetchPage: (cursor?: string) => Promise<Page<Fee
  * Pull to refresh (#209): keeps only the first loaded page, relabelled as
  * the top of the list, so the refetch that follows is one request instead
  * of one per loaded page, one after another. The page stays on screen
- * until the fresh top page replaces it.
+ * until the fresh top page replaces it. Also for lists that never drop a
+ * page, such as comments: their first page is the top already.
  */
 export async function refreshFromTop(queryClient: QueryClient, queryKey: QueryKey) {
-  queryClient.setQueryData<InfiniteData<Page<FeedPostData>, CursorPath>>(queryKey, (data) =>
-    data && data.pages.length ? { pages: data.pages.slice(0, 1), pageParams: [[]] } : data
+  queryClient.setQueryData<InfiniteData<unknown>>(queryKey, (data) =>
+    data && data.pages.length
+      ? { pages: data.pages.slice(0, 1), pageParams: [Array.isArray(data.pageParams[0]) ? ([] satisfies CursorPath) : data.pageParams[0]] }
+      : data
   );
   await queryClient.refetchQueries({ queryKey, exact: true });
 }

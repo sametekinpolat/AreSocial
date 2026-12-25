@@ -52,7 +52,7 @@ test.describe("settings", () => {
       await query(`INSERT INTO "VerificationToken" (identifier, token, expires) VALUES ($1, $1, now() + interval '1 hour')`, [identifier]);
       await page.goto(`/confirm-email?token=${await verificationTokenFor(identifier)}`);
       await page.getByRole("button", { name: "Confirm email" }).click();
-      await expect(page.getByText("Email updated")).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Email updated" })).toBeVisible();
       await page.getByRole("link", { name: "Back to settings" }).click();
       await menuEmail(personal);
 

@@ -1,6 +1,7 @@
 import { afterAll, beforeEach, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { setFallbackOrigin } from "@/lib/origin";
+import { __resetLimitForTests, resendAddressRateLimit, signUpEmailRateLimit } from "@/lib/rate-limit";
 
 /**
  * Services record where actions came from (#267). Routes set it per request;
@@ -104,6 +105,9 @@ beforeEach(async () => {
     const deletes = tables.map((t) => `DELETE FROM "public"."${t}";`).join(" ");
     await prisma.$executeRawUnsafe(`DO $$ BEGIN ${deletes} END $$`);
   }
+  // Tests sign up with the same few addresses; the accounts are gone, so their email counts go too (#406).
+  await __resetLimitForTests(resendAddressRateLimit);
+  await __resetLimitForTests(signUpEmailRateLimit);
   vi.clearAllMocks();
 });
 

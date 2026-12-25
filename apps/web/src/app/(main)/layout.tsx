@@ -1,6 +1,7 @@
 import { auth } from "@/auth";
 import { AppShell } from "@/components/app-shell";
 import { RealtimeProvider } from "@/components/realtime-provider";
+import { ServerSession } from "@/components/session-provider";
 import { getStaffBadge } from "@/lib/queries/badges";
 import { getUserCommunities } from "@/lib/services/communities";
 import { countUnreadNotifications } from "@/lib/services/notifications";
@@ -30,12 +31,14 @@ export default async function MainLayout({
     : [[], 0, 0, null, null];
 
   return (
-    // One live connection for the whole site (#340): unread counts and new messages.
-    <RealtimeProvider initial={{ messages, notifications }} enabled={!!userId}>
-      <AppShell userCommunities={communities.map(({ name }) => ({ name }))} accountBadge={accountBadge}>
-        {userId && <ThemePreferenceSync userId={userId} saved={theme} />}
-        {children}
-      </AppShell>
-    </RealtimeProvider>
+    <ServerSession session={session}>
+      {/* One live connection for the whole site (#340): unread counts and new messages. */}
+      <RealtimeProvider initial={{ messages, notifications }} enabled={!!userId}>
+        <AppShell userCommunities={communities.map(({ name }) => ({ name }))} accountBadge={accountBadge}>
+          {userId && <ThemePreferenceSync userId={userId} saved={theme} />}
+          {children}
+        </AppShell>
+      </RealtimeProvider>
+    </ServerSession>
   );
 }

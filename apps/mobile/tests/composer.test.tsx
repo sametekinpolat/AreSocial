@@ -29,7 +29,7 @@ jest.mock("@/lib/api", () => ({
     config: jest.fn(),
     me: { communities: jest.fn() },
     communities: { settings: { flairs: jest.fn() } },
-    posts: { create: jest.fn() },
+    posts: { create: jest.fn(), edit: jest.fn() },
     linkPreviews: { request: jest.fn(), get: jest.fn() },
   },
 }));
@@ -92,6 +92,7 @@ describe("composer", () => {
     await waitFor(() => expect(create).toHaveBeenCalled());
     expect(create).toHaveBeenCalledWith({
       communityId: "c-study",
+      clientKey: expect.any(String),
       title: "Exam tips for Friday",
       bodyLength: 12,
       content: {
@@ -132,6 +133,56 @@ describe("composer", () => {
     expect(await screen.findByText("You're posting too fast.")).toBeTruthy();
     expect(screen.getByLabelText("Post title").props.value).toBe("Exam tips");
     expect(router.back).not.toHaveBeenCalled();
+  });
+
+  it("tries again with the same key, and a new post gets a new one (#369)", async () => {
+    mockParams.community = "study";
+    create.mockRejectedValueOnce(new ApiRequestError("RATE_LIMITED", "No connection.", 429));
+    const { unmount } = await renderComposer();
+    await fireEvent.changeText(await screen.findByLabelText("Post title"), "Exam tips");
+    await fireEvent.press(button("Post"));
+    await screen.findByText("No connection.");
+    await fireEvent.press(button("Post"));
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(2));
+    expect(create.mock.calls[1]).toEqual(create.mock.calls[0]);
+
+    await unmount();
+    await renderComposer();
+    await fireEvent.changeText(await screen.findByLabelText("Post title"), "Exam tips");
+    await fireEvent.press(button("Post"));
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(3));
+    expect(create.mock.calls[2]![0].clientKey).not.toBe(create.mock.calls[0]![0].clientKey);
+  });
+
+  it("goes on editing the post when the first try had worked and the draft changed since (#369)", async () => {
+    mockParams.community = "study";
+    const saved = makePost({ id: "first", title: "Exam tips", communityName: "study", body: null, content: null });
+    create.mockResolvedValue({ ...saved, draftChanged: true });
+    jest.mocked(api.posts.edit).mockResolvedValue({ ...saved, title: "Exam tips, part 2" });
+    await renderComposer();
+    await fireEvent.changeText(await screen.findByLabelText("Post title"), "Exam tips, part 2");
+    await fireEvent.press(button("Post"));
+
+    expect(await screen.findByText("Your first try was already posted. Save to update it with your changes.")).toBeTruthy();
+    expect(screen.getByLabelText("Post title").props.value).toBe("Exam tips, part 2");
+    expect(api.posts.edit).not.toHaveBeenCalled();
+    expect(router.back).not.toHaveBeenCalled();
+
+    await fireEvent.press(button("Save"));
+    await waitFor(() => expect(api.posts.edit).toHaveBeenCalledWith("first", expect.objectContaining({ title: "Exam tips, part 2" })));
+    await waitFor(() => expect(router.back).toHaveBeenCalled());
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  it("says that the first try's post stays in its community (#369)", async () => {
+    mockParams.community = "art";
+    create.mockResolvedValue({ ...makePost({ id: "first", communityName: "study" }), draftChanged: true });
+    await renderComposer();
+    await fireEvent.changeText(await screen.findByLabelText("Post title"), "Exam tips");
+    await fireEvent.press(button("Post"));
+    expect(await screen.findByText(/already posted in c\/study, and a post can't move/)).toBeTruthy();
+    expect(screen.getByText("c/study")).toBeTruthy();
+    expect(screen.queryByText("c/art")).toBeNull();
   });
 
   it("uploads photos as they're picked and posts them once ready", async () => {

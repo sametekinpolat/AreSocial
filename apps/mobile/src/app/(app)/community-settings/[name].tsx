@@ -26,6 +26,7 @@ import { MOD_REASON_MAX } from "@aresocial/shared/moderation";
 import { ACCOUNT_BEING_DELETED_LABEL } from "@aresocial/shared/validations/account-deletion";
 import type { CommunityRule, CommunitySettingsResponse, ModeratorPermissionSet, TeamModerator } from "@aresocial/shared/api";
 import { isHexColor } from "@aresocial/shared/design";
+import { RULE_LIMITS } from "@aresocial/shared/validations/community";
 import { FLAIR_LIMITS, type ManagedFlair } from "@aresocial/shared/validations/flair";
 import { FlairColorField } from "@/components/flairs/flair-color-field";
 import { Avatar, Button, Chip, EmptyState, Field, InlineAlert, Input, Screen, SectionCard, Sheet, Skeleton, Text } from "@/components/ui";
@@ -172,16 +173,16 @@ function RuleForm({ draft, pending, onSave, onCancel }: { draft: RuleDraft; pend
   const [description, setDescription] = useState(draft.description);
   return (
     <>
-      <Field label="Title">
-        <Input value={title} onChangeText={setTitle} placeholder="Be kind" accessibilityLabel="Rule title" maxLength={100} />
+      <Field label="Title" hint={`${title.length}/${RULE_LIMITS.titleMax}`}>
+        <Input value={title} onChangeText={setTitle} placeholder="Be kind" accessibilityLabel="Rule title" maxLength={RULE_LIMITS.titleMax} />
       </Field>
-      <Field label="Description (optional)">
+      <Field label="Description (optional)" hint={`${description.length}/${RULE_LIMITS.descriptionMax}`}>
         <Input
           value={description}
           onChangeText={setDescription}
           placeholder="No insults or personal attacks."
           accessibilityLabel="Rule description"
-          maxLength={500}
+          maxLength={RULE_LIMITS.descriptionMax}
           multiline
           textAlignVertical="top"
           className="h-28 py-3"

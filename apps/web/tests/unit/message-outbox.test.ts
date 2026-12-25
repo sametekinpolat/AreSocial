@@ -53,6 +53,18 @@ describe("message outbox", () => {
     expect(outboxOf("deniz").sent.map((m) => m.body)).toEqual(["three"]);
   });
 
+  it("keeps a message's key when it is retried, and gives the same words a new one when they're written again (#369)", async () => {
+    const keys: string[] = [];
+    const deliver = async (_: string, clientKey: string) => (keys.push(clientKey), null);
+    sendMessage("deniz", "one", deliver);
+    await settled([["one", true]]);
+    retryUnsent("deniz", outboxOf("deniz").unsent[0]!, deliver);
+    sendMessage("deniz", "one", deliver);
+    await vi.waitFor(() => expect(keys).toHaveLength(3));
+    expect(keys[1]).toBe(keys[0]);
+    expect(keys[2]).not.toBe(keys[0]);
+  });
+
   it("retries several in a row at the end, and removes one", async () => {
     const { asked, deliver, nth } = server();
     for (const body of ["one", "two", "three"]) sendMessage("deniz", body, deliver);
@@ -62,7 +74,7 @@ describe("message outbox", () => {
     retryUnsent("deniz", one!, deliver);
     retryUnsent("deniz", one!, deliver); // A double click sends it once.
     retryUnsent("deniz", two!, deliver);
-    removeUnsent("deniz", three!.id);
+    removeUnsent("deniz", three!.clientKey);
     expect(unsent()).toEqual([["one", false], ["two", false]]);
     (await nth(3)).answer(stored("one"));
     (await nth(4)).answer(null);

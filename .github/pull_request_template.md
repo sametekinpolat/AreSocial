@@ -29,5 +29,5 @@ Closes #<!-- issue number; use "Part of #…" if this covers only part of it -->
 - [ ] `pnpm lint`, `pnpm typecheck` and `pnpm test` pass
 - [ ] Tests added or updated for what changed
 - [ ] Web and mobile both covered, or the missing side is noted in the issue
-- [ ] Database changes come with a Prisma migration
+- [ ] Database changes come with a Prisma migration that sorts after every merged one (see "Database changes" in CONTRIBUTING.md)
 - [ ] Nothing outside the issue's scope, and no secrets committed

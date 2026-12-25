@@ -17,6 +17,8 @@ import { requestPasswordReset, resetPassword } from "@/lib/services/password-res
 import { changePassword } from "@/lib/services/settings";
 import type { MobileSignedIn } from "@aresocial/shared/api";
 import { signedOutMessage } from "@aresocial/shared/sessions";
+import { loginFailureRateLimit, loginRateLimit } from "@/lib/rate-limit";
+import { limitTestIp } from "./api-helpers";
 import { expectFail, expectOk, makeUser } from "./factories";
 
 /**
@@ -501,11 +503,58 @@ const hasRedis = await redisAvailable();
 if (!hasRedis && process.env.REQUIRE_REDIS) throw new Error("REQUIRE_REDIS is set but Redis is unreachable.");
 
 describe.skipIf(!hasRedis)("sign-in limits (Redis)", () => {
-  it("allows 5 attempts per IP per minute", async () => {
+  const people = (count: number) => Promise.all(Array.from({ length: count }, () => makePasswordUser()));
+
+  it("lets 100 people log in from one network at the same moment (#406)", async () => {
+    const sameIp = limitTestIp();
+    const users = await people(100);
+    const results = await Promise.all(users.map((user) => mobileLogin(loginInput(user.email), sameIp)));
+    expect(results.filter((result) => !result.ok)).toEqual([]);
+  });
+
+  it("allows 120 attempts per network per minute, right or wrong (#406)", async () => {
+    const sameIp = limitTestIp();
+    const [one, two] = await people(2);
+    await loginRateLimit.penalty(sameIp, 119);
+    expectOk(await mobileLogin(loginInput(one.email), sameIp));
+    expectFail(await mobileLogin(loginInput(two.email), sameIp), "RATE_LIMITED");
+    expectOk(await mobileLogin(loginInput(two.email), limitTestIp()));
+  });
+
+  it("refuses a network after 50 wrong passwords, and a login in between doesn't reset that (#406)", async () => {
+    const sameIp = limitTestIp();
+    const users = await people(7);
+    for (const user of users.slice(0, 5)) {
+      for (let i = 0; i < 9; i++) expectFail(await mobileLogin(loginInput(user.email, "wrong"), sameIp), "UNAUTHORIZED");
+      expectOk(await mobileLogin(loginInput(user.email), sameIp));
+    }
+    const [, , , , , last, other] = users;
+    for (let i = 0; i < 5; i++) expectFail(await mobileLogin(loginInput(last.email, "wrong"), sameIp), "UNAUTHORIZED");
+
+    // A right password gets the same answer as a wrong one, for real and made-up accounts.
+    const refused = await mobileLogin(loginInput(other.email), sameIp);
+    expectFail(refused, "RATE_LIMITED");
+    expect(await mobileLogin(loginInput(other.email, "wrong"), sameIp)).toEqual(refused);
+    expect(await mobileLogin(loginInput("ghost@example.test"), sameIp)).toEqual(refused);
+    expectOk(await mobileLogin(loginInput(other.email), limitTestIp()));
+  });
+
+  it("answers no more guesses when they come at the same moment (#406)", async () => {
+    const sameIp = limitTestIp();
+    const users = await people(20);
+    await loginFailureRateLimit.penalty(sameIp, 45);
+    const results = await Promise.all(users.map((user) => mobileLogin(loginInput(user.email, "wrong"), sameIp)));
+    const answered = results.filter((result) => !result.ok && result.code === "UNAUTHORIZED");
+    expect(answered).toHaveLength(5);
+    for (const result of results.filter((result) => !answered.includes(result))) expectFail(result, "RATE_LIMITED");
+  });
+
+  it("allows 20 logins per account per 10 minutes, each of which sends an email (#406)", async () => {
     const user = await makePasswordUser();
-    const sameIp = `10.250.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250) + 1}`;
-    for (let i = 0; i < 5; i++) expectFail(await mobileLogin(loginInput(user.email, "wrong"), sameIp), "UNAUTHORIZED");
-    expectFail(await mobileLogin(loginInput(user.email), sameIp), "RATE_LIMITED");
+    for (let i = 0; i < 20; i++) expectOk(await mobileLogin(loginInput(user.email), ip()));
+    expectFail(await mobileLogin(loginInput(user.username), ip()), "RATE_LIMITED");
+    // Only someone with the right password hears about it.
+    expectFail(await mobileLogin(loginInput(user.email, "wrong"), ip()), "UNAUTHORIZED");
   });
 
   it("locks an account after 10 failures from any IPs, even with the right password", async () => {

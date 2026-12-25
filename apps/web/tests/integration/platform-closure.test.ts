@@ -7,13 +7,14 @@ import { requestAccountDeletion } from "@/lib/services/account-deletion";
 import { getDeletedCommunities, restoreCommunity } from "@/lib/services/deleted-communities";
 import { deleteCommunity, getPlatformModerationOverview, setCommunityOpen, transferOwnership } from "@/lib/services/moderation";
 import { listNotifications } from "@/lib/services/notifications";
-import { sendPendingPushes, type ExpoMessage } from "@/lib/services/push";
+import type { ExpoMessage } from "@/lib/services/push";
 import { GET as panelRoute } from "@/app/api/v1/communities/[name]/moderation/route";
 import { GET as settingsRoute } from "@/app/api/v1/communities/[name]/settings/route";
 import { PUT as statusRoute } from "@/app/api/v1/communities/[name]/status/route";
 import { POST as registerRoute } from "@/app/api/v1/me/push-token/route";
 import { PASSWORD, ctx, json, makeAppUser, postJson, putJson, request, signInAs, tokenFor } from "./api-helpers";
 import { ALL_PERMISSIONS, expectFail, expectOk, join, makeCommunity, makeGlobalModerator, makeModerator } from "./factories";
+import { pushRun } from "./push-helpers";
 
 /** A community the global moderators closed stays closed until one of them reopens it (#408). */
 
@@ -164,7 +165,7 @@ describe("telling the owner", () => {
 
     expectOk(await w.set(w.globalMod, false, REASON));
     const pushed: ExpoMessage[] = [];
-    await sendPendingPushes(new Date(), async (messages) => {
+    await pushRun(async (messages) => {
       pushed.push(...messages);
       return messages.map((_, i) => ({ status: "ok" as const, id: `ticket-${i}` }));
     });

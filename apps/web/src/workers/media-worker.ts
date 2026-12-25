@@ -1,10 +1,10 @@
 /**
- * Media worker: `pnpm worker:media`. Consumes the "media" and "exports" queues
- * that the web app fills (see src/lib/media/queue.ts and docs/media/README.md).
+ * Media worker: `pnpm worker:media`. Consumes the "media", "exports" and
+ * "pushes" queues (see src/lib/media/queue.ts and docs/media/README.md).
  *
  * Run as many copies as you need, on any machine that reaches Postgres,
  * Redis and the S3 store. Each copy processes MEDIA_WORKER_CONCURRENCY jobs
- * at once, plus one data export. In production run it in its own container: no inbound network,
+ * at once, plus one data export and one push run. In production run it in its own container: no inbound network,
  * a non-root user, and CPU/memory limits, since it is the one process that
  * parses untrusted files and fetches user-given links (link previews).
  */
@@ -18,11 +18,16 @@ import {
   exportQueue,
   MEDIA_QUEUE,
   mediaQueue,
+  PUSH_QUEUE,
+  pushQueue,
   redisConnection,
+  removeOldPushSchedule,
+  schedulePushes,
   type DataExportJob,
   type EventNotifyJob,
   type LinkPreviewJob,
   type ProcessMediaJob,
+  type PushReceiptsJob,
 } from "@/lib/media/queue";
 import { dataExportDir } from "@/lib/data-export/config";
 import { handleFailedJob } from "@/lib/media/failed-jobs";
@@ -40,7 +45,7 @@ import {
 import { buildDataExport, expireDataExports } from "@/lib/services/data-export";
 import { notifyEventMembers } from "@/lib/services/events";
 import { pruneOldNotifications } from "@/lib/services/notifications";
-import { pushProvider, sendPendingPushes } from "@/lib/services/push";
+import { checkPushReceipts, pushProvider, sendPendingPushes } from "@/lib/services/push";
 import { finalizeDueAccountDeletions } from "@/lib/services/account-deletion-final";
 import { hideDeletedCommunityPhotos } from "@/lib/services/deleted-communities";
 import { getMediaConfig } from "@/lib/media/config";
@@ -65,6 +70,10 @@ sharp.cache(false);
 sharp.concurrency(Math.max(1, Number(process.env.MEDIA_SHARP_THREADS || 2)));
 
 const concurrency = Math.max(1, Number(process.env.MEDIA_WORKER_CONCURRENCY || 2));
+
+// Push notifications (#273, #391): what's new since each phone's last push.
+// Off unless PUSH_NOTIFICATIONS=expo.
+await schedulePushes(pushProvider() === "expo");
 
 const worker = new Worker(
   MEDIA_QUEUE,
@@ -111,7 +120,8 @@ const worker = new Worker(
       case "event-notify":
         return notifyEventMembers((job.data as EventNotifyJob).eventId);
       case "push-send":
-        return sendPendingPushes();
+        // From a version before pushes had their own queue (#391), which sends them now.
+        return removeOldPushSchedule();
       default:
         throw new UnrecoverableError(`Unknown media job: ${job.name}`);
     }
@@ -127,7 +137,24 @@ const exportWorker = new Worker(
   { connection: redisConnection(), concurrency: 1, lockDuration: 60_000, maxStalledCount: 2 }
 );
 
-for (const w of [worker, exportWorker]) {
+/** Ends a push run after its current requests, so a deploy doesn't cut it off and repeat them. */
+const stopping = new AbortController();
+const pushWorker = new Worker(
+  PUSH_QUEUE,
+  async (job: Job) => {
+    switch (job.name) {
+      case "push-send":
+        return sendPendingPushes({ signal: stopping.signal });
+      case "push-receipts":
+        return checkPushReceipts(job.data as PushReceiptsJob);
+      default:
+        throw new UnrecoverableError(`Unknown push job: ${job.name}`);
+    }
+  },
+  { connection: redisConnection(), concurrency: 1 }
+);
+
+for (const w of [worker, exportWorker, pushWorker]) {
   w.on("failed", (job, error) => void handleFailedJob(job, error));
   w.on("error", (error) => console.error(`${w.name} worker error`, error));
 }
@@ -161,13 +188,6 @@ await mediaQueue().upsertJobScheduler("legal-records-expire", { every: 24 * HOUR
 await mediaQueue().upsertJobScheduler("messages-expire", { every: 24 * HOUR }, { name: "messages-expire" });
 // Moderators' 2FA resets take effect after 72 hours; spent sign-in challenges go (#348).
 await mediaQueue().upsertJobScheduler("two-factor", { every: HOUR }, { name: "two-factor" });
-// Push notifications (#273): what's new since each phone's last push.
-// Off unless PUSH_NOTIFICATIONS=expo: no push provider is chosen yet.
-if (pushProvider() === "expo") {
-  await mediaQueue().upsertJobScheduler("push-send", { every: 10 * 1000 }, { name: "push-send", opts: { attempts: 1 } });
-} else {
-  await mediaQueue().removeJobScheduler("push-send");
-}
 // Fresh GeoLite2 files for session locations (#266); does nothing without a MaxMind key.
 await mediaQueue().upsertJobScheduler("geoip-update", { every: 7 * 24 * HOUR }, { name: "geoip-update" });
 
@@ -177,8 +197,9 @@ console.log(
 
 async function shutdown(signal: string) {
   console.log(`media worker: ${signal}, finishing current jobs...`);
-  await Promise.all([worker.close(), exportWorker.close()]);
-  await Promise.all([mediaQueue().close(), exportQueue().close()]);
+  stopping.abort();
+  await Promise.all([worker.close(), exportWorker.close(), pushWorker.close()]);
+  await Promise.all([mediaQueue().close(), exportQueue().close(), pushQueue().close()]);
   await prisma.$disconnect();
   process.exit(0);
 }

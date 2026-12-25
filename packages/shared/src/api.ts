@@ -1,3 +1,4 @@
+import type { DraftChanged } from "./client-key";
 import type { TwoFactorMethodName } from "./validations/two-factor";
 import type { ServiceErrorCode } from "./result";
 import type { BadgeDisplay } from "./badges";
@@ -324,7 +325,7 @@ export type CreateCommunityResponse = { name: string };
 export type MembershipResponse = { isMember: boolean; memberCount: number };
 
 /** `POST /api/v1/communities/{name}/events`: the event and its pinned announcement post. */
-export type CreateEventResponse = { eventId: string; postId: string };
+export type CreateEventResponse = { eventId: string; postId: string } & DraftChanged;
 
 /** `PUT /api/v1/events/{id}/rsvp`. */
 export type RsvpResponse = { going: boolean; participantCount: number };
@@ -905,6 +906,8 @@ export type DirectMessage = {
   body: string | null;
   createdAt: string;
   state: "visible" | "deleted" | "removed";
+  /** Your own messages only (#369): the key it was sent with, to match it to a waiting bubble. */
+  clientKey?: string;
 };
 
 /** Whether you can send to someone. `reason` is shown with the disabled Message button. */

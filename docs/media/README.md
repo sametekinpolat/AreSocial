@@ -261,7 +261,8 @@ SHA-256 with `findMediaEvidence`, which returns signed vault URLs.
 ### Jobs
 
 All are BullMQ job schedulers, upserted by every worker, except the ones "on
-request". `data-export` has its own queue, `exports`; the rest share `media`:
+request". `data-export` has its own queue, `exports`, and the two push jobs
+share `pushes`; the rest use `media`:
 
 | Job | Every | Does |
 | --- | --- | --- |
@@ -277,6 +278,8 @@ request". `data-export` has its own queue, `exports`; the rest share `media`:
 | `deleted-communities` | 24 h | `hideDeletedCommunityPhotos` (#399): once a deleted community can't be restored any more (30 days), its photos are for global moderators only and leave the public bucket |
 | `notifications-prune` | 24 h | `pruneOldNotifications` (#62): deletes notifications older than `NOTIFICATION_RETENTION_DAYS` (90 by default), except unread report alerts |
 | `event-notify` | on request | `notifyEventMembers` (#204): tells a new event's community members, 1,000 per insert. Safe to retry: members already notified are skipped. If the queue is down, `createEvent` runs it in the request instead |
+| `push-send` | 10 s, only with `PUSH_NOTIFICATIONS=expo` | `sendPendingPushes` (#273, #391): pushes what each phone hasn't been told about yet (see Push notifications) |
+| `push-receipts` | on request, 15 min after a push | `checkPushReceipts` (#391): asks Expo what Google and Apple answered, deletes tokens that no longer work and logs other errors |
 | `reconcile` | 24 h | `reconcileMediaStorage`: deletes objects older than 24 h with no owner: uploads and public renditions without a Media row, vault objects without a Media or evidence row. Keys not in the `keys.ts` layout are never touched |
 
 `reconcile` is the safety net for objects that never got an outbox entry
@@ -384,6 +387,36 @@ createPost(link) ──▶ attaches the same row (never waits for it)
   to twice. After that, or after three errors, the request is marked failed and
   its uploaded ZIP, if any, is deleted.
 
+## Push notifications (#273, #391)
+
+- **Own queue, one run at a time**, however many workers there are (the queue's
+  global concurrency is 1). Two runs at once would send the same pushes, and a
+  long run takes no slot from uploads.
+- **Quick.** One query loads 1,000 phones; they are sent and marked before the
+  next 1,000. Three requests of 100 pushes run at a time, at most 500 pushes a
+  second (Expo allows 600). Each run with something to do logs its number of
+  phones and its time.
+- **None skipped.** A run leaves notifications from the last 5 seconds
+  (`PUSH_SETTLE_MS`) to the next one, because a notification can be saved a
+  moment after the time it carries. So a push takes up to about 15 seconds.
+
+| Expo's answer | What happens |
+| --- | --- |
+| No connection, 429 or 5xx (except 504) | The run ends; the next one tries again, until the notification is an hour old |
+| Timeout (30 s), 504, lost connection, unreadable | One more try. If that fails too, the phones count as pushed and the run ends |
+| Another refused request | Logged; the other phones go on, and the next run tries it again |
+| `DeviceNotRegistered` | The token is deleted, unless the phone has registered again |
+| `InvalidCredentials`, `MismatchSenderId` | Logged as `ERROR`, not tried again: fix the push credentials in the Expo project |
+
+A worker that stops ends its run after the current requests. If it is killed
+between sending and marking, up to 300 phones can get a repeat, which replaces
+the first copy where the phone allows it.
+
+**Deploys and rollbacks.** Up to 0.3.5 `push-send` was scheduled on the `media`
+queue. Every worker removes that schedule when it starts. After a rollback the
+old version schedules it there again and doesn't read `pushes`, so only one
+schedule ever sends.
+
 ## Scaling notes
 
 - The web app does only small JSON work per upload. Bandwidth goes
@@ -432,8 +465,9 @@ worker and for jobs that no request waits for, such as link previews.
 
 `getMediaHealth` checks that the pipeline keeps up: storage answers within
 3 seconds (#450), a worker is
-connected to both queues, no job has waited over 5 minutes (exports may), at most 50 jobs failed
-recently (BullMQ keeps failures for 24 hours), no upload has been
+connected to each queue, no job or push run has waited over 5 minutes
+(exports may), at most 50 jobs failed recently (BullMQ keeps failures for 24
+hours; failed push runs don't count, since the next run tries again), no upload has been
 processing for 15 minutes, and nothing has waited over 30 minutes for
 deletion or for its move into the vault, and no hidden media is still in
 the public bucket. Each failed check is one line in `problems`.

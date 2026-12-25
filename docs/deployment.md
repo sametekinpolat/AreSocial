@@ -1,9 +1,10 @@
 # Deployment
 
 How AreSocial reaches a server (#249, part of #32). Today there is one
-environment: **staging**, a closed beta at `https://aresocial.sametekinpolat.com`.
-Production comes later (#32) and will use the same setup with its own
-server, secrets and approval step.
+environment, a closed beta at `https://aresocial.org`. It is the real site
+(#616): every merge to `main` reaches its users. It started as a staging
+server, so settings and files still say `staging`. A separate staging site
+can come later (#32), with the same setup and its own server and secrets.
 
 ## Overview
 
@@ -42,8 +43,8 @@ GitHub: merge to main → CI Pipeline (tests, then its deploy-staging job)
   deploy (over SSH): deploy.sh <commit>
     pull → migrate → start web + worker → health check → (rollback on failure)
 
-Visitor → Cloudflare → tunnel → cloudflared ─┬─ web:3000              aresocial.sametekinpolat.com
-                                             └─ seaweedfs:8333        aresocial-media.sametekinpolat.com
+Visitor → Cloudflare → tunnel → cloudflared ─┬─ web:3000              aresocial.org
+                                             └─ seaweedfs:8333        media.aresocial.org
 ```
 
 Everything lives in `/opt/aresocial` on the server: the files from `deploy/`
@@ -97,9 +98,9 @@ someone was using. Images are tagged with the full commit SHA and with
    The deploy is part of the CI run on purpose: the repository's default
    branch is `development`, and a workflow triggered *after* another one
    (`workflow_run`) would count as running on `development`, which the
-   `staging` environment refuses.
+   `deploy` environment refuses.
 3. **build**: both images are built and pushed, tagged with the commit SHA.
-4. **deploy** (GitHub Environment `staging`): copies `deploy/` to the server
+4. **deploy** (GitHub Environment `deploy`): copies `deploy/` to the server
    and runs `deploy.sh <sha>`, which
    - pulls the new images;
    - starts Postgres, Redis and SeaweedFS if they aren't running or their
@@ -114,7 +115,7 @@ someone was using. Images are tagged with the full commit SHA and with
      **If that fails, the previous version is started again** and the deploy
      is marked failed;
    - removes app images older than the previous version.
-5. The workflow checks that `https://aresocial.sametekinpolat.com/api/health`
+5. The workflow checks that `https://aresocial.org/api/health`
    reports the new commit, and that storage answers at the public media
    address. If only the media check fails, the new version is live but
    uploads and images don't work: look at
@@ -260,7 +261,7 @@ SQL
 | Where | What |
 | --- | --- |
 | `/opt/aresocial/.env` on the server (`chmod 600`) | Every app secret: database password, `AUTH_SECRET`, SMTP, S3 keys, tunnel token… Template: `deploy/.env.staging.example` |
-| GitHub → Settings → Environments → `staging` → secrets | `STAGING_SSH_HOST`, `STAGING_SSH_PORT` (optional), `STAGING_SSH_USER`, `STAGING_SSH_KEY`, `STAGING_SSH_KNOWN_HOSTS` |
+| GitHub → Settings → Environments → `deploy` → secrets | `STAGING_SSH_HOST`, `STAGING_SSH_PORT` (optional), `STAGING_SSH_USER`, `STAGING_SSH_KEY`, `STAGING_SSH_KNOWN_HOSTS` |
 | GitHub → Settings → Secrets and variables → Actions → **Variables** | `STAGING_APP_URL`, `STAGING_MEDIA_BASE_URL`, `STAGING_S3_PUBLIC_ENDPOINT` (public; built into the web image) |
 
 The repository is public, and so are its Actions logs: hosts, users and keys
@@ -374,18 +375,34 @@ Without it, everything works and the port column stays empty.
 
 Every hostname comes from configuration:
 
-1. Cloudflare: add the new hostnames to the tunnel (Public Hostnames).
-2. `/opt/aresocial/.env`: `NEXT_PUBLIC_APP_URL`, `AUTH_URL`, `APP_ORIGIN`,
-   `S3_PUBLIC_ENDPOINT`, `MEDIA_PUBLIC_BASE_URL`.
-3. GitHub variables `STAGING_*` (same values), then run the deploy workflow.
-4. The GitHub OAuth app: homepage and callback URL.
-5. Brevo: verify the new sender domain if the from address changes.
-6. `apps/mobile/.env.staging`, then build a new APK. Old APKs keep calling
+Before the switch (the running site doesn't notice):
+
+1. Cloudflare: add the domain, then the new hostnames to the tunnel (Public
+   Hostnames). Keep the old ones.
+2. Cloudflare, for the new domain: the `nosniff` rule for the media hostname,
+   and a new cache purge token (both under
+   [Cloudflare Tunnel](#2-cloudflare-tunnel)).
+3. Brevo: verify the new sender domain if the from address changes.
+4. Microsoft sign-in, if used: add the new redirect URI next to the old one.
+
+The switch:
+
+5. Back up the database (see [Backups](#backups)).
+6. `/opt/aresocial/.env`: `NEXT_PUBLIC_APP_URL`, `AUTH_URL`, `APP_ORIGIN`,
+   `S3_PUBLIC_ENDPOINT`, `MEDIA_PUBLIC_BASE_URL` (only the host changes: keep
+   the bucket name at the end), `CLOUDFLARE_ZONE_ID`,
+   `CLOUDFLARE_PURGE_TOKEN`, and `SMTP_FROM_EMAIL` if it changes.
+7. GitHub variables `STAGING_*` (same values), then run the deploy workflow.
+8. The GitHub OAuth app, if used: homepage and callback URL.
+9. `apps/mobile/.env.staging`, then build a new APK. Old APKs keep calling
    the old address, so keep it working until testers have updated.
 
-Cloudflare's free certificate covers one level below the domain
-(`*.example.com`), so use names like `app-media.example.com`, not
-`media.app.example.com`.
+People using the website have to sign in again: cookies belong to the old
+address.
+
+Cloudflare's free certificate covers the domain and one level below it
+(`example.com`, `*.example.com`), so `media.example.com` works and
+`media.app.example.com` doesn't.
 
 ## Server setup (once)
 
@@ -419,8 +436,8 @@ Cloudflare dashboard → Zero Trust → Networks → Tunnels → **Create a tunn
 
 | Hostname | Service |
 | --- | --- |
-| `aresocial.sametekinpolat.com` | `http://web:3000` |
-| `aresocial-media.sametekinpolat.com` | `http://seaweedfs:8333` |
+| `aresocial.org` | `http://web:3000` |
+| `media.aresocial.org` | `http://seaweedfs:8333` |
 
 Cloudflare creates the DNS records. Under the zone's **Speed / Caching**
 nothing needs changing; media files get Cloudflare's caching for free.
@@ -432,20 +449,24 @@ multipart uploads).
 **Purge removed media (#102, free).** When media is hidden or deleted, the
 app asks Cloudflare to drop its cached copy. Create a token under My
 Profile → API Tokens → Create Token → Custom, with only **Zone → Cache
-Purge → Purge**, limited to the `sametekinpolat.com` zone. Put it in
+Purge → Purge**, limited to the `aresocial.org` zone. Put it in
 `CLOUDFLARE_PURGE_TOKEN`, and the zone's ID (zone Overview page, right
 column) in `CLOUDFLARE_ZONE_ID`. Without them nothing is purged and a cached
 copy stays until it expires.
 
 **`nosniff` on media (#102, free).** Rules → Transform Rules → Modify
-Response Header → for hostname `aresocial-media.sametekinpolat.com`, set
+Response Header → for hostname `media.aresocial.org`, set
 `X-Content-Type-Options` to `nosniff`.
 
 ### 3. Email (Brevo)
 
-Brevo free plan: 300 emails a day.
+Brevo free plan: 300 emails a day. Put the plan's number in
+`EMAIL_DAILY_LIMIT` and raise it when you move to a larger one. The website
+and the worker count their emails together, per day in UTC, and log
+`WARNING: … emails are used` at 70% and `ERROR: the daily email limit is
+reached` at 100% (#406). No email is held back.
 
-1. Brevo → Senders, Domains → add `sametekinpolat.com` and add the DKIM/DMARC
+1. Brevo → Senders, Domains → add `aresocial.org` and add the DKIM/DMARC
    records it shows in Cloudflare DNS (DNS only, not proxied).
 2. Brevo → SMTP & API → SMTP: copy the login into `SMTP_USER` and create an
    SMTP key for `SMTP_PASSWORD`.
@@ -460,8 +481,8 @@ keys are empty it is hidden from the sign-in page and Settings, and the
 server refuses it. Use separate apps for local development and staging.
 
 **GitHub.** GitHub → Settings → Developer settings → OAuth Apps → new app with homepage
-`https://aresocial.sametekinpolat.com` and callback
-`https://aresocial.sametekinpolat.com/api/auth/callback/github`. Put its ID
+`https://aresocial.org` and callback
+`https://aresocial.org/api/auth/callback/github`. Put its ID
 and secret into `AUTH_GITHUB_ID` and `AUTH_GITHUB_SECRET`.
 
 **Microsoft.** In the [Azure portal](https://portal.azure.com) (any tenant
@@ -471,7 +492,7 @@ you control; university IT isn't needed):
    - Supported account types: **Accounts in any organizational directory and
      personal Microsoft accounts** (multitenant + personal).
    - Redirect URI: platform **Web**,
-     `https://aresocial.sametekinpolat.com/api/auth/callback/microsoft-entra-id`
+     `https://aresocial.org/api/auth/callback/microsoft-entra-id`
      (locally `http://localhost:3000/api/auth/callback/microsoft-entra-id`).
 2. Overview → copy the **Application (client) ID** into
    `AUTH_MICROSOFT_ENTRA_ID_ID`.
@@ -498,7 +519,7 @@ and `chmod 600 .env`.
 
 ### 6. GitHub
 
-- Environment `staging` with the five `STAGING_SSH_*` secrets, limited to
+- Environment `deploy` with the five `STAGING_SSH_*` secrets, limited to
   the `main` branch (Deployment branches).
 - The three `STAGING_*` variables as **repository** variables (the image
   build doesn't run in the environment, so environment variables don't
@@ -638,14 +659,14 @@ dev app instead: double-click `scripts\build-dev-apk.bat` (or run
    the folder. `build-dev-apk.bat --install` installs it on the USB phone
    instead.
 
-The dev app is **AreSocial Dev** (`com.aresocial.app.dev`, scheme
+The dev app is **AreSocial Dev** (`org.aresocial.app.dev`, scheme
 `aresocial-dev://`): it installs next to the staging app. It holds no app
 code of its own; start the dev server (`scripts\dev.bat --no-update`) and
 open it from there. Rebuild it only when native code changes (a new or
 updated native package, `app.json` or `app.config.js`).
 
 Pushes: Firebase only delivers to apps registered in its project. Add an
-Android app `com.aresocial.app.dev` to the Firebase project once and
+Android app `org.aresocial.app.dev` to the Firebase project once and
 download `google-services.json` again (it then lists both apps). Until
 then the dev app builds without pushes and says they aren't available.
 
@@ -665,6 +686,30 @@ Plug the phone in over USB and double-click `scripts\install-apk.bat`
   staging app.
 - `install-apk.bat --file <path>`: install a specific APK.
 
+The app's package was `com.aresocial.app` until #616. Android sees
+`org.aresocial.app` as another app: uninstall the old one by hand, or both
+stay on the phone.
+
+### Push notifications (#296)
+
+The server sends pushes to Expo, which passes them to Firebase. Once:
+
+1. Firebase project `aresocial` → Project settings → Your apps: the Android
+   app `org.aresocial.app`. Download `google-services.json` into
+   `apps/mobile/` on the machine that builds the APK. It isn't committed, and
+   the build fails without it.
+2. Firebase → Project settings → Service accounts → **Generate new private
+   key**. In the Expo project, open Credentials → Android →
+   `org.aresocial.app` and upload it as the **FCM V1 service account key**.
+   This file is secret: don't keep it in the repository.
+3. `apps/mobile/.env.staging` has the Expo project id
+   (`EXPO_PUBLIC_EAS_PROJECT_ID`). Build a new APK after changing it.
+4. Server `.env`: `PUSH_NOTIFICATIONS=expo`, then recreate the worker (or
+   deploy).
+
+Test on a real phone with the app closed. If nothing arrives, look for Expo
+errors in the worker's logs.
+
 ### Open links in the app (#272)
 
 Links to the site (shared posts, profiles, emails) open in the app when
@@ -681,7 +726,7 @@ it's installed. Android checks that the site allows it:
    `/.well-known/assetlinks.json`; without it links open in the browser.
 3. Build the APK: builds whose `EXPO_PUBLIC_API_URL` is `https://` claim
    that host. Check on the phone with
-   `adb shell pm get-app-links com.aresocial.app` (the host should say
+   `adb shell pm get-app-links org.aresocial.app` (the host should say
    `verified`).
 
 The dev app doesn't claim the site's links; its `aresocial-dev://` links

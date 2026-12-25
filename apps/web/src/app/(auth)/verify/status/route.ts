@@ -1,7 +1,7 @@
 import { cookies } from "next/headers";
 import type { VerificationStatusResponse } from "@aresocial/shared/api";
 import { auth } from "@/auth";
-import { checkRateLimit, verificationStatusRateLimit } from "@/lib/rate-limit";
+import { checkNetworkRateLimit, verificationStatusRateLimit } from "@/lib/rate-limit";
 import { getRequestIp } from "@/lib/request-ip";
 import { SIGNUP_PROOF_COOKIE, signupProofStatus } from "@/lib/services/signup-proof";
 import { withUnavailable } from "@/lib/unavailable";
@@ -17,7 +17,7 @@ import { withUnavailable } from "@/lib/unavailable";
  * reveals nothing about addresses.
  */
 export const GET = withUnavailable(async () => {
-  const { success } = await checkRateLimit(verificationStatusRateLimit, await getRequestIp());
+  const { success } = await checkNetworkRateLimit(verificationStatusRateLimit, await getRequestIp());
   if (!success) return Response.json({ error: "Too many checks. Please wait a moment." }, { status: 429, headers: NO_STORE });
 
   const session = await auth();

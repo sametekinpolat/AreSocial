@@ -25,6 +25,14 @@ jobs:
     steps:
       - name: Checkout Code
         uses: actions/checkout@v6
+        with:
+          # The migration check below also needs the commit before this one.
+          fetch-depth: 2
+
+      # First, so a newer push can't cancel the run before it finishes (#451).
+      # Uses the runner's own Node; nothing needs installing.
+      - name: Check Migration Order
+        run: node scripts/check-migrations.mjs
 
       # Uses the pnpm version pinned in package.json's packageManager.
       - name: Setup pnpm

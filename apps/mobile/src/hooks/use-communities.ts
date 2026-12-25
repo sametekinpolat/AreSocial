@@ -8,6 +8,7 @@ import { errorMessage } from "@/lib/errors";
 import { useSession } from "@/providers/session";
 import { myCommunitiesKey } from "./use-my-communities";
 import { communityKeys } from "./use-posts";
+import { useRefreshOwnProfile } from "./use-profile";
 
 /**
  * Communities (#163): the directory, joining and leaving, creating and
@@ -48,6 +49,7 @@ export function useMembership(name: string, current: MembershipResponse) {
   const queryClient = useQueryClient();
   const { status } = useSession();
   const toast = useToast();
+  const refreshOwnProfile = useRefreshOwnProfile();
 
   const mutation = useMutation({
     mutationFn: ({ next }: { next: MembershipResponse; previous: MembershipResponse }) => api.communities.setMembership(name, next.isMember),
@@ -62,6 +64,7 @@ export function useMembership(name: string, current: MembershipResponse) {
       void queryClient.invalidateQueries({ queryKey: communityKeys.detail(name) });
       // The sidebar's "My communities".
       void queryClient.invalidateQueries({ queryKey: myCommunitiesKey });
+      refreshOwnProfile();
     },
     onError: (error, { previous }) => {
       setCachedMembership(queryClient, name, previous);
@@ -85,10 +88,16 @@ export function useMembership(name: string, current: MembershipResponse) {
 }
 
 export function useCreateCommunity() {
+  const refreshOwnProfile = useRefreshOwnProfile();
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (input: { name: string; description?: string }) => api.communities.create(input),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: directoryKey }),
+    onSuccess: () => {
+      refreshOwnProfile();
+      // You're its first member: the sidebar and the composer's picker list it.
+      void queryClient.invalidateQueries({ queryKey: myCommunitiesKey });
+      return queryClient.invalidateQueries({ queryKey: directoryKey });
+    },
   });
 }
 

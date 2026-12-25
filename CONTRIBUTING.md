@@ -113,7 +113,12 @@ Keep your branch up to date by merging or rebasing `development` into it.
 - **Build from the shared kit.** Compose pages and screens from the existing UI components, design tokens and hooks. Don't hardcode colours, sizes or limits: limits and validation come from the Zod schemas in `packages/shared`.
 - **Web and mobile stay in step.** A user-facing feature should work and look consistent on both. If your change only covers one side, say so in the issue and the pull request, so the other side can be tracked.
 - **`packages/shared` runs everywhere**: browser, server and React Native. It must not import Next, React DOM, Prisma, Node built-ins or the web app's `@/` alias. The linter enforces this.
-- **Database changes** go through a Prisma migration (`pnpm prisma migrate dev --name <what-changed>`), committed with the change.
+- **Database changes** go through a Prisma migration, committed with the change. Migrations run in the order of their folder names, so a new one must sort after every migration already merged:
+  1. Update your branch from `development`, then create the migration without applying it: `pnpm prisma migrate dev --create-only --name <what-changed>`.
+  2. Look at the newest folder in `apps/web/prisma/migrations`. If its date is later than yours, rename your folder to a few minutes after it. Do this before applying it: a database that has already run it under the old name must be reset.
+  3. Apply it with `pnpm prisma migrate dev`.
+
+  Never rename, edit or delete a merged migration; add a new one instead. CI checks all of this and suggests a name if yours is wrong. To check your commits yourself, run `git fetch origin`, then `node scripts/check-migrations.mjs origin/development`. If another migration was merged after your checks ran, update your branch: GitHub's "Re-run" tests the old state again.
 - **Stay in scope.** Do what the issue's acceptance criteria ask. If you notice something else worth fixing, open a new issue for it rather than adding it to your pull request.
 - **Never commit secrets** (`.env` files, keys, tokens, keystores).
 

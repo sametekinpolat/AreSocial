@@ -1,6 +1,10 @@
 import { createServer, type AddressInfo, type Server, type Socket } from "node:net";
 import nodemailer from "nodemailer";
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
+
+const countEmail = vi.hoisted(() => vi.fn(async () => {}));
+vi.mock("@/lib/email-counter", () => ({ countEmail }));
+
 import { sendTwoFactorCodeEmail, sendVerificationEmail } from "@/lib/mail";
 
 /** What sending does when the mail server fails (#404): the real nodemailer against fake servers on this computer. */
@@ -33,6 +37,7 @@ async function listen(onConnect: (socket: Socket) => void, onLine: (line: string
 const logged = () => JSON.stringify(logs.flatMap((log) => log.mock.calls));
 
 beforeEach(() => {
+  countEmail.mockClear();
   Object.assign(process.env, SMTP);
   logs = (["log", "warn", "error"] as const).map((level) => vi.spyOn(console, level).mockImplementation(() => {}));
 });
@@ -52,6 +57,8 @@ describe("a failed send", () => {
     await new Promise((resolve) => server!.close(resolve));
     server = null;
     await expect(sendVerificationEmail("ada@example.test", "TOKEN", "ada", 60)).rejects.toThrow(/^Email not sent \(E\w+\)$/);
+    // A failed attempt counts too (#406): the provider may have accepted it.
+    expect(countEmail).toHaveBeenCalledTimes(1);
   });
 
   it("gives up after 10 seconds and closes the connection when the server never answers", async () => {
@@ -107,6 +114,7 @@ describe("the connection", () => {
     await sendVerificationEmail("ada@example.test", "TOKEN", "ada", 60);
     expect(create).toHaveBeenCalledWith(expect.objectContaining({ port: Number(port), secure, requireTLS: true }));
     expect(sendMail).toHaveBeenCalledTimes(1);
+    expect(countEmail).toHaveBeenCalledTimes(1);
     expect(logged()).not.toContain("TOKEN");
   });
 });
@@ -116,5 +124,6 @@ it("prints the link instead of sending when SMTP isn't set up", async () => {
   const create = vi.spyOn(nodemailer, "createTransport");
   await sendVerificationEmail("ada@example.test", "TOKEN", "ada", 60);
   expect(create).not.toHaveBeenCalled();
+  expect(countEmail).not.toHaveBeenCalled();
   expect(logged()).toContain("/verify?token=TOKEN");
 });

@@ -8,10 +8,11 @@ import { blockUser } from "@/lib/services/blocks";
 import { sendMessage } from "@/lib/services/messages";
 import { removeComment, removePost, resolveReportWithAction, restrictUser, revokeRestriction } from "@/lib/services/moderation";
 import { countUnreadNotifications, listNotifications } from "@/lib/services/notifications";
-import { sendPendingPushes, type ExpoMessage, type ExpoTicket } from "@/lib/services/push";
+import type { ExpoMessage, ExpoTicket } from "@/lib/services/push";
 import { reportComment, reportMessage, reportPost, reviewPlatformReport } from "@/lib/services/reports";
 import { ctx, json, makeAppUser, postJson, request, signInAs } from "./api-helpers";
 import { ALL_PERMISSIONS, expectFail, expectOk, join, makeComment, makeCommunity, makeGlobalModerator, makeModerator, makePost } from "./factories";
+import { pushRun } from "./push-helpers";
 
 /** People are told about moderation decisions about them (#537). */
 
@@ -37,7 +38,7 @@ const only = async (user: { id: string }) => {
   expect(all).toHaveLength(1);
   return all[0];
 };
-const restrict = (w: World, type: "MUTE" | "BAN", extra: { reason?: string; expiresAt?: string } = {}, by = w.mod) =>
+const restrict = (w: World, type: "MUTE" | "BAN", extra: { reason?: string; days?: number } = {}, by = w.mod) =>
   restrictUser(by.id, { targetUsername: w.member.username!, communityId: w.community.id, type, reason: "Threats", ...extra });
 const nothing = { removed: null, restriction: null, lifted: null, byTeam: false };
 
@@ -71,8 +72,8 @@ describe("one notice for each decision", () => {
 
   it("mutes with their end, bans, and lifting either", async () => {
     const w = await world();
-    const until = new Date(Date.now() + DAY).toISOString();
-    expectOk(await restrict(w, "MUTE", { expiresAt: until }));
+    expectOk(await restrict(w, "MUTE", { days: 1 }));
+    const until = (await prisma.communityRestriction.findFirstOrThrow()).expiresAt!.toISOString();
     expect(await only(w.member)).toMatchObject({ moderation: { ...nothing, restriction: { type: "MUTE", until } }, note: "Threats" });
 
     for (const type of ["MUTE", "BAN"] as const) {
@@ -240,7 +241,7 @@ describe("what leaves the server", () => {
     for (const secret of [w.mod.username!, w.mod.id, w.reporter.username!, w.reporter.id, report.id]) expect(JSON.stringify(items)).not.toContain(secret);
 
     const sent: ExpoMessage[] = [];
-    await sendPendingPushes(new Date(), async (messages): Promise<ExpoTicket[]> => {
+    await pushRun(async (messages): Promise<ExpoTicket[]> => {
       sent.push(...messages);
       return messages.map((_, i) => ({ status: "ok", id: `t${i}` }));
     });
