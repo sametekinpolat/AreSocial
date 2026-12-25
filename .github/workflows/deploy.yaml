@@ -3,7 +3,7 @@ name: Deploy staging
 # Continuous delivery to the staging server (#249, docs/deployment.md).
 # - Every push to main deploys: CI Pipeline (ci.yaml) calls this workflow as
 #   its last job, once every test has passed. Being part of that run keeps
-#   it on main, which the staging environment requires.
+#   it on main, which the deploy environment requires.
 # - Run it by hand from main to redeploy, to roll back (give an existing
 #   image tag), or to add the demo content.
 # - Pull requests that touch the images only build them and check the storage
@@ -139,7 +139,7 @@ jobs:
       group: deploy-staging
       cancel-in-progress: false
     environment:
-      name: staging
+      name: deploy
       url: ${{ vars.STAGING_APP_URL }}
     permissions:
       contents: read
