@@ -33,7 +33,7 @@ const BRANCH = "development";
 const WEB_PORT = 3000;
 const METRO_PORT = 8081;
 // The dev app (app.config.js): it installs next to the staging app.
-const PACKAGE = "com.aresocial.app.dev";
+const PACKAGE = "org.aresocial.app.dev";
 
 const repoDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const webEnvFile = path.join(repoDir, "apps", "web", ".env");

@@ -20,19 +20,19 @@ describe("app links (#272)", () => {
 
   it("builds assetlinks.json from the environment", () => {
     expect(androidAssetLinks({})).toBeNull();
-    expect(androidAssetLinks({ ANDROID_CERT_SHA256: FP, ANDROID_APP_PACKAGE: "com.aresocial.staging" })).toEqual([
+    expect(androidAssetLinks({ ANDROID_CERT_SHA256: FP, ANDROID_APP_PACKAGE: "org.aresocial.staging" })).toEqual([
       {
         relation: ["delegate_permission/common.handle_all_urls"],
-        target: { namespace: "android_app", package_name: "com.aresocial.staging", sha256_cert_fingerprints: [FP] },
+        target: { namespace: "android_app", package_name: "org.aresocial.staging", sha256_cert_fingerprints: [FP] },
       },
     ]);
-    expect(androidAssetLinks({ ANDROID_CERT_SHA256: FP })?.[0].target.package_name).toBe("com.aresocial.app");
+    expect(androidAssetLinks({ ANDROID_CERT_SHA256: FP })?.[0].target.package_name).toBe("org.aresocial.app");
   });
 
   it("builds the apple-app-site-association file", () => {
     expect(appleAppSiteAssociation({})).toBeNull();
-    const file = appleAppSiteAssociation({ IOS_APP_IDS: "ABCDE12345.com.aresocial.app" });
-    expect(file?.applinks.details[0].appIDs).toEqual(["ABCDE12345.com.aresocial.app"]);
+    const file = appleAppSiteAssociation({ IOS_APP_IDS: "ABCDE12345.org.aresocial.app" });
+    expect(file?.applinks.details[0].appIDs).toEqual(["ABCDE12345.org.aresocial.app"]);
     expect(file?.applinks.details[0].components).toContainEqual({ "/": "/communities/*" });
   });
 
@@ -40,7 +40,7 @@ describe("app links (#272)", () => {
     expect(assetLinksRoute().status).toBe(404);
     expect(aasaRoute().status).toBe(404);
     process.env.ANDROID_CERT_SHA256 = FP;
-    process.env.IOS_APP_IDS = "ABCDE12345.com.aresocial.app";
+    process.env.IOS_APP_IDS = "ABCDE12345.org.aresocial.app";
     const android = assetLinksRoute();
     expect(android.status).toBe(200);
     expect(android.headers.get("content-type")).toContain("application/json");

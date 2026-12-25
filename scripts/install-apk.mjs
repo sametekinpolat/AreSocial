@@ -54,7 +54,7 @@ if (!apk) {
 if (!existsSync(apk)) fail(`No such file: ${apk}`);
 // The dev app (build-dev-apk.mjs) is a separate app next to the staging one.
 const dev = path.basename(apk).startsWith("aresocial-dev-");
-const PACKAGE = dev ? "com.aresocial.app.dev" : "com.aresocial.app";
+const PACKAGE = dev ? "org.aresocial.app.dev" : "org.aresocial.app";
 const APP = dev ? "AreSocial Dev" : "AreSocial";
 
 // 2. Which phone: exactly one, authorised.

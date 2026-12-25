@@ -3,7 +3,7 @@
  * site's links. Each deployment (dev, staging, production) signs its app
  * differently (#32, #249), so the values come from its environment:
  *
- * - `ANDROID_APP_PACKAGE`: the Android package, default `com.aresocial.app`.
+ * - `ANDROID_APP_PACKAGE`: the Android package, default `org.aresocial.app`.
  * - `ANDROID_CERT_SHA256`: SHA-256 fingerprints of the signing certificates,
  *   comma separated (`AA:BB:…`, as `keytool -list -v` prints them). Add the
  *   Play App Signing key and any local release keystore.
@@ -13,7 +13,7 @@
  * opening links in the browser.
  */
 
-const DEFAULT_ANDROID_PACKAGE = "com.aresocial.app";
+const DEFAULT_ANDROID_PACKAGE = "org.aresocial.app";
 
 /** Upper-case `AA:BB:…` pairs; anything that isn't a 32-byte fingerprint is dropped. */
 export function parseFingerprints(raw: string | undefined): string[] {
