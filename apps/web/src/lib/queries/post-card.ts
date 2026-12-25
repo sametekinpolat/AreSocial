@@ -1,6 +1,7 @@
 import { MediaAccess, MediaStatus, MediaType, Prisma, PostStatus } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { displayName } from "@/lib/format";
+import { previewTextOf } from "@/lib/preview-text";
 import { noBlockWith } from "@/lib/services/blocks";
 import { displayVariant, srcSet } from "@/lib/media/keys";
 import { toLinkPreview } from "@/lib/media/link-preview-store";
@@ -160,7 +161,7 @@ function toPostCardData(
     // Sanitized before it was stored (validations/post.ts). Tidied and autolinked
     // again for posts stored before those steps existed (#443, #148).
     content: full && p.content ? autolinkDoc(tidyDoc(p.content as RichTextDoc)) : null,
-    excerpt: postExcerpt(p.body),
+    excerpt: postExcerpt(previewTextOf(p)),
     media: toPostMedia(p),
     createdAt: p.createdAt.toISOString(),
     upvotes: p.upvotes,

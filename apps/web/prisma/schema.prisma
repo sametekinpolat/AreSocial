@@ -613,9 +613,12 @@ model Post {
   userId                 String     @db.Uuid
   flairId                String?    @db.Uuid
   title                  String
-  /// Plain text derived from `content` on the server: search, previews,
-  /// notifications and analytics read this, never the editor JSON.
+  /// Plain text derived from `content` on the server: search, moderation and
+  /// analytics read this, never the editor JSON. It includes hidden spoilers,
+  /// so previews show `previewText ?? body` (lib/preview-text.ts).
   body                   String?
+  /// `body` with every spoiler replaced by "[spoiler]" (#418). Null: no spoilers.
+  previewText            String?
   /// Rich text document (editor JSON, see src/lib/rich-text). Source of truth
   /// for formatting; validated against an allow-list before it is stored.
   content                Json?
@@ -706,10 +709,13 @@ model Comment {
   postId          String  @db.Uuid
   userId          String  @db.Uuid
   parentCommentId String? @db.Uuid
-  /// Plain text derived from `content` on the server (#156): search,
-  /// notifications and previews read it. Comments from before the editor
-  /// have no `content`, and here hold Markdown.
+  /// Plain text derived from `content` on the server (#156): search and
+  /// moderation read it. It includes hidden spoilers, so previews show
+  /// `previewText ?? body` (lib/preview-text.ts). Comments from before the
+  /// editor have no `content`, and here hold Markdown.
   body            String
+  /// `body` with every spoiler replaced by "[spoiler]" (#418). Null: no spoilers.
+  previewText     String?
   /// The comment editor's document (`RichTextDoc`, comment subset, #156).
   content         Json?
   isPinned        Boolean @default(false)

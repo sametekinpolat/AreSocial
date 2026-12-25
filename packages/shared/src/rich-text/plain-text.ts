@@ -1,52 +1,75 @@
+import { inlineRuns } from "./inline-runs";
 import type { RichTextBlock, RichTextDoc, RichTextInline } from "./schema";
 
 /**
  * Plain text of a document, as stored in `Post.body`.
  *
- * Search, previews, notifications and analytics read this text, so it keeps
- * every word (spoilers included) and turns structure into simple separators:
- * blank lines between blocks, "- " / "1. " for list items (nested items are
- * indented) and tabs between table cells.
+ * Search, moderation and analytics read this text, so it keeps every word
+ * (spoilers included): never show it as a preview, see `toPreviewText`. It
+ * turns structure into simple separators: blank lines between blocks,
+ * "- " / "1. " for list items (nested items are indented) and tabs between
+ * table cells.
  */
 export function toPlainText(doc: RichTextDoc | null | undefined): string {
-  if (!doc) return "";
-  return blocksText(doc.content).trim();
+  return doc ? blocksText(doc.content, inlineText).trim() : "";
 }
 
-function inlineText(nodes: RichTextInline[] | undefined): string {
-  return (nodes ?? []).map((n) => (n.type === "text" ? n.text : "\n")).join("");
+/** Stands in for a spoiler wherever a post or comment is shown as plain text (#418). */
+export const SPOILER_MARKER = "[spoiler]";
+
+/**
+ * The plain text with each spoiler replaced by `SPOILER_MARKER`, as stored
+ * in `previewText` (#418), or null when nothing is hidden: previews then
+ * show `body`.
+ */
+export function toPreviewText(doc: RichTextDoc | null | undefined): string | null {
+  if (!doc) return null;
+  const text = blocksText(doc.content, inlineWithoutSpoilers).trim();
+  return text === toPlainText(doc) ? null : text;
 }
 
-function blocksText(blocks: RichTextBlock[]): string {
+type InlineText = (nodes: RichTextInline[] | undefined) => string;
+
+const inlineText: InlineText = (nodes) => (nodes ?? []).map((n) => (n.type === "text" ? n.text : "\n")).join("");
+
+/** Neighbouring spoiler pieces become one marker, links or not. Spaces at the edges stay, so words don't run together. */
+const inlineWithoutSpoilers: InlineText = (nodes) => {
+  const unlinked = nodes?.map((n) => (n.type === "text" ? { ...n, marks: n.marks?.filter((m) => m.type !== "link") } : n));
+  return inlineRuns(unlinked)
+    .map((run) => (run.type === "spoiler" ? inlineText(run.parts).replace(/\S(?:[\s\S]*\S)?/, SPOILER_MARKER) : inlineText([run])))
+    .join("");
+};
+
+function blocksText(blocks: RichTextBlock[], inline: InlineText): string {
   return blocks
-    .map(blockText)
+    .map((b) => blockText(b, inline))
     .filter((t) => t.length > 0)
     .join("\n\n");
 }
 
-function blockText(b: RichTextBlock): string {
+function blockText(b: RichTextBlock, inline: InlineText): string {
   switch (b.type) {
     case "paragraph":
     case "heading":
-      return inlineText(b.content);
+      return inline(b.content);
     case "codeBlock":
       return (b.content ?? []).map((t) => t.text).join("");
     case "blockquote":
-      return blocksText(b.content);
+      return blocksText(b.content, inline);
     case "bulletList":
     case "orderedList": {
       const start = b.type === "orderedList" ? (b.attrs?.start ?? 1) : 1;
       return b.content
         .map((item, i) => {
           const bullet = b.type === "orderedList" ? `${start + i}. ` : "- ";
-          const [first = "", ...rest] = blocksText(item.content).replace(/\n\n/g, "\n").split("\n");
+          const [first = "", ...rest] = blocksText(item.content, inline).replace(/\n\n/g, "\n").split("\n");
           return [bullet + first, ...rest.map((line) => "  " + line)].join("\n");
         })
         .join("\n");
     }
     case "table":
       return b.content
-        .map((row) => row.content.map((cell) => blocksText(cell.content).replace(/\s+/g, " ")).join("\t"))
+        .map((row) => row.content.map((cell) => blocksText(cell.content, inline).replace(/\s+/g, " ")).join("\t"))
         .join("\n");
   }
 }

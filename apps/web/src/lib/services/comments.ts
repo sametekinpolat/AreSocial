@@ -362,6 +362,7 @@ export async function createComment(
           postId,
           userId,
           body: validated.data.body,
+          previewText: validated.data.previewText,
           content: validated.data.content as Prisma.InputJsonValue,
           parentCommentId: parentCommentId ?? null,
           upvotes: 1, // author self-vote
@@ -431,7 +432,14 @@ export async function editComment(
       prisma.commentEditHistory.create({
         data: { commentId, previousBody: comment.body, previousContent: (comment.content as Prisma.InputJsonValue | null) ?? Prisma.DbNull },
       }),
-      prisma.comment.update({ where: { id: commentId }, data: { body: validated.data.body, content: validated.data.content as Prisma.InputJsonValue } }),
+      prisma.comment.update({
+        where: { id: commentId },
+        data: {
+          body: validated.data.body,
+          previewText: validated.data.previewText,
+          content: validated.data.content as Prisma.InputJsonValue,
+        },
+      }),
       originRow("COMMENT_EDIT", commentId, userId),
     ]);
     return ok("Comment updated.", toLocation(comment));

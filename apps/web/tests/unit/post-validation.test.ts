@@ -15,7 +15,7 @@ const firstMessage = (r: { success: boolean; error?: { issues: { message: string
 describe("CreatePostSchema", () => {
   it("accepts editor JSON as a string (FormData) and derives the plain text body", () => {
     const r = CreatePostSchema.safeParse({ communityId: "c1", title: "  Hello  ", content: JSON.stringify(content) });
-    expect(r.success && r.data).toEqual({ title: "Hello", content, body: "Hello", media: null, communityId: "c1", flairId: null });
+    expect(r.success && r.data).toEqual({ title: "Hello", content, body: "Hello", previewText: null, media: null, communityId: "c1", flairId: null });
   });
 
   it("needs a community (#195)", () => {
@@ -121,7 +121,7 @@ describe("UpdatePostSchema", () => {
   it("leaves media alone unless it is sent, and takes null to remove it", () => {
     const parse = (media?: unknown) => UpdatePostSchema.safeParse({ title: "Edited", ...(media === undefined ? {} : { media }) });
     const untouched = parse();
-    expect(untouched.success && untouched.data).toEqual({ title: "Edited", content: null, body: "", media: undefined });
+    expect(untouched.success && untouched.data).toEqual({ title: "Edited", content: null, body: "", previewText: null, media: undefined });
     const removed = parse("null");
     expect(removed.success && removed.data.media).toBeNull();
     const link = parse(JSON.stringify({ kind: "link", url: "x.y" }));
