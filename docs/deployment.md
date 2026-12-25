@@ -1,9 +1,10 @@
 # Deployment
 
 How AreSocial reaches a server (#249, part of #32). Today there is one
-environment: **staging**, a closed beta at `https://aresocial.sametekinpolat.com`.
-Production comes later (#32) and will use the same setup with its own
-server, secrets and approval step.
+environment, a closed beta at `https://aresocial.org`. It is the real site
+(#616): every merge to `main` reaches its users. It started as a staging
+server, so settings and files still say `staging`. A separate staging site
+can come later (#32), with the same setup and its own server and secrets.
 
 ## Overview
 
@@ -42,8 +43,8 @@ GitHub: merge to main → CI Pipeline (tests, then its deploy-staging job)
   deploy (over SSH): deploy.sh <commit>
     pull → migrate → start web + worker → health check → (rollback on failure)
 
-Visitor → Cloudflare → tunnel → cloudflared ─┬─ web:3000              aresocial.sametekinpolat.com
-                                             └─ seaweedfs:8333        aresocial-media.sametekinpolat.com
+Visitor → Cloudflare → tunnel → cloudflared ─┬─ web:3000              aresocial.org
+                                             └─ seaweedfs:8333        media.aresocial.org
 ```
 
 Everything lives in `/opt/aresocial` on the server: the files from `deploy/`
@@ -114,7 +115,7 @@ someone was using. Images are tagged with the full commit SHA and with
      **If that fails, the previous version is started again** and the deploy
      is marked failed;
    - removes app images older than the previous version.
-5. The workflow checks that `https://aresocial.sametekinpolat.com/api/health`
+5. The workflow checks that `https://aresocial.org/api/health`
    reports the new commit, and that storage answers at the public media
    address. If only the media check fails, the new version is live but
    uploads and images don't work: look at
@@ -374,18 +375,34 @@ Without it, everything works and the port column stays empty.
 
 Every hostname comes from configuration:
 
-1. Cloudflare: add the new hostnames to the tunnel (Public Hostnames).
-2. `/opt/aresocial/.env`: `NEXT_PUBLIC_APP_URL`, `AUTH_URL`, `APP_ORIGIN`,
-   `S3_PUBLIC_ENDPOINT`, `MEDIA_PUBLIC_BASE_URL`.
-3. GitHub variables `STAGING_*` (same values), then run the deploy workflow.
-4. The GitHub OAuth app: homepage and callback URL.
-5. Brevo: verify the new sender domain if the from address changes.
-6. `apps/mobile/.env.staging`, then build a new APK. Old APKs keep calling
+Before the switch (the running site doesn't notice):
+
+1. Cloudflare: add the domain, then the new hostnames to the tunnel (Public
+   Hostnames). Keep the old ones.
+2. Cloudflare, for the new domain: the `nosniff` rule for the media hostname,
+   and a new cache purge token (both under
+   [Cloudflare Tunnel](#2-cloudflare-tunnel)).
+3. Brevo: verify the new sender domain if the from address changes.
+4. Microsoft sign-in, if used: add the new redirect URI next to the old one.
+
+The switch:
+
+5. Back up the database (see [Backups](#backups)).
+6. `/opt/aresocial/.env`: `NEXT_PUBLIC_APP_URL`, `AUTH_URL`, `APP_ORIGIN`,
+   `S3_PUBLIC_ENDPOINT`, `MEDIA_PUBLIC_BASE_URL` (only the host changes: keep
+   the bucket name at the end), `CLOUDFLARE_ZONE_ID`,
+   `CLOUDFLARE_PURGE_TOKEN`, and `SMTP_FROM_EMAIL` if it changes.
+7. GitHub variables `STAGING_*` (same values), then run the deploy workflow.
+8. The GitHub OAuth app, if used: homepage and callback URL.
+9. `apps/mobile/.env.staging`, then build a new APK. Old APKs keep calling
    the old address, so keep it working until testers have updated.
 
-Cloudflare's free certificate covers one level below the domain
-(`*.example.com`), so use names like `app-media.example.com`, not
-`media.app.example.com`.
+People using the website have to sign in again: cookies belong to the old
+address.
+
+Cloudflare's free certificate covers the domain and one level below it
+(`example.com`, `*.example.com`), so `media.example.com` works and
+`media.app.example.com` doesn't.
 
 ## Server setup (once)
 
@@ -419,8 +436,8 @@ Cloudflare dashboard → Zero Trust → Networks → Tunnels → **Create a tunn
 
 | Hostname | Service |
 | --- | --- |
-| `aresocial.sametekinpolat.com` | `http://web:3000` |
-| `aresocial-media.sametekinpolat.com` | `http://seaweedfs:8333` |
+| `aresocial.org` | `http://web:3000` |
+| `media.aresocial.org` | `http://seaweedfs:8333` |
 
 Cloudflare creates the DNS records. Under the zone's **Speed / Caching**
 nothing needs changing; media files get Cloudflare's caching for free.
@@ -432,13 +449,13 @@ multipart uploads).
 **Purge removed media (#102, free).** When media is hidden or deleted, the
 app asks Cloudflare to drop its cached copy. Create a token under My
 Profile → API Tokens → Create Token → Custom, with only **Zone → Cache
-Purge → Purge**, limited to the `sametekinpolat.com` zone. Put it in
+Purge → Purge**, limited to the `aresocial.org` zone. Put it in
 `CLOUDFLARE_PURGE_TOKEN`, and the zone's ID (zone Overview page, right
 column) in `CLOUDFLARE_ZONE_ID`. Without them nothing is purged and a cached
 copy stays until it expires.
 
 **`nosniff` on media (#102, free).** Rules → Transform Rules → Modify
-Response Header → for hostname `aresocial-media.sametekinpolat.com`, set
+Response Header → for hostname `media.aresocial.org`, set
 `X-Content-Type-Options` to `nosniff`.
 
 ### 3. Email (Brevo)
@@ -449,7 +466,7 @@ and the worker count their emails together, per day in UTC, and log
 `WARNING: … emails are used` at 70% and `ERROR: the daily email limit is
 reached` at 100% (#406). No email is held back.
 
-1. Brevo → Senders, Domains → add `sametekinpolat.com` and add the DKIM/DMARC
+1. Brevo → Senders, Domains → add `aresocial.org` and add the DKIM/DMARC
    records it shows in Cloudflare DNS (DNS only, not proxied).
 2. Brevo → SMTP & API → SMTP: copy the login into `SMTP_USER` and create an
    SMTP key for `SMTP_PASSWORD`.
@@ -464,8 +481,8 @@ keys are empty it is hidden from the sign-in page and Settings, and the
 server refuses it. Use separate apps for local development and staging.
 
 **GitHub.** GitHub → Settings → Developer settings → OAuth Apps → new app with homepage
-`https://aresocial.sametekinpolat.com` and callback
-`https://aresocial.sametekinpolat.com/api/auth/callback/github`. Put its ID
+`https://aresocial.org` and callback
+`https://aresocial.org/api/auth/callback/github`. Put its ID
 and secret into `AUTH_GITHUB_ID` and `AUTH_GITHUB_SECRET`.
 
 **Microsoft.** In the [Azure portal](https://portal.azure.com) (any tenant
@@ -475,7 +492,7 @@ you control; university IT isn't needed):
    - Supported account types: **Accounts in any organizational directory and
      personal Microsoft accounts** (multitenant + personal).
    - Redirect URI: platform **Web**,
-     `https://aresocial.sametekinpolat.com/api/auth/callback/microsoft-entra-id`
+     `https://aresocial.org/api/auth/callback/microsoft-entra-id`
      (locally `http://localhost:3000/api/auth/callback/microsoft-entra-id`).
 2. Overview → copy the **Application (client) ID** into
    `AUTH_MICROSOFT_ENTRA_ID_ID`.
