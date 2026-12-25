@@ -88,6 +88,15 @@ const streamFetch: StreamFetch = async () => ({
 });
 const unreadEvent = (notifications: number) => act(async () => emit({ type: "unread", counts: { messages: 0, notifications } }));
 const wait = (ms: number) => act(() => new Promise((resolve) => setTimeout(resolve, ms)));
+/**
+ * Lets an older answer in, with time to reach the screen if the app takes it.
+ * React Query redraws from a timer, which `act` doesn't wait for: first wait
+ * until the screen shows the change the answer must not undo.
+ */
+const letIn = async (arrive: () => void) => {
+  await act(async () => arrive());
+  await wait(50);
+};
 const setShowing = (showing: boolean) =>
   act(async () => {
     for (const listener of [...mockFocus.listeners]) listener(showing);
@@ -189,7 +198,8 @@ describe("the open Alerts list", () => {
         })
     );
     await fireEvent.press(screen.getByRole("button", { name: /Unread\. u\/maya/ }));
-    await act(async () => arrive());
+    expect(await screen.findByText("You're all caught up.")).toBeOnTheScreen();
+    await letIn(arrive);
     expect(screen.getByText("You're all caught up.")).toBeOnTheScreen();
 
     // Nor does an event that comes before the server knows.
@@ -266,7 +276,7 @@ describe("Mark all read", () => {
     await unreadEvent(2);
     await press();
     expect(readAll).toHaveBeenCalledWith(at(1));
-    expect(isUnread("maya")).toBe(false);
+    await waitFor(() => expect(isUnread("maya")).toBe(false));
     expect(badge()).toEqual({ unread: 1 });
 
     await act(async () => reachServer());
@@ -286,7 +296,8 @@ describe("Mark all read", () => {
     await unreadEvent(1);
     await waitFor(() => expect(list).toHaveBeenCalledTimes(1));
     await press();
-    await act(async () => arrive());
+    await waitFor(() => expect(isUnread("maya")).toBe(false));
+    await letIn(arrive);
     expect(isUnread("maya")).toBe(false);
     await act(async () => reachServer());
     await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
