@@ -74,11 +74,11 @@ afterEach(() => vi.restoreAllMocks());
 describe("the old password after \"This wasn't me\"", () => {
   it("fails like a wrong password on the web and in the app", async () => {
     const user = await makeMember();
-    expect((await verifyPasswordLogin(user.email!, OLD)).ok).toBe(true);
+    expect((await verifyPasswordLogin(user.email!, OLD, ip())).ok).toBe(true);
     expect(await pressNotMe(user)).toEqual({ next: "reset" });
 
-    expect(await verifyPasswordLogin(user.email!, OLD)).toEqual(await verifyPasswordLogin(user.email!, "wrong-password-1"));
-    expect(await verifyPasswordLogin(user.username!, OLD)).toEqual({ ok: false, reason: "INVALID" });
+    expect(await verifyPasswordLogin(user.email!, OLD, ip())).toEqual(await verifyPasswordLogin(user.email!, "wrong-password-1", ip()));
+    expect(await verifyPasswordLogin(user.username!, OLD, ip())).toEqual({ ok: false, reason: "INVALID" });
     expect(await appLogin(user, OLD)).toEqual(await appLogin(user, "wrong-password-1"));
     // As slow to check as any other password.
     expect(bcrypt.getRounds((await account(user)).passwordHash!)).toBeGreaterThanOrEqual(10);
@@ -154,7 +154,7 @@ describe("requests in progress when the button is pressed", () => {
 
     afterNextPasswordCheck(async () => expectOk(await confirmNotMe(link, ip())));
     expectFail(await changePassword(user.id, { currentPassword: OLD, password: other, confirm: other }), "INVALID");
-    expect((await verifyPasswordLogin(user.email!, other)).ok).toBe(false);
+    expect((await verifyPasswordLogin(user.email!, other, ip())).ok).toBe(false);
     expectOk(await reset());
   });
 });
@@ -163,12 +163,12 @@ describe("getting back in", () => {
   it("works at once with the new password, also after 10 failed tries", async () => {
     const user = await makeMember();
     await pressNotMe(user);
-    for (let i = 0; i < 10; i++) await verifyPasswordLogin(user.email!, OLD);
+    for (let i = 0; i < 10; i++) await verifyPasswordLogin(user.email!, OLD, ip());
     expect(await isRateLimited(loginAccountRateLimit, `user:${user.id}`)).toBe(true);
 
     expectOk(await reset());
-    expect((await verifyPasswordLogin(user.email!, STRONG)).ok).toBe(true);
-    expect((await verifyPasswordLogin(user.email!, OLD)).ok).toBe(false);
+    expect((await verifyPasswordLogin(user.email!, STRONG, ip())).ok).toBe(true);
+    expect((await verifyPasswordLogin(user.email!, OLD, ip())).ok).toBe(false);
   });
 
   it("an older link does nothing after a reset", async () => {
@@ -180,7 +180,7 @@ describe("getting back in", () => {
     expectOk(await resetPassword("reset-token-for-this-test", { password: STRONG, confirm: STRONG }));
 
     expectFail(await confirmNotMe(older, ip()), "NOT_FOUND");
-    expect((await verifyPasswordLogin(user.email!, STRONG)).ok).toBe(true);
+    expect((await verifyPasswordLogin(user.email!, STRONG, ip())).ok).toBe(true);
   });
 
   it("an older link still works after a password change in Settings", async () => {
@@ -189,7 +189,7 @@ describe("getting back in", () => {
     expectOk(await changePassword(user.id, { currentPassword: OLD, password: STRONG, confirm: STRONG }));
 
     expect(expectOk(await confirmNotMe(older, ip()))).toEqual({ next: "reset" });
-    expect((await verifyPasswordLogin(user.email!, STRONG)).ok).toBe(false);
+    expect((await verifyPasswordLogin(user.email!, STRONG, ip())).ok).toBe(false);
   });
 
   it("keeps an account without a password on its linked sign-in", async () => {
@@ -211,7 +211,7 @@ describe("getting back in", () => {
     expect(expectOk(await confirmNotMe(link, ip()))).toEqual({ next: "log_in" });
     expect(sendPasswordResetEmail).not.toHaveBeenCalled();
     expect(await prisma.webSession.count({ where: { userId: user.id, revokedAt: null } })).toBe(0);
-    expect((await verifyPasswordLogin(user.username!, OLD)).ok).toBe(true);
+    expect((await verifyPasswordLogin(user.username!, OLD, ip())).ok).toBe(true);
 
     // A link sent to the new address works as usual.
     expect(await pressNotMe(user)).toEqual({ next: "reset" });

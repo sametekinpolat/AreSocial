@@ -1,6 +1,8 @@
 import { RateLimiterAbstract, RateLimiterMemory, RateLimiterRedis, RateLimiterRes } from 'rate-limiter-flexible';
 import Redis from 'ioredis';
 import { buildRedisOptions } from '@/lib/redis-options';
+import { networkKey } from '@/lib/network-key';
+import { AUTH_LIMITS } from '@aresocial/shared/validations/auth';
 import { TWO_FACTOR_LIMITS } from '@aresocial/shared/validations/two-factor';
 
 
@@ -139,50 +141,120 @@ export function __forceRedisDownForTests(down: boolean) {
   }
 }
 
-// Allow 5 login attempts per 1 minute
+/** For tests: forget everything one limit has counted. */
+export async function __resetLimitForTests(limiter: RateLimiterRedis) {
+  const memory = new RateLimiterMemory({ keyPrefix: limiter.keyPrefix, points: limiter.points, duration: limiter.duration });
+  memoryTwins.set(limiter, memory);
+  // The library has this setter, but its types leave it out.
+  Object.assign(limiter, { insuranceLimiter: memory });
+  if (!(await ensureRedisReady())) return;
+  const keys = await redisClient.keys(`${limiter.keyPrefix}:*`);
+  if (keys.length > 0) await redisClient.del(keys);
+}
+
+// Limits for people who aren't signed in are per network, and a whole campus
+// can be one network (#406). So they are sized for a crowd, and what must stay
+// tight (wrong passwords, emails to one address) has a limit of its own. Use
+// them through `checkNetworkRateLimit`.
+
+// Login attempts of any kind, two-factor codes included. Checking a password
+// is slow on purpose, so this also bounds the work one network can cause.
 export const loginRateLimit = makeLimiter({
   keyPrefix: 'login',
+  points: 120,
+  duration: 60,
+  inMemoryBlockOnConsumed: 121,
+});
+
+// Wrong passwords per network, for any account: stops one guess against each
+// of many accounts. A successful login doesn't clear it, or anyone could reset
+// it with their own account.
+export const loginFailureRateLimit = makeLimiter({
+  keyPrefix: 'login-failure',
+  points: 50,
+  duration: 600,
+});
+
+// Successful logins per account: each one sends an alert email.
+export const loginSuccessRateLimit = makeLimiter({
+  keyPrefix: 'login-success',
+  points: 20,
+  duration: 600,
+});
+
+// Signed-in people confirming a change with their password, per account and
+// kind of change, so an open session can't be used to guess it.
+export const passwordConfirmRateLimit = makeLimiter({
+  keyPrefix: 'password-confirm',
   points: 5,
-  duration: 60, 
+  duration: 60,
   inMemoryBlockOnConsumed: 6,
 });
 
-// Allow 3 registration attempts per 10 minutes
 export const registerRateLimit = makeLimiter({
   keyPrefix: 'register',
-  points: 3,
-  duration: 600, // 10 minutes
-  inMemoryBlockOnConsumed: 4,
+  points: 100,
+  duration: 600,
+  inMemoryBlockOnConsumed: 101,
 });
 
-// Allow 1 resend verification email per 5 minutes
+// Each sign-up sends an email, also to a made-up address, so one network
+// can't go on at full speed all day.
+export const registerDailyRateLimit = makeLimiter({
+  keyPrefix: 'register-daily',
+  points: 1_000,
+  duration: 86_400,
+});
+
+// "Resend email", per network.
+export const resendRateLimit = makeLimiter({
+  keyPrefix: 'resend',
+  points: 60,
+  duration: 600,
+});
+
+// Per email address, whichever network asks, known or not. The app and the
+// website count down the same wait.
+export const resendAddressRateLimit = makeLimiter({
+  keyPrefix: 'resend-address',
+  points: 1,
+  duration: AUTH_LIMITS.resendWaitSeconds,
+});
+
+export const signUpEmailRateLimit = makeLimiter({
+  keyPrefix: 'sign-up-email',
+  points: AUTH_LIMITS.signUpEmailsPerHour,
+  duration: 3600,
+});
+
+// Emails an account asks for (password reset, address changes, staff
+// verification): 1 per 5 minutes per account and kind.
 export const emailRateLimit = makeLimiter({
   keyPrefix: 'email_resend',
   points: 1,
   duration: 300,
 });
 
-// Password-reset requests (#36): 5 per 15 minutes per IP. Each address can
-// also get only one email per 5 minutes (emailRateLimit, keyed by address).
-// A "check your email" page asks whether the email is verified yet (#306):
-// one page polls about 70 times in 15 minutes, and a campus network shares
-// one IP, so the limit is per IP and generous.
+// A "check your email" page asks whether the email is verified yet (#306),
+// about 4 times a minute: enough for 200 people waiting on one network.
 export const verificationStatusRateLimit = makeLimiter({
   keyPrefix: 'verification_status',
-  points: 600,
+  points: 10_000,
   duration: 600,
 });
 
+// Password-reset requests (#36), per network. Each account also gets only one
+// email per 5 minutes (emailRateLimit).
 export const passwordResetRateLimit = makeLimiter({
   keyPrefix: 'password_reset',
-  points: 5,
+  points: 30,
   duration: 900,
 });
 
-// "This wasn't me" links (#266): opening and confirming, 10 per 15 minutes per IP.
+// "This wasn't me" links (#266): opening and confirming, per network.
 export const notMeRateLimit = makeLimiter({
   keyPrefix: 'not_me',
-  points: 10,
+  points: 60,
   duration: 900,
 });
 
@@ -254,12 +326,14 @@ export async function isRateLimited(limiter: RateLimiterRedis, key: string): Pro
   }
 }
 
-/** Counts one failure against `key`. */
-export async function recordRateLimitHit(limiter: RateLimiterRedis, key: string): Promise<void> {
+/** Counts one failure against `key`. True when it goes past the limit: others got there first. */
+export async function recordRateLimitHit(limiter: RateLimiterRedis, key: string): Promise<boolean> {
   try {
-    await (await activeLimiter(limiter)).penalty(key, 1);
+    const res = await (await activeLimiter(limiter)).penalty(key, 1);
+    return res.consumedPoints > limiter.points;
   } catch (error) {
     markRedisDown(error);
+    return false;
   }
 }
 
@@ -292,12 +366,23 @@ export async function checkRateLimit(limiter: RateLimiterRedis, identifier: stri
   }
 }
 
-// The HTTP API (#161): 300 requests a minute per signed-in user, or per IP
-// for guests. Plenty for scrolling and tapping around; scraping scripts hit
-// it. Per-action limits (login, reports, uploads...) still apply on top.
+/** `checkRateLimit` for a limit shared by everyone on the caller's network. */
+export const checkNetworkRateLimit = (limiter: RateLimiterRedis, ip: string) => checkRateLimit(limiter, networkKey(ip));
+
+// The HTTP API (#161): 300 requests a minute per signed-in user. Plenty for
+// scrolling and tapping around; scraping scripts hit it. Per-action limits
+// (login, reports, uploads...) still apply on top.
 export const apiRateLimit = makeLimiter({
   keyPrefix: 'api',
   points: 300,
+  duration: 60,
+});
+
+// The same for guests, per network. Phones waiting on "check your email" count
+// here too, so 200 of them must leave room for sign-ups and logins (#406).
+export const guestApiRateLimit = makeLimiter({
+  keyPrefix: 'api-guest',
+  points: 1_500,
   duration: 60,
 });
 

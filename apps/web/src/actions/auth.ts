@@ -2,13 +2,12 @@
 
 import { configuredOAuthProviders, isOAuthProvider } from "@/lib/auth-providers";
 import { withWebOrigin } from "@/lib/web-origin";
-import { AccountRateLimited, signIn, signOut, auth, TRUSTED_DEVICE_COOKIE, TwoFactorFailed, TwoFactorRequired } from "@/auth";
+import { LoginRateLimited, signIn, signOut, auth, TRUSTED_DEVICE_COOKIE, TwoFactorFailed, TwoFactorRequired } from "@/auth";
 import { sendSignInEmailCode } from "@/lib/services/two-factor";
 import { newToken as newTrustedDeviceToken } from "@/lib/two-factor/crypto";
 import { TWO_FACTOR_LIMITS } from "@aresocial/shared/validations/two-factor";
 import { AuthError } from "next-auth";
 import { LoginSchema } from "@aresocial/shared/validations/auth";
-import { checkRateLimit, loginRateLimit } from "@/lib/rate-limit";
 import {
   chooseUsername,
   findLoginAccount,
@@ -28,13 +27,6 @@ import { newSignupProof, SIGNUP_PROOF_COOKIE, signupProofCookie } from "@/lib/se
 const getIp = getRequestIp;
 
 export async function loginAction(formData: FormData) {
-  const ip = await getIp();
-  const { success: rlSuccess } = await checkRateLimit(loginRateLimit, ip);
-
-  if (!rlSuccess) {
-    return { error: "Too many login attempts. Please try again later." };
-  }
-
   const rawData = Object.fromEntries(formData.entries());
   const validated = LoginSchema.safeParse(rawData);
 
@@ -64,9 +56,7 @@ export async function loginAction(formData: FormData) {
           },
         };
       }
-      if (error instanceof AccountRateLimited) {
-        return { error: "Too many failed sign-ins for this account. Please try again later." };
-      }
+      if (error instanceof LoginRateLimited) return { error: error.userMessage };
       if (error.type === "CredentialsSignin" || error.message.includes("CredentialsSignin")) {
         return { error: "Invalid credentials" };
       }
@@ -106,10 +96,6 @@ export async function loginAction(formData: FormData) {
 export async function loginTwoFactorAction(
   formData: FormData
 ): Promise<{ success: true } | { error: string; expired?: boolean }> {
-  const ip = await getIp();
-  const { success: allowed } = await checkRateLimit(loginRateLimit, ip);
-  if (!allowed) return { error: "Too many login attempts. Please try again later." };
-
   const remember = formData.get("rememberDevice");
   const rememberDevice = remember === "on" || remember === "true";
   const trustedDeviceToken = rememberDevice ? newTrustedDeviceToken() : undefined;

@@ -60,7 +60,7 @@ afterEach(() => {
 /** A member who signed up and opened the link. */
 async function member(email = "ali@istanbularel.edu.tr", username = "ali") {
   expectOk(await signUp(email, username));
-  expect(await verifySignUpWithPassword(lastLink(sendVerificationEmail), PASSWORD)).toMatchObject({ ok: true });
+  expect(await verifySignUpWithPassword(lastLink(sendVerificationEmail), PASSWORD, ip())).toMatchObject({ ok: true });
   return prisma.user.findUniqueOrThrow({ where: { username } });
 }
 
@@ -70,7 +70,7 @@ describe("sign-up", () => {
     const created = await prisma.user.findUniqueOrThrow({ where: { username: "ali" } });
     expect(created).toMatchObject({ email: "ali@istanbularel.edu.tr", universityEmail: "ali@istanbularel.edu.tr", universityEmailVerifiedAt: null });
 
-    expect(await verifySignUpWithPassword(lastLink(sendVerificationEmail), PASSWORD)).toMatchObject({ ok: true });
+    expect(await verifySignUpWithPassword(lastLink(sendVerificationEmail), PASSWORD, ip())).toMatchObject({ ok: true });
     const proven = await prisma.user.findUniqueOrThrow({ where: { id: created.id } });
     expect(proven.universityEmailVerifiedAt).toBeInstanceOf(Date);
     expect(proven.emailVerified).toBeInstanceOf(Date);
@@ -150,8 +150,8 @@ describe("contact address", () => {
     expect(await getAccountSettings(ali.id)).toMatchObject({ contactIsUniversity: false, onlyUniversityEmail: false });
 
     // Signs in with the username or the contact address; resets go there.
-    expect((await verifyPasswordLogin("ali", PASSWORD)).ok).toBe(true);
-    expect((await verifyPasswordLogin("ali.personal@gmail.com", PASSWORD)).ok).toBe(true);
+    expect((await verifyPasswordLogin("ali", PASSWORD, ip())).ok).toBe(true);
+    expect((await verifyPasswordLogin("ali.personal@gmail.com", PASSWORD, ip())).ok).toBe(true);
     expectOk(await requestPasswordReset({ email: "ali.personal@gmail.com" }, ip()));
     expect(vi.mocked(sendPasswordResetEmail).mock.calls.at(-1)?.[0]).toBe("ali.personal@gmail.com");
 

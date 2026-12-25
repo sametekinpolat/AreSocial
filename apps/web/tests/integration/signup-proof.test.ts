@@ -69,7 +69,7 @@ describe("signing in from the verification link (#155)", () => {
   it("still continues straight in after another device verified with the password", async () => {
     const { proof, token } = await registerWithProof();
 
-    expect(await verifySignUpWithPassword(token, STRONG)).toMatchObject({ ok: true });
+    expect(await verifySignUpWithPassword(token, STRONG, ip())).toMatchObject({ ok: true });
     expect((await user()).emailVerified).toBeInstanceOf(Date);
     // The browser that registered still continues straight in.
     expect(await signInAfterVerification(token, proof)).toMatchObject({ username: "ada" });

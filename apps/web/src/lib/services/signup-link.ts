@@ -2,7 +2,7 @@ import { SIGN_UP_LINK_TEXT, type SignUpLinkDetails } from "@aresocial/shared/ema
 import { prisma } from "@/lib/prisma";
 import { hashEmailToken } from "@/lib/tokens";
 import { unverifiedSignUp } from "@/lib/services/account";
-import { verifyPasswordLogin } from "@/lib/services/login";
+import { LOGIN_LIMITED, verifyPasswordLogin } from "@/lib/services/login";
 import { markSignUpProven } from "@/lib/services/membership";
 import { fail, guard, ok, type ServiceResult } from "@/lib/services/result";
 import { matchesSignupProof, proofIdentifier } from "@/lib/services/signup-proof";
@@ -54,23 +54,23 @@ export async function checkSignUpLink(token: string | undefined, proof?: string)
 /**
  * Verifies the account with the link and its password. It doesn't sign in:
  * the caller does that next, the normal way, with the returned address.
- * Wrong passwords count towards the account's login limit; the per-IP limit
- * stays with the callers, like in `verifyPasswordLogin`.
+ * It counts towards the same limits as logging in.
  */
 export async function verifySignUpWithPassword(
   token: string | undefined,
-  password: string
+  password: string,
+  ip: string
 ): Promise<ServiceResult<{ email: string }>> {
   const target = await findSignUp(token);
   if (!target.ok) return target;
   const { user, email } = target.data;
   if (user.emailVerified) return ok(SIGN_UP_LINK_TEXT.alreadyVerified, { email });
 
-  const login = await verifyPasswordLogin(email, password);
+  const login = await verifyPasswordLogin(email, password, ip);
   if (!login.ok) {
-    return login.reason === "RATE_LIMITED"
-      ? fail("RATE_LIMITED", "Too many failed sign-ins for this account. Please try again later.")
-      : fail("FORBIDDEN", SIGN_UP_LINK_TEXT.wrongPassword);
+    return login.reason === "INVALID"
+      ? fail("FORBIDDEN", SIGN_UP_LINK_TEXT.wrongPassword)
+      : fail("RATE_LIMITED", LOGIN_LIMITED[login.reason]);
   }
   // Another sign-up took the address in between: the password was for that one.
   if (login.account.id !== user.id) return fail("INVALID", BAD_LINK);

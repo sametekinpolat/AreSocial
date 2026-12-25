@@ -6,7 +6,15 @@ import { generateVerificationToken, VERIFICATION_TTL_MS } from "@/lib/tokens";
 import { sendSignUpAttemptEmail, sendVerificationEmail } from "@/lib/mail";
 import { ChooseUsernameSchema, RegisterSchema, SetPasswordSchema } from "@aresocial/shared/validations/auth";
 import { fail, invalid, isUniqueViolation, ok, unexpected, type ServiceResult } from "@/lib/services/result";
-import { checkRateLimit, emailRateLimit, registerRateLimit } from "@/lib/rate-limit";
+import {
+  checkNetworkRateLimit,
+  checkRateLimit,
+  registerDailyRateLimit,
+  registerRateLimit,
+  resendAddressRateLimit,
+  resendRateLimit,
+  signUpEmailRateLimit,
+} from "@/lib/rate-limit";
 import { passwordStrengthError } from "@aresocial/shared/password-strength";
 import { BETA_CLOSED_MESSAGE, isBetaAllowed, isInvitedEmail } from "@/lib/beta-access";
 import { universityAddressHeld } from "@/lib/services/membership";
@@ -18,7 +26,8 @@ import { recordSignUpChoices } from "@/lib/services/policy-acceptance";
 /**
  * Account lifecycle outside of sign-in itself (sign-in is NextAuth's job).
  * They return `ServiceResult`; the web's auth actions turn that into the
- * shapes the forms read, and `/api/v1` routes into JSON. Rate limits are keyed by the caller's IP, which the transport supplies.
+ * shapes the forms read, and `/api/v1` routes into JSON. Limits per network
+ * use the caller's IP, which the transport supplies.
  */
 
 export const BCRYPT_ROUNDS = 12;
@@ -55,6 +64,12 @@ export async function deleteStaleUnverifiedAccounts(now = Date.now()): Promise<n
   const { count } = await prisma.user.deleteMany({ where: { ...unverifiedSignUp, createdAt: { lt: cutoff } } });
   return count;
 }
+
+/** Refusals for a crowded network and for one address (#406). Neither depends on whether an account exists. */
+const BUSY_NETWORK = "Many people are signing up from this network. Please try again in a few minutes.";
+const NETWORK_DAY_FULL = "Too many people signed up from this network today. Try another network, or try again tomorrow.";
+const ADDRESS_FULL = "We've had several requests for this email address. Check your spam folder, or try again in an hour.";
+const RESEND_TOO_SOON = "Please wait a minute before asking for another email.";
 
 const SIGN_UP_SENT = "Account created. Check your email to verify it.";
 const SIGN_UP_NOT_SENT = "Account created but failed to send verification email. Please try logging in and requesting a new one.";
@@ -102,8 +117,8 @@ export async function registerUser(
   ip: string,
   options: { signupProof?: string } = {}
 ): Promise<ServiceResult<VerificationSent>> {
-  const { success: allowed } = await checkRateLimit(registerRateLimit, ip);
-  if (!allowed) return fail("RATE_LIMITED", "Too many registrations from this IP. Please try again later.");
+  if (!(await checkNetworkRateLimit(registerRateLimit, ip)).success) return fail("RATE_LIMITED", BUSY_NETWORK);
+  if (!(await checkNetworkRateLimit(registerDailyRateLimit, ip)).success) return fail("RATE_LIMITED", NETWORK_DAY_FULL);
 
   const validated = RegisterSchema.safeParse(input);
   if (!validated.success) return invalid(validated.error, "Check the details you entered.", "Validation failed: ");
@@ -129,6 +144,9 @@ export async function registerUser(
     const byUsername = await prisma.user.findUnique({ where: { username }, select: { id: true } });
     if (byUsername && byUsername.id !== replaced?.id) return fail("CONFLICT", "Username already taken");
     if (await isUsernameRetired(username)) return fail("CONFLICT", "Username already taken");
+
+    // From here on an email goes out, whoever the address belongs to.
+    if (!(await checkRateLimit(signUpEmailRateLimit, email)).success) return fail("RATE_LIMITED", ADDRESS_FULL);
 
     const byEmail = await prisma.user.findUnique({ where: { email }, select: { id: true, emailVerified: true } });
     // One university address, one account (#274): one held by another
@@ -167,12 +185,17 @@ const RESEND_MESSAGE = "If that account still needs verifying, we'll try to send
 /**
  * Sends a fresh verification link. The answer is the same whether the
  * address is unknown, already verified or waiting, and the email is sent in
- * the background, so neither the reply nor its timing reveals accounts.
+ * the background, so neither the reply nor its timing reveals accounts. The
+ * limits per address come before the lookup for the same reason.
  */
-export async function resendVerificationEmail(email: string, ip: string): Promise<ServiceResult> {
-  const { success: allowed } = await checkRateLimit(emailRateLimit, ip);
-  if (!allowed) return fail("RATE_LIMITED", "Too many emails sent. Please wait before trying again.");
-  if (!email || typeof email !== "string") return fail("INVALID", "No email provided.");
+export async function resendVerificationEmail(input: string, ip: string): Promise<ServiceResult> {
+  if (!(await checkNetworkRateLimit(resendRateLimit, ip)).success) return fail("RATE_LIMITED", BUSY_NETWORK);
+  // Written like in registerUser, so both count the same address.
+  const parsed = RegisterSchema.shape.email.safeParse(input);
+  if (!parsed.success) return invalid(parsed.error, "No email provided.");
+  const email = parsed.data;
+  if (!(await checkRateLimit(resendAddressRateLimit, email)).success) return fail("RATE_LIMITED", RESEND_TOO_SOON);
+  if (!(await checkRateLimit(signUpEmailRateLimit, email)).success) return fail("RATE_LIMITED", ADDRESS_FULL);
 
   const existingUser = await prisma.user.findFirst({ where: { email }, select: { email: true, username: true, emailVerified: true } });
   if (existingUser?.email && !existingUser.emailVerified) {

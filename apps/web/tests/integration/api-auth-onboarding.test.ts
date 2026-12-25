@@ -2,6 +2,7 @@ import bcrypt from "bcryptjs";
 import { describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { sendPasswordResetEmail, sendVerificationEmail } from "@/lib/mail";
+import { registerRateLimit } from "@/lib/rate-limit";
 import { verifySignUpWithPassword } from "@/lib/services/signup-link";
 import { POST as registerRoute } from "@/app/api/v1/auth/register/route";
 import { POST as resendRoute } from "@/app/api/v1/auth/resend-verification/route";
@@ -23,6 +24,7 @@ import {
   PASSWORD,
   ctx,
   errorCode,
+  freshIp,
   json,
   limitTestIp,
   makeAppUser,
@@ -81,7 +83,7 @@ describe("POST /api/v1/auth/register", () => {
       login(postJson("/api/v1/auth/login", { identifier: "ada", password: STRONG, deviceName: "Phone", platform: "ios" }));
 
     expect(await errorCode(await attempt(), 403)).toBe("EMAIL_NOT_VERIFIED");
-    await verifySignUpWithPassword(vi.mocked(sendVerificationEmail).mock.lastCall![1], STRONG);
+    await verifySignUpWithPassword(vi.mocked(sendVerificationEmail).mock.lastCall![1], STRONG, freshIp());
     await json(await attempt(), 200);
   });
 
@@ -237,15 +239,15 @@ const hasRedis = await redisAvailable();
 if (!hasRedis && process.env.REQUIRE_REDIS) throw new Error("REQUIRE_REDIS is set but Redis is unreachable.");
 
 describe.skipIf(!hasRedis)("sign-up limits over the API (Redis)", () => {
-  it("allows 3 registrations per IP per 10 minutes, then answers 429", async () => {
+  it("allows 100 registrations per network per 10 minutes, then answers 429", async () => {
     const ip = limitTestIp();
+    await registerRateLimit.penalty(ip, 97);
     for (let i = 0; i < 3; i++) expect(await errorCode(await register({}, ip), 400)).toBe("INVALID");
     expect(await errorCode(await register({}, ip), 429)).toBe("RATE_LIMITED");
   });
 
-  it("allows one resend per IP per 5 minutes, then answers 429", async () => {
-    const ip = limitTestIp();
-    const resend = () => resendRoute(postJson("/api/v1/auth/resend-verification", { email: "ghost@example.test" }, { ip }), ctx());
+  it("allows one resend per address per minute, then answers 429", async () => {
+    const resend = () => resendRoute(postJson("/api/v1/auth/resend-verification", { email: "ghost@example.test" }), ctx());
     await json(await resend(), 200);
     expect(await errorCode(await resend(), 429)).toBe("RATE_LIMITED");
   });

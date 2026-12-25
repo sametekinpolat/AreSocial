@@ -53,7 +53,7 @@ describe("checkSignUpLink", () => {
     for (const bad of [undefined, "nope", proof]) expectFail(await checkSignUpLink(bad), "INVALID");
     await prisma.verificationToken.update({ where: { token: hashEmailToken(token) }, data: { expires: new Date(Date.now() - 1000) } });
     expectFail(await checkSignUpLink(token), "INVALID");
-    expectFail(await verifySignUpWithPassword(token, STRONG), "INVALID");
+    expectFail(await verifySignUpWithPassword(token, STRONG, ip()), "INVALID");
     expectFail(await refuseSignUp(token), "INVALID");
     expect((await ada())?.emailVerified).toBeNull();
   });
@@ -62,34 +62,34 @@ describe("checkSignUpLink", () => {
 describe("verifySignUpWithPassword", () => {
   it("needs the account's own password, and says so again when opened later", async () => {
     const { token } = await register();
-    expectFail(await verifySignUpWithPassword(token, OTHER), "FORBIDDEN");
+    expectFail(await verifySignUpWithPassword(token, OTHER, ip()), "FORBIDDEN");
     expect((await ada())?.emailVerified).toBeNull();
 
-    expect(expectOk(await verifySignUpWithPassword(token, STRONG))).toEqual({ email: "ada@example.test" });
+    expect(expectOk(await verifySignUpWithPassword(token, STRONG, ip()))).toEqual({ email: "ada@example.test" });
     const user = await ada();
     expect(user?.emailVerified).toBeInstanceOf(Date);
     expect(user?.universityEmailVerifiedAt).toBeInstanceOf(Date);
 
     expect(expectOk(await checkSignUpLink(token)).verified).toBe(true);
-    expectOk(await verifySignUpWithPassword(token, STRONG));
+    expectOk(await verifySignUpWithPassword(token, STRONG, ip()));
     expect((await ada())?.emailVerified).toEqual(user?.emailVerified);
   });
 
   it("doesn't verify a stranger's sign-up that replaced one's own", async () => {
     const mine = await register("ada", STRONG);
     const theirs = await register("stranger", OTHER);
-    expectFail(await verifySignUpWithPassword(mine.token, STRONG), "INVALID");
+    expectFail(await verifySignUpWithPassword(mine.token, STRONG, ip()), "INVALID");
     expect(expectOk(await checkSignUpLink(theirs.token, mine.proof))).toEqual({ username: "stranger", verified: false, sameDevice: false });
-    expectFail(await verifySignUpWithPassword(theirs.token, STRONG), "FORBIDDEN");
+    expectFail(await verifySignUpWithPassword(theirs.token, STRONG, ip()), "FORBIDDEN");
     expect((await ada())?.emailVerified).toBeNull();
   });
 
   it.skipIf(!hasRedis)("stops after too many wrong passwords, even for the right one", async () => {
     const { token } = await register();
-    let result = await verifySignUpWithPassword(token, OTHER);
-    for (let i = 0; i < 30 && !result.ok && result.code === "FORBIDDEN"; i++) result = await verifySignUpWithPassword(token, OTHER);
+    let result = await verifySignUpWithPassword(token, OTHER, ip());
+    for (let i = 0; i < 30 && !result.ok && result.code === "FORBIDDEN"; i++) result = await verifySignUpWithPassword(token, OTHER, ip());
     expectFail(result, "RATE_LIMITED");
-    expectFail(await verifySignUpWithPassword(token, STRONG), "RATE_LIMITED");
+    expectFail(await verifySignUpWithPassword(token, STRONG, ip()), "RATE_LIMITED");
   });
 });
 
@@ -102,13 +102,13 @@ describe("refuseSignUp", () => {
     expectFail(await refuseSignUp(token), "INVALID");
 
     const again = await register("ada", STRONG);
-    expectOk(await verifySignUpWithPassword(again.token, STRONG));
+    expectOk(await verifySignUpWithPassword(again.token, STRONG, ip()));
   });
 
   it("never touches a verified account, or anyone else's", async () => {
     const other = await makeUser();
     const { token } = await register();
-    expectOk(await verifySignUpWithPassword(token, STRONG));
+    expectOk(await verifySignUpWithPassword(token, STRONG, ip()));
     expectFail(await refuseSignUp(token), "CONFLICT");
     expect((await ada())?.emailVerified).toBeInstanceOf(Date);
     expect(await prisma.user.count({ where: { id: other.id } })).toBe(1);

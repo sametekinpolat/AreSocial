@@ -19,8 +19,8 @@ import {
   verifyAccessToken,
 } from "@/lib/mobile-auth/tokens";
 import { prisma } from "@/lib/prisma";
-import { checkRateLimit, loginRateLimit } from "@/lib/rate-limit";
-import { verifyPasswordLogin, type LoginAccount } from "@/lib/services/login";
+import { checkNetworkRateLimit, loginRateLimit } from "@/lib/rate-limit";
+import { LOGIN_LIMITED, verifyPasswordLogin, type LoginAccount } from "@/lib/services/login";
 import { RAISE_SESSION_VERSION } from "@/lib/services/session-version";
 import { endSessionsArgs, locationColumns, signedOutReason } from "@/lib/services/sessions";
 import { signedOutMessage } from "@aresocial/shared/sessions";
@@ -87,18 +87,15 @@ async function guardConfig<T>(work: () => Promise<ApiResult<T>>): Promise<ApiRes
 
 export async function mobileLogin(input: unknown, ip: string): Promise<ApiResult<MobileLoginResponse>> {
   return guardConfig<MobileLoginResponse>(async () => {
-    const { success: allowed } = await checkRateLimit(loginRateLimit, ip);
-    if (!allowed) return apiFail("RATE_LIMITED", "Too many sign-in attempts. Please try again later.");
-
     const parsed = MobileLoginSchema.safeParse(input);
     if (!parsed.success) return apiFail("INVALID", parsed.error.issues[0]?.message ?? "Invalid sign-in details.");
     const { identifier, password, deviceName, platform, trustedDeviceToken } = parsed.data;
 
-    const login = await verifyPasswordLogin(identifier, password);
+    const login = await verifyPasswordLogin(identifier, password, ip);
     if (!login.ok) {
-      return login.reason === "RATE_LIMITED"
-        ? apiFail("RATE_LIMITED", "Too many failed sign-ins for this account. Please try again later.")
-        : apiFail("UNAUTHORIZED", INVALID_CREDENTIALS);
+      return login.reason === "INVALID"
+        ? apiFail("UNAUTHORIZED", INVALID_CREDENTIALS)
+        : apiFail("RATE_LIMITED", LOGIN_LIMITED[login.reason]);
     }
     const { account } = login;
     if (!account.emailVerified) return apiFail("EMAIL_NOT_VERIFIED", "Please verify your email to sign in.");
@@ -125,8 +122,8 @@ export async function mobileLogin(input: unknown, ip: string): Promise<ApiResult
  */
 export async function mobileLoginTwoFactor(input: unknown, ip: string): Promise<ApiResult<MobileSignedIn>> {
   return guardConfig(async () => {
-    const { success: allowed } = await checkRateLimit(loginRateLimit, ip);
-    if (!allowed) return apiFail("RATE_LIMITED", "Too many sign-in attempts. Please try again later.");
+    const { success: allowed } = await checkNetworkRateLimit(loginRateLimit, ip);
+    if (!allowed) return apiFail("RATE_LIMITED", LOGIN_LIMITED.NETWORK_BUSY);
 
     // The device comes from the challenge; this placeholder only says "an app".
     const result = await completeSecondStep(input, { kind: "mobile", deviceName: "", platform: "android" });
@@ -214,9 +211,7 @@ export async function mobileVerifyEmail(input: z.infer<typeof VerifyEmailLinkSch
       return link.ok ? apiFail("INVALID", LINK_PASSWORD_REQUIRED) : link;
     }
 
-    const { success: allowed } = await checkRateLimit(loginRateLimit, ip);
-    if (!allowed) return apiFail("RATE_LIMITED", "Too many sign-in attempts. Please try again later.");
-    const result = await verifySignUpWithPassword(token, password);
+    const result = await verifySignUpWithPassword(token, password, ip);
     return result.ok ? apiOk({ status: "verified" as const, email: result.data.email, message: result.message }) : result;
   });
 }

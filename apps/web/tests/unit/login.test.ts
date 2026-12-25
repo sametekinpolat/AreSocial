@@ -9,15 +9,25 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const db = vi.hoisted(() => ({ user: { findFirst: vi.fn() } }));
 const limits = vi.hoisted(() => ({
   isRateLimited: vi.fn(async () => false),
-  recordRateLimitHit: vi.fn(async () => {}),
+  recordRateLimitHit: vi.fn(async () => false),
   clearRateLimit: vi.fn(async () => {}),
+  checkRateLimit: vi.fn(async () => ({ success: true })),
+  checkNetworkRateLimit: vi.fn(async () => ({ success: true })),
 }));
 
 vi.mock("@/lib/prisma", () => ({ prisma: db }));
-vi.mock("@/lib/rate-limit", () => ({ ...limits, loginAccountRateLimit: {} }));
+vi.mock("@/lib/rate-limit", () => ({
+  ...limits,
+  loginAccountRateLimit: "account",
+  loginFailureRateLimit: "network failures",
+  loginRateLimit: "network",
+  loginSuccessRateLimit: "successes",
+}));
 vi.mock("@/lib/services/account", () => ({ BCRYPT_ROUNDS: 4 }));
 
 import { verifyPasswordLogin } from "@/lib/services/login";
+
+const IP = "203.0.113.5";
 
 const account = async (password: string | null) => ({
   id: "user-1",
@@ -40,7 +50,7 @@ describe("verifyPasswordLogin", () => {
     db.user.findFirst.mockResolvedValue(null);
     const compare = vi.spyOn(bcrypt, "compare");
 
-    expect(await verifyPasswordLogin("nobody", "guess")).toEqual({ ok: false, reason: "INVALID" });
+    expect(await verifyPasswordLogin("nobody", "guess", IP)).toEqual({ ok: false, reason: "INVALID" });
     expect(compare).toHaveBeenCalledTimes(1);
     expect(limits.recordRateLimitHit).toHaveBeenCalledWith(expect.anything(), "unknown:nobody");
   });
@@ -49,21 +59,21 @@ describe("verifyPasswordLogin", () => {
     db.user.findFirst.mockResolvedValue(await account(null));
     const compare = vi.spyOn(bcrypt, "compare");
 
-    expect(await verifyPasswordLogin("maya", "guess")).toEqual({ ok: false, reason: "INVALID" });
+    expect(await verifyPasswordLogin("maya", "guess", IP)).toEqual({ ok: false, reason: "INVALID" });
     expect(compare).toHaveBeenCalledTimes(1);
   });
 
   it("counts a wrong password against the account, not the identifier", async () => {
     db.user.findFirst.mockResolvedValue(await account("right"));
 
-    expect(await verifyPasswordLogin("MAYA@example.test", "wrong")).toEqual({ ok: false, reason: "INVALID" });
+    expect(await verifyPasswordLogin("MAYA@example.test", "wrong", IP)).toEqual({ ok: false, reason: "INVALID" });
     expect(limits.recordRateLimitHit).toHaveBeenCalledWith(expect.anything(), "user:user-1");
   });
 
   it("returns the account without its hash and clears the failures", async () => {
     db.user.findFirst.mockResolvedValue(await account("right"));
 
-    const result = await verifyPasswordLogin("maya", "right");
+    const result = await verifyPasswordLogin("maya", "right", IP);
     expect(result).toMatchObject({ ok: true, account: { id: "user-1", username: "maya" } });
     expect(result.ok && "passwordHash" in result.account).toBe(false);
     expect(limits.clearRateLimit).toHaveBeenCalledWith(expect.anything(), "user:user-1");
@@ -71,10 +81,10 @@ describe("verifyPasswordLogin", () => {
 
   it("refuses a locked account before checking the password", async () => {
     db.user.findFirst.mockResolvedValue(await account("right"));
-    limits.isRateLimited.mockResolvedValue(true);
+    limits.isRateLimited.mockImplementation(async (limiter?: unknown) => limiter === "account");
     const compare = vi.spyOn(bcrypt, "compare");
 
-    expect(await verifyPasswordLogin("maya", "right")).toEqual({ ok: false, reason: "RATE_LIMITED" });
+    expect(await verifyPasswordLogin("maya", "right", IP)).toEqual({ ok: false, reason: "RATE_LIMITED" });
     expect(compare).not.toHaveBeenCalled();
   });
 });

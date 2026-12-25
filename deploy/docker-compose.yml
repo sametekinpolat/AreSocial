@@ -53,6 +53,7 @@ x-server-env: &server-env
   SMTP_USER:
   SMTP_PASSWORD:
   SMTP_FROM_EMAIL:
+  EMAIL_DAILY_LIMIT:
   # Antivirus for uploads (#102): the clamav service below.
   CLAMAV_HOST: ${CLAMAV_HOST:-clamav}
   CLAMAV_PORT:

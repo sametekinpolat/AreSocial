@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 /** The emails to an account's old address when an address changes (#394). */
 const sendMail = vi.hoisted(() => vi.fn(async () => ({})));
 vi.mock("nodemailer", () => ({ default: { createTransport: () => ({ sendMail }) } }));
+vi.mock("@/lib/email-counter", () => ({ countEmail: async () => {} }));
 
 import { sendEmailChangedEmail, sendEmailChangeEmail, sendEmailChangeRequestedEmail, sendStaffVerificationEmail } from "@/lib/mail";
 

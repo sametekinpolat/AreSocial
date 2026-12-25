@@ -27,7 +27,7 @@ import {
   checkRateLimit,
   clearRateLimit,
   isRateLimited,
-  loginRateLimit,
+  passwordConfirmRateLimit,
   recordRateLimitHit,
   twoFactorEmailRateLimit,
   twoFactorLockRateLimit,
@@ -660,7 +660,7 @@ async function checkPassword(userId: string, input: unknown): Promise<ServiceRes
   if (!user.passwordHash) return fail("FORBIDDEN", "Set a password first.");
 
   // The same budget as changing the password, so this can't be used to guess it.
-  const { success } = await checkRateLimit(loginRateLimit, `two-factor-proof:${userId}`);
+  const { success } = await checkRateLimit(passwordConfirmRateLimit, `two-factor-proof:${userId}`);
   if (!success) return fail("RATE_LIMITED", "Too many attempts. Please wait a minute and try again.");
   if (!(await bcrypt.compare(password.data, user.passwordHash))) return fail("INVALID", "Your password is incorrect.");
   return ok("");

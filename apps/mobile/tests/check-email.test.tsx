@@ -3,6 +3,7 @@ import { router } from "expo-router";
 import CheckEmail from "@/app/(auth)/check-email";
 import { api } from "@/lib/api";
 import { signupProofStore } from "@/lib/signup-proof";
+import { AUTH_LIMITS } from "@aresocial/shared/validations/auth";
 import { TestProviders, testQueryClient } from "./providers";
 
 const mockParams: { email?: string; sent?: string; unverified?: string } = {};
@@ -85,5 +86,7 @@ describe("when the email couldn't be sent (#404)", () => {
 
     await fireEvent.press(screen.getByRole("button", { name: "Resend email" }));
     expect(await screen.findByText("We'll try to send a new link.")).toBeOnTheScreen();
+    // The same wait as the server's limit (#406).
+    expect(screen.getByText(`Resend in ${AUTH_LIMITS.resendWaitSeconds}s`)).toBeOnTheScreen();
   });
 });

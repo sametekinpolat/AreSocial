@@ -1,7 +1,7 @@
 import { sessionOrigin, type SessionKind } from "@aresocial/shared/sessions";
 import { sendNewSignInEmail, type SignInTwoFactorNote } from "@/lib/mail";
 import { prisma } from "@/lib/prisma";
-import { checkRateLimit, notMeRateLimit } from "@/lib/rate-limit";
+import { checkNetworkRateLimit, notMeRateLimit } from "@/lib/rate-limit";
 import { sendPasswordResetLink } from "@/lib/services/password-reset";
 import { fail, ok, type ServiceResult } from "@/lib/services/result";
 import { cancelPendingLinks, lockAccount } from "@/lib/services/account-tokens";
@@ -97,7 +97,7 @@ export type NotMeLink = { label: string; signedInAt: string; origin: string };
 
 /** For the confirmation page: is the link still good, and which sign-in is it about? Spends nothing. */
 export async function checkNotMeToken(token: unknown, ip: string, now = new Date()): Promise<ServiceResult<NotMeLink>> {
-  const { success } = await checkRateLimit(notMeRateLimit, ip);
+  const { success } = await checkNetworkRateLimit(notMeRateLimit, ip);
   if (!success) return fail("RATE_LIMITED", RATE_LIMITED);
   const session = await findByToken(token, now);
   if (!session) return fail("NOT_FOUND", BAD_LINK);
@@ -124,7 +124,7 @@ export type NotMeNext = "reset" | "linked" | "log_in";
  * wouldn't reach the address this one was sent to.
  */
 export async function confirmNotMe(token: unknown, ip: string, now = new Date()): Promise<ServiceResult<{ next: NotMeNext }>> {
-  const { success } = await checkRateLimit(notMeRateLimit, ip);
+  const { success } = await checkNetworkRateLimit(notMeRateLimit, ip);
   if (!success) return fail("RATE_LIMITED", RATE_LIMITED);
   const session = await findByToken(token, now);
   if (!session) return fail("NOT_FOUND", BAD_LINK);
