@@ -19,7 +19,11 @@ test.describe("when sessions can't be checked", () => {
   test.afterEach(async () => void (await repairChecks()));
 
   test("an open page stays signed in, and recovers on its own", async ({ page }) => {
+    // next-auth checks twice after a load. Both must be over, or one of their good answers is taken for the failed check below.
+    let answers = 0;
+    page.on("requestfinished", (r) => void (r.url().endsWith("/api/auth/session") && answers++));
     await page.goto("/");
+    await expect.poll(() => answers).toBe(2);
     const hello = page.getByRole("main").getByText(`Hey ${USERS.member.username}`);
     await expect(hello).toBeVisible();
 
@@ -48,7 +52,10 @@ test.describe("when sessions can't be checked", () => {
     await expect(page.getByText(UNAVAILABLE_MESSAGE)).toBeVisible();
     await expect(logInLink(page)).toHaveCount(0);
     const tryAgain = page.getByRole("button", { name: "Try again" });
+    // The first error stays on screen until this retry is answered. Repaired before that, the page would load from this click.
+    const refused = page.waitForResponse((r) => new URL(r.url()).pathname === "/saved");
     await tryAgain.click();
+    await (await refused).finished();
     await expect(page.getByText(UNAVAILABLE_MESSAGE)).toBeVisible();
 
     await repairChecks();
