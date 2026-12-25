@@ -641,7 +641,9 @@ export function createApiClient(options: ApiClientOptions) {
         /** Marks one read. Safe to retry. */
         read: (id: string) =>
           request<void>(`/me/notifications/${encodeURIComponent(id)}/read`, { method: "POST", auth: "required" }),
-        readAll: () => request<void>("/me/notifications/read-all", { method: "POST", auth: "required" }),
+        /** Marks all read; with `upTo` (the newest `createdAt` shown), newer ones stay unread (#380). */
+        readAll: (upTo?: string) =>
+          request<void>("/me/notifications/read-all", { method: "POST", query: { upTo }, auth: "required" }),
       },
       /** People you blocked (#89), newest first. */
       blocks: {

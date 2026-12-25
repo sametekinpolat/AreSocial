@@ -100,6 +100,22 @@ describe("marking read", () => {
     await json(await readAllRoute(postJson("/api/v1/me/notifications/read-all", {}, { token }), ctx()), 204);
     expect(await unread(token)).toBe(0);
   });
+
+  it("marks all only up to `upTo`, and refuses one that isn't a time (#380)", async () => {
+    const me = await makeAppUser();
+    const post = await makePost(me, await makeCommunity(me));
+    await makeComment(await makeUser(), post);
+    const token = await tokenFor(me);
+    const [shown] = (await list(token)).items;
+    await prisma.notification.create({ data: { userId: me.id, type: "COMMUNITY_EVENT", createdAt: new Date(Date.parse(shown.createdAt) + 1) } });
+    const readAll = (upTo: string) =>
+      readAllRoute(postJson(`/api/v1/me/notifications/read-all?upTo=${encodeURIComponent(upTo)}`, {}, { token }), ctx());
+
+    expect(await errorCode(await readAll("yesterday"), 400)).toBe("INVALID");
+    expect(await unread(token)).toBe(2);
+    await json(await readAll(shown.createdAt), 204);
+    expect((await list(token)).items.map((n) => [n.type, n.isRead])).toEqual([["COMMUNITY_EVENT", false], ["REPLY", true]]);
+  });
 });
 
 describe("PUT /api/v1/invites/{id}", () => {

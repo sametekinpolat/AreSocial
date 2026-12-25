@@ -124,6 +124,14 @@ export const visibleNotificationSql = Prisma.sql`(
     WHERE ni.id = n."inviteId" AND nc."deletedAt" IS NULL))
 )`;
 
+/** What a notifications page shows: the latest ones, and how many are unread in total. */
+export type NotificationPage = { items: SerializedNotification[]; unread: number };
+
+export async function getNotificationPage(userId: string): Promise<NotificationPage> {
+  const [items, unread] = await Promise.all([listNotifications(userId), countUnreadNotifications(userId)]);
+  return { items, unread };
+}
+
 /** The user's latest notifications, newest first, with a link for each. */
 export async function listNotifications(userId: string): Promise<SerializedNotification[]> {
   const notifications = await prisma.notification.findMany({
@@ -218,8 +226,16 @@ export async function markNotificationRead(userId: string, id: string): Promise<
   await signalUnread([userId]);
 }
 
-export async function markAllNotificationsRead(userId: string): Promise<void> {
-  await prisma.notification.updateMany({ where: { userId, isRead: false }, data: { isRead: true } });
+/**
+ * Marks all the user can see read. With `upTo`, the `createdAt` of the newest
+ * one they were shown, anything newer stays unread (#380). Hidden ones, such
+ * as those from someone they blocked, stay unread for when they come back.
+ */
+export async function markAllNotificationsRead(userId: string, upTo?: string): Promise<void> {
+  await prisma.notification.updateMany({
+    where: { ...visibleNotificationWhere(userId), isRead: false, createdAt: upTo ? { lte: new Date(upTo) } : undefined },
+    data: { isRead: true },
+  });
   await signalUnread([userId]);
 }
 

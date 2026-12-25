@@ -130,6 +130,39 @@ describe("notifications", () => {
     expect(await prisma.notification.count({ where: { isRead: true } })).toBe(2);
   });
 
+  it("marks all read only up to the newest one shown, older ones beyond the list too (#380)", async () => {
+    const me = await makeUser();
+    const at = (minute: number) => new Date(Date.UTC(2026, 0, 1, 12, minute));
+    await prisma.notification.createMany({
+      data: Array.from({ length: 55 }, (_, minute) => ({ userId: me.id, type: "REPLY" as const, createdAt: at(minute) })),
+    });
+    const [newest] = await listNotifications(me.id);
+    // Both arrive after the list was loaded: a new one, and an alert in the list that moves up.
+    await prisma.notification.create({ data: { userId: me.id, type: "COMMUNITY_EVENT", createdAt: at(56) } });
+    await prisma.notification.updateMany({ where: { userId: me.id, createdAt: at(3) }, data: { createdAt: at(57) } });
+
+    await markAllNotificationsRead(me.id, newest.createdAt);
+    const unread = await prisma.notification.findMany({ where: { userId: me.id, isRead: false }, orderBy: { createdAt: "asc" } });
+    expect(unread.map((n) => n.createdAt)).toEqual([at(56), at(57)]);
+
+    await markAllNotificationsRead(me.id);
+    expect(await countUnreadNotifications(me.id)).toBe(0);
+  });
+
+  it("leaves hidden notifications unread when marking all, for when a block is undone (#380)", async () => {
+    const me = await makeUser();
+    const blocked = await makeUser();
+    const post = await makePost(me, await makeCommunity(me));
+    await makeComment(await makeUser(), post);
+    await makeComment(blocked, post);
+    const block = await prisma.userBlock.create({ data: { blockerId: me.id, blockedId: blocked.id } });
+
+    await markAllNotificationsRead(me.id);
+    expect(await countUnreadNotifications(me.id)).toBe(0);
+    await prisma.userBlock.delete({ where: { blockerId_blockedId: { blockerId: block.blockerId, blockedId: block.blockedId } } });
+    expect((await listNotifications(me.id)).map((n) => [n.actorHandle === blocked.username, n.isRead])).toEqual([[true, false], [false, true]]);
+  });
+
   it("prunes notifications past the retention period, but keeps unread report alerts (#62)", async () => {
     const user = await makeUser();
     const community = await makeCommunity(user);

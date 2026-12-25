@@ -1,7 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
+import * as bus from "@/lib/realtime/bus";
 import { reportComment, reportPost, reviewPlatformReport } from "@/lib/services/reports";
 import { removeComment, removePost, resolveReportWithAction, reviewReport } from "@/lib/services/moderation";
+import { settleReportAlerts } from "@/lib/services/report-alerts";
 import { countUnreadNotifications, listNotifications } from "@/lib/services/notifications";
 import type { ReportInput } from "@aresocial/shared/validations/report";
 import {
@@ -165,5 +167,29 @@ describe("when reports are handled", () => {
 
     expectOk(await reviewPlatformReport(w.globalMod.id, report.id, "resolve"));
     expect(await alerts(w.globalMod)).toEqual([expect.objectContaining({ isRead: true })]);
+  });
+
+  it("signals everyone whose alert is read or has a new number, so open lists follow (#380)", async () => {
+    const w = await setup();
+    expectOk(await reportPost(w.reporter.id, w.post.id, ruleReport(w.rule.id)));
+    expectOk(await reportPost(w.reporter2.id, w.post2.id, ruleReport(w.rule.id)));
+    const reports = await prisma.report.findMany({ where: { communityId: w.community.id }, orderBy: { createdAt: "asc" } });
+    const signal = vi.spyOn(bus, "signalUnread");
+    const signalled = () => [...new Set(signal.mock.calls.flatMap(([ids]) => ids))].sort();
+    const mods = [w.owner.id, w.mod.id].sort();
+
+    // One left: still unread, with a new number.
+    expectOk(await reviewReport(w.owner.id, reports[0].id, w.community.id, "dismiss"));
+    expect(signalled()).toEqual(mods);
+
+    signal.mockClear();
+    expectOk(await reviewReport(w.owner.id, reports[1].id, w.community.id, "dismiss"));
+    expect(signalled()).toEqual(mods);
+
+    // Nothing changed for anyone.
+    signal.mockClear();
+    await settleReportAlerts(w.community.id);
+    expect(signalled()).toEqual([]);
+    signal.mockRestore();
   });
 });

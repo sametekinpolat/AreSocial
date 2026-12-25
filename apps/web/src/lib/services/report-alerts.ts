@@ -86,39 +86,54 @@ async function bumpWaitingAlert(userIds: string[], communityId: string | null) {
  * After reports were handled: marks read the alerts with nothing left. Pass
  * the reports' community (null when they had none); the site-wide alerts are
  * always checked, since a community decision can close site-wide reports too.
+ * Everyone whose alert was marked read, or still waits with a new number, is
+ * signalled, so open lists follow (#380).
  */
 export async function settleReportAlerts(communityId: string | null): Promise<void> {
-  await prisma.$transaction([
+  const settled = await prisma.$transaction([
     ...(communityId
       ? [
-          prisma.$executeRaw`
+          prisma.$queryRaw<{ userId: string }[]>`
             UPDATE "Notification" n SET "isRead" = true
             WHERE n.type = 'REPORTS' AND NOT n."isRead" AND n."communityId" = ${communityId}::uuid
               AND NOT EXISTS (
                 SELECT 1 FROM "Report" r
                 WHERE r."communityId" = n."communityId" AND r.status = 'PENDING'
                   AND r."reportedUserId" IS DISTINCT FROM n."userId"
-              )`,
-          prisma.$executeRaw`
+              )
+            RETURNING n."userId"`,
+          prisma.$queryRaw<{ userId: string }[]>`
             UPDATE "Notification" n SET "isRead" = true
             FROM "Report" r
             WHERE n.type = 'URGENT_REPORT' AND NOT n."isRead" AND n."communityId" = ${communityId}::uuid
-              AND r.id = n."reportId" AND r.status <> 'PENDING'`,
+              AND r.id = n."reportId" AND r.status <> 'PENDING'
+            RETURNING n."userId"`,
         ]
       : []),
-    prisma.$executeRaw`
+    prisma.$queryRaw<{ userId: string }[]>`
       UPDATE "Notification" n SET "isRead" = true
       WHERE n.type = 'REPORTS' AND NOT n."isRead" AND n."communityId" IS NULL
         AND NOT EXISTS (
           SELECT 1 FROM "Report" r
           WHERE r."platformStatus" = 'PENDING' AND r."reportedUserId" IS DISTINCT FROM n."userId"
-        )`,
-    prisma.$executeRaw`
+        )
+      RETURNING n."userId"`,
+    prisma.$queryRaw<{ userId: string }[]>`
       UPDATE "Notification" n SET "isRead" = true
       FROM "Report" r
       WHERE n.type = 'URGENT_REPORT' AND NOT n."isRead" AND n."communityId" IS NULL
-        AND r.id = n."reportId" AND r."platformStatus" IS DISTINCT FROM 'PENDING'`,
+        AND r.id = n."reportId" AND r."platformStatus" IS DISTINCT FROM 'PENDING'
+      RETURNING n."userId"`,
   ]);
+  const waiting = await prisma.notification.findMany({
+    where: {
+      type: NotificationType.REPORTS,
+      isRead: false,
+      OR: [{ communityId: null }, ...(communityId ? [{ communityId }] : [])],
+    },
+    select: { userId: true },
+  });
+  await signalUnread([...settled.flat(), ...waiting].map((n) => n.userId));
 }
 
 /** Reports about someone else, from the viewer's side. */
