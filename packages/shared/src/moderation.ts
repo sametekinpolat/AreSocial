@@ -37,6 +37,11 @@ export function modLogDetails(details: unknown): { reason: string | null; forPla
   };
 }
 
+/* ── Mutes ───────────────────────────────────────────────────────────────── */
+
+/** How long a mute can last. One without days lasts until it's lifted. */
+export const MUTE_LIMITS = { daysMin: 1, daysMax: 365 } as const;
+
 /* ── Notices ─────────────────────────────────────────────────────────────── */
 
 /** `Notification.details` of a MODERATION notification: everything one decision did. */

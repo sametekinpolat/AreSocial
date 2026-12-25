@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { signalUnread } from "@/lib/realtime/bus";
 import { staffBadgeOf, staffBadgeSelect } from "@/lib/queries/badges";
 import { CommunityStatus, InviteStatus, NotificationType } from "@/generated/prisma/client";
+import { RuleOrderBodySchema } from "@aresocial/shared/validations/api";
 import { AddRuleSchema, CreateCommunitySchema, InviteUserSchema } from "@aresocial/shared/validations/community";
 import { getModerationContext } from "@/lib/moderation/permissions";
 import { NO_USER } from "@/lib/queries/post-card";
@@ -430,15 +431,18 @@ export async function addRule(
 export async function reorderRules(
   userId: string,
   communityId: string,
-  orderedIds: string[]
+  orderedIds: unknown
 ): Promise<ServiceResult> {
+  const validated = RuleOrderBodySchema.safeParse({ ids: orderedIds });
+  if (!validated.success) return invalid(validated.error, "Rules could not be reordered.");
+
   if (!(await canEditRules(userId, communityId))) {
     return fail("FORBIDDEN", "Unauthorized: you do not have permission to manage rules.");
   }
 
   return guard("reorderRules", "Something went wrong while reordering rules.", async () => {
     await prisma.$transaction(
-      orderedIds.map((id, index) =>
+      validated.data.ids.map((id, index) =>
         prisma.communityRule.updateMany({ where: { id, communityId }, data: { displayOrder: index } })
       )
     );

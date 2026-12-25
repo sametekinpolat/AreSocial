@@ -3,6 +3,7 @@ import type { Browser, Page } from "@playwright/test";
 import { expect, test, visible } from "./fixtures";
 import { storageStatePath, USERS } from "./data";
 import { idOf, one, query } from "./db";
+import { EVENT_LIMITS } from "@aresocial/shared/validations/events";
 
 /**
  * Event times are Istanbul time everywhere (#360). The server runs in UTC
@@ -115,6 +116,21 @@ test("a typed time is Istanbul time, and reads the same on every page and in eve
     expect(errors, `errors in ${zone}`).toEqual([]);
     await context.close();
   }
+});
+
+test("details that fill the counter over several lines are accepted (#416)", async ({ browser }) => {
+  const club = await createClub();
+  const { context, page } = await openIn(browser, "Europe/Istanbul");
+  const title = `Programme ${club}`;
+  const max = EVENT_LIMITS.descriptionMax;
+  const programme = "18:00 Doors\n".repeat(9).padEnd(max, "x");
+  const form = await schedule(page, club, { title, date: dayIn(3).value, start: "18:00", end: "20:00" });
+  await form.getByLabel("Details").fill(programme);
+  await expect(form).toContainText(`${max}/${max}`);
+  await form.getByRole("button", { name: "Schedule event" }).click();
+  await expect(visible(page.getByRole("button", { name: "Schedule", exact: true }))).toBeVisible();
+  expect((await one<{ description: string }>(`SELECT description FROM "Event" WHERE title = $1`, [title])).description).toBe(programme);
+  await context.close();
 });
 
 test("the form starts from today's date in Istanbul", async ({ browser }) => {

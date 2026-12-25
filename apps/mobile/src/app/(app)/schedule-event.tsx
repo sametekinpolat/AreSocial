@@ -3,6 +3,7 @@ import { ScrollView, View } from "react-native";
 import { Stack, router, useLocalSearchParams } from "expo-router";
 import { CalendarPlus, MoonStar } from "lucide-react-native";
 import { eventDateValue, eventDayLabel, upcomingEventDays } from "@aresocial/shared/event-time";
+import { EVENT_LIMITS } from "@aresocial/shared/validations/events";
 import { EventTicket } from "@/components/post/event-ticket";
 import { FormScreen } from "@/components/layout/form-screen";
 import { Button, Chip, Field, InlineAlert, Input, Text, useToast } from "@/components/ui";
@@ -11,8 +12,7 @@ import { errorMessage } from "@/lib/errors";
 import { addHours, eventWindow, parseTime, timeProblem } from "@/lib/events";
 import { CommunityTheme } from "@/theme/theme-provider";
 
-const TITLE_MAX = 120;
-const DESCRIPTION_MAX = 1000;
+const { titleMin, titleMax, descriptionMax } = EVENT_LIMITS;
 const DURATIONS = [1, 2, 3] as const;
 
 /**
@@ -35,7 +35,7 @@ export default function ScheduleEventScreen() {
   const [touched, setTouched] = useState(false);
 
   const { start, end, endsNextDay } = eventWindow(date, startText, endText);
-  const titleError = title.trim().length < 3 ? "Give it a title (at least 3 characters)." : null;
+  const titleError = title.trim().length < titleMin ? `Give it a title (at least ${titleMin} characters).` : null;
   const timeError = timeProblem(start, end, now);
   const duration = start && end ? Math.round((end.getTime() - start.getTime()) / 3_600_000) : null;
   const startTime = parseTime(startText);
@@ -80,13 +80,13 @@ export default function ScheduleEventScreen() {
           </View>
         </View>
 
-        <Field label="Title" nativeID="event-title" error={touched ? titleError : null} hint={`${title.length}/${TITLE_MAX}`}>
+        <Field label="Title" nativeID="event-title" error={touched ? titleError : null} hint={`${title.length}/${titleMax}`}>
           <Input
             value={title}
             onChangeText={setTitle}
             accessibilityLabelledBy="event-title"
             accessibilityLabel="Title"
-            maxLength={TITLE_MAX}
+            maxLength={titleMax}
             placeholder="Sunrise run at the pier"
             invalid={touched && !!titleError}
             editable={!create.isPending}
@@ -160,14 +160,14 @@ export default function ScheduleEventScreen() {
           )}
         </View>
 
-        <Field label="Details (optional)" nativeID="event-details" hint={`${description.length}/${DESCRIPTION_MAX}`}>
+        <Field label="Details (optional)" nativeID="event-details" hint={`${description.length}/${descriptionMax}`}>
           <Input
             value={description}
             onChangeText={setDescription}
             accessibilityLabelledBy="event-details"
             accessibilityLabel="Details"
             multiline
-            maxLength={DESCRIPTION_MAX}
+            maxLength={descriptionMax}
             placeholder="Where to meet, what to bring…"
             className="h-28 py-3"
             textAlignVertical="top"
