@@ -118,5 +118,7 @@ export function useHiddenPhotos(name: string, postId: string, enabled: boolean) 
     enabled,
     gcTime: 0,
     staleTime: 0,
+    // Each load can be recorded in the evidence access log (#376).
+    refetchOnWindowFocus: false,
   });
 }

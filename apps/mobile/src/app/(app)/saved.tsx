@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 import { Stack } from "expo-router";
+import { useQueryClient } from "@tanstack/react-query";
 import { SignInRequired } from "@/components/auth/sign-in-required";
 import { Bookmark, BookmarkCheck, CloudOff } from "lucide-react-native";
 import { handleLabel } from "@aresocial/shared/format";
@@ -8,6 +9,7 @@ import type { FeedPostData } from "@aresocial/shared/posts";
 import { CommentSummaryCard } from "@/components/comments/comment-summary-card";
 import { PostList } from "@/components/post/post-list";
 import { Button, EmptyState, InlineAlert, SegmentedControl, Skeleton, Text } from "@/components/ui";
+import { refreshFromTop } from "@/hooks/use-posts";
 import { savedKeys, useSavedComments, useSavedPosts, useUnsaveComment } from "@/hooks/use-saved";
 import { errorMessage } from "@/lib/errors";
 import { useSession } from "@/providers/session";
@@ -26,6 +28,7 @@ export default function SavedScreen() {
   const { status } = useSession();
   const [tab, setTab] = useState<Tab>("posts");
   const posts = useSavedPosts(status === "signed-in");
+  const queryClient = useQueryClient();
 
   if (status !== "signed-in") return <SignInRequired title="Log in to see your saved posts" />;
 
@@ -35,6 +38,7 @@ export default function SavedScreen() {
       <PostList
         query={posts}
         queryKey={savedKeys.posts}
+        onRefresh={async () => (tab === "comments" ? refreshFromTop(queryClient, savedKeys.comments) : undefined)}
         context="feed"
         hide={isUnsaved}
         header={

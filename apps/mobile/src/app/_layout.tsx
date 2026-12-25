@@ -21,6 +21,7 @@ import {
 import { BricolageGrotesque_600SemiBold, BricolageGrotesque_700Bold } from "@expo-google-fonts/bricolage-grotesque";
 import { GeistMono_400Regular } from "@expo-google-fonts/geist-mono";
 import { ToastProvider } from "@/components/ui";
+import { useAppFocus } from "@/hooks/use-app-focus";
 import { createQueryClient } from "@/lib/query-client";
 import { screenAccess } from "@/lib/routing";
 import { CommentDraftsProvider } from "@/providers/comment-drafts";
@@ -53,6 +54,7 @@ export default function RootLayout() {
     GeistMono_400Regular,
   });
   const [queryClient] = useState(createQueryClient);
+  useAppFocus();
 
   // Without a font, text uses the phone's own (#373).
   if (!fontsLoaded && !fontError) return null;

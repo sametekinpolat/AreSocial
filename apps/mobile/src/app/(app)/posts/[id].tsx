@@ -1,5 +1,5 @@
 import { useEffect, useReducer, useRef, useState } from "react";
-import { FlatList, Pressable, RefreshControl, View } from "react-native";
+import { FlatList, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Stack, router, useLocalSearchParams } from "expo-router";
 import { Clock, CloudOff, FileX, Flame, History, MessageCircle, UserX } from "lucide-react-native";
@@ -15,12 +15,12 @@ import { PostCard } from "@/components/post/post-card";
 import { Avatar, Button, Chip, EmptyState, SegmentedControl, Skeleton, Text, useToast } from "@/components/ui";
 import { useComments, useMoreComments, useMoreReplies } from "@/hooks/use-comments";
 import { usePost } from "@/hooks/use-posts";
+import { usePullRefresh } from "@/hooks/use-pull-refresh";
 import { commentRows, rowKey, type CommentRow } from "@/lib/comment-rows";
 import { errorMessage, isApiError } from "@/lib/errors";
 import { KeyboardController, KeyboardStickyView } from "react-native-keyboard-controller";
 import { siteUrl } from "@/lib/links";
 import { useSession } from "@/providers/session";
-import { useTheme } from "@/theme/theme-provider";
 
 const SORTS = [
   { value: "best", label: "Best", icon: Flame },
@@ -43,7 +43,7 @@ export default function PostScreen() {
     <>
       <Stack.Screen options={{ title }} />
       {post.data ? (
-        <PostWithComments post={post.data} refreshing={post.isRefetching && !post.isPlaceholderData} onRefresh={() => void post.refetch()} />
+        <PostWithComments post={post.data} onRefresh={post.refetch} />
       ) : (
         <View className="flex-1 bg-canvas p-3">
           {post.isPending ? (
@@ -77,13 +77,13 @@ export default function PostScreen() {
   );
 }
 
-function PostWithComments({ post, refreshing, onRefresh }: { post: FeedPostData; refreshing: boolean; onRefresh: () => void }) {
-  const { colors } = useTheme();
+function PostWithComments({ post, onRefresh }: { post: FeedPostData; onRefresh: () => Promise<unknown> }) {
   const { user } = useSession();
   const toast = useToast();
   const insets = useSafeAreaInsets();
   const [sort, setSort] = useState<CommentSort>("best");
   const comments = useComments(post.id, sort);
+  const refreshControl = usePullRefresh(() => Promise.all([onRefresh(), comments.refetch()]));
   const moreComments = useMoreComments(post.id, sort);
   const moreReplies = useMoreReplies(post.id, sort);
   const list = useRef<FlatList<CommentRow>>(null);
@@ -234,18 +234,7 @@ function PostWithComments({ post, refreshing, onRefresh }: { post: FeedPostData;
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="interactive"
         onScrollToIndexFailed={() => list.current?.scrollToEnd({ animated: true })}
-        refreshControl={
-          <RefreshControl
-            refreshing={refreshing || (comments.isRefetching && !comments.isPending)}
-            onRefresh={() => {
-              onRefresh();
-              void comments.refetch();
-            }}
-            tintColor={colors["fg-subtle"]}
-            colors={[colors.tint]}
-            progressBackgroundColor={colors.surface}
-          />
-        }
+        refreshControl={refreshControl}
       />
       {/* Rides on top of the keyboard like the composer's toolbar (#156), and
           follows it as it's dragged away; at the bottom of the screen otherwise. */}

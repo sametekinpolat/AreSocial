@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import { Linking } from "react-native";
+import { focusManager } from "@tanstack/react-query";
 import * as SecureStore from "expo-secure-store";
 import { router } from "expo-router";
 import { PushPrompt } from "@/components/notifications/push-prompt";
@@ -73,6 +74,57 @@ describe("push setup (#273)", () => {
     await waitFor(() => expect(push.setAppBadge).toHaveBeenCalledWith(0));
     expect(push.getPushToken).not.toHaveBeenCalled();
     expect(push.onPushTapped).not.toHaveBeenCalled();
+  });
+
+  /** Allowed in the phone's settings, then back to the app. */
+  const allowInSettings = async () => {
+    await act(async () => focusManager.setFocused(false));
+    m(push.getPushPermission).mockResolvedValue("granted");
+    m(push.getPushToken).mockResolvedValue(TOKEN);
+    await act(async () => focusManager.setFocused(true));
+  };
+
+  it("registers once notifications are allowed in the phone's settings (#376)", async () => {
+    m(push.getPushPermission).mockResolvedValue("denied");
+    m(push.getPushToken).mockResolvedValue(null);
+    m(api.me.push.get).mockResolvedValue({ registered: false, mutedTypes: [] });
+    await renderWith(
+      <>
+        <Setup />
+        <PushCard />
+      </>
+    );
+    expect(await screen.findByRole("button", { name: "Open phone settings" })).toBeOnTheScreen();
+    expect(api.me.push.register).not.toHaveBeenCalled();
+
+    await allowInSettings();
+    await waitFor(() => expect(screen.getByLabelText("Push notifications on this phone").props.value).toBe(true));
+    expect(api.me.push.register).toHaveBeenCalledTimes(1);
+  });
+
+  it("stays off after that when pushes were turned off in the app (#376)", async () => {
+    store.set(PUSH_OFF_KEY, "1");
+    m(push.getPushPermission).mockResolvedValue("denied");
+    await renderWith(<Setup />);
+    await act(async () => {});
+    await allowInSettings();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(api.me.push.register).not.toHaveBeenCalled();
+  });
+
+  it("registers once when they are turned on in the app (#376)", async () => {
+    m(push.getPushPermission).mockResolvedValue("undetermined");
+    m(push.getPushToken).mockResolvedValueOnce(null);
+    await renderWith(
+      <>
+        <Setup />
+        <PushPrompt />
+      </>
+    );
+    await fireEvent.press(await screen.findByRole("button", { name: "Turn on" }));
+    await waitFor(() => expect(screen.queryByText("Get notified on this phone")).toBeNull());
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(api.me.push.register).toHaveBeenCalledTimes(1);
   });
 
   it("opens the screen a tapped push points at", () => {
