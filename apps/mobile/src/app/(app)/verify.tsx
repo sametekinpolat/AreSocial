@@ -31,6 +31,8 @@ export default function VerifyEmailScreen() {
     enabled: !!token,
     retry: false,
     gcTime: 0,
+    // Checked once: a failed check on return to the app would replace the form (#376).
+    refetchOnWindowFocus: false,
   });
   const [password, setPassword] = useState("");
   const [pending, setPending] = useState<"verify" | "refuse" | null>(null);

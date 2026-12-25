@@ -8,6 +8,7 @@ import { api } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
 import { useSession } from "@/providers/session";
 import { communityKeys, postKeys } from "./use-posts";
+import { useRefreshOwnProfile } from "./use-profile";
 
 /**
  * Events (#163): RSVP and scheduling. An RSVP shows at once on every cached
@@ -81,17 +82,20 @@ export function useRsvp(event: { id: string; isParticipating: boolean; participa
   return { toggle, isPending };
 }
 
-/** Schedules an event; refreshes the community page and its post lists so the pinned announcement shows. */
+/** Schedules an event; refreshes the community page, its post lists and your profile so the announcement shows. */
 export function useCreateEvent(name: string) {
+  const refreshOwnProfile = useRefreshOwnProfile();
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (input: { title: string; description?: string; startTime: string; endTime: string }) =>
       api.communities.createEvent(name, input),
-    onSuccess: () =>
-      Promise.all([
+    onSuccess: () => {
+      refreshOwnProfile({ posts: true });
+      return Promise.all([
         queryClient.invalidateQueries({ queryKey: communityKeys.detail(name) }),
         queryClient.invalidateQueries({ queryKey: ["posts", "community", name] }),
         queryClient.invalidateQueries({ queryKey: postKeys.feed }),
-      ]),
+      ]);
+    },
   });
 }

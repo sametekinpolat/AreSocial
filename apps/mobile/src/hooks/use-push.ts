@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import type { Href } from "expo-router";
 import { router } from "expo-router";
 import * as SecureStore from "expo-secure-store";
@@ -23,6 +23,7 @@ import { useUnreadCount } from "./use-notifications";
 export const pushKeys = {
   settings: ["push", "settings"] as const,
   permission: ["push", "permission"] as const,
+  turnOn: ["push", "turn-on"] as const,
 };
 
 /** Set when the user turns pushes off in the app, so the next launch doesn't register again. */
@@ -57,6 +58,7 @@ export function usePushPrompt() {
 export function useTurnOnPush() {
   const queryClient = useQueryClient();
   return useMutation({
+    mutationKey: pushKeys.turnOn,
     mutationFn: async (): Promise<PushSettingsResponse | null> => {
       const permission = await requestPushPermission();
       queryClient.setQueryData(pushKeys.permission, permission);
@@ -110,7 +112,8 @@ export function openPushUrl(url: string) {
 
 /**
  * Runs once in the signed-in app: registers this phone's token on launch
- * (unless pushes were turned off here) and when it changes, opens tapped
+ * (unless pushes were turned off here), when it changes, and when
+ * notifications are allowed in the phone's settings (#376); opens tapped
  * pushes, and keeps the icon badge at the unread count.
  */
 export function usePushSetup() {
@@ -119,17 +122,36 @@ export function usePushSetup() {
   const unread = useUnreadCount();
   const queryClient = useQueryClient();
 
-  useEffect(() => {
-    if (!signedIn || !pushAvailable) return;
-    const register = async () => {
+  const register = useCallback(async () => {
+    try {
       if ((await SecureStore.getItemAsync(PUSH_OFF_KEY).catch(() => null)) === "1") return;
       const token = await getPushToken();
       if (!token) return;
-      queryClient.setQueryData(pushKeys.settings, await api.me.push.register(token));
-    };
-    void register().catch(() => {});
-    return onPushTokenChange(() => void register().catch(() => {}));
-  }, [signedIn, queryClient]);
+      const settings = await api.me.push.register(token);
+      // A load that started before would say this phone isn't registered.
+      await queryClient.cancelQueries({ queryKey: pushKeys.settings });
+      queryClient.setQueryData(pushKeys.settings, settings);
+    } catch {
+      // Tried again at the next launch.
+    }
+  }, [queryClient]);
+
+  useEffect(() => {
+    if (!signedIn || !pushAvailable) return;
+    void register();
+    return onPushTokenChange(() => void register());
+  }, [signedIn, register]);
+
+  // Read again on every return to the app. The app's own switch registers by itself.
+  const permission = usePushPermission().data;
+  const lastPermission = useRef(permission);
+  useEffect(() => {
+    const before = lastPermission.current;
+    lastPermission.current = permission;
+    if (!signedIn || permission !== "granted" || !before || before === "granted") return;
+    const registered = queryClient.getQueryData<PushSettingsResponse>(pushKeys.settings)?.registered;
+    if (!registered && !queryClient.isMutating({ mutationKey: pushKeys.turnOn })) void register();
+  }, [signedIn, permission, queryClient, register]);
 
   useEffect(() => {
     if (!signedIn || !pushAvailable) return;

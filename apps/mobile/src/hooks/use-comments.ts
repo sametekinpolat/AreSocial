@@ -19,6 +19,7 @@ import { nextVote, type VoteCounts, type VoteValue } from "@/lib/votes";
 import { commentDraftKey, useCommentDrafts } from "@/providers/comment-drafts";
 import { useSession } from "@/providers/session";
 import { patchCachedPost } from "./use-posts";
+import { useRefreshOwnProfile } from "./use-profile";
 import { announceScore } from "./use-vote";
 
 /**
@@ -32,12 +33,20 @@ export const commentKeys = {
   list: (postId: string, sort: CommentSort = "best") => ["comments", postId, sort] as const,
 };
 
+/** Whether "Load more" or "Show more replies" added to the list. A reload starts over from the first page. */
+type LoadedComments = CommentList & { extended?: true };
+
+const extend = (list: CommentList): LoadedComments => ({ ...list, extended: true });
+
 export function useComments(postId: string, sort: CommentSort = "best") {
   return useQuery({
     queryKey: commentKeys.list(postId, sort),
-    queryFn: async () => commentList(await api.posts.comments(postId, sort)),
+    queryFn: async (): Promise<LoadedComments> => commentList(await api.posts.comments(postId, sort)),
     // Switching the sort keeps the old list on screen until the new one comes.
     placeholderData: keepPreviousData,
+    // Coming back to the app must not take away what was loaded further down, or
+    // a comment just sent, which may not be on the first page (#376).
+    refetchOnWindowFocus: ({ state: { data } }) => !data?.extended && !data?.sent.length,
   });
 }
 
@@ -57,7 +66,7 @@ export function useMoreComments(postId: string, sort: CommentSort) {
   return useMutation({
     mutationFn: (cursor: string) => api.posts.comments(postId, sort, cursor),
     onSuccess: (page) =>
-      queryClient.setQueryData<CommentList>(commentKeys.list(postId, sort), (list) => list && addCommentsPage(list, page)),
+      queryClient.setQueryData<CommentList>(commentKeys.list(postId, sort), (list) => list && extend(addCommentsPage(list, page))),
     onError: (error) => toast(errorMessage(error), "danger"),
   });
 }
@@ -71,7 +80,7 @@ export function useMoreReplies(postId: string, sort: CommentSort) {
       const list = queryClient.getQueryData<CommentList>(commentKeys.list(postId, sort));
       return api.comments.replies(parentId, list && repliesAfter(list, parentId));
     },
-    onSuccess: ({ items }) => updateLists(queryClient, postId, (list) => addReplies(list, items)),
+    onSuccess: ({ items }) => updateLists(queryClient, postId, (list) => extend(addReplies(list, items))),
     onError: (error) => toast(errorMessage(error), "danger"),
   });
 }
@@ -108,12 +117,14 @@ function useSentDraft() {
 export function useAddComment(postId: string) {
   const queryClient = useQueryClient();
   const draft = useSentDraft();
+  const refreshOwnProfile = useRefreshOwnProfile();
   const key = (input: { parentCommentId?: string }) => commentDraftKey(postId, { replyTo: input.parentCommentId });
   return useMutation({
     mutationFn: (input: { content: RichTextDoc; parentCommentId?: string }) => api.posts.comment(postId, input),
     onSuccess: (comment, input) => {
       updateLists(queryClient, postId, (list) => addSentComment(list, comment));
       bumpCommentCount(queryClient, postId, 1);
+      refreshOwnProfile();
       draft.sent(key(input));
     },
     onError: (error, input) => draft.failed(key(input), input.parentCommentId ? "Your reply wasn't sent." : "Your comment wasn't sent.", error),
@@ -121,12 +132,14 @@ export function useAddComment(postId: string) {
 }
 
 export function useEditComment(postId: string) {
+  const refreshOwnProfile = useRefreshOwnProfile();
   const queryClient = useQueryClient();
   const draft = useSentDraft();
   return useMutation({
     mutationFn: ({ id, content }: { id: string; content: RichTextDoc }) => api.comments.edit(id, content),
     onSuccess: (comment, { id }) => {
       patchComment(queryClient, postId, comment.id, () => comment);
+      refreshOwnProfile();
       draft.sent(commentDraftKey(postId, { edit: id }));
     },
     onError: (error, { id }) => draft.failed(commentDraftKey(postId, { edit: id }), "Your edit wasn't saved.", error),
@@ -151,6 +164,7 @@ export const asDeleted = (c: CommentData): CommentData => ({
 });
 
 export function useDeleteComment(postId: string) {
+  const refreshOwnProfile = useRefreshOwnProfile();
   const queryClient = useQueryClient();
   const toast = useToast();
   return useMutation({
@@ -158,6 +172,7 @@ export function useDeleteComment(postId: string) {
     onSuccess: (_, id) => {
       patchComment(queryClient, postId, id, asDeleted);
       bumpCommentCount(queryClient, postId, -1);
+      refreshOwnProfile();
       toast("Comment deleted.", "success");
     },
     onError: (error) => toast(errorMessage(error), "danger"),

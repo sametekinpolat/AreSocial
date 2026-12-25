@@ -28,6 +28,7 @@ import {
   UsersRound,
   type LucideIcon,
 } from "lucide-react-native";
+import { useQueryClient } from "@tanstack/react-query";
 import type { CommunityEvent, CommunityResponse } from "@aresocial/shared/api";
 import { resolveCommunityColor } from "@aresocial/shared/design";
 import { eventTimeParts } from "@aresocial/shared/event-time";
@@ -57,7 +58,7 @@ import {
 import { UserName } from "@/components/user/user-name";
 import { useInvite, useMembership } from "@/hooks/use-communities";
 import { useRsvp } from "@/hooks/use-events";
-import { useModerationPanel } from "@/hooks/use-moderation";
+import { moderationKeys, useModerationPanel } from "@/hooks/use-moderation";
 import { postKeys, useCommunity, useCommunityPosts } from "@/hooks/use-posts";
 import { errorMessage, isApiError } from "@/lib/errors";
 import { useSession } from "@/providers/session";
@@ -82,6 +83,10 @@ export default function CommunityScreen() {
   const [sort, setSort] = useState<CommunityPostSort>("new");
   const [flair, setFlair] = useState<string | null>(params.flair || null);
   const posts = useCommunityPosts(name, sort, flair);
+  const queryClient = useQueryClient();
+  // With the number of reports on "Mod tools", when it's shown.
+  const refresh = () =>
+    Promise.all([community.refetch(), queryClient.refetchQueries({ queryKey: moderationKeys.panel(name), exact: true, type: "active" })]);
 
   return (
     <CommunityTheme name={name} style={{ flex: 1 }}>
@@ -90,6 +95,7 @@ export default function CommunityScreen() {
         <PostList
           query={posts}
           queryKey={postKeys.community(name, sort, flair)}
+          onRefresh={refresh}
           context="community"
           header={
             <View className="gap-4 pb-3">

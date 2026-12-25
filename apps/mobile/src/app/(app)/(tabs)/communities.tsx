@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { FlatList, Pressable, RefreshControl, View } from "react-native";
+import { FlatList, Pressable, View } from "react-native";
 import { router } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Clock3, CloudOff, Compass, Flame, Plus, Search, Sparkles, UserCheck } from "lucide-react-native";
@@ -7,6 +7,7 @@ import { CommunityCard } from "@/components/community/community-card";
 import { TopBar } from "@/components/layout/top-bar";
 import { Button, EmptyState, Input, SegmentedControl, Skeleton, Text } from "@/components/ui";
 import { useCommunities } from "@/hooks/use-communities";
+import { usePullRefresh } from "@/hooks/use-pull-refresh";
 import { errorMessage } from "@/lib/errors";
 import { toCommunityName, visibleCommunities, type DirectoryView } from "@/lib/communities";
 import { useSession } from "@/providers/session";
@@ -22,6 +23,7 @@ export default function CommunitiesScreen() {
   const signedIn = status === "signed-in";
 
   const all = useMemo(() => directory.data?.communities ?? [], [directory.data]);
+  const refreshControl = usePullRefresh(directory.refetch);
   const visible = useMemo(() => visibleCommunities(all, view, query), [all, view, query]);
   const joinedCount = all.filter((c) => c.isMember).length;
 
@@ -99,9 +101,7 @@ export default function CommunitiesScreen() {
           contentContainerClassName="p-3 pb-10"
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
-          refreshControl={
-            <RefreshControl refreshing={directory.isRefetching} onRefresh={() => void directory.refetch()} tintColor={colors.tint} />
-          }
+          refreshControl={refreshControl}
           ListEmptyComponent={
             query.trim() ? (
               <EmptyState

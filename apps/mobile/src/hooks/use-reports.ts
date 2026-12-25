@@ -10,7 +10,7 @@ export const reportKeys = {
 
 /** The community whose rules the form can offer. Fresh each time the form opens. */
 export function useReportOptions(target: ReportTargetRef) {
-  return useQuery({ queryKey: reportKeys.options(target), queryFn: () => api.reports.options(target), staleTime: 0, gcTime: 0 });
+  return useQuery({ queryKey: reportKeys.options(target), queryFn: () => api.reports.options(target), staleTime: 0, gcTime: 0, refetchOnWindowFocus: false });
 }
 
 export function useSendReport(target: ReportTargetRef) {

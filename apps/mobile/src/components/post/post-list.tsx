@@ -1,12 +1,14 @@
-import { useCallback, useMemo, useState, type ReactElement } from "react";
-import { ActivityIndicator, RefreshControl, View } from "react-native";
-import { FlashList, type FlashListProps } from "@shopify/flash-list";
+import { useCallback, useMemo, useRef, type ReactElement } from "react";
+import { ActivityIndicator, View } from "react-native";
+import { FlashList, type FlashListProps, type FlashListRef } from "@shopify/flash-list";
 import { useQueryClient, type InfiniteData, type QueryKey, type UseInfiniteQueryResult } from "@tanstack/react-query";
 import { CloudOff, type LucideIcon } from "lucide-react-native";
 import type { Page } from "@aresocial/shared/api";
 import type { FeedPostData } from "@aresocial/shared/posts";
 import { Button, EmptyState, InlineAlert, KeyboardScrollView, Skeleton, Text } from "@/components/ui";
+import { useLongBreak } from "@/hooks/use-app-focus";
 import { flattenPages, refreshFromTop } from "@/hooks/use-posts";
+import { usePullRefresh } from "@/hooks/use-pull-refresh";
 import { errorMessage } from "@/lib/errors";
 import { useTheme } from "@/theme/theme-provider";
 import { PostCard } from "./post-card";
@@ -19,7 +21,8 @@ import { PostCard } from "./post-card";
  * Memory and data use (#209): the query keeps at most `MAX_LIST_PAGES`
  * pages; pages dropped above load again when you scroll back up. Pull to
  * refresh reloads only the top page, and its spinner shows only for a pull,
- * not for background refetches.
+ * not for background refetches. After a long break the list starts again
+ * from the top (#376).
  */
 export function PostList({
   query,
@@ -28,6 +31,7 @@ export function PostList({
   header,
   empty,
   footer,
+  onRefresh,
   hide,
   keyboardAware = false,
 }: {
@@ -39,33 +43,32 @@ export function PostList({
   empty: { icon: LucideIcon; title: string; description: string };
   /** Replaces the list's own footer, e.g. a community's About section. */
   footer?: ReactElement;
+  /** What else a pull reloads: the header, and the footer when it replaces the posts (#376). */
+  onRefresh?: () => Promise<unknown>;
   /** Leaves matching posts out, e.g. ones unsaved from the Saved list (#108). */
   hide?: (post: FeedPostData) => boolean;
   /** For a header or footer with a text field, e.g. "Invite someone" (#365). Don't change it while the list is shown. */
   keyboardAware?: boolean;
 }) {
-  const { colors } = useTheme();
   const queryClient = useQueryClient();
-  const [pullRefreshing, setPullRefreshing] = useState(false);
+  const list = useRef<FlashListRef<FeedPostData>>(null);
   const all = useMemo(() => flattenPages(query.data), [query.data]);
   const posts = useMemo(() => (hide ? all.filter((post) => !hide(post)) : all), [all, hide]);
   // FlashList reuses a card for another post, so state kept inside a card must
   // be reset or tied to the post's id (#361): a `key`, `useRecyclingState`, or
   // a `mutationKey` for a request.
   const renderItem = useCallback(({ item }: { item: FeedPostData }) => <PostCard post={item} context={context} />, [context]);
-  const onRefresh = useCallback(async () => {
-    setPullRefreshing(true);
-    try {
-      await refreshFromTop(queryClient, queryKey);
-    } finally {
-      setPullRefreshing(false);
-    }
-  }, [queryClient, queryKey]);
+  const refreshControl = usePullRefresh(() => Promise.all([footer ? undefined : refreshFromTop(queryClient, queryKey), onRefresh?.()]));
+  useLongBreak(() => {
+    if (!footer) list.current?.scrollToOffset({ offset: 0, animated: false });
+    void refreshFromTop(queryClient, queryKey);
+  });
   const firstLoad = query.isPending;
   const failed = query.isError && posts.length === 0;
 
   return (
     <FlashList
+      ref={list}
       renderScrollComponent={keyboardAware ? renderKeyboardScroll : undefined}
       data={footer ? [] : posts}
       keyExtractor={keyOf}
@@ -98,15 +101,7 @@ export function PostList({
       onEndReached={() => {
         if (!footer && query.hasNextPage && !query.isFetchingNextPage && !query.isError) void query.fetchNextPage();
       }}
-      refreshControl={
-        <RefreshControl
-          refreshing={pullRefreshing}
-          onRefresh={() => void onRefresh()}
-          tintColor={colors["fg-subtle"]}
-          colors={[colors.tint]}
-          progressBackgroundColor={colors.surface}
-        />
-      }
+      refreshControl={refreshControl}
     />
   );
 }
