@@ -7,11 +7,13 @@ import { limitAction } from "@/lib/action-limits";
 import { postPath } from "@/lib/utils";
 import { RsvpBodySchema } from "@aresocial/shared/validations/api";
 import type { RsvpResponse } from "@aresocial/shared/api";
+import { EVENT_ALREADY_CREATED_MESSAGE } from "@aresocial/shared/client-key";
 import { APP_UPDATED_MESSAGE } from "@aresocial/shared/request-errors";
 import { createEvent, setRsvp } from "@/lib/services/events";
 import { toActionState, type ActionState } from "@/lib/services/result";
 
-type EventActionResult = ActionState & { eventId?: string };
+/** `savedPostId`: an earlier try had already created the event, without the latest changes (#369). */
+type EventActionResult = ActionState & { eventId?: string; savedPostId?: string };
 
 export async function createEventAction(formData: FormData): Promise<EventActionResult> {
   const session = await auth();
@@ -26,10 +28,14 @@ export async function createEventAction(formData: FormData): Promise<EventAction
     description: formData.get("description") || undefined,
     startTime: formData.get("startTime"),
     endTime: formData.get("endTime"),
+    clientKey: formData.get("clientKey") || undefined,
   }));
   if (!result.ok) return { error: result.error };
 
   revalidatePath(`/communities/${result.data.communityName}`);
+  if (result.data.draftChanged) {
+    return { error: EVENT_ALREADY_CREATED_MESSAGE, eventId: result.data.eventId, savedPostId: result.data.postId };
+  }
   return { success: result.message, eventId: result.data.eventId };
 }
 

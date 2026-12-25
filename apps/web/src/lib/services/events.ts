@@ -1,12 +1,14 @@
 import { prisma } from "@/lib/prisma";
 import { signalUnread } from "@/lib/realtime/bus";
 import { NotificationType, Prisma } from "@/generated/prisma/client";
-import { CreateEventSchema } from "@aresocial/shared/validations/events";
+import type { DraftChanged } from "@aresocial/shared/client-key";
+import { CreateEventSchema, EventFieldsSchema } from "@aresocial/shared/validations/events";
 import { MAX_PINNED_POSTS, NO_USER, activePinWhere, participantCounts, visiblePostWhere } from "@/lib/queries/post-card";
 import { fromPlainText, toPlainText } from "@aresocial/shared/rich-text/plain-text";
 import { enqueueEventNotifications } from "@/lib/media/queue";
 import { banProblem, closedFail, isClosed, writeProblem } from "@/lib/services/community-access";
 import { insertPost } from "@/lib/services/insert-post";
+import { createOnce, keyInUse, removedSince } from "@/lib/services/client-key";
 import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
 import { liveCommunityWhere } from "@/lib/queries/community-visibility";
 
@@ -51,21 +53,66 @@ function announcementBody(description: string | undefined) {
  * community already has MAX_PINNED_POSTS pins (#202). Members are notified
  * in the background, in batches (#204), so a big community doesn't hold
  * the request or the transaction.
+ *
+ * With a `clientKey` (one per draft, kept on the announcement post), sending
+ * it again answers with the event it created before (#369).
  */
-export async function createEvent(
+export async function createEvent(userId: string, input: CreateEventInput): Promise<ServiceResult<CreatedEvent>> {
+  // Without the checks on the times: a saved event may have started since.
+  const fields = EventFieldsSchema.safeParse(input);
+  return createOnce(
+    fields.data?.clientKey,
+    (key) => findSavedEvent(userId, key, fields.data!),
+    () => saveEvent(userId, input)
+  );
+}
+
+type CreateEventInput = {
+  communityId: unknown;
+  communityName: unknown;
+  title: unknown;
+  description: unknown;
+  startTime: unknown;
+  endTime: unknown;
+  clientKey?: unknown;
+};
+type CreatedEvent = { eventId: string; postId: string; communityName: string } & DraftChanged;
+const EVENT_CREATED = "Event created and announcement post published.";
+
+/** The event an earlier try with this key saved (#369), and whether the draft changed since. */
+async function findSavedEvent(
   userId: string,
-  input: {
-    communityId: unknown;
-    communityName: unknown;
-    title: unknown;
-    description: unknown;
-    startTime: unknown;
-    endTime: unknown;
-  }
-): Promise<ServiceResult<{ eventId: string; postId: string; communityName: string }>> {
+  clientKey: string,
+  draft: ReturnType<typeof EventFieldsSchema.parse>
+): Promise<ServiceResult<CreatedEvent> | null> {
+  const post = await prisma.post.findUnique({
+    where: { userId_clientKey: { userId, clientKey } },
+    select: { id: true, communityId: true, community: { select: { name: true } }, event: true },
+  });
+  if (!post) return null;
+  const { event } = post;
+  if (!event || post.communityId !== draft.communityId) return keyInUse();
+  if (!(await prisma.post.count({ where: { id: post.id, ...visiblePostWhere } }))) return removedSince("event");
+  // The first try may have stopped before this. Members who were notified already are skipped.
+  await queueEventNotifications(event.id);
+
+  const same =
+    event.title === draft.title &&
+    (event.description ?? "") === (draft.description ?? "") &&
+    event.startTime.getTime() === new Date(draft.startTime).getTime() &&
+    event.endTime.getTime() === new Date(draft.endTime).getTime();
+  return ok(EVENT_CREATED, {
+    eventId: event.id,
+    postId: post.id,
+    communityName: post.community.name,
+    ...(same ? {} : { draftChanged: true as const }),
+  });
+}
+
+async function saveEvent(userId: string, input: CreateEventInput): Promise<ServiceResult<CreatedEvent>> {
   const validated = CreateEventSchema.safeParse(input);
   if (!validated.success) return invalid(validated.error, "Event could not be created.");
-  const { communityId, communityName, title, description } = validated.data;
+  const { communityId, communityName, title, description, clientKey } = validated.data;
 
   const mod = await prisma.communityModerator.findUnique({
     where: { userId_communityId: { userId, communityId } },
@@ -89,6 +136,7 @@ export async function createEvent(
         ...announcementBody(description),
         communityId,
         isPinned: pins < MAX_PINNED_POSTS,
+        clientKey,
       });
 
       const created = await tx.event.create({
@@ -108,7 +156,7 @@ export async function createEvent(
     });
     await queueEventNotifications(event.id);
 
-    return ok("Event created and announcement post published.", { eventId: event.id, postId: event.postId, communityName });
+    return ok(EVENT_CREATED, { eventId: event.id, postId: event.postId, communityName });
   });
 }
 

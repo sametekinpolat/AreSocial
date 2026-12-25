@@ -238,6 +238,12 @@ function CommentBody({ node, onCollapse }: { node: CommentNode; onCollapse?: () 
   const [isReporting, setIsReporting] = useState(false);
   // Older comments are Markdown; they open converted in the editor (#156).
   const [doc, setDoc] = useState(() => commentDoc(node));
+  const [shown, setShown] = useState(node);
+  // The list has a newer text, such as a first try saved again with changes (#369).
+  if (shown.content !== node.content || shown.body !== node.body) {
+    setShown(node);
+    setDoc(commentDoc(node));
+  }
   const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
   const { confirm, isArmed } = useConfirm();

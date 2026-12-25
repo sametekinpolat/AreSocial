@@ -3,6 +3,7 @@ import { ScrollView, View } from "react-native";
 import { Stack, router, useLocalSearchParams } from "expo-router";
 import { CalendarPlus, MoonStar } from "lucide-react-native";
 import { eventDateValue, eventDayLabel, upcomingEventDays } from "@aresocial/shared/event-time";
+import { EVENT_ALREADY_CREATED_MESSAGE, newClientKey } from "@aresocial/shared/client-key";
 import { EVENT_LIMITS } from "@aresocial/shared/validations/events";
 import { EventTicket } from "@/components/post/event-ticket";
 import { FormScreen } from "@/components/layout/form-screen";
@@ -33,12 +34,16 @@ export default function ScheduleEventScreen() {
   const [startText, setStartText] = useState("18:00");
   const [endText, setEndText] = useState("20:00");
   const [touched, setTouched] = useState(false);
+  // One per event, so trying again after a lost answer never schedules it twice (#369).
+  const [clientKey] = useState(newClientKey);
 
   const { start, end, endsNextDay } = eventWindow(date, startText, endText);
   const titleError = title.trim().length < titleMin ? `Give it a title (at least ${titleMin} characters).` : null;
   const timeError = timeProblem(start, end, now);
   const duration = start && end ? Math.round((end.getTime() - start.getTime()) / 3_600_000) : null;
   const startTime = parseTime(startText);
+  /** An earlier try had already created the event, without the latest changes. */
+  const savedPostId = create.data?.draftChanged ? create.data.postId : null;
 
   function submit() {
     setTouched(true);
@@ -49,9 +54,11 @@ export default function ScheduleEventScreen() {
         description: description.trim() || undefined,
         startTime: start.toISOString(),
         endTime: end.toISOString(),
+        clientKey,
       },
       {
-        onSuccess: ({ postId }) => {
+        onSuccess: ({ postId, draftChanged }) => {
+          if (draftChanged) return;
           toast("Event scheduled and announced.", "success");
           router.replace({ pathname: "/posts/[id]", params: { id: postId } });
         },
@@ -176,6 +183,14 @@ export default function ScheduleEventScreen() {
         </Field>
 
         {create.isError && <InlineAlert tone="danger">{errorMessage(create.error)}</InlineAlert>}
+        {savedPostId && (
+          <View className="gap-2">
+            <InlineAlert tone="danger">{EVENT_ALREADY_CREATED_MESSAGE}</InlineAlert>
+            <Button variant="outline" onPress={() => router.replace({ pathname: "/posts/[id]", params: { id: savedPostId } })}>
+              View the event
+            </Button>
+          </View>
+        )}
 
         <View className="gap-2">
           <Button block size="lg" variant="event" icon={CalendarPlus} loading={create.isPending} onPress={submit}>

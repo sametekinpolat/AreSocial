@@ -159,7 +159,7 @@ describe("conversation", () => {
 
     await fireEvent.changeText(screen.getByLabelText("Message"), "  On my way  ");
     await fireEvent.press(screen.getByLabelText("Send"));
-    expect(api.conversations.reply).toHaveBeenCalledWith("c1", "On my way");
+    expect(api.conversations.reply).toHaveBeenCalledWith("c1", "On my way", expect.any(String));
     expect(await screen.findByText("On my way")).toBeTruthy();
     await waitFor(() => expect(screen.queryByText("Sending…")).toBeNull());
   });
@@ -181,6 +181,25 @@ describe("conversation", () => {
     await fireEvent.press(screen.getByText("Not sent. Retry"));
     await waitFor(() => expect(screen.queryByText("Not sent. Retry")).toBeNull());
     expect(api.conversations.reply).toHaveBeenCalledTimes(2);
+    // The same key, so the server knows it's the same message (#369).
+    const [first, second] = jest.mocked(api.conversations.reply).mock.calls;
+    expect(second).toEqual(first);
+  });
+
+  it("drops the failed bubble once the message turns out to have arrived (#369)", async () => {
+    jest.mocked(api.conversations.get).mockResolvedValue(conversation());
+    jest.mocked(api.conversations.reply).mockRejectedValue(new ApiRequestError("RATE_LIMITED", "No connection.", 429));
+    await wrap(<ConversationScreen />);
+    await screen.findByText("See you at 8");
+    await fireEvent.changeText(screen.getByLabelText("Message"), "Hello?");
+    await fireEvent.press(screen.getByLabelText("Send"));
+    expect(await screen.findByText("Not sent. Retry")).toBeTruthy();
+
+    const clientKey = jest.mocked(api.conversations.reply).mock.lastCall![2];
+    const arrived = { ...msg("m9", "me", "Hello?", 0), clientKey };
+    await act(async () => applyStreamEvent(client, { type: "message", message: arrived }, { viewerId: "me", openConversationId: "c1" }));
+    await waitFor(() => expect(screen.queryByText("Not sent. Retry")).toBeNull());
+    expect(screen.getAllByText("Hello?")).toHaveLength(1);
   });
 
   it("shows the reason instead of the composer when you can't send", async () => {
@@ -337,7 +356,7 @@ describe("several messages at once (#383)", () => {
     await (await nth(2)).arrive("m4");
     await sending(0);
     await shows("two", 1);
-    expect(api.conversations.reply).toHaveBeenCalledWith("c1", "two");
+    expect(api.conversations.reply).toHaveBeenCalledWith("c1", "two", expect.any(String));
   });
 
   it("drops them on sign-out, and never sends the ones waiting", async () => {

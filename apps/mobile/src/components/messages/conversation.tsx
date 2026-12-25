@@ -8,7 +8,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Copy, Flag, RotateCcw, Send, Trash2, X } from "lucide-react-native";
 import type { DirectMessage, MessageEligibility, MessagePerson } from "@aresocial/shared/api";
 import { goneLabel, messageActions, newDay, timeLabel } from "@aresocial/shared/message-format";
-import { compareMessages } from "@aresocial/shared/message-merge";
+import { compareMessages, stillUnsent } from "@aresocial/shared/message-merge";
 import { MESSAGE_LIMITS } from "@aresocial/shared/validations/messages";
 import { useFollowNewest, useKeyboardScroll } from "@/components/layout/keyboard-list";
 import { openReport } from "@/components/safety/safety-menu-items";
@@ -64,6 +64,10 @@ export function Conversation({
   const held = messages.find((m) => m.id === menuFor?.id);
   const menuOpen = !!held && messageActions(held.state, held.senderId === viewerId).any;
   const outbox = useOutbox(other.id, conversationId);
+  const unsent = stillUnsent(outbox.unsent, messages);
+  // They arrived, though their answers got lost (#369): nothing left to retry.
+  const arrived = outbox.unsent.filter((item) => item.failed && !unsent.includes(item));
+  useEffect(() => arrived.forEach(outbox.remove));
   const markRead = useMarkConversationRead();
 
   const queryClient = useQueryClient();
@@ -151,7 +155,7 @@ export function Conversation({
   // Oldest first for the day separators; the list shows them inverted (newest at the bottom).
   const rows: Row[] = [
     ...messages.map((message) => ({ kind: "sent" as const, message })),
-    ...outbox.unsent.map((item) => ({ kind: "pending" as const, item })),
+    ...unsent.map((item) => ({ kind: "pending" as const, item })),
   ];
   const dates = rows.map((r) => (r.kind === "sent" ? r.message.createdAt : r.item.createdAt));
   const inverted = [...rows].reverse();

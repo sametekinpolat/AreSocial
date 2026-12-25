@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ClientKeySchema } from "../client-key";
 import { RichTextError, countNodes, sanitizeRichText, type RichTextDoc } from "../rich-text/schema";
 import { autolinkDoc } from "../rich-text/autolink";
 import { fromPlainText, toPlainText, toPreviewText } from "../rich-text/plain-text";
@@ -115,11 +116,12 @@ export const CreatePostSchema = z
     communityId: z.string({ error: "Pick a community to post in." }).trim().min(1, "Pick a community to post in."),
     /** One of the community's active flairs (#320); whether one is needed is the community's choice. */
     flairId: PostFlairFieldSchema,
+    clientKey: ClientKeySchema,
   })
   .transform((input, ctx) => {
     const text = toBody(input, ctx);
     const media = parseMedia(input.media, ctx) ?? null;
-    return { title: input.title, ...text, media, communityId: input.communityId, flairId: input.flairId ?? null };
+    return { title: input.title, ...text, media, communityId: input.communityId, flairId: input.flairId ?? null, clientKey: input.clientKey };
   });
 
 /** `undefined` when no media was sent, `null` for none, else the parsed media. */

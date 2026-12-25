@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ClientKeySchema } from "../client-key";
 import { COMMUNITY_LIMITS, RULE_LIMITS, RuleDescriptionSchema, RuleTitleSchema } from "./community";
 import { AUTH_LIMITS } from "./auth";
 import { ModReasonSchema, MUTE_LIMITS } from "../moderation";
@@ -76,6 +77,7 @@ export const CreateCommentBodySchema = z.object({
   content: z.unknown().optional(),
   body: z.unknown().optional(),
   parentCommentId: z.uuid({ error: "That comment doesn't exist." }).optional(),
+  clientKey: ClientKeySchema,
 });
 
 /** Body of `PATCH /api/v1/comments/{id}` (#178), like `CreateCommentBodySchema`. */

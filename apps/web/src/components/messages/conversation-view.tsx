@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, useTransition } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
@@ -34,7 +34,7 @@ import { toast } from "@/components/ui/toast";
 import { useAutoHeight } from "@/hooks/use-auto-height";
 import { useBlock } from "@/hooks/use-block";
 import { useMediaQuery } from "@/hooks/use-media-query";
-import { compareMessages, leavesHole, mergeMessages } from "@aresocial/shared/message-merge";
+import { compareMessages, leavesHole, mergeMessages, stillUnsent } from "@aresocial/shared/message-merge";
 import { callAction } from "@/lib/call-action";
 import {
   claimOutbox,
@@ -89,9 +89,9 @@ export function ConversationView({
     () => outboxOf(other.id),
     () => EMPTY_OUTBOX
   );
-  const pending = outbox.unsent;
   // A conversation about to start shows what arrived until it moves to its address.
   const messages = id ? loaded : outbox.sent;
+  const pending = useMemo(() => stillUnsent(outbox.unsent, messages), [outbox.unsent, messages]);
   const [loadingOlder, startLoadingOlder] = useTransition();
   const [olderError, setOlderError] = useState<string | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
@@ -238,6 +238,11 @@ export function ConversationView({
     if (id) return takeSent(other.id, (sent) => setMessages((list) => mergeMessages(list, sent)));
   }, [id, other.id]);
 
+  // It arrived, though its answer got lost (#369): nothing left to retry.
+  useEffect(() => {
+    for (const m of outbox.unsent) if (m.failed && !pending.includes(m)) removeUnsent(other.id, m.clientKey);
+  }, [outbox.unsent, pending, other.id]);
+
   // The first message created the conversation: move to its address.
   const created = id ? undefined : outbox.sent[0]?.conversationId;
   useEffect(() => {
@@ -246,8 +251,8 @@ export function ConversationView({
     router.refresh();
   }, [created, router]);
 
-  async function deliver(body: string) {
-    const result = await callAction(() => (id ? replyAction(id, body) : sendMessageAction(other.id, body)));
+  async function deliver(body: string, clientKey: string) {
+    const result = await callAction(() => (id ? replyAction(id, body, clientKey) : sendMessageAction(other.id, body, clientKey)));
     if (result.ok) return result.data;
     toast.error(result.error);
     return null;
@@ -296,7 +301,7 @@ export function ConversationView({
             </Fragment>
           ))}
           {pending.map((p, i) => (
-            <Fragment key={p.id}>
+            <Fragment key={p.clientKey}>
               {day(messages.length + i)}
               <li className="flex flex-col items-end">
                 <div className="max-w-[80%] rounded-2xl rounded-br-md bg-tint px-3.5 py-2 text-sm text-tint-fg opacity-70">
@@ -309,7 +314,7 @@ export function ConversationView({
                     </button>
                     <button
                       type="button"
-                      onClick={() => removeUnsent(other.id, p.id)}
+                      onClick={() => removeUnsent(other.id, p.clientKey)}
                       aria-label="Remove unsent message"
                       className="flex items-center gap-1 text-fg-muted hover:underline"
                     >

@@ -140,6 +140,8 @@ export const addReplies = (list: CommentList, replies: CommentData[]): CommentLi
 
 /** A comment the viewer just wrote: it joins the list, and its parent counts one more reply. */
 export function addSentComment(list: CommentList, comment: CommentData): CommentList {
+  // Loaded meanwhile, when an earlier try had posted it and its answer got lost (#369).
+  if (list.items.some((c) => c.id === comment.id)) return { ...list, items: mergeComments(list.items, [comment]) };
   const items = list.items.map((c) => (c.id === comment.parentCommentId ? { ...c, replyCount: c.replyCount + 1 } : c));
   return { ...list, items: mergeComments(items, [comment]), sent: [...list.sent, comment.id] };
 }

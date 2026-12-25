@@ -4,11 +4,13 @@ import { withWebOrigin } from "@/lib/web-origin";
 import { revalidatePath } from "next/cache";
 import { auth } from "@/auth";
 import { limitAction } from "@/lib/action-limits";
-import { createPost, deletePost, getOwnPostBody, setPostVote, updatePost } from "@/lib/services/posts";
+import { createPost, deletePost, getOwnPostBody, getPostLocation, setPostVote, updatePost } from "@/lib/services/posts";
 import { setPostSaved } from "@/lib/services/saved";
 import { toActionState, type ActionState } from "@/lib/services/result";
 
-export type CreatePostState = ActionState;
+/** The post an earlier try had already saved, without the latest changes (#369): the composer goes on editing it. */
+export type SavedPost = { id: string; community: { id: string; name: string }; flairId: string | null };
+export type CreatePostState = ActionState & { saved?: SavedPost };
 export type PostActionResult = ActionState;
 
 export async function createPostAction(
@@ -28,8 +30,13 @@ export async function createPostAction(
     media: formData.get("media") ?? undefined,
     communityId: formData.get("communityId") || undefined,
     flairId: formData.get("flairId") ?? undefined,
+    clientKey: formData.get("clientKey") || undefined,
   }));
   if (result.ok) revalidatePath("/");
+  if (result.ok && result.data.draftChanged) {
+    const post = await getPostLocation(result.data.postId);
+    return post ? { saved: { id: post.id, community: post.community, flairId: post.flairId } } : { error: "Post could not be found." };
+  }
   return toActionState(result);
 }
 

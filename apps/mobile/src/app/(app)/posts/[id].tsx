@@ -247,6 +247,7 @@ function PostWithComments({ post, onRefresh }: { post: FeedPostData; onRefresh: 
             mode={mode}
             onCancel={() => setMode({ kind: "new" })}
             onSent={sent}
+            onSavedBefore={(comment) => setMode({ kind: "edit", comment })}
           />
         </View>
       </KeyboardStickyView>

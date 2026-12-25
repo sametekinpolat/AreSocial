@@ -18,6 +18,7 @@ import type {
   StreamEvent,
   UnreadCounts,
 } from "@aresocial/shared/api";
+import { newClientKey } from "@aresocial/shared/client-key";
 import { compareMessages, leavesHole, mergeInbox, mergeMessages } from "@aresocial/shared/message-merge";
 import type { WhoCanMessage } from "@aresocial/shared/validations/messages";
 import { useToast } from "@/components/ui";
@@ -106,8 +107,9 @@ export function useCanMessage(userId: string | undefined, enabled = true) {
   });
 }
 
-type Outgoing = { body: string };
-export type UnsentMessage = { id: number; body: string; createdAt: string; failed: boolean };
+/** `clientKey` stays the same on every try, so a message is never stored twice (#369). */
+type Outgoing = { body: string; clientKey: string };
+export type UnsentMessage = Outgoing & { id: number; createdAt: string; failed: boolean };
 
 /**
  * Messages to one person (#383): a reply, or without a `conversationId` the
@@ -128,8 +130,8 @@ export function useOutbox(to: string, conversationId: string | null) {
     scope: { id: mutationKey.join(":") },
     // A failed message stays until it is retried or removed.
     gcTime: Infinity,
-    mutationFn: ({ body }: Outgoing) =>
-      conversationId ? api.conversations.reply(conversationId, body) : api.messages.send(to, body),
+    mutationFn: ({ body, clientKey }: Outgoing) =>
+      conversationId ? api.conversations.reply(conversationId, body, clientKey) : api.messages.send(to, body, clientKey),
     // Here and not in `mutate`, whose callbacks run only for the latest message and while the screen is open.
     onSuccess: ({ message }, sent) => {
       const mutation = mutationOf(sent);
@@ -151,13 +153,13 @@ export function useOutbox(to: string, conversationId: string | null) {
     filters: { mutationKey, predicate: ({ state }) => state.status !== "idle" },
     select: ({ mutationId, state }): UnsentMessage => ({
       id: mutationId,
-      body: (state.variables as Outgoing).body,
+      ...(state.variables as Outgoing),
       createdAt: new Date(state.submittedAt).toISOString(),
       failed: state.status === "error",
     }),
   });
 
-  const send = (body: string) => mutate({ body });
+  const send = (body: string) => mutate({ body, clientKey: newClientKey() });
   /** False when it's already gone, like on a second tap. */
   const remove = ({ id }: UnsentMessage) => {
     const mutation = mutations.find({ mutationKey, predicate: (m) => m.mutationId === id });
@@ -166,7 +168,7 @@ export function useOutbox(to: string, conversationId: string | null) {
   };
   /** Sends a failed message again, after those already waiting. */
   const retry = (item: UnsentMessage) => {
-    if (remove(item)) send(item.body);
+    if (remove(item)) mutate({ body: item.body, clientKey: item.clientKey });
   };
   return { unsent, send, retry, remove };
 }

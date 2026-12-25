@@ -639,6 +639,9 @@ model Post {
   // Requires raw SQL migration to actually index this column
   searchVector Unsupported("tsvector")?
 
+  /// Set by the writer's device, one per draft (#369): sending the draft again
+  /// finds this row instead of creating a second one.
+  clientKey String?  @db.Uuid
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -657,6 +660,7 @@ model Post {
   modLogs       ModLog[]
   event         Event?
 
+  @@unique([userId, clientKey])
   @@index([communityId, status, isDeleted])
   // Flair filter of a community feed, and "is this flair still used?" (#320).
   @@index([flairId])
@@ -726,6 +730,9 @@ model Comment {
 
   searchVector Unsupported("tsvector")?
 
+  /// Set by the writer's device, one per draft (#369): sending the draft again
+  /// finds this row instead of creating a second one.
+  clientKey String?  @db.Uuid
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -744,6 +751,7 @@ model Comment {
   media         Media[]
   modLogs       ModLog[]
 
+  @@unique([userId, clientKey])
   @@index([postId, isDeleted])
   @@index([userId, createdAt(sort: Desc)])
   // Comment pages (#205): a post's top-level comments, and one comment's replies, oldest first.
@@ -1234,6 +1242,9 @@ model Message {
   senderId       String    @db.Uuid
   /// Null once erased.
   body           String?
+  /// Set by the writer's device, one per draft (#369): sending the draft again
+  /// finds this row instead of creating a second one.
+  clientKey      String?   @db.Uuid
   createdAt      DateTime  @default(now())
   /// Deleted by its sender, or hidden with the account's content (#144).
   deletedAt      DateTime?
@@ -1246,6 +1257,7 @@ model Message {
   removedBy    User?        @relation("MessageRemover", fields: [removedById], references: [id], onDelete: SetNull)
   reports      Report[]
 
+  @@unique([senderId, clientKey])
   // A conversation's pages, newest first.
   @@index([conversationId, createdAt(sort: Desc)])
   // Data export, and the new-conversation limits.

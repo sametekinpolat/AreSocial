@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { RichTextDoc } from "@aresocial/shared/rich-text/schema";
+import { newClientKey } from "@aresocial/shared/client-key";
 import { useSession } from "@/providers/session";
 
 /**
@@ -16,12 +17,14 @@ export type CommentDraft = {
   sending: RichTextDoc | null;
   /** Why the last try to send it failed. */
   error: string | null;
+  /** Sent with every try, so a comment whose answer got lost isn't posted twice (#369). */
+  clientKey: string;
 };
 
 /** `revision` goes up when the text changes, `by` is who changed it: that bar shows it already. */
 type Slot = { draft: CommentDraft | null; revision: number; by: object | null };
 const EMPTY: Slot = { draft: null, revision: 0, by: null };
-const NOTHING: CommentDraft = { content: null, sending: null, error: null };
+const nothing = (): CommentDraft => ({ content: null, sending: null, error: null, clientKey: newClientKey() });
 
 export const sameText = (a: RichTextDoc | null, b: RichTextDoc | null) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -47,7 +50,7 @@ function createDrafts() {
   };
   const patch = (key: string, change: Partial<CommentDraft>) => {
     const { draft, ...rest } = slot(key);
-    put(key, { ...rest, draft: { ...NOTHING, ...draft, ...change } });
+    put(key, { ...rest, draft: { ...nothing(), ...draft, ...change } });
   };
   const clear = (key: string) => {
     accepted.delete(key);
@@ -58,7 +61,7 @@ function createDrafts() {
     if (!accepted.has(key) || typing.has(key)) return;
     accepted.delete(key);
     const { draft } = slot(key);
-    if (draft?.content && !sameText(draft.content, draft.sending)) patch(key, { sending: null });
+    if (draft?.content && !sameText(draft.content, draft.sending)) patch(key, { sending: null, clientKey: newClientKey() });
     else clear(key);
   };
 
@@ -73,7 +76,7 @@ function createDrafts() {
     save: (key: string, content: RichTextDoc | null, by: object) => {
       const { draft, revision } = slot(key);
       if (sameText(draft?.content ?? null, content)) return;
-      const next = { ...NOTHING, ...draft, content };
+      const next = { ...nothing(), ...draft, content };
       put(key, { draft: content || next.sending ? next : null, revision: revision + 1, by });
     },
     typing: (key: string, yes: boolean) => {
@@ -81,7 +84,19 @@ function createDrafts() {
       typing.delete(key);
       settle(key);
     },
-    sending: (key: string, content: RichTextDoc) => patch(key, { content, sending: content, error: null }),
+    /** Returns the draft's key for the request. */
+    sending: (key: string, content: RichTextDoc) => {
+      patch(key, { content, sending: content, error: null });
+      return slot(key).draft!.clientKey;
+    },
+    /** The text becomes an unsent edit of the comment its first try had saved (#369). */
+    toEdit: (key: string, editKey: string) => {
+      const { draft } = slot(key);
+      // Sent by an account that has signed out.
+      if (!draft?.sending) return;
+      put(editKey, { draft: { ...nothing(), content: draft.content }, revision: slot(editKey).revision + 1, by: null });
+      clear(key);
+    },
     sent: (key: string) => {
       if (!slot(key).draft?.sending) return;
       accepted.add(key);

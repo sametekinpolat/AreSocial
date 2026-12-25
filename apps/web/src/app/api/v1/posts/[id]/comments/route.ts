@@ -1,3 +1,4 @@
+import type { DraftChanged } from "@aresocial/shared/client-key";
 import type { CommentData, CommentsPage } from "@aresocial/shared/comments";
 import { CommentsQuerySchema, CreateCommentBodySchema, PostParamsSchema } from "@aresocial/shared/validations/api";
 import { apiFail, apiOk, type ApiResult } from "@/lib/api/respond";
@@ -28,15 +29,22 @@ export const GET = withApi(
 
 /**
  * Adds a comment or a reply (#178). Body: `content` (the editor's document,
- * #156) or Markdown `body`, optional `parentCommentId`.
+ * #156) or Markdown `body`, optional `parentCommentId`, optional `clientKey`
+ * (#369, like `POST /posts`).
  * Same rules as the web: bans and mutes, blocks either way, `COMMENT_LIMITS`.
  */
 export const POST = withApi(
   { auth: "required", limit: "comment", params: PostParamsSchema, body: CreateCommentBodySchema, okStatus: 201 },
-  async ({ viewerId, params, body }): Promise<ApiResult<CommentData>> => {
-    const result = await createComment(viewerId, { postId: params.id, content: body.content, body: body.body, parentCommentId: body.parentCommentId });
+  async ({ viewerId, params, body }): Promise<ApiResult<CommentData & DraftChanged>> => {
+    const result = await createComment(viewerId, {
+      postId: params.id,
+      content: body.content,
+      body: body.body,
+      parentCommentId: body.parentCommentId,
+      clientKey: body.clientKey,
+    });
     if (!result.ok) return result;
     const comment = await getComment(result.data.commentId, viewerId);
-    return comment ? apiOk(comment) : apiFail("INTERNAL", "Something went wrong.");
+    return comment ? apiOk({ ...comment, draftChanged: result.data.draftChanged }) : apiFail("INTERNAL", "Something went wrong.");
   }
 );

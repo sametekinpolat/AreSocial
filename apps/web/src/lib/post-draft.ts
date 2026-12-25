@@ -52,6 +52,15 @@ export function editToFormData(
   return toFormData(editPayload(draft, initial), extra);
 }
 
+/**
+ * FormData for saving a draft over the post an earlier try created (#369).
+ * The saved media isn't known here, so the draft's is always sent.
+ */
+export function savedDraftToFormData(draft: PostDraft, extra: Record<string, string | undefined>): FormData {
+  const payload = draftPayload(draft);
+  return toFormData({ ...payload, media: payload.media ?? null }, extra);
+}
+
 /** Releases the object URLs behind local previews. */
 export function revokeMediaDraft(media: MediaDraft | null) {
   if (!media) return;

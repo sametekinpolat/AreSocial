@@ -21,7 +21,9 @@ import { decodeCursor, encodeCursor, type DecodedCursor } from "@/lib/pagination
 import { isBlockedBetween, noBlockWith } from "@/lib/services/blocks";
 import { banProblem, closedFail, isClosed, writeProblem } from "@/lib/services/community-access";
 import { bump, setVoteChange, type VoteValue } from "@/lib/services/votes";
+import { createOnce, keyInUse, removedSince, sameJson } from "@/lib/services/client-key";
 import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
+import { ClientKeySchema, type DraftChanged } from "@aresocial/shared/client-key";
 import { postAccess } from "@/lib/services/posts";
 import { requestMediaRelocation, restrictMedia } from "@/lib/media/access";
 
@@ -314,13 +316,43 @@ function findReachableComment(userId: string, commentId: string) {
 /** A comment's text (#156): the editor's document, or Markdown from older clients. */
 export type CommentText = { content?: unknown; body?: unknown };
 
+type NewComment = ReturnType<typeof CommentBodySchema.parse> & { postId: string; parentCommentId?: string; clientKey?: string };
+type CreatedComment = CommentLocation & { commentId: string } & DraftChanged;
+
+/** `clientKey`: one per draft, so sending it again is safe (#369). */
 export async function createComment(
   userId: string,
-  input: CommentText & { postId: string; parentCommentId?: string }
-): Promise<ServiceResult<CommentLocation & { commentId: string }>> {
+  input: CommentText & { postId: string; parentCommentId?: string; clientKey?: unknown }
+): Promise<ServiceResult<CreatedComment>> {
   const { postId, parentCommentId } = input;
   const validated = CommentBodySchema.safeParse({ content: input.content, body: input.body });
   if (!validated.success) return invalid(validated.error, "Invalid comment.");
+  const key = ClientKeySchema.safeParse(input.clientKey);
+  if (!key.success) return invalid(key.error, "Invalid comment.");
+  const comment = { ...validated.data, postId, parentCommentId, clientKey: key.data };
+  return createOnce(
+    comment.clientKey,
+    (clientKey) => findSavedComment(userId, clientKey, comment),
+    () => saveComment(userId, comment)
+  );
+}
+
+/** The comment an earlier try with this key saved (#369), and whether the draft changed since. */
+async function findSavedComment(userId: string, clientKey: string, draft: NewComment): Promise<ServiceResult<CreatedComment> | null> {
+  const saved = await prisma.comment.findUnique({
+    where: { userId_clientKey: { userId, clientKey } },
+    select: { id: true, body: true, content: true, parentCommentId: true, ...locationSelect },
+  });
+  if (!saved) return null;
+  if (saved.postId !== draft.postId || saved.parentCommentId !== (draft.parentCommentId ?? null)) return keyInUse();
+  const visible = await prisma.comment.count({ where: { id: saved.id, ...visibleCommentWhere, post: visiblePostWhere } });
+  if (!visible) return removedSince("comment");
+  const same = saved.body === draft.body && sameJson(saved.content, draft.content);
+  return ok("Comment posted.", { commentId: saved.id, ...toLocation(saved), ...(same ? {} : { draftChanged: true as const }) });
+}
+
+async function saveComment(userId: string, draft: NewComment): Promise<ServiceResult<CreatedComment>> {
+  const { postId, parentCommentId } = draft;
 
   const post = await prisma.post.findUnique({
     where: { id: postId, ...visiblePostWhere },
@@ -361,10 +393,11 @@ export async function createComment(
         data: {
           postId,
           userId,
-          body: validated.data.body,
-          previewText: validated.data.previewText,
-          content: validated.data.content as Prisma.InputJsonValue,
+          body: draft.body,
+          previewText: draft.previewText,
+          content: draft.content as Prisma.InputJsonValue,
           parentCommentId: parentCommentId ?? null,
+          clientKey: draft.clientKey,
           upvotes: 1, // author self-vote
         },
         select: { id: true },

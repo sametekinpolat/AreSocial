@@ -7,7 +7,8 @@ import { createEvent } from "@/lib/services/events";
 
 /**
  * Schedules an event (#163). Body: `title`, optional `description`,
- * `startTime` and `endTime` as ISO strings (`CreateEventSchema`). Only
+ * `startTime` and `endTime` as ISO strings (`CreateEventSchema`), optional
+ * `clientKey` (#369, like `POST /posts`). Only
  * moderators who can manage posts. Publishes a pinned announcement post and
  * notifies the members, like the web.
  */
@@ -23,7 +24,8 @@ export const POST = withApi(
       description: body.description || undefined,
       startTime: body.startTime,
       endTime: body.endTime,
+      clientKey: body.clientKey,
     });
-    return result.ok ? apiOk({ eventId: result.data.eventId, postId: result.data.postId }) : result;
+    return result.ok ? apiOk({ eventId: result.data.eventId, postId: result.data.postId, draftChanged: result.data.draftChanged }) : result;
   }
 );
