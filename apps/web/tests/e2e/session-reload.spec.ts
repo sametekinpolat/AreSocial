@@ -91,15 +91,21 @@ test.describe("a signed-in page while the session check gets no answer", () => {
     });
   }
 
-  test("the first HTML is signed in, isn't cached, and nothing moves when the check answers", async ({ page }) => {
-    const first = await page.request.get("/");
-    expect(first.headers()["cache-control"]).toContain("no-store");
-    const html = (await first.text()).replace(/<script[\s\S]*?<\/script>/g, "");
-    expect(html).toContain('aria-label="Account menu"');
-    expect(html).toContain("What&#x27;s on your mind?");
-    expect(html).not.toContain("Welcome to AreSocial");
-    expect(html).not.toMatch(/>\s*Log in\s*</);
+  test("the first HTML is signed in and isn't cached", async ({ browser, baseURL }) => {
+    // Without JavaScript the page stays as the server sent it.
+    const context = await browser.newContext({ ...as("member"), baseURL, javaScriptEnabled: false });
+    const page = await context.newPage();
+    const response = await page.goto("/");
+    expect(response!.headers()["cache-control"]).toContain("no-store");
+    await expectSignedIn(page);
+    // The feed arrives behind its loading placeholder, and a script would swap it in: here it stays hidden.
+    await expect(page.getByText(`Hey ${USERS.member.username}`)).toBeAttached();
+    await expect(page.getByText("What's on your mind?")).toBeAttached();
+    await expect(page.getByText("Welcome to AreSocial")).toHaveCount(0);
+    await context.close();
+  });
 
+  test("nothing moves when the check answers", async ({ page }) => {
     let answer = () => {};
     const held = new Promise<void>((resolve) => (answer = resolve));
     await page.route(SESSION_URL, async (route) => {
