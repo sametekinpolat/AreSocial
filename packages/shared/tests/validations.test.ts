@@ -7,8 +7,10 @@ import {
   RegisterSchema,
   SetPasswordSchema,
 } from "../src/validations/auth";
-import { AddRuleSchema, COMMUNITY_LIMITS, CreateCommunitySchema, InviteUserSchema } from "../src/validations/community";
-import { CreateEventSchema } from "../src/validations/events";
+import { MUTE_LIMITS } from "../src/moderation";
+import { ReportUserActionSchema, RestrictionBodySchema, RuleBodySchema, RuleOrderBodySchema } from "../src/validations/api";
+import { AddRuleSchema, COMMUNITY_LIMITS, CreateCommunitySchema, InviteUserSchema, RULE_LIMITS } from "../src/validations/community";
+import { CreateEventSchema, EVENT_LIMITS } from "../src/validations/events";
 import { COMMENT_LIMITS, CommentBodySchema, CreatePostSchema, POST_LIMITS } from "../src/validations/post";
 import {
   ChangePasswordSchema,
@@ -28,6 +30,8 @@ function firstIssue(schema: z.ZodType, input: unknown) {
 
 const UUID = "3f2504e0-4f89-41d3-9a0c-0305e82c3301";
 const str = (n: number) => "a".repeat(n);
+/** `n` characters over several lines, each break sent as `lineBreak`. */
+const lines = (n: number, lineBreak: string) => `${"a\n".repeat(5)}${str(n - 10)}`.replaceAll("\n", lineBreak);
 
 describe("auth schemas", () => {
   const register = {
@@ -131,6 +135,51 @@ describe("community schemas", () => {
       /^inviteeUsername:/
     );
   });
+
+  it.each([
+    ["AddRuleSchema", AddRuleSchema],
+    ["RuleBodySchema", RuleBodySchema],
+  ])("%s holds rules to RULE_LIMITS", (_, schema) => {
+    const rule = { communityId: UUID, communityName: "arel", title: str(RULE_LIMITS.titleMax), description: str(RULE_LIMITS.descriptionMax) };
+    expect(firstIssue(schema, rule)).toBeNull();
+    expect(firstIssue(schema, { ...rule, title: str(RULE_LIMITS.titleMax + 1) })).toBe("title: Title is too long.");
+    expect(firstIssue(schema, { ...rule, description: str(RULE_LIMITS.descriptionMax + 1) })).toBe("description: Description is too long.");
+  });
+
+  it("orders up to RULE_LIMITS.orderMax rules", () => {
+    const ids = (n: number) => ({ ids: Array(n).fill(UUID) });
+    expect(firstIssue(RuleOrderBodySchema, ids(RULE_LIMITS.orderMax))).toBeNull();
+    expect(firstIssue(RuleOrderBodySchema, ids(RULE_LIMITS.orderMax + 1))).toMatch(/^ids: Only up to/);
+  });
+});
+
+describe("moderation schemas", () => {
+  it("holds mutes to MUTE_LIMITS, or none until lifted", () => {
+    const mute = (days?: unknown) => firstIssue(RestrictionBodySchema, { username: "ada", type: "MUTE", days });
+    for (const days of [undefined, MUTE_LIMITS.daysMin, MUTE_LIMITS.daysMax]) expect(mute(days)).toBeNull();
+    for (const days of [MUTE_LIMITS.daysMin - 1, MUTE_LIMITS.daysMax + 1, 1.5, "2026-12-30"]) expect(mute(days)).toMatch(/^days:/);
+  });
+
+  it("knows only its own report actions", () => {
+    expect(ReportUserActionSchema.safeParse("mute_7d").success).toBe(true);
+    expect(firstIssue(ReportUserActionSchema, "mute_9d")).toBe(": Pick an action.");
+  });
+});
+
+describe("line breaks (#416)", () => {
+  const start = new Date(Date.now() + 86_400_000).toISOString();
+  const end = new Date(Date.now() + 90_000_000).toISOString();
+  it.each([
+    ["an event", CreateEventSchema, { communityId: UUID, communityName: "arel", title: "Meetup", startTime: start, endTime: end }, EVENT_LIMITS.descriptionMax],
+    ["a new rule", AddRuleSchema, { communityId: UUID, communityName: "arel", title: "Be kind" }, RULE_LIMITS.descriptionMax],
+    ["an edited rule", RuleBodySchema, { title: "Be kind" }, RULE_LIMITS.descriptionMax],
+    ["a community", CreateCommunitySchema, { name: "arel" }, COMMUNITY_LIMITS.descriptionMax],
+  ])("count once in the description of %s, however they are sent", (_, schema, rest, max) => {
+    for (const lineBreak of ["\n", "\r\n"]) {
+      expect(schema.parse({ ...rest, description: lines(max, lineBreak) }).description).toBe(lines(max, "\n"));
+      expect(firstIssue(schema, { ...rest, description: lines(max + 1, lineBreak) })).toBe("description: Description is too long.");
+    }
+  });
 });
 
 describe("CreateEventSchema", () => {
@@ -145,6 +194,15 @@ describe("CreateEventSchema", () => {
 
   it("accepts a future event", () => {
     expect(firstIssue(CreateEventSchema, event)).toBeNull();
+  });
+
+  it("holds events to EVENT_LIMITS", () => {
+    const { titleMin, titleMax, descriptionMax } = EVENT_LIMITS;
+    for (const title of [str(titleMin), str(titleMax)]) expect(firstIssue(CreateEventSchema, { ...event, title })).toBeNull();
+    expect(firstIssue(CreateEventSchema, { ...event, title: str(titleMin - 1) })).toMatch(/^title: Title must be at least/);
+    expect(firstIssue(CreateEventSchema, { ...event, title: str(titleMax + 1) })).toBe("title: Title is too long.");
+    expect(firstIssue(CreateEventSchema, { ...event, description: str(descriptionMax) })).toBeNull();
+    expect(firstIssue(CreateEventSchema, { ...event, description: str(descriptionMax + 1) })).toBe("description: Description is too long.");
   });
 
   it("rejects past starts, ends before starts and invalid dates", () => {

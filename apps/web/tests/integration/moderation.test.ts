@@ -4,8 +4,10 @@ import { createComment } from "@/lib/services/comments";
 import { reportComment, reportPost } from "@/lib/services/reports";
 import type { Prisma } from "@/generated/prisma/client";
 import { createPost, deletePost } from "@/lib/services/posts";
-import { leaveCommunity } from "@/lib/services/communities";
+import { leaveCommunity, reorderRules } from "@/lib/services/communities";
 import { createEvent, setRsvp } from "@/lib/services/events";
+import { MOD_REASON_MAX, MUTE_LIMITS } from "@aresocial/shared/moderation";
+import { RULE_LIMITS } from "@aresocial/shared/validations/community";
 import {
   assignModerator,
   deleteCommunity,
@@ -21,9 +23,11 @@ import {
   reviewReport,
   revokeRestriction,
   setCommunityOpen,
+  setPostLinkPreviewHidden,
   setPostPinned,
   transferOwnership,
   updateModeratorPermissions,
+  updateRule,
 } from "@/lib/services/moderation";
 import {
   ALL_PERMISSIONS,
@@ -132,12 +136,12 @@ describe("removing and pinning content", () => {
 });
 
 describe("restricting users", () => {
-  const mute = (communityId: string, targetUsername: string, expiresAt?: string) => ({
+  const mute = (communityId: string, targetUsername: string, days?: number) => ({
     targetUsername,
     communityId,
     type: "MUTE" as const,
     reason: "cool off",
-    expiresAt,
+    days,
   });
   const ban = (communityId: string, targetUsername: string) => ({
     targetUsername,
@@ -176,10 +180,15 @@ describe("restricting users", () => {
   it("a mute stops commenting and posting until it ends (#400)", async () => {
     const w = await world();
     const post = await makePost(w.owner, w.community);
-    const until = new Date(Date.now() + 3_600_000).toISOString();
-    expectOk(await restrictUser(w.owner.id, mute(w.community.id, "member", until)));
+    const before = Date.now();
+    expectOk(await restrictUser(w.owner.id, mute(w.community.id, "member", 3)));
 
-    expect((await prisma.communityRestriction.findFirstOrThrow()).expiresAt?.toISOString()).toBe(until);
+    // The server's clock decides when it ends (#416), and the log says the same.
+    const { expiresAt } = await prisma.communityRestriction.findFirstOrThrow();
+    const threeDays = 3 * 24 * 3_600_000;
+    expect(expiresAt!.getTime()).toBeGreaterThanOrEqual(before + threeDays);
+    expect(expiresAt!.getTime()).toBeLessThanOrEqual(Date.now() + threeDays);
+    expect((await prisma.modLog.findFirstOrThrow()).details).toMatchObject({ expiresAt: expiresAt!.toISOString() });
     expectFail(await createComment(w.member.id, { postId: post.id, body: "Hi" }), "FORBIDDEN");
     expectFail(await createPost(w.member.id, { title: "Still here", body: "", communityId: w.community.id }), "FORBIDDEN");
   });
@@ -202,6 +211,57 @@ describe("restricting users", () => {
     const restriction = await prisma.communityRestriction.findFirstOrThrow();
 
     expectFail(await revokeRestriction(w.owner.id, restriction.id, w.community.id), "INVALID");
+  });
+});
+
+describe("input no form sends (#416)", () => {
+  const long = "x".repeat(MOD_REASON_MAX + 1);
+
+  it("is refused by every moderation service, and changes and logs nothing", async () => {
+    const w = await world();
+    const place = w.community.id;
+    const post = await makePost(w.member, w.community);
+    await prisma.post.update({ where: { id: post.id }, data: { linkUrl: "https://example.test/" } });
+    const comment = await makeComment(w.member, post);
+    expectOk(await reportComment(w.outsider.id, comment.id, { category: "HATE" }));
+    const report = await prisma.report.findFirstOrThrow();
+    const rule = await prisma.communityRule.create({ data: { communityId: place, title: "Be kind", displayOrder: 7 } });
+    const state = () =>
+      Promise.all([
+        prisma.post.findMany(),
+        prisma.comment.findMany(),
+        prisma.report.findMany(),
+        prisma.communityRule.findMany(),
+        prisma.communityRestriction.findMany(),
+        prisma.modLog.findMany(),
+        prisma.community.findMany(),
+      ]);
+    const before = await state();
+
+    const restrict = (extra: object) => restrictUser(w.owner.id, { targetUsername: "member", communityId: place, type: "MUTE", ...extra });
+    const attempts: Record<string, () => Promise<{ ok: boolean }>> = {
+      "a long removal reason": () => removePost(w.owner.id, post.id, place, long),
+      "a long comment removal reason": () => removeComment(w.owner.id, comment.id, place, long),
+      "a long closing reason": () => setCommunityOpen(w.owner.id, place, false, long),
+      "an unknown report action": () => resolveReportWithAction(w.owner.id, report.id, place, "mute_99d", "Rude"),
+      "a missing report action": () => resolveReportWithAction(w.owner.id, report.id, place, undefined),
+      "a reason that isn't text": () => resolveReportWithAction(w.owner.id, report.id, place, "none", { a: 1 }),
+      "a long mute reason": () => restrict({ reason: long }),
+      "a mute of too few days": () => restrict({ days: MUTE_LIMITS.daysMin - 1 }),
+      "a mute of too many days": () => restrict({ days: MUTE_LIMITS.daysMax + 1 }),
+      "a mute until a date": () => restrict({ days: "2020-01-01T00:00:00Z" }),
+      "an unknown restriction": () => restrict({ type: "WARN" }),
+      "a username that isn't text": () => restrict({ targetUsername: { not: "" } }),
+      "a pin that isn't on or off": () => setPostPinned(w.owner.id, post.id, place, { set: true }),
+      "a hidden preview that isn't on or off": () => setPostLinkPreviewHidden(w.owner.id, post.id, place, { set: true }),
+      "a long rule title": () => updateRule(w.owner.id, rule.id, place, { title: "x".repeat(RULE_LIMITS.titleMax + 1) }),
+      "a rule without a title": () => updateRule(w.owner.id, rule.id, place, { title: 5 }),
+      "an order that isn't ids": () => reorderRules(w.owner.id, place, [{ not: "" }]),
+      "an order that is too long": () => reorderRules(w.owner.id, place, Array(RULE_LIMITS.orderMax + 1).fill(rule.id)),
+    };
+    for (const [what, attempt] of Object.entries(attempts)) expect(await attempt(), what).toMatchObject({ ok: false, code: "INVALID" });
+
+    expect(await state()).toEqual(before);
   });
 });
 

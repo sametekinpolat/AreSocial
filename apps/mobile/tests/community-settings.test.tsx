@@ -6,6 +6,7 @@ import { COMMUNITY_CLOSURE, COMMUNITY_DELETION } from "@aresocial/shared/communi
 import type { CommunitySettingsResponse } from "@aresocial/shared/api";
 import { ApiRequestError } from "@aresocial/shared/client";
 import { COMMUNITY_SWATCHES } from "@aresocial/shared/design";
+import { RULE_LIMITS } from "@aresocial/shared/validations/community";
 import CommunitySettingsScreen from "@/app/(app)/community-settings/[name]";
 import { api } from "@/lib/api";
 import { TestProviders, testQueryClient } from "./providers";
@@ -96,6 +97,18 @@ describe("rules", () => {
     await fireEvent.press(button("Add rule"));
     await waitFor(() => expect(settings.addRule).toHaveBeenCalledWith("cs_students", { title: "Cite sources", description: "Link where it came from." }));
     expect(await screen.findByText("Saved.")).toBeOnTheScreen();
+  });
+
+  it("counts a rule's title and description against the shared limits (#416)", async () => {
+    await wrap();
+    await fireEvent.press(await screen.findByRole("button", { name: 'Edit "Be kind"' }));
+    const { titleMax, descriptionMax } = RULE_LIMITS;
+    expect(screen.getByLabelText("Rule title").props.maxLength).toBe(titleMax);
+    expect(screen.getByLabelText("Rule description").props.maxLength).toBe(descriptionMax);
+    expect(screen.getByText(`7/${titleMax}`)).toBeOnTheScreen();
+    expect(screen.getByText(`11/${descriptionMax}`)).toBeOnTheScreen();
+    await fireEvent.changeText(screen.getByLabelText("Rule description"), "No insults.\nNo threats.");
+    expect(screen.getByText(`23/${descriptionMax}`)).toBeOnTheScreen();
   });
 
   it("edits, moves and deletes rules", async () => {

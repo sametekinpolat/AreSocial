@@ -80,13 +80,12 @@ export function RestrictionsTab({ communityId, restrictions, canRestrictUsers }:
     const target = normalizeUsername(username);
     if (!target) return;
     setMessage(null);
-    const expiresAt = muteDays > 0 ? new Date(Date.now() + muteDays * 86_400_000).toISOString() : undefined;
 
     startTransition(async () => {
       const result = await callAction(() =>
         kind === "BAN"
           ? banUserAction(target, communityId, reason.trim() || undefined)
-          : muteUserAction(target, communityId, reason.trim() || undefined, expiresAt)
+          : muteUserAction(target, communityId, reason.trim() || undefined, muteDays || undefined)
       );
       if (result.error) {
         setMessage({ type: "error", text: result.error });

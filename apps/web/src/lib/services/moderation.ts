@@ -29,7 +29,15 @@ import { findReplacement, handOverCommunity, isLeaving, lockOwnership } from "@/
 import { endMembership, isBannedFrom, lockMembership } from "@/lib/services/community-access";
 import { fail, guard, invalid, ok, type ServiceFail, type ServiceResult } from "@/lib/services/result";
 import { canReopenCommunity, COMMUNITY_CLOSURE, governsForPlatform } from "@aresocial/shared/communities";
-import { ModeratorPermissionsSchema } from "@aresocial/shared/validations/api";
+import {
+  LinkPreviewHiddenBodySchema,
+  ModeratorPermissionsSchema,
+  PinBodySchema,
+  ReportUserActionSchema,
+  RestrictionBodySchema,
+  RuleBodySchema,
+  type ReportUserActionKey,
+} from "@aresocial/shared/validations/api";
 import { resolveBlockedReason } from "@aresocial/shared/reports/permissions";
 import { ownReportError } from "@/lib/services/reports";
 import { MAX_PINNED_POSTS, activePinWhere, visiblePostWhere } from "@/lib/queries/post-card";
@@ -363,9 +371,7 @@ export async function reviewReport(
   });
 }
 
-export type ReportUserAction = "none" | "mute_1d" | "mute_2d" | "mute_7d" | "ban";
-
-const MUTE_DAYS: Partial<Record<ReportUserAction, number>> = { mute_1d: 1, mute_2d: 2, mute_7d: 7 };
+const MUTE_DAYS: Record<Exclude<ReportUserActionKey, "none" | "ban">, number> = { mute_1d: 1, mute_2d: 2, mute_7d: 7 };
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 const alreadyRestricted = (isBan: boolean) =>
@@ -386,9 +392,13 @@ export async function resolveReportWithAction(
   userId: string,
   reportId: string,
   communityId: string,
-  userAction: ReportUserAction,
-  rawReason?: string
+  rawAction: unknown,
+  rawReason?: unknown
 ): Promise<ServiceResult<InCommunity>> {
+  const parsedAction = ReportUserActionSchema.safeParse(rawAction);
+  if (!parsedAction.success) return invalid(parsedAction.error, "Pick an action.");
+  const userAction = parsedAction.data;
+
   const ctx = await requirePermission(userId, communityId, "hasAnyAccess");
   if (isFail(ctx)) return ctx;
   const restricting = userAction !== "none";
@@ -423,7 +433,7 @@ export async function resolveReportWithAction(
   if (isFail(checked)) return checked;
   const { reason } = checked;
 
-  const durationDays = MUTE_DAYS[userAction] ?? null;
+  const durationDays = userAction === "none" || userAction === "ban" ? null : MUTE_DAYS[userAction];
   const expiresAt = durationDays ? new Date(Date.now() + durationDays * DAY_MS) : null;
 
   return guard("resolveReportWithAction", "Something went wrong.", async () => {
@@ -636,8 +646,12 @@ export async function setPostPinned(
   userId: string,
   postId: string,
   communityId: string,
-  pin: boolean
+  rawPin: unknown
 ): Promise<ServiceResult<InCommunity>> {
+  const parsed = PinBodySchema.safeParse({ pinned: rawPin });
+  if (!parsed.success) return invalid(parsed.error, "Something went wrong.");
+  const pin = parsed.data.pinned;
+
   const ctx = await requirePermission(userId, communityId, "canManagePosts");
   if (isFail(ctx)) return ctx;
 
@@ -682,8 +696,12 @@ export async function setPostLinkPreviewHidden(
   userId: string,
   postId: string,
   communityId: string,
-  hidden: boolean
+  rawHidden: unknown
 ): Promise<ServiceResult<InCommunity>> {
+  const parsed = LinkPreviewHiddenBodySchema.safeParse({ hidden: rawHidden });
+  if (!parsed.success) return invalid(parsed.error, "Something went wrong.");
+  const { hidden } = parsed.data;
+
   const ctx = await requirePermission(userId, communityId, "canManagePosts");
   if (isFail(ctx)) return ctx;
 
@@ -779,20 +797,23 @@ export async function removeLinkPreviewImage(userId: string, postId: string): Pr
 
 // ─── User restrictions ───────────────────────────────────────────────────────
 
-/** Mutes (optionally until `expiresAt`) or permanently bans a user by username, and tells them (#537). A ban needs a reason. */
+/** Mutes (for `days`, or until lifted) or permanently bans a user by username, and tells them (#537). A ban needs a reason. */
 export async function restrictUser(
   userId: string,
   input: {
-    targetUsername: string;
+    targetUsername: unknown;
     communityId: string;
-    type: "MUTE" | "BAN";
-    reason?: string;
-    /** Mutes only; ISO date string. */
-    expiresAt?: string;
+    type: unknown;
+    reason?: unknown;
+    /** Mutes only. */
+    days?: unknown;
   }
 ): Promise<ServiceResult<InCommunity>> {
-  const { targetUsername, communityId, expiresAt } = input;
-  const isBan = input.type === "BAN";
+  const { communityId } = input;
+  const parsed = RestrictionBodySchema.safeParse({ ...input, username: input.targetUsername });
+  if (!parsed.success) return invalid(parsed.error, "Something went wrong.");
+  const { username, days } = parsed.data;
+  const isBan = parsed.data.type === "BAN";
   const type = isBan ? RestrictionType.BAN : RestrictionType.MUTE;
 
   const ctx = await requirePermission(
@@ -803,15 +824,16 @@ export async function restrictUser(
   );
   if (isFail(ctx)) return ctx;
 
-  const target = await findUserByUsername(targetUsername);
+  const target = await findUserByUsername(username);
   if (!target) return fail("NOT_FOUND", "User not found.");
   if (target.id === userId) return fail("INVALID", "You cannot restrict yourself.");
   if (await hasActiveRestriction(communityId, target.id, type)) {
     return alreadyRestricted(isBan);
   }
-  const checked = parseReason(input.reason, isBan);
+  const checked = parseReason(parsed.data.reason, isBan);
   if (isFail(checked)) return checked;
   const { reason } = checked;
+  const expiresAt = !isBan && days ? new Date(Date.now() + days * DAY_MS) : null;
 
   return guard(isBan ? "banUser" : "muteUser", "Something went wrong.", async () => {
     let told: string[] = [];
@@ -828,7 +850,7 @@ export async function restrictUser(
           moderatorId: userId,
           type,
           reason,
-          ...(isBan ? {} : { expiresAt: expiresAt ? new Date(expiresAt) : null }),
+          expiresAt,
         },
         select: { id: true },
       });
@@ -839,14 +861,14 @@ export async function restrictUser(
         targetUserId: target.id,
         details: isBan
           ? { reason, restrictionId: restriction.id, ...(await endMembership(tx, target.id, communityId)) }
-          : { reason, restrictionId: restriction.id, expiresAt: expiresAt ?? null },
+          : { reason, restrictionId: restriction.id, expiresAt: expiresAt?.toISOString() ?? null },
       });
       told = await notifyModeration(tx, {
         userId: target.id,
         moderatorId: userId,
         communityId,
         reason,
-        restriction: { type, until: !isBan && expiresAt ? new Date(expiresAt).toISOString() : null },
+        restriction: { type, until: expiresAt?.toISOString() ?? null },
         byTeam: decidedByTeam(ctx),
       });
       return null;
@@ -939,16 +961,15 @@ export async function updateRule(
   userId: string,
   ruleId: string,
   communityId: string,
-  input: { title: string; description?: string | null }
+  input: unknown
 ): Promise<ServiceResult<InCommunity>> {
+  const parsed = RuleBodySchema.safeParse(input);
+  if (!parsed.success) return invalid(parsed.error, "Rule could not be saved.");
+  const { title } = parsed.data;
+  const description = parsed.data.description || null;
+
   const ctx = await requirePermission(userId, communityId, "canManageSettings");
   if (isFail(ctx)) return ctx;
-
-  const title = input.title.trim();
-  const description = input.description?.trim() || null;
-  if (!title) return fail("INVALID", "Rule title is required.");
-  if (title.length > 100) return fail("INVALID", "Title is too long.");
-  if (description && description.length > 500) return fail("INVALID", "Description is too long.");
 
   const rule = await prisma.communityRule.findUnique({ where: { id: ruleId }, select: { communityId: true } });
   if (!rule) return fail("NOT_FOUND", "Rule not found.");

@@ -1,7 +1,7 @@
 import { z } from "zod";
-import { COMMUNITY_LIMITS } from "./community";
+import { COMMUNITY_LIMITS, RULE_LIMITS, RuleDescriptionSchema, RuleTitleSchema } from "./community";
 import { AUTH_LIMITS } from "./auth";
-import { ModReasonSchema } from "../moderation";
+import { ModReasonSchema, MUTE_LIMITS } from "../moderation";
 import { COMMENT_SORTS } from "../comments";
 
 /** Limits of the HTTP API (`/api/v1`). */
@@ -186,8 +186,8 @@ export const CommunityModeratorParamsSchema = CommunityParamsSchema.extend({
 
 /** Body of `POST` and `PATCH /api/v1/communities/{name}/rules[/{id}]`, the web's rule form. */
 export const RuleBodySchema = z.object({
-  title: z.string({ error: "Rule title is required." }).trim().min(1, "Rule title is required.").max(100, "Title is too long."),
-  description: z.string().trim().max(500, "Description is too long.").nullish(),
+  title: RuleTitleSchema,
+  description: RuleDescriptionSchema.nullish(),
 });
 
 /** `{name}/{id}` of `/api/v1/communities/{name}/flairs/{id}` (#320). */
@@ -197,7 +197,9 @@ export const CommunityFlairParamsSchema = CommunityParamsSchema.extend({
 
 /** Body of `PUT /api/v1/communities/{name}/rules/order`: every rule id, first rule first. */
 export const RuleOrderBodySchema = z.object({
-  ids: z.array(z.uuid({ error: "That rule doesn't exist." }), { error: "Send the rule ids in order." }).max(100),
+  ids: z
+    .array(z.uuid({ error: "That rule doesn't exist." }), { error: "Send the rule ids in order." })
+    .max(RULE_LIMITS.orderMax, `Only up to ${RULE_LIMITS.orderMax} rules can be reordered.`),
 });
 
 /** What a moderator may do: manage posts, mute and ban, edit rules. */
@@ -258,6 +260,7 @@ export const ModerationReportsQuerySchema = z.object({
 
 export const REPORT_USER_ACTIONS = ["none", "mute_1d", "mute_2d", "mute_7d", "ban"] as const;
 export type ReportUserActionKey = (typeof REPORT_USER_ACTIONS)[number];
+export const ReportUserActionSchema = z.enum(REPORT_USER_ACTIONS, { error: "Pick an action." });
 
 /**
  * Body of `POST /api/v1/communities/{name}/moderation/reports/{id}`: dismiss
@@ -270,7 +273,7 @@ export const ReportDecisionBodySchema = z.discriminatedUnion(
     z.object({ decision: z.literal("dismiss") }),
     z.object({
       decision: z.literal("resolve"),
-      action: z.enum(REPORT_USER_ACTIONS, { error: "Pick an action." }).default("none"),
+      action: ReportUserActionSchema.default("none"),
       reason: ModReasonSchema,
     }),
   ],
@@ -294,5 +297,5 @@ export const RestrictionBodySchema = z.object({
   username: z.string({ error: "Enter a username." }).trim().min(1, "Enter a username.").max(64, "Enter a username."),
   type: z.enum(["MUTE", "BAN"], { error: "Send type: MUTE or BAN." }),
   reason: ModReasonSchema,
-  days: z.number().int().min(1, "Mute for at least a day.").max(365, "Mute for at most a year.").optional(),
+  days: z.number().int().min(MUTE_LIMITS.daysMin, "Mute for at least a day.").max(MUTE_LIMITS.daysMax, "Mute for at most a year.").optional(),
 });

@@ -3,6 +3,7 @@
 import { useMemo, useState, useTransition } from "react";
 import { CalendarPlus, MoonStar } from "lucide-react";
 import { eventDateValue, eventTimeToDate } from "@aresocial/shared/event-time";
+import { EVENT_LIMITS } from "@aresocial/shared/validations/events";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { Input } from "@/components/ui/input";
@@ -23,8 +24,7 @@ type CreateEventFormProps = {
   onCancel?: () => void;
 };
 
-const TITLE_MAX = 120;
-const DESCRIPTION_MAX = 1000;
+const { titleMin, titleMax, descriptionMax } = EVENT_LIMITS;
 const DURATIONS = [1, 2, 3] as const;
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -61,7 +61,7 @@ export function CreateEventForm({ communityId, communityName, onSuccess, onCance
     return { start: s, end: e, endsNextDay: nextDay };
   }, [date, startTime, endTime]);
 
-  const titleError = title.trim().length < 3 ? "Give it a title (at least 3 characters)." : null;
+  const titleError = title.trim().length < titleMin ? `Give it a title (at least ${titleMin} characters).` : null;
   const timeError = !start || !end
     ? "Pick a date, start and end time."
     : start.getTime() <= now
@@ -125,12 +125,12 @@ export function CreateEventForm({ communityId, communityName, onSuccess, onCance
       </div>
 
       {/* Title */}
-      <Field id="event-title" label="Title" count={title.length} max={TITLE_MAX} error={showTitleError ? titleError : null}>
+      <Field id="event-title" label="Title" count={title.length} max={titleMax} error={showTitleError ? titleError : null}>
         <Input
           id="event-title"
           value={title}
           onChange={(e) => setTitle(e.target.value)}
-          maxLength={TITLE_MAX}
+          maxLength={titleMax}
           placeholder="Sunrise run at the pier"
           disabled={isPending}
           aria-invalid={showTitleError ? true : undefined}
@@ -208,13 +208,13 @@ export function CreateEventForm({ communityId, communityName, onSuccess, onCance
       </fieldset>
 
       {/* Description */}
-      <Field id="event-description" label="Details" optional count={description.length} max={DESCRIPTION_MAX}>
+      <Field id="event-description" label="Details" optional count={description.length} max={descriptionMax}>
         <Textarea
           id="event-description"
           value={description}
           onChange={(e) => setDescription(e.target.value)}
           rows={3}
-          maxLength={DESCRIPTION_MAX}
+          maxLength={descriptionMax}
           placeholder="Where to meet, what to bring…"
           disabled={isPending}
         />

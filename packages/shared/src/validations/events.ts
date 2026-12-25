@@ -1,4 +1,8 @@
 import { z } from "zod";
+import { multilineText } from "./text";
+
+/** Shared with the event forms so UI hints never drift from validation. */
+export const EVENT_LIMITS = { titleMin: 3, titleMax: 120, descriptionMax: 1000 } as const;
 
 export const CreateEventSchema = z
   .object({
@@ -7,9 +11,9 @@ export const CreateEventSchema = z
     title: z
       .string()
       .trim()
-      .min(3, "Title must be at least 3 characters.")
-      .max(120, "Title is too long."),
-    description: z.string().trim().max(1000, "Description is too long.").optional(),
+      .min(EVENT_LIMITS.titleMin, `Title must be at least ${EVENT_LIMITS.titleMin} characters.`)
+      .max(EVENT_LIMITS.titleMax, "Title is too long."),
+    description: multilineText(EVENT_LIMITS.descriptionMax, "Description is too long.").optional(),
     startTime: z.string().min(1, "Start time is required."),
     endTime: z.string().min(1, "End time is required."),
   })

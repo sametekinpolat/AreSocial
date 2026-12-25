@@ -7,9 +7,9 @@ import {
   dismissReportAction,
   getCommunityReportsAction,
   resolveReportWithActionAction,
-  type ReportUserAction,
 } from "@/actions/moderation";
 import { MOD_REASON_MAX, reasonLabel } from "@aresocial/shared/moderation";
+import type { ReportUserActionKey } from "@aresocial/shared/validations/api";
 import { RESTRICTION_EFFECTS } from "@aresocial/shared/restrictions";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
@@ -36,7 +36,7 @@ type ReportsTabProps = {
   canRestrictUsers: boolean;
 };
 
-const USER_ACTIONS: { value: ReportUserAction; label: string; hint: string; danger?: boolean }[] = [
+const USER_ACTIONS: { value: ReportUserActionKey; label: string; hint: string; danger?: boolean }[] = [
   { value: "none", label: "No action", hint: "Mark as handled" },
   { value: "mute_1d", label: "Mute 1 day", hint: RESTRICTION_EFFECTS.MUTE },
   { value: "mute_2d", label: "Mute 2 days", hint: RESTRICTION_EFFECTS.MUTE },
@@ -51,7 +51,7 @@ const removesOf = (r: CommunityReport) =>
 export function ReportsTab({ communityId, communityName, reports, canManagePosts, canRestrictUsers }: ReportsTabProps) {
   const queue = useReportQueue(reports, (status, cursor) => getCommunityReportsAction(communityId, status, cursor));
   const [message, setMessage] = useState<ActionMessage>(null);
-  const [resolving, setResolving] = useState<{ reportId: string; action: ReportUserAction; reason: string } | null>(null);
+  const [resolving, setResolving] = useState<{ reportId: string; action: ReportUserActionKey; reason: string } | null>(null);
   const [isPending, startTransition] = useTransition();
 
   const userActions = canRestrictUsers ? USER_ACTIONS : USER_ACTIONS.filter((o) => o.value === "none");

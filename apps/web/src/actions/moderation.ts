@@ -5,7 +5,7 @@ import { z } from "zod";
 import { auth } from "@/auth";
 import type { ModerationReportStatus } from "@aresocial/shared/api";
 import { APP_UPDATED_MESSAGE } from "@aresocial/shared/request-errors";
-import { ModerationReportsQuerySchema } from "@aresocial/shared/validations/api";
+import { ModerationReportsQuerySchema, type ReportUserActionKey } from "@aresocial/shared/validations/api";
 import {
   assignModerator,
   deleteCommunity,
@@ -25,13 +25,10 @@ import {
   transferOwnership,
   updateModeratorPermissions,
   type AssignedModerator,
-  type ReportUserAction,
 } from "@/lib/services/moderation";
 import { restoreCommunity } from "@/lib/services/deleted-communities";
 import { getRemovedPostMedia, type HiddenMediaItem } from "@/lib/services/media";
 import { fail, toActionState, type ActionState, type ServiceResult } from "@/lib/services/result";
-
-export type { ReportUserAction };
 
 type ModerationResult = ActionState;
 
@@ -87,7 +84,7 @@ export async function dismissReportAction(reportId: string, communityId: string)
 export async function resolveReportWithActionAction(
   reportId: string,
   communityId: string,
-  userAction: ReportUserAction,
+  userAction: ReportUserActionKey,
   reason?: string
 ): Promise<ModerationResult> {
   const userId = await currentUserId();
@@ -153,11 +150,13 @@ export async function muteUserAction(
   targetUsername: string,
   communityId: string,
   reason?: string,
-  expiresAt?: string
+  days?: number
 ): Promise<ModerationResult> {
   const userId = await currentUserId();
   if (!userId) return NOT_SIGNED_IN;
-  return refresh(await restrictUser(userId, { targetUsername, communityId, type: "MUTE", reason, expiresAt }));
+  // A tab from before #416 sends an end date.
+  if (typeof days === "string") return { error: APP_UPDATED_MESSAGE };
+  return refresh(await restrictUser(userId, { targetUsername, communityId, type: "MUTE", reason, days }));
 }
 
 export async function banUserAction(
