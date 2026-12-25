@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import { useComposeRequest } from "@/lib/compose";
-import { ActionAlert } from "@/components/ui/inline-alert";
+import { ActionAlert, InlineAlert } from "@/components/ui/inline-alert";
 import {
   CalendarDays,
   Check,
@@ -48,17 +48,20 @@ function CommunityPicker({
   selected,
   onSelect,
   block = false,
+  disabled,
 }: {
   communities: JoinedCommunity[];
   selected: JoinedCommunity | null;
   onSelect: (c: JoinedCommunity) => void;
   block?: boolean;
+  disabled?: boolean;
 }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <button
           type="button"
+          disabled={disabled}
           className={cn(
             "flex h-10 items-center gap-2 rounded-chip bg-surface-2 pl-1.5 pr-3 text-sm font-semibold transition-colors hover:bg-surface-3",
             block && "h-12 w-full",
@@ -190,7 +193,12 @@ function PostComposer({ joinedCommunities }: { joinedCommunities: JoinedCommunit
   if (!session?.user) return null;
 
   const handle = session.user.username || session.user.name || "you";
-  const messageBlock = <ActionAlert message={composer.status} />;
+  const messageBlock = (
+    <>
+      {composer.notice && <InlineAlert>{composer.notice}</InlineAlert>}
+      <ActionAlert message={composer.status} />
+    </>
+  );
   const { isPending } = composer;
   // Nowhere to post yet: keep Post disabled rather than let it fail.
   const canSubmit = composer.canSubmit && joinedCommunities.length > 0;
@@ -241,7 +249,8 @@ function PostComposer({ joinedCommunities }: { joinedCommunities: JoinedCommunit
               {joinedCommunities.length > 0 ? (
                 <CommunityPicker
                   communities={joinedCommunities}
-                  selected={selectedCommunity}
+                  selected={composer.saved?.community ?? selectedCommunity}
+                  disabled={!!composer.saved}
                   onSelect={setSelectedCommunity}
                 />
               ) : (
@@ -260,7 +269,7 @@ function PostComposer({ joinedCommunities }: { joinedCommunities: JoinedCommunit
                   Cancel
                 </Button>
                 <Button type="submit" size="sm" disabled={!canSubmit}>
-                  {isPending ? "Posting…" : "Post"}
+                  {composer.submitLabel}
                 </Button>
               </div>
             </div>
@@ -294,9 +303,9 @@ function PostComposer({ joinedCommunities }: { joinedCommunities: JoinedCommunit
               >
                 <X className="size-6" />
               </Button>
-              <p className="font-display text-lg font-semibold">New post</p>
+              <p className="font-display text-lg font-semibold">{composer.saved ? "Edit post" : "New post"}</p>
               <Button type="submit" size="sm" className="mr-2" disabled={!canSubmit}>
-                {isPending ? "Posting…" : "Post"}
+                {composer.submitLabel}
               </Button>
             </div>
 
@@ -314,7 +323,8 @@ function PostComposer({ joinedCommunities }: { joinedCommunities: JoinedCommunit
                     <CommunityPicker
                       block
                       communities={joinedCommunities}
-                      selected={selectedCommunity}
+                      selected={composer.saved?.community ?? selectedCommunity}
+                      disabled={!!composer.saved}
                       onSelect={setSelectedCommunity}
                     />
                   ) : (

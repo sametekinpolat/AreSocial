@@ -24,6 +24,15 @@ export function mergeMessages(list: DirectMessage[], fresh: DirectMessage[]): Di
 }
 
 /**
+ * The waiting messages that aren't among the loaded ones yet (#369): an answer
+ * can get lost although the message arrived, and then it's here already.
+ */
+export function stillUnsent<T extends { clientKey: string }>(unsent: T[], messages: DirectMessage[]): T[] {
+  const arrived = new Set(messages.map((m) => m.clientKey));
+  return unsent.filter((m) => !arrived.has(m.clientKey));
+}
+
+/**
  * Whether messages are missing between `synced` (the newest message with
  * nothing missing before it) and the newest page: more than a page came in.
  */

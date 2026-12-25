@@ -2,6 +2,7 @@ import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "reac
 import { Alert, Pressable, View } from "react-native";
 import { router, useIsFocused, usePreventRemove } from "expo-router";
 import { MessageCircle, Send, X } from "lucide-react-native";
+import type { DraftChanged } from "@aresocial/shared/client-key";
 import type { CommentData } from "@aresocial/shared/comments";
 import { handleLabel } from "@aresocial/shared/format";
 import { commentDoc, toCommentDoc } from "@aresocial/shared/rich-text/comment";
@@ -50,6 +51,8 @@ type CommentBarProps = {
   mode: ComposerMode;
   onCancel: () => void;
   onSent: (comment: CommentData) => void;
+  /** An earlier try had posted it, without the latest changes (#369): go on editing that comment. */
+  onSavedBefore: (comment: CommentData) => void;
 };
 
 /**
@@ -64,7 +67,7 @@ type CommentBarProps = {
  * What is written is kept as a draft until it's sent or discarded (#428).
  */
 export function CommentBar(props: CommentBarProps) {
-  const { postId, mode, onSent } = props;
+  const { postId, mode, onSent, onSavedBefore } = props;
   const { colors } = useTheme();
   const { status } = useSession();
   // The screen keys the bar by mode, so all of this belongs to one draft.
@@ -77,7 +80,7 @@ export function CommentBar(props: CommentBarProps) {
   const [loaded, setLoaded] = useState(revision);
   if (by !== me && revision !== loaded) setLoaded(revision);
 
-  const [sent, setSent] = useState<CommentData | null>(null);
+  const [sent, setSent] = useState<(CommentData & DraftChanged) | null>(null);
   const reported = useRef<CommentData | null>(null);
   const sending = !!draft?.sending;
   const add = useAddComment(postId);
@@ -86,8 +89,9 @@ export function CommentBar(props: CommentBarProps) {
   useEffect(() => {
     if (!sent || sending || reported.current === sent) return;
     reported.current = sent;
-    if (!draft) onSent(sent);
-  }, [sent, sending, draft, onSent]);
+    if (sent.draftChanged) onSavedBefore(sent);
+    else if (!draft) onSent(sent);
+  }, [sent, sending, draft, onSent, onSavedBefore]);
 
   if (status !== "signed-in") {
     return (
@@ -102,9 +106,9 @@ export function CommentBar(props: CommentBarProps) {
     );
   }
 
-  const submit = (content: RichTextDoc) => {
+  const submit = (content: RichTextDoc, clientKey: string) => {
     if (mode.kind === "edit") edit.mutate({ id: mode.comment.id, content }, { onSuccess: setSent });
-    else add.mutate({ content, parentCommentId: mode.kind === "reply" ? mode.parent.id : undefined }, { onSuccess: setSent });
+    else add.mutate({ content, parentCommentId: mode.kind === "reply" ? mode.parent.id : undefined, clientKey }, { onSuccess: setSent });
   };
   return <CommentField key={loaded} {...props} draftKey={draftKey} me={me} submit={submit} focusOnOpen={mode.kind !== "new" && loaded === first} />;
 }
@@ -117,7 +121,7 @@ function CommentField({
   me,
   submit,
   focusOnOpen,
-}: CommentBarProps & { draftKey: string; me: object; submit: (content: RichTextDoc) => void; focusOnOpen: boolean }) {
+}: CommentBarProps & { draftKey: string; me: object; submit: (content: RichTextDoc, clientKey: string) => void; focusOnOpen: boolean }) {
   const { colors } = useTheme();
   const drafts = useCommentDrafts();
   const { draft } = useCommentDraft(draftKey);
@@ -190,8 +194,7 @@ function CommentField({
     if (read.length > max) return setProblem(`Comments can be at most ${max} characters.`);
     setProblem(null);
     drafts.save(draftKey, read.content, me);
-    drafts.sending(draftKey, read.content);
-    submit(read.content);
+    submit(read.content, drafts.sending(draftKey, read.content));
   };
   const cancel = async () => {
     await save();

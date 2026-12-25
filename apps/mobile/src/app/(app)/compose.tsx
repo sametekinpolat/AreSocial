@@ -1,9 +1,10 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Alert, Pressable, TextInput, View } from "react-native";
 import { router, useLocalSearchParams, useNavigation, usePreventRemove } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Camera, Clapperboard, FileX, Globe, ImagePlus, Users, X } from "lucide-react-native";
 import type { JoinedCommunity } from "@aresocial/shared/api";
+import { ALREADY_POSTED_MESSAGE, alreadyPostedIn, newClientKey } from "@aresocial/shared/client-key";
 import {
   draftPayload,
   draftProblem,
@@ -180,7 +181,7 @@ function CloseBar({ title = "New post", onClose, children }: { title?: string; o
 function Composer({
   communities,
   preselected,
-  editing,
+  editing: opened,
 }: {
   communities: JoinedCommunity[];
   preselected: JoinedCommunity | null;
@@ -189,9 +190,14 @@ function Composer({
 }) {
   const toast = useToast();
   const navigation = useNavigation();
-  // What the post had when editing began: its body (older posts are plain text) and media.
-  const [initialMedia] = useState(() => (editing ? postMediaToDraft<PickedFile>(editing.media) : null));
-  const editor = useRichTextEditor(editing ? (editing.content ?? fromPlainText(editing.body ?? "")) : null);
+  // One per draft, so trying again after a lost answer never posts twice (#369).
+  const [clientKey] = useState(newClientKey);
+  /** The post an earlier try had already saved, without the latest changes: the draft goes on as an edit of it. */
+  const [saved, setSaved] = useState<{ post: FeedPostData; notice: string } | null>(null);
+  const editing = opened ?? saved?.post;
+  // What the post has: its media, and when editing began its body (older posts are plain text).
+  const initialMedia = useMemo(() => (editing ? postMediaToDraft<PickedFile>(editing.media) : null), [editing]);
+  const editor = useRichTextEditor(opened ? (opened.content ?? fromPlainText(opened.body ?? "")) : null);
   const create = useSubmitPost();
   const edit = useEditPost(editing?.id ?? "");
   const [community, setCommunity] = useState<JoinedCommunity | null>(preselected);
@@ -330,9 +336,18 @@ function Composer({
       return;
     }
     create.mutate(
-      { ...draftPayload(latest), communityId: community.id, ...(flairId ? { flairId } : {}) },
+      { ...draftPayload(latest), communityId: community.id, ...(flairId ? { flairId } : {}), clientKey },
       {
-        onSuccess: () => {
+        onSuccess: (post) => {
+          if (post.draftChanged) {
+            const moved = post.communityName !== community.name;
+            setSaved({ post, notice: moved ? alreadyPostedIn(post.communityName) : ALREADY_POSTED_MESSAGE });
+            if (moved) {
+              setCommunity({ id: "", name: post.communityName });
+              setFlairId(post.flair?.id ?? null);
+            }
+            return;
+          }
           toast("Your post is now live in the feed.", "success");
           setExit({});
         },
@@ -414,6 +429,7 @@ function Composer({
             disabled={pending}
           />
         )}
+        {saved && <InlineAlert>{saved.notice}</InlineAlert>}
         {error && <InlineAlert tone="danger">{error}</InlineAlert>}
         <TitleInput
           value={title}

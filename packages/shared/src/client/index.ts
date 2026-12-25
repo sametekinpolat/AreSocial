@@ -84,6 +84,7 @@ import type { PostPayload } from "../composer/draft";
 import type { MediaPurpose } from "../validations/media";
 import type { CommentData, CommentReplies, CommentSort, CommentsPage } from "../comments";
 import type { FeedPostData } from "../posts";
+import type { DraftChanged } from "../client-key";
 import type { DeviceSessionsResponse, SessionKind } from "../sessions";
 import type { AppConfig } from "../university";
 import type { TwoFactorMethodName } from "../validations/two-factor";
@@ -716,7 +717,8 @@ export function createApiClient(options: ApiClientOptions) {
     posts: {
       get: (id: string) => request<FeedPostData>(`/posts/${encodeURIComponent(id)}`),
       /** Creates a post (#180); build the body with `draftPayload`. */
-      create: (input: PostPayload & { communityId: string; flairId?: string | null }) => post<FeedPostData>("/posts", input, "required"),
+      create: (input: PostPayload & { communityId: string; flairId?: string | null; clientKey?: string }) =>
+        post<FeedPostData & DraftChanged>("/posts", input, "required"),
       /**
        * Edits your own post; build the body with `editPayload` (media only when it changed).
        * Send `flairId` only to change the flair (#320): left out, it stays.
@@ -738,8 +740,8 @@ export function createApiClient(options: ApiClientOptions) {
         request<CommentsPage>(`/posts/${encodeURIComponent(id)}/comments`, { query: { sort, cursor } }),
       /** Adds a comment, or a reply with `parentCommentId`. */
       /** Adds a comment or reply (#156): the comment editor's document. */
-      comment: (id: string, input: { content: RichTextDoc; parentCommentId?: string }) =>
-        post<CommentData>(`/posts/${encodeURIComponent(id)}/comments`, input, "required"),
+      comment: (id: string, input: { content: RichTextDoc; parentCommentId?: string; clientKey?: string }) =>
+        post<CommentData & DraftChanged>(`/posts/${encodeURIComponent(id)}/comments`, input, "required"),
     },
     comments: {
       /** More replies to a comment, oldest first, after the reply `after` (#205). */
@@ -836,7 +838,7 @@ export function createApiClient(options: ApiClientOptions) {
       invite: (name: string, username: string) =>
         post<MessageResponse>(`/communities/${encodeURIComponent(name)}/invites`, { username }, "required"),
       /** Schedules an event (moderators); times are ISO strings. */
-      createEvent: (name: string, input: { title: string; description?: string; startTime: string; endTime: string }) =>
+      createEvent: (name: string, input: { title: string; description?: string; startTime: string; endTime: string; clientKey?: string }) =>
         post<CreateEventResponse>(`/communities/${encodeURIComponent(name)}/events`, input, "required"),
       /** Community moderation (#270): the queue and the daily actions. Moderators only. */
       moderation: {
@@ -921,8 +923,8 @@ export function createApiClient(options: ApiClientOptions) {
       /** 50 messages, oldest first; `cursor` loads older ones. */
       get: (id: string, cursor?: string) =>
         request<ConversationResponse>(`/conversations/${encodeURIComponent(id)}`, { query: { cursor }, auth: "required" }),
-      reply: (id: string, body: string) =>
-        post<SendMessageResponse>(`/conversations/${encodeURIComponent(id)}/messages`, { body }, "required"),
+      reply: (id: string, body: string, clientKey?: string) =>
+        post<SendMessageResponse>(`/conversations/${encodeURIComponent(id)}/messages`, { body, clientKey }, "required"),
       /** Marks it read up to the message `upTo` (all of it without one), with its notification. */
       read: (id: string, upTo?: string) =>
         request<void>(`/conversations/${encodeURIComponent(id)}/read`, { method: "PUT", query: { upTo }, auth: "required" }),
@@ -930,7 +932,8 @@ export function createApiClient(options: ApiClientOptions) {
     /** Direct messages (#59, #341): one message. */
     messages: {
       /** Messages someone, starting the conversation if there is none. */
-      send: (to: string, body: string) => post<SendMessageResponse>("/messages", { to, body }, "required"),
+      send: (to: string, body: string, clientKey?: string) =>
+        post<SendMessageResponse>("/messages", { to, body, clientKey }, "required"),
       /** Your own message: both people see "Message deleted". */
       delete: (id: string) => request<void>(`/messages/${encodeURIComponent(id)}`, { method: "DELETE", auth: "required" }),
       /** For the Message button on a profile. */

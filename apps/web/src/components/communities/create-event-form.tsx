@@ -1,8 +1,10 @@
 "use client";
 
 import { useMemo, useState, useTransition } from "react";
+import Link from "next/link";
 import { CalendarPlus, MoonStar } from "lucide-react";
 import { eventDateValue, eventTimeToDate } from "@aresocial/shared/event-time";
+import { newClientKey } from "@aresocial/shared/client-key";
 import { EVENT_LIMITS } from "@aresocial/shared/validations/events";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
@@ -41,6 +43,10 @@ function addHours(time: string, hours: number) {
  */
 export function CreateEventForm({ communityId, communityName, onSuccess, onCancel }: CreateEventFormProps) {
   const [error, setError] = useState<string | null>(null);
+  /** The event an earlier try had already created, without the latest changes (#369). */
+  const [savedPostId, setSavedPostId] = useState<string | null>(null);
+  // One per event, so trying again after a lost answer never schedules it twice.
+  const [clientKey, setClientKey] = useState(newClientKey);
   const [isPending, startTransition] = useTransition();
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
@@ -82,17 +88,21 @@ export function CreateEventForm({ communityId, communityName, onSuccess, onCance
     if (description.trim()) formData.set("description", description.trim());
     formData.set("startTime", start.toISOString());
     formData.set("endTime", end.toISOString());
+    formData.set("clientKey", clientKey);
 
     setError(null);
+    setSavedPostId(null);
     startTransition(async () => {
       const result = await callAction(() => createEventAction(formData));
       if (result.error) {
         setError(result.error);
+        if ("savedPostId" in result) setSavedPostId(result.savedPostId ?? null);
         return;
       }
       setTitle("");
       setDescription("");
       setTouched(false);
+      setClientKey(newClientKey());
       onSuccess?.();
     });
   }
@@ -220,7 +230,19 @@ export function CreateEventForm({ communityId, communityName, onSuccess, onCance
         />
       </Field>
 
-      {error && <InlineAlert tone="danger">{error}</InlineAlert>}
+      {error && (
+        <InlineAlert tone="danger">
+          {error}
+          {savedPostId && (
+            <>
+              {" "}
+              <Link href={`/posts/${savedPostId}`} className="underline">
+                View the event
+              </Link>
+            </>
+          )}
+        </InlineAlert>
+      )}
 
       <div className="flex gap-2">
         {onCancel && (

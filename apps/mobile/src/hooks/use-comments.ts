@@ -14,6 +14,7 @@ import {
 import { useToast } from "@/components/ui";
 import { api } from "@/lib/api";
 import type { RichTextDoc } from "@aresocial/shared/rich-text/schema";
+import { ALREADY_POSTED_MESSAGE } from "@aresocial/shared/client-key";
 import { errorMessage } from "@/lib/errors";
 import { nextVote, type VoteCounts, type VoteValue } from "@/lib/votes";
 import { commentDraftKey, useCommentDrafts } from "@/providers/comment-drafts";
@@ -106,6 +107,11 @@ function useSentDraft() {
   const toast = useToast();
   return {
     sent: drafts.sent,
+    /** An earlier try had saved it, without the latest changes (#369): the text becomes an edit of that comment. */
+    savedBefore: (postId: string, key: string, comment: CommentData) => {
+      drafts.toEdit(key, commentDraftKey(postId, { edit: comment.id }));
+      toast(ALREADY_POSTED_MESSAGE);
+    },
     failed: (key: string, what: string, error: unknown) => {
       const reason = errorMessage(error);
       if (!drafts.failed(key, reason) && reason) toast(`${what} ${reason}`, "danger");
@@ -120,12 +126,16 @@ export function useAddComment(postId: string) {
   const refreshOwnProfile = useRefreshOwnProfile();
   const key = (input: { parentCommentId?: string }) => commentDraftKey(postId, { replyTo: input.parentCommentId });
   return useMutation({
-    mutationFn: (input: { content: RichTextDoc; parentCommentId?: string }) => api.posts.comment(postId, input),
+    mutationFn: (input: { content: RichTextDoc; parentCommentId?: string; clientKey: string }) => api.posts.comment(postId, input),
     onSuccess: (comment, input) => {
+      // Loaded meanwhile, when an earlier try had posted it and its answer got lost (#369).
+      const lists = queryClient.getQueriesData<CommentList>({ queryKey: commentKeys.all(postId) });
+      const known = lists.some(([, list]) => list?.items.some((c) => c.id === comment.id));
       updateLists(queryClient, postId, (list) => addSentComment(list, comment));
-      bumpCommentCount(queryClient, postId, 1);
+      if (!known) bumpCommentCount(queryClient, postId, 1);
       refreshOwnProfile();
-      draft.sent(key(input));
+      if (comment.draftChanged) draft.savedBefore(postId, key(input), comment);
+      else draft.sent(key(input));
     },
     onError: (error, input) => draft.failed(key(input), input.parentCommentId ? "Your reply wasn't sent." : "Your comment wasn't sent.", error),
   });

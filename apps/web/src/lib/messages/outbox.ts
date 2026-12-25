@@ -1,4 +1,5 @@
 import type { DirectMessage } from "@aresocial/shared/api";
+import { newClientKey } from "@aresocial/shared/client-key";
 
 /**
  * Messages on their way, by the other person's id (#383). They live outside
@@ -7,9 +8,10 @@ import type { DirectMessage } from "@aresocial/shared/api";
  * so they arrive in the order they were written. A reload drops them.
  */
 
-export type UnsentMessage = { id: string; body: string; createdAt: string; failed: boolean };
+/** `clientKey` stays the same on every try, so a message is never stored twice (#369). */
+export type UnsentMessage = { clientKey: string; body: string; createdAt: string; failed: boolean };
 /** Sends one message: the stored message, or null when it failed (and the reason was shown). */
-export type Deliver = (body: string) => Promise<DirectMessage | null>;
+export type Deliver = (body: string, clientKey: string) => Promise<DirectMessage | null>;
 export type Outbox = {
   /** On their way or failed, in order. */
   unsent: UnsentMessage[];
@@ -46,33 +48,33 @@ export function claimOutbox(viewerId: string) {
   owner = viewerId;
 }
 
-export function sendMessage(to: string, body: string, deliver: Deliver) {
-  const item: UnsentMessage = { id: crypto.randomUUID(), body, createdAt: new Date().toISOString(), failed: false };
+export function sendMessage(to: string, body: string, deliver: Deliver, clientKey = newClientKey()) {
+  const item: UnsentMessage = { clientKey, body, createdAt: new Date().toISOString(), failed: false };
   update(to, (box) => ({ ...box, unsent: [...box.unsent, item] }));
-  const waiting = () => outboxOf(to).unsent.some((m) => m.id === item.id);
+  const waiting = () => outboxOf(to).unsent.some((m) => m.clientKey === clientKey);
   const run = async () => {
     if (!waiting()) return;
-    const message = await deliver(body).catch(() => null);
+    const message = await deliver(body, clientKey).catch(() => null);
     if (!waiting()) return;
     update(to, ({ unsent, sent }) =>
       message
-        ? { unsent: unsent.filter((m) => m.id !== item.id), sent: [...sent, message] }
-        : { unsent: unsent.map((m) => (m.id === item.id ? { ...m, failed: true } : m)), sent }
+        ? { unsent: unsent.filter((m) => m.clientKey !== clientKey), sent: [...sent, message] }
+        : { unsent: unsent.map((m) => (m.clientKey === clientKey ? { ...m, failed: true } : m)), sent }
     );
   };
   queues.set(to, (queues.get(to) ?? Promise.resolve()).then(run));
 }
 
-export function removeUnsent(to: string, id: string) {
-  update(to, (box) => ({ ...box, unsent: box.unsent.filter((m) => m.id !== id) }));
+export function removeUnsent(to: string, clientKey: string) {
+  update(to, (box) => ({ ...box, unsent: box.unsent.filter((m) => m.clientKey !== clientKey) }));
 }
 
 /** Sends a failed message again, after those already waiting. */
 export function retryUnsent(to: string, item: UnsentMessage, deliver: Deliver) {
   // Already gone, like on a second click.
-  if (!outboxOf(to).unsent.some((m) => m.id === item.id)) return;
-  removeUnsent(to, item.id);
-  sendMessage(to, item.body, deliver);
+  if (!outboxOf(to).unsent.some((m) => m.clientKey === item.clientKey)) return;
+  removeUnsent(to, item.clientKey);
+  sendMessage(to, item.body, deliver, item.clientKey);
 }
 
 /** Hands over what arrived, now and from here on, to the conversation that shows it. */

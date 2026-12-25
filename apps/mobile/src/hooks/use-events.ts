@@ -87,7 +87,7 @@ export function useCreateEvent(name: string) {
   const refreshOwnProfile = useRefreshOwnProfile();
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (input: { title: string; description?: string; startTime: string; endTime: string }) =>
+    mutationFn: (input: Parameters<typeof api.communities.createEvent>[1]) =>
       api.communities.createEvent(name, input),
     onSuccess: () => {
       refreshOwnProfile({ posts: true });

@@ -64,7 +64,7 @@ import { SectionCard } from "@/components/ui/section-card";
 import { CommunityRulesCard } from "@/components/community/community-rules";
 import { StatTile } from "@/components/ui/stat-tile";
 import { Cover } from "@/components/ui/cover";
-import { ActionAlert } from "@/components/ui/inline-alert";
+import { ActionAlert, InlineAlert } from "@/components/ui/inline-alert";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -261,7 +261,12 @@ function CommunityComposer({
   const { isPending, canSubmit, status } = composer;
 
   const handle = session?.user?.username || session?.user?.name || "you";
-  const statusBlock = <ActionAlert message={status} />;
+  const statusBlock = (
+    <>
+      {composer.notice && <InlineAlert>{composer.notice}</InlineAlert>}
+      <ActionAlert message={status} />
+    </>
+  );
 
   // Lets the global + button open this composer.
   useImperativeHandle(ref, () => ({
@@ -328,7 +333,7 @@ function CommunityComposer({
               Cancel
             </Button>
             <Button type="submit" size="sm" disabled={!canSubmit}>
-              {isPending ? "Posting…" : "Post"}
+              {composer.submitLabel}
             </Button>
           </div>
         </form>
