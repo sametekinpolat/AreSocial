@@ -190,6 +190,8 @@ describe("coming back to the app", () => {
   });
 
   it("starts a post list again from the top after a long break", async () => {
+    // A short list asks for its next page at once, so this feed has to end.
+    mocked.feed.mockResolvedValue({ ...feedPage(), nextCursor: null });
     const Feed = () => <PostList query={useFeed()} queryKey={postKeys.feed} context="feed" empty={{ icon: () => null, title: "", description: "" } as never} />;
     await show(<Feed />);
     await screen.findByText("Post 0");
