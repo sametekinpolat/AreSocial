@@ -139,6 +139,23 @@ describe("registerUser", () => {
     expect(await prisma.user.count()).toBe(1);
   });
 
+  it("gives a taken username the same answer whatever the email (#467)", async () => {
+    const ada = await makeUser({ email: "ada@example.test", username: "ada" });
+    const leaving = await makeUser({ email: "leaving@example.test", username: "leaving" });
+    await prisma.user.update({ where: { id: leaving.id }, data: { deletedAt: new Date() } });
+    const linked = await makeUser({ email: "linked@example.test", username: "linked" });
+    await prisma.user.update({ where: { id: linked.id }, data: { emailVerified: null } });
+    await prisma.account.create({ data: { userId: linked.id, type: "oauth", provider: "github", providerAccountId: "467" } });
+
+    for (const username of ["ada", "leaving", "linked"]) {
+      const own = await register({ email: `${username}@example.test`, username });
+      expect(own).toEqual(await register({ email: "stranger@example.test", username }));
+      expect(own).toMatchObject({ ok: false, code: "CONFLICT", error: "Username already taken" });
+    }
+    expect(sendSignUpAttemptEmail).not.toHaveBeenCalled();
+    expect((await prisma.user.findUniqueOrThrow({ where: { id: ada.id } })).emailVerified).toBeInstanceOf(Date);
+  });
+
   it("frees the email and username of sign-ups unverified for 7 days (#213)", async () => {
     await register();
     const verified = await makeUser({ email: "kept@example.test" });

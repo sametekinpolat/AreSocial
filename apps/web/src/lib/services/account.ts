@@ -95,7 +95,7 @@ async function finishSignUp(email: string, send: () => Promise<void>): Promise<S
  *   (the old one is deleted), so nobody can squat someone else's email.
  *   Finishing either needs the inbox and that sign-up's own password or
  *   proof (#397, see signup-link.ts).
- * Usernames are public, so a taken one is still refused.
+ * Usernames are public, so a taken one is still refused, whatever the email.
  */
 export async function registerUser(
   input: Record<string, unknown>,
@@ -123,8 +123,11 @@ export async function registerUser(
     // Hashed before any lookup, so every answer takes about as long.
     const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
 
-    const byUsername = await prisma.user.findFirst({ where: { username }, select: { email: true } });
-    if (byUsername && byUsername.email !== email) return fail("CONFLICT", "Username already taken");
+    // Only an unverified sign-up gives its username back to the same address
+    // (#467). Every other taken name gets one answer, whoever holds it.
+    const replaced = await prisma.user.findFirst({ where: { email, ...unverifiedSignUp }, select: { id: true } });
+    const byUsername = await prisma.user.findUnique({ where: { username }, select: { id: true } });
+    if (byUsername && byUsername.id !== replaced?.id) return fail("CONFLICT", "Username already taken");
     if (await isUsernameRetired(username)) return fail("CONFLICT", "Username already taken");
 
     const byEmail = await prisma.user.findUnique({ where: { email }, select: { id: true, emailVerified: true } });
