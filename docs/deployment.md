@@ -690,6 +690,26 @@ The app's package was `com.aresocial.app` until #616. Android sees
 `org.aresocial.app` as another app: uninstall the old one by hand, or both
 stay on the phone.
 
+### Push notifications (#296)
+
+The server sends pushes to Expo, which passes them to Firebase. Once:
+
+1. Firebase project `aresocial` → Project settings → Your apps: the Android
+   app `org.aresocial.app`. Download `google-services.json` into
+   `apps/mobile/` on the machine that builds the APK. It isn't committed, and
+   the build fails without it.
+2. Firebase → Project settings → Service accounts → **Generate new private
+   key**. In the Expo project, open Credentials → Android →
+   `org.aresocial.app` and upload it as the **FCM V1 service account key**.
+   This file is secret: don't keep it in the repository.
+3. `apps/mobile/.env.staging` has the Expo project id
+   (`EXPO_PUBLIC_EAS_PROJECT_ID`). Build a new APK after changing it.
+4. Server `.env`: `PUSH_NOTIFICATIONS=expo`, then recreate the worker (or
+   deploy).
+
+Test on a real phone with the app closed. If nothing arrives, look for Expo
+errors in the worker's logs.
+
 ### Open links in the app (#272)
 
 Links to the site (shared posts, profiles, emails) open in the app when
