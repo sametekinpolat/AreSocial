@@ -3,6 +3,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import type { AppNotification, StreamEvent } from "@aresocial/shared/api";
 import { ApiRequestError } from "@aresocial/shared/client";
 import NotificationsTab from "@/app/(app)/(tabs)/notifications";
+import { notificationKeys } from "@/hooks/use-notifications";
 import { api } from "@/lib/api";
 import type { StreamFetch } from "@/lib/live-stream";
 import { RealtimeProvider } from "@/providers/realtime";
@@ -234,5 +235,97 @@ describe("the open Alerts list", () => {
     await waitFor(() => expect(list).toHaveBeenCalled());
     await wait(20);
     expect(row("maya")).toBeOnTheScreen();
+  });
+});
+
+describe("Mark all read", () => {
+  const at = (minute: number) => new Date(Date.UTC(2026, 11, 26, 12, minute)).toISOString();
+  const press = () => fireEvent.press(screen.getByRole("button", { name: "Mark all read" }));
+  const badge = () => client.getQueryData(notificationKeys.unread);
+  const isUnread = (actor: string) => !!screen.queryByRole("button", { name: new RegExp(`^Unread\\. u/${actor} `) });
+  const readAll = jest.mocked(api.me.notifications.readAll);
+  /** The server, which answers when told to. */
+  let reachServer: () => void;
+  beforeEach(() => {
+    readAll.mockImplementation(
+      (upTo) =>
+        new Promise((resolve) => {
+          reachServer = () => {
+            for (const n of saved) if (n.createdAt <= upTo!) n.isRead = true;
+            resolve(undefined);
+          };
+        })
+    );
+  });
+
+  it("leaves one that arrived after the list was loaded unread, in the badge at once and then in the list (#380)", async () => {
+    saved = [alert("n1", "maya", { createdAt: at(1) })];
+    await open();
+    saved.unshift(alert("n2", "ayse", { createdAt: at(2) }));
+    // The badge knows before the list does.
+    await unreadEvent(2);
+    await press();
+    expect(readAll).toHaveBeenCalledWith(at(1));
+    expect(isUnread("maya")).toBe(false);
+    expect(badge()).toEqual({ unread: 1 });
+
+    await act(async () => reachServer());
+    await unreadEvent(1);
+    await waitFor(() => expect(isUnread("ayse")).toBe(true));
+    expect(isUnread("maya")).toBe(false);
+    expect(screen.getByText("1 unread")).toBeOnTheScreen();
+    expect(badge()).toEqual({ unread: 1 });
+  });
+
+  it("isn't undone by a load that started before it", async () => {
+    saved = [alert("n1", "maya", { createdAt: at(1) })];
+    await open();
+    const old = answer();
+    let arrive!: () => void;
+    list.mockImplementationOnce(() => new Promise((resolve) => (arrive = () => resolve(old))));
+    await unreadEvent(1);
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(1));
+    await press();
+    await act(async () => arrive());
+    expect(isUnread("maya")).toBe(false);
+    await act(async () => reachServer());
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+    expect(isUnread("maya")).toBe(false);
+  });
+
+  describe("with more unread than the list holds", () => {
+    beforeEach(() => {
+      saved = [alert("n2", "maya", { createdAt: at(2) }), alert("n1", "ayse", { createdAt: at(1) })];
+      const older = () => (saved[0].isRead ? 0 : 80);
+      list.mockImplementation(async () => ({ items: answer().items, unread: answer().unread + older() }));
+      jest.mocked(api.me.unread).mockImplementation(async () => ({ messages: 0, notifications: answer().unread + older() }));
+    });
+
+    it("clears the older ones too, while reading one lowers the total by one", async () => {
+      await open();
+      expect(screen.getByText("82 unread")).toBeOnTheScreen();
+      jest.mocked(api.me.notifications.read).mockResolvedValue(undefined);
+      await fireEvent.press(screen.getByRole("button", { name: /Unread\. u\/ayse/ }));
+      expect(await screen.findByText("81 unread")).toBeOnTheScreen();
+      expect(badge()).toEqual({ unread: 81 });
+
+      await press();
+      expect(await screen.findByText("You're all caught up.")).toBeOnTheScreen();
+      expect(badge()).toEqual({ unread: 0 });
+      await act(async () => reachServer());
+      expect(screen.getByText("You're all caught up.")).toBeOnTheScreen();
+    });
+
+    it("shows them as unread again when it can't be saved, also without a connection", async () => {
+      await open();
+      const offline = new ApiRequestError("NETWORK", "Can't reach AreSocial.", 0);
+      readAll.mockRejectedValue(offline);
+      list.mockRejectedValue(offline);
+      await press();
+      await waitFor(() => expect(list).toHaveBeenCalled());
+      expect(await screen.findByText("82 unread")).toBeOnTheScreen();
+      expect([isUnread("maya"), isUnread("ayse")]).toEqual([true, true]);
+      expect(badge()).toEqual({ unread: 82 });
+    });
   });
 });

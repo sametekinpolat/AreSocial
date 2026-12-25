@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import type { AppNotification, NotificationsResponse } from "@aresocial/shared/api";
+import type { AppNotification, NotificationsResponse, UnreadCountResponse } from "@aresocial/shared/api";
 import { api } from "@/lib/api";
 import { useSession } from "@/providers/session";
 import { directoryKey } from "./use-communities";
@@ -41,15 +41,33 @@ export function useUnreadCount() {
   return status === "signed-in" ? (query.data?.unread ?? 0) : 0;
 }
 
-/** Changes the cached list and count at once, before the server answers. */
-function patchCached(queryClient: QueryClient, patch: (n: AppNotification) => AppNotification) {
-  queryClient.setQueryData<NotificationsResponse>(notificationKeys.list, (data) => {
-    if (!data) return data;
-    const items = data.items.map(patch);
-    return { items, unread: items.filter((n) => !n.isRead).length };
+/**
+ * Changes the cached list and counts at once, before the server answers. The
+ * badge goes down by as much as the list's total: it can already count a newer
+ * one that isn't in the list. `total` counts what's left when the change also
+ * covers notifications the list has no room for. Returns the function that
+ * takes the change back when it can't be saved.
+ */
+function patchCached(
+  queryClient: QueryClient,
+  patch: (n: AppNotification) => AppNotification,
+  total?: (items: AppNotification[]) => number
+) {
+  const before = queryClient.getQueryData<NotificationsResponse>(notificationKeys.list);
+  if (!before) return () => {};
+  const countUnread = (items: AppNotification[]) => items.filter((n) => !n.isRead).length;
+  const items = before.items.map(patch);
+  const unread = total ? total(items) : Math.max(0, before.unread - (countUnread(before.items) - countUnread(items)));
+  const badge = queryClient.getQueryData<UnreadCountResponse>(notificationKeys.unread);
+  const list = queryClient.setQueryData<NotificationsResponse>(notificationKeys.list, { items, unread });
+  const newBadge = queryClient.setQueryData<UnreadCountResponse>(notificationKeys.unread, {
+    unread: badge ? Math.max(0, badge.unread - (before.unread - unread)) : unread,
   });
-  const list = queryClient.getQueryData<NotificationsResponse>(notificationKeys.list);
-  if (list) queryClient.setQueryData(notificationKeys.unread, { unread: list.unread });
+  return () => {
+    // Anything loaded or received since is newer than what was here before.
+    if (queryClient.getQueryData(notificationKeys.list) === list) queryClient.setQueryData(notificationKeys.list, before);
+    if (badge && queryClient.getQueryData(notificationKeys.unread) === newBadge) queryClient.setQueryData(notificationKeys.unread, badge);
+  };
 }
 
 /**
@@ -84,23 +102,33 @@ export function useMarkRead() {
     mutationFn: (id: string) => api.me.notifications.read(id),
     onMutate: async (id) => {
       const context = await stopLoading(queryClient);
-      patchCached(queryClient, (n) => (n.id === id ? { ...n, isRead: true } : n));
-      return context;
+      const undo = patchCached(queryClient, (n) => (n.id === id ? { ...n, isRead: true } : n));
+      return { ...context, undo };
     },
+    onError: (_, __, context) => context?.undo(),
     onSettled: (_, error, __, context) => loadIfDue(queryClient, !!error || context?.reload),
   });
 }
 
+/**
+ * `upTo`: the `createdAt` of the newest notification shown (#380). Newer ones
+ * stay unread; unread ones older than the loaded list are marked too.
+ */
 export function useMarkAllRead() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationKey: notificationKeys.changes,
-    mutationFn: () => api.me.notifications.readAll(),
-    onMutate: async () => {
+    mutationFn: (upTo: string) => api.me.notifications.readAll(upTo),
+    onMutate: async (upTo) => {
       const context = await stopLoading(queryClient);
-      patchCached(queryClient, (n) => ({ ...n, isRead: true }));
-      return context;
+      const undo = patchCached(
+        queryClient,
+        (n) => (n.createdAt <= upTo ? { ...n, isRead: true } : n),
+        (items) => items.filter((n) => !n.isRead).length
+      );
+      return { ...context, undo };
     },
+    onError: (_, __, context) => context?.undo(),
     onSettled: (_, error, __, context) => loadIfDue(queryClient, !!error || context?.reload),
   });
 }
