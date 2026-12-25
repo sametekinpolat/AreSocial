@@ -155,8 +155,8 @@ export function NotificationList() {
     );
   }
 
-  const unread = notifications.data.unread;
-  if (notifications.data.items.length === 0) {
+  const { unread, items: loaded } = notifications.data;
+  if (loaded.length === 0) {
     return <EmptyState icon={Bell} title="Nothing here yet" description="Replies, mentions, invites and events will show up here." />;
   }
 
@@ -170,7 +170,7 @@ export function NotificationList() {
           <Text variant="small">{unread > 0 ? `${unread} unread` : "You're all caught up."}</Text>
         </View>
         {unread > 0 && (
-          <Button size="sm" variant="soft" icon={CheckCheck} onPress={() => markAll.mutate()}>
+          <Button size="sm" variant="soft" icon={CheckCheck} onPress={() => markAll.mutate(loaded[0].createdAt)}>
             Mark all read
           </Button>
         )}
