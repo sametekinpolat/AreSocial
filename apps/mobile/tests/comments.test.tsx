@@ -434,6 +434,17 @@ describe("unsent comments (#428)", () => {
     expect(shown("Reply")).not.toContain("Half");
   });
 
+  it("asks before X discards a reply that was read just before the tap", async () => {
+    await open();
+    await reply();
+    await write("Reply", "Half a reply");
+    // Stop as soon as the counter shows the read text: the effect that keeps it hasn't run yet.
+    while (!screen.queryByText("12/300")) await new Promise<void>((resolve) => setImmediate(() => resolve()));
+    await fireEvent.press(screen.getByRole("button", { name: "Cancel" }));
+    expect(alert).toHaveBeenCalledWith("Discard this reply?", "What you wrote won't be saved.", expect.any(Array));
+    expect(screen.getByText("Replying to u/host")).toBeOnTheScreen();
+  });
+
   it("asks before X discards an edit only when it changed something", async () => {
     await open();
     await editMine();

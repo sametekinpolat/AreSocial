@@ -159,7 +159,8 @@ function CommentField({
     else drafts.save(draftKey, length > 0 ? content : null, me);
   };
   const save = async () => {
-    if (!typing) return;
+    // Already read, but the effect that keeps it may not have run yet.
+    if (!typing) return keep(editor.read);
     let timer: ReturnType<typeof setTimeout> | undefined;
     const waited = new Promise<null>((resolve) => {
       timer = setTimeout(() => resolve(null), SAVE_WAIT_MS);
