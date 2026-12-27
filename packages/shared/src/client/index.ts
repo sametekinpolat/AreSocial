@@ -227,6 +227,10 @@ export type ApiClientOptions = {
    */
   onSignedOut?: (message: string) => void;
   fetch?: FetchLike;
+  /** Sent with every request, such as the app's build (#432). */
+  headers?: Record<string, string>;
+  /** Runs when the server refuses this build as too old (#432). The tokens stay. */
+  onUpdateRequired?: () => void;
   /** Refresh this long before the access token expires. Default 60 s. */
   refreshEarlyMs?: number;
   /** Give up on a request after this long. Default 15 s. */
@@ -287,7 +291,7 @@ export function createApiClient(options: ApiClientOptions) {
       .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
       .join("&");
     const url = `${base}/api/v1${path}${search ? `?${search}` : ""}`;
-    const headers: Record<string, string> = { accept: "application/json", ...extra };
+    const headers: Record<string, string> = { accept: "application/json", ...options.headers, ...extra };
     if (body !== undefined) headers["content-type"] = "application/json";
     if (accessToken) headers.authorization = `Bearer ${accessToken}`;
     const controller = typeof AbortController === "function" ? new AbortController() : null;
@@ -324,6 +328,7 @@ export function createApiClient(options: ApiClientOptions) {
     }
     if (!response.ok) {
       const error = (payload as Partial<ApiError>)?.error;
+      if (error?.code === "UPDATE_REQUIRED") options.onUpdateRequired?.();
       throw new ApiRequestError(error?.code ?? "INTERNAL", error?.message ?? "Something went wrong.", response.status);
     }
     return payload as T;
@@ -946,10 +951,12 @@ export function createApiClient(options: ApiClientOptions) {
      * The live stream (#341) is read with a streaming fetch, outside this
      * client's timeout: this gives its address and a current access token
      * (refreshed first when it's about to expire), or null when signed out.
+     * `headers` go with it, like with every other request (#432).
      */
     stream: {
       url: `${base}/api/v1/stream`,
       accessToken,
+      headers: options.headers ?? {},
     },
     /** Search (#268), the web's search page and quick search. */
     search: {

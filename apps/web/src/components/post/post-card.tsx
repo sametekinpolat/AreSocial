@@ -46,6 +46,7 @@ import { flairProblem } from "@aresocial/shared/validations/flair";
 import { toast } from "@/components/ui/toast";
 
 import type { PostCardData } from "@aresocial/shared/posts";
+import type { Dated } from "@/lib/dated";
 import type { HighlightSegment } from "@/lib/search/query";
 import { HighlightedText } from "@/components/ui/highlighted-text";
 
@@ -102,7 +103,7 @@ export function PostCard({
   onSavedChange,
   highlight,
 }: {
-  post: PostCardData;
+  post: PostCardData & Dated;
   context?: "feed" | "community";
   variant?: "card" | "detail";
   index?: number;
@@ -164,6 +165,8 @@ export function PostCard({
   const { share, copied } = useShare();
 
   const { score, myVote, vote, isPending: isVoting } = useOptimisticVote({
+    id: post.id,
+    asOf: post.asOf,
     upvotes: post.upvotes,
     downvotes: post.downvotes,
     myVote: post.myVote,
@@ -175,6 +178,8 @@ export function PostCard({
     toggle: toggleSave,
     isPending: isSavingPost,
   } = useOptimisticSave({
+    id: post.id,
+    asOf: post.asOf,
     isSaved: post.isSaved,
     send: (next) => savePostAction(post.id, next),
     onChange: onSavedChange,

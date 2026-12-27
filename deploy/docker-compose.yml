@@ -92,6 +92,9 @@ services:
       MEDIA_USER_DAILY_UPLOADS:
       ANDROID_CERT_SHA256:
       ANDROID_APP_PACKAGE:
+      ANDROID_MIN_BUILD:
+      ANDROID_LATEST_BUILD:
+      ANDROID_DOWNLOAD_URL:
       IOS_APP_IDS:
       # Not used any more, but 0.3.1 doesn't start without it. Remove it once
       # no rollback goes back that far.

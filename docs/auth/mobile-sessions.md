@@ -49,6 +49,8 @@ Like other social apps, **a session lasts until it is ended.** There is no idle 
 
 Ended rows are never deleted by these events: they keep the sign-in address (`signInIp`, never overwritten), the last address (`lastIp`) and its city, country and network, for the legal retention period.
 
+`MobileSession.appBuild` is the app build at the last sign-in or refresh (#432), so a query can tell which builds are in use ([deployment](../deployment.md#android-builds)). A build that is too old gets `426 UPDATE_REQUIRED` for its refresh. That ends nothing: the session goes on after the update.
+
 Browsers work the same way since #266: each web sign-in creates a `WebSession` row whose id rides in the JWT as `sid`, and every server `auth()` call looks it up by primary key (`checkWebSession` in `services/sessions.ts`), so ending a browser session works on its next request. Web sessions also end after 30 days unused. Settings → Devices lists both kinds (`listSessions`), and so does `GET /api/v1/me/sessions`.
 
 Ended sessions are kept, not deleted: their sign-in IP, last IP, place and network are part of the activity records kept for legal requests ([docs/legal/records.md](../legal/records.md)). The worker's daily `legal-records-expire` job deletes a session row `LEGAL_RECORD_RETENTION_DAYS` (default 730) after it ended (signed out, or last used), unless the account is on legal hold. Users get their own in "Download your data" (`sessions.json`); global moderators see an account's sign-ins in Evidence → Activity records.

@@ -57,6 +57,7 @@ import { ComposerFlairPicker } from "@/components/flairs/composer-flair-picker";
 import { FlairFilter } from "@/components/flairs/flair-filter";
 import { rsvpEventAction } from "@/actions/events";
 import { callAction } from "@/lib/call-action";
+import type { Dated } from "@/lib/dated";
 import { announceRsvp } from "@/components/post/event-ticket";
 import { cn, slugify } from "@/lib/utils";
 import { formatCount, formatMonthYear } from "@/lib/format";
@@ -75,7 +76,7 @@ type Rule = {
   displayOrder: number;
 };
 
-type CommunityPost = Omit<PostCardData, "communityName">;
+type CommunityPost = Omit<PostCardData, "communityName"> & Dated;
 
 type Moderator = {
   userId: string;

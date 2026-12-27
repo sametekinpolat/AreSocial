@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { auth } from "@/auth";
+import { datedPage } from "@/lib/dated";
 import { loginHref } from "@/lib/auth-redirect";
 import { getSavedCommentsPage, getSavedPostsPage } from "@/lib/services/saved";
 import { SavedPageClient } from "@/components/saved/saved-page-client";
@@ -15,8 +16,8 @@ export default async function SavedPage() {
 
   const empty = { items: [], nextCursor: null };
   const [posts, comments] = await Promise.all([
-    getSavedPostsPage(session.user.id),
-    getSavedCommentsPage(session.user.id),
+    datedPage(() => getSavedPostsPage(session.user.id)),
+    datedPage(() => getSavedCommentsPage(session.user.id)),
   ]);
 
   return (

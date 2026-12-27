@@ -1,3 +1,4 @@
+import { Linking } from "react-native";
 import * as WebBrowser from "expo-web-browser";
 import { RICH_TEXT_LIMITS } from "@aresocial/shared/rich-text/schema";
 import { API_URL } from "@/lib/config";
@@ -25,6 +26,11 @@ export async function openLink(url: string, colors: { canvas: string; tint: stri
     controlsColor: colors.tint,
     presentationStyle: WebBrowser.WebBrowserPresentationStyle.PAGE_SHEET,
   });
+}
+
+/** Opens a web link in the phone's own browser, or the app it belongs to (Drive, a store): the in-app one can't install an APK (#432). */
+export async function openOutside(url: string) {
+  if (isWebLink(url)) await Linking.openURL(url);
 }
 
 /**

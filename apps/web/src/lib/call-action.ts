@@ -1,5 +1,6 @@
-import { unstable_isUnrecognizedActionError, unstable_rethrow } from "next/navigation";
-import { APP_UPDATED_MESSAGE, NETWORK_MESSAGE, UNAVAILABLE_MESSAGE, UNEXPECTED_MESSAGE } from "@aresocial/shared/request-errors";
+import { unstable_rethrow } from "next/navigation";
+import { NETWORK_MESSAGE, UNAVAILABLE_MESSAGE, UNEXPECTED_MESSAGE } from "@aresocial/shared/request-errors";
+import { outdatedTabMessage } from "@/lib/outdated-tab";
 import { hasUnavailableDigest } from "@/lib/unavailable";
 
 /**
@@ -33,7 +34,8 @@ export async function callAction<T>(call: () => Promise<T>): Promise<T | Request
 }
 
 function failureMessage(error: unknown) {
-  if (unstable_isUnrecognizedActionError(error)) return APP_UPDATED_MESSAGE;
+  const outdated = outdatedTabMessage(error);
+  if (outdated) return outdated;
   if (hasUnavailableDigest(error)) return UNAVAILABLE_MESSAGE;
   // `fetch` rejects with a TypeError when there is no connection.
   return error instanceof TypeError ? NETWORK_MESSAGE : UNEXPECTED_MESSAGE;

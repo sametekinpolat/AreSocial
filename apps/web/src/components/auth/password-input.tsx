@@ -44,7 +44,7 @@ const TEXT_TONE = { danger: "text-danger", warning: "text-warning", success: "te
  */
 export function PasswordStrengthMeter({
   password,
-  state: { strength, tooShort },
+  state: { strength, tooShort, unavailable },
   min = AUTH_LIMITS.passwordMin,
   id,
 }: {
@@ -66,7 +66,7 @@ export function PasswordStrengthMeter({
             className={cn(
               "h-1.5 flex-1 rounded-full transition-colors duration-300",
               level && step <= filled ? solidTone[level.tone] : "bg-surface-3",
-              !strength && "animate-pulse"
+              !strength && !unavailable && "animate-pulse"
             )}
           />
         ))}
@@ -80,7 +80,7 @@ export function PasswordStrengthMeter({
               {level.label}
             </span>
           ) : (
-            <span className="text-fg-subtle">Checking strength…</span>
+            <span className="text-fg-subtle">{unavailable ? "The strength is checked when you continue." : "Checking strength…"}</span>
           )}
           {strength && <span className="text-fg-subtle">Time to crack: {strength.crackTime}</span>}
         </p>

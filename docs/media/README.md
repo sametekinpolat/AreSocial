@@ -2,7 +2,9 @@
 
 How user files get from a browser into a post, an avatar or a banner, and why
 each step exists. Images are live. Video uses the same pipeline once its
-processor lands (a follow-up sub-issue).
+processor lands (#101). Until then moderators can't turn video on, and a
+stored On counts as Off: see `NOT_BUILT` in
+`apps/web/src/lib/services/upload-switches.ts` (#445).
 
 ## Flow
 

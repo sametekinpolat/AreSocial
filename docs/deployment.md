@@ -263,9 +263,11 @@ SQL
 | `/opt/aresocial/.env` on the server (`chmod 600`) | Every app secret: database password, `AUTH_SECRET`, SMTP, S3 keys, tunnel token… Template: `deploy/.env.staging.example` |
 | GitHub → Settings → Environments → `deploy` → secrets | `STAGING_SSH_HOST`, `STAGING_SSH_PORT` (optional), `STAGING_SSH_USER`, `STAGING_SSH_KEY`, `STAGING_SSH_KNOWN_HOSTS` |
 | GitHub → Settings → Secrets and variables → Actions → **Variables** | `STAGING_APP_URL`, `STAGING_MEDIA_BASE_URL`, `STAGING_S3_PUBLIC_ENDPOINT` (public; built into the web image) |
+| The same page → **Secrets** → repository secrets | `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` (see below) |
 
 The repository is public, and so are its Actions logs: hosts, users and keys
-are secrets so they are masked, and nothing secret goes into an image.
+are secrets so they are masked, and nothing secret goes into an image. The one
+exception is `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`, described below.
 
 The web server and worker run with `DEPLOY_ENV=staging` and **refuse to
 start when a required setting is missing**; the error names the process and
@@ -302,6 +304,30 @@ secret. Set it once (32 random bytes, base64url; the command is in the
 template) and never change it: with another key every user's authenticator
 app stops working and they need a 2FA reset. Keep a copy with the database
 backups' key material.
+
+**`NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`** (#460) keeps tabs that were open during a
+deploy working. On the web, posting, commenting, voting and so on call server
+actions by an id that depends on this key. With the same key in every build, an
+action that didn't change keeps its id. If it did change, the tab says that
+AreSocial was updated and offers a Reload button.
+
+- **Where:** a GitHub Actions **repository** secret. The build job doesn't run in
+  the `deploy` environment, so it can't read a secret from there. A build for `main`
+  fails when it is missing or malformed. Pull requests and local builds use a
+  random key.
+- **Create it:** standard base64 of 32 bytes, not the base64url of the other keys:
+  `node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"`
+- **Replace it:** change the secret, then deploy a **new commit**. Running the same
+  commit again can reuse the cached build with the old key. Tabs that are open
+  then need one reload.
+- **Each environment** with its own images needs its own key.
+- **It ends up inside the web image,** so treat it as readable by anyone who can
+  download the image. Next.js uses it to encrypt values that an action defined
+  inside a component captures from around it. We have no such actions. Don't add
+  one that captures something private.
+- **Old tabs call newer code.** An action must keep checking its input. When its
+  meaning changes but its arguments don't, give it a new name, so that old tabs
+  ask for a reload instead of doing something else.
 
 **`SUPPORT_EMAIL`** (#349, optional): an address people who can't get in
 can write to. The two-factor step of sign-in, on the web and in the app (through
@@ -646,6 +672,102 @@ older apps can't handle (see
 The first release with `COMMUNITY_DELETED` notifications (#399) needs this:
 apps from before #444 can't open their Alerts tab once they get one.
 
+### Update or block old builds
+
+An APK stays on a phone until its owner installs a new one. The app sends its
+build with every request (#432), and three settings in the server's `.env`
+say what happens:
+
+| Setting | What it does |
+|---|---|
+| `ANDROID_LATEST_BUILD` | The newest build people can download. Older apps show a notice and a download button, and keep working |
+| `ANDROID_DOWNLOAD_URL` | Where the button leads: an `https` address |
+| `ANDROID_MIN_BUILD` | The oldest build that still works. Older apps show only "Update AreSocial". Empty: every build works |
+
+After a change, restart the web container:
+
+```sh
+cd /opt/aresocial && export IMAGE_TAG=$(cat .deployed-tag)
+docker compose up -d --force-recreate web
+```
+
+Then check `builds` in `https://aresocial.org/api/v1/config`. When it is empty
+although the settings are filled in, one of them is wrong: `docker compose
+logs web` says which (`[app-builds]`), and until it is fixed no build is
+checked.
+
+**The download address** is public in `/api/v1/config`, so a shared folder
+must open only for the testers' accounts. Don't use a page the app opens
+itself (such as `/settings` or `/communities`, `LINK_PREFIXES` in
+`apps/mobile/app.config.js`): the button would lead back into the app.
+
+**After every new APK:**
+
+1. Merge to `main`. The server is updated at once and must still work with the
+   apps people have.
+2. Build the APK from that `main` and upload it. The script prints its build
+   number.
+3. Set `ANDROID_LATEST_BUILD` to it. Never use the server's own build number:
+   it also goes up for changes without a new APK.
+
+**Raise the minimum** only when an older app can't go on:
+
+- **The server changed** in a way older apps don't understand. First release a
+  server that works with both, then the APK, then raise the minimum, and only
+  then remove the old behaviour.
+- **A build is broken**, such as 0.4.0, which sent about 23 requests a second
+  while it was open (#629). Set the minimum to the first build with the fix.
+
+Do it after the APK can be downloaded, never in the same step as the release:
+everyone would be blocked with nothing to install. Someone on mobile data may
+not be able to update right away. Builds from before #432 (0.4.1 and older)
+count as the oldest and can't show the update screen, so ask those people
+directly first.
+
+**Undo it:** lower `ANDROID_MIN_BUILD` or empty it, and restart the web
+container. Blocked apps work again when their owner returns to them or taps
+"Check again". Nobody is signed out.
+
+**It is not a security measure.** Anyone can send any build number, so a hole
+in the server is always fixed on the server. The minimum protects the people
+who use a broken app.
+
+**Which builds are in use:** app sessions used in the last 14 days, per
+build. An empty build is an app from before #432. A blocked app doesn't
+refresh its session, so it leaves this list after 14 days.
+
+```sh
+cd /opt/aresocial && export IMAGE_TAG=$(cat .deployed-tag)
+docker compose exec -T -e PGOPTIONS='-c default_transaction_read_only=on' postgres psql -U aresocial -d <database> <<'SQL'
+SELECT platform, "appBuild", count(*) AS sessions, count(DISTINCT "userId") AS people, max("lastUsedAt") AS last_used
+FROM "MobileSession"
+WHERE "revokedAt" IS NULL AND "lastUsedAt" > now() - interval '14 days'
+GROUP BY platform, "appBuild"
+ORDER BY platform, "appBuild" NULLS FIRST;
+SQL
+```
+
+### Build numbers
+
+The build number counts commits, and `main` has merge commits that
+`development` doesn't. So an APK built from `development` (see "App before
+server") can have a **lower** number than the last one from `main`, although
+its code is newer. Phones then can't install it over the older app, and a
+minimum could refuse it. Merge `main` into `development` first. The build
+script warns when the number is too low.
+
+### Moving to a store
+
+- Set `ANDROID_DOWNLOAD_URL` to the Google Play page. Every installed app with
+  this check then leads there, without a new APK.
+- Set `ANDROID_LATEST_BUILD` only once the store offers that build: a review
+  can take days.
+- Give Google Play the upload key we already sign with as the app signing key.
+  With another key, testers have to uninstall the app before they can install
+  the Play version. Check Google's current steps when you do it.
+- An iPhone app needs its own settings, added in `apps/web/src/lib/app-builds.ts`.
+  The app and `/config` already keep the platforms apart.
+
 ### Dev app
 
 For testing a branch with Expo's dev server (scan its QR code), build the
@@ -736,6 +858,7 @@ work for testing. iOS: set `IOS_APP_IDS` once there is an iOS build.
 
 Put the APK in a private Drive/OneDrive folder shared only with the testers'
 email addresses. They need to allow installing from that source once. A new
-APK installs over the old one (the build number always rises). Later, Google
+APK installs over the old one, as long as its [build number](#build-numbers)
+is higher. Then [tell the server](#update-or-block-old-builds) about it. Later, Google
 Play's internal testing track (invited testers, automatic updates) can
 replace this.

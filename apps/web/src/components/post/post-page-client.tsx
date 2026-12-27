@@ -19,8 +19,9 @@ import { PostCard, type PostCardData } from "@/components/post/post-card";
 import { CommentComposer } from "@/components/comments/comment-composer";
 import { CommentThread } from "@/components/comments/comment-thread";
 import { useMembership } from "@/hooks/use-membership";
-import { buildCommentTree, type CommentSort, type CommentsPage } from "@/lib/comments";
+import { buildCommentTree, type CommentSort, type DatedCommentsPage } from "@/lib/comments";
 import { useCommentList } from "@/hooks/use-comment-list";
+import type { Dated } from "@/lib/dated";
 import { formatCount, formatMonthYear } from "@/lib/format";
 import { slugify } from "@/lib/utils";
 
@@ -53,9 +54,9 @@ export function PostPageClient({
   currentUserId,
   viewerHandle,
 }: {
-  post: PostCardData;
+  post: PostCardData & Dated;
   /** The first page of comments (#205). */
-  comments: CommentsPage;
+  comments: DatedCommentsPage;
   community: PostPageCommunity;
   isMember: boolean;
   isBanned: boolean;

@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { AuthPrompt } from "@/components/auth/auth-prompt";
 import { CommunityCard } from "@/components/community/community-card";
+import { useCommentScore } from "@/components/comments/comment-score";
 import { PostCard } from "@/components/post/post-card";
 import { Avatar } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -40,6 +41,7 @@ import { Item, ItemList, ItemMeta, MetaDot } from "@/components/ui/item-list";
 import { PageHeader } from "@/components/ui/page-header";
 import { RelativeTime } from "@/components/ui/relative-time";
 import { SegmentedControl, type SegmentedOption } from "@/components/ui/segmented-control";
+import type { Dated } from "@/lib/dated";
 import { formatCount, formatTotal } from "@/lib/format";
 import { searchHref } from "@/lib/search/url";
 import { UserBadge } from "@/components/ui/user-badge";
@@ -73,10 +75,13 @@ const SORT_ICONS = { relevance: Sparkles, new: Clock, top: Flame } as const;
 export function SearchPageClient({
   params,
   results,
+  asOf,
   error,
 }: {
   params: SearchParams;
   results: SearchResults | null;
+  /** When the server read the results (#379). */
+  asOf: number;
   error: string | null;
 }) {
   const router = useRouter();
@@ -262,7 +267,7 @@ export function SearchPageClient({
           <NoResults query={params.q} scope={scope} onEverywhere={() => go({ community: undefined, q: withoutScope(params.q, operators) })} />
         ) : (
           <>
-            <ResultList results={results} isLoggedIn={isLoggedIn} onGuestAction={() => setShowAuthPrompt(true)} />
+            <ResultList results={results} asOf={asOf} isLoggedIn={isLoggedIn} onGuestAction={() => setShowAuthPrompt(true)} />
             <Pagination params={params} page={params.page} pageCount={results.pageCount} />
           </>
         )}
@@ -273,10 +278,12 @@ export function SearchPageClient({
 
 function ResultList({
   results,
+  asOf,
   isLoggedIn,
   onGuestAction,
 }: {
   results: SearchResults;
+  asOf: number;
   isLoggedIn: boolean;
   onGuestAction: () => void;
 }) {
@@ -285,7 +292,7 @@ function ResultList({
       return (
         <div className="space-y-3 sm:space-y-4">
           {results.items.map((post, i) => (
-            <PostCard key={post.id} post={post} index={i} highlight={post.highlight} onGuestAction={onGuestAction} />
+            <PostCard key={post.id} post={{ ...post, asOf }} index={i} highlight={post.highlight} onGuestAction={onGuestAction} />
           ))}
         </div>
       );
@@ -293,7 +300,7 @@ function ResultList({
       return (
         <ItemList>
           {results.items.map((comment) => (
-            <CommentRow key={comment.id} comment={comment} />
+            <CommentRow key={comment.id} comment={{ ...comment, asOf }} />
           ))}
         </ItemList>
       );
@@ -324,7 +331,8 @@ function ResultList({
 }
 
 /** A matching comment: its snippet links into the thread, with the post it's on. */
-function CommentRow({ comment }: { comment: CommentSearchHit }) {
+function CommentRow({ comment }: { comment: CommentSearchHit & Dated }) {
+  const score = useCommentScore(comment);
   const author = comment.author.username;
   return (
     <Item leading={<Avatar name={author ?? "deleted"} src={comment.author.image} size="sm" />}>
@@ -356,7 +364,7 @@ function CommentRow({ comment }: { comment: CommentSearchHit }) {
           </Link>
         </span>
         <MetaDot />
-        <span>{formatCount(comment.score)} points</span>
+        <span>{formatCount(score)} points</span>
         <MetaDot />
         <RelativeTime date={comment.createdAt} suffix />
       </ItemMeta>

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import { outdatedTabPage, reloadPage } from "@/lib/outdated-tab";
 import "./globals.css";
 
 /**
@@ -8,6 +9,8 @@ import "./globals.css";
  * whole document, so it keeps to plain markup: no providers, no app shell.
  */
 export default function GlobalError({ error, retry }: { error: Error & { digest?: string }; retry: () => void }) {
+  const outdated = outdatedTabPage(error);
+  const title = outdated?.title ?? "Something went wrong";
   useEffect(() => {
     console.error(error);
   }, [error]);
@@ -16,16 +19,16 @@ export default function GlobalError({ error, retry }: { error: Error & { digest?
     <html lang="en">
       <body className="flex min-h-dvh items-center justify-center p-6">
         <main className="max-w-sm space-y-3 text-center">
-          <title>Something went wrong · AreSocial</title>
-          <h1 className="font-display text-2xl font-semibold tracking-tight">Something went wrong</h1>
-          <p className="text-fg-muted">AreSocial couldn&apos;t load. Try again in a moment.</p>
+          <title>{`${title} · AreSocial`}</title>
+          <h1 className="font-display text-2xl font-semibold tracking-tight">{title}</h1>
+          <p className="text-fg-muted">{outdated?.description ?? "AreSocial couldn't load. Try again in a moment."}</p>
           <div className="flex justify-center gap-2">
             <button
               type="button"
-              onClick={retry}
+              onClick={outdated ? reloadPage : retry}
               className="rounded-full bg-tint px-5 py-2.5 font-semibold text-tint-fg"
             >
-              Try again
+              {outdated ? "Reload" : "Try again"}
             </button>
             {/* A full page load, since the app around this page is broken. */}
             {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}

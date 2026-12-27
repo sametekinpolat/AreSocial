@@ -1,4 +1,4 @@
-import { expect, test } from "./fixtures";
+import { expect, test, visible } from "./fixtures";
 import { storageStatePath, USERS } from "./data";
 import { idOf, query } from "./db";
 import { devices, type Browser, type BrowserContext, type BrowserContextOptions, type Locator, type Page } from "@playwright/test";
@@ -13,19 +13,20 @@ const thread = (page: Page) => page.getByRole("list", { name: "Messages" });
  * without a reload, and after a block neither can send.
  */
 /**
- * No conversation or block between the member and the outsider. Run before
- * and after: later specs (search, feed) read the member's content as the
+ * No conversation or block between the member and the outsider, nor a
+ * conversation between the member and the owner. Run before and after: later specs (search, feed) read the member's content as the
  * outsider, and a block left behind would hide it.
  */
 async function clean() {
-  const [memberId, outsiderId] = await Promise.all([
+  const [memberId, outsiderId, ownerId] = await Promise.all([
     idOf("User", "username", USERS.member.username),
     idOf("User", "username", USERS.outsider.username),
+    idOf("User", "username", USERS.owner.username),
   ]);
   await query(
     `DELETE FROM "Conversation" c WHERE EXISTS (SELECT 1 FROM "ConversationParticipant" p WHERE p."conversationId" = c.id AND p."userId" = $1)
-       AND EXISTS (SELECT 1 FROM "ConversationParticipant" p WHERE p."conversationId" = c.id AND p."userId" = $2)`,
-    [memberId, outsiderId]
+       AND EXISTS (SELECT 1 FROM "ConversationParticipant" p WHERE p."conversationId" = c.id AND p."userId" = ANY($2::uuid[]))`,
+    [memberId, [outsiderId, ownerId]]
   );
   await query(`DELETE FROM "UserBlock" WHERE "blockerId" IN ($1, $2) AND "blockedId" IN ($1, $2)`, [memberId, outsiderId]);
   await query(`UPDATE "UserPreference" SET "whoCanMessage" = 'EVERYONE' WHERE "userId" = $1`, [outsiderId]);
@@ -89,7 +90,8 @@ test.describe("direct messages", () => {
 
     // The member can't send either, and isn't told who blocked whom.
     await member.reload();
-    await expect(member.getByText("You can't message this person.")).toBeVisible();
+    // Right after a load, React can still hold a hidden copy of the streamed page.
+    await expect(visible(member.getByText("You can't message this person."))).toBeVisible();
     await expect(member.getByRole("button", { name: "Send" })).toHaveCount(0);
   });
 
@@ -343,5 +345,152 @@ test.describe("direct messages", () => {
     await expect(inbox.getByText("The exam moved to B204")).toBeVisible();
     await expect.poll(unread).toBe(0);
     await expect(outsider.locator('header a[aria-label="Messages"]')).toBeVisible();
+  });
+
+  /** The member's conversation with someone, and messages written straight to the database: the stream never announces them. */
+  async function chatWith(other: "outsider" | "owner") {
+    const memberId = await idOf("User", "username", USERS.member.username);
+    const otherId = await idOf("User", "username", USERS[other].username);
+    const [conversation] = await query<{ id: string }>(
+      `INSERT INTO "Conversation" (id, "pairKey", "startedById", "lastMessageAt") VALUES (gen_random_uuid(), $1, $2, now()) RETURNING id`,
+      [[memberId, otherId].sort().join(":"), memberId]
+    );
+    const id = conversation!.id;
+    await query(`INSERT INTO "ConversationParticipant" ("conversationId", "userId") VALUES ($1, $2), ($1, $3)`, [id, memberId, otherId]);
+    const write = async (from: "them" | "me", body: string, secondsAgo = 0) => {
+      const [row] = await query<{ id: string }>(
+        `INSERT INTO "Message" (id, "conversationId", "senderId", body, "createdAt")
+         VALUES (gen_random_uuid(), $1, $2, $3, (now() AT TIME ZONE 'UTC') - make_interval(secs => $4)) RETURNING id`,
+        [id, from === "me" ? memberId : otherId, body, secondsAgo]
+      );
+      await query(`UPDATE "Conversation" SET "lastMessageAt" = (now() AT TIME ZONE 'UTC') - make_interval(secs => $2) WHERE id = $1`, [id, secondsAgo]);
+      return row!.id;
+    };
+    /** Messages the member hasn't read. */
+    const unread = async () => {
+      const [row] = await query<{ n: number }>(
+        `SELECT COUNT(*)::int AS n FROM "Message" m JOIN "ConversationParticipant" p ON p."conversationId" = m."conversationId" AND p."userId" = $2
+         WHERE m."conversationId" = $1 AND m."senderId" <> $2 AND m."createdAt" > COALESCE(p."lastReadAt", '-infinity'::timestamp)`,
+        [id, memberId]
+      );
+      return row!.n;
+    };
+    return { id, write, unread };
+  }
+  const inboxRow = (page: Page, user: "outsider" | "owner") =>
+    page.getByRole("region", { name: "Conversations" }).getByRole("listitem").filter({ hasText: `u/${USERS[user].username}` });
+  const openRow = async (page: Page, user: "outsider" | "owner", id: string) => {
+    await inboxRow(page, user).getByRole("link", { name: new RegExp(`u/${USERS[user].username}`) }).first().click();
+    await expect(page).toHaveURL(new RegExp(`/messages/${id}$`));
+  };
+
+  for (const live of [true, false]) {
+    const when = live ? "with the live connection" : "without a live connection";
+
+    test(`Back to a chat shows what was sent, received and deleted, ${when} (#379)`, async ({ browser }) => {
+      const [a, b] = [await chatWith("outsider"), await chatWith("owner")];
+      await a.write("them", "Shall we meet tomorrow?", 60);
+      await a.write("me", "Wrong chat, sorry", 50);
+      await b.write("them", "Hello from the owner", 40);
+      const member = await open(browser, "member");
+      if (!live) await member.context().route("**/api/stream", (route) => route.abort());
+      await member.goto(`/messages/${a.id}`);
+
+      await member.getByLabel("Message", { exact: true }).fill("I'll bring the report");
+      await member.getByRole("button", { name: "Send" }).click();
+      await expect(thread(member).getByText("Sending…")).toHaveCount(0);
+      const wrong = thread(member).getByRole("listitem").filter({ hasText: "Wrong chat, sorry" });
+      await wrong.hover();
+      await wrong.getByRole("button", { name: "Message options" }).click();
+      await member.getByRole("menuitem", { name: "Delete" }).click();
+      await member.getByRole("button", { name: "Delete", exact: true }).click();
+      await expect(member.getByRole("dialog")).toHaveCount(0);
+
+      await openRow(member, "owner", b.id);
+      await expect(thread(member).getByText("Hello from the owner", { exact: true })).toBeVisible();
+      await a.write("them", "The meeting moved to 15:00");
+      await member.goBack();
+      await expect(member).toHaveURL(new RegExp(`/messages/${a.id}$`));
+
+      await expect(thread(member).getByText("The meeting moved to 15:00", { exact: true })).toBeVisible();
+      await expect(thread(member).getByText("I'll bring the report", { exact: true })).toHaveCount(1);
+      await expect(thread(member).getByText("Wrong chat, sorry")).toHaveCount(0);
+      await expect(thread(member).getByText("Message deleted")).toBeVisible();
+      await expect.poll(a.unread).toBe(0);
+    });
+
+    test(`Back to the inbox shows new messages and unread dots, ${when} (#379)`, async ({ browser }) => {
+      const a = await chatWith("outsider");
+      await a.write("them", "An old message", 60);
+      const member = await open(browser, "member");
+      if (!live) await member.context().route("**/api/stream", (route) => route.abort());
+      await member.goto(`/messages/${a.id}`);
+      await expect.poll(a.unread).toBe(0);
+      await member.getByRole("link", { name: /^Messages/ }).first().click();
+      await expect(member).toHaveURL(/\/messages$/);
+      await expect(inboxRow(member, "outsider")).toContainText("An old message");
+
+      await member.getByRole("link", { name: /Home|AreSocial/ }).first().click();
+      await expect(member.getByRole("heading", { name: "Your feed" })).toBeVisible();
+      await a.write("them", "A new message");
+      await member.goBack();
+      await expect(inboxRow(member, "outsider")).toContainText("A new message");
+      await expect(inboxRow(member, "outsider").getByRole("link", { name: /1 unread/ })).toBeVisible();
+      expect(await a.unread()).toBe(1);
+    });
+  }
+
+  test("Back to a chat that can't load marks only what it shows as read (#379)", async ({ browser }) => {
+    const [a, b] = [await chatWith("outsider"), await chatWith("owner")];
+    await a.write("them", "Shall we meet tomorrow?", 60);
+    await b.write("them", "Hello from the owner", 40);
+    const member = await open(browser, "member");
+    await member.goto(`/messages/${a.id}`);
+    await expect.poll(a.unread).toBe(0);
+    await openRow(member, "owner", b.id);
+    await expect.poll(b.unread).toBe(0);
+    await a.write("them", "The meeting moved to 15:00");
+
+    // Loading a chat sends its id; marking it read sends the message's id too.
+    let marked = 0;
+    await member.route("**/messages/**", (route) => {
+      const sent = route.request().method() === "POST" ? (route.request().postData() ?? "") : "";
+      if (!sent.includes(a.id)) return route.fallback();
+      if ((sent.match(/[0-9a-f]{8}-[0-9a-f-]{27}/g) ?? []).length < 2) return route.abort();
+      marked++;
+      return route.fallback();
+    });
+    await member.goBack();
+    await expect(thread(member).getByText("Shall we meet tomorrow?", { exact: true })).toBeVisible();
+    await expect.poll(() => marked).toBeGreaterThan(0);
+    await member.waitForTimeout(1_000);
+    expect(await a.unread()).toBe(1);
+  });
+
+  test("Back hides a message deleted since, also when newer ones pushed it off the newest page (#379)", async ({ browser }) => {
+    const [a, b] = [await chatWith("outsider"), await chatWith("owner")];
+    const ids: string[] = [];
+    for (let i = 0; i < 55; i++) ids.push(await a.write("them", `Line ${i}.`, 600 - i));
+    await b.write("them", "Hello from the owner", 700);
+    const member = await open(browser, "member");
+    await member.goto(`/messages/${a.id}`);
+    // The first page holds lines 5 to 54.
+    await expect(thread(member).getByText("Line 54.", { exact: true })).toBeVisible();
+    await openRow(member, "owner", b.id);
+
+    await query(`UPDATE "Message" SET "deletedAt" = (now() AT TIME ZONE 'UTC') WHERE id = $1`, [ids[6]]);
+    for (const n of [1, 2, 3]) await a.write("them", `New ${n}.`, 10 - n);
+    await member.goBack();
+    await expect(thread(member).getByText("New 3.", { exact: true })).toBeVisible();
+    await expect(thread(member).getByText("Line 6.", { exact: true })).toHaveCount(0);
+
+    // Scrolling up loads the rest, without a hole.
+    await expect(async () => {
+      await thread(member).getByRole("listitem").first().scrollIntoViewIfNeeded();
+      await expect(thread(member).getByText("Line 0.", { exact: true })).toBeVisible({ timeout: 1_000 });
+    }).toPass();
+    await expect(thread(member).getByText("Message deleted")).toHaveCount(1);
+    await expect(thread(member).getByText(/^Line \d+\.$/)).toHaveCount(54);
+    await expect(thread(member).getByText("Line 6.", { exact: true })).toHaveCount(0);
   });
 });

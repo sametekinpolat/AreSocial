@@ -7,6 +7,7 @@ import { NOTHING_HIDDEN } from "@aresocial/shared/validations/profile-privacy";
 import { UserProfileClient } from "@/components/user-profile-client";
 import { CreateCommunityForm } from "@/components/communities/create-community-form";
 import type { PostCardData } from "@/components/post/post-card";
+import type { Dated } from "@/lib/dated";
 import { PostPageClient } from "@/components/post/post-page-client";
 import { MOCK_PHOTOS, SAMPLE_DOC, rich } from "./sample-content";
 import type { CommentData } from "@/lib/comments";
@@ -69,7 +70,7 @@ export function CommunitiesPreview() {
 }
 
 /** Mock profile (dev styleguide only). */
-export function ProfilePreview({ posts }: { posts: PostCardData[] }) {
+export function ProfilePreview({ posts }: { posts: (PostCardData & Dated)[] }) {
   const [base] = useState(() => Date.now());
   return (
     <UserProfileClient
@@ -91,8 +92,8 @@ export function ProfilePreview({ posts }: { posts: PostCardData[] }) {
       stats={{ posts: posts.length, comments: 2, communities: 2 }}
       posts={posts}
       comments={[
-        { id: "m1", body: "Count me in! I'll bring the coffee ☕ and a spare headlamp for anyone who needs one.", score: 24, createdAt: new Date(base - 2 * 3_600_000).toISOString(), postId: "p1", postTitle: "Sunday long run — who's in?", communityName: "runners", authorImage: null },
-        { id: "m2", body: "Honestly the 50mm f/1.8 is still the best money you can spend.", score: -3, createdAt: new Date(base - 30 * 3_600_000).toISOString(), postId: "p2", postTitle: "First prime lens?", communityName: "photography", authorImage: null },
+        { asOf: base, id: "m1", body: "Count me in! I'll bring the coffee ☕ and a spare headlamp for anyone who needs one.", score: 24, createdAt: new Date(base - 2 * 3_600_000).toISOString(), postId: "p1", postTitle: "Sunday long run — who's in?", communityName: "runners", authorImage: null },
+        { asOf: base, id: "m2", body: "Honestly the 50mm f/1.8 is still the best money you can spend.", score: -3, createdAt: new Date(base - 30 * 3_600_000).toISOString(), postId: "p2", postTitle: "First prime lens?", communityName: "photography", authorImage: null },
       ]}
       communities={[
         { id: "c0", name: "runners", description: COMMUNITIES[0].description, memberCount: 1240 },
@@ -111,7 +112,7 @@ export function ProfilePreview({ posts }: { posts: PostCardData[] }) {
 }
 
 /** Mock post page with a deep comment thread (dev styleguide only). */
-export function PostPreview({ post }: { post: PostCardData }) {
+export function PostPreview({ post }: { post: PostCardData & Dated }) {
   const [base] = useState(() => Date.now());
   const ago = (h: number) => new Date(base - h * 3_600_000).toISOString();
   const c = (
@@ -122,7 +123,8 @@ export function PostPreview({ post }: { post: PostCardData }) {
     up: number,
     hours: number,
     extra: Partial<CommentData> = {}
-  ): CommentData => ({
+  ): CommentData & Dated => ({
+    asOf: base,
     id,
     body,
     content: null,

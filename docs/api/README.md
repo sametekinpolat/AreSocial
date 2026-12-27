@@ -37,6 +37,22 @@ Installed apps update only when their owner installs a new APK, so an older app 
 
 A value that older apps can't handle safely needs an app release first: share the APK, wait until people have installed it, then deploy the server ([how](../deployment.md#app-before-server)).
 
+### App versions
+
+The app says which build it is with every request, the live stream included (#432):
+
+| Header | Value |
+|---|---|
+| `X-App-Build` | The build number, such as `964` |
+| `X-App-Platform` | `android` or `ios` |
+
+`GET /config` has the newest and the oldest working build per platform in `builds`; `buildStatus()` (`@aresocial/shared/app-builds`) compares them. A build below the minimum gets `426 UPDATE_REQUIRED` from every route except the ones marked "any build" below. A missing or invalid build number counts as the oldest build, and a missing platform as Android. Without a minimum, nothing is refused.
+
+- After `UPDATE_REQUIRED`, stop: keep the tokens, show the update screen, close the live stream, and send nothing except `/config` and sign-outs until `/config` says the build works.
+- No `builds`, or limits that make no sense, means no check.
+- `/config` must stay readable by every build ever shared: only add optional fields to it.
+- This is **not a security measure**: anyone can send any number. A hole in the server is always fixed on the server. The minimum protects the people who use a broken app.
+
 ### Authentication
 
 Sign in through `/api/v1/auth/login` and send the access token as `Authorization: Bearer <accessToken>`. How tokens work, how long they last and how to refresh them: [docs/auth/mobile-sessions.md](../auth/mobile-sessions.md). The API reads only this header, never cookies.
@@ -82,6 +98,7 @@ Every error looks like this:
 | `EMAIL_NOT_VERIFIED` | 403 | Login: verify the email address first |
 | `ONBOARDING_REQUIRED` | 403 | Finish onboarding first |
 | `ACCOUNT_DELETION_PENDING` | 403 | The account is waiting for deletion (#144). Only `GET /me`, `DELETE /me/deletion` and signing out work; show the cancel screen |
+| `UPDATE_REQUIRED` | 426 | This app build is too old ([app versions](#app-versions)). Never a 401, so nobody is signed out |
 | `NOT_FOUND` | 404 | It doesn't exist, or you can't see it. A path that can't be valid (for example a post id that isn't a UUID) is also a 404 |
 | `CONFLICT` | 409 | It clashes with the current state |
 | `RATE_LIMITED` | 429 | Too many requests; wait and retry |
@@ -131,10 +148,10 @@ Paths are relative to `/api/v1`. Types are in `@aresocial/shared/api` unless not
 | `POST` | `/api/v1/auth/login/two-factor` | none | body `challenge`, `code` (6 digits or a recovery code), `rememberDevice` (`TwoFactorLoginSchema`) | `MobileSignedIn` | The code step (#348). Opens the session the password step described. With `rememberDevice`, the answer has `trustedDeviceToken`: keep it in secure storage and send it with the next login. `INVALID` for a wrong code; `UNAUTHORIZED` when the challenge is over (expired, used, 5 wrong codes, or the password changed): go back to the password; `RATE_LIMITED` while locked after 10 wrong codes in an hour |
 | `POST` | `/api/v1/auth/login/two-factor/email` | none | body `challenge` | `{ message }` | "Email me a code" (#348). Only the newest code works. `FORBIDDEN` when the account has no email codes, `RATE_LIMITED` after 3 in 10 minutes |
 | `POST` | `/api/v1/auth/refresh` | none | body `refreshToken` | `MobileRefreshResponse` | Store the new refresh token every time |
-| `POST` | `/api/v1/auth/logout` | none | body `refreshToken` | 204 | Ends this device's session |
+| `POST` | `/api/v1/auth/logout` | none | body `refreshToken` | 204 | Ends this device's session. Any build |
 | `POST` | `/api/v1/auth/logout-all` | required, before onboarding | — | 204 | Ends every session of the account, web included |
 | `POST` | `/api/v1/auth/register` | none | body `email`, `username`, `password`, `confirmPassword` (`RegisterSchema`) | 201 `VerificationSentResponse` | No tokens: verify the email, then log in. `signupProof` is this device's proof of the sign-up (#306), given on every 201 so it reveals nothing; keep it in secure storage. `emailSent: false` means offer a resend. Limits: see [Rate limits](#rate-limits). `CONFLICT` if the username is taken. **University addresses only** (#274, domains from `GET /config`); any other address gets `FORBIDDEN` with a message naming the domains unless it was invited. An email that already has an account, or a university address another account (or a deleted one) holds, gets the same 201 (its owner is emailed instead), so the answer never reveals accounts (#213) |
-| `GET` | `/api/v1/config` | none | — | `AppConfig` (`@aresocial/shared/university`) | `universityEmailDomains` and `staffEmailDomains` for the live sign-up check (#274): run `checkUniversityEmail()` on the device while typing. `uploads`: the photo and video upload switches (#331); show `uploadNotice()` and `uploadBadge()` from `@aresocial/shared/upload-switches`, and ask again when a screen that uploads opens. `supportEmail`: where people who can't get in can write to, or `null` (#350). Advice only; the server decides on submit |
+| `GET` | `/api/v1/config` | none | — | `AppConfig` (`@aresocial/shared/university`) | `universityEmailDomains` and `staffEmailDomains` for the live sign-up check (#274): run `checkUniversityEmail()` on the device while typing. `uploads`: the photo and video upload switches (#331); show `uploadNotice()` and `uploadBadge()` from `@aresocial/shared/upload-switches`, and ask again when a screen that uploads opens. `supportEmail`: where people who can't get in can write to, or `null` (#350). `builds`: which app builds work and where to get the newest ([app versions](#app-versions)). Any build. Advice only; the server decides on submit |
 | `POST` | `/api/v1/auth/resend-verification` | none | body `email` | `MessageResponse` | Same answer whether or not the account exists or is verified. One a minute per address (`AUTH_LIMITS.resendWaitSeconds`), and at most 5 sign-up emails an hour |
 | `POST` | `/api/v1/auth/forgot-password` | none | body `email` | `MessageResponse` | Same answer whether or not the account exists. The emailed link opens the app when it's installed (#272) |
 | `POST` | `/api/v1/auth/verification-status` | none | body `proof` (`VerificationStatusSchema`) | `VerificationStatusResponse` | "Check your email" polling (#306): `verified` with the email once the link was opened anywhere. A missing, wrong or expired proof answers `pending`, like a waiting sign-up, so it reveals nothing. Poll on the shared schedule (`@aresocial/shared/verification-status`) while in the foreground. 10,000 per network per 10 minutes |

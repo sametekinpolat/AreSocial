@@ -15,6 +15,7 @@ import { RichTextEditor } from "@/components/editor/rich-text-editor";
 import { useRichTextEditor } from "@/components/editor/use-rich-text-editor";
 import { InlineAlert, Text } from "@/components/ui";
 import { useAddComment, useEditComment } from "@/hooks/use-comments";
+import { useHoldUpdate } from "@/lib/app-update";
 import { commentDraftKey, sameText, useCommentDraft, useCommentDrafts } from "@/providers/comment-drafts";
 import { useSession } from "@/providers/session";
 import { useTheme } from "@/theme/theme-provider";
@@ -151,6 +152,8 @@ function CommentField({
   // A field also reports changes as it loads. Only the user's own count.
   const touched = editor.focused !== null;
   const typing = touched && editor.typing;
+  // Kept while the post is open, but not through an update of the app (#432).
+  useHoldUpdate(inFront && (typing || !!draft));
   const keep = (read: EditorRead) => {
     const { content, length, error: unreadable } = asComment(read);
     // What can't be read leaves the last text that could.

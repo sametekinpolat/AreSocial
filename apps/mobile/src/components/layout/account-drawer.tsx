@@ -1,13 +1,15 @@
 import { Pressable, View } from "react-native";
 import { router } from "expo-router";
-import { Ban, Bookmark, LogOut, Palette, PenLine, Settings } from "lucide-react-native";
+import { Ban, Bookmark, Download, LogOut, Palette, PenLine, Settings } from "lucide-react-native";
 import { inlineBadge } from "@aresocial/shared/badges";
 import { LegalLinks } from "@/components/auth/legal-links";
 import { SourceCredit } from "@/components/layout/source-credit";
 import { ThemeSwitch } from "@/components/settings/theme-switch";
-import { Avatar, MenuItem, Sheet, Text, UserBadge } from "@/components/ui";
+import { Avatar, MenuItem, Sheet, Text, UserBadge, useToast } from "@/components/ui";
 import { useProfile } from "@/hooks/use-profile";
+import { useAppUpdate } from "@/lib/app-update";
 import { BUILD_LABEL } from "@/lib/config";
+import { openOutside } from "@/lib/links";
 import { useSession } from "@/providers/session";
 
 type Href = "/settings" | "/saved" | "/blocked" | "/profile" | "/styleguide" | "/editor-spike";
@@ -19,6 +21,8 @@ type Href = "/settings" | "/saved" | "/blocked" | "/profile" | "/styleguide" | "
  */
 export function AccountDrawer({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { signOut } = useSession();
+  const { downloadUrl } = useAppUpdate();
+  const toast = useToast();
   const go = (href: Href) => {
     onClose();
     router.navigate(href);
@@ -43,6 +47,16 @@ export function AccountDrawer({ open, onClose }: { open: boolean; onClose: () =>
       />
       <View className="gap-2 border-t border-line pt-4">
         <LegalLinks />
+        {downloadUrl && (
+          <MenuItem
+            icon={Download}
+            label="Get the new version"
+            onPress={() => {
+              onClose();
+              void openOutside(downloadUrl).catch(() => toast("Couldn't open the download page. Try again.", "danger"));
+            }}
+          />
+        )}
         <Text variant="small" className="text-center">
           AreSocial {BUILD_LABEL}
         </Text>

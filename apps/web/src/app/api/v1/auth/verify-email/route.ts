@@ -12,5 +12,5 @@ import { mobileVerifyEmail } from "@/lib/services/mobile-auth";
  */
 export const POST = withApi(
   { auth: "none", body: VerifyEmailLinkSchema },
-  async ({ body, ip }): Promise<ApiResult<VerifyEmailResponse>> => mobileVerifyEmail(body, ip)
+  async ({ body, ip, appBuild }): Promise<ApiResult<VerifyEmailResponse>> => mobileVerifyEmail(body, ip, appBuild)
 );

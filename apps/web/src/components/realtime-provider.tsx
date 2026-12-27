@@ -33,7 +33,10 @@ type Realtime = {
   /** Live: the stream is open. */
   connected: boolean;
   subscribe: (listener: Listener) => () => void;
-  /** Calls `listener` after a possible gap; right away when the stream is already open. */
+  /**
+   * Calls `listener` after a possible gap. Also right away, unless the stream's first connection is still
+   * to come: a page shown by Back is an old copy (#379), and without a stream nothing else would refresh it.
+   */
   subscribeCatchUp: (listener: () => void) => () => void;
   /** Goes up at every possible gap: the same number twice means no event was missed in between. */
   gapCount: () => number;
@@ -75,10 +78,9 @@ export function RealtimeProvider({
 
   const catchUps = useRef(new Set<() => void>());
   const gaps = useRef(0);
-  const open = useRef(false);
   const [subscribeCatchUp] = useState(() => (listener: () => void) => {
     catchUps.current.add(listener);
-    if (open.current) listener();
+    if (gaps.current > 0) listener();
     return () => {
       catchUps.current.delete(listener);
     };
@@ -131,7 +133,6 @@ export function RealtimeProvider({
         backoff = 1_000;
         clearInterval(poll);
         poll = undefined;
-        open.current = true;
         gaps.current++;
         setConnected(true);
         catchUp(CATCH_UP_DELAY_MS + (dropped ? Math.random() * RECONNECT_SPREAD_MS : 0));
@@ -140,7 +141,6 @@ export function RealtimeProvider({
         // Take reconnecting over from the browser, with our own backoff.
         source?.close();
         source = null;
-        open.current = false;
         dropped = true;
         gaps.current++;
         setConnected(false);
@@ -187,7 +187,6 @@ export function RealtimeProvider({
       clearTimeout(catchUpTimer);
       source?.close();
       source = null;
-      open.current = false;
       setConnected(false);
       document.removeEventListener("visibilitychange", onVisible);
     }

@@ -2,6 +2,7 @@ import * as React from "react"
 
 import { cn } from "@/lib/utils"
 import { Label } from "./label"
+import { ReloadButton } from "./reload-button"
 
 /** "120/500" counter; turns warning colour past 90%. */
 function CharCount({ count, max, className }: { count: number; max: number; className?: string }) {
@@ -55,6 +56,7 @@ function Field({
       {error ? (
         <p id={`${id}-error`} className="text-sm font-medium text-danger">
           {error}
+          <ReloadButton message={error} />
         </p>
       ) : hint ? (
         <p className="text-xs text-fg-subtle">{hint}</p>

@@ -1,6 +1,6 @@
 import { BODY_LOST_MESSAGE, POST_LIMITS } from "../validations/post";
 import { MEDIA_LIMITS } from "../validations/media";
-import { DEFAULT_UPLOAD_SWITCHES, uploadNotice, uploadsAllowed, type UploadKind, type UploadSwitches } from "../upload-switches";
+import { DEFAULT_UPLOAD_SWITCHES, uploadNotice, uploadsAllowed, type UploadSwitches } from "../upload-switches";
 import { normalizeHref, type RichTextDoc } from "../rich-text/schema";
 import type { LinkPreview, PostMedia } from "../posts";
 
@@ -70,13 +70,13 @@ const needsUpload = (f: LocalMediaFile) => f.file !== null && (!f.upload || f.up
  * Why the draft can't be posted yet, or `null` when it can. `switches` are
  * the upload switches from the server (#331): while one isn't on, files that
  * still need uploading block the post, but uploads already under way may
- * finish. `uploads` overrides them (styleguide previews).
+ * finish. `uploads` overrides them (styleguide previews). A video can't be
+ * sent yet (#101), so it blocks the post whatever its switch says (#445).
  */
 export function draftProblem(
   draft: PostDraft,
   { uploads, switches = DEFAULT_UPLOAD_SWITCHES }: { uploads?: boolean; switches?: UploadSwitches } = {}
 ): string | null {
-  const blocked = (kind: UploadKind) => !(uploads ?? uploadsAllowed(switches, kind));
   if (draft.title.trim().length < POST_LIMITS.titleMin) {
     return `Give your post a title (at least ${POST_LIMITS.titleMin} characters).`;
   }
@@ -84,9 +84,9 @@ export function draftProblem(
   if (draft.bodyLength > 0 && !draft.content) return BODY_LOST_MESSAGE;
   const media = draft.media;
   if (media?.kind === "link" && !normalizeHref(media.url)) return "Enter a valid link to embed.";
-  if (media?.kind === "video" && blocked("video") && needsUpload(media.video)) return uploadNotice(switches, "video") ?? NO_UPLOADS;
+  if (media?.kind === "video" && !uploads) return uploadNotice(switches, "video") ?? uploadNotice(DEFAULT_UPLOAD_SWITCHES, "video");
   if (media?.kind === "photos") {
-    if (blocked("photos") && media.photos.some(needsUpload)) return uploadNotice(switches, "photos") ?? NO_UPLOADS;
+    if (!(uploads ?? uploadsAllowed(switches, "photos")) && media.photos.some(needsUpload)) return uploadNotice(switches, "photos") ?? NO_UPLOADS;
     if (media.photos.length > MEDIA_LIMITS.photosMax) return `A post can have at most ${MEDIA_LIMITS.photosMax} photos.`;
     // Mock items (styleguide) have no file and nothing to upload.
     const real = media.photos.filter((p) => p.file);
@@ -107,13 +107,23 @@ function readyPhotos(files: LocalMediaFile[]): { uploadIds: string[]; captions: 
   return { uploadIds: ready.map((p) => p.id), captions: ready.map((p) => p.caption) };
 }
 
-/** The post's `media` as the server takes it (`null`: none). Photos carry only their upload ids. */
+/**
+ * The post's `media` as the server takes it (`null`: none). Photos carry only
+ * their upload ids. Throws for media that can't be sent, so it's never left
+ * out of a post without anyone knowing (#445); `draftProblem` stops it earlier.
+ */
 export function mediaPayload(media: MediaDraft | null) {
-  if (media?.kind === "link") {
-    return { kind: "link" as const, url: normalizeHref(media.url) ?? media.url, preview: !media.noPreview };
+  if (!media) return null;
+  switch (media.kind) {
+    case "link":
+      return { kind: "link" as const, url: normalizeHref(media.url) ?? media.url, preview: !media.noPreview };
+    case "photos":
+      return { kind: "photos" as const, ...readyPhotos(media.photos) };
+    case "video":
+      throw new Error("Videos can't be sent yet (#101).");
+    default:
+      throw new Error(`Unknown media: ${JSON.stringify(media satisfies never)}`);
   }
-  if (media?.kind === "photos") return { kind: "photos" as const, ...readyPhotos(media.photos) };
-  return null;
 }
 
 export type PostPayload = {

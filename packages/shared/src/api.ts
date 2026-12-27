@@ -25,7 +25,9 @@ export type ApiErrorCode =
   /** 403: finish onboarding (password, username) before anything else. */
   | "ONBOARDING_REQUIRED"
   /** 403: the account is waiting for deletion; only cancelling or signing out works (#144). */
-  | "ACCOUNT_DELETION_PENDING";
+  | "ACCOUNT_DELETION_PENDING"
+  /** 426: this app build is too old; only `/config` and signing out work (#432). */
+  | "UPDATE_REQUIRED";
 
 export type ApiError = { error: { code: ApiErrorCode; message: string } };
 

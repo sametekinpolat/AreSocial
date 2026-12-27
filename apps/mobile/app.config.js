@@ -113,7 +113,8 @@ module.exports = ({ config }) => {
     ios: { ...config.ios, buildNumber: String(build), ...(host && { associatedDomains: [`applinks:${host}`] }) },
     extra: {
       ...config.extra,
-      build: { version, build, commit },
+      // release: the app checks whether it is too old (#432); the dev app never does.
+      build: { version, build, commit, release },
       ...(easProjectId && { eas: { projectId: easProjectId } }),
       // Android can't get a push token without Firebase: the app hides pushes then.
       push: { firebase: !!googleServicesFile },

@@ -15,6 +15,7 @@ import { setUploadSwitchAction } from "@/actions/upload-switches";
 import { callAction } from "@/lib/call-action";
 import type { UploadSwitchDetail } from "@/lib/services/upload-switches";
 import {
+  DEFAULT_UPLOAD_SWITCHES,
   UPLOAD_KIND_LABEL,
   UPLOAD_SWITCH_MESSAGE_MAX,
   uploadNotice,
@@ -50,14 +51,14 @@ export function UploadSwitchesScreen({ switches }: { switches: UploadSwitchDetai
       />
       <div className="space-y-5">
         {switches.map((s) => (
-          <SwitchCard key={s.kind} detail={s} />
+          <SwitchCard key={s.kind} detail={s} switches={switches} />
         ))}
       </div>
     </div>
   );
 }
 
-function SwitchCard({ detail }: { detail: UploadSwitchDetail }) {
+function SwitchCard({ detail, switches }: { detail: UploadSwitchDetail; switches: UploadSwitchDetail[] }) {
   const [state, setState] = useState(detail.state);
   const [message, setMessage] = useState(detail.message ?? "");
   const [isPending, startTransition] = useTransition();
@@ -65,7 +66,11 @@ function SwitchCard({ detail }: { detail: UploadSwitchDetail }) {
   const id = `upload-switch-${detail.kind}`;
   // What members will see, as the picker shows it.
   const preview = uploadNotice(
-    { photos: { state: "on", message: null }, video: { state: "on", message: null }, [detail.kind]: { state, message: message.trim() || null } },
+    {
+      ...DEFAULT_UPLOAD_SWITCHES,
+      ...Object.fromEntries(switches.map((s) => [s.kind, s])),
+      [detail.kind]: { state, message: message.trim() || null },
+    },
     detail.kind
   );
 
@@ -80,13 +85,18 @@ function SwitchCard({ detail }: { detail: UploadSwitchDetail }) {
   return (
     <SectionCard icon={KIND_ICON[detail.kind]} title={UPLOAD_KIND_LABEL[detail.kind]} description={KIND_SCOPE[detail.kind]}>
       <div className="space-y-4">
-        <SegmentedControl
-          aria-label={`${UPLOAD_KIND_LABEL[detail.kind]} uploads`}
-          options={STATE_OPTIONS}
-          value={state}
-          onChange={setState}
-          tone="tint"
-        />
+        <div className="space-y-2">
+          <SegmentedControl
+            aria-label={`${UPLOAD_KIND_LABEL[detail.kind]} uploads`}
+            options={STATE_OPTIONS.map((o) => ({ ...o, disabled: o.value === "on" && !detail.built }))}
+            value={state}
+            onChange={setState}
+            tone="tint"
+          />
+          {!detail.built && (
+            <p className="text-sm text-fg-muted">Available once {UPLOAD_KIND_LABEL[detail.kind].toLowerCase()} posts are built.</p>
+          )}
+        </div>
         <Field
           id={id}
           label="Message"

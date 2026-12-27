@@ -6,6 +6,7 @@ import { PostPageClient } from "@/components/post/post-page-client";
 import { BlockedNotice } from "@/components/blocks/blocked-notice";
 import { getBlockedPostAuthor, getPost } from "@/lib/services/posts";
 import { getPostComments } from "@/lib/services/comments";
+import { datedPage, readDated } from "@/lib/dated";
 import { getCommunitySummary } from "@/lib/services/communities";
 import { getViewerHandle } from "@/lib/services/users";
 
@@ -15,7 +16,10 @@ type Params = Promise<{ name: string; id: string; slug: string }>;
 
 // `name` and `slug` are only in the URL for readability; `id` is the lookup key.
 // Cached so metadata and the page share one query per request.
-const findPost = cache(getPost);
+const findPost = cache(async (id: string, viewerId: string | null) => {
+  const { value: post, asOf } = await readDated(() => getPost(id, viewerId));
+  return post && { ...post, asOf };
+});
 
 export async function generateMetadata({ params }: { params: Params }): Promise<Metadata> {
   const { id } = await params;
@@ -48,7 +52,7 @@ export default async function PostPage({ params }: { params: Params }) {
 
   const [summary, page, viewerHandle] = await Promise.all([
     getCommunitySummary(post.communityName, viewerId),
-    getPostComments(post.id, viewerId),
+    datedPage(() => getPostComments(post.id, viewerId)),
     getViewerHandle(viewerId),
   ]);
   if (!summary) notFound();

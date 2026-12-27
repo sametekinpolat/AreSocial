@@ -2,7 +2,7 @@
 
 import { useState, useTransition } from "react";
 import Link from "next/link";
-import { ArrowBigUp, Bookmark, BookmarkCheck, FileText, MessageCircle } from "lucide-react";
+import { Bookmark, BookmarkCheck, FileText, MessageCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { InlineAlert } from "@/components/ui/inline-alert";
@@ -11,12 +11,13 @@ import { PageHeader } from "@/components/ui/page-header";
 import { RelativeTime } from "@/components/ui/relative-time";
 import { SegmentedControl, type SegmentedOption } from "@/components/ui/segmented-control";
 import { Avatar } from "@/components/ui/avatar";
+import { CommentScore } from "@/components/comments/comment-score";
 import { PostCard } from "@/components/post/post-card";
 import { UserLink } from "@/components/user/user-link";
 import { useOptimisticSave } from "@/hooks/use-optimistic-save";
 import { getSavedCommentsAction, getSavedPostsAction, setCommentSavedAction } from "@/actions/saved";
 import { callAction } from "@/lib/call-action";
-import { formatCount } from "@/lib/format";
+import type { Dated } from "@/lib/dated";
 import { cn, slugify } from "@/lib/utils";
 import type { Page, SavedCommentItem } from "@aresocial/shared/api";
 import type { FeedPostData } from "@aresocial/shared/posts";
@@ -62,8 +63,10 @@ function LoadMore({ show, pending, onClick }: { show: boolean; pending: boolean;
   );
 }
 
-function SavedCommentRow({ comment, onUnsaved }: { comment: SavedCommentItem; onUnsaved: () => void }) {
+function SavedCommentRow({ comment, onUnsaved }: { comment: SavedCommentItem & Dated; onUnsaved: () => void }) {
   const { saved, toggle, isPending } = useOptimisticSave({
+    id: comment.id,
+    asOf: comment.asOf,
     isSaved: true,
     send: (next) => setCommentSavedAction(comment.id, next),
     onChange: (next) => !next && onUnsaved(),
@@ -104,9 +107,7 @@ function SavedCommentRow({ comment, onUnsaved }: { comment: SavedCommentItem; on
       </Link>
       <p className="mt-1.5 line-clamp-4 whitespace-pre-wrap break-words text-[15px]">{comment.body}</p>
       <ItemMeta>
-        <span className={cn("inline-flex items-center gap-0.5 font-semibold", comment.score < 0 && "text-danger")}>
-          <ArrowBigUp className="size-4" /> {formatCount(comment.score)}
-        </span>
+        <CommentScore comment={comment} />
       </ItemMeta>
     </Item>
   );
@@ -116,8 +117,8 @@ export function SavedPageClient({
   posts: firstPosts,
   comments: firstComments,
 }: {
-  posts: Page<FeedPostData>;
-  comments: Page<SavedCommentItem>;
+  posts: Page<FeedPostData & Dated>;
+  comments: Page<SavedCommentItem & Dated>;
 }) {
   const [tab, setTab] = useState<Tab>("posts");
   const posts = usePagedList(firstPosts, getSavedPostsAction);

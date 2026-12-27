@@ -13,6 +13,7 @@ import {
   type PostDraft,
   type UploadState,
 } from "../src/composer";
+import { DEFAULT_UPLOAD_SWITCHES } from "../src/upload-switches";
 import { BODY_LOST_MESSAGE } from "../src/validations/post";
 
 const doc = { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Hi" }] }] } as const;
@@ -38,6 +39,19 @@ describe("post draft", () => {
       "Some photos failed to upload. Retry or remove them to continue."
     );
     expect(draftProblem(draft({ content: doc as never, bodyLength: 2 }))).toBeNull();
+  });
+
+  it("never leaves out a video it can't send, whatever the switch says (#445)", () => {
+    const video = draft({ media: { kind: "video", video: { id: "v", name: "clip.mp4", file: "file", previewUrl: "v" } } });
+    const switches = (state: "on" | "maintenance") => ({ switches: { ...DEFAULT_UPLOAD_SWITCHES, video: { state, message: null } } });
+    expect(draftProblem(video)).toBe("Video posts are coming soon.");
+    expect(draftProblem(video, switches("on"))).toBe("Video posts are coming soon.");
+    expect(draftProblem(video, switches("maintenance"))).toBe("Video uploads are paused for maintenance. Photos still work.");
+    expect(draftProblem(video, { uploads: true })).toBeNull(); // styleguide preview
+
+    expect(() => draftPayload(video)).toThrow("Videos can't be sent yet");
+    const link = postMediaToDraft<string>({ kind: "link", url: "https://a.io", preview: null });
+    expect(() => editPayload(video, link)).toThrow("Videos can't be sent yet");
   });
 
   it("sends ready photos by upload id, with captions, and links normalized", () => {

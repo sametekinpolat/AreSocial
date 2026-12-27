@@ -6,7 +6,9 @@ import { auth } from "@/auth";
 import { limitAction } from "@/lib/action-limits";
 import type { DraftChanged } from "@aresocial/shared/client-key";
 import { postPath } from "@/lib/utils";
-import type { CommentReplies, CommentSort, CommentsPage, CommentData } from "@/lib/comments";
+import { dated, datedPage, readDated, type Dated } from "@/lib/dated";
+import type { VoteResult } from "@/lib/votes";
+import type { CommentSort, CommentData, DatedCommentsPage } from "@/lib/comments";
 import { postAccess } from "@/lib/services/posts";
 import {
   createComment,
@@ -37,7 +39,7 @@ export async function createCommentAction(
   content: unknown,
   parentCommentId?: string,
   clientKey?: string
-): Promise<CommentActionResult & { comment?: CommentData } & DraftChanged> {
+): Promise<CommentActionResult & { comment?: CommentData & Dated } & DraftChanged> {
   const session = await auth();
   if (!session?.user?.id) return { error: "You must be logged in to comment." };
   const limited = await limitAction("comment", session.user.id);
@@ -45,8 +47,8 @@ export async function createCommentAction(
   const result = await withWebOrigin(() => createComment(session.user.id, { postId, content, parentCommentId, clientKey }));
   const state = refreshPost(result);
   if (!result.ok) return state;
-  const comment = await getComment(result.data.commentId, session.user.id);
-  return { ...state, comment: comment ?? undefined, draftChanged: result.data.draftChanged };
+  const { value: comment, asOf } = await readDated(() => getComment(result.data.commentId, session.user.id));
+  return { ...state, comment: comment ? { ...comment, asOf } : undefined, draftChanged: result.data.draftChanged };
 }
 
 /** A page of a post's top-level comments in `sort` order (#205), for sorting and "Load more comments". */
@@ -54,10 +56,10 @@ export async function loadCommentsAction(
   postId: string,
   sort: CommentSort,
   cursor?: string
-): Promise<{ error: string } | { page: CommentsPage }> {
+): Promise<{ error: string } | { page: DatedCommentsPage }> {
   const viewerId = (await auth())?.user?.id ?? null;
   if ((await postAccess(postId, viewerId)) !== "visible") return { error: "This post isn't available." };
-  const result = await getPostComments(postId, viewerId, { sort, cursor });
+  const result = await datedPage(() => getPostComments(postId, viewerId, { sort, cursor }));
   return result.ok ? { page: result.data } : { error: result.error };
 }
 
@@ -65,10 +67,10 @@ export async function loadCommentsAction(
 export async function loadRepliesAction(
   commentId: string,
   after?: string
-): Promise<{ error: string } | { replies: CommentReplies }> {
+): Promise<{ error: string } | { replies: { items: (CommentData & Dated)[] } }> {
   const viewerId = (await auth())?.user?.id ?? null;
-  const result = await getCommentReplies(commentId, viewerId, after);
-  return result.ok ? { replies: result.data } : { error: result.error };
+  const { value: result, asOf } = await readDated(() => getCommentReplies(commentId, viewerId, after));
+  return result.ok ? { replies: { items: dated(result.data.items, asOf) } } : { error: result.error };
 }
 
 export async function editCommentAction(commentId: string, content: unknown): Promise<CommentActionResult> {
@@ -85,15 +87,15 @@ export async function deleteCommentAction(commentId: string): Promise<CommentAct
   return refreshPost(await deleteComment(session.user.id, commentId));
 }
 
-/** Sets your vote on a comment (#201): 1, -1 or 0. Same rules as `votePostAction`; no page refresh. */
+/** Sets your vote on a comment (#201): 1, -1 or 0. Same rules as `votePostAction`: no page refresh, and `at` for older copies. */
 export async function voteCommentAction(
   commentId: string,
   value: 1 | -1 | 0
-): Promise<{ error: string } | { upvotes: number; downvotes: number; myVote: 1 | -1 | null }> {
+): Promise<{ error: string } | VoteResult> {
   const session = await auth();
   if (!session?.user?.id) return { error: "You must be logged in to vote." };
   if (value !== 1 && value !== -1 && value !== 0) return { error: "That vote isn't valid." };
 
   const result = await setCommentVote(session.user.id, commentId, value);
-  return result.ok ? result.data : { error: result.error };
+  return result.ok ? { ...result.data, at: Date.now() } : { error: result.error };
 }
