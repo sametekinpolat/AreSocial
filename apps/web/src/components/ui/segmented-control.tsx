@@ -16,6 +16,8 @@ type Option<T extends string> = {
   countMore?: boolean
   /** Highlight the count (e.g. something needs attention). */
   alert?: boolean
+  /** Shown but can't be picked; say why next to the control. */
+  disabled?: boolean
 }
 
 /**
@@ -57,7 +59,7 @@ function SegmentedControl<T extends string>({
       aria-label={ariaLabel}
       className={cn("scrollbar-none relative -mx-1 flex gap-1.5 overflow-x-auto px-1 py-0.5", className)}
     >
-      {options.map(({ value: v, label, icon: Icon, count, countMore, alert }) => {
+      {options.map(({ value: v, label, icon: Icon, count, countMore, alert, disabled }) => {
         const active = v === value
         return (
           <button
@@ -65,9 +67,10 @@ function SegmentedControl<T extends string>({
             type="button"
             role="tab"
             aria-selected={active}
+            disabled={disabled}
             onClick={() => onChange(v)}
             className={cn(
-              "flex h-9 shrink-0 items-center gap-1.5 rounded-chip px-3.5 text-sm font-semibold transition-all duration-200",
+              "flex h-9 shrink-0 items-center gap-1.5 rounded-chip px-3.5 text-sm font-semibold transition-all duration-200 disabled:pointer-events-none disabled:opacity-50",
               active
                 ? cn(solidTone[tone], "shadow-press")
                 : variant === "pill"

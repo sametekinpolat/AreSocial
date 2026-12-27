@@ -207,12 +207,13 @@ describe("upload switches (#331)", () => {
     expectOk(await createUpload(user.id, { purpose: "POST_IMAGE", mimeType: "image/jpeg", size: 1234 }));
   });
 
-  it("hands out video tickets only while video is on, without touching photos", async () => {
+  it("hands out no video tickets, even with a stored On (#445), without touching photos", async () => {
     const user = await makeUser();
-    await setSwitch("video", "on");
-    expectOk(await createUpload(user.id, { purpose: "POST_VIDEO", mimeType: "video/mp4", size: 1234 }));
+    await prisma.uploadSwitch.create({ data: { kind: "VIDEO", state: "ON" } });
+    const video = { purpose: "POST_VIDEO", mimeType: "video/mp4", size: 1234 };
+    expect(await createUpload(user.id, video)).toEqual({ ok: false, code: "UNAVAILABLE", error: "Video posts are coming soon." });
     await setSwitch("video", "maintenance");
-    expectFail(await createUpload(user.id, { purpose: "POST_VIDEO", mimeType: "video/mp4", size: 1234 }), "UNAVAILABLE");
+    expectFail(await createUpload(user.id, video), "UNAVAILABLE");
     expectOk(await createUpload(user.id, { purpose: "POST_IMAGE", mimeType: "image/jpeg", size: 1234 }));
   });
 

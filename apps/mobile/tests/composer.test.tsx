@@ -229,11 +229,15 @@ describe("composer", () => {
     expect(screen.queryByText(/Video posts are coming soon/)).toBeNull();
   });
 
-  it("opens video once it's switched on, and asks the server each time it opens", async () => {
-    config.mockResolvedValue(appConfig({ video: { state: "on", message: null } }));
+  it("asks the server for the switches each time it opens", async () => {
+    config.mockResolvedValue(appConfig({ photos: { state: "off", message: null } }));
+    const first = await renderComposer();
+    await waitFor(() => expect(button("Photo (Unavailable)").props.accessibilityState).toMatchObject({ disabled: true }));
+    await first.unmount();
+
+    config.mockResolvedValue(appConfig({}));
     await renderComposer();
-    await waitFor(() => expect(button("Video").props.accessibilityState).toMatchObject({ disabled: false }));
-    expect(config).toHaveBeenCalled();
+    await waitFor(() => expect(button("Photo").props.accessibilityState).toMatchObject({ disabled: false }));
   });
 
   it("asks before throwing a draft away", async () => {
