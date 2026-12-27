@@ -85,7 +85,7 @@ async function guardConfig<T>(work: () => Promise<ApiResult<T>>): Promise<ApiRes
 
 /* ── Sign in ─────────────────────────────────────────────────────────────── */
 
-export async function mobileLogin(input: unknown, ip: string): Promise<ApiResult<MobileLoginResponse>> {
+export async function mobileLogin(input: unknown, ip: string, appBuild: number | null = null): Promise<ApiResult<MobileLoginResponse>> {
   return guardConfig<MobileLoginResponse>(async () => {
     const parsed = MobileLoginSchema.safeParse(input);
     if (!parsed.success) return apiFail("INVALID", parsed.error.issues[0]?.message ?? "Invalid sign-in details.");
@@ -111,7 +111,7 @@ export async function mobileLogin(input: unknown, ip: string): Promise<ApiResult
         methods: secondStep.methods,
       });
     }
-    return apiOk(await startMobileSession(account, { deviceName, platform }, ip));
+    return apiOk(await startMobileSession(account, { deviceName, platform }, ip, { appBuild }));
   });
 }
 
@@ -120,7 +120,7 @@ export async function mobileLogin(input: unknown, ip: string): Promise<ApiResult
  * the session the password step described. With "Remember this device" the
  * answer carries `trustedDeviceToken` for the next password sign-in.
  */
-export async function mobileLoginTwoFactor(input: unknown, ip: string): Promise<ApiResult<MobileSignedIn>> {
+export async function mobileLoginTwoFactor(input: unknown, ip: string, appBuild: number | null = null): Promise<ApiResult<MobileSignedIn>> {
   return guardConfig(async () => {
     const { success: allowed } = await checkNetworkRateLimit(loginCodeRateLimit, ip);
     if (!allowed) return apiFail("RATE_LIMITED", LOGIN_LIMITED.NETWORK_BUSY);
@@ -130,7 +130,7 @@ export async function mobileLoginTwoFactor(input: unknown, ip: string): Promise<
     if (!result.ok) return result.code === "NOT_FOUND" ? apiFail("UNAUTHORIZED", result.error) : result;
     const { account, device, note, trustedDeviceToken } = result.data;
     if (!device) return apiFail("UNAUTHORIZED", "This sign-in has expired. Enter your password again.");
-    const session = await startMobileSession(account, device, ip, { twoFactorNote: note });
+    const session = await startMobileSession(account, device, ip, { twoFactorNote: note, appBuild });
     return apiOk(trustedDeviceToken ? { ...session, trustedDeviceToken } : session);
   });
 }
@@ -147,7 +147,7 @@ export async function startMobileSession(
   account: SessionAccount,
   device: { deviceName: string; platform: MobilePlatformName },
   ip: string,
-  { alert = true, twoFactorNote }: { alert?: boolean; twoFactorNote?: SignInTwoFactorNote } = {}
+  { alert = true, twoFactorNote, appBuild = null }: { alert?: boolean; twoFactorNote?: SignInTwoFactorNote; appBuild?: number | null } = {}
 ): Promise<MobileSignedIn> {
   const { sessionId, refreshToken } = newSession();
   const mobilePlatform: MobilePlatform = device.platform === "ios" ? "IOS" : "ANDROID";
@@ -162,6 +162,7 @@ export async function startMobileSession(
       sessionVersion: account.sessionVersion,
       deviceName: device.deviceName,
       platform: mobilePlatform,
+      appBuild,
       signInIp: location.lastIp,
       ...location,
     },
@@ -195,14 +196,18 @@ const LINK_PASSWORD_REQUIRED = "Enter your password to verify this account. If t
  * password (#397), and only verifies: the app then logs in as usual, so the
  * second step and the sign-in alert work like for any other sign-in.
  */
-export async function mobileVerifyEmail(input: z.infer<typeof VerifyEmailLinkSchema>, ip: string): Promise<ApiResult<VerifyEmailResponse>> {
+export async function mobileVerifyEmail(
+  input: z.infer<typeof VerifyEmailLinkSchema>,
+  ip: string,
+  appBuild: number | null = null
+): Promise<ApiResult<VerifyEmailResponse>> {
   return guardConfig<VerifyEmailResponse>(async () => {
     const { token, proof, password, deviceName, platform } = input;
     if (proof && deviceName && platform) {
       const account = await signInAfterVerification(token, proof);
       // Only brand-new accounts get here; never skip a second step (#348).
       if (account && !(await twoFactorEnabled(account.id))) {
-        const session = await startMobileSession(account, { deviceName, platform }, ip, { alert: false });
+        const session = await startMobileSession(account, { deviceName, platform }, ip, { alert: false, appBuild });
         return apiOk({ ...session, message: "Your email is verified. Welcome!" });
       }
     }
@@ -248,14 +253,14 @@ function isLostReplyRetry(
  * session ends, because either the app or a thief holds a stolen copy. The
  * one exception is a retry after a lost reply (`REFRESH_REUSE_GRACE_MS`).
  */
-export async function mobileRefresh(input: unknown, ip: string): Promise<ApiResult<MobileRefreshResponse>> {
+export async function mobileRefresh(input: unknown, ip: string, appBuild: number | null = null): Promise<ApiResult<MobileRefreshResponse>> {
   return guardConfig(async () => {
     const parsed = RefreshTokenSchema.safeParse(input);
     const presented = parsed.success ? parsed.data.refreshToken : null;
     const sessionId = presented ? refreshTokenSession(presented) : null;
     if (!presented || !sessionId) return apiFail("UNAUTHORIZED", SIGNED_OUT);
 
-    return refreshSession(presented, sessionId, ip, false);
+    return refreshSession(presented, sessionId, ip, appBuild, false);
   });
 }
 
@@ -263,6 +268,7 @@ async function refreshSession(
   presented: string,
   sessionId: string,
   ip: string,
+  appBuild: number | null,
   raced: boolean
 ): Promise<ApiResult<MobileRefreshResponse>> {
   const session = await prisma.mobileSession.findUnique({
@@ -318,6 +324,7 @@ async function refreshSession(
       previousRefreshTokenHash: lostReply ? null : session.refreshTokenHash,
       rotatedAt: now,
       lastUsedAt: now,
+      ...(appBuild === null ? {} : { appBuild }),
       ...(moved ? location : {}),
     },
   });
@@ -325,7 +332,7 @@ async function refreshSession(
     // Another refresh changed the row first. Read it again once: if that
     // was this app's own duplicate refresh, the token is now the previous
     // one and passes as a retry; otherwise it is reuse.
-    if (!raced) return refreshSession(presented, sessionId, ip, true);
+    if (!raced) return refreshSession(presented, sessionId, ip, appBuild, true);
     await endSession(sessionId, session.userId, "TOKEN_REUSE");
     return apiFail("UNAUTHORIZED", SIGNED_OUT);
   }

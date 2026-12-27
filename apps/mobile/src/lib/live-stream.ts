@@ -24,6 +24,10 @@ export type StreamFetch = (url: string, init: { headers: Record<string, string>;
 export type LiveStreamOptions = {
   fetch: StreamFetch;
   url: string;
+  /** Sent with the token, such as the app's build (#432). */
+  headers?: Record<string, string>;
+  /** The server refused this build as too old (#432): the stream has stopped for good. */
+  onUpdateRequired?: () => void;
   /** A current access token, or null when signed out (then it stops). */
   token: () => Promise<string | null>;
   onEvent: (event: StreamEvent) => void;
@@ -41,7 +45,7 @@ const defaultSleep = (ms: number, signal: AbortSignal) =>
     });
   });
 
-export function startLiveStream({ fetch, url, token, onEvent, onStatus, sleep = defaultSleep }: LiveStreamOptions) {
+export function startLiveStream({ fetch, url, headers, token, onUpdateRequired, onEvent, onStatus, sleep = defaultSleep }: LiveStreamOptions) {
   const stopper = new AbortController();
   const parser = createEventStreamParser(({ event, data }) => {
     if (!STREAM_EVENTS.includes(event as StreamEvent["type"])) return;
@@ -68,11 +72,17 @@ export function startLiveStream({ fetch, url, token, onEvent, onStatus, sleep = 
     try {
       const response = await Promise.race([
         fetch(url, {
-          headers: { Authorization: `Bearer ${accessToken}`, Accept: "text/event-stream" },
+          headers: { ...headers, Authorization: `Bearer ${accessToken}`, Accept: "text/event-stream" },
           signal: connection.signal,
         }),
         dropped,
       ]);
+      if (response.status === 426) {
+        stopper.abort();
+        onStatus(false);
+        onUpdateRequired?.();
+        return false;
+      }
       if (!response.ok || !response.body) return false;
       backoff = MIN_BACKOFF_MS;
       onStatus(true);

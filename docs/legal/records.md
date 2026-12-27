@@ -39,7 +39,7 @@ database trigger refuses every `UPDATE`.
 Every browser and app sign-in is a `WebSession` or `MobileSession` row:
 when it started and was last used, the address it signed in from and the
 last one seen, the approximate place and network looked up locally from
-that address, the browser or device, and when and why it ended. Ending a
+that address, the browser or device, the app's build number (#432), and when and why it ended. Ending a
 session marks it ended; the row stays for the retention period below,
 counted from when it ended. The owner sees their own in Settings → Devices
 and in `sessions.json`; global moderators see them in the same lookup as

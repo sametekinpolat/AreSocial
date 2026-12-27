@@ -335,7 +335,7 @@ export async function collectUserData(userId: string): Promise<CollectedExport |
     prisma.mobileSession.findMany({
       where: { userId },
       orderBy: { createdAt: "asc" },
-      select: { ...SESSION_EXPORT, deviceName: true, platform: true },
+      select: { ...SESSION_EXPORT, deviceName: true, platform: true, appBuild: true },
     }),
   ]);
 
@@ -533,7 +533,7 @@ export async function collectUserData(userId: string): Promise<CollectedExport |
     })),
     "sessions.json": [
       ...webSessions.map((s) => ({ kind: "web", ...sessionEntry(s), browser: s.userAgent })),
-      ...mobileSessions.map((s) => ({ kind: "app", ...sessionEntry(s), device: s.deviceName, platform: s.platform })),
+      ...mobileSessions.map((s) => ({ kind: "app", ...sessionEntry(s), device: s.deviceName, platform: s.platform, appBuild: s.appBuild })),
     ],
     "activity-records.json": origins.map((o) => ({
       action: o.action,

@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { PushSettingsResponse } from "@aresocial/shared/api";
 import type { PushNotificationType } from "@aresocial/shared/validations/settings";
 import { api } from "@/lib/api";
+import { useAppUpdate } from "@/lib/app-update";
 import { appPathForWebPath } from "@/lib/deep-links";
 import {
   getPushPermission,
@@ -119,6 +120,8 @@ export function openPushUrl(url: string) {
 export function usePushSetup() {
   const { status } = useSession();
   const signedIn = status === "signed-in";
+  // A build that is too old doesn't register, or listen for a reason to (#432).
+  const registers = useAppUpdate().status !== "update-required" && signedIn;
   const unread = useUnreadCount();
   const queryClient = useQueryClient();
 
@@ -137,10 +140,10 @@ export function usePushSetup() {
   }, [queryClient]);
 
   useEffect(() => {
-    if (!signedIn || !pushAvailable) return;
+    if (!registers || !pushAvailable) return;
     void register();
     return onPushTokenChange(() => void register());
-  }, [signedIn, register]);
+  }, [registers, register]);
 
   // Read again on every return to the app. The app's own switch registers by itself.
   const permission = usePushPermission().data;
@@ -148,10 +151,10 @@ export function usePushSetup() {
   useEffect(() => {
     const before = lastPermission.current;
     lastPermission.current = permission;
-    if (!signedIn || permission !== "granted" || !before || before === "granted") return;
+    if (!registers || permission !== "granted" || !before || before === "granted") return;
     const registered = queryClient.getQueryData<PushSettingsResponse>(pushKeys.settings)?.registered;
     if (!registered && !queryClient.isMutating({ mutationKey: pushKeys.turnOn })) void register();
-  }, [signedIn, permission, queryClient, register]);
+  }, [registers, permission, queryClient, register]);
 
   useEffect(() => {
     if (!signedIn || !pushAvailable) return;

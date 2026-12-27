@@ -234,6 +234,7 @@ describe("API", () => {
       // The upload switches (#331), at their defaults here.
       uploads: DEFAULT_UPLOAD_SWITCHES,
       supportEmail: null,
+      builds: {},
     });
   });
 

@@ -1341,6 +1341,8 @@ model MobileSession {
   /// Name the app reports, e.g. "Pixel 8". Shown in Settings → Devices.
   deviceName               String
   platform                 MobilePlatform
+  /// The app build at the last sign-in or refresh (#432); null before the app sent it.
+  appBuild                 Int?
   createdAt                DateTime       @default(now())
   /// Updated on every refresh (about every 15 minutes while the app is used).
   lastUsedAt               DateTime       @default(now())

@@ -4,7 +4,7 @@ import { DEFAULT_UNIVERSITY_DOMAINS, type AppConfig } from "@aresocial/shared/un
 import { DEFAULT_UPLOAD_SWITCHES, type UploadSwitches } from "@aresocial/shared/upload-switches";
 import { api } from "@/lib/api";
 
-const CONFIG_KEY = ["config"];
+export const CONFIG_KEY = ["config"];
 
 /** Until the server answers: the default domains and upload switches; the server checks again on submit. */
 const FALLBACK: AppConfig = {

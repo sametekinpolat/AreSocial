@@ -1,6 +1,8 @@
 import type { z } from "zod";
 import type { ApiErrorCode } from "@aresocial/shared/api";
+import { APP_BUILD_HEADER, parseBuild, UPDATE_REQUIRED_MESSAGE } from "@aresocial/shared/app-builds";
 import { apiFail, MAX_BODY_BYTES, readJsonBody, respond, type ApiResult } from "@/lib/api/respond";
+import { buildRefused } from "@/lib/app-builds";
 import { limitAction } from "@/lib/action-limits";
 import { originFromHeaders, runWithOrigin } from "@/lib/origin";
 import { isUnavailable } from "@/lib/unavailable";
@@ -13,6 +15,8 @@ import { authenticateBearer, type MobileAuth } from "@/lib/services/mobile-auth"
  * The one wrapper every `/api/v1` route uses (#161). It does what each
  * endpoint needs, in this order:
  *
+ * 0. The app build (#432): one below the minimum is refused, unless the route
+ *    allows it (`anyBuild`).
  * 1. Authentication. `required`: a valid access token, or 401. `optional`:
  *    guests are welcome, but a token that is sent must be valid. A bad or
  *    expired one is a 401, never a silent signed-out view. `none`: no token
@@ -39,6 +43,8 @@ type Schema<T> = z.ZodType<T>;
 
 export type ApiOptions<A extends AuthMode, P, Q, B> = {
   auth: A;
+  /** Works for app builds that are too old (#432): `/config` and signing out. */
+  anyBuild?: boolean;
   allowIncompleteOnboarding?: boolean;
   /** Works while the account waits for deletion (#144): `GET /me`, cancelling, signing out. */
   allowPendingDeletion?: boolean;
@@ -67,6 +73,8 @@ export type ApiContext<A extends AuthMode, P, Q, B> = {
   query: Q;
   body: B;
   ip: string;
+  /** The app's build number, or null when it sent none (#432). */
+  appBuild: number | null;
 };
 
 /** What a handler may return: a service's result or an API result. */
@@ -91,6 +99,9 @@ async function run<A extends AuthMode, P, Q, B, T>(
   request: Request,
   context: RouteContext | undefined
 ): Promise<ApiResult<T>> {
+  // 0. The build, before anything that costs work: a broken one may ask all the time.
+  if (!options.anyBuild && buildRefused(request.headers)) return apiFail("UPDATE_REQUIRED", UPDATE_REQUIRED_MESSAGE);
+
   const ip = ipFromHeaders(request.headers);
 
   // 1–2. Authentication and onboarding.
@@ -149,6 +160,7 @@ async function run<A extends AuthMode, P, Q, B, T>(
     query,
     body,
     ip,
+    appBuild: parseBuild(request.headers.get(APP_BUILD_HEADER)),
   }));
   return result.ok ? { ok: true, data: result.data } : { ok: false, code: result.code, error: result.error };
 }
