@@ -50,6 +50,36 @@ describe("upload switches (#331)", () => {
     expect(details.find((d) => d.kind === "video")).toMatchObject({ state: "off", updatedAt: null, updatedBy: null });
   });
 
+  it("can't turn video on until video posts are built (#445)", async () => {
+    const mod = await moderator();
+    expect(await setUploadSwitch(mod.id, { kind: "video", state: "on" })).toEqual({
+      ok: false,
+      code: "INVALID",
+      error: "Video posts aren't ready yet, so video can't be turned on.",
+    });
+    expect(await prisma.uploadSwitch.count()).toBe(0);
+    expect(await prisma.modLog.count()).toBe(0);
+
+    expectOk(await setUploadSwitch(mod.id, { kind: "video", state: "maintenance" }));
+    expectOk(await setUploadSwitch(mod.id, { kind: "video", state: "off" }));
+    expect((await getUploadSwitches()).video.state).toBe("off");
+    const details = expectOk(await getUploadSwitchDetails(mod.id));
+    expect(details.map((d) => [d.kind, d.built])).toEqual([["photos", true], ["video", false]]);
+  });
+
+  it("reads a stored On for video as Off everywhere (#445)", async () => {
+    const mod = await moderator();
+    await prisma.uploadSwitch.create({ data: { kind: "VIDEO", state: "ON", updatedById: mod.id } });
+    const off = { state: "off", message: null };
+    expect((await getUploadSwitches()).video).toEqual(off);
+    expect(expectOk(await getUploadSwitchDetails(mod.id)).find((d) => d.kind === "video")).toMatchObject({
+      ...off,
+      updatedBy: { username: mod.username },
+    });
+    const config = await json<AppConfig>(await configRoute(request("/api/v1/config"), ctx()), 200);
+    expect(config.uploads.video).toEqual(off);
+  });
+
   it("are served to the app in GET /api/v1/config", async () => {
     const mod = await moderator();
     expectOk(await setUploadSwitch(mod.id, { kind: "video", state: "maintenance", message: "Testing video." }));

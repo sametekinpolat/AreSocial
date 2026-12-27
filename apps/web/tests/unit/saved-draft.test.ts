@@ -10,4 +10,11 @@ describe("savedDraftToFormData", () => {
     const link = savedDraftToFormData({ ...EMPTY_DRAFT, title: "Exam tips", media: { kind: "link", url: "https://example.com" } }, { postId: "p1" });
     expect(JSON.parse(link.get("media") as string)).toMatchObject({ kind: "link", url: "https://example.com" });
   });
+
+  it("never clears the saved post's media for a video it can't send (#445)", () => {
+    const video = { id: "v", name: "clip.mp4", file: null, previewUrl: "blob:v" };
+    expect(() => savedDraftToFormData({ ...EMPTY_DRAFT, title: "Exam tips", media: { kind: "video", video } }, { postId: "p1" })).toThrow(
+      "Videos can't be sent yet"
+    );
+  });
 });

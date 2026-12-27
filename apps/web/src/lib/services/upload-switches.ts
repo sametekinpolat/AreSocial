@@ -6,6 +6,7 @@ import type { MediaPurpose } from "@aresocial/shared/validations/media";
 import {
   DEFAULT_UPLOAD_SWITCHES,
   UPLOAD_KINDS,
+  UPLOAD_KIND_LABEL,
   UploadSwitchInputSchema,
   uploadKindFor,
   uploadNotice,
@@ -34,13 +35,27 @@ const TO_DB_STATE: Record<UploadSwitchState, DbUploadSwitchState> = {
 };
 const FROM_DB_STATE: Record<DbUploadSwitchState, UploadSwitchState> = { ON: "on", MAINTENANCE: "maintenance", OFF: "off" };
 
+/**
+ * Kinds whose posts aren't built yet: they can't be turned on, and an On that
+ * is already stored counts as Off (#445). Only the server knows this, so
+ * installed apps follow once a kind is taken out of the list.
+ */
+const NOT_BUILT: readonly UploadKind[] = ["video"]; // until #101
+
 const FORBIDDEN = () => fail("FORBIDDEN", "Only global moderators can change upload switches.");
+
+/** A stored switch as everyone sees it. */
+function fromRow(row: { kind: DbUploadKind; state: DbUploadSwitchState; message: string | null }): UploadSwitch {
+  const state = FROM_DB_STATE[row.state];
+  if (state === "on" && NOT_BUILT.includes(FROM_DB_KIND[row.kind])) return { state: "off", message: null };
+  return { state, message: row.message };
+}
 
 /** Every switch, with the default for any a moderator hasn't changed yet. */
 export async function getUploadSwitches(): Promise<UploadSwitches> {
   const rows = await prisma.uploadSwitch.findMany({ select: { kind: true, state: true, message: true } });
   const switches: UploadSwitches = { ...DEFAULT_UPLOAD_SWITCHES };
-  for (const row of rows) switches[FROM_DB_KIND[row.kind]] = { state: FROM_DB_STATE[row.state], message: row.message };
+  for (const row of rows) switches[FROM_DB_KIND[row.kind]] = fromRow(row);
   return switches;
 }
 
@@ -53,6 +68,8 @@ export async function uploadSwitchRefusal(purpose: MediaPurpose): Promise<Servic
 
 export type UploadSwitchDetail = UploadSwitch & {
   kind: UploadKind;
+  /** `false` while posts of this kind aren't built yet: it can't be turned on (#445). */
+  built: boolean;
   /** When and by whom it was last changed; `null` while it still has its default. */
   updatedAt: Date | null;
   updatedBy: { name: string | null; username: string | null } | null;
@@ -65,9 +82,10 @@ export async function getUploadSwitchDetails(moderatorId: string): Promise<Servi
     select: { kind: true, state: true, message: true, updatedAt: true, updatedBy: { select: { name: true, username: true } } },
   });
   const details = UPLOAD_KINDS.map((kind): UploadSwitchDetail => {
+    const built = !NOT_BUILT.includes(kind);
     const row = rows.find((r) => FROM_DB_KIND[r.kind] === kind);
-    if (!row) return { kind, ...DEFAULT_UPLOAD_SWITCHES[kind], updatedAt: null, updatedBy: null };
-    return { kind, state: FROM_DB_STATE[row.state], message: row.message, updatedAt: row.updatedAt, updatedBy: row.updatedBy };
+    if (!row) return { kind, built, ...DEFAULT_UPLOAD_SWITCHES[kind], updatedAt: null, updatedBy: null };
+    return { kind, built, ...fromRow(row), updatedAt: row.updatedAt, updatedBy: row.updatedBy };
   });
   return ok("Upload switches.", details);
 }
@@ -78,6 +96,9 @@ export async function setUploadSwitch(moderatorId: string, input: unknown): Prom
   const parsed = UploadSwitchInputSchema.safeParse(input);
   if (!parsed.success) return invalid(parsed.error, "The upload switch is not valid.");
   const { kind, state } = parsed.data;
+  if (state === "on" && NOT_BUILT.includes(kind)) {
+    return fail("INVALID", `${UPLOAD_KIND_LABEL[kind]} posts aren't ready yet, so ${UPLOAD_KIND_LABEL[kind].toLowerCase()} can't be turned on.`);
+  }
   // A note only means something while uploads are paused or off.
   const message = state === "on" ? null : parsed.data.message;
 
