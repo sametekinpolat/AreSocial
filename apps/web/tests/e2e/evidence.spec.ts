@@ -1,9 +1,16 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import type { Page } from "@playwright/test";
 import { as, expect, test, toast, USERS } from "./fixtures";
 import { severalAccountsText } from "@/lib/evidence/query";
 import { idOf, query } from "./db";
 import { newUser } from "./new-user";
+
+/**
+ * The lookup form that is shown. Right after a load, React can still hold a
+ * hidden copy of the streamed page, which a role leaves out and an id doesn't.
+ */
+const lookUpForm = (page: Page) => page.getByRole("form", { name: "Look up activity records" });
 
 /** The evidence screen for global moderators (#103). */
 test.describe("evidence", () => {
@@ -70,8 +77,8 @@ test.describe("evidence", () => {
   test("says when an email matches a deleted account and a newer one", async ({ page }) => {
     const { email } = await newUser();
     const lookUp = async () => {
-      await page.locator("#records-q").fill(email.toUpperCase());
-      await page.locator("#records-reason").fill("Legal request e2e/417");
+      await lookUpForm(page).locator("#records-q").fill(email.toUpperCase());
+      await lookUpForm(page).locator("#records-reason").fill("Legal request e2e/417");
       await page.getByRole("button", { name: "Look up" }).click();
       await expect(page.getByText(/No activity records|\d+ records? for/)).toBeVisible();
     };
@@ -91,10 +98,10 @@ test.describe("evidence", () => {
     const { email } = await newUser();
     const period = "2026-03-01 to 2026-03-31 (whole days, Istanbul time)";
     await page.goto("/moderation/evidence");
-    await page.locator("#records-q").fill(email);
-    await page.locator("#records-from").fill("2026-03-01");
-    await page.locator("#records-to").fill("2026-03-31");
-    await page.locator("#records-reason").fill("Legal request e2e/414");
+    await lookUpForm(page).locator("#records-q").fill(email);
+    await lookUpForm(page).locator("#records-from").fill("2026-03-01");
+    await lookUpForm(page).locator("#records-to").fill("2026-03-31");
+    await lookUpForm(page).locator("#records-reason").fill("Legal request e2e/414");
     await page.getByRole("button", { name: "Look up" }).click();
     await expect(page.getByText(`Nothing recorded for “${email}”, ${period}`)).toBeVisible();
 

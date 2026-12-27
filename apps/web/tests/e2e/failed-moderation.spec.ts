@@ -169,11 +169,12 @@ test.describe("global moderation", () => {
     await expect(records.getByText(NETWORK_MESSAGE)).toBeVisible();
     await expect(records.getByLabel("Why is it on legal hold?")).toHaveValue("Court order e2e/370");
 
-    await main.locator("#records-q").fill(USERS.owner.username);
-    await main.locator("#records-reason").fill("Legal request e2e/370");
-    await main.getByRole("form", { name: "Look up activity records" }).getByRole("button").first().click();
+    const lookUp = main.getByRole("form", { name: "Look up activity records" });
+    await lookUp.locator("#records-q").fill(USERS.owner.username);
+    await lookUp.locator("#records-reason").fill("Legal request e2e/370");
+    await lookUp.getByRole("button").first().click();
     await expect(page.getByText(NETWORK_MESSAGE)).toHaveCount(2);
-    await expect(main.locator("#records-reason")).toHaveValue("Legal request e2e/370");
+    await expect(lookUp.locator("#records-reason")).toHaveValue("Legal request e2e/370");
 
     // The entries stay the old filter's, so its name does too.
     const log = main.getByRole("list", { name: "Access log" });
