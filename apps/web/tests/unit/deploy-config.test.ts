@@ -173,6 +173,57 @@ describe("the settings each container gets (#449)", () => {
   });
 });
 
+describe("the key that keeps server action ids the same between builds (#460)", () => {
+  const read = (path: string) => readFileSync(join(__dirname, "../../../..", path), "utf8").replaceAll("\r\n", "\n");
+  const NAME = "NEXT_SERVER_ACTIONS_ENCRYPTION_KEY";
+  const workflow = read(".github/workflows/deploy.yaml");
+  const dockerfile = read("deploy/Dockerfile");
+  const steps = workflow.split(/\n(?= {6}- )/);
+  const step = (name: string) => steps.find((text) => text.includes(`- name: ${name}\n`)) ?? "";
+
+  it("reaches the web build as a build secret, and never a pull request", () => {
+    const build = step("Build web image");
+    expect(build).toMatch(
+      new RegExp(`^ {10}secrets: \\$\\{\\{ github\\.event_name != 'pull_request' && format\\('server_actions_key=\\{0\\}', secrets\\.${NAME}\\) \\|\\| '' \\}\\}$`, "m")
+    );
+    expect(dockerfile).toMatch(/^RUN --mount=type=secret,id=server_actions_key \\\n(.*\\\n)+ +pnpm --filter @aresocial\/web build$/m);
+    expect(dockerfile).toContain(`export ${NAME}="$(cat /run/secrets/server_actions_key)"`);
+  });
+
+  it("is never a build argument or an image setting", () => {
+    expect(step("Build web image").match(/build-args: \|\n((?: {12}.*\n)+)/)?.[1]).not.toContain(NAME);
+    expect(dockerfile).not.toMatch(new RegExp(`(ARG|ENV)[^\\n]*${NAME}`));
+    expect(step("Build worker image")).not.toContain(NAME);
+  });
+
+  it("is checked before anything is built, except for pull requests", () => {
+    const order = ["Check the server actions key", "Build web image"].map((name) => steps.indexOf(step(name)));
+    expect(order[0]).toBeGreaterThan(-1);
+    expect(order[0]).toBeLessThan(order[1]);
+    expect(step("Check the server actions key")).toContain("if: github.event_name != 'pull_request'");
+  });
+
+  it.skipIf(process.platform === "win32" && spawnSync("sh", ["-c", ":"]).error !== undefined)(
+    "must be standard base64 of 32 bytes, and is never printed",
+    () => {
+      const script = step("Check the server actions key").split("run: |\n")[1].replace(/^ {10}/gm, "");
+      const check = (key: string) => {
+        const run = spawnSync("sh", ["-c", 'exec bash -e -c "$SCRIPT"'], { env: { ...process.env, SCRIPT: script, KEY: key }, encoding: "utf8" });
+        const output = run.stdout + run.stderr;
+        if (key) expect(output).not.toContain(key);
+        return { ok: run.status === 0, output };
+      };
+      const bytes = Buffer.alloc(32, 0xfb);
+      expect(check(bytes.toString("base64"))).toEqual({ ok: true, output: "" });
+      for (const wrong of ["", bytes.toString("base64url"), Buffer.alloc(16, 1).toString("base64"), `${bytes.toString("base64")} x`]) {
+        const { ok, output } = check(wrong);
+        expect(ok, wrong).toBe(false);
+        expect(output).toContain(`::error::The repository secret ${NAME}`);
+      }
+    }
+  );
+});
+
 describe("the staging database (#388)", () => {
   const read = (path: string) => readFileSync(join(__dirname, "../../../..", path), "utf8").replaceAll("\r\n", "\n");
   const postgres = read("deploy/docker-compose.yml").match(/^  postgres:\n(?: {4}.*\n|\n)+/m)![0];

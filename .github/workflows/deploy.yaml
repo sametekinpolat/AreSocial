@@ -52,6 +52,18 @@ jobs:
           # The build number is the commit count.
           fetch-depth: 0
 
+      # Without a fixed key every build gives all server actions new ids, and
+      # tabs opened before a deploy stop working (#460, docs/deployment.md).
+      - name: Check the server actions key
+        if: github.event_name != 'pull_request'
+        env:
+          KEY: ${{ secrets.NEXT_SERVER_ACTIONS_ENCRYPTION_KEY }}
+        run: |
+          if [[ ! "$KEY" =~ ^[A-Za-z0-9+/]{43}=$ ]]; then
+            echo "::error::The repository secret NEXT_SERVER_ACTIONS_ENCRYPTION_KEY is missing or isn't standard base64 of 32 bytes. See docs/deployment.md."
+            exit 1
+          fi
+
       - name: Work out version, build number and tag
         id: version
         run: |
@@ -95,6 +107,8 @@ jobs:
             APP_VERSION=${{ steps.version.outputs.version }}
             APP_BUILD=${{ steps.version.outputs.build }}
             APP_COMMIT=${{ steps.version.outputs.commit }}
+          # Pull requests build with a random key and never get this one.
+          secrets: ${{ github.event_name != 'pull_request' && format('server_actions_key={0}', secrets.NEXT_SERVER_ACTIONS_ENCRYPTION_KEY) || '' }}
           cache-from: type=gha,scope=web
           cache-to: type=gha,scope=web,mode=max
 

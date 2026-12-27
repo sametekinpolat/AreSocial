@@ -263,9 +263,11 @@ SQL
 | `/opt/aresocial/.env` on the server (`chmod 600`) | Every app secret: database password, `AUTH_SECRET`, SMTP, S3 keys, tunnel token… Template: `deploy/.env.staging.example` |
 | GitHub → Settings → Environments → `deploy` → secrets | `STAGING_SSH_HOST`, `STAGING_SSH_PORT` (optional), `STAGING_SSH_USER`, `STAGING_SSH_KEY`, `STAGING_SSH_KNOWN_HOSTS` |
 | GitHub → Settings → Secrets and variables → Actions → **Variables** | `STAGING_APP_URL`, `STAGING_MEDIA_BASE_URL`, `STAGING_S3_PUBLIC_ENDPOINT` (public; built into the web image) |
+| The same page → **Secrets** → repository secrets | `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` (see below) |
 
 The repository is public, and so are its Actions logs: hosts, users and keys
-are secrets so they are masked, and nothing secret goes into an image.
+are secrets so they are masked, and nothing secret goes into an image. The one
+exception is `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`, described below.
 
 The web server and worker run with `DEPLOY_ENV=staging` and **refuse to
 start when a required setting is missing**; the error names the process and
@@ -302,6 +304,30 @@ secret. Set it once (32 random bytes, base64url; the command is in the
 template) and never change it: with another key every user's authenticator
 app stops working and they need a 2FA reset. Keep a copy with the database
 backups' key material.
+
+**`NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`** (#460) keeps tabs that were open during a
+deploy working. On the web, posting, commenting, voting and so on call server
+actions by an id that depends on this key. With the same key in every build, an
+action that didn't change keeps its id. If it did change, the tab says that
+AreSocial was updated and offers a Reload button.
+
+- **Where:** a GitHub Actions **repository** secret. The build job doesn't run in
+  the `deploy` environment, so it can't read a secret from there. A build for `main`
+  fails when it is missing or malformed. Pull requests and local builds use a
+  random key.
+- **Create it:** standard base64 of 32 bytes, not the base64url of the other keys:
+  `node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"`
+- **Replace it:** change the secret, then deploy a **new commit**. Running the same
+  commit again can reuse the cached build with the old key. Tabs that are open
+  then need one reload.
+- **Each environment** with its own images needs its own key.
+- **It ends up inside the web image,** so treat it as readable by anyone who can
+  download the image. Next.js uses it to encrypt values that an action defined
+  inside a component captures from around it. We have no such actions. Don't add
+  one that captures something private.
+- **Old tabs call newer code.** An action must keep checking its input. When its
+  meaning changes but its arguments don't, give it a new name, so that old tabs
+  ask for a reload instead of doing something else.
 
 **`SUPPORT_EMAIL`** (#349, optional): an address people who can't get in
 can write to. The two-factor step of sign-in, on the web and in the app (through

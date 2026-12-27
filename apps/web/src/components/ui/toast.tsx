@@ -4,6 +4,7 @@ import * as React from "react"
 import { Toast as ToastPrimitive } from "radix-ui"
 import { AlertCircle, CheckCircle2, Info, X } from "lucide-react"
 
+import { asksForReload, reloadPage } from "@/lib/outdated-tab"
 import { cn } from "@/lib/utils"
 import { softTone } from "./tones"
 
@@ -28,6 +29,9 @@ type ToastOptions = {
 
 type ToastItem = ToastOptions & { id: number; title: string; tone: ToastTone; open: boolean }
 
+/** An outdated tab (#460): the message stays until it is dismissed, with a Reload button. */
+const RELOAD: ToastOptions = { duration: Infinity, action: { label: "Reload", onClick: reloadPage } }
+
 const MAX_VISIBLE = 3
 const DURATION: Record<ToastTone, number> = { success: 3500, info: 4000, danger: 6000 }
 const ICON = { success: CheckCircle2, danger: AlertCircle, info: Info }
@@ -48,7 +52,7 @@ function push(title: string, tone: ToastTone, opts: ToastOptions = {}) {
   const id = nextId++
   // Same message twice in a row (double tap) → replace, don't stack.
   const rest = items.filter((t) => !(t.open && t.title === title && t.tone === tone))
-  items = [...rest.slice(-(MAX_VISIBLE - 1)), { id, title, tone, open: true, ...opts }]
+  items = [...rest.slice(-(MAX_VISIBLE - 1)), { id, title, tone, open: true, ...(asksForReload(title) && RELOAD), ...opts }]
   emit()
   return id
 }

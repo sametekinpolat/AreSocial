@@ -11,3 +11,6 @@ export const UNAVAILABLE_MESSAGE = "AreSocial can't answer right now. Please try
 
 /** The web page is older than the server, so trying again can't work (#460). */
 export const APP_UPDATED_MESSAGE = "AreSocial was updated. Copy your text and reload the page.";
+
+/** A script file that is gone and one that a bad connection stopped look the same (#460). */
+export const MISSING_SCRIPT_MESSAGE = "AreSocial was updated or your connection dropped. Reload the page to continue.";
