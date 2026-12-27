@@ -1,8 +1,9 @@
 "use client";
 
-import { useState, useTransition } from "react";
-import { callAction } from "@/lib/call-action";
-import { toast } from "@/components/ui/toast";
+import { useOptimisticChange } from "@/hooks/use-optimistic-change";
+
+/** What a save action answers: the state as stored, and when (ms, #379). */
+export type SaveResult = { error: string } | { saved: boolean; at: number };
 
 /**
  * Optimistic Save / Saved state for anything bookmarkable (#108). `send`
@@ -11,29 +12,31 @@ import { toast } from "@/components/ui/toast";
  * server agreed, e.g. so the Saved list can drop an unsaved item.
  */
 export function useOptimisticSave({
+  id,
+  asOf,
   isSaved,
   send,
   onChange,
 }: {
+  id: string;
+  /** When the server read `isSaved`. */
+  asOf: number;
   isSaved: boolean;
-  send: (saved: boolean) => Promise<{ error?: string } | undefined | void>;
+  send: (saved: boolean) => Promise<SaveResult>;
   onChange?: (saved: boolean) => void;
 }) {
-  const [saved, setSaved] = useState(isSaved);
-  const [isPending, startTransition] = useTransition();
+  const { value: saved, set, isPending } = useOptimisticChange("saved", id, isSaved, asOf);
 
   function toggle() {
     const next = !saved;
-    setSaved(next);
-    startTransition(async () => {
-      const result = await callAction(() => send(next));
-      if (result?.error) {
-        setSaved(!next);
-        toast.error(result.error);
-        return;
-      }
-      onChange?.(next);
-    });
+    set(
+      next,
+      async () => {
+        const result = await send(next);
+        return "error" in result ? result : { value: result.saved, at: result.at };
+      },
+      () => onChange?.(next)
+    );
   }
 
   return { saved, toggle, isPending };

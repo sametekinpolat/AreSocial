@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { auth } from "@/auth";
 import { CommunityPageClient } from "@/components/communities/community-page-client";
 import { getCommunityMeta, getCommunityOverview } from "@/lib/services/communities";
+import { datedPage } from "@/lib/dated";
 import { formatCount } from "@/lib/format";
 import { getCommunityPostsPage, parseCommunityPostSort } from "@/lib/services/posts";
 import { getUpcomingEvents } from "@/lib/services/events";
@@ -48,7 +49,7 @@ export default async function CommunityPage({
   const currentFlair = community.flairs.find((f) => f.id === query.flair)?.id ?? null;
 
   const [feed, events] = await Promise.all([
-    getCommunityPostsPage(community.id, currentSort, viewerId, null, currentFlair),
+    datedPage(() => getCommunityPostsPage(community.id, currentSort, viewerId, null, currentFlair)),
     getUpcomingEvents(community.id, viewerId),
   ]);
 

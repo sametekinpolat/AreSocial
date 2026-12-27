@@ -15,6 +15,7 @@ import { toast } from "@/components/ui/toast";
 import { EMPTY_DRAFT, draftProblem, type MediaDraft, type PostDraft } from "@/lib/post-draft";
 import { normalizeHref } from "@aresocial/shared/rich-text/schema";
 import type { FeedPostData, PostMedia } from "@aresocial/shared/posts";
+import type { Dated } from "@/lib/dated";
 
 /**
  * A short clip recorded from an animated canvas in the browser, so the
@@ -99,7 +100,8 @@ function draftMedia(media: MediaDraft | null): PostMedia | null {
   return { kind: "video", video: { id: media.video.id, url: media.video.previewUrl, posterUrl: null } };
 }
 
-const BASE_POST: FeedPostData = {
+const BASE_POST: FeedPostData & Dated = {
+  asOf: 0,
   id: "preview",
   title: "",
   body: null,
@@ -134,7 +136,7 @@ export function EditorPreview({ demoVideoUrl }: { demoVideoUrl: string | null })
   const [draft, setDraft] = useState<PostDraft>(EMPTY_DRAFT);
   const [view, setView] = useState<"card" | "detail">("card");
 
-  const previewPost: FeedPostData = useMemo(
+  const previewPost: FeedPostData & Dated = useMemo(
     () => ({
       ...BASE_POST,
       title: draft.title || "Your title shows here",
@@ -147,7 +149,7 @@ export function EditorPreview({ demoVideoUrl }: { demoVideoUrl: string | null })
 
   const problem = draftProblem(draft, { uploads: true });
 
-  const cardStates: { label: string; note: string; post: FeedPostData }[] = [
+  const cardStates: { label: string; note: string; post: FeedPostData & Dated }[] = [
     {
       label: "Video",
       note: "Header + video. Body appears once the post is opened.",

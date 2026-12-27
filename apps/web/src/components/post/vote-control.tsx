@@ -1,11 +1,10 @@
 "use client";
 
-import { useRef, useState, useTransition } from "react";
+import { useState } from "react";
 import { ArrowBigDown, ArrowBigUp } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { formatCount } from "@/lib/format";
-import { callAction } from "@/lib/call-action";
-import { toast } from "@/components/ui/toast";
+import { useOptimisticChange } from "@/hooks/use-optimistic-change";
 
 import { applyVote, targetVote, type VoteResult, type VoteValue } from "@/lib/votes";
 
@@ -17,47 +16,35 @@ export type { VoteResult, VoteValue };
  * - Each click sends the **target** vote (1, -1 or 0 for none), never
  *   "toggle", so a slow or repeated request can't flip the server to the
  *   opposite of what the screen shows.
- * - The server's answer (counts and vote as stored) replaces the guess,
- *   but only for the latest click: an older answer arriving late is ignored.
+ * - The server's answer (counts and vote as stored) replaces the guess, here
+ *   and in every other copy of the item, also after Back (#379). It counts
+ *   until data read later (`asOf`) arrives.
  * - On failure the state goes back to what it was before that click.
- * - New props (fresh page data) replace the state when no vote is in flight.
  */
 export function useOptimisticVote({
+  id,
+  asOf,
   upvotes,
   downvotes,
   myVote,
   send,
 }: {
+  id: string;
+  /** When the server read the counts and the vote below. */
+  asOf: number;
   upvotes: number;
   downvotes: number;
   myVote: VoteValue | null;
-  send: (value: VoteValue | 0) => Promise<{ error?: string } | VoteResult>;
+  send: (value: VoteValue | 0) => Promise<{ error: string } | VoteResult>;
 }) {
-  const [state, setState] = useState({ up: upvotes, down: downvotes, mine: myVote });
-  const [synced, setSynced] = useState({ upvotes, downvotes, myVote });
-  const [isPending, startTransition] = useTransition();
-  const latest = useRef(0);
-
-  // Fresh data from the server (navigation, refresh): take it unless a vote is on its way.
-  if (synced.upvotes !== upvotes || synced.downvotes !== downvotes || synced.myVote !== myVote) {
-    setSynced({ upvotes, downvotes, myVote });
-    if (!isPending) setState({ up: upvotes, down: downvotes, mine: myVote });
-  }
+  const { value: state, set, isPending } = useOptimisticChange("vote", id, { up: upvotes, down: downvotes, mine: myVote }, asOf);
 
   function vote(pressed: VoteValue) {
-    const prev = state;
-    const target = targetVote(prev.mine, pressed);
-    setState(applyVote(prev, target));
-    const id = ++latest.current;
-    startTransition(async () => {
-      const result = await callAction(() => send(target));
-      if (id !== latest.current) return; // a newer click owns the state now
-      if ("error" in result && result.error) {
-        setState(prev);
-        toast.error(result.error);
-        return;
-      }
-      if ("upvotes" in result) setState({ up: result.upvotes, down: result.downvotes, mine: result.myVote });
+    const target = targetVote(state.mine, pressed);
+    set(applyVote(state, target), async () => {
+      const result = await send(target);
+      if ("error" in result) return result;
+      return { value: { up: result.upvotes, down: result.downvotes, mine: result.myVote }, at: result.at };
     });
   }
 

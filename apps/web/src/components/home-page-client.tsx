@@ -33,6 +33,7 @@ import { FeedMore } from "@/components/post/feed-more";
 import { usePostComposer } from "@/hooks/use-post-composer";
 import { ComposerFlairPicker } from "@/components/flairs/composer-flair-picker";
 import { useInfiniteFeed } from "@/hooks/use-infinite-feed";
+import type { Dated } from "@/lib/dated";
 import { loadHomeFeedAction } from "@/actions/feed";
 import type { Page } from "@aresocial/shared/api";
 import { eventTimeParts } from "@aresocial/shared/event-time";
@@ -40,7 +41,7 @@ import { cn, slugify } from "@/lib/utils";
 
 type JoinedCommunity = { id: string; name: string };
 
-type FeedPost = PostCardData & { authorName: string };
+type FeedPost = PostCardData & Dated & { authorName: string };
 
 /* ── Community picker ───────────────────────────────────────────────────── */
 function CommunityPicker({

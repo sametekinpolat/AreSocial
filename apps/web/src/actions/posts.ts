@@ -7,6 +7,8 @@ import { limitAction } from "@/lib/action-limits";
 import { createPost, deletePost, getOwnPostBody, getPostLocation, setPostVote, updatePost } from "@/lib/services/posts";
 import { setPostSaved } from "@/lib/services/saved";
 import { toActionState, type ActionState } from "@/lib/services/result";
+import type { SaveResult } from "@/hooks/use-optimistic-save";
+import type { VoteResult } from "@/lib/votes";
 
 /** The post an earlier try had already saved, without the latest changes (#369): the composer goes on editing it. */
 export type SavedPost = { id: string; community: { id: string; name: string }; flairId: string | null };
@@ -73,31 +75,31 @@ export async function deletePostAction(formData: FormData): Promise<PostActionRe
  * Sets your vote on a post (#201): 1, -1 or 0 for none. Idempotent and
  * locked per user and post (`setPostVote`, same as the API). Answers the
  * stored counts; it doesn't revalidate any page, so a vote never re-runs
- * the feed or post query. The card's optimistic state is the truth until
- * the next navigation.
+ * the feed or post query. `at` is when it was stored: the tab shows your
+ * vote on older copies of the post, also after Back (#379).
  */
 export async function votePostAction(
   postId: string,
   value: 1 | -1 | 0
-): Promise<{ error: string } | { upvotes: number; downvotes: number; myVote: 1 | -1 | null }> {
+): Promise<{ error: string } | VoteResult> {
   const session = await auth();
   if (!session?.user?.id) return { error: "You must be logged in to vote." };
   if (value !== 1 && value !== -1 && value !== 0) return { error: "That vote isn't valid." };
 
   const result = await setPostVote(session.user.id, postId, value);
-  return result.ok ? result.data : { error: result.error };
+  return result.ok ? { ...result.data, at: Date.now() } : { error: result.error };
 }
 
 /** Saves or unsaves a post (#108). Sets rather than toggles, so a retry is safe. */
-export async function savePostAction(postId: string, saved: boolean): Promise<PostActionResult & { saved?: boolean }> {
+export async function savePostAction(postId: string, saved: boolean): Promise<SaveResult> {
   const session = await auth();
   if (!session?.user?.id) return { error: "You must be logged in to save." };
   const limited = await limitAction("save", session.user.id);
-  if (limited) return toActionState(limited);
+  if (limited) return { error: limited.error };
 
   const result = await setPostSaved(session.user.id, postId, saved);
   if (result.ok) revalidatePath("/saved");
-  return result.ok ? { success: result.message, saved: result.data.saved } : { error: result.error };
+  return result.ok ? { saved: result.data.saved, at: Date.now() } : { error: result.error };
 }
 
 /** The full body of your own post, to edit it from a feed card (#206). */

@@ -44,6 +44,7 @@ import {
 import { setCommentSavedAction } from "@/actions/saved";
 import { callAction } from "@/lib/call-action";
 import type { CommentData, CommentNode } from "@/lib/comments";
+import type { Dated } from "@/lib/dated";
 import { commentDoc } from "@aresocial/shared/rich-text/comment";
 import { ReportSheet } from "@/components/reports/report-sheet";
 import { formatCount, handleLabel } from "@/lib/format";
@@ -234,6 +235,8 @@ function MoreReplies({ node }: { node: CommentNode }) {
 function CommentBody({ node, onCollapse }: { node: CommentNode; onCollapse?: () => void }) {
   const { postId, postPath, viewerId, viewerHandle, onGuestAction, onSent, onDeleted } = useThread();
   const isOwn = viewerId === node.authorId;
+  // The server dates every comment (`DatedCommentsPage`); the shared tree's type doesn't say so.
+  const { asOf = 0 } = node as Partial<Dated>;
   const [mode, setMode] = useState<"idle" | "reply" | "edit">("idle");
   const [isReporting, setIsReporting] = useState(false);
   // Older comments are Markdown; they open converted in the editor (#156).
@@ -250,6 +253,8 @@ function CommentBody({ node, onCollapse }: { node: CommentNode; onCollapse?: () 
   const { share, copied } = useShare();
 
   const { score, myVote, vote, isPending: isVoting } = useOptimisticVote({
+    id: node.id,
+    asOf,
     upvotes: node.upvotes,
     downvotes: node.downvotes,
     myVote: node.myVote,
@@ -273,6 +278,8 @@ function CommentBody({ node, onCollapse }: { node: CommentNode; onCollapse?: () 
     toggle: toggleSave,
     isPending: isSaving,
   } = useOptimisticSave({
+    id: node.id,
+    asOf,
     isSaved: node.isSaved,
     send: (saved) => setCommentSavedAction(node.id, saved),
     onChange: (saved) => toast.success(saved ? "Comment saved" : "Removed from saved"),

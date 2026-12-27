@@ -15,7 +15,7 @@ import {
   type CommentData,
   type CommentList,
   type CommentSort,
-  type CommentsPage,
+  type DatedCommentsPage,
 } from "@/lib/comments";
 
 /**
@@ -24,7 +24,7 @@ import {
  * to it. When the server sends the page again (after a change), its copies
  * of the comments replace the ones here.
  */
-export function useCommentList(postId: string, initial: CommentsPage) {
+export function useCommentList(postId: string, initial: DatedCommentsPage) {
   const [list, setList] = useState<CommentList>(() => commentList(initial));
   const [sort, setSortState] = useState<CommentSort>("best");
   const [seen, setSeen] = useState(initial);

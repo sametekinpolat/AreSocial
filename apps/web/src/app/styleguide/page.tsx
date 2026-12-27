@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { StyleguideClient } from "./styleguide-client";
 import type { FeedPostData } from "@aresocial/shared/posts";
+import type { Dated } from "@/lib/dated";
 import {
   MOCK_LINK_PREVIEW_IMAGE,
   MOCK_PHOTOS,
@@ -17,11 +18,11 @@ import {
 export const metadata = { title: "Styleguide" };
 
 /** Dev-only design-system playground. Not available in production builds. */
-function buildMockPosts(): FeedPostData[] {
+function buildMockPosts(): (FeedPostData & Dated)[] {
   const now = Date.now();
   const hour = 3_600_000;
   const iso = (offset: number) => new Date(now + offset).toISOString();
-  const base = { upvotes: 0, downvotes: 0, myVote: null, isSaved: false, commentCount: 0, event: null, media: null, excerpt: "" } as const;
+  const base = { asOf: now, upvotes: 0, downvotes: 0, myVote: null, isSaved: false, commentCount: 0, event: null, media: null, excerpt: "" } as const;
 
   return [
     {
