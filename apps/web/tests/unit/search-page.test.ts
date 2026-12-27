@@ -29,7 +29,7 @@ function page(more: Partial<SearchResults["more"]>) {
     community: null,
     operators: [],
   } as SearchResults;
-  const html = renderToStaticMarkup(createElement(SearchPageClient, { params: parseSearchParams({ q: "ka" }), results, error: null }));
+  const html = renderToStaticMarkup(createElement(SearchPageClient, { params: parseSearchParams({ q: "ka" }), results, asOf: 0, error: null }));
   return html.replace(/<[^>]+>/g, "|").replace(/\|+/g, "|");
 }
 

@@ -152,6 +152,8 @@ export function ConversationView({
   /* ── Live ── */
   /** Goes up when the list is replaced, so a load of older messages for the old list is dropped. */
   const replaced = useRef(0);
+  /** Still the page this chat opened with. After Back that is an old copy (#379). */
+  const asOpened = useRef(true);
   useCatchUp(async () => {
     if (!id) return;
     const gap = gapCount();
@@ -160,17 +162,20 @@ export function ConversationView({
     if (!result.ok) return;
     const page = result.data;
     const newest = page.messages.at(-1);
-    if (leavesHole(synced.current, page)) {
-      // More than a page was missed: start over from this page, and scroll up for the rest.
+    const hole = leavesHole(synced.current, page);
+    if (newest && (hole || asOpened.current)) {
+      // More than a page was missed, or older messages here may have been deleted since: start over
+      // from this page, and scroll up for the rest.
       replaced.current++;
-      stick.current = true;
-      setMessages((list) => mergeMessages(list.filter((m) => compareMessages(m, newest!) > 0), page.messages));
+      if (hole) stick.current = true;
+      setMessages((list) => mergeMessages(list.filter((m) => compareMessages(m, newest) > 0), page.messages));
       setCursor(page.nextCursor);
       setOlderError(null);
     } else {
       setMessages((list) => mergeMessages(list, page.messages));
     }
     setEligibility((prev) => ({ ...prev, canSend: page.canSend }));
+    asOpened.current = false;
     advance(newest);
     syncedAtGap.current = gap;
     if (lastLive.current?.gap === gap && gap === gapCount()) advance(lastLive.current.message);
@@ -212,6 +217,7 @@ export function ConversationView({
       if (list !== replaced.current) return;
       if (!result.ok) return setOlderError(result.error);
       setOlderError(null);
+      asOpened.current = false;
       const el = scroller.current;
       keepOffset.current = el ? el.scrollHeight - el.scrollTop : null;
       setMessages((list) => [...result.data.messages.filter((m) => !list.some((o) => o.id === m.id)), ...list]);

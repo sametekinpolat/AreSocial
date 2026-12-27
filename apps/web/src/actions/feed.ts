@@ -1,6 +1,7 @@
 "use server";
 
 import { auth } from "@/auth";
+import { datedPage, type Dated } from "@/lib/dated";
 import { getCommunityPostsPage, getHomeFeedPage, parseCommunityPostSort } from "@/lib/services/posts";
 import type { ServiceResult } from "@/lib/services/result";
 import type { Page } from "@aresocial/shared/api";
@@ -14,9 +15,9 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  * tokens only, so the web loads the rest through these.
  */
 
-export async function loadHomeFeedAction(cursor: string): Promise<ServiceResult<Page<FeedPostData>>> {
+export async function loadHomeFeedAction(cursor: string): Promise<ServiceResult<Page<FeedPostData & Dated>>> {
   const session = await auth();
-  return getHomeFeedPage(session?.user?.id ?? null, String(cursor));
+  return datedPage(() => getHomeFeedPage(session?.user?.id ?? null, String(cursor)));
 }
 
 export async function loadCommunityPostsAction(
@@ -24,8 +25,10 @@ export async function loadCommunityPostsAction(
   sort: string,
   cursor: string,
   flairId?: string | null
-): Promise<ServiceResult<Page<FeedPostData>>> {
+): Promise<ServiceResult<Page<FeedPostData & Dated>>> {
   const session = await auth();
   const flair = typeof flairId === "string" && UUID.test(flairId) ? flairId : null;
-  return getCommunityPostsPage(String(communityId), parseCommunityPostSort(sort), session?.user?.id ?? null, String(cursor), flair);
+  return datedPage(() =>
+    getCommunityPostsPage(String(communityId), parseCommunityPostSort(sort), session?.user?.id ?? null, String(cursor), flair)
+  );
 }

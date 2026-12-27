@@ -7,6 +7,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { UserProfileClient } from "@/components/user-profile-client";
 import { canMessage } from "@/lib/services/messages";
 import { isBlockedBy } from "@/lib/services/blocks";
+import { dated, readDated } from "@/lib/dated";
 import { findProfileUser, getUserProfile } from "@/lib/services/users";
 import { getHeldBadges, listActiveBadges } from "@/lib/services/badges";
 import type { BadgeAdmin } from "@/components/badges/profile-badges";
@@ -65,14 +66,22 @@ export default async function UserProfilePage({ params }: { params: Params }) {
     );
   }
 
-  const [profile, badgeAdmin, messaging] = await Promise.all([
-    getUserProfile(user, viewerId),
+  const [{ value: profile, asOf }, badgeAdmin, messaging] = await Promise.all([
+    readDated(() => getUserProfile(user, viewerId)),
     getBadgeAdmin(viewerId, user.id),
     // The Message button (#340): whether you can, and why not.
     viewerId && viewerId !== user.id ? canMessage(viewerId, user.id) : null,
   ]);
 
-  return <UserProfileClient {...profile} badgeAdmin={badgeAdmin} messaging={messaging} />;
+  return (
+    <UserProfileClient
+      {...profile}
+      posts={dated(profile.posts, asOf)}
+      comments={dated(profile.comments, asOf)}
+      badgeAdmin={badgeAdmin}
+      messaging={messaging}
+    />
+  );
 }
 
 /** Assign and revoke controls for global moderators (#138); `null` for everyone else. */

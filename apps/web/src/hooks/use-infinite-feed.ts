@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useState, useTransition } from "react";
+import { useSession } from "next-auth/react";
 import { callAction } from "@/lib/call-action";
 import type { Page } from "@aresocial/shared/api";
 import type { ServiceResult } from "@aresocial/shared/result";
@@ -32,7 +33,9 @@ if (typeof window !== "undefined") {
   const navigation = (window as { navigation?: EventTarget }).navigation;
   if (navigation) {
     navigation.addEventListener("navigate", (event) => {
-      fromHistory = (event as TraverseEvent).navigationType === "traverse";
+      const type = (event as TraverseEvent).navigationType;
+      // The router also replaces the address of the page it just showed, before a slow render of it (#379).
+      if (type !== "replace") fromHistory = type === "traverse";
     });
   } else {
     window.addEventListener("popstate", () => {
@@ -76,15 +79,17 @@ export function mergeFirstPage<T extends Item>(shown: Loaded<T>, first: Page<T>)
 }
 
 /**
- * Infinite scroll over a cursor-paged feed (#167). `key` names the feed
- * and its sort: when it changes the list starts over. `first` is the
- * server-rendered first batch; `load` fetches the batch after a cursor.
+ * Infinite scroll over a cursor-paged feed (#167). `feed` names the feed
+ * and its sort: when it changes the list starts over. So does another
+ * account in the same tab, whose votes and saves aren't these (#379). `first`
+ * is the server-rendered first batch; `load` fetches the batch after a cursor.
  */
 export function useInfiniteFeed<T extends Item>(
-  key: string,
+  feed: string,
   first: Page<T>,
   load: (cursor: string) => Promise<ServiceResult<Page<T>>>
 ) {
+  const key = `${useSession().data?.user?.id ?? ""}:${feed}`;
   const [restored] = useState(() => {
     const cached = fromHistory ? loadedFeeds.get(key) : undefined;
     return cached ? (cached as unknown as Loaded<T> & { scrollY: number }) : null;
@@ -123,8 +128,10 @@ export function useInfiniteFeed<T extends Item>(
     loadedFeeds.set(key, { items: state.items, nextCursor: state.nextCursor, scrollY: saved?.scrollY ?? 0 });
   }, [key, state.items, state.nextCursor]);
 
-  // Remember the scroll position while this feed is on screen.
-  useEffect(() => {
+  // Remember the scroll position while this feed is on screen. A layout effect
+  // stops listening before the next page scrolls to the top: a plain effect
+  // can stop later, and then the top was remembered as the reader's place (#379).
+  useLayoutEffect(() => {
     let frame = 0;
     const onScroll = () => {
       cancelAnimationFrame(frame);

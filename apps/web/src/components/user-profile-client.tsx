@@ -48,7 +48,9 @@ import { StatTile } from "@/components/ui/stat-tile";
 import { CommunityAvatar } from "@/components/community/community-avatar";
 import { CommunityCard, type CommunityCardData } from "@/components/community/community-card";
 import { CommunityTheme } from "@/components/community/community-theme";
+import { CommentScore } from "@/components/comments/comment-score";
 import { PostCard, type PostCardData } from "@/components/post/post-card";
+import type { Dated } from "@/lib/dated";
 import { COMPOSE_FALLBACK_HREF } from "@/lib/compose";
 import { formatCount, formatMonthYear } from "@/lib/format";
 import { cn, formatKarma, slugify } from "@/lib/utils";
@@ -72,7 +74,7 @@ type ProfileUser = {
   createdAt: string;
 };
 
-type ProfileComment = {
+type ProfileComment = Dated & {
   id: string;
   body: string;
   score: number;
@@ -96,7 +98,7 @@ type UserProfileClientProps = {
   hiddenFromOthers: ProfileHidden;
   /** `null` when that list is hidden from the viewer. */
   stats: { posts: number | null; comments: number | null; communities: number | null };
-  posts: PostCardData[];
+  posts: (PostCardData & Dated)[];
   comments: ProfileComment[];
   communities: CommunityCardData[];
   moderates: { name: string; role: "owner" | "moderator" }[];
@@ -216,9 +218,7 @@ function CommentList({ comments, author }: { comments: ProfileComment[]; author:
           </Link>
           <p className="mt-1.5 line-clamp-4 whitespace-pre-wrap break-words text-[15px]">{c.body}</p>
           <ItemMeta>
-            <span className={cn("inline-flex items-center gap-0.5 font-semibold", c.score < 0 && "text-danger")}>
-              <ArrowBigUp className="size-4" /> {formatCount(c.score)}
-            </span>
+            <CommentScore comment={c} />
           </ItemMeta>
         </Item>
       ))}

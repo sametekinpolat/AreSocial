@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { auth } from "@/auth";
 import { SearchPageClient } from "@/components/search/search-page-client";
+import { readDated } from "@/lib/dated";
 import { getRequestIp } from "@/lib/request-ip";
 import { search } from "@/lib/services/search";
 import { parseSearchParams } from "@aresocial/shared/validations/search";
@@ -17,12 +18,14 @@ export async function generateMetadata({ searchParams }: { searchParams: SearchP
 export default async function SearchPage({ searchParams }: { searchParams: SearchParams }) {
   const params = parseSearchParams(await searchParams);
   const session = await auth();
-  const result = await search(params, { viewerId: session?.user?.id ?? null, ip: await getRequestIp() });
+  const viewer = { viewerId: session?.user?.id ?? null, ip: await getRequestIp() };
+  const { value: result, asOf } = await readDated(() => search(params, viewer));
 
   return (
     <SearchPageClient
       params={params}
       results={result.ok ? result.data : null}
+      asOf={asOf}
       error={result.ok ? null : result.error}
     />
   );
