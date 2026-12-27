@@ -1,13 +1,15 @@
 "use client";
 
-import { useState, useTransition } from "react";
-import dynamic from "next/dynamic";
+import { useEffect, useState, useTransition, type ComponentType } from "react";
 import { useSession } from "next-auth/react";
 import { MessageCircle } from "lucide-react";
+import type { CommentEditorProps } from "@/components/comments/comment-editor";
+import { Button } from "@/components/ui/button";
 import { InlineAlert } from "@/components/ui/inline-alert";
 import { Avatar } from "@/components/ui/avatar";
 import { createCommentAction, editCommentAction } from "@/actions/comments";
 import { callAction } from "@/lib/call-action";
+import { MISSING_SCRIPT_MESSAGE } from "@aresocial/shared/request-errors";
 import type { CommentData } from "@/lib/comments";
 import { toast } from "@/components/ui/toast";
 import type { RichTextDoc } from "@aresocial/shared/rich-text/schema";
@@ -15,11 +17,48 @@ import { ALREADY_POSTED_MESSAGE, newClientKey } from "@aresocial/shared/client-k
 import { toPlainText } from "@aresocial/shared/rich-text/plain-text";
 import { cn } from "@/lib/utils";
 
-/** The editor's code loads only when someone starts writing (#156). */
-export const CommentEditor = dynamic(() => import("@/components/comments/comment-editor"), {
-  ssr: false,
-  loading: () => <div className="h-[9.5rem] rounded-control bg-surface-2" />,
-});
+let LoadedEditor: ComponentType<CommentEditorProps> | null = null;
+
+/**
+ * The editor's code loads only when someone starts writing (#156). When it
+ * can't load, only the editor's place shows that, and the next time it opens
+ * it tries again (#460); `next/dynamic` would replace the page and remember
+ * the failure.
+ */
+export function CommentEditor(props: CommentEditorProps) {
+  const [Editor, setEditor] = useState(() => LoadedEditor);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (LoadedEditor) return;
+    let alive = true;
+    import("@/components/comments/comment-editor").then(
+      (module) => {
+        LoadedEditor = module.default;
+        if (alive) setEditor(() => module.default);
+      },
+      (error) => {
+        console.error("The comment editor didn't load", error);
+        if (alive) setFailed(true);
+      }
+    );
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  if (Editor) return <Editor {...props} />;
+  if (!failed) return <div className="h-[9.5rem] rounded-control bg-surface-2" />;
+  return (
+    <div className="space-y-2">
+      <InlineAlert tone="danger">{MISSING_SCRIPT_MESSAGE}</InlineAlert>
+      {props.onCancel && (
+        <Button type="button" variant="ghost" size="sm" onClick={props.onCancel}>
+          Cancel
+        </Button>
+      )}
+    </div>
+  );
+}
 
 /**
  * Comment / reply box (#156): a compact rich-text editor. Guests see a

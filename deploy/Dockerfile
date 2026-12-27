@@ -49,7 +49,14 @@ ENV NODE_ENV=production \
     APP_BUILD=${APP_BUILD} \
     APP_COMMIT=${APP_COMMIT} \
     DATABASE_URL=postgresql://build:build@localhost:5432/build
-RUN pnpm --filter @aresocial/web build
+# The key that keeps server action ids the same between builds (#460), as a
+# build secret: build arguments can be recorded with a published image.
+# Without it, Next.js makes a random key for this build.
+RUN --mount=type=secret,id=server_actions_key \
+    if [ -s /run/secrets/server_actions_key ]; then \
+      export NEXT_SERVER_ACTIONS_ENCRYPTION_KEY="$(cat /run/secrets/server_actions_key)"; \
+    fi; \
+    pnpm --filter @aresocial/web build
 
 # ─── web ────────────────────────────────────────────────────────────────────
 FROM ${NODE_IMAGE} AS web

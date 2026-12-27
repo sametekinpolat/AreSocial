@@ -6,15 +6,13 @@ import type { PasswordStrength } from "@aresocial/shared/password-strength";
 
 type StrengthModule = typeof import("@aresocial/shared/password-strength");
 
-// zxcvbn's dictionaries are large: load them once, on demand, in their own chunk.
-let loader: Promise<StrengthModule> | null = null;
-const loadStrength = () => (loader ??= import("@aresocial/shared/password-strength"));
-
 export type PasswordStrengthState = {
   /** null while the estimator loads or the password is empty. */
   strength: PasswordStrength | null;
   tooShort: boolean;
-  /** Passes the same checks the server enforces (length + minimum zxcvbn score). */
+  /** The estimator couldn't load (#460): only the length is checked here, the rest by the server. */
+  unavailable: boolean;
+  /** Passes the same checks the server enforces (length + minimum zxcvbn score), as far as they can run. */
   acceptable: boolean;
 };
 
@@ -27,13 +25,24 @@ export function usePasswordStrength(
   { min = AUTH_LIMITS.passwordMin, userInputs = [] }: { min?: number; userInputs?: (string | null | undefined)[] } = {}
 ): PasswordStrengthState {
   const [mod, setMod] = useState<StrengthModule | null>(null);
+  const [failed, setFailed] = useState(false);
+  // zxcvbn's dictionaries are large, so they are in their own chunk. After a
+  // failed load, typing tries again.
+  const attempt = failed ? password : "";
   useEffect(() => {
+    if (mod) return;
     let alive = true;
-    loadStrength().then((m) => alive && setMod(m));
+    import("@aresocial/shared/password-strength").then(
+      (m) => alive && setMod(m),
+      (error) => {
+        console.error("The password strength check didn't load", error);
+        if (alive) setFailed(true);
+      }
+    );
     return () => {
       alive = false;
     };
-  }, []);
+  }, [mod, attempt]);
 
   const deferred = useDeferredValue(password);
   const inputsKey = JSON.stringify(userInputs);
@@ -45,6 +54,7 @@ export function usePasswordStrength(
   const tooShort = password.length < min;
   // Only trust an estimate computed for the current value.
   const current = deferred === password ? strength : null;
-  const acceptable = !tooShort && current !== null && current.score >= AUTH_LIMITS.passwordMinScore;
-  return { strength, tooShort, acceptable };
+  const unavailable = failed && !mod;
+  const acceptable = !tooShort && (unavailable || (current !== null && current.score >= AUTH_LIMITS.passwordMinScore));
+  return { strength, tooShort, unavailable, acceptable };
 }

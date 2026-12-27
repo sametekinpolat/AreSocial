@@ -17,6 +17,26 @@ export async function breakRequests(page: Page, how: "offline" | "bad gateway" =
     return route.fulfill({ status: 502, contentType: "text/html", body: "<h1>Bad gateway</h1>" });
   });
 }
+
+/** Answers every server action like a server from after a deploy that doesn't know it (#460). */
+export async function forgetActions(page: Page) {
+  await page.route(EVERYTHING, (route) => {
+    const request = route.request();
+    if (request.method() !== "POST" || !request.headers()["next-action"]) return route.fallback();
+    return route.fulfill({ status: 404, contentType: "text/plain", headers: { "x-nextjs-action-not-found": "1" }, body: "Server action not found." });
+  });
+}
+
+/** Script files that contain `text` are gone, like after a deploy that changed them (#460). */
+export async function removeScripts(page: Page, text: string) {
+  await page.route(EVERYTHING, async (route) => {
+    if (!/\/_next\/static\/.*\.js/.test(route.request().url())) return route.fallback();
+    const response = await route.fetch();
+    if (!(await response.text()).includes(text)) return route.fulfill({ response });
+    return route.fulfill({ status: 404, contentType: "text/plain", body: "Not Found" });
+  });
+}
+
 export const repair = (page: Page) => page.unroute(EVERYTHING);
 
 /** Marks the loaded document, so a reload or full navigation is noticed. */

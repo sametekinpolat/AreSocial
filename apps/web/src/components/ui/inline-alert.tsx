@@ -2,6 +2,7 @@ import * as React from "react"
 import { AlertCircle, CheckCircle2, Info } from "lucide-react"
 
 import { cn } from "@/lib/utils"
+import { ReloadButton } from "./reload-button"
 import { softTone } from "./tones"
 
 type AlertTone = "success" | "danger" | "info"
@@ -27,7 +28,10 @@ function InlineAlert({
       {...props}
     >
       <Icon className="mt-px size-4 shrink-0" />
-      <span className="min-w-0">{children}</span>
+      <span className="min-w-0">
+        {children}
+        <ReloadButton message={children} />
+      </span>
     </p>
   )
 }
