@@ -75,6 +75,9 @@ let stopping: Promise<void> = Promise.resolve();
 /** How often pushes were stopped, and tokens asked for: tells a token that arrives after a sign-out. */
 let stops = 0;
 let requests = 0;
+/** The phone's own token as last reported, and how many of our requests for it are under way (#629). */
+let deviceToken: unknown = null;
+let asking = 0;
 
 /**
  * Signing out (#372): this phone stops getting pushes, also after a restart
@@ -85,6 +88,7 @@ let requests = 0;
 export function stopPushes(): Promise<void> {
   if (!pushAvailable) return Promise.resolve();
   stops++;
+  deviceToken = null;
   stopping = Promise.allSettled([
     Notifications.setAutoServerRegistrationEnabledAsync(false),
     Notifications.unregisterForNotificationsAsync(),
@@ -112,7 +116,8 @@ export async function getPushToken(): Promise<string | null> {
   await pushesStopped();
   await ensureChannel();
   if (stops !== started) return null;
-  const { data } = await Notifications.getExpoPushTokenAsync({ projectId });
+  asking++;
+  const { data } = await Notifications.getExpoPushTokenAsync({ projectId }).finally(() => asking--);
   if (stops === started) return data;
   // Signed out meanwhile, and fetching the token registered the phone again.
   // Unless the next account has asked for its own, stop it again.
@@ -120,9 +125,18 @@ export async function getPushToken(): Promise<string | null> {
   return null;
 }
 
-/** Calls back when the phone's push token changes (rare: reinstall, restore). */
+/**
+ * Calls back when the phone's push token changes (rare: reinstall, restore).
+ * Android also reports the token every time it is asked for (#629). Those
+ * don't count, or a callback that asks for it would never stop.
+ */
 export function onPushTokenChange(callback: () => void): () => void {
-  const subscription = Notifications.addPushTokenListener(() => callback());
+  const subscription = Notifications.addPushTokenListener(({ data }) => {
+    if (data === deviceToken) return;
+    const answer = deviceToken === null && asking > 0;
+    deviceToken = data;
+    if (!answer) callback();
+  });
   return () => subscription.remove();
 }
 
