@@ -41,6 +41,7 @@ import { useUploadSwitches } from "@/hooks/use-app-config";
 import { useEditPost, useJoinedCommunities, usePhotoUploads, useSubmitPost } from "@/hooks/use-composer";
 import { useCommunityFlairs } from "@/hooks/use-flairs";
 import { usePost } from "@/hooks/use-posts";
+import { useHoldUpdate } from "@/lib/app-update";
 import { cx } from "@/lib/cx";
 import { errorMessage } from "@/lib/errors";
 import { pickPhotos, type PickedFile } from "@/lib/uploads";
@@ -227,6 +228,8 @@ function Composer({
   const unsaved = editing ? snapshot(draft) !== unchanged || flairChanged : !isDraftEmpty(draft);
 
   /* ── Leaving ─────────────────────────────────────────────────────── */
+
+  useHoldUpdate(unsaved && !exit);
 
   // Back button, swipe and Close all ask before throwing a draft away.
   usePreventRemove(unsaved && !exit, ({ data }) => {

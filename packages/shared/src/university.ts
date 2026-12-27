@@ -1,3 +1,4 @@
+import type { AppBuilds } from "./app-builds";
 import { isStaffEmail, parseStaffDomains } from "./badges";
 import type { UploadSwitches } from "./upload-switches";
 
@@ -24,6 +25,8 @@ export type AppConfig = UniversityConfig & {
   uploads: UploadSwitches;
   /** Where people who can't get in can write to (#350), from SUPPORT_EMAIL; null when there is none. */
   supportEmail?: string | null;
+  /** Which app builds work and where to get the newest (#432). Missing: no check. */
+  builds?: AppBuilds;
 };
 
 /** Parses a comma-separated domain list: lower-cased, no `@`, no blanks. */

@@ -9,6 +9,7 @@ import { EventTicket } from "@/components/post/event-ticket";
 import { FormScreen } from "@/components/layout/form-screen";
 import { Button, Chip, Field, InlineAlert, Input, Text, useToast } from "@/components/ui";
 import { useCreateEvent } from "@/hooks/use-events";
+import { useHoldUpdate } from "@/lib/app-update";
 import { errorMessage } from "@/lib/errors";
 import { addHours, eventWindow, parseTime, timeProblem } from "@/lib/events";
 import { CommunityTheme } from "@/theme/theme-provider";
@@ -42,6 +43,7 @@ export default function ScheduleEventScreen() {
   const timeError = timeProblem(start, end, now);
   const duration = start && end ? Math.round((end.getTime() - start.getTime()) / 3_600_000) : null;
   const startTime = parseTime(startText);
+  useHoldUpdate(!create.isSuccess && (title.trim() !== "" || description.trim() !== ""));
   /** An earlier try had already created the event, without the latest changes. */
   const savedPostId = create.data?.draftChanged ? create.data.postId : null;
 

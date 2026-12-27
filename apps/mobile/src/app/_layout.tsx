@@ -22,6 +22,8 @@ import { BricolageGrotesque_600SemiBold, BricolageGrotesque_700Bold } from "@exp
 import { GeistMono_400Regular } from "@expo-google-fonts/geist-mono";
 import { ToastProvider } from "@/components/ui";
 import { useAppFocus } from "@/hooks/use-app-focus";
+import { useAppUpdateCheck } from "@/hooks/use-app-update";
+import { useAppUpdate } from "@/lib/app-update";
 import { createQueryClient } from "@/lib/query-client";
 import { screenAccess } from "@/lib/routing";
 import { CommentDraftsProvider } from "@/providers/comment-drafts";
@@ -37,7 +39,9 @@ void SplashScreen.preventAutoHideAsync();
  * - (auth): sign-in and registration, a modal over the app while signed out,
  *   so logging in returns to the screen underneath;
  * - (onboarding): replaces everything until a signed-in account finishes it;
- * - offline: a saved session that can't be checked or read yet.
+ * - offline: a saved session that can't be checked or read yet;
+ * - update: replaces everything, also while the session loads, when this build
+ *   is too old (#432). It waits while something unsent is on screen.
  */
 export default function RootLayout() {
   const [fontsLoaded, fontError] = useFonts({
@@ -85,13 +89,17 @@ export default function RootLayout() {
 function RootNavigator() {
   const { status, onboarding, deletion } = useSession();
   const { scheme, colors } = useTheme();
-  const access = screenAccess(status, onboarding, deletion);
+  useAppUpdateCheck();
+  const update = useAppUpdate();
+  const tooOld = update.status === "update-required" && !update.held;
+  const access = screenAccess(status, onboarding, deletion, tooOld);
+  const ready = tooOld || status !== "loading";
 
   useEffect(() => {
-    if (status !== "loading") void SplashScreen.hideAsync();
-  }, [status]);
+    if (ready) void SplashScreen.hideAsync();
+  }, [ready]);
 
-  if (status === "loading") return null;
+  if (!ready) return null;
   return (
     <>
       <StatusBar style={scheme === "dark" ? "light" : "dark"} />
@@ -110,6 +118,9 @@ function RootNavigator() {
         </Stack.Protected>
         <Stack.Protected guard={access.offline}>
           <Stack.Screen name="offline" />
+        </Stack.Protected>
+        <Stack.Protected guard={access.update}>
+          <Stack.Screen name="update" />
         </Stack.Protected>
         <Stack.Protected guard={__DEV__}>
           <Stack.Screen name="styleguide" options={{ headerShown: true, title: "Styleguide", presentation: "modal" }} />

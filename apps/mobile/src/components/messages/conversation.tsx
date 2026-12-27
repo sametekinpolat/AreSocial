@@ -21,6 +21,7 @@ import {
   useOutbox,
   type UnsentMessage,
 } from "@/hooks/use-messages";
+import { holdUpdate } from "@/lib/app-update";
 import { cx } from "@/lib/cx";
 import { setOpenConversation } from "@/lib/open-conversation";
 import { useCatchUp, useRealtime, useStreamEvents } from "@/providers/realtime";
@@ -65,6 +66,7 @@ export function Conversation({
   const menuOpen = !!held && messageActions(held.state, held.senderId === viewerId).any;
   const outbox = useOutbox(other.id, conversationId);
   const unsent = stillUnsent(outbox.unsent, messages);
+  useHoldUpdateInFront(unsent.length > 0);
   // They arrived, though their answers got lost (#369): nothing left to retry.
   const arrived = outbox.unsent.filter((item) => item.failed && !unsent.includes(item));
   useEffect(() => arrived.forEach(outbox.remove));
@@ -393,12 +395,18 @@ function MessageMenu({
   );
 }
 
+/** Unsent text here keeps the update screen away, but not from behind another screen (#432). */
+function useHoldUpdateInFront(active: boolean) {
+  useFocusEffect(useCallback(() => (active ? holdUpdate() : undefined), [active]));
+}
+
 /** Grows as you type; Enter adds a line, Send sends. */
 function Composer({ onSend }: { onSend: (body: string) => void }) {
   const { colors } = useTheme();
   const [text, setText] = useState("");
   const left = MESSAGE_LIMITS.bodyMax - text.length;
   const ready = text.trim().length > 0 && left >= 0;
+  useHoldUpdateInFront(text.trim().length > 0);
   return (
     <View className="flex-row items-end gap-2 p-3">
       <View className="min-w-0 flex-1">

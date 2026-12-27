@@ -61,6 +61,20 @@ if (!skipGitChecks) {
   }
 }
 
+/** Commits on origin/main, or null when that can't be read. */
+function mainBuild() {
+  try {
+    git("fetch", "origin", "main", "--quiet");
+  } catch {
+    // Offline: the last known main is close enough.
+  }
+  try {
+    return Number(git("rev-list", "--count", "origin/main"));
+  } catch {
+    return null;
+  }
+}
+
 // 2. The signing key: never share a debug-signed APK.
 if (!signingConfigured()) {
   fail("The upload key isn't set up. See \"Android builds\" in docs/deployment.md (one-time setup).");
@@ -77,6 +91,15 @@ const env = { ...process.env, ...stagingEnv, NODE_ENV: "production", APP_VARIANT
 const version = JSON.parse(readFileSync(path.join(repoDir, "package.json"), "utf8")).version;
 const build = git("rev-list", "--count", "HEAD");
 const suffix = skipGitChecks ? "-dev" : "";
+// main has merge commits that other branches don't, so their number can be the
+// lower one although their code is newer (#432).
+const newest = skipGitChecks ? mainBuild() : null;
+const tooLow =
+  newest !== null && Number(build) < newest
+    ? `\n! Build ${build} is below main's ${newest}. Phones that have an APK from main can't install it over that one, and a minimum\n` +
+      '  build could refuse it. Merge main into this branch first. See "Build numbers" in docs/deployment.md.'
+    : null;
+if (tooLow) console.warn(tooLow);
 console.log(`\nBuilding AreSocial ${version} (build ${build}) against ${stagingEnv.EXPO_PUBLIC_API_URL}`);
 
 // 4. Dependencies as the lockfile says: after a git pull, node_modules can
@@ -103,4 +126,6 @@ mkdirSync(distDir, { recursive: true });
 const target = path.join(distDir, `aresocial-${version}-${build}${suffix}.apk`);
 copyFileSync(apk, target);
 console.log(`\n✔ ${target}\n`);
+if (tooLow) console.warn(tooLow);
+else console.log(`Once people can download it: ANDROID_LATEST_BUILD=${build} on the server (docs/deployment.md, "Update or block old builds").\n`);
 if (windows) spawnSync("explorer", [distDir]);

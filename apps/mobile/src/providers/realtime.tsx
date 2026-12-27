@@ -5,6 +5,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import type { StreamEvent } from "@aresocial/shared/api";
 import { applyStreamEvent, messageKeys, setUnreadCounts } from "@/hooks/use-messages";
 import { api } from "@/lib/api";
+import { buildRefused, useAppUpdate } from "@/lib/app-update";
 import { startLiveStream, type StreamFetch } from "@/lib/live-stream";
 import { isAboutOpenConversation, openConversation, setStreamLive, streamLive } from "@/lib/open-conversation";
 import { onPushReceived } from "@/lib/push";
@@ -86,10 +87,12 @@ export function RealtimeProvider({ children, fetch = expoFetch as unknown as Str
     return () => subscription.remove();
   }, []);
 
-  const signedIn = status === "signed-in";
+  // A build that is too old keeps no connection and checks nothing (#432).
+  const works = useAppUpdate().status !== "update-required";
+  const connects = status === "signed-in" && foreground && works;
 
   useEffect(() => {
-    if (!signedIn || !foreground) return;
+    if (!connects) return;
     let poll: ReturnType<typeof setInterval> | undefined;
     let dropped = false;
     let catchUpTimer: ReturnType<typeof setTimeout> | undefined;
@@ -138,6 +141,8 @@ export function RealtimeProvider({ children, fetch = expoFetch as unknown as Str
     const stream = startLiveStream({
       fetch,
       url: api.stream.url,
+      headers: api.stream.headers,
+      onUpdateRequired: buildRefused,
       token: api.stream.accessToken,
       onStatus: (live) => {
         gap();
@@ -168,7 +173,7 @@ export function RealtimeProvider({ children, fetch = expoFetch as unknown as Str
       setConnected(false);
       setStreamLive(false);
     };
-  }, [signedIn, foreground, viewerId, queryClient, fetch]);
+  }, [connects, viewerId, queryClient, fetch]);
 
   return <RealtimeContext.Provider value={{ connected, subscribe, ...catchingUp }}>{children}</RealtimeContext.Provider>;
 }

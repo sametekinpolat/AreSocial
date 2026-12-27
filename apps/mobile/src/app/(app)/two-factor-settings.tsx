@@ -16,6 +16,7 @@ import type { TwoFactorTask } from "@/components/settings/two-factor-card";
 import { TWO_FACTOR_METHOD } from "@/components/settings/two-factor-methods";
 import { Button, Field, InlineAlert, Screen, SegmentedControl, Skeleton, Text, useToast } from "@/components/ui";
 import { useTwoFactorActions, useTwoFactorStatus, type MethodSetup } from "@/hooks/use-two-factor";
+import { useHoldUpdate } from "@/lib/app-update";
 import { errorMessage } from "@/lib/errors";
 import { useSession } from "@/providers/session";
 
@@ -45,6 +46,7 @@ export default function TwoFactorSettings() {
   const [codes, setCodes] = useState<string[] | null>(null);
   const [saved, setSaved] = useState(false);
 
+  useHoldUpdate(codes !== null && !saved);
   // The codes can't be shown again: only "Done" leaves them, not the back button or a swipe.
   usePreventRemove(codes !== null && !saved, () => toast("Save your recovery codes first, then tap Done.", "warning"));
 
