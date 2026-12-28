@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { useIsMutating, useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { router } from "expo-router";
 import type { FeedPostData } from "@aresocial/shared/posts";
@@ -25,23 +26,38 @@ export const announceScore = (counts: VoteCounts) => announceOnIOS(`Score ${coun
  * The key ties a vote to its post (#361). Lists reuse a card for another
  * post, and a pending mutation without a key would take over the new post's
  * callbacks and write its answer there. A changed key lets it finish alone.
+ *
+ * A tap can come before the last vote is drawn. It goes by `latest`, not by
+ * the drawn post: that sent the same vote twice, and a failure then put back
+ * the count from before the first one.
  */
 export function useVotePost(post: Pick<FeedPostData, "id" | "upvotes" | "downvotes" | "myVote">) {
   const queryClient = useQueryClient();
   const { status } = useSession();
   const toast = useToast();
 
-  const mutationKey = ["vote", post.id];
+  const { id, upvotes, downvotes, myVote } = post;
+  const latest = useRef({ id, upvotes, downvotes, myVote });
+  useEffect(() => {
+    latest.current = { id, upvotes, downvotes, myVote };
+  }, [id, upvotes, downvotes, myVote]);
+  const setCounts = (counts: VoteCounts) => {
+    setPostCounts(queryClient, id, counts);
+    // The card may show another post by now.
+    if (latest.current.id === id) latest.current = { id, upvotes: counts.upvotes, downvotes: counts.downvotes, myVote: counts.myVote };
+  };
+
+  const mutationKey = ["vote", id];
   const mutation = useMutation({
     mutationKey,
-    mutationFn: ({ next }: { next: VoteCounts; previous: VoteCounts }) => api.posts.vote(post.id, next.myVote ?? 0),
+    mutationFn: ({ next }: { next: VoteCounts; previous: VoteCounts }) => api.posts.vote(id, next.myVote ?? 0),
     onMutate: ({ next }) => {
-      setPostCounts(queryClient, post.id, next);
+      setCounts(next);
       announceScore(next);
     },
-    onSuccess: (counts) => setPostCounts(queryClient, post.id, counts),
+    onSuccess: setCounts,
     onError: (error, { previous }) => {
-      setPostCounts(queryClient, post.id, previous);
+      setCounts(previous);
       announceScore(previous);
       toast(errorMessage(error), "danger");
     },
@@ -55,14 +71,15 @@ export function useVotePost(post: Pick<FeedPostData, "id" | "upvotes" | "downvot
       router.push("/login");
       return;
     }
-    if (isPending) return;
-    const previous: VoteCounts = { upvotes: post.upvotes, downvotes: post.downvotes, myVote: post.myVote };
+    if (queryClient.isMutating({ mutationKey }) > 0) return;
+    const { upvotes, downvotes, myVote } = latest.current;
+    const previous: VoteCounts = { upvotes, downvotes, myVote };
     mutation.mutate({ next: nextVote(previous, pressed), previous });
   }
 
   /** Double-tap (#109): only ever adds an upvote, never removes one. */
   const upvote = () => {
-    if (post.myVote !== 1) vote(1);
+    if (latest.current.myVote !== 1) vote(1);
   };
 
   return { vote, upvote, isPending };
