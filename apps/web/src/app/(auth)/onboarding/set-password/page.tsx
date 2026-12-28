@@ -37,6 +37,7 @@ export default function SetPasswordPage() {
     setError(null);
     const formData = new FormData(e.currentTarget);
 
+    // eslint-disable-next-line no-restricted-syntax -- changes who is signed in: another page could open for the wrong account
     startTransition(async () => {
       if (!saved) {
         const result = await callAction(() => setPasswordAction(formData));

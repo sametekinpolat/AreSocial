@@ -1,6 +1,6 @@
 "use client";
 
-import { startTransition, useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useSession } from "next-auth/react";
 import { Bookmark, BookmarkCheck, CalendarDays, Check, Ellipsis, Flag, MessageCircle, PenLine, Pin, Share2, X } from "lucide-react";
@@ -128,18 +128,18 @@ export function PostCard({
   const { data: session } = useSession();
   const isLoggedIn = !!session?.user;
   const isOwner = session?.user?.id === post.authorId;
-  const [isRsvping, startRsvpTransition] = useTransition();
+  const [isRsvping, sendRsvp] = useSend();
   const [eventState, setEventState] = useState(post.event);
   const [isEditing, setIsEditing] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [isSaving, sendEdit] = useSend();
-  const [isDeleting, setIsDeleting] = useState(false);
+  const [isDeleting, sendDelete] = useSend();
   const [isReporting, setIsReporting] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [draft, setDraft] = useState<PostDraft>(EMPTY_DRAFT);
   // Feed cards carry only an excerpt (#206): editing loads the full body first.
   const [fullBody, setFullBody] = useState<Pick<PostCardData, "content" | "body"> | null>(null);
-  const [isLoadingEdit, setIsLoadingEdit] = useState(false);
+  const [isLoadingEdit, sendLoadEdit] = useSend();
   // Flair (#320): the community's choices load when editing starts.
   const flairChoice = useCommunityFlairs(isEditing ? post.communityName : null, undefined, "name");
   const [editFlairId, setEditFlairId] = useState<string | null>(post.flair?.id ?? null);
@@ -190,10 +190,8 @@ export function PostCard({
       openEditor(fullBody ?? post);
       return;
     }
-    setIsLoadingEdit(true);
-    startTransition(async () => {
+    sendLoadEdit(async () => {
       const result = await callAction(() => getPostBodyAction(post.id));
-      setIsLoadingEdit(false);
       if ("error" in result) {
         setActionError(result.error ?? "Couldn't load the post.");
         return;
@@ -255,7 +253,7 @@ export function PostCard({
     const prev = eventState;
     const going = !prev.isParticipating;
     setEventState({ ...prev, isParticipating: going, participantCount: prev.participantCount + (going ? 1 : -1) });
-    startRsvpTransition(async () => {
+    sendRsvp(async () => {
       const result = await callAction(() => rsvpEventAction(prev.id, post.communityName, going));
       setEventState(
         "error" in result ? prev : { ...prev, isParticipating: result.going, participantCount: result.participantCount }
@@ -309,16 +307,16 @@ export function PostCard({
     const formData = new FormData();
     formData.set("postId", post.id);
 
-    setIsDeleting(true);
     setActionError(null);
 
-    startTransition(async () => {
+    sendDelete(async () => {
       const result = await callAction(() => deletePostAction(formData));
-      setIsDeleting(false);
       if (result.error) {
         // Close the sheet so the card's error shows.
         setConfirmingDelete(false);
         setActionError(result.error);
+        // Nothing on the page shows it any more.
+        if (!mounted.current) toast.error(`Your post wasn't deleted. ${result.error}`);
         return;
       }
       setConfirmingDelete(false);

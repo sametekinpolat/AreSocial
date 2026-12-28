@@ -1,6 +1,6 @@
 "use client";
 
-import { useImperativeHandle, useRef, useState, useTransition } from "react";
+import { useImperativeHandle, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { useComposeRequest } from "@/lib/compose";
 import Link from "next/link";
@@ -55,6 +55,7 @@ import { useMembership } from "@/hooks/use-membership";
 import { PostEditor, preloadPostEditorProps } from "@/components/post/editor/lazy-post-editor";
 import { useDiscardSheet } from "@/hooks/use-discard-sheet";
 import { usePostComposer } from "@/hooks/use-post-composer";
+import { useSend } from "@/hooks/use-send";
 import { ComposerFlairPicker } from "@/components/flairs/composer-flair-picker";
 import { FlairFilter } from "@/components/flairs/flair-filter";
 import { rsvpEventAction } from "@/actions/events";
@@ -406,7 +407,7 @@ function EventsPanel({
 }) {
   const [events, setEvents] = useState(initialEvents);
   const [showCreateForm, setShowCreateForm] = useState(false);
-  const [isPending, startTransition] = useTransition();
+  const [isPending, send] = useSend();
 
   function handleRsvp(eventId: string) {
     if (!currentUserId) {
@@ -421,7 +422,7 @@ function EventsPanel({
       setEvents((es) => es.map((e) => (e.id === eventId ? { ...e, isParticipating, participantCount } : e)));
     show(going, prev.participantCount + (going ? 1 : -1));
 
-    startTransition(async () => {
+    send(async () => {
       const result = await callAction(() => rsvpEventAction(eventId, communityName, going));
       if ("error" in result) show(prev.isParticipating, prev.participantCount);
       else show(result.going, result.participantCount);

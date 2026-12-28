@@ -9,6 +9,15 @@ import nextTs from "eslint-config-next/typescript";
  */
 const UNPROTECTED_ACTION =
   'CallExpression[callee.name=/Action$|^checkUsernameAvailability$/]:not([callee.name="callAction"]):not(CallExpression[callee.name="callAction"] *)';
+/**
+ * An async transition (#674): while it waits for the server, React holds back
+ * every other transition, and Next.js opens pages in one. Only for requests
+ * where nobody should leave halfway, with the reason next to it.
+ */
+const ASYNC_TRANSITION = {
+  selector: 'CallExpression:matches([callee.name=/^start/], [callee.property.name="startTransition"]) > :function[async=true]',
+  message: "Use useSend() (src/hooks/use-send.ts): an async transition holds back Back and links until the server answers.",
+};
 const CLIENT_FILE = 'Program:has(> ExpressionStatement[directive="use client"])';
 
 /** Prisma's "ignore case" mode (#417). A later no-restricted-syntax replaces an earlier one, so every list includes this. */
@@ -57,10 +66,11 @@ const eslintConfig = defineConfig([
       "no-restricted-syntax": [
         "error",
         INSENSITIVE_MODE,
+        ASYNC_TRANSITION,
         ...[
           `AwaitExpression ${UNPROTECTED_ACTION}`,
           `MemberExpression > ${UNPROTECTED_ACTION}`,
-          `CallExpression[callee.name=/^start/] > ArrowFunctionExpression > ${UNPROTECTED_ACTION}`,
+          `CallExpression[callee.name=/^(start|send)/] > ArrowFunctionExpression > ${UNPROTECTED_ACTION}`,
         ].map((selector) => ({
           selector: `${CLIENT_FILE} ${selector}`,
           message: "Call server actions through callAction() (src/lib/call-action.ts), so a failed request shows an error.",

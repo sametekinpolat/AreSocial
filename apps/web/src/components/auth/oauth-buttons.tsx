@@ -21,6 +21,7 @@ export function OAuthButtons({ providers }: { providers: OAuthProvider[] }) {
 
   function signInWith(provider: OAuthProvider) {
     setError(null);
+    // eslint-disable-next-line no-restricted-syntax -- leaves for the sign-in provider
     startTransition(async () => {
       // Redirects to the provider when it works.
       const result = await callAction(() => loginWithProvider(provider));

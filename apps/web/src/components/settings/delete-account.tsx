@@ -69,6 +69,7 @@ export function DeleteAccountForm({
     e.preventDefault();
     if (!canSubmit) return;
     setError(null);
+    // eslint-disable-next-line no-restricted-syntax -- signs out: another page could open for the wrong account
     startTransition(async () => {
       const result = await callAction(() =>
         requestAccountDeletionAction({
@@ -193,6 +194,7 @@ export function DeleteAccountForm({
                     variant="outline"
                     size="sm"
                     onClick={() =>
+                      // eslint-disable-next-line no-restricted-syntax -- leaves for the sign-in provider
                       startTransition(async () => {
                         const result = await callAction(() => reauthenticateAction(provider));
                         if (result.error) setError(result.error);

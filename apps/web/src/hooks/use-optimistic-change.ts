@@ -19,7 +19,7 @@ export function useOptimisticChange<K extends keyof Changes>(kind: K, id: string
   const viewerId = useSession().data?.user?.id ?? null;
   const change = useChange(viewerId, kind, id);
   const guess = useGuess(viewerId, kind, id);
-  const [, start] = useSend();
+  const [, sendChange] = useSend();
 
   // Newer data, e.g. after a vote on another device: older copies of the item follow it.
   const newer = change && asOf > change.at;
@@ -29,7 +29,7 @@ export function useOptimisticChange<K extends keyof Changes>(kind: K, id: string
 
   function set(value: Changes[K], send: () => Promise<Answer<Changes[K]>>, onStored?: () => void) {
     const click = startGuess(viewerId, kind, id, value);
-    start(async () => {
+    sendChange(async () => {
       let isLatest = false;
       let result;
       try {
