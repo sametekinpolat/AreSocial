@@ -12,6 +12,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
 import { CommunityCard } from "@/components/community/community-card";
 import { useMountedRef } from "@/hooks/use-mounted-ref";
+import { useFormError } from "@/hooks/use-form-error";
 import { useSend } from "@/hooks/use-send";
 import { createCommunityAction } from "@/actions/communities";
 import { callAction } from "@/lib/call-action";
@@ -26,7 +27,7 @@ export function CreateCommunityForm({ onSuccess, initialName = "" }: { onSuccess
   const mounted = useMountedRef();
   const [name, setName] = useState(initialName);
   const [description, setDescription] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useFormError("Your community wasn't created.");
   /** The community that already has the name (#421). */
   const [existing, setExisting] = useState<string | null>(null);
 

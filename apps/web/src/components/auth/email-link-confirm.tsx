@@ -8,6 +8,7 @@ import { AuthShell } from "@/components/auth/auth-shell";
 import { SessionRefresh } from "@/components/settings/session-refresh";
 import { Button } from "@/components/ui/button";
 import { InlineAlert } from "@/components/ui/inline-alert";
+import { useFormError } from "@/hooks/use-form-error";
 import { useSend } from "@/hooks/use-send";
 import { loginHref } from "@/lib/auth-redirect";
 import { callAction } from "@/lib/call-action";
@@ -37,7 +38,7 @@ export function EmailLinkConfirm({
   refuseAction: LinkAction;
 }) {
   const [isPending, send] = useSend();
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useFormError("Your email address wasn't confirmed.");
   const [outcome, setOutcome] = useState<{ confirmed: boolean; heading: string; text: string } | null>(null);
 
   const next = (

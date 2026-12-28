@@ -7,10 +7,11 @@ import { restoreCommunityAction } from "@/actions/moderation";
 import { CommunityAvatar } from "@/components/community/community-avatar";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
-import { ActionAlert, type ActionMessage } from "@/components/ui/inline-alert";
+import { ActionAlert } from "@/components/ui/inline-alert";
 import { Input } from "@/components/ui/input";
 import { Item, ItemList, ItemMeta, MetaDot } from "@/components/ui/item-list";
 import { toast } from "@/components/ui/toast";
+import { useFormMessage } from "@/hooks/use-form-error";
 import { useSend } from "@/hooks/use-send";
 import { callAction } from "@/lib/call-action";
 import { displayName, formatShortDate } from "@/lib/format";
@@ -63,7 +64,7 @@ export function DeletedCommunities({ communities }: { communities: DeletedCommun
 
 function RestoreForm({ community, onClose }: { community: DeletedCommunity; onClose: () => void }) {
   const [reason, setReason] = useState("");
-  const [message, setMessage] = useState<ActionMessage>(null);
+  const [message, setMessage] = useFormMessage("The community wasn't restored.");
   const [isPending, send] = useSend();
   const id = `restore-${community.id}`;
 

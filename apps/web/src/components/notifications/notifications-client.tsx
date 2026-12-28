@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useOptimistic, useState, useTransition } from "react";
+import { useMemo, useOptimistic, useTransition } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -43,6 +43,7 @@ import { MarkdownContent } from "@/components/markdown-content";
 import type { NotificationPage, SerializedNotification } from "@/actions/notifications";
 import { respondToInviteAction } from "@/actions/communities";
 import { useNotificationList } from "@/hooks/use-notification-list";
+import { useFormError } from "@/hooks/use-form-error";
 import { useSend } from "@/hooks/use-send";
 import { callAction } from "@/lib/call-action";
 import { groupByAge, handleLabel } from "@/lib/format";
@@ -370,7 +371,7 @@ function InviteActions({
   onResolved: (status: "ACCEPTED" | "REJECTED") => void;
 }) {
   const [isPending, send] = useSend();
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useFormError("Your answer to the invite wasn't saved.");
 
   if (n.inviteStatus === "ACCEPTED") {
     return (

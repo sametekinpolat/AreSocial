@@ -5,10 +5,10 @@ import { Check, Images, Trash2, X } from "lucide-react";
 import { getPlatformReportsAction, reviewPlatformReportAction } from "@/actions/reports";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
-import type { ActionMessage } from "@/components/ui/inline-alert";
 import { Item, ItemList } from "@/components/ui/item-list";
 import { toast } from "@/components/ui/toast";
 import { formClosedText } from "@/hooks/use-mod-action";
+import { useFormMessage } from "@/hooks/use-form-error";
 import { useSend } from "@/hooks/use-send";
 import { callAction } from "@/lib/call-action";
 import type { PlatformDecision, PlatformReport } from "@/lib/services/reports";
@@ -57,7 +57,7 @@ function ReportedPhotos({ postId, count }: { postId: string; count: number }) {
  */
 export function PlatformReports({ reports }: { reports: ReportPage<PlatformReport> }) {
   const queue = useReportQueue(reports, getPlatformReportsAction);
-  const [message, setMessage] = useState<ActionMessage>(null);
+  const [message, setMessage] = useFormMessage("The report wasn't handled.");
   const [isPending, send] = useSend();
   /** The report whose removal form is open. */
   const [removing, setRemoving] = useState<string | null>(null);

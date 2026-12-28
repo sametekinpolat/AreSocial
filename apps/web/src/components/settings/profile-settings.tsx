@@ -22,6 +22,7 @@ import { callAction } from "@/lib/call-action";
 import { UploadError, uploadMedia, type UploadState } from "@/lib/media/upload-client";
 import { uploadNotice } from "@aresocial/shared/upload-switches";
 import { refreshUploadSwitches, useUploadSwitches } from "@/hooks/use-upload-switches";
+import { useFormError } from "@/hooks/use-form-error";
 import { useSend } from "@/hooks/use-send";
 import { checkMediaFile, describeTypes, formatMb } from "@aresocial/shared/validations/media";
 import type { AccountSettings } from "@/lib/services/settings";
@@ -227,7 +228,7 @@ function DisplayNameCard({ name, username }: { name: string | null; username: st
   const { update } = useSession();
   const [value, setValue] = useState(name ?? "");
   const [saved, setSaved] = useState(name ?? "");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useFormError("Your name wasn't saved.");
   const [isPending, send] = useSend();
   const changed = value.trim() !== saved;
 

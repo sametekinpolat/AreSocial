@@ -6,6 +6,7 @@ import { toast } from "@/components/ui/toast";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { ActionAlert } from "@/components/ui/inline-alert";
+import { useFormMessage } from "@/hooks/use-form-error";
 import { useSend } from "@/hooks/use-send";
 import { UserPlus } from "lucide-react";
 import { sendInviteAction } from "@/actions/communities";
@@ -19,7 +20,7 @@ type InviteUserFormProps = {
 export function InviteUserForm({ communityId, communityName }: InviteUserFormProps) {
   const [isPending, send] = useSend();
   const [inviteeUsername, setInviteeUsername] = useState("");
-  const [message, setMessage] = useState<{ type: "error" | "success"; text: string } | null>(null);
+  const [message, setMessage] = useFormMessage("Your invite wasn't sent.");
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();

@@ -19,6 +19,7 @@ import { OAUTH_PROVIDER_INFO, isOAuthProvider } from "@/lib/auth-providers";
 import { PasswordInput, PasswordStrengthMeter } from "@/components/auth/password-input";
 import { useConfirm } from "@/hooks/use-confirm";
 import { usePasswordStrength } from "@/hooks/use-password-strength";
+import { useFormError } from "@/hooks/use-form-error";
 import { useSend } from "@/hooks/use-send";
 import {
   cancelEmailChangeAction,
@@ -153,7 +154,7 @@ function AddressForm({
 }) {
   const router = useRouter();
   const [isPending, sendForm] = useSend();
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useFormError("Your email change wasn't requested.");
   const [value, setValue] = useState("");
   const proof = useIdentityProof(twoFactorMethods);
   const busy = disabled || isPending;
@@ -412,7 +413,7 @@ function ContactEmailCard({
 
 function PasswordCard({ settings }: { settings: Props }) {
   const [isPending, send] = useSend();
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useFormError("Your password wasn't changed.");
   const [current, setCurrent] = useState("");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
@@ -713,7 +714,7 @@ function MethodRow({ icon, label, children }: { icon: React.ReactNode; label: st
 function AddPasswordCard({ settings }: { settings: Props }) {
   const router = useRouter();
   const [isPending, send] = useSend();
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useFormError("Your password wasn't set.");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const strength = usePasswordStrength(password, {

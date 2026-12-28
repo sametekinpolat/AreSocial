@@ -12,6 +12,7 @@ import { SectionCard } from "@/components/ui/section-card";
 import { toast } from "@/components/ui/toast";
 import { UserBadge } from "@/components/ui/user-badge";
 import { BadgePicker } from "@/components/badges/badge-picker";
+import { useFormError } from "@/hooks/use-form-error";
 import { useSend } from "@/hooks/use-send";
 import {
   cancelStaffVerificationAction,
@@ -61,7 +62,7 @@ function VerifyForm({ state, titles }: { state: StaffVerificationState; titles: 
   const [isPending, send] = useSend();
   const [badgeId, setBadgeId] = useState<string | null>(state.pending?.badgeId ?? null);
   const [email, setEmail] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useFormError("Your staff title wasn't requested.");
   const domains = state.domains.map((d) => `@${d}`).join(", ");
 
   function submit(e: React.FormEvent<HTMLFormElement>) {

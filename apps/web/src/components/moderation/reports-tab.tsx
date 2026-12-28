@@ -16,6 +16,7 @@ import { Chip } from "@/components/ui/chip";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { formClosedText } from "@/hooks/use-mod-action";
+import { useFormMessage } from "@/hooks/use-form-error";
 import { useSend } from "@/hooks/use-send";
 import { callAction } from "@/lib/call-action";
 import { cn } from "@/lib/utils";
@@ -24,7 +25,6 @@ import type { CommunityReport } from "@/lib/services/moderation";
 import { REPORT_STATUS_LABEL, ReportQueue, useReportQueue, type ReportPage } from "./report-queue";
 import { ReportSummary } from "./report-summary";
 import { Item, ItemList } from "@/components/ui/item-list";
-import type { ActionMessage } from "@/components/ui/inline-alert";
 import { displayName } from "@/lib/format";
 
 type ReportsTabProps = {
@@ -52,7 +52,7 @@ const removesOf = (r: CommunityReport) =>
 
 export function ReportsTab({ communityId, communityName, reports, canManagePosts, canRestrictUsers }: ReportsTabProps) {
   const queue = useReportQueue(reports, (status, cursor) => getCommunityReportsAction(communityId, status, cursor));
-  const [message, setMessage] = useState<ActionMessage>(null);
+  const [message, setMessage] = useFormMessage("The report wasn't handled.");
   const [resolving, setResolving] = useState<{ reportId: string; action: ReportUserActionKey; reason: string } | null>(null);
   const [isPending, send] = useSend();
 

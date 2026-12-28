@@ -20,6 +20,7 @@ import { RelativeTime } from "@/components/ui/relative-time";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
 import { useConfirm } from "@/hooks/use-confirm";
+import { useFormMessage } from "@/hooks/use-form-error";
 import { useSend } from "@/hooks/use-send";
 import { callAction } from "@/lib/call-action";
 import type { EvidenceRecord } from "@/lib/services/evidence";
@@ -131,7 +132,7 @@ function EvidenceItem({
   const [file, setFile] = useState<{ url: string; minutes: number } | null>(null);
   const [form, setForm] = useState<Form>(null);
   const [reason, setReason] = useState("");
-  const [message, setMessage] = useState<ActionMessage>(null);
+  const [message, setMessage] = useFormMessage("The evidence wasn't changed.");
   const [isPending, send] = useSend();
   const { confirm, isArmed } = useConfirm();
   const { uploader } = record;

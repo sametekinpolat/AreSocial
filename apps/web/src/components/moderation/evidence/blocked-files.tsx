@@ -6,12 +6,13 @@ import { blockFileAction, unblockFileAction } from "@/actions/evidence";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Field } from "@/components/ui/field";
-import { ActionAlert, type ActionMessage } from "@/components/ui/inline-alert";
+import { ActionAlert } from "@/components/ui/inline-alert";
 import { Input } from "@/components/ui/input";
 import { Item, ItemList } from "@/components/ui/item-list";
 import { RelativeTime } from "@/components/ui/relative-time";
 import { toast } from "@/components/ui/toast";
 import { useConfirm } from "@/hooks/use-confirm";
+import { useFormMessage } from "@/hooks/use-form-error";
 import { useSend } from "@/hooks/use-send";
 import { callAction } from "@/lib/call-action";
 import type { BlockedFile } from "@/lib/services/evidence";
@@ -23,7 +24,7 @@ export function BlockedFiles({ files, onChanged }: { files: BlockedFile[]; onCha
   const [adding, setAdding] = useState(false);
   const [sha256, setSha256] = useState("");
   const [reason, setReason] = useState("");
-  const [message, setMessage] = useState<ActionMessage>(null);
+  const [message, setMessage] = useFormMessage("The blocked files weren't changed.");
   const [isPending, send] = useSend();
   const { confirm, isArmed } = useConfirm();
 

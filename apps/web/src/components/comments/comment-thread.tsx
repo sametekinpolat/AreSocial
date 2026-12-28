@@ -289,8 +289,10 @@ function CommentBody({ node, onCollapse }: { node: CommentNode; onCollapse?: () 
     setError(null);
     send(async () => {
       const result = await callAction(action);
-      if (result.error) setError(result.error);
-      else after?.();
+      if (!result.error) return after?.();
+      setError(result.error);
+      // Nothing on the page shows it any more. Deleting is all that runs here.
+      if (!mounted.current) toast.error(`Your comment wasn't deleted. ${result.error}`);
     });
   }
 

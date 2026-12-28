@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Loader2, LogOut } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { InlineAlert } from "@/components/ui/inline-alert";
+import { useFormError } from "@/hooks/use-form-error";
 import { useSend } from "@/hooks/use-send";
 import { confirmNotMeAction } from "@/actions/auth";
 import { callAction } from "@/lib/call-action";
@@ -17,7 +18,7 @@ const SIGNED_OUT = "Every session on your account is signed out, on the web and 
 /** The confirmation step of "This wasn't me" (#266). */
 export function NotMeForm({ token, signIn }: { token: string; signIn: NotMeLink }) {
   const [isPending, send] = useSend();
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useFormError("Your account wasn't secured.");
   const [next, setNext] = useState<NotMeNext | null>(null);
 
   function confirm() {

@@ -10,6 +10,7 @@ import { InlineAlert } from "@/components/ui/inline-alert";
 import { PasswordInput, PasswordStrengthMeter } from "@/components/auth/password-input";
 import { usePasswordStrength } from "@/hooks/use-password-strength";
 import { useMountedRef } from "@/hooks/use-mounted-ref";
+import { useFormError } from "@/hooks/use-form-error";
 import { useSend } from "@/hooks/use-send";
 import { UsernameField, usernameBlocked, useUsernameAvailability } from "@/components/auth/username-field";
 import { UniversityEmailField, emailBlocked, emailFieldState } from "@/components/auth/university-email-field";
@@ -28,7 +29,7 @@ export function RegisterForm({ config }: { config: UniversityConfig }) {
   const router = useRouter();
   const [isPending, send] = useSend();
   const mounted = useMountedRef();
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useFormError("Your account wasn't created.");
   const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");

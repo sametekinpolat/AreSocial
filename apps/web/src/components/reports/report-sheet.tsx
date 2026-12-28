@@ -12,6 +12,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { ToggleChip } from "@/components/ui/toggle-chip";
 import { toast } from "@/components/ui/toast";
 import { useMediaQuery } from "@/hooks/use-media-query";
+import { useFormError } from "@/hooks/use-form-error";
 import { useSend } from "@/hooks/use-send";
 import { getReportOptionsAction, reportAction } from "@/actions/reports";
 import {
@@ -205,7 +206,7 @@ function DetailsStep({
   const [ruleId, setRuleId] = useState<string | null>(null);
   const [detail, setDetail] = useState<string | null>(null);
   const [note, setNote] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useFormError("Your report wasn't sent.");
   const [isPending, send] = useSend();
 
   const isRule = choice === COMMUNITY_RULE;

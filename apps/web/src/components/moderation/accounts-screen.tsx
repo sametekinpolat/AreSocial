@@ -14,6 +14,7 @@ import { SectionCard } from "@/components/ui/section-card";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
 import { useConfirm } from "@/hooks/use-confirm";
+import { useFormError } from "@/hooks/use-form-error";
 import { useSend } from "@/hooks/use-send";
 import { cancelTwoFactorResetAction, lookUpAccountAction, requestTwoFactorResetAction } from "@/actions/moderated-accounts";
 import { callAction } from "@/lib/call-action";
@@ -75,7 +76,7 @@ export function AccountsScreen() {
 
 function TwoFactorReset({ account, onChanged }: { account: ModeratedAccount; onChanged: () => void }) {
   const [note, setNote] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useFormError("The two-factor reset wasn't changed.");
   const [isPending, send] = useSend();
   const { isArmed, confirm } = useConfirm();
   const { enabled, pendingResetAt } = account.twoFactor;

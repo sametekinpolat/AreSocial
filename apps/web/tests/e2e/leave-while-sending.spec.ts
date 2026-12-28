@@ -204,6 +204,63 @@ test.describe("a late answer", () => {
   });
 });
 
+test.describe("a form that fails after you left", () => {
+  test.describe("as a member", () => {
+    test.use(as("member"));
+
+    test("says that a report wasn't sent, on the page you opened", async ({ page }) => {
+      const post = await makePost(await makeClub());
+      await open(page, START);
+      await goInside(page, post.path);
+      await card(page).getByRole("button", { name: "Post options" }).click();
+      await page.getByRole("menuitem", { name: "Report post" }).click();
+      const sheet = page.getByRole("dialog", { name: "Report post" });
+      await sheet.getByRole("button", { name: /Spam/ }).click();
+      await sheet.getByRole("textbox").fill("Posted everywhere");
+      const { waiting, release } = await holdActions(page);
+      await sheet.getByRole("button", { name: "Send report" }).click();
+      await waiting;
+      await page.goBack();
+      await expect(startHeading(page)).toBeVisible();
+      release("lose");
+      await expect(toast(page, `Your report wasn't sent. ${NETWORK_MESSAGE}`).first()).toBeVisible();
+      await expect(startHeading(page)).toBeVisible();
+    });
+  });
+
+  test.describe("as an owner", () => {
+    test.use(as("owner"));
+
+    async function sendInvite(page: Page) {
+      const club = await makeClub();
+      await open(page, START);
+      await goInside(page, `/communities/${club.name}`);
+      const username = visible(page.getByLabel("Username to invite"));
+      await username.fill(USERS.outsider.username);
+      const held = await holdActions(page);
+      await visible(page.getByRole("button", { name: "Invite", exact: true })).click();
+      await held.waiting;
+      return { ...held, username };
+    }
+
+    test("says that an invite wasn't sent, on the page you opened", async ({ page }) => {
+      const { release } = await sendInvite(page);
+      await page.goBack();
+      await expect(startHeading(page)).toBeVisible();
+      release("lose");
+      await expect(toast(page, `Your invite wasn't sent. ${NETWORK_MESSAGE}`).first()).toBeVisible();
+    });
+
+    test("shows the error only in the form while you're still there", async ({ page }) => {
+      const { release, username } = await sendInvite(page);
+      release("lose");
+      await expect(visible(page.getByText(NETWORK_MESSAGE, { exact: true }))).toBeVisible();
+      await expect(username).toHaveValue(USERS.outsider.username);
+      await expect(page.getByText("Your invite wasn't sent.", { exact: false })).toHaveCount(0);
+    });
+  });
+});
+
 test.describe("a button", () => {
   test.use(as("member"));
 

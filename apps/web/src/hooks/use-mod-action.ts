@@ -1,9 +1,8 @@
 "use client";
 
-import { useState } from "react";
 import { useRouter } from "next/navigation";
-import type { ActionMessage } from "@/components/ui/inline-alert";
 import { toast } from "@/components/ui/toast";
+import { useFormMessage } from "@/hooks/use-form-error";
 import { useSend } from "@/hooks/use-send";
 import { callAction } from "@/lib/call-action";
 
@@ -15,7 +14,7 @@ import { callAction } from "@/lib/call-action";
  */
 export function useModAction() {
   const router = useRouter();
-  const [message, setMessage] = useState<ActionMessage>(null);
+  const [message, setMessage] = useFormMessage("The change wasn't made.");
   const [isPending, send] = useSend();
 
   /** `done` is the toast when the server sends no text; `null` shows none. */

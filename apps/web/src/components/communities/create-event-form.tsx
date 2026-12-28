@@ -15,6 +15,7 @@ import { Field } from "@/components/ui/field";
 import { InlineAlert } from "@/components/ui/inline-alert";
 import { ToggleChip } from "@/components/ui/toggle-chip";
 import { EventTicket } from "@/components/post/event-ticket";
+import { useFormError } from "@/hooks/use-form-error";
 import { useSend } from "@/hooks/use-send";
 import { cn } from "@/lib/utils";
 import { createEventAction } from "@/actions/events";
@@ -43,7 +44,7 @@ function addHours(time: string, hours: number) {
  * whatever the device's zone (#360), and sent as UTC ISO strings.
  */
 export function CreateEventForm({ communityId, communityName, onSuccess, onCancel }: CreateEventFormProps) {
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useFormError("Your event wasn't scheduled.");
   /** The event an earlier try had already created, without the latest changes (#369). */
   const [savedPostId, setSavedPostId] = useState<string | null>(null);
   // One per event, so trying again after a lost answer never schedules it twice.

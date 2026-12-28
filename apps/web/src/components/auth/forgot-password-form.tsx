@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { InlineAlert } from "@/components/ui/inline-alert";
 import { Input } from "@/components/ui/input";
+import { useFormError } from "@/hooks/use-form-error";
 import { useSend } from "@/hooks/use-send";
 import { requestPasswordResetAction } from "@/actions/auth";
 import { callAction } from "@/lib/call-action";
@@ -13,7 +14,7 @@ import { callAction } from "@/lib/call-action";
 /** Asks for the account's email and sends a reset link (#36). */
 export function ForgotPasswordForm() {
   const [isPending, send] = useSend();
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useFormError("Your password reset wasn't requested.");
   const [sent, setSent] = useState<string | null>(null);
 
   function handleSubmit(e: React.FormEvent<HTMLFormElement>) {

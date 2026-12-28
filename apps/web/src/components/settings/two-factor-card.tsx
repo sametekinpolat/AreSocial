@@ -22,6 +22,7 @@ import { CodeInput } from "@/components/auth/two-factor-code-field";
 import { IdentityProofFields, useIdentityProof } from "@/components/settings/identity-proof";
 import { RecoveryCodes } from "@/components/settings/recovery-codes";
 import { useMediaQuery } from "@/hooks/use-media-query";
+import { useFormError } from "@/hooks/use-form-error";
 import { useSend } from "@/hooks/use-send";
 import { istanbulTime } from "@/lib/istanbul-time";
 import {
@@ -271,7 +272,7 @@ function AddMethod({
   const [password, setPassword] = useState("");
   const [setup, setSetup] = useState<{ notice: string; totp?: { secret: string; uri: string; qr: string } } | null>(null);
   const [code, setCode] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useFormError("Two-factor authentication wasn't changed.");
 
   function begin(e: React.FormEvent) {
     e.preventDefault();
@@ -410,7 +411,7 @@ function AddMethod({
 function ConfirmChange({ task, methods, onDone }: { task: Exclude<Task, { kind: "add" }>; methods: TwoFactorMethodName[]; onDone: Done }) {
   const [isPending, send] = useSend();
   const proof = useIdentityProof(methods);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useFormError("Two-factor authentication wasn't changed.");
 
   const text = {
     remove: {

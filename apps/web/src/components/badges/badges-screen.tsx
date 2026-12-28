@@ -17,6 +17,7 @@ import { ToggleChip } from "@/components/ui/toggle-chip";
 import { toast } from "@/components/ui/toast";
 import { BADGE_ICON_COMPONENTS, UserBadge } from "@/components/ui/user-badge";
 import { BadgePicker } from "@/components/badges/badge-picker";
+import { useFormError } from "@/hooks/use-form-error";
 import { useSend } from "@/hooks/use-send";
 import {
   assignBadgeAction,
@@ -152,7 +153,7 @@ const EMPTY: Draft = { name: "", description: "", icon: "star", color: "tint", c
 function BadgeForm({ badge, onClose }: { badge: ManagedBadge | "new" | null; onClose: () => void }) {
   const isNew = badge === "new";
   const [draft, setDraft] = useState<Draft>(EMPTY);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useFormError("The badge wasn't saved.");
   const [isPending, send] = useSend();
 
   // Load the badge being edited, or a blank one, each time the sheet opens.
@@ -275,7 +276,7 @@ function AssignByUsername({
   const [users, setUsers] = useState<FoundUser[]>([]);
   const [user, setUser] = useState<FoundUser | null>(null);
   const [badgeId, setBadgeId] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useFormError("The badge wasn't assigned.");
   const [isPending, send] = useSend();
 
   useEffect(() => {
@@ -291,7 +292,7 @@ function AssignByUsername({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [query, user]);
+  }, [query, user, setError]);
 
   const reset = () => {
     setQuery("");
