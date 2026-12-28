@@ -15,6 +15,9 @@ cd "$(dirname "$0")"
 TAG="${1:?usage: deploy.sh <tag> [--seed]}"
 SEED="${2:-}"
 STATE_FILE=.deployed-tag
+# What web and worker logged when a deploy failed. This script's own output
+# ends up in GitHub's log, which is public, so container logs stay here.
+FAILED_LOG=failed-deploy.log
 PREVIOUS="$(cat "$STATE_FILE" 2>/dev/null || true)"
 
 compose() { docker compose "$@"; }
@@ -77,7 +80,10 @@ compose up -d web worker
 
 if ! healthy; then
   log "health check FAILED"
-  compose logs --tail=50 web worker || true
+  # Before the rollback, which removes these containers and their logs.
+  rm -f "$FAILED_LOG"
+  (umask 077 && compose logs --no-color --tail=200 web worker > "$FAILED_LOG" 2>&1) || true
+  log "the logs of web and worker are on the server, in $FAILED_LOG"
   if [ -n "$PREVIOUS" ]; then
     log "rolling back to $PREVIOUS"
     IMAGE_TAG="$PREVIOUS" compose up -d web worker
@@ -86,6 +92,7 @@ if ! healthy; then
   exit 1
 fi
 
+rm -f "$FAILED_LOG"
 echo "$TAG" > "$STATE_FILE"
 [ -n "$PREVIOUS" ] && [ "$PREVIOUS" != "$TAG" ] && echo "$PREVIOUS" > .previous-tag
 
