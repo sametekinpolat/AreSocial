@@ -1,18 +1,8 @@
 import type { CommunityListItem } from "@aresocial/shared/api";
 import { COMMUNITY_SEARCH } from "@aresocial/shared/communities";
+import type { CommunityDirectorySort } from "@aresocial/shared/validations/api";
 
-export type DirectoryView = "popular" | "new" | "joined";
-
-const SORTERS: Record<Exclude<DirectoryView, "joined">, (a: CommunityListItem, b: CommunityListItem) => number> = {
-  popular: (a, b) => b.memberCount - a.memberCount || b.postCount - a.postCount,
-  new: (a, b) => b.createdAt.localeCompare(a.createdAt),
-};
-
-/** Orders the directory like the web's communities page. */
-export function visibleCommunities(all: CommunityListItem[], view: DirectoryView) {
-  if (view === "joined") return all.filter((c) => c.isMember).sort(SORTERS.popular);
-  return [...all].sort(SORTERS[view]);
-}
+export type DirectoryView = CommunityDirectorySort | "joined";
 
 /** Search results as list rows (#421), a string being a heading: on Joined, yours come before the others. */
 export function searchRows(found: CommunityListItem[], view: DirectoryView): (string | CommunityListItem)[] {

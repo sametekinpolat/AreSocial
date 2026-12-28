@@ -242,6 +242,7 @@ describe("createApiClient", () => {
     await expect(api.communities.setMembership("chess", true)).rejects.toMatchObject({ code: "UNAUTHORIZED" });
     await expect(api.events.rsvp("e1", true)).rejects.toMatchObject({ code: "UNAUTHORIZED" });
     await expect(api.communities.create({ name: "Chess" })).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    await expect(api.communities.joined()).rejects.toMatchObject({ code: "UNAUTHORIZED" });
     expect(calls).toHaveLength(1);
   });
 

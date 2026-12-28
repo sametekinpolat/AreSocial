@@ -1,12 +1,23 @@
-import { keepPreviousData, useIsMutating, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useInfiniteQuery,
+  useIsMutating,
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type InfiniteData,
+  type QueryClient,
+} from "@tanstack/react-query";
 import { router } from "expo-router";
-import type { CommunitiesResponse, CommunityResponse, MembershipResponse } from "@aresocial/shared/api";
+import type { CommunitiesResponse, CommunityListItem, CommunityResponse, MembershipResponse, Page } from "@aresocial/shared/api";
+import { byMembers } from "@aresocial/shared/communities";
+import type { CommunityDirectorySort } from "@aresocial/shared/validations/api";
 import { useToast } from "@/components/ui";
 import { api } from "@/lib/api";
 import { errorMessage, isApiError } from "@/lib/errors";
 import { useSession } from "@/providers/session";
 import { myCommunitiesKey } from "./use-my-communities";
-import { communityKeys } from "./use-posts";
+import { communityKeys, nextCursor } from "./use-posts";
 import { useRefreshOwnProfile } from "./use-profile";
 import { canSearch, normalizeQuery, SUGGEST_DELAY_MS, updateSearchResults, useDebounced } from "./use-search";
 
@@ -16,10 +27,38 @@ import { canSearch, normalizeQuery, SUGGEST_DELAY_MS, updateSearchResults, useDe
  * and community page); the server's answer corrects it, a failure puts it back.
  */
 
+/** Every view of the directory and its search start with it, so one refresh reaches them all. */
 export const directoryKey = ["communities", "directory"] as const;
+export const directoryKeys = {
+  list: (sort: CommunityDirectorySort) => [...directoryKey, "list", sort] as const,
+  joined: [...directoryKey, "joined"] as const,
+};
 
-export function useCommunities() {
-  return useQuery({ queryKey: directoryKey, queryFn: () => api.communities.list() });
+/** Popular and New (#426), in the server's order, a page at a time like on the web. */
+export function useDirectory(sort: CommunityDirectorySort) {
+  return useInfiniteQuery({
+    queryKey: directoryKeys.list(sort),
+    queryFn: async ({ pageParam }): Promise<Page<CommunityListItem>> => {
+      const page = await api.communities.list(sort, pageParam);
+      return { items: page.communities, nextCursor: page.nextCursor };
+    },
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: nextCursor<CommunityListItem>,
+  });
+}
+
+/** One you just left is still in the list until it reloads. */
+const stillJoined = ({ communities }: CommunitiesResponse) => communities.filter((c) => c.isMember).sort(byMembers);
+
+/** Joined (#426): every community you're in, closed ones included. Nothing for guests. */
+export function useJoinedDirectory() {
+  const { status } = useSession();
+  return useQuery({
+    queryKey: directoryKeys.joined,
+    queryFn: () => api.communities.joined(),
+    enabled: status === "signed-in",
+    select: stillJoined,
+  });
 }
 
 /** Under the directory's key, so what refreshes or changes the directory reaches the searches too. */
@@ -65,11 +104,12 @@ export function useNameHolder({ error, variables }: { error: unknown; variables?
 /** Writes membership into the directory, its searches, search results (#427) and the community page's cache. */
 export function setCachedMembership(queryClient: QueryClient, name: string, state: MembershipResponse) {
   const same = (n: string) => n.toLowerCase() === name.toLowerCase();
-  queryClient.setQueriesData<CommunitiesResponse>({ queryKey: directoryKey }, (data) =>
-    data
-      ? { ...data, communities: data.communities.map((c) => (same(c.name) ? { ...c, isMember: state.isMember, memberCount: state.memberCount } : c)) }
-      : data
-  );
+  const apply = (c: CommunityListItem) => (same(c.name) ? { ...c, isMember: state.isMember, memberCount: state.memberCount } : c);
+  queryClient.setQueriesData<CommunitiesResponse | InfiniteData<Page<CommunityListItem>>>({ queryKey: directoryKey }, (data) => {
+    if (!data) return data;
+    if ("pages" in data) return { ...data, pages: data.pages.map((page) => ({ ...page, items: page.items.map(apply) })) };
+    return { ...data, communities: data.communities.map(apply) };
+  });
   updateSearchResults(queryClient, "communities", (hit) =>
     same(hit.name) ? { ...hit, joined: state.isMember, memberCount: state.memberCount } : hit
   );
@@ -107,8 +147,10 @@ export function useMembership(name: string, current: MembershipResponse) {
       // The home feed and post lists don't depend on membership today, but
       // the composer (#180) will: refresh what's cached for this community.
       void queryClient.invalidateQueries({ queryKey: communityKeys.detail(name) });
-      // The sidebar's "My communities".
+      // The sidebar's "My communities", and the directory's Joined. Popular and
+      // New keep their order while you look at them.
       void queryClient.invalidateQueries({ queryKey: myCommunitiesKey });
+      void queryClient.invalidateQueries({ queryKey: directoryKeys.joined });
       refreshOwnProfile();
     },
     onError: (error, { previous }) => {

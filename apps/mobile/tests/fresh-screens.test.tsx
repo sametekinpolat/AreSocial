@@ -53,6 +53,7 @@ jest.mock("@/lib/api", () => ({
     comments: { edit: jest.fn(), delete: jest.fn(), replies: jest.fn() },
     communities: {
       list: jest.fn(),
+      joined: jest.fn(),
       get: jest.fn(),
       posts: jest.fn(),
       create: jest.fn(),
@@ -133,6 +134,7 @@ beforeEach(() => {
   mocked.posts.get.mockResolvedValue(makePost({ id: "p1", title: "Engines" }));
   mocked.posts.comments.mockResolvedValue({ items: [makeComment({ id: "a", body: "First words" })], nextCursor: "c1" });
   mocked.communities.list.mockResolvedValue({ communities: [], nextCursor: null });
+  mocked.communities.joined.mockResolvedValue({ communities: [], nextCursor: null });
   mocked.communities.get.mockResolvedValue(community);
   mocked.communities.posts.mockResolvedValue({ items: [], nextCursor: null });
   mocked.communities.moderation.panel.mockResolvedValue({ pendingReports: 2 } as never);

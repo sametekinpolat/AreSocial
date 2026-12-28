@@ -4,7 +4,9 @@ import { useToast } from "@/components/ui";
 import { api } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
 import { useSession } from "@/providers/session";
+import { directoryKey } from "./use-communities";
 import { flairKeys } from "./use-flairs";
+import { myCommunitiesKey } from "./use-my-communities";
 import { communityKeys } from "./use-posts";
 
 /**
@@ -26,9 +28,10 @@ export function useCommunitySettings(name: string) {
 /**
  * One settings change: a toast with the server's message, then the settings
  * and the community page (rules, flairs, moderators, closed) and its
- * composer flairs are refetched.
+ * composer flairs are refetched. `listed`: it also changes how the community
+ * is listed (closed, deleted, a new owner), so the lists reload too (#426).
  */
-export function useSettingsAction<V>(name: string, run: (vars: V) => Promise<MessageResponse>) {
+export function useSettingsAction<V>(name: string, run: (vars: V) => Promise<MessageResponse>, { listed = false } = {}) {
   const queryClient = useQueryClient();
   const toast = useToast();
   return useMutation({
@@ -39,6 +42,7 @@ export function useSettingsAction<V>(name: string, run: (vars: V) => Promise<Mes
         queryClient.invalidateQueries({ queryKey: settingsKeys.detail(name) }),
         queryClient.invalidateQueries({ queryKey: communityKeys.detail(name) }),
         queryClient.invalidateQueries({ queryKey: flairKeys.choice(name) }),
+        ...(listed ? [directoryKey, myCommunitiesKey].map((queryKey) => queryClient.invalidateQueries({ queryKey })) : []),
       ]);
     },
     onError: (e) => toast(errorMessage(e), "danger"),

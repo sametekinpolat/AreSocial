@@ -47,11 +47,13 @@ export type CommunityDirectorySort = (typeof COMMUNITY_DIRECTORY_SORTS)[number];
 /**
  * `GET /api/v1/communities?sort=&cursor=` (#207): newest or most members first, a page at a time.
  * With `q` it searches every community instead (#421), best match first.
+ * `joined=true`: every community you're in, on one page (#426).
  */
 export const CommunitiesQuerySchema = z.object({
   sort: z.enum(COMMUNITY_DIRECTORY_SORTS).default("new"),
   cursor,
   q: z.string().transform(normalizeSearchText).optional(),
+  joined: z.stringbool().optional(),
 });
 
 /** `{id}` of `/api/v1/posts/{id}`. Anything that isn't a post id is a 404. */
