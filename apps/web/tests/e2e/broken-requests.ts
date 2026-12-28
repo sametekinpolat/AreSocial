@@ -74,3 +74,21 @@ export async function open(page: Page, path: string) {
   await page.waitForLoadState("networkidle");
   await mark(page);
 }
+
+/**
+ * Holds every server action back until `release`, which lets them through or
+ * loses their answers. `waiting` resolves once an action is being held (#674).
+ */
+export async function holdActions(page: Page) {
+  let open: (how: "send" | "lose") => void = () => {};
+  let arrived = () => {};
+  const released = new Promise<"send" | "lose">((resolve) => (open = resolve));
+  const waiting = new Promise<void>((resolve) => (arrived = resolve));
+  await page.route(EVERYTHING, async (route) => {
+    const request = route.request();
+    if (request.method() !== "POST" || !request.headers()["next-action"]) return route.fallback();
+    arrived();
+    return (await released) === "send" ? route.fallback() : route.abort("internetdisconnected");
+  });
+  return { waiting, release: (how: "send" | "lose" = "send") => open(how) };
+}

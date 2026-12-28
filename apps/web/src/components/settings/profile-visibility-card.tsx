@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import { EyeOff } from "lucide-react";
 import {
   PROFILE_PRIVACY_KEYS,
@@ -13,6 +13,7 @@ import { callAction } from "@/lib/call-action";
 import { SectionCard } from "@/components/ui/section-card";
 import { SwitchCard } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
+import { useSend } from "@/hooks/use-send";
 
 /**
  * Settings → Privacy → Profile visibility (#317). Each switch saves on its
@@ -20,12 +21,12 @@ import { toast } from "@/components/ui/toast";
  */
 export function ProfileVisibilityCard({ value: initial }: { value: ProfilePrivacy }) {
   const [value, setValue] = useState(initial);
-  const [pending, startTransition] = useTransition();
+  const [pending, send] = useSend();
 
   const toggle = (key: ProfilePrivacyKey, next: boolean) => {
     if (pending) return;
     setValue((v) => ({ ...v, [key]: next }));
-    startTransition(async () => {
+    send(async () => {
       const result = await callAction(() => setProfilePrivacyAction({ [key]: next }));
       if (result.error) {
         setValue((v) => ({ ...v, [key]: !next }));

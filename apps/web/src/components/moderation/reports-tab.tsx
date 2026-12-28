@@ -1,7 +1,7 @@
 "use client";
 
 import { toast } from "@/components/ui/toast";
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import { Check, X } from "lucide-react";
 import {
   dismissReportAction,
@@ -16,6 +16,8 @@ import { Chip } from "@/components/ui/chip";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { formClosedText } from "@/hooks/use-mod-action";
+import { useFormMessage } from "@/hooks/use-form-error";
+import { useSend } from "@/hooks/use-send";
 import { callAction } from "@/lib/call-action";
 import { cn } from "@/lib/utils";
 import { resolveBlockedReason } from "@aresocial/shared/reports/permissions";
@@ -23,7 +25,6 @@ import type { CommunityReport } from "@/lib/services/moderation";
 import { REPORT_STATUS_LABEL, ReportQueue, useReportQueue, type ReportPage } from "./report-queue";
 import { ReportSummary } from "./report-summary";
 import { Item, ItemList } from "@/components/ui/item-list";
-import type { ActionMessage } from "@/components/ui/inline-alert";
 import { displayName } from "@/lib/format";
 
 type ReportsTabProps = {
@@ -51,9 +52,9 @@ const removesOf = (r: CommunityReport) =>
 
 export function ReportsTab({ communityId, communityName, reports, canManagePosts, canRestrictUsers }: ReportsTabProps) {
   const queue = useReportQueue(reports, (status, cursor) => getCommunityReportsAction(communityId, status, cursor));
-  const [message, setMessage] = useState<ActionMessage>(null);
+  const [message, setMessage] = useFormMessage("The report wasn't handled.");
   const [resolving, setResolving] = useState<{ reportId: string; action: ReportUserActionKey; reason: string } | null>(null);
-  const [isPending, startTransition] = useTransition();
+  const [isPending, send] = useSend();
 
   // Someone else handled the report whose form is open.
   if (resolving && !isPending && !queue.isLoading && queue.items && !queue.items.some((r) => r.id === resolving.reportId)) {
@@ -67,7 +68,7 @@ export function ReportsTab({ communityId, communityName, reports, canManagePosts
     if (!resolving) return;
     const { reportId, action, reason } = resolving;
     setMessage(null);
-    startTransition(async () => {
+    send(async () => {
       const result = await callAction(() => resolveReportWithActionAction(reportId, communityId, action, reason.trim() || undefined));
       if (result.error) setMessage({ type: "error", text: result.error });
       else {
@@ -80,7 +81,7 @@ export function ReportsTab({ communityId, communityName, reports, canManagePosts
 
   function dismiss(reportId: string) {
     setMessage(null);
-    startTransition(async () => {
+    send(async () => {
       const result = await callAction(() => dismissReportAction(reportId, communityId));
       if (result.error) setMessage({ type: "error", text: result.error });
       else toast.success(result.success ?? "Report dismissed.");

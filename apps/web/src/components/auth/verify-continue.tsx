@@ -33,6 +33,7 @@ export function VerifyContinue({ token }: { token: string }) {
     e.preventDefault();
     setError(null);
     const formData = new FormData(e.currentTarget);
+    // eslint-disable-next-line no-restricted-syntax -- changes who is signed in: another page could open for the wrong account
     startTransition(async () => {
       const next = await callAction(() => continueAfterVerifyAction(null, formData));
       // A failed request says nothing about the link, so "Continue" stays.

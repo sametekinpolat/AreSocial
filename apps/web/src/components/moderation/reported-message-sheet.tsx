@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useState, useTransition } from "react";
+import { Fragment, useState } from "react";
 import { Eye, ShieldAlert } from "lucide-react";
 import type { ReportedMessageContext } from "@aresocial/shared/api";
 import { reportedMessageContextAction } from "@/actions/messages";
@@ -9,6 +9,7 @@ import { InlineAlert } from "@/components/ui/inline-alert";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Chip } from "@/components/ui/chip";
 import { useMediaQuery } from "@/hooks/use-media-query";
+import { useSend } from "@/hooks/use-send";
 import { callAction } from "@/lib/call-action";
 import { cn } from "@/lib/utils";
 import { MessageText, PersonLine, goneLabel, newDay, timeLabel } from "@/components/messages/message-parts";
@@ -24,12 +25,12 @@ export function ReportedMessageButton({ reportId }: { reportId: string }) {
   const [open, setOpen] = useState(false);
   const [context, setContext] = useState<ReportedMessageContext | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [loading, startLoading] = useTransition();
+  const [loading, send] = useSend();
 
   const openSheet = () => {
     setOpen(true);
     setError(null);
-    startLoading(async () => {
+    send(async () => {
       const result = await callAction(() => reportedMessageContextAction(reportId));
       if (result.ok) setContext(result.data);
       else setError(result.error);

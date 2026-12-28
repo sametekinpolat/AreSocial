@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Locator, Page } from "@playwright/test";
-import { breakRequests, open, repair } from "./broken-requests";
+import { breakRequests, holdActions, open, repair } from "./broken-requests";
 import { as, expect, test, toast, visible } from "./fixtures";
 import { USERS } from "./data";
 import { idOf, query } from "./db";
@@ -170,22 +170,14 @@ test("a vote still on its way when you leave shows once it is stored", async ({ 
   await makePost(club, title);
   await open(page, `/communities/${club.name}`);
 
-  let release = () => {};
-  const held = new Promise<void>((resolve) => (release = resolve));
-  await page.route("**/*", async (route) => {
-    if (route.request().method() === "POST" && route.request().headers()["next-action"]) await held;
-    await route.fallback();
-  });
+  const { waiting, release } = await holdActions(page);
   await upvote(card(page, title)).click();
-  // The post's page is read before the vote is stored; Next shows it once the vote is answered.
-  const read = page.waitForResponse((response) => {
-    const headers = response.request().headers();
-    return !!headers["rsc"] && !headers["next-router-prefetch"] && response.url().includes("/comments/");
-  });
-  await card(page, title).getByRole("link", { name: title }).click();
-  await (await read).finished();
+  await waiting;
+  // The post's page is read before the vote is stored, and opens without waiting for it (#674).
+  await openPost(page, title);
+  await expectVote(card(page, title), true, 1);
   release();
-  await expect(page.getByRole("heading", { name: title, level: 1 })).toBeVisible();
+  await expect(upvote(card(page, title))).toBeEnabled();
   await expectVote(card(page, title), true, 1);
   await backToFeed(page, club);
   await expectVote(card(page, title), true, 1);

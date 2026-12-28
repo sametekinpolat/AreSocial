@@ -1,17 +1,19 @@
 "use client";
 
-import { useEffect, useState, useTransition } from "react";
+import { useEffect, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { ActionAlert, type ActionMessage } from "@/components/ui/inline-alert";
+import { ActionAlert } from "@/components/ui/inline-alert";
+import { useFormMessage } from "@/hooks/use-form-error";
+import { useSend } from "@/hooks/use-send";
 import { resendVerificationEmailAction } from "@/actions/auth";
 import { callAction } from "@/lib/call-action";
 import { AUTH_LIMITS } from "@aresocial/shared/validations/auth";
 
 /** "Resend email" with a cooldown so people don't hammer the mailer. */
 export function ResendVerification({ email }: { email: string | null }) {
-  const [isPending, startTransition] = useTransition();
-  const [message, setMessage] = useState<ActionMessage>(null);
+  const [isPending, send] = useSend();
+  const [message, setMessage] = useFormMessage("The verification email wasn't sent.");
   const [wait, setWait] = useState(0);
 
   useEffect(() => {
@@ -23,7 +25,7 @@ export function ResendVerification({ email }: { email: string | null }) {
   function resend() {
     if (!email || wait > 0) return;
     setMessage(null);
-    startTransition(async () => {
+    send(async () => {
       const res = await callAction(() => resendVerificationEmailAction(email));
       if (res.error !== undefined) {
         setMessage({ type: "error", text: res.error });

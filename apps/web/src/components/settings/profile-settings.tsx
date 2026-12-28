@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
@@ -22,6 +22,8 @@ import { callAction } from "@/lib/call-action";
 import { UploadError, uploadMedia, type UploadState } from "@/lib/media/upload-client";
 import { uploadNotice } from "@aresocial/shared/upload-switches";
 import { refreshUploadSwitches, useUploadSwitches } from "@/hooks/use-upload-switches";
+import { useFormError } from "@/hooks/use-form-error";
+import { useSend } from "@/hooks/use-send";
 import { checkMediaFile, describeTypes, formatMb } from "@aresocial/shared/validations/media";
 import type { AccountSettings } from "@/lib/services/settings";
 import { SETTINGS_LIMITS } from "@aresocial/shared/validations/settings";
@@ -226,15 +228,15 @@ function DisplayNameCard({ name, username }: { name: string | null; username: st
   const { update } = useSession();
   const [value, setValue] = useState(name ?? "");
   const [saved, setSaved] = useState(name ?? "");
-  const [error, setError] = useState<string | null>(null);
-  const [isPending, startTransition] = useTransition();
+  const [error, setError] = useFormError("Your name wasn't saved.");
+  const [isPending, send] = useSend();
   const changed = value.trim() !== saved;
 
   function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!changed) return;
     const formData = new FormData(e.currentTarget);
-    startTransition(async () => {
+    send(async () => {
       const result = await callAction(() => updateProfileAction(formData));
       if (result.error) {
         setError(result.error);

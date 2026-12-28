@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { datedPage } from "@/lib/dated";
-import { changeOf, newest, recordChange, takeNewer } from "@/lib/viewer-changes";
+import { changeOf, endGuess, guessOf, newest, recordChange, startGuess, takeNewer } from "@/lib/viewer-changes";
 
 /** Your votes and saves on older copies of a page (#379). Ids differ per test: the store lives as long as the tab. */
 
@@ -67,5 +67,36 @@ describe("dating a page", () => {
     const asOf = page.ok ? page.data.items[0]!.asOf : 0;
     expect(asOf).toBeGreaterThanOrEqual(before);
     expect(asOf).toBeLessThan(read);
+  });
+});
+
+describe("changes still on their way (#674)", () => {
+  const shown = (id: string) => guessOf("ayse", "vote", id)?.shown?.value;
+
+  it("shows until its answer, only to the account that made it", () => {
+    const click = startGuess("ayse", "vote", "sending", vote(6, 1));
+    expect(shown("sending")).toEqual(vote(6, 1));
+    expect(guessOf("deniz", "vote", "sending")).toBeUndefined();
+    expect(guessOf("ayse", "saved", "sending")).toBeUndefined();
+    expect(endGuess("ayse", "vote", "sending", click)).toBe(true);
+    expect(guessOf("ayse", "vote", "sending")).toBeUndefined();
+  });
+  it("keeps the newer click when the older one is answered first", () => {
+    const [first, second] = [startGuess("ayse", "vote", "twice", vote(6, 1)), startGuess("ayse", "vote", "twice", vote(5))];
+    expect(endGuess("ayse", "vote", "twice", first)).toBe(false);
+    expect(shown("twice")).toEqual(vote(5));
+    expect(endGuess("ayse", "vote", "twice", second)).toBe(true);
+    expect(guessOf("ayse", "vote", "twice")).toBeUndefined();
+  });
+  it("stays on its way, without a guess, while only an older click runs", () => {
+    const [first, second] = [startGuess("ayse", "vote", "late", vote(6, 1)), startGuess("ayse", "vote", "late", vote(5))];
+    expect(endGuess("ayse", "vote", "late", second)).toBe(true);
+    expect(guessOf("ayse", "vote", "late")).toMatchObject({ shown: null, running: 1 });
+    expect(endGuess("ayse", "vote", "late", first)).toBe(false);
+    expect(guessOf("ayse", "vote", "late")).toBeUndefined();
+  });
+  it("keeps nothing for a guest", () => {
+    startGuess(null, "saved", "guest", true);
+    expect(guessOf(null, "saved", "guest")).toBeUndefined();
   });
 });

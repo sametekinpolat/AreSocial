@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import { ArchiveRestore, ArrowDown, ArrowUp, Archive, Pencil, Plus, Tag, Trash2 } from "lucide-react";
 import { FLAIR_LIMITS, type ManagedFlair } from "@aresocial/shared/validations/flair";
 import {
@@ -16,12 +16,14 @@ import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Field } from "@/components/ui/field";
-import { ActionAlert, type ActionMessage } from "@/components/ui/inline-alert";
+import { ActionAlert } from "@/components/ui/inline-alert";
 import { Input } from "@/components/ui/input";
 import { SectionCard } from "@/components/ui/section-card";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
 import { useConfirm } from "@/hooks/use-confirm";
+import { useFormMessage } from "@/hooks/use-form-error";
+import { useSend } from "@/hooks/use-send";
 import { isHexColor } from "@/lib/theme/community-theme";
 import { cn } from "@/lib/utils";
 
@@ -41,8 +43,8 @@ export function FlairsEditor({
   flairs: ManagedFlair[];
   required: boolean;
 }) {
-  const [message, setMessage] = useState<ActionMessage>(null);
-  const [pending, start] = useTransition();
+  const [message, setMessage] = useFormMessage("The flairs weren't changed.");
+  const [pending, send] = useSend();
   const [editing, setEditing] = useState<string | null>(null);
   const [order, setOrder] = useState<string[] | null>(null);
   const { isArmed, confirm } = useConfirm();
@@ -53,7 +55,7 @@ export function FlairsEditor({
 
   function run(action: () => Promise<ActionResult>, onDone?: () => void) {
     setMessage(null);
-    start(async () => {
+    send(async () => {
       const result = await callAction(action);
       if ("requestFailed" in result) return setMessage({ type: "error", text: result.error });
       if (result.error) setMessage({ type: "error", text: result.error });
@@ -71,7 +73,7 @@ export function FlairsEditor({
     [ids[index], ids[swap]] = [ids[swap], ids[index]];
     setOrder(ids);
     setMessage(null);
-    start(async () => {
+    send(async () => {
       const result = await callAction(() => reorderFlairsAction(communityId, ids));
       if (result.error) setMessage({ type: "error", text: result.error });
       setOrder(null);

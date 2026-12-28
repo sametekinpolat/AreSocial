@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, useTransition } from "react";
+import { useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useSession } from "next-auth/react";
@@ -17,6 +17,7 @@ import { callAction } from "@/lib/call-action";
 import { cn } from "@/lib/utils";
 import { Avatar } from "@/components/ui/avatar";
 import { UserBadge } from "@/components/ui/user-badge";
+import { useSend } from "@/hooks/use-send";
 import { previewOf } from "./message-parts";
 
 /**
@@ -64,7 +65,7 @@ export function Inbox({ initial, viewer, open }: { initial: InboxResponse; viewe
   }
   const setList = (update: (list: ConversationSummary[]) => ConversationSummary[]) =>
     setState((s) => ({ ...s, list: update(s.list) }));
-  const [loading, startLoading] = useTransition();
+  const [loading, send] = useSend();
 
   // After a gap in the live stream (#377), or for a conversation not listed yet.
   const events = useRef(0);
@@ -114,7 +115,7 @@ export function Inbox({ initial, viewer, open }: { initial: InboxResponse; viewe
   });
 
   const loadMore = () =>
-    startLoading(async () => {
+    send(async () => {
       if (!cursor) return;
       const result = await callAction(() => loadInboxAction(cursor));
       if (!result.ok) return void toast.error(result.error);

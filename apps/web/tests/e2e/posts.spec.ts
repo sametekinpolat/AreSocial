@@ -1,5 +1,6 @@
 import { as, expect, test, visible } from "./fixtures";
 import { COMMUNITY, PHOTO_POST, WELCOME_POST } from "./data";
+import { query } from "./db";
 
 test.describe("posting and commenting", () => {
   test.use(as("member"));
@@ -252,13 +253,19 @@ test.describe("posting and commenting", () => {
         await page.touchscreen.tap(box.x + 20, box.y + box.height / 2);
       };
 
+      // Next sends one vote after another, so each has to be stored before the page loads again (#674).
+      const storedVotes = async () =>
+        (await query<{ voteValue: number }>(`SELECT v."voteValue" FROM "PostVote" v JOIN "Post" p ON p.id = v."postId" WHERE p.title = $1`, [title])).map((v) => v.voteValue);
+
       // Authors start with their own upvote: take it back first.
       await expect(upvote).toHaveAttribute("aria-pressed", "true");
       await upvote.click();
       await expect(upvote).toHaveAttribute("aria-pressed", "false");
+      await expect.poll(storedVotes).toEqual([]);
       await doubleTap();
       await expect(upvote).toHaveAttribute("aria-pressed", "true");
       await doubleTap();
+      await expect.poll(storedVotes).toEqual([1]);
       await page.reload();
       await expect(page.getByRole("main").getByRole("button", { name: "Upvote" }).first()).toHaveAttribute("aria-pressed", "true");
     });

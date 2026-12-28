@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { Ban, Eye, EyeOff, FileSearch, Lock, Search, Unlock } from "lucide-react";
 import {
@@ -20,6 +20,8 @@ import { RelativeTime } from "@/components/ui/relative-time";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
 import { useConfirm } from "@/hooks/use-confirm";
+import { useFormMessage } from "@/hooks/use-form-error";
+import { useSend } from "@/hooks/use-send";
 import { callAction } from "@/lib/call-action";
 import type { EvidenceRecord } from "@/lib/services/evidence";
 import { EVIDENCE_LIMITS } from "@aresocial/shared/validations/evidence";
@@ -47,14 +49,14 @@ export function EvidenceSearch({ onChanged, initial }: { onChanged: Refresh; ini
   const [records, setRecords] = useState<EvidenceRecord[] | null>(initial?.records ?? null);
   const [searched, setSearched] = useState(initial?.query ?? "");
   const [message, setMessage] = useState<ActionMessage>(null);
-  const [isPending, startTransition] = useTransition();
+  const [isPending, send] = useSend();
 
   function search(e: React.FormEvent) {
     e.preventDefault();
     const q = query.trim();
     if (!q) return;
     setMessage(null);
-    startTransition(async () => {
+    send(async () => {
       const result = await callAction(() => searchEvidenceAction(q));
       if (!result.ok) {
         setMessage({ type: "error", text: result.error });
@@ -130,14 +132,14 @@ function EvidenceItem({
   const [file, setFile] = useState<{ url: string; minutes: number } | null>(null);
   const [form, setForm] = useState<Form>(null);
   const [reason, setReason] = useState("");
-  const [message, setMessage] = useState<ActionMessage>(null);
-  const [isPending, startTransition] = useTransition();
+  const [message, setMessage] = useFormMessage("The evidence wasn't changed.");
+  const [isPending, send] = useSend();
   const { confirm, isArmed } = useConfirm();
   const { uploader } = record;
 
   function act(run: () => Promise<{ error?: string; success?: string }>, after: () => void, blockedList = false) {
     setMessage(null);
-    startTransition(async () => {
+    send(async () => {
       const result = await callAction(run);
       if (result.error) {
         setMessage({ type: "error", text: result.error });

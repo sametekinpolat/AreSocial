@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useMemo, useState } from "react";
 import Link from "next/link";
 import { CalendarPlus, MoonStar } from "lucide-react";
 import { eventDateValue, eventTimeToDate } from "@aresocial/shared/event-time";
@@ -15,6 +15,8 @@ import { Field } from "@/components/ui/field";
 import { InlineAlert } from "@/components/ui/inline-alert";
 import { ToggleChip } from "@/components/ui/toggle-chip";
 import { EventTicket } from "@/components/post/event-ticket";
+import { useFormError } from "@/hooks/use-form-error";
+import { useSend } from "@/hooks/use-send";
 import { cn } from "@/lib/utils";
 import { createEventAction } from "@/actions/events";
 import { callAction } from "@/lib/call-action";
@@ -42,12 +44,12 @@ function addHours(time: string, hours: number) {
  * whatever the device's zone (#360), and sent as UTC ISO strings.
  */
 export function CreateEventForm({ communityId, communityName, onSuccess, onCancel }: CreateEventFormProps) {
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useFormError("Your event wasn't scheduled.");
   /** The event an earlier try had already created, without the latest changes (#369). */
   const [savedPostId, setSavedPostId] = useState<string | null>(null);
   // One per event, so trying again after a lost answer never schedules it twice.
   const [clientKey, setClientKey] = useState(newClientKey);
-  const [isPending, startTransition] = useTransition();
+  const [isPending, send] = useSend();
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [date, setDate] = useState(() => eventDateValue(new Date(Date.now() + 86_400_000)));
@@ -92,7 +94,7 @@ export function CreateEventForm({ communityId, communityName, onSuccess, onCance
 
     setError(null);
     setSavedPostId(null);
-    startTransition(async () => {
+    send(async () => {
       const result = await callAction(() => createEventAction(formData));
       if (result.error) {
         setError(result.error);

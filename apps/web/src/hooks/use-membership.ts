@@ -1,10 +1,11 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { joinCommunityAction, leaveCommunityAction } from "@/actions/communities";
 import { callAction } from "@/lib/call-action";
 import { toast } from "@/components/ui/toast";
+import { useSend } from "@/hooks/use-send";
 
 /**
  * Optimistic join / leave for one community. When the page is sent again with
@@ -19,14 +20,14 @@ export function useMembership(community: { id: string; name: string }, initial: 
     setIsMember(initial);
   }
   const [error, setError] = useState<string | null>(null);
-  const [isPending, startTransition] = useTransition();
+  const [isPending, send] = useSend();
   const router = useRouter();
 
   function toggle() {
     const joining = !isMember;
     setIsMember(joining);
     setError(null);
-    startTransition(async () => {
+    send(async () => {
       const result = await callAction(() =>
         joining ? joinCommunityAction(community.id, community.name) : leaveCommunityAction(community.id, community.name)
       );

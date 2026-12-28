@@ -1,23 +1,25 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { Loader2, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { InlineAlert } from "@/components/ui/inline-alert";
+import { useFormError } from "@/hooks/use-form-error";
+import { useSend } from "@/hooks/use-send";
 import { cancelTwoFactorResetByLinkAction } from "@/actions/two-factor";
 import { callAction } from "@/lib/call-action";
 import { istanbulTime } from "@/lib/istanbul-time";
 
 /** The confirmation step of the emailed "Cancel the reset" link (#349). */
 export function CancelTwoFactorResetForm({ token, takesEffectAt }: { token: string; takesEffectAt: string }) {
-  const [isPending, startTransition] = useTransition();
-  const [error, setError] = useState<string | null>(null);
+  const [isPending, send] = useSend();
+  const [error, setError] = useFormError("The request wasn't cancelled.");
   const [done, setDone] = useState<string | null>(null);
 
   function cancel() {
     setError(null);
-    startTransition(async () => {
+    send(async () => {
       const result = await callAction(() => cancelTwoFactorResetByLinkAction(token));
       if ("error" in result) setError(result.error);
       else setDone(result.success);

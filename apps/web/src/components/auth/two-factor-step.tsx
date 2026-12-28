@@ -52,6 +52,7 @@ export function TwoFactorStep({
 
   function emailCode() {
     changeSource("email");
+    // eslint-disable-next-line no-restricted-syntax -- part of signing in, like the form below
     startTransition(async () => {
       const result = await callAction(() => sendTwoFactorEmailCodeAction(challenge));
       if ("message" in result) setNotice(result.message);
@@ -66,6 +67,7 @@ export function TwoFactorStep({
     formData.set("challenge", challenge);
     setError(null);
     setNotice(null);
+    // eslint-disable-next-line no-restricted-syntax -- changes who is signed in: another page could open for the wrong account
     startTransition(async () => {
       const result = await callAction(() => loginTwoFactorAction(formData));
       if ("success" in result) return onSignedIn();

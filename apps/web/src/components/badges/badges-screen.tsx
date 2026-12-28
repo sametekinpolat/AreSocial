@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useTransition } from "react";
+import { useEffect, useState } from "react";
 import { Archive, ArchiveRestore, Award, Pencil, Plus, Trash2, UserPlus } from "lucide-react";
 import { Avatar } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -17,6 +17,8 @@ import { ToggleChip } from "@/components/ui/toggle-chip";
 import { toast } from "@/components/ui/toast";
 import { BADGE_ICON_COMPONENTS, UserBadge } from "@/components/ui/user-badge";
 import { BadgePicker } from "@/components/badges/badge-picker";
+import { useFormError } from "@/hooks/use-form-error";
+import { useSend } from "@/hooks/use-send";
 import {
   assignBadgeAction,
   createBadgeAction,
@@ -93,9 +95,9 @@ export function BadgesScreen({ badges }: { badges: ManagedBadge[] }) {
 }
 
 function BadgeRow({ badge, onEdit }: { badge: ManagedBadge; onEdit: () => void }) {
-  const [isPending, startTransition] = useTransition();
+  const [isPending, send] = useSend();
   const run = (action: () => Promise<{ ok: boolean; message?: string; error?: string }>) =>
-    startTransition(async () => {
+    send(async () => {
       const result = await callAction(action);
       if (result.ok) toast.success(result.message ?? "Done.");
       else toast.error(result.error ?? "Something went wrong.");
@@ -151,8 +153,8 @@ const EMPTY: Draft = { name: "", description: "", icon: "star", color: "tint", c
 function BadgeForm({ badge, onClose }: { badge: ManagedBadge | "new" | null; onClose: () => void }) {
   const isNew = badge === "new";
   const [draft, setDraft] = useState<Draft>(EMPTY);
-  const [error, setError] = useState<string | null>(null);
-  const [isPending, startTransition] = useTransition();
+  const [error, setError] = useFormError("The badge wasn't saved.");
+  const [isPending, send] = useSend();
 
   // Load the badge being edited, or a blank one, each time the sheet opens.
   const [openedFor, setOpenedFor] = useState<typeof badge>(null);
@@ -168,7 +170,7 @@ function BadgeForm({ badge, onClose }: { badge: ManagedBadge | "new" | null; onC
 
   const set = <K extends keyof Draft>(key: K, value: Draft[K]) => setDraft((d) => ({ ...d, [key]: value }));
   const submit = () =>
-    startTransition(async () => {
+    send(async () => {
       const result = isNew
         ? await callAction(() => createBadgeAction(draft))
         : await callAction(() =>
@@ -274,8 +276,8 @@ function AssignByUsername({
   const [users, setUsers] = useState<FoundUser[]>([]);
   const [user, setUser] = useState<FoundUser | null>(null);
   const [badgeId, setBadgeId] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [isPending, startTransition] = useTransition();
+  const [error, setError] = useFormError("The badge wasn't assigned.");
+  const [isPending, send] = useSend();
 
   useEffect(() => {
     if (user || query.trim().length < 2) return;
@@ -290,7 +292,7 @@ function AssignByUsername({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [query, user]);
+  }, [query, user, setError]);
 
   const reset = () => {
     setQuery("");
@@ -300,7 +302,7 @@ function AssignByUsername({
     setError(null);
   };
   const submit = () =>
-    startTransition(async () => {
+    send(async () => {
       if (!user || !badgeId) return setError("Pick a user and a badge.");
       const result = await callAction(() => assignBadgeAction({ userId: user.id, badgeId }));
       if (!result.ok) return setError(result.error);

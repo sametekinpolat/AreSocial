@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useState, useTransition } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { useSession } from "next-auth/react";
 import { callAction } from "@/lib/call-action";
 import type { Page } from "@aresocial/shared/api";
 import type { ServiceResult } from "@aresocial/shared/result";
+import { useSend } from "@/hooks/use-send";
 
 type Item = { id: string };
 type Loaded<T> = { items: T[]; nextCursor: string | null };
@@ -128,7 +129,7 @@ export function useInfiniteFeed<T extends Item>(
   }));
   const [error, setError] = useState<string | null>(null);
   const [added, setAdded] = useState(0);
-  const [isPending, startTransition] = useTransition();
+  const [isPending, send] = useSend();
 
   // A new feed or sort starts over, unless Back or Forward brought it back (#420);
   // a fresh first batch of the same feed is merged in.
@@ -185,7 +186,7 @@ export function useInfiniteFeed<T extends Item>(
   const more = () => {
     const cursor = current.nextCursor;
     if (!cursor || isPending) return;
-    startTransition(async () => {
+    send(async () => {
       const result = await callAction(() => load(cursor));
       if (!result.ok) {
         setError(result.error);

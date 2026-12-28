@@ -1,16 +1,18 @@
 "use client";
 
 import Link from "next/link";
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import { RotateCcw } from "lucide-react";
 import { restoreCommunityAction } from "@/actions/moderation";
 import { CommunityAvatar } from "@/components/community/community-avatar";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
-import { ActionAlert, type ActionMessage } from "@/components/ui/inline-alert";
+import { ActionAlert } from "@/components/ui/inline-alert";
 import { Input } from "@/components/ui/input";
 import { Item, ItemList, ItemMeta, MetaDot } from "@/components/ui/item-list";
 import { toast } from "@/components/ui/toast";
+import { useFormMessage } from "@/hooks/use-form-error";
+import { useSend } from "@/hooks/use-send";
 import { callAction } from "@/lib/call-action";
 import { displayName, formatShortDate } from "@/lib/format";
 import type { DeletedCommunity } from "@/lib/services/deleted-communities";
@@ -62,8 +64,8 @@ export function DeletedCommunities({ communities }: { communities: DeletedCommun
 
 function RestoreForm({ community, onClose }: { community: DeletedCommunity; onClose: () => void }) {
   const [reason, setReason] = useState("");
-  const [message, setMessage] = useState<ActionMessage>(null);
-  const [isPending, startTransition] = useTransition();
+  const [message, setMessage] = useFormMessage("The community wasn't restored.");
+  const [isPending, send] = useSend();
   const id = `restore-${community.id}`;
 
   return (
@@ -72,7 +74,7 @@ function RestoreForm({ community, onClose }: { community: DeletedCommunity; onCl
       onSubmit={(e) => {
         e.preventDefault();
         setMessage(null);
-        startTransition(async () => {
+        send(async () => {
           const result = await callAction(() => restoreCommunityAction({ communityId: community.id, reason }));
           if (result.error) {
             setMessage({ type: "error", text: result.error });

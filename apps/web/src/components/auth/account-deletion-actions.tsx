@@ -14,6 +14,7 @@ export function AccountDeletionActions() {
 
   const cancel = () => {
     setError(null);
+    // eslint-disable-next-line no-restricted-syntax -- changes what this account may open: another page could show the old state
     startTransition(async () => {
       const result = await callAction(() => cancelAccountDeletionAction());
       if (result?.error) setError(result.error);
@@ -22,6 +23,7 @@ export function AccountDeletionActions() {
 
   const signOut = () => {
     setError(null);
+    // eslint-disable-next-line no-restricted-syntax -- signs out: another page could open for the wrong account
     startTransition(async () => {
       // Redirects to the login page when it works.
       const result = await callAction(() => signOutFromDeletionAction());

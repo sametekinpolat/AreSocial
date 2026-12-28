@@ -34,6 +34,7 @@ export function VerifyConfirm({ token, username }: { token: string; username: st
     setError(null);
     const password = String(new FormData(e.currentTarget).get("password") ?? "");
 
+    // eslint-disable-next-line no-restricted-syntax -- changes who is signed in: another page could open for the wrong account
     startTransition(async () => {
       const verified = await callAction(() => verifyWithPasswordAction(token, password));
       if (!verified.ok) return setError(verified.error);
@@ -52,6 +53,7 @@ export function VerifyConfirm({ token, username }: { token: string; username: st
 
   function refuse() {
     setError(null);
+    // eslint-disable-next-line no-restricted-syntax -- ends the sign-up: another page could open before it's refused
     startTransition(async () => {
       const result = await callAction(() => refuseSignUpAction(token));
       if (result.error) setError(result.error);

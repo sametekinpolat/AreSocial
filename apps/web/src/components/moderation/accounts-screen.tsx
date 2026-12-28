@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import { Loader2, Search, ShieldCheck, UserRound } from "lucide-react";
 import { TWO_FACTOR_LIMITS } from "@aresocial/shared/validations/two-factor";
 import { Avatar } from "@/components/ui/avatar";
@@ -14,6 +14,8 @@ import { SectionCard } from "@/components/ui/section-card";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
 import { useConfirm } from "@/hooks/use-confirm";
+import { useFormError } from "@/hooks/use-form-error";
+import { useSend } from "@/hooks/use-send";
 import { cancelTwoFactorResetAction, lookUpAccountAction, requestTwoFactorResetAction } from "@/actions/moderated-accounts";
 import { callAction } from "@/lib/call-action";
 import { istanbulTime } from "@/lib/istanbul-time";
@@ -24,11 +26,11 @@ export function AccountsScreen() {
   const [query, setQuery] = useState("");
   const [account, setAccount] = useState<ModeratedAccount | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [isPending, startTransition] = useTransition();
+  const [isPending, send] = useSend();
 
   function load(username: string) {
     setError(null);
-    startTransition(async () => {
+    send(async () => {
       const result = await callAction(() => lookUpAccountAction(username));
       if (!result.ok) setError(result.error);
       // A failed request says nothing about the account, so the one shown stays (#370).
@@ -74,8 +76,8 @@ export function AccountsScreen() {
 
 function TwoFactorReset({ account, onChanged }: { account: ModeratedAccount; onChanged: () => void }) {
   const [note, setNote] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [isPending, startTransition] = useTransition();
+  const [error, setError] = useFormError("The two-factor reset wasn't changed.");
+  const [isPending, send] = useSend();
   const { isArmed, confirm } = useConfirm();
   const { enabled, pendingResetAt } = account.twoFactor;
 
@@ -83,7 +85,7 @@ function TwoFactorReset({ account, onChanged }: { account: ModeratedAccount; onC
     e.preventDefault();
     if (!confirm("reset")) return;
     setError(null);
-    startTransition(async () => {
+    send(async () => {
       const result = await callAction(() => requestTwoFactorResetAction(account.id, note));
       if (!result.ok) return setError(result.error);
       setNote("");
@@ -95,7 +97,7 @@ function TwoFactorReset({ account, onChanged }: { account: ModeratedAccount; onC
   function cancel() {
     if (!confirm("cancel")) return;
     setError(null);
-    startTransition(async () => {
+    send(async () => {
       const result = await callAction(() => cancelTwoFactorResetAction(account.id));
       if (!result.ok) return setError(result.error);
       toast.success(result.message);

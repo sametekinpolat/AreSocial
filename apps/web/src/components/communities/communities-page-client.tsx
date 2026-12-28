@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useMemo, useState } from "react";
 import { Clock, Compass, Flame, Plus, Search, Sparkles, UserCheck, X } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { useSession } from "next-auth/react";
@@ -22,6 +22,7 @@ import type { CommunityDirectorySort } from "@aresocial/shared/validations/api";
 import { CreateCommunityForm } from "@/components/communities/create-community-form";
 import { useCommunitySearch, type CommunitySearch } from "@/hooks/use-community-search";
 import { useMediaQuery } from "@/hooks/use-media-query";
+import { useSend } from "@/hooks/use-send";
 
 type View = CommunityDirectorySort | "joined";
 type DirectoryPage = Page<CommunityListItem>;
@@ -53,7 +54,7 @@ export function CommunitiesPageClient({
 
   const [pages, setPages] = useState(initial);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [isLoading, startLoading] = useTransition();
+  const [isLoading, send] = useSend();
   /** Communities joined or left here, as they are now, so every list and the search agree. */
   const [changed, setChanged] = useState<ReadonlyMap<string, CommunityListItem>>(new Map());
 
@@ -93,7 +94,7 @@ export function CommunitiesPageClient({
     if (view === "joined" || !nextCursor) return;
     const sort = view;
     setLoadError(null);
-    startLoading(async () => {
+    send(async () => {
       const result = await callAction(() => loadCommunitiesAction(sort, nextCursor));
       if ("error" in result) {
         setLoadError(result.error ?? "Couldn't load more communities.");

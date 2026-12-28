@@ -1,9 +1,9 @@
 "use client";
 
-import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import type { ActionMessage } from "@/components/ui/inline-alert";
 import { toast } from "@/components/ui/toast";
+import { useFormMessage } from "@/hooks/use-form-error";
+import { useSend } from "@/hooks/use-send";
 import { callAction } from "@/lib/call-action";
 
 /**
@@ -14,22 +14,22 @@ import { callAction } from "@/lib/call-action";
  */
 export function useModAction() {
   const router = useRouter();
-  const [message, setMessage] = useState<ActionMessage>(null);
-  const [isPending, startTransition] = useTransition();
+  const [message, setMessage] = useFormMessage("The change wasn't made.");
+  const [isPending, send] = useSend();
 
   /** `done` is the toast when the server sends no text; `null` shows none. */
   function run(action: () => Promise<{ error?: string; success?: string }>, done: string | null, onSuccess?: () => void) {
     setMessage(null);
-    startTransition(async () => {
+    send(async () => {
       const result = await callAction(action);
       if (result.error) {
         setMessage({ type: "error", text: result.error });
-        if (!("requestFailed" in result)) startTransition(() => router.refresh());
+        if (!("requestFailed" in result)) router.refresh();
         return;
       }
       if (done !== null) toast.success(result.success ?? done);
       // Together with the new list, so an open form doesn't close before its row changes.
-      if (onSuccess) startTransition(onSuccess);
+      return onSuccess;
     });
   }
 
