@@ -28,11 +28,14 @@ export type SearchSort = (typeof SEARCH_SORTS)[number];
 /** URL values can repeat (`?q=a&q=b`); the first one counts. */
 const first = (value: unknown) => (Array.isArray(value) ? value[0] : value);
 
+/** Typed text as the server searches it: spaces collapsed, trimmed, cut to the maximum. */
+export const normalizeSearchText = (text: string) => text.replace(/\s+/g, " ").trim().slice(0, SEARCH_LIMITS.queryMax).trim();
+
 const queryField = z.preprocess(
   first,
   z
     .string()
-    .transform((q) => q.replace(/\s+/g, " ").trim().slice(0, SEARCH_LIMITS.queryMax).trim())
+    .transform(normalizeSearchText)
     .catch("")
 );
 

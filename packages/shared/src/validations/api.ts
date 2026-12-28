@@ -2,6 +2,7 @@ import { z } from "zod";
 import { ClientKeySchema } from "../client-key";
 import { COMMUNITY_LIMITS, RULE_LIMITS, RuleDescriptionSchema, RuleTitleSchema } from "./community";
 import { AUTH_LIMITS } from "./auth";
+import { normalizeSearchText } from "./search";
 import { ModReasonSchema, MUTE_LIMITS } from "../moderation";
 import { COMMENT_SORTS } from "../comments";
 
@@ -43,10 +44,14 @@ export const CommunityPostsQuerySchema = z.object({
 export const COMMUNITY_DIRECTORY_SORTS = ["new", "popular"] as const;
 export type CommunityDirectorySort = (typeof COMMUNITY_DIRECTORY_SORTS)[number];
 
-/** `GET /api/v1/communities?sort=&cursor=` (#207): newest or most members first, a page at a time. */
+/**
+ * `GET /api/v1/communities?sort=&cursor=` (#207): newest or most members first, a page at a time.
+ * With `q` it searches every community instead (#421), best match first.
+ */
 export const CommunitiesQuerySchema = z.object({
   sort: z.enum(COMMUNITY_DIRECTORY_SORTS).default("new"),
   cursor,
+  q: z.string().transform(normalizeSearchText).optional(),
 });
 
 /** `{id}` of `/api/v1/posts/{id}`. Anything that isn't a post id is a 404. */

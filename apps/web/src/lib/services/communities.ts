@@ -4,13 +4,16 @@ import { signalUnread } from "@/lib/realtime/bus";
 import { staffBadgeOf, staffBadgeSelect } from "@/lib/queries/badges";
 import { CommunityStatus, InviteStatus, NotificationType } from "@/generated/prisma/client";
 import { RuleOrderBodySchema } from "@aresocial/shared/validations/api";
-import { AddRuleSchema, CreateCommunitySchema, InviteUserSchema } from "@aresocial/shared/validations/community";
+import { AddRuleSchema, CreateCommunitySchema, InviteUserSchema, offeredCommunityName } from "@aresocial/shared/validations/community";
+import { normalizeSearchText, SEARCH_LIMITS } from "@aresocial/shared/validations/search";
 import { getModerationContext } from "@/lib/moderation/permissions";
 import { NO_USER } from "@/lib/queries/post-card";
 import type { Prisma } from "@/generated/prisma/client";
-import type { CommunityListItem, Page } from "@aresocial/shared/api";
+import type { CommunitySearchResults, CommunityListItem, Page } from "@aresocial/shared/api";
 import { COMMUNITY_DIRECTORY_SORTS, type CommunityDirectorySort } from "@aresocial/shared/validations/api";
 import { decodeCursor, encodeCursor, type DecodedCursor } from "@/lib/pagination";
+import { checkRateLimit, searchSuggestRateLimit } from "@/lib/rate-limit";
+import { inOrder, matchingCommunityIds, type SearchViewer } from "@/lib/services/search";
 import { fail, guard, invalid, isUniqueViolation, ok, unexpected, type ServiceResult } from "@/lib/services/result";
 import { isBlockedBetween } from "@/lib/services/blocks";
 import { banProblem, closedFail, isBannedFrom, isClosed, joinProblem, lockMembership } from "@/lib/services/community-access";
@@ -111,6 +114,45 @@ export async function listCommunitiesPage(
       ? encodeCursor({ scope, value: sort === "new" ? last.createdAt.toISOString() : last.memberCount, id: last.id })
       : null;
   return ok("", { items: page.map((c) => toListItem(c, viewerId, joined)), nextCursor });
+}
+
+/**
+ * The directory's search (#421): the best matches among every community, as
+ * directory rows, and whether the name we would offer to create is free. The
+ * name is looked up directly, so one held by a community that can't be shown
+ * (deleted, #399) counts as taken too. Shares the quick search's limit.
+ */
+export async function searchCommunities(text: string, { viewerId, ip }: SearchViewer): Promise<ServiceResult<CommunitySearchResults>> {
+  const { success: allowed } = await checkRateLimit(searchSuggestRateLimit, viewerId ?? ip);
+  if (!allowed) return fail("RATE_LIMITED", "You're searching very fast. Please wait a moment and try again.");
+
+  const q = normalizeSearchText(text);
+  if (q.length < SEARCH_LIMITS.queryMin) return ok("", { communities: [], more: false, nameCheck: null });
+
+  const name = offeredCommunityName(q);
+  const [matches, holder] = await Promise.all([
+    matchingCommunityIds(q, DIRECTORY_PAGE_SIZE + 1),
+    name ? prisma.community.findUnique({ where: { name }, select: { id: true } }) : null,
+  ]);
+  // The community with exactly that name always shows, even if its words didn't match.
+  const ids = holder && !matches.includes(holder.id) ? [holder.id, ...matches] : matches;
+  const shown = ids.slice(0, DIRECTORY_PAGE_SIZE);
+  const [rows, joined] = await Promise.all([
+    prisma.community.findMany({ where: { id: { in: shown }, ...realCommunity }, select: directorySelect }),
+    viewerId ? getJoinedAmong(viewerId, shown) : [],
+  ]);
+  const joinedIds = new Set(joined);
+  return ok("", {
+    communities: inOrder(shown, rows).map((c) => toListItem(c, viewerId, joinedIds)),
+    more: ids.length > shown.length,
+    nameCheck: name ? { name, taken: holder !== null } : null,
+  });
+}
+
+/** The name, as stored, of the community people can open under `name`; `null` if there is none. */
+export async function findCommunityName(name: string): Promise<string | null> {
+  const community = await prisma.community.findUnique({ where: { name, ...realCommunity }, select: { name: true } });
+  return community?.name ?? null;
 }
 
 /** Every community the viewer joined, shaped like directory rows: the directory's Joined tab. */

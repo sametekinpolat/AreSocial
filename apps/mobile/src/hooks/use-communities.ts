@@ -1,16 +1,17 @@
-import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { router } from "expo-router";
 import type { CommunitiesResponse, CommunityResponse, MembershipResponse } from "@aresocial/shared/api";
 import { useToast } from "@/components/ui";
 import { api } from "@/lib/api";
-import { errorMessage } from "@/lib/errors";
+import { errorMessage, isApiError } from "@/lib/errors";
 import { useSession } from "@/providers/session";
 import { myCommunitiesKey } from "./use-my-communities";
 import { communityKeys } from "./use-posts";
 import { useRefreshOwnProfile } from "./use-profile";
+import { canSearch, normalizeQuery, SUGGEST_DELAY_MS, useDebounced } from "./use-search";
 
 /**
- * Communities (#163): the directory, joining and leaving, creating and
+ * Communities (#163): the directory and its search, joining and leaving, creating and
  * inviting. Membership changes at once everywhere it shows (directory and
  * community page); the server's answer corrects it, a failure puts it back.
  */
@@ -21,10 +22,50 @@ export function useCommunities() {
   return useQuery({ queryKey: directoryKey, queryFn: () => api.communities.list() });
 }
 
-/** Writes membership into the directory and the community page's cache. */
+/** Under the directory's key, so what refreshes or changes the directory reaches the searches too. */
+const searchKey = (q: string) => [...directoryKey, "search", q] as const;
+
+/**
+ * Searches every community for what is typed (#421), after a pause. The last
+ * results stay up while the next load; `isSettled` says these are for `q`.
+ */
+export function useCommunitySearch(raw: string) {
+  const q = normalizeQuery(raw);
+  const asked = useDebounced(q, SUGGEST_DELAY_MS);
+  const search = useQuery({
+    queryKey: searchKey(asked),
+    queryFn: () => api.communities.search(asked),
+    enabled: canSearch(asked),
+    placeholderData: keepPreviousData,
+  });
+  const isCurrent = asked === q;
+  return {
+    q,
+    isActive: canSearch(q),
+    data: search.data,
+    isSettled: isCurrent && !!search.data && !search.isPlaceholderData,
+    error: isCurrent && search.isError && !search.data ? search.error : null,
+    refetch: search.refetch,
+  };
+}
+
+/** The community that already has a name the server refused (#421), if it can be opened. */
+export function useNameHolder({ error, variables }: { error: unknown; variables?: { name: string } }) {
+  const name = variables?.name ?? "";
+  const { data } = useQuery({
+    queryKey: searchKey(name),
+    queryFn: () => api.communities.search(name),
+    enabled: isApiError(error, "CONFLICT"),
+    // An answer from before the refusal could still call the name free.
+    staleTime: 0,
+  });
+  return data?.communities.find((c) => c.name.toLowerCase() === name.toLowerCase())?.name;
+}
+
+/** Writes membership into the directory, its searches and the community page's cache. */
 export function setCachedMembership(queryClient: QueryClient, name: string, state: MembershipResponse) {
   const same = (n: string) => n.toLowerCase() === name.toLowerCase();
-  queryClient.setQueryData<CommunitiesResponse>(directoryKey, (data) =>
+  queryClient.setQueriesData<CommunitiesResponse>({ queryKey: directoryKey }, (data) =>
     data
       ? { ...data, communities: data.communities.map((c) => (same(c.name) ? { ...c, isMember: state.isMember, memberCount: state.memberCount } : c)) }
       : data

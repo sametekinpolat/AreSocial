@@ -2,20 +2,25 @@
 
 import { useMemo, useState, useTransition } from "react";
 import { Clock, Compass, Flame, Plus, Search, Sparkles, UserCheck, X } from "lucide-react";
+import { useSearchParams } from "next/navigation";
 import { useSession } from "next-auth/react";
 import { AuthPrompt } from "@/components/auth/auth-prompt";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
 import { PageHeader } from "@/components/ui/page-header";
+import { RetryAlert } from "@/components/ui/retry-alert";
 import { SegmentedControl, type SegmentedOption } from "@/components/ui/segmented-control";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { CommunityCard } from "@/components/community/community-card";
+import { CommunityCardSkeleton } from "@/components/loading/skeletons";
 import { loadCommunitiesAction } from "@/actions/communities";
 import { callAction } from "@/lib/call-action";
 import type { CommunityListItem, Page } from "@aresocial/shared/api";
+import { COMMUNITY_SEARCH, noCommunityMatch } from "@aresocial/shared/communities";
 import type { CommunityDirectorySort } from "@aresocial/shared/validations/api";
-import { CreateCommunityForm, toCommunityName } from "@/components/communities/create-community-form";
+import { CreateCommunityForm } from "@/components/communities/create-community-form";
+import { useCommunitySearch, type CommunitySearch } from "@/hooks/use-community-search";
 import { useMediaQuery } from "@/hooks/use-media-query";
 
 type View = CommunityDirectorySort | "joined";
@@ -25,8 +30,8 @@ const byMembers = (a: CommunityListItem, b: CommunityListItem) => b.memberCount 
 
 /**
  * The directory (#207). Popular and New are ordered by the server and load
- * a page at a time; Joined lists every community the viewer is in. Search
- * filters what is loaded; the site search covers the rest.
+ * a page at a time; Joined lists every community the viewer is in. The search
+ * asks the server, so it finds every community from any view (#421).
  */
 export function CommunitiesPageClient({
   initial,
@@ -40,7 +45,10 @@ export function CommunitiesPageClient({
   const isDesktop = useMediaQuery("(min-width: 768px)");
 
   const [view, setView] = useState<View>("popular");
-  const [query, setQuery] = useState("");
+  // The address, not a prop: going Back shows the page from the data it had first (#379).
+  const searchParams = useSearchParams();
+  const [query, setQuery] = useState(() => searchParams.get("q") ?? "");
+  const { q, search, retry } = useCommunitySearch(query);
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [createName, setCreateName] = useState("");
   const [showAuthPrompt, setShowAuthPrompt] = useState(false);
@@ -48,13 +56,38 @@ export function CommunitiesPageClient({
   const [pages, setPages] = useState(initial);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [isLoading, startLoading] = useTransition();
-  const joined = useMemo(() => new Set(joinedList.map((c) => c.id)), [joinedList]);
+  /** Communities joined or left here, as they are now, so every list and the search agree. */
+  const [changed, setChanged] = useState<ReadonlyMap<string, CommunityListItem>>(new Map());
 
-  const visible = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    const list = view === "joined" ? [...joinedList].sort(byMembers) : pages[view].items;
-    return list.filter((c) => !q || c.name.toLowerCase().includes(q) || c.description?.toLowerCase().includes(q));
-  }, [joinedList, pages, query, view]);
+  const joined = useMemo(() => {
+    const all = new Map([...joinedList.map((c) => [c.id, c] as const), ...changed]);
+    return [...all.values()].filter((c) => c.isMember).sort(byMembers);
+  }, [joinedList, changed]);
+  const visible = view === "joined" ? joined : pages[view].items;
+
+  function memberChanged(community: CommunityListItem, isMember: boolean) {
+    const memberCount = community.memberCount + (isMember ? 1 : -1);
+    setChanged((all) => new Map(all).set(community.id, { ...community, isMember, memberCount }));
+  }
+
+  const cards = (list: CommunityListItem[]) => (
+    <div className="grid gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3">
+      {list.map((listed) => {
+        const c = changed.get(listed.id) ?? listed;
+        return (
+          <CommunityCard
+            key={c.id}
+            community={c}
+            isMember={c.isMember}
+            isOwner={c.isOwner}
+            isLoggedIn={isLoggedIn}
+            onGuestAction={() => setShowAuthPrompt(true)}
+            onMembershipChange={(isMember) => memberChanged(c, isMember)}
+          />
+        );
+      })}
+    </div>
+  );
 
   const nextCursor = view === "joined" ? null : pages[view].nextCursor;
 
@@ -79,7 +112,7 @@ export function CommunitiesPageClient({
   const views: SegmentedOption<View>[] = [
     { value: "popular", label: "Popular", icon: Flame },
     { value: "new", label: "New", icon: Clock },
-    ...(isLoggedIn ? [{ value: "joined" as const, label: "Joined", icon: UserCheck, count: joined.size }] : []),
+    ...(isLoggedIn ? [{ value: "joined" as const, label: "Joined", icon: UserCheck, count: joined.length }] : []),
   ];
 
   function openCreate(name = "") {
@@ -150,19 +183,10 @@ export function CommunitiesPageClient({
         <Plus className="ml-auto size-5 text-tint-text" />
       </button>
 
-      {visible.length === 0 ? (
-        query ? (
-          <EmptyState
-            icon={<Search />}
-            title="Nothing matches"
-            description={`No community matches “${query.trim()}”. Maybe it's waiting for you to start it?`}
-            action={
-              <Button onClick={() => openCreate(toCommunityName(query))}>
-                <Plus /> Create c/{toCommunityName(query)}
-              </Button>
-            }
-          />
-        ) : view === "joined" ? (
+      {search.status !== "idle" ? (
+        <SearchResults q={q} search={search} retry={retry} yoursFirst={view === "joined"} cards={cards} onCreate={openCreate} />
+      ) : visible.length === 0 ? (
+        view === "joined" ? (
           <EmptyState
             icon={<Compass />}
             title="You haven't joined any yet"
@@ -182,21 +206,10 @@ export function CommunitiesPageClient({
           />
         )
       ) : (
-        <div className="grid gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3">
-          {visible.map((c) => (
-            <CommunityCard
-              key={c.id}
-              community={c}
-              isMember={joined.has(c.id) || c.isMember}
-              isOwner={c.isOwner}
-              isLoggedIn={isLoggedIn}
-              onGuestAction={() => setShowAuthPrompt(true)}
-            />
-          ))}
-        </div>
+        cards(visible)
       )}
 
-      {nextCursor && !query && visible.length > 0 && (
+      {nextCursor && search.status === "idle" && visible.length > 0 && (
         <div className="mt-6 flex flex-col items-center gap-2">
           {loadError && <p className="text-sm text-danger">{loadError}</p>}
           <Button variant="soft" onClick={loadMore} disabled={isLoading}>
@@ -216,5 +229,74 @@ export function CommunitiesPageClient({
         </SheetContent>
       </Sheet>
     </div>
+  );
+}
+
+/** What the search found (#421). Offers to create a community only when the server says the name is free. */
+function SearchResults({
+  q,
+  search,
+  retry,
+  yoursFirst,
+  cards,
+  onCreate,
+}: {
+  q: string;
+  search: Exclude<CommunitySearch, { status: "idle" }>;
+  retry: () => void;
+  /** On Joined: the viewer's communities first, the rest under their own heading. */
+  yoursFirst: boolean;
+  cards: (list: CommunityListItem[]) => React.ReactNode;
+  onCreate: (name: string) => void;
+}) {
+  if (search.status === "error") return <RetryAlert onRetry={retry}>{search.error}</RetryAlert>;
+
+  const loading = search.status === "loading";
+  const found = search.data?.communities ?? [];
+  const count = `${found.length}${search.data?.more ? " or more" : ""} ${found.length === 1 ? "community" : "communities"} found.`;
+  const none = !loading && found.length === 0 ? noCommunityMatch(q, search.data.nameCheck) : null;
+  const sections = yoursFirst
+    ? [
+        { title: COMMUNITY_SEARCH.yours, list: found.filter((c) => c.isMember) },
+        { title: COMMUNITY_SEARCH.others, list: found.filter((c) => !c.isMember) },
+      ].filter((s) => s.list.length > 0)
+    : [{ title: null, list: found }];
+
+  return (
+    <>
+      <span role="status" className="sr-only">
+        {loading ? "" : (none?.description ?? count)}
+      </span>
+      {none ? (
+        <EmptyState
+          icon={<Search />}
+          title="Nothing matches"
+          description={none.description}
+          action={
+            none.offer && (
+              <Button onClick={() => onCreate(none.offer)}>
+                <Plus /> Create c/{none.offer}
+              </Button>
+            )
+          }
+        />
+      ) : found.length === 0 ? (
+        <div aria-hidden className="grid gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3">
+          {Array.from({ length: 6 }, (_, i) => (
+            <CommunityCardSkeleton key={i} />
+          ))}
+        </div>
+      ) : (
+        <div aria-busy={loading || undefined} className="space-y-5">
+          {sections.map(({ title, list }) => (
+            <section key={title ?? "all"} aria-label={title ?? "Search results"}>
+              {title && <h2 className="mb-3 font-display text-lg font-semibold">{title}</h2>}
+              {cards(list)}
+            </section>
+          ))}
+          {search.data?.more && <p className="text-center text-sm text-fg-muted">{COMMUNITY_SEARCH.more}</p>}
+        </div>
+      )}
+    </>
   );
 }

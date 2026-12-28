@@ -7,6 +7,7 @@ import { limitAction } from "@/lib/action-limits";
 import {
   addRule,
   createCommunity,
+  findCommunityName,
   listCommunitiesPage,
   type CommunityDirectorySort,
   joinCommunity,
@@ -21,7 +22,8 @@ type CommunityActionResult = ActionState;
 
 // ─── Story 1: Create Community ───────────────────────────────────────────────
 
-export async function createCommunityAction(formData: FormData): Promise<CommunityActionResult> {
+/** `existing`: the community that has the name already, when there is one to open (#421). */
+export async function createCommunityAction(formData: FormData): Promise<CommunityActionResult & { existing?: string }> {
   const session = await auth();
   if (!session?.user?.id) return { error: "Please log in before creating a community." };
   const limited = await limitAction("community", session.user.id);
@@ -33,6 +35,10 @@ export async function createCommunityAction(formData: FormData): Promise<Communi
     isNsfw: formData.get("isNsfw"),
   }));
   if (result.ok) revalidatePath("/communities");
+  else if (result.code === "CONFLICT") {
+    const existing = await findCommunityName(String(formData.get("name")).trim());
+    return { ...toActionState(result), existing: existing ?? undefined };
+  }
   return toActionState(result);
 }
 
