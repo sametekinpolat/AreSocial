@@ -22,6 +22,7 @@ Run everything from the repo root:
 | `pnpm build` / `pnpm start` | Production build and server for the web app |
 | `pnpm worker:media` | Media worker |
 | `pnpm media:setup`, `pnpm media:health` | Media bucket setup and health check |
+| `pnpm media:expiry` | Which photos the daily job would erase; changes nothing |
 | `pnpm prisma <command>` | Prisma CLI for the web app, for example `pnpm prisma migrate dev` |
 | `pnpm lint`, `pnpm typecheck` | Lint and type check every workspace |
 | `pnpm test`, `pnpm test:coverage` | Unit tests in every workspace |

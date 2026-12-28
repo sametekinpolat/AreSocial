@@ -48,6 +48,7 @@ Code map:
 | Reader carousel + full-screen viewer | `apps/web/src/components/post/media/post-media.tsx`, `apps/web/src/components/post/media/photo-lightbox.tsx` |
 | Link previews: SSRF-safe fetch, page parsing, rows, worker job | `apps/web/src/lib/media/safe-fetch.ts`, `link-metadata.ts`, `link-preview-store.ts`, `link-preview-fetcher.ts` |
 | Link previews: composer endpoints and polling | `apps/web/src/lib/services/link-previews.ts`, `apps/web/src/hooks/use-link-preview.ts` |
+| Expiry of hidden and deleted photos, and its preview | `apps/web/src/lib/services/media-expiry.ts`, `apps/web/scripts/media-expiry.ts` |
 | Upload quotas | `apps/web/src/lib/media/config.ts` (`mediaQuota`), `createUpload` in `apps/web/src/lib/services/media.ts` |
 | Blocked file hashes | `apps/web/src/lib/media/blocklist.ts`, `blockMediaHash` / `unblockMediaHash` in `apps/web/src/lib/services/media.ts` |
 | Security headers, CSP | `apps/web/src/lib/security-headers.ts` (applied in `apps/web/next.config.ts`) |
@@ -152,7 +153,10 @@ Every upload is treated as hostile until the worker has re-encoded it.
 - **Abuse limits.** 60 tickets per 10 minutes per user (Redis), at most
   30 unfinished uploads per user, and quotas (#102): 2 GB stored per user
   (processed renditions, `Media.storedBytes`, plus uploads in progress at
-  their declared size), and 500 MB or 300 uploads per 24 hours. Set with
+  their declared size), and 500 MB or 300 uploads per 24 hours. Only what
+  others can see counts as stored: the photos of a deleted or removed post
+  free their space at once (#455). The daily limits also count photos that
+  were removed again. Set with
   `MEDIA_USER_STORAGE_MB`, `MEDIA_USER_DAILY_UPLOAD_MB` and
   `MEDIA_USER_DAILY_UPLOADS`; read on every ticket.
 - **Blocked files (#102).** Global moderators block a file by its SHA-256,
@@ -187,7 +191,7 @@ Every upload is treated as hostile until the worker has re-encoded it.
 | --- | --- | --- | --- |
 | `S3_UPLOAD_BUCKET` | `uploads/<userId>/<mediaId>` | private, PUT through presigned URL only | deleted after processing; bucket lifecycle expires leftovers after 1 day |
 | `S3_MEDIA_BUCKET` | `posts/<mediaId>/{sm,md,lg}.webp`, `avatars/<mediaId>/…`, `banners/<mediaId>/…`; link previews under `links/<previewId>/<version>/{sm,md}.webp` | public GET, no listing | while the media is PUBLIC; a preview image until the preview is refreshed |
-| `S3_VAULT_BUCKET` | same keys as the media bucket; data exports under `exports/<exportId>.zip` (#157) | private; 5-minute signed GET URLs after a permission check | hidden media while its row exists; evidence until the retention period ends; exports for 7 days |
+| `S3_VAULT_BUCKET` | same keys as the media bucket; data exports under `exports/<exportId>.zip` (#157) | private; 5-minute signed GET URLs after a permission check | hidden media and evidence until the retention period ends; exports for 7 days |
 
 Renditions (`MEDIA_RULES`):
 
@@ -249,13 +253,49 @@ and the cleanup job. A second trigger, on `User` delete, writes a
 `DeletedAccount` row (id, username, email, name), so evidence of a deleted
 account still says who uploaded it.
 
-Evidence and deleted-account records are kept for
-`MEDIA_EVIDENCE_RETENTION_DAYS` (default 3650, ten years). The `expire` job
-reads the setting on every run, so changing it applies to existing
-evidence. Global moderators can put evidence on legal hold
-(`setEvidenceLegalHold`, a reason is required), and held evidence never
-expires. A deleted-account record stays while any evidence from that
-account is kept. Global moderators look evidence up by uploader, post or
+**Hidden photos, evidence and deleted-account records are kept for
+`MEDIA_EVIDENCE_RETENTION_DAYS`** (default 3650, ten years). Then the `expire`
+job erases them (#455). It reads the setting on every run, so changing it
+applies to what is there already.
+
+| Photo | The period starts |
+| --- | --- |
+| of a post or comment deleted by its author, or removed by a moderator | when it was hidden (`Media.restrictedAt`, set by a trigger); stricter hiding later doesn't restart it |
+| of an account deleted together with its posts | when the deletion became final |
+| of a deleted community | when the 30 days to restore it ended |
+| hidden because its file was blocked | when the file was blocked |
+| edited out of a post, or a replaced avatar or banner | when it was deleted (`MediaEvidence.deletedAt`), or hidden if that came first |
+| hidden before the migration `20270118130000_media_restricted_at` | when that migration ran, because the real date wasn't stored |
+
+Only the photo is erased: its post, comments and mod log stay, and moderators
+no longer see "View photos". A photo stays past the period while:
+
+- it is on legal hold itself (`setEvidenceLegalHold`), or its uploader, post
+  or comment is (`LegalHold`, see [records.md](../legal/records.md));
+- its post or comment has an open report, or, for avatars and banners, the
+  profile has;
+- its files haven't reached the vault yet.
+
+It goes on the first daily run after that ends. A deleted-account record stays
+while any evidence or hidden photo of that account is kept.
+
+**Before shortening the period**, look at what it would erase. This only reads:
+
+```sh
+pnpm media:expiry --days 365
+```
+
+On the server: `docker compose exec worker node --import tsx scripts/media-expiry.ts --days 365`.
+Erased photos can't be brought back, except from a backup.
+
+Wording for the privacy policy (#114), with the period from the lawyer (#132):
+
+> When you delete a post or a photo, or a moderator removes it, nobody else
+> can see the photo any more, except our moderators, who may need it to handle
+> reports. We erase it [10 years] later. We keep it longer only while a legal
+> request requires it, or while a report about it is waiting for a decision.
+
+Global moderators look evidence up by uploader, post or
 SHA-256 with `findMediaEvidence`, which returns signed vault URLs.
 
 > The ten-year default and what is kept must be confirmed with legal counsel
@@ -274,7 +314,7 @@ share `pushes`; the rest use `media`:
 | `cleanup` | 1 h | deletes stale, never-used Media rows (table below) |
 | `relocate` | 1 min, and on every removal | `relocateMedia`: moves renditions to the bucket their access level asks for. An item that fails is logged, marked with `moveFailedAt` and tried again after the others (#476) |
 | `purge` | 1 min | `archiveEvidence` moves new evidence into the vault, then `purgeDeletedMedia` deletes queued objects, also when archiving failed. Evidence that fails is handled as in `relocate`; a file the storage didn't delete stays in the queue for the next run (#476) |
-| `expire` | 24 h | `expireEvidence`: erases evidence and deleted-account records past the retention period, unless on legal hold |
+| `expire` | 24 h | `expireEvidence`: erases hidden photos, evidence and deleted-account records past the retention period, unless something still needs them (see Evidence and retention). At most 10,000 photos per run |
 | `link-preview` | on request | `fetchLinkPreview`: fetches a link's page and image (see Link previews) |
 | `link-preview-prune` | 24 h | `pruneUnusedLinkPreviews`: deletes previews no post uses that are untouched for 30 days, and queues their images for `purge` (see Link previews) |
 | `data-export` | on request | `buildDataExport` (#157): writes a user's "Download your data" ZIP into the vault and emails them. Over `DATA_EXPORT_MAX_MB` or `DATA_EXPORT_TIMEOUT_MINUTES` it fails without retrying. Runs one at a time per worker, next to the other jobs (see Data exports) |

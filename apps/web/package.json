@@ -15,6 +15,7 @@
     "test:e2e": "playwright test",
     "worker:media": "tsx --env-file-if-exists=.env src/workers/media-worker.ts",
     "media:setup": "tsx --env-file-if-exists=.env scripts/media-setup.ts",
+    "media:expiry": "tsx --env-file-if-exists=.env scripts/media-expiry.ts",
     "media:health": "tsx --env-file-if-exists=.env scripts/media-health.ts",
     "preview-text:fill": "tsx --env-file-if-exists=.env scripts/fill-preview-text.ts",
     "seed:demo": "tsx --env-file-if-exists=.env prisma/seed-demo.ts",

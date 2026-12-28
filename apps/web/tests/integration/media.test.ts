@@ -24,12 +24,12 @@ import {
 import {
   getRemovedPostMedia,
   archiveEvidence,
-  expireEvidence,
   relocateMedia,
   archiveAndPurge,
 } from "@/lib/services/media";
-import { removePost } from "@/lib/services/moderation";
-import { deletePost } from "@/lib/services/posts";
+import { expireEvidence, previewExpiry } from "@/lib/services/media-expiry";
+import { getModerationPanel, removePost } from "@/lib/services/moderation";
+import { deletePost, updatePost } from "@/lib/services/posts";
 import { postCardInclude } from "@/lib/queries/post-card";
 import { pingStorage, tryDeleteObjects } from "@/lib/media/storage";
 import { processMedia } from "@/lib/media/processor";
@@ -611,6 +611,193 @@ describe("expireEvidence", () => {
   });
 });
 
+describe("hidden photos expire too (#455)", () => {
+  const DAY = 24 * 60 * 60 * 1000;
+  beforeEach(() => void (process.env.MEDIA_EVIDENCE_RETENTION_DAYS = "30"));
+  afterEach(() => void delete process.env.MEDIA_EVIDENCE_RETENTION_DAYS);
+
+  const row = (photo: Row) => prisma.media.findUnique({ where: { id: photo.id } });
+  /** Only the date is set by hand: the trigger leaves it alone when `access` doesn't change. */
+  const hiddenSince = (photo: Row, daysAgo: number) =>
+    prisma.media.update({ where: { id: photo.id }, data: { restrictedAt: new Date(Date.now() - daysAgo * DAY) } });
+
+  /** A photo whose post its author deleted this long ago, with its files in the vault. */
+  async function deletedPhoto(daysAgo: number) {
+    const made = await photoPost();
+    expectOk(await deletePost(made.author.id, made.post.id));
+    await relocateMedia();
+    await hiddenSince(made.photo, daysAgo);
+    return made;
+  }
+
+  async function expireAndPurge() {
+    const preview = await previewExpiry();
+    const { evidence } = await expireEvidence();
+    // The preview has to be right: it is what people decide on.
+    expect(preview.hidden + preview.evidence).toBe(evidence);
+    await purgeDeletedMedia();
+    return evidence;
+  }
+
+  it("dates a photo when it is first hidden, and clears the date if it becomes public again", async () => {
+    const { community, post, photo } = await photoPost();
+    expect((await row(photo))!.restrictedAt).toBeNull();
+    const mod = await makeUser();
+    await makeModerator(mod, community, { canManagePosts: true });
+    expectOk(await removePost(mod.id, post.id, community.id));
+    expect(Math.abs((await row(photo))!.restrictedAt!.getTime() - Date.now())).toBeLessThan(60_000);
+
+    const { restrictedAt } = await hiddenSince(photo, 10);
+    await prisma.media.update({ where: { id: photo.id }, data: { access: "ADMINS" } });
+    expect((await row(photo))!.restrictedAt).toEqual(restrictedAt);
+
+    await prisma.media.update({ where: { id: photo.id }, data: { access: "PUBLIC" } });
+    expect((await row(photo))!.restrictedAt).toBeNull();
+  });
+
+  it("erases old hidden photos and keeps their post, and leaves recent and public ones alone", async () => {
+    const old = await deletedPhoto(31);
+    const recent = await deletedPhoto(29);
+    const visible = await photoPost();
+    await prisma.media.update({ where: { id: visible.photo.id }, data: { uploadedAt: new Date(0), attachedAt: new Date(0) } });
+
+    expect(await previewExpiry()).toMatchObject({ days: 30, hidden: 1, evidence: 0, bytes: 3000, accounts: 0, keptBack: 0 });
+    expect(await row(old.photo)).not.toBeNull(); // the preview changed nothing
+    expect(await previewExpiry(20)).toMatchObject({ hidden: 2 });
+
+    expect(await expireAndPurge()).toBe(1);
+    expect(await row(old.photo)).toBeNull();
+    expect(where(old.photo)).toEqual({ public: 0, vault: 0 });
+    expect(await prisma.mediaEvidence.count()).toBe(0);
+    expect(await prisma.post.findUnique({ where: { id: old.post.id } })).toMatchObject({ isDeleted: true });
+    expect(where(recent.photo)).toEqual({ public: 0, vault: 3 });
+    expect(where(visible.photo)).toEqual({ public: 3, vault: 0 });
+  });
+
+  it("keeps the mod log, and shows moderators no photos once they have expired", async () => {
+    const { community, post, photo } = await photoPost();
+    const mod = await makeUser();
+    await makeModerator(mod, community, { canManagePosts: true });
+    expectOk(await removePost(mod.id, post.id, community.id));
+    await relocateMedia();
+    await hiddenSince(photo, 31);
+    const shown = async () => (await getModerationPanel(community.id)).posts.find((p) => p.id === post.id);
+    expect(await shown()).toMatchObject({ mediaCount: 1 });
+
+    expect(await expireAndPurge()).toBe(1);
+    expect(await shown()).toMatchObject({ mediaCount: 0 });
+    expect(expectOk(await getRemovedPostMedia(mod.id, post.id))).toEqual({ items: [], withheld: 0 });
+    expect(await prisma.modLog.count({ where: { targetPostId: post.id, action: "REMOVE_POST" } })).toBe(1);
+  });
+
+  it("keeps the first date when the row is deleted another way, without a second full period", async () => {
+    const { post, photo } = await deletedPhoto(31);
+    await prisma.post.delete({ where: { id: post.id } });
+    const evidence = await prisma.mediaEvidence.findUniqueOrThrow({ where: { id: photo.id } });
+    expect(Date.now() - evidence.deletedAt.getTime()).toBeGreaterThan(30 * DAY);
+    // Its files are in the vault already, so the health check has no delay to report.
+    expect(evidence.archivedAt).not.toBeNull();
+    expect((await getMediaHealth()).backlog.unarchivedEvidence).toBe(0);
+    expect(await expireAndPurge()).toBe(1);
+  });
+
+  it("waits for photos whose files aren't in the vault yet", async () => {
+    const { photo } = await deletedPhoto(31);
+    await prisma.media.update({ where: { id: photo.id }, data: { location: "MEDIA" } });
+    expect(await previewExpiry()).toMatchObject({ hidden: 0, keptBack: 1 });
+    expect(await expireAndPurge()).toBe(0);
+    expect(await row(photo)).not.toBeNull();
+  });
+
+  it.each(["USER", "POST", "COMMENT"] as const)("keeps photos under a legal hold on the %s until it is released", async (kind) => {
+    const held = await deletedPhoto(31);
+    const edited = await deletedPhoto(31);
+    const commentId = crypto.randomUUID();
+    // The same rule for a photo that is evidence already.
+    await prisma.media.delete({ where: { id: edited.photo.id } });
+    if (kind === "COMMENT") {
+      const comment = await prisma.comment.create({ data: { id: commentId, userId: held.author.id, postId: held.post.id, body: "x" } });
+      await prisma.media.update({ where: { id: held.photo.id }, data: { commentId: comment.id, postId: null } });
+      await prisma.mediaEvidence.update({ where: { id: edited.photo.id }, data: { commentId } });
+    }
+    const targets = { USER: [held.author.id, edited.author.id], POST: [held.post.id, edited.post.id], COMMENT: [commentId] }[kind];
+    const setBy = await makeUser();
+    await prisma.legalHold.createMany({ data: targets.map((targetId) => ({ kind, targetId, reason: "court order", setById: setBy.id })) });
+
+    expect(await previewExpiry()).toMatchObject({ hidden: 0, evidence: 0, keptBack: 2 });
+    expect(await expireAndPurge()).toBe(0);
+    expect(where(held.photo).vault).toBe(3);
+
+    await prisma.legalHold.updateMany({ data: { releasedAt: new Date() } });
+    expect(await expireAndPurge()).toBe(2);
+    expect(where(held.photo).vault).toBe(0);
+  });
+
+  it("keeps photos of a post with an open report until it is decided", async () => {
+    const { author, community, post, photo } = await deletedPhoto(31);
+    const reporter = await makeUser();
+    const about = { reporterId: reporter.id, reportedUserId: author.id, postId: post.id };
+    const report = await prisma.report.create({
+      data: { ...about, communityId: community.id, category: "HARASSMENT", status: "RESOLVED", platformStatus: "PENDING" },
+    });
+    expect(await expireAndPurge()).toBe(0);
+    await prisma.report.update({ where: { id: report.id }, data: { status: "PENDING", platformStatus: "DISMISSED" } });
+    expect(await expireAndPurge()).toBe(0);
+
+    // Without a community, `status` stays PENDING for ever and means nothing.
+    await prisma.report.update({ where: { id: report.id }, data: { communityId: null } });
+    expect(await expireAndPurge()).toBe(1);
+    expect(where(photo).vault).toBe(0);
+  });
+
+  it("keeps a replaced avatar while the profile has an open report, but not the person's post photos", async () => {
+    const { author, photo } = await deletedPhoto(31);
+    const avatar = await makeImageUpload(author, { purpose: "AVATAR" });
+    await prisma.media.update({ where: { id: avatar.id }, data: { attachedAt: new Date() } });
+    await prisma.media.delete({ where: { id: avatar.id } });
+    await archiveEvidence();
+    await prisma.mediaEvidence.update({ where: { id: avatar.id }, data: { deletedAt: new Date(0) } });
+    const report = await prisma.report.create({
+      data: { reporterId: (await makeUser()).id, reportedUserId: author.id, category: "HARASSMENT", platformStatus: "PENDING" },
+    });
+    expect(await expireAndPurge()).toBe(1);
+    expect(await row(photo)).toBeNull();
+    expect(await prisma.mediaEvidence.count({ where: { id: avatar.id } })).toBe(1);
+
+    await prisma.report.update({ where: { id: report.id }, data: { platformStatus: "RESOLVED" } });
+    expect(await expireAndPurge()).toBe(1);
+  });
+
+  it("keeps a deleted account's record while one of its hidden photos is kept", async () => {
+    const { author, post } = await deletedPhoto(31);
+    await prisma.deletedAccount.create({ data: { id: author.id, username: "gone", deletedAt: new Date(0) } });
+    const hold = await prisma.legalHold.create({ data: { kind: "POST", targetId: post.id, reason: "x", setById: author.id } });
+    expect(await previewExpiry()).toMatchObject({ accounts: 0 });
+    expect(await expireEvidence()).toEqual({ evidence: 0, accounts: 0 });
+
+    await prisma.legalHold.delete({ where: { id: hold.id } });
+    expect(await previewExpiry()).toMatchObject({ hidden: 1, accounts: 1 });
+    expect(await expireEvidence()).toEqual({ evidence: 1, accounts: 1 });
+  });
+
+  it("goes on after a full batch", async () => {
+    const { author, post, photo } = await deletedPhoto(31);
+    const { id: _, sourceKey, variants, ...copy } = (await row(photo))!;
+    void _;
+    await prisma.media.createMany({
+      data: Array.from({ length: 500 }, (_, i) => ({ ...copy, variants: variants!, userId: author.id, postId: post.id, sourceKey: `${sourceKey}-${i}` })),
+    });
+    expect(await expireAndPurge()).toBe(501);
+    expect(await prisma.media.count()).toBe(0);
+  });
+
+  it("erases nothing with the default of ten years", async () => {
+    delete process.env.MEDIA_EVIDENCE_RETENTION_DAYS;
+    await deletedPhoto(9 * 365);
+    expect(await expireAndPurge()).toBe(0);
+  });
+});
+
 describe("evidence access (#103)", () => {
   /** A deleted user's avatar, kept as evidence and moved into the vault. */
   async function goneAvatar(username = "gone") {
@@ -968,6 +1155,37 @@ describe("upload quotas (#102)", () => {
     expect(await ticket(user.id, 1)).toMatchObject({ ok: false, code: "CONFLICT", error: expect.stringMatching(/storage/) });
     // Other users have their own quota.
     expectOk(await ticket((await makeUser()).id, 6000));
+  });
+
+  it("frees the space of a deleted or removed post at once (#455)", async () => {
+    process.env.MEDIA_USER_STORAGE_MB = String(3000 / (1024 * 1024)); // exactly one photo
+    const own = await photoPost();
+    expectFail(await ticket(own.author.id), "CONFLICT");
+    expectOk(await deletePost(own.author.id, own.post.id));
+    expectOk(await ticket(own.author.id, 3000));
+
+    const removed = await photoPost();
+    const mod = await makeUser();
+    await makeModerator(mod, removed.community, { canManagePosts: true });
+    expectFail(await ticket(removed.author.id), "CONFLICT");
+    expectOk(await removePost(mod.id, removed.post.id, removed.community.id));
+    expectOk(await ticket(removed.author.id, 3000));
+  });
+
+  it("counts a day's uploads that were removed again", async () => {
+    const { author, post, photo } = await photoPost(); // 1,000 bytes uploaded
+    expectOk(await updatePost(author.id, post.id, { title: "No photo", body: "text", media: null }));
+    expect(await prisma.media.count({ where: { id: photo.id } })).toBe(0);
+    process.env.MEDIA_USER_DAILY_UPLOAD_MB = String(1500 / (1024 * 1024));
+    expectFail(await ticket(author.id, 501), "CONFLICT");
+    expectOk(await ticket(author.id, 500));
+
+    process.env.MEDIA_USER_DAILY_UPLOAD_MB = "500";
+    process.env.MEDIA_USER_DAILY_UPLOADS = "2";
+    expectFail(await ticket(author.id), "CONFLICT");
+    // An image of a link preview isn't an upload.
+    await prisma.mediaEvidence.updateMany({ data: { purpose: "LINK_PREVIEW" } });
+    expectOk(await ticket(author.id));
   });
 
   it("limits uploads per day by count and by size", async () => {

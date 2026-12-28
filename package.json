@@ -20,6 +20,7 @@
     "test:e2e": "pnpm --filter @aresocial/web test:e2e",
     "worker:media": "pnpm --filter @aresocial/web worker:media",
     "media:setup": "pnpm --filter @aresocial/web media:setup",
+    "media:expiry": "pnpm --filter @aresocial/web media:expiry",
     "media:health": "pnpm --filter @aresocial/web media:health",
     "prisma": "pnpm --filter @aresocial/web exec prisma"
   },

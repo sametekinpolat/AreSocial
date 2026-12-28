@@ -990,7 +990,8 @@ model Media {
   height        Int?
   /// Renditions in the public media bucket, see MediaVariants in src/lib/media.
   variants      Json?
-  /// Total size of the renditions; counts toward the user's storage quota.
+  /// Total size of the renditions; counts toward the user's storage quota
+  /// while `access` is PUBLIC (#455).
   storedBytes   Int?
   /// Order inside a post's gallery.
   position      Int          @default(0)
@@ -1006,6 +1007,9 @@ model Media {
   uploadedAt    DateTime     @default(now())
   /// Who may see it. Only ever raised by removals (see src/lib/media/access.ts).
   access        MediaAccess  @default(PUBLIC)
+  /// When it was first hidden; null while PUBLIC. Set by a database trigger.
+  /// The retention period counts from here (#455).
+  restrictedAt  DateTime?
   /// Where its renditions are right now: MEDIA or VAULT. The worker moves
   /// them until this matches `access` (PUBLIC ↔ MEDIA, otherwise VAULT).
   location      MediaBucket  @default(MEDIA)
@@ -1024,6 +1028,7 @@ model Media {
   @@index([access, location])
   @@index([sha256])
   @@index([userId, uploadedAt])
+  @@index([restrictedAt])
 }
 
 /// Files that may never be uploaded again (#102), by the SHA-256 of their
@@ -1084,7 +1089,7 @@ model BlockedMediaHash {
 /// author, a moderator, a cascade from an account, post or community).
 /// Its renditions are moved to the vault bucket and kept until the
 /// retention period (MEDIA_EVIDENCE_RETENTION_DAYS) ends, unless on legal
-/// hold. Global moderators only. No foreign keys, so it outlives the rows
+/// hold or with an open report. Global moderators only. No foreign keys, so it outlives the rows
 /// it points at; DeletedAccount keeps who `userId` was.
 model MediaEvidence {
   /// The deleted Media row's id (also the folder of its renditions).
@@ -1106,6 +1111,9 @@ model MediaEvidence {
   caption         String?
   uploadedAt      DateTime
   attachedAt      DateTime
+  /// Of the uploaded file, for the daily upload limit. Null on older rows.
+  declaredSize    Int?
+  /// When the photo was deleted, or hidden before that (Media.restrictedAt).
   deletedAt       DateTime     @default(now())
   archivedAt      DateTime?
   /// When its last move into the vault failed, as on Media (#476).
@@ -1153,8 +1161,8 @@ model DataExport {
 
 /// Who a deleted account was, for tracing content kept as evidence (#103).
 /// Written by a trigger on User delete; expires with the evidence
-/// retention period unless on legal hold or still referenced by held
-/// evidence.
+/// retention period, unless evidence or a hidden photo of the account is
+/// still kept.
 model DeletedAccount {
   /// The former User.id.
   id               String   @id @db.Uuid
