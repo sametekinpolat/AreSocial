@@ -37,6 +37,22 @@ export function modLogDetails(details: unknown): { reason: string | null; forPla
   };
 }
 
+/* ── Restoring (#454) ────────────────────────────────────────────────────── */
+
+/** How long a community's moderators see and can restore what was removed. Global moderators always can. */
+export const RESTORE_WINDOW_DAYS = 30;
+
+/** Who took a post or comment down, for the mod tools. UNKNOWN: an old removal that can't be restored. */
+export type GoneBy = "MODERATOR" | "AUTHOR" | "UNKNOWN";
+
+/** The chip on something that is gone. Without `goneBy` the server is older than this. */
+export const goneLabel = (goneBy: GoneBy | null | undefined) =>
+  goneBy === "AUTHOR" ? "Deleted by author" : goneBy === "UNKNOWN" ? "Deleted" : "Removed";
+
+/** Under the button that restores a post or comment. */
+export const restoreHint = (what: "post" | "comment") =>
+  `The ${what} comes back with its votes, replies and photos, and its author is told. A ban or mute given with the removal stays.`;
+
 /* ── Mutes ───────────────────────────────────────────────────────────────── */
 
 /** How long a mute can last. One without days lasts until it's lifted. */
@@ -54,6 +70,8 @@ export const ModerationNoticeSchema = z.object({
   byTeam: z.boolean(),
   /** Their community was closed or reopened by the AreSocial team (#408). */
   community: z.enum(["CLOSED", "REOPENED"]).optional(),
+  /** A moderator brought back their removed post or comment (#454). */
+  restored: z.enum(["post", "comment"]).optional(),
 });
 export type ModerationNotice = z.infer<typeof ModerationNoticeSchema>;
 
@@ -66,7 +84,7 @@ export function moderationNoticeText(n: {
 }): string | null {
   const parsed = ModerationNoticeSchema.safeParse(n.moderation);
   if (!parsed.success) return null;
-  const { removed, restriction, lifted, byTeam, community } = parsed.data;
+  const { removed, restriction, lifted, byTeam, community, restored } = parsed.data;
   // Said once, with the first thing that was done.
   let place = n.communityName ? `c/${n.communityName}` : null;
   const where = (preposition: "in" | "from") => {
@@ -88,10 +106,12 @@ export function moderationNoticeText(n: {
   }
   if (lifted) did.push(lifted === "BAN" ? `lifted your ban${where("from")}` : `lifted your mute${where("in")}`);
   if (community) did.push(`${community === "CLOSED" ? "closed" : "reopened"} your community${n.communityName ? ` c/${n.communityName}` : ""}`);
+  if (restored === "post") did.push(`restored your post${n.postTitle ? ` “${n.postTitle}”` : ""}${where("in")}`);
+  if (restored === "comment") did.push(`restored your comment${where("in")}`);
   if (!did.length) return null;
 
-  // Lifting or reopening something needs no explanation.
-  const reason = n.note ? ` Reason: ${n.note}` : lifted || community === "REOPENED" ? "" : " No reason was given.";
+  // Lifting, reopening or restoring something needs no explanation.
+  const reason = n.note ? ` Reason: ${n.note}` : lifted || restored || community === "REOPENED" ? "" : " No reason was given.";
   return `${byTeam ? "The AreSocial team" : "A moderator"} ${did.join(" and ")}.${reason}`;
 }
 

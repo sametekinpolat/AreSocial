@@ -298,12 +298,13 @@ export async function getPlatformReports(
       rule: { select: { title: true } },
       reporter: { select: { id: true, username: true } },
       reportedUser: { select: { id: true, username: true } },
-      post: { select: { id: true, title: true, body: true, linkUrl: true, isDeleted: true, community: { select: { name: true } }, _count: { select: { media: { where: { status: "READY" } } } } } },
+      post: { select: { id: true, title: true, body: true, linkUrl: true, isDeleted: true, removalLevel: true, community: { select: { name: true } }, _count: { select: { media: { where: { status: "READY" } } } } } },
       comment: {
         select: {
           id: true,
           body: true,
           isDeleted: true,
+          removalLevel: true,
           post: { select: { id: true, title: true, community: { select: { name: true } } } },
         },
       },
@@ -327,6 +328,7 @@ export async function getPlatformReports(
           id: post.id,
           title: post.title,
           isDeleted: post.isDeleted,
+          removalLevel: post.removalLevel,
           community: post.community,
           body: communityDeleted ? post.body : null,
           linkUrl: communityDeleted ? post.linkUrl : null,
@@ -438,7 +440,7 @@ const contentTarget = (r: { postId: string | null; commentId: string | null }): 
   r.postId ? { postId: r.postId } : r.commentId ? { commentId: r.commentId } : null;
 
 /**
- * Removes the reported content, tells its author unless it is already gone,
+ * Removes the reported content, or takes over the community's removal (#454), tells its author unless it is already gone,
  * and closes the open reports about a post or comment. Returns media hidden and who to signal.
  */
 async function removeReportedContent(
@@ -470,7 +472,7 @@ async function removeReportedContent(
   const target = contentTarget(report);
   if (!target) return nothing;
   const decision = { target, actorId: moderatorId, communityId, isGlobalModerator: true };
-  const removal = await hideContent(tx, { ...decision, details });
+  const removal = await hideContent(tx, { ...decision, details, byTeam: true, takeOver: true });
   if (!removal) {
     // Already gone: the other reports about it are answered all the same.
     await closeReports(tx, decision);

@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import type { ModerationReportStatus } from "@aresocial/shared/api";
 import { APP_UPDATED_MESSAGE } from "@aresocial/shared/request-errors";
-import { ModerationReportsQuerySchema, type ReportUserActionKey } from "@aresocial/shared/validations/api";
+import { ModerationRemovedQuerySchema, ModerationReportsQuerySchema, type ReportUserActionKey } from "@aresocial/shared/validations/api";
 import {
   assignModerator,
   deleteCommunity,
@@ -25,6 +25,7 @@ import {
   updateModeratorPermissions,
 } from "@/lib/services/moderation";
 import { restoreCommunity } from "@/lib/services/deleted-communities";
+import { getRemovedComments, getRemovedPosts, restoreComment, restorePost } from "@/lib/services/removed-content";
 import { getRemovedPostMedia, type HiddenMediaItem } from "@/lib/services/media";
 import { fail, toActionState, type ActionState, type ServiceResult } from "@/lib/services/result";
 import { requireViewer } from "@/lib/viewer";
@@ -116,6 +117,37 @@ export async function removeCommentAction(
   const { userId, refused } = await requireViewer(NOT_SIGNED_IN);
   if (refused) return refused;
   return refresh(await removeComment(userId, commentId, communityId, reason));
+}
+
+/** A page of what moderators removed (#454); the service checks access each time. */
+export async function getRemovedPostsAction(communityId: string, cursor: string | null) {
+  const { userId, refused } = await requireViewer(NOT_SIGNED_IN);
+  if (refused) return refused;
+  const query = ModerationRemovedQuerySchema.safeParse({ cursor: cursor ?? undefined });
+  if (!query.success || !z.uuid().safeParse(communityId).success) return fail("INVALID", APP_UPDATED_MESSAGE);
+  return getRemovedPosts(userId, communityId, query.data.cursor);
+}
+
+export async function getRemovedCommentsAction(communityId: string, cursor: string | null) {
+  const { userId, refused } = await requireViewer(NOT_SIGNED_IN);
+  if (refused) return refused;
+  const query = ModerationRemovedQuerySchema.safeParse({ cursor: cursor ?? undefined });
+  if (!query.success || !z.uuid().safeParse(communityId).success) return fail("INVALID", APP_UPDATED_MESSAGE);
+  return getRemovedComments(userId, communityId, query.data.cursor);
+}
+
+/** Brings back a post or comment a moderator removed (#454). */
+export async function restoreContentAction(
+  what: "post" | "comment",
+  id: string,
+  communityId: string,
+  reason?: string
+): Promise<ModerationResult> {
+  const { userId, refused } = await requireViewer(NOT_SIGNED_IN);
+  if (refused) return refused;
+  if (!z.uuid().safeParse(id).success || !z.uuid().safeParse(communityId).success) return { error: APP_UPDATED_MESSAGE };
+  const restore = what === "post" ? restorePost : restoreComment;
+  return refresh(await restore(userId, id, communityId, reason), { alsoCommunity: true });
 }
 
 export async function pinPostAction(postId: string, communityId: string, pin: boolean): Promise<ModerationResult> {
