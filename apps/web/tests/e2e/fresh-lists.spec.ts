@@ -28,7 +28,8 @@ async function makePost(club: Club, title: string, authorId = club.member.id) {
 }
 
 /** What another moderator's removal leaves in the database. */
-const removePost = (id: string) => query(`UPDATE "Post" SET status = 'REMOVED', "isDeleted" = true WHERE id = $1`, [id]);
+const removePost = (id: string) => 
+  query(`UPDATE "Post" SET status = 'REMOVED', "isDeleted" = true, "removalLevel" = 'COMMUNITY', "removedAt" = now() WHERE id = $1`, [id]);
 
 async function openTab(page: Page, club: Club, tab: string) {
   await page.goto(`/communities/${club.name}/moderation`);
@@ -128,7 +129,7 @@ test.describe("mod tools", () => {
     const panel = await openTab(page, club, "Comments");
     const comment = panel.getByRole("listitem").filter({ hasText: "Late comment" });
     await comment.getByRole("button", { name: "Remove" }).click();
-    await query(`UPDATE "Comment" SET "isDeleted" = true WHERE id = $1`, [commentId]);
+    await query(`UPDATE "Comment" SET "isDeleted" = true, "removedByMod" = true, "removalLevel" = 'COMMUNITY', "removedAt" = now() WHERE id = $1`, [commentId]);
     await page.getByRole("button", { name: "Remove comment", exact: true }).click();
     await expect(panel.getByText("This comment was already removed or deleted.")).toBeVisible();
     await expect(comment.getByText("Removed", { exact: true })).toBeVisible();
@@ -140,6 +141,41 @@ test.describe("mod tools", () => {
     await post.getByRole("button", { name: "Pin", exact: true }).click();
     await expect(panel.getByText("This post was already removed or deleted.")).toBeVisible();
     await expect(post.getByText("Removed", { exact: true })).toBeVisible();
+  });
+
+  test("a removed post and comment are restored from the Removed filter (#454)", async ({ page }) => {
+    const club = await makeClub();
+    const postId = await makePost(club, "Exam guide");
+    const commentId = randomUUID();
+    await query(`INSERT INTO "Comment" (id, body, "postId", "userId", "updatedAt") VALUES ($1, 'Useful comment', $2, $3, now())`, [
+      commentId,
+      postId,
+      club.member.id,
+    ]);
+    const deleted = await makePost(club, "Deleted by me");
+    await query(`UPDATE "Post" SET status = 'REMOVED', "isDeleted" = true WHERE id = $1`, [deleted]);
+
+    const panel = await openTab(page, club, "Comments");
+    const row = (text: string) => panel.getByRole("listitem").filter({ hasText: text });
+    for (const [text, what] of [["Useful comment", "comment"], ["Exam guide", "post"]] as const) {
+      if (what === "post") {
+        await page.getByRole("tab", { name: "Posts" }).click();
+        await expect(row("Deleted by me").getByText("Deleted by author")).toBeVisible();
+      }
+      await row(text).getByRole("button", { name: "Remove" }).click();
+      await page.getByRole("button", { name: `Remove ${what}`, exact: true }).click();
+      await expect(row(text).getByText("Removed", { exact: true })).toBeVisible();
+
+      await panel.getByRole("tab", { name: "Removed" }).click();
+      await expect(row(text)).toBeVisible();
+      await expect(row("Deleted by me")).toHaveCount(0);
+      await row(text).getByRole("button", { name: "Restore" }).click();
+      await panel.getByLabel(/being restored/).fill("Removed by mistake");
+      await page.getByRole("button", { name: `Restore ${what}`, exact: true }).click();
+      await expect(panel.getByText(`No removed ${what}s`)).toBeVisible();
+    }
+    await page.goto(`/communities/${club.name}/comments/${postId}/exam-guide`);
+    await expect(page.getByText("Useful comment")).toBeVisible();
   });
 
   test("a new mute shows with its tile, and lifting one that is gone shows the current list", async ({ page }) => {

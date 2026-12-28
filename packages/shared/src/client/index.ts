@@ -65,6 +65,8 @@ import type {
   SearchSuggestionsResponse,
   ModerationPanelResponse,
   ModerationReportsResponse,
+  ModerationRemovedComment,
+  ModerationRemovedPost,
   ModerationReportStatus,
   HiddenPhotosResponse,
   PasswordChangedResponse,
@@ -875,6 +877,16 @@ export function createApiClient(options: ApiClientOptions) {
           post<MessageResponse>(`${modPath(name)}/posts/${encodeURIComponent(id)}/remove`, { reason }, "required"),
         removeComment: (name: string, id: string, reason?: string) =>
           post<MessageResponse>(`${modPath(name)}/comments/${encodeURIComponent(id)}/remove`, { reason }, "required"),
+        /** What moderators removed, latest first, a page at a time (#454). Needs "manage posts". */
+        removedPosts: (name: string, cursor?: string) =>
+          request<Page<ModerationRemovedPost>>(`${modPath(name)}/removed/posts`, { query: { cursor }, auth: "required" }),
+        removedComments: (name: string, cursor?: string) =>
+          request<Page<ModerationRemovedComment>>(`${modPath(name)}/removed/comments`, { query: { cursor }, auth: "required" }),
+        /** Brings back a post or comment a moderator removed (#454), and tells its author. */
+        restorePost: (name: string, id: string, reason?: string) =>
+          post<MessageResponse>(`${modPath(name)}/posts/${encodeURIComponent(id)}/restore`, { reason }, "required"),
+        restoreComment: (name: string, id: string, reason?: string) =>
+          post<MessageResponse>(`${modPath(name)}/comments/${encodeURIComponent(id)}/restore`, { reason }, "required"),
         /** Pins or unpins. Safe to retry. */
         setPinned: (name: string, id: string, pinned: boolean) =>
           request<MessageResponse>(`${modPath(name)}/posts/${encodeURIComponent(id)}/pin`, { method: "PUT", body: { pinned }, auth: "required" }),

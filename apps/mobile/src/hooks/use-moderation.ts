@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { MessageResponse, ModerationReport, ModerationReportStatus } from "@aresocial/shared/api";
+import type { MessageResponse, ModerationRemovedComment, ModerationRemovedPost, ModerationReport, ModerationReportStatus, Page } from "@aresocial/shared/api";
 import { useToast } from "@/components/ui";
 import { api } from "@/lib/api";
 import { errorMessage, isApiError } from "@/lib/errors";
@@ -76,6 +76,24 @@ export function useDecideReport(name: string) {
 export function useRemoveContent(name: string) {
   return useModAction(name, ({ kind, id, reason }: { kind: "post" | "comment"; id: string; reason?: string }) =>
     kind === "post" ? api.communities.moderation.removePost(name, id, reason) : api.communities.moderation.removeComment(name, id, reason)
+  );
+}
+
+/** What moderators removed, latest first, a page at a time (#454). Under the panel's key, so it refreshes with it. */
+export function useRemovedContent(name: string, kind: "post" | "comment") {
+  return useInfiniteQuery({
+    queryKey: [...moderationKeys.panel(name), "removed", kind],
+    queryFn: ({ pageParam }): Promise<Page<ModerationRemovedPost | ModerationRemovedComment>> =>
+      kind === "post" ? api.communities.moderation.removedPosts(name, pageParam) : api.communities.moderation.removedComments(name, pageParam),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: nextCursor<ModerationRemovedPost | ModerationRemovedComment>,
+  });
+}
+
+/** Brings back a post or comment a moderator removed (#454). */
+export function useRestoreContent(name: string) {
+  return useModAction(name, ({ kind, id, reason }: { kind: "post" | "comment"; id: string; reason?: string }) =>
+    kind === "post" ? api.communities.moderation.restorePost(name, id, reason) : api.communities.moderation.restoreComment(name, id, reason)
   );
 }
 

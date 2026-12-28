@@ -25,7 +25,7 @@ export const decidedByTeam = (ctx: { isGlobalModerator: boolean; isCommunityOwne
  * to `signalUnread` after the commit: nobody when it's about the
  * moderator's own content or a deleted account.
  *
- * `postId` is only for a removed post of theirs. For a comment, pass just
+ * `postId` is only for a removed or restored post of theirs. For a comment, pass just
  * `commentId`: a notification about a post is hidden when its author and
  * the reader have blocked each other.
  */
@@ -41,7 +41,7 @@ export async function notifyModeration(
   } & Pick<ModerationNotice, "byTeam"> &
     Partial<ModerationNotice>
 ): Promise<string[]> {
-  const { userId, moderatorId, communityId, postId, commentId, reason, byTeam, removed, restriction, lifted, community: closure } = notice;
+  const { userId, moderatorId, communityId, postId, commentId, reason, byTeam, removed, restriction, lifted, community: closure, restored } = notice;
   if (!userId || userId === moderatorId) return [];
   const user = await tx.user.findUnique({ where: { id: userId }, select: { deletedAt: true } });
   if (!user || user.deletedAt) return [];
@@ -50,7 +50,7 @@ export async function notifyModeration(
     ? await tx.community.findUnique({ where: { id: communityId }, select: { isUserProfile: true } })
     : null;
 
-  const details: ModerationNotice = { removed: removed ?? null, restriction: restriction ?? null, lifted: lifted ?? null, byTeam, ...(closure && { community: closure }) };
+  const details: ModerationNotice = { removed: removed ?? null, restriction: restriction ?? null, lifted: lifted ?? null, byTeam, ...(closure && { community: closure }), ...(restored && { restored }) };
   await tx.notification.create({
     data: {
       userId,

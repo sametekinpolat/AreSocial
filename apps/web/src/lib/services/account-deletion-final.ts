@@ -104,6 +104,10 @@ export async function finalizeAccountDeletion(userId: string, now = new Date()):
         data: { isDeleted: true, status: PostStatus.REMOVED },
       });
       await tx.comment.updateMany({ where: { userId, isDeleted: false }, data: { isDeleted: true } });
+      // What moderators had already removed can't be restored any more either (#454).
+      const forgotten = { where: { userId, removalLevel: { not: null } }, data: { removalLevel: null, removedAt: null, removedById: null } };
+      await tx.post.updateMany(forgotten);
+      await tx.comment.updateMany(forgotten);
       // Their direct messages (#59) show as "Message deleted", like a message they deleted.
       await tx.message.updateMany({ where: { senderId: userId, deletedAt: null }, data: { deletedAt: new Date() } });
       restricted = await restrictMedia(tx, { OR: [{ post: { userId } }, { comment: { userId } }] }, "ADMINS");

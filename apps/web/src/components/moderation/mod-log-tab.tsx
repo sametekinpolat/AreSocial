@@ -25,6 +25,8 @@ type Group = "content" | "members" | "team" | "reports";
 const ACTIONS: Record<string, { label: string; icon: LucideIcon; tone: Tone; group: Group }> = {
   REMOVE_POST: { label: "removed a post", icon: Trash2, tone: "danger", group: "content" },
   REMOVE_COMMENT: { label: "removed a comment", icon: Trash2, tone: "danger", group: "content" },
+  RESTORE_POST: { label: "restored a post", icon: Undo2, tone: "success", group: "content" },
+  RESTORE_COMMENT: { label: "restored a comment", icon: Undo2, tone: "success", group: "content" },
   PIN_POST: { label: "pinned a post", icon: Pin, tone: "tint", group: "content" },
   UNPIN_POST: { label: "unpinned a post", icon: PinOff, tone: "neutral", group: "content" },
   HIDE_LINK_PREVIEW: { label: "hid a link preview", icon: EyeOff, tone: "warning", group: "content" },

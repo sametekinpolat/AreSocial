@@ -95,7 +95,9 @@ export function PlatformReports({ reports }: { reports: ReportPage<PlatformRepor
         {queue.items?.map((report) => {
           const content = report.post ?? report.comment;
           // A message the sender deleted can still be removed: its text is kept for review until it expires.
-          const canRemove = report.message ? !report.message.removedAt : !!content && !content.isDeleted;
+          // What the community already removed can become the team's removal, which only the team can undo (#454).
+          const takesOver = !!content?.isDeleted && content.removalLevel === "COMMUNITY";
+          const canRemove = report.message ? !report.message.removedAt : !!content && (!content.isDeleted || takesOver);
           return (
             <Item
               key={report.id}
@@ -115,7 +117,7 @@ export function PlatformReports({ reports }: { reports: ReportPage<PlatformRepor
                         onClick={() => setRemoving(removing === report.id ? null : report.id)}
                         className="max-sm:flex-1"
                       >
-                        <Trash2 /> Remove
+                        <Trash2 /> {takesOver ? "Keep removed" : "Remove"}
                       </Button>
                     )}
                     <Button size="sm" disabled={isPending} onClick={() => decide(report, "resolve")} className="max-sm:flex-1">
@@ -139,14 +141,21 @@ export function PlatformReports({ reports }: { reports: ReportPage<PlatformRepor
               }
               footer={
                 removing === report.id && (
-                  <RemovalForm
-                    id={report.id}
-                    what={report.post ? "post" : report.comment ? "comment" : "message"}
-                    reasonRequired
-                    isPending={isPending}
-                    onConfirm={(reason) => decide(report, "remove", reason)}
-                    onCancel={() => setRemoving(null)}
-                  />
+                  <>
+                    {takesOver && (
+                      <p className="mb-2 text-sm text-fg-muted">
+                        The community already removed this. If you remove it too, only the AreSocial team can restore it.
+                      </p>
+                    )}
+                    <RemovalForm
+                      id={report.id}
+                      what={report.post ? "post" : report.comment ? "comment" : "message"}
+                      reasonRequired
+                      isPending={isPending}
+                      onConfirm={(reason) => decide(report, "remove", reason)}
+                      onCancel={() => setRemoving(null)}
+                    />
+                  </>
                 )
               }
             >

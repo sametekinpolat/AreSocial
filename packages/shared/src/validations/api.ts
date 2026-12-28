@@ -329,6 +329,12 @@ export const ReportDecisionBodySchema = z.discriminatedUnion(
 /** Body of `POST …/moderation/posts/{id}/remove` and `…/comments/{id}/remove`. */
 export const RemovalBodySchema = z.object({ reason: ModReasonSchema });
 
+/** `GET …/moderation/removed/posts?cursor=` and `…/removed/comments` (#454). */
+export const ModerationRemovedQuerySchema = z.object({ cursor });
+
+/** Body of `POST …/moderation/posts/{id}/restore` and `…/comments/{id}/restore` (#454). */
+export const RestoreBodySchema = z.object({ reason: ModReasonSchema });
+
 /** Body of `PUT …/moderation/posts/{id}/pin`: sets, never toggles. */
 export const PinBodySchema = z.object({ pinned: z.boolean({ error: "Send pinned: true or false." }) });
 
