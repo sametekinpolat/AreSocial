@@ -380,9 +380,25 @@ describe("mod tools screen", () => {
     await waitFor(() => expect(mod.setPinned).toHaveBeenCalledWith("cs_students", "p1", true));
 
     await fireEvent.press(button("Remove"));
+    expect(screen.queryByText("Its event is taken down too.")).toBeNull();
     await fireEvent.changeText(screen.getByLabelText("Reason"), "Spam");
     await fireEvent.press(button("Remove post"));
     await waitFor(() => expect(mod.removePost).toHaveBeenCalledWith("cs_students", "p1", "Spam"));
+  });
+
+  it("says that an announcement's event goes too, only for announcements (#411)", async () => {
+    const [post] = makePanel().posts;
+    const [report] = makePanel().reports;
+    mod.panel.mockResolvedValue(makePanel({ posts: [{ ...post, isEvent: true }] }));
+    mod.reports.mockResolvedValue(makePage([{ ...report, comment: null, post: { id: "p1", title: "Exam tips", isDeleted: false, isEvent: true } }]));
+    await wrap(<ModerationScreen />);
+    await fireEvent.press(await screen.findByRole("button", { name: "Resolve" }));
+    expect(screen.getByText("Resolving removes the reported post. Its event is taken down too.")).toBeOnTheScreen();
+    await fireEvent.press(button("Cancel"));
+
+    await fireEvent.press(screen.getByRole("tab", { name: "Posts" }));
+    await fireEvent.press(button("Remove"));
+    expect(screen.getByText("Its event is taken down too.")).toBeOnTheScreen();
   });
 
   it("changes a post's flair from the Posts tab (#320)", async () => {

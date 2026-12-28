@@ -291,6 +291,17 @@ describe("post options", () => {
     expect(feedTitles()).toContain("Sunset walk");
   });
 
+  it("say that an announcement's event goes too, and reload the community (#411)", async () => {
+    const event = { id: "e1", startTime: "2030-01-01T10:00:00Z", endTime: "2030-01-01T12:00:00Z", participantCount: 0, isParticipating: false };
+    client.setQueryData(["community", "photography"], {});
+    await wrap(<PostOptions post={{ ...photoPost, event }} />);
+    await fireEvent.press(button("Post options"));
+    await fireEvent.press(button("Delete post"));
+    expect(Alert.alert).toHaveBeenCalledWith("Delete post?", "Its event is taken down too. This can't be undone.", expect.any(Array));
+    await pressAlert("Delete");
+    await waitFor(() => expect(client.getQueryState(["community", "photography"])?.isInvalidated).toBe(true));
+  });
+
   it("delete the post from every list and leave its page", async () => {
     const onDeleted = jest.fn();
     await wrap(<PostOptions post={photoPost} onDeleted={onDeleted} />);

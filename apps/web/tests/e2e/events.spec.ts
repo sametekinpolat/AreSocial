@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Locator, Page } from "@playwright/test";
-import { EVENT_SCHEDULED_MESSAGE } from "@aresocial/shared/validations/events";
+import { deletePostHint, EVENT_SCHEDULED_MESSAGE, EVENT_TAKEN_DOWN_HINT } from "@aresocial/shared/validations/events";
 import { NETWORK_MESSAGE } from "@aresocial/shared/request-errors";
 import { breakRequests, expectSamePage, open } from "./broken-requests";
 import { as, expect, test, toast, visible } from "./fixtures";
@@ -93,6 +93,41 @@ test.describe("scheduling", () => {
     await expect(page.getByRole("listitem").filter({ hasText: title })).toHaveCount(0);
     await page.getByRole("button", { name: "View", exact: true }).click();
     await expect(page.getByRole("heading", { name: `[Event] ${title}`, level: 1 })).toBeVisible();
+  });
+});
+
+test.describe("taking down an announcement (#411)", () => {
+  test.use(as("owner"));
+
+  test("says that the event goes too, and it leaves the panel without a reload", async ({ page }) => {
+    const club = await makeClub();
+    const title = `Wrong date ${club.name}`;
+    await makeEvent(club, title);
+    await open(page, `/communities/${club.name}`);
+    await expect(row(page, title)).toBeVisible();
+
+    await card(page, title).getByRole("button", { name: "Post options" }).click();
+    await page.getByRole("menuitem", { name: "Delete post" }).click();
+    await expect(page.getByText(deletePostHint(true))).toBeVisible();
+    await page.getByRole("button", { name: "Delete", exact: true }).click();
+    await expect(toast(page, "Post deleted")).toBeVisible();
+    await expect(page.getByRole("listitem").filter({ hasText: title })).toHaveCount(0);
+    await expect(page.getByText("1 upcoming", { exact: true })).toHaveCount(0);
+    await expectSamePage(page);
+  });
+
+  test("as a moderator, it is gone from the community page", async ({ page }) => {
+    const club = await makeClub();
+    const title = `Removed ${club.name}`;
+    await makeEvent(club, title);
+    await open(page, `/communities/${club.name}/moderation`);
+    await page.getByRole("tab", { name: "Posts" }).click();
+    await page.getByRole("button", { name: "Remove", exact: true }).click();
+    await expect(page.getByText(EVENT_TAKEN_DOWN_HINT)).toBeVisible();
+    await page.getByRole("button", { name: "Remove post" }).click();
+    await expect(toast(page, "Post removed.")).toBeVisible();
+    await page.goto(`/communities/${club.name}`);
+    await expect(visible(page.getByText("No upcoming events yet."))).toBeVisible();
   });
 });
 

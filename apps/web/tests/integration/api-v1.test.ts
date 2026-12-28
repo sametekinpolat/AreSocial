@@ -15,7 +15,7 @@ import { POST as loginRoute } from "@/app/api/v1/auth/login/route";
 import { POST as logoutRoute } from "@/app/api/v1/auth/logout/route";
 import type { ApiError, CommunityResponse, MeResponse, MobileSignedIn, Page } from "@aresocial/shared/api";
 import type { FeedPostData } from "@aresocial/shared/posts";
-import { expectOk, join, makeCommunity, makeModerator } from "./factories";
+import { expectOk, join, makeCommunity, makeModerator, makePost } from "./factories";
 import { PASSWORD, ctx, errorCode, json, limitTestIp, makeAppUser, redisAvailable, request, tokenFor, type Call } from "./api-helpers";
 
 /**
@@ -324,6 +324,7 @@ describe("GET /api/v1/communities/{name}", () => {
       data: {
         communityId: community.id,
         creatorId: owner.id,
+        postId: (await makePost(owner, community)).id,
         title: "Study night",
         startTime: new Date(Date.now() + 3_600_000),
         endTime: new Date(Date.now() + 7_200_000),

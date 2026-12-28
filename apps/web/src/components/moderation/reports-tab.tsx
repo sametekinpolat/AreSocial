@@ -9,6 +9,7 @@ import {
   resolveReportWithActionAction,
 } from "@/actions/moderation";
 import { MOD_REASON_MAX, reasonLabel } from "@aresocial/shared/moderation";
+import { EVENT_TAKEN_DOWN_HINT } from "@aresocial/shared/validations/events";
 import type { ReportUserActionKey } from "@aresocial/shared/validations/api";
 import { RESTRICTION_EFFECTS } from "@aresocial/shared/restrictions";
 import { Button } from "@/components/ui/button";
@@ -160,7 +161,7 @@ export function ReportsTab({ communityId, communityName, reports, canManagePosts
                     <p className="text-sm font-semibold">
                       Action against <span className="text-tint-text">{reportedName}</span>
                     </p>
-                    {removes && <p className="text-xs text-fg-muted">Resolving removes the reported {removes}.</p>}
+                    {removes && <p className="text-xs text-fg-muted">Resolving removes the reported {removes}.{removes === "post" && report.post?.isEvent && ` ${EVENT_TAKEN_DOWN_HINT}`}</p>}
                     <div role="radiogroup" aria-label="Action" className="grid grid-cols-2 gap-2 sm:grid-cols-5">
                       {userActions.map((opt) => {
                         const checked = resolving.action === opt.value;

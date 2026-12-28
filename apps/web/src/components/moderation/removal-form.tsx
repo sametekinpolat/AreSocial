@@ -4,11 +4,13 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { MOD_REASON_MAX, reasonLabel, restoreHint } from "@aresocial/shared/moderation";
+import { EVENT_TAKEN_DOWN_HINT } from "@aresocial/shared/validations/events";
 
 /** Inline "remove with a reason" confirmation. The reason is shown to the author (#537). */
 export function RemovalForm({
   id,
   what,
+  isEvent = false,
   reasonRequired = false,
   isPending,
   onConfirm,
@@ -16,6 +18,8 @@ export function RemovalForm({
 }: {
   id: string;
   what: "post" | "comment" | "message";
+  /** The post announces an event, which goes too (#411). */
+  isEvent?: boolean;
   /** The AreSocial team always gives one. */
   reasonRequired?: boolean;
   isPending: boolean;
@@ -31,6 +35,7 @@ export function RemovalForm({
         onConfirm(reason.trim() || undefined);
       }}
     >
+      {isEvent && <p className="text-sm">{EVENT_TAKEN_DOWN_HINT}</p>}
       <label htmlFor={`removal-${id}`} className="block text-xs font-semibold text-fg-muted">
         {reasonLabel(reasonRequired, `Why is this ${what} being removed?`)}
       </label>

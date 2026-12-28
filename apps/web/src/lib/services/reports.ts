@@ -298,7 +298,7 @@ export async function getPlatformReports(
       rule: { select: { title: true } },
       reporter: { select: { id: true, username: true } },
       reportedUser: { select: { id: true, username: true } },
-      post: { select: { id: true, title: true, body: true, linkUrl: true, isDeleted: true, removalLevel: true, community: { select: { name: true } }, _count: { select: { media: { where: { status: "READY" } } } } } },
+      post: { select: { id: true, title: true, body: true, linkUrl: true, isDeleted: true, removalLevel: true, event: { select: { id: true } }, community: { select: { name: true } }, _count: { select: { media: { where: { status: "READY" } } } } } },
       comment: {
         select: {
           id: true,
@@ -328,6 +328,7 @@ export async function getPlatformReports(
           id: post.id,
           title: post.title,
           isDeleted: post.isDeleted,
+          isEvent: post.event !== null,
           removalLevel: post.removalLevel,
           community: post.community,
           body: communityDeleted ? post.body : null,

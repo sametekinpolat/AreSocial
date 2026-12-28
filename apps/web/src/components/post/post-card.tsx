@@ -47,6 +47,7 @@ import { useOptimisticSave } from "@/hooks/use-optimistic-save";
 import { useUploadSwitches } from "@/hooks/use-upload-switches";
 import { useCommunityFlairs } from "@/hooks/use-community-flairs";
 import { FlairPicker } from "@/components/flairs/flair-picker";
+import { deletePostHint } from "@aresocial/shared/validations/events";
 import { flairProblem } from "@aresocial/shared/validations/flair";
 import { toast } from "@/components/ui/toast";
 
@@ -446,7 +447,7 @@ export function PostCard({
               open={confirmingDelete}
               onOpenChange={setConfirmingDelete}
               title="Delete post?"
-              description="This can't be undone."
+              description={deletePostHint(!!post.event)}
               confirmLabel="Delete"
               pendingLabel="Deleting…"
               pending={isDeleting}

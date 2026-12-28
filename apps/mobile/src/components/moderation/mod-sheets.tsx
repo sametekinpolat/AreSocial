@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Pressable, View } from "react-native";
 import { Ban, MicOff, Trash2, Undo2 } from "lucide-react-native";
 import { MOD_REASON_MAX, reasonLabel, restoreHint } from "@aresocial/shared/moderation";
+import { EVENT_TAKEN_DOWN_HINT } from "@aresocial/shared/validations/events";
 import { RESTRICTION_EFFECTS } from "@aresocial/shared/restrictions";
 import type { ReportUserActionKey } from "@aresocial/shared/validations/api";
 import { Button, Field, Input, Sheet, Text, ToggleChip } from "@/components/ui";
@@ -16,30 +17,28 @@ import { cx } from "@/lib/cx";
  */
 
 /** "Why is this post being removed? (optional, shown to the user)", like the web's RemovalForm. */
-export function RemovalSheet({
-  what,
-  open,
-  pending,
-  onClose,
-  onConfirm,
-}: {
-  what: "post" | "comment";
-  open: boolean;
-  pending: boolean;
-  onClose: () => void;
-  onConfirm: (reason: string | undefined) => void;
-}) {
+export function RemovalSheet({ open, ...form }: RemovalFormProps & { open: boolean }) {
   return (
-    <Sheet open={open} onClose={onClose} title={`Remove ${what}?`}>
-      <RemovalForm what={what} pending={pending} onClose={onClose} onConfirm={onConfirm} />
+    <Sheet open={open} onClose={form.onClose} title={`Remove ${form.what}?`}>
+      <RemovalForm {...form} />
     </Sheet>
   );
 }
 
-function RemovalForm({ what, pending, onClose, onConfirm }: { what: "post" | "comment"; pending: boolean; onClose: () => void; onConfirm: (reason: string | undefined) => void }) {
+type RemovalFormProps = {
+  what: "post" | "comment";
+  /** The post announces an event, which goes too (#411). */
+  isEvent?: boolean;
+  pending: boolean;
+  onClose: () => void;
+  onConfirm: (reason: string | undefined) => void;
+};
+
+function RemovalForm({ what, isEvent = false, pending, onClose, onConfirm }: RemovalFormProps) {
   const [reason, setReason] = useState("");
   return (
     <>
+      {isEvent && <Text variant="small">{EVENT_TAKEN_DOWN_HINT}</Text>}
       <Field label={reasonLabel(false, `Why is this ${what} being removed?`)}>
         <Input value={reason} onChangeText={setReason} placeholder="Breaks rule 2: no spam" accessibilityLabel="Reason" maxLength={MOD_REASON_MAX} />
       </Field>
@@ -113,6 +112,7 @@ export function ResolveSheet({
   open,
   target,
   removesContent,
+  isEvent = false,
   canRestrict,
   pending,
   onClose,
@@ -123,6 +123,8 @@ export function ResolveSheet({
   target: string;
   /** "post" or "comment" when resolving removes it. */
   removesContent: "post" | "comment" | null;
+  /** That post announces an event, which goes too (#411). */
+  isEvent?: boolean;
   /** Mutes and bans need "restrict users". */
   canRestrict: boolean;
   pending: boolean;
@@ -131,7 +133,7 @@ export function ResolveSheet({
 }) {
   return (
     <Sheet open={open} onClose={onClose} title="Resolve report">
-      <ResolveForm target={target} removesContent={removesContent} canRestrict={canRestrict} pending={pending} onClose={onClose} onConfirm={onConfirm} />
+      <ResolveForm target={target} removesContent={removesContent} isEvent={isEvent} canRestrict={canRestrict} pending={pending} onClose={onClose} onConfirm={onConfirm} />
     </Sheet>
   );
 }
@@ -139,6 +141,7 @@ export function ResolveSheet({
 function ResolveForm({
   target,
   removesContent,
+  isEvent = false,
   canRestrict,
   pending,
   onClose,
@@ -146,6 +149,7 @@ function ResolveForm({
 }: {
   target: string;
   removesContent: "post" | "comment" | null;
+  isEvent?: boolean;
   canRestrict: boolean;
   pending: boolean;
   onClose: () => void;
@@ -159,7 +163,7 @@ function ResolveForm({
       <Text variant="label">
         Action against <Text className="font-body-semibold text-sm text-tint-text">{target}</Text>
       </Text>
-      {removesContent && <Text variant="small">Resolving removes the reported {removesContent}.</Text>}
+      {removesContent && <Text variant="small">Resolving removes the reported {removesContent}.{removesContent === "post" && isEvent && ` ${EVENT_TAKEN_DOWN_HINT}`}</Text>}
       <View accessibilityRole="radiogroup" className="flex-row flex-wrap gap-2">
         {options.map((o) => (
           <OptionCard

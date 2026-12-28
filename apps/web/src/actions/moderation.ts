@@ -96,7 +96,7 @@ export async function removePostAction(
 ): Promise<ModerationResult> {
   const { userId, refused } = await requireViewer(NOT_SIGNED_IN);
   if (refused) return refused;
-  return refresh(await removePost(userId, postId, communityId, reason));
+  return refresh(await removePost(userId, postId, communityId, reason), { alsoCommunity: true });
 }
 
 /** Signed URLs for a removed post's photos; the service checks the viewer may see them. */

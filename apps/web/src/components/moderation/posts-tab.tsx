@@ -30,6 +30,8 @@ type Post = {
   isDeleted: boolean;
   /** Who took it down (#454). */
   goneBy: GoneBy | null;
+  /** Announces an event (#411). */
+  isEvent?: boolean;
   createdAt: Date;
   user: { id: string; username: string | null };
   mediaCount: number;
@@ -227,6 +229,7 @@ export function PostsTab({ communityId, communityName, posts, flairs = [], canMa
                     <RemovalForm
                       id={post.id}
                       what="post"
+                      isEvent={post.isEvent}
                       isPending={isPending}
                       onConfirm={(reason) => run(() => removePostAction(post.id, communityId, reason), "Post removed.", close)}
                       onCancel={close}
