@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import { useState } from "react";
 import { Pressable, Text } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
+import { LIVE_LINK } from "@aresocial/shared/link-rules";
 import { SPOILER_STYLE, EDITOR_SAMPLE_DOC } from "@aresocial/shared/rich-text/editor";
 import type { RichTextDoc } from "@aresocial/shared/rich-text/schema";
 import { EditorToolbar } from "@/components/editor/editor-toolbar";
@@ -189,6 +190,11 @@ describe("native editor", () => {
     await press("Add link");
     expect(screen.getByText("Enter a valid http(s) link.")).toBeTruthy();
     expect(api().calls.find((c) => c[0] === "setLink")).toBeUndefined();
+  });
+
+  it("links only whole addresses while typing (#496)", async () => {
+    await wrap(<Harness />);
+    expect(fields()[0].props.linkRegex).toBe(LIVE_LINK);
   });
 
   it("edits a link under the caret, or removes it", async () => {

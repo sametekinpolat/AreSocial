@@ -4,6 +4,7 @@ import StarterKit from "@tiptap/starter-kit";
 import Superscript from "@tiptap/extension-superscript";
 import { Table, TableCell, TableHeader, TableRow } from "@tiptap/extension-table";
 import { Placeholder } from "@tiptap/extensions";
+import { addressEnd, isLinkable } from "@aresocial/shared/link-rules";
 import { BODY_HEADING_LEVEL, RICH_TEXT_LIMITS, isSafeHref } from "@aresocial/shared/rich-text/schema";
 
 declare module "@tiptap/core" {
@@ -48,6 +49,8 @@ const starterKit = () =>
       linkOnPaste: true,
       defaultProtocol: "https",
       protocols: ["http", "https"],
+      // Saving links the rest: an address with a Turkish ending is linked without it (#496).
+      shouldAutoLink: (url) => isLinkable(url) && addressEnd(url) === url.length,
       isAllowedUri: (url) => isSafeHref(url) && url.length <= RICH_TEXT_LIMITS.maxLinkLength,
       HTMLAttributes: { rel: "noopener noreferrer nofollow ugc", target: "_blank" },
     },

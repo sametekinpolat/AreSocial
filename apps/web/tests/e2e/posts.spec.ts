@@ -132,6 +132,26 @@ test.describe("posting and commenting", () => {
     await expect(link).toHaveAttribute("rel", "noopener noreferrer nofollow ugc");
   });
 
+  test("leaves Turkish endings and file names out of links (#496)", async ({ page }) => {
+    const title = `Link endings ${Date.now()}`;
+    const url = "https://example.com/duyurular";
+
+    await page.goto(`/communities/${COMMUNITY.name}`);
+    await page.getByRole("button", { name: `Share something with c/${COMMUNITY.name}` }).click();
+    await page.getByRole("textbox", { name: "Post title" }).fill(title);
+    // Typed key by key, with a space after each, so the editor's own autolink runs too.
+    const body = page.getByRole("textbox", { name: "Post body" });
+    await body.pressSequentially(`main.py ${url}'da https://example.org son`);
+    await expect(body.locator("a")).toHaveText(["https://example.org"]);
+    await page.getByRole("button", { name: "Post", exact: true }).click();
+    await page.getByRole("article").filter({ hasText: title }).getByRole("link", { name: title }).click();
+
+    const main = page.getByRole("main");
+    await expect(main.locator(`a[href="${url}"]`)).toContainText(url);
+    await expect(main.getByText(`main.py ${url}`)).toContainText("'da");
+    await expect(main.locator('a[href*="main.py"], a[href*="\'da"]')).toHaveCount(0);
+  });
+
   test("comments on a post, and the author is notified", async ({ page, browser }) => {
     const body = `Nice welcome! ${Date.now()}`;
 
