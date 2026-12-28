@@ -36,7 +36,7 @@ jest.mock("@/providers/session", () => ({ useSession: jest.fn() }));
 const signedIn = (yes = true) =>
   jest.mocked(useSession).mockReturnValue({ status: yes ? "signed-in" : "signed-out", user: { id: "u-me" } } as unknown as ReturnType<typeof useSession>);
 
-/** A tap gesture recognised: two taps for `id`, one for `${id}-single`. */
+/** A double-tap gesture recognised. */
 const tap = (id: string) =>
   act(() => fireGestureHandler(getByGestureTestId(id), [{ state: State.BEGAN }, { state: State.ACTIVE, x: 40, y: 30 }, { state: State.END }]));
 
@@ -68,11 +68,11 @@ beforeEach(() => {
   jest.mocked(Haptics.impactAsync).mockClear();
 });
 
-/** Taps on a card's text or empty space: press in and release, `times` times in a row. */
-const cardTap = async (target: ReturnType<typeof screen.getByText>, times = 2) => {
+/** Taps on a card or a photo: press in and release, `times` times in a row, with the finger moving `moved` points each time. */
+const cardTap = async (target: ReturnType<typeof screen.getByText>, times = 2, moved = 0) => {
   for (let i = 0; i < times; i++) {
-    await fireEvent(target, "pressIn");
-    await fireEvent.press(target, { nativeEvent: { pageX: 40, pageY: 30 } });
+    await fireEvent(target, "pressIn", { nativeEvent: { pageX: 40, pageY: 30 } });
+    await fireEvent.press(target, { nativeEvent: { pageX: 40, pageY: 30 + moved } });
   }
 };
 
@@ -126,13 +126,20 @@ describe("double-tap to upvote a post (#109)", () => {
     await renderCard(makePost({ id: "p1", upvotes: 5, downvotes: 2, myVote: null, media: { kind: "photos", photos: [photo] } }));
     await fireEvent(screen.getByLabelText("Photo"), "layout", { nativeEvent: { layout: { width: 320, height: 240 } } });
 
-    await tap("photo-ph1");
-    expect(api.posts.vote).toHaveBeenCalledWith("p1", 1);
-    expect(screen.getByTestId("upvote-burst", { includeHiddenElements: true })).toBeOnTheScreen();
-    expect(screen.queryByText("1 of 1")).toBeNull();
+    const thumbnail = screen.getByLabelText("A whiteboard. Opens full screen");
+    // A finger that moved was scrolling (#668).
+    await cardTap(thumbnail, 2, 30);
+    await new Promise((resolve) => setTimeout(resolve, DOUBLE_TAP_MS + 50));
+    expect(api.posts.vote).not.toHaveBeenCalled();
+    expect(screen.queryByHintText("Pinch or double tap to zoom")).toBeNull();
 
-    await tap("photo-ph1-single");
-    expect(screen.getAllByHintText("Pinch or double tap to zoom")).toHaveLength(1);
+    await cardTap(thumbnail);
+    expect(api.posts.vote).toHaveBeenCalledWith("p1", 1);
+    await new Promise((resolve) => setTimeout(resolve, DOUBLE_TAP_MS + 50));
+    expect(screen.queryByHintText("Pinch or double tap to zoom")).toBeNull();
+
+    await cardTap(thumbnail, 1);
+    expect(await screen.findAllByHintText("Pinch or double tap to zoom")).toHaveLength(1);
   });
 
   it("upvotes from the rest of a photo card", async () => {

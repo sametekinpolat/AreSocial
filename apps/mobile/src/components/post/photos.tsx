@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { FlatList, Modal, Pressable, View, useWindowDimensions } from "react-native";
 import { Image } from "expo-image";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
+import Animated, { useAnimatedStyle, useSharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { X } from "lucide-react-native";
 import type { PostPhoto } from "@aresocial/shared/posts";
@@ -9,7 +10,7 @@ import { Text } from "@/components/ui";
 import { cx } from "@/lib/cx";
 import { fittingFile, fullSizeFile, previewFile } from "@/lib/media";
 import { ThemeProvider, useTheme } from "@/theme/theme-provider";
-import { DoubleTapUpvote } from "./double-tap-upvote";
+import { useDoubleTapPress } from "./double-tap-upvote";
 import { ZoomableImage } from "./zoomable-image";
 
 /** Height of the card's photo strip, as a share of its width. */
@@ -50,17 +51,9 @@ export function PhotoCarousel({ photos, onUpvote }: { photos: PostPhoto[]; onUpv
             keyExtractor={(p) => p.id}
             onMomentumScrollEnd={(e) => setIndex(Math.round(e.nativeEvent.contentOffset.x / width))}
             renderItem={({ item, index: i }) => (
-              <DoubleTapUpvote
-                accessible
-                accessibilityRole="imagebutton"
-                accessibilityLabel={`${altOf(item, i, count)}. Opens full screen`}
-                onSingleTap={() => setViewerAt(i)}
-                onUpvote={onUpvote}
-                testID={`photo-${item.id}`}
-                style={{ width, height: "100%" }}
-              >
+              <PhotoButton label={altOf(item, i, count)} width={width} onOpen={() => setViewerAt(i)} onUpvote={onUpvote}>
                 <SlidePhoto photo={item} width={width} active={i === index} />
-              </DoubleTapUpvote>
+              </PhotoButton>
             )}
           />
         )}
@@ -88,6 +81,38 @@ export function PhotoCarousel({ photos, onUpvote }: { photos: PostPhoto[]; onUpv
       )}
       <PhotoViewer photos={photos} cardWidth={width} startAt={viewerAt} onClose={() => setViewerAt(null)} />
     </View>
+  );
+}
+
+/** A photo in the card: a tap opens it, a double-tap upvotes. Screen readers open it at once, without the double-tap's wait. */
+function PhotoButton({
+  label,
+  width,
+  onOpen,
+  onUpvote,
+  children,
+}: {
+  label: string;
+  width: number;
+  onOpen: () => void;
+  onUpvote: () => void;
+  children: ReactNode;
+}) {
+  const { ref, onPressIn, onPress, burst } = useDoubleTapPress({ onDouble: onUpvote, onSingle: onOpen });
+  return (
+    <Pressable
+      ref={ref}
+      onPressIn={onPressIn}
+      onPress={onPress}
+      accessibilityRole="imagebutton"
+      accessibilityLabel={`${label}. Opens full screen`}
+      accessibilityActions={[{ name: "activate" }]}
+      onAccessibilityAction={(e) => e.nativeEvent.actionName === "activate" && onOpen()}
+      style={{ width, height: "100%" }}
+    >
+      {children}
+      {burst}
+    </Pressable>
   );
 }
 
@@ -133,7 +158,7 @@ function SlidePhoto({ photo, width, active }: { photo: PostPhoto; width: number;
   );
 }
 
-/** Full-screen photos, always on the dark theme like the web's viewer; swipe between them, with the full caption. */
+/** Full-screen photos, always on the dark theme like the web's viewer; swipe between them, or down to close, with the full caption. */
 function PhotoViewer({
   photos,
   cardWidth,
@@ -149,9 +174,12 @@ function PhotoViewer({
   return (
     <Modal
       visible={startAt !== null}
+      // The page behind shows through while a photo is pulled down.
+      transparent
       animationType="fade"
       onRequestClose={onClose}
       statusBarTranslucent
+      navigationBarTranslucent
       supportedOrientations={["portrait", "landscape"]}
     >
       {/* Gestures inside a Modal need their own root view (Android). */}
@@ -178,9 +206,13 @@ function ViewerBody({ photos, cardWidth, startAt, onClose }: { photos: PostPhoto
   }
   const count = photos.length;
   const caption = photos[index]?.caption;
+  const drag = useSharedValue(0);
+  const backdrop = useAnimatedStyle(() => ({ opacity: Math.max(0.3, 1 - drag.get() / 400) }));
+  const controls = useAnimatedStyle(() => ({ opacity: Math.max(0, 1 - drag.get() / 60) }));
 
   return (
-    <View className="flex-1 bg-canvas">
+    <View className="flex-1" accessibilityViewIsModal>
+      <Animated.View style={backdrop} className="absolute inset-0 bg-canvas" />
       <FlatList
         key={list.width}
         {...NEARBY_ONLY}
@@ -199,15 +231,21 @@ function ViewerBody({ photos, cardWidth, startAt, onClose }: { photos: PostPhoto
             preview={i === startAt ? cardFile(item, cardWidth) : previewFile(item)}
             source={fittingFile(item, { width, height })}
             fullSize={fullSizeFile(item)}
+            photoRatio={item.width && item.height ? item.width / item.height : null}
             label={altOf(item, i, count)}
             width={width}
             height={height}
             active={i === index}
+            drag={drag}
             onZoomChange={setZoomed}
+            onClose={onClose}
           />
         )}
       />
-      <View className="absolute inset-x-0 top-0 flex-row items-center justify-between px-4" style={{ paddingTop: insets.top + 8 }}>
+      <Animated.View
+        className="absolute inset-x-0 top-0 flex-row items-center justify-between px-4"
+        style={[controls, { paddingTop: insets.top + 8 }]}
+      >
         <Text className="font-body-semibold text-sm text-fg">{count > 1 ? `${index + 1} of ${count}` : ""}</Text>
         <Pressable
           accessibilityRole="button"
@@ -218,11 +256,11 @@ function ViewerBody({ photos, cardWidth, startAt, onClose }: { photos: PostPhoto
         >
           <X size={22} color={colors.fg} />
         </Pressable>
-      </View>
+      </Animated.View>
       {caption ? (
-        <View className="absolute inset-x-0 bottom-0 bg-surface px-5 pt-3" style={{ paddingBottom: insets.bottom + 12 }}>
+        <Animated.View className="absolute inset-x-0 bottom-0 bg-surface px-5 pt-3" style={[controls, { paddingBottom: insets.bottom + 12 }]}>
           <Text className="font-body text-[15px] leading-6 text-fg">{caption}</Text>
-        </View>
+        </Animated.View>
       ) : null}
     </View>
   );
