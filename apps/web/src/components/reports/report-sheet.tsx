@@ -40,6 +40,7 @@ export function ReportSheet({
   target,
   subject,
   note,
+  onCloseAutoFocus,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -48,12 +49,18 @@ export function ReportSheet({
   subject: string;
   /** Something to know before reporting, above the form. */
   note?: string;
+  /** Where focus goes after closing. */
+  onCloseAutoFocus?: (event: Event) => void;
 }) {
   const isDesktop = useMediaQuery("(min-width: 768px)");
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side={isDesktop ? "right" : "bottom"} className="overflow-y-auto sm:max-w-md">
+      <SheetContent
+        side={isDesktop ? "right" : "bottom"}
+        className="overflow-y-auto sm:max-w-md"
+        onCloseAutoFocus={onCloseAutoFocus}
+      >
         <SheetHeader>
           <SheetTitle>{TITLE[target.kind]}</SheetTitle>
           <SheetDescription>

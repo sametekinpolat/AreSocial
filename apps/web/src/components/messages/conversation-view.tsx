@@ -61,6 +61,8 @@ import { MessageText, PersonLine, goneLabel, newDay, timeLabel } from "./message
 /** Within this many pixels of the bottom, new messages keep the view scrolled down. */
 const STICK_PX = 120;
 const LONG_PRESS_MS = 500;
+/** A finger that moves less than this is still holding. */
+const LONG_PRESS_SLOP_PX = 10;
 
 export function ConversationView({
   conversation,
@@ -398,12 +400,28 @@ function MessageBubble({ message, mine, other }: { message: DirectMessage; mine:
   const [confirming, setConfirming] = useState(false);
   const [reporting, setReporting] = useState(false);
   const [deleting, startDeleting] = useTransition();
-  const press = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const press = useRef<{ timer: ReturnType<typeof setTimeout>; x: number; y: number } | null>(null);
+  const row = useRef<HTMLLIElement>(null);
   const bubble = useRef<HTMLDivElement>(null);
-  const touchOnly = useMediaQuery("(hover: none)");
+  const options = useRef<HTMLButtonElement>(null);
+  const optionsFocused = useRef(false);
+  const phone = useMediaQuery("(pointer: coarse)");
   const visible = message.state === "visible";
   const actions = messageActions(message.state, mine);
+  const person = other.deleted ? other.handle : `u/${other.handle}`;
   const openFocus = () => setFocused(true);
+
+  /** After a menu or sheet: back to this message's button, or to the message when it has none any more. */
+  const returnFocus = (e: Event) => {
+    e.preventDefault();
+    (options.current ?? row.current)?.focus({ preventScroll: true });
+  };
+  // Deleted while its button had focus: the button is gone.
+  useLayoutEffect(() => {
+    if (actions.any || !optionsFocused.current) return;
+    optionsFocused.current = false;
+    row.current?.focus({ preventScroll: true });
+  }, [actions.any]);
 
   const copy = async () => {
     try {
@@ -426,15 +444,25 @@ function MessageBubble({ message, mine, other }: { message: DirectMessage; mine:
     actions.report && { icon: Flag, label: "Report message", variant: "destructive" as const, run: () => setReporting(true) },
   ].filter((entry) => entry !== false);
 
-  // Phones: a long press opens the message's menu.
+  // Phones: a long press also opens the message's menu.
+  const release = () => {
+    if (press.current) clearTimeout(press.current.timer);
+    press.current = null;
+  };
+  useEffect(() => release, []);
   const touch = {
     onPointerDown: (e: React.PointerEvent) => {
-      if (e.pointerType !== "touch" || !actions.any) return;
-      press.current = setTimeout(openFocus, LONG_PRESS_MS);
+      release();
+      // A second finger is a pinch, and a link has the browser's own menu.
+      if (e.pointerType !== "touch" || !e.isPrimary || !actions.any || (e.target as Element).closest("a")) return;
+      press.current = { timer: setTimeout(openFocus, LONG_PRESS_MS), x: e.clientX, y: e.clientY };
     },
-    onPointerUp: () => clearTimeout(press.current),
-    onPointerMove: () => clearTimeout(press.current),
-    onPointerCancel: () => clearTimeout(press.current),
+    onPointerMove: (e: React.PointerEvent) => {
+      const from = press.current;
+      if (from && Math.hypot(e.clientX - from.x, e.clientY - from.y) > LONG_PRESS_SLOP_PX) release();
+    },
+    onPointerUp: release,
+    onPointerCancel: release,
   };
 
   /** The bubble, and its copy in focus, where the blurred chat mustn't show through. */
@@ -454,34 +482,49 @@ function MessageBubble({ message, mine, other }: { message: DirectMessage; mine:
     </div>
   );
 
+  /** Always in sight on a touch screen, which can't hover. */
+  const optionsButton = (
+    <Button
+      ref={options}
+      variant="ghost"
+      size="icon-sm"
+      aria-label={`Message options: ${mine ? "your message" : `from ${person}`}, ${timeLabel(message.createdAt)}`}
+      className="opacity-0 focus-visible:opacity-100 group-hover:opacity-100 aria-expanded:opacity-100 any-pointer-coarse:opacity-100"
+      onFocus={() => (optionsFocused.current = true)}
+      onBlur={() => (optionsFocused.current = false)}
+      {...(phone && { onClick: openFocus, "aria-haspopup": "dialog" as const, "aria-expanded": focused })}
+    >
+      <MoreHorizontal />
+    </Button>
+  );
+
   return (
-    <li className={cn("group relative flex items-center gap-1", mine ? "flex-row-reverse" : "flex-row")}>
-      {/* Touch: holding opens the menu, so it doesn't select text. Copy takes the whole message. */}
+    <li
+      ref={row}
+      tabIndex={-1}
+      className={cn(
+        "group relative flex items-center gap-1 rounded-2xl outline-none focus-visible:ring-[3px] focus-visible:ring-ring",
+        mine ? "flex-row-reverse" : "flex-row"
+      )}
+    >
+      {/* Touch: holding opens the menu, so it doesn't select text. Copy takes the whole message. Links keep the browser's menu. */}
       <div
         {...touch}
         ref={bubble}
-        className={cn("max-w-[80%] select-text", actions.any && "[@media(hover:none)]:select-none [@media(hover:none)]:[-webkit-touch-callout:none]")}
+        className={cn(
+          "max-w-[80%] select-text",
+          actions.any &&
+            "pointer-coarse:select-none pointer-coarse:[-webkit-touch-callout:none] pointer-coarse:[&_a]:[-webkit-touch-callout:default]"
+        )}
       >
         {content()}
       </div>
       {actions.any &&
-        (touchOnly ? (
-          // Holding the message is the way in; a screen reader can't, so it gets a button.
-          <button type="button" className="sr-only" onClick={openFocus}>
-            Message options
-          </button>
+        (phone ? (
+          optionsButton
         ) : (
           <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label="Message options"
-                className="opacity-0 focus-visible:opacity-100 group-hover:opacity-100 aria-expanded:opacity-100"
-              >
-                <MoreHorizontal />
-              </Button>
-            </DropdownMenuTrigger>
+            <DropdownMenuTrigger asChild>{optionsButton}</DropdownMenuTrigger>
             <DropdownMenuContent align={mine ? "end" : "start"}>
               {entries.map(({ icon: Icon, label, variant, run }) => (
                 <DropdownMenuItem key={label} variant={variant} onClick={run}>
@@ -494,6 +537,7 @@ function MessageBubble({ message, mine, other }: { message: DirectMessage; mine:
       {focused && actions.any && (
         <FocusMenu
           onClose={() => setFocused(false)}
+          onCloseAutoFocus={returnFocus}
           label="Message options"
           anchor={bubble}
           item={content(true)}
@@ -523,13 +567,15 @@ function MessageBubble({ message, mine, other }: { message: DirectMessage; mine:
           pendingLabel="Deleting…"
           pending={deleting}
           onConfirm={remove}
+          onCloseAutoFocus={returnFocus}
         />
       ) : (
         <ReportSheet
           open={reporting}
           onOpenChange={setReporting}
+          onCloseAutoFocus={returnFocus}
           target={{ kind: "message", messageId: message.id }}
-          subject={`this message from ${other.deleted ? other.handle : `u/${other.handle}`}`}
+          subject={`this message from ${person}`}
           note={visible ? undefined : HIDDEN_MESSAGE_NOTE}
         />
       )}
