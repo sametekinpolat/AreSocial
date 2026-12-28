@@ -144,7 +144,9 @@ describe("sendPendingPushes (#273)", () => {
     expect(message).toMatchObject({ to: TOKEN, title: "New reply", body: "Someone replied to you.", badge: 1 });
     expect(JSON.stringify(message)).not.toContain("private");
     expect(JSON.stringify(message)).not.toContain(community.name);
-    expect(message.data.url).toBe(`/posts/${post.id}`);
+    // With the notification a tap marks read (#457).
+    const { id } = await prisma.notification.findFirstOrThrow({ where: { userId: user.id } });
+    expect(message.data).toEqual({ url: `/posts/${post.id}`, notificationId: id });
 
     expect(await pushRun(okSender(sent))).toEqual({ sent: 0, removed: 0, failed: 0 });
   });
@@ -167,7 +169,9 @@ describe("sendPendingPushes (#273)", () => {
     const sent: Sent[] = [];
     await pushRun(okSender(sent));
     expect(sent[0]).toHaveLength(1);
-    expect(sent[0][0]).toMatchObject({ body: "3 new notifications", badge: 3, data: { url: "/notifications" } });
+    expect(sent[0][0]).toMatchObject({ body: "3 new notifications", badge: 3 });
+    // Opens the list, so nothing is marked read (#457).
+    expect(sent[0][0].data).toEqual({ url: "/notifications" });
   });
 
   it("skips muted types, blocked users and read notifications", async () => {

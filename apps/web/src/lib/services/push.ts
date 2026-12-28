@@ -95,8 +95,12 @@ export type ExpoMessage = {
   to: string;
   title: string;
   body: string;
-  /** `url` is a path the app opens like a link (#272): `/posts/{id}`, `/messages/{id}` or `/notifications`. */
-  data: { url: string };
+  /**
+   * `url` is a path the app opens like a link (#272): `/posts/{id}`, `/messages/{id}` or `/notifications`.
+   * `notificationId` comes with a post: tapping the push marks that notification read (#457). A
+   * conversation does that itself once it's open, and the list when a row in it is tapped.
+   */
+  data: { url: string; notificationId?: string };
   badge: number;
   sound: "default";
   priority: "high";
@@ -248,13 +252,11 @@ function messageFor(phone: DuePhone): ExpoMessage | null {
   // Ids only: a post's web link has its title in the slug. A message's
   // push never says who sent it or what it says (#59).
   // A removed post has no page: its notice opens the list (#537).
-  const url =
+  const data =
     phone.postId && phone.type !== "MODERATION"
-      ? `/posts/${phone.postId}${phone.commentId ? `?comment=${phone.commentId}` : ""}`
-      : phone.conversationId
-        ? `/messages/${phone.conversationId}`
-        : "/notifications";
-  return { ...base, ...NOTIFICATION_TEXT[phone.type], data: { url } };
+      ? { url: `/posts/${phone.postId}${phone.commentId ? `?comment=${phone.commentId}` : ""}`, notificationId: phone.notificationId }
+      : { url: phone.conversationId ? `/messages/${phone.conversationId}` : "/notifications" };
+  return { ...base, ...NOTIFICATION_TEXT[phone.type], data };
 }
 
 /**
