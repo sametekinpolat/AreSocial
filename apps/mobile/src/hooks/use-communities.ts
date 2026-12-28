@@ -1,4 +1,4 @@
-import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useIsMutating, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { router } from "expo-router";
 import type { CommunitiesResponse, CommunityResponse, MembershipResponse } from "@aresocial/shared/api";
 import { useToast } from "@/components/ui";
@@ -8,12 +8,12 @@ import { useSession } from "@/providers/session";
 import { myCommunitiesKey } from "./use-my-communities";
 import { communityKeys } from "./use-posts";
 import { useRefreshOwnProfile } from "./use-profile";
-import { canSearch, normalizeQuery, SUGGEST_DELAY_MS, useDebounced } from "./use-search";
+import { canSearch, normalizeQuery, SUGGEST_DELAY_MS, updateSearchResults, useDebounced } from "./use-search";
 
 /**
  * Communities (#163): the directory and its search, joining and leaving, creating and
- * inviting. Membership changes at once everywhere it shows (directory and
- * community page); the server's answer corrects it, a failure puts it back.
+ * inviting. Membership changes at once everywhere it shows (directory, search
+ * and community page); the server's answer corrects it, a failure puts it back.
  */
 
 export const directoryKey = ["communities", "directory"] as const;
@@ -62,13 +62,16 @@ export function useNameHolder({ error, variables }: { error: unknown; variables?
   return data?.communities.find((c) => c.name.toLowerCase() === name.toLowerCase())?.name;
 }
 
-/** Writes membership into the directory, its searches and the community page's cache. */
+/** Writes membership into the directory, its searches, search results (#427) and the community page's cache. */
 export function setCachedMembership(queryClient: QueryClient, name: string, state: MembershipResponse) {
   const same = (n: string) => n.toLowerCase() === name.toLowerCase();
   queryClient.setQueriesData<CommunitiesResponse>({ queryKey: directoryKey }, (data) =>
     data
       ? { ...data, communities: data.communities.map((c) => (same(c.name) ? { ...c, isMember: state.isMember, memberCount: state.memberCount } : c)) }
       : data
+  );
+  updateSearchResults(queryClient, "communities", (hit) =>
+    same(hit.name) ? { ...hit, joined: state.isMember, memberCount: state.memberCount } : hit
   );
   queryClient.setQueryData<CommunityResponse>(communityKeys.detail(name), (data) =>
     data
@@ -83,7 +86,8 @@ export function setCachedMembership(queryClient: QueryClient, name: string, stat
 
 /**
  * Join / leave one community. `current` is what the screen shows now.
- * Guests are sent to sign in instead.
+ * Guests are sent to sign in instead. The key ties it to its community, like
+ * `useVotePost` (#361), so two cards of one community send one request at a time.
  */
 export function useMembership(name: string, current: MembershipResponse) {
   const queryClient = useQueryClient();
@@ -91,7 +95,9 @@ export function useMembership(name: string, current: MembershipResponse) {
   const toast = useToast();
   const refreshOwnProfile = useRefreshOwnProfile();
 
+  const mutationKey = ["membership", name.toLowerCase()];
   const mutation = useMutation({
+    mutationKey,
     mutationFn: ({ next }: { next: MembershipResponse; previous: MembershipResponse }) => api.communities.setMembership(name, next.isMember),
     onMutate: ({ next }) => setCachedMembership(queryClient, name, next),
     onSuccess: (state) => {
@@ -113,17 +119,19 @@ export function useMembership(name: string, current: MembershipResponse) {
     },
   });
 
+  const isPending = useIsMutating({ mutationKey }) > 0;
+
   function setMember(member: boolean) {
     if (status !== "signed-in") {
       router.push("/login");
       return;
     }
-    if (mutation.isPending || member === current.isMember) return;
+    if (isPending || member === current.isMember) return;
     const next = { isMember: member, memberCount: Math.max(0, current.memberCount + (member ? 1 : -1)) };
     mutation.mutate({ next, previous: current });
   }
 
-  return { setMember, isPending: mutation.isPending };
+  return { setMember, isPending };
 }
 
 export function useCreateCommunity() {
