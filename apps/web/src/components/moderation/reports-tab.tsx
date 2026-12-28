@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { formClosedText } from "@/hooks/use-mod-action";
 import { callAction } from "@/lib/call-action";
 import { cn } from "@/lib/utils";
 import { resolveBlockedReason } from "@aresocial/shared/reports/permissions";
@@ -53,6 +54,12 @@ export function ReportsTab({ communityId, communityName, reports, canManagePosts
   const [message, setMessage] = useState<ActionMessage>(null);
   const [resolving, setResolving] = useState<{ reportId: string; action: ReportUserActionKey; reason: string } | null>(null);
   const [isPending, startTransition] = useTransition();
+
+  // Someone else handled the report whose form is open.
+  if (resolving && !isPending && !queue.isLoading && queue.items && !queue.items.some((r) => r.id === resolving.reportId)) {
+    setResolving(null);
+    setMessage((m) => m ?? { type: "error", text: formClosedText("report") });
+  }
 
   const userActions = canRestrictUsers ? USER_ACTIONS : USER_ACTIONS.filter((o) => o.value === "none");
 

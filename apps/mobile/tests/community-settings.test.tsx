@@ -202,11 +202,11 @@ describe("moderator team", () => {
     expect(button("Remove u/ada")).toBeOnTheScreen();
   });
 
-  it("changes a moderator's permissions and removes them", async () => {
+  it("sends only the permission that changed (#367), and removes a moderator", async () => {
     await wrap();
     await fireEvent(await screen.findByLabelText("Members permission for u/ada"), "valueChange", true);
     await waitFor(() =>
-      expect(settings.setPermissions).toHaveBeenCalledWith("cs_students", "u-ada", { canManagePosts: true, canRestrictUsers: true, canManageSettings: false })
+      expect(settings.setPermissions).toHaveBeenCalledWith("cs_students", "u-ada", { canRestrictUsers: true })
     );
     await fireEvent.press(button("Remove u/ada"));
     await pressAlert("Remove");

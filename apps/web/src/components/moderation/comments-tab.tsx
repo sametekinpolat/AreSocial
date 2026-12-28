@@ -1,17 +1,16 @@
 "use client";
 
-import { toast } from "@/components/ui/toast";
 import Link from "next/link";
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import { MessageSquare, Trash2 } from "lucide-react";
 import { removeCommentAction } from "@/actions/moderation";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
-import { callAction } from "@/lib/call-action";
+import { useModAction } from "@/hooks/use-mod-action";
 import { slugify } from "@/lib/utils";
 import { MetaDot, ItemMeta, Item, ItemList } from "@/components/ui/item-list";
 import { SegmentedControl } from "@/components/ui/segmented-control";
-import { ActionAlert, type ActionMessage } from "@/components/ui/inline-alert";
+import { ActionAlert } from "@/components/ui/inline-alert";
 import { EmptyState } from "@/components/ui/empty-state";
 import { displayName, formatShortDate } from "@/lib/format";
 import { NoPermission, UserAvatar } from "./mod-ui";
@@ -33,30 +32,24 @@ type CommentsTabProps = {
   canManagePosts: boolean;
 };
 
-export function CommentsTab({ communityId, communityName, comments: initial, canManagePosts }: CommentsTabProps) {
-  const [comments, setComments] = useState(initial);
+/** The list is the page's own data: every action here refreshes it, so there is no copy to keep in step (#367). */
+export function CommentsTab({ communityId, communityName, comments, canManagePosts }: CommentsTabProps) {
   const [filter, setFilter] = useState<"all" | "removed">("all");
-  const [message, setMessage] = useState<ActionMessage>(null);
   const [removingId, setRemovingId] = useState<string | null>(null);
-  const [isPending, startTransition] = useTransition();
+  const { message, isPending, run, explainClosed } = useModAction();
+
+  // Someone else removed the comment whose form is open.
+  if (removingId && !isPending && !comments.some((c) => c.id === removingId && !c.isDeleted)) {
+    setRemovingId(null);
+    explainClosed("comment");
+  }
 
   if (!canManagePosts) return <NoPermission what="comments" />;
 
   const displayed = comments.filter((c) => (filter === "removed" ? c.isDeleted : true));
 
-  function handleRemove(commentId: string, reason: string | undefined) {
-    setMessage(null);
-    startTransition(async () => {
-      const result = await callAction(() => removeCommentAction(commentId, communityId, reason));
-      if (result.error) {
-        setMessage({ type: "error", text: result.error });
-        return;
-      }
-      setComments((prev) => prev.map((c) => (c.id === commentId ? { ...c, isDeleted: true } : c)));
-      setRemovingId(null);
-      toast.success(result.success ?? "Comment removed.");
-    });
-  }
+  const handleRemove = (commentId: string, reason: string | undefined) =>
+    run(() => removeCommentAction(commentId, communityId, reason), "Comment removed.", () => setRemovingId(null));
 
   return (
     <div className="space-y-4">

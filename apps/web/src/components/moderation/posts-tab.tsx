@@ -1,8 +1,7 @@
 "use client";
 
-import { toast } from "@/components/ui/toast";
 import Link from "next/link";
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import { Eye, EyeOff, FileText, ImageOff, Images, Pin, PinOff, Tag, Trash2 } from "lucide-react";
 import type { FlairOption } from "@aresocial/shared/validations/flair";
 import { setPostFlairAction } from "@/actions/flairs";
@@ -10,11 +9,11 @@ import { FlairPicker } from "@/components/flairs/flair-picker";
 import { pinPostAction, removeLinkPreviewImageAction, removePostAction, setLinkPreviewHiddenAction } from "@/actions/moderation";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
-import { callAction } from "@/lib/call-action";
+import { useModAction } from "@/hooks/use-mod-action";
 import { slugify } from "@/lib/utils";
 import { MetaDot, ItemMeta, Item, ItemList } from "@/components/ui/item-list";
 import { SegmentedControl } from "@/components/ui/segmented-control";
-import { ActionAlert, type ActionMessage } from "@/components/ui/inline-alert";
+import { ActionAlert } from "@/components/ui/inline-alert";
 import { EmptyState } from "@/components/ui/empty-state";
 import { displayName, formatShortDate } from "@/lib/format";
 import { NoPermission, UserAvatar } from "./mod-ui";
@@ -52,17 +51,28 @@ type PostsTabProps = {
 
 type Filter = "all" | "pinned" | "removed";
 
-const isRemoved = (p: Post) => p.isDeleted || p.status === "REMOVED";
+/** The form open under a post; one at a time. */
+type FormKind = "remove" | "image" | "flair";
 
-export function PostsTab({ communityId, communityName, posts: initial, flairs = [], canManagePosts, isGlobalModerator = false, communityDeleted = false }: PostsTabProps) {
-  const [posts, setPosts] = useState(initial);
+const isRemoved = (p: Post) => p.isDeleted || p.status === "REMOVED";
+const canRemoveImage = (p: Post) => p.previewHasImage && !p.linkPreviewHiddenByMod;
+
+/** The list is the page's own data: every action here refreshes it, so there is no copy to keep in step (#367). */
+export function PostsTab({ communityId, communityName, posts, flairs = [], canManagePosts, isGlobalModerator = false, communityDeleted = false }: PostsTabProps) {
   const [filter, setFilter] = useState<Filter>("all");
-  const [message, setMessage] = useState<ActionMessage>(null);
-  const [removingId, setRemovingId] = useState<string | null>(null);
+  const [form, setForm] = useState<{ id: string; kind: FormKind } | null>(null);
   const [viewingId, setViewingId] = useState<string | null>(null);
-  const [removingImageId, setRemovingImageId] = useState<string | null>(null);
-  const [flairingId, setFlairingId] = useState<string | null>(null);
-  const [isPending, startTransition] = useTransition();
+  const { message, isPending, run, explainClosed } = useModAction();
+
+  // Someone else removed the post, or its preview image, whose form is open.
+  if (form && !isPending) {
+    const post = posts.find((p) => p.id === form.id);
+    const gone = !post || isRemoved(post) ? "post" : form.kind === "image" && !canRemoveImage(post) ? "preview image" : null;
+    if (gone) {
+      setForm(null);
+      explainClosed(gone);
+    }
+  }
 
   if (!canManagePosts) return <NoPermission what="posts" />;
 
@@ -70,61 +80,9 @@ export function PostsTab({ communityId, communityName, posts: initial, flairs = 
     filter === "removed" ? isRemoved(p) : filter === "pinned" ? p.isPinned && !isRemoved(p) : true
   );
 
-  function handleRemove(postId: string, reason: string | undefined) {
-    setMessage(null);
-    startTransition(async () => {
-      const result = await callAction(() => removePostAction(postId, communityId, reason));
-      if (result.error) {
-        setMessage({ type: "error", text: result.error });
-        return;
-      }
-      setPosts((prev) => prev.map((p) => (p.id === postId ? { ...p, status: "REMOVED", isDeleted: true } : p)));
-      setRemovingId(null);
-      toast.success(result.success ?? "Post removed.");
-    });
-  }
-
-  function handlePin(postId: string, pin: boolean) {
-    setMessage(null);
-    startTransition(async () => {
-      const result = await callAction(() => pinPostAction(postId, communityId, pin));
-      if (result.error) {
-        setMessage({ type: "error", text: result.error });
-        return;
-      }
-      setPosts((prev) => prev.map((p) => (p.id === postId ? { ...p, isPinned: pin } : p)));
-      toast.success(result.success ?? (pin ? "Post pinned." : "Post unpinned."));
-    });
-  }
-
-  /** Runs a moderation action and applies `change` to the post when it succeeds. */
-  function run(postId: string, action: () => Promise<{ error?: string; success?: string }>, change: Partial<Post>) {
-    setMessage(null);
-    startTransition(async () => {
-      const result = await callAction(action);
-      if (result.error) {
-        setMessage({ type: "error", text: result.error });
-        return;
-      }
-      setPosts((prev) => prev.map((p) => (p.id === postId ? { ...p, ...change } : p)));
-      setRemovingImageId(null);
-      setFlairingId(null);
-      if (result.success) toast.success(result.success);
-    });
-  }
-
-  const togglePreview = (post: Post) =>
-    run(post.id, () => setLinkPreviewHiddenAction(post.id, communityId, !post.linkPreviewHiddenByMod), {
-      linkPreviewHiddenByMod: !post.linkPreviewHiddenByMod,
-    });
-
-  const setFlair = (post: Post, flairId: string | null) =>
-    run(post.id, () => setPostFlairAction(post.id, communityId, flairId), {
-      flair: flairId ? (flairs.find((f) => f.id === flairId) ?? post.flair) : null,
-    });
-
-  const removeImage = (post: Post) =>
-    run(post.id, () => removeLinkPreviewImageAction(post.id), { previewHasImage: false });
+  const close = () => setForm(null);
+  const toggle = (id: string, kind: FormKind) => setForm(form?.id === id && form.kind === kind ? null : { id, kind });
+  const isOpen = (post: Post, kind: FormKind) => form?.id === post.id && form.kind === kind;
 
   return (
     <div className="space-y-4">
@@ -165,14 +123,14 @@ export function PostsTab({ communityId, communityName, posts: initial, flairs = 
                 muted={removed}
                 leading={<UserAvatar user={post.user} />}
                 actions={
-                  !removed && removingId !== post.id ? (
+                  !removed && !isOpen(post, "remove") ? (
                     <>
                       {photosButton}
                       <Button
                         size="sm"
                         variant="soft"
                         disabled={isPending}
-                        onClick={() => handlePin(post.id, !post.isPinned)}
+                        onClick={() => run(() => pinPostAction(post.id, communityId, !post.isPinned), post.isPinned ? "Post unpinned." : "Post pinned.")}
                         className="max-sm:flex-1"
                       >
                         {post.isPinned ? <PinOff /> : <Pin />}
@@ -183,20 +141,25 @@ export function PostsTab({ communityId, communityName, posts: initial, flairs = 
                           size="sm"
                           variant="soft"
                           disabled={isPending}
-                          onClick={() => togglePreview(post)}
+                          onClick={() =>
+                            run(
+                              () => setLinkPreviewHiddenAction(post.id, communityId, !post.linkPreviewHiddenByMod),
+                              post.linkPreviewHiddenByMod ? "Preview shown." : "Preview hidden."
+                            )
+                          }
                           className="max-sm:flex-1"
                         >
                           {post.linkPreviewHiddenByMod ? <Eye /> : <EyeOff />}
                           {post.linkPreviewHiddenByMod ? "Show preview" : "Hide preview"}
                         </Button>
                       )}
-                      {isGlobalModerator && post.previewHasImage && !post.linkPreviewHiddenByMod && (
+                      {isGlobalModerator && canRemoveImage(post) && (
                         <Button
                           size="sm"
                           variant="ghost"
                           disabled={isPending}
-                          aria-expanded={removingImageId === post.id}
-                          onClick={() => setRemovingImageId(post.id)}
+                          aria-expanded={isOpen(post, "image")}
+                          onClick={() => toggle(post.id, "image")}
                           className="max-sm:flex-1"
                         >
                           <ImageOff />
@@ -208,8 +171,8 @@ export function PostsTab({ communityId, communityName, posts: initial, flairs = 
                           size="sm"
                           variant="soft"
                           disabled={isPending}
-                          aria-expanded={flairingId === post.id}
-                          onClick={() => setFlairingId(flairingId === post.id ? null : post.id)}
+                          aria-expanded={isOpen(post, "flair")}
+                          onClick={() => toggle(post.id, "flair")}
                           className="max-sm:flex-1"
                         >
                           <Tag />
@@ -220,7 +183,7 @@ export function PostsTab({ communityId, communityName, posts: initial, flairs = 
                         size="sm"
                         variant="ghost"
                         disabled={isPending}
-                        onClick={() => setRemovingId(post.id)}
+                        onClick={() => toggle(post.id, "remove")}
                         className="text-danger hover:bg-danger-soft hover:text-danger max-sm:flex-1"
                       >
                         <Trash2 />
@@ -232,37 +195,37 @@ export function PostsTab({ communityId, communityName, posts: initial, flairs = 
                   ) : null
                 }
                 footer={
-                  removingImageId === post.id ? (
+                  isOpen(post, "image") ? (
                     <div className="space-y-2 rounded-control border border-line p-3 text-sm">
                       <p>
                         This removes the preview image from <strong>every post with this link</strong>, in every community.
                         The title stays, and the image is kept as evidence.
                       </p>
                       <div className="flex gap-2">
-                        <Button size="sm" variant="danger" disabled={isPending} onClick={() => removeImage(post)}>
+                        <Button size="sm" variant="danger" disabled={isPending} onClick={() => run(() => removeLinkPreviewImageAction(post.id), "Image removed.", close)}>
                           Remove image everywhere
                         </Button>
-                        <Button size="sm" variant="ghost" disabled={isPending} onClick={() => setRemovingImageId(null)}>
+                        <Button size="sm" variant="ghost" disabled={isPending} onClick={close}>
                           Cancel
                         </Button>
                       </div>
                     </div>
-                  ) : flairingId === post.id ? (
+                  ) : isOpen(post, "flair") ? (
                     <FlairPicker
                       flairs={flairs}
                       current={post.flair}
                       value={post.flair?.id ?? null}
-                      onChange={(flairId) => setFlair(post, flairId)}
+                      onChange={(flairId) => run(() => setPostFlairAction(post.id, communityId, flairId), "Flair updated.", close)}
                       disabled={isPending}
                       className="rounded-control border border-line p-3"
                     />
-                  ) : removingId === post.id ? (
+                  ) : isOpen(post, "remove") ? (
                     <RemovalForm
                       id={post.id}
                       what="post"
                       isPending={isPending}
-                      onConfirm={(reason) => handleRemove(post.id, reason)}
-                      onCancel={() => setRemovingId(null)}
+                      onConfirm={(reason) => run(() => removePostAction(post.id, communityId, reason), "Post removed.", close)}
+                      onCancel={close}
                     />
                   ) : viewingId === post.id ? (
                     <HiddenPhotos postId={post.id} />

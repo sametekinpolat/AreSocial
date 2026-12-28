@@ -217,6 +217,12 @@ export const ModeratorPermissionsSchema = z.object(
   { error: "Send the moderator's permissions." }
 );
 
+/** Only the permissions to change (#367); app builds before that send all three. */
+export const ModeratorPermissionsPatchSchema = ModeratorPermissionsSchema.partial().refine(
+  (permissions) => Object.values(permissions).some((value) => value !== undefined),
+  { error: "Send the moderator's permissions." }
+);
+
 /** Body of `POST /api/v1/communities/{name}/moderators`: add a member to the team. */
 export const AddModeratorBodySchema = z.object({
   username: z.string({ error: "Enter a username." }).trim().min(1, "Enter a username.").max(64, "Enter a username."),
@@ -224,7 +230,7 @@ export const AddModeratorBodySchema = z.object({
 });
 
 /** Body of `PATCH /api/v1/communities/{name}/moderators/{userId}`. */
-export const ModeratorPermissionsBodySchema = z.object({ permissions: ModeratorPermissionsSchema });
+export const ModeratorPermissionsBodySchema = z.object({ permissions: ModeratorPermissionsPatchSchema });
 
 /** Body of `PUT /api/v1/communities/{name}/status`: close (global moderators need a reason, #408) or reopen. */
 export const CommunityStatusBodySchema = z.object({

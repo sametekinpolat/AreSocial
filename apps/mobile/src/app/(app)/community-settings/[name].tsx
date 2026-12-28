@@ -377,7 +377,7 @@ const PERMS: { key: keyof ModeratorPermissionSet; label: string; hint: string }[
   { key: "canManageSettings", label: "Rules", hint: "Edit community rules" },
 ];
 
-function PermissionSwitches({ value, disabled, onChange, who }: { value: ModeratorPermissionSet; disabled?: boolean; onChange: (v: ModeratorPermissionSet) => void; who: string }) {
+function PermissionSwitches({ value, disabled, onChange, who }: { value: ModeratorPermissionSet; disabled?: boolean; onChange: (change: Partial<ModeratorPermissionSet>) => void; who: string }) {
   const { colors } = useTheme();
   return (
     <View className="gap-1">
@@ -391,7 +391,7 @@ function PermissionSwitches({ value, disabled, onChange, who }: { value: Moderat
             accessibilityLabel={`${label} permission for ${who}`}
             value={value[key]}
             disabled={disabled}
-            onValueChange={(v) => onChange({ ...value, [key]: v })}
+            onValueChange={(v) => onChange({ [key]: v })}
             trackColor={{ true: colors.tint, false: colors["line-strong"] }}
           />
         </View>
@@ -400,18 +400,12 @@ function PermissionSwitches({ value, disabled, onChange, who }: { value: Moderat
   );
 }
 
-const permsOf = (m: TeamModerator): ModeratorPermissionSet => ({
-  canManagePosts: m.canManagePosts,
-  canRestrictUsers: m.canRestrictUsers,
-  canManageSettings: m.canManageSettings,
-});
-
 function TeamSection({ data }: { data: CommunitySettingsResponse }) {
   const name = data.community.name;
   const [username, setUsername] = useState("");
   const [perms, setPerms] = useState<ModeratorPermissionSet>({ canManagePosts: true, canRestrictUsers: false, canManageSettings: false });
   const add = useSettingsAction(name, () => api.communities.settings.addModerator(name, username.trim(), perms));
-  const update = useSettingsAction(name, ({ userId, p }: { userId: string; p: ModeratorPermissionSet }) => api.communities.settings.setPermissions(name, userId, p));
+  const update = useSettingsAction(name, ({ userId, p }: { userId: string; p: Partial<ModeratorPermissionSet> }) => api.communities.settings.setPermissions(name, userId, p));
   const remove = useSettingsAction(name, (userId: string) => api.communities.settings.removeModerator(name, userId));
   const handle = (m: TeamModerator) => (m.username ? `u/${m.username}` : "this moderator");
 
@@ -444,7 +438,7 @@ function TeamSection({ data }: { data: CommunitySettingsResponse }) {
               )}
             </View>
             {!m.isOwner && (
-              <PermissionSwitches who={handle(m)} value={permsOf(m)} disabled={update.isPending} onChange={(p) => update.mutate({ userId: m.userId, p })} />
+              <PermissionSwitches who={handle(m)} value={m} disabled={update.isPending} onChange={(p) => update.mutate({ userId: m.userId, p })} />
             )}
           </View>
         ))}
@@ -453,7 +447,7 @@ function TeamSection({ data }: { data: CommunitySettingsResponse }) {
         <Field label={`Add a moderator (they need to have joined c/${name})`}>
           <Input value={username} onChangeText={setUsername} placeholder="username" accessibilityLabel="New moderator's username" autoCapitalize="none" autoCorrect={false} />
         </Field>
-        <PermissionSwitches who="the new moderator" value={perms} onChange={setPerms} />
+        <PermissionSwitches who="the new moderator" value={perms} onChange={(change) => setPerms((p) => ({ ...p, ...change }))} />
         <Button icon={ShieldPlus} loading={add.isPending} disabled={!username.trim()} onPress={() => add.mutate(undefined, { onSuccess: () => setUsername("") })}>
           Add moderator
         </Button>

@@ -1,10 +1,9 @@
 "use client";
 
 import { HandleInput } from "@/components/ui/handle-input";
-import { callAction } from "@/lib/call-action";
+import { useModAction } from "@/hooks/use-mod-action";
 import { normalizeUsername } from "@/lib/username";
-import { toast } from "@/components/ui/toast";
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import { Ban, MicOff, ShieldCheck, Undo2 } from "lucide-react";
 import { banUserAction, muteUserAction, revokeRestrictionAction } from "@/actions/moderation";
 import { MOD_REASON_MAX, reasonLabel } from "@aresocial/shared/moderation";
@@ -17,7 +16,7 @@ import { ToggleChip } from "@/components/ui/toggle-chip";
 import { MetaDot, ItemMeta, Item, ItemList, Quote } from "@/components/ui/item-list";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { SectionCard } from "@/components/ui/section-card";
-import { ActionAlert, type ActionMessage } from "@/components/ui/inline-alert";
+import { ActionAlert } from "@/components/ui/inline-alert";
 import { EmptyState } from "@/components/ui/empty-state";
 import { displayName, formatShortDate } from "@/lib/format";
 import { NoPermission, UserAvatar } from "./mod-ui";
@@ -51,8 +50,7 @@ const MUTE_DURATIONS = [
 /** The list is the page's own data: every action here refreshes it, so there is no copy to keep in step. */
 export function RestrictionsTab({ communityId, restrictions, canRestrictUsers }: RestrictionsTabProps) {
   const [filter, setFilter] = useState<Kind>("BAN");
-  const [message, setMessage] = useState<ActionMessage>(null);
-  const [isPending, startTransition] = useTransition();
+  const { message, isPending, run } = useModAction();
 
   const [kind, setKind] = useState<Kind>("MUTE");
   const [username, setUsername] = useState("");
@@ -63,39 +61,22 @@ export function RestrictionsTab({ communityId, restrictions, canRestrictUsers }:
 
   const displayed = restrictions.filter((r) => r.type === filter);
 
-  function handleRevoke(restrictionId: string) {
-    setMessage(null);
-    startTransition(async () => {
-      const result = await callAction(() => revokeRestrictionAction(restrictionId, communityId));
-      if (result.error) {
-        setMessage({ type: "error", text: result.error });
-        return;
-      }
-      toast.success(result.success ?? "Restriction lifted.");
-    });
-  }
-
   function handleAdd(e: React.FormEvent) {
     e.preventDefault();
     const target = normalizeUsername(username);
     if (!target) return;
-    setMessage(null);
-
-    startTransition(async () => {
-      const result = await callAction(() =>
+    run(
+      () =>
         kind === "BAN"
           ? banUserAction(target, communityId, reason.trim() || undefined)
-          : muteUserAction(target, communityId, reason.trim() || undefined, muteDays || undefined)
-      );
-      if (result.error) {
-        setMessage({ type: "error", text: result.error });
-        return;
+          : muteUserAction(target, communityId, reason.trim() || undefined, muteDays || undefined),
+      kind === "BAN" ? "User banned." : "User muted.",
+      () => {
+        setFilter(kind);
+        setUsername("");
+        setReason("");
       }
-      toast.success(result.success ?? (kind === "BAN" ? "User banned." : "User muted."));
-      setFilter(kind);
-      setUsername("");
-      setReason("");
-    });
+    );
   }
 
   return (
@@ -175,7 +156,7 @@ export function RestrictionsTab({ communityId, restrictions, canRestrictUsers }:
                 key={r.id}
                 leading={<UserAvatar user={r.user} />}
                 actions={
-                  <Button size="sm" variant="outline" disabled={isPending} onClick={() => handleRevoke(r.id)} className="max-sm:w-full">
+                  <Button size="sm" variant="outline" disabled={isPending} onClick={() => run(() => revokeRestrictionAction(r.id, communityId), "Restriction lifted.")} className="max-sm:w-full">
                     <Undo2 />
                     {r.type === "BAN" ? "Unban" : "Unmute"}
                   </Button>

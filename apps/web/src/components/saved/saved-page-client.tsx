@@ -14,6 +14,7 @@ import { Avatar } from "@/components/ui/avatar";
 import { CommentScore } from "@/components/comments/comment-score";
 import { PostCard } from "@/components/post/post-card";
 import { UserLink } from "@/components/user/user-link";
+import { appendPage, mergeFirstPage } from "@/hooks/use-infinite-feed";
 import { useOptimisticSave } from "@/hooks/use-optimistic-save";
 import { getSavedCommentsAction, getSavedPostsAction, setCommentSavedAction } from "@/actions/saved";
 import { callAction } from "@/lib/call-action";
@@ -27,15 +28,24 @@ type Tab = "posts" | "comments";
 
 /**
  * A Saved list that loads older items on request and drops an item once
- * it's unsaved. `load` fetches the batch after `cursor`.
+ * it's unsaved or deleted. `load` fetches the batch after `cursor`. When the
+ * server sends the first batch again (after a change), it's merged in and the
+ * older batches stay (#367).
  */
 function usePagedList<T extends { id: string }>(
   first: Page<T>,
   load: (cursor: string) => Promise<ServiceResult<Page<T>>>
 ) {
   const [page, setPage] = useState(first);
+  const [seen, setSeen] = useState(first);
   const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
+
+  if (seen !== first) {
+    setSeen(first);
+    // Without a cursor the fresh batch is the whole list, so nothing older is left to keep.
+    setPage((prev) => (first.nextCursor === null ? first : mergeFirstPage(prev, first)));
+  }
 
   const more = () =>
     startTransition(async () => {
@@ -44,7 +54,10 @@ function usePagedList<T extends { id: string }>(
       const result = await callAction(() => load(cursor));
       if (!result.ok) return setError(result.error);
       setError(null);
-      setPage((prev) => ({ items: [...prev.items, ...result.data.items], nextCursor: result.data.nextCursor }));
+      setPage((prev) =>
+        // Skip the batch if the list changed while it was loading.
+        prev.nextCursor === cursor ? { items: appendPage(prev.items, result.data.items), nextCursor: result.data.nextCursor } : prev
+      );
     });
 
   const remove = (id: string) => setPage((prev) => ({ ...prev, items: prev.items.filter((item) => item.id !== id) }));
@@ -155,6 +168,7 @@ export function SavedPageClient({
                 post={post}
                 index={i}
                 onSavedChange={(saved) => !saved && posts.remove(post.id)}
+                onDeleted={() => posts.remove(post.id)}
               />
             ))}
           </div>

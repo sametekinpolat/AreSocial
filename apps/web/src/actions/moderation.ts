@@ -24,7 +24,6 @@ import {
   removeLinkPreviewImage,
   transferOwnership,
   updateModeratorPermissions,
-  type AssignedModerator,
 } from "@/lib/services/moderation";
 import { restoreCommunity } from "@/lib/services/deleted-communities";
 import { getRemovedPostMedia, type HiddenMediaItem } from "@/lib/services/media";
@@ -193,13 +192,10 @@ export async function assignModeratorAction(
   targetUsername: string,
   communityId: string,
   permissions: unknown
-): Promise<ModerationResult & { moderator?: AssignedModerator }> {
+): Promise<ModerationResult> {
   const userId = await currentUserId();
   if (!userId) return NOT_SIGNED_IN;
-
-  const result = await assignModerator(userId, targetUsername, communityId, permissions);
-  const state = refresh(result);
-  return result.ok ? { ...state, moderator: result.data.moderator } : state;
+  return refresh(await assignModerator(userId, targetUsername, communityId, permissions));
 }
 
 export async function removeModeratorAction(targetUserId: string, communityId: string): Promise<ModerationResult> {

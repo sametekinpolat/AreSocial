@@ -809,7 +809,8 @@ export function createApiClient(options: ApiClientOptions) {
           request<MessageResponse>(`/communities/${encodeURIComponent(name)}/flairs/required`, { method: "PUT", body: { required }, auth: "required" }),
         addModerator: (name: string, username: string, permissions: ModeratorPermissionSet) =>
           post<MessageResponse>(`/communities/${encodeURIComponent(name)}/moderators`, { username, permissions }, "required"),
-        setPermissions: (name: string, userId: string, permissions: ModeratorPermissionSet) =>
+        /** Send only the permissions to change (#367); the others stay as they are. */
+        setPermissions: (name: string, userId: string, permissions: Partial<ModeratorPermissionSet>) =>
           request<MessageResponse>(`/communities/${encodeURIComponent(name)}/moderators/${encodeURIComponent(userId)}`, {
             method: "PATCH",
             body: { permissions },

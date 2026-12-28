@@ -8,6 +8,7 @@ import { Chip } from "@/components/ui/chip";
 import type { ActionMessage } from "@/components/ui/inline-alert";
 import { Item, ItemList } from "@/components/ui/item-list";
 import { toast } from "@/components/ui/toast";
+import { formClosedText } from "@/hooks/use-mod-action";
 import { callAction } from "@/lib/call-action";
 import type { PlatformDecision, PlatformReport } from "@/lib/services/reports";
 import { HiddenPhotos } from "./hidden-photos";
@@ -59,6 +60,12 @@ export function PlatformReports({ reports }: { reports: ReportPage<PlatformRepor
   const [isPending, startTransition] = useTransition();
   /** The report whose removal form is open. */
   const [removing, setRemoving] = useState<string | null>(null);
+
+  // Someone else handled the report whose form is open.
+  if (removing && !isPending && !queue.isLoading && queue.items && !queue.items.some((r) => r.id === removing)) {
+    setRemoving(null);
+    setMessage((m) => m ?? { type: "error", text: formClosedText("report") });
+  }
 
   function decide(report: PlatformReport, decision: PlatformDecision, reason?: string) {
     setMessage(null);
