@@ -160,6 +160,9 @@ type Context = {
   viewerId: string | null;
 };
 
+/** What finding communities by name needs. */
+type NameSearch = Pick<Context, "nameTerms" | "phrase" | "nsfw">;
+
 /** A word to find in names. */
 type NameTerm = { text: string; letters: number };
 
@@ -167,6 +170,12 @@ type NameTerm = { text: string; letters: number };
 const TRIGRAM = 3;
 
 const nameTerm = (term: string): NameTerm => ({ text: escapeLike(term), letters: [...term].length });
+
+/** Words as names are matched and ranked by. Names are short: one-letter words would match nearly everything. */
+function nameMatch(terms: string[]): Pick<Context, "nameTerms" | "phrase"> {
+  const long = terms.filter((t) => t.length >= 2);
+  return { nameTerms: (long.length ? long : terms).map(nameTerm), phrase: escapeLike(terms.join(" ")) };
+}
 
 const NO_COUNTS: SearchCounts = { posts: 0, comments: 0, communities: 0, users: 0 };
 const NO_MORE: SearchMore = { posts: false, comments: false, communities: false, users: false };
@@ -250,8 +259,6 @@ async function buildContext(
   const filtered = Boolean((inOp && community) || author || timeOp || flair);
   if (!terms.length && !filtered) return { ...base, ctx: null };
 
-  // Names are short: one-letter words would match nearly everything.
-  const nameTerms = terms.filter((t) => t.length >= 2);
   return {
     ...base,
     ctx: {
@@ -262,8 +269,7 @@ async function buildContext(
       authorId: author?.id ?? null,
       authorHides: { posts: authorHides.posts, comments: authorHides.comments },
       since: timeOp ? new Date(now - SEARCH_TIME_DAYS[timeOp.value] * 86_400_000) : null,
-      nameTerms: (nameTerms.length ? nameTerms : terms).map(nameTerm),
-      phrase: escapeLike(terms.join(" ")),
+      ...nameMatch(terms),
       communityId: community?.id ?? null,
       flairId: flair?.id ?? null,
       nsfw: params.nsfw,
@@ -398,7 +404,7 @@ async function findPostIds(ctx: Context, sort: SearchSort, limit: number, offset
 }
 
 /** Puts rows back in the order the ids came in, dropping any that went missing. */
-function inOrder<T extends { id: string }>(ids: string[], rows: T[]): T[] {
+export function inOrder<T extends { id: string }>(ids: string[], rows: T[]): T[] {
   const byId = new Map(rows.map((r) => [r.id, r]));
   return ids.flatMap((id) => byId.get(id) ?? []);
 }
@@ -528,7 +534,7 @@ function nameRank(name: Prisma.Sql, searchText: Prisma.Sql, phrase: string) {
   )`;
 }
 
-function communitiesFrom(ctx: Context) {
+function communitiesFrom(ctx: NameSearch) {
   return Prisma.sql`
     FROM "Community" c
     WHERE NOT c."isUserProfile" AND c."deletedAt" IS NULL
@@ -539,7 +545,7 @@ function communitiesFrom(ctx: Context) {
 /** Member count, kept by a trigger (#207). */
 const MEMBERS = Prisma.sql`c."memberCount"`;
 
-function communityOrder(ctx: Context, sort: SearchSort) {
+function communityOrder(ctx: NameSearch, sort: SearchSort) {
   switch (sort) {
     case "new":
       return Prisma.sql`c."createdAt" DESC, c.id`;
@@ -550,12 +556,22 @@ function communityOrder(ctx: Context, sort: SearchSort) {
   }
 }
 
-async function findCommunityIds(ctx: Context, sort: SearchSort, limit: number, offset: number) {
+async function findCommunityIds(ctx: NameSearch, sort: SearchSort, limit: number, offset: number) {
   const rows = await prisma.$queryRaw<{ id: string }[]>`
     SELECT c.id ${communitiesFrom(ctx)}
     ORDER BY ${communityOrder(ctx, sort)}
     LIMIT ${limit} OFFSET ${offset}`;
   return rows.map((r) => r.id);
+}
+
+/**
+ * Ids of the communities that match, best first, for the directory's own
+ * search (#421). What is typed counts as plain words, never as operators, and
+ * communities marked NSFW are found, because the directory lists them too.
+ */
+export async function matchingCommunityIds(q: string, limit: number): Promise<string[]> {
+  const terms = searchTerms(q);
+  return terms.length ? findCommunityIds({ ...nameMatch(terms), nsfw: true }, "relevance", limit, 0) : [];
 }
 
 async function communityHits(ctx: Context, ids: string[]): Promise<CommunitySearchHit[]> {

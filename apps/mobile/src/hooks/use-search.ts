@@ -16,7 +16,7 @@ export const canSearch = (q: string) => q.length >= SEARCH_LIMITS.queryMin;
 /** Wait this long after the last keystroke before asking, like the web. */
 export const SUGGEST_DELAY_MS = 250;
 
-function useDebounced<T>(value: T, ms: number) {
+export function useDebounced<T>(value: T, ms: number) {
   const [debounced, setDebounced] = useState(value);
   useEffect(() => {
     const timer = setTimeout(() => setDebounced(value), ms);

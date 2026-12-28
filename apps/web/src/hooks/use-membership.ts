@@ -9,8 +9,9 @@ import { toast } from "@/components/ui/toast";
 /**
  * Optimistic join / leave for one community. When the page is sent again with
  * another value, e.g. after joining in a second tab, that one shows (#367).
+ * `onChange` hears what the server stored.
  */
-export function useMembership(community: { id: string; name: string }, initial: boolean) {
+export function useMembership(community: { id: string; name: string }, initial: boolean, onChange?: (isMember: boolean) => void) {
   const [isMember, setIsMember] = useState(initial);
   const [seen, setSeen] = useState(initial);
   if (seen !== initial) {
@@ -36,6 +37,7 @@ export function useMembership(community: { id: string; name: string }, initial: 
         // The page was out of date, e.g. closed or banned since it loaded (#401).
         if (!("requestFailed" in result)) router.refresh();
       } else {
+        onChange?.(joining);
         toast.success(joining ? `Joined c/${community.name}` : `Left c/${community.name}`);
       }
     });

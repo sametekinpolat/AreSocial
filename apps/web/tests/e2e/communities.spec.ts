@@ -39,6 +39,90 @@ test.describe("communities", () => {
   });
 });
 
+test.describe("searching every community (#421)", () => {
+  test.use(as("outsider"));
+
+  /** The oldest community, and enough newer ones to fill the first page of New. */
+  async function makeTarget() {
+    const ownerId = await idOf("User", "username", USERS.owner.username);
+    const name = `Rare_${randomUUID().slice(0, 8)}`;
+    await query(`INSERT INTO "Community" (id, name, "ownerId", "createdAt") VALUES ($1, $2, $3, '2020-01-01')`, [randomUUID(), name, ownerId]);
+    await query(
+      `INSERT INTO "Community" (id, name, "ownerId") SELECT gen_random_uuid(), 'fill_' || n, $1 FROM generate_series(1, 60) n ON CONFLICT DO NOTHING`,
+      [ownerId]
+    );
+    return name;
+  }
+  test.afterEach(async () => {
+    await query(`DELETE FROM "Community" WHERE name LIKE 'fill\\_%' OR name LIKE 'Rare\\_%'`);
+  });
+
+  test("finds one that isn't loaded, joins it and keeps the search after Back", async ({ page }) => {
+    const name = await makeTarget();
+    const main = page.getByRole("main");
+    const link = main.getByRole("link", { name: `c/${name}` });
+    await page.goto("/communities");
+    await main.getByRole("tab", { name: "New" }).click();
+    await expect(main.getByRole("button", { name: "Load more" })).toBeVisible();
+    await expect(link).toHaveCount(0);
+
+    const box = page.getByLabel("Search communities");
+    await box.fill(name.replace("_", " ").toLowerCase());
+    await expect(link).toBeVisible();
+    await expect(main.getByText("1 community found.")).toBeAttached();
+    await expect(main.getByRole("button", { name: /^Create c/ })).toHaveCount(0);
+
+    await main.getByRole("button", { name: `Join c/${name}` }).click();
+    await expect(toast(page, `Joined c/${name}`)).toBeVisible();
+    await expect(main.getByText("1 member", { exact: true })).toBeVisible();
+
+    await link.click();
+    await expect(page.getByRole("heading", { name: `c/${name}`, level: 1 })).toBeVisible();
+    await page.goBack();
+    await expect(box).toHaveValue(name.replace("_", " ").toLowerCase());
+    await expect(main.getByRole("button", { name: `Leave c/${name}` })).toBeVisible();
+
+    await box.fill("");
+    await expect(main.getByRole("link", { name: /^c\/fill_/ }).first()).toBeVisible();
+    await expect(page).toHaveURL(/\/communities$/);
+  });
+
+  test("searches the others from Joined, offers only free names and links to a taken one", async ({ page }) => {
+    const name = await makeTarget();
+    const main = page.getByRole("main");
+    await page.goto("/communities");
+    await main.getByRole("tab", { name: /Joined/ }).click();
+    const box = page.getByLabel("Search communities");
+    await box.fill(name);
+    await expect(main.getByRole("heading", { name: "Other communities" })).toBeVisible();
+    await expect(main.getByRole("link", { name: `c/${name}` })).toBeVisible();
+
+    await box.fill("Çok Özel Kulüp");
+    await expect(main.getByText("Nothing matches")).toBeVisible();
+    await main.getByRole("button", { name: "Create c/Cok_Ozel_Kulup" }).click();
+    const sheet = page.getByRole("dialog");
+    await expect(sheet.getByLabel("Name")).toHaveValue("Cok_Ozel_Kulup");
+
+    await sheet.getByLabel("Name").fill(name.toLowerCase());
+    await sheet.getByRole("button", { name: "Create community" }).click();
+    await expect(sheet.getByText("This community name is already taken.")).toBeVisible();
+    await sheet.getByRole("link", { name: `Open c/${name}` }).click();
+    await expect(page).toHaveURL(new RegExp(`/communities/${name}$`));
+  });
+
+  test("never says nothing matches when the search failed", async ({ page }) => {
+    await page.goto("/communities");
+    await page.route("**/api/communities/search?*", (route) => route.abort());
+    await page.getByLabel("Search communities").fill("e2e club");
+    const main = page.getByRole("main");
+    await expect(main.getByText("Can't reach AreSocial. Check your connection and try again.")).toBeVisible();
+    await expect(main.getByText("Nothing matches")).toHaveCount(0);
+    await page.unroute("**/api/communities/search?*");
+    await main.getByRole("button", { name: "Try again" }).click();
+    await expect(main.getByRole("link", { name: `c/${COMMUNITY.name}` })).toBeVisible();
+  });
+});
+
 test.describe("the owner (#148)", () => {
   test.use(as("owner"));
 

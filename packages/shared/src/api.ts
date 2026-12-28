@@ -320,6 +320,19 @@ export type CommunityListItem = {
  */
 export type CommunitiesResponse = { communities: CommunityListItem[]; nextCursor: string | null };
 
+/** `GET /api/v1/communities?q=` (#421): the best matches among every community, best first. */
+export type CommunitySearchResults = {
+  communities: CommunityListItem[];
+  /** More communities match than these. */
+  more: boolean;
+  /**
+   * The name to offer for a new community, and whether it is taken, maybe by
+   * a community that can't be shown. `null` if the text makes no valid name.
+   */
+  nameCheck: { name: string; taken: boolean } | null;
+};
+export type CommunitySearchResponse = CommunitySearchResults & { nextCursor: null };
+
 /** `POST /api/v1/communities`: the new community's name, as stored. */
 export type CreateCommunityResponse = { name: string };
 

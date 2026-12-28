@@ -40,7 +40,7 @@ export const DIRECTORY_PAGE_SIZE = 60;
 
 export { COMMUNITY_DIRECTORY_SORTS, type CommunityDirectorySort };
 
-const directorySelect = {
+export const directorySelect = {
   id: true,
   name: true,
   description: true,
@@ -54,7 +54,7 @@ const directorySelect = {
 
 type DirectoryRow = Prisma.CommunityGetPayload<{ select: typeof directorySelect }>;
 
-function toListItem(c: DirectoryRow, viewerId: string | null, joined: Set<string>): CommunityListItem {
+export function toListItem(c: DirectoryRow, viewerId: string | null, joined: Set<string>): CommunityListItem {
   return {
     id: c.id,
     name: c.name,
@@ -111,6 +111,12 @@ export async function listCommunitiesPage(
       ? encodeCursor({ scope, value: sort === "new" ? last.createdAt.toISOString() : last.memberCount, id: last.id })
       : null;
   return ok("", { items: page.map((c) => toListItem(c, viewerId, joined)), nextCursor });
+}
+
+/** The name, as stored, of the community people can open under `name`; `null` if there is none. */
+export async function findCommunityName(name: string): Promise<string | null> {
+  const community = await prisma.community.findUnique({ where: { name, ...realCommunity }, select: { name: true } });
+  return community?.name ?? null;
 }
 
 /** Every community the viewer joined, shaped like directory rows: the directory's Joined tab. */

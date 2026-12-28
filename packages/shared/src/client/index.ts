@@ -4,6 +4,7 @@ import type {
   ApiError,
   ApiErrorCode,
   CommunitiesResponse,
+  CommunitySearchResponse,
   CommunityResponse,
   CreateCommunityResponse,
   CreateEventResponse,
@@ -831,6 +832,8 @@ export function createApiClient(options: ApiClientOptions) {
       /** The directory, with your membership (#163): newest or most members first, a page at a time (#207). */
       list: (sort: CommunityDirectorySort = "new", cursor?: string) =>
         request<CommunitiesResponse>("/communities", { query: { sort, cursor } }),
+      /** Searches every community (#421), best match first, and says whether that name is free. */
+      search: (q: string) => request<CommunitySearchResponse>("/communities", { query: { q } }),
       create: (input: { name: string; description?: string; isNsfw?: boolean }) =>
         post<CreateCommunityResponse>("/communities", input, "required"),
       get: (name: string) => request<CommunityResponse>(`/communities/${encodeURIComponent(name)}`),

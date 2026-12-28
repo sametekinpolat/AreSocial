@@ -226,6 +226,14 @@ describe("createApiClient", () => {
     ]);
   });
 
+  it("sends a community search in the address (#421)", async () => {
+    const { fetch } = server({ "GET /communities": () => ({ status: 200, body: { communities: [] } }) });
+    const { api } = client(memoryStore(), fetch);
+    await api.communities.search("müzik & art");
+    const url = new URL(vi.mocked(fetch).mock.calls[0]![0]);
+    expect([...url.searchParams]).toEqual([["q", "müzik & art"]]);
+  });
+
   it("lists communities as a guest, but needs a token to join or RSVP", async () => {
     const { fetch, calls } = server({ "GET /communities": () => ({ status: 200, body: { communities: [] } }) });
     const { api } = client(memoryStore(), fetch);

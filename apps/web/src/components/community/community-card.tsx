@@ -33,6 +33,7 @@ export function CommunityCard({
   isOwner = false,
   isLoggedIn,
   onGuestAction,
+  onMembershipChange,
   preview,
   className,
 }: {
@@ -43,11 +44,13 @@ export function CommunityCard({
   isLoggedIn: boolean;
   /** Called instead of joining when logged out. */
   onGuestAction?: () => void;
+  /** Called after joining or leaving here, so lists around the card can follow. */
+  onMembershipChange?: (isMember: boolean) => void;
   /** Static preview (create form): no link, no join. */
   preview?: boolean;
   className?: string;
 }) {
-  const membership = useMembership(community, isMember);
+  const membership = useMembership(community, isMember, onMembershipChange);
   const memberCount = community.memberCount + (membership.isMember ? 1 : 0) - (isMember ? 1 : 0);
 
   return (

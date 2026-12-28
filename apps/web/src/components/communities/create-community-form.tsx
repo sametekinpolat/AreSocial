@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -11,21 +12,9 @@ import { Textarea } from "@/components/ui/textarea";
 import { CommunityCard } from "@/components/community/community-card";
 import { createCommunityAction } from "@/actions/communities";
 import { callAction } from "@/lib/call-action";
-import { COMMUNITY_LIMITS } from "@aresocial/shared/validations/community";
+import { COMMUNITY_LIMITS, nameProblem } from "@aresocial/shared/validations/community";
 
-const { nameMin, nameMax, namePattern, descriptionMax } = COMMUNITY_LIMITS;
-
-/** Turns free text ("Trail Running!") into a valid name ("Trail_Running"). */
-export function toCommunityName(text: string) {
-  return text.trim().replace(/\s+/g, "_").replace(/\W/g, "").slice(0, nameMax);
-}
-
-function nameProblem(name: string) {
-  if (!name) return null;
-  if (!namePattern.test(name)) return "Only letters, numbers and underscores.";
-  if (name.length < nameMin) return `At least ${nameMin} characters.`;
-  return null;
-}
+const { nameMin, nameMax, descriptionMax } = COMMUNITY_LIMITS;
 
 /** Create a community, with a live preview of how its card will look. */
 export function CreateCommunityForm({ onSuccess, initialName = "" }: { onSuccess?: () => void; initialName?: string }) {
@@ -34,6 +23,8 @@ export function CreateCommunityForm({ onSuccess, initialName = "" }: { onSuccess
   const [name, setName] = useState(initialName);
   const [description, setDescription] = useState("");
   const [error, setError] = useState<string | null>(null);
+  /** The community that already has the name (#421). */
+  const [existing, setExisting] = useState<string | null>(null);
 
   const problem = nameProblem(name);
   const canSubmit = !isPending && name.length >= nameMin && !problem;
@@ -42,6 +33,7 @@ export function CreateCommunityForm({ onSuccess, initialName = "" }: { onSuccess
     e.preventDefault();
     if (!canSubmit) return;
     setError(null);
+    setExisting(null);
 
     const formData = new FormData();
     formData.set("name", name);
@@ -52,6 +44,7 @@ export function CreateCommunityForm({ onSuccess, initialName = "" }: { onSuccess
       if ("requestFailed" in result) return setError(result.error);
       if (result.error) {
         setError(result.error);
+        setExisting(result.existing ?? null);
         return;
       }
       onSuccess?.();
@@ -112,6 +105,13 @@ export function CreateCommunityForm({ onSuccess, initialName = "" }: { onSuccess
       </Field>
 
       {error && <InlineAlert tone="danger">{error}</InlineAlert>}
+      {existing && (
+        <Button asChild variant="soft" block>
+          <Link href={`/communities/${existing}`} onClick={onSuccess}>
+            Open c/{existing}
+          </Link>
+        </Button>
+      )}
 
       <Button type="submit" size="lg" block disabled={!canSubmit}>
         <Sparkles />
