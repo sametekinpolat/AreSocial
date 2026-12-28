@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { DirectMessage } from "@aresocial/shared/api";
-import { claimOutbox, outboxOf, removeUnsent, retryUnsent, sendMessage, takeSent } from "@/lib/messages/outbox";
+import { NETWORK_MESSAGE } from "@aresocial/shared/request-errors";
+import { claimOutbox, messageSender, outboxOf, removeUnsent, retryUnsent, SendError, sendMessage, takeSent } from "@/lib/messages/outbox";
 
 /** Messages on their way (#383): in order, one at a time per person, each settled by its own answer. */
 
@@ -17,14 +18,20 @@ const stored = (body: string): DirectMessage => ({
 function server() {
   const asked: { body: string; answer: (message: DirectMessage | null) => void; lose: () => void }[] = [];
   const deliver = (body: string) =>
-    new Promise<DirectMessage | null>((resolve, reject) => asked.push({ body, answer: resolve, lose: () => reject(new Error("offline")) }));
+    new Promise<DirectMessage>((resolve, reject) =>
+      asked.push({
+        body,
+        answer: (message) => (message ? resolve(message) : reject(new SendError("Refused"))),
+        lose: () => reject(new SendError(NETWORK_MESSAGE)),
+      })
+    );
   const nth = async (n: number) => {
     await vi.waitFor(() => expect(asked.length).toBeGreaterThan(n));
     return asked[n]!;
   };
   return { asked, deliver, nth };
 }
-const unsent = (to = "deniz") => outboxOf(to).unsent.map((m) => [m.body, m.failed]);
+const unsent = (to = "deniz") => outboxOf(to).unsent.map((m) => [m.body, m.error !== null]);
 const settled = (expected: [string, boolean][]) => vi.waitFor(() => expect(unsent()).toEqual(expected));
 
 let account = 0;
@@ -43,19 +50,54 @@ describe("message outbox", () => {
     expect(unsent()).toEqual([["two", false]]);
   });
 
-  it("marks only the message that failed, also when the request is lost, and goes on", async () => {
+  it("marks only the message that was refused, and goes on", async () => {
     const { deliver, nth } = server();
     for (const body of ["one", "two", "three"]) sendMessage("deniz", body, deliver);
     (await nth(0)).answer(null);
-    (await nth(1)).lose();
+    (await nth(1)).answer(null);
     (await nth(2)).answer(stored("three"));
     await settled([["one", true], ["two", true]]);
     expect(outboxOf("deniz").sent.map((m) => m.body)).toEqual(["three"]);
   });
 
+  it("holds a lost message and those behind it until the connection returns, in order (#539)", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("offline")));
+    const { asked, deliver, nth } = server();
+    sendMessage("deniz", "one", deliver);
+    sendMessage("deniz", "two", deliver);
+    (await nth(0)).lose();
+    await vi.waitFor(() => expect(messageSender.waiting().size).toBe(1));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(asked).toHaveLength(1);
+    messageSender.wake();
+    (await nth(1)).answer(stored("one"));
+    (await nth(2)).answer(stored("two"));
+    await settled([]);
+    expect(asked.map((a) => a.body)).toEqual(["one", "one", "two"]);
+    vi.unstubAllGlobals();
+  });
+
+  it("goes on with the next when a waiting message is removed (#539)", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("offline")));
+    const { asked, deliver, nth } = server();
+    sendMessage("deniz", "one", deliver);
+    sendMessage("deniz", "two", deliver);
+    (await nth(0)).lose();
+    await vi.waitFor(() => expect(messageSender.waiting().size).toBe(1));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    removeUnsent("deniz", outboxOf("deniz").unsent[0]!.clientKey);
+    (await nth(1)).answer(stored("two"));
+    await settled([]);
+    expect(asked.map((a) => a.body)).toEqual(["one", "two"]);
+    vi.unstubAllGlobals();
+  });
+
   it("keeps a message's key when it is retried, and gives the same words a new one when they're written again (#369)", async () => {
     const keys: string[] = [];
-    const deliver = async (_: string, clientKey: string) => (keys.push(clientKey), null);
+    const deliver = async (_: string, clientKey: string) => {
+      keys.push(clientKey);
+      throw new SendError("Refused");
+    };
     sendMessage("deniz", "one", deliver);
     await settled([["one", true]]);
     retryUnsent("deniz", outboxOf("deniz").unsent[0]!, deliver);

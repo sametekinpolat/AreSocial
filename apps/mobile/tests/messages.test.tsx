@@ -1,6 +1,7 @@
 import { Alert } from "react-native";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import type { InfiniteData, QueryClient } from "@tanstack/react-query";
+import * as Clipboard from "expo-clipboard";
 import { router } from "expo-router";
 import type {
   ConversationResponse,
@@ -16,7 +17,7 @@ import InboxScreen from "@/app/(app)/messages";
 import NewConversationScreen from "@/app/(app)/messages/new";
 import { MessageButton } from "@/components/messages/message-button";
 import { WhoCanMessageCard } from "@/components/settings/who-can-message-card";
-import { applyStreamEvent, messageKeys } from "@/hooks/use-messages";
+import { applyStreamEvent, messageKeys, messageSender } from "@/hooks/use-messages";
 import { notificationKeys } from "@/hooks/use-notifications";
 import { profileKeys } from "@/hooks/use-profile";
 import { api } from "@/lib/api";
@@ -164,7 +165,7 @@ describe("conversation", () => {
     await waitFor(() => expect(screen.queryByText("Sending…")).toBeNull());
   });
 
-  it("keeps a failed message with Retry, and the reason in a toast", async () => {
+  it("keeps a failed message with Retry, and the reason under it", async () => {
     jest.mocked(api.conversations.get).mockResolvedValue(conversation());
     jest
       .mocked(api.conversations.reply)
@@ -175,11 +176,11 @@ describe("conversation", () => {
 
     await fireEvent.changeText(screen.getByLabelText("Message"), "Hello?");
     await fireEvent.press(screen.getByLabelText("Send"));
-    expect(await screen.findByText("Not sent. Retry")).toBeTruthy();
-    expect(screen.getByText("Wait for a reply before sending more.")).toBeTruthy();
+    expect(await screen.findByText("Retry")).toBeTruthy();
+    expect(screen.getByText("Couldn't send. Wait for a reply before sending more.")).toBeTruthy();
 
-    await fireEvent.press(screen.getByText("Not sent. Retry"));
-    await waitFor(() => expect(screen.queryByText("Not sent. Retry")).toBeNull());
+    await fireEvent.press(screen.getByText("Retry"));
+    await waitFor(() => expect(screen.queryByText("Retry")).toBeNull());
     expect(api.conversations.reply).toHaveBeenCalledTimes(2);
     // The same key, so the server knows it's the same message (#369).
     const [first, second] = jest.mocked(api.conversations.reply).mock.calls;
@@ -193,12 +194,12 @@ describe("conversation", () => {
     await screen.findByText("See you at 8");
     await fireEvent.changeText(screen.getByLabelText("Message"), "Hello?");
     await fireEvent.press(screen.getByLabelText("Send"));
-    expect(await screen.findByText("Not sent. Retry")).toBeTruthy();
+    expect(await screen.findByText("Retry")).toBeTruthy();
 
     const clientKey = jest.mocked(api.conversations.reply).mock.lastCall![2];
     const arrived = { ...msg("m9", "me", "Hello?", 0), clientKey };
     await act(async () => applyStreamEvent(client, { type: "message", message: arrived }, { viewerId: "me", openConversationId: "c1" }));
-    await waitFor(() => expect(screen.queryByText("Not sent. Retry")).toBeNull());
+    await waitFor(() => expect(screen.queryByText("Retry")).toBeNull());
     expect(screen.getAllByText("Hello?")).toHaveLength(1);
   });
 
@@ -209,6 +210,92 @@ describe("conversation", () => {
     await wrap(<ConversationScreen />);
     expect(await screen.findByText("You can't message this person.")).toBeTruthy();
     expect(screen.queryByLabelText("Send")).toBeNull();
+  });
+});
+
+describe("text and messages that can't be sent (#539)", () => {
+  const REASON = "You can't message this person.";
+  const refused = { allowed: false, reason: REASON, conversationId: "c1" };
+  const write = (body: string) => fireEvent.changeText(screen.getByLabelText("Message"), body);
+  const send = async (body: string) => {
+    await write(body);
+    await fireEvent.press(screen.getByLabelText("Send"));
+  };
+  const setCanSend = (canSend: ConversationResponse["canSend"]) => {
+    jest.mocked(api.conversations.get).mockResolvedValue(conversation({ canSend }));
+    return act(() => client.invalidateQueries({ queryKey: messageKeys.conversation("c1") }));
+  };
+  const lost = new ApiRequestError("NETWORK", "Offline", 0);
+
+  beforeEach(async () => {
+    jest.mocked(api.conversations.reply).mockReset();
+    jest.mocked(api.conversations.get).mockResolvedValue(conversation());
+    jest.mocked(api.me.unread).mockReset().mockRejectedValue(lost);
+    await wrap(<ConversationScreen />);
+    await screen.findByText("See you at 8");
+  });
+  // Nothing keeps waiting after the test.
+  afterEach(() => {
+    client.clear();
+    messageSender.wake();
+  });
+
+  it("keeps what you typed under the reason, and when you can send again", async () => {
+    await write("Half a sentence");
+    await setCanSend(refused);
+    expect(await screen.findByText(REASON)).toBeTruthy();
+    expect(screen.getByLabelText("Message")).toHaveProp("value", "Half a sentence");
+    await setCanSend({ allowed: true, reason: null, conversationId: "c1" });
+    await waitFor(() => expect(screen.queryByText(REASON)).toBeNull());
+    expect(screen.getByLabelText("Message")).toHaveProp("value", "Half a sentence");
+  });
+
+  it("shows only the reason once a refused message left the box, and copies the message", async () => {
+    jest.mocked(api.conversations.reply).mockRejectedValue(new ApiRequestError("FORBIDDEN", REASON, 403));
+    jest.mocked(api.conversations.get).mockResolvedValue(conversation({ canSend: refused }));
+    await send("Are you there?");
+    expect(await screen.findByText(`Couldn't send. ${REASON}`)).toBeTruthy();
+    expect(await screen.findByText(REASON)).toBeTruthy();
+    expect(screen.queryByLabelText("Message")).toBeNull();
+    await fireEvent(screen.getByText("Are you there?"), "longPress");
+    await fireEvent.press(await screen.findByText("Copy text"));
+    expect(Clipboard.setStringAsync).toHaveBeenCalledWith("Are you there?");
+  });
+
+  it("waits for the connection with those behind it, then sends them in order", async () => {
+    jest.mocked(api.conversations.reply).mockRejectedValue(lost);
+    await send("one");
+    await send("two");
+    await waitFor(() => expect(screen.getAllByText("Not sent. Waiting for connection")).toHaveLength(2));
+    expect(screen.queryByText("Retry")).toBeNull();
+    jest.mocked(api.conversations.reply).mockImplementation(async (_, body) => ({ message: msg(`m-${body}`, "me", body, 0) }));
+    await act(async () => messageSender.wake());
+    await waitFor(() => expect(screen.queryByText("Not sent. Waiting for connection")).toBeNull());
+    expect(jest.mocked(api.conversations.reply).mock.calls.map((c) => c[1])).toEqual(["one", "one", "two"]);
+    // The same key on both tries, so it's stored once.
+    const [first, second] = jest.mocked(api.conversations.reply).mock.calls;
+    expect(second).toEqual(first);
+  });
+
+  it("never sends a waiting message that was removed", async () => {
+    jest.mocked(api.conversations.reply).mockRejectedValue(lost);
+    await send("one");
+    expect(await screen.findByText("Not sent. Waiting for connection")).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText("Remove unsent message"));
+    await waitFor(() => expect(screen.queryByText("one")).toBeNull());
+    await act(async () => messageSender.wake());
+    expect(api.conversations.reply).toHaveBeenCalledTimes(1);
+  });
+
+  it("never sends a waiting message after signing out", async () => {
+    jest.mocked(api.conversations.reply).mockRejectedValue(lost);
+    await send("one");
+    expect(await screen.findByText("Not sent. Waiting for connection")).toBeTruthy();
+    await act(async () => {
+      client.clear();
+      messageSender.wake();
+    });
+    expect(api.conversations.reply).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -278,11 +365,11 @@ describe("several messages at once (#383)", () => {
       if (ok) await send.arrive(`m${i + 3}`);
       else {
         await send.fail(`Reason ${i}`);
-        expect(await screen.findByText(`Reason ${i}`)).toBeTruthy();
+        expect(await screen.findByText(`Couldn't send. Reason ${i}`)).toBeTruthy();
       }
     }
     await sending(0);
-    await shows("Not sent. Retry", arrives.filter((ok) => !ok).length);
+    await shows("Retry", arrives.filter((ok) => !ok).length);
     for (const body of ["one", "two"]) await shows(body, 1);
   });
 
@@ -292,24 +379,24 @@ describe("several messages at once (#383)", () => {
     await write("two");
     await write("three");
     for (const i of [0, 1, 2]) await (await nth(i)).fail("No connection");
-    await shows("Not sent. Retry", 3);
+    await shows("Retry", 3);
 
     // The list is inverted: the last one is the oldest.
-    const oldest = screen.getAllByText("Not sent. Retry").at(-1)!;
+    const oldest = screen.getAllByText("Retry").at(-1)!;
     await act(async () => {
       // A double tap sends it once.
       void fireEvent.press(oldest);
       void fireEvent.press(oldest);
     });
-    await shows("Not sent. Retry", 2);
-    await fireEvent.press(screen.getAllByText("Not sent. Retry").at(-1)!);
+    await shows("Retry", 2);
+    await fireEvent.press(screen.getAllByText("Retry").at(-1)!);
     await sending(2);
     await (await nth(3)).arrive("m3");
     await (await nth(4)).fail("Still no connection");
     await sending(0);
     expect(asked().slice(3)).toEqual(["one", "two"]);
     await shows("one", 1);
-    await shows("Not sent. Retry", 2);
+    await shows("Retry", 2);
 
     // "three" failed first, and "two" went to the end when it was retried.
     await fireEvent.press(screen.getAllByLabelText("Remove unsent message").at(-1)!);
@@ -324,7 +411,7 @@ describe("several messages at once (#383)", () => {
     await view.unmount();
     await (await nth(0)).fail("No connection");
     await openChat();
-    expect(await screen.findByText("Not sent. Retry")).toBeTruthy();
+    expect(await screen.findByText("Retry")).toBeTruthy();
     await sending(1);
     await (await nth(1)).arrive("m3");
     await sending(0);
@@ -351,8 +438,8 @@ describe("several messages at once (#383)", () => {
     await openChat();
     expect(await screen.findByText("two")).toBeTruthy();
     await (await nth(1)).fail("No connection");
-    expect(await screen.findByText("Not sent. Retry")).toBeTruthy();
-    await fireEvent.press(screen.getByText("Not sent. Retry"));
+    expect(await screen.findByText("Retry")).toBeTruthy();
+    await fireEvent.press(screen.getByText("Retry"));
     await (await nth(2)).arrive("m4");
     await sending(0);
     await shows("two", 1);
@@ -461,7 +548,7 @@ describe("a failed load before the first message (#374)", () => {
     await wrap(<NewConversationScreen />);
     await fireEvent.changeText(await screen.findByLabelText("Message"), "Hi Deniz");
     await fireEvent.press(screen.getByLabelText("Send"));
-    expect(await screen.findByText("Not sent. Retry")).toBeOnTheScreen();
+    expect(await screen.findByText("Retry")).toBeOnTheScreen();
     await fireEvent.changeText(screen.getByLabelText("Message"), "Are you coming on");
 
     fail();
@@ -472,7 +559,7 @@ describe("a failed load before the first message (#374)", () => {
     expect(screen.queryByText(ERROR)).toBeNull();
     expect(screen.getByLabelText("Message")).toHaveProp("value", "Are you coming on");
     expect(screen.getByText("Hi Deniz")).toBeOnTheScreen();
-    expect(screen.getByText("Not sent. Retry")).toBeOnTheScreen();
+    expect(screen.getByText("Retry")).toBeOnTheScreen();
   });
 
   it("shows the error for whichever didn't load, and opens after trying again", async () => {

@@ -34,6 +34,7 @@
     "./event-time": "./src/event-time.ts",
     "./message-format": "./src/message-format.ts",
     "./message-merge": "./src/message-merge.ts",
+    "./message-sender": "./src/message-sender.ts",
     "./search-syntax": "./src/search-syntax.ts",
     "./comments": "./src/comments.ts",
     "./badges": "./src/badges.ts",

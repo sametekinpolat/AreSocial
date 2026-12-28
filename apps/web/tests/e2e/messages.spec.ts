@@ -2,7 +2,7 @@ import { expect, test, visible } from "./fixtures";
 import { storageStatePath, USERS } from "./data";
 import { idOf, query } from "./db";
 import { devices, type Browser, type BrowserContext, type BrowserContextOptions, type Locator, type Page } from "@playwright/test";
-import { NETWORK_MESSAGE } from "@aresocial/shared/request-errors";
+import { WAITING_LABEL } from "@aresocial/shared/message-sender";
 
 /** The open conversation's messages; the inbox preview repeats their text. */
 const thread = (page: Page) => page.getByRole("list", { name: "Messages" });
@@ -152,6 +152,21 @@ test.describe("direct messages", () => {
     // The conversation leaves the blocker's inbox.
     await expect(row).toHaveCount(0);
 
+    // The member finds out while typing, on return to the tab: the reason shows and the text stays (#539).
+    const box = member.getByRole("textbox", { name: "Message", exact: true });
+    await box.fill("One more thing");
+    await member.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await expect(member.getByText("You can't message this person.", { exact: true })).toBeVisible();
+    await expect(box).toHaveValue("One more thing");
+    // Sent anyway, it stays in the chat with the reason, and can be copied.
+    await member.getByRole("button", { name: "Send" }).click();
+    await expect(thread(member).getByRole("alert")).toHaveText("Couldn't send. You can't message this person.");
+    await expect(thread(member).getByRole("button", { name: "Retry" })).toBeVisible();
+    await expect(box).toHaveCount(0);
+    await member.getByRole("button", { name: /^Message options: your unsent message/ }).click();
+    await expect(member.getByRole("menuitem", { name: "Copy text" })).toBeVisible();
+    await member.keyboard.press("Escape");
+
     // The member can't send either, and isn't told who blocked whom.
     await member.reload();
     // Right after a load, React can still hold a hidden copy of the streamed page.
@@ -159,25 +174,34 @@ test.describe("direct messages", () => {
     await expect(member.getByRole("button", { name: "Send" })).toHaveCount(0);
   });
 
-  test("quick first messages each end as sent or not sent, in order (#383)", async ({ browser }) => {
+  test("quick first messages arrive in order, also when the connection drops (#383, #539)", async ({ browser }) => {
     const member = await open(browser, "member");
-    /** Requests that send a message wait here, by its text, until `release`; then they go on or are lost. */
+    /** Requests that send a message wait here, by its text, until `release`. */
     const held = new Map<string, () => void>();
-    const gates = new Map<string, { wait: Promise<void>; open: () => void; lose: boolean }>();
-    const hold = (body: string, lose = false) => {
+    const gates = new Map<string, { wait: Promise<void>; open: () => void }>();
+    const hold = (body: string) => {
       let open = () => {};
       const wait = new Promise<void>((resolve) => (open = resolve));
-      gates.set(body, { wait, open, lose });
+      gates.set(body, { wait, open });
     };
+    /** While true, no message gets out and the server can't be reached. */
+    let down = false;
+    const reconnect = async () => {
+      down = false;
+      await member.evaluate(() => window.dispatchEvent(new Event("online")));
+    };
+    await member.route("**/api/unread", (route) => (down ? route.abort() : route.fallback()));
     await member.route("**/messages/**", async (route) => {
-      const sent = route.request().method() === "POST" ? (route.request().postData() ?? "") : "";
+      if (route.request().method() !== "POST") return route.fallback();
+      const sent = route.request().postData() ?? "";
       const body = [...gates.keys()].find((b) => sent.includes(b));
-      if (!body) return route.fallback();
-      const gate = gates.get(body)!;
-      gates.delete(body);
-      held.set(body, gate.open);
-      await gate.wait;
-      return gate.lose ? route.abort() : route.fallback();
+      if (body) {
+        const gate = gates.get(body)!;
+        gates.delete(body);
+        held.set(body, gate.open);
+        await gate.wait;
+      } else if (down) return route.abort();
+      return route.fallback();
     });
     const write = async (body: string) => {
       await member.getByRole("textbox", { name: "Message", exact: true }).fill(body);
@@ -193,46 +217,28 @@ test.describe("direct messages", () => {
     await member.getByRole("link", { name: "Message", exact: true }).click();
     await expect(member).toHaveURL(/\/messages\/new\?to=/);
     hold("The exam moved to room 204");
-    hold("See you there", true);
     await write("The exam moved to room 204");
     await write("See you there");
     await expect(thread(member).getByText("Sending…")).toHaveCount(2);
-    // The second waits its turn.
+    // The second waits its turn, and the connection drops before it.
     await expect.poll(() => held.has("The exam moved to room 204")).toBe(true);
-    expect(held.has("See you there")).toBe(false);
-
-    // The first arrives, with the second still on its way.
+    down = true;
     await release("The exam moved to room 204");
-    await expect(thread(member).getByText("Sending…")).toHaveCount(1);
     await expect(bubble("The exam moved to room 204")).toHaveCount(1);
+    const waiting = thread(member).getByText(WAITING_LABEL, { exact: true });
+    await expect(waiting).toHaveCount(1);
     await expect(bubble("See you there")).toHaveCount(1);
-
-    // The second is lost. The chat has moved to its address (Next waits for a running action), and it can be
-    // retried there, also after leaving the chat and coming back.
-    await release("See you there");
-    await expect(member).toHaveURL(/\/messages\/[0-9a-f-]{36}$/);
-    const retry = thread(member).getByRole("button", { name: "Not sent. Retry" });
-    await expect(retry).toBeVisible();
-    await expect(member.getByText(NETWORK_MESSAGE, { exact: true })).toBeVisible();
-    const chat = member.url();
-    await member.getByRole("link", { name: /^Messages/ }).first().click();
-    await expect(member).toHaveURL(/\/messages$/);
-    await member
-      .getByRole("region", { name: "Conversations" })
-      .getByRole("link", { name: new RegExp(`u/${USERS.outsider.username}`) })
-      .click();
-    await expect(member).toHaveURL(chat);
-    await retry.click();
-    await expect(retry).toHaveCount(0);
-    await expect(thread(member).getByText("Sending…")).toHaveCount(0);
-    await expect(bubble("See you there")).toHaveCount(1);
-
-    // One that won't be retried can go.
-    hold("Never mind", true);
     await write("Never mind");
-    await release("Never mind");
-    await thread(member).getByRole("button", { name: "Remove unsent message" }).click();
+    await expect(waiting).toHaveCount(2);
+
+    // One that waits can go. The other sends itself when the connection is back.
+    await thread(member).getByRole("button", { name: "Remove unsent message" }).last().click();
     await expect(bubble("Never mind")).toHaveCount(0);
+    await reconnect();
+    await expect(waiting).toHaveCount(0);
+    await expect(thread(member).getByText("Sending…")).toHaveCount(0);
+    await expect(member).toHaveURL(/\/messages\/[0-9a-f-]{36}$/);
+    await expect(bubble("See you there")).toHaveCount(1);
 
     await member.reload();
     await expect(thread(member).getByText(/^(The exam moved to room 204|See you there|Never mind)$/)).toHaveText([

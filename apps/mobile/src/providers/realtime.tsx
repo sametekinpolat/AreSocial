@@ -3,7 +3,7 @@ import { AppState } from "react-native";
 import { fetch as expoFetch } from "expo/fetch";
 import { useQueryClient } from "@tanstack/react-query";
 import type { StreamEvent } from "@aresocial/shared/api";
-import { applyStreamEvent, messageKeys, setUnreadCounts } from "@/hooks/use-messages";
+import { applyStreamEvent, messageKeys, messageSender, setUnreadCounts } from "@/hooks/use-messages";
 import { api } from "@/lib/api";
 import { buildRefused, useAppUpdate } from "@/lib/app-update";
 import { startLiveStream, type StreamFetch } from "@/lib/live-stream";
@@ -149,6 +149,7 @@ export function RealtimeProvider({ children, fetch = expoFetch as unknown as Str
         setConnected(live);
         setStreamLive(live);
         if (live) {
+          messageSender.wake();
           stopPolling();
           catchUp(CATCH_UP_DELAY_MS + (dropped ? Math.random() * RECONNECT_SPREAD_MS : 0));
         } else {

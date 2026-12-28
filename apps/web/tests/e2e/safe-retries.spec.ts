@@ -142,11 +142,8 @@ test("a message is sent once", async ({ page }) => {
   await box.fill("Are you coming?");
   await loseAnswer(page, "Are you coming?");
   await page.getByRole("button", { name: "Send" }).click();
-  // The live stream may show that it arrived before anyone can press Retry.
+  // It's tried again by itself, unless the live stream shows first that it arrived.
   const thread = page.getByRole("list", { name: "Messages" });
-  const retry = page.getByRole("button", { name: /Retry/ });
-  await expect(toast(page, NETWORK_MESSAGE)).toBeVisible();
-  if (await retry.isVisible()) await retry.click();
   await expect(page).toHaveURL(/\/messages\/[0-9a-f-]{36}$/);
   await expect(thread.getByText("Are you coming?", { exact: true })).toHaveCount(1);
   await expect(thread.getByText(/Not sent|Sending/)).toHaveCount(0);

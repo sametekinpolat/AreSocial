@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import {
   notifyManager,
   useInfiniteQuery,
@@ -20,10 +21,11 @@ import type {
 } from "@aresocial/shared/api";
 import { newClientKey } from "@aresocial/shared/client-key";
 import { compareMessages, leavesHole, mergeInbox, mergeMessages } from "@aresocial/shared/message-merge";
+import { createMessageSender } from "@aresocial/shared/message-sender";
 import type { WhoCanMessage } from "@aresocial/shared/validations/messages";
 import { useToast } from "@/components/ui";
 import { api } from "@/lib/api";
-import { errorMessage } from "@/lib/errors";
+import { errorMessage, isApiError } from "@/lib/errors";
 import { useSession } from "@/providers/session";
 import { notificationKeys } from "./use-notifications";
 
@@ -109,19 +111,38 @@ export function useCanMessage(userId: string | undefined, enabled = true) {
 
 /** `clientKey` stays the same on every try, so a message is never stored twice (#369). */
 type Outgoing = { body: string; clientKey: string };
-export type UnsentMessage = Outgoing & { id: number; createdAt: string; failed: boolean };
+/** `error` says why it failed; null while it's on its way. */
+export type UnsentMessage = Outgoing & { id: number; createdAt: string; error: string | null };
+
+const isLost = (error: unknown) => isApiError(error, "NETWORK");
+export const messageSender = createMessageSender({
+  isLost,
+  isReachable: () =>
+    api.me.unread().then(
+      () => true,
+      (error: unknown) => !isLost(error)
+    ),
+});
 
 /**
  * Messages to one person (#383): a reply, or without a `conversationId` the
  * first message, which starts the conversation. `unsent` has those on their
  * way or failed, in order. They live in the query client's mutation cache, by
- * person: they outlast the screen, and signing out clears them.
+ * person: they outlast the screen, and signing out clears them. Without a
+ * connection they wait for it, and those behind them too (#539).
  */
 export function useOutbox(to: string, conversationId: string | null) {
   const queryClient = useQueryClient();
   const toast = useToast();
   const mutations = queryClient.getMutationCache();
   const mutationKey = messageKeys.send(to);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   /** The mutation of one message; none after signing out, which clears them all. */
   const mutationOf = (sent: Outgoing) => mutations.find({ mutationKey, predicate: (m) => m.state.variables === sent });
   const { mutate } = useMutation({
@@ -130,8 +151,14 @@ export function useOutbox(to: string, conversationId: string | null) {
     scope: { id: mutationKey.join(":") },
     // A failed message stays until it is retried or removed.
     gcTime: Infinity,
-    mutationFn: ({ body, clientKey }: Outgoing) =>
-      conversationId ? api.conversations.reply(conversationId, body, clientKey) : api.messages.send(to, body, clientKey),
+    mutationFn: (outgoing: Outgoing) => {
+      const { body, clientKey } = outgoing;
+      return messageSender.send(
+        clientKey,
+        () => (conversationId ? api.conversations.reply(conversationId, body, clientKey) : api.messages.send(to, body, clientKey)),
+        () => !!mutationOf(outgoing)
+      );
+    },
     // Here and not in `mutate`, whose callbacks run only for the latest message and while the screen is open.
     onSuccess: ({ message }, sent) => {
       const mutation = mutationOf(sent);
@@ -145,7 +172,15 @@ export function useOutbox(to: string, conversationId: string | null) {
       void queryClient.invalidateQueries({ queryKey });
     },
     onError: (error, sent) => {
-      if (mutationOf(sent)) toast(errorMessage(error), "danger");
+      if (!mutationOf(sent)) return;
+      // On screen the message itself says why.
+      if (!mounted.current) toast(errorMessage(error), "danger");
+      // Maybe you can't write to them any more: then the composer says why.
+      if (isApiError(error, "FORBIDDEN")) {
+        void queryClient.invalidateQueries({
+          queryKey: conversationId ? messageKeys.conversation(conversationId) : messageKeys.eligibility(to),
+        });
+      }
     },
   });
   const unsent = useMutationState({
@@ -155,7 +190,7 @@ export function useOutbox(to: string, conversationId: string | null) {
       id: mutationId,
       ...(state.variables as Outgoing),
       createdAt: new Date(state.submittedAt).toISOString(),
-      failed: state.status === "error",
+      error: state.status === "error" ? errorMessage(state.error) : null,
     }),
   });
 
@@ -164,6 +199,8 @@ export function useOutbox(to: string, conversationId: string | null) {
   const remove = ({ id }: UnsentMessage) => {
     const mutation = mutations.find({ mutationKey, predicate: (m) => m.mutationId === id });
     if (mutation) mutations.remove(mutation);
+    // One that waited for the connection lets those behind it go on.
+    messageSender.wake();
     return !!mutation;
   };
   /** Sends a failed message again, after those already waiting. */
