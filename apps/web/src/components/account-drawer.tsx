@@ -39,7 +39,7 @@ export function AccountDrawer({
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent side="bottom" showCloseButton={false} aria-describedby={undefined} className="gap-4 px-5 pb-5">
         <SheetTitle className="sr-only">Your account</SheetTitle>
-        <div data-sheet-scroll className="flex flex-col gap-4 overflow-y-auto">
+        <div className="flex flex-col gap-4 overflow-y-auto">
           <Link
             href={user.username ? `/u/${user.username}` : "/settings/profile"}
             onClick={close}
