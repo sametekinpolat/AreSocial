@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { View } from "react-native";
 import { EnrichedTextInput, type HtmlStyle } from "react-native-enriched-html";
+import { LIVE_LINK } from "@aresocial/shared/link-rules";
 import { RichText } from "@/components/rich-text/rich-text";
 import { Text } from "@/components/ui";
 import { useTheme } from "@/theme/theme-provider";
@@ -74,6 +75,8 @@ export function RichTextEditor({
             cursorColor={colors.tint}
             htmlStyle={htmlStyle}
             style={style}
+            // Saving finds the other links, without their Turkish endings (#496).
+            linkRegex={LIVE_LINK}
             scrollEnabled={maxHeight !== undefined}
             submitBehavior="newline"
             onChangeText={b.onChangeText}

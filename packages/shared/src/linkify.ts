@@ -1,7 +1,10 @@
+import { addressEnd } from "./link-rules";
+
 /**
  * Splits plain text into text and links, for direct messages (#340, #341):
  * links are clickable, nothing else is formatted. Only http(s) and bare
- * `www.` addresses count; trailing punctuation stays out of the link.
+ * `www.` addresses count; trailing punctuation and Turkish endings (#496)
+ * stay out of the link.
  */
 export type TextPart = { kind: "text"; text: string } | { kind: "link"; text: string; href: string };
 
@@ -33,7 +36,7 @@ export function linkify(text: string): TextPart[] {
   const parts: TextPart[] = [];
   let last = 0;
   for (const match of text.matchAll(LINK)) {
-    const url = trimTrailing(match[0]);
+    const url = trimTrailing(match[0].slice(0, addressEnd(match[0])));
     const start = match.index ?? 0;
     if (start > last) parts.push({ kind: "text", text: text.slice(last, start) });
     parts.push({ kind: "link", text: url, href: toHref(url) });
