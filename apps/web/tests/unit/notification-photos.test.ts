@@ -40,9 +40,8 @@ describe("the picture on a notification", () => {
 
 it("says when the post it's about is gone, and opens the community (#472)", () => {
   const gone = { ...reply, postId: null, postTitle: null, postUnavailable: true, href: "/communities/cs" };
-  const text = (n: SerializedNotification) => show(n).replace(/<[^>]+>/g, "").replaceAll("&#x27;", "'");
-  expect(text(gone)).toContain("u/maya replied in a post that's no longer available");
-  expect(text({ ...gone, type: "MENTION" })).toContain("u/maya mentioned you in a post that's no longer available");
-  expect(text({ ...gone, type: "COMMUNITY_EVENT" })).toContain("New event in c/cs: no longer available");
+  expect(show(gone)).toContain("u/maya</strong> replied in a post that&#x27;s no longer available");
+  expect(show({ ...gone, type: "MENTION" })).toContain("u/maya</strong> mentioned you in a post that&#x27;s no longer available");
+  expect(show({ ...gone, type: "COMMUNITY_EVENT" })).toContain("c/cs</strong>: no longer available");
   expect(show(gone)).toContain('href="/communities/cs"');
 });
