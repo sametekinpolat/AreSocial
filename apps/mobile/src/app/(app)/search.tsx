@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, FlatList, Pressable, TextInput, View } from "react-native";
-import { Stack, router, useLocalSearchParams } from "expo-router";
+import { Stack, router, useLocalSearchParams, useNavigation } from "expo-router";
 import { Clock, CloudOff, FileText, Flame, MessageSquare, Search, SearchX, Sparkles, Users, UsersRound, X, type LucideIcon } from "lucide-react-native";
 import type { CommentSearchHit, CommunitySearchHit, PostSearchHit, SearchResponse, UserSearchHit } from "@aresocial/shared/api";
 import { formatKarma, formatTotal } from "@aresocial/shared/format";
@@ -11,6 +11,7 @@ import { Highlighted } from "@/components/search/search-overlay";
 import { Avatar, Button, Card, Chip, EmptyState, RelativeTime, Skeleton, Text, UserBadge } from "@/components/ui";
 import { canSearch, normalizeQuery, useRecentSearches, useSearchResults } from "@/hooks/use-search";
 import { errorMessage } from "@/lib/errors";
+import { useSession } from "@/providers/session";
 import { useTheme } from "@/theme/theme-provider";
 
 const TYPES: Record<SearchType, { label: string; icon: LucideIcon }> = {
@@ -31,6 +32,17 @@ const SORT_ICONS: Record<SearchSort, LucideIcon> = { relevance: Sparkles, new: C
 
 type Hit = PostSearchHit | CommentSearchHit | CommunitySearchHit | UserSearchHit;
 
+/** Runs `clear` when the signed-in account leaves. The screen stays open then, also behind others (#430). */
+function useWhenAccountLeaves(clear: () => void) {
+  const id = useSession().user?.id;
+  const last = useRef(id);
+  useEffect(() => {
+    const before = last.current;
+    last.current = id;
+    if (before && before !== id) clear();
+  });
+}
+
 /**
  * Search results (#268), the web's search page on a phone: posts, comments,
  * communities and people with counts, and the web's sorts. Everything is in
@@ -40,6 +52,9 @@ type Hit = PostSearchHit | CommentSearchHit | CommunitySearchHit | UserSearchHit
 export default function SearchScreen() {
   const raw = useLocalSearchParams<{ q?: string; type?: string; sort?: string; community?: string }>();
   const params = parseSearchParams(raw);
+  // `router.setParams` would change the screen in front, which may be another one.
+  const navigation = useNavigation<{ setParams(params: Record<string, string | undefined>): void }>();
+  useWhenAccountLeaves(() => navigation.setParams({ q: "", type: undefined, sort: undefined, community: undefined }));
   const results = useSearchResults({ q: params.q, type: params.type, sort: params.sort, community: params.community });
   const first = results.data?.pages[0];
   const scope = first?.community?.name ?? params.community ?? null;
@@ -134,6 +149,7 @@ function SearchField({ initial, onSubmit }: { initial: string; onSubmit: (q: str
   const { colors } = useTheme();
   const recent = useRecentSearches();
   const [value, setValue] = useState(initial);
+  useWhenAccountLeaves(() => setValue(""));
   const submit = () => {
     const q = normalizeQuery(value);
     if (!q) return;

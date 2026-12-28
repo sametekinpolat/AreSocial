@@ -3,7 +3,7 @@ import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from "@t
 import type { SearchResponse } from "@aresocial/shared/api";
 import { SEARCH_LIMITS, SuggestParamsSchema, type SearchSort, type SearchType } from "@aresocial/shared/validations/search";
 import { api } from "@/lib/api";
-import { readRecentSearches, withRecent, writeRecentSearches } from "@/lib/recent-searches";
+import { readRecentSearches, recentSearchesKey, withRecent, writeRecentSearches } from "@/lib/recent-searches";
 
 /** Search (#268): the web's search page and quick search, through `/api/v1/search`. */
 
@@ -54,19 +54,17 @@ export function useSearchResults(input: SearchInput) {
   });
 }
 
-const recentKey = ["search", "recent"] as const;
-
-/** Recent searches on this device, and ways to add to and clear them. */
+/** Recent searches on this device, and ways to add to and clear them. The session provider deletes them when a session ends (#430). */
 export function useRecentSearches() {
   const queryClient = useQueryClient();
-  const recent = useQuery({ queryKey: recentKey, queryFn: readRecentSearches, staleTime: Infinity });
+  const recent = useQuery({ queryKey: recentSearchesKey, queryFn: readRecentSearches, staleTime: Infinity });
   const save = (list: string[]) => {
-    queryClient.setQueryData(recentKey, list);
+    queryClient.setQueryData(recentSearchesKey, list);
     void writeRecentSearches(list);
   };
   return {
     list: recent.data ?? [],
-    add: (q: string) => save(withRecent(queryClient.getQueryData<string[]>(recentKey) ?? recent.data ?? [], q)),
+    add: (q: string) => save(withRecent(queryClient.getQueryData<string[]>(recentSearchesKey) ?? recent.data ?? [], q)),
     remove: (q: string) => save((recent.data ?? []).filter((s) => s !== q)),
     clear: () => save([]),
   };

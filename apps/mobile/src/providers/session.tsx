@@ -11,6 +11,7 @@ import { api, onSignedOut } from "@/lib/api";
 import { errorMessage, isApiError } from "@/lib/errors";
 import { pendingSignOuts, SIGN_OUT_RETRY_MS } from "@/lib/pending-sign-outs";
 import { stopPushes } from "@/lib/push";
+import { finishForgetting, forgetRecentSearches, recentSearchesKey } from "@/lib/recent-searches";
 import { onSessionSaved, readSavedSession } from "@/lib/secure-tokens";
 import { signupProofStore } from "@/lib/signup-proof";
 import { trustedDeviceStore } from "@/lib/trusted-device";
@@ -121,6 +122,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const unreadable = useRef(false);
   const unsaved = useRef(false);
 
+  /** Shows the signed-out app. By itself only for a launch without a session, which keeps a guest's recent searches. */
   const reset = useCallback(
     (message: string | null) => {
       account.current++;
@@ -135,11 +137,24 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     [queryClient]
   );
 
+  /** A session ended, for whatever reason: nothing the account searched for may stay (#430). */
+  const end = useCallback(
+    (message: string | null) => {
+      void forgetRecentSearches();
+      // Open search screens keep what they show when the cache is cleared, so empty their list first.
+      queryClient.setQueryData(recentSearchesKey, []);
+      reset(message);
+    },
+    [queryClient, reset]
+  );
+
   /** The one way out: nothing here waits for the network (#372). */
   const leave = useCallback(
     async (message: string | null) => {
       // Noted first: a "Try again" that is still running changes it.
       const lost = unreadable.current;
+      // Already here, in case the app is closed before the tokens are gone.
+      void forgetRecentSearches();
       let known = false;
       // Memory is empty even if deleting fails; the next launch then finds the token on the list.
       await api.auth
@@ -149,11 +164,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         })
         .catch(() => {});
       // Without its token, the server can't be told to end the session (#373).
-      reset(message ?? (lost && !known ? SESSION_LEFT_OPEN : null));
+      end(message ?? (lost && !known ? SESSION_LEFT_OPEN : null));
       void stopPushes();
       void pendingSignOuts.finish();
     },
-    [reset]
+    [end]
   );
 
   const reload = useCallback(async () => {
@@ -171,7 +186,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     }
     if (outdated()) return;
     unreadable.current = false;
-    if (!saved) return reset(null);
+    if (!saved) return loaded.current ? end(null) : reset(null);
     if (!loaded.current) {
       // Closed in the middle of signing out: finish that instead.
       const left = await pendingSignOuts.has(saved.refreshToken);
@@ -193,12 +208,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       // Whoever changed the session also updates what is shown.
       if (outdated() || error instanceof SessionChangedError) return;
       // The client reports a refused refresh itself, with the reason. Here the refresh worked and `/me` was refused.
-      if (isApiError(error, "UNAUTHORIZED")) return reset(signedOutMessage());
+      if (isApiError(error, "UNAUTHORIZED")) return end(signedOutMessage());
       if (loaded.current) return;
       setOfflineReason(isApiError(error, "NETWORK") ? "connection" : "server");
       setStatus("offline");
     }
-  }, [reset, leave, setPreference]);
+  }, [reset, end, leave, setPreference]);
 
   const updateAccount = useCallback((changes: AccountChanges) => {
     latestRead.current++;
@@ -213,7 +228,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     void Promise.resolve().then(reload);
     // The server's message says why, e.g. the password was changed (#303).
     const unsubscribe = onSignedOut((message) => {
-      reset(message);
+      end(message);
       void stopPushes();
     });
     const stopListening = onSessionSaved((saved) => {
@@ -227,11 +242,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       unsubscribe();
       stopListening();
     };
-  }, [reload, reset]);
+  }, [reload, end]);
 
-  // End sessions the server couldn't be told about yet: now, on return to the app, and while it is open.
+  // Finish earlier sign-outs, on the server and on this phone: now, on return to the app, and while it is open.
   useEffect(() => {
-    const finish = () => void pendingSignOuts.finish();
+    const finish = () => {
+      void pendingSignOuts.finish();
+      void finishForgetting();
+    };
     finish();
     const timer = setInterval(finish, SIGN_OUT_RETRY_MS);
     const subscription = AppState.addEventListener("change", (state) => {
@@ -246,7 +264,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const adopt = useCallback(
     async (data: MobileSignedIn) => {
       // A sign-up link can sign in over another account: nothing of that one may stay (#375).
-      if (loaded.current) reset(null);
+      if (loaded.current) end(null);
       account.current++;
       // The server can be reached now, so an earlier sign-out can be finished.
       void pendingSignOuts.finish();
@@ -263,7 +281,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       // Last, so the code screen stays until the app takes over.
       setSecondStep(null);
     },
-    [reload, reset, queryClient]
+    [reload, end, queryClient]
   );
 
   /** Runs a call of the code step; UNAUTHORIZED means the step is over and the password is needed again. */
