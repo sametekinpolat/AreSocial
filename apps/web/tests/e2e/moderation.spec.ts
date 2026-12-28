@@ -416,7 +416,8 @@ test.describe("closing a community for AreSocial (#408)", () => {
     const context = await browser.newContext(as("owner"));
     const owner = await context.newPage();
     await owner.goto("/notifications");
-    await expect(owner.getByText(`The AreSocial team closed your community c/${club}. Reason: ${REASON}`)).toBeVisible();
+    // Right after a load, React can still hold a hidden copy of the streamed page, outside "main".
+    await expect(owner.getByRole("main").getByText(`The AreSocial team closed your community c/${club}. Reason: ${REASON}`)).toBeVisible();
     await owner.goto(`/communities/${club}/moderation`);
     await owner.getByRole("tab", { name: "Team & community" }).click();
     await expect(owner.getByText("The AreSocial team closed this community. Its owner can't reopen it.")).toContainText(`Reason: ${REASON}`);

@@ -39,6 +39,12 @@ export async function removeScripts(page: Page, text: string) {
 
 export const repair = (page: Page) => page.unroute(EVERYTHING);
 
+/**
+ * Undoes `removeScripts`, and every other route on the page. A script can still
+ * be on its way through the handler, which fails the test if its route is gone.
+ */
+export const restoreScripts = (page: Page) => page.unrouteAll({ behavior: "wait" });
+
 /** Marks the loaded document, so a reload or full navigation is noticed. */
 export const mark = (page: Page) => page.evaluate(() => void ((window as { samePage?: boolean }).samePage = true));
 

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Page } from "@playwright/test";
 import { APP_UPDATED_MESSAGE, MISSING_SCRIPT_MESSAGE } from "@aresocial/shared/request-errors";
-import { expectSamePage, forgetActions, open, removeScripts, repair } from "./broken-requests";
+import { expectSamePage, forgetActions, open, removeScripts, repair, restoreScripts } from "./broken-requests";
 import { E2E_PASSWORD, USERS, WELCOME_POST } from "./data";
 import { one } from "./db";
 import { as, expect, test, toast, visible } from "./fixtures";
@@ -62,7 +62,7 @@ test.describe("on a post", () => {
     await expect(page.getByRole("heading", { name: WELCOME_POST.title })).toBeVisible();
     await expectSamePage(page);
 
-    await repair(page);
+    await restoreScripts(page);
     await page.getByRole("button", { name: "Cancel" }).click();
     await page.getByRole("button", { name: "Add a comment…" }).click();
     await expect(page.getByRole("textbox", { name: "Comment", exact: true })).toBeVisible();
@@ -77,7 +77,7 @@ test.describe("on a post", () => {
     await removeScripts(page, "");
     await page.getByRole("button", { name: "Add a comment…" }).click();
     await expect(alert(page, MISSING_SCRIPT_MESSAGE)).toBeVisible();
-    await repair(page);
+    await restoreScripts(page);
     await reload(page);
     await page.getByRole("button", { name: "Add a comment…" }).click();
     await expect(page.getByRole("textbox", { name: "Comment", exact: true })).toBeVisible();
@@ -104,7 +104,7 @@ test("a password can be changed when the strength check can't load; the server s
   await expect(alert(page, "Password is too easy to guess.")).toBeVisible();
 
   // Typing tries again once the file can be reached.
-  await repair(page);
+  await restoreScripts(page);
   await fill(`${USERS.owner.name}-${randomUUID()}`);
   await expect(card.getByText("Time to crack", { exact: false })).toBeVisible();
   await submit.click();
