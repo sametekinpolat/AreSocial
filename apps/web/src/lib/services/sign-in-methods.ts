@@ -1,7 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
-import { sendSignInMethodEmail } from "@/lib/mail";
+import { sendEmailLater } from "@/lib/email-queue";
 import { configuredOAuthProviders, providerLabel, type OAuthProvider } from "@/lib/auth-providers";
 import { BCRYPT_ROUNDS } from "@/lib/services/account";
 import { fail, invalid, ok, type ServiceResult } from "@/lib/services/result";
@@ -30,10 +30,7 @@ import { passwordStrengthError } from "@aresocial/shared/password-strength";
 /** Emails a security note; never fails the change that triggered it. */
 async function notify(userId: string, change: "added" | "removed", method: string) {
   const user = await prisma.user.findUnique({ where: { id: userId }, select: { email: true } });
-  if (!user?.email) return;
-  await sendSignInMethodEmail(user.email, { change, method: providerLabel(method) }).catch((error) =>
-    console.error("Sign-in method email failed:", error)
-  );
+  if (user?.email) await sendEmailLater("sign-in-method", { to: user.email, change, method: providerLabel(method) });
 }
 
 /**

@@ -472,7 +472,9 @@ worker and for jobs that no request waits for, such as link previews.
 3 seconds (#450), a worker is
 connected to each queue, no job or push run has waited over 5 minutes
 (exports may), at most 50 jobs failed recently (BullMQ keeps failures for 24
-hours; failed push runs don't count, since the next run tries again), no upload has been
+hours; failed push runs don't count, since the next run tries again), no
+email has waited over 5 minutes and fewer than 10 were given up on within the
+last hour (#452; emails held back by the daily limit don't count), no upload has been
 processing for 15 minutes, and nothing has waited over 30 minutes for
 deletion or for its move into the vault, and no hidden media is still in
 the public bucket, and no item's last move between the buckets failed

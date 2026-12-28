@@ -191,6 +191,19 @@ export const loginSuccessRateLimit = makeLimiter({
   duration: 600,
 });
 
+// New sign-in emails per account (#452). After these, one says there were
+// more; the second limit is what makes it only one.
+export const signInAlertRateLimit = makeLimiter({
+  keyPrefix: 'sign-in-alert',
+  points: 10,
+  duration: 3600,
+});
+export const moreSignInsRateLimit = makeLimiter({
+  keyPrefix: 'more-sign-ins',
+  points: 1,
+  duration: 3600,
+});
+
 // Signed-in people confirming a change with their password, per account and
 // kind of change, so an open session can't be used to guess it.
 export const passwordConfirmRateLimit = makeLimiter({

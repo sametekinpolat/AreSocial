@@ -2,7 +2,8 @@ import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
 import { configuredOAuthProviders } from "@/lib/auth-providers";
 import { hashEmailToken } from "@/lib/tokens";
-import { sendEmailChangedEmail, sendEmailChangeEmail, sendEmailChangeRequestedEmail } from "@/lib/mail";
+import { sendEmailLater } from "@/lib/email-queue";
+import { sendEmailChangeEmail } from "@/lib/mail";
 import { passwordStrengthError } from "@aresocial/shared/password-strength";
 import { checkRateLimit, emailRateLimit, passwordConfirmRateLimit } from "@/lib/rate-limit";
 import { BCRYPT_ROUNDS } from "@/lib/services/account";
@@ -22,7 +23,6 @@ import {
 import { fail, guard, invalid, isUniqueViolation, ok, type ServiceResult } from "@/lib/services/result";
 import { issueSessionProof, RAISE_SESSION_VERSION } from "@/lib/services/session-version";
 import { endSessionsArgs, listSessions, type CurrentSession } from "@/lib/services/sessions";
-import { issueNotMeToken } from "@/lib/services/not-me";
 import { confirmIdentity, maskEmail } from "@/lib/services/two-factor";
 import { universityAddressHeld } from "@/lib/services/membership";
 import { universityEmailDomains } from "@/lib/university";
@@ -160,24 +160,14 @@ export type AddressChangeInput = { email: unknown; password?: unknown; code?: un
  * even if this fails.
  */
 async function notifyChangeRequested(userId: string, to: string | null, kind: ChangeKind, email: string, acting: CurrentSession) {
-  if (!to) return;
-  try {
-    const notMe = acting ? await issueNotMeToken(acting.kind, acting.id, userId) : null;
-    void sendEmailChangeRequestedEmail(to, { kind, newEmail: maskEmail(email) }, notMe).catch((error) =>
-      console.error("sendEmailChangeRequestedEmail failed", error)
-    );
-  } catch (error) {
-    console.error("notifyChangeRequested failed", error);
-  }
+  if (to) await sendEmailLater("email-change-requested", { to, userId, kind, newEmail: maskEmail(email), acting });
 }
 
 /** Tells the address that was the contact one until now that a change is done (#394). */
-function notifyChanged(to: string | null, change: { kind: ChangeKind; email: string; contactMoved: boolean }) {
+async function notifyChanged(to: string | null, change: { kind: ChangeKind; email: string; contactMoved: boolean }) {
   if (!to) return;
   const { kind, email, contactMoved } = change;
-  void sendEmailChangedEmail(to, { kind, newEmail: maskEmail(email), contactMoved }).catch((error) =>
-    console.error("sendEmailChangedEmail failed", error)
-  );
+  await sendEmailLater("email-changed", { to, kind, newEmail: maskEmail(email), contactMoved });
 }
 
 /**
@@ -331,7 +321,7 @@ export async function confirmEmailChange(
         return { oldEmail: user.email, contactMoved: moveContact };
       });
       if (!changed) return fail("NOT_FOUND", BAD_CHANGE_LINK);
-      notifyChanged(changed.oldEmail, { ...target, contactMoved: changed.contactMoved });
+      await notifyChanged(changed.oldEmail, { ...target, contactMoved: changed.contactMoved });
       if (target.kind === "membership") {
         return ok("Your university email is updated", { email: target.email, kind: "membership" as const });
       }
@@ -427,7 +417,7 @@ export async function useUniversityAsContact(userId: string): Promise<ServiceRes
       if (isUniqueViolation(error)) return fail("CONFLICT", UNIVERSITY_EMAIL_UNAVAILABLE);
       throw error;
     }
-    notifyChanged(user.email, { kind: "contact", email, contactMoved: true });
+    await notifyChanged(user.email, { kind: "contact", email, contactMoved: true });
     return ok(`Emails now go to ${email}.`, { email });
   });
 }

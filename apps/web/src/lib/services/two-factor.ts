@@ -14,15 +14,8 @@ import type { TrustedDeviceItem, TwoFactorStatus } from "@aresocial/shared/api";
 import type { MobilePlatformName } from "@aresocial/shared/validations/mobile-auth";
 import type { Prisma, TwoFactorMethodType } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
-import {
-  sendTwoFactorChangeEmail,
-  sendTwoFactorCodeEmail,
-  sendTwoFactorLockedEmail,
-  sendTwoFactorResetDoneEmail,
-  sendTwoFactorResetRequestedEmail,
-  type SignInTwoFactorNote,
-  type TwoFactorChange,
-} from "@/lib/mail";
+import { sendEmailLater } from "@/lib/email-queue";
+import { sendTwoFactorCodeEmail, type SignInTwoFactorNote, type TwoFactorChange } from "@/lib/mail";
 import {
   checkRateLimit,
   clearRateLimit,
@@ -36,7 +29,6 @@ import {
 import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
 import { issueSessionProof, RAISE_SESSION_VERSION } from "@/lib/services/session-version";
 import { endSessionsArgs, type CurrentSession } from "@/lib/services/sessions";
-import { issueNotMeToken } from "@/lib/services/not-me";
 import { deleteExpiredTokens } from "@/lib/tokens";
 import {
   codeHash,
@@ -164,7 +156,7 @@ async function recordWrongCode(userId: string): Promise<void> {
   await clearRateLimit(twoFactorWrongCodeRateLimit, userId);
   console.warn(`[two-factor] second step locked for user ${userId}: too many wrong codes`);
   const user = await prisma.user.findUnique({ where: { id: userId }, select: { email: true } });
-  if (user?.email) void sendTwoFactorLockedEmail(user.email).catch((error) => console.error("sendTwoFactorLockedEmail failed", error));
+  if (user?.email) await sendEmailLater("two-factor-locked", { to: user.email });
 }
 
 /**
@@ -580,9 +572,7 @@ async function endOtherSessions(tx: Tx, userId: string, keep: CurrentSession, da
 /** Emails a change, with the "This wasn't me" link of the session that made it. */
 async function notifyChange(userId: string, change: TwoFactorChange, acting: CurrentSession) {
   const user = await prisma.user.findUnique({ where: { id: userId }, select: { email: true } });
-  if (!user?.email) return;
-  const notMe = acting ? await issueNotMeToken(acting.kind, acting.id, userId) : null;
-  void sendTwoFactorChangeEmail(user.email, change, notMe).catch((error) => console.error("sendTwoFactorChangeEmail failed", error));
+  if (user?.email) await sendEmailLater("two-factor-change", { to: user.email, userId, change, acting });
 }
 
 /**
@@ -808,11 +798,11 @@ export async function requestTwoFactorReset(
   if (target.twoFactorResetAt) return fail("CONFLICT", "A reset is already waiting for this account.");
 
   const takesEffectAt = new Date(now.getTime() + TWO_FACTOR_LIMITS.resetDelayHours * 60 * MINUTE);
-  const cancelToken = newToken();
   await prisma.$transaction([
     prisma.user.update({
       where: { id: targetUserId },
-      data: { twoFactorResetAt: takesEffectAt, twoFactorResetCancelHash: hashToken(cancelToken) },
+      // The cancel link is made when the email is sent (email-jobs.ts).
+      data: { twoFactorResetAt: takesEffectAt, twoFactorResetCancelHash: null },
     }),
     prisma.modLog.create({
       data: {
@@ -824,9 +814,11 @@ export async function requestTwoFactorReset(
     }),
   ]);
   if (target.email) {
-    void sendTwoFactorResetRequestedEmail(target.email, takesEffectAt, cancelToken).catch((error) =>
-      console.error("sendTwoFactorResetRequestedEmail failed", error)
-    );
+    await sendEmailLater("two-factor-reset-requested", {
+      to: target.email,
+      userId: targetUserId,
+      takesEffectAt: takesEffectAt.toISOString(),
+    });
   }
   return ok(`Two-factor authentication will be reset in ${TWO_FACTOR_LIMITS.resetDelayHours} hours.`, { takesEffectAt: takesEffectAt.toISOString() });
 }
@@ -900,7 +892,7 @@ export async function runTwoFactorMaintenance(now = new Date()): Promise<{ reset
     if (!applied) continue;
     reset++;
     console.warn(`[two-factor] reset of user ${user.id} took effect`);
-    if (user.email) void sendTwoFactorResetDoneEmail(user.email).catch((error) => console.error("sendTwoFactorResetDoneEmail failed", error));
+    if (user.email) await sendEmailLater("two-factor-reset-done", { to: user.email });
   }
   const { count: challengesRemoved } = await prisma.twoFactorChallenge.deleteMany({
     where: { OR: [{ expiresAt: { lt: now } }, { usedAt: { not: null } }] },

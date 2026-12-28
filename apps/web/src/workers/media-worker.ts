@@ -1,10 +1,10 @@
 /**
- * Media worker: `pnpm worker:media`. Consumes the "media", "exports" and
- * "pushes" queues (see src/lib/media/queue.ts and docs/media/README.md).
+ * Media worker: `pnpm worker:media`. Consumes the "media", "exports",
+ * "pushes" and "emails" queues (see src/lib/media/queue.ts and docs/media/README.md).
  *
  * Run as many copies as you need, on any machine that reaches Postgres,
  * Redis and the S3 store. Each copy processes MEDIA_WORKER_CONCURRENCY jobs
- * at once, plus one data export and one push run. In production run it in its own container: no inbound network,
+ * at once, plus one data export, one push run and three emails. In production run it in its own container: no inbound network,
  * a non-root user, and CPU/memory limits, since it is the one process that
  * parses untrusted files and fetches user-given links (link previews).
  */
@@ -13,6 +13,8 @@ import sharp from "sharp";
 import { checkDeployEnv } from "@/lib/deploy-env";
 import { UnrecoverableError, Worker, type Job } from "bullmq";
 import {
+  EMAIL_QUEUE,
+  emailQueue,
   enqueueDataExport,
   EXPORT_QUEUE,
   exportQueue,
@@ -29,6 +31,8 @@ import {
   type ProcessMediaJob,
   type PushReceiptsJob,
 } from "@/lib/media/queue";
+import { processEmailJob } from "@/lib/email-jobs";
+import { pruneFailedEmails } from "@/lib/email-queue";
 import { dataExportDir } from "@/lib/data-export/config";
 import { handleFailedJob } from "@/lib/media/failed-jobs";
 import { fetchLinkPreview } from "@/lib/media/link-preview-fetcher";
@@ -152,7 +156,14 @@ const pushWorker = new Worker(
   { connection: redisConnection(), concurrency: 1 }
 );
 
-for (const w of [worker, exportWorker, pushWorker]) {
+// Emails nobody waits for (#452). A few at once, so one slow send doesn't hold up a password reset.
+const emailWorker = new Worker(
+  EMAIL_QUEUE,
+  async (job: Job, token?: string) => (job.name === "prune" ? { pruned: await pruneFailedEmails() } : processEmailJob(job, token)),
+  { connection: redisConnection(), concurrency: 3 }
+);
+
+for (const w of [worker, exportWorker, pushWorker, emailWorker]) {
   w.on("failed", (job, error) => void handleFailedJob(job, error));
   w.on("error", (error) => console.error(`${w.name} worker error`, error));
 }
@@ -189,6 +200,9 @@ await mediaQueue().upsertJobScheduler("two-factor", { every: HOUR }, { name: "tw
 // Fresh GeoLite2 files for session locations (#266); does nothing without a MaxMind key.
 await mediaQueue().upsertJobScheduler("geoip-update", { every: 7 * 24 * HOUR }, { name: "geoip-update" });
 
+// Removes emails that couldn't be sent a day ago, with their addresses (#452).
+await emailQueue().upsertJobScheduler("email-prune", { every: HOUR }, { name: "prune", opts: { removeOnComplete: true } });
+
 console.log(
   `media worker ready: concurrency ${concurrency}, antivirus ${isScannerEnabled() ? "on" : "off"}`
 );
@@ -196,8 +210,8 @@ console.log(
 async function shutdown(signal: string) {
   console.log(`media worker: ${signal}, finishing current jobs...`);
   stopping.abort();
-  await Promise.all([worker.close(), exportWorker.close(), pushWorker.close()]);
-  await Promise.all([mediaQueue().close(), exportQueue().close(), pushQueue().close()]);
+  await Promise.all([worker.close(), exportWorker.close(), pushWorker.close(), emailWorker.close()]);
+  await Promise.all([mediaQueue().close(), exportQueue().close(), pushQueue().close(), emailQueue().close()]);
   await prisma.$disconnect();
   process.exit(0);
 }
