@@ -834,6 +834,8 @@ export function createApiClient(options: ApiClientOptions) {
       /** The directory, with your membership (#163): newest or most members first, a page at a time (#207). */
       list: (sort: CommunityDirectorySort = "new", cursor?: string) =>
         request<CommunitiesResponse>("/communities", { query: { sort, cursor } }),
+      /** Every community you're in (#426), closed ones included, in no fixed order. */
+      joined: () => request<CommunitiesResponse>("/communities", { query: { joined: "true" }, auth: "required" }),
       /** Searches every community (#421), best match first, and says whether that name is free. */
       search: (q: string) => request<CommunitySearchResponse>("/communities", { query: { q } }),
       create: (input: { name: string; description?: string; isNsfw?: boolean }) =>

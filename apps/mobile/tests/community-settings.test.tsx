@@ -8,6 +8,8 @@ import { ApiRequestError } from "@aresocial/shared/client";
 import { COMMUNITY_SWATCHES } from "@aresocial/shared/design";
 import { RULE_LIMITS } from "@aresocial/shared/validations/community";
 import CommunitySettingsScreen from "@/app/(app)/community-settings/[name]";
+import { directoryKeys } from "@/hooks/use-communities";
+import { myCommunitiesKey } from "@/hooks/use-my-communities";
 import { api } from "@/lib/api";
 import { TestProviders, testQueryClient } from "./providers";
 
@@ -274,6 +276,22 @@ describe("status and danger zone", () => {
     expect(jest.mocked(Alert.alert).mock.lastCall![1]).toBe(COMMUNITY_CLOSURE.effect);
     await pressAlert("Close");
     await waitFor(() => expect(settings.setClosed).toHaveBeenCalledWith("cs_students", true, "Harassment"));
+  });
+
+  it("reloads the lists of communities after closing, not after a rule change (#426)", async () => {
+    const lists = [directoryKeys.list("popular"), directoryKeys.joined, myCommunitiesKey];
+    for (const key of lists) client.setQueryData(key, key === myCommunitiesKey ? [] : { pages: [], pageParams: [] });
+    const outdated = () => lists.map((key) => client.getQueryState(key)?.isInvalidated);
+    await wrap();
+    await fireEvent.press(await screen.findByRole("button", { name: 'Delete "Be kind"' }));
+    await pressAlert("Delete");
+    await waitFor(() => expect(settings.deleteRule).toHaveBeenCalled());
+    await waitFor(() => expect(client.isMutating()).toBe(0));
+    expect(outdated()).toEqual([false, false, false]);
+
+    await fireEvent.press(button("Close community"));
+    await pressAlert("Close");
+    await waitFor(() => expect(outdated()).toEqual([true, true, true]));
   });
 
   it("transfers ownership after asking", async () => {

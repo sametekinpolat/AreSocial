@@ -17,7 +17,7 @@ import { CommunityCardSkeleton } from "@/components/loading/skeletons";
 import { loadCommunitiesAction } from "@/actions/communities";
 import { callAction } from "@/lib/call-action";
 import type { CommunityListItem, Page } from "@aresocial/shared/api";
-import { COMMUNITY_SEARCH, noCommunityMatch } from "@aresocial/shared/communities";
+import { byMembers, COMMUNITY_SEARCH, noCommunityMatch } from "@aresocial/shared/communities";
 import type { CommunityDirectorySort } from "@aresocial/shared/validations/api";
 import { CreateCommunityForm } from "@/components/communities/create-community-form";
 import { useCommunitySearch, type CommunitySearch } from "@/hooks/use-community-search";
@@ -25,8 +25,6 @@ import { useMediaQuery } from "@/hooks/use-media-query";
 
 type View = CommunityDirectorySort | "joined";
 type DirectoryPage = Page<CommunityListItem>;
-
-const byMembers = (a: CommunityListItem, b: CommunityListItem) => b.memberCount - a.memberCount || b.postCount - a.postCount;
 
 /**
  * The directory (#207). Popular and New are ordered by the server and load

@@ -1,14 +1,14 @@
 import { AccessibilityInfo } from "react-native";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
-import type { QueryClient } from "@tanstack/react-query";
+import type { InfiniteData, QueryClient } from "@tanstack/react-query";
 import { router } from "expo-router";
 import { ApiRequestError } from "@aresocial/shared/client";
-import type { CommunitiesResponse, CommunityListItem, CommunityResponse } from "@aresocial/shared/api";
+import type { CommunitiesResponse, CommunityListItem, CommunityResponse, Page } from "@aresocial/shared/api";
 import { CommunityCard } from "@/components/community/community-card";
-import { directoryKey, setCachedMembership } from "@/hooks/use-communities";
+import { directoryKey, directoryKeys, setCachedMembership } from "@/hooks/use-communities";
 import { communityKeys } from "@/hooks/use-posts";
 import { api } from "@/lib/api";
-import { searchRows, visibleCommunities } from "@/lib/communities";
+import { searchRows } from "@/lib/communities";
 import { useSession } from "@/providers/session";
 import { TestProviders, testQueryClient } from "./providers";
 
@@ -16,6 +16,7 @@ jest.mock("expo-router", () => ({ router: { push: jest.fn() } }));
 jest.mock("@/lib/api", () => ({ api: { communities: { setMembership: jest.fn() } } }));
 jest.mock("@/providers/session", () => ({ useSession: jest.fn(() => ({ status: "signed-in" })) }));
 const setMembership = jest.mocked(api.communities.setMembership);
+type DirectoryPages = InfiniteData<Page<CommunityListItem>>;
 
 function makeCommunity(overrides: Partial<CommunityListItem> = {}): CommunityListItem {
   return {
@@ -32,18 +33,6 @@ function makeCommunity(overrides: Partial<CommunityListItem> = {}): CommunityLis
     ...overrides,
   };
 }
-
-describe("visibleCommunities", () => {
-  const big = makeCommunity({ id: "big", name: "big", memberCount: 50, createdAt: "2026-01-01T00:00:00.000Z" });
-  const fresh = makeCommunity({ id: "fresh", name: "fresh", memberCount: 2, createdAt: "2026-12-01T00:00:00.000Z", isMember: true });
-  const chess = makeCommunity({ id: "chess", name: "chess", description: "Weekly Blitz", memberCount: 9 });
-
-  it("sorts popular by members and new by creation, and filters joined", () => {
-    expect(visibleCommunities([fresh, chess, big], "popular").map((c) => c.id)).toEqual(["big", "chess", "fresh"]);
-    expect(visibleCommunities([big, chess, fresh], "new")[0].id).toBe("fresh");
-    expect(visibleCommunities([big, chess, fresh], "joined").map((c) => c.id)).toEqual(["fresh"]);
-  });
-});
 
 describe("searchRows", () => {
   const mine = makeCommunity({ id: "mine", isMember: true });
@@ -68,12 +57,26 @@ describe("joining from a community card", () => {
 
   beforeEach(() => {
     client = testQueryClient();
-    client.setQueryData<CommunitiesResponse>(directoryKey, { communities: [community], nextCursor: null });
+    client.setQueryData<DirectoryPages>(directoryKeys.list("popular"), {
+      pages: [
+        { items: [makeCommunity({ id: "c0", name: "first" })], nextCursor: "n1" },
+        { items: [community], nextCursor: null },
+      ],
+      pageParams: [undefined, "n1"],
+    });
+    client.setQueryData<CommunitiesResponse>(directoryKeys.joined, { communities: [community], nextCursor: null });
     client.setQueryData(communityKeys.detail("cs_students"), detail);
     setMembership.mockReset();
     jest.mocked(router.push).mockClear();
     jest.mocked(useSession).mockReturnValue({ status: "signed-in" } as ReturnType<typeof useSession>);
   });
+
+  /** The community on the second page of Popular; Joined has to say the same. */
+  const listed = () => {
+    const row = client.getQueryData<DirectoryPages>(directoryKeys.list("popular"))!.pages[1].items[0];
+    expect(client.getQueryData<CommunitiesResponse>(directoryKeys.joined)!.communities[0]).toEqual(row);
+    return row;
+  };
 
   const renderCard = (c = community) =>
     render(
@@ -89,14 +92,14 @@ describe("joining from a community card", () => {
 
     await fireEvent.press(screen.getByRole("button", { name: "Join c/cs_students" }));
     expect(setMembership).toHaveBeenCalledWith("cs_students", true);
-    expect(client.getQueryData<CommunitiesResponse>(directoryKey)!.communities[0]).toMatchObject({ isMember: true, memberCount: 11 });
+    expect(listed()).toMatchObject({ isMember: true, memberCount: 11 });
     expect(client.getQueryData<CommunityResponse>(communityKeys.detail("cs_students"))).toMatchObject({
       viewer: { isMember: true },
       community: { memberCount: 11 },
     });
 
     finish({ isMember: true, memberCount: 14 });
-    await waitFor(() => expect(client.getQueryData<CommunitiesResponse>(directoryKey)!.communities[0].memberCount).toBe(14));
+    await waitFor(() => expect(listed().memberCount).toBe(14));
     expect(await screen.findByText("Joined c/cs_students")).toBeOnTheScreen();
     // Said by the toast alone (#447).
     expect(jest.mocked(AccessibilityInfo.announceForAccessibilityWithOptions).mock.calls.filter(([said]) => said === "Joined c/cs_students")).toHaveLength(1);
@@ -112,12 +115,27 @@ describe("joining from a community card", () => {
     expect(client.getQueryData<CommunitiesResponse>(key)!.communities[0]).toMatchObject({ isMember: true, memberCount: 11 });
   });
 
+  it("sends one request when two cards show the community (#427)", async () => {
+    setMembership.mockReturnValue(new Promise(() => {}));
+    await render(
+      <TestProviders client={client}>
+        <CommunityCard community={community} />
+        <CommunityCard community={community} />
+      </TestProviders>
+    );
+    const [first, second] = screen.getAllByRole("button", { name: "Join c/cs_students" });
+    await fireEvent.press(first);
+    await waitFor(() => expect(second).toBeDisabled());
+    await fireEvent.press(second);
+    expect(setMembership).toHaveBeenCalledTimes(1);
+  });
+
   it("puts it back and says why when joining fails", async () => {
     setMembership.mockRejectedValue(new ApiRequestError("NETWORK", "offline", 0));
     await renderCard();
     await fireEvent.press(screen.getByRole("button", { name: "Join c/cs_students" }));
     expect(await screen.findByText("Can't reach AreSocial. Check your connection and try again.")).toBeOnTheScreen();
-    expect(client.getQueryData<CommunitiesResponse>(directoryKey)!.communities[0]).toMatchObject({ isMember: false, memberCount: 10 });
+    expect(listed()).toMatchObject({ isMember: false, memberCount: 10 });
   });
 
   it("asks guests to log in instead", async () => {
@@ -147,6 +165,6 @@ describe("joining from a community card", () => {
 
   it("matches cached communities whatever the case of the name", () => {
     setCachedMembership(client, "CS_Students", { isMember: true, memberCount: 3 });
-    expect(client.getQueryData<CommunitiesResponse>(directoryKey)!.communities[0]).toMatchObject({ isMember: true, memberCount: 3 });
+    expect(listed()).toMatchObject({ isMember: true, memberCount: 3 });
   });
 });

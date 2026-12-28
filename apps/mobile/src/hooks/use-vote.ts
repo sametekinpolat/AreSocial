@@ -9,7 +9,7 @@ import { nextVote, type VoteCounts, type VoteValue } from "@/lib/votes";
 import { useSession } from "@/providers/session";
 import { patchCachedPost } from "./use-posts";
 
-/** Writes a post's counts into every cached copy: feed, community lists and its page. */
+/** Writes a post's counts into every cached copy, search results included. */
 export function setPostCounts(queryClient: QueryClient, id: string, counts: VoteCounts) {
   patchCachedPost(queryClient, id, (post) => ({ ...post, ...counts }));
 }

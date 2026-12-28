@@ -464,7 +464,9 @@ function StatusSection({ data }: { data: CommunitySettingsResponse }) {
   // A global moderator closes for AreSocial, except in their own community (#408).
   const forPlatform = governsForPlatform(data.permissions);
   const [reason, setReason] = useState("");
-  const setClosed = useSettingsAction(name, (close: boolean) => api.communities.settings.setClosed(name, close, close ? reason.trim() || undefined : undefined));
+  const setClosed = useSettingsAction(name, (close: boolean) => api.communities.settings.setClosed(name, close, close ? reason.trim() || undefined : undefined), {
+    listed: true,
+  });
 
   const confirmClose = () =>
     Alert.alert(
@@ -520,8 +522,8 @@ function DangerZone({ data }: { data: CommunitySettingsResponse }) {
   const name = data.community.name;
   const [newOwner, setNewOwner] = useState("");
   const [typed, setTyped] = useState("");
-  const transfer = useSettingsAction(name, (username: string) => api.communities.settings.transfer(name, username));
-  const remove = useSettingsAction(name, () => api.communities.settings.delete(name, typed));
+  const transfer = useSettingsAction(name, (username: string) => api.communities.settings.transfer(name, username), { listed: true });
+  const remove = useSettingsAction(name, () => api.communities.settings.delete(name, typed), { listed: true });
   const target = newOwner.trim().replace(/^@|^u\//, "");
 
   const confirmTransfer = () =>

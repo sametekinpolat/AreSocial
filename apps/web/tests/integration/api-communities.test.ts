@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { CommunityStatus } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
+import { DIRECTORY_PAGE_SIZE } from "@/lib/services/communities";
 import { GET as listRoute, POST as createRoute } from "@/app/api/v1/communities/route";
 import { GET as getCommunityRoute } from "@/app/api/v1/communities/[name]/route";
 import { PUT as membershipRoute } from "@/app/api/v1/communities/[name]/membership/route";
@@ -71,6 +73,37 @@ describe("GET /api/v1/communities", () => {
     await prisma.community.create({ data: { name: `u_${owner.id.slice(0, 8)}`, ownerId: owner.id, isUserProfile: true } });
     const { communities } = await json<CommunitiesResponse>(await list(), 200);
     expect(communities.some((c) => c.name === `u_${owner.id.slice(0, 8)}`)).toBe(false);
+  });
+});
+
+describe("GET /api/v1/communities?joined=true (#426)", () => {
+  const joinedList = (token?: string, query = "joined=true") => listRoute(request(`/api/v1/communities?${query}`, { token }), ctx());
+
+  it("lists every community you're in on one page, closed ones included", async () => {
+    const { owner, user, token } = await setup();
+    const mine = await prisma.community.createManyAndReturn({
+      data: Array.from({ length: DIRECTORY_PAGE_SIZE + 1 }, (_, i) => ({
+        name: `joined_${i}`,
+        ownerId: owner.id,
+        status: i === 0 ? CommunityStatus.CLOSED : CommunityStatus.ACTIVE,
+      })),
+    });
+    const profile = await prisma.community.create({ data: { name: `u_${user.id.slice(0, 8)}`, ownerId: user.id, isUserProfile: true } });
+    await prisma.communityMember.createMany({ data: [...mine, profile].map((c) => ({ userId: user.id, communityId: c.id })) });
+
+    const { communities, nextCursor } = await json<CommunitiesResponse>(await joinedList(token), 200);
+    expect(nextCursor).toBeNull();
+    expect(communities.map((c) => c.id).sort()).toEqual(mine.map((c) => c.id).sort());
+    expect(communities.every((c) => c.isMember && !c.isOwner)).toBe(true);
+    expect(communities.filter((c) => c.isClosed).map((c) => c.name)).toEqual(["joined_0"]);
+  });
+
+  it("refuses guests and nonsense, and joined=false is the normal list", async () => {
+    const { community } = await setup();
+    expect(await errorCode(await joinedList(), 401)).toBe("UNAUTHORIZED");
+    expect((await joinedList(undefined, "joined=maybe")).status).toBe(400);
+    const { communities } = await json<CommunitiesResponse>(await joinedList(undefined, "joined=false"), 200);
+    expect(communities.map((c) => c.id)).toContain(community.id);
   });
 });
 

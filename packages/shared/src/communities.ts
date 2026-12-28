@@ -1,3 +1,7 @@
+/** The directory's Joined, most members first (#207), on web and in the app. */
+export const byMembers = (a: MemberCounts, b: MemberCounts) => b.memberCount - a.memberCount || b.postCount - a.postCount;
+type MemberCounts = { memberCount: number; postCount: number };
+
 /** The directory's search (#421), in the words both clients show. */
 export const COMMUNITY_SEARCH = {
   yours: "Your communities",
