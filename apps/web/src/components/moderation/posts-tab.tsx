@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { Eye, EyeOff, FileText, ImageOff, Images, Pin, PinOff, Tag, Trash2 } from "lucide-react";
+import { goneLabel, type GoneBy } from "@aresocial/shared/moderation";
 import type { FlairOption } from "@aresocial/shared/validations/flair";
 import { setPostFlairAction } from "@/actions/flairs";
 import { FlairPicker } from "@/components/flairs/flair-picker";
@@ -19,6 +20,7 @@ import { displayName, formatShortDate } from "@/lib/format";
 import { NoPermission, UserAvatar } from "./mod-ui";
 import { RemovalForm } from "./removal-form";
 import { HiddenPhotos } from "./hidden-photos";
+import { RemovedList } from "./removed-list";
 
 type Post = {
   id: string;
@@ -26,6 +28,8 @@ type Post = {
   status: string;
   isPinned: boolean;
   isDeleted: boolean;
+  /** Who took it down (#454). */
+  goneBy: GoneBy | null;
   createdAt: Date;
   user: { id: string; username: string | null };
   mediaCount: number;
@@ -76,9 +80,7 @@ export function PostsTab({ communityId, communityName, posts, flairs = [], canMa
 
   if (!canManagePosts) return <NoPermission what="posts" />;
 
-  const displayed = posts.filter((p) =>
-    filter === "removed" ? isRemoved(p) : filter === "pinned" ? p.isPinned && !isRemoved(p) : true
-  );
+  const displayed = posts.filter((p) => (filter === "pinned" ? p.isPinned && !isRemoved(p) : true));
 
   const close = () => setForm(null);
   const toggle = (id: string, kind: FormKind) => setForm(form?.id === id && form.kind === kind ? null : { id, kind });
@@ -93,13 +95,15 @@ export function PostsTab({ communityId, communityName, posts, flairs = [], canMa
         options={[
           { value: "all", label: "All", count: posts.length },
           { value: "pinned", label: "Pinned", count: posts.filter((p) => p.isPinned && !isRemoved(p)).length },
-          { value: "removed", label: "Removed", count: posts.filter(isRemoved).length },
+          { value: "removed", label: "Removed" },
         ]}
       />
 
       <ActionAlert message={message} />
 
-      {displayed.length === 0 ? (
+      {filter === "removed" ? (
+        <RemovedList what="post" communityId={communityId} version={posts} isPending={isPending} run={run} />
+      ) : displayed.length === 0 ? (
         <EmptyState size="sm" icon={<FileText />} title="No posts here" />
       ) : (
         <ItemList>
@@ -247,7 +251,7 @@ export function PostsTab({ communityId, communityName, posts, flairs = [], canMa
                       <Pin /> Pinned
                     </Chip>
                   )}
-                  {removed && <Chip tone="danger">Removed</Chip>}
+                  {removed && <Chip tone={post.goneBy === "MODERATOR" ? "danger" : "neutral"}>{goneLabel(post.goneBy)}</Chip>}
                   {post.flair && (
                     <Chip tone="tint" color={post.flair.colorHex}>
                       {post.flair.name}

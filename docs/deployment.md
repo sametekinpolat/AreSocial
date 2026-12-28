@@ -600,14 +600,18 @@ these lines, each with its own address. Treat the addresses like passwords:
 anyone who has one can report that all is well.
 
 ```sh
-*/5 * * * * curl -fs -m 20 -o /dev/null https://aresocial.org/api/health && curl -fs -m 10 -o /dev/null https://hc-ping.com/<site>
-*/5 * * * * echo "header = \"Authorization: Bearer $(sed -n 's/^MEDIA_HEALTH_TOKEN=//p' /opt/aresocial/.env)\"" | curl -fs -m 20 -K - -o /dev/null https://aresocial.org/api/health/media && curl -fs -m 10 -o /dev/null https://hc-ping.com/<media>
-*/5 * * * * echo "header = \"Authorization: Bearer $(sed -n 's/^MEDIA_HEALTH_TOKEN=//p' /opt/aresocial/.env)\"" | curl -fs -m 20 -K - -o /dev/null https://aresocial.org/api/health/jobs && curl -fs -m 10 -o /dev/null https://hc-ping.com/<jobs>
+*/5 * * * * curl -fs -m 20 https://aresocial.org/api/health | grep -q '"healthy":true' && curl -fs -m 10 -o /dev/null https://hc-ping.com/<site>
+*/5 * * * * echo "header = \"Authorization: Bearer $(sed -n 's/^MEDIA_HEALTH_TOKEN=//p' /opt/aresocial/.env)\"" | curl -fs -m 20 -K - https://aresocial.org/api/health/media | grep -q '"healthy":true' && curl -fs -m 10 -o /dev/null https://hc-ping.com/<media>
+*/5 * * * * echo "header = \"Authorization: Bearer $(sed -n 's/^MEDIA_HEALTH_TOKEN=//p' /opt/aresocial/.env)\"" | curl -fs -m 20 -K - https://aresocial.org/api/health/jobs | grep -q '"healthy":true' && curl -fs -m 10 -o /dev/null https://hc-ping.com/<jobs>
 */5 * * * * [ "$(df --output=avail -BG /var/lib/docker | tail -1 | tr -dc 0-9)" -ge 10 ] && curl -fs -m 10 -o /dev/null https://hc-ping.com/<disk>
 ```
 
-To see the answer of a check, run its first `curl` by hand with `-sS` instead
-of `-fs` and without `-o /dev/null`.
+The lines look for `"healthy":true` and not only for a good status, because an
+address that doesn't exist shows the "Page not found" page, which can come with
+status 200. So a version without the check, after a rollback for example, alerts too.
+
+To see the answer of a check, run its line by hand up to the address, with
+`-sS` instead of `-fs`.
 
 A deploy doesn't look at `/api/health/jobs`: a job that has failed for days
 must not roll back the release that fixes it. After that release, the alert

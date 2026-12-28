@@ -35,13 +35,13 @@ import type {
   ModerationRestriction,
 } from "@aresocial/shared/api";
 import { closedLabel } from "@aresocial/shared/communities";
-import { modLogDetails } from "@aresocial/shared/moderation";
+import { goneLabel, modLogDetails } from "@aresocial/shared/moderation";
 import { describeDetail, REPORT_CATEGORIES, type ReportCategoryKey } from "@aresocial/shared/reports/categories";
 import { resolveBlockedReason } from "@aresocial/shared/reports/permissions";
 import { displayName, formatShortDate } from "@aresocial/shared/format";
 import { REPORT_STATUSES } from "@aresocial/shared/validations/api";
 import { FlairPicker } from "@/components/flairs/flair-picker";
-import { RemovalSheet, ResolveSheet, RestrictSheet } from "@/components/moderation/mod-sheets";
+import { RemovalSheet, ResolveSheet, RestoreSheet, RestrictSheet } from "@/components/moderation/mod-sheets";
 import { Button, Card, Chip, EmptyState, InlineAlert, Screen, SegmentedControl, Sheet, Skeleton, Text } from "@/components/ui";
 import {
   useDecideReport,
@@ -50,6 +50,8 @@ import {
   useModerationPanel,
   useModerationReports,
   useRemoveContent,
+  useRemovedContent,
+  useRestoreContent,
   useRestrict,
   useSetPinned,
   useSetPostFlair,
@@ -335,7 +337,7 @@ function PostsTab({ data }: { data: ModerationPanelResponse }) {
   const flairs = useCommunityFlairs(name).data?.flairs ?? [];
   const setFlair = useSetPostFlair(name);
   const posts = data.posts;
-  const shown = posts.filter((p) => (filter === "removed" ? isRemovedPost(p) : filter === "pinned" ? p.isPinned && !isRemovedPost(p) : true));
+  const shown = posts.filter((p) => (filter === "pinned" ? p.isPinned && !isRemovedPost(p) : true));
 
   return (
     <View className="gap-3">
@@ -346,10 +348,12 @@ function PostsTab({ data }: { data: ModerationPanelResponse }) {
         options={[
           { value: "all", label: "All", count: posts.length },
           { value: "pinned", label: "Pinned", count: posts.filter((p) => p.isPinned && !isRemovedPost(p)).length },
-          { value: "removed", label: "Removed", count: posts.filter(isRemovedPost).length },
+          { value: "removed", label: "Removed" },
         ]}
       />
-      {shown.length === 0 ? (
+      {filter === "removed" ? (
+        <RemovedList name={name} kind="post" />
+      ) : shown.length === 0 ? (
         <EmptyState icon={FileText} title="No posts here" />
       ) : (
         shown.map((post) => {
@@ -367,7 +371,7 @@ function PostsTab({ data }: { data: ModerationPanelResponse }) {
                 </Meta>
                 {post.isPinned && !removed && <Chip tone="tint" icon={Pin} label="Pinned" />}
                 {post.flair && <Chip tone="tint" color={post.flair.colorHex} label={post.flair.name} />}
-                {removed && <Chip tone="danger" label="Removed" />}
+                {removed && <Chip tone={post.goneBy === "AUTHOR" || post.goneBy === "UNKNOWN" ? "neutral" : "danger"} label={goneLabel(post.goneBy)} />}
               </View>
               {!removed ? (
                 <View className="flex-row gap-2">
@@ -429,6 +433,92 @@ function PostsTab({ data }: { data: ModerationPanelResponse }) {
   );
 }
 
+/** What moderators removed, latest first, with "Restore" (#454), like the web's RemovedList. */
+function RemovedList({ name, kind }: { name: string; kind: "post" | "comment" }) {
+  const list = useRemovedContent(name, kind);
+  const restore = useRestoreContent(name);
+  const [restoring, setRestoring] = useState<string | null>(null);
+  const [viewing, setViewing] = useState<string | null>(null);
+  const items = list.data?.pages.flatMap((page) => page.items);
+
+  return (
+    <View className="gap-3">
+      {!items ? (
+        list.isPending && (
+          <View accessibilityLabel={`Loading removed ${kind}s`} className="gap-3">
+            <Skeleton className="h-24 w-full rounded-card" />
+            <Skeleton className="h-24 w-full rounded-card" />
+          </View>
+        )
+      ) : items.length === 0 ? (
+        <EmptyState icon={kind === "post" ? FileText : MessageSquare} title={`No removed ${kind}s`} />
+      ) : (
+        items.map((item) => {
+          const { removal } = item;
+          const post = "title" in item ? item : null;
+          const comment = "post" in item ? item : null;
+          const text = [item.body, post?.linkUrl].filter(Boolean).join("\n\n");
+          return (
+            <Card key={item.id} className="gap-2 bg-surface-2 p-4">
+              {post && <Text className="font-body-semibold text-[15px] text-fg">{post.title}</Text>}
+              {text !== "" && <Text className="font-body text-sm text-fg">{text}</Text>}
+              {comment && (
+                <Pressable accessibilityRole="link" onPress={() => openPost(comment.post.id, comment.id)}>
+                  <Text className="font-body-semibold text-xs text-tint-text">On “{comment.post.title}”</Text>
+                </Pressable>
+              )}
+              <Meta>
+                {person(item.user)} · {formatShortDate(item.createdAt)}
+              </Meta>
+              <Chip
+                tone="danger"
+                className="self-start"
+                label={`Removed ${formatShortDate(removal.at)} by ${removal.byTeam ? "the AreSocial team" : person(removal.by, "a moderator")}`}
+              />
+              {removal.blocked && <Text variant="small">{removal.blocked}</Text>}
+              {(!removal.blocked || !!post?.mediaCount) && (
+                <View className="flex-row gap-2">
+                  {!!post?.mediaCount && (
+                    <Button size="sm" variant="soft" icon={Images} className="flex-1" onPress={() => setViewing(item.id)}>
+                      View photos
+                    </Button>
+                  )}
+                  {!removal.blocked && (
+                    <Button size="sm" variant="soft" icon={Undo2} className="flex-1" disabled={restore.isPending} onPress={() => setRestoring(item.id)}>
+                      Restore
+                    </Button>
+                  )}
+                </View>
+              )}
+            </Card>
+          );
+        })
+      )}
+      {list.isError && <InlineAlert tone="danger">{errorMessage(list.error)}</InlineAlert>}
+      {list.isError && !items ? (
+        <Button variant="soft" onPress={() => void list.refetch()}>
+          Try again
+        </Button>
+      ) : (
+        list.hasNextPage && (
+          <Button variant="soft" loading={list.isFetchingNextPage} onPress={() => void list.fetchNextPage()}>
+            Load more
+          </Button>
+        )
+      )}
+      <RestoreSheet
+        what={kind}
+        // Closes when someone else restored it first, which takes it off the list.
+        open={restoring !== null && !!items?.some((i) => i.id === restoring)}
+        pending={restore.isPending}
+        onClose={() => setRestoring(null)}
+        onConfirm={(reason) => restoring && restore.mutate({ kind, id: restoring, reason }, { onSuccess: () => setRestoring(null) })}
+      />
+      <HiddenPhotosSheet name={name} postId={viewing} onClose={() => setViewing(null)} />
+    </View>
+  );
+}
+
 /** A removed post's photos, loaded only while open: the signed URLs expire. */
 function HiddenPhotosSheet({ name, postId, onClose }: { name: string; postId: string | null; onClose: () => void }) {
   const photos = useHiddenPhotos(name, postId ?? "", postId !== null);
@@ -470,7 +560,6 @@ function CommentsTab({ data }: { data: ModerationPanelResponse }) {
   const [removing, setRemoving] = useState<string | null>(null);
   const remove = useRemoveContent(name);
   const comments = data.comments;
-  const shown = filter === "removed" ? comments.filter((c) => c.isDeleted) : comments;
 
   return (
     <View className="gap-3">
@@ -480,13 +569,15 @@ function CommentsTab({ data }: { data: ModerationPanelResponse }) {
         onChange={setFilter}
         options={[
           { value: "all", label: "All", count: comments.length },
-          { value: "removed", label: "Removed", count: comments.filter((c) => c.isDeleted).length },
+          { value: "removed", label: "Removed" },
         ]}
       />
-      {shown.length === 0 ? (
+      {filter === "removed" ? (
+        <RemovedList name={name} kind="comment" />
+      ) : comments.length === 0 ? (
         <EmptyState icon={MessageSquare} title="No comments here" />
       ) : (
-        shown.map((comment: ModerationComment) => (
+        comments.map((comment: ModerationComment) => (
           <Card key={comment.id} className={comment.isDeleted ? "gap-2 bg-surface-2 p-4" : "gap-2 p-4"}>
             <Text numberOfLines={5} className="font-body text-sm text-fg">
               {comment.body}
@@ -498,7 +589,7 @@ function CommentsTab({ data }: { data: ModerationPanelResponse }) {
               <Meta>
                 {person(comment.user)} · {formatShortDate(comment.createdAt)}
               </Meta>
-              {comment.isDeleted && <Chip tone="danger" label="Removed" />}
+              {comment.isDeleted && <Chip tone={comment.goneBy === "AUTHOR" || comment.goneBy === "UNKNOWN" ? "neutral" : "danger"} label={goneLabel(comment.goneBy)} />}
             </View>
             {!comment.isDeleted && (
               <Button size="sm" variant="danger" icon={Trash2} className="self-start" onPress={() => setRemoving(comment.id)}>
@@ -567,6 +658,8 @@ function RestrictionsTab({ data }: { data: ModerationPanelResponse }) {
 const ACTIONS: Record<string, { label: string; icon: LucideIcon }> = {
   REMOVE_POST: { label: "removed a post", icon: Trash2 },
   REMOVE_COMMENT: { label: "removed a comment", icon: Trash2 },
+  RESTORE_POST: { label: "restored a post", icon: Undo2 },
+  RESTORE_COMMENT: { label: "restored a comment", icon: Undo2 },
   PIN_POST: { label: "pinned a post", icon: Pin },
   UNPIN_POST: { label: "unpinned a post", icon: PinOff },
   HIDE_LINK_PREVIEW: { label: "hid a link preview", icon: EyeOff },

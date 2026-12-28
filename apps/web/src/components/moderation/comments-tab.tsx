@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { MessageSquare, Trash2 } from "lucide-react";
+import { goneLabel, type GoneBy } from "@aresocial/shared/moderation";
 import { removeCommentAction } from "@/actions/moderation";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
@@ -15,11 +16,14 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { displayName, formatShortDate } from "@/lib/format";
 import { NoPermission, UserAvatar } from "./mod-ui";
 import { RemovalForm } from "./removal-form";
+import { RemovedList } from "./removed-list";
 
 type Comment = {
   id: string;
   body: string;
   isDeleted: boolean;
+  /** Who took it down (#454). */
+  goneBy: GoneBy | null;
   createdAt: Date;
   user: { id: string; username: string | null };
   post: { title: string; id: string };
@@ -46,8 +50,6 @@ export function CommentsTab({ communityId, communityName, comments, canManagePos
 
   if (!canManagePosts) return <NoPermission what="comments" />;
 
-  const displayed = comments.filter((c) => (filter === "removed" ? c.isDeleted : true));
-
   const handleRemove = (commentId: string, reason: string | undefined) =>
     run(() => removeCommentAction(commentId, communityId, reason), "Comment removed.", () => setRemovingId(null));
 
@@ -59,17 +61,19 @@ export function CommentsTab({ communityId, communityName, comments, canManagePos
         onChange={setFilter}
         options={[
           { value: "all", label: "All", count: comments.length },
-          { value: "removed", label: "Removed", count: comments.filter((c) => c.isDeleted).length },
+          { value: "removed", label: "Removed" },
         ]}
       />
 
       <ActionAlert message={message} />
 
-      {displayed.length === 0 ? (
+      {filter === "removed" ? (
+        <RemovedList what="comment" communityId={communityId} communityName={communityName} version={comments} isPending={isPending} run={run} />
+      ) : comments.length === 0 ? (
         <EmptyState size="sm" icon={<MessageSquare />} title="No comments here" />
       ) : (
         <ItemList>
-          {displayed.map((comment) => (
+          {comments.map((comment) => (
             <Item
               key={comment.id}
               muted={comment.isDeleted}
@@ -112,7 +116,7 @@ export function CommentsTab({ communityId, communityName, comments, canManagePos
                 >
                   on “{comment.post.title}”
                 </Link>
-                {comment.isDeleted && <Chip tone="danger">Removed</Chip>}
+                {comment.isDeleted && <Chip tone={comment.goneBy === "MODERATOR" ? "danger" : "neutral"}>{goneLabel(comment.goneBy)}</Chip>}
               </ItemMeta>
             </Item>
           ))}

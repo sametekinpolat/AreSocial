@@ -35,6 +35,10 @@ jest.mock("@/lib/api", () => ({
         resolveReport: jest.fn(),
         removePost: jest.fn(),
         removeComment: jest.fn(),
+        removedPosts: jest.fn(),
+        removedComments: jest.fn(),
+        restorePost: jest.fn(),
+        restoreComment: jest.fn(),
         setPinned: jest.fn(),
         setPostFlair: jest.fn(),
         hiddenPhotos: jest.fn(),
@@ -143,7 +147,7 @@ beforeEach(() => {
   mod.panel.mockResolvedValue(makePanel());
   mod.reports.mockImplementation(async (_name, { status }) => makePage(status === "PENDING" ? makePanel().reports : []));
   jest.mocked(api.communities.settings.flairs).mockResolvedValue({ flairs: [], required: false });
-  for (const fn of [mod.dismissReport, mod.resolveReport, mod.removePost, mod.removeComment, mod.setPinned, mod.setPostFlair, mod.restrict, mod.lift]) {
+  for (const fn of [mod.dismissReport, mod.resolveReport, mod.removePost, mod.removeComment, mod.restorePost, mod.restoreComment, mod.setPinned, mod.setPostFlair, mod.restrict, mod.lift]) {
     (fn as jest.Mock).mockResolvedValue({ message: "Done." });
   }
 });
@@ -209,6 +213,44 @@ describe("mod tools screen", () => {
     await wrap(<ModerationScreen />);
     await screen.findByText("You are all idiots");
     expect(screen.queryByText("Removed")).toBeNull();
+  });
+
+  it("lists removed posts with their text, restores one with a reason, and says why another can't be (#454)", async () => {
+    const removed = {
+      body: "The whole guide",
+      linkUrl: null,
+      createdAt: "2026-12-16T09:00:00Z",
+      user: { id: "u-maya", username: "maya" },
+      mediaCount: 0,
+      removal: { at: "2026-12-17T09:00:00Z", by: { id: "u-me", username: "me" }, byTeam: false, blocked: null },
+    };
+    mod.removedPosts.mockResolvedValue({
+      items: [
+        { ...removed, id: "p8", title: "Exam guide" },
+        { ...removed, id: "p9", title: "Old one", body: null, removal: { ...removed.removal, byTeam: true, blocked: "Only the team can." } },
+      ],
+      nextCursor: null,
+    });
+    await wrap(<ModerationScreen />);
+    await fireEvent.press(await screen.findByRole("tab", { name: "Posts" }));
+    await fireEvent.press(screen.getByRole("tab", { name: "Removed" }));
+    expect(await screen.findByText("The whole guide")).toBeOnTheScreen();
+    expect(screen.getByText("Only the team can.")).toBeOnTheScreen();
+    await fireEvent.press(button("Restore"));
+    expect(screen.getByText(/A ban or mute given with the removal stays/)).toBeOnTheScreen();
+    await fireEvent.changeText(screen.getByLabelText("Reason"), " Mistake ");
+    await fireEvent.press(button("Restore post"));
+    await waitFor(() => expect(mod.restorePost).toHaveBeenCalledWith("cs_students", "p8", "Mistake"));
+  });
+
+  it("tells what an author deleted from what a moderator removed (#454)", async () => {
+    const [post] = makePanel().posts;
+    const gone = { ...post, status: "REMOVED", isDeleted: true };
+    mod.panel.mockResolvedValue(makePanel({ posts: [{ ...gone, goneBy: "AUTHOR" }, { ...gone, id: "p2", goneBy: "MODERATOR" }] }));
+    await wrap(<ModerationScreen />);
+    await fireEvent.press(await screen.findByRole("tab", { name: "Posts" }));
+    expect(screen.getByText("Deleted by author")).toBeOnTheScreen();
+    expect(screen.getAllByText("Removed").length).toBeGreaterThan(1);
   });
 
   it("takes a reason when resolving only removes the content (#537)", async () => {

@@ -44,11 +44,6 @@ export type ProcessedImage = {
   renditions: ProcessedRendition[];
 };
 
-/** Animated sources: frames kept at most (longer animations are cut). */
-const MAX_FRAMES = 300;
-/** Total decoded pixels across all frames of an animation. */
-const MAX_ANIMATED_PIXELS = 400_000_000;
-
 /** Mime from the file's leading bytes, or `null` when it isn't recognised. */
 export async function detectMime(input: Buffer): Promise<string | null> {
   const type = await fileTypeFromBuffer(input);
@@ -77,25 +72,27 @@ export async function processImage(purpose: MediaPurpose | MediaRule, input: Buf
   if (meta.width * meta.height > rule.maxPixels) throw new MediaRejectedError("That image is too large.");
 
   const pages = meta.pages ?? 1;
-  const animated = rule.animated && pages > 1;
-  const frames = animated ? Math.min(pages, MAX_FRAMES) : 1;
-  // For animations sharp reports the height of all frames stacked.
-  const frameHeight = animated ? (meta.pageHeight ?? Math.round(meta.height / pages)) : meta.height;
-  if (animated && meta.width * frameHeight * frames > MAX_ANIMATED_PIXELS) {
-    throw new MediaRejectedError("That animation is too large.");
+  const animation = pages > 1 ? rule.animation : null;
+  const frames = animation ? Math.min(pages, animation.maxFrames) : 1;
+  // The metadata was read without `animated`, so its height is one frame's.
+  if (animation && meta.width * meta.height * frames > animation.maxPixels) {
+    throw new MediaRejectedError("That animation is too long or too large. Try a shorter or smaller one.");
   }
+  // While decoding, libvips counts all loaded frames together.
+  const decode = { ...base, limitInputPixels: animation?.maxPixels ?? rule.maxPixels, animated: !!animation, pages: frames };
 
   // EXIF orientation 5–8 swaps width and height once applied.
   const rotated = (meta.orientation ?? 1) >= 5;
-  const width = rotated ? frameHeight : meta.width;
-  const height = rotated ? meta.width : frameHeight;
+  const width = rotated ? meta.height : meta.width;
+  const height = rotated ? meta.width : meta.height;
 
   const renditions: ProcessedRendition[] = [];
   for (const spec of rule.renditions) {
     // Skip upscaled duplicates of small photos, but always keep one rendition.
     if (!spec.height && spec.width > width && renditions.length > 0) continue;
+    if (animation && spec.width > animation.maxWidth) continue;
 
-    let pipeline = sharp(input, { ...base, animated, pages: frames })
+    let pipeline = sharp(input, decode)
       // Applies EXIF orientation; the output carries no metadata at all.
       .rotate();
     pipeline = spec.height
@@ -114,7 +111,7 @@ export async function processImage(purpose: MediaPurpose | MediaRule, input: Buf
       name: spec.name,
       body: out.data,
       width: out.info.width,
-      height: animated ? (out.info.pageHeight ?? out.info.height) : out.info.height,
+      height: animation ? (out.info.pageHeight ?? out.info.height) : out.info.height,
       mime: "image/webp",
       ext: "webp",
     });

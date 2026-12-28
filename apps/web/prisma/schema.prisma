@@ -147,6 +147,17 @@ enum ModActionType {
   CHANGE_POST_FLAIR
   /// A global moderator brought a deleted community back (#399), with the reason.
   RESTORE_COMMUNITY
+  /// A moderator brought back a post or comment a moderator had removed (#454).
+  RESTORE_POST
+  RESTORE_COMMENT
+}
+
+/// Whose decision a removal was, and so who can undo it (#454).
+enum RemovalLevel {
+  /// The community's own team.
+  COMMUNITY
+  /// The AreSocial team: only global moderators can restore it.
+  PLATFORM
 }
 
 enum CommunityStatus {
@@ -640,6 +651,12 @@ model Post {
   upvotes                Int        @default(0)
   downvotes              Int        @default(0)
   isDeleted              Boolean    @default(false)
+  /// Who removed it as a moderator (#454). Null while it's up, when its author (or their account's
+  /// deletion) took it down, and for old removals nobody can be sure about: those can't be restored.
+  removalLevel           RemovalLevel?
+  removedAt              DateTime?
+  /// The moderator. No relation: the mod log is the record, this only decides who may restore.
+  removedById            String?    @db.Uuid
 
   // Requires raw SQL migration to actually index this column
   searchVector Unsupported("tsvector")?
@@ -678,6 +695,8 @@ model Post {
   @@index([communityId, downvotes(sort: Desc), id(sort: Desc)])
   @@index([userId, createdAt(sort: Desc)])
   @@index([linkPreviewId])
+  // The Removed list of the mod tools (#454).
+  @@index([communityId, removedAt(sort: Desc), id(sort: Desc)], map: "Post_removed_idx", where: raw("\"removalLevel\" IS NOT NULL"))
   @@index([searchVector], type: Gin, map: "post_search_idx")
 }
 
@@ -732,6 +751,10 @@ model Comment {
   downvotes       Int     @default(0)
   isDeleted       Boolean @default(false)
   removedByMod    Boolean @default(false)
+  /// As on Post (#454). `removedByMod` without a level is a removal that can't be restored.
+  removalLevel    RemovalLevel?
+  removedAt       DateTime?
+  removedById     String? @db.Uuid
 
   searchVector Unsupported("tsvector")?
 
@@ -762,6 +785,8 @@ model Comment {
   // Comment pages (#205): a post's top-level comments, and one comment's replies, oldest first.
   @@index([postId, createdAt, id], map: "Comment_top_level_idx", where: raw("\"parentCommentId\" IS NULL"))
   @@index([parentCommentId, createdAt, id])
+  // The Removed list of the mod tools (#454).
+  @@index([removedAt(sort: Desc), id(sort: Desc)], map: "Comment_removed_idx", where: raw("\"removalLevel\" IS NOT NULL"))
   @@index([searchVector], type: Gin, map: "comment_search_idx")
 }
 
@@ -1010,7 +1035,7 @@ model Media {
   /// avatar or banner). Unattached uploads are cleaned up after a while.
   attachedAt    DateTime?
   uploadedAt    DateTime     @default(now())
-  /// Who may see it. Only ever raised by removals (see src/lib/media/access.ts).
+  /// Who may see it. Raised by removals, and lowered only by a restore (see src/lib/media/access.ts).
   access        MediaAccess  @default(PUBLIC)
   /// When it was first hidden; null while PUBLIC. Set by a database trigger.
   /// The retention period counts from here (#455).

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Pressable, View } from "react-native";
-import { Ban, MicOff, Trash2 } from "lucide-react-native";
-import { MOD_REASON_MAX, reasonLabel } from "@aresocial/shared/moderation";
+import { Ban, MicOff, Trash2, Undo2 } from "lucide-react-native";
+import { MOD_REASON_MAX, reasonLabel, restoreHint } from "@aresocial/shared/moderation";
 import { RESTRICTION_EFFECTS } from "@aresocial/shared/restrictions";
 import type { ReportUserActionKey } from "@aresocial/shared/validations/api";
 import { Button, Field, Input, Sheet, Text, ToggleChip } from "@/components/ui";
@@ -45,6 +45,35 @@ function RemovalForm({ what, pending, onClose, onConfirm }: { what: "post" | "co
       </Field>
       <Button block variant="danger" icon={Trash2} loading={pending} onPress={() => onConfirm(reason.trim() || undefined)}>
         {`Remove ${what}`}
+      </Button>
+      <Button block variant="ghost" disabled={pending} onPress={onClose}>
+        Cancel
+      </Button>
+    </>
+  );
+}
+
+type RestoreFormProps = { what: "post" | "comment"; pending: boolean; onClose: () => void; onConfirm: (reason: string | undefined) => void };
+
+/** Bringing back a post or comment a moderator removed (#454), like the web's RestoreForm. */
+export function RestoreSheet({ open, ...form }: RestoreFormProps & { open: boolean }) {
+  return (
+    <Sheet open={open} onClose={form.onClose} title={`Restore ${form.what}?`}>
+      <RestoreForm {...form} />
+    </Sheet>
+  );
+}
+
+function RestoreForm({ what, pending, onClose, onConfirm }: RestoreFormProps) {
+  const [reason, setReason] = useState("");
+  return (
+    <>
+      <Text variant="small">{restoreHint(what)}</Text>
+      <Field label={reasonLabel(false, `Why is this ${what} being restored?`)}>
+        <Input value={reason} onChangeText={setReason} placeholder="Removed by mistake" accessibilityLabel="Reason" maxLength={MOD_REASON_MAX} />
+      </Field>
+      <Button block icon={Undo2} loading={pending} onPress={() => onConfirm(reason.trim() || undefined)}>
+        {`Restore ${what}`}
       </Button>
       <Button block variant="ghost" disabled={pending} onPress={onClose}>
         Cancel
