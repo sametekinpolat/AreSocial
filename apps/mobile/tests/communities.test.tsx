@@ -1,3 +1,4 @@
+import { AccessibilityInfo } from "react-native";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import type { QueryClient } from "@tanstack/react-query";
 import { router } from "expo-router";
@@ -101,6 +102,9 @@ describe("joining from a community card", () => {
     finish({ isMember: true, memberCount: 14 });
     await waitFor(() => expect(client.getQueryData<CommunitiesResponse>(directoryKey)!.communities[0].memberCount).toBe(14));
     expect(await screen.findByText("Joined c/cs_students")).toBeOnTheScreen();
+    // Said by the toast alone (#447).
+    expect(jest.mocked(AccessibilityInfo.announceForAccessibilityWithOptions).mock.calls.filter(([said]) => said === "Joined c/cs_students")).toHaveLength(1);
+    expect(AccessibilityInfo.announceForAccessibility).not.toHaveBeenCalled();
   });
 
   it("puts it back and says why when joining fails", async () => {

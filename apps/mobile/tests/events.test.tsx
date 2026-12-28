@@ -1,3 +1,4 @@
+import { AccessibilityInfo } from "react-native";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import { skipToken, useQuery, type InfiniteData, type QueryClient } from "@tanstack/react-query";
 import { router } from "expo-router";
@@ -139,6 +140,9 @@ describe("RSVP on an event post", () => {
     finish({ going: true, participantCount: 7 });
     await waitFor(() => expect(copies()[1]).toMatchObject({ participantCount: 7 }));
     expect(await screen.findByText("You're going! 🎉")).toBeOnTheScreen();
+    // Said by the toast alone (#447).
+    expect(jest.mocked(AccessibilityInfo.announceForAccessibilityWithOptions).mock.calls.filter(([said]) => said === "You're going! 🎉")).toHaveLength(1);
+    expect(AccessibilityInfo.announceForAccessibility).not.toHaveBeenCalled();
     expect(screen.getByText("7 going")).toBeOnTheScreen();
     expect(screen.getByRole("button", { name: "Going. Tap to cancel your RSVP" })).toBeOnTheScreen();
   });

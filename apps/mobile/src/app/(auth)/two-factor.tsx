@@ -73,7 +73,7 @@ function CodeStep({ step }: { step: SecondStep }) {
     <Screen>
       <AuthHeader title="Two-factor authentication" description="Your password is right. Enter a code to finish signing in." />
       {error && <InlineAlert tone="danger">{error}</InlineAlert>}
-      {notice && <InlineAlert tone="tint">{notice}</InlineAlert>}
+      {notice && <InlineAlert tone="tint" announce>{notice}</InlineAlert>}
 
       <View className="gap-4">
         <TwoFactorCodeField

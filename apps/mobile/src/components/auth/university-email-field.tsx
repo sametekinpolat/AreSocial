@@ -10,6 +10,7 @@ import {
   type UniversityEmailCheck,
 } from "@aresocial/shared/university";
 import { Field, Input, Text } from "@/components/ui";
+import { useAnnounceOnIOS } from "@/lib/announce";
 import { useTheme } from "@/theme/theme-provider";
 
 const wellFormed = z.email();
@@ -38,6 +39,15 @@ export function emailFieldState(email: string, config: UniversityConfig): EmailF
 
 export const emailBlocked = (state: EmailFieldState) => state.status !== "checked";
 
+const UNIVERSITY_EMAIL = "University email";
+
+/** What a screen reader reads once the address is complete, the same as the hint shows. */
+function spokenHint(state: EmailFieldState) {
+  if (state.status !== "checked") return null;
+  if (state.kind !== "university") return NOT_UNIVERSITY_WARNING;
+  return state.staff ? `${UNIVERSITY_EMAIL}. ${STAFF_ADDRESS_NOTE}` : UNIVERSITY_EMAIL;
+}
+
 export function UniversityEmailField({
   value,
   onChange,
@@ -52,6 +62,7 @@ export function UniversityEmailField({
   disabled?: boolean;
 }) {
   const { colors } = useTheme();
+  useAnnounceOnIOS(spokenHint(state));
   const suggestion = state.status === "malformed" || (state.status === "checked" && state.kind === "other") ? state.suggestion : null;
   let hint: React.ReactNode = universityEmailMessage(config.universityEmailDomains);
   if (state.status === "checked" && state.kind === "university") {
@@ -60,7 +71,7 @@ export function UniversityEmailField({
         <View className="flex-row items-center gap-1">
           <Check size={14} color={colors.success} />
           <Text variant="small" className="font-body-medium text-success">
-            University email
+            {UNIVERSITY_EMAIL}
           </Text>
         </View>
         {state.staff && <Text variant="small">{STAFF_ADDRESS_NOTE}</Text>}

@@ -19,7 +19,7 @@ export default function Home() {
       <TopBar />
       {notice && (
         <View className="flex-row items-start gap-2 px-3 py-2">
-          <InlineAlert tone="warning" className="flex-1">
+          <InlineAlert tone="warning" announce className="flex-1">
             {notice}
           </InlineAlert>
           <DismissButton onPress={dismissNotice} />

@@ -122,7 +122,7 @@ function PendingReset({ at }: { at: string }) {
   const when = new Date(at).toLocaleString("en-GB", { dateStyle: "long", timeStyle: "short" });
   return (
     <View className="gap-2">
-      <InlineAlert tone="danger">
+      <InlineAlert tone="danger" announce={false}>
         {`The AreSocial team was asked to turn this off for you. It happens on ${when}. If you didn't ask, cancel it and change your password.`}
       </InlineAlert>
       <View className="flex-row justify-end">

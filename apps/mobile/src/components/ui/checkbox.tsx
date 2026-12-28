@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Pressable, View } from "react-native";
 import { Check } from "lucide-react-native";
+import { useAnnounceOnIOS } from "@/lib/announce";
 import { cx } from "@/lib/cx";
 import { useTheme } from "@/theme/theme-provider";
 import { Text } from "./text";
@@ -29,6 +30,7 @@ export function Checkbox({
   accessibilityLabel?: string;
 }) {
   const { colors } = useTheme();
+  useAnnounceOnIOS(error);
   return (
     <View className="gap-1">
       <Pressable

@@ -72,7 +72,7 @@ export default function CheckEmail() {
               : `We sent a confirmation link to ${email}. Open it, then come back and log in.`
         }
       />
-      {message && <InlineAlert tone={message.tone}>{message.text}</InlineAlert>}
+      {message && <InlineAlert tone={message.tone} announce>{message.text}</InlineAlert>}
       <SectionCard
         icon={failed ? MailWarning : MailCheck}
         title={failed ? "Send it again" : "Didn't get it?"}

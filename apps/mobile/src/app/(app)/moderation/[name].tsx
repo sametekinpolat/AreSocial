@@ -463,7 +463,7 @@ function HiddenPhotosSheet({ name, postId, onClose }: { name: string; postId: st
           {photos.data.items.length === 0 && <Text variant="muted">No photos you can view.</Text>}
         </ScrollView>
       ) : photos.isError ? (
-        <Text className="text-danger">{errorMessage(photos.error)}</Text>
+        <InlineAlert tone="danger">{errorMessage(photos.error)}</InlineAlert>
       ) : (
         <Skeleton className="h-52 w-full rounded-card" />
       )}

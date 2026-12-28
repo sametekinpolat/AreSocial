@@ -77,7 +77,7 @@ export function IdentityProofFields({
       </Field>
       {needsCode && (
         <>
-          {emailCode.data && <InlineAlert tone="tint">{emailCode.data.message}</InlineAlert>}
+          {emailCode.data && <InlineAlert tone="tint" announce>{emailCode.data.message}</InlineAlert>}
           {emailCode.isError && <InlineAlert tone="danger">{errorMessage(emailCode.error)}</InlineAlert>}
           <TwoFactorCodeField
             methods={proof.methods}

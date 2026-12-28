@@ -79,6 +79,7 @@ export default function Register() {
         <Field label="Password" nativeID="password-label">
           <PasswordInput
             accessibilityLabelledBy="password-label"
+            accessibilityLabel="Password"
             value={password}
             onChangeText={setPassword}
             autoComplete="new-password"
@@ -91,6 +92,7 @@ export default function Register() {
         <Field label="Confirm password" nativeID="confirm-label" error={mismatch ? "Passwords don't match." : null}>
           <PasswordInput
             accessibilityLabelledBy="confirm-label"
+            accessibilityLabel="Confirm password"
             value={confirm}
             onChangeText={setConfirm}
             autoComplete="new-password"

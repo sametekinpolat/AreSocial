@@ -51,14 +51,15 @@ export default function SignIn() {
         <InlineAlert tone="warning">The app has no server address. Set EXPO_PUBLIC_API_URL in apps/mobile/.env.</InlineAlert>
       )}
       {secondStepEnded && !error && <InlineAlert tone="danger">{secondStepEnded}</InlineAlert>}
-      {notice && !error && !secondStepEnded && <InlineAlert tone="warning">{notice}</InlineAlert>}
-      {verified && !notice && !error && !secondStepEnded && <InlineAlert tone="success">Your email is verified. Log in to continue.</InlineAlert>}
+      {notice && !error && !secondStepEnded && <InlineAlert tone="warning" announce>{notice}</InlineAlert>}
+      {verified && !notice && !error && !secondStepEnded && <InlineAlert tone="success" announce>Your email is verified. Log in to continue.</InlineAlert>}
       {error && <InlineAlert tone="danger">{error}</InlineAlert>}
 
       <View className="gap-4">
         <Field label="Email or username" nativeID="identifier-label">
           <Input
             accessibilityLabelledBy="identifier-label"
+            accessibilityLabel="Email or username"
             value={identifier}
             onChangeText={setIdentifier}
             autoCapitalize="none"
@@ -74,6 +75,7 @@ export default function SignIn() {
           <PasswordInput
             ref={passwordRef}
             accessibilityLabelledBy="password-label"
+            accessibilityLabel="Password"
             value={password}
             onChangeText={setPassword}
             autoComplete="current-password"
