@@ -251,6 +251,19 @@ describe("the app's API", () => {
     await json(await feedRoute(request("/api/v1/feed", { token: again }), ctx()), 200);
   });
 
+  it("lets a pending account cancel before it finishes onboarding, which comes next (#469)", async () => {
+    const user = await makeAppUser();
+    expectOk(await requestAccountDeletion(user.id, confirm(user)));
+    await prisma.user.update({ where: { id: user.id }, data: { mustChooseUsername: true } });
+    const token = await tokenFor(user);
+    const feed = async () => errorCode(await feedRoute(request("/api/v1/feed", { token }), ctx()), 403);
+
+    expect(await feed()).toBe("ACCOUNT_DELETION_PENDING");
+    await json(await cancelRoute(request("/api/v1/me/deletion", { token }, { method: "DELETE" }), ctx()), 200);
+    expect(await getDeletionStatus(user.id)).toBeNull();
+    expect(await feed()).toBe("ONBOARDING_REQUIRED");
+  });
+
   it("refuses a wrong password, and sends password-less accounts to the website", async () => {
     const user = await makeAppUser();
     const token = await tokenFor(user);

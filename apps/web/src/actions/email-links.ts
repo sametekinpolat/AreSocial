@@ -1,11 +1,11 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { auth } from "@/auth";
 import { linkToken } from "@/lib/api/email-links";
-import { fail, toActionState, type ActionState, type ServiceResult } from "@/lib/services/result";
+import { toActionState, type ActionState, type ServiceResult } from "@/lib/services/result";
 import { confirmEmailChange, refuseEmailChange } from "@/lib/services/settings";
 import { confirmStaffVerification, refuseStaffVerification } from "@/lib/services/staff-verification";
+import { requireViewer } from "@/lib/viewer";
 
 /**
  * The buttons on /confirm-email and /verify-staff (#393). Confirming takes
@@ -13,8 +13,8 @@ import { confirmStaffVerification, refuseStaffVerification } from "@/lib/service
  */
 
 async function confirm(run: (userId: string) => Promise<ServiceResult<unknown>>): Promise<ActionState> {
-  const session = await auth();
-  if (!session?.user?.id) return toActionState(fail("FORBIDDEN", "Log in to confirm this."));
+  const session = await requireViewer("Log in to confirm this.");
+  if (session.refused) return toActionState(session.refused);
   const result = await run(session.user.id);
   // The address shows in settings, a title on every post and comment.
   if (result.ok) revalidatePath("/", "layout");

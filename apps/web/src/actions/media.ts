@@ -2,7 +2,6 @@
 
 import { withWebOrigin } from "@/lib/web-origin";
 import { revalidatePath } from "next/cache";
-import { auth } from "@/auth";
 import {
   applyProfileImages,
   completeUpload,
@@ -16,6 +15,7 @@ import { getLinkPreviewState, requestLinkPreview } from "@/lib/services/link-pre
 import type { LinkPreviewState } from "@/lib/media/link-preview-store";
 import { getUploadSwitches } from "@/lib/services/upload-switches";
 import type { UploadSwitches } from "@aresocial/shared/upload-switches";
+import { requireViewer } from "@/lib/viewer";
 
 /**
  * Upload endpoints for the web app. Server actions get Next's origin check
@@ -25,12 +25,7 @@ import type { UploadSwitches } from "@aresocial/shared/upload-switches";
 
 type Result<T> = { ok: true; data: T } | { ok: false; error: string };
 
-async function userId() {
-  const session = await auth();
-  return session?.user?.id ?? null;
-}
-
-const SIGNED_OUT = { ok: false, error: "Please log in to upload." } as const;
+const SIGNED_OUT = "Please log in to upload.";
 
 /** Which uploads are on right now (#331); public, like `GET /api/v1/config`. */
 export async function getUploadSwitchesAction(): Promise<UploadSwitches> {
@@ -38,22 +33,22 @@ export async function getUploadSwitchesAction(): Promise<UploadSwitches> {
 }
 
 export async function createUploadAction(input: CreateUploadInput): Promise<Result<UploadTicket>> {
-  const id = await userId();
-  if (!id) return SIGNED_OUT;
+  const { userId: id, refused } = await requireViewer(SIGNED_OUT);
+  if (refused) return refused;
   const result = await withWebOrigin(() => createUpload(id, input));
   return result.ok ? { ok: true, data: result.data } : { ok: false, error: result.error };
 }
 
 export async function completeUploadAction(mediaId: string): Promise<Result<UploadStatus>> {
-  const id = await userId();
-  if (!id) return SIGNED_OUT;
+  const { userId: id, refused } = await requireViewer(SIGNED_OUT);
+  if (refused) return refused;
   const result = await completeUpload(id, mediaId);
   return result.ok ? { ok: true, data: result.data } : { ok: false, error: result.error };
 }
 
 export async function getUploadStatusesAction(mediaIds: string[]): Promise<Result<UploadStatus[]>> {
-  const id = await userId();
-  if (!id) return SIGNED_OUT;
+  const { userId: id, refused } = await requireViewer(SIGNED_OUT);
+  if (refused) return refused;
   const result = await getUploadStatuses(id, mediaIds);
   return result.ok ? { ok: true, data: result.data } : { ok: false, error: result.error };
 }
@@ -62,8 +57,8 @@ export async function applyProfileImagesAction(input: {
   avatarId?: string;
   bannerId?: string;
 }): Promise<{ error?: string; success?: string }> {
-  const session = await auth();
-  if (!session?.user?.id) return { error: "Please log in to change your profile." };
+  const session = await requireViewer("Please log in to change your profile.");
+  if (session.refused) return session.refused;
   const result = await applyProfileImages(session.user.id, input);
   if (!result.ok) return { error: result.error };
   revalidatePath("/settings/profile");
@@ -73,15 +68,15 @@ export async function applyProfileImagesAction(input: {
 
 /** Asks for a link preview while composing (#104); poll with getLinkPreviewAction. */
 export async function requestLinkPreviewAction(url: string): Promise<Result<LinkPreviewState>> {
-  const id = await userId();
-  if (!id) return { ok: false, error: "Please log in." };
+  const { userId: id, refused } = await requireViewer("Please log in.");
+  if (refused) return refused;
   const result = await requestLinkPreview(id, url);
   return result.ok ? { ok: true, data: result.data } : { ok: false, error: result.error };
 }
 
 export async function getLinkPreviewAction(previewId: string): Promise<Result<LinkPreviewState>> {
-  const id = await userId();
-  if (!id) return { ok: false, error: "Please log in." };
+  const { refused } = await requireViewer("Please log in.");
+  if (refused) return refused;
   const result = await getLinkPreviewState(previewId);
   return result.ok ? { ok: true, data: result.data } : { ok: false, error: result.error };
 }

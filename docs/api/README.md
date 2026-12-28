@@ -69,7 +69,7 @@ On a 401 for an expired token, refresh once and retry. If the refresh fails too,
 
 Reads are **optional** where the web lets guests read. Anything that changes data is **required**.
 
-**Onboarding.** A signed-in account that hasn't finished onboarding (set a password, choose a username) gets `403 ONBOARDING_REQUIRED` everywhere except routes marked "before onboarding" below. `GET /me` and the login response say what is missing (`onboarding`):
+**Onboarding.** A signed-in account that hasn't finished onboarding (set a password, choose a username) gets `403 ONBOARDING_REQUIRED` everywhere except routes marked "before onboarding" below. An account waiting for deletion is told that first, and can cancel before it finishes onboarding (#469). `GET /me` and the login response say what is missing (`onboarding`):
 
 | Flag | What to show | Route |
 |---|---|---|
@@ -97,7 +97,7 @@ Every error looks like this:
 | `HIDDEN_BY_USER` | 403 | The user hid this list on their profile (#317). Show the message ("u/name has made their posts private."), not an empty list |
 | `EMAIL_NOT_VERIFIED` | 403 | Login: verify the email address first |
 | `ONBOARDING_REQUIRED` | 403 | Finish onboarding first |
-| `ACCOUNT_DELETION_PENDING` | 403 | The account is waiting for deletion (#144). Only `GET /me`, `DELETE /me/deletion` and signing out work; show the cancel screen |
+| `ACCOUNT_DELETION_PENDING` | 403 | The account is waiting for deletion (#144). Only `GET /me`, `DELETE /me/deletion`, `GET /me/data-export/download` and signing out work; show the cancel screen |
 | `UPDATE_REQUIRED` | 426 | This app build is too old ([app versions](#app-versions)). Never a 401, so nobody is signed out |
 | `NOT_FOUND` | 404 | It doesn't exist, or you can't see it. A path that can't be valid (for example a post id that isn't a UUID) is also a 404 |
 | `CONFLICT` | 409 | It clashes with the current state |
@@ -228,7 +228,7 @@ Paths are relative to `/api/v1`. Types are in `@aresocial/shared/api` unless not
 | `PUT` | `/api/v1/me/preferences` | required | body `theme`: `light`, `dark` or `system` (`PreferencesSchema`) | `MessageResponse` | Saves the theme to the account, shared with the web (#269) |
 | `GET` | `/api/v1/me/data-export` | required | — | `DataExportResponse` | "Download your data" (#157, #269): the newest request (`PENDING`, `READY`, `EXPIRED`, `FAILED`) and `nextRequestAt` (`null` = you can ask now) |
 | `POST` | `/api/v1/me/data-export` | required | — | 202 `MessageResponse` | Asks for a new copy; the account is emailed when it's ready. `CONFLICT` before `nextRequestAt` |
-| `GET` | `/api/v1/me/data-export/download` | required | — | `DataExportDownloadResponse` | A short-lived signed link to the newest ready copy. Open it at once. 404 when none is ready |
+| `GET` | `/api/v1/me/data-export/download` | required, while deletion is pending | — | `DataExportDownloadResponse` | A short-lived signed link to the newest ready copy. Open it at once. 404 when none is ready |
 | `GET` | `/api/v1/me/staff-verification` | required | — | `StaffVerificationResponse` | University staff verification (#138, #269): titles to pick, your title, a pending link, and whether it's `enabled` |
 | `POST` | `/api/v1/me/staff-verification` | required | body `badgeId`, `email` (`StaffVerificationSchema`) | `StaffVerificationRequestResponse` | `granted: true` when the staff address is your verified account email, otherwise a link is emailed to it. `FORBIDDEN` when disabled, `INVALID` for a non-staff address, `CONFLICT` for an address another account uses |
 | `DELETE` | `/api/v1/me/staff-verification` | required | — | `MessageResponse` | Cancels a pending staff link |

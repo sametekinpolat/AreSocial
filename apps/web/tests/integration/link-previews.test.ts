@@ -157,7 +157,7 @@ describe("safeFetch", () => {
     const body = compress(Buffer.from(randomBytes(3 * 1024 * 1024).toString("hex")));
     const headers = { "content-type": "text/html", ...(encoding && { "content-encoding": encoding }) };
 
-    /** Serves `answer`, and resolves `closed` once the server sees its connection end. */
+    /** Serves `answer`, which never ends the response itself, and tells whether safeFetch closed the connection. */
     function serve(answer: Handler) {
       const closed = new Promise<void>((resolve) => {
         routes.set("/page", (req, res) => {
@@ -173,13 +173,13 @@ describe("safeFetch", () => {
     }
 
     it("after a page cut at the limit", async () => {
-      const connection = serve((_req, res) => res.writeHead(200, headers).end(body));
+      const connection = serve((_req, res) => void res.writeHead(200, headers).write(body));
       expect(await safeFetch(`${base}/page`, { ...page, ...local(), truncate: true })).toMatchObject({ truncated: true });
       expect(await connection()).toBe("closed");
     });
 
     it("after a size error", async () => {
-      const connection = serve((_req, res) => res.writeHead(200, headers).end(body));
+      const connection = serve((_req, res) => void res.writeHead(200, headers).write(body));
       expect((await failure(safeFetch(`${base}/page`, { ...page, ...local() }))).kind).toBe("size");
       expect(await connection()).toBe("closed");
     });

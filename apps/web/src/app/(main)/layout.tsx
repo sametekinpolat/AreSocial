@@ -1,4 +1,6 @@
+import { redirect } from "next/navigation";
 import { auth } from "@/auth";
+import { accountGate, GATE_PAGES } from "@/lib/account-gate";
 import { AppShell } from "@/components/app-shell";
 import { RealtimeProvider } from "@/components/realtime-provider";
 import { ServerSession } from "@/components/session-provider";
@@ -18,6 +20,9 @@ export default async function MainLayout({
   children: React.ReactNode;
 }) {
   const session = await auth();
+  // The proxy's rule once more, on the server (#469).
+  const gate = session?.user && accountGate(session.user);
+  if (gate) redirect(GATE_PAGES[gate]);
   const userId = session?.user?.id;
 
   const [communities, notifications, messages, theme, accountBadge] = userId

@@ -1,7 +1,8 @@
-import { auth, previousSid } from "@/auth";
+import { previousSid } from "@/auth";
 import { openStream, tooManyStreams } from "@/lib/realtime/stream";
 import { sessionStillActive } from "@/lib/services/sessions";
 import { withUnavailable } from "@/lib/unavailable";
+import { requireViewer } from "@/lib/viewer";
 
 export const dynamic = "force-dynamic";
 
@@ -13,9 +14,9 @@ const PRIVATE = { "Cache-Control": "private, no-store" };
  * `/api/v1/stream` (bearer tokens only) doesn't take.
  */
 export const GET = withUnavailable(async (request: Request) => {
-  const session = await auth();
-  const userId = session?.user?.id;
-  if (!userId) return Response.json({ error: "Not signed in." }, { status: 401, headers: PRIVATE });
+  const viewer = await requireViewer("Not signed in.");
+  if (viewer.refused) return Response.json({ error: viewer.refused.error }, { status: viewer.status, headers: PRIVATE });
+  const { userId } = viewer;
   if (tooManyStreams(userId)) {
     return Response.json({ error: "Too many open tabs." }, { status: 429, headers: { ...PRIVATE, "Retry-After": "60" } });
   }

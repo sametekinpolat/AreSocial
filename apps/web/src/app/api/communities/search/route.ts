@@ -1,9 +1,9 @@
 import type { NextRequest } from "next/server";
-import { auth } from "@/auth";
 import { API_STATUS } from "@/lib/api/respond";
 import { getRequestIp } from "@/lib/request-ip";
 import { searchCommunities } from "@/lib/services/community-search";
 import { isUnavailable, withUnavailable } from "@/lib/unavailable";
+import { optionalViewer } from "@/lib/viewer";
 
 /** Results say which communities you're in, so never share a cached copy. */
 const PRIVATE = { "Cache-Control": "private, no-store" };
@@ -15,9 +15,9 @@ const PRIVATE = { "Cache-Control": "private, no-store" };
  */
 export const GET = withUnavailable(async (request: NextRequest) => {
   try {
-    const session = await auth();
+    const session = await optionalViewer();
     const result = await searchCommunities(request.nextUrl.searchParams.get("q") ?? "", {
-      viewerId: session?.user?.id ?? null,
+      viewerId: session?.user.id ?? null,
       ip: await getRequestIp(),
     });
     if (result.ok) return Response.json(result.data, { headers: PRIVATE });

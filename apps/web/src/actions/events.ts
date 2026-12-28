@@ -1,7 +1,6 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { auth } from "@/auth";
 import { withWebOrigin } from "@/lib/web-origin";
 import { limitAction } from "@/lib/action-limits";
 import { postPath } from "@/lib/utils";
@@ -11,13 +10,14 @@ import { EVENT_ALREADY_CREATED_MESSAGE } from "@aresocial/shared/client-key";
 import { APP_UPDATED_MESSAGE } from "@aresocial/shared/request-errors";
 import { createEvent, setRsvp } from "@/lib/services/events";
 import { toActionState, type ActionState } from "@/lib/services/result";
+import { requireViewer } from "@/lib/viewer";
 
 /** `savedPostId`: an earlier try had already created the event, without the latest changes (#369). */
 type EventActionResult = ActionState & { eventId?: string; savedPostId?: string };
 
 export async function createEventAction(formData: FormData): Promise<EventActionResult> {
-  const session = await auth();
-  if (!session?.user?.id) return { error: "Please log in to create events." };
+  const session = await requireViewer("Please log in to create events.");
+  if (session.refused) return session.refused;
   const limited = await limitAction("event", session.user.id);
   if (limited) return toActionState(limited);
 
@@ -45,8 +45,8 @@ export async function rsvpEventAction(
   communityName: string,
   going: boolean
 ): Promise<{ error: string } | RsvpResponse> {
-  const session = await auth();
-  if (!session?.user?.id) return { error: "Please log in to RSVP." };
+  const session = await requireViewer("Please log in to RSVP.");
+  if (session.refused) return session.refused;
   // A tab from before #370 doesn't send `going`.
   if (!RsvpBodySchema.safeParse({ going }).success) return { error: APP_UPDATED_MESSAGE };
   const limited = await limitAction("rsvp", session.user.id);
