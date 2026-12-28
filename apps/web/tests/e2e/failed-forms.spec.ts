@@ -386,10 +386,12 @@ test.describe("communities", () => {
     await rules.first().getByRole("button", { name: /down/ }).click();
     await expect(rules.first().getByRole("button", { name: /down/ })).toBeEnabled();
     await expect(rules.first()).toContainText("First rule");
+    // The form keeps its own message; the move's is next to the list (#381).
+    await expect(page.getByText(NETWORK_MESSAGE)).toHaveCount(2);
 
     await page.locator("#new-flair-name").fill("Question");
     await page.getByRole("button", { name: "Add flair" }).click();
-    await expect(page.getByText(NETWORK_MESSAGE)).toHaveCount(2);
+    await expect(page.getByText(NETWORK_MESSAGE)).toHaveCount(3);
     await expect(page.locator("#new-flair-name")).toHaveValue("Question");
     await expectSamePage(page);
 
