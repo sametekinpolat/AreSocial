@@ -16,6 +16,7 @@ import {
   ReportStatus,
   RestrictionType,
 } from "@/generated/prisma/client";
+import type { ModerationContext } from "@/lib/moderation/permissions";
 import { isFail, requirePermission, writeModLog, type InCommunity } from "@/lib/moderation/guard";
 import { closeReports, hideContent, lockContent, type ContentTarget } from "@/lib/moderation/hide-content";
 import { countReportQueue, INVALID_REPORT_CURSOR, listReportPage, listReportQueue } from "@/lib/moderation/report-queue";
@@ -173,10 +174,17 @@ export type CommunityReport = Extract<Awaited<ReturnType<typeof getCommunityRepo
 export const getPanelReports = (communityId: string, viewerId: string) =>
   listReportQueue(communityId, viewerId, findQueueReports(viewerId));
 
-/** What the moderation panel shows besides the reports. Callers check `ctx.hasAnyAccess` first. */
-export async function getModerationPanel(communityId: string) {
+/** What decides which lists `getModerationPanel` loads. */
+type PanelPermissions = Pick<ModerationContext, "canManagePosts" | "canRestrictUsers" | "canManageSettings" | "canGovernCommunity">;
+
+/**
+ * What the moderation panel shows besides the reports. Lists the viewer's
+ * permissions don't cover aren't loaded and come empty; the mod log is for
+ * every moderator (#470). Callers check `ctx.hasAnyAccess` first.
+ */
+export async function getModerationPanel(communityId: string, viewer: PanelPermissions) {
   const [posts, comments, restrictions, modLogs, rules, moderators, flairs] = await Promise.all([
-    prisma.post.findMany({
+    viewer.canManagePosts ? prisma.post.findMany({
       where: { communityId },
       orderBy: { createdAt: "desc" },
       take: PANEL_LIMIT,
@@ -193,8 +201,8 @@ export async function getModerationPanel(communityId: string) {
         flair: { select: { id: true, name: true, colorHex: true } },
         user: { select: { id: true, username: true } },
       },
-    }),
-    prisma.comment.findMany({
+    }) : [],
+    viewer.canManagePosts ? prisma.comment.findMany({
       where: { post: { communityId } },
       orderBy: { createdAt: "desc" },
       take: PANEL_LIMIT,
@@ -206,8 +214,8 @@ export async function getModerationPanel(communityId: string) {
         user: { select: { id: true, username: true } },
         post: { select: { id: true, title: true } },
       },
-    }),
-    prisma.communityRestriction.findMany({
+    }) : [],
+    viewer.canRestrictUsers ? prisma.communityRestriction.findMany({
       where: { communityId, ...activeRestrictionWhere() },
       orderBy: { createdAt: "desc" },
       select: {
@@ -219,7 +227,7 @@ export async function getModerationPanel(communityId: string) {
         user: { select: { id: true, username: true } },
         moderator: { select: { id: true, username: true } },
       },
-    }),
+    }) : [],
     prisma.modLog.findMany({
       where: { communityId },
       orderBy: { createdAt: "desc" },
@@ -235,12 +243,12 @@ export async function getModerationPanel(communityId: string) {
         targetComment: { select: { body: true } },
       },
     }),
-    prisma.communityRule.findMany({
+    viewer.canManageSettings ? prisma.communityRule.findMany({
       where: { communityId },
       orderBy: { displayOrder: "asc" },
       select: { id: true, title: true, description: true, displayOrder: true },
-    }),
-    prisma.communityModerator.findMany({
+    }) : [],
+    viewer.canGovernCommunity ? prisma.communityModerator.findMany({
       where: { communityId },
       select: {
         userId: true,
@@ -249,17 +257,17 @@ export async function getModerationPanel(communityId: string) {
         canRestrictUsers: true,
         user: { select: { id: true, username: true, deletionScheduledAt: true } },
       },
-    }),
+    }) : [],
     // Active flairs (#320): what a moderator can give a post.
-    prisma.postFlair.findMany({
+    viewer.canManagePosts ? prisma.postFlair.findMany({
       where: { communityId, active: true },
       orderBy: [{ displayOrder: "asc" }, { createdAt: "asc" }],
       select: { id: true, name: true, colorHex: true },
-    }),
+    }) : [],
   ]);
 
   // Counted for the listed posts only (#387).
-  const media = await prisma.media.groupBy({
+  const media = posts.length === 0 ? [] : await prisma.media.groupBy({
     by: ["postId"],
     where: { postId: { in: posts.map((p) => p.id) }, status: MediaStatus.READY },
     _count: { _all: true },
