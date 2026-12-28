@@ -218,7 +218,8 @@ describe("the Removed lists", () => {
   it("page through everything moderators removed, latest first, and leave out what authors deleted", async () => {
     const w = await world();
     const total = REPORT_LIMITS.removedPageSize + 2;
-    const at = (i: number) => new Date(Date.UTC(2026, 0, 1, 0, i));
+    const start = Date.now() - DAY;
+    const at = (i: number) => new Date(start + i * 60_000);
     await prisma.comment.createMany({
       data: Array.from({ length: total }, (_, i) => ({
         body: `c${i}`, postId: w.post.id, userId: w.member.id, isDeleted: true, removedByMod: true,
@@ -244,6 +245,27 @@ describe("the Removed lists", () => {
     const [seen] = expectOk(await getRemovedPosts(w.mod.id, w.community.id)).items;
     expect(seen).toMatchObject({ id: w.post.id, body: "Body", removal: { byTeam: true, blocked: expect.stringContaining("AreSocial team") } });
     expect(expectOk(await getRemovedPosts(w.globalMod.id, w.community.id)).items[0].removal.blocked).toBeNull();
+  });
+
+  it("leave out what was removed more than 30 days ago, except for global moderators", async () => {
+    const w = await world();
+    expectOk(await removePost(w.mod.id, w.post.id, w.community.id));
+    expectOk(await removeComment(w.globalMod.id, w.comment.id, w.community.id));
+    const seen = async (viewer: { id: string }) => {
+      const panel = await getModerationPanel(w.community.id, await getModerationContext(viewer.id, w.community.id));
+      return [
+        expectOk(await getRemovedPosts(viewer.id, w.community.id)).items.length,
+        expectOk(await getRemovedComments(viewer.id, w.community.id)).items.length,
+        panel.posts.length,
+        panel.comments.length,
+      ];
+    };
+    expect(await seen(w.owner)).toEqual([1, 1, 1, 1]);
+    const old = new Date(Date.now() - RESTORE_WINDOW_DAYS * DAY - 60_000);
+    await KINDS.post.age(w.post.id, old);
+    await KINDS.comment.age(w.comment.id, old);
+    expect(await seen(w.owner)).toEqual([0, 0, 0, 0]);
+    expect(await seen(w.globalMod)).toEqual([1, 1, 1, 1]);
   });
 
   it("the panel says who took something down", async () => {

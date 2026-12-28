@@ -40,12 +40,18 @@ async function loadViewer(db: Db, userId: string, communityId: string, ctx: Mode
   return { userId, isGlobalModerator: ctx.isGlobalModerator, isOnlyModerator: others === 0, communityDeleted: community?.deletedAt != null };
 }
 
+const restorableSince = () => new Date(Date.now() - RESTORE_WINDOW_DAYS * DAY_MS);
+
+/** Leaves out what was removed too long ago for a community's moderators to restore. Global moderators see everything. */
+export const seesRemovals = (viewer: { isGlobalModerator: boolean }) =>
+  viewer.isGlobalModerator ? {} : { OR: [{ removedAt: null }, { removedAt: { gte: restorableSince() } }] };
+
 /** Why this viewer, who manages the community's posts, can't restore this removal, or null. */
-function restoreBlocked(item: Removed, viewer: Viewer, what: "post" | "comment", now = Date.now()): string | null {
+function restoreBlocked(item: Removed, viewer: Viewer, what: "post" | "comment"): string | null {
   const isTeams = item.removalLevel === RemovalLevel.PLATFORM;
   if (viewer.communityDeleted) return "Restore the community first.";
   if (isTeams && !viewer.isGlobalModerator) return "Removed by the AreSocial team. Only they can restore it.";
-  if (!viewer.isGlobalModerator && item.removedAt!.getTime() < now - RESTORE_WINDOW_DAYS * DAY_MS) {
+  if (!viewer.isGlobalModerator && item.removedAt! < restorableSince()) {
     return `Removed more than ${RESTORE_WINDOW_DAYS} days ago, so it can't be restored.`;
   }
   // Someone else's decision about your own content isn't yours to undo, unless there is nobody else to ask.
@@ -67,7 +73,7 @@ async function listRemoved<T extends Removed & { id: string; createdAt: Date }>(
   what: "post" | "comment",
   rawCursor: string | null | undefined,
   find: (args: {
-    where: { removalLevel: { not: null }; OR?: [{ removedAt: { lt: Date } }, { removedAt: Date; id: { lt: string } }] };
+    where: { removalLevel: { not: null }; AND: [ReturnType<typeof seesRemovals>, { OR?: [{ removedAt: { lt: Date } }, { removedAt: Date; id: { lt: string } }] }] };
     orderBy: [{ removedAt: "desc" }, { id: "desc" }];
     take: number;
   }) => Promise<T[]>
@@ -84,7 +90,7 @@ async function listRemoved<T extends Removed & { id: string; createdAt: Date }>(
     find({
       where: {
         removalLevel: { not: null },
-        ...(after && { OR: [{ removedAt: { lt: after.value } }, { removedAt: after.value, id: { lt: after.id } }] }),
+        AND: [seesRemovals(ctx), after ? { OR: [{ removedAt: { lt: after.value } }, { removedAt: after.value, id: { lt: after.id } }] } : {}],
       },
       orderBy: [{ removedAt: "desc" }, { id: "desc" }],
       take: size + 1,

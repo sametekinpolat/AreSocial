@@ -39,7 +39,7 @@ export function modLogDetails(details: unknown): { reason: string | null; forPla
 
 /* ── Restoring (#454) ────────────────────────────────────────────────────── */
 
-/** How long a community's moderators can restore what they removed. Global moderators always can. */
+/** How long a community's moderators see and can restore what was removed. Global moderators always can. */
 export const RESTORE_WINDOW_DAYS = 30;
 
 /** Who took a post or comment down, for the mod tools. UNKNOWN: an old removal that can't be restored. */

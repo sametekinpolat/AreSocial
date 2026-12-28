@@ -43,6 +43,7 @@ import {
   type ReportUserActionKey,
 } from "@aresocial/shared/validations/api";
 import { resolveBlockedReason } from "@aresocial/shared/reports/permissions";
+import { seesRemovals } from "@/lib/services/removed-content";
 import { ownReportError } from "@/lib/services/reports";
 import { MAX_PINNED_POSTS, activePinWhere, visiblePostWhere } from "@/lib/queries/post-card";
 import { liveCommunityWhere, realCommunity } from "@/lib/queries/community-visibility";
@@ -181,7 +182,7 @@ const goneBy = (item: { isDeleted: boolean; removalLevel: RemovalLevel | null; r
   !item.isDeleted ? null : item.removalLevel ? "MODERATOR" : item.removedByMod ? "UNKNOWN" : "AUTHOR";
 
 /** What decides which lists `getModerationPanel` loads. */
-type PanelPermissions = Pick<ModerationContext, "canManagePosts" | "canRestrictUsers" | "canManageSettings" | "canGovernCommunity">;
+type PanelPermissions = Pick<ModerationContext, "canManagePosts" | "canRestrictUsers" | "canManageSettings" | "canGovernCommunity" | "isGlobalModerator">;
 
 /**
  * What the moderation panel shows besides the reports. Lists the viewer's
@@ -191,7 +192,7 @@ type PanelPermissions = Pick<ModerationContext, "canManagePosts" | "canRestrictU
 export async function getModerationPanel(communityId: string, viewer: PanelPermissions) {
   const [posts, comments, restrictions, modLogs, rules, moderators, flairs] = await Promise.all([
     viewer.canManagePosts ? prisma.post.findMany({
-      where: { communityId },
+      where: { communityId, ...seesRemovals(viewer) },
       orderBy: { createdAt: "desc" },
       take: PANEL_LIMIT,
       select: {
@@ -210,7 +211,7 @@ export async function getModerationPanel(communityId: string, viewer: PanelPermi
       },
     }) : [],
     viewer.canManagePosts ? prisma.comment.findMany({
-      where: { post: { communityId } },
+      where: { post: { communityId }, ...seesRemovals(viewer) },
       orderBy: { createdAt: "desc" },
       take: PANEL_LIMIT,
       select: {
