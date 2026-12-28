@@ -51,6 +51,13 @@ if (typeof window !== "undefined") {
   );
 }
 
+type Restored<T> = Loaded<T> & { scrollY: number };
+
+/** What this feed had loaded, if Back or Forward brought the reader to it. */
+function loadedBefore<T extends Item>(key: string): Restored<T> | null {
+  return ((fromHistory && loadedFeeds.get(key)) || null) as unknown as Restored<T> | null;
+}
+
 /** Appends `more`, leaving out anything already shown. */
 export function appendPage<T extends Item>(items: T[], more: T[]): T[] {
   const seen = new Set(items.map((item) => item.id));
@@ -90,10 +97,7 @@ export function useInfiniteFeed<T extends Item>(
   load: (cursor: string) => Promise<ServiceResult<Page<T>>>
 ) {
   const key = `${useSession().data?.user?.id ?? ""}:${feed}`;
-  const [restored] = useState(() => {
-    const cached = fromHistory ? loadedFeeds.get(key) : undefined;
-    return cached ? (cached as unknown as Loaded<T> & { scrollY: number }) : null;
-  });
+  const [restored, setRestored] = useState(() => loadedBefore<T>(key));
   const [state, setState] = useState(() => ({
     key,
     first,
@@ -103,15 +107,15 @@ export function useInfiniteFeed<T extends Item>(
   const [added, setAdded] = useState(0);
   const [isPending, startTransition] = useTransition();
 
-  // A new feed or sort starts over; a fresh first batch of the same feed is merged in.
+  // A new feed or sort starts over, unless Back or Forward brought it back (#420);
+  // a fresh first batch of the same feed is merged in.
   let current = state;
   if (state.key !== key || state.first !== first) {
-    current =
-      state.key !== key
-        ? { key, first, items: first.items, nextCursor: first.nextCursor }
-        : { key, first, ...mergeFirstPage(state, first) };
+    const shown = state.key === key ? state : loadedBefore<T>(key);
+    current = { key, first, ...(shown ? mergeFirstPage(shown, first) : { items: first.items, nextCursor: first.nextCursor }) };
     setState(current);
     if (state.key !== key) {
+      setRestored(shown as Restored<T> | null);
       setError(null);
       setAdded(0);
     }

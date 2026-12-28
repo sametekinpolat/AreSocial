@@ -23,6 +23,16 @@ const cursor = z
 /** `?cursor=` of any paginated list. */
 export const PageQuerySchema = z.object({ cursor });
 
+/** The home feed's tabs (#420): newest, most upvoted lately, and upcoming events. */
+export const HOME_FEED_SORTS = ["new", "top", "events"] as const;
+export type HomeFeedSort = (typeof HOME_FEED_SORTS)[number];
+
+/** `GET /api/v1/feed?sort=&cursor=` (#420). Apps from before it send no sort. */
+export const HomeFeedQuerySchema = z.object({
+  sort: z.enum(HOME_FEED_SORTS).default("new"),
+  cursor,
+});
+
 /** `GET /api/v1/communities/{name}/posts?sort=&cursor=&flair=` (`flair`: a flair id, #320). */
 export const CommunityPostsQuerySchema = z.object({
   sort: z.enum(COMMUNITY_POST_SORTS).default("new"),

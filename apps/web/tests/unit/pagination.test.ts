@@ -13,6 +13,8 @@ const LONGEST: Record<CursorKind, string | number> = { date: DATE, count: MAX, "
 /** Every list that pages with a cursor. Add new ones here, with full-length ids. */
 const LISTS: [scope: string, kind: CursorKind][] = [
   ["home", "date"],
+  ["home:top", "count"],
+  ["home:events", "date"],
   [`user:${ID}`, "date"],
   ...COMMUNITY_POST_SORTS.flatMap((sort): [string, CursorKind][] => {
     const kind = sort === "new" ? "date" : "count";
