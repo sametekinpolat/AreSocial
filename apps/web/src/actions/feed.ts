@@ -3,7 +3,8 @@
 import { datedPage, type Dated } from "@/lib/dated";
 import { getCommunityPostsPage, getHomeFeedPage, parseCommunityPostSort, parseHomeFeedSort } from "@/lib/services/posts";
 import type { ServiceResult } from "@/lib/services/result";
-import type { Page } from "@aresocial/shared/api";
+import { getProfileCommentsPage, getProfilePostsPage } from "@/lib/services/users";
+import type { Page, ProfileComment } from "@aresocial/shared/api";
 import type { FeedPostData } from "@aresocial/shared/posts";
 import { optionalViewer } from "@/lib/viewer";
 
@@ -31,4 +32,16 @@ export async function loadCommunityPostsAction(
   return datedPage(() =>
     getCommunityPostsPage(String(communityId), parseCommunityPostSort(sort), session?.user.id ?? null, String(cursor), flair)
   );
+}
+
+// Both check hidden lists, blocks and deleted accounts again for every batch (#362).
+
+export async function loadProfilePostsAction(username: string, cursor: string): Promise<ServiceResult<Page<FeedPostData & Dated>>> {
+  const session = await optionalViewer();
+  return datedPage(() => getProfilePostsPage(String(username), session?.user?.id ?? null, String(cursor)));
+}
+
+export async function loadProfileCommentsAction(username: string, cursor: string): Promise<ServiceResult<Page<ProfileComment & Dated>>> {
+  const session = await optionalViewer();
+  return datedPage(() => getProfileCommentsPage(String(username), session?.user?.id ?? null, String(cursor)));
 }

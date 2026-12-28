@@ -76,8 +76,8 @@ export default async function UserProfilePage({ params }: { params: Params }) {
   return (
     <UserProfileClient
       {...profile}
-      posts={dated(profile.posts, asOf)}
-      comments={dated(profile.comments, asOf)}
+      posts={{ ...profile.posts, items: dated(profile.posts.items, asOf) }}
+      comments={{ ...profile.comments, items: dated(profile.comments.items, asOf) }}
       badgeAdmin={badgeAdmin}
       messaging={messaging}
     />

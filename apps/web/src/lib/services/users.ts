@@ -5,7 +5,7 @@ import type { Prisma } from "@/generated/prisma/client";
 import { displayName } from "@/lib/format";
 import { previewTextOf } from "@/lib/preview-text";
 import { decodeCursor, encodeCursor } from "@/lib/pagination";
-import { findPostCards, visibleCommentWhere, visiblePostWhere } from "@/lib/queries/post-card";
+import { visibleCommentWhere, visiblePostWhere } from "@/lib/queries/post-card";
 import { ACCOUNT_BEING_DELETED } from "@aresocial/shared/validations/account-deletion";
 import { hasBlocked, isBlockedBy } from "@/lib/services/blocks";
 import { getUserPostsPage } from "@/lib/services/posts";
@@ -19,7 +19,7 @@ import { profileHiddenMessage, type ProfileSection } from "@aresocial/shared/val
 import { getProfileVisibility, type ProfileVisibility } from "@/lib/services/profile-privacy";
 import { realCommunity } from "@/lib/queries/community-visibility";
 
-const PROFILE_PAGE_SIZE = 20;
+const COMMENTS_PAGE_SIZE = 20;
 
 export type UsernameCheck =
   | { status: "available"; username: string }
@@ -108,11 +108,12 @@ function toProfileComment(c: Prisma.CommentGetPayload<{ select: typeof profileCo
 export async function getProfileOverview(
   user: ProfileUser,
   viewerId: string | null,
-  visibility?: ProfileVisibility
+  visibility?: ProfileVisibility,
+  blocked?: boolean
 ) {
   const { hidden, hiddenFromOthers } = visibility ?? (await getProfileVisibility(user.id, viewerId));
   const [viewerHasBlocked, postCount, commentCount, memberships, moderations, badges] = await Promise.all([
-    hasBlocked(viewerId, user.id),
+    blocked ?? hasBlocked(viewerId, user.id),
     hidden.posts ? null : prisma.post.count({ where: { userId: user.id, ...visiblePostWhere } }),
     hidden.comments ? null : prisma.comment.count({ where: visibleCommentsOf(user.id) }),
     hidden.communities
@@ -178,32 +179,26 @@ export async function getProfileOverview(
   };
 }
 
-/** Everything the profile page shows about `user` (from `findProfileUser`). */
+const EMPTY_PAGE = { items: [], nextCursor: null };
+
+/**
+ * Everything the profile page shows about `user` (from `findProfileUser`),
+ * with the first batch of posts and comments (#362). Both are empty when the
+ * user hid them from the viewer or the viewer blocked the user.
+ */
 export async function getUserProfile(user: ProfileUser, viewerId: string | null) {
-  const visibility = await getProfileVisibility(user.id, viewerId);
+  const [visibility, blocked] = await Promise.all([getProfileVisibility(user.id, viewerId), hasBlocked(viewerId, user.id)]);
   const { hidden } = visibility;
   const [overview, posts, comments] = await Promise.all([
-    getProfileOverview(user, viewerId, visibility),
-    hidden.posts
-      ? []
-      : findPostCards(
-          {
-            where: { userId: user.id, ...visiblePostWhere },
-            orderBy: { createdAt: "desc" },
-            take: PROFILE_PAGE_SIZE,
-          },
-          viewerId
-        ),
-    hidden.comments
-      ? []
-      : prisma.comment.findMany({
-          where: visibleCommentsOf(user.id),
-          orderBy: { createdAt: "desc" },
-          take: PROFILE_PAGE_SIZE,
-          select: profileCommentSelect,
-        }),
+    getProfileOverview(user, viewerId, visibility, blocked),
+    hidden.posts || blocked ? null : getUserPostsPage(user.id, viewerId),
+    hidden.comments || blocked ? null : getUserCommentsPage(user.id),
   ]);
-  return { ...overview, posts, comments: (overview.viewerHasBlocked ? [] : comments).map(toProfileComment) };
+  return {
+    ...overview,
+    posts: posts?.ok ? posts.data : EMPTY_PAGE,
+    comments: comments?.ok ? comments.data : EMPTY_PAGE,
+  };
 }
 
 /**
@@ -287,7 +282,7 @@ export async function getProfilePostsPage(
   const user = found.data;
   const hiddenPosts = await hiddenFromViewer(user, viewerId, "posts");
   if (hiddenPosts) return hiddenPosts;
-  if (await hasBlocked(viewerId, user.id)) return ok("Posts loaded.", { items: [], nextCursor: null });
+  if (await hasBlocked(viewerId, user.id)) return ok("Posts loaded.", EMPTY_PAGE);
   return getUserPostsPage(user.id, viewerId, cursor);
 }
 
@@ -302,26 +297,30 @@ export async function getProfileCommentsPage(
   const user = found.data;
   const hiddenComments = await hiddenFromViewer(user, viewerId, "comments");
   if (hiddenComments) return hiddenComments;
-  if (await hasBlocked(viewerId, user.id)) return ok("Comments loaded.", { items: [], nextCursor: null });
+  if (await hasBlocked(viewerId, user.id)) return ok("Comments loaded.", EMPTY_PAGE);
+  return getUserCommentsPage(user.id, rawCursor);
+}
 
-  const scope = `user-comments:${user.id}`;
+/** A user's visible comments, newest first. Callers check first that the viewer may see them. */
+async function getUserCommentsPage(userId: string, rawCursor?: string | null): Promise<ServiceResult<Page<ProfileComment>>> {
+  const scope = `user-comments:${userId}`;
   const cursor = decodeCursor(rawCursor, scope, "date");
   if (cursor === "invalid") return fail("INVALID", "That page link is not valid. Reload the profile and try again.");
   const rows = await prisma.comment.findMany({
     where: {
       AND: [
-        visibleCommentsOf(user.id),
+        visibleCommentsOf(userId),
         cursor ? { OR: [{ createdAt: { lt: cursor.value } }, { createdAt: cursor.value, id: { lt: cursor.id } }] } : {},
       ],
     },
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-    take: PROFILE_PAGE_SIZE + 1,
+    take: COMMENTS_PAGE_SIZE + 1,
     select: profileCommentSelect,
   });
-  const items = rows.slice(0, PROFILE_PAGE_SIZE).map(toProfileComment);
+  const items = rows.slice(0, COMMENTS_PAGE_SIZE).map(toProfileComment);
   const last = items.at(-1);
   const nextCursor =
-    rows.length > PROFILE_PAGE_SIZE && last ? encodeCursor({ scope, value: last.createdAt, id: last.id }) : null;
+    rows.length > COMMENTS_PAGE_SIZE && last ? encodeCursor({ scope, value: last.createdAt, id: last.id }) : null;
   return ok("Comments loaded.", { items, nextCursor });
 }
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { RetryAlert } from "@/components/ui/retry-alert";
 import { FeedSkeleton } from "@/components/loading/skeletons";
@@ -13,6 +13,7 @@ const PRELOAD_MARGIN = "800px 0px";
  * the reader nears it, with a button for keyboards and browsers where the
  * observer doesn't fire, a skeleton while loading, an error with a retry,
  * and a note at the end. New posts are announced politely; focus stays put.
+ * Lists of something else name their items and bring their own skeleton (#362).
  */
 export function FeedMore({
   hasMore,
@@ -21,15 +22,19 @@ export function FeedMore({
   added,
   count,
   onMore,
+  noun = { one: "post", many: "posts" },
+  skeleton = <FeedSkeleton count={2} />,
 }: {
   hasMore: boolean;
   isPending: boolean;
   error: string | null;
-  /** Posts the last batch added. */
+  /** Items the last batch added. */
   added: number;
-  /** Posts shown now; nothing is shown for an empty feed. */
+  /** Items shown now; nothing is shown for an empty feed. */
   count: number;
   onMore: () => void;
+  noun?: { one: string; many: string };
+  skeleton?: ReactNode;
 }) {
   const sentinel = useRef<HTMLDivElement>(null);
   const auto = hasMore && !isPending && !error;
@@ -56,14 +61,14 @@ export function FeedMore({
     <div className="space-y-3 sm:space-y-4">
       <div ref={sentinel} aria-hidden />
       <p className="sr-only" aria-live="polite">
-        {isPending ? "Loading more posts" : added > 0 ? `${added} more ${added === 1 ? "post" : "posts"} loaded` : ""}
+        {isPending ? `Loading more ${noun.many}` : added > 0 ? `${added} more ${added === 1 ? noun.one : noun.many} loaded` : ""}
       </p>
-      {isPending && <FeedSkeleton count={2} />}
+      {isPending && skeleton}
       {error && !isPending && <RetryAlert onRetry={onMore}>{error}</RetryAlert>}
       {auto && (
         <div className="flex justify-center">
           <Button variant="ghost" size="sm" onClick={onMore}>
-            Load more posts
+            Load more {noun.many}
           </Button>
         </div>
       )}
