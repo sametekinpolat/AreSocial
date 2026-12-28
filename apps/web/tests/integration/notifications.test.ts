@@ -1,13 +1,17 @@
 import { describe, expect, it } from "vitest";
 import { NotificationType, Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
+import { blockUser } from "@/lib/services/blocks";
 import { deleteComment } from "@/lib/services/comments";
 import { sendInvite } from "@/lib/services/communities";
 import { removePost } from "@/lib/services/moderation";
 import { deletePost } from "@/lib/services/posts";
+import { NOTIFICATION_TYPE_FILTER } from "@aresocial/shared/notifications";
+import type { NotificationFilter, NotificationsQuery } from "@aresocial/shared/validations/api";
 import { isPostVisible, postVisibilitySelect, visiblePostSql, visiblePostWhere } from "@/lib/queries/post-card";
 import {
   countUnreadNotifications,
+  getNotificationPage,
   listNotifications,
   markAllNotificationsRead,
   markNotificationRead,
@@ -295,5 +299,110 @@ describe("notifications about a post that's gone (#472)", () => {
     expect(await visible(), "community").toEqual(no);
     await setCommunity(null);
     expect(await visible()).toEqual(yes);
+  });
+});
+
+describe("older notifications and filters (#475)", () => {
+  const MINUTE = 60_000;
+  const start = Date.UTC(2026, 11, 1);
+  /** `count` rows, a minute apart; the higher the index, the newer. */
+  const fill = (userId: string, count: number, of: (i: number) => Partial<Prisma.NotificationCreateManyInput> = () => ({})) =>
+    prisma.notification.createMany({
+      data: Array.from({ length: count }, (_, i) => ({ userId, type: NotificationType.REPLY, createdAt: new Date(start + i * MINUTE), ...of(i) })),
+    });
+  const load = async (userId: string, query: NotificationsQuery = {}) => expectOk(await getNotificationPage(userId, query));
+  /** Every batch until the end. */
+  async function loadAll(userId: string, filter?: NotificationFilter) {
+    const items = [];
+    let cursor: string | undefined;
+    do {
+      const page = await load(userId, { filter, cursor });
+      items.push(...page.items);
+      cursor = page.nextCursor ?? undefined;
+    } while (cursor);
+    return items;
+  }
+
+  it("reaches every one in order, without gaps or repeats, also those made at the same moment", async () => {
+    const me = await makeUser();
+    await fill(me.id, 120, (i) => ({ createdAt: new Date(start + Math.floor(i / 40) * MINUTE) }));
+    const items = await loadAll(me.id);
+    expect(new Set(items.map((n) => n.id)).size).toBe(120);
+    expect(items).toHaveLength(120);
+    const times = items.map((n) => n.createdAt);
+    expect(times).toEqual([...times].sort().reverse());
+  });
+
+  it("isn't shifted by a new one, or one that moves to the top, between batches", async () => {
+    const me = await makeUser();
+    await fill(me.id, 60);
+    const first = await load(me.id);
+    const moved = first.items[10].id;
+    await prisma.notification.update({ where: { id: moved }, data: { createdAt: new Date() } });
+    await prisma.notification.create({ data: { userId: me.id, type: "REPLY" } });
+    const second = await load(me.id, { cursor: first.nextCursor! });
+    expect(second.items).toHaveLength(10);
+    expect(second.nextCursor).toBeNull();
+    const shown = new Set(first.items.map((n) => n.id));
+    expect(second.items.some((n) => shown.has(n.id))).toBe(false);
+  });
+
+  it("finds matches of a filter older than the first batch", async () => {
+    const me = await makeUser();
+    const old: NotificationType[] = ["MENTION", "COMMUNITY_INVITE", "COMMUNITY_EVENT", "BADGE_REVOKED"];
+    await fill(me.id, 64, (i) => (i < 4 ? { type: old[i], isRead: false } : { isRead: true, type: "DIRECT_MESSAGE" }));
+    const types = async (filter: NotificationFilter) => (await load(me.id, { filter })).items.map((n) => n.type);
+    expect(await types("replies")).toEqual(["MENTION"]);
+    expect(await types("invites")).toEqual(["COMMUNITY_INVITE"]);
+    expect(await types("events")).toEqual(["COMMUNITY_EVENT"]);
+    expect(await types("unread")).toEqual([...old].reverse());
+    // The total and the newest don't depend on the filter.
+    expect(await load(me.id, { filter: "events" })).toMatchObject({ unread: 4, newest: new Date(start + 63 * MINUTE).toISOString() });
+  });
+
+  it("knows a filter for every type", () => {
+    expect(Object.keys(NOTIFICATION_TYPE_FILTER).sort()).toEqual(Object.values(NotificationType).sort());
+  });
+
+  it("pages through Unread as many as it counts, without blocked people on any batch", async () => {
+    const me = await makeUser();
+    const blocked = await makeUser();
+    await fill(me.id, 130, (i) => ({ isRead: i % 5 === 0, actorId: i % 2 ? blocked.id : null }));
+    expectOk(await blockUser(me.id, { userId: blocked.id }));
+    const items = await loadAll(me.id, "unread");
+    expect(items.every((n) => !n.isRead && n.actorHandle === null)).toBe(true);
+    expect(items).toHaveLength(await countUnreadNotifications(me.id));
+    expect(await loadAll(me.id)).toHaveLength(65);
+  });
+
+  it("loads again as far back as it was shown, with what is new", async () => {
+    const me = await makeUser();
+    await fill(me.id, 130);
+    const first = await load(me.id);
+    const second = await load(me.id, { cursor: first.nextCursor! });
+    const shown = [...first.items, ...second.items];
+    const { id } = await prisma.notification.create({ data: { userId: me.id, type: "REPLY" } });
+
+    const again = await load(me.id, { since: shown.at(-1)!.createdAt });
+    expect(again.items.map((n) => n.id)).toEqual([id, ...shown.map((n) => n.id)]);
+    expect((await load(me.id, { cursor: again.nextCursor! })).items).toHaveLength(30);
+    // At least a batch, however little was shown.
+    expect((await load(me.id, { since: new Date().toISOString() })).items).toHaveLength(50);
+  });
+
+  it("loads at most 500 again, and goes on from there", async () => {
+    const me = await makeUser();
+    await fill(me.id, 510);
+    const page = await load(me.id, { since: new Date(start).toISOString() });
+    expect(page.items).toHaveLength(500);
+    expect((await load(me.id, { cursor: page.nextCursor! })).items).toHaveLength(10);
+  });
+
+  it("refuses a cursor of another filter or person", async () => {
+    const [me, other] = [await makeUser(), await makeUser()];
+    await fill(me.id, 60);
+    const { nextCursor } = await load(me.id);
+    expect(await getNotificationPage(me.id, { filter: "replies", cursor: nextCursor! })).toMatchObject({ ok: false, code: "INVALID" });
+    expect(await getNotificationPage(other.id, { cursor: nextCursor! })).toMatchObject({ ok: false, code: "INVALID" });
   });
 });

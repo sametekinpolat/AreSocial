@@ -10,6 +10,10 @@ import { waitingReportCounts } from "@/lib/services/report-alerts";
 import { NOTIFICATION_TEXT } from "@/lib/services/notification-text";
 import { ModerationNoticeSchema, RoleNoticeSchema, type ModerationNotice, type RoleNotice } from "@aresocial/shared/moderation";
 import { SPOILER_MARKER } from "@aresocial/shared/rich-text/plain-text";
+import { typesInFilter } from "@aresocial/shared/notifications";
+import type { NotificationFilter, NotificationsQuery } from "@aresocial/shared/validations/api";
+import { fail, ok, type ServiceResult } from "@/lib/services/result";
+import { decodeCursor, encodeCursor, type DecodedCursor } from "@/lib/pagination";
 import { signalUnread } from "@/lib/realtime/bus";
 import { liveCommunityWhere } from "@/lib/queries/community-visibility";
 
@@ -28,7 +32,12 @@ function commentExcerpt(comment: { body: string; previewText: string | null }): 
   const end = last >= 0 && last + SPOILER_MARKER.length > EXCERPT_MAX ? last : EXCERPT_MAX;
   return text.slice(0, end).replaceAll(SPOILER_MARKER, "\\[spoiler\\]");
 }
+
+const INVALID_CURSOR = "That page link is not valid. Load your notifications again.";
+/** Notifications in a batch. */
 const LIST_LIMIT = 50;
+/** Most that load again at once, for a list with older ones loaded (#475). */
+const RELOAD_LIMIT = 500;
 
 export type SerializedNotification = {
   id: string;
@@ -127,20 +136,69 @@ export const visibleNotificationSql = Prisma.sql`(
     WHERE ni.id = n."inviteId" AND nc."deletedAt" IS NULL))
 )`;
 
-/** What a notifications page shows: the latest ones, and how many are unread in total. */
-export type NotificationPage = { items: SerializedNotification[]; unread: number };
-
-export async function getNotificationPage(userId: string): Promise<NotificationPage> {
-  const [items, unread] = await Promise.all([listNotifications(userId), countUnreadNotifications(userId)]);
-  return { items, unread };
+/** The ones a filter shows (#475), of those the user can see. */
+function filteredWhere(userId: string, filter: NotificationFilter): Prisma.NotificationWhereInput {
+  const visible = visibleNotificationWhere(userId);
+  if (filter === "all") return visible;
+  return { ...visible, ...(filter === "unread" ? { isRead: false } : { type: { in: typesInFilter(filter) } }) };
 }
 
-/** The user's latest notifications, newest first, with a link for each. */
-export async function listNotifications(userId: string): Promise<SerializedNotification[]> {
+/** A batch of notifications, and how many are unread in total, under any filter. */
+export type NotificationPage = {
+  items: SerializedNotification[];
+  unread: number;
+  /** For the next older batch; null at the end. */
+  nextCursor: string | null;
+  /** `createdAt` of the newest one under any filter: the `upTo` for "Mark all read". */
+  newest: string | null;
+};
+
+/**
+ * The newest notifications under `filter`, or the batch after `cursor` (#475).
+ * With `since`, a list loads again as far back as it was shown: at least a
+ * batch, at most `RELOAD_LIMIT`.
+ */
+export async function getNotificationPage(
+  userId: string,
+  { filter = "all", cursor: rawCursor, since }: NotificationsQuery = {}
+): Promise<ServiceResult<NotificationPage>> {
+  const scope = `notifications:${userId}:${filter}`;
+  const after = decodeCursor(rawCursor, scope, "date");
+  if (after === "invalid") return fail("INVALID", INVALID_CURSOR);
+
+  let take = LIST_LIMIT;
+  if (since && !after) {
+    const shown = { ...filteredWhere(userId, filter), createdAt: { gte: new Date(since) } };
+    take = Math.max(LIST_LIMIT, await prisma.notification.count({ where: shown, take: RELOAD_LIMIT }));
+  }
+  const [rows, unread, latest] = await Promise.all([
+    listNotifications(userId, { filter, after, take: take + 1 }),
+    countUnreadNotifications(userId),
+    prisma.notification.findFirst({ where: visibleNotificationWhere(userId), orderBy: { createdAt: "desc" }, select: { createdAt: true } }),
+  ]);
+  const items = rows.slice(0, take);
+  const last = items.at(-1);
+  return ok("Notifications loaded.", {
+    items,
+    unread,
+    nextCursor: rows.length > take && last ? encodeCursor({ scope, value: last.createdAt, id: last.id }) : null,
+    // The list's own where it can be: one that arrived between the two queries wasn't shown.
+    newest: (filter === "all" && !after ? items[0]?.createdAt : latest?.createdAt.toISOString()) ?? null,
+  });
+}
+
+/** The user's latest notifications, or those after a cursor, newest first, with a link for each. */
+export async function listNotifications(
+  userId: string,
+  { filter = "all", after = null, take = LIST_LIMIT }: { filter?: NotificationFilter; after?: DecodedCursor<"date"> | null; take?: number } = {}
+): Promise<SerializedNotification[]> {
   const notifications = await prisma.notification.findMany({
-    where: visibleNotificationWhere(userId),
-    orderBy: { createdAt: "desc" },
-    take: LIST_LIMIT,
+    where: {
+      ...filteredWhere(userId, filter),
+      ...(after && { OR: [{ createdAt: { lt: after.value } }, { createdAt: after.value, id: { lt: after.id } }] }),
+    },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    take,
     include: {
       actor: { select: { id: true, username: true, name: true, image: true, ...authorStateSelect } },
       post: {

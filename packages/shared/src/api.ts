@@ -555,8 +555,15 @@ export type AppNotification = {
   href?: string | null;
 };
 
-/** `GET /api/v1/me/notifications`: your latest 50, newest first, and how many are unread. */
-export type NotificationsResponse = { items: AppNotification[]; unread: number };
+/** `GET /api/v1/me/notifications`: a batch of yours, newest first, and how many are unread in total. */
+export type NotificationsResponse = {
+  items: AppNotification[];
+  unread: number;
+  /** For the next older batch (#475), null at the end. Missing from servers older than this field. */
+  nextCursor?: string | null;
+  /** `createdAt` of your newest one under any filter: the `upTo` for "Mark all read" (#475). Missing like `nextCursor`. */
+  newest?: string | null;
+};
 
 /** `GET /api/v1/me/notifications/unread`: for the Alerts tab's badge. */
 export type UnreadCountResponse = { unread: number };

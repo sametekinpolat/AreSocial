@@ -149,10 +149,12 @@ export function NotificationsLoading() {
   return (
     <LoadingRegion label="Loading notifications" className="mx-auto max-w-2xl px-4 pb-12 pt-4 sm:px-6 md:pt-8">
       <PageHeaderSkeleton />
-      <div className="mb-4 flex gap-2">
-        <Skeleton className="h-10 w-16 rounded-chip" />
-        <Skeleton className="h-10 w-24 rounded-chip" />
-        <Skeleton className="h-10 w-24 rounded-chip" />
+      <div className="mb-4 flex gap-2 overflow-hidden">
+        <Skeleton className="h-10 w-16 shrink-0 rounded-chip" />
+        <Skeleton className="h-10 w-24 shrink-0 rounded-chip" />
+        <Skeleton className="h-10 w-24 shrink-0 rounded-chip" />
+        <Skeleton className="h-10 w-24 shrink-0 rounded-chip" />
+        <Skeleton className="h-10 w-24 shrink-0 rounded-chip" />
       </div>
       <Skeleton className="mb-2 h-3 w-24 rounded-full" />
       <ItemListSkeleton rows={5} />

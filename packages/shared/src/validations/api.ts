@@ -188,6 +188,21 @@ export const BlockBodySchema = z.object({ blocked: z.boolean({ error: "Send bloc
 /** `{id}` of `/api/v1/me/notifications/{id}/read`. */
 export const NotificationParamsSchema = z.object({ id: z.uuid() });
 
+/** The filters of the notifications list (#475). */
+export const NOTIFICATION_FILTERS = ["all", "unread", "replies", "invites", "events"] as const;
+export type NotificationFilter = (typeof NOTIFICATION_FILTERS)[number];
+
+/**
+ * `GET /api/v1/me/notifications?filter=&cursor=&since=` (#475). `since`, the `createdAt` of the
+ * oldest one shown, loads a list again as far as it was loaded. Apps from before it send nothing.
+ */
+export const NotificationsQuerySchema = z.object({
+  filter: z.enum(NOTIFICATION_FILTERS).default("all"),
+  cursor,
+  since: z.iso.datetime().optional(),
+});
+export type NotificationsQuery = z.input<typeof NotificationsQuerySchema>;
+
 /** `?upTo=` of `read-all` (#380): the `createdAt` of the newest notification shown. */
 export const ReadAllQuerySchema = z.object({ upTo: z.iso.datetime().optional() });
 

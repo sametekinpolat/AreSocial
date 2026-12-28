@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { auth } from "@/auth";
+import { NOTIFICATION_FILTERS, type NotificationFilter } from "@aresocial/shared/validations/api";
 import { loginHref } from "@/lib/auth-redirect";
 import { getNotificationsAction } from "@/actions/notifications";
 import { NotificationsClient } from "@/components/notifications/notifications-client";
@@ -15,9 +16,12 @@ export async function generateMetadata(): Promise<Metadata> {
   return { title: unread > 0 ? `(${unread}) Notifications` : "Notifications" };
 }
 
-export default async function NotificationsPage() {
-  const notifications = await getNotificationsAction();
-  if (!notifications) redirect(loginHref("/notifications"));
+export default async function NotificationsPage({ searchParams }: { searchParams: Promise<{ filter?: string | string[] }> }) {
+  const { filter: asked } = await searchParams;
+  const filter: NotificationFilter = NOTIFICATION_FILTERS.find((f) => f === asked) ?? "all";
+  const notifications = await getNotificationsAction({ filter });
+  if (!notifications) redirect(loginHref(filter === "all" ? "/notifications" : `/notifications?filter=${filter}`));
+  if (!notifications.ok) throw new Error(notifications.error);
 
-  return <NotificationsClient notifications={notifications} />;
+  return <NotificationsClient filter={filter} notifications={notifications.data} />;
 }

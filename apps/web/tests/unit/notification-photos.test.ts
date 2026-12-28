@@ -5,6 +5,7 @@ import type { SerializedNotification } from "@/lib/services/notifications";
 
 // Server actions pull in Prisma and Auth.js; nothing here calls them.
 vi.mock("@/actions/notifications", () => ({ getNotificationsAction: vi.fn(), markAllReadAction: vi.fn(), markReadAction: vi.fn() }));
+vi.mock("next/navigation", () => ({ usePathname: () => "/notifications", useRouter: () => ({ push: vi.fn() }) }));
 vi.mock("@/actions/communities", () => ({ respondToInviteAction: vi.fn() }));
 
 import { NotificationsClient } from "@/components/notifications/notifications-client";
@@ -18,7 +19,7 @@ const reply: SerializedNotification = {
   inviteCommunityName: null, inviteId: null, inviteStatus: null, excerpt: null, reportCount: null, reportCategory: null,
   siteWide: false, badgeName: null, note: null, moderation: null, role: null, conversationId: null, href: null,
 };
-const show = (n: SerializedNotification) => renderToStaticMarkup(createElement(NotificationsClient, { notifications: { items: [n], unread: 1 } }));
+const show = (n: SerializedNotification) => renderToStaticMarkup(createElement(NotificationsClient, { filter: "all", notifications: { nextCursor: null, newest: null, items: [n], unread: 1 } }));
 
 describe("the picture on a notification", () => {
   it("is the person's photo", () => {

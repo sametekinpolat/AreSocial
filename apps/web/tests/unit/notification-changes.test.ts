@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { countNew, remainingChanges, withChanges, type Change } from "@/lib/notification-changes";
+import { countNew, remainingChanges, withChanges, withOlder, type Change } from "@/lib/notification-changes";
 import type { NotificationPage, SerializedNotification } from "@/lib/services/notifications";
 
 /** What the reader did stays on top of the server's list until it includes it (#380). */
@@ -11,6 +11,8 @@ const row = (id: string, minute: number, extra: Partial<SerializedNotification> 
 const page = (rows: SerializedNotification[], older = 0): NotificationPage => ({
   items: rows,
   unread: rows.filter((n) => !n.isRead).length + older,
+  nextCursor: null,
+  newest: rows[0]?.createdAt ?? null,
 });
 const read = (id: string, saved = false): Change => ({ key: 1, saved, id });
 const all = (minute: number, saved = false): Change => ({ key: 2, saved, upTo: at(minute) });
@@ -57,6 +59,28 @@ describe("remainingChanges", () => {
 
   it("drops it when the load started after it was saved: the server's word is newer", () => {
     expect(remainingChanges([read("a", true)], old, new Set([1]))).toEqual([]);
+  });
+});
+
+describe("withOlder (#475)", () => {
+  const ids = (p: NotificationPage) => p.items.map((n) => n.id).join("");
+  const shown = { ...page([row("d", 4), row("c", 3), row("b", 2), row("a", 1)]), nextCursor: "after-a" };
+
+  it("keeps the older rows under a fresh first batch, with their cursor", () => {
+    const merged = withOlder(shown, { ...page([row("e", 5), row("d", 4)]), nextCursor: "after-d" });
+    expect(ids(merged)).toBe("edcba");
+    expect(merged.nextCursor).toBe("after-a");
+  });
+
+  it("shows a row that moved to the top once", () => {
+    expect(ids(withOlder(shown, { ...page([row("a", 6), row("d", 4)]), nextCursor: "after-d" }))).toBe("adcb");
+  });
+
+  it("takes the batch alone when it's the whole list or nothing older was shown", () => {
+    const whole = page([row("e", 5), row("d", 4)]);
+    expect(withOlder(shown, whole)).toBe(whole);
+    const first = { ...page([row("a", 1)]), nextCursor: "after-a" };
+    expect(withOlder(shown, first)).toBe(first);
   });
 });
 
