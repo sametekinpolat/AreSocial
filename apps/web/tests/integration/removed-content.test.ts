@@ -309,7 +309,7 @@ describe("the API", () => {
 });
 
 describe("removals from before (#454's migration)", () => {
-  const sql = readFileSync(new URL("../../prisma/migrations/20270118140000_restore_removed/migration.sql", import.meta.url), "utf8");
+  const sql = readFileSync(new URL("../../prisma/migrations/20270118150000_restore_removed/migration.sql", import.meta.url), "utf8");
   const updates = sql.split(/;\s*\n/).filter((s) => /^UPDATE /m.test(s));
 
   it("are filled in from the mod log, and unclear ones stay empty", async () => {
