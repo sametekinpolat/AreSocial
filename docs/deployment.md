@@ -93,7 +93,9 @@ someone was using. Images are tagged with the full commit SHA and with
 1. A pull request is merged into `main`.
 2. **CI Pipeline** runs on that commit. Its last job, `deploy-staging`,
    runs only after every test has passed and calls
-   `.github/workflows/deploy.yaml`. A failed CI never deploys.
+   `.github/workflows/deploy.yaml`. A failed CI never deploys. The browser and
+   integration tests run in parts; one that fails, is cancelled or is skipped
+   stops the deploy too.
 
    The deploy is part of the CI run on purpose: the repository's default
    branch is `development`, and a workflow triggered *after* another one
