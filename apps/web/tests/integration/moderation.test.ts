@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { prisma } from "@/lib/prisma";
-import { createComment } from "@/lib/services/comments";
+import { getModerationContext } from "@/lib/moderation/permissions";
+import { createComment, deleteComment } from "@/lib/services/comments";
 import { reportComment, reportPost } from "@/lib/services/reports";
 import type { Prisma } from "@/generated/prisma/client";
 import { createPost, deletePost } from "@/lib/services/posts";
@@ -71,6 +72,10 @@ async function world() {
 
   return { community, owner, globalMod, postsMod, restrictMod, settingsMod, flaglessMod, fullMod, member, outsider };
 }
+
+/** The panel as `viewer` gets it, on the page and in the API. */
+const panelFor = async (viewer: { id: string }, community: { id: string }) =>
+  getModerationPanel(community.id, await getModerationContext(viewer.id, community.id));
 
 const modLogActions = async () => (await prisma.modLog.findMany({ orderBy: { createdAt: "asc" } })).map((l) => l.action);
 
@@ -383,7 +388,7 @@ describe("reports", () => {
     const w = await reported();
     const quiet = await makeCommunity(w.owner, "quiet");
 
-    const [panel, reports] = await Promise.all([getModerationPanel(w.community.id), getPanelReports(w.community.id, w.owner.id)]);
+    const [panel, reports] = await Promise.all([panelFor(w.owner, w.community), getPanelReports(w.community.id, w.owner.id)]);
     expect(reports).toEqual([expect.objectContaining({ id: w.report.id, status: "PENDING" })]);
     expect(panel.moderators).toHaveLength(6);
 
@@ -394,6 +399,33 @@ describe("reports", () => {
     ]);
   });
 
+  it("loads only the lists each permission covers (#470)", async () => {
+    const w = await reported();
+    const post = await makePost(w.member, w.community);
+    const comment = await makeComment(w.member, post);
+    expectOk(await deleteComment(w.member.id, comment.id));
+    expectOk(await restrictUser(w.owner.id, { targetUsername: "outsider", communityId: w.community.id, type: "BAN", reason: "Spam" }));
+    await prisma.communityRule.create({ data: { communityId: w.community.id, title: "Be kind", description: "", displayOrder: 0 } });
+    await prisma.postFlair.create({ data: { communityId: w.community.id, name: "Exam" } });
+
+    const posts = ["comments", "flairs", "posts"];
+    const all = [...posts, "moderators", "restrictions", "rules"].sort();
+    for (const [viewer, lists] of [
+      [w.flaglessMod, []],
+      [w.postsMod, posts],
+      [w.restrictMod, ["restrictions"]],
+      [w.settingsMod, ["rules"]],
+      [w.fullMod, [...posts, "restrictions", "rules"].sort()],
+      [w.owner, all],
+      [w.globalMod, all],
+    ] as const) {
+      const { modLogs, ...panel } = await panelFor(viewer, w.community);
+      const filled = Object.entries(panel).filter(([, list]) => list.length > 0).map(([name]) => name).sort();
+      expect({ viewer: viewer.username, filled }).toEqual({ viewer: viewer.username, filled: lists });
+      expect(modLogs.map((l) => l.action)).toContain("BAN_USER");
+    }
+  });
+
   it("counts each post's ready photos and each community's pending reports (#387)", async () => {
     const w = await reported();
     const photos = await makePost(w.owner, w.community, "Photos");
@@ -402,7 +434,7 @@ describe("reports", () => {
       const photo = await makeImageUpload(w.owner, { status });
       await prisma.media.update({ where: { id: photo.id }, data: { postId: photos.id } });
     }
-    const { posts } = await getModerationPanel(w.community.id);
+    const { posts } = await panelFor(w.owner, w.community);
     expect(posts.find((p) => p.id === photos.id)?.mediaCount).toBe(2);
     expect(posts.find((p) => p.id === plain.id)?.mediaCount).toBe(0);
 

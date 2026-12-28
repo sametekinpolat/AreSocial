@@ -28,7 +28,7 @@ export default async function CommunityModerationPage({ params }: { params: Para
   if (!ctx.hasAnyAccess) redirect(`/communities/${name}`);
 
   const [panel, reports] = await Promise.all([
-    getModerationPanel(community.id),
+    getModerationPanel(community.id, ctx),
     getCommunityReports(session.user.id, community.id, { status: "PENDING" }),
   ]);
   // The role ended since the check above.

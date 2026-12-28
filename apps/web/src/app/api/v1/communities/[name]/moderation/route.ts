@@ -22,7 +22,7 @@ export const GET = withApi(
     if (!ctx.hasAnyAccess) return apiFail("FORBIDDEN", "You don't moderate this community.");
 
     const [panel, reports, waiting] = await Promise.all([
-      getModerationPanel(community.id),
+      getModerationPanel(community.id, ctx),
       getPanelReports(community.id, viewerId),
       waitingReportCounts(viewerId, [community.id]),
     ]);
@@ -39,16 +39,14 @@ export const GET = withApi(
       },
       pendingReports: waiting.get(community.id) ?? 0,
       reports: reports.map((r) => ({ ...r, createdAt: r.createdAt.toISOString() })),
-      posts: ctx.canManagePosts ? panel.posts.map((p) => ({ ...p, createdAt: p.createdAt.toISOString() })) : [],
-      comments: ctx.canManagePosts ? panel.comments.map((c) => ({ ...c, createdAt: c.createdAt.toISOString() })) : [],
-      restrictions: ctx.canRestrictUsers
-        ? panel.restrictions.map((r) => ({
-            ...r,
-            type: r.type as ModerationRestriction["type"],
-            expiresAt: r.expiresAt?.toISOString() ?? null,
-            createdAt: r.createdAt.toISOString(),
-          }))
-        : [],
+      posts: panel.posts.map((p) => ({ ...p, createdAt: p.createdAt.toISOString() })),
+      comments: panel.comments.map((c) => ({ ...c, createdAt: c.createdAt.toISOString() })),
+      restrictions: panel.restrictions.map((r) => ({
+        ...r,
+        type: r.type as ModerationRestriction["type"],
+        expiresAt: r.expiresAt?.toISOString() ?? null,
+        createdAt: r.createdAt.toISOString(),
+      })),
       modLog: panel.modLogs.map((l) => ({ ...l, createdAt: l.createdAt.toISOString() })),
     });
   }

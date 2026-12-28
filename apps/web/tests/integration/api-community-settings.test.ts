@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { prisma } from "@/lib/prisma";
+import { getModerationContext } from "@/lib/moderation/permissions";
 import { getModerationPanel } from "@/lib/services/moderation";
 import { DELETE as deleteRoute } from "@/app/api/v1/communities/[name]/route";
 import { GET as settingsRoute } from "@/app/api/v1/communities/[name]/settings/route";
@@ -73,7 +74,7 @@ describe("GET /api/v1/communities/{name}/settings", () => {
     expect(JSON.stringify(data)).not.toContain("deletionScheduledAt");
 
     // The web's panel shows the same.
-    const { moderators } = await getModerationPanel(community.id);
+    const { moderators } = await getModerationPanel(community.id, await getModerationContext(owner.id, community.id));
     expect(moderators.find((m) => m.userId === leaving.id)).toMatchObject({ isLeaving: true });
     expect(moderators.find((m) => m.userId === owner.id)).toMatchObject({ isLeaving: false });
     expect(JSON.stringify(moderators)).not.toContain("deletionScheduledAt");
