@@ -19,9 +19,9 @@ export const solidTone: Record<Tone, string> = {
   neutral: "bg-fg text-fg-inverse",
   tint: "bg-tint text-tint-fg",
   event: "bg-event text-event-fg",
-  success: "bg-success text-white",
-  warning: "bg-warning text-white",
-  danger: "bg-danger-fill text-white",
+  success: "bg-success text-fg-inverse",
+  warning: "bg-warning text-fg-inverse",
+  danger: "bg-danger-fill text-danger-fill-fg",
 }
 
 /** Border colour for outlined containers in a tone. */

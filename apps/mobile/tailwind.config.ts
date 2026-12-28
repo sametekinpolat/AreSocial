@@ -21,7 +21,7 @@ export default {
   presets: [require("nativewind/preset")],
   theme: {
     // Only the design system's colours, no Tailwind defaults.
-    // `white` is the ink-0 primitive, for text on solid danger/success fills (as on the web).
+    // `white` is the ink-0 primitive, for text on photos (as on the web).
     // `black` is only for text on a `white` fill, which stays white in dark mode.
     colors: { transparent: "transparent", white: "#ffffff", black: "#000000", ...colors, brand: BRAND },
     extend: {

@@ -389,7 +389,7 @@ function UploadOverlay({ photo, onRetry, disabled }: { photo: LocalMediaFile; on
       <div
         role="status"
         title={upload.error}
-        className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-danger/75 p-1 text-center text-[10px] font-semibold text-white"
+        className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-overlay p-1 text-center text-[10px] font-semibold text-white"
       >
         <AlertTriangle className="size-4" aria-hidden />
         <span>Failed</span>
@@ -399,7 +399,7 @@ function UploadOverlay({ photo, onRetry, disabled }: { photo: LocalMediaFile; on
             type="button"
             onClick={onRetry}
             disabled={disabled}
-            className="mt-0.5 flex h-6 items-center gap-1 rounded-full bg-white/20 px-2 text-[10px] font-semibold text-white transition-colors hover:bg-white/30 focus-visible:ring-[3px] focus-visible:ring-ring disabled:opacity-50 [&_svg]:size-3"
+            className="mt-0.5 flex h-6 items-center gap-1 rounded-full bg-white px-2 text-[10px] font-semibold text-black transition-colors hover:bg-white/90 focus-visible:ring-[3px] focus-visible:ring-ring disabled:opacity-50 [&_svg]:size-3"
           >
             <RotateCw aria-hidden />
             Retry

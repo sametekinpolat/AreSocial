@@ -36,7 +36,7 @@ const buttonVariants = cva(
         ghost:
           "text-fg-muted hover:bg-surface-2 hover:text-fg aria-expanded:bg-surface-2 aria-expanded:text-fg",
         danger:
-          "bg-danger-soft text-danger hover:bg-danger-fill hover:text-white",
+          "bg-danger-soft text-danger hover:bg-danger-fill hover:text-danger-fill-fg",
         link: "h-auto rounded-none px-0 text-tint-text underline-offset-4 hover:underline active:translate-y-0",
 
         // legacy aliases
@@ -45,7 +45,7 @@ const buttonVariants = cva(
         secondary:
           "bg-tint-soft text-tint-text hover:bg-[color-mix(in_oklab,var(--tint)_22%,var(--surface))]",
         destructive:
-          "bg-danger-soft text-danger hover:bg-danger-fill hover:text-white",
+          "bg-danger-soft text-danger hover:bg-danger-fill hover:text-danger-fill-fg",
       },
       size: {
         xs: "h-7 px-2.5 text-xs",

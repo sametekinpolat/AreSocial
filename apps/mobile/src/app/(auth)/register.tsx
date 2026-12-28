@@ -150,7 +150,7 @@ function AgreementLabel({ copy }: { copy: AgreementCopy }) {
   return (
     <>
       {copy.before}
-      <Text variant="link" accessibilityRole="link" onPress={() => void openLink(siteUrl(`/${copy.slug}`), colors)}>
+      <Text variant="link" className="underline" accessibilityRole="link" onPress={() => void openLink(siteUrl(`/${copy.slug}`), colors)}>
         {copy.link}
       </Text>
     </>

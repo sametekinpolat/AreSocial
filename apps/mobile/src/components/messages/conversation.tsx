@@ -286,7 +286,7 @@ function BubbleContent({ message, mine, focused }: { message: DirectMessage; min
       ) : (
         <Text className="font-body text-[15px] italic text-fg-subtle">{goneLabel(message.state)}</Text>
       )}
-      <Text className={cx("mt-0.5 font-body text-[11px] opacity-70", mine && visible ? "text-right text-tint-fg" : "text-fg-muted")}>
+      <Text className={cx("mt-0.5 font-body text-[11px]", mine && visible ? "text-right text-tint-fg" : "text-fg-subtle")}>
         {timeLabel(message.createdAt)}
       </Text>
     </View>

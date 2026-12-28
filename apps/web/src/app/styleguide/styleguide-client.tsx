@@ -14,6 +14,7 @@ import { HomePageClient } from "@/components/home-page-client";
 import { CommunityPageClient } from "@/components/communities/community-page-client";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Chip } from "@/components/ui/chip";
 import { Avatar } from "@/components/ui/avatar";
 import { Input } from "@/components/ui/input";
@@ -23,11 +24,14 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState } from "@/components/ui/empty-state";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { ThemeSwitch } from "@/components/ui/mode-toggle";
+import { ToggleChip } from "@/components/ui/toggle-chip";
+import { solidTone, type Tone } from "@/components/ui/tones";
 import { CommunityTheme } from "@/components/community/community-theme";
 import { CommunityAvatar } from "@/components/community/community-avatar";
 import { VoteControl, type VoteValue } from "@/components/post/vote-control";
 import { EventTicket } from "@/components/post/event-ticket";
 import { COMMUNITY_SWATCHES } from "@/lib/theme/community-theme";
+import { cn } from "@/lib/utils";
 
 type Posts = React.ComponentProps<typeof HomePageClient>["feed"]["items"];
 
@@ -37,6 +41,15 @@ const PALETTE = [
   ["Iris", "#4A47FF", "secondary · downvote"],
   ["Coral", "#FF4A47", "energy · upvote · alerts"],
   ["Zest", "#FCFF47", "events · celebration"],
+] as const;
+
+const TEXT_SURFACES = [
+  { name: "Page", className: "bg-canvas" },
+  { name: "Card", className: "bg-surface" },
+  { name: "Form field", className: "bg-surface-2" },
+  { name: "Hovered field", className: "bg-surface-3" },
+  { name: "Soft tint", className: "bg-tint-soft" },
+  { name: "Softer tint", className: "bg-tint-softer" },
 ] as const;
 
 export function StyleguideClient({ posts: mockPosts }: { posts: Posts }) {
@@ -187,6 +200,17 @@ export function StyleguideClient({ posts: mockPosts }: { posts: Posts }) {
               <p className="text-lg">Figtree body: friendly and readable at small sizes. Türkçe: ğüşıöç İĞÜŞÖÇ</p>
               <p className="text-sm text-fg-muted">Muted secondary text for metadata and hints.</p>
             </div>
+            {/* The text colours on each background (#363). */}
+            <div className="grid gap-3 sm:grid-cols-3">
+              {TEXT_SURFACES.map(({ name, className }) => (
+                <div key={name} className={cn("rounded-control border border-line p-3 text-sm", className)}>
+                  <p className="font-semibold">{name}</p>
+                  <p className="text-fg-muted">Muted text</p>
+                  <p className="text-fg-subtle">Subtle text</p>
+                  <p className="text-tint-text">Tinted text</p>
+                </div>
+              ))}
+            </div>
           </Section>
 
           <Section title="Buttons">
@@ -225,6 +249,12 @@ export function StyleguideClient({ posts: mockPosts }: { posts: Posts }) {
                 <Label htmlFor="sg-bio">Bio</Label>
                 <Textarea id="sg-bio" placeholder="Tell people what you're into…" />
               </div>
+              <Checkbox
+                id="sg-terms"
+                className="sm:col-span-2"
+                defaultChecked
+                label={<>I agree to the <a href="#sg-terms">Terms of Service</a></>}
+              />
             </div>
           </Section>
 
@@ -241,9 +271,14 @@ export function StyleguideClient({ posts: mockPosts }: { posts: Posts }) {
               <Chip tone="danger">Removed</Chip>
               <Chip color="#A66BFF">Custom flair</Chip>
             </div>
+            <div className="flex flex-wrap gap-2">
+              {(Object.keys(solidTone) as Tone[]).map((tone) => (
+                <ToggleChip key={tone} pressed tone={tone}>{`Solid ${tone}`}</ToggleChip>
+              ))}
+            </div>
             <div className="relative h-24 overflow-hidden rounded-control bg-spectrum">
               <Chip tone="overlay" className="absolute right-3 top-3"><Images /> 2/5</Chip>
-              <p className="absolute bottom-3 left-3 text-xs font-semibold text-white">Overlay chip: badges on photos, video and link previews</p>
+              <p className="absolute bottom-3 left-3 text-xs font-semibold text-tint-fg">Overlay chip: badges on photos, video and link previews</p>
             </div>
             <div className="flex flex-wrap items-end gap-3">
               <Avatar name="deniz.k" size="xs" />

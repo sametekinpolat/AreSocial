@@ -369,7 +369,7 @@ function PostsTab({ data }: { data: ModerationPanelResponse }) {
         shown.map((post) => {
           const removed = isRemovedPost(post);
           return (
-            <Card key={post.id} className={removed ? "gap-2 p-4 opacity-70" : "gap-2 p-4"}>
+            <Card key={post.id} className={removed ? "gap-2 bg-surface-2 p-4" : "gap-2 p-4"}>
               <Pressable accessibilityRole="link" disabled={removed} onPress={() => openPost(post.id)}>
                 <Text numberOfLines={2} className="font-body-semibold text-[15px] text-fg">
                   {post.title}
@@ -500,7 +500,7 @@ function CommentsTab({ data }: { data: ModerationPanelResponse }) {
         <EmptyState icon={MessageSquare} title="No comments here" />
       ) : (
         shown.map((comment: ModerationComment) => (
-          <Card key={comment.id} className={comment.isDeleted ? "gap-2 p-4 opacity-70" : "gap-2 p-4"}>
+          <Card key={comment.id} className={comment.isDeleted ? "gap-2 bg-surface-2 p-4" : "gap-2 p-4"}>
             <Text numberOfLines={5} className="font-body text-sm text-fg">
               {comment.body}
             </Text>
