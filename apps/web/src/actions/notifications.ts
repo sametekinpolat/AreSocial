@@ -1,7 +1,9 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { ReadAllQuerySchema } from "@aresocial/shared/validations/api";
+import { APP_UPDATED_MESSAGE } from "@aresocial/shared/request-errors";
+import { NotificationsQuerySchema, ReadAllQuerySchema, type NotificationsQuery } from "@aresocial/shared/validations/api";
+import { fail, type ServiceResult } from "@/lib/services/result";
 import {
   getNotificationPage,
   markAllNotificationsRead,
@@ -14,10 +16,12 @@ import { requireViewer } from "@/lib/viewer";
 export type { NotificationPage, SerializedNotification };
 
 /** Null when the session has ended, so an open list isn't taken for an empty one (#380). */
-export async function getNotificationsAction(): Promise<NotificationPage | null> {
+export async function getNotificationsAction(query: NotificationsQuery = {}): Promise<ServiceResult<NotificationPage> | null> {
   const session = await requireViewer("You must be logged in.");
   if (session.refused) return null;
-  return getNotificationPage(session.user.id);
+  const parsed = NotificationsQuerySchema.safeParse(query);
+  if (!parsed.success) return fail("INVALID", APP_UPDATED_MESSAGE);
+  return getNotificationPage(session.user.id, parsed.data);
 }
 
 export async function markReadAction(id: string): Promise<void> {

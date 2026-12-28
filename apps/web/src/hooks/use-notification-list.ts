@@ -1,14 +1,20 @@
 "use client";
 
-import { startTransition, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { startTransition, useEffect, useLayoutEffect, useRef, useState, useTransition } from "react";
+import type { NotificationFilter } from "@aresocial/shared/validations/api";
 import { getNotificationsAction, markAllReadAction, markReadAction, type NotificationPage } from "@/actions/notifications";
 import { useCatchUp, useStreamEvents } from "@/components/realtime-provider";
+import { appendPage } from "@/hooks/use-infinite-feed";
 import { callAction } from "@/lib/call-action";
-import { countNew, remainingChanges, withChanges, type Change } from "@/lib/notification-changes";
+import { countNew, remainingChanges, withChanges, withOlder, type Change } from "@/lib/notification-changes";
 
 /** An event in a large community signals every member at once: spreads their loads. */
 const LOAD_SPREAD_MS = 2_000;
 const NONE: ReadonlySet<number> = new Set();
+const NOTHING_LOADED = { load: 0, count: 0 };
+
+/** The `createdAt` of the oldest row loaded. */
+const oldest = (page: NotificationPage) => page.items.at(-1)?.createdAt;
 
 /** Runs before paint in the browser; the server has no layout. */
 const useBrowserLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
@@ -17,13 +23,20 @@ const useBrowserLayoutEffect = typeof window === "undefined" ? useEffect : useLa
  * The notifications page's list (#380). It loads again when the unread counts
  * change and after every gap in the live stream, while the tab is visible,
  * and takes new data from the server render (pressing the bell). What the
- * reader did meanwhile stays; a failed load leaves the list as it is.
+ * reader did meanwhile stays; a failed load leaves the list as it is. Older
+ * rows (#475) load on request, and again with the rest. Another `filter`
+ * starts the list over.
  */
-export function useNotificationList(initial: NotificationPage) {
-  const [state, setState] = useState(() => ({ initial, page: initial, changes: [] as Change[], now: Date.now(), added: { load: 0, count: 0 } }));
+export function useNotificationList(filter: NotificationFilter, initial: NotificationPage) {
+  const [state, setState] = useState(
+    (): State => ({ initial, filter, page: initial, changes: [], now: Date.now(), added: NOTHING_LOADED, older: NOTHING_LOADED, error: null })
+  );
   let current = state;
   if (state.initial !== initial) {
-    current = { ...take(state, initial, NONE), initial };
+    current =
+      state.filter === filter
+        ? { ...take(state, withOlder(state.page, initial), NONE), initial }
+        : { ...take(state, initial, NONE), initial, filter, added: NOTHING_LOADED, older: NOTHING_LOADED, error: null };
     setState(current);
   }
 
@@ -39,14 +52,30 @@ export function useNotificationList(initial: NotificationPage) {
   const load = useCatchUp(async () => {
     clearTimeout(timer.current);
     timer.current = undefined;
-    const savedBefore = new Set(latest.current.changes.filter((c) => c.saved).map((c) => c.key));
-    // eslint-disable-next-line no-restricted-syntax -- useCatchUp catches it and tries again
-    const page = await getNotificationsAction();
-    // The session ended: the next page says so.
-    if (!page) return;
-    keepPlace();
-    setState((s) => take(s, page, savedBefore));
+    for (;;) {
+      const savedBefore = new Set(latest.current.changes.filter((c) => c.saved).map((c) => c.key));
+      const { filter, page } = latest.current;
+      const since = oldest(page);
+      // eslint-disable-next-line no-restricted-syntax -- useCatchUp catches it and tries again
+      const result = await getNotificationsAction({ filter, since });
+      // The session ended: the next page says so.
+      if (!result) return;
+      if (!result.ok) throw new Error(result.error);
+      const isSame = (s: State) => s.filter === filter && oldest(s.page) === since;
+      // Another filter or older rows came meanwhile: this answer is for the list before.
+      if (!isSame(latest.current)) continue;
+      keepPlace();
+      setState((s) => (isSame(s) ? take(s, result.data, savedBefore) : s));
+      return;
+    }
   });
+  // The server render has the first batch only: the older rows kept under it load again too.
+  const rendered = useRef(initial);
+  useEffect(() => {
+    if (rendered.current === initial) return;
+    rendered.current = initial;
+    if (latest.current.page.items.length > initial.items.length) load();
+  }, [initial, load]);
   useStreamEvents((event) => {
     if (event.type !== "unread" || timer.current) return;
     timer.current = setTimeout(() => {
@@ -75,6 +104,27 @@ export function useNotificationList(initial: NotificationPage) {
     });
   };
 
+  const [isLoadingOlder, startOlder] = useTransition();
+  const showOlder = () => {
+    const cursor = current.page.nextCursor;
+    if (!cursor || isLoadingOlder) return;
+    startOlder(async () => {
+      const result = await callAction(() => getNotificationsAction({ filter, cursor }));
+      setState((s) => {
+        // Skip the batch if the list changed while it was loading.
+        if (s.filter !== filter || s.page.nextCursor !== cursor) return s;
+        if (!result?.ok) return { ...s, error: result?.error ?? "Log in again to see older notifications." };
+        const { items, nextCursor } = result.data;
+        return {
+          ...s,
+          page: { ...s.page, items: appendPage(s.page.items, items), nextCursor },
+          older: { load: s.older.load + 1, count: items.length },
+          error: null,
+        };
+      });
+    });
+  };
+
   const { items, unread } = withChanges(current.page, current.changes);
   return {
     items,
@@ -83,13 +133,20 @@ export function useNotificationList(initial: NotificationPage) {
     now: current.now,
     /** Unread ones the last load added at the top. */
     added: current.added,
+    hasOlder: current.page.nextCursor !== null,
+    showOlder,
+    isLoadingOlder,
+    /** Why older ones didn't load. */
+    olderError: current.error,
+    /** What "Show older" added last. */
+    older: current.older,
     /** For the element around the rows. */
     container,
     markRead: (id: string) => {
       if (items.find((n) => n.id === id)?.isRead === false) save({ id }, () => markReadAction(id));
     },
     markAllRead: () => {
-      const upTo = items[0]?.createdAt;
+      const upTo = current.page.newest;
       if (upTo) save({ upTo }, () => markAllReadAction(upTo));
     },
     /** The answer is already saved, and answering reads the notification. */
@@ -97,7 +154,17 @@ export function useNotificationList(initial: NotificationPage) {
   };
 }
 
-type State = { initial: NotificationPage; page: NotificationPage; changes: Change[]; now: number; added: { load: number; count: number } };
+type Loaded = { load: number; count: number };
+type State = {
+  initial: NotificationPage;
+  filter: NotificationFilter;
+  page: NotificationPage;
+  changes: Change[];
+  now: number;
+  added: Loaded;
+  older: Loaded;
+  error: string | null;
+};
 
 function take(state: State, page: NotificationPage, savedBefore: ReadonlySet<number>): State {
   return {

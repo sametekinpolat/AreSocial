@@ -247,14 +247,14 @@ function sampleNotifications(base: number): NotificationPage {
     // A type this build doesn't know (#444).
     n("n12", "JOIN_REQUEST" as SerializedNotification["type"], 1, { summary: "Someone asked to join your community." }),
   ];
-  return { items, unread: items.filter((item) => !item.isRead).length };
+  return { items, unread: items.filter((item) => !item.isRead).length, nextCursor: "older", newest: ago(0.2) };
 }
 
 /** The notifications page (dev styleguide only). */
 export function NotificationsPreview() {
   // Made once: the page starts over when it's given another list (#380).
   const [notifications] = useState(() => sampleNotifications(Date.now()));
-  return <NotificationsClient notifications={notifications} />;
+  return <NotificationsClient filter="all" notifications={notifications} />;
 }
 
 const SKELETONS = {

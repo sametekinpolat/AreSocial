@@ -93,7 +93,7 @@ import { TRUSTED_DEVICE_HEADER } from "../two-factor";
 import type { RichTextDoc } from "../rich-text/schema";
 import type { SearchSort, SearchType } from "../validations/search";
 import type { PushNotificationType } from "../validations/settings";
-import type { CommunityDirectorySort, CommunityPostSort, HomeFeedSort, ReportUserActionKey } from "../validations/api";
+import type { CommunityDirectorySort, CommunityPostSort, HomeFeedSort, NotificationsQuery, ReportUserActionKey } from "../validations/api";
 
 /**
  * Typed client for `/api/v1` (#162), used by the mobile app. Every method
@@ -643,7 +643,8 @@ export function createApiClient(options: ApiClientOptions) {
           request<ProfilePrivacyResponse>("/me/profile-privacy", { method: "PUT", body: input, auth: "required" }),
       },
       notifications: {
-        list: () => request<NotificationsResponse>("/me/notifications", { auth: "required" }),
+        /** Newest first. `cursor` loads the next batch; `since` loads again what's shown (#475). */
+        list: (query: NotificationsQuery = {}) => request<NotificationsResponse>("/me/notifications", { query, auth: "required" }),
         unread: () => request<UnreadCountResponse>("/me/notifications/unread", { auth: "required" }),
         /** Marks one read. Safe to retry. */
         read: (id: string) =>

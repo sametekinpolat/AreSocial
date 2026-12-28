@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { InlineAlert } from "@/components/ui/inline-alert";
 import { Item, ItemList, ItemMeta, MetaDot } from "@/components/ui/item-list";
+import { LoadMore } from "@/components/ui/load-more";
 import { PageHeader } from "@/components/ui/page-header";
 import { RelativeTime } from "@/components/ui/relative-time";
 import { SegmentedControl, type SegmentedOption } from "@/components/ui/segmented-control";
@@ -63,17 +64,6 @@ function usePagedList<T extends { id: string }>(
   const remove = (id: string) => setPage((prev) => ({ ...prev, items: prev.items.filter((item) => item.id !== id) }));
 
   return { ...page, error, isPending, more, remove };
-}
-
-function LoadMore({ show, pending, onClick }: { show: boolean; pending: boolean; onClick: () => void }) {
-  if (!show) return null;
-  return (
-    <div className="flex justify-center pt-1">
-      <Button variant="ghost" size="sm" disabled={pending} onClick={onClick}>
-        {pending ? "Loading…" : "Show older"}
-      </Button>
-    </div>
-  );
 }
 
 function SavedCommentRow({ comment, onUnsaved }: { comment: SavedCommentItem & Dated; onUnsaved: () => void }) {
