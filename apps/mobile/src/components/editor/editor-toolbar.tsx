@@ -70,7 +70,7 @@ export function EditorToolbar({
         showsHorizontalScrollIndicator={false}
         accessibilityRole="toolbar"
         accessibilityLabel="Formatting"
-        contentContainerClassName="items-center gap-0.5 px-1"
+        contentContainerClassName="items-center gap-0.5 px-1 py-0.5"
       >
         {leading && (
           <>
@@ -143,7 +143,7 @@ export function ToolButton({
       accessibilityState={{ selected: active, disabled }}
       disabled={disabled}
       onPress={onPress}
-      hitSlop={2}
+      hitSlop={{ top: 2, bottom: 2, left: 1, right: 1 }}
       className={cx("h-10 w-10 items-center justify-center rounded-control", active && "bg-tint-soft", disabled && "opacity-40")}
     >
       {({ pressed }) => (

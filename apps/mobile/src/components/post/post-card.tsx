@@ -154,7 +154,7 @@ function MetaRow({ post, context }: { post: FeedPostData | PostCardData; context
     <View className="flex-row items-center gap-2.5">
       {context === "feed" ? (
         <>
-          <Pressable onPress={openCommunity} accessibilityRole="link" accessibilityLabel={`c/${post.communityName}`}>
+          <Pressable onPress={openCommunity} hitSlop={2} accessibilityRole="link" accessibilityLabel={`c/${post.communityName}`}>
             <Avatar name={post.communityName} shape="squircle" color={resolveCommunityColor(post.communityName)} />
           </Pressable>
           <View className="flex-1">
@@ -173,6 +173,7 @@ function MetaRow({ post, context }: { post: FeedPostData | PostCardData; context
           <Pressable
             onPress={post.authorUsername ? () => openProfile(post.authorUsername!) : undefined}
             disabled={!post.authorUsername}
+            hitSlop={2}
             accessibilityRole={post.authorUsername ? "link" : undefined}
             accessibilityLabel={handleLabel(post.authorHandle, post.authorUsername)}
           >
@@ -217,6 +218,7 @@ function ActionBar({ post, onVote, voting }: { post: PostCardData; onVote: (valu
         accessibilityState={{ selected: post.isSaved, disabled: save.isPending }}
         onPress={save.toggle}
         disabled={save.isPending}
+        hitSlop={2}
         className="ml-auto h-10 flex-row items-center gap-2 rounded-chip px-3 active:bg-surface-2"
       >
         {post.isSaved ? <BookmarkCheck size={18} color={colors["tint-text"]} /> : <Bookmark size={18} color={colors["fg-muted"]} />}
@@ -228,6 +230,7 @@ function ActionBar({ post, onVote, voting }: { post: PostCardData; onVote: (valu
         accessibilityRole="button"
         accessibilityLabel="Share"
         onPress={() => sharePost(post)}
+        hitSlop={2}
         className="h-10 flex-row items-center gap-2 rounded-chip px-3 active:bg-surface-2"
       >
         <Share2 size={18} color={colors["fg-muted"]} />

@@ -40,7 +40,8 @@ export function Checkbox({
         accessibilityHint={error ?? undefined}
         disabled={disabled}
         onPress={() => onChange(!checked)}
-        className={cx("flex-row items-start gap-2.5", disabled && "opacity-50")}
+        hitSlop={{ top: 8, bottom: 8 }}
+        className={cx("flex-row items-start gap-2.5 py-0.5", disabled && "opacity-50")}
       >
         <View
           className={cx(

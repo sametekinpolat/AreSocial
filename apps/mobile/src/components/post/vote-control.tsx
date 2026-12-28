@@ -101,7 +101,7 @@ function VoteButton({
       accessibilityState={{ selected: active, disabled: !!disabled }}
       onPress={onPress}
       disabled={disabled}
-      hitSlop={4}
+      hitSlop={size === "sm" ? { top: 6, bottom: 6, left: 2, right: 2 } : 4}
       style={({ pressed }) => ({
         backgroundColor: pressed ? mixOklab(color, 14, colors.surface) : "transparent",
         opacity: disabled ? 0.4 : 1,

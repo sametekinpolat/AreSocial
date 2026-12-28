@@ -7,7 +7,7 @@ import { EVENT_ALREADY_CREATED_MESSAGE, newClientKey } from "@aresocial/shared/c
 import { EVENT_LIMITS } from "@aresocial/shared/validations/events";
 import { EventTicket } from "@/components/post/event-ticket";
 import { FormScreen } from "@/components/layout/form-screen";
-import { Button, Chip, Field, InlineAlert, Input, Text, useToast } from "@/components/ui";
+import { Button, Chip, Field, InlineAlert, Input, Text, ToggleChip, useToast } from "@/components/ui";
 import { useCreateEvent } from "@/hooks/use-events";
 import { useAnnounceOnIOS } from "@/lib/announce";
 import { useHoldUpdate } from "@/lib/app-update";
@@ -106,16 +106,15 @@ export default function ScheduleEventScreen() {
 
         <View className="gap-2">
           <Text variant="label">When</Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerClassName="gap-2" accessibilityLabel="Date">
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} className="-my-1" contentContainerClassName="gap-2 py-1" accessibilityLabel="Date">
             {days.map((day) => (
-              <Chip
+              <ToggleChip
                 key={day}
                 tone="event"
-                selected={day === date}
+                pressed={day === date}
                 label={eventDayLabel(day)}
                 onPress={() => setDate(day)}
                 accessibilityRole="radio"
-                accessibilityState={{ selected: day === date }}
               />
             ))}
           </ScrollView>
@@ -152,10 +151,10 @@ export default function ScheduleEventScreen() {
           <View className="flex-row flex-wrap items-center gap-2 pt-1">
             <Text className="font-body-semibold text-xs text-fg-muted">Duration</Text>
             {DURATIONS.map((h) => (
-              <Chip
+              <ToggleChip
                 key={h}
                 tone="event"
-                selected={duration === h}
+                pressed={duration === h}
                 label={`${h}h`}
                 disabled={!startTime || create.isPending}
                 onPress={() => startTime && setEndText(addHours(startTime, h))}

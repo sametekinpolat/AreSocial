@@ -12,7 +12,8 @@ export type TintRole = "tint-soft" | "tint-softer" | "tint-line" | "tint-text" |
 export type ColorRole = BaseRole | TintRole;
 export type ThemeColors = Record<ColorRole, string>;
 
-const REM = 16;
+/** Pixels in 1rem, on the web and in the app (`inlineRem` in its metro.config.js). */
+export const REM = 16;
 const VAR_RE = /^var\(--([a-z]+)-(\d+)\)$/;
 
 /** A role's CSS value (`var(--ink-50)` or `oklch(...)`) as hex. */

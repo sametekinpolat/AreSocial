@@ -4,7 +4,7 @@ import { Ban, MicOff, Trash2 } from "lucide-react-native";
 import { MOD_REASON_MAX, reasonLabel } from "@aresocial/shared/moderation";
 import { RESTRICTION_EFFECTS } from "@aresocial/shared/restrictions";
 import type { ReportUserActionKey } from "@aresocial/shared/validations/api";
-import { Button, Field, Input, Sheet, Text } from "@/components/ui";
+import { Button, Field, Input, Sheet, Text, ToggleChip } from "@/components/ui";
 import { cx } from "@/lib/cx";
 
 /**
@@ -235,15 +235,7 @@ function RestrictForm({
           <Text variant="label">For how long?</Text>
           <View accessibilityRole="radiogroup" className="flex-row flex-wrap gap-2">
             {MUTE_DURATIONS.map((d) => (
-              <Pressable
-                key={d.days}
-                accessibilityRole="radio"
-                accessibilityState={{ checked: days === d.days }}
-                onPress={() => setDays(d.days)}
-                className={cx("h-9 justify-center rounded-chip border px-3", days === d.days ? "border-tint bg-tint-softer" : "border-line bg-surface")}
-              >
-                <Text className="font-body-semibold text-sm text-fg">{d.label}</Text>
-              </Pressable>
+              <ToggleChip key={d.days} label={d.label} pressed={days === d.days} accessibilityRole="radio" onPress={() => setDays(d.days)} />
             ))}
           </View>
         </View>

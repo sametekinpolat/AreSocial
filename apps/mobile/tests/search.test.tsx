@@ -158,7 +158,7 @@ describe("search results", () => {
     await wrap(<SearchScreen />);
     await fireEvent.press(await screen.findByRole("tab", { name: "Comments 2" }, SLOW));
     expect(router.setParams).toHaveBeenCalledWith(expect.objectContaining({ q: "tips", type: "comments" }));
-    await fireEvent.press(screen.getByRole("button", { name: "New" }));
+    await fireEvent.press(screen.getByRole("tab", { name: "New" }));
     expect(router.setParams).toHaveBeenCalledWith(expect.objectContaining({ sort: "new" }));
   });
 

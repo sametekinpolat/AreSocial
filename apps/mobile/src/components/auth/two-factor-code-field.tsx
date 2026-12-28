@@ -64,7 +64,7 @@ export function TwoFactorCodeField({
           autoFocus={autoFocus}
         />
       </Field>
-      <View className="flex-row flex-wrap gap-x-5">
+      <View className="flex-row flex-wrap gap-x-5 gap-y-2">
         {source !== "totp" && methods.includes("totp") && (
           <Button variant="link" size="sm" className="px-0" disabled={disabled} onPress={() => onSourceChange("totp")}>
             Use your authenticator app

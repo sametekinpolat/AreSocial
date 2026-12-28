@@ -19,7 +19,7 @@ export function FlairColorField({ value, onChange, disabled }: { value: string; 
   useAnnounceOnIOS(invalid ? INVALID_COLOR : null);
   return (
     <View className="gap-2">
-      <View accessibilityRole="radiogroup" accessibilityLabel="Preset colours" className="flex-row flex-wrap gap-2">
+      <View accessibilityRole="radiogroup" accessibilityLabel="Preset colours" className="flex-row flex-wrap gap-3">
         <Swatch label="Community colour" on={typed === ""} disabled={disabled} onPress={() => onChange("")} className="w-auto bg-tint-soft px-3">
           <Text className="font-body-semibold text-xs text-tint-text">Auto</Text>
         </Swatch>
@@ -77,7 +77,7 @@ function Swatch({
       accessibilityState={{ checked: on, disabled: !!disabled }}
       disabled={disabled}
       onPress={onPress}
-      hitSlop={4}
+      hitSlop={6}
       className={cx("size-8 items-center justify-center rounded-full", on && "border-2 border-fg", disabled && "opacity-50", className)}
       style={color ? { backgroundColor: color } : undefined}
     >
