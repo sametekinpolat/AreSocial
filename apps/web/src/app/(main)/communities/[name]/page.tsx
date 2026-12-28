@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { auth } from "@/auth";
 import { CommunityPageClient } from "@/components/communities/community-page-client";
 import { getCommunityMeta, getCommunityOverview } from "@/lib/services/communities";
-import { datedPage } from "@/lib/dated";
+import { dated, datedPage, readDated } from "@/lib/dated";
 import { formatCount } from "@/lib/format";
 import { getCommunityPostsPage, parseCommunityPostSort } from "@/lib/services/posts";
 import { getUpcomingEvents } from "@/lib/services/events";
@@ -50,7 +50,7 @@ export default async function CommunityPage({
 
   const [feed, events] = await Promise.all([
     datedPage(() => getCommunityPostsPage(community.id, currentSort, viewerId, null, currentFlair)),
-    getUpcomingEvents(community.id, viewerId),
+    readDated(() => getUpcomingEvents(community.id, viewerId)),
   ]);
 
   return (
@@ -58,7 +58,7 @@ export default async function CommunityPage({
       community={community}
       feed={feed.ok ? feed.data : { items: [], nextCursor: null }}
       moderators={moderators}
-      events={events}
+      events={dated(events.value, events.asOf)}
       isMember={viewer.isMember}
       isBanned={viewer.isBanned}
       canManageSettings={viewer.canManageSettings}

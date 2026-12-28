@@ -8,7 +8,7 @@ import { toast } from "@/components/ui/toast";
 import { useSend } from "@/hooks/use-send";
 
 /**
- * A vote or a save that shows at once (#108, #201) and stays after Back (#379).
+ * A vote, a save or an RSVP that shows at once (#108, #201, #482) and stays after Back (#379).
  *
  * - While a request runs, the guess shows; then what the server stored. The
  *   guess is kept for the tab, so it also shows on a page opened meanwhile (#674).

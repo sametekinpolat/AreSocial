@@ -155,6 +155,20 @@ describe("RSVP on an event post", () => {
     for (const copy of copies()) expect(copy).toMatchObject({ isParticipating: false, participantCount: 4 });
   });
 
+  it("loads the community again when the event ended or is gone, not when the connection failed (#482)", async () => {
+    const stale = () => client.getQueryState(communityKeys.detail("cs_students"))!.isInvalidated;
+    await renderCard();
+    for (const [error, expected] of [
+      [new ApiRequestError("NETWORK", "", 0), false],
+      [new ApiRequestError("NOT_FOUND", "This event doesn't exist.", 404), true],
+    ] as const) {
+      rsvp.mockRejectedValueOnce(error);
+      await fireEvent.press(screen.getByRole("button", { name: "RSVP" }));
+      await waitFor(() => expect(copies()[1]).toMatchObject({ isParticipating: false, participantCount: 4 }));
+      expect(stale()).toBe(expected);
+    }
+  });
+
   it("asks guests to log in instead", async () => {
     jest.mocked(useSession).mockReturnValue({ status: "signed-out" } as ReturnType<typeof useSession>);
     await renderCard();
