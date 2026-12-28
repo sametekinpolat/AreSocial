@@ -293,6 +293,9 @@ function BubbleContent({ message, mine, focused }: { message: DirectMessage; min
   );
 }
 
+/** Reaches up over the message itself, which does nothing: below it the next one starts. */
+const UNSENT_SLOP = { top: 20, bottom: 8, left: 8, right: 8 };
+
 function PendingBubble({ item, onRetry, onRemove }: { item: UnsentMessage; onRetry: () => void; onRemove: () => void }) {
   const { colors } = useTheme();
   return (
@@ -302,7 +305,7 @@ function PendingBubble({ item, onRetry, onRemove }: { item: UnsentMessage; onRet
       </View>
       {item.failed ? (
         <View className="mt-0.5 flex-row items-center gap-4">
-          <Pressable accessibilityRole="button" onPress={onRetry} className="flex-row items-center gap-1" hitSlop={8}>
+          <Pressable accessibilityRole="button" onPress={onRetry} className="flex-row items-center gap-1" hitSlop={UNSENT_SLOP}>
             <RotateCcw size={12} color={colors.danger} />
             <Text className="font-body-semibold text-xs text-danger">Not sent. Retry</Text>
           </Pressable>
@@ -311,7 +314,7 @@ function PendingBubble({ item, onRetry, onRemove }: { item: UnsentMessage; onRet
             accessibilityLabel="Remove unsent message"
             onPress={onRemove}
             className="flex-row items-center gap-1"
-            hitSlop={8}
+            hitSlop={UNSENT_SLOP}
           >
             <X size={12} color={colors["fg-muted"]} />
             <Text className="font-body-semibold text-xs text-fg-muted">Remove</Text>

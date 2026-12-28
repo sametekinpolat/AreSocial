@@ -35,7 +35,7 @@ export default function SettingsScreen() {
   return (
     <Screen>
       <Stack.Screen options={{ title: "Settings" }} />
-      <SegmentedControl<Section> label="Settings sections" options={SECTIONS} value={section} onChange={(s) => router.setParams({ section: s })} />
+      <SegmentedControl<Section> compact label="Settings sections" options={SECTIONS} value={section} onChange={(s) => router.setParams({ section: s })} />
       <View className="gap-4">
         {section === "preferences" ? (
           <PreferencesSection />

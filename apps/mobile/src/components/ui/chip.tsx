@@ -6,7 +6,11 @@ import { useTheme } from "@/theme/theme-provider";
 import { Text } from "./text";
 import { softBg, softText, solidBg, solidRole, solidText, toneRole, type Tone } from "./tones";
 
-/** A small pill. Pressable when `onPress` is given; `selected` uses the solid tone. */
+/**
+ * A small pill that labels something. Pressable when `onPress` is given, with
+ * a larger touch area; to pick from options use `ToggleChip`. `selected` uses
+ * the solid tone.
+ */
 export function Chip({
   label,
   tone = "neutral",
@@ -34,6 +38,7 @@ export function Chip({
       accessibilityRole={props.onPress ? "button" : "text"}
       accessibilityState={props.onPress ? { selected: !!selected } : undefined}
       disabled={!props.onPress}
+      hitSlop={props.onPress ? 8 : undefined}
       className={cx(
         "h-7 flex-row items-center gap-1 self-start rounded-chip px-2.5",
         !custom && (selected ? solidBg[tone] : softBg[tone]),

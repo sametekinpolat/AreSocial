@@ -37,7 +37,7 @@ export function TopBar() {
         >
           <Menu size={22} color={colors.fg} />
         </Pressable>
-        <Pressable accessibilityRole="link" accessibilityLabel="AreSocial home" onPress={() => router.navigate("/")} className="ml-1">
+        <Pressable accessibilityRole="link" accessibilityLabel="AreSocial home" onPress={() => router.navigate("/")} hitSlop={{ top: 11, bottom: 11 }} className="ml-1">
           <Logo />
         </Pressable>
       </View>

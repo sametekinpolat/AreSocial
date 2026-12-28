@@ -65,6 +65,8 @@ export function Button({
       // an accessibilityState a caller passes (a button that looks disabled
       // but explains why when tapped, like Message on profiles).
       disabled={inactive || undefined}
+      // 44 high to the touch (#385); the other sizes already are.
+      hitSlop={size === "sm" ? 4 : undefined}
       className={cx(
         "flex-row items-center justify-center rounded-chip active:opacity-80",
         v.box,

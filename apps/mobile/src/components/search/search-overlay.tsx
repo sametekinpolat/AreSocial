@@ -105,7 +105,7 @@ function SearchPanel({ onClose, community }: { onClose: () => void; community: s
             className="h-11 flex-1 font-body text-[15px] text-fg"
           />
           {value.length > 0 && (
-            <Pressable accessibilityRole="button" accessibilityLabel="Clear search" onPress={() => setValue("")} hitSlop={8}>
+            <Pressable accessibilityRole="button" accessibilityLabel="Clear search" onPress={() => setValue("")} hitSlop={13}>
               <X size={18} color={colors["fg-subtle"]} />
             </Pressable>
           )}
@@ -117,9 +117,9 @@ function SearchPanel({ onClose, community }: { onClose: () => void; community: s
           <>
             {recent.list.length > 0 ? (
               <View>
-                <View className="flex-row items-center justify-between px-2.5 pb-1 pt-1.5">
+                <View className="flex-row items-center justify-between pl-2.5">
                   <GroupLabel>Recent</GroupLabel>
-                  <Pressable accessibilityRole="button" onPress={recent.clear} hitSlop={8}>
+                  <Pressable accessibilityRole="button" onPress={recent.clear} className="h-11 justify-center px-2.5">
                     <Text className="font-body-semibold text-xs text-tint-text">Clear</Text>
                   </Pressable>
                 </View>
@@ -129,7 +129,7 @@ function SearchPanel({ onClose, community }: { onClose: () => void; community: s
                     <Text numberOfLines={1} className="flex-1 font-body text-[15px] text-fg">
                       {r}
                     </Text>
-                    <Pressable accessibilityRole="button" accessibilityLabel={`Remove ${r} from recent searches`} onPress={() => recent.remove(r)} hitSlop={8}>
+                    <Pressable accessibilityRole="button" accessibilityLabel={`Remove ${r} from recent searches`} onPress={() => recent.remove(r)} hitSlop={14}>
                       <X size={16} color={colors["fg-subtle"]} />
                     </Pressable>
                   </Row>
@@ -245,7 +245,7 @@ function GroupLabel({ children }: { children: string }) {
 
 function Row({ label, onPress, children }: { label: string; onPress: () => void; children: React.ReactNode }) {
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} className="flex-row items-center gap-3 rounded-[13px] px-2.5 py-2 active:bg-surface-2">
+    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} className="min-h-11 flex-row items-center gap-3 rounded-[13px] px-2.5 py-2 active:bg-surface-2">
       {children}
     </Pressable>
   );

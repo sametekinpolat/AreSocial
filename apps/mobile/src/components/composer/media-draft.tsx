@@ -253,6 +253,7 @@ function Thumbnail({
 }) {
   const upload = photo.upload;
   const hasCaption = !!photo.caption?.trim();
+  const failed = upload?.status === "failed";
   return (
     <View style={{ width: TILE, height: TILE }} className="overflow-hidden rounded-control bg-surface-3">
       <Image source={{ uri: photo.previewUrl }} style={{ width: TILE, height: TILE }} contentFit="cover" accessibilityLabel={photo.caption || label} />
@@ -262,7 +263,8 @@ function Thumbnail({
         accessibilityLabel={hasCaption ? `Edit caption of ${label}` : `Add a caption to ${label}`}
         disabled={disabled}
         onPress={onCaption}
-        hitSlop={4}
+        // The tile cuts off its outer sides, so it grows inwards; a failed upload has Retry there.
+        hitSlop={{ bottom: 4, left: 4, top: failed ? 0 : 12, right: failed ? 0 : 12 }}
         className={cx("absolute bottom-1 left-1 size-7 items-center justify-center rounded-full", hasCaption ? "bg-tint" : "bg-overlay")}
       >
         <Type size={14} color="#fff" />
@@ -272,7 +274,7 @@ function Thumbnail({
         accessibilityLabel={`Remove ${label}`}
         disabled={disabled}
         onPress={onRemove}
-        hitSlop={4}
+        hitSlop={{ top: 4, right: 4, bottom: 12, left: 12 }}
         className="absolute right-1 top-1 size-7 items-center justify-center rounded-full bg-overlay"
       >
         <X size={14} color="#fff" />
@@ -305,6 +307,7 @@ function UploadOverlay({
             accessibilityLabel={`Retry ${label}`}
             disabled={disabled}
             onPress={onRetry}
+            hitSlop={{ top: 13, bottom: 7 }}
             className="flex-row items-center gap-1 rounded-full bg-white px-2.5 py-1"
           >
             <RotateCw size={12} color="#000" />
