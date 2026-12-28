@@ -21,6 +21,7 @@ import {
 import { BricolageGrotesque_600SemiBold, BricolageGrotesque_700Bold } from "@expo-google-fonts/bricolage-grotesque";
 import { GeistMono_400Regular } from "@expo-google-fonts/geist-mono";
 import { ToastProvider } from "@/components/ui";
+import { AppError, ScreenError } from "@/components/layout/error-screen";
 import { useAppFocus } from "@/hooks/use-app-focus";
 import { useAppUpdateCheck } from "@/hooks/use-app-update";
 import { useAppUpdate } from "@/lib/app-update";
@@ -32,6 +33,15 @@ import { SessionProvider, useSession } from "@/providers/session";
 import { ThemeProvider, useTheme } from "@/theme/theme-provider";
 
 void SplashScreen.preventAutoHideAsync();
+
+/**
+ * A drawing error stays in its own screen, in nested layouts too (#442).
+ * Expo Router doesn't type this setting; tests/error-screen.test.tsx guards its name.
+ */
+export const unstable_settings = { screenErrorBoundary: ScreenError };
+
+/** For errors outside a screen, such as the tab bar or a provider. */
+export { AppError as ErrorBoundary };
 
 /**
  * Providers, then the screens the session allows:
