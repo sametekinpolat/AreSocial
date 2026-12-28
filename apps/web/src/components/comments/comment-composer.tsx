@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type ComponentType } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useSession } from "next-auth/react";
 import { MessageCircle } from "lucide-react";
 import type { CommentEditorProps } from "@/components/comments/comment-editor";
@@ -16,39 +16,16 @@ import type { RichTextDoc } from "@aresocial/shared/rich-text/schema";
 import { ALREADY_POSTED_MESSAGE, newClientKey } from "@aresocial/shared/client-key";
 import { toPlainText } from "@aresocial/shared/rich-text/plain-text";
 import { draftPlace, draftSent, dropDraft, keepDraft, keptDraft, onDraftSent } from "@/lib/unsent-drafts";
+import { lazyComponent, useLazyComponent } from "@/hooks/use-lazy-component";
 import { useMountedRef } from "@/hooks/use-mounted-ref";
 import { useSend } from "@/hooks/use-send";
 import { cn } from "@/lib/utils";
 
-let LoadedEditor: ComponentType<CommentEditorProps> | null = null;
+const editor = lazyComponent<CommentEditorProps>("The comment editor", () => import("@/components/comments/comment-editor").then((m) => m.default));
 
-/**
- * The editor's code loads only when someone starts writing (#156). When it
- * can't load, only the editor's place shows that, and the next time it opens
- * it tries again (#460); `next/dynamic` would replace the page and remember
- * the failure.
- */
+/** The editor's code loads only when someone starts writing (#156). When it can't load, only the editor's place shows that (#460). */
 export function CommentEditor(props: CommentEditorProps) {
-  const [Editor, setEditor] = useState(() => LoadedEditor);
-  const [failed, setFailed] = useState(false);
-  useEffect(() => {
-    if (LoadedEditor) return;
-    let alive = true;
-    import("@/components/comments/comment-editor").then(
-      (module) => {
-        LoadedEditor = module.default;
-        if (alive) setEditor(() => module.default);
-      },
-      (error) => {
-        console.error("The comment editor didn't load", error);
-        if (alive) setFailed(true);
-      }
-    );
-    return () => {
-      alive = false;
-    };
-  }, []);
-
+  const { Component: Editor, failed } = useLazyComponent(editor);
   if (Editor) return <Editor {...props} />;
   if (!failed) return <div className="h-[9.5rem] rounded-control bg-surface-2" />;
   return (

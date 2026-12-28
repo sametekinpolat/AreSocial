@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Page } from "@playwright/test";
 import { APP_UPDATED_MESSAGE, MISSING_SCRIPT_MESSAGE } from "@aresocial/shared/request-errors";
-import { expectSamePage, forgetActions, open, removeScripts, repair, restoreScripts } from "./broken-requests";
+import { EDITOR_CODE, expectSamePage, forgetActions, open, removeScripts, repair, restoreScripts } from "./broken-requests";
 import { E2E_PASSWORD, USERS, WELCOME_POST } from "./data";
 import { one } from "./db";
 import { as, expect, test, toast, visible } from "./fixtures";
@@ -81,6 +81,29 @@ test.describe("on a post", () => {
     await reload(page);
     await page.getByRole("button", { name: "Add a comment…" }).click();
     await expect(page.getByRole("textbox", { name: "Comment", exact: true })).toBeVisible();
+  });
+});
+
+test.describe("when the post editor can't load (#422)", () => {
+  test.use(as("member"));
+
+  test("the page keeps working, and opening the editor again loads it", async ({ page }) => {
+    await open(page, "/");
+    await removeScripts(page, EDITOR_CODE);
+    const box = page.getByRole("button", { name: "What's on your mind?" });
+    const title = page.getByRole("textbox", { name: "Post title" });
+    await box.click();
+    await expect(alert(page, MISSING_SCRIPT_MESSAGE)).toBeVisible();
+    await expect(visible(page.getByRole("button", { name: "Reload" }))).toBeVisible();
+    await expect(page.getByRole("button", { name: "Post", exact: true })).toBeDisabled();
+    await expectSamePage(page);
+
+    await restoreScripts(page);
+    await page.getByRole("main").getByRole("button", { name: "Cancel" }).click();
+    await box.click();
+    await expect(title).toBeFocused();
+    await expect(alert(page, MISSING_SCRIPT_MESSAGE)).toHaveCount(0);
+    await expectSamePage(page);
   });
 });
 

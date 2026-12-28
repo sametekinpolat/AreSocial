@@ -52,7 +52,7 @@ import { AuthPrompt } from "@/components/auth/auth-prompt";
 import { InviteUserForm } from "@/components/communities/invite-user-form";
 import { CreateEventForm } from "@/components/communities/create-event-form";
 import { useMembership } from "@/hooks/use-membership";
-import { PostEditor } from "@/components/post/editor/post-editor";
+import { PostEditor, preloadPostEditorProps } from "@/components/post/editor/lazy-post-editor";
 import { useDiscardSheet } from "@/hooks/use-discard-sheet";
 import { usePostComposer } from "@/hooks/use-post-composer";
 import { ComposerFlairPicker } from "@/components/flairs/composer-flair-picker";
@@ -310,6 +310,7 @@ function CommunityComposer({
             ref={promptRef}
             type="button"
             onClick={() => setIsExpanded(true)}
+            {...preloadPostEditorProps}
             className="flex w-full items-center gap-3 text-left"
           >
             <Avatar name={handle} src={session?.user?.image} size="md" />

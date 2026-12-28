@@ -17,6 +17,22 @@ const INSENSITIVE_MODE = {
   message: "Compare with plain equals on a citext column. For a prefix match, use escapeLike() (src/lib/search/query.ts).",
 };
 
+/** The editors would add about a third to a reading page's scripts (#422). */
+const EDITOR_IMPORTS = [
+  {
+    group: ["**/post/editor/post-editor", "./post-editor"],
+    message: "Import PostEditor from components/post/editor/lazy-post-editor, so pages for reading don't load it.",
+  },
+  {
+    group: ["**/comments/comment-editor", "./comment-editor"],
+    message: "Import CommentEditor from components/comments/comment-composer, so pages for reading don't load it.",
+  },
+  {
+    group: ["@tiptap/*", "**/rich-text/editor-extensions", "./editor-extensions"],
+    message: "This is the text editor's code. Load it with lazyComponent (hooks/use-lazy-component.ts).",
+  },
+].map((pattern) => ({ ...pattern, allowTypeImports: true }));
+
 const eslintConfig = defineConfig([
   ...nextVitals,
   ...nextTs,
@@ -51,6 +67,17 @@ const eslintConfig = defineConfig([
         })),
       ],
     },
+  },
+  {
+    files: ["src/**"],
+    // The editors themselves, and the style guide, which shows them.
+    ignores: [
+      "src/components/post/editor/post-editor.tsx",
+      "src/components/comments/comment-editor.tsx",
+      "src/components/rich-text/editor-extensions.ts",
+      "src/app/styleguide/**",
+    ],
+    rules: { "@typescript-eslint/no-restricted-imports": ["error", { patterns: EDITOR_IMPORTS }] },
   },
   {
     // Playwright fixtures call `use()`, which is not a React hook.
