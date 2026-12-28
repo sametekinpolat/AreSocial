@@ -48,6 +48,19 @@ function SheetOverlay({
 /** How far down a bottom sheet must be dragged to close, as in the app's kit Sheet. */
 const SWIPE_CLOSE_PX = 80
 
+/**
+ * Whether a finger on `target` may drag the sheet closed (#382). Not from a
+ * text field, nor while the sheet or anything in it under the finger is
+ * scrolled down: that finger is typing or scrolling.
+ */
+export function canDragSheet(target: Element, sheet: Element) {
+  if (target.closest("input, textarea, select, [contenteditable]")) return false
+  for (let el: Element | null = target; el; el = el === sheet ? null : el.parentElement) {
+    if (el.scrollTop > 0) return false
+  }
+  return true
+}
+
 function SheetContent({
   className,
   children,
@@ -63,22 +76,27 @@ function SheetContent({
   const closeRef = React.useRef<HTMLButtonElement>(null)
   const dragStart = React.useRef<number | null>(null)
   const [drag, setDrag] = React.useState(0)
+  const stopDrag = () => {
+    dragStart.current = null
+    setDrag(0)
+  }
   const swipeHandlers =
     side === "bottom"
       ? {
           onTouchStart: (e: React.TouchEvent<HTMLDivElement>) => {
-            // Only from the top of a scrolled list, so scrolling up still scrolls.
-            const scroller = (e.target as HTMLElement).closest("[data-sheet-scroll]")
-            dragStart.current = scroller && scroller.scrollTop > 0 ? null : e.touches[0].clientY
+            dragStart.current = canDragSheet(e.target as Element, e.currentTarget) ? e.touches[0].clientY : null
           },
           onTouchMove: (e: React.TouchEvent<HTMLDivElement>) => {
-            if (dragStart.current !== null) setDrag(Math.max(0, e.touches[0].clientY - dragStart.current))
+            if (dragStart.current === null) return
+            // Once this touch has scrolled the content, closing takes a new swipe.
+            if (canDragSheet(e.target as Element, e.currentTarget)) setDrag(Math.max(0, e.touches[0].clientY - dragStart.current))
+            else stopDrag()
           },
           onTouchEnd: () => {
             if (drag > SWIPE_CLOSE_PX) closeRef.current?.click()
-            dragStart.current = null
-            setDrag(0)
+            stopDrag()
           },
+          onTouchCancel: stopDrag,
         }
       : {}
   return (
