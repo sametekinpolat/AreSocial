@@ -52,7 +52,7 @@ describe("users", () => {
     const profile = await getUserProfile((await findProfileUser("ada"))!, viewer.id);
 
     expect(profile.stats).toEqual({ posts: 1, comments: 1, communities: 2 });
-    expect(profile.posts.map((p) => p.title)).toEqual(["Kept"]);
+    expect(profile.posts.items.map((p) => p.title)).toEqual(["Kept"]);
     expect(profile.moderates).toEqual(
       expect.arrayContaining([
         { name: "ada_club", role: "owner" },

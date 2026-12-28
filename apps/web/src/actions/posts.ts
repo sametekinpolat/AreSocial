@@ -3,12 +3,14 @@
 import { withWebOrigin } from "@/lib/web-origin";
 import { revalidatePath } from "next/cache";
 import { limitAction } from "@/lib/action-limits";
-import { createPost, deletePost, getOwnPostBody, getPostLocation, setPostVote, updatePost } from "@/lib/services/posts";
+import { createPost, deletePost, getOwnPostBody, getPostForList, getPostLocation, setPostVote, updatePost } from "@/lib/services/posts";
 import { setPostSaved } from "@/lib/services/saved";
 import { toActionState, type ActionState } from "@/lib/services/result";
 import type { SaveResult } from "@/hooks/use-optimistic-save";
 import type { VoteResult } from "@/lib/votes";
 import { requireViewer } from "@/lib/viewer";
+import { readDated, type Dated } from "@/lib/dated";
+import type { FeedPostData } from "@aresocial/shared/posts";
 
 /** The post an earlier try had already saved, without the latest changes (#369): the composer goes on editing it. */
 export type SavedPost = { id: string; community: { id: string; name: string }; flairId: string | null };
@@ -42,13 +44,15 @@ export async function createPostAction(
   return toActionState(result);
 }
 
-export async function updatePostAction(formData: FormData): Promise<PostActionResult> {
+/** Answers the post as it is now, for the lists that show it (#362). */
+export async function updatePostAction(formData: FormData): Promise<PostActionResult & { post?: FeedPostData & Dated }> {
   const session = await requireViewer("Please log in before editing a post.");
   if (session.refused) return session.refused;
   const limited = await limitAction("postEdit", session.user.id);
   if (limited) return toActionState(limited);
 
-  const result = await withWebOrigin(() => updatePost(session.user.id, String(formData.get("postId") || ""), {
+  const postId = String(formData.get("postId") || "");
+  const result = await withWebOrigin(() => updatePost(session.user.id, postId, {
     title: formData.get("title"),
     content: formData.get("content") ?? undefined,
     body: formData.get("body") ?? undefined,
@@ -58,8 +62,10 @@ export async function updatePostAction(formData: FormData): Promise<PostActionRe
     // Absent: flair unchanged. "": remove it.
     flairId: formData.has("flairId") ? formData.get("flairId") : undefined,
   }));
-  if (result.ok) revalidatePath("/");
-  return toActionState(result);
+  if (!result.ok) return toActionState(result);
+  revalidatePath("/");
+  const { value: post, asOf } = await readDated(() => getPostForList(postId, session.user.id));
+  return { ...toActionState(result), ...(post && { post: { ...post, asOf } }) };
 }
 
 export async function deletePostAction(formData: FormData): Promise<PostActionResult> {

@@ -51,6 +51,27 @@ if (typeof window !== "undefined") {
   );
 }
 
+/** The feeds on screen, told when one of their items changes. */
+const onScreen = new Set<(viewerId: string, id: string, now: Item | null) => void>();
+
+/** `items` with one of them as it is `now`, or without it. */
+export function changeItem<T extends Item>(items: T[], id: string, now: Item | null): T[] {
+  if (!items.some((item) => item.id === id)) return items;
+  return now ? items.map((item) => (item.id === id ? { ...item, ...now } : item)) : items.filter((item) => item.id !== id);
+}
+
+/**
+ * Shows an edit or a deletion (`null`) in every feed this tab has loaded
+ * for the viewer, on screen or kept for Back (#362). The server sends only
+ * the first batch again after a change, so later batches would stay as they were.
+ */
+export function changeLoadedItem(viewerId: string, id: string, now: Item | null) {
+  for (const [key, feed] of loadedFeeds) {
+    if (key.startsWith(`${viewerId}:`)) loadedFeeds.set(key, { ...feed, items: changeItem(feed.items, id, now) });
+  }
+  onScreen.forEach((change) => change(viewerId, id, now));
+}
+
 type Restored<T> = Loaded<T> & { scrollY: number };
 
 /** What this feed had loaded, if Back or Forward brought the reader to it. */
@@ -73,8 +94,10 @@ export function appendPage<T extends Item>(items: T[], more: T[]): T[] {
  * - Loaded posts that rank after the fresh batch stay, with their cursor,
  *   so the reader keeps their place and nothing falls into a gap.
  * - If none of the old posts are in the fresh batch, the feed starts over.
+ * - A fresh batch without a cursor is the whole feed, so nothing older is kept.
  */
 export function mergeFirstPage<T extends Item>(shown: Loaded<T>, first: Page<T>): Loaded<T> {
+  if (first.nextCursor === null) return { items: first.items, nextCursor: null };
   const firstIds = new Set(first.items.map((item) => item.id));
   let last = -1;
   shown.items.forEach((item, i) => {
@@ -131,6 +154,14 @@ export function useInfiniteFeed<T extends Item>(
     const saved = loadedFeeds.get(key);
     loadedFeeds.set(key, { items: state.items, nextCursor: state.nextCursor, scrollY: saved?.scrollY ?? 0 });
   }, [key, state.items, state.nextCursor]);
+
+  useEffect(() => {
+    const change = (viewerId: string, id: string, now: Item | null) => {
+      if (key.startsWith(`${viewerId}:`)) setState((prev) => ({ ...prev, items: changeItem(prev.items, id, now) }));
+    };
+    onScreen.add(change);
+    return () => void onScreen.delete(change);
+  }, [key]);
 
   // Remember the scroll position while this feed is on screen. A layout effect
   // stops listening before the next page scrolls to the top: a plain effect

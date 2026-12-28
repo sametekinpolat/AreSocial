@@ -44,8 +44,7 @@ function usePagedList<T extends { id: string }>(
 
   if (seen !== first) {
     setSeen(first);
-    // Without a cursor the fresh batch is the whole list, so nothing older is left to keep.
-    setPage((prev) => (first.nextCursor === null ? first : mergeFirstPage(prev, first)));
+    setPage((prev) => mergeFirstPage(prev, first));
   }
 
   const more = () =>

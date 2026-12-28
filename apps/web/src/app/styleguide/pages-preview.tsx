@@ -90,11 +90,11 @@ export function ProfilePreview({ posts }: { posts: (PostCardData & Dated)[] }) {
       hidden={NOTHING_HIDDEN}
       hiddenFromOthers={{ ...NOTHING_HIDDEN, comments: true }}
       stats={{ posts: posts.length, comments: 2, communities: 2 }}
-      posts={posts}
-      comments={[
+      posts={{ items: posts, nextCursor: null }}
+      comments={{ nextCursor: null, items: [
         { asOf: base, id: "m1", body: "Count me in! I'll bring the coffee ☕ and a spare headlamp for anyone who needs one.", score: 24, createdAt: new Date(base - 2 * 3_600_000).toISOString(), postId: "p1", postTitle: "Sunday long run — who's in?", communityName: "runners", authorImage: null },
         { asOf: base, id: "m2", body: "Honestly the 50mm f/1.8 is still the best money you can spend.", score: -3, createdAt: new Date(base - 30 * 3_600_000).toISOString(), postId: "p2", postTitle: "First prime lens?", communityName: "photography", authorImage: null },
-      ]}
+      ] }}
       communities={[
         { id: "c0", name: "runners", description: COMMUNITIES[0].description, memberCount: 1240 },
         { id: "c3", name: "photography", description: COMMUNITIES[3].description, memberCount: 2210 },

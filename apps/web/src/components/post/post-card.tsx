@@ -38,6 +38,7 @@ import { UserLink } from "@/components/user/user-link";
 import { UserBadge } from "@/components/ui/user-badge";
 import { InlineAlert } from "@/components/ui/inline-alert";
 import { useShare } from "@/hooks/use-share";
+import { changeLoadedItem } from "@/hooks/use-infinite-feed";
 import { useOptimisticSave } from "@/hooks/use-optimistic-save";
 import { useUploadSwitches } from "@/hooks/use-upload-switches";
 import { useCommunityFlairs } from "@/hooks/use-community-flairs";
@@ -255,6 +256,7 @@ export function PostCard({
       }
       setIsEditing(false);
       setFullBody(null);
+      if ("post" in result && result.post) changeLoadedItem(post.authorId, post.id, result.post);
       toast.success("Post updated");
     });
   }
@@ -277,6 +279,7 @@ export function PostCard({
       }
       setConfirmingDelete(false);
       toast.success("Post deleted");
+      changeLoadedItem(post.authorId, post.id, null);
       onDeleted?.();
     });
   }

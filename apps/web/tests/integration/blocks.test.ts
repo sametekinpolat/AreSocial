@@ -196,15 +196,15 @@ describe("hiding blocked users' content", () => {
 
     const profile = await getUserProfile((await findProfileUser("troll"))!, viewer.id);
     expect(profile.viewerHasBlocked).toBe(true);
-    expect(profile.posts).toEqual([]);
-    expect(profile.comments).toEqual([]);
+    expect(profile.posts).toEqual({ items: [], nextCursor: null });
+    expect(profile.comments).toEqual({ items: [], nextCursor: null });
 
     // The page shows the troll "account unavailable" for the viewer's profile.
     expect(await isBlockedBy(troll.id, viewer.id)).toBe(true);
 
     const asGuest = await getUserProfile((await findProfileUser("troll"))!, null);
     expect(asGuest.viewerHasBlocked).toBe(false);
-    expect(asGuest.posts).toHaveLength(1);
-    expect(asGuest.comments).toHaveLength(1);
+    expect(asGuest.posts.items).toHaveLength(1);
+    expect(asGuest.comments.items).toHaveLength(1);
   });
 });

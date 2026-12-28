@@ -195,6 +195,12 @@ export async function getPost(postId: string, viewerId: string | null): Promise<
   return post ?? null;
 }
 
+/** One visible post as lists show it, with an excerpt instead of the full body; `null` if missing or removed. */
+export async function getPostForList(postId: string, viewerId: string): Promise<FeedPostData | null> {
+  const [post] = await findPostCards({ where: { id: postId, ...visiblePostWhere }, take: 1 }, viewerId);
+  return post ?? null;
+}
+
 /**
  * The author of a visible post the viewer can't see because they blocked
  * them, so the post page can offer to unblock; `null` otherwise.

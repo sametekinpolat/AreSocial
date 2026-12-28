@@ -4,6 +4,7 @@ import { ProfileBadges, type BadgeAdmin } from "@/components/badges/profile-badg
 import type { BadgeDisplay } from "@aresocial/shared/badges";
 import { useState, type ReactNode } from "react";
 import Link from "next/link";
+import { usePathname, useSearchParams } from "next/navigation";
 import { useSession } from "next-auth/react";
 import {
   ArrowBigUp,
@@ -35,7 +36,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { ReportSheet } from "@/components/reports/report-sheet";
 import { MessageButton } from "@/components/messages/message-button";
-import type { MessageEligibility } from "@aresocial/shared/api";
+import type { MessageEligibility, Page } from "@aresocial/shared/api";
 import { Chip } from "@/components/ui/chip";
 import { Cover } from "@/components/ui/cover";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -50,10 +51,14 @@ import { CommunityCard, type CommunityCardData } from "@/components/community/co
 import { CommunityTheme } from "@/components/community/community-theme";
 import { CommentScore } from "@/components/comments/comment-score";
 import { PostCard, type PostCardData } from "@/components/post/post-card";
+import { FeedMore } from "@/components/post/feed-more";
+import { ItemListSkeleton } from "@/components/loading/skeletons";
+import { loadProfileCommentsAction, loadProfilePostsAction } from "@/actions/feed";
 import type { Dated } from "@/lib/dated";
 import { COMPOSE_FALLBACK_HREF } from "@/lib/compose";
 import { formatCount, formatMonthYear } from "@/lib/format";
 import { cn, commentPath, formatKarma } from "@/lib/utils";
+import { useInfiniteFeed } from "@/hooks/use-infinite-feed";
 import { useShare } from "@/hooks/use-share";
 import { InlineAlert } from "@/components/ui/inline-alert";
 import {
@@ -98,8 +103,9 @@ type UserProfileClientProps = {
   hiddenFromOthers: ProfileHidden;
   /** `null` when that list is hidden from the viewer. */
   stats: { posts: number | null; comments: number | null; communities: number | null };
-  posts: (PostCardData & Dated)[];
-  comments: ProfileComment[];
+  /** The first batch of each; the rest loads as the reader scrolls (#362). */
+  posts: Page<PostCardData & Dated>;
+  comments: Page<ProfileComment>;
   communities: CommunityCardData[];
   moderates: { name: string; role: "owner" | "moderator" }[];
   /** Staff title, global moderator and team badges, in display order (#138). */
@@ -110,7 +116,22 @@ type UserProfileClientProps = {
   messaging?: MessageEligibility | null;
 };
 
-type Tab = "posts" | "comments" | "communities" | "about";
+const TABS = ["posts", "comments", "communities", "about"] as const;
+type Tab = (typeof TABS)[number];
+
+/** The open tab, kept in the address so Back returns to it (#362). Switching replaces the address, so it adds no step to Back. */
+function useTab() {
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const tab = TABS.find((t) => t === searchParams.get("tab")) ?? "posts";
+  const setTab = (next: Tab) => {
+    const params = new URLSearchParams(searchParams);
+    if (next === "posts") params.delete("tab");
+    else params.set("tab", next);
+    window.history.replaceState(null, "", params.size ? `${pathname}?${params}` : pathname);
+  };
+  return [tab, setTab] as const;
+}
 
 // ─── Side panels (right rail on desktop, "About" tab on mobile) ───────────────
 
@@ -226,6 +247,16 @@ function CommentList({ comments, author }: { comments: ProfileComment[]; author:
   );
 }
 
+/** What `FeedMore` needs from a list. */
+const moreProps = ({ items, hasMore, isPending, error, added, more }: ReturnType<typeof useInfiniteFeed<{ id: string }>>) => ({
+  hasMore,
+  isPending,
+  error,
+  added,
+  count: items.length,
+  onMore: more,
+});
+
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
 export function UserProfileClient({
@@ -236,8 +267,8 @@ export function UserProfileClient({
   hidden,
   hiddenFromOthers,
   stats,
-  posts,
-  comments,
+  posts: firstPosts,
+  comments: firstComments,
   communities,
   moderates,
   badges,
@@ -247,7 +278,11 @@ export function UserProfileClient({
   const { status } = useSession();
   const isLoggedIn = status === "authenticated";
   const [isReporting, setIsReporting] = useState(false);
-  const [tab, setTab] = useState<Tab>("posts");
+  const [tab, setTab] = useTab();
+  const posts = useInfiniteFeed(`profile:${user.id}:posts`, firstPosts, (cursor) => loadProfilePostsAction(user.username, cursor));
+  const comments = useInfiniteFeed(`profile:${user.id}:comments`, firstComments, (cursor) =>
+    loadProfileCommentsAction(user.username, cursor)
+  );
   const [showAuthPrompt, setShowAuthPrompt] = useState(false);
   const { share, copied } = useShare();
 
@@ -389,49 +424,62 @@ export function UserProfileClient({
               />
             </div>
 
-            {viewerHasBlocked && (tab === "posts" || tab === "comments") && (
-              <BlockedNotice userId={user.id} handle={user.username} />
+            {viewerHasBlocked && tab !== "communities" && (
+              <div className={cn(tab === "about" && "max-lg:hidden")}>
+                <BlockedNotice userId={user.id} handle={user.username} />
+              </div>
             )}
 
-            {tab === "posts" && !viewerHasBlocked && (
-              <HiddenSection section="posts" {...hiddenProps}>
-                {posts.length === 0 ? (
-                  <EmptyState
-                    icon={<FileText />}
-                    title={`${who} posted yet`}
-                    description={isOwnProfile ? "Share something with one of your communities." : undefined}
-                    action={
-                      isOwnProfile ? (
-                        <Button asChild>
-                          <Link href={COMPOSE_FALLBACK_HREF}>
-                            <PenLine /> Write a post
-                          </Link>
-                        </Button>
-                      ) : undefined
-                    }
-                  />
-                ) : (
-                  <div className="space-y-3">
-                    {posts.map((post, i) => (
-                      <PostCard
-                        key={post.id}
-                        post={post}
-                        context="feed"
-                        index={i}
-                        onGuestAction={() => setShowAuthPrompt(true)}
-                      />
-                    ))}
-                  </div>
-                )}
-              </HiddenSection>
+            {/* About is a tab on small screens only: next to its panel on large ones, Posts shows. */}
+            {(tab === "posts" || tab === "about") && !viewerHasBlocked && (
+              <div className={cn(tab === "about" && "max-lg:hidden")}>
+                <HiddenSection section="posts" {...hiddenProps}>
+                  {posts.items.length === 0 ? (
+                    <EmptyState
+                      icon={<FileText />}
+                      title={`${who} posted yet`}
+                      description={isOwnProfile ? "Share something with one of your communities." : undefined}
+                      action={
+                        isOwnProfile ? (
+                          <Button asChild>
+                            <Link href={COMPOSE_FALLBACK_HREF}>
+                              <PenLine /> Write a post
+                            </Link>
+                          </Button>
+                        ) : undefined
+                      }
+                    />
+                  ) : (
+                    <div className="space-y-3">
+                      {posts.items.map((post, i) => (
+                        <PostCard
+                          key={post.id}
+                          post={post}
+                          context="feed"
+                          index={i}
+                          onGuestAction={() => setShowAuthPrompt(true)}
+                        />
+                      ))}
+                      <FeedMore {...moreProps(posts)} />
+                    </div>
+                  )}
+                </HiddenSection>
+              </div>
             )}
 
             {tab === "comments" && !viewerHasBlocked && (
               <HiddenSection section="comments" {...hiddenProps}>
-                {comments.length === 0 ? (
+                {comments.items.length === 0 ? (
                   <EmptyState icon={<MessageCircle />} title={`${who} commented yet`} />
                 ) : (
-                  <CommentList comments={comments} author={user.username} />
+                  <div className="space-y-3">
+                    <CommentList comments={comments.items} author={user.username} />
+                    <FeedMore
+                      {...moreProps(comments)}
+                      noun={{ one: "comment", many: "comments" }}
+                      skeleton={<ItemListSkeleton rows={2} />}
+                    />
+                  </div>
                 )}
               </HiddenSection>
             )}
