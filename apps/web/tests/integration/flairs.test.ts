@@ -121,6 +121,21 @@ describe("managing flairs", () => {
     expectFail(await createFlair(owner.id, profile.id, { name: "Nope" }), "INVALID");
   });
 
+  it("refuses an order that isn't exactly the current flairs, and gives new ones their own positions (#381)", async () => {
+    const { owner, community, ownerToken } = await setup();
+    await Promise.all(["A", "B", "C"].map((name) => flair(owner, community, name)));
+    const before = await flairsOf(community.id);
+    expect(before.map((f) => f.displayOrder)).toEqual([0, 1, 2]);
+
+    const [a, b, c] = (await prisma.postFlair.findMany({ where: { communityId: community.id }, orderBy: { displayOrder: "asc" } })).map((f) => f.id);
+    for (const ids of [[b, a], [b, a, a], [b, a, crypto.randomUUID()], []]) {
+      expect(await errorCode(await orderFlairs(community.name, ids, ownerToken), 409)).toBe("CONFLICT");
+    }
+    expect(await flairsOf(community.id)).toEqual(before);
+    await json(await orderFlairs(community.name, [c, b, a], ownerToken), 200);
+    expect((await flairsOf(community.id)).map((f) => f.name)).toEqual(before.map((f) => f.name).reverse());
+  });
+
   it("deletes a flair only while no post uses it; one in use can be retired", async () => {
     const { owner, community, ownerToken } = await setup();
     const used = await flair(owner, community, "Used");

@@ -129,6 +129,34 @@ describe("rules", () => {
     await pressAlert("Delete");
     await waitFor(() => expect(settings.deleteRule).toHaveBeenCalledWith("cs_students", "r1"));
   });
+
+  it("loads the current rules when an outdated order is refused (#381)", async () => {
+    await wrap();
+    await screen.findByText("No spam");
+    const [kind, spam] = makeSettings().rules;
+    settings.get.mockResolvedValue(
+      makeSettings({ rules: [{ id: "r3", title: "No exam leaks", description: null, displayOrder: 0 }, { ...kind!, displayOrder: 1 }, { ...spam!, displayOrder: 2 }] })
+    );
+    settings.reorderRules.mockRejectedValueOnce(new ApiRequestError("CONFLICT", "The rules have changed. Check the list and try again.", 409));
+    await fireEvent.press(button('Move "No spam" up'));
+    expect(await screen.findByText("The rules have changed. Check the list and try again.")).toBeOnTheScreen();
+    expect(await screen.findByText("No exam leaks")).toBeOnTheScreen();
+
+    await waitFor(() => expect(button('Move "No spam" up')).toBeEnabled());
+    await fireEvent.press(button('Move "No spam" up'));
+    await waitFor(() => expect(settings.reorderRules).toHaveBeenLastCalledWith("cs_students", ["r3", "r2", "r1"]));
+  });
+
+  it("stops adding at the limit, and says so (#381)", async () => {
+    const { perCommunityMax } = RULE_LIMITS;
+    settings.get.mockResolvedValue(
+      makeSettings({ rules: Array.from({ length: perCommunityMax }, (_, i) => ({ id: `r${i}`, title: `Rule ${i}`, description: null, displayOrder: i })) })
+    );
+    await wrap();
+    expect(await screen.findByText(`Rules · ${perCommunityMax}/${perCommunityMax}`)).toBeOnTheScreen();
+    expect(screen.getByText(/Delete one you no longer need to add another/)).toBeOnTheScreen();
+    expect(button("Add")).toBeDisabled();
+  });
 });
 
 describe("post flairs (#320)", () => {
