@@ -6,7 +6,8 @@ import { TabBar } from "@/components/layout/tab-bar";
 import { api } from "@/lib/api";
 import { TestProviders, testQueryClient } from "./providers";
 
-jest.mock("expo-router", () => ({ router: { push: jest.fn(), navigate: jest.fn() }, usePathname: () => "/" }));
+jest.mock("expo-router", () => ({ router: { push: jest.fn(), navigate: jest.fn() }, usePathname: () => mockPathname, useSegments: () => [] }));
+let mockPathname = "/";
 jest.mock("@/lib/api", () => ({
   api: { me: { communities: jest.fn(), notifications: { unread: jest.fn() } }, users: { get: jest.fn() } },
 }));
@@ -44,6 +45,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   client = testQueryClient();
   mockStatus = "signed-out";
+  mockPathname = "/";
 });
 
 describe("bottom tab bar", () => {
@@ -155,6 +157,18 @@ describe("sidebar", () => {
     await fireEvent.press(screen.getByText("c/chess"));
     expect(onNavigate).toHaveBeenCalled();
     expect(router.navigate).toHaveBeenCalledWith({ pathname: "/communities/[name]", params: { name: "chess" } });
+  });
+
+  it("marks only the community you're in (#485)", async () => {
+    mockStatus = "signed-in";
+    mockPathname = "/communities/math_club";
+    communities.mockResolvedValue([
+      { id: "1", name: "math" },
+      { id: "2", name: "math_club" },
+    ]);
+    await wrap(<SidebarContent onNavigate={jest.fn()} />);
+    expect(await screen.findByRole("link", { name: /c\/math_club$/, selected: true })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /c\/math$/, selected: false })).toBeTruthy();
   });
 
   it("asks nothing of the API for guests, and shows them no Notifications or Profile (#305)", async () => {

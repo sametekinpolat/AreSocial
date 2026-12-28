@@ -7,7 +7,7 @@ import { BlockedNotice } from "@/components/blocks/blocked-notice";
 import { getBlockedPostAuthor, getPost } from "@/lib/services/posts";
 import { getCommentThread, getPostComments } from "@/lib/services/comments";
 import { dated, datedPage, readDated } from "@/lib/dated";
-import { postPath } from "@/lib/utils";
+import { postMetadata } from "@/lib/post-metadata";
 import { linkedCommentId } from "@aresocial/shared/validations/api";
 import { getCommunitySummary } from "@/lib/services/communities";
 import { getViewerHandle } from "@/lib/services/users";
@@ -30,11 +30,7 @@ export async function generateMetadata({ params }: { params: Params }): Promise<
   const session = await auth();
   const post = await findPost(id, session?.user?.id ?? null);
   if (!post) return { title: "Post not found" };
-  return {
-    title: `${post.title} · c/${post.communityName}`,
-    // Links to its comments are the same page (#419).
-    alternates: { canonical: postPath(post.communityName, post.id, post.title) },
-  };
+  return postMetadata(post);
 }
 
 /** The conversation around the linked comment; `null` when the comment is missing or on another post. */

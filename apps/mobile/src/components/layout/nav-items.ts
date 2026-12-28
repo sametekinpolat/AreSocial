@@ -1,5 +1,5 @@
-import { useCallback } from "react";
-import { router, usePathname } from "expo-router";
+import { useCallback, useEffect } from "react";
+import { router, usePathname, useSegments, type Href } from "expo-router";
 import { Bell, Compass, Home, User, type LucideIcon } from "lucide-react-native";
 import { useSession } from "@/providers/session";
 
@@ -43,17 +43,37 @@ export const TAB_HREF = {
   profile: "/profile",
 } as const satisfies Record<NavItem["tab"], string>;
 
+/** The composer a guest asked for, while they log in. */
+let afterSignIn: Href | null = null;
+
 /**
  * The global "Create post" action (sidebar button and the raised tab).
- * Guests log in first, as on the web. Members get the composer (#180),
- * with the community already picked when they're on its page.
+ * It opens the composer (#180), with the community already picked on its
+ * page. Guests log in first, and the composer opens after that (#485).
  */
 export function useCreatePost() {
   const { status } = useSession();
   const pathname = usePathname();
   return useCallback(() => {
-    if (status !== "signed-in") return router.push("/login");
     const community = /^\/communities\/([^/]+)$/.exec(pathname)?.[1];
-    router.push(community ? { pathname: "/compose", params: { community: decodeURIComponent(community) } } : "/compose");
+    const composer: Href = community ? { pathname: "/compose", params: { community: decodeURIComponent(community) } } : "/compose";
+    if (status === "signed-in") return router.push(composer);
+    afterSignIn = composer;
+    router.push("/login");
   }, [status, pathname]);
+}
+
+/**
+ * Opens the composer a guest asked for once they're signed in (#485).
+ * Leaving the sign-in screens without logging in forgets it.
+ */
+export function useComposerAfterSignIn() {
+  const { status } = useSession();
+  const [group] = useSegments();
+  useEffect(() => {
+    if (group === "(auth)" && status !== "signed-in") return;
+    const composer = afterSignIn;
+    afterSignIn = null;
+    if (composer && status === "signed-in") router.push(composer);
+  }, [status, group]);
 }

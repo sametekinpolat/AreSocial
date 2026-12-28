@@ -11,6 +11,13 @@ describe("buildNavItems (#305)", () => {
     expect(items[3].match("/u/bob")).toBe(false);
   });
 
+  it("marks Profile only on your own profile, whatever the capitals (#485)", () => {
+    const profile = buildNavItems(0, { username: "ada" })[3];
+    expect(profile.match("/u/Ada")).toBe(true);
+    expect(profile.match("/u/adam")).toBe(false);
+    expect(buildNavItems(0, { username: "Ada" })[3].match("/u/ada")).toBe(true);
+  });
+
   it("gives guests no Notifications or Profile entry", () => {
     const items = buildNavItems(0, null);
     expect(items.map((i) => i.label)).toEqual(["Home", "Communities"]);

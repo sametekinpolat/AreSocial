@@ -2,6 +2,7 @@ import { Pressable, ScrollView, View } from "react-native";
 import { router, usePathname, type Href } from "expo-router";
 import { Plus } from "lucide-react-native";
 import { resolveCommunityColor } from "@aresocial/shared/design";
+import { isPathWithin } from "@aresocial/shared/format";
 import { Logo } from "@/components/brand/logo";
 import { Avatar, Button, Text } from "@/components/ui";
 import { useMyCommunities } from "@/hooks/use-my-communities";
@@ -52,7 +53,7 @@ export function SidebarContent({ onNavigate }: { onNavigate: () => void }) {
             <SectionLabel>My communities</SectionLabel>
             {communities.map(({ name }) => {
               const href = `/communities/${name}`;
-              const active = pathname.startsWith(href);
+              const active = isPathWithin(pathname, href);
               return (
                 <Pressable
                   key={name}

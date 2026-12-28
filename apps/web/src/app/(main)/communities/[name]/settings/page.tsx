@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
 import { auth } from "@/auth";
+import { loginHref } from "@/lib/auth-redirect";
 import { RulesSettingsClient } from "@/components/communities/rules-settings-client";
 import { getCommunityMeta, getRulesSettings } from "@/lib/services/communities";
 import { getManagedFlairs } from "@/lib/services/flairs";
@@ -23,7 +24,7 @@ export default async function CommunitySettingsPage({
   const { name } = await params;
 
   const session = await auth();
-  if (!session?.user?.id) redirect("/login");
+  if (!session?.user?.id) redirect(loginHref(`/communities/${name}/settings`));
 
   const result = await getRulesSettings(session.user.id, name);
   if (!result.ok) {

@@ -20,9 +20,11 @@ import {
   Bookmark,
   User,
 } from "lucide-react";
+import { isPathWithin } from "@aresocial/shared/format";
 import { cn } from "@/lib/utils";
 import { LoginLink } from "@/components/auth/login-link";
 import { preloadPostEditorProps } from "@/components/post/editor/lazy-post-editor";
+import { loginHref } from "@/lib/auth-redirect";
 import { COMPOSE_FALLBACK_HREF, hasComposeListener, requestCompose } from "@/lib/compose";
 import { useRealtime } from "@/components/realtime-provider";
 import { Logo } from "@/components/brand/logo";
@@ -61,7 +63,7 @@ import {
 /**
  * Global "create post" link. If the current page has its own composer (home,
  * a community page) it opens that one, so posts land in the community you're
- * looking at. Otherwise it goes to the home composer (or login).
+ * looking at. Otherwise it goes to the home composer; guests log in first.
  */
 function CreatePostLink({
   onNavigate,
@@ -72,7 +74,7 @@ function CreatePostLink({
     <Link
       {...props}
       {...(status === "authenticated" && preloadPostEditorProps)}
-      href={status === "authenticated" ? COMPOSE_FALLBACK_HREF : "/login"}
+      href={status === "authenticated" ? COMPOSE_FALLBACK_HREF : loginHref(COMPOSE_FALLBACK_HREF)}
       onClick={(e) => {
         onNavigate?.();
         if (hasComposeListener()) {
@@ -206,7 +208,7 @@ function SidebarContent({
           </p>
           {userCommunities.map((c) => {
             const href = `/communities/${c.name}`;
-            const active = pathname.startsWith(href);
+            const active = isPathWithin(pathname, href);
             return (
               <Link
                 key={c.name}

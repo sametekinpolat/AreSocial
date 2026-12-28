@@ -1,4 +1,5 @@
 import { Bell, Compass, Home, User, type LucideIcon } from "lucide-react";
+import { isPathWithin } from "@aresocial/shared/format";
 
 /** A main destination: the sidebar lists them under "Feeds", the phone bar shows them as tabs. */
 export type NavItem = {
@@ -28,14 +29,15 @@ export function buildNavItems(unread: number, member: { username?: string | null
       href: "/notifications",
       icon: Bell,
       label: "Notifications",
-      match: (p) => p.startsWith("/notifications"),
+      match: (p) => isPathWithin(p, "/notifications"),
       badge: unread,
     },
     {
       href: username ? `/u/${username}` : "/settings/profile",
       icon: User,
       label: "Profile",
-      match: (p) => !!username && p.startsWith(`/u/${username}`),
+      // Usernames ignore case, so /u/Ada is ada's profile too.
+      match: (p) => !!username && isPathWithin(p.toLowerCase(), `/u/${username.toLowerCase()}`),
       account: true,
     },
   ];

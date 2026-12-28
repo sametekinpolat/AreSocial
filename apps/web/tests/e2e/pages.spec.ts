@@ -1,5 +1,5 @@
 import { as, expect, test } from "./fixtures";
-import { COMMUNITY, USERS } from "./data";
+import { COMMUNITY, PHOTO_POST, USERS, WELCOME_POST } from "./data";
 
 test.describe("not-found pages (#143)", () => {
   test.use(as("member"));
@@ -61,6 +61,25 @@ test.describe("page titles (#143)", () => {
       "content",
       `${USERS.owner.name} on AreSocial`,
     );
+  });
+
+  test("a post's preview shows its text or photo, also under an old address (#485)", async ({ page }) => {
+    const meta = (name: string) => page.locator(`meta[property="${name}"]`);
+    await page.goto(`/communities/${COMMUNITY.name}`);
+    const address = (await page.getByRole("link", { name: WELCOME_POST.title }).first().getAttribute("href"))!;
+
+    for (const path of [address, address.replace(/[^/]+$/, "an_old_title")]) {
+      await page.goto(path);
+      await expect(meta("og:title")).toHaveAttribute("content", `${WELCOME_POST.title} · c/${COMMUNITY.name}`);
+      await expect(meta("og:description")).toHaveAttribute("content", WELCOME_POST.body);
+      await expect(meta("og:image")).toHaveCount(0);
+      await expect(page.locator('link[rel="canonical"]')).toHaveAttribute("href", new RegExp(`${address}$`));
+    }
+
+    await page.goto(`/communities/${COMMUNITY.name}`);
+    await page.goto((await page.getByRole("link", { name: PHOTO_POST.title }).first().getAttribute("href"))!);
+    await expect(meta("og:image")).toHaveAttribute("content", /photo-lg\.webp$/);
+    await expect(meta("og:image:alt")).toHaveAttribute("content", PHOTO_POST.alt);
   });
 
   test.describe("signed in as the owner", () => {

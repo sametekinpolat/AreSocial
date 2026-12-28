@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
 import { auth } from "@/auth";
+import { loginHref } from "@/lib/auth-redirect";
 import { getCommunityMeta } from "@/lib/services/communities";
 import { getModerationContext } from "@/lib/moderation/permissions";
 import { getCommunityReports, getModeratedCommunity, getModerationPanel } from "@/lib/services/moderation";
@@ -19,7 +20,7 @@ export async function generateMetadata({ params }: { params: Params }): Promise<
 export default async function CommunityModerationPage({ params }: { params: Params }) {
   const { name } = await params;
   const session = await auth();
-  if (!session?.user?.id) redirect("/login");
+  if (!session?.user?.id) redirect(loginHref(`/communities/${name}/moderation`));
 
   const community = await getModeratedCommunity(name, session.user.id);
   if (!community) notFound();

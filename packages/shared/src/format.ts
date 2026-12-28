@@ -142,6 +142,11 @@ export function commentPath(communityName: string, postId: string, title: string
   return `${postPath(communityName, postId, title)}?comment=${commentId}`;
 }
 
+/** Whether a path is `href` or a page below it: `/communities/math/moderation` is within `/communities/math`, `/communities/math_club` isn't (#485). */
+export function isPathWithin(pathname: string, href: string): boolean {
+  return pathname === href || pathname.startsWith(`${href}/`);
+}
+
 /** Which build is running, e.g. "0.4.0 (812 · abc1234)": version, build number, short commit (#249). */
 export function formatBuildLabel(info: { version: string; build: string | number; commit: string }): string {
   return `${info.version} (${info.build} · ${info.commit})`;
