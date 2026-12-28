@@ -52,7 +52,8 @@ export function HiddenPhotos({ postId }: { postId: string }) {
   const { items, withheld } = state;
   return (
     <div className="space-y-2">
-      {items.length > 0 && <PhotoCarousel photos={items} />}
+      {/* All at once: a link could expire before its photo is swiped to. */}
+      {items.length > 0 && <PhotoCarousel photos={items} loadAtOnce="all" />}
       {withheld > 0 && (
         <InlineAlert>
           {withheld === 1 ? "1 photo is" : `${withheld} photos are`} only visible to global moderators.
