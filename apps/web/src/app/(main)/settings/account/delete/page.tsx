@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { auth } from "@/auth";
+import { loginHref } from "@/lib/auth-redirect";
 import { DeleteAccountForm } from "@/components/settings/delete-account";
 import { getDeletionPlan } from "@/lib/services/account-deletion";
 import { linkedSignInProviders } from "@/lib/services/sign-in-methods";
@@ -12,7 +13,7 @@ export const metadata = { title: "Delete account" };
 export default async function DeleteAccountPage() {
   const session = await auth();
   const userId = session?.user?.id;
-  if (!userId) redirect(`/login?callbackUrl=${encodeURIComponent("/settings/account/delete")}`);
+  if (!userId) redirect(loginHref("/settings/account/delete"));
   const plan = await getDeletionPlan(userId);
   if (!plan.ok) redirect("/settings/account");
 

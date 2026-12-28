@@ -1,5 +1,6 @@
 import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
 import { SideSheet } from "@/components/ui";
+import { useComposerAfterSignIn } from "./nav-items";
 import { SidebarContent } from "./sidebar";
 
 const ShellContext = createContext<{ openSidebar: () => void } | null>(null);
@@ -18,6 +19,7 @@ export function useAppShell() {
  */
 export function AppShell({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
+  useComposerAfterSignIn();
   const value = useMemo(() => ({ openSidebar: () => setOpen(true) }), []);
   return (
     <ShellContext.Provider value={value}>

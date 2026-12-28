@@ -5,7 +5,8 @@ import { flushSync } from "react-dom";
 import Link from "next/link";
 import { useSession } from "next-auth/react";
 import { usePathname, useRouter } from "next/navigation";
-import { useComposeRequest } from "@/lib/compose";
+import { loginHref } from "@/lib/auth-redirect";
+import { COMPOSE_FALLBACK_HREF, useComposeRequest } from "@/lib/compose";
 import { ActionAlert, InlineAlert } from "@/components/ui/inline-alert";
 import {
   CalendarDays,
@@ -146,7 +147,7 @@ function PostComposer({ joinedCommunities }: { joinedCommunities: JoinedCommunit
   // Global + buttons on this page ask us to open the composer…
   useComposeRequest(() => {
     if (!session?.user) {
-      router.push("/login");
+      router.push(loginHref(COMPOSE_FALLBACK_HREF));
       return;
     }
     openComposer();
