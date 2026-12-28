@@ -105,6 +105,8 @@ function RulesSection({ data }: { data: CommunitySettingsResponse }) {
   const remove = useSettingsAction(name, (id: string) => api.communities.settings.deleteRule(name, id));
   const reorder = useSettingsAction(name, (ids: string[]) => api.communities.settings.reorderRules(name, ids));
   const rules = [...data.rules].sort((a, b) => a.displayOrder - b.displayOrder);
+  const full = rules.length >= RULE_LIMITS.perCommunityMax;
+  const busy = save.isPending || remove.isPending || reorder.isPending;
 
   const move = (index: number, by: -1 | 1) => {
     const ids = rules.map((r) => r.id);
@@ -122,11 +124,19 @@ function RulesSection({ data }: { data: CommunitySettingsResponse }) {
       title="Rules"
       icon={ScrollText}
       action={
-        <Button size="sm" variant="soft" icon={Plus} onPress={() => setEditing({ id: null, title: "", description: "" })}>
+        <Button size="sm" variant="soft" icon={Plus} disabled={full} onPress={() => setEditing({ id: null, title: "", description: "" })}>
           Add
         </Button>
       }
     >
+      {full && (
+        <Text variant="small">
+          This community has {rules.length} rules, and it can have up to {RULE_LIMITS.perCommunityMax}. Delete one you no longer need to add another.
+        </Text>
+      )}
+      <Text variant="label">
+        Rules · {rules.length}/{RULE_LIMITS.perCommunityMax}
+      </Text>
       {rules.length === 0 ? (
         <Text variant="small">No rules yet. Members pick a rule when they report something here.</Text>
       ) : (
@@ -138,16 +148,16 @@ function RulesSection({ data }: { data: CommunitySettingsResponse }) {
                 <Text className="font-body-semibold text-sm text-fg">{rule.title}</Text>
                 {rule.description && <Text variant="small">{rule.description}</Text>}
               </View>
-              <IconButton side={4} label={`Move "${rule.title}" up`} disabled={i === 0 || reorder.isPending} onPress={() => move(i, -1)}>
+              <IconButton side={4} label={`Move "${rule.title}" up`} disabled={i === 0 || busy} onPress={() => move(i, -1)}>
                 <ArrowUp size={16} color={colors["fg-muted"]} />
               </IconButton>
-              <IconButton side={4} label={`Move "${rule.title}" down`} disabled={i === rules.length - 1 || reorder.isPending} onPress={() => move(i, 1)}>
+              <IconButton side={4} label={`Move "${rule.title}" down`} disabled={i === rules.length - 1 || busy} onPress={() => move(i, 1)}>
                 <ArrowDown size={16} color={colors["fg-muted"]} />
               </IconButton>
               <IconButton side={4} label={`Edit "${rule.title}"`} onPress={() => setEditing({ id: rule.id, title: rule.title, description: rule.description ?? "" })}>
                 <PenLine size={16} color={colors["fg-muted"]} />
               </IconButton>
-              <IconButton side={4} label={`Delete "${rule.title}"`} disabled={remove.isPending} onPress={() => confirmDelete(rule)}>
+              <IconButton side={4} label={`Delete "${rule.title}"`} disabled={busy} onPress={() => confirmDelete(rule)}>
                 <Trash2 size={16} color={colors.danger} />
               </IconButton>
             </View>

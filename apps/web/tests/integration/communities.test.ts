@@ -17,7 +17,7 @@ import {
   INVITE_COOLDOWN_DAYS,
 } from "@/lib/services/communities";
 import { blockUser } from "@/lib/services/blocks";
-import { COMMUNITY_LIMITS } from "@aresocial/shared/validations/community";
+import { COMMUNITY_LIMITS, RULE_LIMITS } from "@aresocial/shared/validations/community";
 import {
   expectFail,
   expectOk,
@@ -210,7 +210,7 @@ describe("rules", () => {
     expectFail(await getRulesSettings(owner.id, "missing"), "NOT_FOUND");
   });
 
-  it("ignores rule ids from another community when reordering", async () => {
+  it("refuses an order that isn't exactly the current rules, and changes nothing (#381)", async () => {
     const owner = await makeUser();
     const mine = await makeCommunity(owner);
     const theirs = await makeCommunity(await makeUser());
@@ -218,8 +218,59 @@ describe("rules", () => {
       data: { communityId: theirs.id, title: "Theirs", displayOrder: 5 },
     });
 
-    expectOk(await reorderRules(owner.id, mine.id, [foreign.id]));
+    for (const title of ["A", "B", "C"]) expectOk(await addRule(owner.id, rule(mine, title)));
+    const listed = () => prisma.communityRule.findMany({ where: { communityId: mine.id }, orderBy: { displayOrder: "asc" } });
+    const before = await listed();
+    const [a, b, c] = before.map((r) => r.id);
+
+    const orders = { missing: [b, a], repeated: [b, a, a], foreign: [b, a, foreign.id], extra: [c, b, a, foreign.id], empty: [] };
+    for (const [why, ids] of Object.entries(orders)) {
+      expect(await reorderRules(owner.id, mine.id, ids), why).toMatchObject({ ok: false, code: "CONFLICT" });
+    }
+    expect(await listed()).toEqual(before);
     expect((await prisma.communityRule.findUniqueOrThrow({ where: { id: foreign.id } })).displayOrder).toBe(5);
+
+    await prisma.communityRule.delete({ where: { id: c } });
+    expectFail(await reorderRules(owner.id, mine.id, [c, b, a]), "CONFLICT");
+    expectOk(await reorderRules(owner.id, mine.id, [b, a]));
+    expect((await listed()).map((r) => r.id)).toEqual([b, a]);
+  });
+
+  it("gives rules added at the same moment their own positions, up to the limit (#381)", async () => {
+    const owner = await makeUser();
+    const community = await makeCommunity(owner);
+    const { perCommunityMax } = RULE_LIMITS;
+    await prisma.communityRule.createMany({
+      data: Array.from({ length: perCommunityMax - 3 }, (_, i) => ({ communityId: community.id, title: `Rule ${i}`, displayOrder: i })),
+    });
+
+    const results = await Promise.all(["A", "B", "C", "D"].map((title) => addRule(owner.id, rule(community, title))));
+    expect(results.filter((r) => r.ok)).toHaveLength(3);
+    expectFail(results.find((r) => !r.ok)!, "CONFLICT");
+    const positions = (await prisma.communityRule.findMany({ where: { communityId: community.id } })).map((r) => r.displayOrder);
+    expect(positions.sort((x, y) => x - y)).toEqual(Array.from({ length: perCommunityMax }, (_, i) => i));
+  });
+
+  it("still reorders the rules of a community that has more than the limit (#381)", async () => {
+    const owner = await makeUser();
+    const community = await makeCommunity(owner);
+    await prisma.communityRule.createMany({
+      data: Array.from({ length: RULE_LIMITS.perCommunityMax + 1 }, (_, i) => ({ communityId: community.id, title: `Rule ${i}`, displayOrder: i })),
+    });
+    const ids = (await prisma.communityRule.findMany({ orderBy: { displayOrder: "asc" } })).map((r) => r.id).reverse();
+    expectOk(await reorderRules(owner.id, community.id, ids));
+    expect((await prisma.communityRule.findMany({ orderBy: { displayOrder: "asc" } })).map((r) => r.id)).toEqual(ids);
+  });
+
+  it("shows rules that share a position in the order they were added (#381)", async () => {
+    const owner = await makeUser();
+    const community = await makeCommunity(owner);
+    for (const [title, day] of [["Second", 2], ["Third", 3], ["First", 1]] as const) {
+      await prisma.communityRule.create({ data: { communityId: community.id, title, displayOrder: 0, createdAt: new Date(Date.UTC(2026, 0, day)) } });
+    }
+    const expected = ["First", "Second", "Third"];
+    expect((await getCommunityOverview(community.name, owner.id))?.community.rules.map((r) => r.title)).toEqual(expected);
+    expect((await getCommunitySummary(community.name, owner.id))?.community.rules.map((r) => r.title)).toEqual(expected);
   });
 });
 

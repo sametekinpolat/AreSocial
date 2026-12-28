@@ -108,6 +108,10 @@ describe("rules", () => {
       expect.objectContaining({ title: "Be kind", description: "No insults." }),
     ]);
 
+    // An order from before the second rule was added (#381).
+    expect(await errorCode(await order(community.name, [rules[1]!.id], ownerToken), 409)).toBe("CONFLICT");
+    expect(await rulesOf(community.id)).toEqual(rules);
+
     await json<MessageResponse>(await deleteRule(community.name, rules[0]!.id, ownerToken), 200);
     expect((await rulesOf(community.id)).map((r) => r.title)).toEqual(["Be kind"]);
     expect(await prisma.modLog.count({ where: { communityId: community.id, moderatorId: owner.id, action: "UPDATE_SETTINGS" } })).toBe(2);

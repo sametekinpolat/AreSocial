@@ -30,6 +30,7 @@ import { activeRestrictionWhere } from "@/lib/services/restrictions";
 import { decidedByTeam, notifyModeration, notifyRole, parseReason } from "@/lib/services/moderation-notices";
 import { findReplacement, handOverCommunity, isLeaving, lockOwnership } from "@/lib/services/community-handover";
 import { endMembership, isBannedFrom, lockMembership } from "@/lib/services/community-access";
+import { displayOrder } from "@/lib/services/community-lists";
 import { fail, guard, invalid, ok, type ServiceFail, type ServiceResult } from "@/lib/services/result";
 import { canReopenCommunity, COMMUNITY_CLOSURE, governsForPlatform } from "@aresocial/shared/communities";
 import {
@@ -255,7 +256,7 @@ export async function getModerationPanel(communityId: string, viewer: PanelPermi
     }),
     viewer.canManageSettings ? prisma.communityRule.findMany({
       where: { communityId },
-      orderBy: { displayOrder: "asc" },
+      orderBy: displayOrder,
       select: { id: true, title: true, description: true, displayOrder: true },
     }) : [],
     viewer.canGovernCommunity ? prisma.communityModerator.findMany({
@@ -271,7 +272,7 @@ export async function getModerationPanel(communityId: string, viewer: PanelPermi
     // Active flairs (#320): what a moderator can give a post.
     viewer.canManagePosts ? prisma.postFlair.findMany({
       where: { communityId, active: true },
-      orderBy: [{ displayOrder: "asc" }, { createdAt: "asc" }],
+      orderBy: displayOrder,
       select: { id: true, name: true, colorHex: true },
     }) : [],
   ]);

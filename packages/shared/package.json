@@ -28,6 +28,7 @@
     "./notifications": "./src/notifications.ts",
     "./format": "./src/format.ts",
     "./linkify": "./src/linkify.ts",
+    "./link-rules": "./src/link-rules.ts",
     "./email-links": "./src/email-links.ts",
     "./event-stream": "./src/event-stream.ts",
     "./event-time": "./src/event-time.ts",

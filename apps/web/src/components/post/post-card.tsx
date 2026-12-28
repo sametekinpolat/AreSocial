@@ -30,9 +30,8 @@ import { fromPlainText } from "@aresocial/shared/rich-text/plain-text";
 import { autolinkDoc } from "@aresocial/shared/rich-text/autolink";
 import { VoteControl, useOptimisticVote } from "@/components/post/vote-control";
 import { useCardDoubleTap } from "@/components/post/double-tap-upvote";
-import { EventTicket, announceRsvp } from "@/components/post/event-ticket";
+import { PostEventTicket } from "@/components/post/event-ticket";
 import { deletePostAction, getPostBodyAction, savePostAction, updatePostAction, votePostAction } from "@/actions/posts";
-import { rsvpEventAction } from "@/actions/events";
 import { callAction } from "@/lib/call-action";
 import { cn, slugify } from "@/lib/utils";
 import { formatCount } from "@/lib/format";
@@ -128,8 +127,6 @@ export function PostCard({
   const { data: session } = useSession();
   const isLoggedIn = !!session?.user;
   const isOwner = session?.user?.id === post.authorId;
-  const [isRsvping, sendRsvp] = useSend();
-  const [eventState, setEventState] = useState(post.event);
   const [isEditing, setIsEditing] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [isSaving, sendEdit] = useSend();
@@ -243,24 +240,6 @@ export function PostCard({
 
   // Double-click or double-tap the card's empty space to upvote (#109).
   const cardDoubleTap = useCardDoubleTap({ onUpvote: handleUpvote, disabled: isEditing });
-
-  function handleRsvp() {
-    if (!isLoggedIn) {
-      onGuestAction?.();
-      return;
-    }
-    if (!eventState) return;
-    const prev = eventState;
-    const going = !prev.isParticipating;
-    setEventState({ ...prev, isParticipating: going, participantCount: prev.participantCount + (going ? 1 : -1) });
-    sendRsvp(async () => {
-      const result = await callAction(() => rsvpEventAction(prev.id, post.communityName, going));
-      setEventState(
-        "error" in result ? prev : { ...prev, isParticipating: result.going, participantCount: result.participantCount }
-      );
-      announceRsvp(result);
-    });
-  }
 
   function handleSave() {
     if (!isLoggedIn) {
@@ -408,7 +387,7 @@ export function PostCard({
                 <Pin /> Pinned
               </Chip>
             )}
-            {eventState && (
+            {post.event && (
               <Chip tone="event">
                 <CalendarDays /> Event
               </Chip>
@@ -560,14 +539,12 @@ export function PostCard({
           </div>
         )}
 
-        {eventState && (
-          <EventTicket
-            startTime={eventState.startTime}
-            endTime={eventState.endTime}
-            participantCount={eventState.participantCount}
-            isParticipating={eventState.isParticipating}
-            onRsvp={isLoggedIn || guestCanTrigger ? handleRsvp : undefined}
-            disabled={isRsvping}
+        {post.event && (
+          <PostEventTicket
+            event={{ ...post.event, asOf: post.asOf }}
+            communityName={post.communityName}
+            isLoggedIn={isLoggedIn}
+            onGuest={onGuestAction}
           />
         )}
 

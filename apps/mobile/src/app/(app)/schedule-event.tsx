@@ -4,7 +4,7 @@ import { Stack, router, useLocalSearchParams } from "expo-router";
 import { CalendarPlus, MoonStar } from "lucide-react-native";
 import { eventDateValue, eventDayLabel, upcomingEventDays } from "@aresocial/shared/event-time";
 import { EVENT_ALREADY_CREATED_MESSAGE, newClientKey } from "@aresocial/shared/client-key";
-import { EVENT_LIMITS } from "@aresocial/shared/validations/events";
+import { EVENT_LIMITS, EVENT_SCHEDULED_MESSAGE } from "@aresocial/shared/validations/events";
 import { EventTicket } from "@/components/post/event-ticket";
 import { FormScreen } from "@/components/layout/form-screen";
 import { Button, Chip, Field, InlineAlert, Input, Text, ToggleChip, useToast } from "@/components/ui";
@@ -63,7 +63,7 @@ export default function ScheduleEventScreen() {
       {
         onSuccess: ({ postId, draftChanged }) => {
           if (draftChanged) return;
-          toast("Event scheduled and announced.", "success");
+          toast(EVENT_SCHEDULED_MESSAGE, "success");
           router.replace({ pathname: "/posts/[id]", params: { id: postId } });
         },
       }

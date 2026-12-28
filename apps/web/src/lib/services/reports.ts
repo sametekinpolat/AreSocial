@@ -9,6 +9,7 @@ import { countReportQueue, INVALID_REPORT_CURSOR, listReportPage } from "@/lib/m
 import type { ModerationReportStatus } from "@aresocial/shared/api";
 import { checkRateLimit, reportRateLimit } from "@/lib/rate-limit";
 import { COMMUNITY_RULE } from "@aresocial/shared/reports/categories";
+import { displayOrder } from "@/lib/services/community-lists";
 import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
 import { notifyModeration, parseReason } from "@/lib/services/moderation-notices";
 import { signalUnread } from "@/lib/realtime/bus";
@@ -251,7 +252,7 @@ export async function getReportOptions(reporterId: string, target: ReportTarget)
   if (!community) return ok("", { community: null });
   const rules = await prisma.communityRule.findMany({
     where: { communityId: community.id },
-    orderBy: { displayOrder: "asc" },
+    orderBy: displayOrder,
     select: { id: true, title: true, description: true },
   });
   // Without rules there is nothing to pick under "breaks the community's rules".

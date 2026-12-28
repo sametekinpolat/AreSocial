@@ -5,13 +5,9 @@ import { CalendarCheck, CalendarPlus, Clock, Users } from "lucide-react";
 import { deviceSharesEventZone, EVENT_TIME_ZONE_LABEL, eventTimeParts } from "@aresocial/shared/event-time";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { toast } from "@/components/ui/toast";
-
-/** Toast for an RSVP's answer: what was saved, not what the button showed. */
-export function announceRsvp(result: { error: string } | { going: boolean }) {
-  if ("error" in result) toast.error(result.error);
-  else toast.success(result.going ? "You're going! 🎉" : "You're no longer going");
-}
+import type { PostEventInfo } from "@aresocial/shared/posts";
+import { useRsvp } from "@/hooks/use-rsvp";
+import type { Dated } from "@/lib/dated";
 
 const noopSubscribe = () => () => {};
 
@@ -93,5 +89,30 @@ export function EventTicket({
         {isPast && <span className="text-xs font-semibold text-fg-subtle">Ended</span>}
       </div>
     </div>
+  );
+}
+
+/** The ticket on an event's post, with the viewer's RSVP. `onGuest` takes the tap of someone who isn't logged in. */
+export function PostEventTicket({
+  event,
+  communityName,
+  isLoggedIn,
+  onGuest,
+}: {
+  event: PostEventInfo & Dated;
+  communityName: string;
+  isLoggedIn: boolean;
+  onGuest?: () => void;
+}) {
+  const { going, participantCount, toggle, isPending } = useRsvp(event, communityName);
+  return (
+    <EventTicket
+      startTime={event.startTime}
+      endTime={event.endTime}
+      participantCount={participantCount}
+      isParticipating={going}
+      onRsvp={isLoggedIn ? toggle : onGuest}
+      disabled={isPending}
+    />
   );
 }
