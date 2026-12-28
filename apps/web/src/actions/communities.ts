@@ -2,7 +2,6 @@
 
 import { withWebOrigin } from "@/lib/web-origin";
 import { revalidatePath } from "next/cache";
-import { auth } from "@/auth";
 import { limitAction } from "@/lib/action-limits";
 import {
   addRule,
@@ -17,6 +16,7 @@ import {
   sendInvite,
 } from "@/lib/services/communities";
 import { toActionState, type ActionState } from "@/lib/services/result";
+import { optionalViewer, requireViewer } from "@/lib/viewer";
 
 type CommunityActionResult = ActionState;
 
@@ -24,8 +24,8 @@ type CommunityActionResult = ActionState;
 
 /** `existing`: the community that has the name already, when there is one to open (#421). */
 export async function createCommunityAction(formData: FormData): Promise<CommunityActionResult & { existing?: string }> {
-  const session = await auth();
-  if (!session?.user?.id) return { error: "Please log in before creating a community." };
+  const session = await requireViewer("Please log in before creating a community.");
+  if (session.refused) return session.refused;
   const limited = await limitAction("community", session.user.id);
   if (limited) return toActionState(limited);
 
@@ -44,8 +44,8 @@ export async function createCommunityAction(formData: FormData): Promise<Communi
 
 /** The next page of the directory (#207). Guests can browse too. */
 export async function loadCommunitiesAction(sort: CommunityDirectorySort, cursor: string) {
-  const session = await auth();
-  const result = await listCommunitiesPage(session?.user?.id ?? null, sort, cursor);
+  const session = await optionalViewer();
+  const result = await listCommunitiesPage(session?.user.id ?? null, sort, cursor);
   return result.ok ? { page: result.data } : { error: result.error };
 }
 
@@ -55,8 +55,8 @@ export async function joinCommunityAction(
   communityId: string,
   communityName: string
 ): Promise<CommunityActionResult> {
-  const session = await auth();
-  if (!session?.user?.id) return { error: "Please log in to join a community." };
+  const session = await requireViewer("Please log in to join a community.");
+  if (session.refused) return session.refused;
   const limited = await limitAction("membership", session.user.id);
   if (limited) return toActionState(limited);
 
@@ -69,8 +69,8 @@ export async function leaveCommunityAction(
   communityId: string,
   communityName: string
 ): Promise<CommunityActionResult> {
-  const session = await auth();
-  if (!session?.user?.id) return { error: "Please log in to leave a community." };
+  const session = await requireViewer("Please log in to leave a community.");
+  if (session.refused) return session.refused;
   const limited = await limitAction("membership", session.user.id);
   if (limited) return toActionState(limited);
 
@@ -87,8 +87,8 @@ function refreshRules(communityName: string) {
 }
 
 export async function addRuleAction(formData: FormData): Promise<CommunityActionResult> {
-  const session = await auth();
-  if (!session?.user?.id) return { error: "Please log in to manage community rules." };
+  const session = await requireViewer("Please log in to manage community rules.");
+  if (session.refused) return session.refused;
 
   const result = await addRule(session.user.id, {
     communityId: formData.get("communityId"),
@@ -105,8 +105,8 @@ export async function reorderRulesAction(
   communityId: string,
   communityName: string
 ): Promise<CommunityActionResult> {
-  const session = await auth();
-  if (!session?.user?.id) return { error: "Please log in to manage community rules." };
+  const session = await requireViewer("Please log in to manage community rules.");
+  if (session.refused) return session.refused;
 
   const result = await reorderRules(session.user.id, communityId, orderedIds);
   if (result.ok) refreshRules(communityName);
@@ -116,8 +116,8 @@ export async function reorderRulesAction(
 // ─── Story 4: Invites ────────────────────────────────────────────────────────
 
 export async function sendInviteAction(formData: FormData): Promise<CommunityActionResult> {
-  const session = await auth();
-  if (!session?.user?.id) return { error: "Please log in to invite users." };
+  const session = await requireViewer("Please log in to invite users.");
+  if (session.refused) return session.refused;
   const limited = await limitAction("invite", session.user.id);
   if (limited) return toActionState(limited);
 
@@ -134,8 +134,8 @@ export async function respondToInviteAction(
   inviteId: string,
   accept: boolean
 ): Promise<CommunityActionResult> {
-  const session = await auth();
-  if (!session?.user?.id) return { error: "Please log in to respond to invites." };
+  const session = await requireViewer("Please log in to respond to invites.");
+  if (session.refused) return session.refused;
   const limited = await limitAction("membership", session.user.id);
   if (limited) return toActionState(limited);
 

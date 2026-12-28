@@ -1,4 +1,4 @@
-import { auth } from "@/auth";
+import { requireViewer } from "@/lib/viewer";
 import { unreadCounts } from "@/lib/realtime/stream";
 import { withUnavailable } from "@/lib/unavailable";
 
@@ -11,7 +11,7 @@ const PRIVATE = { "Cache-Control": "private, no-store" };
  * `/api/v1/me/unread` (bearer tokens only) doesn't take.
  */
 export const GET = withUnavailable(async () => {
-  const session = await auth();
-  if (!session?.user?.id) return Response.json({ error: "Not signed in." }, { status: 401, headers: PRIVATE });
-  return Response.json(await unreadCounts(session.user.id), { headers: PRIVATE });
+  const viewer = await requireViewer("Not signed in.");
+  if (viewer.refused) return Response.json({ error: viewer.refused.error }, { status: viewer.status, headers: PRIVATE });
+  return Response.json(await unreadCounts(viewer.userId), { headers: PRIVATE });
 });

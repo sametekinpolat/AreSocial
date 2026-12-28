@@ -23,7 +23,7 @@ import { realCommunity } from "@/lib/queries/community-visibility";
  * and the global moderator role are not given back on cancel.
  *
  * While deletion is pending, signing in only reaches the "Your account will
- * be deleted" screen (the web's proxy and the API's bearer check enforce it).
+ * be deleted" screen (accountGate, for the web and the API).
  * The final deletion after the grace period is a daily worker job.
  */
 

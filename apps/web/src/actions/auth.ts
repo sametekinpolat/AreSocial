@@ -2,7 +2,7 @@
 
 import { configuredOAuthProviders, isOAuthProvider } from "@/lib/auth-providers";
 import { withWebOrigin } from "@/lib/web-origin";
-import { LoginRateLimited, signIn, signOut, auth, TRUSTED_DEVICE_COOKIE, TwoFactorFailed, TwoFactorRequired } from "@/auth";
+import { LoginRateLimited, signIn, signOut, TRUSTED_DEVICE_COOKIE, TwoFactorFailed, TwoFactorRequired } from "@/auth";
 import { sendSignInEmailCode } from "@/lib/services/two-factor";
 import { newToken as newTrustedDeviceToken } from "@/lib/two-factor/crypto";
 import { TWO_FACTOR_LIMITS } from "@aresocial/shared/validations/two-factor";
@@ -23,6 +23,7 @@ import { checkUsername } from "@/lib/services/users";
 import { getRequestIp } from "@/lib/request-ip";
 import { cookies } from "next/headers";
 import { newSignupProof, SIGNUP_PROOF_COOKIE, signupProofCookie } from "@/lib/services/signup-proof";
+import { requireViewer } from "@/lib/viewer";
 
 const getIp = getRequestIp;
 
@@ -174,16 +175,16 @@ export async function registerAction(formData: FormData) {
 }
 
 export async function chooseUsernameAction(formData: FormData) {
-  const session = await auth();
-  if (!session?.user?.id) return { error: "Not authenticated." };
+  const session = await requireViewer("Not authenticated.", { allowIncompleteOnboarding: true });
+  if (session.refused) return session.refused;
 
   const result = await chooseUsername(session.user.id, { username: formData.get("username") });
   return result.ok ? { success: true as const, username: result.data.username } : { error: result.error };
 }
 
 export async function setPasswordAction(formData: FormData) {
-  const session = await auth();
-  if (!session?.user?.id) return { error: "Not authenticated." };
+  const session = await requireViewer("Not authenticated.", { allowIncompleteOnboarding: true });
+  if (session.refused) return session.refused;
 
   const result = await setInitialPassword(session.user.id, {
     password: formData.get("password"),

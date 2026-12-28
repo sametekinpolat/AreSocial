@@ -1,7 +1,6 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { auth } from "@/auth";
 import {
   createFlair,
   deleteFlair,
@@ -14,17 +13,13 @@ import {
 import { toActionState, type ActionState, type ServiceResult } from "@/lib/services/result";
 import type { CommunityFlairsResponse } from "@aresocial/shared/api";
 import { getCommunityId } from "@/lib/services/communities";
+import { requireViewer } from "@/lib/viewer";
 
 /** Post flairs (#320) on the web: settings, the composer and moderators' changes. */
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-const NOT_SIGNED_IN: ActionState = { error: "Please log in to manage flairs." };
-
-async function currentUserId() {
-  const session = await auth();
-  return session?.user?.id ?? null;
-}
+const NOT_SIGNED_IN = "Please log in to manage flairs.";
 
 /** Refreshes the pages that show the community's flairs after a change. */
 function refresh(result: ServiceResult<{ communityName: string }>): ActionState {
@@ -37,8 +32,8 @@ function refresh(result: ServiceResult<{ communityName: string }>): ActionState 
 }
 
 export async function createFlairAction(communityId: string, input: { name: string; colorHex: string | null }) {
-  const userId = await currentUserId();
-  if (!userId) return NOT_SIGNED_IN;
+  const { userId, refused } = await requireViewer(NOT_SIGNED_IN);
+  if (refused) return refused;
   return refresh(await createFlair(userId, String(communityId), input));
 }
 
@@ -47,33 +42,33 @@ export async function updateFlairAction(
   flairId: string,
   input: { name?: string; colorHex?: string | null; active?: boolean }
 ) {
-  const userId = await currentUserId();
-  if (!userId) return NOT_SIGNED_IN;
+  const { userId, refused } = await requireViewer(NOT_SIGNED_IN);
+  if (refused) return refused;
   return refresh(await updateFlair(userId, String(communityId), String(flairId), input));
 }
 
 export async function reorderFlairsAction(communityId: string, ids: string[]) {
-  const userId = await currentUserId();
-  if (!userId) return NOT_SIGNED_IN;
+  const { userId, refused } = await requireViewer(NOT_SIGNED_IN);
+  if (refused) return refused;
   return refresh(await reorderFlairs(userId, String(communityId), Array.isArray(ids) ? ids.map(String) : []));
 }
 
 export async function deleteFlairAction(communityId: string, flairId: string) {
-  const userId = await currentUserId();
-  if (!userId) return NOT_SIGNED_IN;
+  const { userId, refused } = await requireViewer(NOT_SIGNED_IN);
+  if (refused) return refused;
   return refresh(await deleteFlair(userId, String(communityId), String(flairId)));
 }
 
 export async function setFlairRequiredAction(communityId: string, required: boolean) {
-  const userId = await currentUserId();
-  if (!userId) return NOT_SIGNED_IN;
+  const { userId, refused } = await requireViewer(NOT_SIGNED_IN);
+  if (refused) return refused;
   return refresh(await setFlairRequired(userId, String(communityId), required === true));
 }
 
 /** A moderator changes any post's flair (`null` removes it). Logged. */
 export async function setPostFlairAction(postId: string, communityId: string, flairId: string | null) {
-  const userId = await currentUserId();
-  if (!userId) return NOT_SIGNED_IN;
+  const { userId, refused } = await requireViewer(NOT_SIGNED_IN);
+  if (refused) return refused;
   const result = await setPostFlair(userId, String(postId), String(communityId), flairId ? String(flairId) : null);
   if (result.ok) revalidatePath("/");
   return refresh(result);
