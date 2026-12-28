@@ -46,7 +46,7 @@ import { formatCount, formatTotal } from "@/lib/format";
 import { searchHref } from "@/lib/search/url";
 import { UserBadge } from "@/components/ui/user-badge";
 import type { CommentSearchHit, SearchResults, UserSearchHit } from "@/lib/services/search";
-import { cn } from "@/lib/utils";
+import { cn, postPath } from "@/lib/utils";
 import { SearchTips } from "@/components/search/search-tips";
 import { removeSearchToken, type SearchOperator } from "@aresocial/shared/search-syntax";
 import { SEARCH_LIMITS, SEARCH_TYPES, type SearchParams, type SearchSort, type SearchType } from "@aresocial/shared/validations/search";
@@ -355,7 +355,7 @@ function CommentRow({ comment }: { comment: CommentSearchHit & Dated }) {
         <MetaDot />
         <span className="truncate">
           on{" "}
-          <Link href={comment.href.split("#")[0]} className="font-medium hover:underline">
+          <Link href={postPath(comment.post.communityName, comment.post.id, comment.post.title)} className="font-medium hover:underline">
             {comment.post.title}
           </Link>{" "}
           in{" "}

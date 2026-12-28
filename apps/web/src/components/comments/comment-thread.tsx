@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useState, useTransition } from "react";
+import { createContext, useContext, useState, useTransition, type RefObject } from "react";
 import {
   Bookmark,
   BookmarkCheck,
@@ -32,6 +32,7 @@ import { VoteControl, useOptimisticVote } from "@/components/post/vote-control";
 import { DoubleTapText } from "@/components/post/double-tap-upvote";
 import { CommentComposer, CommentEditor } from "@/components/comments/comment-composer";
 import { useConfirm } from "@/hooks/use-confirm";
+import { useLinkedComment } from "@/hooks/use-linked-comment";
 import { useOptimisticSave } from "@/hooks/use-optimistic-save";
 import { useShare } from "@/hooks/use-share";
 import { toast } from "@/components/ui/toast";
@@ -57,7 +58,10 @@ const MAX_INDENT = { phone: 2, wide: 6 } as const;
 
 type ThreadContext = {
   postId: string;
-  postPath: string;
+  /** The link to a comment, for "Copy link". */
+  commentHref: (id: string) => string;
+  /** The comment a link asked for (#419): highlighted, scrolled to and focused. */
+  linkedId?: string;
   postAuthorId: string;
   viewerId: string | null;
   viewerHandle: string | null;
@@ -72,7 +76,7 @@ type ThreadContext = {
   loadingReplies?: string | null;
 };
 
-const Ctx = createContext<(ThreadContext & { maxIndent: number }) | null>(null);
+const Ctx = createContext<(ThreadContext & { maxIndent: number; linked: RefObject<HTMLDivElement | null> }) | null>(null);
 
 function useThread() {
   const ctx = useContext(Ctx);
@@ -83,8 +87,9 @@ function useThread() {
 /** Whole comment tree for a post. */
 export function CommentThread({ comments, ...ctx }: ThreadContext & { comments: CommentNode[] }) {
   const wide = useMediaQuery("(min-width: 640px)");
+  const linked = useLinkedComment(ctx.linkedId);
   return (
-    <Ctx.Provider value={{ ...ctx, maxIndent: wide ? MAX_INDENT.wide : MAX_INDENT.phone }}>
+    <Ctx.Provider value={{ ...ctx, maxIndent: wide ? MAX_INDENT.wide : MAX_INDENT.phone, linked }}>
       <ol className="space-y-1">
         {comments.map((node) => (
           <CommentItem key={node.id} node={node} depth={0} />
@@ -95,7 +100,7 @@ export function CommentThread({ comments, ...ctx }: ThreadContext & { comments: 
 }
 
 function CommentItem({ node, depth, replyingTo }: { node: CommentNode; depth: number; replyingTo?: string }) {
-  const { viewerId, postAuthorId, maxIndent } = useThread();
+  const { viewerId, postAuthorId, maxIndent, linkedId, linked } = useThread();
   const [collapsed, setCollapsed] = useState(false);
   const [revealed, setRevealed] = useState(false);
 
@@ -111,6 +116,7 @@ function CommentItem({ node, depth, replyingTo }: { node: CommentNode; depth: nu
 
   const hidden = node.isHidden && !revealed;
   const gone = node.isDeleted || node.isUnavailable;
+  const linkedProps = node.id === linkedId && { ref: linked, tabIndex: -1, role: "group", "aria-label": "Linked comment" };
 
   return (
     <li id={`comment-${node.id}`} className="scroll-mt-24">
@@ -148,58 +154,64 @@ function CommentItem({ node, depth, replyingTo }: { node: CommentNode; depth: nu
         </div>
 
         <div className="min-w-0 flex-1 pt-3">
-          {/* Header */}
-          <div className={cn("flex flex-wrap items-center gap-x-2 gap-y-1 text-sm", isReply ? "min-h-6" : "min-h-8")}>
-            {gone ? (
-              <span className="font-semibold text-fg-subtle">
-                {node.isUnavailable
-                  ? "Comment unavailable"
-                  : node.removedByMod
-                    ? "Removed by moderators"
-                    : "Deleted comment"}
+          {/* Tinted out to the column's edges, so the text keeps its place. */}
+          <div
+            {...linkedProps}
+            className={cn("scroll-my-24", linkedProps && "-mx-2 rounded-control bg-tint-soft px-2 pb-1 outline-none")}
+          >
+            {/* Header */}
+            <div className={cn("flex flex-wrap items-center gap-x-2 gap-y-1 text-sm", isReply ? "min-h-6" : "min-h-8")}>
+              {gone ? (
+                <span className="font-semibold text-fg-subtle">
+                  {node.isUnavailable
+                    ? "Comment unavailable"
+                    : node.removedByMod
+                      ? "Removed by moderators"
+                      : "Deleted comment"}
+                </span>
+              ) : hidden ? (
+                <span className="font-semibold text-fg-subtle">Comment from someone you blocked</span>
+              ) : (
+                <>
+                  <UserLink
+                    username={node.authorUsername}
+                    label={node.authorHandle}
+                    title={`${formatCount(node.authorKarma)} karma`}
+                    className="font-bold hover:text-tint-text"
+                  />
+                  {node.authorBadge && <UserBadge badge={node.authorBadge} />}
+                  {node.authorId === postAuthorId && <Chip tone="tint">OP</Chip>}
+                  {node.authorId === viewerId && node.authorId !== postAuthorId && <Chip>You</Chip>}
+                  {node.isPinned && (
+                    <Chip tone="tint">
+                      <Pin /> Pinned
+                    </Chip>
+                  )}
+                </>
+              )}
+              <span className="text-xs text-fg-subtle">
+                <RelativeTime date={node.createdAt} suffix />
               </span>
-            ) : hidden ? (
-              <span className="font-semibold text-fg-subtle">Comment from someone you blocked</span>
-            ) : (
-              <>
-                <UserLink
-                  username={node.authorUsername}
-                  label={node.authorHandle}
-                  title={`${formatCount(node.authorKarma)} karma`}
-                  className="font-bold hover:text-tint-text"
-                />
-                {node.authorBadge && <UserBadge badge={node.authorBadge} />}
-                {node.authorId === postAuthorId && <Chip tone="tint">OP</Chip>}
-                {node.authorId === viewerId && node.authorId !== postAuthorId && <Chip>You</Chip>}
-                {node.isPinned && (
-                  <Chip tone="tint">
-                    <Pin /> Pinned
-                  </Chip>
-                )}
-              </>
-            )}
-            <span className="text-xs text-fg-subtle">
-              <RelativeTime date={node.createdAt} suffix />
-            </span>
-            {replyingTo && <span className="text-xs text-fg-subtle">· replying to {replyingTo}</span>}
-            {hidden && (
-              <Button type="button" variant="ghost" size="xs" onClick={() => setRevealed(true)}>
-                Show
-              </Button>
-            )}
-            {collapsed && (
-              <button
-                type="button"
-                onClick={() => setCollapsed(false)}
-                className="ml-auto flex items-center gap-1 rounded-chip bg-tint-soft px-2.5 py-1 text-xs font-semibold text-tint-text"
-              >
-                <Plus className="size-3.5" />
-                {shownReplies} {shownReplies === 1 ? "reply" : "replies"}
-              </button>
-            )}
-          </div>
+              {replyingTo && <span className="text-xs text-fg-subtle">· replying to {replyingTo}</span>}
+              {hidden && (
+                <Button type="button" variant="ghost" size="xs" onClick={() => setRevealed(true)}>
+                  Show
+                </Button>
+              )}
+              {collapsed && (
+                <button
+                  type="button"
+                  onClick={() => setCollapsed(false)}
+                  className="ml-auto flex items-center gap-1 rounded-chip bg-tint-soft px-2.5 py-1 text-xs font-semibold text-tint-text"
+                >
+                  <Plus className="size-3.5" />
+                  {shownReplies} {shownReplies === 1 ? "reply" : "replies"}
+                </button>
+              )}
+            </div>
 
-          {!collapsed && !hidden && !gone && <CommentBody node={node} onCollapse={hasReplies && !flatten ? () => setCollapsed(true) : undefined} />}
+            {!collapsed && !hidden && !gone && <CommentBody node={node} onCollapse={hasReplies && !flatten ? () => setCollapsed(true) : undefined} />}
+          </div>
 
           {!collapsed && hasReplies && !flatten && <ol>{replies}</ol>}
           {!collapsed && !flatten && more}
@@ -233,7 +245,7 @@ function MoreReplies({ node }: { node: CommentNode }) {
 
 /** Body, actions and inline edit / report / reply forms for a live comment. */
 function CommentBody({ node, onCollapse }: { node: CommentNode; onCollapse?: () => void }) {
-  const { postId, postPath, viewerId, viewerHandle, onGuestAction, onSent, onDeleted } = useThread();
+  const { postId, commentHref, viewerId, viewerHandle, onGuestAction, onSent, onDeleted } = useThread();
   const isOwn = viewerId === node.authorId;
   // The server dates every comment (`DatedCommentsPage`); the shared tree's type doesn't say so.
   const { asOf = 0 } = node as Partial<Dated>;
@@ -363,7 +375,7 @@ function CommentBody({ node, onCollapse }: { node: CommentNode; onCollapse?: () 
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start">
-              <DropdownMenuItem onSelect={() => share({ title: "Comment", path: `${postPath}#comment-${node.id}` })}>
+              <DropdownMenuItem onSelect={() => share({ title: "Comment", path: commentHref(node.id) })}>
                 <Link2 /> {copied ? "Link copied" : "Copy link"}
               </DropdownMenuItem>
               {onCollapse && (

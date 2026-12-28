@@ -23,7 +23,7 @@ import type { PushReceiptsJob } from "@/lib/media/queue";
 import { NotificationType } from "@/generated/prisma/client";
 import { ctx, errorCode, json, makeAppUser, postJson, request, signInAs } from "./api-helpers";
 import { pushRun } from "./push-helpers";
-import { expectOk, join, makeCommunity, makePost } from "./factories";
+import { expectOk, join, makeComment, makeCommunity, makePost, makeUser } from "./factories";
 
 const TOKEN = "ExponentPushToken[abc-123]";
 const SECOND = "ExponentPushToken[def-456]";
@@ -147,6 +147,16 @@ describe("sendPendingPushes (#273)", () => {
     expect(message.data.url).toBe(`/posts/${post.id}`);
 
     expect(await pushRun(okSender(sent))).toEqual({ sent: 0, removed: 0, failed: 0 });
+  });
+
+  it("points at the comment it is about (#419)", async () => {
+    const { user } = await phone();
+    const post = await makePost(user, await makeCommunity(user));
+    const comment = await makeComment(await makeUser(), post, "Private words");
+    const sent: Sent[] = [];
+    await pushRun(okSender(sent));
+    expect(sent[0][0].data.url).toBe(`/posts/${post.id}?comment=${comment.id}`);
+    expect(JSON.stringify(sent)).not.toContain("Private words");
   });
 
   it("collapses a burst into one push", async () => {

@@ -43,7 +43,7 @@ describe("GET /api/v1/me/notifications", () => {
     expect(inv).toMatchObject({ type: "COMMUNITY_INVITE", actorHandle: "host", inviteId, inviteCommunityName: community.name, inviteStatus: "PENDING" });
     expect(reply).toMatchObject({ type: "REPLY", postId: post.id, postTitle: "Exam tips", commentId: comment.id, excerpt: "Good luck" }); // plain text (#156)
     expect(inv.href).toBe(`/communities/${community.name}`);
-    expect(reply.href).toMatch(new RegExp(`/comments/${post.id}/.*#comment-${comment.id}$`));
+    expect(reply.href).toMatch(new RegExp(`/comments/${post.id}/.*\\?comment=${comment.id}$`));
     expect(await unread(token)).toBe(2);
   });
 

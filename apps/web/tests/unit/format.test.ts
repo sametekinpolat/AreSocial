@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  commentPath,
   displayName,
   formatCount,
   formatMonthYear,
@@ -148,5 +149,11 @@ describe("groupByAge", () => {
 
   it("returns no groups for no items", () => {
     expect(groupByAge([], () => NOW, now)).toEqual([]);
+  });
+});
+
+describe("commentPath (#419)", () => {
+  it("is the post's address with the comment", () => {
+    expect(commentPath("chess", "p1", "Exam tips!", "c1")).toBe("/communities/chess/comments/p1/exam_tips?comment=c1");
   });
 });

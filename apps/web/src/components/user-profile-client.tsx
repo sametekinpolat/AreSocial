@@ -53,7 +53,7 @@ import { PostCard, type PostCardData } from "@/components/post/post-card";
 import type { Dated } from "@/lib/dated";
 import { COMPOSE_FALLBACK_HREF } from "@/lib/compose";
 import { formatCount, formatMonthYear } from "@/lib/format";
-import { cn, formatKarma, slugify } from "@/lib/utils";
+import { cn, commentPath, formatKarma } from "@/lib/utils";
 import { useShare } from "@/hooks/use-share";
 import { InlineAlert } from "@/components/ui/inline-alert";
 import {
@@ -211,7 +211,7 @@ function CommentList({ comments, author }: { comments: ProfileComment[]; author:
             <RelativeTime date={c.createdAt} />
           </ItemMeta>
           <Link
-            href={`/communities/${c.communityName}/comments/${c.postId}/${slugify(c.postTitle)}`}
+            href={commentPath(c.communityName, c.postId, c.postTitle, c.id)}
             className="mt-1 block text-sm font-semibold leading-snug text-fg-muted hover:text-fg hover:underline"
           >
             on “{c.postTitle}”

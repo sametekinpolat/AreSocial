@@ -176,7 +176,7 @@ describe("search results", () => {
             createdAt: new Date().toISOString(),
             author: { username: "ada", image: null, badge: null },
             post: { id: "p1", title: "Exam tips", communityName: "cs_students" },
-            href: "/communities/cs_students/comments/p1/exam-tips#comment-c1",
+            href: "/communities/cs_students/comments/p1/exam-tips?comment=c1",
           },
         ],
       } as Partial<SearchResponse>)
@@ -184,7 +184,7 @@ describe("search results", () => {
     await wrap(<SearchScreen />);
     expect(await screen.findByText("On “Exam tips”", {}, SLOW)).toBeOnTheScreen();
     await fireEvent.press(screen.getByRole("link"));
-    expect(router.push).toHaveBeenCalledWith({ pathname: "/posts/[id]", params: { id: "p1" } });
+    expect(router.push).toHaveBeenCalledWith({ pathname: "/posts/[id]", params: { id: "p1", comment: "c1" } });
   });
 
   it("explains when nothing matches", async () => {

@@ -257,14 +257,23 @@ describe("what a tap opens (#425)", () => {
   const bare: AppNotification = {
     ...base, id: "n7", actorHandle: null, actorUsername: null, postId: null, postTitle: null, communityName: null, commentId: null, excerpt: null, href: null,
   };
-  type Case = { fields: Partial<AppNotification>; opens: { screen: string } | { page: string } | null };
+  const COMMENT = "0b6c2f3e-1d2a-4c5b-9e8f-7a6b5c4d3e2f";
+  /** `withoutHref`: what opens when an older server sends no link and the app finds the target itself. */
+  type Opens = { screen: string } | { page: string } | null;
+  type Case = { fields: Partial<AppNotification>; opens: Opens; withoutHref?: Opens };
   const post = "/communities/chess/comments/p1/exam-tips";
+  const toPost = { screen: "/posts/p1" };
+  const toComment = { screen: `/posts/p1?comment=${COMMENT}` };
   const ban: ModerationNotice = { removed: null, restriction: { type: "BAN", until: null }, lifted: null, byTeam: false };
 
   /** Links as the server sends them. By type, so a new type without a case fails the type check. */
   const cases: Record<AppNotification["type"], Case[]> = {
-    REPLY: [{ fields: { postId: "p1", href: `${post}#comment-c1` }, opens: { screen: "/posts/p1" } }],
-    MENTION: [{ fields: { postId: "p1", href: `${post}#comment-c1` }, opens: { screen: "/posts/p1" } }],
+    REPLY: [
+      { fields: { postId: "p1", href: `${post}?comment=${COMMENT}` }, opens: toComment, withoutHref: toPost },
+      // From a server before #419.
+      { fields: { postId: "p1", href: `${post}#comment-${COMMENT}` }, opens: toComment, withoutHref: toPost },
+    ],
+    MENTION: [{ fields: { postId: "p1", href: `${post}?comment=${COMMENT}` }, opens: toComment, withoutHref: toPost }],
     COMMUNITY_INVITE: [{ fields: { inviteCommunityName: "chess", href: "/communities/chess" }, opens: { screen: "/communities/chess" } }],
     COMMUNITY_EVENT: [{ fields: { postId: "p1", communityName: "chess", href: post }, opens: { screen: "/posts/p1" } }],
     DIRECT_MESSAGE: [
@@ -295,7 +304,7 @@ describe("what a tap opens (#425)", () => {
     ],
   };
   const all = Object.entries(cases).flatMap(([type, list]) =>
-    list.map(({ fields, opens }) => ({ n: { ...bare, ...fields, type: type as AppNotification["type"] }, type, href: fields.href ?? "nothing", opens }))
+    list.map(({ fields, opens, withoutHref = opens }) => ({ n: { ...bare, ...fields, type: type as AppNotification["type"] }, type, href: fields.href ?? "nothing", opens, withoutHref }))
   );
   const show = async (n: AppNotification) => {
     jest.mocked(api.me.notifications.list).mockResolvedValue(response([n]));
@@ -306,7 +315,8 @@ describe("what a tap opens (#425)", () => {
   // An older server sends no href; the app then finds the same target itself.
   // Such a server never sends COMMUNITY_ROLE (#537), which is newer than href.
   describe.each([["with the server's link", true], ["from a server that sends no link", false]])("%s", (_, sent) => {
-    it.each(sent ? all : all.filter(({ type }) => type !== "COMMUNITY_ROLE"))("$type about $href: marks it read and opens its target", async ({ n, opens }) => {
+    it.each(sent ? all : all.filter(({ type }) => type !== "COMMUNITY_ROLE"))("$type about $href: marks it read and opens its target", async ({ n, withoutHref, ...rest }) => {
+      const opens = sent ? rest.opens : withoutHref;
       const row = await show(sent ? n : { ...n, href: undefined });
       expect(row.props.accessibilityHint).toBe(opens ? undefined : "Marks it as read");
       await fireEvent.press(row);

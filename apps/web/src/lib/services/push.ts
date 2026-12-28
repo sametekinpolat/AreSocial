@@ -184,6 +184,7 @@ type DuePhone = {
   notificationId: string | null;
   type: NotificationType | null;
   postId: string | null;
+  commentId: string | null;
   conversationId: string | null;
 };
 
@@ -215,7 +216,7 @@ async function duePhones(cutoff: Date, after: string): Promise<DuePhone[]> {
       ORDER BY t.id
       LIMIT ${PUSH_CHUNK}
     )
-    SELECT p.id, p.token, c.badge, c.fresh, l.id AS "notificationId", l.type::text AS type, l."postId", l."conversationId"
+    SELECT p.id, p.token, c.badge, c.fresh, l.id AS "notificationId", l.type::text AS type, l."postId", l."commentId", l."conversationId"
     FROM phones p
     CROSS JOIN LATERAL (
       SELECT count(*)::int AS badge,
@@ -249,7 +250,7 @@ function messageFor(phone: DuePhone): ExpoMessage | null {
   // A removed post has no page: its notice opens the list (#537).
   const url =
     phone.postId && phone.type !== "MODERATION"
-      ? `/posts/${phone.postId}`
+      ? `/posts/${phone.postId}${phone.commentId ? `?comment=${phone.commentId}` : ""}`
       : phone.conversationId
         ? `/messages/${phone.conversationId}`
         : "/notifications";

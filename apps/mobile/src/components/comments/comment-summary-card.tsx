@@ -6,11 +6,12 @@ import type { ProfileComment } from "@aresocial/shared/api";
 import { formatCount } from "@aresocial/shared/format";
 import { Avatar, RelativeTime, Text } from "@/components/ui";
 import { cx } from "@/lib/cx";
+import { postRoute } from "@/lib/routes";
 import { useTheme } from "@/theme/theme-provider";
 
 /**
  * A comment shown away from its thread, with the post it's on: a profile's
- * Comments tab (#163) and the Saved list (#108). Tapping it opens the post.
+ * Comments tab (#163) and the Saved list (#108). Tapping it opens the comment.
  * It leads with the author's photo (#265), or initials of `authorName`.
  * `author` adds who wrote it; `action` sits at the top right.
  */
@@ -26,11 +27,11 @@ export function CommentSummaryCard({
   action?: ReactNode;
 }) {
   const { colors } = useTheme();
-  const open = () => router.push({ pathname: "/posts/[id]", params: { id: comment.postId } });
+  const open = () => router.push(postRoute(comment.postId, comment.id));
   return (
     <Pressable
       accessibilityRole="link"
-      accessibilityHint="Opens the post"
+      accessibilityHint="Opens the comment"
       onPress={open}
       className="gap-1.5 rounded-card border border-line bg-surface p-4 active:bg-surface-2"
     >

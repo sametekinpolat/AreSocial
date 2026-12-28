@@ -284,7 +284,7 @@ describe("comments (#127)", () => {
       id: made.id,
       author: { username: "helper" },
       post: { id: p.id, title: "Final exam help", communityName: "dersler" },
-      href: expect.stringMatching(new RegExp(`^/communities/dersler/comments/${p.id}/.+#comment-${made.id}$`)),
+      href: expect.stringMatching(new RegExp(`^/communities/dersler/comments/${p.id}/.+\\?comment=${made.id}$`)),
     });
     expect(result.items[0].snippet.filter((s) => s.match).map((s) => s.text)).toEqual(["Öğretmen"]);
 

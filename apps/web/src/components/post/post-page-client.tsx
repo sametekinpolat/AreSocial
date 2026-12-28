@@ -1,12 +1,13 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, ArrowRight, Clock, Flame, History, MessageCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { EmptyState } from "@/components/ui/empty-state";
+import { InlineAlert } from "@/components/ui/inline-alert";
 import { SectionCard } from "@/components/ui/section-card";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { StatTile } from "@/components/ui/stat-tile";
@@ -19,11 +20,12 @@ import { PostCard, type PostCardData } from "@/components/post/post-card";
 import { CommentComposer } from "@/components/comments/comment-composer";
 import { CommentThread } from "@/components/comments/comment-thread";
 import { useMembership } from "@/hooks/use-membership";
-import { buildCommentTree, type CommentSort, type DatedCommentsPage } from "@/lib/comments";
+import { buildCommentTree, type CommentSort, type DatedCommentsPage, type DatedCommentThread } from "@/lib/comments";
 import { useCommentList } from "@/hooks/use-comment-list";
 import type { Dated } from "@/lib/dated";
 import { formatCount, formatMonthYear } from "@/lib/format";
-import { slugify } from "@/lib/utils";
+import { commentPath } from "@/lib/utils";
+import { linkedCommentId } from "@aresocial/shared/validations/api";
 
 export type PostPageCommunity = {
   id: string;
@@ -47,6 +49,8 @@ const SORT_OPTIONS = [
 export function PostPageClient({
   post,
   comments: initialComments,
+  thread = null,
+  linkMissing = false,
   community,
   isMember,
   isBanned,
@@ -57,6 +61,10 @@ export function PostPageClient({
   post: PostCardData & Dated;
   /** The first page of comments (#205). */
   comments: DatedCommentsPage;
+  /** The conversation around the comment a link asked for (#419). */
+  thread?: DatedCommentThread | null;
+  /** The link asked for a comment that is not on this post. */
+  linkMissing?: boolean;
   community: PostPageCommunity;
   isMember: boolean;
   isBanned: boolean;
@@ -66,17 +74,28 @@ export function PostPageClient({
 }) {
   const router = useRouter();
   const [authOpen, setAuthOpen] = useState(false);
-  const comments = useCommentList(post.id, initialComments);
+  const comments = useCommentList(post.id, initialComments, thread);
   const { list, sort } = comments;
   const membership = useMembership(community, isMember);
-  const tree = useMemo(() => buildCommentTree(list.items, sort), [list.items, sort]);
+  const tree = useMemo(() => buildCommentTree(list.items, sort, list.linked), [list, sort]);
 
   const isLoggedIn = !!currentUserId;
   const showAuth = () => setAuthOpen(true);
   const communityHref = `/communities/${community.name}`;
-  const postPath = `${communityHref}/comments/${post.id}/${slugify(post.title)}`;
+  const commentHref = (id: string) => commentPath(community.name, post.id, post.title, id);
   const visibleCount = post.commentCount;
   const memberCount = community.memberCount + Number(membership.isMember) - Number(isMember);
+
+  // Links shared before #419 end in "#comment-{id}", which the server never sees.
+  useEffect(() => {
+    const openOldLink = () => {
+      const id = linkedCommentId(window.location.hash.match(/^#comment-(.+)$/)?.[1]);
+      if (id) router.replace(`${window.location.pathname}?comment=${id}`);
+    };
+    openOldLink();
+    window.addEventListener("hashchange", openOldLink);
+    return () => window.removeEventListener("hashchange", openOldLink);
+  }, [router]);
 
   return (
     <CommunityTheme name={community.name}>
@@ -137,12 +156,15 @@ export function PostPageClient({
               onSent={comments.addSent}
             />
 
+            {linkMissing && <InlineAlert>This comment doesn&apos;t exist or was removed.</InlineAlert>}
+
             {tree.length > 0 ? (
               <div className="rounded-card border border-line bg-surface px-3 pb-3 shadow-card sm:px-4">
                 <CommentThread
                   comments={tree}
                   postId={post.id}
-                  postPath={postPath}
+                  commentHref={commentHref}
+                  linkedId={list.linked?.at(-1)}
                   postAuthorId={post.authorId}
                   viewerId={currentUserId}
                   viewerHandle={viewerHandle}

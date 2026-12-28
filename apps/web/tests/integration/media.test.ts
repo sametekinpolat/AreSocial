@@ -683,6 +683,12 @@ describe("evidence access (#103)", () => {
     expect(record).toMatchObject({ id: photo.id, postId: post.id, post: { title: "Holiday photos" } });
     expect(record.post!.path).toContain(post.id);
     expect((await logOf(mod.id))[0]).toMatchObject({ targetPostId: post.id });
+
+    // A photo from a comment opens that comment (#419).
+    const commentId = crypto.randomUUID();
+    await prisma.mediaEvidence.updateMany({ where: { id: photo.id }, data: { commentId } });
+    const [again] = expectOk(await findMediaEvidence(mod.id, { q: `${link}?comment=${commentId}` }));
+    expect(again.post!.path).toMatch(new RegExp(`${post.id}/.+\\?comment=${commentId}$`));
   });
 
   it("opens a file only on request, logging it first", async () => {

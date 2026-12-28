@@ -10,7 +10,7 @@ import { presignGet, type BucketKind } from "@/lib/media/storage";
 import { requestMediaRelocation } from "@/lib/media/access";
 import { SHA256_PATTERN } from "@aresocial/shared/validations/media";
 import { parseEvidenceQuery, type EvidenceLookup } from "@/lib/evidence/query";
-import { postPath } from "@/lib/utils";
+import { commentPath, postPath } from "@/lib/utils";
 import type { MediaPurpose } from "@aresocial/shared/validations/media";
 import {
   BlockHashSchema,
@@ -152,12 +152,13 @@ export async function findMediaEvidence(userId: string, input: unknown): Promise
         const user = live.find((u) => u.id === r.userId);
         const gone = deleted.find((u) => u.id === r.userId);
         const post = posts.find((p) => p.id === r.postId);
+        const at = post && ([post.community.name, post.id, post.title] as const);
         return {
           id: r.id,
           purpose: r.purpose,
           postId: r.postId,
           commentId: r.commentId,
-          post: post ? { title: post.title, path: postPath(post.community.name, post.id, post.title) } : null,
+          post: at ? { title: at[2], path: r.commentId ? commentPath(...at, r.commentId) : postPath(...at) } : null,
           uploader: {
             id: r.userId,
             username: user?.username ?? gone?.username ?? null,

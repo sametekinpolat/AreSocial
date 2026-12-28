@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addSentComment, buildCommentTree, commentList, mergeComments, repliesAfter, type CommentData } from "@/lib/comments";
+import { addSentComment, addThread, buildCommentTree, commentList, mergeComments, repliesAfter, replacePage, type CommentData } from "@/lib/comments";
 
 let seq = 0;
 function comment(overrides: Partial<CommentData> = {}): CommentData {
@@ -113,5 +113,39 @@ describe("loaded comment lists (#205)", () => {
     expect(list.items[0].replyCount).toBe(4);
     expect(repliesAfter(list, root.id)).toBe(loaded.id);
     expect(buildCommentTree(list.items, "old")[0].moreReplies).toBe(2);
+  });
+});
+
+describe("a linked comment (#419)", () => {
+  const top = comment({ id: "top", upvotes: 100 });
+  const pinned = comment({ id: "pinned", isPinned: true });
+  const root = comment({ id: "root", replyCount: 9 });
+  const early = comment({ id: "early", parentCommentId: "root", upvotes: 50 });
+  const linked = comment({ id: "linked", parentCommentId: "root" });
+  const list = () => addThread(commentList({ items: [top, pinned], nextCursor: "n" }), { path: ["root", "linked"], items: [root, early, linked] });
+
+  it("comes first on every level, above pinned and better ones, in every sort", () => {
+    for (const sort of ["best", "new", "old"] as const) {
+      const { items, linked: path } = list();
+      const tree = buildCommentTree(items, sort, path);
+      expect(tree[0].id).toBe("root");
+      expect(tree[1].id).toBe("pinned");
+      expect(ids(tree[0].replies)).toEqual(["linked", "early"]);
+    }
+  });
+
+  it("isn't where the missing replies carry on from", () => {
+    expect(repliesAfter(list(), "root")).toBe("early");
+  });
+
+  it("stays, with its conversation, when another sort replaces the page", () => {
+    const next = replacePage(list(), { items: [comment({ id: "other" }), { ...root, upvotes: 7 }], nextCursor: null });
+    expect(next.items.map((c) => c.id).sort()).toEqual(["early", "linked", "other", "root"]);
+    expect(next.items.find((c) => c.id === "root")!.upvotes).toBe(7);
+    expect(next).toMatchObject({ linked: ["root", "linked"], nextCursor: null });
+  });
+
+  it("changes nothing for a list without one", () => {
+    expect(replacePage(commentList({ items: [top], nextCursor: "n" }), { items: [pinned], nextCursor: null }).items).toEqual([pinned]);
   });
 });

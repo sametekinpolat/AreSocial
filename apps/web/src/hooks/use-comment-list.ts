@@ -8,24 +8,28 @@ import {
   addCommentsPage,
   addReplies,
   addSentComment,
+  addThread,
   commentList,
   mergeComments,
   patchComment,
+  replacePage,
   repliesAfter,
   type CommentData,
   type CommentList,
   type CommentSort,
   type DatedCommentsPage,
+  type DatedCommentThread,
 } from "@/lib/comments";
 
 /**
  * The comments loaded on a post page (#205). Starts from the server's first
  * page; sorting reloads it, "Load more comments" and "Show more replies" add
  * to it. When the server sends the page again (after a change), its copies
- * of the comments replace the ones here.
+ * of the comments replace the ones here. `thread`: the conversation around a
+ * linked comment (#419), which stays in the list whatever the sort.
  */
-export function useCommentList(postId: string, initial: DatedCommentsPage) {
-  const [list, setList] = useState<CommentList>(() => commentList(initial));
+export function useCommentList(postId: string, initial: DatedCommentsPage, thread: DatedCommentThread | null) {
+  const [list, setList] = useState<CommentList>(() => (thread ? addThread(commentList(initial), thread) : commentList(initial)));
   const [sort, setSortState] = useState<CommentSort>("best");
   const [seen, setSeen] = useState(initial);
   const [isLoading, startTransition] = useTransition();
@@ -34,7 +38,7 @@ export function useCommentList(postId: string, initial: DatedCommentsPage) {
   // A fresh first page from the server (router refresh): newer copies win.
   if (seen !== initial) {
     setSeen(initial);
-    setList((l) => ({ ...l, items: mergeComments(l.items, initial.items) }));
+    setList((l) => ({ ...l, items: mergeComments(mergeComments(l.items, initial.items), thread?.items ?? []) }));
   }
 
   function setSort(next: CommentSort) {
@@ -46,7 +50,7 @@ export function useCommentList(postId: string, initial: DatedCommentsPage) {
       if ("error" in result) {
         setSortState(previous);
         toast.error(result.error);
-      } else setList((l) => ({ ...commentList(result.page), sent: l.sent }));
+      } else setList((l) => replacePage(l, result.page));
     });
   }
 

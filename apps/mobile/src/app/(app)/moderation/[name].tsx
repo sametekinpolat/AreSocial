@@ -59,6 +59,7 @@ import { TwoFactorRequired } from "@/components/auth/two-factor-prompt";
 import { useCommunityFlairs } from "@/hooks/use-flairs";
 import { errorMessage, isApiError } from "@/lib/errors";
 import { mediaUrl } from "@/lib/media";
+import { postRoute } from "@/lib/routes";
 import { useSession } from "@/providers/session";
 import { CommunityTheme, useTheme } from "@/theme/theme-provider";
 
@@ -69,7 +70,7 @@ const person = (p: ModPerson | null, fallback = "Unknown user") => {
   return p?.username ? `u/${name}` : name;
 };
 
-const openPost = (id: string) => router.push({ pathname: "/posts/[id]", params: { id } });
+const openPost = (id: string, commentId?: string) => router.push(postRoute(id, commentId));
 
 /**
  * A community's mod tools (#270), the web's moderation panel on a phone:
@@ -313,7 +314,7 @@ function ReportSummary({ report }: { report: ModerationReport }) {
           <Text className="rounded-control bg-surface-2 px-3 py-2 font-body text-sm text-fg" numberOfLines={6}>
             {report.comment.body}
           </Text>
-          <Pressable accessibilityRole="link" onPress={() => openPost(report.comment!.post.id)}>
+          <Pressable accessibilityRole="link" onPress={() => openPost(report.comment!.post.id, report.comment!.id)}>
             <Text className="font-body-semibold text-xs text-tint-text">On “{report.comment.post.title}”</Text>
           </Pressable>
         </>
@@ -503,7 +504,7 @@ function CommentsTab({ data }: { data: ModerationPanelResponse }) {
             <Text numberOfLines={5} className="font-body text-sm text-fg">
               {comment.body}
             </Text>
-            <Pressable accessibilityRole="link" onPress={() => openPost(comment.post.id)}>
+            <Pressable accessibilityRole="link" onPress={() => openPost(comment.post.id, comment.id)}>
               <Text className="font-body-semibold text-xs text-tint-text">On “{comment.post.title}”</Text>
             </Pressable>
             <View className="flex-row flex-wrap items-center gap-2">

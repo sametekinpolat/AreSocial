@@ -83,7 +83,7 @@ import type { ReportInput } from "../validations/report";
 import { signedOutMessage } from "../sessions";
 import type { PostPayload } from "../composer/draft";
 import type { MediaPurpose } from "../validations/media";
-import type { CommentData, CommentReplies, CommentSort, CommentsPage } from "../comments";
+import type { CommentData, CommentReplies, CommentSort, CommentsPage, CommentThread } from "../comments";
 import type { FeedPostData } from "../posts";
 import type { DraftChanged } from "../client-key";
 import type { DeviceSessionsResponse, SessionKind } from "../sessions";
@@ -756,6 +756,8 @@ export function createApiClient(options: ApiClientOptions) {
       /** More replies to a comment, oldest first, after the reply `after` (#205). */
       replies: (id: string, after?: string) =>
         request<CommentReplies>(`/comments/${encodeURIComponent(id)}/replies`, { query: { after } }),
+      /** The conversation around a comment, for a link to it (#419). */
+      thread: (id: string) => request<CommentThread>(`/comments/${encodeURIComponent(id)}/thread`),
       edit: (id: string, content: RichTextDoc) =>
         request<CommentData>(`/comments/${encodeURIComponent(id)}`, { method: "PATCH", body: { content }, auth: "required" }),
       delete: (id: string) => request<void>(`/comments/${encodeURIComponent(id)}`, { method: "DELETE", auth: "required" }),

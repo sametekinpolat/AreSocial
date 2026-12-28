@@ -51,7 +51,10 @@ test.describe("search page", () => {
       await expect(page.getByRole("main").getByRole("link", { name: WELCOME_POST.title })).toBeVisible();
 
       await hit.click();
-      await expect(page).toHaveURL(new RegExp(`/communities/${COMMUNITY.name}/comments/${postId}/.*#comment-${id}$`));
+      await expect(page).toHaveURL(new RegExp(`/communities/${COMMUNITY.name}/comments/${postId}/.*\\?comment=${id}$`));
+      const linked = page.getByRole("group", { name: "Linked comment" });
+      await expect(linked).toContainText(word);
+      await expect(linked).toBeInViewport();
     } finally {
       await query(`DELETE FROM "Comment" WHERE id = $1`, [id]);
     }

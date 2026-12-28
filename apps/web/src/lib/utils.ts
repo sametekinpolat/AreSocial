@@ -9,4 +9,4 @@ export function cn(...inputs: ClassValue[]) {
 export { formatKarma } from "@aresocial/shared/format";
 
 // Shared with the mobile app (#173).
-export { postPath, slugify } from "@aresocial/shared/format";
+export { commentPath, postPath, slugify } from "@aresocial/shared/format";
