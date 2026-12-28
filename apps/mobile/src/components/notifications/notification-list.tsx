@@ -1,18 +1,31 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactElement } from "react";
 import { Pressable, View } from "react-native";
+import { FlashList } from "@shopify/flash-list";
 import { router, type Href } from "expo-router";
 import { AtSign, BadgeMinus, Bell, BellRing, CalendarDays, Check, CheckCheck, CloudOff, Flag, Gavel, Mail, MessageCircle, Shield, ShieldAlert, ShieldX, Trash2, UserPlus, type LucideIcon } from "lucide-react-native";
 import type { AppNotification } from "@aresocial/shared/api";
 import { COMMUNITY_DELETION } from "@aresocial/shared/communities";
 import { resolveCommunityColor } from "@aresocial/shared/design";
-import { handleLabel } from "@aresocial/shared/format";
+import { groupByAge, handleLabel } from "@aresocial/shared/format";
+import { NOTIFICATION_TABS } from "@aresocial/shared/notifications";
+import { NOTIFICATION_FILTERS, type NotificationFilter } from "@aresocial/shared/validations/api";
 import { REPORT_CATEGORIES, type ReportCategoryKey } from "@aresocial/shared/reports/categories";
 import { markdownToDoc } from "@aresocial/shared/rich-text/markdown";
 import { moderationNoticeText, roleNoticeText } from "@aresocial/shared/moderation";
 import { known, UNKNOWN_NOTIFICATION, warnUnknown } from "@aresocial/shared/unknown";
+import { ListFooter } from "@/components/layout/list-footer";
 import { RichText } from "@/components/rich-text/rich-text";
 import { Avatar, Button, Chip, EmptyState, InlineAlert, RelativeTime, SegmentedControl, Skeleton, Text, useToast } from "@/components/ui";
-import { useAnswerInvite, useMarkAllRead, useMarkRead, useNotifications } from "@/hooks/use-notifications";
+import {
+  isInFilter,
+  useAnswerInvite,
+  useKnownUnreadCount,
+  useMarkAllRead,
+  useMarkRead,
+  useNotifications,
+  useOlderNotifications,
+} from "@/hooks/use-notifications";
+import { usePullRefresh } from "@/hooks/use-pull-refresh";
 import { cx } from "@/lib/cx";
 import { appPathForWebPath } from "@/lib/deep-links";
 import { errorMessage } from "@/lib/errors";
@@ -20,7 +33,14 @@ import { openLink, siteUrl } from "@/lib/links";
 import { useTheme } from "@/theme/theme-provider";
 
 type Kind = AppNotification["type"];
-type Filter = "all" | "unread";
+
+const FILTER_ICONS: Record<NotificationFilter, LucideIcon> = {
+  all: Bell,
+  unread: BellRing,
+  replies: MessageCircle,
+  invites: UserPlus,
+  events: CalendarDays,
+};
 
 /** How each kind looks, like the web's notifications page. */
 const KINDS: Record<Kind, { icon: LucideIcon; label: string }> = {
@@ -120,85 +140,127 @@ function targetOf(n: AppNotification): { screen: Href } | { page: string } | nul
   return screen ? { screen: screen as Href } : { page: siteUrl(href) };
 }
 
+/** A line of the list: the name of an age group, or a notification and its place in the group's card. */
+type Line = { id: string; heading: string } | { id: string; n: AppNotification; first: boolean; last: boolean };
+
 /**
- * The Notifications tab (#163), like the web's page: All / Unread, Mark all
- * read, and Accept or Decline on community invites. Tapping one marks it
- * read and opens what it is about.
+ * The Notifications tab (#163, #475), like the web's page: the same filters and
+ * age groups, Mark all read, and Accept or Decline on community invites. Older
+ * ones load near the end. Tapping one marks it read and opens what it is about;
+ * under Unread it then leaves the list.
  */
-export function NotificationList() {
-  const notifications = useNotifications();
+export function NotificationList({ header }: { header?: ReactElement }) {
+  const [filter, setFilter] = useState<NotificationFilter>("all");
+  const { data, isPending, isError, error, refetch, dataUpdatedAt } = useNotifications(filter);
+  const older = useOlderNotifications(filter, data);
+  const knownUnread = useKnownUnreadCount();
   const markAll = useMarkAllRead();
-  const [filter, setFilter] = useState<Filter>("all");
-  const items = useMemo(
-    () => (notifications.data?.items ?? []).filter((n) => filter === "all" || !n.isRead),
-    [notifications.data, filter]
-  );
+  const refreshControl = usePullRefresh(refetch);
 
-  if (notifications.isPending) {
-    return (
-      <View accessibilityLabel="Loading notifications" className="gap-3">
-        {[0, 1, 2, 3].map((i) => (
-          <Skeleton key={i} className="h-20 w-full rounded-card" />
-        ))}
-      </View>
-    );
-  }
-  // A failed refresh keeps the list that is already here (#374).
-  if (notifications.isError && !notifications.data?.items.length) {
-    return (
-      <EmptyState
-        icon={CloudOff}
-        tone="danger"
-        title="Couldn't load notifications"
-        description={errorMessage(notifications.error)}
-        action={<Button onPress={() => void notifications.refetch()}>Try again</Button>}
-      />
-    );
-  }
+  // While another filter loads, the last count; nothing before the first load.
+  const unread = data?.unread ?? knownUnread;
+  const upTo = data?.newest ?? data?.items[0]?.createdAt;
+  const lines = useMemo(() => {
+    const shown = (data?.items ?? []).filter((n) => isInFilter(n, filter));
+    return groupByAge(shown, (n) => n.createdAt, dataUpdatedAt).flatMap(({ label, items }): Line[] => [
+      { id: label, heading: label },
+      ...items.map((n, i) => ({ id: n.id, n, first: i === 0, last: i === items.length - 1 })),
+    ]);
+  }, [data, filter, dataUpdatedAt]);
 
-  const { unread, items: loaded } = notifications.data;
-  if (loaded.length === 0) {
-    return <EmptyState icon={Bell} title="Nothing here yet" description="Replies, mentions, invites and events will show up here." />;
-  }
+  const hasOlder = older.hasNextPage && !(filter === "unread" && unread === 0);
+  // Everything loaded was read, but older ones match: the end of an empty list is never reached by scrolling.
+  const { isFetchingNextPage, isError: olderFailed, fetchNextPage } = older;
+  const isEmptyBeforeOlder = lines.length === 0 && hasOlder;
+  useEffect(() => {
+    if (isEmptyBeforeOlder && !isFetchingNextPage && !olderFailed) void fetchNextPage();
+  });
 
   return (
-    <View className="gap-4">
-      <View className="flex-row items-center justify-between gap-3">
-        <View>
-          <Text variant="title" accessibilityRole="header">
-            Notifications
+    <FlashList
+      data={lines}
+      keyExtractor={(line) => line.id}
+      getItemType={(line) => ("n" in line ? line.n.type : "heading")}
+      renderItem={({ item }) =>
+        "n" in item ? (
+          // Rows are reused for other notifications: the key starts them afresh.
+          <NotificationRow key={item.id} n={item.n} first={item.first} last={item.last} />
+        ) : (
+          <Text variant="label" accessibilityRole="header" className="px-1 pb-2 pt-4">
+            {item.heading}
           </Text>
-          <Text variant="small">{unread > 0 ? `${unread} unread` : "You're all caught up."}</Text>
+        )
+      }
+      contentContainerStyle={{ paddingHorizontal: 16, paddingVertical: 24 }}
+      refreshControl={refreshControl}
+      ListHeaderComponent={
+        <View className="gap-4">
+          {header}
+          <View className="flex-row flex-wrap items-center justify-between gap-3">
+            <View>
+              <Text variant="title" accessibilityRole="header">
+                Notifications
+              </Text>
+              {unread !== undefined && <Text variant="small">{unread > 0 ? `${unread} unread` : "You're all caught up."}</Text>}
+            </View>
+            {!!unread && upTo && (
+              <Button size="sm" variant="soft" icon={CheckCheck} onPress={() => markAll.mutate(upTo)}>
+                Mark all read
+              </Button>
+            )}
+          </View>
+          <SegmentedControl
+            label="Filter notifications"
+            value={filter}
+            onChange={setFilter}
+            options={NOTIFICATION_FILTERS.map((value) => ({
+              value,
+              label: value === "unread" && unread ? `${NOTIFICATION_TABS.unread.label} ${unread}` : NOTIFICATION_TABS[value].label,
+              icon: FILTER_ICONS[value],
+            }))}
+          />
         </View>
-        {unread > 0 && (
-          <Button size="sm" variant="soft" icon={CheckCheck} onPress={() => markAll.mutate(loaded[0].createdAt)}>
-            Mark all read
-          </Button>
-        )}
-      </View>
-      <SegmentedControl
-        label="Filter notifications"
-        value={filter}
-        onChange={setFilter}
-        options={[
-          { value: "all", label: "All", icon: Bell },
-          { value: "unread", label: unread > 0 ? `Unread (${unread})` : "Unread", icon: BellRing },
-        ]}
-      />
-      {items.length === 0 ? (
-        <EmptyState icon={CheckCheck} title="You're all caught up" description="New activity will appear here first." />
-      ) : (
-        <View className="overflow-hidden rounded-card border border-line bg-surface">
-          {items.map((n, i) => (
-            <NotificationRow key={n.id} n={n} first={i === 0} />
-          ))}
+      }
+      ListEmptyComponent={
+        <View className="pt-4">
+          {isPending || (isEmptyBeforeOlder && !olderFailed) ? (
+            <View accessibilityLabel="Loading notifications" className="gap-3">
+              {[0, 1, 2, 3].map((i) => (
+                <Skeleton key={i} className="h-20 w-full rounded-card" />
+              ))}
+            </View>
+          ) : isEmptyBeforeOlder ? null : isError ? (
+            // A failed refresh keeps the list that is already here (#374).
+            <EmptyState
+              icon={CloudOff}
+              tone="danger"
+              title="Couldn't load notifications"
+              description={errorMessage(error)}
+              action={<Button onPress={() => void refetch()}>Try again</Button>}
+            />
+          ) : (
+            <EmptyState icon={filter === "unread" ? CheckCheck : Bell} {...NOTIFICATION_TABS[filter].empty} />
+          )}
         </View>
-      )}
-    </View>
+      }
+      ListFooterComponent={
+        lines.length > 0 || olderFailed ? (
+          <ListFooter
+            query={{ ...older, hasNextPage: hasOlder }}
+            loading="Loading older notifications"
+            end={older.hasLoaded ? "No older notifications." : undefined}
+          />
+        ) : null
+      }
+      onEndReachedThreshold={0.6}
+      onEndReached={() => {
+        if (hasOlder && !olderFailed) void fetchNextPage();
+      }}
+    />
   );
 }
 
-function NotificationRow({ n, first }: { n: AppNotification; first: boolean }) {
+function NotificationRow({ n, first, last }: { n: AppNotification; first: boolean; last: boolean }) {
   const { colors } = useTheme();
   const markRead = useMarkRead();
   const kind = kindOf(n);
@@ -218,7 +280,14 @@ function NotificationRow({ n, first }: { n: AppNotification; first: boolean }) {
   };
 
   return (
-    <View className={cx(!first && "border-t border-line", !n.isRead && "bg-tint-soft")}>
+    <View
+      className={cx(
+        "overflow-hidden border-x border-t border-line",
+        first && "rounded-t-card",
+        last && "rounded-b-card border-b",
+        n.isRead ? "bg-surface" : "bg-tint-soft"
+      )}
+    >
       <Pressable
         accessibilityRole={canPress ? "button" : undefined}
         accessibilityLabel={`${n.isRead ? "" : "Unread. "}${text}`}

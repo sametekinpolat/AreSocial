@@ -10,7 +10,7 @@ export function ListFooter({
   loading,
   end,
 }: {
-  query: Pick<UseInfiniteQueryResult, "isFetchingNextPage" | "isError" | "error" | "hasNextPage" | "fetchNextPage">;
+  query: Pick<UseInfiniteQueryResult, "isFetchingNextPage" | "isError" | "error" | "hasNextPage"> & { fetchNextPage: () => Promise<unknown> };
   /** For screen readers while the next page loads. */
   loading: string;
   /** Shown after the last page. */
