@@ -27,10 +27,25 @@ export const pushKeys = {
   turnOn: ["push", "turn-on"] as const,
 };
 
+/**
+ * Two choices kept on this phone. Each holds the id of the account that made
+ * it and counts only for that account (#430); the last one to choose is
+ * remembered.
+ */
 /** Set when the user turns pushes off in the app, so the next launch doesn't register again. */
 export const PUSH_OFF_KEY = "aresocial.push-off";
 /** Set once the notifications tab's "Turn on" card is dismissed or answered. */
 export const PUSH_PROMPT_KEY = "aresocial.push-prompt-done";
+/** What older builds saved instead of an account id. */
+const NO_ACCOUNT = "1";
+
+/** Whether this account made the choice. One without an account becomes this account's. */
+async function isChoiceOf(userId: string | undefined, key: string): Promise<boolean> {
+  const saved = await SecureStore.getItemAsync(key);
+  if (saved !== NO_ACCOUNT) return !!saved && saved === userId;
+  if (userId) await SecureStore.setItemAsync(key, userId).catch(() => {});
+  return true;
+}
 
 export function usePushPermission() {
   return useQuery({ queryKey: pushKeys.permission, queryFn: getPushPermission, enabled: pushAvailable, staleTime: 0 });
@@ -43,20 +58,24 @@ export function usePushSettings() {
 
 /** Whether the notifications tab should offer pushes: never asked, and not dismissed. */
 export function usePushPrompt() {
+  const userId = useSession().user?.id;
   const permission = usePushPermission();
-  const done = useQuery({ queryKey: ["push", "prompt"], queryFn: async () => (await SecureStore.getItemAsync(PUSH_PROMPT_KEY)) === "1" });
+  const queryKey = ["push", "prompt", userId];
+  const done = useQuery({ queryKey, queryFn: () => isChoiceOf(userId, PUSH_PROMPT_KEY), enabled: !!userId });
   const queryClient = useQueryClient();
   return {
     show: pushAvailable && permission.data === "undetermined" && done.data === false,
     dismiss: async () => {
-      await SecureStore.setItemAsync(PUSH_PROMPT_KEY, "1").catch(() => {});
-      queryClient.setQueryData(["push", "prompt"], true);
+      if (!userId) return;
+      await SecureStore.setItemAsync(PUSH_PROMPT_KEY, userId).catch(() => {});
+      queryClient.setQueryData(queryKey, true);
     },
   };
 }
 
 /** Asks for permission if needed and registers this phone. Resolves with false when the user says no. */
 export function useTurnOnPush() {
+  const userId = useSession().user?.id;
   const queryClient = useQueryClient();
   return useMutation({
     mutationKey: pushKeys.turnOn,
@@ -65,7 +84,8 @@ export function useTurnOnPush() {
       queryClient.setQueryData(pushKeys.permission, permission);
       const token = permission === "granted" ? await getPushToken() : null;
       if (!token) return null;
-      await SecureStore.deleteItemAsync(PUSH_OFF_KEY).catch(() => {});
+      // Another account's "off" stays.
+      if (await isChoiceOf(userId, PUSH_OFF_KEY).catch(() => true)) await SecureStore.deleteItemAsync(PUSH_OFF_KEY).catch(() => {});
       return api.me.push.register(token);
     },
     onSuccess: (settings) => {
@@ -75,11 +95,12 @@ export function useTurnOnPush() {
 }
 
 export function useTurnOffPush() {
+  const userId = useSession().user?.id;
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async () => {
       await api.me.push.unregister();
-      await SecureStore.setItemAsync(PUSH_OFF_KEY, "1").catch(() => {});
+      if (userId) await SecureStore.setItemAsync(PUSH_OFF_KEY, userId).catch(() => {});
     },
     onSuccess: () => queryClient.setQueryData<PushSettingsResponse>(pushKeys.settings, { registered: false, mutedTypes: [] }),
   });
@@ -113,12 +134,13 @@ export function openPushUrl(url: string) {
 
 /**
  * Runs once in the signed-in app: registers this phone's token on launch
- * (unless pushes were turned off here), when it changes, and when
+ * (unless this account turned pushes off here), when it changes, and when
  * notifications are allowed in the phone's settings (#376); opens tapped
  * pushes, and keeps the icon badge at the unread count.
  */
 export function usePushSetup() {
-  const { status } = useSession();
+  const { status, user } = useSession();
+  const userId = user?.id;
   const signedIn = status === "signed-in";
   // A build that is too old doesn't register, or listen for a reason to (#432).
   const registers = useAppUpdate().status !== "update-required" && signedIn;
@@ -127,7 +149,9 @@ export function usePushSetup() {
 
   const register = useCallback(async () => {
     try {
-      if ((await SecureStore.getItemAsync(PUSH_OFF_KEY).catch(() => null)) === "1") return;
+      // Here too, so an older build's answer goes to this account even if Alerts isn't opened.
+      void isChoiceOf(userId, PUSH_PROMPT_KEY).catch(() => {});
+      if (await isChoiceOf(userId, PUSH_OFF_KEY).catch(() => false)) return;
       const token = await getPushToken();
       if (!token) return;
       const settings = await api.me.push.register(token);
@@ -137,7 +161,7 @@ export function usePushSetup() {
     } catch {
       // Tried again at the next launch.
     }
-  }, [queryClient]);
+  }, [queryClient, userId]);
 
   useEffect(() => {
     if (!registers || !pushAvailable) return;

@@ -16,6 +16,7 @@ const mockParams: Record<string, string | undefined> = {};
 jest.mock("expo-router", () => ({
   router: { push: jest.fn(), back: jest.fn(), setParams: jest.fn(), canGoBack: () => true },
   useLocalSearchParams: () => mockParams,
+  useNavigation: () => ({ setParams: jest.fn() }),
   Stack: { Screen: () => null },
 }));
 jest.mock("@/lib/config", () => ({ API_URL: "http://192.168.1.20:3000", isApiConfigured: true }));
