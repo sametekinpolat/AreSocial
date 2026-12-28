@@ -11,6 +11,7 @@
     "./rich-text/editor": "./src/rich-text/editor/index.ts",
     "./rich-text/*": "./src/rich-text/*.ts",
     "./reports/*": "./src/reports/*.ts",
+    "./toast": "./src/toast.ts",
     "./two-factor": "./src/two-factor.ts",
     "./communities": "./src/communities.ts",
     "./restrictions": "./src/restrictions.ts",

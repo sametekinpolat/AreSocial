@@ -1,8 +1,8 @@
-import { AccessibilityInfo } from "react-native";
 import { useIsMutating, useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { router } from "expo-router";
 import type { FeedPostData } from "@aresocial/shared/posts";
 import { useToast } from "@/components/ui";
+import { announceOnIOS } from "@/lib/announce";
 import { api } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
 import { nextVote, type VoteCounts, type VoteValue } from "@/lib/votes";
@@ -14,8 +14,8 @@ export function setPostCounts(queryClient: QueryClient, id: string, counts: Vote
   patchCachedPost(queryClient, id, (post) => ({ ...post, ...counts }));
 }
 
-export const announceScore = (counts: VoteCounts) =>
-  AccessibilityInfo.announceForAccessibility(`Score ${counts.upvotes - counts.downvotes}`);
+/** On Android the score itself is a live region (`VoteControl`). */
+export const announceScore = (counts: VoteCounts) => announceOnIOS(`Score ${counts.upvotes - counts.downvotes}`);
 
 /**
  * Voting on a post (#176). The count changes at once everywhere the post is

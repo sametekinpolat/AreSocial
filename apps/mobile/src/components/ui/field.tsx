@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { View } from "react-native";
+import { useAnnounceOnIOS } from "@/lib/announce";
 import { Text } from "./text";
 
 /** A label, the control, then a hint or an error, like the web's <Field>. */
@@ -14,9 +15,10 @@ export function Field({
   hint?: ReactNode;
   error?: string | null;
   children: ReactNode;
-  /** Ties the label to the control for screen readers (`accessibilityLabelledBy`). */
+  /** Ties the label to the control on Android (`accessibilityLabelledBy`). iOS ignores it: give the control an `accessibilityLabel` too. */
   nativeID?: string;
 }) {
+  useAnnounceOnIOS(error);
   return (
     <View className="gap-1.5">
       <Text variant="label" nativeID={nativeID}>

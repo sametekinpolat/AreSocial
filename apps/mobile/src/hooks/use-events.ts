@@ -1,4 +1,3 @@
-import { AccessibilityInfo } from "react-native";
 import { useIsMutating, useMutation, useQueryClient, type InfiniteData, type QueryClient } from "@tanstack/react-query";
 import { router } from "expo-router";
 import type { CommunityResponse, Page, RsvpResponse } from "@aresocial/shared/api";
@@ -55,7 +54,6 @@ export function useRsvp(event: { id: string; isParticipating: boolean; participa
       setCachedRsvp(queryClient, event.id, state);
       const message = state.going ? "You're going! 🎉" : "You're no longer going";
       toast(message, "success");
-      AccessibilityInfo.announceForAccessibility(message);
     },
     onError: (error, { previous }) => {
       setCachedRsvp(queryClient, event.id, previous);

@@ -238,7 +238,7 @@ function CommentField({
         </View>
       )}
       {error && <InlineAlert tone="danger">{error}</InlineAlert>}
-      {editor.read.simplified && <InlineAlert>{SIMPLIFIED_NOTICE}</InlineAlert>}
+      {editor.read.simplified && <InlineAlert announce>{SIMPLIFIED_NOTICE}</InlineAlert>}
       <View className="flex-row items-end gap-2">
         <View className={over ? "flex-1 rounded-control border border-danger bg-surface-2 px-3.5 py-2.5" : "flex-1 rounded-control border border-transparent bg-surface-2 px-3.5 py-2.5"}>
           <RichTextEditor

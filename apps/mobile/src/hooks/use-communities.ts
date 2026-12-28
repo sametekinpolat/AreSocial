@@ -1,4 +1,3 @@
-import { AccessibilityInfo } from "react-native";
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { router } from "expo-router";
 import type { CommunitiesResponse, CommunityResponse, MembershipResponse } from "@aresocial/shared/api";
@@ -58,7 +57,6 @@ export function useMembership(name: string, current: MembershipResponse) {
       setCachedMembership(queryClient, name, state);
       const message = state.isMember ? `Joined c/${name}` : `Left c/${name}`;
       toast(message, "success");
-      AccessibilityInfo.announceForAccessibility(message);
       // The home feed and post lists don't depend on membership today, but
       // the composer (#180) will: refresh what's cached for this community.
       void queryClient.invalidateQueries({ queryKey: communityKeys.detail(name) });

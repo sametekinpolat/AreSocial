@@ -35,7 +35,7 @@ describe("kit", () => {
     expect(screen.queryByText("We'll send a link.")).toBeNull();
   });
 
-  it("announces alerts", async () => {
+  it("shows a message as an alert", async () => {
     await wrap(<InlineAlert tone="danger">Wrong password.</InlineAlert>);
     expect(screen.getByRole("alert")).toHaveTextContent("Wrong password.");
   });

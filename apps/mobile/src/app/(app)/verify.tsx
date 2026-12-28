@@ -159,6 +159,7 @@ export default function VerifyEmailScreen() {
         <Field label={SIGN_UP_LINK_TEXT.password} nativeID="password-label">
           <PasswordInput
             accessibilityLabelledBy="password-label"
+            accessibilityLabel={SIGN_UP_LINK_TEXT.password}
             value={password}
             onChangeText={setPassword}
             autoComplete="current-password"

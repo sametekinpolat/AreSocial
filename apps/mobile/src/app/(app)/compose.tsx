@@ -263,7 +263,8 @@ function Composer({
   const uploadNotices = UPLOAD_KINDS.flatMap((kind) => {
     const { state } = switches[kind];
     const show = state === "maintenance" || (state === "off" && kind === "photos");
-    return show ? [{ kind, text: uploadNotice(switches, kind) }] : [];
+    const text = show ? uploadNotice(switches, kind) : null;
+    return text ? [{ kind, text }] : [];
   });
 
   function mediaDisabled(kind: MediaKind) {
@@ -432,7 +433,7 @@ function Composer({
             disabled={pending}
           />
         )}
-        {saved && <InlineAlert>{saved.notice}</InlineAlert>}
+        {saved && <InlineAlert announce>{saved.notice}</InlineAlert>}
         {error && <InlineAlert tone="danger">{error}</InlineAlert>}
         <TitleInput
           value={title}
@@ -447,7 +448,7 @@ function Composer({
           <RichTextEditor editor={editor} />
         </View>
         {editor.read.error && <InlineAlert tone="danger">{editor.read.error}</InlineAlert>}
-        {editor.read.simplified && <InlineAlert>{SIMPLIFIED_NOTICE}</InlineAlert>}
+        {editor.read.simplified && <InlineAlert announce>{SIMPLIFIED_NOTICE}</InlineAlert>}
         {uploadNotices.map(({ kind, text }) => (
           <InlineAlert key={kind}>{text}</InlineAlert>
         ))}

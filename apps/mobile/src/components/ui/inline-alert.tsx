@@ -1,6 +1,6 @@
-import type { ReactNode } from "react";
 import { View } from "react-native";
 import { AlertTriangle, CheckCircle2, Info, XCircle, type LucideIcon } from "lucide-react-native";
+import { useAnnounceOnIOS } from "@/lib/announce";
 import { cx } from "@/lib/cx";
 import { useTheme } from "@/theme/theme-provider";
 import { Text } from "./text";
@@ -15,23 +15,34 @@ const ICONS: Record<Tone, LucideIcon> = {
   danger: XCircle,
 };
 
-/** A message inside a form or card, announced to screen readers. */
-export function InlineAlert({ tone = "neutral", children, className }: { tone?: Tone; children: ReactNode; className?: string }) {
+/** A message inside a form or card. */
+export function InlineAlert({
+  tone = "neutral",
+  announce = tone === "danger",
+  children,
+  className,
+}: {
+  tone?: Tone;
+  /**
+   * Read aloud by screen readers when it appears or changes (#447): errors by
+   * default. Turn it on for the result of an action, off for a permanent note.
+   */
+  announce?: boolean;
+  children: string;
+  className?: string;
+}) {
+  useAnnounceOnIOS(announce ? children : null);
   const { colors } = useTheme();
   const Icon = ICONS[tone];
   return (
     <View
       accessible
       accessibilityRole="alert"
-      accessibilityLiveRegion="polite"
+      accessibilityLiveRegion={announce ? "polite" : "none"}
       className={cx("flex-row items-start gap-2.5 rounded-control px-3.5 py-3", softBg[tone], className)}
     >
       <Icon size={18} color={colors[toneRole[tone]]} />
-      {typeof children === "string" ? (
-        <Text className={cx("flex-1 font-body-medium text-sm leading-5", softText[tone])}>{children}</Text>
-      ) : (
-        <View className="flex-1">{children}</View>
-      )}
+      <Text className={cx("flex-1 font-body-medium text-sm leading-5", softText[tone])}>{children}</Text>
     </View>
   );
 }

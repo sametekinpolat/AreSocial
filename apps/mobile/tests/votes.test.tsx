@@ -1,3 +1,4 @@
+import { AccessibilityInfo, Platform } from "react-native";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import { skipToken, useQuery, type InfiniteData, type QueryClient } from "@tanstack/react-query";
 import { router } from "expo-router";
@@ -98,6 +99,21 @@ describe("voting on a post", () => {
     await fireEvent.press(screen.getByRole("button", { name: "Upvote" }));
     expect(vote).toHaveBeenCalledWith("p1", 0);
     await waitFor(() => expect(cached(client, "p1")[2]).toMatchObject({ upvotes: 5, myVote: null }));
+  });
+
+  it.each([
+    ["ios", 1],
+    ["android", 0], // its live region on the score says it (#447)
+  ] as const)("announces the new score on %s %i time(s)", async (os, times) => {
+    const platform = jest.replaceProperty(Platform, "OS", os);
+    const announce = jest.mocked(AccessibilityInfo.announceForAccessibilityWithOptions).mockClear();
+    vote.mockResolvedValue({ upvotes: 6, downvotes: 2, myVote: 1 });
+    await renderCard();
+    await fireEvent.press(screen.getByRole("button", { name: "Upvote" }));
+    const score = await screen.findByLabelText("Score 4");
+    expect(score).toHaveProp("accessibilityLiveRegion", "polite");
+    expect(announce).toHaveBeenCalledTimes(times);
+    platform.restore();
   });
 
   it("puts the counts back and shows why when the vote fails", async () => {

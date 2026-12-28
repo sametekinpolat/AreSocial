@@ -33,12 +33,13 @@ export default function ForgotPassword() {
         title="Forgot your password?"
         description="Enter the email you signed up with and we'll send you a link to choose a new one."
       />
-      {sent && <InlineAlert tone="success">{sent}</InlineAlert>}
+      {sent && <InlineAlert tone="success" announce>{sent}</InlineAlert>}
       {error && <InlineAlert tone="danger">{error}</InlineAlert>}
       <View className="gap-4">
         <Field label="Email" nativeID="email-label">
           <Input
             accessibilityLabelledBy="email-label"
+            accessibilityLabel="Email"
             value={email}
             onChangeText={setEmail}
             placeholder="you@example.com"
