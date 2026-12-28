@@ -18,7 +18,7 @@ import {
   setAppBadge,
 } from "@/lib/push";
 import { useSession } from "@/providers/session";
-import { useUnreadCount } from "./use-notifications";
+import { notificationKeys, useMarkRead, useUnreadCount } from "./use-notifications";
 
 /** Push notifications on this phone (#273). */
 export const pushKeys = {
@@ -136,7 +136,8 @@ export function openPushUrl(url: string) {
  * Runs once in the signed-in app: registers this phone's token on launch
  * (unless this account turned pushes off here), when it changes, and when
  * notifications are allowed in the phone's settings (#376); opens tapped
- * pushes, and keeps the icon badge at the unread count.
+ * pushes and marks what they were about read (#457), and keeps the icon badge
+ * at the unread count.
  */
 export function usePushSetup() {
   const { status, user } = useSession();
@@ -145,6 +146,7 @@ export function usePushSetup() {
   // A build that is too old doesn't register, or listen for a reason to (#432).
   const registers = useAppUpdate().status !== "update-required" && signedIn;
   const unread = useUnreadCount();
+  const { mutate: markRead } = useMarkRead();
   const queryClient = useQueryClient();
 
   const register = useCallback(async () => {
@@ -182,8 +184,13 @@ export function usePushSetup() {
 
   useEffect(() => {
     if (!signedIn || !pushAvailable) return;
-    return onPushTapped(openPushUrl);
-  }, [signedIn]);
+    return onPushTapped((url, notificationId) => {
+      openPushUrl(url);
+      if (!notificationId) return;
+      // The live connection may not be back yet, so the badge asks for itself.
+      markRead(notificationId, { onSuccess: () => void queryClient.invalidateQueries({ queryKey: notificationKeys.unread }) });
+    });
+  }, [signedIn, markRead, queryClient]);
 
   useEffect(() => {
     if (pushAvailable) void setAppBadge(signedIn ? unread : 0);

@@ -17,7 +17,7 @@ jest.mock("@/lib/api", () => ({
   api: {
     me: {
       push: { get: jest.fn(), register: jest.fn(), unregister: jest.fn() },
-      notifications: { unread: jest.fn(async () => ({ unread: 4 })) },
+      notifications: { unread: jest.fn(async () => ({ unread: 4 })), read: jest.fn() },
     },
   },
 }));
@@ -130,6 +130,35 @@ describe("push setup (#273)", () => {
     await waitFor(() => expect(screen.queryByText("Get notified on this phone")).toBeNull());
     await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
     expect(api.me.push.register).toHaveBeenCalledTimes(1);
+  });
+
+  /** Opens the app, with four unread, and taps a push. */
+  const tap = async (url: string, notificationId?: string) => {
+    await renderWith(<Setup />);
+    await waitFor(() => expect(push.setAppBadge).toHaveBeenLastCalledWith(4));
+    await act(async () => m(push.onPushTapped).mock.lastCall![0](url, notificationId));
+    expect(router.push).toHaveBeenLastCalledWith(url);
+  };
+
+  it("marks the notification of a tapped push read, and updates the badge (#457)", async () => {
+    m(api.me.notifications.read).mockImplementation(async () => void m(api.me.notifications.unread).mockResolvedValueOnce({ unread: 3 }));
+    await tap("/posts/abc", "n1");
+    expect(m(api.me.notifications.read).mock.calls).toEqual([["n1"]]);
+    await waitFor(() => expect(push.setAppBadge).toHaveBeenLastCalledWith(3));
+  });
+
+  it("marks nothing read for a push without one, such as one that opens the list (#457)", async () => {
+    await tap("/notifications");
+    await settle();
+    expect(api.me.notifications.read).not.toHaveBeenCalled();
+  });
+
+  it("still opens the post when marking it read fails, and leaves the badge (#457)", async () => {
+    m(api.me.notifications.read).mockRejectedValue(new Error("offline"));
+    await tap("/posts/abc", "n1");
+    await waitFor(() => expect(api.me.notifications.read).toHaveBeenCalled());
+    await settle();
+    expect(push.setAppBadge).toHaveBeenLastCalledWith(4);
   });
 
   it("opens the screen a tapped push points at", () => {
