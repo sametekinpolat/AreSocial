@@ -119,6 +119,8 @@ const slide = (scope: Locator, photo: number) => scope.getByRole("group", { name
 
 /** Clicks one spot quickly, whatever is there by then. */
 async function clickQuickly(page: Page, button: Locator, times: number) {
+  // The mouse only reaches what is on the screen.
+  await button.scrollIntoViewIfNeeded();
   const { x, y } = await centre(button);
   for (let i = 0; i < times; i++) await page.mouse.click(x, y);
 }
@@ -151,6 +153,7 @@ for (const reducedMotion of ["no-preference", "reduce"] as const) {
 
       // After that moment, a click on the same spot is for the photo again.
       await clickQuickly(page, card.getByRole("button", { name: "Next photo" }), PHOTOS - 1);
+      await expect(slide(card, PHOTOS)).toBeInViewport({ ratio: 0.99 });
       const spot = await centre(card.getByRole("button", { name: `View photo ${PHOTOS} full screen` }));
       await page.mouse.click(spot.x, spot.y);
       await expect(page.getByRole("dialog")).toBeVisible();
@@ -192,6 +195,7 @@ test("quick arrow keys count in the album and in the viewer", async ({ page }) =
 test("scrolling by hand during a slide takes over, and the counter follows", async ({ page }) => {
   const card = await openAlbum(page);
   await clickQuickly(page, card.getByRole("button", { name: "Next photo" }), 4);
+  await expect(card.getByText(ALL[4], { exact: true })).toBeVisible();
   await page.mouse.wheel(-3000, 0);
   await expect
     .poll(async () => {

@@ -230,7 +230,8 @@ function ViewerArrow({ side, onClick }: { side: "left" | "right"; onClick: (e: M
       aria-label={side === "left" ? "Previous photo" : "Next photo"}
       onClick={onClick}
       className={cn(
-        "absolute top-1/2 -translate-y-1/2 rounded-full bg-overlay backdrop-blur max-sm:hidden",
+        // Pressed, a button moves 1px down instead: it would jump away from the mouse, and the click would miss it.
+        "absolute top-1/2 -translate-y-1/2 active:-translate-y-1/2 rounded-full bg-overlay backdrop-blur max-sm:hidden",
         side === "left" ? "left-4" : "right-4"
       )}
     >
