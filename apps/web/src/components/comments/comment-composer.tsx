@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useTransition, type ComponentType } from "react";
+import { useEffect, useRef, useState, type ComponentType } from "react";
 import { useSession } from "next-auth/react";
 import { MessageCircle } from "lucide-react";
 import type { CommentEditorProps } from "@/components/comments/comment-editor";
@@ -15,6 +15,9 @@ import { toast } from "@/components/ui/toast";
 import type { RichTextDoc } from "@aresocial/shared/rich-text/schema";
 import { ALREADY_POSTED_MESSAGE, newClientKey } from "@aresocial/shared/client-key";
 import { toPlainText } from "@aresocial/shared/rich-text/plain-text";
+import { draftPlace, draftSent, dropDraft, keepDraft, keptDraft, onDraftSent } from "@/lib/unsent-drafts";
+import { useMountedRef } from "@/hooks/use-mounted-ref";
+import { useSend } from "@/hooks/use-send";
 import { cn } from "@/lib/utils";
 
 let LoadedEditor: ComponentType<CommentEditorProps> | null = null;
@@ -60,6 +63,14 @@ export function CommentEditor(props: CommentEditorProps) {
   );
 }
 
+/** An unsent comment, kept while the tab is open (#368). */
+type KeptComment = {
+  content: RichTextDoc;
+  /** Kept with the text, so trying again later still never posts twice (#369). */
+  clientKey: string;
+  saved: CommentData | null;
+};
+
 /**
  * Comment / reply box (#156): a compact rich-text editor. Guests see a
  * tappable placeholder that calls `onGuestAction` instead. Replies show
@@ -68,6 +79,9 @@ export function CommentEditor(props: CommentEditorProps) {
  * Trying again after a lost answer never posts twice (#369). If the text was
  * changed since a try that had in fact worked, the box goes on editing that
  * comment.
+ *
+ * What is written is kept until it's sent or discarded (#368): it's here
+ * again when the box, or the page, opens again.
  */
 export function CommentComposer({
   postId,
@@ -77,6 +91,7 @@ export function CommentComposer({
   onDone,
   onSent,
   autoFocus,
+  focusAfterDiscard,
   className,
 }: {
   postId: string;
@@ -89,20 +104,45 @@ export function CommentComposer({
   /** The new comment, to show in place (#205). */
   onSent?: (comment: CommentData) => void;
   autoFocus?: boolean;
+  /** Where the focus goes after a reply is discarded. */
+  focusAfterDiscard?: () => void;
   className?: string;
 }) {
-  const [open, setOpen] = useState(!!autoFocus);
+  const session = useSession().data;
+  const userId = session?.user?.id ?? null;
+  const place = draftPlace.comment(postId, parentCommentId);
+  const [kept, setKept] = useState(() => keptDraft<KeptComment>(userId, place));
+  const [open, setOpen] = useState(!!autoFocus || kept !== null);
+  // A kept comment shows as soon as the page opens, without taking the focus.
+  const [focusOnOpen, setFocusOnOpen] = useState(!!autoFocus || kept === null);
+  const placeholderRef = useRef<HTMLButtonElement>(null);
+  // Focus that comes back after Discard doesn't open the box again.
+  const returning = useRef(false);
   // Remounts the editor empty after a comment is sent.
   const [round, setRound] = useState(0);
   const [error, setError] = useState<string | null>(null);
   // One per comment, kept until it's posted or discarded.
-  const [clientKey, setClientKey] = useState(newClientKey);
-  const [saved, setSaved] = useState<CommentData | null>(null);
-  const [isPending, startTransition] = useTransition();
+  const [clientKey, setClientKey] = useState(() => kept?.clientKey ?? newClientKey());
+  const [saved, setSaved] = useState<CommentData | null>(kept?.saved ?? null);
+  const [isPending, send] = useSend();
   const isReply = !!parentCommentId;
   // The viewer's own photo (#265), from the session like the top bar, so a
   // new photo shows here as soon as the header does.
-  const viewerImage = useSession().data?.user?.image;
+  const viewerImage = session?.user?.image;
+
+  const mounted = useMountedRef();
+  // Sent by a copy of this box that was left while it was sending.
+  const latest = useRef({ isPending, close });
+  useEffect(() => {
+    latest.current = { isPending, close };
+  });
+  useEffect(
+    () =>
+      onDraftSent(userId, place, () => {
+        if (!latest.current.isPending && !keptDraft(userId, place)) latest.current.close();
+      }),
+    [userId, place]
+  );
 
   if (!viewerHandle) {
     return (
@@ -120,7 +160,13 @@ export function CommentComposer({
     );
   }
 
+  /** Forgets the text. */
   function close() {
+    dropDraft(userId, place);
+    setKept(null);
+    setFocusOnOpen(true);
+    setError(null);
+    setRound((r) => r + 1);
     setClientKey(newClientKey());
     setSaved(null);
     setOpen(false);
@@ -129,21 +175,31 @@ export function CommentComposer({
 
   function submit(content: RichTextDoc) {
     setError(null);
-    startTransition(async () => {
+    const fail = (message: string) => {
+      setError(message);
+      // Nothing on the page shows it any more. The text is kept.
+      if (!mounted.current) toast.error(`Your ${isReply ? "reply" : "comment"} wasn't sent. ${message}`);
+    };
+    send(async () => {
       if (saved) {
         const edited = await callAction(() => editCommentAction(saved.id, content));
-        if (edited.error) return setError(edited.error);
+        if (edited.error) return fail(edited.error);
         onSent?.({ ...saved, content, body: toPlainText(content) });
       } else {
         const result = await callAction(() => createCommentAction(postId, content, parentCommentId, clientKey));
-        if (result.error) return setError(result.error);
+        if (result.error) return fail(result.error);
         const comment = "comment" in result ? result.comment : undefined;
-        if (comment && "draftChanged" in result && result.draftChanged) return setSaved(comment);
+        if (comment && "draftChanged" in result && result.draftChanged) {
+          setSaved(comment);
+          keepDraft(userId, place, { content, clientKey, saved: comment } satisfies KeptComment, JSON.stringify(content));
+          if (!mounted.current) toast.info(ALREADY_POSTED_MESSAGE);
+          return;
+        }
         if (comment) onSent?.(comment);
       }
-      setRound((r) => r + 1);
       toast.success(isReply ? "Reply posted" : "Comment posted");
-      close();
+      if (mounted.current) close();
+      draftSent(userId, place, JSON.stringify(content));
     });
   }
 
@@ -156,6 +212,13 @@ export function CommentComposer({
         {open || isReply ? (
           <CommentEditor
             key={round}
+            kind={saved ? "edit" : isReply ? "reply" : "comment"}
+            kept={kept?.content}
+            onKeep={(content) => {
+              if (content) keepDraft(userId, place, { content, clientKey, saved } satisfies KeptComment, JSON.stringify(content));
+              else dropDraft(userId, place);
+            }}
+            autoFocus={focusOnOpen}
             placeholder={placeholder}
             label={isReply ? "Reply" : "Comment"}
             submitLabel={saved ? "Save" : isReply ? "Reply" : "Comment"}
@@ -165,13 +228,26 @@ export function CommentComposer({
             onCancel={() => {
               // The first try stays as it was posted.
               if (saved) onSent?.(saved);
-              setError(null);
               close();
             }}
+            focusAfterDiscard={
+              focusAfterDiscard ??
+              (() => {
+                returning.current = true;
+                placeholderRef.current?.focus();
+                returning.current = false;
+              })
+            }
           />
         ) : (
           // Looks like the box; the editor (and its code) loads on the first click or focus.
-          <EditorPlaceholder label={placeholder} onOpen={() => setOpen(true)} />
+          <EditorPlaceholder
+            ref={placeholderRef}
+            label={placeholder}
+            onOpen={() => {
+              if (!returning.current) setOpen(true);
+            }}
+          />
         )}
         {saved && <InlineAlert>{ALREADY_POSTED_MESSAGE}</InlineAlert>}
         {error && <InlineAlert tone="danger">{error}</InlineAlert>}
@@ -180,9 +256,10 @@ export function CommentComposer({
   );
 }
 
-function EditorPlaceholder({ label, onOpen }: { label: string; onOpen: () => void }) {
+function EditorPlaceholder({ ref, label, onOpen }: { ref: React.Ref<HTMLButtonElement>; label: string; onOpen: () => void }) {
   return (
     <button
+      ref={ref}
       type="button"
       onClick={onOpen}
       onFocus={onOpen}

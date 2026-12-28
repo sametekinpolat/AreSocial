@@ -53,6 +53,7 @@ import { InviteUserForm } from "@/components/communities/invite-user-form";
 import { CreateEventForm } from "@/components/communities/create-event-form";
 import { useMembership } from "@/hooks/use-membership";
 import { PostEditor } from "@/components/post/editor/post-editor";
+import { useDiscardSheet } from "@/hooks/use-discard-sheet";
 import { usePostComposer } from "@/hooks/use-post-composer";
 import { ComposerFlairPicker } from "@/components/flairs/composer-flair-picker";
 import { FlairFilter } from "@/components/flairs/flair-filter";
@@ -60,6 +61,8 @@ import { rsvpEventAction } from "@/actions/events";
 import { callAction } from "@/lib/call-action";
 import type { Dated } from "@/lib/dated";
 import { announceRsvp } from "@/components/post/event-ticket";
+import { CONTINUE_DRAFT_LABEL } from "@/lib/post-draft";
+import { draftPlace } from "@/lib/unsent-drafts";
 import { cn, slugify } from "@/lib/utils";
 import { formatCount, formatMonthYear } from "@/lib/format";
 import { SectionCard } from "@/components/ui/section-card";
@@ -256,11 +259,24 @@ function CommunityComposer({
   ref?: React.Ref<ComposerHandle>;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const titleRef = useRef<HTMLTextAreaElement>(null);
+  const promptRef = useRef<HTMLButtonElement>(null);
   const { data: session } = useSession();
   const [isExpanded, setIsExpanded] = useState(false);
-  const composer = usePostComposer(communityId, flairs);
+  const composer = usePostComposer(draftPlace.community(communityId), {
+    into: { id: communityId, name: communityName },
+    initialFlairs: flairs,
+  });
   const { isPending, canSubmit, status } = composer;
+  const close = () => {
+    setIsExpanded(false);
+    composer.reset();
+  };
+  const discard = useDiscardSheet({
+    kind: composer.saved ? "edit" : "post",
+    onDiscard: close,
+    focusText: () => composer.editorRef.current?.focus(),
+    focusAfterDiscard: () => promptRef.current?.focus(),
+  });
 
   const handle = session?.user?.username || session?.user?.name || "you";
   const statusBlock = (
@@ -275,7 +291,7 @@ function CommunityComposer({
     open() {
       // Focus the title at once: later, it would take the focus from where the reader went next (#420).
       flushSync(() => setIsExpanded(true));
-      titleRef.current?.focus({ preventScroll: true });
+      composer.editorRef.current?.focus();
       containerRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
     },
   }));
@@ -291,13 +307,14 @@ function CommunityComposer({
       {!isExpanded ? (
         <>
           <button
+            ref={promptRef}
             type="button"
             onClick={() => setIsExpanded(true)}
             className="flex w-full items-center gap-3 text-left"
           >
             <Avatar name={handle} src={session?.user?.image} size="md" />
             <span className="flex h-11 flex-1 items-center truncate rounded-chip bg-surface-2 px-4 text-[15px] text-fg-subtle transition-colors hover:bg-surface-3">
-              Share something with c/{communityName}
+              {composer.isEmpty ? `Share something with c/${communityName}` : CONTINUE_DRAFT_LABEL}
             </span>
           </button>
           {status?.type === "success" && <div className="pt-3">{statusBlock}</div>}
@@ -307,13 +324,13 @@ function CommunityComposer({
           className="flex flex-col gap-3"
           onSubmit={(e) => {
             e.preventDefault();
-            composer.submit({ communityId }, () => setIsExpanded(false));
+            composer.submit(() => setIsExpanded(false));
           }}
         >
           <PostEditor
             key={composer.editorKey}
+            initial={composer.draft}
             handleRef={composer.editorRef}
-            titleRef={titleRef}
             autoFocus
             onChange={composer.setDraft}
             disabled={isPending}
@@ -326,10 +343,7 @@ function CommunityComposer({
               size="sm"
               variant="ghost"
               disabled={isPending}
-              onClick={() => {
-                setIsExpanded(false);
-                composer.reset();
-              }}
+              onClick={() => (composer.unsaved ? discard.ask() : close())}
             >
               Cancel
             </Button>
@@ -339,6 +353,7 @@ function CommunityComposer({
           </div>
         </form>
       )}
+      {discard.sheet}
     </div>
   );
 }

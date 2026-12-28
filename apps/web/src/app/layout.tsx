@@ -4,6 +4,7 @@ import "./globals.css";
 import { cn } from "@/lib/utils";
 import { ThemeProvider } from "@/components/theme-provider";
 import { SessionProvider } from "@/components/session-provider";
+import { UnsentDraftsOwner } from "@/components/unsent-drafts-owner";
 import { Toaster } from "@/components/ui/toast";
 
 // Display face: characterful grotesque for headings, logo and numbers.
@@ -66,6 +67,7 @@ export default function RootLayout({
     >
       <body className="min-h-full" suppressHydrationWarning>
         <SessionProvider>
+          <UnsentDraftsOwner />
           <ThemeProvider
             attribute="class"
             defaultTheme="system"

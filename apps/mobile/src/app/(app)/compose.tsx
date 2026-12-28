@@ -6,11 +6,14 @@ import { Camera, Clapperboard, FileX, Globe, ImagePlus, Users, X } from "lucide-
 import type { JoinedCommunity } from "@aresocial/shared/api";
 import { ALREADY_POSTED_MESSAGE, alreadyPostedIn, newClientKey } from "@aresocial/shared/client-key";
 import {
+  DISCARD_LABEL,
+  DISCARD_QUESTIONS,
+  KEEP_EDITING_LABEL,
   draftPayload,
   draftProblem,
+  draftSnapshot,
   editPayload,
   isDraftEmpty,
-  mediaPayload,
   postMediaToDraft,
   type MediaDraft,
   type PostDraft,
@@ -58,8 +61,8 @@ const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).sli
  * the post's flair (#320), the body and its media, with the toolbar riding
  * on the keyboard.
  * `?community=name` preselects a community (from its page); `?edit=id`
- * edits your own post instead. Drafts aren't kept, like the web; leaving
- * with something unsaved asks first.
+ * edits your own post instead. Drafts aren't kept; leaving with something
+ * unsaved asks first.
  */
 export default function ComposeScreen() {
   const params = useLocalSearchParams<{ community?: string; edit?: string }>();
@@ -223,9 +226,8 @@ function Composer({
   const draft: PostDraft<PickedFile> = { title, content: editor.read.content, bodyLength: editor.read.length, media };
   const problem = editor.read.error ?? draftProblem(draft, { switches }) ?? flairWhy;
   // A new post asks before closing once anything is written; an edit, once anything changed.
-  const snapshot = (d: PostDraft<PickedFile>) => JSON.stringify([d.title.trim(), d.content, mediaPayload(d.media)]);
-  const [unchanged] = useState(() => snapshot(draft));
-  const unsaved = editing ? snapshot(draft) !== unchanged || flairChanged : !isDraftEmpty(draft);
+  const [unchanged] = useState(() => draftSnapshot(draft));
+  const unsaved = editing ? draftSnapshot(draft) !== unchanged || flairChanged : !isDraftEmpty(draft);
 
   /* ── Leaving ─────────────────────────────────────────────────────── */
 
@@ -233,13 +235,11 @@ function Composer({
 
   // Back button, swipe and Close all ask before throwing a draft away.
   usePreventRemove(unsaved && !exit, ({ data }) => {
-    const [heading, message] = editing
-      ? ["Discard your changes?", "Your edits won't be saved."]
-      : ["Discard this post?", "What you wrote won't be saved."];
+    const { title: heading, message } = DISCARD_QUESTIONS[editing ? "edit" : "post"];
     Alert.alert(heading, message, [
-      { text: "Keep editing", style: "cancel" },
+      { text: KEEP_EDITING_LABEL, style: "cancel" },
       {
-        text: "Discard",
+        text: DISCARD_LABEL,
         style: "destructive",
         onPress: () => setExit({ action: data.action }),
       },
