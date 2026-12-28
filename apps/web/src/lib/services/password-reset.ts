@@ -1,7 +1,7 @@
 import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
-import { deleteExpiredTokens, hashEmailToken as hashToken, newEmailToken } from "@/lib/tokens";
-import { sendPasswordResetEmail } from "@/lib/mail";
+import { hashEmailToken as hashToken } from "@/lib/tokens";
+import { sendEmailLater } from "@/lib/email-queue";
 import { passwordStrengthError } from "@aresocial/shared/password-strength";
 import { checkNetworkRateLimit, checkRateLimit, emailRateLimit, passwordResetRateLimit } from "@/lib/rate-limit";
 import { BCRYPT_ROUNDS } from "@/lib/services/account";
@@ -10,7 +10,6 @@ import {
   cancelPendingLinks,
   lockAccount,
   parseResetIdentifier,
-  resetIdentifier,
 } from "@/lib/services/account-tokens";
 import { clearLoginLimits } from "@/lib/services/login";
 import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
@@ -51,34 +50,16 @@ export async function requestPasswordReset(input: { email: unknown }, ip: string
   if (!mailAllowed) return ok(SENT_MESSAGE);
 
   return guard("requestPasswordReset", "Couldn't send the email. Please try again.", async () => {
+    // In the background: waiting would make known addresses answer slower
+    // than unknown ones. Only the latest link works.
     await sendPasswordResetLink({ id: user.id, email: user.email! });
     return ok(SENT_MESSAGE);
   });
 }
 
-/**
- * Stores a fresh reset token (only the latest link works) and emails it.
- * Also used by "This wasn't me" (#266), which skips the per-address limit.
- */
-export async function sendPasswordResetLink(user: { id: string; email: string }): Promise<void> {
-  const token = newEmailToken();
-  await deleteExpiredTokens();
-  await prisma.$transaction([
-    prisma.verificationToken.deleteMany({ where: { identifier: resetIdentifier(user.id) } }),
-    prisma.verificationToken.create({
-      data: {
-        identifier: resetIdentifier(user.id),
-        token: hashToken(token),
-        expires: new Date(Date.now() + AUTH_LIMITS.passwordResetTtlMinutes * 60_000),
-      },
-    }),
-  ]);
-  // Not awaited: waiting for SMTP would make known addresses answer slower
-  // than unknown ones. A failure is only logged, for the same reason.
-  void sendPasswordResetEmail(user.email, token, AUTH_LIMITS.passwordResetTtlMinutes).catch((error) =>
-    console.error("sendPasswordResetEmail failed", error)
-  );
-}
+/** Emails a new reset link. "This wasn't me" (#266) uses it too, without the per-address limit. */
+export const sendPasswordResetLink = (user: { id: string; email: string }) =>
+  sendEmailLater("password-reset", { to: user.email, userId: user.id });
 
 /** The account a reset token belongs to, if the token is current. */
 async function findResetTarget(token: string | undefined) {

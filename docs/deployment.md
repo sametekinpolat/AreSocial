@@ -492,7 +492,26 @@ Brevo free plan: 300 emails a day. Put the plan's number in
 `EMAIL_DAILY_LIMIT` and raise it when you move to a larger one. The website
 and the worker count their emails together, per day in UTC, and log
 `WARNING: … emails are used` at 70% and `ERROR: the daily email limit is
-reached` at 100% (#406). No email is held back.
+reached` at 100% (#406). Emails that never reached the mail server don't
+count.
+
+The rest of the day's emails is kept for what people need (#452):
+
+| Emails | How they are sent |
+|---|---|
+| First sign-up email, email change, staff verification, two-factor code | At once. If it fails, the person is told |
+| Password reset, resent sign-up link | By the worker, first. Dropped after 24 hours |
+| Security and account notices | By the worker, second. Dropped after 7 days |
+| Sign-in alerts | By the worker, last. From 70% of the limit they wait for the next day (UTC). Dropped after 7 days. At most 10 an hour for one account, then one that says there were more |
+
+The worker tries 8 times over about an hour. If Brevo refuses an email once
+the count is at the limit, that email waits for the next day. Its queue holds
+addresses and ids, never a link or code. If Redis is down, the website sends
+these emails itself, once. Move to a larger plan before a public launch: the
+code only chooses which emails wait.
+
+To check after a deploy: block outgoing SMTP for a minute, ask for a password
+reset, unblock it, and the email arrives late with a working link.
 
 1. Brevo → Senders, Domains → add `aresocial.org` and add the DKIM/DMARC
    records it shows in Cloudflare DNS (DNS only, not proxied).

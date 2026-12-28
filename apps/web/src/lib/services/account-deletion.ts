@@ -1,7 +1,7 @@
 import bcrypt from "bcryptjs";
 import { ModActionType } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
-import { sendAccountDeletionCancelledEmail, sendAccountDeletionRequestedEmail } from "@/lib/mail";
+import { sendEmailLater } from "@/lib/email-queue";
 import { checkRateLimit, passwordConfirmRateLimit } from "@/lib/rate-limit";
 import { signalUnread } from "@/lib/realtime/bus";
 import { findNewOwner, handOverOwnedCommunities } from "@/lib/services/community-handover";
@@ -164,11 +164,7 @@ export async function requestAccountDeletion(
     });
     await signalUnread(told);
     // Only a notice (#404): the deletion is already scheduled, whether or not it can be sent.
-    if (user.email) {
-      void sendAccountDeletionRequestedEmail(user.email, scheduledAt).catch((error) =>
-        console.error("sendAccountDeletionRequestedEmail failed", error)
-      );
-    }
+    if (user.email) await sendEmailLater("deletion-requested", { to: user.email, scheduledAt: scheduledAt.toISOString() });
     return ok(`Your account will be deleted on ${scheduledAt.toDateString()}.`, { scheduledAt: scheduledAt.toISOString() });
   });
 }
@@ -186,9 +182,7 @@ export async function cancelAccountDeletion(userId: string): Promise<ServiceResu
       where: { id: userId, deletionScheduledAt: { not: null }, deletedAt: null },
       data: { deletionScheduledAt: null, deletionRemovesContent: false },
     });
-    if (count > 0 && user.email) {
-      void sendAccountDeletionCancelledEmail(user.email).catch((error) => console.error("sendAccountDeletionCancelledEmail failed", error));
-    }
+    if (count > 0 && user.email) await sendEmailLater("deletion-cancelled", { to: user.email });
     return ok("Deletion cancelled. Welcome back!");
   });
 }

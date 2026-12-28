@@ -6,6 +6,7 @@ import { prisma } from "@/lib/prisma";
 import { UNKNOWN_IP } from "@/lib/request-ip";
 import { lockAccount } from "@/lib/services/account-tokens";
 import { fail, ok, type ServiceResult } from "@/lib/services/result";
+import { hashEmailToken, newEmailToken } from "@/lib/tokens";
 import { browserLabel, parseUserAgent, storedUserAgent } from "@/lib/user-agent";
 
 /**
@@ -134,6 +135,30 @@ export function endSessionsArgs(userId: string, reason: SessionEnd, exceptId?: s
     where: { userId, revokedAt: null, ...(exceptId ? { id: { not: exceptId } } : {}) },
     data: { revokedAt: new Date(), revokedReason: reason },
   };
+}
+
+/** How long a "This wasn't me" link works (#266). */
+export const NOT_ME_TTL_DAYS = 14;
+export const NOT_ME_TTL_MS = NOT_ME_TTL_DAYS * 86_400_000;
+
+/** A session's "This wasn't me" token, for a sign-in or change at `since`. Only its hash is stored. */
+export const notMeColumns = (token: string, since: Date) => ({
+  notMeTokenHash: hashEmailToken(token),
+  notMeExpiresAt: new Date(since.getTime() + NOT_ME_TTL_MS),
+});
+
+/**
+ * A fresh "This wasn't me" token for a session, for an email about a change
+ * it made at `since` (#348). It replaces the session's earlier token: the
+ * newest email holds the working link, and an older one says it has expired.
+ * Null when the session has ended or isn't the user's.
+ */
+export async function issueNotMeToken(kind: SessionKind | undefined, sessionId: string | undefined, userId: string, since = new Date()) {
+  if (!kind || !sessionId) return null;
+  const token = newEmailToken();
+  const update = { where: { id: sessionId, userId, revokedAt: null }, data: notMeColumns(token, since) };
+  const { count } = kind === "web" ? await prisma.webSession.updateMany(update) : await prisma.mobileSession.updateMany(update);
+  return count > 0 ? token : null;
 }
 
 /** Uses up every "This wasn't me" link of the account (#266), so an old email can't undo what came after it. */

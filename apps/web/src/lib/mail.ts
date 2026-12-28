@@ -1,6 +1,7 @@
 import { istanbulTime } from "@/lib/istanbul-time";
 import nodemailer from "nodemailer";
 import { countEmail } from "@/lib/email-counter";
+import { EmailNotSentError, smtpConfigured } from "@/lib/smtp";
 import { supportEmail } from "@/lib/support";
 import { TWO_FACTOR_LIMITS } from "@aresocial/shared/validations/two-factor";
 
@@ -8,22 +9,20 @@ const APP_URL = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
 
 /** The longest one send may take, below the 15 seconds after which the app gives up on a request. */
 const SEND_TIMEOUT_MS = 10_000;
+/** The part of it for connecting. Shorter, to tell a server that is away from one that is slow to answer (#452). */
+const CONNECT_TIMEOUT_MS = 5_000;
 /** The port that is encrypted from the start. Others, like 587, switch to encryption with STARTTLS. */
 const IMPLICIT_TLS_PORT = 465;
 
 /**
  * Sends one email, or throws within SEND_TIMEOUT_MS (#404). Callers decide
  * what a failure means: tell the person, or log it when the email is only a
- * notice. Without SMTP config the link is only logged, for local testing.
+ * notice: those go through `sendEmailLater`, which tries again. Without SMTP config the link is only logged, for local testing.
  */
 async function deliver({ to, subject, html, link }: { to: string; subject: string; html: string; link: string }) {
-  const hasSmtpConfig = Boolean(
-    process.env.SMTP_HOST && process.env.SMTP_PORT && process.env.SMTP_USER && process.env.SMTP_PASSWORD
-  );
-
   // Without SMTP, log the link so it can be opened locally. Never log it when
   // real mail is sent: the links sign people in or reset their password.
-  if (!hasSmtpConfig) {
+  if (!smtpConfigured()) {
     console.log(`
 
 -------------------------`);
@@ -35,15 +34,13 @@ async function deliver({ to, subject, html, link }: { to: string; subject: strin
     return;
   }
 
-  // Not awaited: counting must not slow an email down.
-  void countEmail();
-
   const port = Number(process.env.SMTP_PORT);
   const transporter = nodemailer.createTransport({
     host: process.env.SMTP_HOST,
     port,
     secure: port === IMPLICIT_TLS_PORT,
     requireTLS: true,
+    connectionTimeout: CONNECT_TIMEOUT_MS,
     auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASSWORD },
   });
   try {
@@ -55,11 +52,17 @@ async function deliver({ to, subject, html, link }: { to: string; subject: strin
       signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
     });
   } catch (error) {
-    // Callers log this. Only codes: the subject can hold a 2FA code, and a server's reply can quote the message.
-    const { code, responseCode } = error as { code?: string; responseCode?: number };
-    throw new Error(`Email not sent (${[code, responseCode].filter(Boolean).join(" ") || "unknown error"})`);
+    // Callers log this, so it holds only codes.
+    const failure = new EmailNotSentError(error);
+    if (failure.mayHaveCounted) void countEmail();
+    throw failure;
   }
+  // Not awaited: counting must not slow an email down.
+  void countEmail();
 }
+
+/** A retry can send an email twice, and only the newest link works (#452). */
+const NEWEST_LINK = "If you get this email more than once, use the newest one.";
 
 /** The sign-up link. Opening it only shows the account; see signup-link.ts (#397). */
 export const sendVerificationEmail = async (email: string, token: string, username: string | null, ttlMinutes: number) => {
@@ -72,7 +75,7 @@ export const sendVerificationEmail = async (email: string, token: string, userna
         <h2>Welcome to AreSocial!</h2>
         <p>${username ? `The account <strong>u/${escapeHtml(username)}</strong> was` : "An account was"} created with this address. If that was you, open the link to verify your email and finish signing up.</p>
         <p><a href="${link}">Verify my email</a></p>
-        <p>The link expires in ${ttlMinutes} minutes. If you didn't sign up, ignore this email, or open the link and choose “I didn't sign up”.</p>
+        <p>The link expires in ${ttlMinutes} minutes. If you didn't sign up, ignore this email, or open the link and choose “I didn't sign up”. ${NEWEST_LINK}</p>
       `,
   });
 };
@@ -154,7 +157,7 @@ export const sendPasswordResetEmail = async (email: string, token: string, ttlMi
         <h2>Reset your password</h2>
         <p>Someone asked to reset the password of the AreSocial account that uses this email. If that was you, choose a new password below.</p>
         <p><a href="${link}">Choose a new password</a></p>
-        <p>The link works once and expires in ${ttlMinutes} minutes. If you didn't ask for this, ignore this email and your password stays the same.</p>
+        <p>The link works once and expires in ${ttlMinutes} minutes. If you didn't ask for this, ignore this email and your password stays the same. ${NEWEST_LINK}</p>
       `,
   });
 };
@@ -234,6 +237,28 @@ export const sendNewSignInEmail = async (email: string, alert: SignInAlert) => {
         <p><strong>${escapeHtml(alert.label)}</strong><br>${escapeHtml(alert.origin)}<br>${istanbulTime(alert.at)}</p>
         <p>The location is approximate: it comes from the IP address.</p>
         ${twoFactorLines(alert.twoFactor)}
+        <p>If this was you, there's nothing to do. You can see every sign-in in <a href="${devices}">Settings → Devices</a>.</p>
+        <p>If it wasn't, someone else may know your password:</p>
+        <p><a href="${notMe}">This wasn't me</a></p>
+        <p>That link signs your account out everywhere, turns off your current password and sends you a link to choose a new one. It works for ${alert.notMeDays} days, even if you can't sign in.</p>
+      `,
+  });
+};
+
+/**
+ * Stands for the further sign-ins of an account that had many within an hour
+ * (#452), so that one account can't use up the day's emails.
+ */
+export const sendMoreSignInsEmail = async (email: string, alert: Pick<SignInAlert, "notMeToken" | "notMeDays">) => {
+  const devices = `${APP_URL}/settings/account#devices`;
+  const notMe = `${APP_URL}/security/not-me?token=${alert.notMeToken}`;
+  await deliver({
+    to: email,
+    subject: "More new sign-ins to your account - AreSocial",
+    link: notMe,
+    html: `
+        <h2>More new sign-ins to your account</h2>
+        <p>Your AreSocial account was used to sign in many times within an hour. We won't email you about each further sign-in for now.</p>
         <p>If this was you, there's nothing to do. You can see every sign-in in <a href="${devices}">Settings → Devices</a>.</p>
         <p>If it wasn't, someone else may know your password:</p>
         <p><a href="${notMe}">This wasn't me</a></p>

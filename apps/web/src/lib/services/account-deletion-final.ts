@@ -1,7 +1,7 @@
 import { endSessionsArgs } from "@/lib/services/sessions";
 import { MediaPurpose, PostStatus } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
-import { sendAccountDeletedEmail } from "@/lib/mail";
+import { sendEmailLater } from "@/lib/email-queue";
 import { signalUnread } from "@/lib/realtime/bus";
 import { requestMediaRelocation, restrictMedia } from "@/lib/media/access";
 import { deleteObjects } from "@/lib/media/storage";
@@ -199,10 +199,6 @@ export async function finalizeAccountDeletion(userId: string, now = new Date()):
   requestMediaRelocation(done.restricted);
   await signalUnread(done.newOwners);
   // To the old address, which is gone from the account now.
-  if (before.email) {
-    await sendAccountDeletedEmail(before.email, done.hadUniversityAddress).catch((error) =>
-      console.error("Account deleted email failed", error)
-    );
-  }
+  if (before.email) await sendEmailLater("account-deleted", { to: before.email, hadUniversityAddress: done.hadUniversityAddress });
   return true;
 }

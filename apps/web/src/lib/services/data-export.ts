@@ -4,7 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { DataExportStatus } from "@/generated/prisma/client";
 import { enqueueDataExport, isDataExportQueued } from "@/lib/media/queue";
 import { deleteObjects, presignDownload, putPrivateFile, readObject, tryDeleteObjects } from "@/lib/media/storage";
-import { sendDataExportReadyEmail } from "@/lib/mail";
+import { sendEmailLater } from "@/lib/email-queue";
 import { collectUserData } from "@/lib/data-export/collect";
 import { DATA_EXPORT_LIMITS, dataExportDir, dataExportJobLimits, dataExportKey } from "@/lib/data-export/config";
 import { exportReadme } from "@/lib/data-export/files";
@@ -184,10 +184,8 @@ export async function buildDataExport(exportId: string, now = new Date()): Promi
     }
 
     const user = await prisma.user.findUnique({ where: { id: request.userId }, select: { email: true } });
-    if (user?.email) {
-      // Only a notice (#404): the export is ready in Settings, and a retry would skip it.
-      await sendDataExportReadyEmail(user.email, expiresAt).catch((error) => console.error("sendDataExportReadyEmail failed", error));
-    }
+    // Only a notice (#404): the export is ready in Settings either way.
+    if (user?.email) await sendEmailLater("data-export-ready", { to: user.email, expiresAt: expiresAt.toISOString() });
     return { status: "ready", bytes };
   } catch (error) {
     if (error instanceof ZipTooLargeError || signal.aborted) {

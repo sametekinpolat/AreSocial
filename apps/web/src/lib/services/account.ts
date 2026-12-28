@@ -3,6 +3,7 @@ import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
 import { isUsernameRetired } from "@/lib/services/retired-usernames";
 import { generateVerificationToken, VERIFICATION_TTL_MS } from "@/lib/tokens";
+import { sendEmailLater } from "@/lib/email-queue";
 import { sendSignUpAttemptEmail, sendVerificationEmail } from "@/lib/mail";
 import { ChooseUsernameSchema, RegisterSchema, SetPasswordSchema } from "@aresocial/shared/validations/auth";
 import { fail, invalid, isUniqueViolation, ok, unexpected, type ServiceResult } from "@/lib/services/result";
@@ -197,10 +198,10 @@ export async function resendVerificationEmail(input: string, ip: string): Promis
   if (!(await checkRateLimit(resendAddressRateLimit, email)).success) return fail("RATE_LIMITED", RESEND_TOO_SOON);
   if (!(await checkRateLimit(signUpEmailRateLimit, email)).success) return fail("RATE_LIMITED", ADDRESS_FULL);
 
-  const existingUser = await prisma.user.findFirst({ where: { email }, select: { email: true, username: true, emailVerified: true } });
+  const existingUser = await prisma.user.findFirst({ where: { email }, select: { email: true, emailVerified: true } });
   if (existingUser?.email && !existingUser.emailVerified) {
     // The stored address, not the typed one: capitals may differ, and links and proofs are kept by address.
-    void sendFreshVerificationEmail(existingUser.email, existingUser.username).catch((err) => console.error("Resend error:", err));
+    void sendEmailLater("sign-up-link", { to: existingUser.email });
   }
   return ok(RESEND_MESSAGE);
 }

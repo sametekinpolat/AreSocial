@@ -28,6 +28,7 @@ vi.mock("@/lib/mail", () => ({
   sendPasswordResetEmail: vi.fn(async () => {}),
   sendDataExportReadyEmail: vi.fn(async () => {}),
   sendNewSignInEmail: vi.fn(async () => {}),
+  sendMoreSignInsEmail: vi.fn(async () => {}),
   sendAccountDeletionRequestedEmail: vi.fn(async () => {}),
   sendAccountDeletionCancelledEmail: vi.fn(async () => {}),
   sendAccountDeletedEmail: vi.fn(async () => {}),

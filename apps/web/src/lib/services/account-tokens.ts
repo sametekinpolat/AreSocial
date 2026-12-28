@@ -76,7 +76,7 @@ export const LINK_NOT_SENT = "We couldn't send the email. Please try again in a 
  */
 export async function sendPendingLink(link: {
   identifier: string;
-  pending: { identifier: { startsWith: string } };
+  pending: { identifier: string | { startsWith: string } };
   ttlMs: number;
   send: (token: string) => Promise<void>;
 }): Promise<void> {

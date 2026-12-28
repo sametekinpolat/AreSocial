@@ -13,7 +13,9 @@ export const MEDIA_QUEUE = "media";
 export const EXPORT_QUEUE = "exports";
 /** Push notifications on their own: one run at a time, and no slot taken from the rest (#391). */
 export const PUSH_QUEUE = "pushes";
-type QueueName = typeof MEDIA_QUEUE | typeof EXPORT_QUEUE | typeof PUSH_QUEUE;
+/** Emails nobody waits for (email-queue.ts), so that a long job never holds up a password reset (#452). */
+export const EMAIL_QUEUE = "emails";
+type QueueName = typeof MEDIA_QUEUE | typeof EXPORT_QUEUE | typeof PUSH_QUEUE | typeof EMAIL_QUEUE;
 
 export type ProcessMediaJob = { mediaId: string };
 export type LinkPreviewJob = { previewId: string };
@@ -46,9 +48,11 @@ const globalForQueue = globalThis as unknown as {
   mediaQueue?: Queue;
   exportQueue?: Queue;
   pushQueue?: Queue;
+  emailQueue?: Queue;
   webMediaQueue?: Queue;
   webExportQueue?: Queue;
   webPushQueue?: Queue;
+  webEmailQueue?: Queue;
 };
 
 function createQueue(name: QueueName, connection: ConnectionOptions): Queue {
@@ -82,6 +86,11 @@ export function pushQueue(): Queue {
   return (globalForQueue.pushQueue ??= createQueue(PUSH_QUEUE, redisConnection()));
 }
 
+/** The same for emails. */
+export function emailQueue(): Queue {
+  return (globalForQueue.emailQueue ??= createQueue(EMAIL_QUEUE, redisConnection()));
+}
+
 /** How long a request waits for the queue's connection to Redis. */
 const QUEUE_CONNECT_MS = 2_000;
 
@@ -89,6 +98,7 @@ const WEB_SLOTS = {
   [MEDIA_QUEUE]: "webMediaQueue",
   [EXPORT_QUEUE]: "webExportQueue",
   [PUSH_QUEUE]: "webPushQueue",
+  [EMAIL_QUEUE]: "webEmailQueue",
 } as const;
 
 function webQueue(name: QueueName): Queue {
@@ -129,6 +139,11 @@ export function withExportQueue<T>(work: (queue: Queue) => Promise<T>): Promise<
 /** The same for pushes. */
 export function withPushQueue<T>(work: (queue: Queue) => Promise<T>): Promise<T> {
   return withQueue(PUSH_QUEUE, work);
+}
+
+/** The same for emails. */
+export function withEmailQueue<T>(work: (queue: Queue) => Promise<T>): Promise<T> {
+  return withQueue(EMAIL_QUEUE, work);
 }
 
 async function withQueue<T>(name: QueueName, work: (queue: Queue) => Promise<T>): Promise<T> {
