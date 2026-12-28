@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useOptimistic, useRef, useState, useTransition } from "react";
+import { flushSync } from "react-dom";
 import Link from "next/link";
 import { useSession } from "next-auth/react";
 import { usePathname, useRouter } from "next/navigation";
@@ -132,9 +133,10 @@ function PostComposer({ joinedCommunities }: { joinedCommunities: JoinedCommunit
     if (window.matchMedia("(max-width: 767px)").matches) {
       setIsMobileComposerOpen(true);
     } else {
-      setIsExpanded(true);
+      // Focus the title at once: later, it would take the focus from where the reader went next (#420).
+      flushSync(() => setIsExpanded(true));
+      titleRef.current?.focus({ preventScroll: true });
       composerRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
-      setTimeout(() => titleRef.current?.focus({ preventScroll: true }), 250);
     }
   }
 

@@ -1,6 +1,7 @@
 "use client";
 
 import { useImperativeHandle, useRef, useState, useTransition } from "react";
+import { flushSync } from "react-dom";
 import { useComposeRequest } from "@/lib/compose";
 import Link from "next/link";
 import { useRouter, usePathname } from "next/navigation";
@@ -272,11 +273,10 @@ function CommunityComposer({
   // Lets the global + button open this composer.
   useImperativeHandle(ref, () => ({
     open() {
-      setIsExpanded(true);
-      setTimeout(() => {
-        containerRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
-        titleRef.current?.focus({ preventScroll: true });
-      }, 250);
+      // Focus the title at once: later, it would take the focus from where the reader went next (#420).
+      flushSync(() => setIsExpanded(true));
+      titleRef.current?.focus({ preventScroll: true });
+      containerRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
     },
   }));
 
@@ -608,7 +608,8 @@ export function CommunityPageClient({
 
   // The global + button posts into this community.
   useComposeRequest(() => {
-    setMobileTab("posts");
+    // Shown before it opens: a hidden composer can't take the focus.
+    flushSync(() => setMobileTab("posts"));
     if (community.isClosed) return;
     if (!isLoggedIn) {
       openAuthPrompt();

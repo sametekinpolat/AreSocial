@@ -392,7 +392,14 @@ export function AppShell({ userCommunities, accountBadge, children }: AppShellPr
                   <Menu className="size-[22px]" />
                 </Button>
               </SheetTrigger>
-              <SheetContent side="left" className="w-[82%] gap-0 p-0 sm:w-80">
+              <SheetContent
+                side="left"
+                className="w-[82%] gap-0 p-0 sm:w-80"
+                onCloseAutoFocus={(e) => {
+                  // "Create post" has moved the focus into the composer: don't take it back to the menu button (#420).
+                  if (document.activeElement !== document.body) e.preventDefault();
+                }}
+              >
                 <SheetHeader className="border-b border-line px-5 py-4">
                   <SheetTitle asChild>
                     <div>
