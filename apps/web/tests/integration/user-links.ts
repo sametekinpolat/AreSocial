@@ -67,6 +67,7 @@ export const LINKS_TO_A_USER: Record<string, { deletion: true | string; export: 
 /** Columns that hold a user's id without a foreign key, so that the row can outlive the account. */
 export const PLAIN_USER_IDS: Record<string, ExportDecision> = {
   "BlockedMediaHash.blockedById": "a team decision about a file",
+  "Comment.removedById": ["moderation-actions.json"],
   "ContentOrigin.userId": ["activity-records.json"],
   "Conversation.startedById": "who wrote first shows in messages.json",
   "EvidenceAccessLog.actorId": "the log of an investigation",
@@ -75,6 +76,7 @@ export const PLAIN_USER_IDS: Record<string, ExportDecision> = {
   "LegalHold.setById": "the log of an investigation",
   "LinkPreview.imageRemovedById": ["moderation-actions.json"],
   "MediaEvidence.userId": "kept as evidence; the README says so",
+  "Post.removedById": ["moderation-actions.json"],
   "RevokedStaffEmail.revokedById": ["moderation-actions.json"],
 };
 

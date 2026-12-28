@@ -21,6 +21,7 @@ import { EXPORT_FILES } from "@/lib/data-export/files";
 import { blockUser } from "@/lib/services/blocks";
 import { setCommentVote } from "@/lib/services/comments";
 import { removeComment, removePost } from "@/lib/services/moderation";
+import { restorePost } from "@/lib/services/removed-content";
 import { deletePost, setPostVote } from "@/lib/services/posts";
 import { readZip } from "../helpers/read-zip";
 import { cancelAccountDeletion } from "@/lib/services/account-deletion";
@@ -526,6 +527,12 @@ describe("everything kept about the user (#473)", () => {
       { id: taken.id, deletedByYou: false, removedByModerator: true },
     ]);
     expect(files["comments.json"]).toMatchObject([{ id: comment.id, deletedByYou: false, removedByModerator: true }]);
+
+    // Restored (#454), then deleted by Alice herself.
+    expectOk(await restorePost(mod.id, taken.id, club.id));
+    expectOk(await deletePost(alice.id, taken.id));
+    const after = (await collectUserData(alice.id))!.files["posts.json"];
+    expect(after).toMatchObject([{ id: own.id }, { id: taken.id, deletedByYou: true, removedByModerator: false }]);
   });
 
   it("has a decision for every link to a user, and every preference", async () => {
