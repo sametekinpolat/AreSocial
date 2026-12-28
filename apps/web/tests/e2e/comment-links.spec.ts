@@ -95,14 +95,14 @@ test.describe("as a member", () => {
   });
 
   test("says when the comment is missing or on another post, and shows the normal page", async ({ page }) => {
-    const message = page.getByText("This comment doesn't exist or was removed.");
+    const message = shownText(page, "This comment doesn't exist or was removed.");
     await page.goto(`${path}?comment=${randomUUID()}`);
     await expect(message).toBeVisible();
     await expect(shownText(page, "Filler 0")).toBeAttached();
 
     await page.goto(`/communities/${club.name}/comments/${other.id}/another_post?comment=${late}`);
     await expect(message).toBeVisible();
-    await expect(page.getByText("No comments yet")).toBeVisible();
+    await expect(page.getByRole("main").getByText("No comments yet")).toBeVisible();
 
     await page.goto(`${path}?comment=nonsense`);
     await expect(shownText(page, "Filler 0")).toBeAttached();

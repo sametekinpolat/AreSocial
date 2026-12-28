@@ -15,7 +15,8 @@ test.describe("upload switches", () => {
       await page.goto("/moderation/uploads");
       const video = page.getByRole("tablist", { name: "Video uploads" });
       await expect(video.getByRole("tab", { name: "On" })).toBeDisabled();
-      await expect(page.getByText("Available once video posts are built.")).toBeVisible();
+      // Right after a load, React can still hold a hidden copy of the streamed page, outside "main".
+      await expect(page.getByRole("main").getByText("Available once video posts are built.")).toBeVisible();
 
       // Photos keep all three states. Nothing here is saved.
       const photos = page.getByRole("tablist", { name: "Photos uploads" });
