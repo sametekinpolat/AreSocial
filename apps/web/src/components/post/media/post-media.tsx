@@ -24,6 +24,7 @@ export function PostMediaView({
   className,
   viewer,
   onUpvote,
+  loadAtOnce,
 }: {
   media: PostMedia;
   className?: string;
@@ -31,10 +32,11 @@ export function PostMediaView({
   viewer?: PhotoViewerPost;
   /** Double-clicking or double-tapping a photo upvotes the post (#109). Videos and links already act on the first click. */
   onUpvote?: () => void;
+  loadAtOnce?: LoadAtOnce;
 }) {
   switch (media.kind) {
     case "photos":
-      return <PhotoCarousel photos={media.photos} className={className} viewer={viewer} onUpvote={onUpvote} />;
+      return <PhotoCarousel photos={media.photos} className={className} viewer={viewer} onUpvote={onUpvote} loadAtOnce={loadAtOnce} />;
     case "video":
       return <PostVideoPlayer video={media.video} className={className} />;
     case "link":
@@ -43,6 +45,9 @@ export function PostMediaView({
 }
 
 /* ── Photos ─────────────────────────────────────────────────────────────── */
+
+/** Photos that load with the page (#366): the first one, or all of them. The others wait until they are near the screen. */
+type LoadAtOnce = "first" | "all";
 
 /**
  * Swipeable photo strip (scroll-snap). Arrows appear only when there is a
@@ -56,11 +61,13 @@ export function PhotoCarousel({
   className,
   viewer,
   onUpvote,
+  loadAtOnce,
 }: {
   photos: PostPhoto[];
   className?: string;
   viewer?: PhotoViewerPost;
   onUpvote?: () => void;
+  loadAtOnce?: LoadAtOnce;
 }) {
   const trackRef = useRef<HTMLDivElement>(null);
   const [index, setIndex] = useState(0);
@@ -98,32 +105,39 @@ export function PhotoCarousel({
           }}
           className="flex aspect-[4/3] snap-x snap-mandatory overflow-x-auto overscroll-x-contain scrollbar-none sm:aspect-[16/10]"
         >
-          {photos.map((photo, i) => (
-            <div
-              key={photo.id}
-              role="group"
-              aria-roledescription="slide"
-              aria-label={`${i + 1} of ${count}`}
-              className="relative size-full shrink-0 snap-center overflow-hidden"
-            >
-              <PhotoButton index={i} onOpen={() => setFullScreenAt(i)} onUpvote={onUpvote} />
-              {/* Soft backdrop from the photo itself, so any aspect ratio fills the frame. */}
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={photo.url} alt="" aria-hidden className="absolute inset-0 size-full scale-110 object-cover opacity-40 blur-2xl" />
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={photo.url}
-                srcSet={photo.srcSet ?? undefined}
-                sizes="(min-width: 768px) 720px, 100vw"
-                alt={photo.alt || photo.caption || `Photo ${i + 1} of ${count}`}
-                width={photo.width ?? undefined}
-                height={photo.height ?? undefined}
-                loading={i === 0 ? "eager" : "lazy"}
-                draggable={false}
-                className="relative size-full object-contain"
-              />
-            </div>
-          ))}
+          {photos.map((photo, i) => {
+            // The backdrop and the photo must ask for the same file at the same time, or each photo
+            // downloads twice (#366). `loading` comes first: some browsers start on `src` as soon as it's set.
+            const file = {
+              loading: loadAtOnce === "all" || (loadAtOnce === "first" && i === 0) ? "eager" : "lazy",
+              sizes: "(min-width: 768px) 720px, 100vw",
+              srcSet: photo.srcSet ?? undefined,
+              src: photo.url,
+            } as const;
+            return (
+              <div
+                key={photo.id}
+                role="group"
+                aria-roledescription="slide"
+                aria-label={`${i + 1} of ${count}`}
+                className="relative size-full shrink-0 snap-center overflow-hidden"
+              >
+                <PhotoButton index={i} onOpen={() => setFullScreenAt(i)} onUpvote={onUpvote} />
+                {/* Soft backdrop from the photo itself, so any aspect ratio fills the frame. */}
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img {...file} alt="" aria-hidden className="absolute inset-0 size-full scale-110 object-cover opacity-40 blur-2xl" />
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  {...file}
+                  alt={photo.alt || photo.caption || `Photo ${i + 1} of ${count}`}
+                  width={photo.width ?? undefined}
+                  height={photo.height ?? undefined}
+                  draggable={false}
+                  className="relative size-full object-contain"
+                />
+              </div>
+            );
+          })}
         </div>
 
         {count > 1 && (

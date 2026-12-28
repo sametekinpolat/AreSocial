@@ -492,7 +492,7 @@ export function PostCard({
             <h1 className="font-display text-[1.6rem] font-bold leading-tight tracking-tight text-fg [text-wrap:balance] sm:text-3xl">
               {post.title}
             </h1>
-            {post.media && <PostMediaView media={post.media} viewer={photoViewer} onUpvote={handleUpvote} />}
+            {post.media && <PostMediaView media={post.media} viewer={photoViewer} onUpvote={handleUpvote} loadAtOnce={index < 2 ? "first" : undefined} />}
             <PostBody post={post} className="text-[15px] leading-relaxed text-fg sm:text-base" />
           </div>
         ) : (
@@ -502,7 +502,7 @@ export function PostCard({
                 {highlight ? <HighlightedText segments={highlight.title} /> : post.title}
               </h3>
             </Link>
-            {post.media && <PostMediaView media={post.media} viewer={photoViewer} onUpvote={handleUpvote} />}
+            {post.media && <PostMediaView media={post.media} viewer={photoViewer} onUpvote={handleUpvote} loadAtOnce={index < 2 ? "first" : undefined} />}
             {highlight?.snippet ? (
               <Link href={postUrl} className="block" tabIndex={-1}>
                 <p className="line-clamp-3 text-[15px] leading-relaxed text-fg-muted">

@@ -60,6 +60,10 @@ T badge opens a caption field (`MEDIA_LIMITS.captionMax`, 180 characters),
 shown under that photo on the card and in the viewer. A failed upload
 shows Retry, which uploads the same file again in the same place.
 
+A card's photos load when they are near the screen, in one size for both the
+photo and its blurred backdrop. Only the first photo of a list's first two
+posts, and of the post page, loads at once (#366).
+
 Clicking a photo opens the full-screen viewer (a Radix dialog, always dark):
 author at the top; caption, votes and comments at the bottom; swipe,
 arrows or arrow keys to move; tap the photo to hide the controls; tap
