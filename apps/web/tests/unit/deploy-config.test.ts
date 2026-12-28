@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -276,14 +276,23 @@ describe.skipIf(noShell)("the deploy script (#450)", { timeout: 60_000 }, () => 
       chmodSync(join(dir, name), 0o755);
     };
     executable("deploy.sh", readFileSync(join(__dirname, "../../../../deploy/deploy.sh"), "utf8"));
-    executable("bin/docker", `#!/bin/sh\necho "$IMAGE_TAG $*" >> "$CALLS"\ncase "$*" in *"$FAILING"*) exit 1;; images*) echo x/aresocial-web:new;; esac\n`);
+    executable("bin/docker", `#!/bin/sh\necho "$IMAGE_TAG $*" >> "$CALLS"\ncase "$*" in *"$FAILING"*) exit 1;; "compose logs"*) echo app-log; echo app-error >&2;; images*) echo x/aresocial-web:new;; esac\n`);
     executable("bin/sleep", "#!/bin/sh\n");
     writeFileSync(join(dir, ".deployed-tag"), "old\n");
-    const { status } = spawnSync("sh", ["-c", 'exec bash "$0" new', `${dir}/deploy.sh`], {
+    writeFileSync(join(dir, "failed-deploy.log"), "from an earlier deploy\n");
+    const { status, stdout, stderr } = spawnSync("sh", ["-c", 'exec bash "$0" new', `${dir}/deploy.sh`], {
+      encoding: "utf8",
       env: { ...process.env, PATH: `${join(dir, "bin")}${delimiter}${process.env.PATH}`, CALLS: `${dir}/calls`, FAILING: failing },
     });
     const calls = readFileSync(join(dir, "calls"), "utf8").trim().split("\n").map((line) => line.replace(" compose", ""));
-    return { status, calls, deployed: readFileSync(join(dir, ".deployed-tag"), "utf8").trim() };
+    const log = join(dir, "failed-deploy.log");
+    return {
+      status,
+      calls,
+      output: stdout + stderr,
+      failedLog: existsSync(log) ? { text: readFileSync(log, "utf8"), mode: statSync(log).mode & 0o777 } : null,
+      deployed: readFileSync(join(dir, ".deployed-tag"), "utf8").trim(),
+    };
   }
   const START_APP = "up -d web worker";
 
@@ -313,6 +322,20 @@ describe.skipIf(noShell)("the deploy script (#450)", { timeout: 60_000 }, () => 
     expect(status).toBe(1);
     expect(calls).toContain(`old ${START_APP}`);
     expect(deployed).toBe("old");
+  });
+
+  it("keeps the app's logs on the server when the new version isn't healthy", () => {
+    const { calls, output, failedLog } = deploy("exec -T web");
+    expect(output).toContain("health check FAILED");
+    expect(output).not.toMatch(/app-log|app-error/);
+    expect(failedLog?.text).toBe("app-log\napp-error\n");
+    if (process.platform !== "win32") expect(failedLog?.mode).toBe(0o600);
+    // The rollback replaces the containers, and their logs go with them.
+    expect(calls.findIndex((c) => c.includes(" logs "))).toBeLessThan(calls.indexOf(`old ${START_APP}`));
+  });
+
+  it("removes the logs of an earlier failed deploy after a good one", () => {
+    expect(deploy("nothing fails").failedLog).toBeNull();
   });
 });
 

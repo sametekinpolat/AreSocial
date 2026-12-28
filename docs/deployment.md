@@ -115,7 +115,9 @@ someone was using. Images are tagged with the full commit SHA and with
    - checks `/api/health` (database and Redis) and `/api/health/media`
      (queue, workers, storage) from inside the network for up to 2 minutes.
      **If that fails, the previous version is started again** and the deploy
-     is marked failed;
+     is marked failed. The last lines web and worker logged are then in
+     `/opt/aresocial/failed-deploy.log`, until the next good deploy. They are
+     never printed, because GitHub's log is public;
    - removes app images older than the previous version.
 5. The workflow checks that `https://aresocial.org/api/health`
    reports the new commit, and that storage answers at the public media
