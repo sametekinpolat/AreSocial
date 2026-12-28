@@ -31,6 +31,7 @@ import { fail, guard, invalid, ok, type ServiceFail, type ServiceResult } from "
 import { canReopenCommunity, COMMUNITY_CLOSURE, governsForPlatform } from "@aresocial/shared/communities";
 import {
   LinkPreviewHiddenBodySchema,
+  ModeratorPermissionsPatchSchema,
   ModeratorPermissionsSchema,
   PinBodySchema,
   ReportUserActionSchema,
@@ -108,6 +109,11 @@ async function banTargetProblem(
 const bannedTarget = (username: string | null) => fail("CONFLICT", `u/${username} is banned from this community.`);
 const leavingTarget = (username: string | null) =>
   fail("CONFLICT", `u/${username}'s account is being deleted, so they can't take this role.`);
+
+// Someone else was faster (#367).
+const postGone = () => fail("NOT_FOUND", "This post was already removed or deleted.");
+const commentGone = () => fail("NOT_FOUND", "This comment was already removed or deleted.");
+const restrictionGone = () => fail("NOT_FOUND", "This restriction was already lifted.");
 
 // ─── Reads ────────────────────────────────────────────────────────────────────
 
@@ -554,7 +560,7 @@ export async function removePost(
     where: { id: postId },
     select: { status: true, isDeleted: true, communityId: true, userId: true },
   });
-  if (!post || post.isDeleted) return fail("NOT_FOUND", "Post not found.");
+  if (!post || post.isDeleted) return postGone();
   if (post.communityId !== communityId) return fail("INVALID", "Post does not belong to this community.");
   if (post.status === PostStatus.REMOVED) return fail("CONFLICT", "Post has already been removed.");
   const checked = parseReason(rawReason);
@@ -604,7 +610,7 @@ export async function removeComment(
     where: { id: commentId },
     select: { isDeleted: true, userId: true, post: { select: { communityId: true } } },
   });
-  if (!comment || comment.isDeleted) return fail("NOT_FOUND", "Comment not found.");
+  if (!comment || comment.isDeleted) return commentGone();
   if (comment.post.communityId !== communityId) {
     return fail("INVALID", "Comment does not belong to this community.");
   }
@@ -634,7 +640,7 @@ export async function removeComment(
       });
       return { ...removal, told };
     });
-    if (!done) return fail("NOT_FOUND", "Comment not found.");
+    if (!done) return commentGone();
     await signalUnread(done.told);
     requestMediaRelocation(done.hiddenMedia);
     await settleAlerts(communityId);
@@ -659,7 +665,7 @@ export async function setPostPinned(
     where: { id: postId },
     select: { isDeleted: true, communityId: true },
   });
-  if (!post || post.isDeleted) return fail("NOT_FOUND", "Post not found.");
+  if (!post || post.isDeleted) return postGone();
   if (post.communityId !== communityId) return fail("INVALID", "Post does not belong to this community.");
   // Up to MAX_PINNED_POSTS at a time (#202), so pins can't fill the first page.
   if (pin) {
@@ -709,7 +715,7 @@ export async function setPostLinkPreviewHidden(
     where: { id: postId },
     select: { isDeleted: true, communityId: true, linkUrl: true, linkPreviewHiddenByMod: true },
   });
-  if (!post || post.isDeleted) return fail("NOT_FOUND", "Post not found.");
+  if (!post || post.isDeleted) return postGone();
   if (post.communityId !== communityId) return fail("INVALID", "Post does not belong to this community.");
   if (!post.linkUrl) return fail("INVALID", "This post has no link.");
   if (post.linkPreviewHiddenByMod === hidden) {
@@ -752,7 +758,7 @@ export async function removeLinkPreviewImage(userId: string, postId: string): Pr
       linkPreview: { select: { id: true, url: true, imageVariants: true, imageRemovedAt: true, fetchedAt: true, createdAt: true } },
     },
   });
-  if (!post || post.isDeleted) return fail("NOT_FOUND", "Post not found.");
+  if (!post || post.isDeleted) return postGone();
   const preview = post.linkPreview;
   if (!preview) return fail("INVALID", "This post has no link preview.");
   if (preview.imageRemovedAt || !preview.imageVariants) return fail("CONFLICT", "This preview has no image.");
@@ -892,7 +898,7 @@ export async function revokeRestriction(
     where: { id: restrictionId },
     select: { communityId: true, userId: true, type: true, expiresAt: true },
   });
-  if (!restriction) return fail("NOT_FOUND", "Restriction not found.");
+  if (!restriction) return restrictionGone();
   if (restriction.communityId !== communityId) {
     return fail("INVALID", "Restriction does not belong to this community.");
   }
@@ -919,7 +925,7 @@ export async function revokeRestriction(
         byTeam: decidedByTeam(ctx),
       });
     });
-    if (!told) return fail("NOT_FOUND", "Restriction not found.");
+    if (!told) return restrictionGone();
     await signalUnread(told);
     return ok("Restriction revoked.", { communityName: ctx.communityName });
   });
@@ -1112,6 +1118,7 @@ export async function removeModerator(
   });
 }
 
+/** Changes the permissions it is given and leaves the others as they are (#367). */
 export async function updateModeratorPermissions(
   userId: string,
   targetUserId: string,
@@ -1120,8 +1127,9 @@ export async function updateModeratorPermissions(
 ): Promise<ServiceResult<InCommunity>> {
   const ctx = await requirePermission(userId, communityId, "canGovernCommunity");
   if (isFail(ctx)) return ctx;
-  const permissions = parsePermissions(input);
-  if (isFail(permissions)) return permissions;
+  const parsed = ModeratorPermissionsPatchSchema.safeParse(input);
+  if (!parsed.success) return invalid(parsed.error, "Send the moderator's permissions.");
+  const permissions = parsed.data;
 
   const key = { userId_communityId: { userId: targetUserId, communityId } };
   const modRecord = await prisma.communityModerator.findUnique({ where: key, select: { userId: true } });

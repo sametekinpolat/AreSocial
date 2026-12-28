@@ -140,6 +140,15 @@ describe("moderator team", () => {
     const data = await json<CommunitySettingsResponse>(await settings(community.name, ownerToken), 200);
     expect(data.moderators.find((m) => m.userId === member.id)).toMatchObject({ isOwner: false, canRestrictUsers: true, canManageSettings: false });
 
+    // One permission leaves the others as they are; app builds before #367 send all three, as above.
+    await json<MessageResponse>(await setPerms(community.name, member.id, { canManageSettings: true }, ownerToken), 200);
+    expect(await prisma.communityModerator.findFirstOrThrow({ where: { userId: member.id, communityId: community.id } })).toMatchObject({
+      canManagePosts: true,
+      canRestrictUsers: true,
+      canManageSettings: true,
+    });
+    expect(await errorCode(await setPerms(community.name, member.id, {}, ownerToken), 400)).toBe("INVALID");
+
     await json<MessageResponse>(await removeMod(community.name, member.id, ownerToken), 200);
     expect(await prisma.communityModerator.count({ where: { userId: member.id, communityId: community.id } })).toBe(0);
   });

@@ -6,9 +6,17 @@ import { joinCommunityAction, leaveCommunityAction } from "@/actions/communities
 import { callAction } from "@/lib/call-action";
 import { toast } from "@/components/ui/toast";
 
-/** Optimistic join / leave for one community. */
+/**
+ * Optimistic join / leave for one community. When the page is sent again with
+ * another value, e.g. after joining in a second tab, that one shows (#367).
+ */
 export function useMembership(community: { id: string; name: string }, initial: boolean) {
   const [isMember, setIsMember] = useState(initial);
+  const [seen, setSeen] = useState(initial);
+  if (seen !== initial) {
+    setSeen(initial);
+    setIsMember(initial);
+  }
   const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
   const router = useRouter();

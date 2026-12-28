@@ -589,6 +589,28 @@ describe("governance (owner-only actions)", () => {
     expect(await modLogActions()).toEqual(["ASSIGN_MODERATOR", "UPDATE_MODERATOR_PERMISSIONS", "REMOVE_MODERATOR"]);
   });
 
+  it("changes and logs only the permissions it is given (#367)", async () => {
+    const w = await world();
+    const where = { userId_communityId: { userId: w.member.id, communityId: w.community.id } };
+    expectOk(await assignModerator(w.owner.id, "member", w.community.id, ALL_PERMISSIONS));
+    // Taken away by someone else, while the owner's page still shows it.
+    await prisma.communityModerator.update({ where, data: { canRestrictUsers: false } });
+
+    expectOk(await updateModeratorPermissions(w.owner.id, w.member.id, w.community.id, { canManageSettings: false }));
+    expect(await prisma.communityModerator.findUniqueOrThrow({ where })).toMatchObject({
+      canManagePosts: true,
+      canRestrictUsers: false,
+      canManageSettings: false,
+    });
+    const log = await prisma.modLog.findFirstOrThrow({ where: { action: "UPDATE_MODERATOR_PERMISSIONS" } });
+    expect(log.details).toEqual({ permissions: { canManageSettings: false } });
+
+    for (const input of [{}, { canManagePosts: "yes" }, { userId: w.outsider.id }, null]) {
+      expectFail(await updateModeratorPermissions(w.owner.id, w.member.id, w.community.id, input), "INVALID");
+    }
+    expectFail(await assignModerator(w.owner.id, "member", w.community.id, { canManagePosts: true }), "INVALID");
+  });
+
   it("removes a moderator who created events, and keeps the events (#398)", async () => {
     const w = await world();
     const host = await makeUser();
@@ -699,7 +721,7 @@ describe("governance (owner-only actions)", () => {
       expect(logs[0].details).toEqual({ permissions: perms });
     });
 
-    it.each(cases)("$name: missing or non-boolean values are refused", async ({ pick, run }) => {
+    it.each(cases)("$name: missing or non-boolean values are refused", async ({ name, pick, run }) => {
       const w = await team();
       const before = await w.snapshot();
       const missing = { canManagePosts: true, canRestrictUsers: false };
@@ -710,7 +732,8 @@ describe("governance (owner-only actions)", () => {
         "all",
         [],
         {},
-        missing,
+        // A change may name only some permissions (#367); adding someone needs all three.
+        ...(name === "updateModeratorPermissions" ? [] : [missing]),
         { ...perms, canManagePosts: "true" },
         { ...perms, canRestrictUsers: 1 },
         { ...perms, canManageSettings: null },
