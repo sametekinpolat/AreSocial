@@ -264,7 +264,13 @@ function NotificationItem({
     >
       {n.href ? (
         // Stretched link: the whole row opens the target.
-        <Link href={n.href} onClick={onRead} className="block pr-6 after:absolute after:inset-0 sm:pr-0">
+        <Link
+          href={n.href}
+          // Preloading a conversation would load the whole inbox too (#486).
+          prefetch={n.conversationId ? false : undefined}
+          onClick={onRead}
+          className="block pr-6 after:absolute after:inset-0 sm:pr-0"
+        >
           {text}
         </Link>
       ) : (

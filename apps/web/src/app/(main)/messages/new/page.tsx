@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { canMessage, personSelect, toPerson } from "@/lib/services/messages";
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: "Messages" };
 
 /**
  * `/messages/new?to={userId}` (#340): a conversation about to start, from a

@@ -24,8 +24,9 @@ import { previewOf } from "./message-parts";
  * Messages (#340): the inbox and the open conversation. Desktop shows both
  * side by side; phones show one at a time, the inbox on `/messages` and the
  * conversation (with a back arrow) on `/messages/{id}`.
+ * The frame shows at once; `inbox` (an `Inbox`) and the conversation load inside it.
  */
-export function MessagesShell({ inbox, children }: { inbox: InboxResponse; children: React.ReactNode }) {
+export function MessagesShell({ inbox, children }: { inbox: React.ReactNode; children: React.ReactNode }) {
   const pathname = usePathname();
   const inConversation = pathname !== "/messages";
   return (
@@ -38,7 +39,8 @@ export function MessagesShell({ inbox, children }: { inbox: InboxResponse; child
             inConversation && "max-md:hidden"
           )}
         >
-          <Inbox initial={inbox} />
+          <InboxHeader />
+          {inbox}
         </section>
         <section className={cn("flex min-h-0 min-w-0 flex-1 flex-col", !inConversation && "max-md:hidden")}>
           {children}
@@ -48,7 +50,15 @@ export function MessagesShell({ inbox, children }: { inbox: InboxResponse; child
   );
 }
 
-/** The conversation list. `viewer` and `open` are for the styleguide; pages take them from the session and the address. */
+export function InboxHeader() {
+  return (
+    <header className="flex h-14 shrink-0 items-center border-b border-line px-4">
+      <h1 className="font-display text-lg font-bold">Messages</h1>
+    </header>
+  );
+}
+
+/** The conversation list, under `InboxHeader`. `viewer` and `open` are for the styleguide; pages take them from the session and the address. */
 export function Inbox({ initial, viewer, open }: { initial: InboxResponse; viewer?: string; open?: string }) {
   const { data: session } = useSession();
   const viewerId = viewer ?? session?.user?.id ?? null;
@@ -127,74 +137,69 @@ export function Inbox({ initial, viewer, open }: { initial: InboxResponse; viewe
     });
 
   return (
-    <>
-      <header className="flex h-14 shrink-0 items-center border-b border-line px-4">
-        <h1 className="font-display text-lg font-bold">Messages</h1>
-      </header>
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        {list.length === 0 ? (
-          <div className="p-4">
-            <EmptyState
-              size="sm"
-              icon={<MessageCircle />}
-              title="No messages yet"
-              description="Start a conversation from someone's profile with the Message button."
-            />
-          </div>
-        ) : (
-          <ul>
-            {list.map((c) => {
-              const name = c.other.deleted ? c.other.handle : `u/${c.other.handle}`;
-              return (
-                // The whole row opens the conversation; the staff badge above it stays tappable.
-                <li
-                  key={c.id}
-                  className={cn(
-                    "relative flex items-center gap-3 border-b border-line/60 px-4 py-3 transition-colors hover:bg-surface-2",
-                    c.id === openId && "bg-tint-softer"
-                  )}
-                >
-                  <Link
-                    href={`/messages/${c.id}`}
-                    aria-current={c.id === openId ? "page" : undefined}
-                    aria-label={`${name}${c.unread > 0 ? `, ${c.unread} unread` : ""}`}
-                    className="absolute inset-0 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                  />
-                  <Avatar name={c.other.handle} src={c.other.image} size="md" />
-                  <span className="min-w-0 flex-1">
-                    <span className="flex items-baseline gap-2">
-                      <span className="flex min-w-0 flex-1 items-center gap-1.5">
-                        <span className={cn("truncate text-sm font-semibold", c.other.deleted && "text-fg-muted")}>{name}</span>
-                        {c.other.badge && <UserBadge badge={c.other.badge} className="relative z-10" />}
-                      </span>
-                      <RelativeTime date={c.lastMessageAt} className="shrink-0 text-xs text-fg-subtle" />
+    <div className="min-h-0 flex-1 overflow-y-auto">
+      {list.length === 0 ? (
+        <div className="p-4">
+          <EmptyState
+            size="sm"
+            icon={<MessageCircle />}
+            title="No messages yet"
+            description="Start a conversation from someone's profile with the Message button."
+          />
+        </div>
+      ) : (
+        <ul>
+          {list.map((c) => {
+            const name = c.other.deleted ? c.other.handle : `u/${c.other.handle}`;
+            return (
+              // The whole row opens the conversation; the staff badge above it stays tappable.
+              <li
+                key={c.id}
+                className={cn(
+                  "relative flex items-center gap-3 border-b border-line/60 px-4 py-3 transition-colors hover:bg-surface-2",
+                  c.id === openId && "bg-tint-softer"
+                )}
+              >
+                <Link
+                  href={`/messages/${c.id}`}
+                  aria-current={c.id === openId ? "page" : undefined}
+                  aria-label={`${name}${c.unread > 0 ? `, ${c.unread} unread` : ""}`}
+                  className="absolute inset-0 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                />
+                <Avatar name={c.other.handle} src={c.other.image} size="md" />
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-baseline gap-2">
+                    <span className="flex min-w-0 flex-1 items-center gap-1.5">
+                      <span className={cn("truncate text-sm font-semibold", c.other.deleted && "text-fg-muted")}>{name}</span>
+                      {c.other.badge && <UserBadge badge={c.other.badge} className="relative z-10" />}
                     </span>
-                    <span className="flex items-center gap-2">
-                      <span
-                        className={cn(
-                          "min-w-0 flex-1 truncate text-sm",
-                          c.unread > 0 ? "font-semibold text-fg" : "text-fg-muted",
-                          c.lastMessage?.state !== "visible" && "italic"
-                        )}
-                      >
-                        {previewOf(c.lastMessage, viewerId)}
-                      </span>
-                      {c.unread > 0 && <span aria-hidden className="size-2.5 shrink-0 rounded-full bg-up" />}
-                    </span>
+                    <RelativeTime date={c.lastMessageAt} className="shrink-0 text-xs text-fg-subtle" />
                   </span>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-        {cursor && (
-          <div className="p-3 text-center">
-            <Button variant="ghost" size="sm" onClick={loadMore} disabled={loading}>
-              {loading ? "Loading…" : "Load more"}
-            </Button>
-          </div>
-        )}
-      </div>
-    </>
+                  <span className="flex items-center gap-2">
+                    <span
+                      className={cn(
+                        "min-w-0 flex-1 truncate text-sm",
+                        c.unread > 0 ? "font-semibold text-fg" : "text-fg-muted",
+                        c.lastMessage?.state !== "visible" && "italic"
+                      )}
+                    >
+                      {previewOf(c.lastMessage, viewerId)}
+                    </span>
+                    {c.unread > 0 && <span aria-hidden className="size-2.5 shrink-0 rounded-full bg-up" />}
+                  </span>
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {cursor && (
+        <div className="p-3 text-center">
+          <Button variant="ghost" size="sm" onClick={loadMore} disabled={loading}>
+            {loading ? "Loading…" : "Load more"}
+          </Button>
+        </div>
+      )}
+    </div>
   );
 }

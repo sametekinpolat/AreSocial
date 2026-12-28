@@ -4,6 +4,7 @@ import { ConversationView } from "@/components/messages/conversation-view";
 import { getConversation } from "@/lib/services/messages";
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: "Messages" };
 
 /** One conversation (#340). Anyone but its two people gets a 404. */
 export default async function ConversationPage({ params }: { params: Promise<{ id: string }> }) {
