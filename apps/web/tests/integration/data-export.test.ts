@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join as joinPath } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { UnrecoverableError } from "bullmq";
+import { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { sendDataExportReadyEmail } from "@/lib/mail";
 import {
@@ -15,12 +16,27 @@ import {
 } from "@/lib/services/data-export";
 import { deleteObjects, putPrivateFile, tryDeleteObjects } from "@/lib/media/storage";
 import { DATA_EXPORT_LIMITS, dataExportKey } from "@/lib/data-export/config";
+import { collectUserData } from "@/lib/data-export/collect";
 import { EXPORT_FILES } from "@/lib/data-export/files";
 import { blockUser } from "@/lib/services/blocks";
 import { setCommentVote } from "@/lib/services/comments";
-import { setPostVote } from "@/lib/services/posts";
+import { removeComment, removePost } from "@/lib/services/moderation";
+import { restorePost } from "@/lib/services/removed-content";
+import { deletePost, setPostVote } from "@/lib/services/posts";
 import { readZip } from "../helpers/read-zip";
-import { expectFail, expectOk, join, makeComment, makeCommunity, makeImageUpload, makePost, makeUser } from "./factories";
+import { cancelAccountDeletion } from "@/lib/services/account-deletion";
+import {
+  addAuthenticatorApp,
+  expectFail,
+  expectOk,
+  join,
+  makeComment,
+  makeCommunity,
+  makeImageUpload,
+  makePost,
+  makeUser,
+} from "./factories";
+import { LINKS_TO_A_USER, linksToAUser, NOT_A_PREFERENCE, PLAIN_USER_IDS, userIdColumns } from "./user-links";
 
 /**
  * "Download your data" (#157) against a real database. Object storage and
@@ -335,6 +351,202 @@ describe("buildDataExport", () => {
     expect(row.failureReason).toMatch(/larger than we can put in one download/);
     expect(store.vault.size).toBe(0);
     expect(sendDataExportReadyEmail).not.toHaveBeenCalled();
+  });
+});
+
+describe("what other people wrote or did (#473)", () => {
+  type Received = { id: string; from: string | null; text: string | null; state: string };
+
+  /** Alice and Bob, and `write` to add a message of either. */
+  async function conversation() {
+    const alice = await makeUser();
+    const bob = await makeUser();
+    const chat = await prisma.conversation.create({
+      data: { pairKey: [alice.id, bob.id].sort().join(":"), participants: { create: [{ userId: alice.id }, { userId: bob.id }] } },
+    });
+    const write = (from: { id: string }, body: string, state: { deletedAt?: Date; removedAt?: Date } = {}) =>
+      prisma.message.create({ data: { conversationId: chat.id, senderId: from.id, body, ...state } });
+    return { alice, bob, chat, write };
+  }
+  const leave = (user: { id: string }, deletionRemovesContent: boolean) =>
+    prisma.user.update({ where: { id: user.id }, data: { deletionScheduledAt: new Date(Date.now() + 24 * HOUR), deletionRemovesContent } });
+  const receivedBy = async (userId: string): Promise<Received[]> =>
+    ((await collectUserData(userId))!.files["messages.json"] as { received: Received[] }).received;
+
+  it("has a received message's text only while the inbox shows it", async () => {
+    const { alice, bob, chat, write } = await conversation();
+    const now = new Date();
+    const shown = await write(bob, "Shown");
+    const deleted = await write(bob, "Deleted by Bob", { deletedAt: now });
+    const removed = await write(bob, "Removed by a moderator", { removedAt: now });
+    const both = await write(bob, "Deleted, then removed", { deletedAt: now, removedAt: now });
+
+    const received = await receivedBy(alice.id);
+    const of = (m: { id: string }) => received.find((r) => r.id === m.id);
+    expect(of(shown)).toMatchObject({ conversationId: chat.id, from: bob.username, text: "Shown", state: "visible" });
+    expect(of(deleted)).toMatchObject({ text: null, state: "deleted" });
+    expect(of(removed)).toMatchObject({ text: null, state: "removed" });
+    expect(of(both)).toMatchObject({ text: null, state: "deleted" });
+  });
+
+  it("follows a sender who is deleting their account, and one who cancels", async () => {
+    const { alice, bob, write } = await conversation();
+    await write(bob, "From Bob");
+    await write(alice, "To Bob");
+    await prisma.notification.create({ data: { userId: alice.id, actorId: bob.id, type: "DIRECT_MESSAGE" } });
+
+    await leave(bob, false);
+    expect(await receivedBy(alice.id)).toMatchObject([{ from: null, text: "From Bob", state: "visible" }]);
+    await leave(bob, true);
+    expect(await receivedBy(alice.id)).toMatchObject([{ from: null, text: null, state: "deleted" }]);
+    const { files } = (await collectUserData(alice.id))!;
+    expect(files["messages.json"]).toMatchObject({ sent: [{ to: null, text: "To Bob" }] });
+    expect(files["notifications.json"]).toMatchObject([{ type: "DIRECT_MESSAGE", from: null }]);
+    expect(JSON.stringify(files)).not.toContain(bob.username);
+
+    expectOk(await cancelAccountDeletion(bob.id));
+    expect(await receivedBy(alice.id)).toMatchObject([{ from: bob.username, text: "From Bob", state: "visible" }]);
+  });
+
+  it("keeps the messages you sent, and says no more than the inbox about a removed one", async () => {
+    const { alice, write } = await conversation();
+    const now = new Date();
+    await write(alice, "Removed", { removedAt: now });
+    await write(alice, "Deleted, then removed", { deletedAt: now, removedAt: now });
+
+    const { sent } = (await collectUserData(alice.id))!.files["messages.json"] as { sent: { text: string }[] };
+    expect(sent.find((m) => m.text === "Removed")).toMatchObject({ state: "removed", removedByModeratorAt: now });
+    expect(sent.find((m) => m.text === "Deleted, then removed")).toMatchObject({ state: "deleted", deletedAt: now, removedByModeratorAt: null });
+  });
+});
+
+describe("everything kept about the user (#473)", () => {
+  it("has badges, two-factor settings, moderation actions, created events and the rest", async () => {
+    const alice = await makeUser();
+    const bob = await makeUser();
+    const club = await makeCommunity(alice);
+    const content = { type: "doc", content: [] };
+    const post = await makePost(alice, club, "Alice's post");
+    await prisma.postEditHistory.create({ data: { postId: post.id, previousTitle: "Before", previousContent: content } });
+    const comment = await makeComment(alice, post, "Alice's comment");
+    await prisma.comment.update({ where: { id: comment.id }, data: { content } });
+    await prisma.commentEditHistory.create({ data: { commentId: comment.id, previousBody: "Before", previousContent: content } });
+    const event = await prisma.event.create({
+      data: { communityId: club.id, creatorId: alice.id, title: "Alice's event", startTime: new Date(), endTime: new Date(Date.now() + HOUR) },
+    });
+
+    const badge = await prisma.badge.create({
+      data: { slug: "export-lecturer", name: "Export lecturer", description: "A title.", icon: "graduation-cap", color: "tint", category: "UNIVERSITY_STAFF" },
+    });
+    for (const [user, verifiedEmail] of [[alice, "alice-staff@example.test"], [bob, "bob-staff@example.test"]] as const) {
+      await prisma.userBadge.create({ data: { userId: user.id, badgeId: badge.id, source: "SELF_VERIFIED", verifiedEmail } });
+      await addAuthenticatorApp(user);
+      await prisma.recoveryCode.create({ data: { userId: user.id, codeHash: `code-hash-${user.id}` } });
+      await prisma.trustedDevice.create({
+        data: { userId: user.id, tokenHash: `device-hash-${user.id}`, sessionVersion: 0, client: "WEB", label: `Browser of ${verifiedEmail}`, expiresAt: new Date(Date.now() + HOUR) },
+      });
+      await prisma.account.create({
+        data: { userId: user.id, type: "oauth", provider: "github", providerAccountId: `gh-${verifiedEmail}`, access_token: `token-${user.id}` },
+      });
+      await prisma.mobileSession.create({
+        data: {
+          userId: user.id,
+          refreshTokenHash: `refresh-hash-${user.id}`,
+          sessionVersion: 0,
+          deviceName: "Phone",
+          platform: "ANDROID",
+          pushToken: { create: { token: `ExponentPushToken[${user.id}]`, mutedTypes: ["REPLY"] } },
+        },
+      });
+    }
+    await prisma.modLog.createMany({
+      data: [
+        { moderatorId: alice.id, communityId: club.id, action: "BAN_USER", targetUserId: bob.id, details: { reason: "Alice's note about Bob" } },
+        { moderatorId: bob.id, communityId: club.id, action: "MUTE_USER", targetUserId: alice.id, details: { reason: "Bob's note about Alice" } },
+      ],
+    });
+    const chat = await prisma.conversation.create({
+      data: { pairKey: [alice.id, bob.id].sort().join(":"), participants: { create: [{ userId: alice.id }, { userId: bob.id }] } },
+    });
+    const message = await prisma.message.create({ data: { conversationId: chat.id, senderId: bob.id, body: "Hi" } });
+    await prisma.report.create({ data: { reporterId: alice.id, reportedUserId: bob.id, messageId: message.id, category: "SPAM" } });
+    await prisma.notification.create({ data: { userId: alice.id, type: "BADGE_REVOKED", badgeId: badge.id, note: "Not a lecturer." } });
+    await prisma.notification.create({ data: { userId: alice.id, type: "DIRECT_MESSAGE", actorId: bob.id, conversationId: chat.id } });
+
+    const { files } = await exportOf(alice.id);
+
+    expect(json(files, "profile.json").preferences.whoCanMessage).toBe("EVERYONE");
+    expect(json(files, "sign-in-methods.json").linkedAccounts).toEqual([{ provider: "github", accountId: "gh-alice-staff@example.test" }]);
+    expect(json(files, "badges.json")).toEqual([
+      { badge: "Export lecturer", given: "verified by you", verifiedEmail: "alice-staff@example.test", since: expect.any(String) },
+    ]);
+    expect(json(files, "two-factor.json")).toMatchObject({
+      enabledAt: expect.any(String),
+      methods: [{ type: "TOTP", confirmedAt: expect.any(String) }],
+      recoveryCodes: [{ usedAt: null }],
+      rememberedDevices: [{ device: "Browser of alice-staff@example.test", kind: "web", removedAt: null }],
+    });
+    expect(json(files, "moderation-actions.json")).toEqual([
+      { action: "BAN_USER", community: club.name, postId: null, commentId: null, at: expect.any(String) },
+    ]);
+    expect(json(files, "events.json")).toMatchObject({ signedUpFor: [], created: [{ eventId: event.id, title: "Alice's event" }] });
+    expect(json(files, "posts.json")[0].earlierVersions[0].content).toEqual(content);
+    expect(json(files, "comments.json")[0]).toMatchObject({ content, earlierVersions: [{ text: "Before", content }] });
+    expect(json(files, "sessions.json")).toMatchObject([{ kind: "app", mutedNotifications: ["REPLY"] }]);
+    expect(json(files, "reports.json")).toMatchObject([{ about: { messageId: message.id } }]);
+    expect(json(files, "messages.json").received).toMatchObject([{ id: message.id }]);
+    expect(json(files, "notifications.json")).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ type: "BADGE_REVOKED", badge: "Export lecturer", reason: "Not a lecturer." }),
+        expect.objectContaining({ type: "DIRECT_MESSAGE", conversationId: chat.id, from: bob.username }),
+      ])
+    );
+
+    const secret = (await prisma.twoFactorMethod.findFirstOrThrow({ where: { userId: alice.id } })).secretEncrypted!;
+    const everything = [...files.values()].map((b) => b.toString("utf8")).join("\n");
+    for (const hidden of [secret, "code-hash", "device-hash", "refresh-hash", "token-", "ExponentPushToken", "bob-staff@", "Alice's note", "Bob's note", bob.id]) {
+      expect(everything).not.toContain(hidden);
+    }
+  });
+
+  it("says who took a post or comment down: its author or a moderator", async () => {
+    const alice = await makeUser();
+    const mod = await makeUser();
+    const club = await makeCommunity(mod);
+    await join(alice, club);
+    const own = await makePost(alice, club, "Deleted by Alice");
+    const taken = await makePost(alice, club, "Taken down");
+    const comment = await makeComment(alice, own, "Comment taken down");
+    expectOk(await removeComment(mod.id, comment.id, club.id, "Off topic"));
+    expectOk(await removePost(mod.id, taken.id, club.id, "Off topic"));
+    expectOk(await deletePost(alice.id, own.id));
+
+    const { files } = (await collectUserData(alice.id))!;
+    expect(files["posts.json"]).toMatchObject([
+      { id: own.id, deletedByYou: true, removedByModerator: false },
+      { id: taken.id, deletedByYou: false, removedByModerator: true },
+    ]);
+    expect(files["comments.json"]).toMatchObject([{ id: comment.id, deletedByYou: false, removedByModerator: true }]);
+
+    // Restored (#454), then deleted by Alice herself.
+    expectOk(await restorePost(mod.id, taken.id, club.id));
+    expectOk(await deletePost(alice.id, taken.id));
+    const after = (await collectUserData(alice.id))!.files["posts.json"];
+    expect(after).toMatchObject([{ id: own.id }, { id: taken.id, deletedByYou: true, removedByModerator: false }]);
+  });
+
+  it("has a decision for every link to a user, and every preference", async () => {
+    const name = (l: { table: string; column: string }) => `${l.table}.${l.column}`;
+    const links = (await linksToAUser()).map(name);
+    expect(links.sort()).toEqual(Object.keys(LINKS_TO_A_USER).sort());
+    const plain = (await userIdColumns()).map(name).filter((n) => !links.includes(n));
+    expect(plain.sort()).toEqual(Object.keys(PLAIN_USER_IDS).sort());
+
+    const user = await makeUser();
+    await prisma.userPreference.create({ data: { userId: user.id } });
+    const { files } = (await collectUserData(user.id))!;
+    const { preferences } = files["profile.json"] as { preferences: object };
+    expect([...Object.keys(preferences), ...NOT_A_PREFERENCE].sort()).toEqual(Object.keys(Prisma.UserPreferenceScalarFieldEnum).sort());
   });
 });
 

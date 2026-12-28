@@ -96,7 +96,7 @@ export function toPerson(u: PersonRow): MessagePerson {
   };
 }
 
-const messageSelect = {
+export const messageSelect = {
   id: true,
   conversationId: true,
   senderId: true,
