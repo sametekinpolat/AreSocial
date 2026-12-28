@@ -35,10 +35,9 @@ import { fetchLinkPreview } from "@/lib/media/link-preview-fetcher";
 import { pruneUnusedLinkPreviews } from "@/lib/media/link-preview-store";
 import { processMedia } from "@/lib/media/processor";
 import {
-  archiveEvidence,
+  archiveAndPurge,
   cleanupMedia,
   expireEvidence,
-  purgeDeletedMedia,
   reconcileMediaStorage,
   relocateMedia,
 } from "@/lib/services/media";
@@ -90,10 +89,9 @@ const worker = new Worker(
       case "link-preview-prune":
         return { pruned: await pruneUnusedLinkPreviews() };
       case "relocate":
-        return { moved: await relocateMedia() };
+        return relocateMedia();
       case "purge":
-        // Archive first: evidence must leave the public bucket before anything else.
-        return { archived: await archiveEvidence(), purged: await purgeDeletedMedia() };
+        return archiveAndPurge();
       case "expire":
         return expireEvidence();
       case "reconcile":

@@ -166,23 +166,43 @@ export async function putRendition(key: string, body: Buffer, contentType: strin
   );
 }
 
-/** Deletes objects; missing keys are not an error. */
-export async function deleteObjects(kind: BucketKind, keys: string[]) {
-  if (!keys.length) return;
+/**
+ * Deletes objects and returns the keys the store couldn't delete (#476): it
+ * can answer 200 and still list errors for single files. Missing keys count
+ * as deleted. Throws when a whole request fails.
+ */
+export async function tryDeleteObjects(kind: BucketKind, keys: string[]): Promise<string[]> {
+  if (!keys.length) return [];
   const { config, s3 } = clients();
   const bucket = bucketName(config, kind);
+  const failed: string[] = [];
   // DeleteObjects takes at most 1000 keys.
   for (let i = 0; i < keys.length; i += 1000) {
     const batch = keys.slice(i, i + 1000);
-    await s3.send(
+    const { Errors = [] } = await s3.send(
       new DeleteObjectsCommand({
         Bucket: bucket,
         Delete: { Objects: batch.map((Key) => ({ Key })), Quiet: true },
       })
     );
+    const errors = Errors.filter((e) => e.Code !== "NoSuchKey");
+    // An error that doesn't name its file could be about any of them.
+    const refused = errors.some((e) => !e.Key) ? new Set(batch) : new Set(errors.map((e) => e.Key));
+    if (errors.length) {
+      const shown = errors.slice(0, 20).map((e) => `${e.Key ?? "unknown file"} (${e.Code ?? "no code"})`);
+      console.error(`${kind} storage didn't delete ${refused.size} files: ${shown.join(", ")}${errors.length > shown.length ? ", ..." : ""}`);
+    }
+    failed.push(...batch.filter((key) => refused.has(key)));
+    // Every way out of the public bucket (hide, archive, delete) ends here.
+    if (kind === "MEDIA") await purgeMediaFromCdn(batch.filter((key) => !refused.has(key)));
   }
-  // Every way out of the public bucket (hide, archive, delete) ends here.
-  if (kind === "MEDIA") await purgeMediaFromCdn(keys);
+  return failed;
+}
+
+/** Deletes objects, and throws unless all of them are gone. Missing keys are not an error. */
+export async function deleteObjects(kind: BucketKind, keys: string[]) {
+  const failed = await tryDeleteObjects(kind, keys);
+  if (failed.length) throw new Error(`${kind} storage didn't delete ${failed.join(", ")}`);
 }
 
 export async function deleteUploads(keys: string[]) {
@@ -197,22 +217,46 @@ export async function deleteRenditions(keys: string[]) {
  * Moves objects between buckets (server-side copy, then delete). Safe to
  * repeat after a crash: a key already gone from `from` but present in `to`
  * counts as moved. A key in neither is skipped and returned.
+ *
+ * An original is only deleted once its copy exists. A file that can't be
+ * moved doesn't stop the others, but the call throws at the end (#476).
  */
 export async function moveObjects(keys: string[], from: BucketKind, to: BucketKind): Promise<string[]> {
   const { config, s3 } = clients();
   const source = bucketName(config, from);
   const target = bucketName(config, to);
+  const copied: string[] = [];
   const missing: string[] = [];
+  const failures: { key: string; error: unknown }[] = [];
   for (const key of keys) {
     try {
-      await s3.send(new CopyObjectCommand({ Bucket: target, Key: key, CopySource: `${source}/${encodeURI(key)}` }));
+      if (await copyObject(source, target, key)) copied.push(key);
+      else missing.push(key);
     } catch (error) {
-      if (!(error instanceof NoSuchKey || isNotFoundStatus(error))) throw error;
-      if (!(await objectExists(target, key))) missing.push(key);
+      failures.push({ key, error });
     }
   }
-  await deleteObjects(from, keys);
+  // Gone from the bucket already, but the CDN may still have it.
+  if (from === "MEDIA" && missing.length) await purgeMediaFromCdn(missing);
+  await deleteObjects(from, copied);
+  if (failures.length) {
+    throw new Error(`Couldn't copy ${failures.map((f) => f.key).join(", ")} from ${from} to ${to}`, { cause: failures[0].error });
+  }
   return missing;
+
+  /** True once the target has the file; false when neither bucket does. */
+  async function copyObject(source: string, target: string, key: string): Promise<boolean> {
+    try {
+      await s3.send(new CopyObjectCommand({ Bucket: target, Key: key, CopySource: `${source}/${encodeURI(key)}` }));
+      return true;
+    } catch (error) {
+      if (!(error instanceof NoSuchKey || isNotFoundStatus(error))) throw error;
+    }
+    if (await objectExists(target, key)) return true;
+    // That 404 looks the same when a bucket is missing, so make sure both are there.
+    for (const Bucket of [source, target]) await s3.send(new HeadBucketCommand({ Bucket }));
+    return false;
+  }
 }
 
 async function objectExists(bucket: string, key: string): Promise<boolean> {
@@ -271,7 +315,9 @@ export async function* listObjects(kind: BucketKind): AsyncGenerator<StoredObjec
   } while (ContinuationToken);
 }
 
+/** A missing file. A missing bucket also answers 404, but is a wrong setting (#476). */
 function isNotFoundStatus(error: unknown): boolean {
+  if ((error as { name?: string })?.name === "NoSuchBucket") return false;
   const status = (error as { $metadata?: { httpStatusCode?: number } })?.$metadata?.httpStatusCode;
   return status === 404;
 }

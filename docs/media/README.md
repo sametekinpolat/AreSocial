@@ -269,8 +269,8 @@ share `pushes`; the rest use `media`:
 | Job | Every | Does |
 | --- | --- | --- |
 | `cleanup` | 1 h | deletes stale, never-used Media rows (table below) |
-| `relocate` | 1 min, and on every removal | `relocateMedia`: moves renditions to the bucket their access level asks for |
-| `purge` | 1 min | `archiveEvidence` moves new evidence into the vault, then `purgeDeletedMedia` deletes queued objects. A storage error leaves the queue for the next run |
+| `relocate` | 1 min, and on every removal | `relocateMedia`: moves renditions to the bucket their access level asks for. An item that fails is logged, marked with `moveFailedAt` and tried again after the others (#476) |
+| `purge` | 1 min | `archiveEvidence` moves new evidence into the vault, then `purgeDeletedMedia` deletes queued objects, also when archiving failed. Evidence that fails is handled as in `relocate`; a file the storage didn't delete stays in the queue for the next run (#476) |
 | `expire` | 24 h | `expireEvidence`: erases evidence and deleted-account records past the retention period, unless on legal hold |
 | `link-preview` | on request | `fetchLinkPreview`: fetches a link's page and image (see Link previews) |
 | `link-preview-prune` | 24 h | `pruneUnusedLinkPreviews`: deletes previews no post uses that are untouched for 30 days, and queues their images for `purge` (see Link previews) |
@@ -282,7 +282,7 @@ share `pushes`; the rest use `media`:
 | `event-notify` | on request | `notifyEventMembers` (#204): tells a new event's community members, 1,000 per insert. Safe to retry: members already notified are skipped. If the queue is down, `createEvent` runs it in the request instead |
 | `push-send` | 10 s, only with `PUSH_NOTIFICATIONS=expo` | `sendPendingPushes` (#273, #391): pushes what each phone hasn't been told about yet (see Push notifications) |
 | `push-receipts` | on request, 15 min after a push | `checkPushReceipts` (#391): asks Expo what Google and Apple answered, deletes tokens that no longer work and logs other errors |
-| `reconcile` | 24 h | `reconcileMediaStorage`: deletes objects older than 24 h with no owner: uploads and public renditions without a Media row, vault objects without a Media or evidence row. Keys not in the `keys.ts` layout are never touched |
+| `reconcile` | 24 h | `reconcileMediaStorage`: deletes objects older than 24 h with no owner: uploads and public renditions without a Media row, vault objects without a Media or evidence row. Hidden media and evidence that still have a public file go back to `relocate` and `purge`, which copy the file to the vault before deleting it (#476). Keys not in the `keys.ts` layout are never touched |
 
 `reconcile` is the safety net for objects that never got an outbox entry
 (a crash between writing a rendition and saving its row, manual database
@@ -472,7 +472,14 @@ connected to each queue, no job or push run has waited over 5 minutes
 hours; failed push runs don't count, since the next run tries again), no upload has been
 processing for 15 minutes, and nothing has waited over 30 minutes for
 deletion or for its move into the vault, and no hidden media is still in
-the public bucket. Each failed check is one line in `problems`.
+the public bucket, and no item's last move between the buckets failed
+(#476). Each failed check is one line in `problems`.
+
+`backlog.failedMoves` tells a bad file from a slow worker: it counts the
+items whose last move failed. The worker's log has their ids and the reason,
+and they are the rows with `moveFailedAt` set. They are tried again every
+minute and never deleted automatically, since that would lose evidence: a
+file that can never be copied needs a person to decide.
 
 - `GET /api/health/media` with `Authorization: Bearer $MEDIA_HEALTH_TOKEN`
   answers 200 or 503 with the details. Point an uptime monitor at it;
