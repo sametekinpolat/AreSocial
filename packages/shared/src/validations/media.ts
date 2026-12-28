@@ -26,15 +26,27 @@ export type RenditionSpec = {
   height?: number;
 };
 
+export type AnimationLimits = {
+  /** Frames kept at most; longer animations are cut. */
+  maxFrames: number;
+  /**
+   * Total of the kept frames (width × height × frames). Bounds the time one
+   * animation keeps the worker busy, so it is a separate limit from `maxPixels`.
+   */
+  maxPixels: number;
+  /** Widest rendition made: every size costs a full encode of all frames. */
+  maxWidth: number;
+};
+
 export type MediaRule = {
   kind: "image" | "video";
   /** Types a client may declare, and that the file's bytes must match. */
   types: readonly string[];
   maxBytes: number;
-  /** Largest decoded image the worker accepts (width × height). Stops decompression bombs. */
+  /** Largest decoded image, or single frame, the worker accepts (width × height). Stops decompression bombs. */
   maxPixels: number;
-  /** Keep animation (GIF/WebP) instead of flattening to the first frame. */
-  animated: boolean;
+  /** Limits for animated GIF/WebP. `null` flattens them to the first frame. */
+  animation: AnimationLimits | null;
   renditions: readonly RenditionSpec[];
   /** Rendition used as the main URL (cards, avatars). */
   display: RenditionSpec["name"];
@@ -48,7 +60,7 @@ export const MEDIA_RULES: Record<MediaPurpose, MediaRule> = {
     types: [...STILL_IMAGE_TYPES, "image/gif"],
     maxBytes: 15 * 1024 * 1024,
     maxPixels: 50_000_000,
-    animated: true,
+    animation: { maxFrames: 300, maxPixels: 100_000_000, maxWidth: 1280 },
     renditions: [
       { name: "sm", width: 640 },
       { name: "md", width: 1280 },
@@ -63,7 +75,7 @@ export const MEDIA_RULES: Record<MediaPurpose, MediaRule> = {
     // bodies over 100 MB (#249). Going higher needs multipart uploads.
     maxBytes: 90 * 1024 * 1024,
     maxPixels: 0,
-    animated: false,
+    animation: null,
     renditions: [],
     display: "lg",
   },
@@ -72,7 +84,7 @@ export const MEDIA_RULES: Record<MediaPurpose, MediaRule> = {
     types: STILL_IMAGE_TYPES,
     maxBytes: 8 * 1024 * 1024,
     maxPixels: 40_000_000,
-    animated: false,
+    animation: null,
     renditions: [
       { name: "sm", width: 96, height: 96 },
       { name: "md", width: 256, height: 256 },
@@ -85,7 +97,7 @@ export const MEDIA_RULES: Record<MediaPurpose, MediaRule> = {
     types: STILL_IMAGE_TYPES,
     maxBytes: 8 * 1024 * 1024,
     maxPixels: 40_000_000,
-    animated: false,
+    animation: null,
     renditions: [
       { name: "md", width: 960, height: 320 },
       { name: "lg", width: 1920, height: 640 },
@@ -103,7 +115,7 @@ export const LINK_PREVIEW_IMAGE_RULE: MediaRule = {
   types: STILL_IMAGE_TYPES,
   maxBytes: 5 * 1024 * 1024,
   maxPixels: 40_000_000,
-  animated: false,
+  animation: null,
   renditions: [
     { name: "sm", width: 640 },
     { name: "md", width: 1200 },

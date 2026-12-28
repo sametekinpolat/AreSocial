@@ -8,6 +8,15 @@ import { displayVariant, mediaIdOfKey, renditionKey, sourceKey, srcSet } from "@
 const solid = (width: number, height: number) =>
   sharp({ create: { width, height, channels: 3, background: { r: 10, g: 120, b: 200 } } });
 
+/** An animation with plain frames of alternating colour, so that large ones stay quick to make. */
+async function animation(width: number, height: number, frames: number, format: "gif" | "webp" = "gif"): Promise<Buffer> {
+  const frame = width * height * 3;
+  const pixels = Buffer.alloc(frame * frames);
+  for (let i = 1; i < frames; i += 2) pixels.fill(200, i * frame, (i + 1) * frame);
+  const stacked = sharp(pixels, { raw: { width, height: height * frames, channels: 3, pageHeight: height }, limitInputPixels: false });
+  return format === "gif" ? stacked.gif({ effort: 1 }).toBuffer() : stacked.webp({ effort: 0 }).toBuffer();
+}
+
 async function rejection(promise: Promise<unknown>): Promise<string> {
   try {
     await promise;
@@ -114,6 +123,55 @@ describe("processImage", () => {
     const result = await processImage("POST_IMAGE", rotated);
     expect([result.width, result.height]).toEqual([200, 400]);
     expect([result.renditions[0].width, result.renditions[0].height]).toEqual([200, 400]);
+  });
+});
+
+describe("processImage with animations", () => {
+  const limits = MEDIA_RULES.POST_IMAGE.animation!;
+
+  it.each(["gif", "webp"] as const)("keeps an animated %s moving and saves the height of one frame", async (format) => {
+    const result = await processImage("POST_IMAGE", await animation(64, 48, 10, format));
+    expect([result.width, result.height]).toEqual([64, 48]);
+    expect(result.renditions.map((r) => [r.name, r.width, r.height])).toEqual([["sm", 64, 48]]);
+
+    const meta = await sharp(result.renditions[0].body, { animated: true }).metadata();
+    expect([meta.pages, meta.pageHeight]).toEqual([10, 48]);
+  });
+
+  it("accepts an animation with more pixels in total than a photo may have", async () => {
+    const frames = 170;
+    expect(640 * 480 * frames).toBeGreaterThan(MEDIA_RULES.POST_IMAGE.maxPixels);
+
+    const result = await processImage("POST_IMAGE", await animation(640, 480, frames));
+    expect([result.width, result.height]).toEqual([640, 480]);
+    expect((await sharp(result.renditions[0].body).metadata()).pages).toBe(frames);
+  }, 60_000);
+
+  it("refuses one above the animation limit and says what to do", async () => {
+    const frames = Math.floor(limits.maxPixels / (1280 * 720)) + 1;
+    expect(await rejection(processImage("POST_IMAGE", await animation(1280, 720, frames)))).toBe(
+      "That animation is too long or too large. Try a shorter or smaller one."
+    );
+  }, 60_000);
+
+  it("cuts one with too many frames", async () => {
+    const result = await processImage("POST_IMAGE", await animation(16, 12, limits.maxFrames + 20));
+    expect([result.width, result.height]).toEqual([16, 12]);
+    expect((await sharp(result.renditions[0].body).metadata()).pages).toBe(limits.maxFrames);
+  });
+
+  it("makes no size wider than the animation limit, unlike for photos", async () => {
+    const moving = await processImage("POST_IMAGE", await animation(2100, 90, 2));
+    expect(moving.renditions.map((r) => r.width)).toEqual([640, 1280]);
+
+    const still = await processImage("POST_IMAGE", await solid(2100, 90).webp().toBuffer());
+    expect(still.renditions.map((r) => r.width)).toEqual([640, 1280, 2048]);
+  });
+
+  it("flattens an animated WebP where only stills are allowed", async () => {
+    const avatar = await processImage("AVATAR", await animation(64, 48, 3, "webp"));
+    expect([avatar.width, avatar.height]).toEqual([64, 48]);
+    expect((await sharp(avatar.renditions[0].body).metadata()).pages ?? 1).toBe(1);
   });
 });
 

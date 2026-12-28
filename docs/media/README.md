@@ -135,8 +135,11 @@ Every upload is treated as hostile until the worker has re-encoded it.
   encoded again as WebP. EXIF and GPS data, ICC payloads, comments, trailing
   data and polyglots do not survive. Only our own output is ever served.
 - **Decompression bombs.** Width×height is checked from the header before
-  decoding, `limitInputPixels` is enforced while decoding, and animations
-  are capped at 300 frames and 400 MP in total.
+  decoding, and `limitInputPixels` is enforced while decoding. Animations
+  have their own limits (`MediaRule.animation`, #478): 100 MP over all
+  frames together, and at most 300 frames. Longer ones are cut at 300
+  without a notice. A larger total is refused with a message, because one
+  animation keeps a worker slot busy for as long as its pixels take.
 - **Antivirus.** If `CLAMAV_HOST` is set, the original bytes are
   scanned with clamd before processing. Scanner errors retry the job; they
   never pass a file. The staging stack sets it to its `clamav` service, so
@@ -200,7 +203,8 @@ Every upload is treated as hostile until the worker has re-encoded it.
 Renditions (`MEDIA_RULES`):
 
 - Post photos: widths 640, 1280 and 2048, aspect ratio kept, never
-  upscaled, animated GIF/WebP kept animated. Cards get `src` plus `srcset`.
+  upscaled, animated GIF/WebP kept animated but made at most 1280 wide
+  (every size encodes all frames again). Cards get `src` plus `srcset`.
   The app picks a file itself (`apps/mobile/src/lib/media.ts`, #431): the
   smallest first as a preview, then the one that fits the screen, and the
   largest only after zooming in.
