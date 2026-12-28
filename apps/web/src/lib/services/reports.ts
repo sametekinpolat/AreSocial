@@ -152,7 +152,7 @@ function itemWhere(r: {
 }
 
 /** Still waiting for someone: the community's moderators or the global ones. */
-const OPEN: Prisma.ReportWhereInput = {
+export const OPEN_REPORT: Prisma.ReportWhereInput = {
   OR: [{ communityId: { not: null }, status: ReportStatus.PENDING }, { platformStatus: ReportStatus.PENDING }],
 };
 
@@ -182,7 +182,7 @@ export async function createReport(
   const aboutModerator = community ? await isCommunityStaff(community.id, reportedUserId) : false;
 
   const open = await prisma.report.findFirst({
-    where: { reporterId, ...itemWhere(resolved.data), ...OPEN },
+    where: { reporterId, ...itemWhere(resolved.data), ...OPEN_REPORT },
     select: { id: true },
   });
   if (open) return ok("You already reported this. It's being reviewed.", { duplicate: true });

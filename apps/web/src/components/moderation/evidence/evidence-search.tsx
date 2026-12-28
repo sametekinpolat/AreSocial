@@ -126,6 +126,7 @@ function EvidenceItem({
   onUpdate: (id: string, patch: Partial<EvidenceRecord>) => void;
   onChanged: Refresh;
 }) {
+  const [now] = useState(() => Date.now());
   const [file, setFile] = useState<{ url: string; minutes: number } | null>(null);
   const [form, setForm] = useState<Form>(null);
   const [reason, setReason] = useState("");
@@ -326,7 +327,10 @@ function EvidenceItem({
         </dd>
         <dt className="text-fg-subtle">Kept until</dt>
         <dd>
-          {record.expiresAt ? (
+          {record.expiresAt && new Date(record.expiresAt).getTime() < now ? (
+            // Past the period but still here (#455): something needs it, or today's clean-up hasn't run yet.
+            "Until no legal hold or open report needs it"
+          ) : record.expiresAt ? (
             <time dateTime={new Date(record.expiresAt).toISOString()}>
               {new Date(record.expiresAt).toLocaleDateString("en", { dateStyle: "medium" })}
             </time>

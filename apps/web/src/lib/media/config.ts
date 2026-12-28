@@ -80,10 +80,11 @@ export function publicMediaUrl(key: string): string | null {
 export const PRIVATE_URL_TTL_SECONDS = 5 * 60;
 
 /**
- * How long evidence of deleted media, and the record of who a deleted
- * account was, is kept: MEDIA_EVIDENCE_RETENTION_DAYS, 10 years by default.
- * Read on every expiry run, so changing it applies to existing evidence.
- * Items on legal hold never expire. To be confirmed with legal counsel.
+ * How long hidden photos, evidence of deleted media, and the record of who a
+ * deleted account was, are kept: MEDIA_EVIDENCE_RETENTION_DAYS, 10 years by
+ * default. Read on every expiry run, so changing it applies to what is there
+ * already; `pnpm media:expiry` shows the effect first. Photos on legal hold
+ * or with an open report never expire. To be confirmed with legal counsel.
  */
 export function evidenceRetentionDays(): number {
   const days = Number(env("MEDIA_EVIDENCE_RETENTION_DAYS"));
@@ -103,9 +104,10 @@ function envNumber(name: string, fallback: number): number {
 /**
  * Per-user upload limits (#102), read on every upload so they can be
  * changed without a deploy of new code:
- *  - storageBytes: everything the user has stored (processed renditions,
- *    plus uploads still in progress). MEDIA_USER_STORAGE_MB, 2 GB.
- *  - dailyBytes / dailyUploads: uploads started in the last 24 hours.
+ *  - storageBytes: what the user has stored that others can see (processed
+ *    renditions), plus uploads still in progress. MEDIA_USER_STORAGE_MB, 2 GB.
+ *  - dailyBytes / dailyUploads: uploads started in the last 24 hours, also
+ *    photos that were removed again.
  *    MEDIA_USER_DAILY_UPLOAD_MB (500 MB) and MEDIA_USER_DAILY_UPLOADS (300).
  */
 export function mediaQuota() {

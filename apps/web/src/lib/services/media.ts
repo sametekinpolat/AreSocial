@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { UploadStatus, UploadTicket } from "@aresocial/shared/api";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { MediaAccess, MediaBucket, MediaStatus, MediaType, Prisma } from "@/generated/prisma/client";
+import { MediaAccess, MediaBucket, MediaPurpose as Purpose, MediaStatus, MediaType, Prisma } from "@/generated/prisma/client";
 import { checkRateLimit, uploadRateLimit } from "@/lib/rate-limit";
 import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
 import {
@@ -18,7 +18,6 @@ import {
   MAX_IN_FLIGHT_UPLOADS,
   MEDIA_RETENTION,
   MediaNotConfiguredError,
-  evidenceRetentionDays,
   formatBytes,
   mediaQuota,
   isMediaConfigured,
@@ -115,22 +114,32 @@ export async function createUpload(userId: string, input: unknown): Promise<Serv
 
 /**
  * Storage and daily limits (mediaQuota). Stored = processed renditions
- * plus uploads still in progress (counted at their declared size).
+ * others can see, plus uploads still in progress (counted at their declared
+ * size). Photos of deleted and removed posts take no space from the user (#455).
+ * Today = every upload of the last 24 hours that was put to use or still exists.
  * Returns a message when `size` more bytes would go over a limit.
  */
 async function checkUploadQuota(userId: string, size: number): Promise<string | null> {
   const quota = mediaQuota();
   const since = new Date(Date.now() - DAY_MS);
-  const [stored, inFlight, today] = await Promise.all([
-    prisma.media.aggregate({ where: { userId, status: MediaStatus.READY }, _sum: { storedBytes: true } }),
+  const [stored, inFlight, today, todayDeleted] = await Promise.all([
+    prisma.media.aggregate({ where: { userId, status: MediaStatus.READY, access: MediaAccess.PUBLIC }, _sum: { storedBytes: true } }),
     prisma.media.aggregate({ where: { userId, status: { in: IN_FLIGHT } }, _sum: { declaredSize: true } }),
     prisma.media.aggregate({ where: { userId, uploadedAt: { gte: since } }, _count: true, _sum: { declaredSize: true } }),
+    // A link preview's image is evidence too, but not an upload.
+    prisma.mediaEvidence.aggregate({
+      where: { userId, uploadedAt: { gte: since }, purpose: { not: Purpose.LINK_PREVIEW } },
+      _count: true,
+      _sum: { declaredSize: true },
+    }),
   ]);
   const used = (stored._sum.storedBytes ?? 0) + (inFlight._sum.declaredSize ?? 0);
   if (used + size > quota.storageBytes) {
     return `You've used your ${formatBytes(quota.storageBytes)} of storage. Delete some posts with photos to free up space.`;
   }
-  if (today._count >= quota.dailyUploads || (today._sum.declaredSize ?? 0) + size > quota.dailyBytes) {
+  const uploads = today._count + todayDeleted._count;
+  const uploadedBytes = (today._sum.declaredSize ?? 0) + (todayDeleted._sum.declaredSize ?? 0);
+  if (uploads >= quota.dailyUploads || uploadedBytes + size > quota.dailyBytes) {
     return "You've reached today's upload limit. Please try again tomorrow.";
   }
   return null;
@@ -367,7 +376,9 @@ export async function getRemovedPostMedia(
 //                         purgeDeletedMedia deletes the objects;
 //   - put to use        → a MediaEvidence row; archiveEvidence moves its
 //                         renditions into the vault, and expireEvidence
-//                         erases them once the retention period ends.
+//                         (services/media-expiry.ts) erases them once the
+//                         retention period ends. Hidden media goes the same
+//                         way, counted from the day it was hidden.
 //
 // Separately, relocateMedia keeps renditions in the bucket their access level
 // asks for, and reconcileMediaStorage catches anything that still slips
@@ -494,36 +505,6 @@ export async function archiveEvidence(): Promise<MoveResult> {
     },
     (e) => prisma.mediaEvidence.updateMany({ where: { id: e.id, archivedAt: null }, data: { moveFailedAt: new Date() } })
   );
-}
-
-/**
- * Erases evidence, and the deleted accounts it pointed at, once older than
- * the retention period and not on legal hold. Evidence objects go through
- * the MediaDeletion outbox, in the same transaction as the row.
- */
-export async function expireEvidence(now = new Date()): Promise<{ evidence: number; accounts: number }> {
-  const cutoff = new Date(now.getTime() - evidenceRetentionDays() * DAY_MS);
-  const expired = await prisma.mediaEvidence.findMany({
-    where: { deletedAt: { lt: cutoff }, legalHold: false, archivedAt: { not: null } },
-    select: { id: true, variants: true },
-    take: CLEANUP_BATCH,
-  });
-  if (expired.length) {
-    await prisma.$transaction([
-      prisma.mediaDeletion.createMany({
-        data: expired.flatMap((e) => variantKeys(e.variants).map((key) => ({ bucket: MediaBucket.VAULT, key }))),
-        skipDuplicates: true,
-      }),
-      prisma.mediaEvidence.deleteMany({ where: { id: { in: expired.map((e) => e.id) } } }),
-    ]);
-  }
-
-  // An account record stays while any evidence from it is kept.
-  const stillNeeded = await prisma.mediaEvidence.findMany({ distinct: ["userId"], select: { userId: true } });
-  const { count: accounts } = await prisma.deletedAccount.deleteMany({
-    where: { deletedAt: { lt: cutoff }, legalHold: false, id: { notIn: stillNeeded.map((e) => e.userId) } },
-  });
-  return { evidence: expired.length, accounts };
 }
 
 const PURGE_BATCH = 1000;

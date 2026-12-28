@@ -37,10 +37,10 @@ import { processMedia } from "@/lib/media/processor";
 import {
   archiveAndPurge,
   cleanupMedia,
-  expireEvidence,
   reconcileMediaStorage,
   relocateMedia,
 } from "@/lib/services/media";
+import { expireEvidence } from "@/lib/services/media-expiry";
 import { buildDataExport, expireDataExports } from "@/lib/services/data-export";
 import { notifyEventMembers } from "@/lib/services/events";
 import { pruneOldNotifications } from "@/lib/services/notifications";
@@ -164,7 +164,7 @@ await mediaQueue().upsertJobScheduler("media-cleanup", { every: HOUR }, { name: 
 await mediaQueue().upsertJobScheduler("media-relocate", { every: 60 * 1000 }, { name: "relocate" });
 // Archives evidence of deleted media and deletes queued objects.
 await mediaQueue().upsertJobScheduler("media-purge", { every: 60 * 1000 }, { name: "purge" });
-// Erases evidence past MEDIA_EVIDENCE_RETENTION_DAYS (not on legal hold).
+// Erases hidden and deleted photos past MEDIA_EVIDENCE_RETENTION_DAYS (#455), unless something still needs them.
 await mediaQueue().upsertJobScheduler("media-expire", { every: 24 * HOUR }, { name: "expire" });
 // Safety net for objects whose row is gone without an outbox entry.
 await mediaQueue().upsertJobScheduler("media-reconcile", { every: 24 * HOUR }, { name: "reconcile" });
