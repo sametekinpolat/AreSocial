@@ -1,6 +1,5 @@
 "use server";
 
-import { auth } from "@/auth";
 import {
   blockMediaHash,
   findMediaEvidence,
@@ -22,14 +21,15 @@ import {
   type ActiveLegalHold,
   type RecordLookup,
 } from "@/lib/services/legal-records";
+import { requireViewer } from "@/lib/viewer";
 
 /** Evidence screen (#103). Every service checks for a global moderator and writes the access log. */
 
 type Result<T = undefined> = { ok: false; error: string } | { ok: true; error?: undefined; success: string; data: T };
 
 async function run<T>(call: (userId: string) => Promise<ServiceResult<T>>): Promise<Result<T>> {
-  const session = await auth();
-  if (!session?.user?.id) return { ok: false, error: "Not authenticated." };
+  const session = await requireViewer("Not authenticated.");
+  if (session.refused) return session.refused;
   const result = await call(session.user.id);
   return result.ok ? { ok: true, success: result.message, data: result.data } : { ok: false, error: result.error };
 }

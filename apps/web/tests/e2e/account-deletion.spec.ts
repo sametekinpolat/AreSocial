@@ -2,6 +2,7 @@ import bcrypt from "bcryptjs";
 import { E2E_PASSWORD } from "./data";
 import { expect, logIn, test } from "./fixtures";
 import { query } from "./db";
+import { newUser } from "./new-user";
 
 /** Deleting your account (#144): request, the cancel screen, cancel, profile back. */
 test("requests deletion, sees only the cancel screen, cancels and gets the profile back", async ({ page, browser }) => {
@@ -47,4 +48,22 @@ test("requests deletion, sees only the cancel screen, cancels and gets the profi
   await expect(guest.getByRole("main")).toContainText("Lee Leaver");
   await expect(guest.getByText("This account is being deleted.")).toHaveCount(0);
   await guest.close();
+});
+
+test("an account that must also choose a username can cancel first, then chooses one (#469)", async ({ page }) => {
+  const { username } = await newUser({ mustChooseUsername: true, deletionScheduledAt: new Date(Date.now() + 86_400_000) });
+  await logIn(page, username);
+  await expect(page.getByRole("heading", { name: /Your account will be deleted on/ })).toBeVisible();
+
+  // Every page leads back here, and the site's own requests are refused.
+  for (const path of ["/", "/onboarding/username", `/u/${username}.png`]) {
+    await page.goto(path);
+    await expect(page).toHaveURL(/\/account-deletion$/);
+  }
+  for (const path of ["/api/unread", "/api/stream"]) expect((await page.request.get(path)).status()).toBe(403);
+  expect((await page.request.get("/api/data-export/download")).status()).toBe(404); // allowed, but no copy is ready
+
+  await page.getByRole("button", { name: "Cancel deletion" }).click();
+  await expect(page).toHaveURL(/\/onboarding\/username$/);
+  await expect(page.getByRole("heading", { name: "Choose a new username" })).toBeVisible();
 });

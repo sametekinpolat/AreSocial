@@ -1,11 +1,11 @@
 "use server";
 
-import { auth } from "@/auth";
 import { datedPage, type Dated } from "@/lib/dated";
 import { getCommunityPostsPage, getHomeFeedPage, parseCommunityPostSort, parseHomeFeedSort } from "@/lib/services/posts";
 import type { ServiceResult } from "@/lib/services/result";
 import type { Page } from "@aresocial/shared/api";
 import type { FeedPostData } from "@aresocial/shared/posts";
+import { optionalViewer } from "@/lib/viewer";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -16,8 +16,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  */
 
 export async function loadHomeFeedAction(cursor: string, sort?: string): Promise<ServiceResult<Page<FeedPostData & Dated>>> {
-  const session = await auth();
-  return datedPage(() => getHomeFeedPage(session?.user?.id ?? null, String(cursor), parseHomeFeedSort(sort)));
+  const session = await optionalViewer();
+  return datedPage(() => getHomeFeedPage(session?.user.id ?? null, String(cursor), parseHomeFeedSort(sort)));
 }
 
 export async function loadCommunityPostsAction(
@@ -26,9 +26,9 @@ export async function loadCommunityPostsAction(
   cursor: string,
   flairId?: string | null
 ): Promise<ServiceResult<Page<FeedPostData & Dated>>> {
-  const session = await auth();
+  const session = await optionalViewer();
   const flair = typeof flairId === "string" && UUID.test(flairId) ? flairId : null;
   return datedPage(() =>
-    getCommunityPostsPage(String(communityId), parseCommunityPostSort(sort), session?.user?.id ?? null, String(cursor), flair)
+    getCommunityPostsPage(String(communityId), parseCommunityPostSort(sort), session?.user.id ?? null, String(cursor), flair)
   );
 }

@@ -189,6 +189,11 @@ describe("/api/v1/me/data-export (#269)", () => {
     expect(url).toBe(`https://s3.test/vault/exports/${user.id}/data.zip`);
     const state = await json<DataExportResponse>(await exportRoute(request("/api/v1/me/data-export", { token }), ctx()), 200);
     expect(state.latest).toMatchObject({ status: "READY", sizeBytes: 2048 });
+
+    // Also while the account waits for deletion (#469), unlike asking for a new copy.
+    await prisma.user.update({ where: { id: user.id }, data: { deletionScheduledAt: new Date(Date.now() + 86_400_000) } });
+    await json<DataExportDownloadResponse>(await download(), 200);
+    expect(await errorCode(await exportRoute(request("/api/v1/me/data-export", { token }), ctx()), 403)).toBe("ACCOUNT_DELETION_PENDING");
   });
 });
 
