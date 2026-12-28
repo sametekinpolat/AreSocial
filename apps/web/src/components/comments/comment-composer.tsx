@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, useTransition, type ComponentType } from "react";
+import { useEffect, useRef, useState, type ComponentType } from "react";
 import { useSession } from "next-auth/react";
 import { MessageCircle } from "lucide-react";
 import type { CommentEditorProps } from "@/components/comments/comment-editor";
@@ -17,6 +17,7 @@ import { ALREADY_POSTED_MESSAGE, newClientKey } from "@aresocial/shared/client-k
 import { toPlainText } from "@aresocial/shared/rich-text/plain-text";
 import { draftPlace, draftSent, dropDraft, keepDraft, keptDraft, onDraftSent } from "@/lib/unsent-drafts";
 import { useMountedRef } from "@/hooks/use-mounted-ref";
+import { useSend } from "@/hooks/use-send";
 import { cn } from "@/lib/utils";
 
 let LoadedEditor: ComponentType<CommentEditorProps> | null = null;
@@ -123,7 +124,7 @@ export function CommentComposer({
   // One per comment, kept until it's posted or discarded.
   const [clientKey, setClientKey] = useState(() => kept?.clientKey ?? newClientKey());
   const [saved, setSaved] = useState<CommentData | null>(kept?.saved ?? null);
-  const [isPending, startTransition] = useTransition();
+  const [isPending, send] = useSend();
   const isReply = !!parentCommentId;
   // The viewer's own photo (#265), from the session like the top bar, so a
   // new photo shows here as soon as the header does.
@@ -179,7 +180,7 @@ export function CommentComposer({
       // Nothing on the page shows it any more. The text is kept.
       if (!mounted.current) toast.error(`Your ${isReply ? "reply" : "comment"} wasn't sent. ${message}`);
     };
-    startTransition(async () => {
+    send(async () => {
       if (saved) {
         const edited = await callAction(() => editCommentAction(saved.id, content));
         if (edited.error) return fail(edited.error);

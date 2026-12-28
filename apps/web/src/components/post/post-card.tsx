@@ -40,6 +40,7 @@ import { UserBadge } from "@/components/ui/user-badge";
 import { InlineAlert } from "@/components/ui/inline-alert";
 import { useDiscardSheet } from "@/hooks/use-discard-sheet";
 import { useMountedRef } from "@/hooks/use-mounted-ref";
+import { useSend } from "@/hooks/use-send";
 import { useShare } from "@/hooks/use-share";
 import { changeLoadedItem } from "@/hooks/use-infinite-feed";
 import { useOptimisticSave } from "@/hooks/use-optimistic-save";
@@ -130,7 +131,7 @@ export function PostCard({
   const [eventState, setEventState] = useState(post.event);
   const [isEditing, setIsEditing] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
-  const [isSaving, setIsSaving] = useState(false);
+  const [isSaving, sendEdit] = useSend();
   const [isDeleting, setIsDeleting] = useState(false);
   const [isReporting, setIsReporting] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -283,12 +284,10 @@ export function PostCard({
     // The flair is sent only when it changed ("" removes it).
     const formData = editToFormData(latest, initialMedia, { postId: post.id, flairId: flairChanged ? (editFlairId ?? "") : undefined });
 
-    setIsSaving(true);
     setActionError(null);
 
-    startTransition(async () => {
+    sendEdit(async () => {
       const result = await callAction(() => updatePostAction(formData));
-      setIsSaving(false);
       if (result.error) {
         setActionError(result.error);
         // Nothing on the page shows it any more. The edit is kept.

@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useRef, useState, useTransition, type RefObject } from "react";
+import { createContext, useContext, useRef, useState, type RefObject } from "react";
 import {
   Bookmark,
   BookmarkCheck,
@@ -33,6 +33,7 @@ import { DoubleTapText } from "@/components/post/double-tap-upvote";
 import { CommentComposer, CommentEditor } from "@/components/comments/comment-composer";
 import { useConfirm } from "@/hooks/use-confirm";
 import { useMountedRef } from "@/hooks/use-mounted-ref";
+import { useSend } from "@/hooks/use-send";
 import { useLinkedComment } from "@/hooks/use-linked-comment";
 import { useOptimisticSave } from "@/hooks/use-optimistic-save";
 import { useShare } from "@/hooks/use-share";
@@ -263,7 +264,7 @@ function CommentBody({ node, onCollapse }: { node: CommentNode; onCollapse?: () 
     setDoc(commentDoc(node));
   }
   const [error, setError] = useState<string | null>(null);
-  const [isPending, startTransition] = useTransition();
+  const [isPending, send] = useSend();
   // An unsaved edit is kept while the tab is open, like an unsent reply (#368).
   const editPlace = draftPlace.commentEdit(node.id);
   const mounted = useMountedRef();
@@ -286,7 +287,7 @@ function CommentBody({ node, onCollapse }: { node: CommentNode; onCollapse?: () 
 
   function run(action: () => Promise<{ error?: string; success?: string }>, after?: () => void) {
     setError(null);
-    startTransition(async () => {
+    send(async () => {
       const result = await callAction(action);
       if (result.error) setError(result.error);
       else after?.();
@@ -295,7 +296,7 @@ function CommentBody({ node, onCollapse }: { node: CommentNode; onCollapse?: () 
 
   function saveEdit(content: RichTextDoc) {
     setError(null);
-    startTransition(async () => {
+    send(async () => {
       const result = await callAction(() => editCommentAction(node.id, content));
       if (result.error) {
         setError(result.error);

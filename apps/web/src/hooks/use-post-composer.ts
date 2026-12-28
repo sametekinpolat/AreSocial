@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, useTransition } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useSession } from "next-auth/react";
 import { createPostAction, updatePostAction, type CreatePostState, type SavedPost } from "@/actions/posts";
 import { callAction, type RequestFailure } from "@/lib/call-action";
@@ -23,6 +23,7 @@ import { flairProblem } from "@aresocial/shared/validations/flair";
 import type { CommunityFlairsResponse } from "@aresocial/shared/api";
 import { useCommunityFlairs } from "@/hooks/use-community-flairs";
 import { useMountedRef } from "@/hooks/use-mounted-ref";
+import { useSend } from "@/hooks/use-send";
 
 type Status = { type: "error" | "success"; text: string } | null;
 type Community = { id: string; name: string };
@@ -82,7 +83,7 @@ export function usePostComposer(place: string, { into, initialFlairs }: { into?:
   const flairId = flairPick && flairPick.communityId === target ? flairPick.flairId : null;
   const switches = useUploadSwitches();
   const editorRef = useRef<PostEditorHandle>(null);
-  const [isPending, startTransition] = useTransition();
+  const [isPending, send] = useSend();
   const mounted = useMountedRef();
   const isEmpty = isDraftEmpty(draft);
   // Once a first try was posted, what is written is a change to it that isn't saved yet.
@@ -119,7 +120,7 @@ export function usePostComposer(place: string, { into, initialFlairs }: { into?:
       return;
     }
     setStatus(null);
-    startTransition(async () => {
+    send(async () => {
       const result: CreatePostState | RequestFailure = await callAction(() =>
         saved
           ? updatePostAction(savedDraftToFormData(latest, { postId: saved.id, flairId: flairId ?? "" }))
