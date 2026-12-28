@@ -2,6 +2,7 @@
 
 import { redirect } from "next/navigation";
 import { signIn, signOut, unstable_update } from "@/auth";
+import { accountGate, GATE_PAGES } from "@/lib/account-gate";
 import { cancelAccountDeletion, requestAccountDeletion } from "@/lib/services/account-deletion";
 import { linkedSignInProviders } from "@/lib/services/sign-in-methods";
 import type { DeletionRequestInput } from "@aresocial/shared/validations/account-deletion";
@@ -38,9 +39,10 @@ export async function cancelAccountDeletionAction(): Promise<{ error: string }> 
   const result = await cancelAccountDeletion(session.user.id);
   if (!result.ok) return { error: result.error };
   // Moves this session's token off the deletion screen (checkSessionToken
-  // re-reads the account on update).
-  await unstable_update({});
-  redirect("/");
+  // re-reads the account on update), and on to what it has to do next, if anything.
+  const updated = await unstable_update({});
+  const gate = updated?.user && accountGate(updated.user);
+  redirect(gate ? GATE_PAGES[gate] : "/");
 }
 
 export async function signOutFromDeletionAction() {
