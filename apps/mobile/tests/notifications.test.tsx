@@ -1,17 +1,18 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
-import { StyleSheet } from "react-native";
+import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react-native";
+import { AccessibilityInfo, StyleSheet } from "react-native";
 import type { QueryClient } from "@tanstack/react-query";
 import { router } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
 import type { AppNotification, NotificationsResponse } from "@aresocial/shared/api";
 import type { ModerationNotice } from "@aresocial/shared/moderation";
 import { ApiRequestError } from "@aresocial/shared/client";
+import type { NotificationFilter, NotificationsQuery } from "@aresocial/shared/validations/api";
 import { resolveCommunityColor } from "@aresocial/shared/design";
 import NotificationsTab from "@/app/(app)/(tabs)/notifications";
 import { notificationText } from "@/components/notifications/notification-list";
 import { Avatar } from "@/components/ui";
 import { myCommunitiesKey } from "@/hooks/use-my-communities";
-import { notificationKeys } from "@/hooks/use-notifications";
+import { isInFilter, notificationKeys, useNotifications, useOlderNotifications } from "@/hooks/use-notifications";
 import { api } from "@/lib/api";
 import { TestProviders, testQueryClient } from "./providers";
 import { loadAppStyles } from "./styled";
@@ -25,7 +26,7 @@ jest.mock("expo-router", () => ({
   useFocusEffect: jest.fn(),
   usePathname: () => "/notifications",
 }));
-jest.mock("@/components/layout/tab-screen", () => ({ TabScreen: ({ children }: { children: React.ReactNode }) => children }));
+jest.mock("@/components/layout/top-bar", () => ({ TopBar: () => null }));
 jest.mock("@/lib/config", () => ({ API_URL: "http://192.168.1.20:3000", isApiConfigured: true }));
 jest.mock("@/lib/api", () => ({
   api: {
@@ -238,8 +239,8 @@ describe("a type newer than the app (#444)", () => {
   it("has a sentence without a summary, and filters and marks all read", async () => {
     await show({ ...unknown, summary: undefined }, read);
     await fireEvent.press(await screen.findByRole("tab", { name: /Unread/ }));
-    expect(screen.getByText("You have a new notification")).toBeOnTheScreen();
-    await fireEvent.press(screen.getByRole("button", { name: "Mark all read" }));
+    expect(await screen.findByText("You have a new notification")).toBeOnTheScreen();
+    await fireEvent.press(await screen.findByRole("button", { name: "Mark all read" }));
     expect(await screen.findByText("You're all caught up")).toBeOnTheScreen();
   });
 
@@ -373,7 +374,7 @@ describe("the Notifications tab", () => {
     await wrap();
     await fireEvent.press(await screen.findByRole("tab", { name: /Unread/ }));
     expect(screen.queryByText("New event in c/chess: “Spring tournament”")).toBeNull();
-    await fireEvent.press(screen.getByRole("button", { name: "Mark all read" }));
+    await fireEvent.press(await screen.findByRole("button", { name: "Mark all read" }));
     expect(api.me.notifications.readAll).toHaveBeenCalledWith(base.createdAt);
     expect(await screen.findByText("You're all caught up")).toBeOnTheScreen();
   });
@@ -410,10 +411,10 @@ describe("the Notifications tab", () => {
   });
 
   it("keeps the list when a refresh fails (#374)", async () => {
-    client.setQueryData(notificationKeys.list, response([base]));
+    client.setQueryData(notificationKeys.list("all"), response([base]));
     jest.mocked(api.me.notifications.list).mockRejectedValue(new ApiRequestError("NETWORK", "Can't reach AreSocial. Check your connection and try again.", 0));
     await wrap();
-    await waitFor(() => expect(client.getQueryState(notificationKeys.list)?.status).toBe("error"));
+    await waitFor(() => expect(client.getQueryState(notificationKeys.list("all"))?.status).toBe("error"));
     await act(() => new Promise((drawn) => setTimeout(drawn, 0)));
     expect(screen.getByText("u/maya replied in “Exam tips”")).toBeOnTheScreen();
     expect(screen.queryByText("Couldn't load notifications")).toBeNull();
@@ -432,5 +433,142 @@ describe("the Notifications tab", () => {
     await wrap();
     expect(screen.getByText("Log in to see your notifications")).toBeOnTheScreen();
     expect(api.me.notifications.list).not.toHaveBeenCalled();
+  });
+});
+
+describe("older notifications and filters (#475)", () => {
+  const list = jest.mocked(api.me.notifications.list);
+  const HOUR = 3_600_000;
+  const at = (hours: number) => new Date(Date.now() - hours * HOUR).toISOString();
+  const reply = (id: string, hours: number, extra: Partial<AppNotification> = {}): AppNotification => ({ ...base, id, actorHandle: id, actorUsername: id, createdAt: at(hours), ...extra });
+  const row = (id: string) => screen.queryByText(`u/${id} replied in “Exam tips”`);
+  /** A server with pages of two, and filters. */
+  let saved: AppNotification[];
+  const serve = async ({ filter = "all", cursor, since }: NotificationsQuery = {}): Promise<NotificationsResponse> => {
+    const matching = saved.filter((n) => isInFilter(n, filter));
+    const start = cursor ? matching.findIndex((n) => n.id === cursor) + 1 : 0;
+    const count = Math.max(2, since ? matching.filter((n) => n.createdAt >= since).length : 0);
+    const items = matching.slice(start, start + count);
+    return {
+      items: items.map((n) => ({ ...n })),
+      unread: saved.filter((n) => !n.isRead).length,
+      nextCursor: matching.length > start + count ? items.at(-1)!.id : null,
+      newest: saved[0]?.createdAt ?? null,
+    };
+  };
+  beforeEach(() => {
+    saved = [reply("ada", 1), reply("ben", 30), reply("cleo", 24 * 10), reply("dan", 24 * 60)];
+    list.mockImplementation(serve);
+  });
+
+  /** One filter's list and the batch after it, as the screen uses them. */
+  const useBoth = (filter: NotificationFilter) => {
+    const { data, refetch } = useNotifications(filter);
+    return { data, refetch, older: useOlderNotifications(filter, data) };
+  };
+  const wrapper = ({ children }: { children: React.ReactNode }) => <TestProviders client={client}>{children}</TestProviders>;
+  const load = async (filter: NotificationFilter = "all") => {
+    const { result } = await renderHook(() => useBoth(filter), { wrapper });
+    await waitFor(() => expect(result.current.data).toBeDefined());
+    return result;
+  };
+  const ids = (result: { current: ReturnType<typeof useBoth> }) => result.current.data!.items.map((n) => n.id);
+  const loadOlder = (result: { current: ReturnType<typeof useBoth> }) => act(async () => void (await result.current.older.fetchNextPage()));
+
+  it("shows older ones too, under the web's age groups, down to the end", async () => {
+    await wrap();
+    await waitFor(() => expect(row("dan")).toBeOnTheScreen());
+    expect(["ada", "ben", "cleo"].every((id) => row(id))).toBe(true);
+    for (const name of ["Last 24 hours", "This week", "This month", "Earlier"]) expect(screen.getByRole("header", { name })).toBeOnTheScreen();
+    expect(await screen.findByText("No older notifications.")).toBeOnTheScreen();
+  });
+
+  it("adds a batch once, announces it, and keeps it when the list loads again", async () => {
+    const announce = jest.spyOn(AccessibilityInfo, "announceForAccessibilityWithOptions");
+    const result = await load();
+    expect(ids(result)).toEqual(["ada", "ben"]);
+    await loadOlder(result);
+    await waitFor(() => expect(ids(result)).toEqual(["ada", "ben", "cleo", "dan"]));
+    expect(announce).toHaveBeenLastCalledWith("2 older notifications loaded. There are no more.", { queue: true });
+    expect(result.current.older.hasNextPage).toBe(false);
+
+    saved.unshift(reply("eve", 0));
+    await act(async () => void (await result.current.refetch()));
+    await waitFor(() => expect(ids(result)).toEqual(["eve", "ada", "ben", "cleo", "dan"]));
+  });
+
+  it("keeps older ones that arrive while the list is loading again", async () => {
+    const result = await load();
+    let arrive!: () => void;
+    list.mockImplementationOnce(async (query) => {
+      const answer = await serve(query);
+      return new Promise((resolve) => (arrive = () => resolve(answer)));
+    });
+    await act(async () => void result.current.refetch());
+    await loadOlder(result);
+    await waitFor(() => expect(ids(result)).toHaveLength(4));
+    await act(async () => arrive());
+    await act(() => new Promise((drawn) => setTimeout(drawn, 20)));
+    expect(ids(result)).toEqual(["ada", "ben", "cleo", "dan"]);
+  });
+
+  it("says when older ones can't be loaded, and tries again", async () => {
+    const result = await load();
+    list.mockRejectedValueOnce(new ApiRequestError("NETWORK", "Can't reach AreSocial.", 0));
+    await loadOlder(result);
+    await waitFor(() => expect(result.current.older.isError).toBe(true));
+    expect(ids(result)).toEqual(["ada", "ben"]);
+    await loadOlder(result);
+    await waitFor(() => expect(ids(result)).toHaveLength(4));
+    expect(result.current.older.isError).toBe(false);
+  });
+
+  it("has the web's five filters, each with its own list and empty text", async () => {
+    saved.push(reply("old", 24 * 70, { ...invite, id: "old", createdAt: at(24 * 70), isRead: true, inviteStatus: "ACCEPTED" }));
+    await wrap();
+    await waitFor(() => expect(row("ada")).toBeOnTheScreen());
+    expect(screen.getAllByRole("tab").map((tab) => tab.props.accessibilityState.selected)).toEqual([true, false, false, false, false]);
+
+    // An answered invite, older than the first batch.
+    await fireEvent.press(screen.getByRole("tab", { name: /Invites/ }));
+    expect(await screen.findByText("u/host invited you to join c/chess")).toBeOnTheScreen();
+    expect(screen.getByText("Joined")).toBeOnTheScreen();
+    expect(row("ada")).toBeNull();
+    await fireEvent.press(screen.getByRole("tab", { name: /Events/ }));
+    expect(await screen.findByText("No events")).toBeOnTheScreen();
+    expect(screen.getByText("4 unread")).toBeOnTheScreen();
+  });
+
+  it("drops one from Unread once it's read, keeps it under All, and counts it once", async () => {
+    saved = saved.slice(0, 2);
+    await wrap();
+    await waitFor(() => expect(row("ada")).toBeOnTheScreen());
+    await fireEvent.press(screen.getByRole("tab", { name: /Unread/ }));
+    await waitFor(() => expect(list).toHaveBeenCalledWith(expect.objectContaining({ filter: "unread" })));
+    await fireEvent.press(await screen.findByRole("button", { name: /Unread\. u\/ada/ }));
+    await waitFor(() => expect(row("ada")).toBeNull());
+    expect(row("ben")).toBeOnTheScreen();
+    expect(screen.getByText("1 unread")).toBeOnTheScreen();
+    expect(screen.getByText("Unread · 1")).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole("tab", { name: /All/ }));
+    await waitFor(() => expect(row("ada")).toBeOnTheScreen());
+  });
+
+  it("marks all read from inside a filter, up to the newest of any type", async () => {
+    await wrap();
+    await waitFor(() => expect(row("ada")).toBeOnTheScreen());
+    await fireEvent.press(screen.getByRole("tab", { name: /Events/ }));
+    await screen.findByText("No events");
+    await fireEvent.press(await screen.findByRole("button", { name: "Mark all read" }));
+    expect(api.me.notifications.readAll).toHaveBeenCalledWith(saved[0].createdAt);
+    expect(await screen.findByText("You're all caught up.")).toBeOnTheScreen();
+  });
+
+  it("works with a server older than pages and filters", async () => {
+    list.mockImplementation(async () => response([base, invite, read]));
+    await wrap();
+    await fireEvent.press(await screen.findByRole("tab", { name: /Events/ }));
+    expect(await screen.findByText("New event in c/chess: “Spring tournament”")).toBeOnTheScreen();
+    expect(screen.queryByText("u/maya replied in “Exam tips”")).toBeNull();
   });
 });
