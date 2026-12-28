@@ -2,13 +2,19 @@ import { prisma } from "@/lib/prisma";
 import { postPath } from "@/lib/utils";
 import { parseVariants, type MediaVariant } from "@/lib/media/keys";
 import { MEDIA_FOLDER, type ExportFileName } from "@/lib/data-export/files";
+import { authorState, authorStateSelect, type AuthorStateFields } from "@/lib/queries/account-visibility";
+import { messageSelect, toMessage } from "@/lib/services/messages";
 
 /**
  * Gathers everything a data export (#157) contains for one user. Only rows
  * that belong to the user are read; other people appear by username only,
  * and never as reporters of the user or as the moderator who restricted them.
  * Other people's content is never copied: a post or comment the user voted
- * on, saved or replied to appears only as a reference (#318).
+ * on, saved or replied to appears only as a reference (#318), and a message
+ * they sent the user only as far as the inbox still shows it (#473).
+ *
+ * Something new that belongs to a user goes in here, or in the README's
+ * "What is not included": tests/integration/user-links.ts asks for a decision.
  */
 
 const APP_URL = (process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000").replace(/\/+$/, "");
@@ -31,6 +37,11 @@ const postRefEntry = (p: ContentRef) => ({
   community: p.community.name,
   createdAt: p.createdAt,
 });
+
+/** Someone the user dealt with; `null` while their account waits for deletion (#144), as the site shows it. */
+const personSelect = { username: true, ...authorStateSelect } as const;
+const nameOf = (u: (AuthorStateFields & { username: string | null }) | null | undefined) =>
+  u && authorState(u) === "listed" ? u.username : null;
 
 const vote = (value: number) => (value > 0 ? "up" : "down");
 
@@ -116,12 +127,27 @@ export async function collectUserData(userId: string): Promise<CollectedExport |
           hideCommunities: true,
           hidePosts: true,
           hideComments: true,
+          whoCanMessage: true,
         },
       },
       policyAcceptances: { select: { policy: true, version: true, acceptedAt: true }, orderBy: { acceptedAt: "asc" } },
       preferenceChanges: { select: { key: true, value: true, changedAt: true }, orderBy: { changedAt: "asc" } },
       globalMod: { select: { promotedAt: true, permissions: true } },
-      accounts: { select: { provider: true } },
+      accounts: { select: { provider: true, providerAccountId: true } },
+      twoFactorEnabledAt: true,
+      twoFactorResetAt: true,
+      // Never the secret, or the hash of a code or device token.
+      twoFactorMethods: { select: { type: true, createdAt: true, confirmedAt: true }, orderBy: { createdAt: "asc" } },
+      recoveryCodes: { select: { createdAt: true, usedAt: true }, orderBy: { createdAt: "asc" } },
+      trustedDevices: {
+        select: { label: true, client: true, createdAt: true, lastUsedAt: true, expiresAt: true, revokedAt: true },
+        orderBy: { createdAt: "asc" },
+      },
+      // Never who gave it.
+      badges: {
+        select: { source: true, verifiedEmail: true, grantedAt: true, badge: { select: { name: true } } },
+        orderBy: { grantedAt: "asc" },
+      },
     },
   });
   if (!user) return null;
@@ -147,6 +173,8 @@ export async function collectUserData(userId: string): Promise<CollectedExport |
     restrictions,
     notifications,
     events,
+    eventsCreated,
+    modActions,
     messagesSent,
     messagesReceived,
     media,
@@ -176,8 +204,10 @@ export async function collectUserData(userId: string): Promise<CollectedExport |
         flair: { select: { name: true } },
         editHistory: {
           orderBy: { changedAt: "asc" },
-          select: { previousTitle: true, previousBody: true, previousLinkUrl: true, changedAt: true },
+          select: { previousTitle: true, previousBody: true, previousContent: true, previousLinkUrl: true, changedAt: true },
         },
+        // A moderator only removes a post that isn't deleted yet, so this tells whose doing it was.
+        modLogs: { where: { action: "REMOVE_POST" }, take: 1, select: { id: true } },
         media: { where: { userId, status: "READY" }, orderBy: { position: "asc" }, select: { id: true } },
       },
     }),
@@ -188,6 +218,7 @@ export async function collectUserData(userId: string): Promise<CollectedExport |
         id: true,
         parentCommentId: true,
         body: true,
+        content: true,
         isDeleted: true,
         removedByMod: true,
         isPinned: true,
@@ -196,7 +227,7 @@ export async function collectUserData(userId: string): Promise<CollectedExport |
         createdAt: true,
         updatedAt: true,
         post: postRef,
-        editHistory: { orderBy: { changedAt: "asc" }, select: { previousBody: true, changedAt: true } },
+        editHistory: { orderBy: { changedAt: "asc" }, select: { previousBody: true, previousContent: true, changedAt: true } },
         media: { where: { userId, status: "READY" }, select: { id: true } },
       },
     }),
@@ -245,6 +276,7 @@ export async function collectUserData(userId: string): Promise<CollectedExport |
         createdAt: true,
         postId: true,
         commentId: true,
+        messageId: true,
         category: true,
         categoryDetail: true,
         customReason: true,
@@ -270,10 +302,14 @@ export async function collectUserData(userId: string): Promise<CollectedExport |
         commentId: true,
         note: true,
         details: true,
-        community: { select: { name: true } },
+        conversationId: true,
+        community,
+        invite: { select: { community } },
+        badge: { select: { name: true } },
+        report: { select: { category: true } },
         isRead: true,
         createdAt: true,
-        actor: { select: { username: true } },
+        actor: { select: personSelect },
       },
     }),
     prisma.eventParticipant.findMany({
@@ -284,25 +320,38 @@ export async function collectUserData(userId: string): Promise<CollectedExport |
         event: { select: { id: true, createdAt: true, startTime: true, endTime: true, community } },
       },
     }),
+    prisma.event.findMany({
+      where: { creatorId: userId },
+      orderBy: { createdAt: "asc" },
+      select: { id: true, postId: true, title: true, description: true, startTime: true, endTime: true, createdAt: true, community },
+    }),
+    // What the user did as a moderator. Without `details` and the person concerned: those are about others.
+    prisma.modLog.findMany({
+      where: { moderatorId: userId },
+      orderBy: { createdAt: "asc" },
+      select: { action: true, targetPostId: true, targetCommentId: true, createdAt: true, community },
+    }),
     // Direct messages (#59): everything you sent, including what you deleted.
     prisma.message.findMany({
       where: { senderId: userId },
       orderBy: { createdAt: "asc" },
       select: {
+        id: true,
+        conversationId: true,
         body: true,
         createdAt: true,
         deletedAt: true,
         removedAt: true,
         conversation: {
-          select: { participants: { where: { userId: { not: userId } }, select: { user: { select: { username: true } } } } },
+          select: { participants: { where: { userId: { not: userId } }, select: { user: { select: personSelect } } } },
         },
       },
     }),
-    // What others sent you, without what they deleted or a moderator removed.
+    // What others sent you, as far as the inbox shows it (`toMessage`).
     prisma.message.findMany({
       where: { senderId: { not: userId }, conversation: { participants: { some: { userId } } } },
       orderBy: { createdAt: "asc" },
-      select: { body: true, createdAt: true, deletedAt: true, removedAt: true, sender: { select: { username: true } } },
+      select: { ...messageSelect, sender: { select: personSelect } },
     }),
     prisma.media.findMany({
       where: { userId, status: "READY" },
@@ -335,7 +384,7 @@ export async function collectUserData(userId: string): Promise<CollectedExport |
     prisma.mobileSession.findMany({
       where: { userId },
       orderBy: { createdAt: "asc" },
-      select: { ...SESSION_EXPORT, deviceName: true, platform: true, appBuild: true },
+      select: { ...SESSION_EXPORT, deviceName: true, platform: true, appBuild: true, pushToken: { select: { mutedTypes: true } } },
     }),
   ]);
 
@@ -372,7 +421,8 @@ export async function collectUserData(userId: string): Promise<CollectedExport |
       karma: { total: user.karmaScore, posts: user.postKarma, comments: user.commentKarma },
       profilePicture: user.image,
       banner: user.bannerImageUrl,
-      preferences: user.preferences,
+      // No row until something is changed; anyone can write to them then.
+      preferences: { ...user.preferences, whoCanMessage: user.preferences?.whoCanMessage ?? "EVERYONE" },
       globalModerator: user.globalMod ? { since: user.globalMod.promotedAt, permissions: user.globalMod.permissions } : null,
     },
     "agreements.json": {
@@ -382,7 +432,28 @@ export async function collectUserData(userId: string): Promise<CollectedExport |
     "sign-in-methods.json": {
       password: Boolean(user.passwordHash),
       providers: [...new Set(user.accounts.map((a) => a.provider))],
+      linkedAccounts: user.accounts.map((a) => ({ provider: a.provider, accountId: a.providerAccountId })),
     },
+    "two-factor.json": {
+      enabledAt: user.twoFactorEnabledAt,
+      resetScheduledFor: user.twoFactorResetAt,
+      methods: user.twoFactorMethods.map((m) => ({ type: m.type, addedAt: m.createdAt, confirmedAt: m.confirmedAt })),
+      recoveryCodes: user.recoveryCodes,
+      rememberedDevices: user.trustedDevices.map((d) => ({
+        device: d.label,
+        kind: d.client === "WEB" ? "web" : "app",
+        rememberedAt: d.createdAt,
+        lastUsedAt: d.lastUsedAt,
+        until: d.expiresAt,
+        removedAt: d.revokedAt,
+      })),
+    },
+    "badges.json": user.badges.map((b) => ({
+      badge: b.badge.name,
+      given: b.source === "SELF_VERIFIED" ? "verified by you" : "by the AreSocial team",
+      verifiedEmail: b.verifiedEmail,
+      since: b.grantedAt,
+    })),
     "posts.json": posts.map((p) => ({
       id: p.id,
       url: postUrl(p),
@@ -393,7 +464,8 @@ export async function collectUserData(userId: string): Promise<CollectedExport |
       link: p.linkUrl,
       flair: p.flair?.name ?? null,
       status: p.status,
-      deletedByYou: p.isDeleted,
+      deletedByYou: p.isDeleted && p.modLogs.length === 0,
+      removedByModerator: p.isDeleted && p.modLogs.length > 0,
       nsfw: p.isNsfw,
       spoiler: p.isSpoiler,
       pinned: p.isPinned,
@@ -404,6 +476,7 @@ export async function collectUserData(userId: string): Promise<CollectedExport |
       earlierVersions: p.editHistory.map((h) => ({
         title: h.previousTitle,
         text: h.previousBody,
+        content: h.previousContent,
         link: h.previousLinkUrl,
         replacedAt: h.changedAt,
       })),
@@ -414,14 +487,15 @@ export async function collectUserData(userId: string): Promise<CollectedExport |
       post: postRefEntry(c.post),
       replyTo: c.parentCommentId,
       text: c.body,
-      deletedByYou: c.isDeleted,
+      content: c.content,
+      deletedByYou: c.isDeleted && !c.removedByMod,
       removedByModerator: c.removedByMod,
       pinned: c.isPinned,
       upvotes: c.upvotes,
       downvotes: c.downvotes,
       createdAt: c.createdAt,
       updatedAt: c.updatedAt,
-      earlierVersions: c.editHistory.map((h) => ({ text: h.previousBody, replacedAt: h.changedAt })),
+      earlierVersions: c.editHistory.map((h) => ({ text: h.previousBody, content: h.previousContent, replacedAt: h.changedAt })),
       photos: filesOf(c.media),
     })),
     "votes.json": {
@@ -471,6 +545,7 @@ export async function collectUserData(userId: string): Promise<CollectedExport |
       about: {
         postId: r.postId,
         commentId: r.commentId,
+        messageId: r.messageId,
         username: r.reportedUser?.username ?? null,
       },
       reason: r.category ?? null,
@@ -489,36 +564,65 @@ export async function collectUserData(userId: string): Promise<CollectedExport |
     })),
     "notifications.json": notifications.map((n) => ({
       type: n.type,
-      from: n.actor?.username ?? null,
+      from: nameOf(n.actor),
       postId: n.postId,
       commentId: n.commentId,
-      // A moderation decision about them (#537), with its reason.
-      ...(n.type === "MODERATION" && { community: n.community?.name ?? null, decision: n.details, reason: n.note }),
-      ...(n.type === "COMMUNITY_ROLE" && { community: n.community?.name ?? null, role: n.details }),
+      conversationId: n.conversationId,
+      community: n.community?.name ?? n.invite?.community.name ?? null,
+      badge: n.badge?.name ?? null,
+      // What a reported thing was reported for; never who reported it.
+      reportCategory: n.report?.category ?? null,
+      // A moderator's reason, or the signature the antivirus matched.
+      reason: n.note,
+      // A moderation decision about them (#537), or their new role.
+      ...(n.type === "MODERATION" && { decision: n.details }),
+      ...(n.type === "COMMUNITY_ROLE" && { role: n.details }),
       read: n.isRead,
       createdAt: n.createdAt,
     })),
-    "events.json": events.map((e) => ({
-      eventId: e.event.id,
-      community: e.event.community.name,
-      createdAt: e.event.createdAt,
-      startsAt: e.event.startTime,
-      endsAt: e.event.endTime,
-      signedUpAt: e.joinedAt,
+    "events.json": {
+      signedUpFor: events.map((e) => ({
+        eventId: e.event.id,
+        community: e.event.community.name,
+        createdAt: e.event.createdAt,
+        startsAt: e.event.startTime,
+        endsAt: e.event.endTime,
+        signedUpAt: e.joinedAt,
+      })),
+      created: eventsCreated.map((e) => ({
+        eventId: e.id,
+        postId: e.postId,
+        community: e.community.name,
+        title: e.title,
+        description: e.description,
+        createdAt: e.createdAt,
+        startsAt: e.startTime,
+        endsAt: e.endTime,
+      })),
+    },
+    "moderation-actions.json": modActions.map((a) => ({
+      action: a.action,
+      community: a.community?.name ?? null,
+      postId: a.targetPostId,
+      commentId: a.targetCommentId,
+      at: a.createdAt,
     })),
     "messages.json": {
       sent: messagesSent.map((m) => ({
-        to: m.conversation.participants[0]?.user.username ?? null,
+        id: m.id,
+        conversationId: m.conversationId,
+        to: nameOf(m.conversation.participants[0]?.user),
         text: m.body,
         sentAt: m.createdAt,
+        state: m.deletedAt ? "deleted" : m.removedAt ? "removed" : "visible",
         deletedAt: m.deletedAt,
-        removedByModeratorAt: m.removedAt,
+        // As in the inbox, a message they deleted stays just that (#461).
+        removedByModeratorAt: m.deletedAt ? null : m.removedAt,
       })),
-      received: messagesReceived.map((m) => ({
-        from: m.sender.username,
-        text: m.deletedAt || m.removedAt ? null : m.body,
-        sentAt: m.createdAt,
-      })),
+      received: messagesReceived.map((m) => {
+        const { id, conversationId, body, state } = toMessage(m, userId);
+        return { id, conversationId, from: nameOf(m.sender), text: body, sentAt: m.createdAt, state };
+      }),
     },
     "media.json": media.map((m) => ({
       id: m.id,
@@ -533,7 +637,7 @@ export async function collectUserData(userId: string): Promise<CollectedExport |
     })),
     "sessions.json": [
       ...webSessions.map((s) => ({ kind: "web", ...sessionEntry(s), browser: s.userAgent })),
-      ...mobileSessions.map((s) => ({ kind: "app", ...sessionEntry(s), device: s.deviceName, platform: s.platform, appBuild: s.appBuild })),
+      ...mobileSessions.map((s) => ({ kind: "app", ...sessionEntry(s), device: s.deviceName, platform: s.platform, appBuild: s.appBuild, mutedNotifications: s.pushToken?.mutedTypes ?? [] })),
     ],
     "activity-records.json": origins.map((o) => ({
       action: o.action,
