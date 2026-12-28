@@ -1,5 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { addSentComment, addThread, buildCommentTree, commentList, mergeComments, repliesAfter, replacePage, type CommentData } from "@/lib/comments";
+import {
+  addCommentsPage,
+  addReplies,
+  addSentComment,
+  addThread,
+  buildCommentTree,
+  commentList,
+  mergeComments,
+  patchComment,
+  refreshComments,
+  repliesAfter,
+  replacePage,
+  sortLoaded,
+  type CommentData,
+} from "@/lib/comments";
 
 let seq = 0;
 function comment(overrides: Partial<CommentData> = {}): CommentData {
@@ -139,13 +153,63 @@ describe("a linked comment (#419)", () => {
   });
 
   it("stays, with its conversation, when another sort replaces the page", () => {
-    const next = replacePage(list(), { items: [comment({ id: "other" }), { ...root, upvotes: 7 }], nextCursor: null });
+    const next = replacePage(list(), { items: [comment({ id: "other" }), { ...root, upvotes: 7 }], nextCursor: null }, "new");
     expect(next.items.map((c) => c.id).sort()).toEqual(["early", "linked", "other", "root"]);
     expect(next.items.find((c) => c.id === "root")!.upvotes).toBe(7);
     expect(next).toMatchObject({ linked: ["root", "linked"], nextCursor: null });
   });
 
   it("changes nothing for a list without one", () => {
-    expect(replacePage(commentList({ items: [top], nextCursor: "n" }), { items: [pinned], nextCursor: null }).items).toEqual([pinned]);
+    expect(replacePage(commentList({ items: [top], nextCursor: "n" }), { items: [pinned], nextCursor: null }, "new").items).toEqual([pinned]);
+  });
+});
+
+describe("a list and its sort (#483)", () => {
+  const [a, b, c] = [comment({ id: "a" }), comment({ id: "b" }), comment({ id: "c" })];
+
+  it("keeps its sort through every change but another sort's page", () => {
+    const list = commentList({ items: [a, b], nextCursor: "n" }, "new");
+    const reply = comment({ parentCommentId: "a" });
+    for (const next of [
+      addCommentsPage(list, { items: [c], nextCursor: null }, "n"),
+      addReplies(list, [reply]),
+      addSentComment(list, reply),
+      addThread(list, { items: [c], path: ["c"] }),
+      patchComment(list, "a", (x) => x),
+      refreshComments(list, [c]),
+    ]) {
+      expect(next.sort).toBe("new");
+    }
+    expect(replacePage(list, { items: [c], nextCursor: null }, "old").sort).toBe("old");
+  });
+
+  it("takes only newer copies from a fresh page of Best, unless it is sorted by Best", () => {
+    const fresh = [{ ...a, upvotes: 9 }, c];
+    for (const sort of ["new", "old"] as const) {
+      const list = refreshComments(commentList({ items: [a, b], nextCursor: "n" }, sort), fresh);
+      expect(ids(list.items)).toEqual(["a", "b"]);
+      expect(list.items[0].upvotes).toBe(9);
+    }
+    expect(ids(refreshComments(commentList({ items: [a, b], nextCursor: "n" }), fresh).items)).toEqual(["a", "b", "c"]);
+  });
+
+  it("leaves out a page asked for before the list changed", () => {
+    const list = commentList({ items: [a], nextCursor: "new-2" }, "new");
+    expect(addCommentsPage(list, { items: [b], nextCursor: "best-3" }, "best-2")).toBe(list);
+  });
+
+  it("leaves out replies whose parent isn't in the list, with the replies to them", () => {
+    const list = commentList({ items: [a], nextCursor: null });
+    const reply = comment({ id: "reply", parentCommentId: "a" });
+    const nested = comment({ id: "nested", parentCommentId: "reply" });
+    const lost = comment({ id: "lost", parentCommentId: "gone" });
+    const lostToo = comment({ id: "lostToo", parentCommentId: "lost" });
+    expect(ids(addReplies(list, [lostToo, nested, lost, reply]).items)).toEqual(["a", "nested", "reply"]);
+    expect(addSentComment(list, lost)).toBe(list);
+  });
+
+  it("can be sorted without the server only when everything is loaded", () => {
+    expect(sortLoaded(commentList({ items: [a, b], nextCursor: null }), "new")).toMatchObject({ sort: "new", items: [a, b] });
+    expect(sortLoaded(commentList({ items: [a, b], nextCursor: "n" }), "new")).toBeNull();
   });
 });

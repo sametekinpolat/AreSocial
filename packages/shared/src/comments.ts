@@ -124,11 +124,15 @@ export function buildCommentTree(comments: CommentData[], sort: CommentSort, lin
  * The comments a client has loaded for one post: the pages of top-level
  * comments, the replies it asked for, the comments the viewer wrote here
  * (`sent`) and those leading to a linked comment (`linked`, #419). The last
- * two arrive out of order.
+ * two arrive out of order. `sort` is the one its pages and `nextCursor` belong
+ * to (#483): what is on screen and the next page always follow it.
  */
-export type CommentList = { items: CommentData[]; nextCursor: string | null; sent: string[]; linked?: string[] };
+export type CommentList = { items: CommentData[]; nextCursor: string | null; sort: CommentSort; sent: string[]; linked?: string[] };
 
-export const commentList = (page: CommentsPage): CommentList => ({ ...page, sent: [] });
+export const commentList = (page: CommentsPage, sort: CommentSort = "best"): CommentList => ({ ...page, sort, sent: [] });
+
+/** `list` in another sort without asking the server (#483); `null` while there are more pages, which only the server can sort. */
+export const sortLoaded = (list: CommentList, sort: CommentSort): CommentList | null => (list.nextCursor === null ? { ...list, sort } : null);
 
 /**
  * `items` with `more` added; a comment in both takes `more`'s copy, which is
@@ -151,30 +155,48 @@ export const addThread = (list: CommentList, { items, path }: Pick<CommentThread
 });
 
 /** The first page in another sort replaces the list; the linked conversation stays, with the replies loaded in it (#419). */
-export function replacePage(list: CommentList, page: CommentsPage): CommentList {
+export function replacePage(list: CommentList, page: CommentsPage, sort: CommentSort): CommentList {
   const kept = new Set(list.linked?.slice(0, 1));
   // A Set also visits what is added while it is being read.
   for (const id of kept) for (const c of list.items) if (c.parentCommentId === id) kept.add(c.id);
-  return { ...list, items: mergeComments(list.items.filter((c) => kept.has(c.id)), page.items), nextCursor: page.nextCursor };
+  return { ...list, items: mergeComments(list.items.filter((c) => kept.has(c.id)), page.items), nextCursor: page.nextCursor, sort };
 }
 
-/** The next page of top-level comments joins the list. */
-export const addCommentsPage = (list: CommentList, page: CommentsPage): CommentList => ({
-  ...list,
-  items: mergeComments(list.items, page.items),
-  nextCursor: page.nextCursor,
-});
+/**
+ * The server sent the first page of Best again, after a change. A list in
+ * another sort only takes newer copies of the comments it has (#483): the
+ * others belong further down, after comments that aren't loaded yet.
+ */
+export function refreshComments(list: CommentList, best: CommentData[]): CommentList {
+  if (list.sort === "best") return { ...list, items: mergeComments(list.items, best) };
+  const known = new Set(list.items.map((c) => c.id));
+  return { ...list, items: mergeComments(list.items, best.filter((c) => known.has(c.id))) };
+}
 
-/** Replies loaded with "Show more replies" join the list. */
-export const addReplies = (list: CommentList, replies: CommentData[]): CommentList => ({
-  ...list,
-  items: mergeComments(list.items, replies),
-});
+/** The page of top-level comments after `cursor` joins the list, unless the list changed while it was loading (#483). */
+export const addCommentsPage = (list: CommentList, page: CommentsPage, cursor: string): CommentList =>
+  list.nextCursor === cursor ? { ...list, items: mergeComments(list.items, page.items), nextCursor: page.nextCursor } : list;
 
-/** A comment the viewer just wrote: it joins the list, and its parent counts one more reply. */
+/**
+ * Replies loaded with "Show more replies" join the list. Those whose parent
+ * is no longer in it are left out: they would show as top-level comments (#483).
+ */
+export function addReplies(list: CommentList, replies: CommentData[]): CommentList {
+  const known = new Set(list.items.map((c) => c.id));
+  // A Set also visits what is added while it is being read.
+  for (const id of known) for (const c of replies) if (c.parentCommentId === id) known.add(c.id);
+  return { ...list, items: mergeComments(list.items, replies.filter((c) => known.has(c.id))) };
+}
+
+/**
+ * A comment the viewer just wrote: it joins the list, and its parent counts
+ * one more reply. A list without the parent stays as it is: the reply would
+ * show as a top-level comment (#419).
+ */
 export function addSentComment(list: CommentList, comment: CommentData): CommentList {
   // Loaded meanwhile, when an earlier try had posted it and its answer got lost (#369).
   if (list.items.some((c) => c.id === comment.id)) return { ...list, items: mergeComments(list.items, [comment]) };
+  if (comment.parentCommentId && !list.items.some((c) => c.id === comment.parentCommentId)) return list;
   const items = list.items.map((c) => (c.id === comment.parentCommentId ? { ...c, replyCount: c.replyCount + 1 } : c));
   return { ...list, items: mergeComments(items, [comment]), sent: [...list.sent, comment.id] };
 }

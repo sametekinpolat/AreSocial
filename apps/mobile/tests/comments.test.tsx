@@ -64,6 +64,7 @@ const renderPost = () =>
   );
 const signedIn = (yes: boolean) =>
   jest.mocked(useSession).mockReturnValue({ status: yes ? "signed-in" : "signed-out", user: yes ? { id: ME } : null } as ReturnType<typeof useSession>);
+const reachEnd = () => act(async () => void fireEvent(screen.getByTestId("comments"), "endReached"));
 const cachedComment = (id: string) => client.getQueryData<CommentList>(commentKeys.list("p1"))!.items.find((c) => c.id === id)!;
 const commentCount = () => client.getQueryData<typeof post>(postKeys.post("p1"))!.commentCount;
 
@@ -271,17 +272,135 @@ describe("comment pages (#205)", () => {
     expect(screen.getByRole("button", { name: "Show 1 more reply" })).toBeOnTheScreen();
   });
 
-  it("loads the next page of comments in the same sort", async () => {
+  it("loads the next page of comments near the end, in the same sort", async () => {
     jest
       .mocked(api.posts.comments)
       .mockResolvedValueOnce({ items: [thread[0]], nextCursor: "next" })
       .mockResolvedValueOnce({ items: [makeComment({ id: "z", body: "Page two" })], nextCursor: null });
     await renderPost();
-    await fireEvent.press(await screen.findByRole("button", { name: "Load more comments" }));
+    await screen.findByText("Welcome");
+    await reachEnd();
     expect(api.posts.comments).toHaveBeenLastCalledWith("p1", "best", "next");
     expect(await screen.findByText("Page two")).toBeOnTheScreen();
     expect(screen.getByText("Welcome")).toBeOnTheScreen();
-    expect(screen.queryByRole("button", { name: "Load more comments" })).toBeNull();
+    await reachEnd();
+    expect(api.posts.comments).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the comments when the next page fails, and tries again only when asked", async () => {
+    jest
+      .mocked(api.posts.comments)
+      .mockResolvedValueOnce({ items: [thread[0]], nextCursor: "next" })
+      .mockRejectedValueOnce(new ApiRequestError("INTERNAL", "Server trouble", 500))
+      .mockResolvedValueOnce({ items: [makeComment({ id: "z", body: "Page two" })], nextCursor: null });
+    await renderPost();
+    await screen.findByText("Welcome");
+    await reachEnd();
+    const again = await screen.findByRole("button", { name: "Try again" });
+    await reachEnd();
+    expect(api.posts.comments).toHaveBeenCalledTimes(2);
+    await fireEvent.press(again);
+    expect(await screen.findByText("Page two")).toBeOnTheScreen();
+    expect(screen.getByText("Welcome")).toBeOnTheScreen();
+  });
+});
+
+describe("changing the sort (#483)", () => {
+  const pageOf = (sort: string, nextCursor: string | null = `${sort}-2`) => ({
+    items: [1, 2].map((n) => makeComment({ id: `${sort}${n}`, body: `${sort} ${n}`, createdAt: `2026-12-01T1${n}:00:00.000Z` })),
+    nextCursor,
+  });
+  type Answer = { resolve: (page: ReturnType<typeof pageOf>) => void; reject: (error: Error) => void };
+  /** Requests that wait to be answered, by "sort" or "sort cursor". */
+  let waiting: Map<string, Answer>;
+  const answer = (key: string, act_: (a: Answer) => void) => act(async () => act_(waiting.get(key)!));
+  const pick = (name: string) => fireEvent.press(screen.getByRole("tab", { name }));
+  const selected = () => screen.getByRole("tab", { selected: true });
+  const cachedIds = (sort: "best" | "new" | "old") => client.getQueryData<CommentList>(commentKeys.list("p1", sort))?.items.map((c) => c.id);
+
+  beforeEach(async () => {
+    client.setDefaultOptions({ queries: { ...client.getDefaultOptions().queries, staleTime: 30_000 } });
+    waiting = new Map();
+    jest.mocked(api.posts.comments).mockImplementation((_, sort, cursor) =>
+      sort === "best" && !cursor
+        ? Promise.resolve(pageOf("best"))
+        : new Promise((resolve, reject) => waiting.set([sort, cursor].filter(Boolean).join(" "), { resolve, reject }))
+    );
+  });
+  const open = async () => {
+    await renderPost();
+    await screen.findByText("best 1");
+  };
+
+  it("keeps the old comments until the new ones come, and asks for no further page meanwhile", async () => {
+    await open();
+    await pick("New");
+    expect(selected()).toHaveAccessibleName("New");
+    expect(screen.getByText("best 1")).toBeOnTheScreen();
+    expect(screen.getByLabelText("Loading comments")).toBeOnTheScreen();
+    await reachEnd();
+    expect(api.posts.comments).toHaveBeenCalledTimes(2);
+
+    await answer("new", (a) => a.resolve(pageOf("new")));
+    expect(screen.getByText("new 1")).toBeOnTheScreen();
+    expect(screen.queryByText("best 1")).toBeNull();
+    expect(screen.queryByLabelText("Loading comments")).toBeNull();
+    await reachEnd();
+    expect(api.posts.comments).toHaveBeenLastCalledWith("p1", "new", "new-2");
+  });
+
+  it("goes back to the old sort when the new one fails, and can try it again", async () => {
+    await open();
+    await pick("New");
+    await answer("new", (a) => a.reject(new ApiRequestError("INTERNAL", "Server trouble", 500)));
+    expect(selected()).toHaveAccessibleName("Best");
+    expect(screen.getByText("best 1")).toBeOnTheScreen();
+    expect(screen.getByText("Server trouble")).toBeOnTheScreen();
+
+    await pick("New");
+    await answer("new", (a) => a.resolve(pageOf("new")));
+    expect(selected()).toHaveAccessibleName("New");
+    expect(screen.getByText("new 1")).toBeOnTheScreen();
+  });
+
+  it("ends on the last of two quick picks, even when the first fails later", async () => {
+    await open();
+    await pick("New");
+    await pick("Old");
+    await answer("old", (a) => a.resolve(pageOf("old")));
+    await answer("new", (a) => a.reject(new ApiRequestError("INTERNAL", "Server trouble", 500)));
+    expect(selected()).toHaveAccessibleName("Old");
+    expect(screen.getByText("old 1")).toBeOnTheScreen();
+    expect(screen.queryByText("Server trouble")).toBeNull();
+  });
+
+  it("cancels when the current sort is picked again", async () => {
+    await open();
+    await pick("New");
+    await pick("Best");
+    await answer("new", (a) => a.resolve(pageOf("new")));
+    expect(selected()).toHaveAccessibleName("Best");
+    expect(screen.getByText("best 1")).toBeOnTheScreen();
+  });
+
+  it("adds a page that comes late to the sort it was asked for", async () => {
+    await open();
+    await reachEnd();
+    await pick("New");
+    await answer("new", (a) => a.resolve(pageOf("new")));
+    await answer("best best-2", (a) => a.resolve({ items: [makeComment({ id: "best3", body: "best 3" })], nextCursor: null }));
+    expect(cachedIds("new")).toEqual(["new1", "new2"]);
+    expect(cachedIds("best")).toEqual(["best1", "best2", "best3"]);
+    expect(screen.queryByText("best 3")).toBeNull();
+  });
+
+  it("sorts on the spot when everything is loaded", async () => {
+    jest.mocked(api.posts.comments).mockResolvedValue(pageOf("best", null));
+    await open();
+    await pick("New");
+    expect(selected()).toHaveAccessibleName("New");
+    expect(screen.getAllByText(/^best \d$/).map((n) => n.children.join(""))).toEqual(["best 2", "best 1"]);
+    expect(api.posts.comments).toHaveBeenCalledTimes(1);
   });
 });
 
