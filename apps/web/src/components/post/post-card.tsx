@@ -20,7 +20,8 @@ import { CommunityTheme } from "@/components/community/community-theme";
 import { MarkdownContent } from "@/components/markdown-content";
 import { RichTextContent } from "@/components/rich-text/rich-text-content";
 import { ConfirmSheet } from "@/components/confirm-sheet";
-import { PostEditor, type PostEditorHandle } from "@/components/post/editor/post-editor";
+import { PostEditor, preloadPostEditor } from "@/components/post/editor/lazy-post-editor";
+import type { PostEditorHandle } from "@/components/post/editor/post-editor";
 import { PostMediaView } from "@/components/post/media/post-media";
 import { ReportSheet } from "@/components/reports/report-sheet";
 import { EMPTY_DRAFT, draftProblem, draftSnapshot, editToFormData, postMediaToDraft, revokeMediaDraft, savedBody, type PostDraft } from "@/lib/post-draft";
@@ -445,7 +446,7 @@ export function PostCard({
           )}
 
           {isOwner && !isEditing && (
-            <DropdownMenu>
+            <DropdownMenu onOpenChange={(open) => open && preloadPostEditor()}>
               <DropdownMenuTrigger asChild>
                 <Button ref={optionsRef} variant="ghost" size="icon-sm" aria-label="Post options" className="-mr-2">
                   <Ellipsis className="size-5" />

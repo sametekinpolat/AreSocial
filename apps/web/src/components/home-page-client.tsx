@@ -29,7 +29,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { CommunityAvatar } from "@/components/community/community-avatar";
 import { PostCard, type PostCardData } from "@/components/post/post-card";
-import { PostEditor } from "@/components/post/editor/post-editor";
+import { PostEditor, preloadPostEditorProps } from "@/components/post/editor/lazy-post-editor";
 import { FeedMore } from "@/components/post/feed-more";
 import { FeedSkeleton } from "@/components/loading/skeletons";
 import { LoadingRegion } from "@/components/ui/skeleton";
@@ -244,10 +244,11 @@ function PostComposer({ joinedCommunities }: { joinedCommunities: JoinedCommunit
             type="button"
             className="flex h-11 flex-1 items-center rounded-chip bg-surface-2 px-4 text-left text-[15px] text-fg-subtle transition-colors hover:bg-surface-3"
             onClick={openComposer}
+            {...preloadPostEditorProps}
           >
             {isEmpty ? "What's on your mind?" : CONTINUE_DRAFT_LABEL}
           </button>
-          <Button size="icon" variant="soft" className="md:hidden" aria-label="Write a post" onClick={openComposer}>
+          <Button size="icon" variant="soft" className="md:hidden" aria-label="Write a post" onClick={openComposer} {...preloadPostEditorProps}>
             <PenLine />
           </Button>
         </div>

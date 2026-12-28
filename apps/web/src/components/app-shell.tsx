@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { LoginLink } from "@/components/auth/login-link";
+import { preloadPostEditorProps } from "@/components/post/editor/lazy-post-editor";
 import { COMPOSE_FALLBACK_HREF, hasComposeListener, requestCompose } from "@/lib/compose";
 import { useRealtime } from "@/components/realtime-provider";
 import { Logo } from "@/components/brand/logo";
@@ -70,6 +71,7 @@ function CreatePostLink({
   return (
     <Link
       {...props}
+      {...(status === "authenticated" && preloadPostEditorProps)}
       href={status === "authenticated" ? COMPOSE_FALLBACK_HREF : "/login"}
       onClick={(e) => {
         onNavigate?.();

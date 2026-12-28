@@ -37,6 +37,22 @@ export async function removeScripts(page: Page, text: string) {
   });
 }
 
+/** Only the text editor's code contains this. `page-weight.spec.ts` checks that it still does (#422). */
+export const EDITOR_CODE = "ProseMirror";
+
+/** Holds back script files that contain `text` until the returned function is called. */
+export async function holdScripts(page: Page, text: string) {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route(EVERYTHING, async (route) => {
+    if (!/\/_next\/static\/.*\.js/.test(route.request().url())) return route.fallback();
+    const response = await route.fetch();
+    if ((await response.text()).includes(text)) await held;
+    return route.fulfill({ response });
+  });
+  return release;
+}
+
 export const repair = (page: Page) => page.unroute(EVERYTHING);
 
 /**
