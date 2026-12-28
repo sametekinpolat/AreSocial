@@ -28,6 +28,7 @@ import { ActionAlert, InlineAlert } from "@/components/ui/inline-alert";
 import { displayName } from "@/lib/format";
 import { useConfirm } from "@/hooks/use-confirm";
 import { useModAction } from "@/hooks/use-mod-action";
+import { useMountedRef } from "@/hooks/use-mounted-ref";
 import { UserAvatar } from "./mod-ui";
 
 type Perms = { canManageSettings: boolean; canManagePosts: boolean; canRestrictUsers: boolean };
@@ -58,6 +59,7 @@ const PERMS: { key: keyof Perms; label: string; hint: string }[] = [
 /** The team and status are the page's own data: every action here refreshes them, so there is no copy to keep in step (#367). */
 export function GovernanceTab({ community, moderators, ctx }: GovernanceTabProps) {
   const router = useRouter();
+  const mounted = useMountedRef();
   /** Null while open. */
   const closure =
     community.status === "ACTIVE" ? null : { byPlatform: community.closedByPlatform, reason: community.platformCloseReason };
@@ -105,7 +107,10 @@ export function GovernanceTab({ community, moderators, ctx }: GovernanceTabProps
 
   function handleDelete() {
     if (deleteConfirmText !== community.name) return;
-    run(() => deleteCommunityAction(community.id), null, () => router.push("/communities"));
+    run(() => deleteCommunityAction(community.id), null, () => {
+      // Not when you already opened another page.
+      if (mounted.current) router.push("/communities");
+    });
   }
 
   const isClosed = closure !== null;

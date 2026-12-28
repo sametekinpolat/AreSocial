@@ -43,6 +43,7 @@ import { MarkdownContent } from "@/components/markdown-content";
 import type { NotificationPage, SerializedNotification } from "@/actions/notifications";
 import { respondToInviteAction } from "@/actions/communities";
 import { useNotificationList } from "@/hooks/use-notification-list";
+import { useSend } from "@/hooks/use-send";
 import { callAction } from "@/lib/call-action";
 import { groupByAge, handleLabel } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -368,7 +369,7 @@ function InviteActions({
   n: Notification;
   onResolved: (status: "ACCEPTED" | "REJECTED") => void;
 }) {
-  const [isPending, startTransition] = useTransition();
+  const [isPending, send] = useSend();
   const [error, setError] = useState<string | null>(null);
 
   if (n.inviteStatus === "ACCEPTED") {
@@ -399,7 +400,7 @@ function InviteActions({
 
   function respond(accept: boolean) {
     setError(null);
-    startTransition(async () => {
+    send(async () => {
       const result = await callAction(() => respondToInviteAction(n.inviteId!, accept));
       if (result.error) {
         setError(result.error);

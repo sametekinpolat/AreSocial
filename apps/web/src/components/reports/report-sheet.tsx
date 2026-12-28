@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useTransition } from "react";
+import { useEffect, useState } from "react";
 import { ArrowLeft, ChevronRight, Flag, Loader2, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
@@ -12,6 +12,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { ToggleChip } from "@/components/ui/toggle-chip";
 import { toast } from "@/components/ui/toast";
 import { useMediaQuery } from "@/hooks/use-media-query";
+import { useSend } from "@/hooks/use-send";
 import { getReportOptionsAction, reportAction } from "@/actions/reports";
 import {
   COMMUNITY_RULE,
@@ -205,7 +206,7 @@ function DetailsStep({
   const [detail, setDetail] = useState<string | null>(null);
   const [note, setNote] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [isPending, startTransition] = useTransition();
+  const [isPending, send] = useSend();
 
   const isRule = choice === COMMUNITY_RULE;
   const definition: CategoryDefinition | null = isRule ? null : REPORT_CATEGORIES[choice];
@@ -218,7 +219,7 @@ function DetailsStep({
     e.preventDefault();
     if (!canSubmit) return;
     setError(null);
-    startTransition(async () => {
+    send(async () => {
       const result = await callAction(() =>
         reportAction(target, {
           category: choice,

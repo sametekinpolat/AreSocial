@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import { Ban, ShieldCheck } from "lucide-react";
 import { blockFileAction, unblockFileAction } from "@/actions/evidence";
 import { Button } from "@/components/ui/button";
@@ -12,6 +12,7 @@ import { Item, ItemList } from "@/components/ui/item-list";
 import { RelativeTime } from "@/components/ui/relative-time";
 import { toast } from "@/components/ui/toast";
 import { useConfirm } from "@/hooks/use-confirm";
+import { useSend } from "@/hooks/use-send";
 import { callAction } from "@/lib/call-action";
 import type { BlockedFile } from "@/lib/services/evidence";
 import { EVIDENCE_LIMITS } from "@aresocial/shared/validations/evidence";
@@ -23,12 +24,12 @@ export function BlockedFiles({ files, onChanged }: { files: BlockedFile[]; onCha
   const [sha256, setSha256] = useState("");
   const [reason, setReason] = useState("");
   const [message, setMessage] = useState<ActionMessage>(null);
-  const [isPending, startTransition] = useTransition();
+  const [isPending, send] = useSend();
   const { confirm, isArmed } = useConfirm();
 
   function run(call: () => Promise<{ error?: string; success?: string }>, after?: () => void) {
     setMessage(null);
-    startTransition(async () => {
+    send(async () => {
       const result = await callAction(call);
       if (result.error) {
         setMessage({ type: "error", text: result.error });

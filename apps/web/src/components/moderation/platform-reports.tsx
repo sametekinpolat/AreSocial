@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import { Check, Images, Trash2, X } from "lucide-react";
 import { getPlatformReportsAction, reviewPlatformReportAction } from "@/actions/reports";
 import { Button } from "@/components/ui/button";
@@ -9,6 +9,7 @@ import type { ActionMessage } from "@/components/ui/inline-alert";
 import { Item, ItemList } from "@/components/ui/item-list";
 import { toast } from "@/components/ui/toast";
 import { formClosedText } from "@/hooks/use-mod-action";
+import { useSend } from "@/hooks/use-send";
 import { callAction } from "@/lib/call-action";
 import type { PlatformDecision, PlatformReport } from "@/lib/services/reports";
 import { HiddenPhotos } from "./hidden-photos";
@@ -57,7 +58,7 @@ function ReportedPhotos({ postId, count }: { postId: string; count: number }) {
 export function PlatformReports({ reports }: { reports: ReportPage<PlatformReport> }) {
   const queue = useReportQueue(reports, getPlatformReportsAction);
   const [message, setMessage] = useState<ActionMessage>(null);
-  const [isPending, startTransition] = useTransition();
+  const [isPending, send] = useSend();
   /** The report whose removal form is open. */
   const [removing, setRemoving] = useState<string | null>(null);
 
@@ -69,7 +70,7 @@ export function PlatformReports({ reports }: { reports: ReportPage<PlatformRepor
 
   function decide(report: PlatformReport, decision: PlatformDecision, reason?: string) {
     setMessage(null);
-    startTransition(async () => {
+    send(async () => {
       const result = await callAction(() => reviewPlatformReportAction(report.id, decision, reason));
       if (result.error) setMessage({ type: "error", text: result.error });
       else {

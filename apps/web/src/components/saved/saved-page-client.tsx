@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { Bookmark, BookmarkCheck, FileText, MessageCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -17,6 +17,7 @@ import { PostCard } from "@/components/post/post-card";
 import { UserLink } from "@/components/user/user-link";
 import { appendPage, mergeFirstPage } from "@/hooks/use-infinite-feed";
 import { useOptimisticSave } from "@/hooks/use-optimistic-save";
+import { useSend } from "@/hooks/use-send";
 import { getSavedCommentsAction, getSavedPostsAction, setCommentSavedAction } from "@/actions/saved";
 import { callAction } from "@/lib/call-action";
 import type { Dated } from "@/lib/dated";
@@ -40,7 +41,7 @@ function usePagedList<T extends { id: string }>(
   const [page, setPage] = useState(first);
   const [seen, setSeen] = useState(first);
   const [error, setError] = useState<string | null>(null);
-  const [isPending, startTransition] = useTransition();
+  const [isPending, send] = useSend();
 
   if (seen !== first) {
     setSeen(first);
@@ -48,7 +49,7 @@ function usePagedList<T extends { id: string }>(
   }
 
   const more = () =>
-    startTransition(async () => {
+    send(async () => {
       const cursor = page.nextCursor;
       if (!cursor) return;
       const result = await callAction(() => load(cursor));

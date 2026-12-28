@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { ArrowRight, Ban, Check, CircleAlert, CircleCheck, GraduationCap, Loader2, MailCheck } from "lucide-react";
 import { EMAIL_LINK_TEXT, emailLinkText, type EmailLinkDetails } from "@aresocial/shared/email-links";
@@ -8,6 +8,7 @@ import { AuthShell } from "@/components/auth/auth-shell";
 import { SessionRefresh } from "@/components/settings/session-refresh";
 import { Button } from "@/components/ui/button";
 import { InlineAlert } from "@/components/ui/inline-alert";
+import { useSend } from "@/hooks/use-send";
 import { loginHref } from "@/lib/auth-redirect";
 import { callAction } from "@/lib/call-action";
 import type { ActionState } from "@/lib/services/result";
@@ -35,7 +36,7 @@ export function EmailLinkConfirm({
   confirmAction: LinkAction;
   refuseAction: LinkAction;
 }) {
-  const [isPending, startTransition] = useTransition();
+  const [isPending, send] = useSend();
   const [error, setError] = useState<string | null>(null);
   const [outcome, setOutcome] = useState<{ confirmed: boolean; heading: string; text: string } | null>(null);
 
@@ -74,7 +75,7 @@ export function EmailLinkConfirm({
 
   function run(action: LinkAction, done: NonNullable<typeof outcome>) {
     setError(null);
-    startTransition(async () => {
+    send(async () => {
       const result = await callAction(() => action(token));
       if (result.error) setError(result.error);
       else setOutcome(done);

@@ -1,17 +1,18 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import { Loader2, Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { InlineAlert } from "@/components/ui/inline-alert";
 import { Input } from "@/components/ui/input";
+import { useSend } from "@/hooks/use-send";
 import { requestPasswordResetAction } from "@/actions/auth";
 import { callAction } from "@/lib/call-action";
 
 /** Asks for the account's email and sends a reset link (#36). */
 export function ForgotPasswordForm() {
-  const [isPending, startTransition] = useTransition();
+  const [isPending, send] = useSend();
   const [error, setError] = useState<string | null>(null);
   const [sent, setSent] = useState<string | null>(null);
 
@@ -20,7 +21,7 @@ export function ForgotPasswordForm() {
     setError(null);
     const formData = new FormData(e.currentTarget);
 
-    startTransition(async () => {
+    send(async () => {
       const result = await callAction(() => requestPasswordResetAction(formData));
       if (result.ok) setSent(result.message);
       else setError(result.error);

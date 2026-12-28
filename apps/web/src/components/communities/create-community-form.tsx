@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Sparkles } from "lucide-react";
@@ -9,7 +9,10 @@ import { Field } from "@/components/ui/field";
 import { InlineAlert } from "@/components/ui/inline-alert";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { toast } from "@/components/ui/toast";
 import { CommunityCard } from "@/components/community/community-card";
+import { useMountedRef } from "@/hooks/use-mounted-ref";
+import { useSend } from "@/hooks/use-send";
 import { createCommunityAction } from "@/actions/communities";
 import { callAction } from "@/lib/call-action";
 import { COMMUNITY_LIMITS, nameProblem } from "@aresocial/shared/validations/community";
@@ -19,7 +22,8 @@ const { nameMin, nameMax, descriptionMax } = COMMUNITY_LIMITS;
 /** Create a community, with a live preview of how its card will look. */
 export function CreateCommunityForm({ onSuccess, initialName = "" }: { onSuccess?: () => void; initialName?: string }) {
   const router = useRouter();
-  const [isPending, startTransition] = useTransition();
+  const [isPending, send] = useSend();
+  const mounted = useMountedRef();
   const [name, setName] = useState(initialName);
   const [description, setDescription] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -39,7 +43,7 @@ export function CreateCommunityForm({ onSuccess, initialName = "" }: { onSuccess
     formData.set("name", name);
     formData.set("description", description);
 
-    startTransition(async () => {
+    send(async () => {
       const result = await callAction(() => createCommunityAction(formData));
       if ("requestFailed" in result) return setError(result.error);
       if (result.error) {
@@ -47,6 +51,7 @@ export function CreateCommunityForm({ onSuccess, initialName = "" }: { onSuccess
         setExisting(result.existing ?? null);
         return;
       }
+      if (!mounted.current) return void toast.success(`c/${result.success} is created`); // another page is open
       onSuccess?.();
       router.push(`/communities/${result.success}`);
     });

@@ -1,7 +1,7 @@
 "use client";
 
 import { toast } from "@/components/ui/toast";
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import { ArrowDown, ArrowUp, ListChecks, Plus, Trash2 } from "lucide-react";
 import { addRuleAction, reorderRulesAction } from "@/actions/communities";
 import { deleteRuleAction } from "@/actions/moderation";
@@ -14,6 +14,7 @@ import { SectionCard } from "@/components/ui/section-card";
 import { ActionAlert, type ActionMessage } from "@/components/ui/inline-alert";
 import { EmptyState } from "@/components/ui/empty-state";
 import { useConfirm } from "@/hooks/use-confirm";
+import { useSend } from "@/hooks/use-send";
 import { cn } from "@/lib/utils";
 import { RULE_LIMITS } from "@aresocial/shared/validations/community";
 
@@ -43,9 +44,9 @@ export function RulesEditor({
   const [newTitle, setNewTitle] = useState("");
   const [newDescription, setNewDescription] = useState("");
   const [message, setMessage] = useState<ActionMessage>(null);
-  const [isAddPending, startAdd] = useTransition();
-  const [isReorderPending, startReorder] = useTransition();
-  const [isDeletePending, startDelete] = useTransition();
+  const [isAddPending, sendAdd] = useSend();
+  const [isReorderPending, sendReorder] = useSend();
+  const [isDeletePending, sendDelete] = useSend();
   const { isArmed, confirm } = useConfirm();
 
   function handleAdd(e: React.FormEvent) {
@@ -56,7 +57,7 @@ export function RulesEditor({
     fd.set("communityName", community.name);
     fd.set("title", newTitle);
     fd.set("description", newDescription);
-    startAdd(async () => {
+    sendAdd(async () => {
       const result = await callAction(() => addRuleAction(fd));
       if ("requestFailed" in result) return setMessage({ type: "error", text: result.error });
       if (result.error) {
@@ -76,7 +77,7 @@ export function RulesEditor({
     const updated = [...rules];
     [updated[index], updated[swap]] = [updated[swap], updated[index]];
     setRules(updated);
-    startReorder(async () => {
+    sendReorder(async () => {
       const result = await callAction(() => reorderRulesAction(updated.map((r) => r.id), community.id, community.name));
       if (result.error) {
         setRules(previous);
@@ -88,7 +89,7 @@ export function RulesEditor({
   function handleDelete(ruleId: string) {
     if (!confirm(ruleId)) return;
     setMessage(null);
-    startDelete(async () => {
+    sendDelete(async () => {
       const result = await callAction(() => deleteRuleAction(ruleId, community.id));
       if (result.error) {
         setMessage({ type: "error", text: result.error });

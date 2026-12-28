@@ -1,10 +1,11 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { Loader2, LogOut } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { InlineAlert } from "@/components/ui/inline-alert";
+import { useSend } from "@/hooks/use-send";
 import { confirmNotMeAction } from "@/actions/auth";
 import { callAction } from "@/lib/call-action";
 import { AUTH_LIMITS } from "@aresocial/shared/validations/auth";
@@ -15,13 +16,13 @@ const SIGNED_OUT = "Every session on your account is signed out, on the web and 
 
 /** The confirmation step of "This wasn't me" (#266). */
 export function NotMeForm({ token, signIn }: { token: string; signIn: NotMeLink }) {
-  const [isPending, startTransition] = useTransition();
+  const [isPending, send] = useSend();
   const [error, setError] = useState<string | null>(null);
   const [next, setNext] = useState<NotMeNext | null>(null);
 
   function confirm() {
     setError(null);
-    startTransition(async () => {
+    send(async () => {
       const result = await callAction(() => confirmNotMeAction(token));
       if (result.ok) setNext(result.data.next);
       else setError(result.error);

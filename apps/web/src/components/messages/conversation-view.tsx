@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, useTransition } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
@@ -34,6 +34,7 @@ import { toast } from "@/components/ui/toast";
 import { useAutoHeight } from "@/hooks/use-auto-height";
 import { useBlock } from "@/hooks/use-block";
 import { useMediaQuery } from "@/hooks/use-media-query";
+import { useSend } from "@/hooks/use-send";
 import { compareMessages, leavesHole, mergeMessages, stillUnsent } from "@aresocial/shared/message-merge";
 import { callAction } from "@/lib/call-action";
 import {
@@ -94,7 +95,7 @@ export function ConversationView({
   // A conversation about to start shows what arrived until it moves to its address.
   const messages = id ? loaded : outbox.sent;
   const pending = useMemo(() => stillUnsent(outbox.unsent, messages), [outbox.unsent, messages]);
-  const [loadingOlder, startLoadingOlder] = useTransition();
+  const [loadingOlder, sendLoadOlder] = useSend();
   const [olderError, setOlderError] = useState<string | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const top = useRef<HTMLDivElement>(null);
@@ -213,7 +214,7 @@ export function ConversationView({
 
   const loadOlder = useCallback(() => {
     if (!id || !cursor) return;
-    startLoadingOlder(async () => {
+    sendLoadOlder(async () => {
       const list = replaced.current;
       const result = await callAction(() => loadConversationAction(id, cursor));
       if (list !== replaced.current) return;
@@ -225,7 +226,7 @@ export function ConversationView({
       setMessages((list) => [...result.data.messages.filter((m) => !list.some((o) => o.id === m.id)), ...list]);
       setCursor(result.data.nextCursor);
     });
-  }, [id, cursor]);
+  }, [id, cursor, sendLoadOlder]);
 
   useEffect(() => {
     const sentinel = top.current;
@@ -399,7 +400,7 @@ function MessageBubble({ message, mine, other }: { message: DirectMessage; mine:
   const [focused, setFocused] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [reporting, setReporting] = useState(false);
-  const [deleting, startDeleting] = useTransition();
+  const [deleting, sendDelete] = useSend();
   const press = useRef<{ timer: ReturnType<typeof setTimeout>; x: number; y: number } | null>(null);
   const row = useRef<HTMLLIElement>(null);
   const bubble = useRef<HTMLDivElement>(null);
@@ -432,7 +433,7 @@ function MessageBubble({ message, mine, other }: { message: DirectMessage; mine:
     }
   };
   const remove = () =>
-    startDeleting(async () => {
+    sendDelete(async () => {
       const result = await callAction(() => deleteMessageAction(message.id));
       if (!result.ok) return void toast.error(result.error);
       setConfirming(false);

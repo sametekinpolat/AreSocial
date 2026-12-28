@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import { defaultCodeSource, type CodeSource } from "@aresocial/shared/two-factor";
 import type { TwoFactorMethodName } from "@aresocial/shared/validations/two-factor";
 import { emailTwoFactorCodeAction } from "@/actions/two-factor";
@@ -9,6 +9,7 @@ import { PasswordInput } from "@/components/auth/password-input";
 import { TwoFactorCodeField } from "@/components/auth/two-factor-code-field";
 import { Field } from "@/components/ui/field";
 import { InlineAlert } from "@/components/ui/inline-alert";
+import { useSend } from "@/hooks/use-send";
 
 /**
  * The password, and a code when 2FA is on (`methods` isn't empty): what the
@@ -50,7 +51,7 @@ export function IdentityProofFields({
   /** Another kind of code was picked or sent, so an earlier error no longer applies. */
   onChange?: () => void;
 }) {
-  const [sending, startTransition] = useTransition();
+  const [sending, send] = useSend();
   const [sent, setSent] = useState<{ tone: "info" | "danger"; text: string } | null>(null);
   const busy = disabled || sending;
 
@@ -63,7 +64,7 @@ export function IdentityProofFields({
 
   function emailCode() {
     changeSource("email");
-    startTransition(async () => {
+    send(async () => {
       const result = await callAction(() => emailTwoFactorCodeAction());
       setSent("error" in result ? { tone: "danger", text: result.error } : { tone: "info", text: result.success });
     });

@@ -1,10 +1,11 @@
 "use client";
 
-import { startTransition, useEffect, useLayoutEffect, useRef, useState, useTransition } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { NotificationFilter } from "@aresocial/shared/validations/api";
 import { getNotificationsAction, markAllReadAction, markReadAction, type NotificationPage } from "@/actions/notifications";
 import { useCatchUp, useStreamEvents } from "@/components/realtime-provider";
 import { appendPage } from "@/hooks/use-infinite-feed";
+import { useSend } from "@/hooks/use-send";
 import { callAction } from "@/lib/call-action";
 import { countNew, remainingChanges, withChanges, withOlder, type Change } from "@/lib/notification-changes";
 
@@ -92,10 +93,11 @@ export function useNotificationList(filter: NotificationFilter, initial: Notific
     setState((s) => ({ ...s, changes: [...s.changes, { ...change, key, saved }] }));
     return key;
   };
+  const [, sendChange] = useSend();
   /** Shows the change at once; it goes away again when it can't be saved. */
   const save = (change: { id: string } | { upTo: string }, action: () => Promise<void>) => {
     const key = add(change, false);
-    startTransition(async () => {
+    sendChange(async () => {
       const failed = await callAction(action);
       setState((s) => ({
         ...s,
@@ -104,11 +106,11 @@ export function useNotificationList(filter: NotificationFilter, initial: Notific
     });
   };
 
-  const [isLoadingOlder, startOlder] = useTransition();
+  const [isLoadingOlder, sendOlder] = useSend();
   const showOlder = () => {
     const cursor = current.page.nextCursor;
     if (!cursor || isLoadingOlder) return;
-    startOlder(async () => {
+    sendOlder(async () => {
       const result = await callAction(() => getNotificationsAction({ filter, cursor }));
       setState((s) => {
         // Skip the batch if the list changed while it was loading.

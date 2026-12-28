@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowRight, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -9,6 +9,8 @@ import { Field } from "@/components/ui/field";
 import { InlineAlert } from "@/components/ui/inline-alert";
 import { PasswordInput, PasswordStrengthMeter } from "@/components/auth/password-input";
 import { usePasswordStrength } from "@/hooks/use-password-strength";
+import { useMountedRef } from "@/hooks/use-mounted-ref";
+import { useSend } from "@/hooks/use-send";
 import { UsernameField, usernameBlocked, useUsernameAvailability } from "@/components/auth/username-field";
 import { UniversityEmailField, emailBlocked, emailFieldState } from "@/components/auth/university-email-field";
 import { registerAction } from "@/actions/auth";
@@ -24,7 +26,8 @@ import type { UniversityConfig } from "@aresocial/shared/university";
  */
 export function RegisterForm({ config }: { config: UniversityConfig }) {
   const router = useRouter();
-  const [isPending, startTransition] = useTransition();
+  const [isPending, send] = useSend();
+  const mounted = useMountedRef();
   const [error, setError] = useState<string | null>(null);
   const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
@@ -49,12 +52,13 @@ export function RegisterForm({ config }: { config: UniversityConfig }) {
     setError(null);
     const formData = new FormData(e.currentTarget);
 
-    startTransition(async () => {
+    send(async () => {
       const result = await callAction(() => registerAction(formData));
       if ("requestFailed" in result) return setError(result.error);
       // An account can exist even when the email failed to send; the verify
       // screen lets people resend, so go there whenever we know the address.
       if (result?.email) {
+        if (!mounted.current) return; // another page is open
         // `signup=1`: this browser holds the sign-up proof, so the page can
         // notice the email being verified (#306).
         router.push(`/verify-email?email=${encodeURIComponent(result.email)}&signup=1${result.error ? "&sent=0" : ""}`);

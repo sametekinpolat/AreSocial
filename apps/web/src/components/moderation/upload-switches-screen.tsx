@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import { Clapperboard, ImagePlus, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
@@ -11,6 +11,7 @@ import { SectionCard } from "@/components/ui/section-card";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
+import { useSend } from "@/hooks/use-send";
 import { setUploadSwitchAction } from "@/actions/upload-switches";
 import { callAction } from "@/lib/call-action";
 import type { UploadSwitchDetail } from "@/lib/services/upload-switches";
@@ -61,7 +62,7 @@ export function UploadSwitchesScreen({ switches }: { switches: UploadSwitchDetai
 function SwitchCard({ detail, switches }: { detail: UploadSwitchDetail; switches: UploadSwitchDetail[] }) {
   const [state, setState] = useState(detail.state);
   const [message, setMessage] = useState(detail.message ?? "");
-  const [isPending, startTransition] = useTransition();
+  const [isPending, send] = useSend();
   const changed = state !== detail.state || message.trim() !== (detail.message ?? "");
   const id = `upload-switch-${detail.kind}`;
   // What members will see, as the picker shows it.
@@ -75,7 +76,7 @@ function SwitchCard({ detail, switches }: { detail: UploadSwitchDetail; switches
   );
 
   function save() {
-    startTransition(async () => {
+    send(async () => {
       const result = await callAction(() => setUploadSwitchAction({ kind: detail.kind, state, message }));
       if (result.ok) toast.success(result.message);
       else toast.error(result.error);

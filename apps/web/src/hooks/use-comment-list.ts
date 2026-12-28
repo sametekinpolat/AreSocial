@@ -1,9 +1,10 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import { loadCommentsAction, loadRepliesAction } from "@/actions/comments";
 import { callAction } from "@/lib/call-action";
 import { toast } from "@/components/ui/toast";
+import { useSend } from "@/hooks/use-send";
 import {
   addCommentsPage,
   addReplies,
@@ -32,7 +33,7 @@ export function useCommentList(postId: string, initial: DatedCommentsPage, threa
   const [list, setList] = useState<CommentList>(() => (thread ? addThread(commentList(initial), thread) : commentList(initial)));
   const [sort, setSortState] = useState<CommentSort>("best");
   const [seen, setSeen] = useState(initial);
-  const [isLoading, startTransition] = useTransition();
+  const [isLoading, send] = useSend();
   const [loadingReplies, setLoadingReplies] = useState<string | null>(null);
 
   // A fresh first page from the server (router refresh): newer copies win.
@@ -45,7 +46,7 @@ export function useCommentList(postId: string, initial: DatedCommentsPage, threa
     if (next === sort) return;
     const previous = sort;
     setSortState(next);
-    startTransition(async () => {
+    send(async () => {
       const result = await callAction(() => loadCommentsAction(postId, next));
       if ("error" in result) {
         setSortState(previous);
@@ -57,7 +58,7 @@ export function useCommentList(postId: string, initial: DatedCommentsPage, threa
   function loadMore() {
     if (!list.nextCursor) return;
     const cursor = list.nextCursor;
-    startTransition(async () => {
+    send(async () => {
       const result = await callAction(() => loadCommentsAction(postId, sort, cursor));
       if ("error" in result) toast.error(result.error);
       else setList((l) => addCommentsPage(l, result.page));

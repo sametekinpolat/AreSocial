@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import { ChevronDown, ScrollText } from "lucide-react";
 import { getEvidenceLogAction } from "@/actions/evidence";
 import { Button } from "@/components/ui/button";
@@ -14,6 +14,7 @@ import {
 import { EmptyState } from "@/components/ui/empty-state";
 import { InlineAlert } from "@/components/ui/inline-alert";
 import { RelativeTime } from "@/components/ui/relative-time";
+import { useSend } from "@/hooks/use-send";
 import { callAction } from "@/lib/call-action";
 import { exactCount, recordPeriodText } from "@/lib/evidence/query";
 import type { EvidenceLogEntry, EvidenceLogPage } from "@/lib/services/evidence";
@@ -92,20 +93,20 @@ export function AccessLog({
   onMore: (page: EvidenceLogPage) => void;
 }) {
   const [error, setError] = useState<string | null>(null);
-  const [isPending, startTransition] = useTransition();
+  const [isPending, send] = useSend();
   const actorName = (id: string) => {
     const a = page.actors.find((x) => x.id === id);
     return a?.username ? `u/${a.username}` : "Former moderator";
   };
 
   const apply = (next: LogFilter) =>
-    startTransition(async () => {
+    send(async () => {
       const result = await onFilter(next);
       setError(result.error ?? null);
     });
 
   const more = () =>
-    startTransition(async () => {
+    send(async () => {
       const result = await callAction(() => getEvidenceLogAction({ ...filter, cursor: page.nextCursor ?? undefined }));
       if (!result.ok) return setError(result.error);
       setError(null);

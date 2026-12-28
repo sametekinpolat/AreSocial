@@ -19,6 +19,7 @@ import { OAUTH_PROVIDER_INFO, isOAuthProvider } from "@/lib/auth-providers";
 import { PasswordInput, PasswordStrengthMeter } from "@/components/auth/password-input";
 import { useConfirm } from "@/hooks/use-confirm";
 import { usePasswordStrength } from "@/hooks/use-password-strength";
+import { useSend } from "@/hooks/use-send";
 import {
   cancelEmailChangeAction,
   cancelMembershipChangeAction,
@@ -151,7 +152,7 @@ function AddressForm({
   onCancel?: () => void;
 }) {
   const router = useRouter();
-  const [isPending, startTransition] = useTransition();
+  const [isPending, sendForm] = useSend();
   const [error, setError] = useState<string | null>(null);
   const [value, setValue] = useState("");
   const proof = useIdentityProof(twoFactorMethods);
@@ -163,7 +164,7 @@ function AddressForm({
     e.preventDefault();
     if (!value.trim() || !proof.ready || busy) return;
     setError(null);
-    startTransition(async () => {
+    sendForm(async () => {
       const result = await callAction(() =>
         send({
           email: value,
@@ -241,11 +242,11 @@ function UniversityEmailCard({
   twoFactorMethods: TwoFactorMethodName[];
 }) {
   const router = useRouter();
-  const [isPending, startTransition] = useTransition();
+  const [isPending, send] = useSend();
   const [changing, setChanging] = useState(!email);
 
   function cancel() {
-    startTransition(async () => {
+    send(async () => {
       const result = await callAction(() => cancelMembershipChangeAction());
       toast.fromResult(result);
       if (!("requestFailed" in result)) router.refresh();
@@ -329,10 +330,10 @@ function ContactEmailCard({
 }) {
   const router = useRouter();
   const { update } = useSession();
-  const [isPending, startTransition] = useTransition();
+  const [isPending, send] = useSend();
 
   function cancel() {
-    startTransition(async () => {
+    send(async () => {
       const result = await callAction(() => cancelEmailChangeAction());
       toast.fromResult(result);
       if (!("requestFailed" in result)) router.refresh();
@@ -340,7 +341,7 @@ function ContactEmailCard({
   }
 
   function pickUniversity() {
-    startTransition(async () => {
+    send(async () => {
       const result = await callAction(() => chooseUniversityContactAction());
       toast.fromResult(result);
       if (result.error) return;
@@ -410,7 +411,7 @@ function ContactEmailCard({
 /* ── Password ────────────────────────────────────────────────────────────── */
 
 function PasswordCard({ settings }: { settings: Props }) {
-  const [isPending, startTransition] = useTransition();
+  const [isPending, send] = useSend();
   const [error, setError] = useState<string | null>(null);
   const [current, setCurrent] = useState("");
   const [password, setPassword] = useState("");
@@ -428,7 +429,7 @@ function PasswordCard({ settings }: { settings: Props }) {
     e.preventDefault();
     if (!canSubmit) return;
     const formData = new FormData(e.currentTarget);
-    startTransition(async () => {
+    send(async () => {
       const result = await callAction(() => changePasswordAction(formData));
       setError(result.error ?? null);
       if (result.error) return;
@@ -530,7 +531,7 @@ function LinkedAccountsCard({
   outcome: ConnectOutcome;
 }) {
   const router = useRouter();
-  const [isPending, startTransition] = useTransition();
+  const [isPending, send] = useSend();
   const [busy, setBusy] = useState<string | null>(null);
   const { isArmed, confirm } = useConfirm();
   /** The provider whose Connect was pressed: its row asks for the password. */
@@ -546,7 +547,7 @@ function LinkedAccountsCard({
   function disconnect(provider: string) {
     if (!confirm(provider)) return;
     setBusy(provider);
-    startTransition(async () => {
+    send(async () => {
       const result = await callAction(() => disconnectProviderAction(provider));
       toast.fromResult(result);
       setBusy(null);
@@ -710,7 +711,7 @@ function MethodRow({ icon, label, children }: { icon: React.ReactNode; label: st
 /** For accounts that sign in only with a provider: add a password as a second way in (#147). */
 function AddPasswordCard({ settings }: { settings: Props }) {
   const router = useRouter();
-  const [isPending, startTransition] = useTransition();
+  const [isPending, send] = useSend();
   const [error, setError] = useState<string | null>(null);
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
@@ -725,7 +726,7 @@ function AddPasswordCard({ settings }: { settings: Props }) {
     e.preventDefault();
     if (!canSubmit) return;
     const formData = new FormData(e.currentTarget);
-    startTransition(async () => {
+    send(async () => {
       const result = await callAction(() => addPasswordAction(formData));
       setError(result.error ?? null);
       if (result.error) return;
@@ -796,14 +797,14 @@ function AddPasswordCard({ settings }: { settings: Props }) {
  */
 function DevicesCard({ devices, trusted }: { devices: DeviceSession[]; trusted: TrustedDeviceItem[] }) {
   const router = useRouter();
-  const [isPending, startTransition] = useTransition();
+  const [isPending, send] = useSend();
   const [busy, setBusy] = useState<string | null>(null);
   const { isArmed, confirm } = useConfirm();
 
   function run(key: string, action: () => ReturnType<typeof endOtherSessionsAction>) {
     if (!confirm(key)) return;
     setBusy(key);
-    startTransition(async () => {
+    send(async () => {
       const result = await callAction(action);
       toast.fromResult(result);
       setBusy(null);

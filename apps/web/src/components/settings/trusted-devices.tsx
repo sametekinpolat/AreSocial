@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Loader2, Monitor, Smartphone } from "lucide-react";
 import type { TrustedDeviceItem } from "@aresocial/shared/api";
@@ -10,13 +10,14 @@ import { IconBadge } from "@/components/ui/icon-badge";
 import { RelativeTime } from "@/components/ui/relative-time";
 import { toast } from "@/components/ui/toast";
 import { useConfirm } from "@/hooks/use-confirm";
+import { useSend } from "@/hooks/use-send";
 import { forgetAllTrustedDevicesAction, forgetTrustedDeviceAction, type TwoFactorResult } from "@/actions/two-factor";
 import { callAction } from "@/lib/call-action";
 
 /** Remembered devices (#349), in the Devices card under the sessions. Nothing when there are none. */
 export function TrustedDevices({ devices }: { devices: TrustedDeviceItem[] }) {
   const router = useRouter();
-  const [isPending, startTransition] = useTransition();
+  const [isPending, send] = useSend();
   const [busy, setBusy] = useState<string | null>(null);
   const { isArmed, confirm } = useConfirm();
   if (devices.length === 0) return null;
@@ -24,7 +25,7 @@ export function TrustedDevices({ devices }: { devices: TrustedDeviceItem[] }) {
   function run(key: string, action: () => Promise<TwoFactorResult>) {
     if (!confirm(key)) return;
     setBusy(key);
-    startTransition(async () => {
+    send(async () => {
       const result = await callAction(action);
       toast.fromResult(result);
       setBusy(null);
