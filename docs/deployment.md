@@ -577,6 +577,45 @@ and `chmod 600 .env`.
   admin account with `docker compose run --rm jobs ./node_modules/.bin/tsx prisma/seed.ts`
   (it prints a one-time password).
 
+## Monitoring
+
+Someone must hear about it when something stops. The checks run on the server
+from `crontab -e` and call an uptime service, such as Healthchecks.io, only
+while all is well. The service alerts when the calls stop, so a server that is
+down is noticed too.
+
+| Check | Alerts when | Look at |
+|---|---|---|
+| `/api/health` | the site, the database or Redis is down | `docker compose ps`, then the logs |
+| `/api/health/media` | no worker runs, or a queue, storage or the virus scanner is stuck | `problems` in the answer |
+| `/api/health/jobs` | a repeating job hasn't succeeded for about two of its intervals: two days for a daily one, at least half an hour | `problems` in the answer, then the worker's log for that job |
+| Disk space | less than 10 GB is free | `df -h`, `docker system df` |
+| Nightly backup | it failed or didn't run (`BACKUP_PING_URL`) | [Backups](#backups) |
+
+Create one check per line in the service: every 5 minutes, with 15 minutes of
+grace so that a deploy doesn't alert, and once a day for the backup. Then add
+these lines, each with its own address. Treat the addresses like passwords:
+anyone who has one can report that all is well.
+
+```sh
+*/5 * * * * curl -fs -m 20 -o /dev/null https://aresocial.org/api/health && curl -fs -m 10 -o /dev/null https://hc-ping.com/<site>
+*/5 * * * * echo "header = \"Authorization: Bearer $(sed -n 's/^MEDIA_HEALTH_TOKEN=//p' /opt/aresocial/.env)\"" | curl -fs -m 20 -K - -o /dev/null https://aresocial.org/api/health/media && curl -fs -m 10 -o /dev/null https://hc-ping.com/<media>
+*/5 * * * * echo "header = \"Authorization: Bearer $(sed -n 's/^MEDIA_HEALTH_TOKEN=//p' /opt/aresocial/.env)\"" | curl -fs -m 20 -K - -o /dev/null https://aresocial.org/api/health/jobs && curl -fs -m 10 -o /dev/null https://hc-ping.com/<jobs>
+*/5 * * * * [ "$(df --output=avail -BG /var/lib/docker | tail -1 | tr -dc 0-9)" -ge 10 ] && curl -fs -m 10 -o /dev/null https://hc-ping.com/<disk>
+```
+
+To see the answer of a check, run its first `curl` by hand with `-sS` instead
+of `-fs` and without `-o /dev/null`.
+
+A deploy doesn't look at `/api/health/jobs`: a job that has failed for days
+must not roll back the release that fixes it. After that release, the alert
+ends with the job's next success. Final account deletion, the clean-up of
+storage and of data exports go on after an error, and then fail if anything
+is left, so one account that can't be deleted keeps the alert on.
+
+**Test each alert once:** put a `#` before its line until the service alerts,
+then remove it.
+
 ## Backups
 
 The `backup` container dumps the database every night at 03:00 (server

@@ -535,7 +535,11 @@ file that can never be copied needs a person to decide.
   answers 200 or 503 with the details. Point an uptime monitor at it;
   the monitor does the alerting. Without the variable the endpoint
   answers 404, as it does for a wrong token.
-- `pnpm media:health` prints the same and exits 1 on problems, for
+- `GET /api/health/jobs`, with the same token, answers 503 when a repeating
+  job (`lib/job-schedules.ts`) hasn't succeeded for about two of its
+  intervals (#453). How to connect both: "Monitoring" in
+  [deployment.md](../deployment.md#monitoring).
+- `pnpm media:health` prints the media answer and exits 1 on problems, for
   cron or a quick look.
 
 ## Not done yet (sub-issues of #31)

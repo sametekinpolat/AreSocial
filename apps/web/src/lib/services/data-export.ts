@@ -224,8 +224,9 @@ export async function failDataExport(exportId: string, reason: string = FAILURE.
  * Scheduled: deletes ZIPs past their expiry and those of failed requests, and
  * fails requests stuck in PENDING well past the time limit whose job is gone.
  * Requests that still wait for their turn are left alone (#390).
+ * `kept` counts the files storage didn't delete.
  */
-export async function expireDataExports(now = new Date()): Promise<{ expired: number; failed: number }> {
+export async function expireDataExports(now = new Date()): Promise<{ expired: number; failed: number; kept: number }> {
   const expiring = await prisma.dataExport.findMany({
     where: { status: DataExportStatus.READY, expiresAt: { lte: now } },
     select: { id: true, objectKey: true },
@@ -246,8 +247,10 @@ export async function expireDataExports(now = new Date()): Promise<{ expired: nu
     where: { status: DataExportStatus.FAILED, objectKey: { not: null } },
     select: { id: true, objectKey: true },
   });
+  let keptFiles = kept.size;
   if (leftover.length) {
     const keptLeftover = new Set(await tryDeleteObjects("VAULT", leftover.map((d) => d.objectKey!)));
+    keptFiles += keptLeftover.size;
     await prisma.dataExport.updateMany({
       where: { id: { in: leftover.filter((d) => !keptLeftover.has(d.objectKey!)).map((d) => d.id) } },
       data: { objectKey: null },
@@ -265,5 +268,5 @@ export async function expireDataExports(now = new Date()): Promise<{ expired: nu
     await failDataExport(id);
     failed += 1;
   }
-  return { expired, failed };
+  return { expired, failed, kept: keptFiles };
 }
