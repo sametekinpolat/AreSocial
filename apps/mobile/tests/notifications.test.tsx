@@ -549,6 +549,7 @@ describe("older notifications and filters (#475)", () => {
     await waitFor(() => expect(row("ada")).toBeNull());
     expect(row("ben")).toBeOnTheScreen();
     expect(screen.getByText("1 unread")).toBeOnTheScreen();
+    expect(screen.getByText("Unread · 1")).toBeOnTheScreen();
     await fireEvent.press(screen.getByRole("tab", { name: /All/ }));
     await waitFor(() => expect(row("ada")).toBeOnTheScreen());
   });

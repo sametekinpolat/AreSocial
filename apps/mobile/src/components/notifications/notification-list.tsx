@@ -215,8 +215,9 @@ export function NotificationList({ header }: { header?: ReactElement }) {
             onChange={setFilter}
             options={NOTIFICATION_FILTERS.map((value) => ({
               value,
-              label: value === "unread" && unread ? `${NOTIFICATION_TABS.unread.label} ${unread}` : NOTIFICATION_TABS[value].label,
+              label: value === "unread" && unread ? `${NOTIFICATION_TABS.unread.label} · ${unread}` : NOTIFICATION_TABS[value].label,
               icon: FILTER_ICONS[value],
+              alert: value === "unread" && !!unread,
             }))}
           />
         </View>
