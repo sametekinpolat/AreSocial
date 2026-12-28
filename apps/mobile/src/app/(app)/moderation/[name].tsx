@@ -42,7 +42,7 @@ import { displayName, formatShortDate } from "@aresocial/shared/format";
 import { REPORT_STATUSES } from "@aresocial/shared/validations/api";
 import { FlairPicker } from "@/components/flairs/flair-picker";
 import { RemovalSheet, ResolveSheet, RestrictSheet } from "@/components/moderation/mod-sheets";
-import { Button, Card, Chip, EmptyState, InlineAlert, Screen, Sheet, Skeleton, Text } from "@/components/ui";
+import { Button, Card, Chip, EmptyState, InlineAlert, Screen, SegmentedControl, Sheet, Skeleton, Text } from "@/components/ui";
 import {
   useDecideReport,
   useHiddenPhotos,
@@ -125,7 +125,7 @@ function Panel({ data, tab, setTab }: { data: ModerationPanelResponse; tab: Tab;
   const { permissions: can } = data;
   const tabs = (
     [
-      { value: "reports", label: data.pendingReports > 0 ? `Reports · ${data.pendingReports}` : "Reports", icon: Flag, show: true },
+      { value: "reports", label: data.pendingReports > 0 ? `Reports · ${data.pendingReports}` : "Reports", icon: Flag, show: true, alert: data.pendingReports > 0 },
       { value: "posts", label: "Posts", icon: FileText, show: can.canManagePosts },
       { value: "comments", label: "Comments", icon: MessageSquare, show: can.canManagePosts },
       { value: "restrictions", label: "Bans & mutes", icon: Ban, show: can.canRestrictUsers },
@@ -142,19 +142,7 @@ function Panel({ data, tab, setTab }: { data: ModerationPanelResponse; tab: Tab;
           {can.isCommunityOwner && <Chip tone="warning" label="Owner" />}
           {can.isCommunityModerator && !can.isCommunityOwner && <Chip tone="tint" label="Moderator" />}
         </View>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} accessibilityRole="tablist" contentContainerClassName="gap-2">
-          {tabs.map((t) => (
-            <Chip
-              key={t.value}
-              icon={t.icon}
-              label={t.label}
-              tone={t.value === "reports" && data.pendingReports > 0 ? "danger" : "tint"}
-              selected={tab === t.value}
-              onPress={() => setTab(t.value)}
-              accessibilityRole="tab"
-            />
-          ))}
-        </ScrollView>
+        <SegmentedControl<Tab> label="Mod tools sections" options={tabs} value={tab} onChange={setTab} />
         {tab === "reports" && <ReportsTab data={data} />}
         {tab === "posts" && <PostsTab data={data} />}
         {tab === "comments" && <CommentsTab data={data} />}
@@ -165,19 +153,15 @@ function Panel({ data, tab, setTab }: { data: ModerationPanelResponse; tab: Tab;
   );
 }
 
-/** A row of filter chips with counts, like the web's segmented filters. */
-function Filters<T extends string>({ value, onChange, options }: { value: T; onChange: (v: T) => void; options: { value: T; label: string; count?: number }[] }) {
+/** Filters with counts, like the web's. */
+function Filters<T extends string>({ label, value, onChange, options }: { label: string; value: T; onChange: (v: T) => void; options: { value: T; label: string; count?: number }[] }) {
   return (
-    <View className="flex-row flex-wrap gap-2">
-      {options.map((o) => (
-        <Chip
-          key={o.value}
-          label={o.count === undefined ? o.label : `${o.label} ${o.count}`}
-          selected={value === o.value}
-          onPress={() => onChange(o.value)}
-        />
-      ))}
-    </View>
+    <SegmentedControl
+      label={label}
+      value={value}
+      onChange={onChange}
+      options={options.map((o) => ({ value: o.value, label: o.count === undefined ? o.label : `${o.label} ${o.count}` }))}
+    />
   );
 }
 
@@ -203,6 +187,7 @@ function ReportsTab({ data }: { data: ModerationPanelResponse }) {
   return (
     <View className="gap-3">
       <Filters
+        label="Filter reports"
         value={status}
         onChange={setStatus}
         options={REPORT_STATUSES.map((s) => ({ value: s, label: STATUS_LABEL[s], count: counts?.[s] }))}
@@ -355,6 +340,7 @@ function PostsTab({ data }: { data: ModerationPanelResponse }) {
   return (
     <View className="gap-3">
       <Filters
+        label="Filter posts"
         value={filter}
         onChange={setFilter}
         options={[
@@ -489,6 +475,7 @@ function CommentsTab({ data }: { data: ModerationPanelResponse }) {
   return (
     <View className="gap-3">
       <Filters
+        label="Filter comments"
         value={filter}
         onChange={setFilter}
         options={[

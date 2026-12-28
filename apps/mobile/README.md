@@ -91,6 +91,8 @@ If the phone can't connect:
 
 - Components that accept a `className` combine it with their own classes through `cx` (`src/lib/cx.ts`), so the caller's class wins, like the web's `cn`.
 - The web uses Tailwind 4, so a class copied from it may not exist here. Tailwind skips such a class silently, but `tests/classes.test.ts` reports it.
+- One rem is 16 points, as on the web (`inlineRem` in `metro.config.js`), so the same class gives the same size. If sizes look old after pulling a change to it, restart the Expo server with `--clear`.
+- What people tap is at least 44 points high, by its size or with `hitSlop` (#385). A scroll view cuts off what sticks out of it, so give scrolling rows some padding.
 
 **Sessions** follow [docs/auth/mobile-sessions.md](../../docs/auth/mobile-sessions.md):
 

@@ -137,6 +137,7 @@ function ImagesCard({ username, image, banner }: { username: string; image: stri
               accessibilityLabel="Change avatar"
               disabled={locked}
               onPress={() => choose("AVATAR")}
+              hitSlop={6}
               className="absolute -bottom-1 -right-1 size-8 items-center justify-center rounded-full border border-line bg-surface"
             >
               <Camera size={16} color={colors.fg} />

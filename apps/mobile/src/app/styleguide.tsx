@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { ScrollView, View } from "react-native";
-import { ArrowRight, Heart, Palette } from "lucide-react-native";
+import { ArrowRight, Ban, FileText, Flag, Heart, MessageSquare, Palette, ScrollText } from "lucide-react-native";
 import { COMMUNITY_SWATCHES } from "@aresocial/shared/design";
 import {
   Avatar,
@@ -16,6 +16,7 @@ import {
   Sheet,
   Skeleton,
   Text,
+  ToggleChip,
   useToast,
   type ButtonVariant,
   type Tone,
@@ -65,6 +66,8 @@ function Kit() {
   const [formSheet, setFormSheet] = useState(false);
   const [segment, setSegment] = useState<"new" | "top">("new");
   const [checked, setChecked] = useState(false);
+  const [section, setSection] = useState("reports");
+  const [duration, setDuration] = useState<string | null>("1h");
   return (
     <View className="gap-6">
       <View className="gap-1">
@@ -139,6 +142,26 @@ function Kit() {
           { value: "top", label: "Top" },
         ]}
       />
+      {/* Too many to fit a phone, so it scrolls. */}
+      <SegmentedControl
+        label="Sections"
+        value={section}
+        onChange={setSection}
+        options={[
+          { value: "reports", label: "Reports · 3", icon: Flag, alert: true },
+          { value: "posts", label: "Posts", icon: FileText },
+          { value: "comments", label: "Comments", icon: MessageSquare },
+          { value: "bans", label: "Bans & mutes", icon: Ban },
+          { value: "log", label: "Mod log", icon: ScrollText },
+        ]}
+      />
+      <View className="flex-row flex-wrap gap-2">
+        {["1h", "2h", "3h"].map((label) => (
+          <ToggleChip key={label} label={label} pressed={duration === label} onPress={() => setDuration(label)} />
+        ))}
+        <ToggleChip label="Own colour" color="#47A0FF" pressed={duration === "own"} onPress={() => setDuration("own")} />
+        <ToggleChip label="Disabled" pressed={false} disabled />
+      </View>
       <SectionCard icon={Palette} title="Section card" description="With an icon and a description.">
         <Skeleton className="h-4 w-3/4" />
         <Skeleton className="h-4 w-1/2" />

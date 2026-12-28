@@ -210,7 +210,7 @@ function ProfileHeader({ data, onTab }: { data: UserProfileResponse; onTab: (tab
 
       {data.badges.length > 0 && (
         // #138: staff title, global moderator, team roles, in the order the API sends. Managed on the website.
-        <View accessibilityLabel="Badges" className="mt-3 flex-row flex-wrap gap-2">
+        <View accessibilityLabel="Badges" className="mt-3 flex-row flex-wrap gap-4">
           {data.badges.map((b) => (
             <UserBadge key={b.id ?? b.category} badge={b} variant="full" />
           ))}
@@ -433,6 +433,7 @@ function ProfileOptions({ data }: { data: UserProfileResponse }) {
         accessibilityLabel="Profile options"
         disabled={isPending}
         onPress={() => setOpen(true)}
+        hitSlop={4}
         className="size-9 items-center justify-center rounded-full border border-line-strong bg-surface active:bg-surface-2"
       >
         <Ellipsis size={18} color={colors.fg} />

@@ -138,16 +138,16 @@ function RulesSection({ data }: { data: CommunitySettingsResponse }) {
                 <Text className="font-body-semibold text-sm text-fg">{rule.title}</Text>
                 {rule.description && <Text variant="small">{rule.description}</Text>}
               </View>
-              <IconButton label={`Move "${rule.title}" up`} disabled={i === 0 || reorder.isPending} onPress={() => move(i, -1)}>
+              <IconButton side={4} label={`Move "${rule.title}" up`} disabled={i === 0 || reorder.isPending} onPress={() => move(i, -1)}>
                 <ArrowUp size={16} color={colors["fg-muted"]} />
               </IconButton>
-              <IconButton label={`Move "${rule.title}" down`} disabled={i === rules.length - 1 || reorder.isPending} onPress={() => move(i, 1)}>
+              <IconButton side={4} label={`Move "${rule.title}" down`} disabled={i === rules.length - 1 || reorder.isPending} onPress={() => move(i, 1)}>
                 <ArrowDown size={16} color={colors["fg-muted"]} />
               </IconButton>
-              <IconButton label={`Edit "${rule.title}"`} onPress={() => setEditing({ id: rule.id, title: rule.title, description: rule.description ?? "" })}>
+              <IconButton side={4} label={`Edit "${rule.title}"`} onPress={() => setEditing({ id: rule.id, title: rule.title, description: rule.description ?? "" })}>
                 <PenLine size={16} color={colors["fg-muted"]} />
               </IconButton>
-              <IconButton label={`Delete "${rule.title}"`} disabled={remove.isPending} onPress={() => confirmDelete(rule)}>
+              <IconButton side={4} label={`Delete "${rule.title}"`} disabled={remove.isPending} onPress={() => confirmDelete(rule)}>
                 <Trash2 size={16} color={colors.danger} />
               </IconButton>
             </View>
@@ -198,7 +198,20 @@ function RuleForm({ draft, pending, onSave, onCancel }: { draft: RuleDraft; pend
   );
 }
 
-function IconButton({ label, disabled, onPress, children }: { label: string; disabled?: boolean; onPress: () => void; children: React.ReactNode }) {
+/** 44 high to the touch; `side` is half the space to its neighbours (#385). */
+function IconButton({
+  label,
+  side = 2,
+  disabled,
+  onPress,
+  children,
+}: {
+  label: string;
+  side?: number;
+  disabled?: boolean;
+  onPress: () => void;
+  children: React.ReactNode;
+}) {
   return (
     <Pressable
       accessibilityRole="button"
@@ -206,7 +219,7 @@ function IconButton({ label, disabled, onPress, children }: { label: string; dis
       accessibilityState={{ disabled: !!disabled }}
       disabled={disabled}
       onPress={onPress}
-      hitSlop={4}
+      hitSlop={{ top: 6, bottom: 6, left: side, right: side }}
       className={disabled ? "size-8 items-center justify-center rounded-full opacity-30" : "size-8 items-center justify-center rounded-full active:bg-surface-2"}
     >
       {children}

@@ -62,7 +62,7 @@ export function UserBadge({
         accessibilityLabel={`${badge.name}: ${badge.description}`}
         accessibilityHint="Shows what this badge means"
         onPress={() => setOpen(true)}
-        hitSlop={variant === "inline" ? 8 : undefined}
+        hitSlop={8}
         testID="user-badge"
         className={cx(
           "flex-row items-center justify-center rounded-chip active:opacity-80",

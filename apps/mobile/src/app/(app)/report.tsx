@@ -14,7 +14,7 @@ import {
 import { HIDDEN_MESSAGE_NOTE } from "@aresocial/shared/message-format";
 import { REPORT_LIMITS } from "@aresocial/shared/validations/report";
 import { FormScreen } from "@/components/layout/form-screen";
-import { Button, Chip, EmptyState, Field, InlineAlert, Input, Skeleton, Text, useToast } from "@/components/ui";
+import { Button, EmptyState, Field, InlineAlert, Input, Skeleton, Text, ToggleChip, useToast } from "@/components/ui";
 import { useReportOptions, useSendReport } from "@/hooks/use-reports";
 import { cx } from "@/lib/cx";
 import { errorMessage } from "@/lib/errors";
@@ -188,7 +188,7 @@ function DetailsStep({
                 accessibilityState={{ checked }}
                 accessibilityLabel={rule.title}
                 onPress={() => setRuleId(rule.id)}
-                className={cx("rounded-control border px-3 py-2.5", checked ? "border-tint bg-tint-soft" : "border-line bg-surface")}
+                className={cx("min-h-11 justify-center rounded-control border px-3 py-2.5", checked ? "border-tint bg-tint-soft" : "border-line bg-surface")}
               >
                 <Text variant="label">{rule.title}</Text>
                 {rule.description && <Text className="font-body text-xs text-fg-subtle">{rule.description}</Text>}
@@ -203,12 +203,11 @@ function DetailsStep({
           <Text variant="label">{followUp.question}</Text>
           <View className="flex-row flex-wrap gap-2">
             {followUp.options.map((option) => (
-              <Chip
+              <ToggleChip
                 key={option.value}
                 label={option.label}
-                selected={detail === option.value}
+                pressed={detail === option.value}
                 accessibilityRole="radio"
-                accessibilityState={{ checked: detail === option.value }}
                 onPress={() => setDetail(option.value)}
               />
             ))}

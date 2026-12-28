@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { cssToReactNativeRuntime } from "react-native-css-interop/dist/css-to-rn";
+import { REM } from "@aresocial/shared/design";
 import { injectData } from "react-native-css-interop/dist/runtime/native/styles";
 // NativeWind registers React Native's own components at startup, except in tests.
 import "react-native-css-interop/dist/runtime/components";
@@ -32,5 +33,5 @@ export function appSources() {
  * Call it once at the top of a test file, then render as usual.
  */
 export function loadAppStyles() {
-  injectData(cssToReactNativeRuntime(buildAppCss()));
+  injectData(cssToReactNativeRuntime(buildAppCss(), { inlineRem: REM }));
 }

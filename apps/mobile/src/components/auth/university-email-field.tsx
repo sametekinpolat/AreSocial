@@ -106,7 +106,7 @@ export function UniversityEmailField({
         />
       </Field>
       {suggestion && (
-        <Pressable accessibilityRole="button" onPress={() => onChange(suggestion)} disabled={disabled} hitSlop={8}>
+        <Pressable accessibilityRole="button" onPress={() => onChange(suggestion)} disabled={disabled} hitSlop={12}>
           <Text variant="small" className="font-body-medium text-tint-text">
             Did you mean {suggestion}?
           </Text>

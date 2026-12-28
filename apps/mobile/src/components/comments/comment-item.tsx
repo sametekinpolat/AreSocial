@@ -73,7 +73,7 @@ function MoreReplies({ row, ctx }: { row: CommentRow; ctx: CommentThreadContext 
         accessibilityState={{ disabled: loading, busy: loading }}
         disabled={loading}
         onPress={() => ctx.onMoreReplies(node.id)}
-        className="flex-row items-center gap-1.5 rounded-control px-2 py-2.5 active:bg-surface-2"
+        className="flex-row items-center gap-1.5 rounded-control px-2 py-3 active:bg-surface-2"
       >
         <Plus size={16} color={colors["tint-text"]} />
         <Text className="font-body-bold text-sm text-tint-text">
@@ -137,7 +137,7 @@ function Comment({ row, ctx }: { row: CommentRow; ctx: CommentThreadContext }) {
         </View>
 
         {/* Tinted out to the column's edges, so the text keeps its place. */}
-        <View className={cx("min-w-0 flex-1 pb-1", linked && "-mx-2 rounded-control bg-tint-soft px-2")}>
+        <View className={cx("min-w-0 flex-1 pb-1.5", linked && "-mx-2 rounded-control bg-tint-soft px-2")}>
           {linked && <View ref={linkedMark} accessible accessibilityLabel="Linked comment" className="absolute left-0 top-0 size-px" />}
           <View className={cx("flex-row flex-wrap items-center gap-x-2 gap-y-1", isReply ? "min-h-6" : "min-h-8")}>
             {gone ? (
@@ -167,6 +167,8 @@ function Comment({ row, ctx }: { row: CommentRow; ctx: CommentThreadContext }) {
                 onPress={() => ctx.onToggleCollapse(node.id)}
                 accessibilityRole="button"
                 accessibilityHint="Shows the replies"
+                // Little room below: the next comment starts there.
+                hitSlop={{ top: 11, bottom: 6, left: 8, right: 8 }}
                 className="ml-auto"
               />
             )}
@@ -177,6 +179,9 @@ function Comment({ row, ctx }: { row: CommentRow; ctx: CommentThreadContext }) {
     </View>
   );
 }
+
+/** Makes the row under a comment 44 high to the touch, up to its neighbours (#385). */
+const ACTION_SLOP = { top: 6, bottom: 6, left: 2, right: 2 };
 
 function CommentBody({ comment, collapsible, ctx }: { comment: CommentData; collapsible: boolean; ctx: CommentThreadContext }) {
   const { colors } = useTheme();
@@ -222,6 +227,7 @@ function CommentBody({ comment, collapsible, ctx }: { comment: CommentData; coll
           accessibilityRole="button"
           accessibilityLabel={`Reply to ${handleLabel(comment.authorHandle, comment.authorUsername)}`}
           onPress={signedIn(() => ctx.onReply(comment))}
+          hitSlop={ACTION_SLOP}
           className="h-8 flex-row items-center gap-1.5 rounded-chip px-2.5 active:bg-surface-2"
         >
           <Reply size={16} color={colors["fg-muted"]} />
@@ -232,6 +238,7 @@ function CommentBody({ comment, collapsible, ctx }: { comment: CommentData; coll
           accessibilityLabel={comment.isSaved ? "Unsave comment" : "Save comment"}
           accessibilityState={{ selected: comment.isSaved }}
           onPress={toggleSave}
+          hitSlop={ACTION_SLOP}
           className="size-8 items-center justify-center rounded-full active:bg-surface-2"
         >
           {comment.isSaved ? <BookmarkCheck size={17} color={colors["tint-text"]} /> : <Bookmark size={17} color={colors["fg-muted"]} />}
@@ -240,6 +247,7 @@ function CommentBody({ comment, collapsible, ctx }: { comment: CommentData; coll
           accessibilityRole="button"
           accessibilityLabel="More actions"
           onPress={() => setMenuOpen(true)}
+          hitSlop={ACTION_SLOP}
           className="size-8 items-center justify-center rounded-full active:bg-surface-2"
         >
           <MoreHorizontal size={18} color={colors["fg-muted"]} />
