@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Image, type ImageSource } from "expo-image";
+import { Image } from "expo-image";
 import { GestureDetector, usePanGesture, usePinchGesture, useSimultaneousGestures, useTapGesture } from "react-native-gesture-handler";
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
@@ -11,16 +11,27 @@ const DOUBLE_TAP_SCALE = 2.5;
  * A full-screen photo you can pinch to zoom (up to 4×), double-tap to zoom in
  * or out, and drag while zoomed. Zooming out past 1× springs back. The
  * viewer turns off swiping between photos while one is zoomed.
+ *
+ * It loads no more than it needs (#431): `preview` until the photo is on
+ * screen, then `source`, and `fullSize` once you zoom in. The one before stays
+ * visible while the next loads.
  */
 export function ZoomableImage({
+  preview,
   source,
+  fullSize,
   width,
   height,
   label,
   active,
   onZoomChange,
 }: {
-  source: ImageSource[];
+  /** A file that is likely loaded already. */
+  preview: string;
+  /** The file that looks sharp on this screen. */
+  source: string;
+  /** The largest file, shown without downscaling. `null` keeps `source`. */
+  fullSize: string | null;
   width: number;
   height: number;
   label: string;
@@ -35,9 +46,13 @@ export function ZoomableImage({
   const startX = useSharedValue(0);
   const startY = useSharedValue(0);
   const [zoomed, setZoomed] = useState(false);
+  const [seen, setSeen] = useState(active);
+  const [detailed, setDetailed] = useState(false);
+  if (active && !seen) setSeen(true);
 
   const report = (value: boolean) => {
     setZoomed(value);
+    if (value) setDetailed(true);
     onZoomChange(value);
   };
 
@@ -99,6 +114,7 @@ export function ZoomableImage({
 
   const doubleTap = useTapGesture({
     numberOfTaps: 2,
+    testID: "photo-zoom-double-tap",
     onActivate: (e) => {
       "worklet";
       if (scale.value > 1.01) {
@@ -139,11 +155,17 @@ export function ZoomableImage({
     transform: [{ translateX: x.value }, { translateY: y.value }, { scale: scale.value }],
   }));
 
+  const showFullSize = detailed && fullSize !== null;
+
   return (
     <GestureDetector gesture={gesture}>
       <Animated.View style={[{ width, height }, style]}>
         <Image
-          source={source}
+          source={showFullSize ? fullSize : seen ? source : preview}
+          placeholder={preview}
+          placeholderContentFit="contain"
+          // Keeps every pixel for zooming; otherwise it's decoded at the screen's size.
+          allowDownscaling={!showFullSize}
           accessibilityLabel={label}
           accessibilityHint="Pinch or double tap to zoom"
           contentFit="contain"
