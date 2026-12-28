@@ -83,7 +83,7 @@ export function MessagesPreview() {
         </div>
       </Section>
 
-      <Section title="When you can't send" description="The reason replaces the composer.">
+      <Section title="When you can't send" description="The reason replaces the composer, or sits above it while it has text.">
         <div className="flex h-72 flex-col overflow-hidden rounded-card border border-line bg-surface">
           <ConversationView
             viewer={ME}
