@@ -4,7 +4,7 @@ import type { CommunityResponse, Page, RsvpResponse } from "@aresocial/shared/ap
 import type { FeedPostData } from "@aresocial/shared/posts";
 import { useToast } from "@/components/ui";
 import { api } from "@/lib/api";
-import { errorMessage } from "@/lib/errors";
+import { errorMessage, isApiError } from "@/lib/errors";
 import { useSession } from "@/providers/session";
 import { communityKeys, postKeys } from "./use-posts";
 import { useRefreshOwnProfile } from "./use-profile";
@@ -60,6 +60,10 @@ export function useRsvp(event: { id: string; isParticipating: boolean; participa
     onError: (error, { previous }) => {
       setCachedRsvp(queryClient, event.id, previous);
       toast(errorMessage(error), "danger");
+      // It ended or is gone: load the upcoming events again, so it leaves the list (#482).
+      if (isApiError(error, "CONFLICT") || isApiError(error, "NOT_FOUND")) {
+        void queryClient.invalidateQueries({ queryKey: ["community"] });
+      }
     },
   });
 

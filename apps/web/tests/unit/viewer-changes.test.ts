@@ -33,6 +33,15 @@ describe("recording changes", () => {
     expect(changeOf("ayse", "vote", "both")?.at).toBe(100);
     expect(changeOf("ayse", "saved", "both")?.value).toBe(true);
   });
+  it("keeps an RSVP for every copy of the event until newer data (#482)", () => {
+    const rsvp = (going: boolean, participantCount: number) => ({ going, participantCount });
+    recordChange("ayse", "rsvp", "event", rsvp(true, 3), 200);
+    // The panel loaded again after the RSVP; the post further down still has the old data.
+    takeNewer("ayse", "rsvp", "event", rsvp(true, 4), 300);
+    const change = changeOf("ayse", "rsvp", "event");
+    expect(newest(rsvp(false, 2), 100, change)).toEqual(rsvp(true, 4));
+    expect(newest(rsvp(true, 4), 300, change)).toEqual(rsvp(true, 4));
+  });
   it("shows nothing to another account or a guest in the same tab", () => {
     recordChange("ayse", "vote", "private", vote(6, 1), 100);
     expect(changeOf("deniz", "vote", "private")).toBeUndefined();
