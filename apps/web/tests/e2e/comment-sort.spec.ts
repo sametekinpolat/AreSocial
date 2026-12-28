@@ -23,7 +23,7 @@ async function makePost() {
   );
   await query(
     `INSERT INTO "Comment" (id, "postId", "userId", body, upvotes, "createdAt", "updatedAt")
-     SELECT gen_random_uuid()::text, $1, $2, 'Remark ' || n || '.', CASE WHEN n <= 10 THEN 50 ELSE 0 END, now() - (100 - n) * interval '1 minute', now()
+     SELECT gen_random_uuid(), $1::uuid, $2::uuid, 'Remark ' || n || '.', CASE WHEN n <= 10 THEN 50 ELSE 0 END, now() - (100 - n) * interval '1 minute', now()
      FROM generate_series(1, 60) AS n`,
     [postId, ownerId]
   );
