@@ -193,6 +193,9 @@ Renditions (`MEDIA_RULES`):
 
 - Post photos: widths 640, 1280 and 2048, aspect ratio kept, never
   upscaled, animated GIF/WebP kept animated. Cards get `src` plus `srcset`.
+  The app picks a file itself (`apps/mobile/src/lib/media.ts`, #431): the
+  smallest first as a preview, then the one that fits the screen, and the
+  largest only after zooming in.
 - Avatar: 96, 256 and 512 square, smart crop.
 - Banner: 960×320 and 1920×640, 3:1 crop.
 

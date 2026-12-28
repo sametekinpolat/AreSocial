@@ -1,26 +1,22 @@
 import { useState } from "react";
 import { FlatList, Modal, Pressable, View, useWindowDimensions } from "react-native";
-import { Image, type ImageSource } from "expo-image";
+import { Image } from "expo-image";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { X } from "lucide-react-native";
 import type { PostPhoto } from "@aresocial/shared/posts";
 import { Text } from "@/components/ui";
 import { cx } from "@/lib/cx";
-import { mediaUrl } from "@/lib/media";
+import { fittingFile, fullSizeFile, previewFile } from "@/lib/media";
 import { ThemeProvider, useTheme } from "@/theme/theme-provider";
 import { DoubleTapUpvote } from "./double-tap-upvote";
 import { ZoomableImage } from "./zoomable-image";
 
-/** `srcSet` ("url 480w, url 960w") as expo-image sources, so it picks the size that fits. */
-export function photoSources(photo: PostPhoto): ImageSource[] {
-  const fromSet = (photo.srcSet ?? "")
-    .split(",")
-    .map((part) => part.trim().split(/\s+/))
-    .filter(([uri, w]) => uri && /^\d+w$/.test(w ?? ""))
-    .map(([uri, w]) => ({ uri: mediaUrl(uri), width: Number.parseInt(w, 10) }));
-  return fromSet.length ? fromSet : [{ uri: mediaUrl(photo.url), width: photo.width ?? undefined, height: photo.height ?? undefined }];
-}
+/** Height of the card's photo strip, as a share of its width. */
+const STRIP_RATIO = 3 / 4;
+
+/** Starts with one photo and keeps only the nearby ones, instead of 10 on each side (#431). */
+const NEARBY_ONLY = { initialNumToRender: 1, windowSize: 3 } as const;
 
 const altOf = (photo: PostPhoto, i: number, count: number) => photo.alt || photo.caption || `Photo ${i + 1} of ${count}`;
 
@@ -42,12 +38,14 @@ export function PhotoCarousel({ photos, onUpvote }: { photos: PostPhoto[]; onUpv
       className="overflow-hidden rounded-control border border-line bg-surface-2"
       onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
     >
-      <View style={{ aspectRatio: 4 / 3 }}>
+      <View style={{ aspectRatio: 1 / STRIP_RATIO }}>
         {width > 0 && (
           <FlatList
+            {...NEARBY_ONLY}
             data={photos}
             horizontal
             pagingEnabled
+            getItemLayout={(_, i) => ({ length: width, offset: width * i, index: i })}
             showsHorizontalScrollIndicator={false}
             keyExtractor={(p) => p.id}
             onMomentumScrollEnd={(e) => setIndex(Math.round(e.nativeEvent.contentOffset.x / width))}
@@ -61,9 +59,7 @@ export function PhotoCarousel({ photos, onUpvote }: { photos: PostPhoto[]; onUpv
                 testID={`photo-${item.id}`}
                 style={{ width, height: "100%" }}
               >
-                {/* Soft backdrop from the photo itself, so any shape fills the frame. */}
-                <Image source={photoSources(item)} blurRadius={24} contentFit="cover" style={{ position: "absolute", inset: 0, opacity: 0.4 }} />
-                <Image source={photoSources(item)} contentFit="contain" transition={150} style={{ flex: 1 }} />
+                <SlidePhoto photo={item} width={width} active={i === index} />
               </DoubleTapUpvote>
             )}
           />
@@ -90,13 +86,66 @@ export function PhotoCarousel({ photos, onUpvote }: { photos: PostPhoto[]; onUpv
           </Text>
         </View>
       )}
-      <PhotoViewer photos={photos} startAt={viewerAt} onClose={() => setViewerAt(null)} />
+      <PhotoViewer photos={photos} cardWidth={width} startAt={viewerAt} onClose={() => setViewerAt(null)} />
     </View>
   );
 }
 
+const cardFile = (photo: PostPhoto, width: number) => fittingFile(photo, { width, height: width * STRIP_RATIO });
+
+/**
+ * One photo in the card (#431). Its smallest file loads first, for the
+ * backdrop and as a preview. The sharp file waits for that, so the two don't
+ * compete on a slow connection and no file is requested twice at once, and it
+ * loads only once the photo has been on screen.
+ */
+function SlidePhoto({ photo, width, active }: { photo: PostPhoto; width: number; active: boolean }) {
+  const [ready, setReady] = useState(false);
+  const [seen, setSeen] = useState(active);
+  if (active && !seen) setSeen(true);
+  const preview = previewFile(photo);
+
+  return (
+    <>
+      {/* Soft backdrop from the photo itself, so any shape fills the frame. */}
+      <Image
+        testID={`photo-${photo.id}-backdrop`}
+        source={preview}
+        blurRadius={24}
+        contentFit="cover"
+        onLoad={() => setReady(true)}
+        // The sharp photo still loads when the small file can't.
+        onError={() => setReady(true)}
+        style={{ position: "absolute", inset: 0, opacity: 0.4 }}
+      />
+      {ready && (
+        <Image
+          testID={`photo-${photo.id}-image`}
+          source={seen ? cardFile(photo, width) : preview}
+          placeholder={preview}
+          placeholderContentFit="contain"
+          contentFit="contain"
+          transition={150}
+          style={{ flex: 1 }}
+        />
+      )}
+    </>
+  );
+}
+
 /** Full-screen photos, always on the dark theme like the web's viewer; swipe between them, with the full caption. */
-function PhotoViewer({ photos, startAt, onClose }: { photos: PostPhoto[]; startAt: number | null; onClose: () => void }) {
+function PhotoViewer({
+  photos,
+  cardWidth,
+  startAt,
+  onClose,
+}: {
+  photos: PostPhoto[];
+  /** The card's width, to start from the file it already loaded. */
+  cardWidth: number;
+  startAt: number | null;
+  onClose: () => void;
+}) {
   return (
     <Modal
       visible={startAt !== null}
@@ -107,37 +156,49 @@ function PhotoViewer({ photos, startAt, onClose }: { photos: PostPhoto[]; startA
     >
       {/* Gestures inside a Modal need their own root view (Android). */}
       <GestureHandlerRootView style={{ flex: 1 }}>
-        <ThemeProvider scheme="dark">{startAt !== null && <ViewerBody photos={photos} startAt={startAt} onClose={onClose} />}</ThemeProvider>
+        <ThemeProvider scheme="dark">
+          {startAt !== null && <ViewerBody photos={photos} cardWidth={cardWidth} startAt={startAt} onClose={onClose} />}
+        </ThemeProvider>
       </GestureHandlerRootView>
     </Modal>
   );
 }
 
-function ViewerBody({ photos, startAt, onClose }: { photos: PostPhoto[]; startAt: number; onClose: () => void }) {
+function ViewerBody({ photos, cardWidth, startAt, onClose }: { photos: PostPhoto[]; cardWidth: number; startAt: number; onClose: () => void }) {
   const { colors } = useTheme();
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const [index, setIndex] = useState(startAt);
   const [zoomed, setZoomed] = useState(false);
+  // Turning the phone changes the slides' width, so the list starts again at the current photo, not zoomed.
+  const [list, setList] = useState({ width, startAt });
+  if (list.width !== width) {
+    setList({ width, startAt: index });
+    setZoomed(false);
+  }
   const count = photos.length;
   const caption = photos[index]?.caption;
 
   return (
     <View className="flex-1 bg-canvas">
       <FlatList
+        key={list.width}
+        {...NEARBY_ONLY}
         data={photos}
         horizontal
         pagingEnabled
         // Dragging a zoomed photo moves it instead of swiping to the next one.
         scrollEnabled={!zoomed}
-        initialScrollIndex={startAt}
+        initialScrollIndex={list.startAt}
         getItemLayout={(_, i) => ({ length: width, offset: width * i, index: i })}
         showsHorizontalScrollIndicator={false}
         keyExtractor={(p) => p.id}
         onMomentumScrollEnd={(e) => setIndex(Math.round(e.nativeEvent.contentOffset.x / width))}
         renderItem={({ item, index: i }) => (
           <ZoomableImage
-            source={photoSources(item)}
+            preview={i === startAt ? cardFile(item, cardWidth) : previewFile(item)}
+            source={fittingFile(item, { width, height })}
+            fullSize={fullSizeFile(item)}
             label={altOf(item, i, count)}
             width={width}
             height={height}
