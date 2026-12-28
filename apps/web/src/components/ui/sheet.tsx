@@ -46,7 +46,7 @@ function SheetOverlay({
 }
 
 /** How far down a bottom sheet must be dragged to close, as in the app's kit Sheet. */
-const SWIPE_CLOSE_PX = 80
+export const SWIPE_CLOSE_PX = 80
 
 /**
  * Whether a finger on `target` may drag the sheet closed (#382). Not from a

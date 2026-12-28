@@ -3,6 +3,7 @@ import type { Locator, Page } from "@playwright/test";
 import { USERS } from "./data";
 import { idOf, query } from "./db";
 import { as, expect, test } from "./fixtures";
+import { centre, swipe } from "./touch";
 
 /** Scrolling a bottom sheet on a phone never closes it; a swipe down from its top does (#382). */
 
@@ -11,32 +12,6 @@ const PHONE = { width: 390, height: 844 };
 const SIDEWAYS = { width: 640, height: 360 };
 
 test.use({ ...as("member"), viewport: PHONE, hasTouch: true, isMobile: true });
-
-type Point = { x: number; y: number };
-
-/** Moves a real finger by `dy`, or through several distances in one touch, then lifts it or has the phone interrupt it. */
-async function swipe(page: Page, from: Point, dy: number | number[], end: "touchEnd" | "touchCancel" = "touchEnd") {
-  const cdp = await page.context().newCDPSession(page);
-  const send = (type: "touchStart" | "touchMove" | "touchEnd" | "touchCancel", at?: Point) =>
-    cdp.send("Input.dispatchTouchEvent", { type, touchPoints: at ? [at] : [] });
-  let y = from.y;
-  await send("touchStart", { x: from.x, y });
-  for (const distance of [dy].flat()) {
-    const start = y;
-    for (let step = 1; step <= 10; step++) {
-      y = start + (distance * step) / 10;
-      await send("touchMove", { x: from.x, y });
-    }
-  }
-  await send(end);
-  await cdp.detach();
-}
-
-async function centre(item: Locator): Promise<Point> {
-  const box = (await item.boundingBox())!;
-  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-}
-
 
 /** Waits until the sheet has slid in, so its position can be compared. */
 async function settled(sheet: Locator) {
@@ -133,7 +108,7 @@ test.describe("the report sheet, which scrolls as a whole", () => {
     const from = await centre(sheet.getByRole("radio", { name: "Rule 2" }));
     await swipe(page, from, 60);
     await expectOpenAt(sheet, y);
-    await swipe(page, from, 150, "touchCancel");
+    await swipe(page, from, 150, { end: "touchCancel" });
     await expectOpenAt(sheet, y);
     await swipe(page, from, 150);
     await expect(sheet).toBeHidden();

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
+import { useState, type MouseEvent } from "react";
 import Link from "next/link";
 import { Dialog as DialogPrimitive } from "radix-ui";
 import { ChevronLeft, ChevronRight, MessageCircle, X } from "lucide-react";
@@ -9,6 +9,8 @@ import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { RelativeTime } from "@/components/ui/relative-time";
 import { VoteControl, type VoteValue } from "@/components/post/vote-control";
+import { usePhotoTrack } from "@/hooks/use-photo-track";
+import { useSwipeDown } from "@/hooks/use-swipe-down";
 import { formatCount } from "@/lib/format";
 import { UserLink } from "@/components/user/user-link";
 import { cn } from "@/lib/utils";
@@ -37,8 +39,8 @@ export type PhotoViewerPost = {
 
 /**
  * Full-screen photo viewer (desktop and mobile). Swipe, the arrow buttons
- * or the arrow keys move between photos; Escape, × or a click anywhere
- * outside the photo and controls closes it. The author
+ * or the arrow keys move between photos; Escape, ×, a swipe down or a click
+ * anywhere outside the photo and controls closes it. The author
  * sits at the top; the caption, votes and comments at the bottom. Tapping
  * the photo hides and shows that chrome. Always dark, whatever the theme.
  *
@@ -56,28 +58,12 @@ export function PhotoLightbox({
   onClose: (index: number) => void;
   post?: PhotoViewerPost;
 }) {
-  const [index, setIndex] = useState(startIndex);
-  const [chrome, setChrome] = useState(true);
-  const track = useRef<HTMLDivElement | null>(null);
   const count = photos.length;
+  const { index, trackRef, trackHandlers, clickArrow, onKeyDown } = usePhotoTrack(count, startIndex);
+  const [controls, setControls] = useState(true);
+  const { drag, handlers: swipe } = useSwipeDown(close);
+  const chrome = controls && drag === null;
   const photo = photos[Math.min(index, count - 1)];
-
-  // Jump (without animating) to the photo that was clicked.
-  const trackRef = useCallback(
-    (el: HTMLDivElement | null) => {
-      track.current = el;
-      if (el) el.scrollLeft = startIndex * el.clientWidth;
-    },
-    [startIndex]
-  );
-
-  function go(to: number) {
-    const el = track.current;
-    if (!el) return;
-    const next = Math.max(0, Math.min(count - 1, to));
-    setIndex(next);
-    el.scrollTo({ left: next * el.clientWidth, behavior: "smooth" });
-  }
 
   function close() {
     onClose(index);
@@ -91,10 +77,9 @@ export function PhotoLightbox({
           aria-describedby={undefined}
           // The carousel puts focus back on the photo itself.
           onCloseAutoFocus={(e) => e.preventDefault()}
-          onKeyDown={(e) => {
-            if (e.key === "ArrowLeft") go(index - 1);
-            if (e.key === "ArrowRight") go(index + 1);
-          }}
+          onKeyDown={onKeyDown}
+          // The page behind shows through while the photo is pulled down.
+          style={drag ? { backgroundColor: `color-mix(in oklab, var(--canvas) ${Math.max(30, 100 - drag / 4)}%, transparent)` } : undefined}
           className="dark fixed inset-0 z-50 flex h-dvh flex-col bg-canvas text-fg outline-none duration-200 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0"
         >
           <DialogPrimitive.Title className="sr-only">
@@ -104,11 +89,16 @@ export function PhotoLightbox({
           {/* Photos */}
           <div
             ref={trackRef}
-            onScroll={(e) => {
-              const el = e.currentTarget;
-              setIndex(Math.round(el.scrollLeft / Math.max(1, el.clientWidth)));
+            {...trackHandlers}
+            onTouchStart={(e) => {
+              trackHandlers.onTouchStart();
+              swipe.onTouchStart(e);
             }}
-            className="flex min-h-0 flex-1 snap-x snap-mandatory overflow-x-auto overscroll-contain scrollbar-none"
+            onTouchMove={swipe.onTouchMove}
+            onTouchEnd={swipe.onTouchEnd}
+            onTouchCancel={swipe.onTouchCancel}
+            style={drag ? { transform: `translateY(${drag}px)`, transition: "none" } : undefined}
+            className="flex min-h-0 flex-1 touch-pan-x touch-pinch-zoom snap-x snap-mandatory overflow-x-auto overscroll-contain transition-transform duration-200 scrollbar-none"
           >
             {photos.map((p, i) => (
               <div
@@ -131,7 +121,7 @@ export function PhotoLightbox({
                   loading={Math.abs(i - startIndex) <= 1 ? "eager" : "lazy"}
                   draggable={false}
                   // Tapping the photo itself hides or shows the controls.
-                  onClick={() => setChrome((c) => !c)}
+                  onClick={() => setControls((c) => !c)}
                   className="max-h-full max-w-full select-none object-contain"
                 />
               </div>
@@ -184,8 +174,8 @@ export function PhotoLightbox({
           {/* Previous / next (touch users swipe) */}
           {count > 1 && chrome && (
             <>
-              {index > 0 && <ViewerArrow side="left" onClick={() => go(index - 1)} />}
-              {index < count - 1 && <ViewerArrow side="right" onClick={() => go(index + 1)} />}
+              {index > 0 && <ViewerArrow side="left" onClick={clickArrow(-1)} />}
+              {index < count - 1 && <ViewerArrow side="right" onClick={clickArrow(1)} />}
             </>
           )}
 
@@ -230,7 +220,7 @@ export function PhotoLightbox({
   );
 }
 
-function ViewerArrow({ side, onClick }: { side: "left" | "right"; onClick: () => void }) {
+function ViewerArrow({ side, onClick }: { side: "left" | "right"; onClick: (e: MouseEvent) => void }) {
   const Icon = side === "left" ? ChevronLeft : ChevronRight;
   return (
     <Button
