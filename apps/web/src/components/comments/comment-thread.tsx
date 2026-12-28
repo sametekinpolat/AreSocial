@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useState, useTransition, type RefObject } from "react";
+import { createContext, useContext, useRef, useState, useTransition, type RefObject } from "react";
 import {
   Bookmark,
   BookmarkCheck,
@@ -32,6 +32,7 @@ import { VoteControl, useOptimisticVote } from "@/components/post/vote-control";
 import { DoubleTapText } from "@/components/post/double-tap-upvote";
 import { CommentComposer, CommentEditor } from "@/components/comments/comment-composer";
 import { useConfirm } from "@/hooks/use-confirm";
+import { useMountedRef } from "@/hooks/use-mounted-ref";
 import { useLinkedComment } from "@/hooks/use-linked-comment";
 import { useOptimisticSave } from "@/hooks/use-optimistic-save";
 import { useShare } from "@/hooks/use-share";
@@ -46,6 +47,8 @@ import { setCommentSavedAction } from "@/actions/saved";
 import { callAction } from "@/lib/call-action";
 import type { CommentData, CommentNode } from "@/lib/comments";
 import type { Dated } from "@/lib/dated";
+import { draftPlace, dropDraft, draftSent, keepDraft, keptDraft } from "@/lib/unsent-drafts";
+import type { RichTextDoc } from "@aresocial/shared/rich-text/schema";
 import { commentDoc } from "@aresocial/shared/rich-text/comment";
 import { ReportSheet } from "@/components/reports/report-sheet";
 import { formatCount, handleLabel } from "@/lib/format";
@@ -261,6 +264,11 @@ function CommentBody({ node, onCollapse }: { node: CommentNode; onCollapse?: () 
   }
   const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
+  // An unsaved edit is kept while the tab is open, like an unsent reply (#368).
+  const editPlace = draftPlace.commentEdit(node.id);
+  const mounted = useMountedRef();
+  const replyRef = useRef<HTMLButtonElement>(null);
+  const moreRef = useRef<HTMLButtonElement>(null);
   const { confirm, isArmed } = useConfirm();
   const { share, copied } = useShare();
 
@@ -285,6 +293,22 @@ function CommentBody({ node, onCollapse }: { node: CommentNode; onCollapse?: () 
     });
   }
 
+  function saveEdit(content: RichTextDoc) {
+    setError(null);
+    startTransition(async () => {
+      const result = await callAction(() => editCommentAction(node.id, content));
+      if (result.error) {
+        setError(result.error);
+        // Nothing on the page shows it any more. The edit is kept.
+        if (!mounted.current) toast.error(`Your edit wasn't saved. ${result.error}`);
+        return;
+      }
+      draftSent(viewerId, editPlace, JSON.stringify(content));
+      setDoc(content);
+      setMode("idle");
+    });
+  }
+
   const {
     saved: isSaved,
     toggle: toggleSave,
@@ -303,22 +327,25 @@ function CommentBody({ node, onCollapse }: { node: CommentNode; onCollapse?: () 
       {mode === "edit" ? (
         <div className="mt-2">
           <CommentEditor
+            kind="edit"
             initial={doc}
+            kept={keptDraft<RichTextDoc>(viewerId, editPlace)}
+            onKeep={(content) => {
+              if (content) keepDraft(viewerId, editPlace, content, JSON.stringify(content));
+              else dropDraft(viewerId, editPlace);
+            }}
             placeholder="Edit your comment…"
             label="Edit comment"
             submitLabel="Save"
             pendingLabel="Saving…"
             pending={isPending}
-            onSubmit={(content) =>
-              run(
-                () => editCommentAction(node.id, content),
-                () => {
-                  setDoc(content);
-                  setMode("idle");
-                }
-              )
-            }
-            onCancel={() => setMode("idle")}
+            onSubmit={saveEdit}
+            onCancel={() => {
+              dropDraft(viewerId, editPlace);
+              setError(null);
+              setMode("idle");
+            }}
+            focusAfterDiscard={() => moreRef.current?.focus()}
           />
         </div>
       ) : (
@@ -348,6 +375,7 @@ function CommentBody({ node, onCollapse }: { node: CommentNode; onCollapse?: () 
             className="bg-transparent"
           />
           <Button
+            ref={replyRef}
             type="button"
             variant="ghost"
             size="sm"
@@ -370,7 +398,7 @@ function CommentBody({ node, onCollapse }: { node: CommentNode; onCollapse?: () 
           </Button>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button type="button" variant="ghost" size="icon-sm" aria-label="More comment actions">
+              <Button ref={moreRef} type="button" variant="ghost" size="icon-sm" aria-label="More comment actions">
                 <Ellipsis />
               </Button>
             </DropdownMenuTrigger>
@@ -436,6 +464,7 @@ function CommentBody({ node, onCollapse }: { node: CommentNode; onCollapse?: () 
           onDone={() => setMode("idle")}
           onSent={onSent}
           autoFocus
+          focusAfterDiscard={() => replyRef.current?.focus()}
           className="mb-2 mt-1"
         />
       )}

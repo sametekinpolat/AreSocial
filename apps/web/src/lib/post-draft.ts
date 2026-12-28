@@ -1,4 +1,6 @@
 import type { PostMedia } from "@aresocial/shared/posts";
+import { sanitizeRichText, type RichTextDoc } from "@aresocial/shared/rich-text/schema";
+import { fromPlainText, toPlainText } from "@aresocial/shared/rich-text/plain-text";
 import {
   draftPayload,
   editPayload,
@@ -14,7 +16,10 @@ import {
  * here the picked files are browser `File`s, previewed through object URLs.
  */
 
-export { EMPTY_DRAFT, draftProblem, isDraftEmpty } from "@aresocial/shared/composer";
+export { EMPTY_DRAFT, draftProblem, draftSnapshot, isDraftEmpty } from "@aresocial/shared/composer";
+
+/** On a closed composer that kept a draft (#368). */
+export const CONTINUE_DRAFT_LABEL = "Continue your draft";
 
 export type LocalMediaFile = SharedLocalMediaFile<File>;
 export type MediaDraft = SharedMediaDraft<File>;
@@ -22,6 +27,17 @@ export type PostDraft = SharedPostDraft<File>;
 
 /** A posted post's media as an editable draft. Its photos count as uploaded. */
 export const postMediaToDraft = (media: PostMedia | null): MediaDraft | null => sharedPostMediaToDraft<File>(media);
+
+/** A posted post's body as an editable draft, in the form the editor reports it, so an untouched one counts as unchanged. */
+export function savedBody({ content, body }: { content: RichTextDoc | null; body: string | null }): Pick<PostDraft, "content" | "bodyLength"> {
+  let doc = content ?? fromPlainText(body ?? "");
+  try {
+    doc = sanitizeRichText(doc);
+  } catch {
+    // Older than today's limits: edit it as it is.
+  }
+  return { content: doc, bodyLength: toPlainText(doc).length };
+}
 
 /** The request body as FormData, for createPostAction / updatePostAction. */
 function toFormData(payload: ReturnType<typeof draftPayload>, extra: Record<string, string | undefined>): FormData {

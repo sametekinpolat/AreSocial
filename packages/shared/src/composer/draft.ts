@@ -60,6 +60,25 @@ export function isDraftEmpty(draft: PostDraft): boolean {
   return !draft.title.trim() && !draft.content && !draft.media;
 }
 
+/** What of a draft's media its author can change. A photo counts from the moment it's picked, not once it's uploaded. */
+function mediaSnapshot(media: MediaDraft | null) {
+  switch (media?.kind) {
+    case undefined:
+      return null;
+    case "link":
+      return [media.kind, normalizeHref(media.url) ?? media.url.trim(), !media.noPreview];
+    case "photos":
+      return [media.kind, ...media.photos.map((p) => [p.id, p.caption?.trim() ?? ""])];
+    case "video":
+      return [media.kind, media.video.id];
+  }
+}
+
+/** A draft's contents as text, to tell whether anything changed (#368). Upload progress and link previews don't count. */
+export function draftSnapshot(draft: PostDraft): string {
+  return JSON.stringify([draft.title.trim(), draft.content, mediaSnapshot(draft.media)]);
+}
+
 /** Fallback when the `uploads` override blocks a switch that is on. */
 const NO_UPLOADS = "Uploads aren't available right now.";
 

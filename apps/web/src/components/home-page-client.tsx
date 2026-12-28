@@ -33,15 +33,19 @@ import { PostEditor } from "@/components/post/editor/post-editor";
 import { FeedMore } from "@/components/post/feed-more";
 import { FeedSkeleton } from "@/components/loading/skeletons";
 import { LoadingRegion } from "@/components/ui/skeleton";
+import { useDiscardSheet } from "@/hooks/use-discard-sheet";
+import { useMediaQuery } from "@/hooks/use-media-query";
 import { usePostComposer } from "@/hooks/use-post-composer";
 import { ComposerFlairPicker } from "@/components/flairs/composer-flair-picker";
 import { useInfiniteFeed } from "@/hooks/use-infinite-feed";
 import type { Dated } from "@/lib/dated";
 import { loadHomeFeedAction } from "@/actions/feed";
 import type { Page } from "@aresocial/shared/api";
+import { CONTINUE_DRAFT_LABEL } from "@/lib/post-draft";
 import { eventTimeParts } from "@aresocial/shared/event-time";
 import { HOME_FEED_TABS } from "@aresocial/shared/home-feed";
 import { HOME_FEED_SORTS, type HomeFeedSort } from "@aresocial/shared/validations/api";
+import { draftPlace } from "@/lib/unsent-drafts";
 import { cn, slugify } from "@/lib/utils";
 
 type JoinedCommunity = { id: string; name: string };
@@ -101,44 +105,43 @@ function CommunityPicker({
 }
 
 /* ── Composer ───────────────────────────────────────────────────────────── */
+/**
+ * One composer for every width: a card in the page, or the full screen on
+ * phones. Turning a phone or resizing the window only changes how it looks,
+ * so the text, the uploads and the cursor stay (#368).
+ */
 function PostComposer({ joinedCommunities }: { joinedCommunities: JoinedCommunity[] }) {
   const { data: session } = useSession();
   const router = useRouter();
   const composerRef = useRef<HTMLDivElement>(null);
-  const titleRef = useRef<HTMLTextAreaElement>(null);
-  const [isExpanded, setIsExpanded] = useState(false);
-  const [isMobileComposerOpen, setIsMobileComposerOpen] = useState(false);
-  const [isMobileViewport, setIsMobileViewport] = useState(false);
-  const [selectedCommunity, setSelectedCommunity] = useState<JoinedCommunity | null>(null);
-  const composer = usePostComposer(selectedCommunity?.id ?? null);
-  const { setStatus } = composer;
-
-  useEffect(() => {
-    const mediaQuery = window.matchMedia("(max-width: 767px)");
-
-    const syncViewport = (event?: MediaQueryListEvent) => {
-      const matches = event?.matches ?? mediaQuery.matches;
-      setIsMobileViewport(matches);
-      if (matches) setIsExpanded(false);
-      else setIsMobileComposerOpen(false);
-    };
-
-    syncViewport();
-    mediaQuery.addEventListener("change", syncViewport);
-    return () => mediaQuery.removeEventListener("change", syncViewport);
-  }, []);
+  const promptRef = useRef<HTMLButtonElement>(null);
+  const [isOpen, setIsOpen] = useState(false);
+  const isPhone = useMediaQuery("(max-width: 767px)");
+  const isSheet = isOpen && isPhone;
+  const composer = usePostComposer(draftPlace.home);
+  const { editorRef, setStatus, isPending, isEmpty, unsaved, reset } = composer;
 
   function openComposer() {
     setStatus(null);
-    if (window.matchMedia("(max-width: 767px)").matches) {
-      setIsMobileComposerOpen(true);
-    } else {
-      // Focus the title at once: later, it would take the focus from where the reader went next (#420).
-      flushSync(() => setIsExpanded(true));
-      titleRef.current?.focus({ preventScroll: true });
+    // Focus the title at once: later, it would take the focus from where the reader went next (#420).
+    flushSync(() => setIsOpen(true));
+    editorRef.current?.focus();
+    if (!window.matchMedia("(max-width: 767px)").matches) {
       composerRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
     }
   }
+
+  function close() {
+    setIsOpen(false);
+    reset();
+  }
+  const discard = useDiscardSheet({
+    kind: composer.saved ? "edit" : "post",
+    onDiscard: close,
+    focusText: () => editorRef.current?.focus(),
+    focusAfterDiscard: () => promptRef.current?.focus(),
+  });
+  const cancel = () => (unsaved ? discard.ask() : close());
 
   // Global + buttons on this page ask us to open the composer…
   useComposeRequest(() => {
@@ -158,43 +161,42 @@ function PostComposer({ joinedCommunities }: { joinedCommunities: JoinedCommunit
   }, []);
 
   useEffect(() => {
-    if (!isMobileComposerOpen) return;
+    if (!isSheet) return;
+    const card = composerRef.current;
     const prev = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     return () => {
       document.body.style.overflow = prev;
+      // Still open: the phone was turned, and the composer is a card in the page now.
+      if (card?.querySelector("form")) card.scrollIntoView({ block: "nearest" });
     };
-  }, [isMobileComposerOpen]);
+  }, [isSheet]);
 
   // Clicking away from an untouched composer folds it back up.
-  const isEmpty = composer.isEmpty;
   useEffect(() => {
-    if (!isExpanded || isMobileViewport) return;
+    if (!isOpen || isPhone || unsaved) return;
 
     const handlePointerDown = (event: MouseEvent) => {
       const target = event.target as HTMLElement;
       // Ignore clicks inside portalled menus (community picker, link popover).
       if (target.closest("[data-slot=dropdown-menu-content],[data-slot=popover-content]")) return;
-      if (!composerRef.current?.contains(target) && isEmpty) setIsExpanded(false);
+      if (!composerRef.current?.contains(target)) setIsOpen(false);
     };
 
     document.addEventListener("mousedown", handlePointerDown);
     return () => document.removeEventListener("mousedown", handlePointerDown);
-  }, [isExpanded, isMobileViewport, isEmpty]);
+  }, [isOpen, isPhone, unsaved]);
 
-  function submitPost(options?: { closeMobileComposer?: boolean }) {
+  function submitPost() {
     // Every post goes to a community the author picked (#195).
-    if (!selectedCommunity) {
+    if (!composer.community) {
       setStatus({
         type: "error",
         text: joinedCommunities.length > 0 ? "Pick a community to post in." : "Join a community to post.",
       });
       return;
     }
-    composer.submit({ communityId: selectedCommunity.id }, () => {
-      if (options?.closeMobileComposer) setIsMobileComposerOpen(false);
-      else setIsExpanded(false);
-    });
+    composer.submit(() => setIsOpen(false));
   }
 
   if (!session?.user) return null;
@@ -206,108 +208,60 @@ function PostComposer({ joinedCommunities }: { joinedCommunities: JoinedCommunit
       <ActionAlert message={composer.status} />
     </>
   );
-  const { isPending } = composer;
   // Nowhere to post yet: keep Post disabled rather than let it fail.
   const canSubmit = composer.canSubmit && joinedCommunities.length > 0;
+  const picker =
+    joinedCommunities.length > 0 ? (
+      <CommunityPicker
+        block={isSheet}
+        communities={joinedCommunities}
+        selected={composer.community}
+        disabled={!!composer.saved || isPending}
+        onSelect={composer.setCommunity}
+      />
+    ) : (
+      <JoinToPost />
+    );
 
   return (
-    <>
-      {/* Inline composer (tablet/desktop) + trigger (mobile) */}
-      <div
-        ref={composerRef}
-        className={cn(
-          "rounded-card border bg-surface p-3 shadow-card transition-[border-color,box-shadow] duration-200",
-          isExpanded ? "border-tint-line ring-4 ring-tint-softer" : "border-line"
-        )}
-      >
-        {!isExpanded ? (
-          <div className="flex items-center gap-3">
-            <Avatar name={handle} src={session.user.image} size="md" />
-            <button
-              type="button"
-              className="flex h-11 flex-1 items-center rounded-chip bg-surface-2 px-4 text-left text-[15px] text-fg-subtle transition-colors hover:bg-surface-3"
-              onClick={openComposer}
-            >
-              What&apos;s on your mind?
-            </button>
-            <Button size="icon" variant="soft" className="md:hidden" aria-label="Write a post" onClick={openComposer}>
-              <PenLine />
-            </Button>
-          </div>
-        ) : (
-          <form
-            className="flex flex-col gap-3"
-            onSubmit={(e) => {
-              e.preventDefault();
-              submitPost();
-            }}
+    <div
+      ref={composerRef}
+      {...(isSheet && { role: "dialog", "aria-modal": true, "aria-label": "Create a post" })}
+      className={
+        isSheet
+          ? "fixed inset-0 z-50 m-0 flex flex-col bg-surface animate-in slide-in-from-bottom-8 fade-in-0 duration-300"
+          : cn(
+              "rounded-card border bg-surface p-3 shadow-card transition-[border-color,box-shadow] duration-200",
+              isOpen ? "border-tint-line ring-4 ring-tint-softer" : "border-line"
+            )
+      }
+    >
+      {!isOpen ? (
+        <div className="flex items-center gap-3">
+          <Avatar name={handle} src={session.user.image} size="md" />
+          <button
+            ref={promptRef}
+            type="button"
+            className="flex h-11 flex-1 items-center rounded-chip bg-surface-2 px-4 text-left text-[15px] text-fg-subtle transition-colors hover:bg-surface-3"
+            onClick={openComposer}
           >
-            <PostEditor
-              key={composer.editorKey}
-              handleRef={composer.editorRef}
-              titleRef={titleRef}
-              onChange={composer.setDraft}
-              disabled={isPending}
-              titlePlaceholder="What's on your mind?"
-            />
-            <ComposerFlairPicker composer={composer} />
-            {messageBlock}
-            <div className="flex items-center justify-between gap-3">
-              {joinedCommunities.length > 0 ? (
-                <CommunityPicker
-                  communities={joinedCommunities}
-                  selected={composer.saved?.community ?? selectedCommunity}
-                  disabled={!!composer.saved}
-                  onSelect={setSelectedCommunity}
-                />
-              ) : (
-                <JoinToPost />
-              )}
-              <div className="flex items-center gap-2">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => {
-                    setIsExpanded(false);
-                    setStatus(null);
-                  }}
-                >
-                  Cancel
-                </Button>
-                <Button type="submit" size="sm" disabled={!canSubmit}>
-                  {composer.submitLabel}
-                </Button>
-              </div>
-            </div>
-          </form>
-        )}
-        {!isExpanded && composer.status?.type === "success" && <div className="pt-3">{messageBlock}</div>}
-      </div>
-
-      {/* Full-screen composer (mobile) */}
-      {isMobileComposerOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Create a post"
-          className="fixed inset-0 z-50 flex flex-col bg-surface animate-in slide-in-from-bottom-8 fade-in-0 duration-300 md:hidden"
+            {isEmpty ? "What's on your mind?" : CONTINUE_DRAFT_LABEL}
+          </button>
+          <Button size="icon" variant="soft" className="md:hidden" aria-label="Write a post" onClick={openComposer}>
+            <PenLine />
+          </Button>
+        </div>
+      ) : (
+        <form
+          className={isSheet ? "flex min-h-0 flex-1 flex-col" : "flex flex-col gap-3"}
+          onSubmit={(e) => {
+            e.preventDefault();
+            submitPost();
+          }}
         >
-          <form
-            className="flex min-h-0 flex-1 flex-col"
-            onSubmit={(e) => {
-              e.preventDefault();
-              submitPost({ closeMobileComposer: true });
-            }}
-          >
+          {isSheet && (
             <div className="flex h-(--topbar-h) shrink-0 items-center justify-between border-b border-line px-2">
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                aria-label="Close"
-                onClick={() => setIsMobileComposerOpen(false)}
-              >
+              <Button type="button" variant="ghost" size="icon" aria-label="Close" onClick={cancel} disabled={isPending}>
                 <X className="size-6" />
               </Button>
               <p className="font-display text-lg font-semibold">{composer.saved ? "Edit post" : "New post"}</p>
@@ -315,37 +269,47 @@ function PostComposer({ joinedCommunities }: { joinedCommunities: JoinedCommunit
                 {composer.submitLabel}
               </Button>
             </div>
-
-            <PostEditor
-              key={composer.editorKey}
-              handleRef={composer.editorRef}
-              layout="sheet"
-              autoFocus
-              onChange={composer.setDraft}
-              disabled={isPending}
-              titlePlaceholder="Give it a title"
-              header={
+          )}
+          <PostEditor
+            key={composer.editorKey}
+            initial={composer.draft}
+            handleRef={editorRef}
+            layout={isSheet ? "sheet" : "inline"}
+            onChange={composer.setDraft}
+            disabled={isPending}
+            titlePlaceholder={isSheet ? "Give it a title" : "What's on your mind?"}
+            header={
+              isSheet && (
                 <>
-                  {joinedCommunities.length > 0 ? (
-                    <CommunityPicker
-                      block
-                      communities={joinedCommunities}
-                      selected={composer.saved?.community ?? selectedCommunity}
-                      disabled={!!composer.saved}
-                      onSelect={setSelectedCommunity}
-                    />
-                  ) : (
-                    <JoinToPost />
-                  )}
+                  {picker}
                   <ComposerFlairPicker composer={composer} />
                   {messageBlock}
                 </>
-              }
-            />
-          </form>
-        </div>
+              )
+            }
+          />
+          {!isSheet && (
+            <>
+              <ComposerFlairPicker composer={composer} />
+              {messageBlock}
+              <div className="flex items-center justify-between gap-3">
+                {picker}
+                <div className="flex items-center gap-2">
+                  <Button type="button" variant="ghost" size="sm" onClick={cancel} disabled={isPending}>
+                    Cancel
+                  </Button>
+                  <Button type="submit" size="sm" disabled={!canSubmit}>
+                    {composer.submitLabel}
+                  </Button>
+                </div>
+              </div>
+            </>
+          )}
+        </form>
       )}
-    </>
+      {!isOpen && composer.status?.type === "success" && <div className="pt-3">{messageBlock}</div>}
+      {discard.sheet}
+    </div>
   );
 }
 

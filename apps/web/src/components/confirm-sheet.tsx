@@ -15,6 +15,7 @@ export function ConfirmSheet({
   title,
   description,
   confirmLabel,
+  cancelLabel = "Cancel",
   pendingLabel,
   pending = false,
   onConfirm,
@@ -25,6 +26,7 @@ export function ConfirmSheet({
   title: string;
   description: string;
   confirmLabel: string;
+  cancelLabel?: string;
   pendingLabel?: string;
   pending?: boolean;
   onConfirm: () => void;
@@ -44,7 +46,7 @@ export function ConfirmSheet({
             {pending ? (pendingLabel ?? confirmLabel) : confirmLabel}
           </Button>
           <Button variant="ghost" className="flex-1" onClick={() => onOpenChange(false)} disabled={pending}>
-            Cancel
+            {cancelLabel}
           </Button>
         </SheetFooter>
       </SheetContent>
