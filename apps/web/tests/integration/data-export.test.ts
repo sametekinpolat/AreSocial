@@ -401,11 +401,11 @@ describe("expireDataExports", () => {
     const user = await makeUser();
     const { id } = await exportOf(user.id);
 
-    expect(await expireDataExports()).toEqual({ expired: 0, failed: 0 });
+    expect(await expireDataExports()).toEqual({ expired: 0, failed: 0, kept: 0 });
     expect(store.vault.has(dataExportKey(id))).toBe(true);
 
     const afterExpiry = new Date(Date.now() + DATA_EXPORT_LIMITS.keepMs + HOUR);
-    expect(await expireDataExports(afterExpiry)).toEqual({ expired: 1, failed: 0 });
+    expect(await expireDataExports(afterExpiry)).toEqual({ expired: 1, failed: 0, kept: 0 });
     expect(store.vault.has(dataExportKey(id))).toBe(false);
     const row = await prisma.dataExport.findUniqueOrThrow({ where: { id } });
     expect(row).toMatchObject({ status: "EXPIRED", objectKey: null });
@@ -417,12 +417,12 @@ describe("expireDataExports", () => {
     const fine = await exportOf((await makeUser()).id);
     const afterExpiry = new Date(Date.now() + DATA_EXPORT_LIMITS.keepMs + HOUR);
     vi.mocked(tryDeleteObjects).mockResolvedValueOnce([dataExportKey(stuck.id)]);
-    expect(await expireDataExports(afterExpiry)).toEqual({ expired: 1, failed: 0 });
+    expect(await expireDataExports(afterExpiry)).toEqual({ expired: 1, failed: 0, kept: 1 });
     const rowOf = (id: string) => prisma.dataExport.findUniqueOrThrow({ where: { id } });
     expect(await rowOf(stuck.id)).toMatchObject({ status: "READY", objectKey: dataExportKey(stuck.id) });
     expect(await rowOf(fine.id)).toMatchObject({ status: "EXPIRED", objectKey: null });
 
-    expect(await expireDataExports(afterExpiry)).toEqual({ expired: 1, failed: 0 });
+    expect(await expireDataExports(afterExpiry)).toEqual({ expired: 1, failed: 0, kept: 0 });
     expect(await rowOf(stuck.id)).toMatchObject({ status: "EXPIRED", objectKey: null });
   });
 
@@ -431,7 +431,7 @@ describe("expireDataExports", () => {
     const { id } = expectOk(await requestDataExport(user.id));
 
     const muchLater = new Date(Date.now() + 3 * 24 * HOUR);
-    expect(await expireDataExports(muchLater)).toEqual({ expired: 0, failed: 1 });
+    expect(await expireDataExports(muchLater)).toEqual({ expired: 0, failed: 1, kept: 0 });
     expect((await prisma.dataExport.findUniqueOrThrow({ where: { id } })).status).toBe("FAILED");
   });
 
@@ -439,7 +439,7 @@ describe("expireDataExports", () => {
     const { id } = expectOk(await requestDataExport((await makeUser()).id));
     queuedExports.add(id);
     const muchLater = new Date(Date.now() + 3 * 24 * HOUR);
-    expect(await expireDataExports(muchLater)).toEqual({ expired: 0, failed: 0 });
+    expect(await expireDataExports(muchLater)).toEqual({ expired: 0, failed: 0, kept: 0 });
     expect((await prisma.dataExport.findUniqueOrThrow({ where: { id } })).status).toBe("PENDING");
   });
 });
