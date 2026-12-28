@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { API_LIMITS, COMMUNITY_DIRECTORY_SORTS, COMMUNITY_POST_SORTS } from "@aresocial/shared/validations/api";
+import { API_LIMITS, COMMUNITY_DIRECTORY_SORTS, COMMUNITY_POST_SORTS, NOTIFICATION_FILTERS } from "@aresocial/shared/validations/api";
 import { COMMENT_SORTS } from "@aresocial/shared/comments";
 import { decodeCursor, encodeCursor, type CursorKind } from "@/lib/pagination";
 
@@ -30,6 +30,7 @@ const LISTS: [scope: string, kind: CursorKind][] = [
   [`saved-comments:${ID}`, "date"],
   ...["urgent", "others", "about-you"].map((group): [string, CursorKind] => [`reports:${ID}:PENDING:${group}`, "date"]),
   [`reports:${ID}:DISMISSED:all`, "date"],
+  ...NOTIFICATION_FILTERS.map((filter): [string, CursorKind] => [`notifications:${ID}:${filter}`, "date"]),
   ["inbox", "date"],
   ["messages", "date"],
 ];

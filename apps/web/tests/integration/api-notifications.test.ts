@@ -65,6 +65,25 @@ describe("GET /api/v1/me/notifications", () => {
     expect(Object.fromEntries(items.map((n) => [n.id, n.href]))).toEqual(expected);
   });
 
+  it("pages and filters, and answers a wrong query with an error (#475)", async () => {
+    const me = await makeAppUser();
+    const token = await tokenFor(me);
+    await prisma.notification.createMany({
+      data: Array.from({ length: 51 }, (_, i) => ({ userId: me.id, type: i ? ("REPLY" as const) : ("COMMUNITY_EVENT" as const), createdAt: new Date(1_800_000_000_000 - i * 1_000) })),
+    });
+    const get = (query: string) => listRoute(request(`/api/v1/me/notifications${query}`, { token }), ctx());
+    // As installed apps ask, without a query: the latest 50.
+    const first = await list(token);
+    expect(first.items).toHaveLength(50);
+    expect(first).toMatchObject({ unread: 51, newest: first.items[0].createdAt });
+    const second = await json<NotificationsResponse>(await get(`?cursor=${first.nextCursor}`), 200);
+    expect(second).toMatchObject({ items: [{ type: "REPLY" }], nextCursor: null });
+    expect((await json<NotificationsResponse>(await get("?filter=events"), 200)).items).toHaveLength(1);
+    for (const query of ["?filter=nope", "?since=yesterday", "?cursor=bm9wZQ", `?filter=events&cursor=${first.nextCursor}`]) {
+      expect((await get(query)).status, query).toBe(400);
+    }
+  });
+
   it("sends nothing from a removed post (#472)", async () => {
     const me = await makeAppUser();
     const post = await makePost(me, await makeCommunity(me), "Exam tips");
@@ -81,7 +100,7 @@ describe("GET /api/v1/me/notifications", () => {
     await makeComment(troll, await makePost(me, await makeCommunity(me)));
     expectOk(await blockUser(me.id, { userId: troll.id }));
     const token = await tokenFor(me);
-    expect(await list(token)).toEqual({ items: [], unread: 0 });
+    expect(await list(token)).toEqual({ items: [], unread: 0, nextCursor: null, newest: null });
   });
 
   it("needs a signed-in user", async () => {

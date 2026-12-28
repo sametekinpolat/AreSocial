@@ -8,6 +8,7 @@ import { setCachedMembership } from "@/hooks/use-communities";
 import { useDeletePost, useEditPost } from "@/hooks/use-composer";
 import { setCachedRsvp } from "@/hooks/use-events";
 import { findLoadedPost, patchCachedPost, postKeys } from "@/hooks/use-posts";
+import { useVotePost } from "@/hooks/use-vote";
 import { api } from "@/lib/api";
 import { recentSearchesKey } from "@/lib/recent-searches";
 import { makePost } from "./fixtures";
@@ -124,7 +125,32 @@ describe("on the results screen", () => {
     await fireEvent.press(screen.getByRole("button", { name: "Upvote" }));
 
     expect(await screen.findByText(OFFLINE)).toBeOnTheScreen();
-    expect(screen.getByLabelText("Score 11")).toBeOnTheScreen();
+    expect(await screen.findByLabelText("Score 11")).toBeOnTheScreen();
+    expect(findLoadedPost(client, "p1")).toMatchObject({ upvotes: 13, myVote: 1 });
+  });
+
+  it("a second tap before the first vote is drawn takes it back, and a failure keeps the first", async () => {
+    const post = makePost({ id: "p1" });
+    client.setQueryData(postKeys.homeFeed("new"), { pages: [{ items: [post], nextCursor: null }], pageParams: [[]] });
+    let arrive!: () => void;
+    mocked.posts.vote
+      .mockImplementationOnce(() => new Promise((resolve) => (arrive = () => resolve({ upvotes: 13, downvotes: 2, myVote: 1 } as never))))
+      .mockRejectedValueOnce(offline());
+    const { result } = await renderHook(() => useVotePost(post), { wrapper: Wrapper });
+    // As the button has it until the card is drawn again.
+    const { vote } = result.current;
+    await act(async () => {
+      vote(1);
+      // Nothing while the first is on its way.
+      vote(1);
+    });
+    expect(mocked.posts.vote.mock.calls).toEqual([["p1", 1]]);
+    await act(async () => arrive());
+    await waitFor(() => expect(client.isMutating()).toBe(0));
+
+    await act(async () => vote(1));
+    await waitFor(() => expect(client.isMutating()).toBe(0));
+    expect(mocked.posts.vote.mock.calls).toEqual([["p1", 1], ["p1", 0]]);
     expect(findLoadedPost(client, "p1")).toMatchObject({ upvotes: 13, myVote: 1 });
   });
 

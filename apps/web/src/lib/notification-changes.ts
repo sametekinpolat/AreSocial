@@ -27,11 +27,11 @@ export function withChanges(page: NotificationPage, changes: Change[]): Notifica
     if (!n.isRead) readHere++;
     return { ...n, isRead: true, inviteStatus: own.map(answerOf).findLast(Boolean) ?? n.inviteStatus };
   });
-  // After "Mark all read", only what's newer than it is left, and that is in the list.
+  // After "Mark all read", only what's newer than it is left. A filter may hide some of that until the next load.
   const unread = changes.some((c) => "upTo" in c)
     ? items.filter((n) => !n.isRead).length
     : Math.max(0, page.unread - readHere);
-  return { items, unread };
+  return { ...page, items, unread };
 }
 
 /**
@@ -45,6 +45,18 @@ export function remainingChanges(changes: Change[], page: NotificationPage, save
     const answer = answerOf(change);
     return page.items.some((n) => covers(change, n) && (!n.isRead || (answer && n.inviteStatus !== answer)));
   });
+}
+
+/**
+ * A fresh first batch with the older rows already shown kept under it (#475),
+ * until the whole list has loaded again.
+ */
+export function withOlder(shown: NotificationPage, first: NotificationPage): NotificationPage {
+  const last = first.items.at(-1);
+  if (!last || !first.nextCursor) return first;
+  const fresh = new Set(first.items.map((n) => n.id));
+  const older = shown.items.filter((n) => n.createdAt <= last.createdAt && !fresh.has(n.id));
+  return older.length ? { ...first, items: [...first.items, ...older], nextCursor: shown.nextCursor } : first;
 }
 
 /** How many unread notifications are newer than everything in the list before, to announce them. */
