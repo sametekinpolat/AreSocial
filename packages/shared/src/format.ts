@@ -124,9 +124,12 @@ export function slugify(text: string): string {
     .toLowerCase()
     .trim()
     .replace(/[^\w\s]/g, "")
-    .replace(/\s+/g, "_")
-    .replace(/^_+|_+$/g, "");
-  return slug || "post";
+    .replace(/\s+/g, "_");
+  // Cut by hand: /_+$/ slows down sharply on long runs of "_" inside the text.
+  let [start, end] = [0, slug.length];
+  while (slug[start] === "_") start++;
+  while (end > start && slug[end - 1] === "_") end--;
+  return slug.slice(start, end) || "post";
 }
 
 /** Canonical URL of a post: /communities/[name]/comments/[id]/[slug]. */

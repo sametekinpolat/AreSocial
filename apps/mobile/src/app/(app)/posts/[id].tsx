@@ -114,7 +114,7 @@ function PostWithComments({
   const rows = commentRows(tree, collapsed);
   const replyTo = mode.kind === "reply" ? mode.parent.id : null;
   const reveal = useRevealRow(list, rows.findIndex((r) => !r.more && r.node.id === replyTo), replyTo);
-  const linkedId = comments.data?.linked?.at(-1);
+  const linkedId = comments.data?.linked?.at(-1) ?? null;
   const scroll = useScrollToComment(list, linkedId ? rows.findIndex((r) => !r.more && r.node.id === linkedId) : -1);
   const visibleCount = post.commentCount;
   const nextCursor = comments.data?.nextCursor;

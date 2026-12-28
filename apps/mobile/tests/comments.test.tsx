@@ -374,7 +374,8 @@ describe("a linked comment (#419)", () => {
     await renderPost();
     await screen.findByText("Late reply");
     await fireEvent.press(screen.getAllByRole("button", { name: "More actions" })[1]);
-    await fireEvent.press(screen.getByRole("button", { name: "Share" }));
+    // The post has its own Share button, above.
+    await fireEvent.press(screen.getAllByRole("button", { name: "Share" }).at(-1)!);
     expect(share.mock.lastCall![0]).toMatchObject({ url: expect.stringMatching(new RegExp(`/comments/p1/.+\\?comment=${LINKED}$`)) });
   });
 });

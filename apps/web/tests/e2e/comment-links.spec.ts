@@ -37,11 +37,9 @@ test.beforeAll(async () => {
   for (const [i, id] of replies.entries()) await add(id, `Reply number ${i + 1}.`, 61 + i, root);
 });
 
-test.afterAll(async () => {
-  await query(`DELETE FROM "Community" WHERE id = $1`, [club.id]);
-});
-
 const item = (page: Page, id: string) => page.locator(`#comment-${id}`);
+/** In the page itself: while it streams in, a hidden copy can sit outside "main" for a moment. */
+const shownText = (page: Page, text: string) => page.getByRole("main").getByText(text, { exact: true });
 const linked = (page: Page) => page.getByRole("group", { name: "Linked comment" });
 
 /** The late reply is focused, in view, and first, right under the comment it answers. */
@@ -65,10 +63,10 @@ test.describe("as a member", () => {
   test("a reply past the first five of a comment past the first page is first, in every sort", async ({ page }) => {
     await page.goto(`${path}?comment=${late}`);
     await expectLinked(page);
-    await expect(page.getByText("Filler 0", { exact: true })).toBeAttached();
+    await expect(shownText(page, "Filler 0")).toBeAttached();
 
     await page.getByRole("button", { name: "Load more comments" }).click();
-    await expect(page.getByText("Filler 54", { exact: true })).toBeAttached();
+    await expect(shownText(page, "Filler 54")).toBeAttached();
     await expectFirst(page);
 
     await page.getByRole("tab", { name: "New" }).or(page.getByRole("radio", { name: "New" })).first().click();
@@ -100,14 +98,14 @@ test.describe("as a member", () => {
     const message = page.getByText("This comment doesn't exist or was removed.");
     await page.goto(`${path}?comment=${randomUUID()}`);
     await expect(message).toBeVisible();
-    await expect(page.getByText("Filler 0", { exact: true })).toBeAttached();
+    await expect(shownText(page, "Filler 0")).toBeAttached();
 
     await page.goto(`/communities/${club.name}/comments/${other.id}/another_post?comment=${late}`);
     await expect(message).toBeVisible();
     await expect(page.getByText("No comments yet")).toBeVisible();
 
     await page.goto(`${path}?comment=nonsense`);
-    await expect(page.getByText("Filler 0", { exact: true })).toBeAttached();
+    await expect(shownText(page, "Filler 0")).toBeAttached();
     await expect(message).toHaveCount(0);
   });
 
