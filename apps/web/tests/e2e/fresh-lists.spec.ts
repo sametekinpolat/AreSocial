@@ -186,6 +186,56 @@ test.describe("mod tools", () => {
     await expect(row).toHaveCount(0);
     await expect(tile(page, "Moderators", before - 1)).toBeVisible();
   });
+
+  test("a rule shows as soon as it's added, also the first one, then moves and goes (#381)", async ({ page }) => {
+    const club = await makeClub();
+    const panel = await openTab(page, club, "Rules");
+    const rules = panel.getByRole("listitem");
+    const add = async (title: string) => {
+      await panel.locator("#rule-title").fill(title);
+      await panel.getByRole("button", { name: "Add rule" }).click();
+    };
+    await expect(panel.getByText("No rules yet")).toBeVisible();
+    await add("Be kind");
+    await expect(rules).toHaveText([/Be kind/]);
+    await expect(tile(page, "Rules", 1)).toBeVisible();
+    await expect(panel.locator("#rule-title")).toHaveValue("");
+    await add("No spam");
+    await expect(rules).toHaveText([/Be kind/, /No spam/]);
+
+    await panel.getByRole("button", { name: 'Move "No spam" up' }).click();
+    await expect(rules).toHaveText([/No spam/, /Be kind/]);
+    await expect(panel.getByRole("button", { name: 'Move "No spam" down' })).toBeEnabled();
+    await expect(rules).toHaveText([/No spam/, /Be kind/]);
+
+    await panel.getByRole("button", { name: 'Delete "No spam"' }).click();
+    await panel.getByRole("button", { name: 'Confirm delete "No spam"' }).click();
+    await expect(rules).toHaveText([/Be kind/]);
+    await expect(tile(page, "Rules", 1)).toBeVisible();
+  });
+
+  test("an order from an outdated page is refused, then the current rules show (#381)", async ({ page }) => {
+    const club = await makeClub();
+    const insert = (title: string, position: number) =>
+      query(`INSERT INTO "CommunityRule" (id, "communityId", title, "displayOrder") VALUES (gen_random_uuid(), $1, $2, $3)`, [club.id, title, position]);
+    await insert("Be kind", 0);
+    await insert("No spam", 1);
+    await page.goto(`/communities/${club.name}/settings`);
+    const rules = page.getByRole("listitem").filter({ has: page.getByRole("button", { name: /^Move "/ }) });
+    await expect(rules).toHaveText([/Be kind/, /No spam/]);
+
+    // Another moderator adds a rule at the top while the page is open.
+    await insert("No exam leaks", -1);
+    await page.getByRole("button", { name: 'Move "No spam" up' }).click();
+    await expect(page.getByText("The rules have changed. Check the list and try again.")).toBeVisible();
+    await expect(rules).toHaveText([/No exam leaks/, /Be kind/, /No spam/]);
+
+    await page.getByRole("button", { name: 'Move "No spam" up' }).click();
+    await expect(rules).toHaveText([/No exam leaks/, /No spam/, /Be kind/]);
+    await expect
+      .poll(async () => (await query<{ title: string }>(`SELECT title FROM "CommunityRule" WHERE "communityId" = $1 ORDER BY "displayOrder"`, [club.id])).map((r) => r.title))
+      .toEqual(["No exam leaks", "No spam", "Be kind"]);
+  });
 });
 
 test("Saved drops a deleted post from any batch and keeps the older ones loaded", async ({ page }) => {

@@ -4,7 +4,7 @@ import { signalUnread } from "@/lib/realtime/bus";
 import { staffBadgeOf, staffBadgeSelect } from "@/lib/queries/badges";
 import { CommunityStatus, InviteStatus, NotificationType } from "@/generated/prisma/client";
 import { RuleOrderBodySchema } from "@aresocial/shared/validations/api";
-import { AddRuleSchema, CreateCommunitySchema, InviteUserSchema } from "@aresocial/shared/validations/community";
+import { AddRuleSchema, CreateCommunitySchema, InviteUserSchema, RULE_LIMITS } from "@aresocial/shared/validations/community";
 import { getModerationContext } from "@/lib/moderation/permissions";
 import { NO_USER } from "@/lib/queries/post-card";
 import type { Prisma } from "@/generated/prisma/client";
@@ -15,6 +15,7 @@ import { fail, guard, invalid, isUniqueViolation, ok, unexpected, type ServiceRe
 import { isBlockedBetween } from "@/lib/services/blocks";
 import { banProblem, closedFail, isBannedFrom, isClosed, joinProblem, lockMembership } from "@/lib/services/community-access";
 import { isLeaving, lockOwnership } from "@/lib/services/community-handover";
+import { displayOrder, isFullOrder, lockCommunityLists } from "@/lib/services/community-lists";
 import { listedUserWhere } from "@/lib/queries/account-visibility";
 import { liveCommunityWhere, realCommunity } from "@/lib/queries/community-visibility";
 
@@ -155,7 +156,7 @@ export async function getJoinedAmong(userId: string, communityIds: string[]): Pr
 export async function getCommunityRules(communityId: string) {
   return prisma.communityRule.findMany({
     where: { communityId },
-    orderBy: { displayOrder: "asc" },
+    orderBy: displayOrder,
     select: { id: true, title: true, description: true, displayOrder: true },
   });
 }
@@ -184,8 +185,8 @@ export async function getCommunityOverview(name: string, viewerId: string | null
   const community = await prisma.community.findUnique({
     where: { name, ...liveCommunityWhere },
     include: {
-      rules: { orderBy: { displayOrder: "asc" } },
-      flairs: { where: { active: true }, select: { id: true, name: true, colorHex: true }, orderBy: [{ displayOrder: "asc" }, { createdAt: "asc" }] },
+      rules: { orderBy: displayOrder },
+      flairs: { where: { active: true }, select: { id: true, name: true, colorHex: true }, orderBy: displayOrder },
     },
   });
   if (!community) return null;
@@ -253,7 +254,7 @@ export async function getCommunitySummary(name: string, viewerId: string | null)
       ownerId: true,
       memberCount: true,
       rules: {
-        orderBy: { displayOrder: "asc" },
+        orderBy: displayOrder,
         select: { id: true, title: true, description: true },
       },
     },
@@ -421,19 +422,22 @@ export async function addRule(
     return fail("FORBIDDEN", "Unauthorized: you do not have permission to manage rules.");
   }
 
-  const lastRule = await prisma.communityRule.findFirst({
-    where: { communityId },
-    orderBy: { displayOrder: "desc" },
-    select: { displayOrder: true },
-  });
-  const displayOrder = (lastRule?.displayOrder ?? -1) + 1;
-
   return guard("addRule", "Something went wrong while adding the rule.", async () => {
-    await prisma.communityRule.create({ data: { communityId, title, description, displayOrder } });
+    const added = await prisma.$transaction(async (tx) => {
+      await lockCommunityLists(tx, communityId);
+      const { _count, _max } = await tx.communityRule.aggregate({ where: { communityId }, _count: true, _max: { displayOrder: true } });
+      if (_count >= RULE_LIMITS.perCommunityMax) return false;
+      await tx.communityRule.create({ data: { communityId, title, description, displayOrder: (_max.displayOrder ?? -1) + 1 } });
+      return true;
+    });
+    if (!added) {
+      return fail("CONFLICT", `A community can have up to ${RULE_LIMITS.perCommunityMax} rules. Delete one you no longer need first.`);
+    }
     return ok("Rule added.", { communityName });
   });
 }
 
+/** Puts the rules in the order given, first rule first. Refuses a list that isn't exactly the current rules (#381). */
 export async function reorderRules(
   userId: string,
   communityId: string,
@@ -447,12 +451,15 @@ export async function reorderRules(
   }
 
   return guard("reorderRules", "Something went wrong while reordering rules.", async () => {
-    await prisma.$transaction(
-      validated.data.ids.map((id, index) =>
-        prisma.communityRule.updateMany({ where: { id, communityId }, data: { displayOrder: index } })
-      )
-    );
-    return ok("Rules reordered.");
+    const { ids } = validated.data;
+    const saved = await prisma.$transaction(async (tx) => {
+      await lockCommunityLists(tx, communityId);
+      if (!isFullOrder(await tx.communityRule.findMany({ where: { communityId }, select: { id: true } }), ids)) return false;
+      // updateMany: a rule deleted at this moment is skipped.
+      for (const [index, id] of ids.entries()) await tx.communityRule.updateMany({ where: { id, communityId }, data: { displayOrder: index } });
+      return true;
+    });
+    return saved ? ok("Rules reordered.") : fail("CONFLICT", "The rules have changed. Check the list and try again.");
   });
 }
 

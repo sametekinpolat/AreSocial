@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { MessageResponse } from "@aresocial/shared/api";
 import { useToast } from "@/components/ui";
 import { api } from "@/lib/api";
-import { errorMessage } from "@/lib/errors";
+import { errorMessage, isApiError } from "@/lib/errors";
 import { useSession } from "@/providers/session";
 import { directoryKey } from "./use-communities";
 import { flairKeys } from "./use-flairs";
@@ -30,21 +30,28 @@ export function useCommunitySettings(name: string) {
  * and the community page (rules, flairs, moderators, closed) and its
  * composer flairs are refetched. `listed`: it also changes how the community
  * is listed (closed, deleted, a new owner), so the lists reload too (#426).
+ * A `CONFLICT` reloads as well: someone else changed something first, and
+ * trying again needs the current settings (#381).
  */
 export function useSettingsAction<V>(name: string, run: (vars: V) => Promise<MessageResponse>, { listed = false } = {}) {
   const queryClient = useQueryClient();
   const toast = useToast();
+  const reload = () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: settingsKeys.detail(name) }),
+      queryClient.invalidateQueries({ queryKey: communityKeys.detail(name) }),
+      queryClient.invalidateQueries({ queryKey: flairKeys.choice(name) }),
+      ...(listed ? [directoryKey, myCommunitiesKey].map((queryKey) => queryClient.invalidateQueries({ queryKey })) : []),
+    ]);
   return useMutation({
     mutationFn: run,
     onSuccess: ({ message }) => {
       toast(message, "success");
-      return Promise.all([
-        queryClient.invalidateQueries({ queryKey: settingsKeys.detail(name) }),
-        queryClient.invalidateQueries({ queryKey: communityKeys.detail(name) }),
-        queryClient.invalidateQueries({ queryKey: flairKeys.choice(name) }),
-        ...(listed ? [directoryKey, myCommunitiesKey].map((queryKey) => queryClient.invalidateQueries({ queryKey })) : []),
-      ]);
+      return reload();
     },
-    onError: (e) => toast(errorMessage(e), "danger"),
+    onError: (e) => {
+      toast(errorMessage(e), "danger");
+      return isApiError(e, "CONFLICT") ? reload() : undefined;
+    },
   });
 }

@@ -38,8 +38,12 @@ export function offeredCommunityName(text: string): string | null {
   return /[a-zA-Z0-9]/.test(name) && !nameProblem(name) ? name : null;
 }
 
-/** Shared with the rule forms. `orderMax`: the most rules one new order can list. */
-export const RULE_LIMITS = { titleMax: 100, descriptionMax: 500, orderMax: 100 } as const;
+/**
+ * Shared with the rule forms. `perCommunityMax`: the most rules a community
+ * can have. `orderMax`: the most one new order can list; higher, because
+ * communities from before the limit keep the rules they have (#381).
+ */
+export const RULE_LIMITS = { titleMax: 100, descriptionMax: 500, perCommunityMax: 20, orderMax: 100 } as const;
 
 /** A global moderator bringing a deleted community back (#399). */
 export const RestoreCommunitySchema = z.object({ communityId: z.uuid(), reason: reason("restoring the community") });

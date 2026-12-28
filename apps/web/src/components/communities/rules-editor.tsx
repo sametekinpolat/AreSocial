@@ -1,11 +1,9 @@
 "use client";
 
-import { toast } from "@/components/ui/toast";
 import { useState } from "react";
 import { ArrowDown, ArrowUp, ListChecks, Plus, Trash2 } from "lucide-react";
 import { addRuleAction, reorderRulesAction } from "@/actions/communities";
 import { deleteRuleAction } from "@/actions/moderation";
-import { callAction } from "@/lib/call-action";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Field } from "@/components/ui/field";
@@ -14,8 +12,8 @@ import { SectionCard } from "@/components/ui/section-card";
 import { ActionAlert } from "@/components/ui/inline-alert";
 import { EmptyState } from "@/components/ui/empty-state";
 import { useConfirm } from "@/hooks/use-confirm";
-import { useFormMessage } from "@/hooks/use-form-error";
-import { useSend } from "@/hooks/use-send";
+import { useMoveOrder } from "@/hooks/use-move-order";
+import { useModAction } from "@/hooks/use-mod-action";
 import { cn } from "@/lib/utils";
 import { RULE_LIMITS } from "@aresocial/shared/validations/community";
 
@@ -26,79 +24,50 @@ export type EditableRule = {
   displayOrder: number;
 };
 
-const { titleMax, descriptionMax } = RULE_LIMITS;
+const { titleMax, descriptionMax, perCommunityMax } = RULE_LIMITS;
 
 /**
  * Add, reorder and (optionally) delete community rules. Used by the settings
- * page and the moderation panel's Settings tab.
+ * page and the moderation panel's Settings tab. The list comes from the
+ * server and refreshes after each change (#381).
  */
 export function RulesEditor({
   community,
-  rules: initialRules,
+  rules,
   allowDelete = true,
 }: {
   community: { id: string; name: string };
   rules: EditableRule[];
   allowDelete?: boolean;
 }) {
-  const [rules, setRules] = useState(initialRules);
   const [newTitle, setNewTitle] = useState("");
   const [newDescription, setNewDescription] = useState("");
-  const [message, setMessage] = useFormMessage("The rules weren't changed.");
-  const [isAddPending, sendAdd] = useSend();
-  const [isReorderPending, sendReorder] = useSend();
-  const [isDeletePending, sendDelete] = useSend();
+  const adding = useModAction();
+  const changing = useModAction();
+  const isPending = adding.isPending || changing.isPending;
+  const { shown, move } = useMoveOrder(rules, changing.run);
   const { isArmed, confirm } = useConfirm();
+  const full = rules.length >= perCommunityMax;
 
   function handleAdd(e: React.FormEvent) {
     e.preventDefault();
-    setMessage(null);
     const fd = new FormData();
     fd.set("communityId", community.id);
     fd.set("communityName", community.name);
     fd.set("title", newTitle);
     fd.set("description", newDescription);
-    sendAdd(async () => {
-      const result = await callAction(() => addRuleAction(fd));
-      if ("requestFailed" in result) return setMessage({ type: "error", text: result.error });
-      if (result.error) {
-        setMessage({ type: "error", text: result.error });
-        return;
-      }
-      toast.success(result.success ?? "Rule added.");
+    adding.run(() => addRuleAction(fd), "Rule added.", () => {
       setNewTitle("");
       setNewDescription("");
     });
   }
 
-  function move(index: number, direction: -1 | 1) {
-    const swap = index + direction;
-    if (swap < 0 || swap >= rules.length) return;
-    const previous = rules;
-    const updated = [...rules];
-    [updated[index], updated[swap]] = [updated[swap], updated[index]];
-    setRules(updated);
-    sendReorder(async () => {
-      const result = await callAction(() => reorderRulesAction(updated.map((r) => r.id), community.id, community.name));
-      if (result.error) {
-        setRules(previous);
-        setMessage({ type: "error", text: result.error });
-      }
-    });
-  }
+  const handleMove = (index: number, direction: -1 | 1) =>
+    move(index, direction, (ids) => reorderRulesAction(ids, community.id, community.name));
 
   function handleDelete(ruleId: string) {
     if (!confirm(ruleId)) return;
-    setMessage(null);
-    sendDelete(async () => {
-      const result = await callAction(() => deleteRuleAction(ruleId, community.id));
-      if (result.error) {
-        setMessage({ type: "error", text: result.error });
-        return;
-      }
-      setRules((prev) => prev.filter((r) => r.id !== ruleId));
-      toast.success("Rule deleted.");
-    });
+    changing.run(() => deleteRuleAction(ruleId, community.id), "Rule deleted.");
   }
 
   return (
@@ -108,44 +77,51 @@ export function RulesEditor({
         description="Rules show on the community page and can be picked when someone reports a post."
         icon={<Plus />}
       >
-        <form onSubmit={handleAdd} className="flex flex-col gap-3">
-          <Field id="rule-title" label="Title" count={newTitle.length} max={titleMax}>
-            <Input
-              id="rule-title"
-              value={newTitle}
-              onChange={(e) => setNewTitle(e.target.value.slice(0, titleMax))}
-              placeholder="Be kind to each other"
-              disabled={isAddPending}
-              required
-            />
-          </Field>
-          <Field id="rule-description" label="Details" optional count={newDescription.length} max={descriptionMax}>
-            <Textarea
-              id="rule-description"
-              value={newDescription}
-              onChange={(e) => setNewDescription(e.target.value.slice(0, descriptionMax))}
-              placeholder="What counts, and what happens if it's broken"
-              disabled={isAddPending}
-              className="min-h-20"
-            />
-          </Field>
-          <ActionAlert message={message} />
-          <Button type="submit" disabled={isAddPending || !newTitle.trim()} className="self-start max-sm:w-full">
-            <Plus />
-            {isAddPending ? "Adding…" : "Add rule"}
-          </Button>
-        </form>
+        {full ? (
+          <p className="text-sm text-fg-muted">
+            This community has {rules.length} rules, and it can have up to {perCommunityMax}. Delete one you no longer need to add another.
+          </p>
+        ) : (
+          <form onSubmit={handleAdd} className="flex flex-col gap-3">
+            <Field id="rule-title" label="Title" count={newTitle.length} max={titleMax}>
+              <Input
+                id="rule-title"
+                value={newTitle}
+                onChange={(e) => setNewTitle(e.target.value.slice(0, titleMax))}
+                placeholder="Be kind to each other"
+                disabled={isPending}
+                required
+              />
+            </Field>
+            <Field id="rule-description" label="Details" optional count={newDescription.length} max={descriptionMax}>
+              <Textarea
+                id="rule-description"
+                value={newDescription}
+                onChange={(e) => setNewDescription(e.target.value.slice(0, descriptionMax))}
+                placeholder="What counts, and what happens if it's broken"
+                disabled={isPending}
+                className="min-h-20"
+              />
+            </Field>
+            <Button type="submit" disabled={isPending || !newTitle.trim()} className="self-start max-sm:w-full">
+              <Plus />
+              {adding.isPending ? "Adding…" : "Add rule"}
+            </Button>
+          </form>
+        )}
+        <ActionAlert message={adding.message} className="mt-3" />
       </SectionCard>
 
       <div>
         <h2 className="mb-2 px-1 text-xs font-bold uppercase tracking-[0.12em] text-fg-subtle">
-          Current rules · {rules.length}
+          Current rules · {rules.length}/{perCommunityMax}
         </h2>
+        <ActionAlert message={changing.message} className="mb-2" />
         {rules.length === 0 ? (
           <EmptyState size="sm" icon={<ListChecks />} title="No rules yet" description="Add the first one above." />
         ) : (
           <ol className="divide-y divide-line overflow-hidden rounded-card border border-line bg-surface shadow-card">
-            {rules.map((rule, index) => (
+            {shown.map((rule, index) => (
               <li key={rule.id} className="flex items-start gap-3 p-3 sm:p-4">
                 <span className="flex size-8 shrink-0 items-center justify-center rounded-control bg-tint-soft font-display text-sm font-bold text-tint-text">
                   {index + 1}
@@ -158,8 +134,8 @@ export function RulesEditor({
                   <Button
                     variant="ghost"
                     size="icon-sm"
-                    onClick={() => move(index, -1)}
-                    disabled={index === 0 || isReorderPending}
+                    onClick={() => handleMove(index, -1)}
+                    disabled={index === 0 || isPending}
                     aria-label={`Move "${rule.title}" up`}
                   >
                     <ArrowUp />
@@ -167,8 +143,8 @@ export function RulesEditor({
                   <Button
                     variant="ghost"
                     size="icon-sm"
-                    onClick={() => move(index, 1)}
-                    disabled={index === rules.length - 1 || isReorderPending}
+                    onClick={() => handleMove(index, 1)}
+                    disabled={index === shown.length - 1 || isPending}
                     aria-label={`Move "${rule.title}" down`}
                   >
                     <ArrowDown />
@@ -178,7 +154,7 @@ export function RulesEditor({
                       variant={isArmed(rule.id) ? "danger" : "ghost"}
                       size={isArmed(rule.id) ? "sm" : "icon-sm"}
                       onClick={() => handleDelete(rule.id)}
-                      disabled={isDeletePending}
+                      disabled={isPending}
                       aria-label={isArmed(rule.id) ? `Confirm delete "${rule.title}"` : `Delete "${rule.title}"`}
                       className={cn(!isArmed(rule.id) && "text-fg-subtle hover:text-danger")}
                     >

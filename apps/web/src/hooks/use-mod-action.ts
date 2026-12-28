@@ -17,13 +17,14 @@ export function useModAction() {
   const [message, setMessage] = useFormMessage("The change wasn't made.");
   const [isPending, send] = useSend();
 
-  /** `done` is the toast when the server sends no text; `null` shows none. */
-  function run(action: () => Promise<{ error?: string; success?: string }>, done: string | null, onSuccess?: () => void) {
+  /** `done` is the toast when the server sends no text; `null` shows none. `onError` runs as the message shows. */
+  function run(action: () => Promise<{ error?: string; success?: string }>, done: string | null, onSuccess?: () => void, onError?: () => void) {
     setMessage(null);
     send(async () => {
       const result = await callAction(action);
       if (result.error) {
         setMessage({ type: "error", text: result.error });
+        onError?.();
         if (!("requestFailed" in result)) router.refresh();
         return;
       }
