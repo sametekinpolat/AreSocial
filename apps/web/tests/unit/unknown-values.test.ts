@@ -57,8 +57,14 @@ describe("notifications", () => {
   it("offers no answer to an invite with an unknown status", () => {
     const invite = { ...reply, type: "COMMUNITY_INVITE" as const, inviteId: "i1", inviteCommunityName: "chess" };
     expect(list({ ...invite, inviteStatus: "PENDING" })).toContain("Decline");
-    const html = list({ ...invite, inviteStatus: "EXPIRED" as never });
+    const html = list({ ...invite, inviteStatus: "WITHDRAWN" as never });
     expect(html).toContain("invited you to join");
+    expect(html).not.toMatch(/Accept|Decline/);
+  });
+
+  it("shows that an invite expired, with nothing to answer (#459)", () => {
+    const html = list({ ...reply, type: "COMMUNITY_INVITE", inviteId: "i1", inviteCommunityName: "chess", inviteStatus: "EXPIRED" });
+    expect(html).toContain("Expired");
     expect(html).not.toMatch(/Accept|Decline/);
   });
 });

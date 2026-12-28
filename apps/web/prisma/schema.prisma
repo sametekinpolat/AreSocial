@@ -169,6 +169,8 @@ enum InviteStatus {
   PENDING
   ACCEPTED
   REJECTED
+  /// Nobody answered in time (#459), or a block hid it and a new invite replaced it.
+  EXPIRED
 }
 
 //AUTH.JS & CORE USER PROFILES
@@ -491,13 +493,16 @@ model CommunityRule {
 }
 
 model CommunityInvite {
-  id          String       @id @default(uuid()) @db.Uuid
-  communityId String       @db.Uuid
-  inviterId   String       @db.Uuid
-  inviteeId   String       @db.Uuid
-  status      InviteStatus @default(PENDING)
-  createdAt   DateTime     @default(now())
-  updatedAt   DateTime     @updatedAt
+  id              String       @id @default(uuid()) @db.Uuid
+  communityId     String       @db.Uuid
+  inviterId       String       @db.Uuid
+  inviteeId       String       @db.Uuid
+  status          InviteStatus @default(PENDING)
+  /// Whether this counts, once declined or expired, towards the invites after
+  /// which new ones are silent (#459). Joining clears it, and so does a block that hid it.
+  countsAsRefused Boolean      @default(true)
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
 
   community     Community      @relation(fields: [communityId], references: [id], onDelete: Cascade)
   inviter       User           @relation("Inviter", fields: [inviterId], references: [id])

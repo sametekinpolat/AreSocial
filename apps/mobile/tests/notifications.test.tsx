@@ -255,8 +255,14 @@ describe("a type newer than the app (#444)", () => {
   });
 
   it("offers no answer to an invite with an unknown status", async () => {
-    await show({ ...invite, inviteStatus: "EXPIRED" as never });
+    await show({ ...invite, inviteStatus: "WITHDRAWN" as never });
     expect(await screen.findByText("u/host invited you to join c/chess")).toBeOnTheScreen();
+    expect(screen.queryByRole("button", { name: /Accept|Decline/ })).toBeNull();
+  });
+
+  it("shows that an invite expired, with nothing to answer (#459)", async () => {
+    await show({ ...invite, inviteStatus: "EXPIRED" });
+    expect(await screen.findByText("Expired")).toBeOnTheScreen();
     expect(screen.queryByRole("button", { name: /Accept|Decline/ })).toBeNull();
   });
 });

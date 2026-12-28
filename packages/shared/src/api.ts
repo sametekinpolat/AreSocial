@@ -523,7 +523,8 @@ export type AppNotification = {
   commentId: string | null;
   inviteCommunityName: string | null;
   inviteId: string | null;
-  inviteStatus: "PENDING" | "ACCEPTED" | "REJECTED" | null;
+  /** EXPIRED (#459): nobody answered in time, so there is nothing left to answer. */
+  inviteStatus: "PENDING" | "ACCEPTED" | "REJECTED" | "EXPIRED" | null;
   /** Start of the reply or mention text, as Markdown. */
   excerpt: string | null;
   /** REPORTS: how many reports still wait for you there, counted when the list loads. */

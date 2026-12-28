@@ -226,6 +226,7 @@ function sampleNotifications(base: number): NotificationPage {
     n("n3", "MENTION", 5, { ...post, actorHandle: "tomas", excerpt: "@deniz.k knows the route best — ask them." }),
     n("n4", "COMMUNITY_EVENT", 30, { ...post, communityName: "photography", postTitle: "Golden hour photo walk", isRead: true }),
     n("n5", "COMMUNITY_INVITE", 50, { actorHandle: "kai", inviteCommunityName: "boardgames", inviteId: "i2", inviteStatus: "ACCEPTED", isRead: true }),
+    n("n14", "COMMUNITY_INVITE", 24 * 35, { actorHandle: "kai", inviteCommunityName: "film_club", inviteId: "i3", inviteStatus: "EXPIRED", isRead: true }),
     n("n6", "REPLY", 24 * 12, { ...post, actorHandle: "spammy_but_long_username", isRead: true, excerpt: "Great post!" }),
     n("n7", "DIRECT_MESSAGE", 24 * 40, { actorHandle: "lena.r", isRead: true }),
     n("n8", "URGENT_REPORT", 0.2, { communityName: "runners", reportCategory: "VIOLENCE", href: "/styleguide" }),

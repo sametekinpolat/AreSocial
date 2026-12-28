@@ -11,9 +11,10 @@ import type { Prisma } from "@/generated/prisma/client";
 import type { CommunityListItem, Page } from "@aresocial/shared/api";
 import { COMMUNITY_DIRECTORY_SORTS, type CommunityDirectorySort } from "@aresocial/shared/validations/api";
 import { decodeCursor, encodeCursor, type DecodedCursor } from "@/lib/pagination";
-import { fail, guard, invalid, isUniqueViolation, ok, unexpected, type ServiceResult } from "@/lib/services/result";
+import { fail, guard, invalid, isUniqueViolation, ok, unexpected, type ServiceFail, type ServiceResult } from "@/lib/services/result";
 import { isBlockedBetween } from "@/lib/services/blocks";
 import { banProblem, closedFail, isBannedFrom, isClosed, joinProblem, lockMembership } from "@/lib/services/community-access";
+import { currentInviteStatus, inviteExpiryCutoff } from "@/lib/services/invite-expiry";
 import { isLeaving, lockOwnership } from "@/lib/services/community-handover";
 import { displayOrder, isFullOrder, lockCommunityLists } from "@/lib/services/community-lists";
 import { listedUserWhere } from "@/lib/queries/account-visibility";
@@ -340,15 +341,19 @@ export async function createCommunity(
 
 export async function joinCommunity(userId: string, communityId: string): Promise<ServiceResult> {
   try {
-    return await prisma.$transaction(async (tx) => {
+    const { problem, settled } = await prisma.$transaction(async (tx) => {
       await lockMembership(tx, userId, communityId);
-      const problem = await joinProblem(userId, communityId, tx);
-      if (problem) return problem;
-      await tx.communityMember.create({ data: { userId, communityId } });
-      return ok("You have joined the community.");
+      const denied = await joinProblem(userId, communityId, tx);
+      if (denied) return { problem: denied };
+      if (await tx.communityMember.findUnique({ where: { userId_communityId: { userId, communityId } }, select: { userId: true } })) {
+        return { problem: fail("CONFLICT", "You are already a member of this community.") };
+      }
+      return { settled: await addMember(tx, userId, communityId) };
     });
+    if (problem) return problem;
+    if (settled) await signalUnread([userId]);
+    return ok("You have joined the community.");
   } catch (error) {
-    if (isUniqueViolation(error)) return fail("CONFLICT", "You are already a member of this community.");
     return unexpected("joinCommunity", "Something went wrong while joining the community.", error);
   }
 }
@@ -391,17 +396,17 @@ export async function setMembership(
   }
   return guard("setMembership", "Something went wrong. Please try again.", async () => {
     if (member) {
-      const problem = await prisma.$transaction(async (tx) => {
+      const { problem, settled } = await prisma.$transaction(async (tx) => {
         await lockMembership(tx, userId, communityId);
         // Already a member: answer the current state, so a retry stays safe.
         const key = { userId_communityId: { userId, communityId } };
-        if (await tx.communityMember.findUnique({ where: key, select: { userId: true } })) return null;
+        if (await tx.communityMember.findUnique({ where: key, select: { userId: true } })) return {};
         // Same checks as joining on the web and accepting an invite (#212).
         const denied = await joinProblem(userId, communityId, tx);
-        if (!denied) await tx.communityMember.create({ data: { userId, communityId } });
-        return denied;
+        return denied ? { problem: denied } : { settled: await addMember(tx, userId, communityId) };
       });
       if (problem) return problem;
+      if (settled) await signalUnread([userId]);
     } else {
       await prisma.communityMember.deleteMany({ where: { userId, communityId } });
     }
@@ -479,14 +484,8 @@ export async function sendInvite(
   if (!invitee) return fail("NOT_FOUND", "User not found.");
   if (invitee.id === inviterId) return fail("INVALID", "You cannot invite yourself.");
 
-  const [inviterIsMember, inviteeIsMember, pendingInvite, blocked, community] = await Promise.all([
+  const [inviterIsMember, community] = await Promise.all([
     isMember(inviterId, communityId),
-    isMember(invitee.id, communityId),
-    prisma.communityInvite.findFirst({
-      where: { communityId, inviteeId: invitee.id, status: InviteStatus.PENDING },
-      select: { id: true },
-    }),
-    isBlockedBetween(inviterId, invitee.id),
     prisma.community.findUnique({ where: { id: communityId, ...liveCommunityWhere }, select: { status: true, isUserProfile: true } }),
   ]);
   if (!community || community.isUserProfile) return fail("NOT_FOUND", "Community not found.");
@@ -494,33 +493,15 @@ export async function sendInvite(
   if (banned) return banned;
   if (!inviterIsMember) return fail("FORBIDDEN", "You must be a member to invite others.");
   if (isClosed(community.status)) return closedFail();
-  if (inviteeIsMember) return fail("CONFLICT", "This user is already a member.");
-  if (pendingInvite) return fail("CONFLICT", "An invite is already pending for this user.");
-  // #212: no invites across a block (either way) or to someone banned here.
-  // One message for both, so the inviter learns nothing about either.
-  if (blocked || (await isBannedFrom(invitee.id, communityId))) {
-    return fail("FORBIDDEN", "You can't invite this user to this community.");
-  }
-  // After a "no", the same community can't ask again for a while.
-  const declinedRecently = await prisma.communityInvite.findFirst({
-    where: {
-      communityId,
-      inviteeId: invitee.id,
-      status: InviteStatus.REJECTED,
-      updatedAt: { gt: new Date(Date.now() - INVITE_COOLDOWN_DAYS * 86_400_000) },
-    },
-    select: { id: true },
-  });
-  if (declinedRecently) {
-    return fail("CONFLICT", `This user declined an invite recently. You can invite them again after ${INVITE_COOLDOWN_DAYS} days.`);
-  }
 
   return guard("sendInvite", "Something went wrong while sending the invite.", async () => {
     try {
-      await createInvite(communityId, inviterId, invitee.id);
+      const { problem, notified } = await createInvite(communityId, inviterId, invitee.id);
+      if (problem) return problem;
+      if (notified) await signalUnread([invitee.id]);
     } catch (error) {
-      // Two invites sent at once: the partial unique index lets only one through.
-      if (isUniqueViolation(error)) return fail("CONFLICT", "An invite is already pending for this user.");
+      // The partial unique index lets only one pending invite through.
+      if (isUniqueViolation(error)) return fail("CONFLICT", INVITE_PENDING);
       throw error;
     }
     return ok(`Invite sent to ${inviteeUsername}.`, { communityName });
@@ -530,21 +511,101 @@ export async function sendInvite(
 /** Days after a declined invite before the same community can invite again (#212). */
 export const INVITE_COOLDOWN_DAYS = 14;
 
-async function createInvite(communityId: string, inviterId: string, inviteeId: string) {
-  await prisma.$transaction(async (tx) => {
+/** After this many declined or expired invites, a community's next ones to that person are silent (#459). */
+export const REFUSED_INVITES_MAX = 3;
+
+const INVITE_PENDING = "An invite is already pending for this user.";
+
+/**
+ * Checks and creates an invite under the invitee's membership lock, so it
+ * can't cross with them joining or with another invite (#459). `notified` is
+ * false for a silent one; the inviter isn't told.
+ */
+async function createInvite(communityId: string, inviterId: string, inviteeId: string): Promise<{ problem?: ServiceFail; notified?: boolean }> {
+  return prisma.$transaction(async (tx) => {
+    await lockMembership(tx, inviteeId, communityId);
+    const key = { userId_communityId: { userId: inviteeId, communityId } };
+    if (await tx.communityMember.findUnique({ where: key, select: { userId: true } })) {
+      return { problem: fail("CONFLICT", "This user is already a member.") };
+    }
+
+    const pending = await tx.communityInvite.findFirst({
+      where: { communityId, inviteeId, status: InviteStatus.PENDING },
+      select: { id: true, inviterId: true, status: true, createdAt: true },
+    });
+    // A block between them hides the invite from the invitee, so it must not stop someone else's.
+    const hidden = !!pending && (await isBlockedBetween(pending.inviterId, inviteeId, tx));
+    if (pending && currentInviteStatus(pending) === InviteStatus.PENDING && (!hidden || pending.inviterId === inviterId)) {
+      return { problem: fail("CONFLICT", INVITE_PENDING) };
+    }
+    // #212: no invites across a block (either way) or to someone banned here.
+    // One message for both, so the inviter learns nothing about either.
+    if ((await isBlockedBetween(inviterId, inviteeId, tx)) || (await isBannedFrom(inviteeId, communityId, tx))) {
+      return { problem: fail("FORBIDDEN", "You can't invite this user to this community.") };
+    }
+    // After a "no", the same community can't ask again for a while, unless they joined since.
+    const declinedRecently = await tx.communityInvite.findFirst({
+      where: {
+        communityId,
+        inviteeId,
+        status: InviteStatus.REJECTED,
+        countsAsRefused: true,
+        updatedAt: { gt: new Date(Date.now() - INVITE_COOLDOWN_DAYS * 86_400_000) },
+      },
+      select: { id: true },
+    });
+    if (declinedRecently) {
+      return { problem: fail("CONFLICT", `This user declined an invite recently. You can invite them again after ${INVITE_COOLDOWN_DAYS} days.`) };
+    }
+
+    if (pending) {
+      await tx.communityInvite.update({
+        where: { id: pending.id },
+        data: { status: InviteStatus.EXPIRED, ...(hidden && { countsAsRefused: false }) },
+      });
+    }
+    const refused = await tx.communityInvite.count({
+      where: { communityId, inviteeId, status: { in: [InviteStatus.REJECTED, InviteStatus.EXPIRED] }, countsAsRefused: true },
+    });
     const invite = await tx.communityInvite.create({
       data: { communityId, inviterId, inviteeId, status: InviteStatus.PENDING },
       select: { id: true },
     });
     await recordOrigin(tx, "INVITE_SEND", invite.id, inviterId);
+    if (refused >= REFUSED_INVITES_MAX) return { notified: false };
     await tx.notification.create({
       data: { userId: inviteeId, actorId: inviterId, type: NotificationType.COMMUNITY_INVITE, inviteId: invite.id },
     });
+    return { notified: true };
   });
-  await signalUnread([inviteeId]);
 }
 
-/** Accepts (joins) or declines an invite. Its notification is read with the answer (#549). */
+/**
+ * Makes the user a member and settles their invites to the community (#459):
+ * an open one is accepted and its notification read, and earlier ones no
+ * longer count towards silent invites. Call it under `lockMembership`, after
+ * `joinProblem`. Returns whether an invite was settled.
+ */
+async function addMember(tx: Prisma.TransactionClient, userId: string, communityId: string): Promise<boolean> {
+  const member = { userId, communityId };
+  await tx.communityMember.upsert({ where: { userId_communityId: member }, update: {}, create: member });
+  const mine = { communityId, inviteeId: userId };
+  const open = await tx.communityInvite.findFirst({
+    where: { ...mine, status: InviteStatus.PENDING, createdAt: { gte: inviteExpiryCutoff() } },
+    select: { id: true },
+  });
+  if (open) {
+    await tx.communityInvite.update({ where: { id: open.id }, data: { status: InviteStatus.ACCEPTED } });
+    await tx.notification.updateMany({ where: { userId, inviteId: open.id, isRead: false }, data: { isRead: true } });
+  }
+  await tx.communityInvite.updateMany({ where: { ...mine, countsAsRefused: true }, data: { countsAsRefused: false } });
+  return open !== null;
+}
+
+/**
+ * Accepts (joins) or declines an invite. Its notification is read with the
+ * answer (#549). Under the membership lock, so only one answer counts (#459).
+ */
 export async function respondToInvite(
   userId: string,
   inviteId: string,
@@ -552,43 +613,33 @@ export async function respondToInvite(
 ): Promise<ServiceResult> {
   const invite = await prisma.communityInvite.findUnique({
     where: { id: inviteId },
-    select: { inviteeId: true, communityId: true, status: true },
+    select: { inviteeId: true, communityId: true },
   });
   if (!invite) return fail("NOT_FOUND", "Invite not found.");
   if (invite.inviteeId !== userId) return fail("FORBIDDEN", "Unauthorized.");
-  if (invite.status !== InviteStatus.PENDING) {
-    return fail("CONFLICT", "This invite has already been responded to.");
-  }
-
-  const readNotification = {
-    where: { userId, inviteId, isRead: false },
-    data: { isRead: true },
-  } satisfies Prisma.NotificationUpdateManyArgs;
+  const { communityId } = invite;
 
   return guard("respondToInvite", "Something went wrong while responding to the invite.", async () => {
-    if (accept) {
-      const { communityId } = invite;
-      const problem = await prisma.$transaction(async (tx) => {
-        await lockMembership(tx, userId, communityId);
+    const problem = await prisma.$transaction(async (tx) => {
+      await lockMembership(tx, userId, communityId);
+      const current = await tx.communityInvite.findUniqueOrThrow({ where: { id: inviteId }, select: { status: true, createdAt: true } });
+      const status = currentInviteStatus(current);
+      if (status === InviteStatus.EXPIRED) {
+        return fail("CONFLICT", "This invite has expired. You can still join from the community page.");
+      }
+      if (status !== InviteStatus.PENDING) return fail("CONFLICT", "This invite has already been responded to.");
+      if (accept) {
         // Accepting is joining: same checks (#212), so an invite can't get around a ban or a closed community.
         const denied = await joinProblem(userId, communityId, tx);
         if (denied) return denied;
-        await tx.communityInvite.update({ where: { id: inviteId }, data: { status: InviteStatus.ACCEPTED } });
-        await tx.communityMember.upsert({
-          where: { userId_communityId: { userId, communityId } },
-          update: {},
-          create: { userId, communityId },
-        });
-        await tx.notification.updateMany(readNotification);
-        return null;
-      });
-      if (problem) return problem;
-    } else {
-      await prisma.$transaction([
-        prisma.communityInvite.update({ where: { id: inviteId }, data: { status: InviteStatus.REJECTED } }),
-        prisma.notification.updateMany(readNotification),
-      ]);
-    }
+        await addMember(tx, userId, communityId);
+      } else {
+        await tx.communityInvite.update({ where: { id: inviteId }, data: { status: InviteStatus.REJECTED } });
+        await tx.notification.updateMany({ where: { userId, inviteId, isRead: false }, data: { isRead: true } });
+      }
+      return null;
+    });
+    if (problem) return problem;
     await signalUnread([userId]);
     return ok(accept ? "You joined the community." : "Invite declined.");
   });

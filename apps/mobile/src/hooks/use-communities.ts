@@ -17,6 +17,7 @@ import { api } from "@/lib/api";
 import { errorMessage, isApiError } from "@/lib/errors";
 import { useSession } from "@/providers/session";
 import { myCommunitiesKey } from "./use-my-communities";
+import { notificationKeys } from "./use-notifications";
 import { communityKeys, nextCursor } from "./use-posts";
 import { useRefreshOwnProfile } from "./use-profile";
 import { canSearch, normalizeQuery, SUGGEST_DELAY_MS, updateSearchResults, useDebounced } from "./use-search";
@@ -151,6 +152,8 @@ export function useMembership(name: string, current: MembershipResponse) {
       // New keep their order while you look at them.
       void queryClient.invalidateQueries({ queryKey: myCommunitiesKey });
       void queryClient.invalidateQueries({ queryKey: directoryKeys.joined });
+      // Joining answers an open invite (#459).
+      if (state.isMember) void queryClient.invalidateQueries({ queryKey: notificationKeys.lists });
       refreshOwnProfile();
     },
     onError: (error, { previous }) => {

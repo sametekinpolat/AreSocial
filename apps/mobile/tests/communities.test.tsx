@@ -6,6 +6,7 @@ import { ApiRequestError } from "@aresocial/shared/client";
 import type { CommunitiesResponse, CommunityListItem, CommunityResponse, Page } from "@aresocial/shared/api";
 import { CommunityCard } from "@/components/community/community-card";
 import { directoryKey, directoryKeys, setCachedMembership } from "@/hooks/use-communities";
+import { notificationKeys } from "@/hooks/use-notifications";
 import { communityKeys } from "@/hooks/use-posts";
 import { api } from "@/lib/api";
 import { searchRows } from "@/lib/communities";
@@ -113,6 +114,15 @@ describe("joining from a community card", () => {
     await renderCard();
     await fireEvent.press(screen.getByRole("button", { name: "Join c/cs_students" }));
     expect(client.getQueryData<CommunitiesResponse>(key)!.communities[0]).toMatchObject({ isMember: true, memberCount: 11 });
+  });
+
+  it("loads the notifications again, since joining answers an open invite (#459)", async () => {
+    const key = notificationKeys.list("all");
+    client.setQueryData(key, { items: [], unread: 0, nextCursor: null });
+    setMembership.mockResolvedValue({ isMember: true, memberCount: 11 });
+    await renderCard();
+    await fireEvent.press(screen.getByRole("button", { name: "Join c/cs_students" }));
+    await waitFor(() => expect(client.getQueryState(key)?.isInvalidated).toBe(true));
   });
 
   it("sends one request when two cards show the community (#427)", async () => {

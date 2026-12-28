@@ -33,7 +33,7 @@ export const JOB_SCHEDULES: JobSchedule[] = [
   { id: "data-export-expire", name: "data-export-expire", queue: "media", every: HOUR },
   // Deletes link previews no post has used for 30 days, with their images (#104).
   { id: "link-preview-prune", name: "link-preview-prune", queue: "media", every: DAY },
-  // Deletes notifications past NOTIFICATION_RETENTION_DAYS (#62).
+  // Deletes notifications past NOTIFICATION_RETENTION_DAYS (#62), and closes invites nobody answered (#459).
   { id: "notifications-prune", name: "notifications-prune", queue: "media", every: DAY },
   // Final deletion of accounts past their 30-day grace period (#144).
   { id: "account-deletion", name: "account-deletion", queue: "media", every: DAY },
