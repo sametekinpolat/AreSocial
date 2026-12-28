@@ -14,16 +14,25 @@ import type { CommentData } from "@/lib/comments";
 import { NotificationsClient } from "@/components/notifications/notifications-client";
 import type { NotificationPage, SerializedNotification } from "@/actions/notifications";
 import { Button } from "@/components/ui/button";
+import { InboxHeader } from "@/components/messages/messages-shell";
+import { SettingsShell } from "@/components/settings/settings-shell";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { toast } from "@/components/ui/toast";
 import {
   CommunitiesLoading,
   CommunityLoading,
+  CommunitySettingsLoading,
+  ConversationLoading,
   HomeLoading,
+  InboxLoading,
   ModerationLoading,
   NotificationsLoading,
+  PageLoading,
   PostLoading,
   ProfileLoading,
+  SavedLoading,
+  SearchLoading,
+  SettingsLoading,
 } from "@/components/loading/page-skeletons";
 
 const COMMUNITIES = [
@@ -266,6 +275,24 @@ const SKELETONS = {
   profile: ProfileLoading,
   notifications: NotificationsLoading,
   moderation: ModerationLoading,
+  "community settings": CommunitySettingsLoading,
+  saved: SavedLoading,
+  search: SearchLoading,
+  settings: () => (
+    <SettingsShell section="profile" onSectionChange={() => {}}>
+      <SettingsLoading />
+    </SettingsShell>
+  ),
+  messages: () => (
+    <div className="mx-auto flex h-[560px] max-w-6xl overflow-hidden border border-line bg-surface md:rounded-card">
+      <div className="flex w-80 shrink-0 flex-col border-r border-line max-md:hidden">
+        <InboxHeader />
+        <InboxLoading />
+      </div>
+      <ConversationLoading />
+    </div>
+  ),
+  other: PageLoading,
 } as const;
 
 /** Toast triggers + every page loading screen (dev styleguide only). */

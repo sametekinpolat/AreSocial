@@ -4,7 +4,7 @@ import type { ConversationSummary, DirectMessage, MessagePerson } from "@aresoci
 import { GLOBAL_MODERATOR_BADGE } from "@aresocial/shared/badges";
 import { ConversationView } from "@/components/messages/conversation-view";
 import { MessageButton } from "@/components/messages/message-button";
-import { Inbox } from "@/components/messages/messages-shell";
+import { Inbox, InboxHeader } from "@/components/messages/messages-shell";
 import { WhoCanMessageCard } from "@/components/settings/who-can-message-card";
 import { Section } from "./section";
 
@@ -66,6 +66,7 @@ export function MessagesPreview() {
       <Section title="Messages" description="Inbox and conversation side by side on desktop; one at a time on phones.">
         <div className="flex h-[560px] overflow-hidden rounded-card border border-line bg-surface">
           <div className="flex w-72 shrink-0 flex-col border-r border-line max-md:hidden">
+            <InboxHeader />
             <Inbox initial={{ conversations: INBOX, nextCursor: null }} viewer={ME} open="c1" />
           </div>
           <div className="flex min-w-0 flex-1 flex-col">
