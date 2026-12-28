@@ -3,7 +3,7 @@ import { UnrecoverableError } from "bullmq";
 import { prisma } from "@/lib/prisma";
 import { DataExportStatus } from "@/generated/prisma/client";
 import { enqueueDataExport, isDataExportQueued } from "@/lib/media/queue";
-import { deleteObjects, presignDownload, putPrivateFile, readObject } from "@/lib/media/storage";
+import { deleteObjects, presignDownload, putPrivateFile, readObject, tryDeleteObjects } from "@/lib/media/storage";
 import { sendDataExportReadyEmail } from "@/lib/mail";
 import { collectUserData } from "@/lib/data-export/collect";
 import { DATA_EXPORT_LIMITS, dataExportDir, dataExportJobLimits, dataExportKey } from "@/lib/data-export/config";
@@ -228,12 +228,13 @@ export async function failDataExport(exportId: string, reason: string = FAILURE.
  * Requests that still wait for their turn are left alone (#390).
  */
 export async function expireDataExports(now = new Date()): Promise<{ expired: number; failed: number }> {
-  const due = await prisma.dataExport.findMany({
+  const expiring = await prisma.dataExport.findMany({
     where: { status: DataExportStatus.READY, expiresAt: { lte: now } },
     select: { id: true, objectKey: true },
   });
-  const keys = due.flatMap((d) => (d.objectKey ? [d.objectKey] : []));
-  await deleteObjects("VAULT", keys);
+  // Only forget a ZIP the store deleted; the next run tries the others again (#476).
+  const kept = new Set(await tryDeleteObjects("VAULT", expiring.flatMap((d) => (d.objectKey ? [d.objectKey] : []))));
+  const due = expiring.filter((d) => !d.objectKey || !kept.has(d.objectKey));
   const expired = due.length
     ? (
         await prisma.dataExport.updateMany({
@@ -248,8 +249,11 @@ export async function expireDataExports(now = new Date()): Promise<{ expired: nu
     select: { id: true, objectKey: true },
   });
   if (leftover.length) {
-    await deleteObjects("VAULT", leftover.map((d) => d.objectKey!));
-    await prisma.dataExport.updateMany({ where: { id: { in: leftover.map((d) => d.id) } }, data: { objectKey: null } });
+    const keptLeftover = new Set(await tryDeleteObjects("VAULT", leftover.map((d) => d.objectKey!)));
+    await prisma.dataExport.updateMany({
+      where: { id: { in: leftover.filter((d) => !keptLeftover.has(d.objectKey!)).map((d) => d.id) } },
+      data: { objectKey: null },
+    });
   }
 
   const stuckBefore = new Date(now.getTime() - 2 * dataExportJobLimits().timeoutMs - 60 * 60 * 1000);

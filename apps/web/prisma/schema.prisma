@@ -1009,6 +1009,9 @@ model Media {
   /// Where its renditions are right now: MEDIA or VAULT. The worker moves
   /// them until this matches `access` (PUBLIC ↔ MEDIA, otherwise VAULT).
   location      MediaBucket  @default(MEDIA)
+  /// When its last move failed (#476). Cleared by a move that works; until
+  /// then it is tried after the others.
+  moveFailedAt  DateTime?
 
   user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   post    Post?    @relation(fields: [postId], references: [id], onDelete: Cascade)
@@ -1105,6 +1108,8 @@ model MediaEvidence {
   attachedAt      DateTime
   deletedAt       DateTime     @default(now())
   archivedAt      DateTime?
+  /// When its last move into the vault failed, as on Media (#476).
+  moveFailedAt    DateTime?
   legalHold       Boolean      @default(false)
   legalHoldReason String?
 

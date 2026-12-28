@@ -13,7 +13,7 @@ import {
   getDataExportState,
   requestDataExport,
 } from "@/lib/services/data-export";
-import { deleteObjects, putPrivateFile } from "@/lib/media/storage";
+import { deleteObjects, putPrivateFile, tryDeleteObjects } from "@/lib/media/storage";
 import { DATA_EXPORT_LIMITS, dataExportKey } from "@/lib/data-export/config";
 import { EXPORT_FILES } from "@/lib/data-export/files";
 import { blockUser } from "@/lib/services/blocks";
@@ -45,6 +45,10 @@ vi.mock("@/lib/media/storage", () => {
       async (kind: string, key: string, fileName: string) => `https://s3.test/${kind.toLowerCase()}/${key}?name=${fileName}`
     ),
     deleteObjects: vi.fn(async (kind: string, keys: string[]) => keys.forEach((k) => bucket(kind).delete(k))),
+    tryDeleteObjects: vi.fn(async (kind: string, keys: string[]): Promise<string[]> => {
+      keys.forEach((k) => bucket(kind).delete(k));
+      return [];
+    }),
   };
 });
 
@@ -406,6 +410,20 @@ describe("expireDataExports", () => {
     const row = await prisma.dataExport.findUniqueOrThrow({ where: { id } });
     expect(row).toMatchObject({ status: "EXPIRED", objectKey: null });
     expect((await getDataExportState(user.id, afterExpiry)).latest!.status).toBe("EXPIRED");
+  });
+
+  it("keeps a ZIP the store didn't delete for the next run, and expires the others (#476)", async () => {
+    const stuck = await exportOf((await makeUser()).id);
+    const fine = await exportOf((await makeUser()).id);
+    const afterExpiry = new Date(Date.now() + DATA_EXPORT_LIMITS.keepMs + HOUR);
+    vi.mocked(tryDeleteObjects).mockResolvedValueOnce([dataExportKey(stuck.id)]);
+    expect(await expireDataExports(afterExpiry)).toEqual({ expired: 1, failed: 0 });
+    const rowOf = (id: string) => prisma.dataExport.findUniqueOrThrow({ where: { id } });
+    expect(await rowOf(stuck.id)).toMatchObject({ status: "READY", objectKey: dataExportKey(stuck.id) });
+    expect(await rowOf(fine.id)).toMatchObject({ status: "EXPIRED", objectKey: null });
+
+    expect(await expireDataExports(afterExpiry)).toEqual({ expired: 1, failed: 0 });
+    expect(await rowOf(stuck.id)).toMatchObject({ status: "EXPIRED", objectKey: null });
   });
 
   it("fails requests stuck in PENDING long past the time limit", async () => {
