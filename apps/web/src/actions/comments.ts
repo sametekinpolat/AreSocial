@@ -51,7 +51,7 @@ export async function createCommentAction(
   return { ...state, comment: comment ? { ...comment, asOf } : undefined, draftChanged: result.data.draftChanged };
 }
 
-/** A page of a post's top-level comments in `sort` order (#205), for sorting and "Load more comments". */
+/** A page of a post's top-level comments in `sort` order (#205), for sorting and scrolling. */
 export async function loadCommentsAction(
   postId: string,
   sort: CommentSort,

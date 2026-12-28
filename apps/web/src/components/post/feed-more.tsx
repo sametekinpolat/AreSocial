@@ -24,6 +24,7 @@ export function FeedMore({
   onMore,
   noun = { one: "post", many: "posts" },
   skeleton = <FeedSkeleton count={2} />,
+  end = "You're all caught up.",
 }: {
   hasMore: boolean;
   isPending: boolean;
@@ -35,6 +36,8 @@ export function FeedMore({
   onMore: () => void;
   noun?: { one: string; many: string };
   skeleton?: ReactNode;
+  /** Shown after the last batch; `null` for nothing. */
+  end?: string | null;
 }) {
   const sentinel = useRef<HTMLDivElement>(null);
   const auto = hasMore && !isPending && !error;
@@ -72,7 +75,7 @@ export function FeedMore({
           </Button>
         </div>
       )}
-      {!hasMore && <p className="py-4 text-center text-sm text-fg-muted">You&apos;re all caught up.</p>}
+      {!hasMore && end && <p className="py-4 text-center text-sm text-fg-muted">{end}</p>}
     </div>
   );
 }

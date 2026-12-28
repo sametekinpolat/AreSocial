@@ -1,5 +1,5 @@
 import { useEffect, useReducer, useRef, useState } from "react";
-import { FlatList, Pressable, View } from "react-native";
+import { ActivityIndicator, FlatList, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Stack, router, useLocalSearchParams } from "expo-router";
 import { Clock, CloudOff, FileX, Flame, History, MessageCircle, UserX } from "lucide-react-native";
@@ -12,9 +12,10 @@ import { hasUnknownRichText } from "@aresocial/shared/rich-text/unknown";
 import { CommentBar, type CommentBarHandle, type ComposerMode } from "@/components/comments/comment-bar";
 import { CommentItem, type CommentThreadContext } from "@/components/comments/comment-item";
 import { useKeyboardScroll, useRevealRow } from "@/components/layout/keyboard-list";
+import { ListFooter } from "@/components/layout/list-footer";
 import { PostCard } from "@/components/post/post-card";
 import { Avatar, Button, Chip, EmptyState, InlineAlert, SegmentedControl, Skeleton, Text, useToast } from "@/components/ui";
-import { useComments, useMoreComments, useMoreReplies } from "@/hooks/use-comments";
+import { useCommentSort, useComments, useMoreComments, useMoreReplies } from "@/hooks/use-comments";
 import { usePost } from "@/hooks/use-posts";
 import { usePullRefresh } from "@/hooks/use-pull-refresh";
 import { useScrollToComment } from "@/hooks/use-scroll-to-comment";
@@ -23,6 +24,7 @@ import { errorMessage, isApiError } from "@/lib/errors";
 import { KeyboardController, KeyboardStickyView } from "react-native-keyboard-controller";
 import { siteUrl } from "@/lib/links";
 import { useSession } from "@/providers/session";
+import { useTheme } from "@/theme/theme-provider";
 
 const SORTS = [
   { value: "best", label: "Best", icon: Flame },
@@ -97,11 +99,12 @@ function PostWithComments({
   const { user } = useSession();
   const toast = useToast();
   const insets = useSafeAreaInsets();
-  const [sort, setSort] = useState<CommentSort>("best");
+  const { colors } = useTheme();
+  const { sort, pendingSort, setSort } = useCommentSort(post.id, linked);
   const comments = useComments(post.id, sort, linked);
   const refreshControl = usePullRefresh(() => Promise.all([onRefresh(), comments.refetch()]));
-  const moreComments = useMoreComments(post.id, sort, linked);
-  const moreReplies = useMoreReplies(post.id, sort, linked);
+  const moreComments = useMoreComments(post.id, comments.data, linked);
+  const moreReplies = useMoreReplies(post.id, linked);
   const list = useRef<FlatList<CommentRow>>(null);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const [mode, setMode] = useState<ComposerMode>({ kind: "new" });
@@ -117,7 +120,6 @@ function PostWithComments({
   const linkedId = comments.data?.linked?.at(-1) ?? null;
   const scroll = useScrollToComment(list, linkedId ? rows.findIndex((r) => !r.more && r.node.id === linkedId) : -1);
   const visibleCount = post.commentCount;
-  const nextCursor = comments.data?.nextCursor;
 
   // The bar is replaced: what is in it is kept first (#428).
   const switchTo = async (next: ComposerMode) => {
@@ -147,9 +149,9 @@ function PostWithComments({
       void switchTo({ kind: "edit", comment });
     },
     onMoreReplies: (id: string) => {
-      if (!moreReplies.isPending) moreReplies.mutate(id);
+      if (!moreReplies.isPending) moreReplies.mutate({ parentId: id, sort });
     },
-    loadingReplies: moreReplies.isPending ? (moreReplies.variables ?? null) : null,
+    loadingReplies: moreReplies.isPending ? (moreReplies.variables?.parentId ?? null) : null,
   };
 
   // A sent comment is scrolled into view once it's in the list and the
@@ -186,8 +188,12 @@ function PostWithComments({
             Comments
           </Text>
           {comments.data && <Chip label={formatCount(visibleCount)} tone="tint" accessibilityLabel={`${visibleCount} comments`} />}
+          {/* Always takes its space, so the sort control doesn't move. */}
+          <View accessibilityLiveRegion="polite" className="size-5">
+            {pendingSort && <ActivityIndicator size="small" color={colors["fg-subtle"]} accessibilityLabel="Loading comments" />}
+          </View>
         </View>
-        {tree.length > 1 && <SegmentedControl label="Sort comments" options={SORTS} value={sort} onChange={setSort} />}
+        {tree.length > 1 && <SegmentedControl label="Sort comments" options={SORTS} value={pendingSort ?? sort} onChange={(next) => void setSort(next)} />}
       </View>
       {comments.data?.linkMissing && <InlineAlert tone="tint">This comment doesn&apos;t exist or was removed.</InlineAlert>}
     </View>
@@ -238,23 +244,15 @@ function PostWithComments({
         ListHeaderComponent={header}
         ListEmptyComponent={empty}
         ListFooterComponent={
-          nextCursor ? (
-            <View className="items-center px-3 pb-6 pt-3">
-              <Button
-                variant="soft"
-                size="sm"
-                loading={moreComments.isPending}
-                onPress={() => {
-                  if (!moreComments.isPending) moreComments.mutate(nextCursor);
-                }}
-              >
-                Load more comments
-              </Button>
-            </View>
-          ) : (
-            <View className="h-6" />
-          )
+          <View className="px-3 pb-6">
+            <ListFooter query={moreComments} loading="Loading more comments" />
+          </View>
         }
+        onEndReachedThreshold={0.6}
+        onEndReached={() => {
+          // Not while another sort loads: the next page would belong to the old one (#483).
+          if (!pendingSort && !moreComments.isError) void moreComments.fetchNextPage();
+        }}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="interactive"
         onScrollToIndexFailed={scroll.onScrollToIndexFailed}

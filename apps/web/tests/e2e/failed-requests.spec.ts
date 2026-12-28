@@ -320,13 +320,14 @@ test("sorting and loading comments or replies fail with an error and keep what i
   await breakRequests(page);
   await visible(page.getByRole("button", { name: /Show \d+ more repl/ })).click();
   await expect(failed).toBeVisible();
-  await page.getByRole("button", { name: "Load more comments" }).click();
-  await expect(page.getByRole("button", { name: "Load more comments" })).toBeEnabled();
+  await comments.last().scrollIntoViewIfNeeded();
+  await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
 
   // The sort goes back, so choosing it again asks again.
-  const newest = page.getByRole("tablist", { name: "Sort comments" }).getByRole("tab", { name: "New" });
+  const sorts = page.getByRole("tablist", { name: "Sort comments" });
+  const newest = sorts.getByRole("tab", { name: "New" });
   await newest.click();
-  await expect(page.getByRole("button", { name: "Load more comments" })).toBeEnabled();
+  await expect(sorts.getByRole("tab", { name: "Best" })).toHaveAttribute("aria-selected", "true");
   await expect(comments).toHaveCount(shown);
   await expectSamePage(page);
 
