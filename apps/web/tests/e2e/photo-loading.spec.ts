@@ -74,8 +74,7 @@ test("a feed asks only for the photos near the screen, each in one size", async 
   expect(files.filter((file) => file.startsWith(`${club}/${LAST_POST}-`))).toEqual([]);
 
   // Swiping to the last photo loads it.
-  const next = card(0).getByRole("button", { name: "Next photo" });
-  for (let photo = 1; photo < PHOTOS; photo++) await next.click();
+  await card(0).getByRole("group", { name: `${PHOTOS} of ${PHOTOS}` }).scrollIntoViewIfNeeded();
   await expect(card(0).getByText(`${PHOTOS}/${PHOTOS}`)).toBeVisible();
   await expect.poll(() => asked(0, LAST_PHOTO)).toBe(true);
 
