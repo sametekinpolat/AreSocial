@@ -1,9 +1,10 @@
 import type { PushSettingsResponse } from "@aresocial/shared/api";
 import { PushTokenSchema, type PushNotificationType } from "@aresocial/shared/validations/settings";
 import { prisma } from "@/lib/prisma";
-import type { NotificationType } from "@/generated/prisma/client";
+import { Prisma, type NotificationType } from "@/generated/prisma/client";
 import { enqueuePushReceipts, type PushReceiptsJob } from "@/lib/media/queue";
 import { NOTIFICATION_TEXT } from "@/lib/services/notification-text";
+import { visiblePostSql } from "@/lib/queries/post-card";
 import { visibleNotificationSql } from "@/lib/services/notifications";
 import { guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
 
@@ -182,7 +183,7 @@ type DuePhone = {
   token: string;
   /** Every unread notification, muted types too. */
   badge: number;
-  /** New ones to push; 0 when all are muted or hidden. */
+  /** New ones to push; 0 when all are muted, hidden or about a post that's gone (#472). */
   fresh: number;
   /** The newest of those, null when there are none. */
   notificationId: string | null;
@@ -228,7 +229,8 @@ async function duePhones(cutoff: Date, after: string): Promise<DuePhone[]> {
         (array_agg(n.id ORDER BY n."createdAt" DESC, n.id) FILTER (WHERE f.fresh))[1] AS latest
       FROM "Notification" n
       CROSS JOIN LATERAL (
-        SELECT n."createdAt" > p.since AND n."createdAt" <= ${cutoff} AND n.type <> ALL (p."mutedTypes") AS fresh
+        SELECT n."createdAt" > p.since AND n."createdAt" <= ${cutoff} AND n.type <> ALL (p."mutedTypes")
+          AND (n."postId" IS NULL OR n.type = 'MODERATION' OR ${visiblePostSql(Prisma.sql`n."postId"`)}) AS fresh
       ) f
       WHERE n."userId" = p."userId" AND NOT n."isRead" AND ${visibleNotificationSql}
     ) c
@@ -236,7 +238,7 @@ async function duePhones(cutoff: Date, after: string): Promise<DuePhone[]> {
     ORDER BY p.id`;
 }
 
-/** The push for one phone, or null when everything new is muted or hidden (blocks, deleted communities). */
+/** The push for one phone, or null when everything new is muted, hidden (blocks, deleted communities) or about a post that's gone. */
 function messageFor(phone: DuePhone): ExpoMessage | null {
   if (!phone.notificationId || !phone.type) return null;
   const base = {

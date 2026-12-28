@@ -514,6 +514,11 @@ export type AppNotification = {
   actorImage?: string | null;
   postId: string | null;
   postTitle: string | null;
+  /**
+   * The post was removed or deleted (#472): its id, title, comment and excerpt are null,
+   * and `href` is its community. Missing from servers older than this field.
+   */
+  postUnavailable?: boolean;
   communityName: string | null;
   commentId: string | null;
   inviteCommunityName: string | null;

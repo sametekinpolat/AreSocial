@@ -14,7 +14,7 @@ import { NotificationsClient } from "@/components/notifications/notifications-cl
 const PHOTO = "https://cdn.example.test/avatars/maya.webp";
 const reply: SerializedNotification = {
   id: "n1", type: "REPLY", summary: "Someone replied to you.", isRead: false, createdAt: new Date().toISOString(),
-  actorHandle: "maya", actorUsername: "maya", actorImage: PHOTO, postId: "p1", postTitle: "Exam tips", communityName: "cs", commentId: null,
+  actorHandle: "maya", actorUsername: "maya", actorImage: PHOTO, postId: "p1", postTitle: "Exam tips", postUnavailable: false, communityName: "cs", commentId: null,
   inviteCommunityName: null, inviteId: null, inviteStatus: null, excerpt: null, reportCount: null, reportCategory: null,
   siteWide: false, badgeName: null, note: null, moderation: null, role: null, conversationId: null, href: null,
 };
@@ -36,4 +36,12 @@ describe("the picture on a notification", () => {
     expect(html).not.toContain("<img");
     expect(html).toContain('aria-label="cs"');
   });
+});
+
+it("says when the post it's about is gone, and opens the community (#472)", () => {
+  const gone = { ...reply, postId: null, postTitle: null, postUnavailable: true, href: "/communities/cs" };
+  expect(show(gone)).toContain("u/maya</strong> replied in a post that&#x27;s no longer available");
+  expect(show({ ...gone, type: "MENTION" })).toContain("u/maya</strong> mentioned you in a post that&#x27;s no longer available");
+  expect(show({ ...gone, type: "COMMUNITY_EVENT" })).toContain("c/cs</strong>: no longer available");
+  expect(show(gone)).toContain('href="/communities/cs"');
 });

@@ -3,6 +3,7 @@ import { commentPath, postPath } from "@/lib/utils";
 import { displayName } from "@/lib/format";
 import { previewTextOf } from "@/lib/preview-text";
 import { DELETED_AUTHOR, authorState, authorStateSelect } from "@/lib/queries/account-visibility";
+import { isPostVisible, postVisibilitySelect } from "@/lib/queries/post-card";
 import { NotificationType, Prisma } from "@/generated/prisma/client";
 import { noBlockWith } from "@/lib/services/blocks";
 import { waitingReportCounts } from "@/lib/services/report-alerts";
@@ -55,6 +56,8 @@ export type SerializedNotification = {
   actorImage: string | null;
   postId: string | null;
   postTitle: string | null;
+  /** The post was removed or deleted (#472): nothing from it is sent, and `href` is its community. */
+  postUnavailable: boolean;
   communityName: string | null;
   commentId: string | null;
   inviteCommunityName: string | null;
@@ -140,7 +143,9 @@ export async function listNotifications(userId: string): Promise<SerializedNotif
     take: LIST_LIMIT,
     include: {
       actor: { select: { id: true, username: true, name: true, image: true, ...authorStateSelect } },
-      post: { select: { id: true, title: true, community: { select: { name: true } } } },
+      post: {
+        select: { ...postVisibilitySelect, id: true, title: true, community: { select: { name: true, isUserProfile: true, deletedAt: true } } },
+      },
       comment: { select: { id: true, body: true, previewText: true, isDeleted: true, user: { select: authorStateSelect } } },
       invite: { select: { id: true, status: true, community: { select: { name: true } } } },
       community: { select: { name: true } },
@@ -154,16 +159,21 @@ export async function listNotifications(userId: string): Promise<SerializedNotif
   return notifications.map((n) => {
     // Their own removed content: its title and text, but no link to it, since its page is gone.
     const isModeration = n.type === "MODERATION";
-    const postId = isModeration ? null : (n.post?.id ?? null);
-    const postTitle = n.post?.title ?? null;
+    // Anyone else's view of a post that's gone (#472): only that it was in this community.
+    const postUnavailable = !isModeration && !!n.post && !isPostVisible(n.post);
+    const postId = isModeration || postUnavailable ? null : (n.post?.id ?? null);
+    const postTitle = postUnavailable ? null : (n.post?.title ?? null);
     const communityName = (isModeration ? null : n.post?.community?.name) ?? n.community?.name ?? null;
     const isReportAlert = n.type === "REPORTS" || n.type === "URGENT_REPORT";
-    const commentId = isModeration ? null : (n.comment?.id ?? null);
+    const commentId = isModeration || postUnavailable ? null : (n.comment?.id ?? null);
     const inviteCommunityName = n.invite?.community?.name ?? null;
 
     let href: string | null = null;
     if (postId && postTitle && communityName) {
       href = commentId ? commentPath(communityName, postId, postTitle, commentId) : postPath(communityName, postId, postTitle);
+    } else if (postUnavailable) {
+      // A profile isn't a community to open.
+      href = n.post?.community.isUserProfile ? null : `/communities/${communityName}`;
     } else if (inviteCommunityName) {
       href = `/communities/${inviteCommunityName}`;
     }
@@ -193,13 +203,14 @@ export async function listNotifications(userId: string): Promise<SerializedNotif
       actorImage: n.actor && authorState(n.actor) === "listed" ? n.actor.image : null,
       postId,
       postTitle,
+      postUnavailable,
       communityName,
       commentId,
       inviteCommunityName,
       inviteId: n.invite?.id ?? null,
       inviteStatus: n.invite?.status ?? null,
       excerpt:
-        n.comment && (isModeration || (!n.comment.isDeleted && authorState(n.comment.user) !== "removed"))
+        n.comment && !postUnavailable && (isModeration || (!n.comment.isDeleted && authorState(n.comment.user) !== "removed"))
           ? commentExcerpt(n.comment)
           : null,
       reportCount: n.type === "REPORTS" ? (waiting.get(n.communityId) ?? 0) : null,

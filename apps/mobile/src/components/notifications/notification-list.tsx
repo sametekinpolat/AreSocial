@@ -45,15 +45,16 @@ const kindOf = (n: AppNotification) => known(KINDS, n.type, "notification type")
 export function notificationText(n: AppNotification) {
   const actor = n.actorHandle ? handleLabel(n.actorHandle, n.actorUsername) : "Someone";
   const title = n.postTitle ? `“${n.postTitle}”` : null;
+  const post = title ?? (n.postUnavailable ? "a post that's no longer available" : null);
   switch (n.type) {
     case "REPLY":
-      return `${actor} replied ${title ? `in ${title}` : "to you"}`;
+      return `${actor} replied ${post ? `in ${post}` : "to you"}`;
     case "MENTION":
-      return `${actor} mentioned you${title ? ` in ${title}` : ""}`;
+      return `${actor} mentioned you${post ? ` in ${post}` : ""}`;
     case "COMMUNITY_INVITE":
       return `${actor} invited you to join c/${n.inviteCommunityName ?? "a community"}`;
     case "COMMUNITY_EVENT":
-      return `New event in c/${n.communityName ?? "a community"}${title ? `: ${title}` : ""}`;
+      return `New event in c/${n.communityName ?? "a community"}${title ? `: ${title}` : n.postUnavailable ? ": no longer available" : ""}`;
     case "DIRECT_MESSAGE":
       return `${actor} sent you a message`;
     case "REPORTS": {

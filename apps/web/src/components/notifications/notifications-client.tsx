@@ -256,18 +256,19 @@ function NotificationItem({
 function Message({ n }: { n: Notification }) {
   const actor = n.actorHandle ? <strong className="font-bold">{handleLabel(n.actorHandle, n.actorUsername)}</strong> : "Someone";
   const title = n.postTitle && <span className="font-semibold">“{n.postTitle}”</span>;
+  const post = title || (n.postUnavailable && "a post that's no longer available");
   const community = (name: string | null) => <strong className="font-bold">c/{name ?? "a community"}</strong>;
 
   return (
     <p className="text-[15px] leading-snug text-fg">
       {n.type === "REPLY" && (
         <>
-          {actor} replied {title ? <>in {title}</> : "to you"}
+          {actor} replied {post ? <>in {post}</> : "to you"}
         </>
       )}
       {n.type === "MENTION" && (
         <>
-          {actor} mentioned you{title && <> in {title}</>}
+          {actor} mentioned you{post && <> in {post}</>}
         </>
       )}
       {n.type === "COMMUNITY_INVITE" && (
@@ -278,7 +279,7 @@ function Message({ n }: { n: Notification }) {
       {n.type === "COMMUNITY_EVENT" && (
         <>
           New event in {community(n.communityName)}
-          {title && <>: {title}</>}
+          {title ? <>: {title}</> : n.postUnavailable && ": no longer available"}
         </>
       )}
       {n.type === "DIRECT_MESSAGE" && <>{actor} sent you a message</>}
