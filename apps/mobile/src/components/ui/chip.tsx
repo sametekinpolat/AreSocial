@@ -4,14 +4,7 @@ import { isHexColor, readableForeground } from "@aresocial/shared/design";
 import { cx } from "@/lib/cx";
 import { useTheme } from "@/theme/theme-provider";
 import { Text } from "./text";
-import { softBg, softText, solidBg, solidText, toneRole, type Tone } from "./tones";
-
-/** Icon colours on solid fills; the rest are white, like `solidText`. */
-const SOLID_ICON: Partial<Record<Tone, "fg-inverse" | "tint-fg" | "event-fg">> = {
-  neutral: "fg-inverse",
-  tint: "tint-fg",
-  event: "event-fg",
-};
+import { softBg, softText, solidBg, solidRole, solidText, toneRole, type Tone } from "./tones";
 
 /** A small pill. Pressable when `onPress` is given; `selected` uses the solid tone. */
 export function Chip({
@@ -35,7 +28,7 @@ export function Chip({
 }) {
   const { colors } = useTheme();
   const custom = isHexColor(color) ? { background: color, text: readableForeground(color) } : null;
-  const iconColor = custom ? custom.text : selected ? (SOLID_ICON[tone] ? colors[SOLID_ICON[tone]] : "#ffffff") : colors[toneRole[tone]];
+  const iconColor = custom ? custom.text : colors[selected ? solidRole[tone] : toneRole[tone]];
   return (
     <Pressable
       accessibilityRole={props.onPress ? "button" : "text"}

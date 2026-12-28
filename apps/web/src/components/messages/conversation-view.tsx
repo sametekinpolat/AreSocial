@@ -476,7 +476,7 @@ function MessageBubble({ message, mine, other }: { message: DirectMessage; mine:
       )}
     >
       {visible ? <MessageText text={message.body ?? ""} /> : <p>{goneLabel(message.state)}</p>}
-      <time dateTime={message.createdAt} className={cn("mt-0.5 block text-[11px] opacity-70", mine && "text-right")}>
+      <time dateTime={message.createdAt} className={cn("mt-0.5 block text-[11px]", mine ? "text-right" : "text-fg-subtle")}>
         {timeLabel(message.createdAt)}
       </time>
     </div>

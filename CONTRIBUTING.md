@@ -111,6 +111,7 @@ Keep your branch up to date by merging or rebasing `development` into it.
 ### How we write code here
 
 - **Build from the shared kit.** Compose pages and screens from the existing UI components, design tokens and hooks. Don't hardcode colours, sizes or limits: limits and validation come from the Zod schemas in `packages/shared`.
+- **Keep text readable.** Text needs a contrast of at least 4.5:1 with what is behind it, icons 3:1, in both themes and with every community colour. The text roles and each fill's `-fg` role already do: put `text-danger-fill-fg` on `bg-danger-fill`, never `text-white`. Don't fade text with opacity. Tests check the tokens and the kit's tones.
 - **Lists on the web follow the server.** After an action the page is sent again, so never keep a hand-edited copy of its data:
   - Render a list straight from its props. Keep only what belongs to the screen in state: filters, open forms, messages.
   - A list that loads more pages merges the fresh first page into what is loaded, as `mergeFirstPage` does.

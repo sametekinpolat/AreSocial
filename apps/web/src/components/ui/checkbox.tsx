@@ -44,10 +44,10 @@ function Checkbox({
           <Check
             aria-hidden
             strokeWidth={3}
-            className="pointer-events-none absolute inset-0.5 size-4 text-white opacity-0 peer-checked:opacity-100"
+            className="pointer-events-none absolute inset-0.5 size-4 text-tint-fg opacity-0 peer-checked:opacity-100"
           />
         </span>
-        <label htmlFor={id} className="cursor-pointer text-sm leading-6 text-fg [&_a]:font-medium [&_a]:text-tint [&_a]:underline-offset-2 hover:[&_a]:underline">
+        <label htmlFor={id} className="cursor-pointer text-sm leading-6 text-fg [&_a]:font-medium [&_a]:text-tint-text [&_a]:underline [&_a]:underline-offset-2">
           {label}
         </label>
       </div>

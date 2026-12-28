@@ -114,19 +114,25 @@ export const PRIMITIVES = {
 
 export type PrimitiveScale = keyof typeof PRIMITIVES;
 
-/** Layer 2: semantic roles, as CSS values (`var(--ink-50)` or an OKLCH colour). */
+/**
+ * Layer 2: semantic roles, as CSS values (`var(--ink-50)` or an OKLCH colour).
+ *
+ * `fg`, `fg-muted` and `fg-subtle` are readable as normal text (4.5:1) on every
+ * surface and tint, and a fill's `-fg` role on that fill (#363, #446).
+ * `tests/design.test.ts` fails when a value gets too faint.
+ */
 export const ROLES = {
   light: {
     "canvas": "var(--ink-50)",
     "surface": "var(--ink-0)",
     "surface-2": "var(--ink-100)",
     "surface-3": "var(--ink-200)",
-    "overlay": "oklch(0.175 0.036 266 / 0.45)",
+    "overlay": "oklch(0.175 0.036 266 / 0.6)",
     "line": "oklch(0.91 0.014 262)",
     "line-strong": "oklch(0.84 0.022 262)",
     "fg": "var(--ink-950)",
-    "fg-muted": "var(--ink-700)",
-    "fg-subtle": "var(--ink-500)",
+    "fg-muted": "oklch(0.4 0.034 262)",
+    "fg-subtle": "oklch(0.5 0.03 262)",
     "fg-inverse": "var(--ink-0)",
     "tint": "var(--sky-500)",
     "tint-fg": "var(--ink-950)",
@@ -146,6 +152,7 @@ export const ROLES = {
     "danger": "var(--coral-700)",
     "danger-soft": "var(--coral-100)",
     "danger-fill": "var(--coral-500)",
+    "danger-fill-fg": "var(--ink-950)",
   },
   dark: {
     "canvas": "oklch(0.155 0.008 264)",
@@ -156,8 +163,8 @@ export const ROLES = {
     "line": "oklch(0.275 0.01 264)",
     "line-strong": "oklch(0.34 0.012 264)",
     "fg": "oklch(0.955 0.004 264)",
-    "fg-muted": "oklch(0.74 0.012 264)",
-    "fg-subtle": "oklch(0.6 0.012 264)",
+    "fg-muted": "oklch(0.79 0.012 264)",
+    "fg-subtle": "oklch(0.65 0.012 264)",
     "fg-inverse": "oklch(0.175 0.01 264)",
     "tint": "var(--sky-500)",
     "tint-fg": "var(--ink-950)",
@@ -177,6 +184,7 @@ export const ROLES = {
     "danger": "var(--coral-400)",
     "danger-soft": "oklch(0.669 0.218 26.1 / 0.16)",
     "danger-fill": "var(--coral-500)",
+    "danger-fill-fg": "var(--ink-950)",
   },
 } as const;
 
@@ -185,14 +193,14 @@ export type BaseRole = keyof (typeof ROLES)["light"];
 
 /**
  * Roles derived from the tint, as percentages of `color-mix(in oklab, ...)`:
- * `soft` is 14% tint over `surface`, `text` 62% tint over `fg`, `ring` the
+ * `soft` is 14% tint over `surface`, `text` 60% tint over `fg`, `ring` the
  * tint at 75% opacity. Recomputed wherever the tint changes (communities).
  */
 export const TINT_MIX = {
   soft: { percent: 14, with: "surface" },
   softer: { percent: 7, with: "surface" },
   line: { percent: 40, with: "line" },
-  text: { percent: 62, with: "fg" },
+  text: { percent: 60, with: "fg" },
   ring: { percent: 75, with: "transparent" },
 } as const;
 

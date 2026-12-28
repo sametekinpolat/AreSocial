@@ -3,6 +3,7 @@ export * from "./button";
 export * from "./card";
 export * from "./checkbox";
 export * from "./chip";
+export * from "./count-badge";
 export * from "./empty-state";
 export * from "./field";
 export * from "./focus-menu";

@@ -28,16 +28,16 @@ function Item({
   children: React.ReactNode
   actions?: React.ReactNode
   footer?: React.ReactNode
-  /** Dim the row (removed, archived…). */
+  /** Grey background for a removed or archived row; its text stays readable, so label it too. */
   muted?: boolean
   className?: string
 }) {
   return (
-    <li className={cn("p-4", muted && "bg-surface-2/50", className)}>
+    <li className={cn("p-4", muted && "bg-surface-2", className)}>
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
         <div className="flex min-w-0 flex-1 gap-3">
           {leading}
-          <div className={cn("min-w-0 flex-1", muted && "opacity-70")}>{children}</div>
+          <div className="min-w-0 flex-1">{children}</div>
         </div>
         {actions && <div className="flex shrink-0 flex-wrap gap-2 sm:justify-end">{actions}</div>}
       </div>
