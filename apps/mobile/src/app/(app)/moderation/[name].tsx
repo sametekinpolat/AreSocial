@@ -271,6 +271,7 @@ function ReportsTab({ data }: { data: ModerationPanelResponse }) {
         target={person(resolving?.reportedUser ?? null)}
         // Nothing left to remove when it's already gone (#456).
         removesContent={resolving?.comment && !resolving.comment.isDeleted ? "comment" : resolving?.post && !resolving.post.isDeleted ? "post" : null}
+        isEvent={resolving?.post?.isEvent}
         canRestrict={data.permissions.canRestrictUsers}
         pending={decide.isPending}
         onClose={() => setResolving(null)}
@@ -423,6 +424,7 @@ function PostsTab({ data }: { data: ModerationPanelResponse }) {
       )}
       <RemovalSheet
         what="post"
+        isEvent={posts.find((p) => p.id === removing)?.isEvent}
         open={removing !== null}
         pending={remove.isPending}
         onClose={() => setRemoving(null)}

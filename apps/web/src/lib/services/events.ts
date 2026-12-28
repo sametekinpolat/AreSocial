@@ -10,12 +10,18 @@ import { banProblem, closedFail, isClosed, writeProblem } from "@/lib/services/c
 import { insertPost } from "@/lib/services/insert-post";
 import { createOnce, keyInUse, removedSince } from "@/lib/services/client-key";
 import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
-import { liveCommunityWhere } from "@/lib/queries/community-visibility";
+
+/**
+ * An event is available exactly while its announcement is (#411): however the
+ * post goes, the event leaves every list, takes no RSVPs and notifies nobody.
+ * Nothing is deleted, so it is back when the post is.
+ */
+const visibleEventWhere = { post: { is: visiblePostWhere } } satisfies Prisma.EventWhereInput;
 
 /** Next events that haven't ended, soonest first, with the viewer's RSVP. */
 export async function getUpcomingEvents(communityId: string, viewerId: string | null) {
   const events = await prisma.event.findMany({
-    where: { communityId, endTime: { gt: new Date() } },
+    where: { communityId, endTime: { gt: new Date() }, ...visibleEventWhere },
     orderBy: { startTime: "asc" },
     include: {
       participants: { where: { userId: viewerId || NO_USER }, select: { userId: true } },
@@ -171,7 +177,7 @@ export async function setRsvp(
   going: boolean
 ): Promise<ServiceResult<{ going: boolean; participantCount: number; post: { id: string; title: string } | null }>> {
   const event = await prisma.event.findUnique({
-    where: { id: eventId, community: liveCommunityWhere },
+    where: { id: eventId, ...visibleEventWhere },
     select: { endTime: true, communityId: true, community: { select: { status: true } }, post: { select: { id: true, title: true } } },
   });
   if (!event) return fail("NOT_FOUND", "This event doesn't exist.");
@@ -203,26 +209,34 @@ export const EVENT_NOTIFY_BATCH = 1_000;
  * reached (Redis down, local dev without it), it runs here instead: still
  * batched and outside the transaction, so it only costs this request time.
  */
-async function queueEventNotifications(eventId: string) {
+async function queueEventNotifications(eventId: string, { again = false } = {}) {
   try {
-    await enqueueEventNotifications(eventId);
+    await (again ? enqueueEventNotifications(eventId, { again }) : enqueueEventNotifications(eventId));
   } catch (error) {
     console.error("event notifications: queue unavailable, notifying inline", error);
     await notifyEventMembers(eventId).catch((e) => console.error("event notifications failed", e));
   }
 }
 
+/** After an announcement is restored (#411): members its removal kept from being notified are, unless the event has ended. */
+export async function resumeEventNotifications(postId: string) {
+  const event = await prisma.event.findFirst({ where: { postId, endTime: { gt: new Date() } }, select: { id: true } });
+  if (event) await queueEventNotifications(event.id, { again: true });
+}
+
 /**
  * Notifies every member of the event's community except its creator, in
  * batches of EVENT_NOTIFY_BATCH by member id. Safe to run again (a retried
- * job): members who already have this notification are skipped.
+ * job, or a restored announcement): members who already have this
+ * notification are skipped, also by two runs at once. Stops when the
+ * announcement is taken down (#411).
  */
 export async function notifyEventMembers(
   eventId: string,
   { batchSize = EVENT_NOTIFY_BATCH }: { batchSize?: number } = {}
 ): Promise<{ notified: number }> {
   const event = await prisma.event.findUnique({
-    where: { id: eventId, community: liveCommunityWhere },
+    where: { id: eventId, ...visibleEventWhere },
     select: { communityId: true, creatorId: true, postId: true },
   });
   if (!event?.postId) return { notified: 0 };
@@ -239,22 +253,23 @@ export async function notifyEventMembers(
     });
     if (batch.length === 0) break;
     const ids = batch.map((m) => m.userId);
-    const done = new Set(
-      (
-        await prisma.notification.findMany({
-          where: { postId, type: NotificationType.COMMUNITY_EVENT, userId: { in: ids } },
-          select: { userId: true },
-        })
-      ).map((n) => n.userId)
-    );
-    const todo = ids.filter((id) => !done.has(id));
-    if (todo.length) {
-      const { count } = await prisma.notification.createMany({
-        data: todo.map((id) => ({ userId: id, actorId: creatorId, type: NotificationType.COMMUNITY_EVENT, postId })),
+    const todo = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`event-notify:${eventId}`}))`;
+      if (!(await tx.event.count({ where: { id: eventId, ...visibleEventWhere } }))) return null;
+      const done = await tx.notification.findMany({
+        where: { postId, type: NotificationType.COMMUNITY_EVENT, userId: { in: ids } },
+        select: { userId: true },
       });
-      notified += count;
-      await signalUnread(todo);
-    }
+      const skip = new Set(done.map((n) => n.userId));
+      const left = ids.filter((id) => !skip.has(id));
+      await tx.notification.createMany({
+        data: left.map((id) => ({ userId: id, actorId: creatorId, type: NotificationType.COMMUNITY_EVENT, postId })),
+      });
+      return left;
+    });
+    if (!todo) break;
+    notified += todo.length;
+    if (todo.length) await signalUnread(todo);
     after = ids[ids.length - 1];
     if (batch.length < batchSize) break;
   }

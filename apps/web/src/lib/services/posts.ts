@@ -496,18 +496,22 @@ export async function updatePost(
   });
 }
 
-export async function deletePost(userId: string, postId: string): Promise<ServiceResult> {
+export async function deletePost(userId: string, postId: string): Promise<ServiceResult<{ communityName: string }>> {
   const denied = await findOwnPost(userId, postId, "delete");
   if (denied) return denied;
 
   return guard("deletePost", "Something went wrong while deleting the post.", async () => {
     // The author's own deletion: only global moderators may still see the photos.
-    const hidden = await prisma.$transaction(async (tx) => {
-      await tx.post.update({ where: { id: postId }, data: { isDeleted: true, status: PostStatus.REMOVED } });
-      return restrictMedia(tx, { postId }, "ADMINS");
+    const { hidden, community } = await prisma.$transaction(async (tx) => {
+      const { community } = await tx.post.update({
+        where: { id: postId },
+        data: { isDeleted: true, status: PostStatus.REMOVED },
+        select: { community: { select: { name: true } } },
+      });
+      return { hidden: await restrictMedia(tx, { postId }, "ADMINS"), community };
     });
     requestMediaRelocation(hidden);
-    return ok("Post deleted.");
+    return ok("Post deleted.", { communityName: community.name });
   });
 }
 

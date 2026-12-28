@@ -62,6 +62,8 @@ export function useDeletePost() {
       );
       removeSearchedPost(queryClient, id);
       queryClient.removeQueries({ queryKey: postKeys.post(id), exact: true });
+      // An announcement takes its event off the community page (#411).
+      void queryClient.invalidateQueries({ queryKey: ["community"] });
       refreshOwnProfile();
     },
   });

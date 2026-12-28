@@ -73,7 +73,11 @@ export async function deletePostAction(formData: FormData): Promise<PostActionRe
   if (session.refused) return session.refused;
 
   const result = await deletePost(session.user.id, String(formData.get("postId") || ""));
-  if (result.ok) revalidatePath("/");
+  if (result.ok) {
+    revalidatePath("/");
+    // Its event leaves the community's panel (#411).
+    revalidatePath(`/communities/${result.data.communityName}`);
+  }
   return toActionState(result);
 }
 

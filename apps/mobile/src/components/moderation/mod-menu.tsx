@@ -23,6 +23,7 @@ export function useModMenu({
   id,
   author,
   isPinned,
+  isEvent,
   linkPreview,
   menuOpen,
   closeMenu,
@@ -33,6 +34,8 @@ export function useModMenu({
   id: string;
   author: { id: string; username: string | null };
   isPinned?: boolean;
+  /** The post announces an event (#411). */
+  isEvent?: boolean;
   /** A link post's preview (#104): whether a moderator hid it, and whether it shows an image. */
   linkPreview?: { hiddenByModerator: boolean; hasImage: boolean } | null;
   /** Loads the permissions only while the menu is open. */
@@ -102,6 +105,7 @@ export function useModMenu({
     <>
       <RemovalSheet
         what={kind}
+        isEvent={isEvent}
         open={removing}
         pending={remove.isPending}
         onClose={() => setRemoving(false)}

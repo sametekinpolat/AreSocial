@@ -150,6 +150,7 @@ export function PlatformReports({ reports }: { reports: ReportPage<PlatformRepor
                     <RemovalForm
                       id={report.id}
                       what={report.post ? "post" : report.comment ? "comment" : "message"}
+                      isEvent={!takesOver && report.post?.isEvent}
                       reasonRequired
                       isPending={isPending}
                       onConfirm={(reason) => decide(report, "remove", reason)}

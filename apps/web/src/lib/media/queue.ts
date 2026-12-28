@@ -222,9 +222,10 @@ export async function isDataExportQueued(exportId: string): Promise<boolean> {
 /**
  * Notifies a new event's community members in batches (#204). The job id is
  * the event id, so it is queued once; a retry skips members already notified.
+ * `again` queues another run although the first finished (#411).
  */
-export async function enqueueEventNotifications(eventId: string) {
-  await enqueue("event-notify", { eventId } satisfies EventNotifyJob, { jobId: `event-notify-${eventId}` });
+export async function enqueueEventNotifications(eventId: string, { again = false } = {}) {
+  await enqueue("event-notify", { eventId } satisfies EventNotifyJob, again ? undefined : { jobId: `event-notify-${eventId}` });
 }
 
 const PUSH_EVERY_MS = 10_000;

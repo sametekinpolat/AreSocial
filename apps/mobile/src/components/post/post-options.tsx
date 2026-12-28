@@ -2,6 +2,7 @@ import { Alert, Pressable } from "react-native";
 import { useRecyclingState } from "@shopify/flash-list";
 import { router } from "expo-router";
 import { Ellipsis, PenLine, Trash2 } from "lucide-react-native";
+import { deletePostHint } from "@aresocial/shared/validations/events";
 import type { PostCardData } from "@aresocial/shared/posts";
 import { handleLabel } from "@aresocial/shared/format";
 import { useModMenu } from "@/components/moderation/mod-menu";
@@ -24,7 +25,7 @@ export function PostOptions({
   post,
   onDeleted,
 }: {
-  post: Pick<PostCardData, "id" | "authorId" | "authorHandle" | "authorUsername" | "communityName" | "isPinned"> & Partial<Pick<PostCardData, "media">>;
+  post: Pick<PostCardData, "id" | "authorId" | "authorHandle" | "authorUsername" | "communityName" | "isPinned"> & Partial<Pick<PostCardData, "media" | "event">>;
   /** Runs once the post is gone, or hidden by blocking its author. */
   onDeleted?: () => void;
 }) {
@@ -41,6 +42,7 @@ export function PostOptions({
     id: post.id,
     author: { id: post.authorId, username: post.authorUsername },
     isPinned: post.isPinned,
+    isEvent: !!post.event,
     linkPreview:
       post.media?.kind === "link"
         ? { hiddenByModerator: !!post.media.previewHiddenByModerator, hasImage: !!post.media.preview?.imageUrl }
@@ -60,7 +62,7 @@ export function PostOptions({
   // The same words as the web's confirmation.
   const confirmDelete = () => {
     setOpen(false);
-    Alert.alert("Delete post?", "This can't be undone.", [
+    Alert.alert("Delete post?", deletePostHint(!!post.event), [
       { text: "Cancel", style: "cancel" },
       {
         text: "Delete",

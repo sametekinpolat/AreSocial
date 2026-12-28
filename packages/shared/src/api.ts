@@ -724,8 +724,8 @@ export type ModerationReport = {
   createdAt: string;
   reporter: ModPerson | null;
   reportedUser: ModPerson | null;
-  /** `isDeleted`: already gone, removed by a moderator or deleted by its author (#456). */
-  post: { id: string; title: string; isDeleted: boolean } | null;
+  /** `isDeleted`: already gone, removed by a moderator or deleted by its author (#456). `isEvent`: as on `ModerationPost`. */
+  post: { id: string; title: string; isDeleted: boolean; isEvent?: boolean } | null;
   comment: { id: string; body: string; isDeleted: boolean; post: { id: string; title: string } } | null;
   rule: { title: string } | null;
 };
@@ -748,6 +748,8 @@ export type ModerationPost = {
   isDeleted: boolean;
   /** Who took it down, null while it's up (#454). Missing from older servers. */
   goneBy?: GoneBy | null;
+  /** Announces an event, which is taken down with it (#411). Missing from older servers. */
+  isEvent?: boolean;
   createdAt: string;
   user: ModPerson;
   /** Photos and videos; a removed post's can be viewed with `…/posts/{id}/photos`. */

@@ -6,6 +6,7 @@ import type { ModerationContext } from "@/lib/moderation/permissions";
 import { decodeCursor, encodeCursor } from "@/lib/pagination";
 import { prisma } from "@/lib/prisma";
 import { signalUnread } from "@/lib/realtime/bus";
+import { resumeEventNotifications } from "@/lib/services/events";
 import { decidedByTeam, notifyModeration, parseReason } from "@/lib/services/moderation-notices";
 import { fail, guard, ok, type ServiceResult } from "@/lib/services/result";
 import type { ModerationRemovedComment, ModerationRemovedPost, Page } from "@aresocial/shared/api";
@@ -164,8 +165,8 @@ const CLEARED = { isDeleted: false, removalLevel: null, removedAt: null, removed
 /**
  * Brings back a post or comment a moderator removed, with its photos, and
  * tells its author. A post comes back unpinned, so a community can't end up
- * over its pin limit. Reports stay resolved, and a ban or mute given with the
- * removal stays.
+ * over its pin limit. An announcement brings its event back (#411). Reports
+ * stay resolved, and a ban or mute given with the removal stays.
  */
 async function restoreContent(
   userId: string,
@@ -222,6 +223,7 @@ async function restoreContent(
     if ("ok" in done) return done;
     await signalUnread(done.told);
     requestMediaRelocation(done.media);
+    if ("postId" in target) await resumeEventNotifications(target.postId);
     return ok(what === "post" ? "Post restored." : "Comment restored.", { communityName: ctx.communityName });
   });
 }

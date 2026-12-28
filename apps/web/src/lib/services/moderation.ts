@@ -143,14 +143,19 @@ const findQueueReports = (viewerId: string) => async (query: ReportQuery) => {
       createdAt: true,
       reporter: { select: { id: true, username: true } },
       reportedUser: { select: { id: true, username: true } },
-      post: { select: { id: true, title: true, isDeleted: true } },
+      post: { select: { id: true, title: true, isDeleted: true, event: { select: { id: true } } } },
       comment: { select: { id: true, body: true, isDeleted: true, post: { select: { id: true, title: true } } } },
       rule: { select: { title: true } },
     },
   });
-  return reports.map(({ reportedUserId, reporter, ...r }) => {
+  return reports.map(({ reportedUserId, reporter, post, ...r }) => {
     const aboutYou = reportedUserId === viewerId;
-    return { ...r, aboutYou, reporter: aboutYou ? null : reporter };
+    return {
+      ...r,
+      post: post && { id: post.id, title: post.title, isDeleted: post.isDeleted, isEvent: post.event !== null },
+      aboutYou,
+      reporter: aboutYou ? null : reporter,
+    };
   });
 };
 
@@ -208,6 +213,7 @@ export async function getModerationPanel(communityId: string, viewer: PanelPermi
         linkPreviewHiddenByMod: true,
         linkPreview: { select: { imageVariants: true } },
         flair: { select: { id: true, name: true, colorHex: true } },
+        event: { select: { id: true } },
         user: { select: { id: true, username: true } },
       },
     }) : [],
@@ -286,8 +292,9 @@ export async function getModerationPanel(communityId: string, viewer: PanelPermi
   const mediaCounts = new Map(media.map((m) => [m.postId, m._count._all]));
 
   return {
-    posts: posts.map(({ linkPreview, removalLevel, ...p }) => ({
+    posts: posts.map(({ linkPreview, removalLevel, event, ...p }) => ({
       ...p,
+      isEvent: event !== null,
       goneBy: goneBy({ ...p, removalLevel }),
       status: p.status as string,
       mediaCount: mediaCounts.get(p.id) ?? 0,
