@@ -370,7 +370,8 @@ createPost(link) ──▶ attaches the same row (never waits for it)
   socket's DNS lookup, so the checked address is the one connected to (no
   DNS rebinding). Redirects are followed by hand, at most 3, each hop
   checked again. 5 s per page (8 s per image), 512 KB of HTML (only the
-  head is read), 5 MB per image, sizes counted after decompression.
+  head is read), 5 MB per image, sizes counted after decompression. The
+  connection is closed when the fetch ends, however it ends.
 - **The page's image is never shown directly.** It is downloaded through
   the same guard and re-encoded to WebP like a photo
   (`LINK_PREVIEW_IMAGE_RULE`), so readers' browsers never contact the
