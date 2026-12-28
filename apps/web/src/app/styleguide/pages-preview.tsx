@@ -199,6 +199,7 @@ function sampleNotifications(base: number): NotificationPage {
     actorImage: null,
     postId: null,
     postTitle: null,
+    postUnavailable: false,
     communityName: null,
     commentId: null,
     inviteCommunityName: null,
@@ -240,6 +241,9 @@ function sampleNotifications(base: number): NotificationPage {
     }),
     n("n14", "MODERATION", 24 * 5, { communityName: "night_owls", moderation: { removed: null, restriction: null, lifted: "BAN", byTeam: true }, isRead: true, href: "/styleguide" }),
     n("n15", "COMMUNITY_ROLE", 8, { communityName: "boardgames", role: { change: "OWNER_LEFT" }, href: "/styleguide" }),
+    // About posts that are gone (#472).
+    n("n16", "REPLY", 7, { actorHandle: "tomas", communityName: "runners", postUnavailable: true, href: "/styleguide" }),
+    n("n17", "COMMUNITY_EVENT", 9, { communityName: "photography", postUnavailable: true, isRead: true, href: "/styleguide" }),
     // A type this build doesn't know (#444).
     n("n12", "JOIN_REQUEST" as SerializedNotification["type"], 1, { summary: "Someone asked to join your community." }),
   ];

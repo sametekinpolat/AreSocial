@@ -191,6 +191,30 @@ describe("sendPendingPushes (#273)", () => {
     expect((await prisma.pushToken.findFirstOrThrow()).lastPushedAt.getTime()).toBeGreaterThan(Date.now() - 5_000);
   });
 
+  it("leaves out posts that are gone by now, but not the notice about it (#472)", async () => {
+    const { user } = await phone();
+    const community = await makeCommunity(user);
+    const [gone, here] = [await makePost(user, community), await makePost(user, community)];
+    await prisma.post.update({ where: { id: gone.id }, data: { status: "REMOVED" } });
+    const sent: Sent[] = [];
+    await notify(user.id, { type: NotificationType.REPLY, postId: gone.id });
+    await pushRun(okSender(sent));
+    expect(sent).toEqual([]);
+
+    await prisma.pushToken.updateMany({ data: { lastPushedAt: new Date(Date.now() - 60_000) } });
+    const at = (seconds: number) => new Date(Date.now() - seconds * 1_000);
+    await notify(user.id, { type: NotificationType.REPLY, postId: here.id, createdAt: at(20) });
+    await notify(user.id, { type: NotificationType.COMMUNITY_EVENT, postId: gone.id, createdAt: at(10) });
+    await pushRun(okSender(sent));
+    // One new thing to open; the badge still counts what the list shows.
+    expect(sent.flat()).toMatchObject([{ body: "Someone replied to you.", badge: 3, data: { url: `/posts/${here.id}` } }]);
+
+    await prisma.pushToken.updateMany({ data: { lastPushedAt: at(5) } });
+    await notify(user.id, { type: NotificationType.MODERATION, postId: gone.id });
+    await pushRun(okSender(sent));
+    expect(sent.flat()[1]).toMatchObject({ title: "Moderation decision", data: { url: "/notifications" } });
+  });
+
   it("stops at once for an outdated session, before the phone refreshes", async () => {
     const { user } = await phone();
     await prisma.user.update({ where: { id: user.id }, data: { sessionVersion: { increment: 1 } } });

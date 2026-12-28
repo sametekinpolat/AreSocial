@@ -111,6 +111,13 @@ describe("notificationText", () => {
     expect(notificationText({ ...base, type: "MENTION", postTitle: null })).toBe("u/maya mentioned you");
   });
 
+  it("says when the post is gone (#472)", () => {
+    const gone = { postTitle: null, postUnavailable: true };
+    expect(notificationText({ ...base, ...gone })).toBe("u/maya replied in a post that's no longer available");
+    expect(notificationText({ ...base, ...gone, type: "MENTION" })).toBe("u/maya mentioned you in a post that's no longer available");
+    expect(notificationText({ ...read, ...gone })).toBe("New event in c/chess: no longer available");
+  });
+
   it("says how many reports wait, and names urgent ones without the reporter (#146)", () => {
     const alert = { ...base, type: "REPORTS" as const, actorHandle: null, actorUsername: null, postId: null, postTitle: null };
     expect(notificationText({ ...alert, reportCount: 3 })).toBe("3 reports waiting in c/cs_students");
@@ -272,6 +279,8 @@ describe("what a tap opens (#425)", () => {
       { fields: { postId: "p1", href: `${post}?comment=${COMMENT}` }, opens: toComment, withoutHref: toPost },
       // From a server before #419.
       { fields: { postId: "p1", href: `${post}#comment-${COMMENT}` }, opens: toComment, withoutHref: toPost },
+      // About a post that's gone (#472).
+      { fields: { postUnavailable: true, communityName: "chess", href: "/communities/chess" }, opens: { screen: "/communities/chess" } },
     ],
     MENTION: [{ fields: { postId: "p1", href: `${post}?comment=${COMMENT}` }, opens: toComment, withoutHref: toPost }],
     COMMUNITY_INVITE: [{ fields: { inviteCommunityName: "chess", href: "/communities/chess" }, opens: { screen: "/communities/chess" } }],

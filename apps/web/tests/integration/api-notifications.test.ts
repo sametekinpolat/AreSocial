@@ -65,6 +65,16 @@ describe("GET /api/v1/me/notifications", () => {
     expect(Object.fromEntries(items.map((n) => [n.id, n.href]))).toEqual(expected);
   });
 
+  it("sends nothing from a removed post (#472)", async () => {
+    const me = await makeAppUser();
+    const post = await makePost(me, await makeCommunity(me), "Exam tips");
+    await makeComment(await makeUser(), post, "Private words");
+    await prisma.post.update({ where: { id: post.id }, data: { status: "REMOVED" } });
+    const data = await list(await tokenFor(me));
+    expect(data).toMatchObject({ unread: 1, items: [{ type: "REPLY", postUnavailable: true }] });
+    expect(JSON.stringify(data)).not.toMatch(/exam.tips|private words/i);
+  });
+
   it("leaves out notifications from someone you blocked", async () => {
     const me = await makeAppUser();
     const troll = await makeUser();

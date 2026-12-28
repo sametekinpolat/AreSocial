@@ -10,7 +10,7 @@ import { postExcerpt, type FeedPostData, type PostMedia } from "@aresocial/share
 import type { RichTextDoc } from "@aresocial/shared/rich-text/schema";
 import { autolinkDoc } from "@aresocial/shared/rich-text/autolink";
 import { tidyDoc } from "@aresocial/shared/rich-text/tidy";
-import { DELETED_AUTHOR, authorState, authorStateSelect, removesContentWhere } from "@/lib/queries/account-visibility";
+import { DELETED_AUTHOR, authorState, authorStateSelect, contentKeptSql, removesContentWhere, type AuthorStateFields } from "@/lib/queries/account-visibility";
 import { staffBadgeOf, staffBadgeSelect } from "@/lib/queries/badges";
 
 /** Matches no user; keeps per-viewer relation filters valid for guests. */
@@ -53,13 +53,38 @@ export type PostCardRow = Prisma.PostGetPayload<{ include: ReturnType<typeof pos
 /**
  * Visible posts only: published, not deleted, not removed with an account
  * waiting for deletion (#144), and not in a deleted community (#399). Under `NOT`, so callers can still
- * spread this and add their own `user` or `community` filter.
+ * spread this and add their own `user` or `community` filter. Change
+ * `isPostVisible` and `visiblePostSql` with it; a test compares them.
  */
 export const visiblePostWhere = {
   status: PostStatus.PUBLISHED,
   isDeleted: false,
   NOT: [{ user: removesContentWhere }, { community: { deletedAt: { not: null } } }],
 } satisfies Prisma.PostWhereInput;
+
+/** Select these on a post to ask `isPostVisible`. */
+export const postVisibilitySelect = {
+  status: true,
+  isDeleted: true,
+  user: { select: authorStateSelect },
+  community: { select: { deletedAt: true } },
+} satisfies Prisma.PostSelect;
+
+type PostVisibilityFields = { status: PostStatus; isDeleted: boolean; user: AuthorStateFields; community: { deletedAt: Date | null } };
+
+/** `visiblePostWhere` for a post that is already loaded (#472). */
+export function isPostVisible(post: PostVisibilityFields): boolean {
+  return post.status === PostStatus.PUBLISHED && !post.isDeleted && authorState(post.user) !== "removed" && !post.community.deletedAt;
+}
+
+/** `visiblePostWhere` in SQL, for the post whose id is in `idColumn` (#472). */
+export function visiblePostSql(idColumn: Prisma.Sql) {
+  return Prisma.sql`EXISTS (
+    SELECT 1 FROM "Post" vp JOIN "Community" vc ON vc.id = vp."communityId"
+    WHERE vp.id = ${idColumn} AND vp.status = 'PUBLISHED' AND NOT vp."isDeleted" AND vc."deletedAt" IS NULL
+      AND ${contentKeptSql(Prisma.sql`vp."userId"`)}
+  )`;
+}
 
 /**
  * Comments shown with their text: not deleted, and not removed with an
