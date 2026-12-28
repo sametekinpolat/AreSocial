@@ -1,7 +1,7 @@
 import type { Page } from "@aresocial/shared/api";
 import type { ServiceResult } from "@aresocial/shared/result";
 
-/** When the server read an item, in its own time (ms), to compare with your later votes and saves (#379). */
+/** When the server read an item, in its own time (ms), to compare with your later votes, saves and RSVPs (#379). */
 export type Dated = { asOf: number };
 
 export const dated = <T extends object>(items: T[], asOf: number): (T & Dated)[] => items.map((item) => ({ ...item, asOf }));

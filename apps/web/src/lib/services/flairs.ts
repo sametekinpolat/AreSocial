@@ -10,6 +10,7 @@ import {
 } from "@aresocial/shared/validations/flair";
 import { fail, guard, invalid, isUniqueViolation, ok, type ServiceFail, type ServiceResult } from "@/lib/services/result";
 import { isFail, requirePermission, writeModLog, type InCommunity } from "@/lib/moderation/guard";
+import { displayOrder, isFullOrder, lockCommunityLists } from "@/lib/services/community-lists";
 import { liveCommunityWhere } from "@/lib/queries/community-visibility";
 
 /**
@@ -23,13 +24,12 @@ const DENIED = "Unauthorized: you do not have permission to manage flairs.";
 const DUPLICATE = "This community already has a flair with that name.";
 
 const optionSelect = { id: true, name: true, colorHex: true } as const;
-const order = [{ displayOrder: "asc" }, { createdAt: "asc" }] as const;
 
 // ─── Reads ────────────────────────────────────────────────────────────────────
 
 /** The flairs authors can pick, in display order. */
 export async function getActiveFlairs(communityId: string): Promise<FlairOption[]> {
-  return prisma.postFlair.findMany({ where: { communityId, active: true, community: liveCommunityWhere }, select: optionSelect, orderBy: [...order] });
+  return prisma.postFlair.findMany({ where: { communityId, active: true, community: liveCommunityWhere }, select: optionSelect, orderBy: displayOrder });
 }
 
 /** Every flair, retired ones too, with how many posts carry each: the settings list. */
@@ -37,7 +37,7 @@ export async function getManagedFlairs(communityId: string): Promise<ManagedFlai
   const rows = await prisma.postFlair.findMany({
     where: { communityId },
     select: { ...optionSelect, active: true, displayOrder: true, _count: { select: { posts: true } } },
-    orderBy: [...order],
+    orderBy: displayOrder,
   });
   return rows.map(({ _count, ...flair }) => ({ ...flair, postCount: _count.posts }));
 }
@@ -137,24 +137,23 @@ export async function createFlair(
 
   const community = await prisma.community.findUnique({ where: { id: communityId }, select: { isUserProfile: true } });
   if (!community || community.isUserProfile) return fail("INVALID", "Profiles don't have flairs.");
-  const [count, last] = await Promise.all([
-    prisma.postFlair.count({ where: { communityId } }),
-    prisma.postFlair.findFirst({ where: { communityId }, orderBy: { displayOrder: "desc" }, select: { displayOrder: true } }),
-  ]);
-  if (count >= FLAIR_LIMITS.perCommunityMax) {
-    return fail("CONFLICT", `A community can have up to ${FLAIR_LIMITS.perCommunityMax} flairs. Delete one you no longer use first.`);
-  }
 
   return guard("createFlair", "Something went wrong while adding the flair.", async () => {
     try {
       const flair = await prisma.$transaction(async (tx) => {
+        await lockCommunityLists(tx, communityId);
+        const { _count, _max } = await tx.postFlair.aggregate({ where: { communityId }, _count: true, _max: { displayOrder: true } });
+        if (_count >= FLAIR_LIMITS.perCommunityMax) return null;
         const created = await tx.postFlair.create({
-          data: { communityId, ...validated.data, displayOrder: (last?.displayOrder ?? -1) + 1 },
+          data: { communityId, ...validated.data, displayOrder: (_max.displayOrder ?? -1) + 1 },
           select: { id: true },
         });
         await writeModLog(tx, { communityId, moderatorId: userId, action: ModActionType.UPDATE_SETTINGS, details: { flairAdded: created.id } });
         return created;
       });
+      if (!flair) {
+        return fail("CONFLICT", `A community can have up to ${FLAIR_LIMITS.perCommunityMax} flairs. Delete one you no longer use first.`);
+      }
       return ok("Flair added.", { communityName: ctx.communityName, id: flair.id });
     } catch (error) {
       if (isUniqueViolation(error)) return fail("CONFLICT", DUPLICATE);
@@ -193,14 +192,19 @@ export async function updateFlair(
   });
 }
 
-/** Puts the flairs in the order given, first flair first. Ids from another community are ignored. */
+/** Puts the flairs in the order given, first flair first. Refuses a list that isn't exactly the current flairs (#381). */
 export async function reorderFlairs(userId: string, communityId: string, ids: string[]): Promise<ServiceResult<InCommunity>> {
   const ctx = await requirePermission(userId, communityId, "canManageSettings", DENIED);
   if (isFail(ctx)) return ctx;
   return guard("reorderFlairs", "Something went wrong while reordering flairs.", async () => {
-    await prisma.$transaction([
-      ...ids.map((id, index) => prisma.postFlair.updateMany({ where: { id, communityId }, data: { displayOrder: index } })),
-    ]);
+    const saved = await prisma.$transaction(async (tx) => {
+      await lockCommunityLists(tx, communityId);
+      if (!isFullOrder(await tx.postFlair.findMany({ where: { communityId }, select: { id: true } }), ids)) return false;
+      // updateMany: a flair deleted at this moment is skipped.
+      for (const [index, id] of ids.entries()) await tx.postFlair.updateMany({ where: { id, communityId }, data: { displayOrder: index } });
+      return true;
+    });
+    if (!saved) return fail("CONFLICT", "The flairs have changed. Check the list and try again.");
     return ok("Flairs reordered.", { communityName: ctx.communityName });
   });
 }

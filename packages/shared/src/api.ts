@@ -2,7 +2,7 @@ import type { DraftChanged } from "./client-key";
 import type { TwoFactorMethodName } from "./validations/two-factor";
 import type { ServiceErrorCode } from "./result";
 import type { BadgeDisplay } from "./badges";
-import type { ModerationNotice, RoleNotice } from "./moderation";
+import type { GoneBy, ModerationNotice, RoleNotice } from "./moderation";
 import type { EmailLinkDetails, SignUpLinkDetails } from "./email-links";
 import type { FeedPostData, LinkPreview } from "./posts";
 import type { SearchOperator } from "./search-syntax";
@@ -746,6 +746,8 @@ export type ModerationPost = {
   status: string;
   isPinned: boolean;
   isDeleted: boolean;
+  /** Who took it down, null while it's up (#454). Missing from older servers. */
+  goneBy?: GoneBy | null;
   createdAt: string;
   user: ModPerson;
   /** Photos and videos; a removed post's can be viewed with `…/posts/{id}/photos`. */
@@ -754,10 +756,44 @@ export type ModerationPost = {
   flair: FlairOption | null;
 };
 
+/** What a moderator removed, and whether the viewer can restore it (#454). */
+export type ModerationRemoval = {
+  at: string;
+  by: ModPerson | null;
+  /** The AreSocial team's decision: only global moderators can restore it. */
+  byTeam: boolean;
+  /** Why the viewer can't restore it, or null when they can. */
+  blocked: string | null;
+};
+
+/** `GET …/moderation/removed/posts` (#454): the latest removal first, with the text, since the post's page is gone. */
+export type ModerationRemovedPost = {
+  id: string;
+  title: string;
+  body: string | null;
+  linkUrl: string | null;
+  createdAt: string;
+  user: ModPerson;
+  mediaCount: number;
+  removal: ModerationRemoval;
+};
+
+/** `GET …/moderation/removed/comments` (#454): the latest removal first. */
+export type ModerationRemovedComment = {
+  id: string;
+  body: string;
+  createdAt: string;
+  user: ModPerson;
+  post: { id: string; title: string };
+  removal: ModerationRemoval;
+};
+
 export type ModerationComment = {
   id: string;
   body: string;
   isDeleted: boolean;
+  /** As on `ModerationPost`. */
+  goneBy?: GoneBy | null;
   createdAt: string;
   user: ModPerson;
   post: { id: string; title: string };

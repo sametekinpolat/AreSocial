@@ -286,4 +286,61 @@ describe("autolinkDoc (#148)", () => {
     const item = autolinkDoc(input).content[0] as { content: { content: { content: unknown[] }[] }[] };
     expect(item.content[0].content[0].content[0]).toEqual(text("https://example.com", [link("https://example.com")]));
   });
+
+  /** One paragraph of plain text, as [text, href] pairs. */
+  const linked = (...nodes: unknown[]) =>
+    (autolinkDoc(doc(para(...nodes)) as RichTextDoc).content[0] as { content: { text: string; marks?: { attrs?: { href: string } }[] }[] }).content.map(
+      (n) => [n.text, n.marks?.find((m) => m.attrs)?.attrs?.href]
+    );
+
+  it.each([
+    ["https://arel.edu.tr", "'ye"],
+    ["https://arel.edu.tr", "’de"],
+    ["https://arel.edu.tr:8080", "'de"],
+    ["https://arel.edu.tr/duyurular", "'da"],
+    ["https://arel.edu.tr/duyurular", "’dan."],
+  ])("leaves the Turkish ending after %s%s as text (#496)", (url, ending) => {
+    expect(linked(text(`Bkz. ${url}${ending} sonra`))).toEqual([["Bkz. ", undefined], [url, url], [`${ending} sonra`, undefined]]);
+  });
+
+  it("handles endings on bare names, in brackets and more than once (#496)", () => {
+    expect(linked(text("(www.arel.edu.tr'den) github.com’a"))).toEqual([
+      ["(", undefined],
+      ["www.arel.edu.tr", "https://www.arel.edu.tr"],
+      ["'den) ", undefined],
+      ["github.com", "https://github.com"],
+      ["’a", undefined],
+    ]);
+  });
+
+  it("keeps a real apostrophe in a path (#496)", () => {
+    for (const url of ["https://en.wikipedia.org/wiki/Hawai'i", "https://en.wikipedia.org/wiki/L'un"]) expect(linked(text(url))).toEqual([[url, url]]);
+  });
+
+  it("leaves file names and missing spaces alone (#496)", () => {
+    const line = "main.py run.sh README.md proje.zip src/main.py çok iyi.de";
+    expect(linked(text(line))).toEqual([[line, undefined]]);
+  });
+
+  it("takes the ending out of a link that shows its own address (#496)", () => {
+    const bold = { type: "bold" };
+    expect(autolinkDoc(doc(para(text("https://arel.edu.tr'ye", [bold, link("https://arel.edu.tr'ye")]))) as RichTextDoc).content[0]).toEqual(
+      para(text("https://arel.edu.tr", [bold, link("https://arel.edu.tr")]), text("'ye", [bold]))
+    );
+    expect(linked(text("arel.edu.tr/a'da", [link("https://arel.edu.tr/a'da")]))).toEqual([
+      ["arel.edu.tr/a", "https://arel.edu.tr/a"],
+      ["'da", undefined],
+    ]);
+  });
+
+  it("keeps links someone added by hand (#496)", () => {
+    const input = doc(para(text("arel.edu.tr'de", [link("https://b.example/x'de")]), text("main.py", [link("https://main.py")]))) as RichTextDoc;
+    expect(autolinkDoc(input)).toEqual(input);
+  });
+
+  it("stays fast on long text without spaces (#496)", () => {
+    const started = performance.now();
+    autolinkDoc(doc(para(text(`a.co/${"'da!".repeat(10_000)}x`))) as RichTextDoc);
+    expect(performance.now() - started).toBeLessThan(500);
+  });
 });

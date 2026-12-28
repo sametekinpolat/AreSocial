@@ -28,7 +28,8 @@ async function makePost(club: Club, title: string, authorId = club.member.id) {
 }
 
 /** What another moderator's removal leaves in the database. */
-const removePost = (id: string) => query(`UPDATE "Post" SET status = 'REMOVED', "isDeleted" = true WHERE id = $1`, [id]);
+const removePost = (id: string) => 
+  query(`UPDATE "Post" SET status = 'REMOVED', "isDeleted" = true, "removalLevel" = 'COMMUNITY', "removedAt" = now() WHERE id = $1`, [id]);
 
 async function openTab(page: Page, club: Club, tab: string) {
   await page.goto(`/communities/${club.name}/moderation`);
@@ -128,7 +129,7 @@ test.describe("mod tools", () => {
     const panel = await openTab(page, club, "Comments");
     const comment = panel.getByRole("listitem").filter({ hasText: "Late comment" });
     await comment.getByRole("button", { name: "Remove" }).click();
-    await query(`UPDATE "Comment" SET "isDeleted" = true WHERE id = $1`, [commentId]);
+    await query(`UPDATE "Comment" SET "isDeleted" = true, "removedByMod" = true, "removalLevel" = 'COMMUNITY', "removedAt" = now() WHERE id = $1`, [commentId]);
     await page.getByRole("button", { name: "Remove comment", exact: true }).click();
     await expect(panel.getByText("This comment was already removed or deleted.")).toBeVisible();
     await expect(comment.getByText("Removed", { exact: true })).toBeVisible();
@@ -140,6 +141,41 @@ test.describe("mod tools", () => {
     await post.getByRole("button", { name: "Pin", exact: true }).click();
     await expect(panel.getByText("This post was already removed or deleted.")).toBeVisible();
     await expect(post.getByText("Removed", { exact: true })).toBeVisible();
+  });
+
+  test("a removed post and comment are restored from the Removed filter (#454)", async ({ page }) => {
+    const club = await makeClub();
+    const postId = await makePost(club, "Exam guide");
+    const commentId = randomUUID();
+    await query(`INSERT INTO "Comment" (id, body, "postId", "userId", "updatedAt") VALUES ($1, 'Useful comment', $2, $3, now())`, [
+      commentId,
+      postId,
+      club.member.id,
+    ]);
+    const deleted = await makePost(club, "Deleted by me");
+    await query(`UPDATE "Post" SET status = 'REMOVED', "isDeleted" = true WHERE id = $1`, [deleted]);
+
+    const panel = await openTab(page, club, "Comments");
+    const row = (text: string) => panel.getByRole("listitem").filter({ hasText: text });
+    for (const [text, what] of [["Useful comment", "comment"], ["Exam guide", "post"]] as const) {
+      if (what === "post") {
+        await page.getByRole("tab", { name: "Posts" }).click();
+        await expect(row("Deleted by me").getByText("Deleted by author")).toBeVisible();
+      }
+      await row(text).getByRole("button", { name: "Remove" }).click();
+      await page.getByRole("button", { name: `Remove ${what}`, exact: true }).click();
+      await expect(row(text).getByText("Removed", { exact: true })).toBeVisible();
+
+      await panel.getByRole("tab", { name: "Removed" }).click();
+      await expect(row(text)).toBeVisible();
+      await expect(row("Deleted by me")).toHaveCount(0);
+      await row(text).getByRole("button", { name: "Restore" }).click();
+      await panel.getByLabel(/being restored/).fill("Removed by mistake");
+      await page.getByRole("button", { name: `Restore ${what}`, exact: true }).click();
+      await expect(panel.getByText(`No removed ${what}s`)).toBeVisible();
+    }
+    await page.goto(`/communities/${club.name}/comments/${postId}/exam-guide`);
+    await expect(page.getByText("Useful comment")).toBeVisible();
   });
 
   test("a new mute shows with its tile, and lifting one that is gone shows the current list", async ({ page }) => {
@@ -185,6 +221,56 @@ test.describe("mod tools", () => {
     await expect(panel.getByText("User is not a moderator of this community.")).toBeVisible();
     await expect(row).toHaveCount(0);
     await expect(tile(page, "Moderators", before - 1)).toBeVisible();
+  });
+
+  test("a rule shows as soon as it's added, also the first one, then moves and goes (#381)", async ({ page }) => {
+    const club = await makeClub();
+    const panel = await openTab(page, club, "Rules");
+    const rules = panel.getByRole("listitem");
+    const add = async (title: string) => {
+      await panel.locator("#rule-title").fill(title);
+      await panel.getByRole("button", { name: "Add rule" }).click();
+    };
+    await expect(panel.getByText("No rules yet")).toBeVisible();
+    await add("Be kind");
+    await expect(rules).toHaveText([/Be kind/]);
+    await expect(tile(page, "Rules", 1)).toBeVisible();
+    await expect(panel.locator("#rule-title")).toHaveValue("");
+    await add("No spam");
+    await expect(rules).toHaveText([/Be kind/, /No spam/]);
+
+    await panel.getByRole("button", { name: 'Move "No spam" up' }).click();
+    await expect(rules).toHaveText([/No spam/, /Be kind/]);
+    await expect(panel.getByRole("button", { name: 'Move "No spam" down' })).toBeEnabled();
+    await expect(rules).toHaveText([/No spam/, /Be kind/]);
+
+    await panel.getByRole("button", { name: 'Delete "No spam"' }).click();
+    await panel.getByRole("button", { name: 'Confirm delete "No spam"' }).click();
+    await expect(rules).toHaveText([/Be kind/]);
+    await expect(tile(page, "Rules", 1)).toBeVisible();
+  });
+
+  test("an order from an outdated page is refused, then the current rules show (#381)", async ({ page }) => {
+    const club = await makeClub();
+    const insert = (title: string, position: number) =>
+      query(`INSERT INTO "CommunityRule" (id, "communityId", title, "displayOrder") VALUES (gen_random_uuid(), $1, $2, $3)`, [club.id, title, position]);
+    await insert("Be kind", 0);
+    await insert("No spam", 1);
+    await page.goto(`/communities/${club.name}/settings`);
+    const rules = page.getByRole("listitem").filter({ has: page.getByRole("button", { name: /^Move "/ }) });
+    await expect(rules).toHaveText([/Be kind/, /No spam/]);
+
+    // Another moderator adds a rule at the top while the page is open.
+    await insert("No exam leaks", -1);
+    await page.getByRole("button", { name: 'Move "No spam" up' }).click();
+    await expect(page.getByText("The rules have changed. Check the list and try again.")).toBeVisible();
+    await expect(rules).toHaveText([/No exam leaks/, /Be kind/, /No spam/]);
+
+    await page.getByRole("button", { name: 'Move "No spam" up' }).click();
+    await expect(rules).toHaveText([/No exam leaks/, /No spam/, /Be kind/]);
+    await expect
+      .poll(async () => (await query<{ title: string }>(`SELECT title FROM "CommunityRule" WHERE "communityId" = $1 ORDER BY "displayOrder"`, [club.id])).map((r) => r.title))
+      .toEqual(["No exam leaks", "No spam", "Be kind"]);
   });
 });
 

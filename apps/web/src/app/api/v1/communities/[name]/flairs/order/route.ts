@@ -6,7 +6,7 @@ import { CommunityParamsSchema } from "@aresocial/shared/validations/api";
 import { FlairOrderBodySchema } from "@aresocial/shared/validations/flair";
 import { reorderFlairs } from "@/lib/services/flairs";
 
-/** Puts the flairs in the order given, first flair first (#320). Ids from another community are ignored. Needs "manage settings". */
+/** Puts the flairs in the order given, first flair first (#320). `CONFLICT` unless it lists every flair exactly once (#381). Needs "manage settings". */
 export const PUT = withApi(
   { auth: "required", params: CommunityParamsSchema, body: FlairOrderBodySchema },
   async ({ viewerId, params, body }): Promise<ApiResult<MessageResponse>> => {

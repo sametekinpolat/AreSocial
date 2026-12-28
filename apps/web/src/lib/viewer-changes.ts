@@ -1,8 +1,9 @@
 import { useSyncExternalStore } from "react";
+import type { RsvpResponse } from "@aresocial/shared/api";
 import type { VoteState } from "@/lib/votes";
 
 /**
- * Your votes and saves in this tab (#379). Next shows a visited page from the
+ * Your votes, saves and RSVPs in this tab (#379, #482). Next shows a visited page from the
  * data it fetched before when you go Back, and feeds keep the posts loaded
  * further down (#167), so what you did since then has to come from here.
  *
@@ -12,7 +13,7 @@ import type { VoteState } from "@/lib/votes";
  * one small entry per item and ends with the tab.
  */
 
-export type Changes = { vote: VoteState; saved: boolean };
+export type Changes = { vote: VoteState; saved: boolean; rsvp: RsvpResponse };
 type Change<T> = { value: T; at: number };
 
 const changes = new Map<string, Change<unknown>>();
@@ -57,7 +58,7 @@ export function useChange<K extends keyof Changes>(viewerId: string | null, kind
 }
 
 /**
- * Votes and saves still on their way (#674). You can open another page
+ * Changes still on their way (#674). You can open another page
  * meanwhile, so they are kept here and not in the card you pressed. `shown`
  * is the latest click's value until that click is answered; the entry stays
  * while any request for the item runs.

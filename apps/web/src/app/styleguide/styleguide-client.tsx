@@ -150,7 +150,7 @@ export function StyleguideClient({ posts: mockPosts }: { posts: Posts }) {
             { userId: "u1", handle: "deniz.k", image: null },
             { userId: "u4", handle: "selin", image: null },
           ]}
-          events={posts.filter((p) => p.event).map((p) => ({ ...p.event!, title: p.title, description: null, postId: p.id }))}
+          events={posts.filter((p) => p.event).map((p) => ({ ...p.event!, asOf: p.asOf, title: p.title, description: null, postId: p.id }))}
           isMember={false}
           isBanned={false}
           canManageSettings={false}

@@ -14,6 +14,8 @@ describe("moderationNoticeText", () => {
   it.each<[string, Partial<ModerationNotice>, string]>([
     ["a post", { removed: "post" }, "A moderator removed your post from c/chess. Reason: Rule 2"],
     ["a comment", { removed: "comment" }, "A moderator removed your comment in c/chess. Reason: Rule 2"],
+    ["a restored post", { restored: "post" }, "A moderator restored your post in c/chess. Reason: Rule 2"],
+    ["a restored comment", { restored: "comment" }, "A moderator restored your comment in c/chess. Reason: Rule 2"],
     ["a ban", { restriction: { type: "BAN", until: null } }, "A moderator banned you from c/chess. Reason: Rule 2"],
     ["a mute", { restriction: { type: "MUTE", until } }, "A moderator muted you in c/chess until 30 Dec 2026, 14:00 (Istanbul time). Reason: Rule 2"],
     ["an open mute", { restriction: { type: "MUTE", until: null } }, "A moderator muted you in c/chess until a moderator lifts it. Reason: Rule 2"],

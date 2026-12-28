@@ -1,4 +1,4 @@
-import { ModActionType, PostStatus, Prisma, ReportStatus } from "@/generated/prisma/client";
+import { ModActionType, PostStatus, Prisma, RemovalLevel, ReportStatus } from "@/generated/prisma/client";
 import { removalAccess, restrictMedia } from "@/lib/media/access";
 
 /**
@@ -64,25 +64,30 @@ export async function closeReports(
  * Hides a post or comment, restricts its media, closes the reports about it
  * and logs the removal with their ids. Null, with nothing changed, when it was
  * already hidden: by its author or by another moderator.
+ *
+ * `byTeam` says whose decision it is, and so who can restore it (#454). With
+ * `takeOver`, the team also makes a community's removal its own, so that the
+ * community can't undo it; that counts as a removal.
  */
 export async function hideContent(
   tx: Prisma.TransactionClient,
-  { details, ...decision }: Decision & { details: Prisma.InputJsonObject }
+  { details, byTeam, takeOver = false, ...decision }: Decision & { details: Prisma.InputJsonObject; byTeam: boolean; takeOver?: boolean }
 ): Promise<{ hiddenMedia: number; closedReports: string[] } | null> {
   const { target, actorId, communityId } = decision;
   const isPost = "postId" in target;
+  const removable = takeOver ? { OR: [{ isDeleted: false }, { removalLevel: RemovalLevel.COMMUNITY }] } : { isDeleted: false };
+  const removal = {
+    isDeleted: true,
+    removalLevel: byTeam ? RemovalLevel.PLATFORM : RemovalLevel.COMMUNITY,
+    removedAt: new Date(),
+    removedById: actorId,
+  };
   const { count } = isPost
-    ? await tx.post.updateMany({
-        where: { id: target.postId, isDeleted: false },
-        data: { status: PostStatus.REMOVED, isDeleted: true },
-      })
-    : await tx.comment.updateMany({
-        where: { id: target.commentId, isDeleted: false },
-        data: { isDeleted: true, removedByMod: true },
-      });
+    ? await tx.post.updateMany({ where: { id: target.postId, ...removable }, data: { ...removal, status: PostStatus.REMOVED } })
+    : await tx.comment.updateMany({ where: { id: target.commentId, ...removable }, data: { ...removal, removedByMod: true } });
   if (count === 0) return null;
 
-  const hiddenMedia = await restrictMedia(tx, target, removalAccess(decision));
+  const hiddenMedia = await restrictMedia(tx, target, removalAccess({ byTeam }));
   const closedReports = await closeReports(tx, decision);
   await tx.modLog.create({
     data: {

@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { MOD_REASON_MAX, reasonLabel } from "@aresocial/shared/moderation";
+import { MOD_REASON_MAX, reasonLabel, restoreHint } from "@aresocial/shared/moderation";
 
 /** Inline "remove with a reason" confirmation. The reason is shown to the author (#537). */
 export function RemovalForm({
@@ -47,6 +47,54 @@ export function RemovalForm({
       <div className="flex gap-2">
         <Button type="submit" size="sm" variant="danger" disabled={isPending || (reasonRequired && !reason.trim())} className="max-sm:flex-1">
           {isPending ? "Removing…" : `Remove ${what}`}
+        </Button>
+        <Button type="button" size="sm" variant="ghost" disabled={isPending} onClick={onCancel}>
+          Cancel
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+/** The same for bringing a post or comment back (#454). */
+export function RestoreForm({
+  id,
+  what,
+  isPending,
+  onConfirm,
+  onCancel,
+}: {
+  id: string;
+  what: "post" | "comment";
+  isPending: boolean;
+  onConfirm: (reason: string | undefined) => void;
+  onCancel: () => void;
+}) {
+  const [reason, setReason] = useState("");
+  return (
+    <form
+      className="space-y-2 rounded-[1.1rem] border border-tint-line bg-tint-softer p-3"
+      onSubmit={(e) => {
+        e.preventDefault();
+        onConfirm(reason.trim() || undefined);
+      }}
+    >
+      <p className="text-sm">{restoreHint(what)}</p>
+      <label htmlFor={`restore-${id}`} className="block text-xs font-semibold text-fg-muted">
+        {reasonLabel(false, `Why is this ${what} being restored?`)}
+      </label>
+      <Input
+        id={`restore-${id}`}
+        autoFocus
+        value={reason}
+        onChange={(e) => setReason(e.target.value)}
+        maxLength={MOD_REASON_MAX}
+        placeholder="Removed by mistake"
+        disabled={isPending}
+      />
+      <div className="flex gap-2">
+        <Button type="submit" size="sm" disabled={isPending} className="max-sm:flex-1">
+          {isPending ? "Restoring…" : `Restore ${what}`}
         </Button>
         <Button type="button" size="sm" variant="ghost" disabled={isPending} onClick={onCancel}>
           Cancel

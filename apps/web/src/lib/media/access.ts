@@ -1,4 +1,4 @@
-import { MediaAccess, type Prisma } from "@/generated/prisma/client";
+import { MediaAccess, Prisma } from "@/generated/prisma/client";
 import { isMediaConfigured } from "@/lib/media/config";
 
 /**
@@ -8,11 +8,11 @@ import { isMediaConfigured } from "@/lib/media/config";
  * don't load Redis, BullMQ or the S3 SDK at import time.
  *
  *   author deletes their post       → ADMINS
- *   community moderator removes it  → MODERATORS
- *   global moderator removes it     → ADMINS
+ *   the community removes it        → MODERATORS
+ *   the AreSocial team removes it   → ADMINS
  *
- * Access is only ever raised here, never lowered, so a later, weaker
- * removal can't re-expose media a global moderator restricted. The worker
+ * restrictMedia only ever raises access, so a later, weaker removal can't
+ * re-expose media the team restricted. Only a restore lowers it (#454, releaseMedia). The worker
  * then moves the renditions from the public bucket into the private vault
  * (see relocateMedia in services/media.ts).
  */
@@ -39,12 +39,27 @@ export async function restrictMedia(
 }
 
 /** The access level a removal by this moderator gives. */
-export function removalAccess(ctx: { isGlobalModerator: boolean }): RestrictedAccess {
-  return ctx.isGlobalModerator ? MediaAccess.ADMINS : MediaAccess.MODERATORS;
+export function removalAccess({ byTeam }: { byTeam: boolean }): RestrictedAccess {
+  return byTeam ? MediaAccess.ADMINS : MediaAccess.MODERATORS;
 }
 
 /**
- * Call after the removal committed, when restrictMedia changed something.
+ * The opposite, for a restored post or comment (#454): its photos are public
+ * again, except files on the blocked list. Run it inside the restore's transaction.
+ */
+export async function releaseMedia(
+  tx: Pick<Prisma.TransactionClient, "$executeRaw">,
+  owner: { postId: string } | { commentId: string }
+): Promise<number> {
+  const mine = "postId" in owner ? Prisma.sql`m."postId" = ${owner.postId}::uuid` : Prisma.sql`m."commentId" = ${owner.commentId}::uuid`;
+  return tx.$executeRaw`
+    UPDATE "Media" m SET "access" = 'PUBLIC'
+    WHERE ${mine} AND m."access" <> 'PUBLIC'
+      AND NOT EXISTS (SELECT 1 FROM "BlockedMediaHash" b WHERE b."sha256" = m."sha256")`;
+}
+
+/**
+ * Call after the removal or restore committed, when it changed some media.
  * Best effort: the worker's one-minute sweep moves the files anyway.
  */
 export function requestMediaRelocation(changed: number): void {

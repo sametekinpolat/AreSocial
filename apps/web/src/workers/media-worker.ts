@@ -31,6 +31,7 @@ import {
   type ProcessMediaJob,
   type PushReceiptsJob,
 } from "@/lib/media/queue";
+import { failIfUnfinished, noteJobSuccess, startSchedules } from "@/lib/job-health";
 import { processEmailJob } from "@/lib/email-jobs";
 import { pruneFailedEmails } from "@/lib/email-queue";
 import { dataExportDir } from "@/lib/data-export/config";
@@ -99,14 +100,14 @@ const worker = new Worker(
       case "expire":
         return expireEvidence();
       case "reconcile":
-        return reconcileMediaStorage();
+        return reconcileMediaStorage().then((run) => failIfUnfinished(run, run.failed, "leftover files couldn't be deleted"));
       case "data-export":
         // Queued before exports had their own queue (#390).
         return enqueueDataExport((job.data as DataExportJob).exportId);
       case "data-export-expire":
-        return expireDataExports();
+        return expireDataExports().then((run) => failIfUnfinished(run, run.kept, "data export files couldn't be deleted"));
       case "account-deletion":
-        return finalizeDueAccountDeletions();
+        return finalizeDueAccountDeletions().then((run) => failIfUnfinished(run, run.failed, "accounts couldn't be deleted"));
       case "deleted-communities":
         return { hidden: await hideDeletedCommunityPhotos() };
       case "notifications-prune":
@@ -165,43 +166,11 @@ const emailWorker = new Worker(
 
 for (const w of [worker, exportWorker, pushWorker, emailWorker]) {
   w.on("failed", (job, error) => void handleFailedJob(job, error));
+  w.on("completed", (job) => void noteJobSuccess(job));
   w.on("error", (error) => console.error(`${w.name} worker error`, error));
 }
 
-// Job schedulers are idempotent, so every worker can upsert them.
-const HOUR = 60 * 60 * 1000;
-await mediaQueue().upsertJobScheduler("media-cleanup", { every: HOUR }, { name: "cleanup" });
-// Moves renditions whose access changed (removed posts) out of the public bucket.
-await mediaQueue().upsertJobScheduler("media-relocate", { every: 60 * 1000 }, { name: "relocate" });
-// Archives evidence of deleted media and deletes queued objects.
-await mediaQueue().upsertJobScheduler("media-purge", { every: 60 * 1000 }, { name: "purge" });
-// Erases hidden and deleted photos past MEDIA_EVIDENCE_RETENTION_DAYS (#455), unless something still needs them.
-await mediaQueue().upsertJobScheduler("media-expire", { every: 24 * HOUR }, { name: "expire" });
-// Safety net for objects whose row is gone without an outbox entry.
-await mediaQueue().upsertJobScheduler("media-reconcile", { every: 24 * HOUR }, { name: "reconcile" });
-// Deletes "Download your data" ZIPs past their expiry (#157).
-await mediaQueue().upsertJobScheduler("data-export-expire", { every: HOUR }, { name: "data-export-expire" });
-// Deletes link previews no post has used for 30 days, with their images (#104).
-await mediaQueue().upsertJobScheduler("link-preview-prune", { every: 24 * HOUR }, { name: "link-preview-prune" });
-// Deletes notifications past NOTIFICATION_RETENTION_DAYS (#62).
-await mediaQueue().upsertJobScheduler("notifications-prune", { every: 24 * HOUR }, { name: "notifications-prune" });
-// Final deletion of accounts past their 30-day grace period (#144). An
-// account that fails is retried on the next run.
-await mediaQueue().upsertJobScheduler("account-deletion", { every: 24 * HOUR }, { name: "account-deletion" });
-// Hides the photos of communities deleted too long ago to restore (#399).
-await mediaQueue().upsertJobScheduler("deleted-communities", { every: 24 * HOUR }, { name: "deleted-communities" });
-// Deletes activity records past LEGAL_RECORD_RETENTION_DAYS, unless on legal hold (#267).
-await mediaQueue().upsertJobScheduler("legal-records-expire", { every: 24 * HOUR }, { name: "legal-records-expire" });
-// Erases the text of direct messages deleted or removed longer ago than
-// MEDIA_EVIDENCE_RETENTION_DAYS, unless on legal hold or still reported (#59).
-await mediaQueue().upsertJobScheduler("messages-expire", { every: 24 * HOUR }, { name: "messages-expire" });
-// Moderators' 2FA resets take effect after 72 hours; spent sign-in challenges go (#348).
-await mediaQueue().upsertJobScheduler("two-factor", { every: HOUR }, { name: "two-factor" });
-// Fresh GeoLite2 files for session locations (#266); does nothing without a MaxMind key.
-await mediaQueue().upsertJobScheduler("geoip-update", { every: 7 * 24 * HOUR }, { name: "geoip-update" });
-
-// Removes emails that couldn't be sent a day ago, with their addresses (#452).
-await emailQueue().upsertJobScheduler("email-prune", { every: HOUR }, { name: "prune", opts: { removeOnComplete: true } });
+await startSchedules();
 
 console.log(
   `media worker ready: concurrency ${concurrency}, antivirus ${isScannerEnabled() ? "on" : "off"}`

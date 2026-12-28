@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
 import sharp from "sharp";
 import { prisma } from "@/lib/prisma";
 import {
@@ -327,6 +328,50 @@ describe("processMedia (worker)", () => {
     const user = await makeUser();
     const ready = await makeImageUpload(user);
     expect(await processMedia(ready.id)).toBe("skipped");
+  });
+});
+
+describe("animations from before their height was right (#478)", () => {
+  const correct = readFileSync("prisma/migrations/20270118140000_animation_heights/migration.sql", "utf8")
+    .split(";")
+    .filter((statement) => statement.includes("UPDATE "));
+
+  /** A READY upload saved as `width` × `height`, whose renditions have the shape of `shape`. */
+  async function saved(userId: string, mime: string, [width, height]: number[], shape: number[]) {
+    const { id } = await makeImageUpload({ id: userId });
+    const variant = (name: string, w: number) => ({
+      key: `posts/${id}/${name}.webp`,
+      width: w,
+      height: Math.round((w * shape[1]) / shape[0]),
+      bytes: 1000,
+      mime: "image/webp",
+    });
+    const variants = { sm: variant("sm", Math.min(width, 640)), ...(width > 1280 && { md: variant("md", 1280) }) };
+    return prisma.media.update({ where: { id }, data: { detectedMime: mime, width, height, variants, attachedAt: new Date() } });
+  }
+
+  it("get it from the migration, in evidence too, and nothing else changes", async () => {
+    const { id: userId } = await makeUser();
+    const gif = await saved(userId, "image/gif", [640, 48], [640, 480]);
+    const flat = await saved(userId, "image/gif", [320, 0], [320, 240]);
+    const twoFrames = await saved(userId, "image/webp", [1920, 541], [1920, 1081]);
+    const still = await saved(userId, "image/webp", [640, 480], [640, 480]);
+    const jpegRow = await saved(userId, "image/jpeg", [640, 48], [640, 480]);
+    const gone = await saved(userId, "image/gif", [640, 48], [640, 480]);
+    await prisma.media.delete({ where: { id: gone.id } });
+    const evidence = await prisma.mediaEvidence.findUniqueOrThrow({ where: { id: gone.id } });
+    expect(evidence.height).toBe(48);
+
+    expect(correct).toHaveLength(2);
+    for (const statement of correct) await prisma.$executeRawUnsafe(statement);
+
+    const row = (id: string) => prisma.media.findUniqueOrThrow({ where: { id } });
+    expect(await row(gif.id)).toEqual({ ...gif, height: 480 });
+    expect(await row(flat.id)).toEqual({ ...flat, height: 240 });
+    expect((await row(twoFrames.id)).height).toBeGreaterThanOrEqual(1080);
+    expect(await row(still.id)).toEqual(still);
+    expect(await row(jpegRow.id)).toEqual(jpegRow);
+    expect(await prisma.mediaEvidence.findUniqueOrThrow({ where: { id: gone.id } })).toEqual({ ...evidence, height: 480 });
   });
 });
 
