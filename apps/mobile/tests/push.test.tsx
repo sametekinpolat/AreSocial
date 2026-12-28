@@ -135,6 +135,8 @@ describe("push setup (#273)", () => {
   it("opens the screen a tapped push points at", () => {
     openPushUrl("/posts/abc");
     expect(router.push).toHaveBeenLastCalledWith("/posts/abc");
+    openPushUrl("/posts/abc?comment=0b6c2f3e-1d2a-4c5b-9e8f-7a6b5c4d3e2f");
+    expect(router.push).toHaveBeenLastCalledWith("/posts/abc?comment=0b6c2f3e-1d2a-4c5b-9e8f-7a6b5c4d3e2f");
     openPushUrl("/notifications");
     expect(router.push).toHaveBeenLastCalledWith("/notifications");
     openPushUrl("/somewhere/unknown");

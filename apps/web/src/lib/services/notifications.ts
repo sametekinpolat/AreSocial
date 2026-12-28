@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/prisma";
-import { postPath } from "@/lib/utils";
+import { commentPath, postPath } from "@/lib/utils";
 import { displayName } from "@/lib/format";
 import { previewTextOf } from "@/lib/preview-text";
 import { DELETED_AUTHOR, authorState, authorStateSelect } from "@/lib/queries/account-visibility";
@@ -163,8 +163,7 @@ export async function listNotifications(userId: string): Promise<SerializedNotif
 
     let href: string | null = null;
     if (postId && postTitle && communityName) {
-      href = postPath(communityName, postId, postTitle);
-      if (commentId) href += `#comment-${commentId}`;
+      href = commentId ? commentPath(communityName, postId, postTitle, commentId) : postPath(communityName, postId, postTitle);
     } else if (inviteCommunityName) {
       href = `/communities/${inviteCommunityName}`;
     }

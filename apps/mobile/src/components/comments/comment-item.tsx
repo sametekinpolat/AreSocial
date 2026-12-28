@@ -1,4 +1,4 @@
-import { memo, useMemo, useState } from "react";
+import { memo, useMemo, useState, type ComponentRef, type RefObject } from "react";
 import { Alert, Pressable, Share, View } from "react-native";
 import { Bookmark, BookmarkCheck, EyeOff, Minus, MoreHorizontal, PenLine, Pin, Plus, Reply, Share2, Trash2 } from "lucide-react-native";
 import type { CommentData } from "@aresocial/shared/comments";
@@ -23,8 +23,11 @@ export type CommentThreadContext = {
   communityName: string;
   postAuthorId: string;
   viewerId: string | null;
-  /** Link to the post on the website, for Share. */
-  postUrl: string;
+  /** Link to a comment on the website, for Share. */
+  commentUrl: (id: string) => string;
+  /** The comment a link asked for (#419): highlighted, and `linkedMark` takes the screen reader's focus. */
+  linkedId: string | null;
+  linkedMark: RefObject<ComponentRef<typeof View> | null>;
   collapsed: ReadonlySet<string>;
   onToggleCollapse: (id: string) => void;
   onReply: (comment: CommentData) => void;
@@ -89,6 +92,8 @@ function Comment({ row, ctx }: { row: CommentRow; ctx: CommentThreadContext }) {
   const hidden = node.isHidden && !revealed;
   const gone = node.isDeleted || node.isUnavailable;
   const isReply = depth > 0;
+  const { linkedMark } = ctx;
+  const linked = ctx.linkedId === node.id;
   const replies = Math.max(node.descendantCount, node.replyCount);
   const goneLabel = node.isUnavailable ? "Comment unavailable" : node.removedByMod ? "Removed by moderators" : "Deleted comment";
 
@@ -131,7 +136,9 @@ function Comment({ row, ctx }: { row: CommentRow; ctx: CommentThreadContext }) {
           )}
         </View>
 
-        <View className="min-w-0 flex-1 pb-1">
+        {/* Tinted out to the column's edges, so the text keeps its place. */}
+        <View className={cx("min-w-0 flex-1 pb-1", linked && "-mx-2 rounded-control bg-tint-soft px-2")}>
+          {linked && <View ref={linkedMark} accessible accessibilityLabel="Linked comment" className="absolute left-0 top-0 size-px" />}
           <View className={cx("flex-row flex-wrap items-center gap-x-2 gap-y-1", isReply ? "min-h-6" : "min-h-8")}>
             {gone ? (
               <Text className="font-body-semibold text-sm text-fg-subtle">{goneLabel}</Text>
@@ -183,6 +190,7 @@ function CommentBody({ comment, collapsible, ctx }: { comment: CommentData; coll
   const authorHandle = handleLabel(comment.authorHandle, comment.authorUsername);
   const signedIn = useSignedIn();
   const isOwn = !!ctx.viewerId && comment.authorId === ctx.viewerId;
+  const commentUrl = ctx.commentUrl(comment.id);
   const mod = useModMenu({
     community: ctx.communityName,
     kind: "comment",
@@ -240,7 +248,7 @@ function CommentBody({ comment, collapsible, ctx }: { comment: CommentData; coll
 
       <Sheet open={menuOpen} onClose={() => setMenuOpen(false)} title="Comment">
         <View className="gap-1">
-          <MenuItem icon={Share2} label="Share" onPress={fromMenu(() => void Share.share({ message: ctx.postUrl, url: ctx.postUrl }))} />
+          <MenuItem icon={Share2} label="Share" onPress={fromMenu(() => void Share.share({ message: commentUrl, url: commentUrl }))} />
           {collapsible && <MenuItem icon={Minus} label="Collapse thread" onPress={fromMenu(() => ctx.onToggleCollapse(comment.id))} />}
           {isOwn && <MenuItem icon={PenLine} label="Edit" onPress={fromMenu(() => ctx.onEdit(comment))} />}
           {isOwn && <MenuItem icon={Trash2} label="Delete" danger onPress={fromMenu(confirmDelete)} />}

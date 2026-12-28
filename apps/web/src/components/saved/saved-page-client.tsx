@@ -19,7 +19,7 @@ import { useOptimisticSave } from "@/hooks/use-optimistic-save";
 import { getSavedCommentsAction, getSavedPostsAction, setCommentSavedAction } from "@/actions/saved";
 import { callAction } from "@/lib/call-action";
 import type { Dated } from "@/lib/dated";
-import { cn, slugify } from "@/lib/utils";
+import { cn, commentPath } from "@/lib/utils";
 import type { Page, SavedCommentItem } from "@aresocial/shared/api";
 import type { FeedPostData } from "@aresocial/shared/posts";
 import type { ServiceResult } from "@aresocial/shared/result";
@@ -84,7 +84,6 @@ function SavedCommentRow({ comment, onUnsaved }: { comment: SavedCommentItem & D
     send: (next) => setCommentSavedAction(comment.id, next),
     onChange: (next) => !next && onUnsaved(),
   });
-  const postHref = `/communities/${comment.communityName}/comments/${comment.postId}/${slugify(comment.postTitle)}`;
 
   return (
     <Item
@@ -113,7 +112,7 @@ function SavedCommentRow({ comment, onUnsaved }: { comment: SavedCommentItem & D
         <RelativeTime date={comment.createdAt} />
       </ItemMeta>
       <Link
-        href={postHref}
+        href={commentPath(comment.communityName, comment.postId, comment.postTitle, comment.id)}
         className="mt-1 block text-sm font-semibold leading-snug text-fg-muted hover:text-fg hover:underline"
       >
         on “{comment.postTitle}”

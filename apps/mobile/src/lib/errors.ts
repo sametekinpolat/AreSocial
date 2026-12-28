@@ -8,5 +8,8 @@ export function errorMessage(error: unknown): string {
   return UNEXPECTED_MESSAGE;
 }
 
+/** Also true for an answer that isn't the API's own, like an older server's page for an unknown address. */
+export const isStatus = (error: unknown, status: number) => error instanceof ApiRequestError && error.status === status;
+
 export const isApiError = (error: unknown, code: string): error is ApiRequestError =>
   error instanceof ApiRequestError && error.code === code;

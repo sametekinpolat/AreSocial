@@ -74,6 +74,9 @@ export type VoteBody = z.infer<typeof VoteBodySchema>;
 /** `{id}` of `/api/v1/comments/{id}` (#178). */
 export const CommentParamsSchema = z.object({ id: z.uuid() });
 
+/** The comment a link asks for with `?comment=` (#419); `null` for anything that can't be one. */
+export const linkedCommentId = (value: unknown): string | null => CommentParamsSchema.safeParse({ id: value }).data?.id ?? null;
+
 /** `GET /api/v1/posts/{id}/comments?sort=&cursor=` (#205): top-level comments a page at a time. */
 export const CommentsQuerySchema = z.object({
   sort: z.enum(COMMENT_SORTS).default("best"),

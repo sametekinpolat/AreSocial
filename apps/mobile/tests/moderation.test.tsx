@@ -3,6 +3,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import type { CommunityResponse, ModerationPanelResponse, ModerationReport, ModerationReportsResponse } from "@aresocial/shared/api";
 import { ApiRequestError } from "@aresocial/shared/client";
 import { resolveBlockedReason } from "@aresocial/shared/reports/permissions";
+import { router } from "expo-router";
 import ModerationScreen from "@/app/(app)/moderation/[name]";
 import { PostOptions } from "@/components/post/post-options";
 import { api } from "@/lib/api";
@@ -148,6 +149,19 @@ beforeEach(() => {
 });
 
 describe("mod tools screen", () => {
+  it("opens the comment a report is about, and one from the Comments tab (#419)", async () => {
+    const { post, ...comment } = makePanel().reports[0].comment!;
+    mod.panel.mockResolvedValue(
+      makePanel({ comments: [{ ...comment, id: "cm2", createdAt: "2026-12-16T09:00:00Z", user: { id: "u-maya", username: "maya" }, post }] })
+    );
+    await wrap(<ModerationScreen />);
+    await fireEvent.press(await screen.findByRole("link", { name: "On “Exam tips”" }));
+    expect(router.push).toHaveBeenLastCalledWith({ pathname: "/posts/[id]", params: { id: "p1", comment: "cm1" } });
+    await fireEvent.press(screen.getByRole("tab", { name: /Comments/ }));
+    await fireEvent.press(await screen.findByRole("link", { name: "On “Exam tips”" }));
+    expect(router.push).toHaveBeenLastCalledWith({ pathname: "/posts/[id]", params: { id: "p1", comment: "cm2" } });
+  });
+
   it("lists pending reports with what they're about and who reported them", async () => {
     await wrap(<ModerationScreen />);
     expect(await screen.findByText("You are all idiots")).toBeOnTheScreen();

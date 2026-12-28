@@ -33,7 +33,7 @@ describe("notifications", () => {
       actorHandle: "replier",
       postTitle: "Exam tips",
       communityName: community.name,
-      href: `${postPath(community.name, post.id, "Exam tips")}#comment-${comment.id}`,
+      href: `${postPath(community.name, post.id, "Exam tips")}?comment=${comment.id}`,
     });
     expect(n.excerpt).toHaveLength(280);
 

@@ -124,14 +124,22 @@ export function slugify(text: string): string {
     .toLowerCase()
     .trim()
     .replace(/[^\w\s]/g, "")
-    .replace(/\s+/g, "_")
-    .replace(/^_+|_+$/g, "");
-  return slug || "post";
+    .replace(/\s+/g, "_");
+  // Cut by hand: /_+$/ slows down sharply on long runs of "_" inside the text.
+  let [start, end] = [0, slug.length];
+  while (slug[start] === "_") start++;
+  while (end > start && slug[end - 1] === "_") end--;
+  return slug.slice(start, end) || "post";
 }
 
 /** Canonical URL of a post: /communities/[name]/comments/[id]/[slug]. */
 export function postPath(communityName: string, postId: string, title: string): string {
   return `/communities/${communityName}/comments/${postId}/${slugify(title)}`;
+}
+
+/** Link to a comment: its post's page, which puts the comment's conversation first (#419). */
+export function commentPath(communityName: string, postId: string, title: string, commentId: string): string {
+  return `${postPath(communityName, postId, title)}?comment=${commentId}`;
 }
 
 /** Which build is running, e.g. "0.4.0 (812 · abc1234)": version, build number, short commit (#249). */

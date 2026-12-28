@@ -1,8 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { loginHref } from "@/lib/auth-redirect";
+import { LoginLink } from "@/components/auth/login-link";
 import { Dialog as DialogPrimitive } from "radix-ui";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -23,7 +22,6 @@ export function AuthPrompt({
   title?: string;
   description?: string;
 }) {
-  const pathname = usePathname();
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
       <DialogPrimitive.Portal>
@@ -46,7 +44,7 @@ export function AuthPrompt({
           </DialogPrimitive.Description>
           <div className="mt-6 flex flex-col gap-2 sm:flex-row">
             <Button asChild className="flex-1">
-              <Link href={loginHref(pathname)}>Log in</Link>
+              <LoginLink>Log in</LoginLink>
             </Button>
             <Button asChild variant="outline" className="flex-1">
               <Link href="/register">Create account</Link>

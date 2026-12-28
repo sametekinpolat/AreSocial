@@ -7,7 +7,7 @@ import { removeCommentAction } from "@/actions/moderation";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { useModAction } from "@/hooks/use-mod-action";
-import { slugify } from "@/lib/utils";
+import { commentPath } from "@/lib/utils";
 import { MetaDot, ItemMeta, Item, ItemList } from "@/components/ui/item-list";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { ActionAlert } from "@/components/ui/inline-alert";
@@ -107,7 +107,7 @@ export function CommentsTab({ communityId, communityName, comments, canManagePos
                 <span>{formatShortDate(comment.createdAt)}</span>
                 <MetaDot />
                 <Link
-                  href={`/communities/${communityName}/comments/${comment.post.id}/${slugify(comment.post.title)}`}
+                  href={commentPath(communityName, comment.post.id, comment.post.title, comment.id)}
                   className="max-w-[16rem] truncate hover:text-fg hover:underline"
                 >
                   on “{comment.post.title}”

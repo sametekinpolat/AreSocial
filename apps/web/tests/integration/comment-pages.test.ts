@@ -2,14 +2,17 @@ import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { blockUser } from "@/lib/services/blocks";
-import { getCommentReplies, getPostComments } from "@/lib/services/comments";
+import { getCommentReplies, getCommentThread, getPostComments } from "@/lib/services/comments";
 import { GET as listRoute } from "@/app/api/v1/posts/[id]/comments/route";
 import { GET as repliesRoute } from "@/app/api/v1/comments/[id]/replies/route";
+import { GET as threadRoute } from "@/app/api/v1/comments/[id]/thread/route";
 import {
   COMMENT_PAGE_SIZE,
+  MAX_LINKED_PARENTS,
   REPLY_PAGE_SIZE,
   addReplies,
   addSentComment,
+  addThread,
   buildCommentTree,
   commentList,
   repliesAfter,
@@ -17,6 +20,7 @@ import {
   type CommentReplies,
   type CommentSort,
   type CommentsPage,
+  type CommentThread,
 } from "@aresocial/shared/comments";
 import { expectFail, expectOk, makeComment, makeCommunity, makePost, makeUser } from "./factories";
 import { ctx, errorCode, json, request } from "./api-helpers";
@@ -228,5 +232,98 @@ describe("comment pages over the API", () => {
     expect(await errorCode(await repliesRoute(request(`/api/v1/comments/${randomUUID()}/replies`), ctx({ id: randomUUID() })), 404)).toBe(
       "NOT_FOUND"
     );
+  });
+});
+
+describe("getCommentThread (#419)", () => {
+  /** `n` comments, each answering the one before. */
+  async function chain(post: { id: string }, user: { id: string }, n: number) {
+    const ids = Array.from({ length: n }, () => randomUUID());
+    await prisma.comment.createMany({
+      data: ids.map((id, i) => ({
+        id,
+        postId: post.id,
+        userId: user.id,
+        parentCommentId: ids[i - 1] ?? null,
+        body: `d${i}`,
+        createdAt: new Date(BASE + i * 60_000),
+      })),
+    });
+    return ids;
+  }
+
+  it("puts a late reply first in the normal list, and no reply becomes unreachable", async () => {
+    const { author, post } = await setup();
+    const rows = await seed(post, author, COMMENT_PAGE_SIZE + 5);
+    const root = rows.at(-1)!; // Past the first page of "old".
+    const replies = await seed(post, author, 30, { parentId: root.id, start: 100 });
+    const target = replies[12];
+
+    const page = expectOk(await getPostComments(post.id, null, { sort: "old" }));
+    const thread = expectOk(await getCommentThread(target.id, null));
+    expect(thread).toMatchObject({ postId: post.id, path: [root.id, target.id] });
+    expect(new Set(thread.items.map((c) => c.id)).size).toBe(thread.items.length);
+
+    let list = addThread(commentList(page), thread);
+    let [first] = buildCommentTree(list.items, "old", list.linked);
+    expect(first.id).toBe(root.id);
+    expect(first.replies.map((r) => r.id)).toEqual([target.id, ...replies.slice(0, 5).map((r) => r.id)]);
+    expect(first.moreReplies).toBe(24);
+
+    for (let i = 0; i < 2; i++) {
+      list = addReplies(list, expectOk(await getCommentReplies(root.id, null, repliesAfter(list, root.id))).items);
+    }
+    [first] = buildCommentTree(list.items, "old", list.linked);
+    expect(first.moreReplies).toBe(0);
+    expect(first.replies.map((r) => r.id)).toEqual([target.id, ...replies.filter((r) => r !== target).map((r) => r.id)]);
+  });
+
+  it("brings every comment above a deep one, up to the limit", async () => {
+    const { author, post } = await setup();
+    const ids = await chain(post, author, MAX_LINKED_PARENTS + 5);
+    expect(expectOk(await getCommentThread(ids[8], null)).path).toEqual(ids.slice(0, 9));
+
+    const deep = expectOk(await getCommentThread(ids.at(-1)!, null));
+    expect(deep.path).toEqual(ids.slice(-(MAX_LINKED_PARENTS + 1)));
+    expect(deep.items.map((c) => c.id)).toEqual(deep.path);
+  });
+
+  it("hides deleted, removed and blocked comments as a page does", async () => {
+    const { author, post } = await setup();
+    const [viewer, blocked, blocker] = [await makeUser(), await makeUser(), await makeUser()];
+    expectOk(await blockUser(viewer.id, { userId: blocked.id }));
+    expectOk(await blockUser(blocker.id, { userId: viewer.id }));
+    const deleted = await makeComment(author, post, "secret one");
+    const removed = await makeComment(blocked, post, "secret two", deleted.id);
+    const hidden = await makeComment(blocked, post, "visible on request", removed.id);
+    const target = await makeComment(blocker, post, "secret three", hidden.id);
+    await prisma.comment.update({ where: { id: deleted.id }, data: { isDeleted: true } });
+    await prisma.comment.update({ where: { id: removed.id }, data: { isDeleted: true, removedByMod: true } });
+
+    const { items, path } = expectOk(await getCommentThread(target.id, viewer.id));
+    expect(path).toEqual([deleted.id, removed.id, hidden.id, target.id]);
+    expect(items[0]).toMatchObject({ isDeleted: true, body: null, authorId: "" });
+    expect(items[1]).toMatchObject({ isDeleted: true, removedByMod: true, body: null });
+    expect(items[2]).toMatchObject({ isHidden: true });
+    expect(items[3]).toMatchObject({ isUnavailable: true, body: null, authorId: "" });
+    expect(JSON.stringify(items)).not.toContain("secret");
+    // Exactly what the post's own page sends for them.
+    const page = expectOk(await getPostComments(post.id, viewer.id));
+    for (const c of items) expect(c).toEqual(page.items.find((p) => p.id === c.id));
+  });
+
+  it("has the post's visibility, also over the API", async () => {
+    const { author, post } = await setup();
+    const [root] = await seed(post, author, 1);
+    const viewer = await makeUser();
+    expectOk(await blockUser(viewer.id, { userId: author.id }));
+    expectFail(await getCommentThread(root.id, viewer.id), "FORBIDDEN");
+
+    const get = (id: string) => threadRoute(request(`/api/v1/comments/${id}/thread`), ctx({ id }));
+    expect((await json<CommentThread>(await get(root.id), 200)).path).toEqual([root.id]);
+    expect(await errorCode(await get(randomUUID()), 404)).toBe("NOT_FOUND");
+    expect((await get("nope")).status).toBe((await repliesRoute(request("/api/v1/comments/nope/replies"), ctx({ id: "nope" }))).status);
+    await prisma.post.update({ where: { id: post.id }, data: { isDeleted: true } });
+    expect(await errorCode(await get(root.id), 404)).toBe("NOT_FOUND");
   });
 });

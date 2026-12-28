@@ -63,6 +63,16 @@ export type CommentsPage = { items: CommentData[]; nextCursor: string | null };
 /** More replies to one comment, with their first replies (#205). */
 export type CommentReplies = { items: CommentData[] };
 
+/** Comments shown above a linked one, at most (#419): a safety limit for extreme threads. */
+export const MAX_LINKED_PARENTS = 100;
+
+/**
+ * The conversation around a linked comment (#419), added to the normal list
+ * with `addThread`. `path` leads to the comment: the comments it answers,
+ * outermost first, then the comment itself.
+ */
+export type CommentThread = { postId: string; path: string[]; items: CommentData[] };
+
 export const COMMENT_SORTS = ["best", "new", "old"] as const;
 export type CommentSort = (typeof COMMENT_SORTS)[number];
 
@@ -77,9 +87,11 @@ const COMPARE: Record<CommentSort, (a: CommentData, b: CommentData) => number> =
 /**
  * Turns the flat list into a reply tree. Pinned comments stay on top of the
  * first level; every level is ordered by `sort`. Replies whose parent is
- * missing are promoted to the top level.
+ * missing are promoted to the top level. The comments leading to a linked one
+ * (`linked`, #419) come first on their level, above pinned ones.
  */
-export function buildCommentTree(comments: CommentData[], sort: CommentSort): CommentNode[] {
+export function buildCommentTree(comments: CommentData[], sort: CommentSort, linked: string[] = []): CommentNode[] {
+  const onPath = new Set(linked);
   const nodes = new Map<string, CommentNode>();
   for (const c of comments) nodes.set(c.id, { ...c, replies: [], descendantCount: 0, moreReplies: 0 });
 
@@ -90,7 +102,12 @@ export function buildCommentTree(comments: CommentData[], sort: CommentSort): Co
   }
 
   const order = (list: CommentNode[], top: boolean) => {
-    list.sort((a, b) => (top ? Number(b.isPinned) - Number(a.isPinned) : 0) || COMPARE[sort](a, b));
+    list.sort(
+      (a, b) =>
+        Number(onPath.has(b.id)) - Number(onPath.has(a.id)) ||
+        (top ? Number(b.isPinned) - Number(a.isPinned) : 0) ||
+        COMPARE[sort](a, b)
+    );
     for (const n of list) {
       order(n.replies, false);
       n.descendantCount = n.replies.reduce((sum, r) => sum + 1 + r.descendantCount, 0);
@@ -105,10 +122,11 @@ export function buildCommentTree(comments: CommentData[], sort: CommentSort): Co
 
 /**
  * The comments a client has loaded for one post: the pages of top-level
- * comments, the replies it asked for, and the comments the viewer wrote
- * here (`sent`), which arrive out of order.
+ * comments, the replies it asked for, the comments the viewer wrote here
+ * (`sent`) and those leading to a linked comment (`linked`, #419). The last
+ * two arrive out of order.
  */
-export type CommentList = { items: CommentData[]; nextCursor: string | null; sent: string[] };
+export type CommentList = { items: CommentData[]; nextCursor: string | null; sent: string[]; linked?: string[] };
 
 export const commentList = (page: CommentsPage): CommentList => ({ ...page, sent: [] });
 
@@ -116,13 +134,28 @@ export const commentList = (page: CommentsPage): CommentList => ({ ...page, sent
  * `items` with `more` added; a comment in both takes `more`'s copy, which is
  * newer. Reply counts only grow on a client, so the larger one stays.
  */
-export function mergeComments(items: CommentData[], more: CommentData[]): CommentData[] {
+export function mergeComments<T extends CommentData>(items: T[], more: T[]): T[] {
   const byId = new Map(items.map((c) => [c.id, c]));
   for (const c of more) {
     const old = byId.get(c.id);
     byId.set(c.id, old ? { ...c, replyCount: Math.max(c.replyCount, old.replyCount) } : c);
   }
   return [...byId.values()];
+}
+
+/** The conversation around a linked comment joins the list (#419). */
+export const addThread = (list: CommentList, { items, path }: Pick<CommentThread, "items" | "path">): CommentList => ({
+  ...list,
+  items: mergeComments(list.items, items),
+  linked: path,
+});
+
+/** The first page in another sort replaces the list; the linked conversation stays, with the replies loaded in it (#419). */
+export function replacePage(list: CommentList, page: CommentsPage): CommentList {
+  const kept = new Set(list.linked?.slice(0, 1));
+  // A Set also visits what is added while it is being read.
+  for (const id of kept) for (const c of list.items) if (c.parentCommentId === id) kept.add(c.id);
+  return { ...list, items: mergeComments(list.items.filter((c) => kept.has(c.id)), page.items), nextCursor: page.nextCursor };
 }
 
 /** The next page of top-level comments joins the list. */
@@ -156,13 +189,13 @@ export const patchComment = (list: CommentList, id: string, patch: (c: CommentDa
  * Where "Show more replies" carries on for `parentId`: the newest reply
  * loaded from the server. Replies come oldest first, so those are the ones
  * after it; replies the viewer just wrote are skipped, as they are newer
- * than the ones still missing.
+ * than the ones still missing, and so is a linked one (#419).
  */
 export function repliesAfter(list: CommentList, parentId: string): string | undefined {
-  const sent = new Set(list.sent);
+  const outOfOrder = new Set([...list.sent, ...(list.linked ?? [])]);
   let last: CommentData | undefined;
   for (const c of list.items) {
-    if (c.parentCommentId !== parentId || sent.has(c.id)) continue;
+    if (c.parentCommentId !== parentId || outOfOrder.has(c.id)) continue;
     if (!last || c.createdAt > last.createdAt || (c.createdAt === last.createdAt && c.id > last.id)) last = c;
   }
   return last?.id;

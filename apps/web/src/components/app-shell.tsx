@@ -21,7 +21,7 @@ import {
   User,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { loginHref } from "@/lib/auth-redirect";
+import { LoginLink } from "@/components/auth/login-link";
 import { COMPOSE_FALLBACK_HREF, hasComposeListener, requestCompose } from "@/lib/compose";
 import { useRealtime } from "@/components/realtime-provider";
 import { Logo } from "@/components/brand/logo";
@@ -330,12 +330,12 @@ function MobileTabBar({ items, accountBadge }: { items: NavItem[]; accountBadge?
         </div>
         {right.map(renderItem)}
         {!member && (
-          <Link href={loginHref(pathname)} className={tabClass}>
+          <LoginLink className={tabClass}>
             <span className={pillClass(false)}>
               <LogIn className="size-[22px] text-fg-muted" />
             </span>
             <span className={labelClass(false)}>Log in</span>
-          </Link>
+          </LoginLink>
         )}
       </div>
       {member && <AccountDrawer open={drawerOpen} onOpenChange={setDrawerOpen} badge={accountBadge} />}
@@ -463,10 +463,10 @@ export function AppShell({ userCommunities, accountBadge, children }: AppShellPr
               </div>
             ) : status === "unauthenticated" ? (
               <Button size="sm" asChild className="hidden md:inline-flex">
-                <Link href="/login">
+                <LoginLink>
                   <LogIn className="hidden md:block" />
                   Log in
-                </Link>
+                </LoginLink>
               </Button>
             ) : (
               <span className="hidden size-8 animate-pulse rounded-full bg-surface-2 md:block" />

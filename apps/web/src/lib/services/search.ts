@@ -7,7 +7,7 @@ import { findPostCards } from "@/lib/queries/post-card";
 import { checkRateLimit, searchRateLimit, searchSuggestRateLimit } from "@/lib/rate-limit";
 import { fail, ok, type ServiceResult } from "@/lib/services/result";
 import type { FeedPostData } from "@aresocial/shared/posts";
-import { postPath } from "@aresocial/shared/format";
+import { commentPath } from "@aresocial/shared/format";
 import {
   lastOperator,
   parseSearchQuery,
@@ -501,7 +501,7 @@ async function commentHits(ctx: Context, ids: string[]): Promise<CommentSearchHi
     createdAt: r.createdAt.toISOString(),
     author: { username: r.username, image: r.image, badge: (r.userId && badges.get(r.userId)) || null },
     post: { id: r.postId, title: r.postTitle, communityName: r.communityName },
-    href: `${postPath(r.communityName, r.postId, r.postTitle)}#comment-${r.id}`,
+    href: commentPath(r.communityName, r.postId, r.postTitle, r.id),
   }));
 }
 

@@ -101,7 +101,7 @@ function linkWithoutHref(n: AppNotification): string | null {
   if (n.type === "MALWARE_BLOCKED") return n.actorUsername ? `/u/${n.actorUsername}` : null;
   if (n.siteWide) return "/moderation";
   if (n.type === "REPORTS" || n.type === "URGENT_REPORT") return community ? `/communities/${community}/moderation` : null;
-  if (n.postId) return `/posts/${n.postId}`;
+  if (n.postId) return `/posts/${n.postId}${n.commentId ? `?comment=${n.commentId}` : ""}`;
   return community && n.type !== "COMMUNITY_DELETED" ? `/communities/${community}` : null;
 }
 
@@ -114,8 +114,8 @@ function linkWithoutHref(n: AppNotification): string | null {
 function targetOf(n: AppNotification): { screen: Href } | { page: string } | null {
   const href = n.href === undefined ? linkWithoutHref(n) : n.href;
   if (!href || !/^\/(?![/\\])/.test(href)) return null;
-  const [pathname, search] = href.split("#")[0].split("?");
-  const screen = appPathForWebPath(pathname, search);
+  const [, pathname, search, hash] = /^([^?#]*)(\?[^#]*)?(#.*)?$/.exec(href) ?? [];
+  const screen = pathname && appPathForWebPath(pathname, search, hash);
   return screen ? { screen: screen as Href } : { page: siteUrl(href) };
 }
 

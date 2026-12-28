@@ -11,11 +11,13 @@ import { DELETED_AUTHOR, authorState, authorStateSelect } from "@/lib/queries/ac
 import { staffBadgeOf, staffBadgeSelect } from "@/lib/queries/badges";
 import {
   COMMENT_PAGE_SIZE,
+  MAX_LINKED_PARENTS,
   REPLY_PAGE_SIZE,
   type CommentData,
   type CommentReplies,
   type CommentSort,
   type CommentsPage,
+  type CommentThread,
 } from "@/lib/comments";
 import { decodeCursor, encodeCursor, type DecodedCursor } from "@/lib/pagination";
 import { isBlockedBetween, noBlockWith } from "@/lib/services/blocks";
@@ -203,9 +205,13 @@ async function firstReplyIds(parentIds: string[], perParent: number, limit: numb
 /** `ids` with their first replies, as `CommentData` with reply counts, in `ids` order then replies. */
 async function loadThreads(ids: string[], viewerId: string | null): Promise<CommentData[]> {
   const all = [...ids];
+  const seen = new Set(ids);
   let level = ids;
   for (let depth = 0; depth < PREVIEW_DEPTH && level.length; depth++) {
-    level = await firstReplyIds(level, REPLY_PREVIEW, PREVIEW_BUDGET - (all.length - ids.length));
+    const replies = await firstReplyIds(level, REPLY_PREVIEW, PREVIEW_BUDGET - (all.length - ids.length));
+    // `ids` can answer each other (a linked comment's parents, #419).
+    level = replies.filter((id) => !seen.has(id));
+    for (const id of level) seen.add(id);
     all.push(...level);
   }
   if (!all.length) return [];
@@ -250,7 +256,38 @@ export async function getPostComments(
   return ok("", { items, nextCursor });
 }
 
-const REPLIES_NOT_FOUND = "This comment doesn't exist or was removed.";
+const COMMENT_NOT_FOUND = "This comment doesn't exist or was removed.";
+
+/** The post a comment is on, if the viewer may see that post. */
+async function readablePostOf(commentId: string, viewerId: string | null): Promise<ServiceResult<{ postId: string }>> {
+  const comment = await prisma.comment.findUnique({ where: { id: commentId }, select: { postId: true } });
+  if (!comment) return fail("NOT_FOUND", COMMENT_NOT_FOUND);
+  const access = await postAccess(comment.postId, viewerId);
+  if (access === "blocked") return fail("FORBIDDEN", "You blocked the author of this post. Unblock them to see it.");
+  if (access === "missing") return fail("NOT_FOUND", COMMENT_NOT_FOUND);
+  return ok("", comment);
+}
+
+/**
+ * The conversation around a linked comment (#419): the comments it answers
+ * (the nearest MAX_LINKED_PARENTS), the comment itself, and the first replies
+ * of each. Same visibility as the comment's post; deleted, removed and
+ * blocked comments come without text, as on a comment page.
+ */
+export async function getCommentThread(commentId: string, viewerId: string | null): Promise<ServiceResult<CommentThread>> {
+  const post = await readablePostOf(commentId, viewerId);
+  if (!post.ok) return post;
+  const rows = await prisma.$queryRaw<{ id: string }[]>`
+    WITH RECURSIVE up AS (
+      SELECT id, "parentCommentId", 0 AS above FROM "Comment" WHERE id = ${commentId}::uuid
+      UNION ALL
+      SELECT c.id, c."parentCommentId", up.above + 1 FROM "Comment" c
+      JOIN up ON c.id = up."parentCommentId" WHERE up.above < ${MAX_LINKED_PARENTS}
+    )
+    SELECT id FROM up ORDER BY above DESC`;
+  const path = rows.map((r) => r.id);
+  return ok("", { postId: post.data.postId, path, items: await loadThreads(path, viewerId) });
+}
 
 /**
  * More replies to a comment (#205): REPLY_PAGE_SIZE of them, oldest first,
@@ -262,11 +299,8 @@ export async function getCommentReplies(
   viewerId: string | null,
   afterId?: string
 ): Promise<ServiceResult<CommentReplies>> {
-  const parent = await prisma.comment.findUnique({ where: { id: parentId }, select: { postId: true } });
-  if (!parent) return fail("NOT_FOUND", REPLIES_NOT_FOUND);
-  const access = await postAccess(parent.postId, viewerId);
-  if (access === "blocked") return fail("FORBIDDEN", "You blocked the author of this post. Unblock them to see it.");
-  if (access === "missing") return fail("NOT_FOUND", REPLIES_NOT_FOUND);
+  const post = await readablePostOf(parentId, viewerId);
+  if (!post.ok) return post;
   const after = afterId
     ? await prisma.comment.findFirst({ where: { id: afterId, parentCommentId: parentId }, select: { id: true, createdAt: true } })
     : null;

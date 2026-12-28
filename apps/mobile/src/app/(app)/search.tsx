@@ -11,6 +11,7 @@ import { Highlighted } from "@/components/search/search-overlay";
 import { Avatar, Button, Card, Chip, EmptyState, RelativeTime, Skeleton, Text, UserBadge } from "@/components/ui";
 import { canSearch, normalizeQuery, useRecentSearches, useSearchResults } from "@/hooks/use-search";
 import { errorMessage } from "@/lib/errors";
+import { postRoute } from "@/lib/routes";
 import { useSession } from "@/providers/session";
 import { useTheme } from "@/theme/theme-provider";
 
@@ -200,7 +201,7 @@ function ResultRow({ type, item }: { type: SearchResponse["type"]; item: Hit }) 
 function CommentHit({ hit }: { hit: CommentSearchHit }) {
   const author = hit.author.username ? `u/${hit.author.username}` : "[deleted]";
   return (
-    <Pressable accessibilityRole="link" onPress={() => router.push({ pathname: "/posts/[id]", params: { id: hit.post.id } })} className="active:opacity-80">
+    <Pressable accessibilityRole="link" onPress={() => router.push(postRoute(hit.post.id, hit.id))} className="active:opacity-80">
       <Card className="gap-2 p-4">
         <View className="flex-row items-center gap-2">
           <Avatar name={hit.author.username ?? "?"} uri={hit.author.image} size="xs" />

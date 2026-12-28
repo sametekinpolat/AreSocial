@@ -1,4 +1,4 @@
-import { Alert } from "react-native";
+import { AccessibilityInfo, Alert, FlatList, Share } from "react-native";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import type { QueryClient } from "@tanstack/react-query";
 import { router, useIsFocused, usePreventRemove } from "expo-router";
@@ -16,9 +16,10 @@ import { useSession } from "@/providers/session";
 import { makeComment, makePost } from "./fixtures";
 import { TestProviders, testQueryClient } from "./providers";
 
+const mockParams: { id: string; comment?: string } = { id: "p1" };
 jest.mock("expo-router", () => ({
   router: { push: jest.fn() },
-  useLocalSearchParams: () => ({ id: "p1" }),
+  useLocalSearchParams: () => mockParams,
   Stack: { Screen: () => null },
   useIsFocused: jest.fn(() => true),
   usePreventRemove: jest.fn(),
@@ -27,7 +28,7 @@ jest.mock("@/lib/config", () => ({ API_URL: "http://192.168.1.20:3000", isApiCon
 jest.mock("@/lib/api", () => ({
   api: {
     posts: { get: jest.fn(), comments: jest.fn(), comment: jest.fn(), vote: jest.fn() },
-    comments: { edit: jest.fn(), delete: jest.fn(), vote: jest.fn(), save: jest.fn(), replies: jest.fn() },
+    comments: { edit: jest.fn(), delete: jest.fn(), vote: jest.fn(), save: jest.fn(), replies: jest.fn(), thread: jest.fn() },
   },
 }));
 jest.mock("@/providers/session", () => ({ useSession: jest.fn() }));
@@ -68,6 +69,7 @@ const commentCount = () => client.getQueryData<typeof post>(postKeys.post("p1"))
 
 beforeEach(() => {
   jest.clearAllMocks();
+  delete mockParams.comment;
   client = testQueryClient();
   client.setQueryData(postKeys.post("p1"), post);
   jest.mocked(api.posts.get).mockResolvedValue(post);
@@ -280,6 +282,101 @@ describe("comment pages (#205)", () => {
     expect(await screen.findByText("Page two")).toBeOnTheScreen();
     expect(screen.getByText("Welcome")).toBeOnTheScreen();
     expect(screen.queryByRole("button", { name: "Load more comments" })).toBeNull();
+  });
+});
+
+describe("a linked comment (#419)", () => {
+  const LINKED = "0b6c2f3e-1d2a-4c5b-9e8f-7a6b5c4d3e2f";
+  const root = makeComment({ id: "root", authorHandle: "host", body: "Who needs a partner?", replyCount: 9 });
+  const early = makeComment({ id: "early", parentCommentId: "root", body: "Early reply", createdAt: "2026-12-01T10:01:00.000Z" });
+  const linked = makeComment({ id: LINKED, parentCommentId: "root", body: "Late reply", createdAt: "2026-12-01T18:00:00.000Z" });
+  const best = makeComment({ id: "best", body: "Best comment", upvotes: 90, isPinned: true });
+  type Node = ReturnType<typeof screen.getByText>;
+  const textOf = (node: Node | string): string => (typeof node === "string" ? node : node.children.map((c) => textOf(c as Node | string)).join(""));
+  const bodies = () => screen.getAllByText(/^(Who needs a partner\?|Early reply|Late reply|Best comment)$/).map(textOf);
+  const FIRST = ["Who needs a partner?", "Late reply", "Early reply", "Best comment"];
+  const key = (sort: "best" | "new" = "best") => commentKeys.list("p1", sort, LINKED);
+  const cached = (k: readonly unknown[]) => client.getQueryData<CommentList>(k)?.items.map((c) => c.id);
+
+  beforeEach(() => {
+    mockParams.comment = LINKED;
+    jest.mocked(api.posts.comments).mockResolvedValue({ items: [best], nextCursor: null });
+    jest.mocked(api.comments.thread).mockResolvedValue({ postId: "p1", path: ["root", LINKED], items: [root, linked, early] });
+  });
+
+  it("puts its conversation first, marks it, scrolls to it and moves the screen reader there", async () => {
+    const scroll = jest.spyOn(FlatList.prototype, "scrollToIndex").mockImplementation(() => {});
+    const focus = jest.spyOn(AccessibilityInfo, "sendAccessibilityEvent").mockImplementation(() => {});
+    await renderPost();
+    expect(await screen.findByText("Late reply")).toBeOnTheScreen();
+    expect(bodies()).toEqual(FIRST);
+    expect(screen.getAllByLabelText("Linked comment")).toHaveLength(1);
+    await waitFor(() => expect(scroll).toHaveBeenCalledWith(expect.objectContaining({ index: 1, animated: false })));
+    await waitFor(() => expect(focus).toHaveBeenCalledWith(expect.anything(), "focus"));
+    scroll.mockRestore();
+    focus.mockRestore();
+  });
+
+  it("stays first in another sort", async () => {
+    await renderPost();
+    await screen.findByText("Late reply");
+    await fireEvent.press(screen.getByRole("tab", { name: "New" }));
+    await waitFor(() => expect(cached(key("new"))).toContain(LINKED));
+    await waitFor(() => expect(bodies()).toEqual(FIRST));
+    expect(client.getQueryData<CommentList>(key("new"))!.linked).toEqual(["root", LINKED]);
+  });
+
+  it("carries on after the early replies, and only in the list that asked", async () => {
+    client.setQueryData(commentKeys.list("p1"), { items: [best], nextCursor: null, sent: [] });
+    jest
+      .mocked(api.comments.replies)
+      .mockResolvedValue({ items: [makeComment({ id: "mid", parentCommentId: "root", body: "Middle reply", createdAt: "2026-12-01T12:00:00.000Z" })] });
+    await renderPost();
+    await fireEvent.press(await screen.findByRole("button", { name: "Show 7 more replies" }));
+    expect(api.comments.replies).toHaveBeenCalledWith("root", "early");
+    expect(await screen.findByText("Middle reply")).toBeOnTheScreen();
+    expect(cached(commentKeys.list("p1"))).toEqual(["best"]);
+  });
+
+  it("adds a reply only to lists that have its parent", async () => {
+    client.setQueryData(commentKeys.list("p1"), { items: [best], nextCursor: null, sent: [] });
+    jest.mocked(api.posts.comment).mockResolvedValue(makeComment({ id: "mine", parentCommentId: LINKED, authorId: ME, authorHandle: "me", body: "Count me in" }));
+    await renderPost();
+    await fireEvent.press((await screen.findAllByRole("button", { name: "Reply to u/ada" }))[0]);
+    await typeInto("Reply", "<html>\n<p>Count me in</p>\n</html>");
+    await fireEvent.press(screen.getByRole("button", { name: "Send comment" }));
+    expect(await screen.findByText("Count me in")).toBeOnTheScreen();
+    expect(cached(key())).toContain("mine");
+    expect(cached(commentKeys.list("p1"))).toEqual(["best"]);
+  });
+
+  it.each([
+    ["is missing", () => jest.mocked(api.comments.thread).mockRejectedValue(new ApiRequestError("NOT_FOUND", "Gone", 404))],
+    ["is on another post", () => jest.mocked(api.comments.thread).mockResolvedValue({ postId: "p2", path: [LINKED], items: [linked] })],
+  ])("says so when it %s, and shows the normal list", async (_, arrange) => {
+    arrange();
+    await renderPost();
+    expect(await screen.findByText("This comment doesn't exist or was removed.")).toBeOnTheScreen();
+    expect(screen.getByText("Best comment")).toBeOnTheScreen();
+    expect(screen.queryByText("Late reply")).toBeNull();
+  });
+
+  it("ignores something that can't be a comment", async () => {
+    mockParams.comment = "nope";
+    await renderPost();
+    expect(await screen.findByText("Best comment")).toBeOnTheScreen();
+    expect(api.comments.thread).not.toHaveBeenCalled();
+    expect(screen.queryByText("This comment doesn't exist or was removed.")).toBeNull();
+  });
+
+  it("shares the comment's own link", async () => {
+    const share = jest.spyOn(Share, "share").mockResolvedValue({ action: "sharedAction", activityType: undefined });
+    await renderPost();
+    await screen.findByText("Late reply");
+    await fireEvent.press(screen.getAllByRole("button", { name: "More actions" })[1]);
+    // The post has its own Share button, above.
+    await fireEvent.press(screen.getAllByRole("button", { name: "Share" }).at(-1)!);
+    expect(share.mock.lastCall![0]).toMatchObject({ url: expect.stringMatching(new RegExp(`/comments/p1/.+\\?comment=${LINKED}$`)) });
   });
 });
 

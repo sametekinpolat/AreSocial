@@ -4,6 +4,7 @@ import {
   addCommentsPage,
   addReplies,
   addSentComment,
+  addThread,
   commentList,
   patchComment as patchListComment,
   repliesAfter,
@@ -15,7 +16,7 @@ import { useToast } from "@/components/ui";
 import { api } from "@/lib/api";
 import type { RichTextDoc } from "@aresocial/shared/rich-text/schema";
 import { ALREADY_POSTED_MESSAGE } from "@aresocial/shared/client-key";
-import { errorMessage } from "@/lib/errors";
+import { errorMessage, isStatus } from "@/lib/errors";
 import { nextVote, type VoteCounts, type VoteValue } from "@/lib/votes";
 import { commentDraftKey, useCommentDrafts } from "@/providers/comment-drafts";
 import { useSession } from "@/providers/session";
@@ -27,22 +28,42 @@ import { announceScore } from "./use-vote";
  * A post's comments (#178), a page at a time (#205): one `CommentList` per
  * post and sort, like the web, turned into a tree on screen. "Load more"
  * and "Show more replies" add to it. Writes go to the server first; votes
- * and saves change at once and roll back on failure.
+ * and saves change at once and roll back on failure. A linked comment (#419)
+ * has a list of its own, with its conversation added.
  */
 export const commentKeys = {
   all: (postId: string) => ["comments", postId] as const,
-  list: (postId: string, sort: CommentSort = "best") => ["comments", postId, sort] as const,
+  list: (postId: string, sort: CommentSort = "best", linked: string | null = null) =>
+    linked ? (["comments", postId, sort, linked] as const) : (["comments", postId, sort] as const),
 };
 
-/** Whether "Load more" or "Show more replies" added to the list. A reload starts over from the first page. */
-type LoadedComments = CommentList & { extended?: true };
+/**
+ * `extended`: "Load more" or "Show more replies" added to the list. A reload
+ * starts over from the first page. `linkMissing`: the linked comment isn't on this post.
+ */
+type LoadedComments = CommentList & { extended?: true; linkMissing?: true };
 
-const extend = (list: CommentList): LoadedComments => ({ ...list, extended: true });
+const extend = (list: LoadedComments): LoadedComments => ({ ...list, extended: true });
 
-export function useComments(postId: string, sort: CommentSort = "best") {
+/** The conversation around a linked comment; `null` when it isn't on this post, or the server is older than the call. */
+async function loadThread(postId: string, linked: string) {
+  try {
+    const thread = await api.comments.thread(linked);
+    return thread.postId === postId ? thread : null;
+  } catch (error) {
+    if (isStatus(error, 404)) return null;
+    throw error;
+  }
+}
+
+export function useComments(postId: string, sort: CommentSort = "best", linked: string | null = null) {
   return useQuery({
-    queryKey: commentKeys.list(postId, sort),
-    queryFn: async (): Promise<LoadedComments> => commentList(await api.posts.comments(postId, sort)),
+    queryKey: commentKeys.list(postId, sort, linked),
+    queryFn: async (): Promise<LoadedComments> => {
+      const [page, thread] = await Promise.all([api.posts.comments(postId, sort), linked ? loadThread(postId, linked) : null]);
+      if (thread) return addThread(commentList(page), thread);
+      return linked ? { ...commentList(page), linkMissing: true } : commentList(page);
+    },
     // Switching the sort keeps the old list on screen until the new one comes.
     placeholderData: keepPreviousData,
     // Coming back to the app must not take away what was loaded further down, or
@@ -61,27 +82,32 @@ function patchComment(queryClient: QueryClient, postId: string, id: string, patc
 }
 
 /** "Load more comments": the next page of top-level comments joins the list. */
-export function useMoreComments(postId: string, sort: CommentSort) {
+export function useMoreComments(postId: string, sort: CommentSort, linked: string | null = null) {
   const queryClient = useQueryClient();
   const toast = useToast();
   return useMutation({
     mutationFn: (cursor: string) => api.posts.comments(postId, sort, cursor),
     onSuccess: (page) =>
-      queryClient.setQueryData<CommentList>(commentKeys.list(postId, sort), (list) => list && extend(addCommentsPage(list, page))),
+      queryClient.setQueryData<CommentList>(commentKeys.list(postId, sort, linked), (list) => list && extend(addCommentsPage(list, page))),
     onError: (error) => toast(errorMessage(error), "danger"),
   });
 }
 
-/** "Show N more replies": the next replies to one comment join the list. */
-export function useMoreReplies(postId: string, sort: CommentSort) {
+/**
+ * "Show N more replies": the next replies to one comment join the list that
+ * asked for them. The post's other lists may not have that comment, or not
+ * the replies before these (#419).
+ */
+export function useMoreReplies(postId: string, sort: CommentSort, linked: string | null = null) {
   const queryClient = useQueryClient();
   const toast = useToast();
+  const key = commentKeys.list(postId, sort, linked);
   return useMutation({
     mutationFn: (parentId: string) => {
-      const list = queryClient.getQueryData<CommentList>(commentKeys.list(postId, sort));
+      const list = queryClient.getQueryData<CommentList>(key);
       return api.comments.replies(parentId, list && repliesAfter(list, parentId));
     },
-    onSuccess: ({ items }) => updateLists(queryClient, postId, (list) => extend(addReplies(list, items))),
+    onSuccess: ({ items }) => queryClient.setQueryData<CommentList>(key, (list) => list && extend(addReplies(list, items))),
     onError: (error) => toast(errorMessage(error), "danger"),
   });
 }
@@ -131,7 +157,11 @@ export function useAddComment(postId: string) {
       // Loaded meanwhile, when an earlier try had posted it and its answer got lost (#369).
       const lists = queryClient.getQueriesData<CommentList>({ queryKey: commentKeys.all(postId) });
       const known = lists.some(([, list]) => list?.items.some((c) => c.id === comment.id));
-      updateLists(queryClient, postId, (list) => addSentComment(list, comment));
+      const parentId = comment.parentCommentId;
+      // A list without the parent would show the reply as a top-level comment (#419).
+      updateLists(queryClient, postId, (list) =>
+        !parentId || list.items.some((c) => c.id === parentId) ? addSentComment(list, comment) : list
+      );
       if (!known) bumpCommentCount(queryClient, postId, 1);
       refreshOwnProfile();
       if (comment.draftChanged) draft.savedBefore(postId, key(input), comment);
