@@ -137,7 +137,7 @@ pnpm typecheck
 pnpm test
 ```
 
-If you touched server code that talks to the database or a flow a user clicks through, also run `pnpm test:integration` or `pnpm test:e2e`. CI runs lint, typecheck and the unit tests on every pull request, and they must pass.
+If you touched server code that talks to the database or a flow a user clicks through, also run `pnpm test:integration` or `pnpm test:e2e`. CI runs lint, typecheck and every test on each pull request, and they must pass. The browser and integration tests run there in parts: open the part that failed (`e2e-part` or `integration-part`) to see why, and its summary lists tests that passed only on a retry. A pull request that changes only documents skips those two suites (`scripts/docs-only.mjs`).
 
 ---
 
