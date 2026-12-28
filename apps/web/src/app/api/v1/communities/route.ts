@@ -2,7 +2,8 @@ import type { CommunitiesResponse, CommunitySearchResponse, CreateCommunityRespo
 import { CommunitiesQuerySchema, JsonObjectSchema } from "@aresocial/shared/validations/api";
 import { apiOk, type ApiResult } from "@/lib/api/respond";
 import { withApi } from "@/lib/api/with-api";
-import { createCommunity, listCommunitiesPage, searchCommunities } from "@/lib/services/communities";
+import { createCommunity, listCommunitiesPage } from "@/lib/services/communities";
+import { searchCommunities } from "@/lib/services/community-search";
 
 /**
  * The community directory (#163), newest or most members first (`?sort=new|popular`),

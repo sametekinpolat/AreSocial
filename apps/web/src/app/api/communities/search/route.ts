@@ -2,7 +2,7 @@ import type { NextRequest } from "next/server";
 import { auth } from "@/auth";
 import { API_STATUS } from "@/lib/api/respond";
 import { getRequestIp } from "@/lib/request-ip";
-import { searchCommunities } from "@/lib/services/communities";
+import { searchCommunities } from "@/lib/services/community-search";
 import { isUnavailable, withUnavailable } from "@/lib/unavailable";
 
 /** Results say which communities you're in, so never share a cached copy. */
