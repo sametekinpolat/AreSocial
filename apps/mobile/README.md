@@ -83,6 +83,8 @@ If the phone can't connect:
 | `src/lib/secure-tokens.ts` | Session tokens, stored only in the device's secure storage. |
 | `src/lib/api.ts` | The shared API client, with silent token refresh. |
 
+**Drawing errors (#442).** An error while drawing would close a release build. The root layout catches it for each screen (`ScreenError` in `src/components/layout/error-screen.tsx`), and for everything around the screens (`AppError`). New screens need nothing extra. Errors in a button press or a timer are not caught: handle those where they happen. A development build shows its own error overlay first; `start:fast` shows what people see.
+
 **Fresh content (#376).** Coming back to the app reloads what is older than 30 seconds (`src/lib/query-client.ts`, `src/hooks/use-app-focus.ts`), except lists with more than one page loaded; post lists start again from the top after 30 minutes. A new query that must not reload then, because the answer is logged or a failure would replace a form, needs `refetchOnWindowFocus: false`. So does one whose "Load more" adds to it, once more was loaded. For pull to refresh, use `usePullRefresh`.
 
 **Design tokens** live in `packages/shared/src/design/`. The web's `globals.css` is the reference, and `apps/web/tests/unit/design-tokens.test.ts` fails if the two drift apart. Change a colour in both places.
