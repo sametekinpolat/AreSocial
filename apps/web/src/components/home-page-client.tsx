@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useOptimistic, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { useSession } from "next-auth/react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useComposeRequest } from "@/lib/compose";
 import { ActionAlert, InlineAlert } from "@/components/ui/inline-alert";
 import {
@@ -30,6 +30,8 @@ import { CommunityAvatar } from "@/components/community/community-avatar";
 import { PostCard, type PostCardData } from "@/components/post/post-card";
 import { PostEditor } from "@/components/post/editor/post-editor";
 import { FeedMore } from "@/components/post/feed-more";
+import { FeedSkeleton } from "@/components/loading/skeletons";
+import { LoadingRegion } from "@/components/ui/skeleton";
 import { usePostComposer } from "@/hooks/use-post-composer";
 import { ComposerFlairPicker } from "@/components/flairs/composer-flair-picker";
 import { useInfiniteFeed } from "@/hooks/use-infinite-feed";
@@ -37,6 +39,8 @@ import type { Dated } from "@/lib/dated";
 import { loadHomeFeedAction } from "@/actions/feed";
 import type { Page } from "@aresocial/shared/api";
 import { eventTimeParts } from "@aresocial/shared/event-time";
+import { HOME_FEED_TABS } from "@aresocial/shared/home-feed";
+import { HOME_FEED_SORTS, type HomeFeedSort } from "@aresocial/shared/validations/api";
 import { cn, slugify } from "@/lib/utils";
 
 type JoinedCommunity = { id: string; name: string };
@@ -356,26 +360,26 @@ function JoinToPost() {
 }
 
 /* ── Right rail (xl+) ───────────────────────────────────────────────────── */
-function UpcomingEvents({ posts }: { posts: FeedPost[] }) {
-  const [now] = useState(() => Date.now());
-  const upcoming = posts
-    .filter((p) => p.event && new Date(p.event.endTime).getTime() > now)
-    .sort((a, b) => new Date(a.event!.startTime).getTime() - new Date(b.event!.startTime).getTime())
-    .slice(0, 4);
-
+/** The first posts of the Events feed (#420). */
+function UpcomingEvents({ posts }: { posts: PostCardData[] }) {
   return (
     <section className="rounded-card border border-line bg-surface p-5 shadow-card">
       <div className="mb-4 flex items-center gap-2">
         <span className="flex size-8 items-center justify-center rounded-[0.7rem] bg-event text-event-fg">
           <CalendarDays className="size-4" />
         </span>
-        <h2 className="text-lg font-semibold">Upcoming events</h2>
+        <h2 className="flex-1 text-lg font-semibold">Upcoming events</h2>
+        {posts.length > 0 && (
+          <Link href="/?sort=events" className="text-sm font-semibold text-tint-text underline-offset-2 hover:underline">
+            All events
+          </Link>
+        )}
       </div>
-      {upcoming.length === 0 ? (
-        <p className="text-sm text-fg-muted">No upcoming events in your feed yet.</p>
+      {posts.length === 0 ? (
+        <p className="text-sm text-fg-muted">{HOME_FEED_TABS.events.empty.description}</p>
       ) : (
         <ul className="space-y-1">
-          {upcoming.map((p) => {
+          {posts.map((p) => {
             const start = eventTimeParts(p.event!.startTime);
             return (
               <li key={p.id}>
@@ -408,37 +412,46 @@ function UpcomingEvents({ posts }: { posts: FeedPost[] }) {
 }
 
 /* ── Page ───────────────────────────────────────────────────────────────── */
-type FeedSort = "latest" | "top" | "events";
+const TAB_ICONS = { new: Clock3, top: Flame, events: CalendarDays };
+const EMPTY_ICONS = { ...TAB_ICONS, new: Sparkles };
 
-const SORT_OPTIONS = [
-  { value: "latest" as const, label: "Latest", icon: Clock3 },
-  { value: "top" as const, label: "Top", icon: Flame },
-  { value: "events" as const, label: "Events", icon: CalendarDays },
-];
+const SORT_OPTIONS = HOME_FEED_SORTS.map((value) => ({ value, label: HOME_FEED_TABS[value].label, icon: TAB_ICONS[value] }));
 
+/** Latest, Top and Events (#420): each its own feed from the server, with the tab in the address. */
 export function HomePageClient({
+  sort,
   feed,
+  upcoming,
   joinedCommunities,
   notice,
 }: {
+  sort: HomeFeedSort;
   /** The first batch; the rest loads as the reader scrolls (#167). */
   feed: Page<FeedPost>;
+  /** For the "Upcoming events" box. */
+  upcoming: PostCardData[];
   joinedCommunities: JoinedCommunity[];
   /** Above the composer, e.g. "Protect your account" (#349). */
   notice?: React.ReactNode;
 }) {
   const { data: session } = useSession();
-  const [sort, setSort] = useState<FeedSort>("latest");
-  const list = useInfiniteFeed("home", feed, loadHomeFeedAction);
+  const router = useRouter();
+  const pathname = usePathname();
+  const list = useInfiniteFeed(`home:${sort}`, feed, (cursor) => loadHomeFeedAction(cursor, sort));
   const posts = list.items;
 
-  const visiblePosts = useMemo(() => {
-    if (sort === "top") {
-      return [...posts].sort((a, b) => b.upvotes - b.downvotes - (a.upvotes - a.downvotes));
-    }
-    if (sort === "events") return posts.filter((p) => p.event);
-    return posts;
-  }, [posts, sort]);
+  // The picked tab shows at once, with a skeleton until its posts arrive.
+  const [isSwitching, startSwitch] = useTransition();
+  const [tab, setTab] = useOptimistic(sort);
+  const switchTo = (next: HomeFeedSort) => {
+    if (next === tab) return;
+    startSwitch(() => {
+      setTab(next);
+      router.push(next === "new" ? pathname : `${pathname}?sort=${next}`, { scroll: false });
+    });
+  };
+  const { empty } = HOME_FEED_TABS[sort];
+  const EmptyIcon = EMPTY_ICONS[sort];
 
   const greetingName = session?.user?.username || session?.user?.name;
 
@@ -459,47 +472,47 @@ export function HomePageClient({
         <SegmentedControl
           aria-label="Sort feed"
           options={SORT_OPTIONS}
-          value={sort}
-          onChange={setSort}
+          value={tab}
+          onChange={switchTo}
         />
 
         <section className="space-y-3 sm:space-y-4" aria-label="Posts">
-          {visiblePosts.length > 0 ? (
-            visiblePosts.map((post, i) => (
-              <PostCard key={post.id} post={post} index={i} onDeleted={() => list.remove(post.id)} />
-            ))
-          ) : sort === "events" ? (
-            <EmptyState
-              icon={<CalendarDays />}
-              title="No events yet"
-              description="When communities you follow plan something, it shows up here."
-            />
+          {isSwitching ? (
+            <LoadingRegion label="Loading posts">
+              <FeedSkeleton />
+            </LoadingRegion>
           ) : (
-            <EmptyState
-              icon={<Sparkles />}
-              title="It's quiet in here"
-              description="Join a few communities or be the first to start a conversation."
-              action={
-                <Button asChild>
-                  <Link href="/communities">Explore communities</Link>
-                </Button>
-              }
-            />
+            <>
+              {posts.length > 0 ? (
+                posts.map((post, i) => <PostCard key={post.id} post={post} index={i} onDeleted={() => list.remove(post.id)} />)
+              ) : (
+                <EmptyState
+                  icon={<EmptyIcon />}
+                  title={empty.title}
+                  description={empty.description}
+                  action={
+                    <Button asChild>
+                      <Link href="/communities">Explore communities</Link>
+                    </Button>
+                  }
+                />
+              )}
+              <FeedMore
+                hasMore={list.hasMore}
+                isPending={list.isPending}
+                error={list.error}
+                added={list.added}
+                count={posts.length}
+                onMore={list.more}
+              />
+            </>
           )}
-          <FeedMore
-            hasMore={list.hasMore}
-            isPending={list.isPending}
-            error={list.error}
-            added={list.added}
-            count={posts.length}
-            onMore={list.more}
-          />
         </section>
       </div>
 
       <aside className="hidden w-[320px] shrink-0 xl:block">
         <div className="sticky top-24 space-y-4">
-          <UpcomingEvents posts={posts} />
+          <UpcomingEvents posts={upcoming} />
         </div>
       </aside>
     </div>

@@ -92,7 +92,7 @@ import { TRUSTED_DEVICE_HEADER } from "../two-factor";
 import type { RichTextDoc } from "../rich-text/schema";
 import type { SearchSort, SearchType } from "../validations/search";
 import type { PushNotificationType } from "../validations/settings";
-import type { CommunityDirectorySort, CommunityPostSort, ReportUserActionKey } from "../validations/api";
+import type { CommunityDirectorySort, CommunityPostSort, HomeFeedSort, ReportUserActionKey } from "../validations/api";
 
 /**
  * Typed client for `/api/v1` (#162), used by the mobile app. Every method
@@ -720,7 +720,8 @@ export function createApiClient(options: ApiClientOptions) {
     },
     /** Public settings (#274): university email domains for the sign-up check. */
     config: () => request<AppConfig>("/config"),
-    feed: (cursor?: string) => request<Page<FeedPostData>>("/feed", { query: { cursor } }),
+    /** The home feed's Latest, Top or Events (#420). */
+    feed: (sort: HomeFeedSort = "new", cursor?: string) => request<Page<FeedPostData>>("/feed", { query: { sort, cursor } }),
     posts: {
       get: (id: string) => request<FeedPostData>(`/posts/${encodeURIComponent(id)}`),
       /** Creates a post (#180); build the body with `draftPayload`. */

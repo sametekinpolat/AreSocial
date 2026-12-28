@@ -148,7 +148,7 @@ export function StyleguideClient({ posts: mockPosts }: { posts: Posts }) {
           currentUserId={null}
         />
       ) : tab === "feed" ? (
-        <HomePageClient feed={homeFeed} joinedCommunities={[]} />
+        <HomePageClient sort="new" feed={homeFeed} upcoming={posts.filter((p) => p.event).slice(0, 4)} joinedCommunities={[]} />
       ) : (
         <div className="mx-auto max-w-[760px] space-y-12 px-4 py-8 sm:px-6">
           <header className="space-y-2">

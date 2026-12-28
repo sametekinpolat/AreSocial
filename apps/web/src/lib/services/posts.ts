@@ -1,7 +1,7 @@
 import { recordOrigin } from "@/lib/services/content-origin";
 import { prisma } from "@/lib/prisma";
 import { displayName } from "@/lib/format";
-import { Prisma, PostStatus } from "@/generated/prisma/client";
+import { CommunityStatus, Prisma, PostStatus } from "@/generated/prisma/client";
 import { CreatePostSchema, UpdatePostSchema } from "@aresocial/shared/validations/post";
 import type { PostMediaInput } from "@aresocial/shared/validations/media";
 import { MAX_PINNED_POSTS, activePinWhere, findPostCards, visiblePostWhere } from "@/lib/queries/post-card";
@@ -14,7 +14,8 @@ import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/res
 import type { DraftChanged } from "@aresocial/shared/client-key";
 import type { FeedPostData } from "@aresocial/shared/posts";
 import type { Page } from "@aresocial/shared/api";
-import { COMMUNITY_POST_SORTS, type CommunityPostSort } from "@aresocial/shared/validations/api";
+import { HOME_TOP_DAYS } from "@aresocial/shared/home-feed";
+import { COMMUNITY_POST_SORTS, HOME_FEED_SORTS, type CommunityPostSort, type HomeFeedSort } from "@aresocial/shared/validations/api";
 import { decodeCursor, encodeCursor, type DecodedCursor } from "@/lib/pagination";
 import type { RichTextDoc } from "@aresocial/shared/rich-text/schema";
 import { MediaAttachError, attachPostImages, checkPostImages, removePostImages, replacePostImages } from "@/lib/media/post-images";
@@ -29,21 +30,36 @@ export const FEED_PAGE_SIZE = 25;
 
 export { COMMUNITY_POST_SORTS, type CommunityPostSort };
 
+type FeedSort = CommunityPostSort | HomeFeedSort;
+
 /** Order of the unpinned posts; the id breaks ties so batches never overlap. */
 const SORT_FIELD = { new: "createdAt", top: "upvotes", controversial: "downvotes" } as const;
 
-function sortOrder(sort: CommunityPostSort): Prisma.PostOrderByWithRelationInput[] {
+function sortOrder(sort: FeedSort): Prisma.PostOrderByWithRelationInput[] {
+  if (sort === "events") return [{ event: { startTime: "asc" } }, { id: "asc" }];
   return [{ [SORT_FIELD[sort]]: "desc" }, { id: "desc" }];
 }
 
 /** Posts that come after the cursor in `sort` order. */
-function afterCursor(sort: CommunityPostSort, { value, id }: DecodedCursor<"date" | "count">): Prisma.PostWhereInput {
+function afterCursor(sort: FeedSort, { value, id }: DecodedCursor<"date" | "count">): Prisma.PostWhereInput {
+  if (sort === "events") {
+    const startTime = value as Date;
+    return { OR: [{ event: { is: { startTime: { gt: startTime } } } }, { event: { is: { startTime } }, id: { gt: id } }] };
+  }
   const field = SORT_FIELD[sort];
   return { OR: [{ [field]: { lt: value } }, { [field]: value, id: { lt: id } }] };
 }
 
-function cursorOf(scope: string, sort: CommunityPostSort, post: FeedPostData): string {
-  const value = sort === "new" ? post.createdAt : sort === "top" ? post.upvotes : post.downvotes;
+const cursorKind = (sort: FeedSort) => (sort === "new" || sort === "events" ? "date" : "count");
+
+function cursorOf(scope: string, sort: FeedSort, post: FeedPostData): string {
+  const value = {
+    new: post.createdAt,
+    top: post.upvotes,
+    controversial: post.downvotes,
+    // Only posts with an event are in that feed.
+    events: post.event?.startTime ?? "",
+  }[sort];
   return encodeCursor({ scope, value, id: post.id });
 }
 
@@ -59,12 +75,12 @@ const INVALID_CURSOR = "That page link is not valid. Reload the feed and try aga
 async function feedPage(
   scope: string,
   where: Prisma.PostWhereInput,
-  sort: CommunityPostSort,
+  sort: FeedSort,
   rawCursor: string | null | undefined,
   viewerId: string | null,
   { pinnedFirst = false }: { pinnedFirst?: boolean } = {}
 ): Promise<ServiceResult<Page<FeedPostData>>> {
-  const cursor = decodeCursor(rawCursor, scope, sort === "new" ? "date" : "count");
+  const cursor = decodeCursor(rawCursor, scope, cursorKind(sort));
   if (cursor === "invalid") return fail("INVALID", INVALID_CURSOR);
   const after = cursor ? afterCursor(sort, cursor) : {};
 
@@ -93,13 +109,38 @@ async function feedPage(
   return ok("Feed loaded.", { items: [...pinned, ...items], nextCursor });
 }
 
+/** The posts in each home feed (#420), from every community. */
+function homeFeedWhere(sort: HomeFeedSort): Prisma.PostWhereInput {
+  const now = Date.now();
+  switch (sort) {
+    case "new":
+      return visiblePostWhere;
+    case "top":
+      return { ...visiblePostWhere, createdAt: { gt: new Date(now - HOME_TOP_DAYS * 24 * 60 * 60_000) } };
+    case "events":
+      // Nobody can RSVP in a closed community.
+      return { ...visiblePostWhere, event: { is: { endTime: { gt: new Date(now) } } }, community: { status: CommunityStatus.ACTIVE } };
+  }
+}
+
 /**
- * Home feed: every visible post, newest first. Pins are a community
- * moderator's choice for their own community, so they get no special place
- * here (#202).
+ * Home feed (#420): every visible post, newest first; `top`: the last
+ * HOME_TOP_DAYS days, most upvoted first; `events`: events that haven't ended,
+ * soonest first. Pins are a community moderator's choice for their own
+ * community, so they get no special place here (#202).
  */
-export function getHomeFeedPage(viewerId: string | null, cursor?: string | null) {
-  return feedPage("home", visiblePostWhere, "new", cursor, viewerId);
+export function getHomeFeedPage(viewerId: string | null, cursor?: string | null, sort: HomeFeedSort = "new") {
+  // Latest keeps the scope from before there were sorts: installed apps and open pages hold its cursors.
+  return feedPage(sort === "new" ? "home" : `home:${sort}`, homeFeedWhere(sort), sort, cursor, viewerId);
+}
+
+/** The first posts of the Events feed, for the "Upcoming events" box (#420). */
+export function getUpcomingEventPosts(viewerId: string | null, take: number): Promise<FeedPostData[]> {
+  return findPostCards({ where: homeFeedWhere("events"), orderBy: sortOrder("events"), take }, viewerId);
+}
+
+export function parseHomeFeedSort(raw: unknown): HomeFeedSort {
+  return HOME_FEED_SORTS.includes(raw as HomeFeedSort) ? (raw as HomeFeedSort) : "new";
 }
 
 /** First batch of the home feed. */

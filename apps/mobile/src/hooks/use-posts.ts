@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useQuery, useQueryClient, type InfiniteData, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import type { Page } from "@aresocial/shared/api";
-import type { CommunityPostSort } from "@aresocial/shared/validations/api";
+import type { CommunityPostSort, HomeFeedSort } from "@aresocial/shared/validations/api";
 import type { FeedPostData } from "@aresocial/shared/posts";
 import { api } from "@/lib/api";
 
@@ -11,7 +11,9 @@ import { api } from "@/lib/api";
  */
 
 export const postKeys = {
+  /** Every home feed: Latest, Top and Events (#420). */
   feed: ["posts", "feed"] as const,
+  homeFeed: (sort: HomeFeedSort) => ["posts", "feed", sort] as const,
   /** `flair` (#320): only that flair's posts; every list of the community starts with `["posts", "community", name]`. */
   community: (name: string, sort: CommunityPostSort, flair: string | null = null) => ["posts", "community", name, sort, flair ?? "all"] as const,
   post: (id: string) => ["post", id] as const,
@@ -89,8 +91,8 @@ export async function refreshFromTop(queryClient: QueryClient, queryKey: QueryKe
   await queryClient.refetchQueries({ queryKey, exact: true });
 }
 
-export function useFeed() {
-  return useInfiniteQuery({ queryKey: postKeys.feed, ...postListOptions((cursor) => api.feed(cursor)) });
+export function useFeed(sort: HomeFeedSort) {
+  return useInfiniteQuery({ queryKey: postKeys.homeFeed(sort), ...postListOptions((cursor) => api.feed(sort, cursor)) });
 }
 
 export function useCommunityPosts(name: string, sort: CommunityPostSort, flair: string | null = null) {

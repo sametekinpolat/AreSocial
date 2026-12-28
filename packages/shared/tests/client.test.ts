@@ -82,6 +82,14 @@ describe("createApiClient", () => {
     expect(store.value?.refreshToken).toBe("refresh-2");
   });
 
+  it("asks for the home feed's tab, Latest by default (#420)", async () => {
+    const fetch = vi.fn<FetchLike>(async () => reply({ status: 200, body: { items: [], nextCursor: null } }));
+    const { api } = client(memoryStore(), fetch);
+    await api.feed();
+    await api.feed("events", "c1");
+    expect(fetch.mock.calls.map(([url]) => url.split("/api/v1")[1])).toEqual(["/feed?sort=new", "/feed?sort=events&cursor=c1"]);
+  });
+
   it("runs one refresh for many requests at once", async () => {
     const store = memoryStore(tokens(1, 0));
     const { fetch, calls } = server({ "POST /auth/refresh": refreshTo(2), "GET /feed": () => ({ status: 200, body: { items: [], nextCursor: null } }) });

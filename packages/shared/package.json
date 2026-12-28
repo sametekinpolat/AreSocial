@@ -24,6 +24,7 @@
     "./client": "./src/client/index.ts",
     "./password-strength": "./src/password-strength.ts",
     "./focus-menu": "./src/focus-menu.ts",
+    "./home-feed": "./src/home-feed.ts",
     "./format": "./src/format.ts",
     "./linkify": "./src/linkify.ts",
     "./email-links": "./src/email-links.ts",

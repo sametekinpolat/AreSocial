@@ -120,13 +120,13 @@ const feedPage = (cursor?: string): Page<FeedPostData> => {
   const n = Number(cursor?.slice(1) ?? 0);
   return { items: [makePost({ id: `p${n}`, title: `Post ${n}` })], nextCursor: `c${n + 1}` };
 };
-const loadedPages = () => client.getQueryData<InfiniteData<unknown>>(postKeys.feed)!.pages.length;
+const loadedPages = () => client.getQueryData<InfiniteData<unknown>>(postKeys.homeFeed("new"))!.pages.length;
 
 beforeEach(() => {
   jest.clearAllMocks();
   resetAppState();
   client = createQueryClient();
-  mocked.feed.mockImplementation(async (cursor) => feedPage(cursor));
+  mocked.feed.mockImplementation(async (_sort, cursor) => feedPage(cursor));
   mocked.users.get.mockResolvedValue(profile);
   mocked.users.posts.mockResolvedValue({ items: [makePost({ title: "Engines" })], nextCursor: null });
   mocked.users.comments.mockResolvedValue({ items: [], nextCursor: null });
@@ -146,7 +146,7 @@ beforeEach(() => {
 afterEach(() => client.clear());
 
 const useFeedForTest = () => {
-  const query = useFeed();
+  const query = useFeed("new");
   void query.data;
   return query;
 };
@@ -154,7 +154,7 @@ const useFeedForTest = () => {
 describe("coming back to the app", () => {
   it("reloads what is older than 30 seconds, once, and nothing after a quick switch", async () => {
     await renderHook(useFeedForTest, { wrapper });
-    await waitFor(() => expect(client.getQueryData(postKeys.feed)).toBeDefined());
+    await waitFor(() => expect(client.getQueryData(postKeys.homeFeed("new"))).toBeDefined());
     clearCalls();
 
     await awayFor(5_000);
@@ -168,7 +168,7 @@ describe("coming back to the app", () => {
 
   it("doesn't count an iPhone's inactive state as leaving", async () => {
     await renderHook(useFeedForTest, { wrapper });
-    await waitFor(() => expect(client.getQueryData(postKeys.feed)).toBeDefined());
+    await waitFor(() => expect(client.getQueryData(postKeys.homeFeed("new"))).toBeDefined());
     await client.invalidateQueries({ refetchType: "none" });
     clearCalls();
     await setAppState("inactive");
@@ -192,11 +192,11 @@ describe("coming back to the app", () => {
   it("starts a post list again from the top after a long break", async () => {
     // A short list asks for its next page at once, so this feed has to end.
     mocked.feed.mockResolvedValue({ ...feedPage(), nextCursor: null });
-    const Feed = () => <PostList query={useFeed()} queryKey={postKeys.feed} context="feed" empty={{ icon: () => null, title: "", description: "" } as never} />;
+    const Feed = () => <PostList query={useFeed("new")} queryKey={postKeys.homeFeed("new")} context="feed" empty={{ icon: () => null, title: "", description: "" } as never} />;
     await show(<Feed />);
     await screen.findByText("Post 0");
     await act(async () => {
-      client.setQueryData(postKeys.feed, { pages: [feedPage(), { ...feedPage("c1"), nextCursor: null }], pageParams: [[], ["c1"]] });
+      client.setQueryData(postKeys.homeFeed("new"), { pages: [feedPage(), { ...feedPage("c1"), nextCursor: null }], pageParams: [[], ["c1"]] });
     });
     clearCalls();
     mocked.feed.mockResolvedValue({ items: [makePost({ id: "new", title: "This morning's news" })], nextCursor: null });

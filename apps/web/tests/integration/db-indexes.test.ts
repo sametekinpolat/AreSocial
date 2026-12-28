@@ -2,7 +2,7 @@ import { Client } from "pg";
 import { describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { accountIds } from "@/lib/services/account-lookup";
-import { getHomeFeed } from "@/lib/services/posts";
+import { getHomeFeed, getHomeFeedPage } from "@/lib/services/posts";
 import { makeCommunity, makePost, makeUser } from "./factories";
 
 /**
@@ -43,7 +43,7 @@ async function realisticNotifications(): Promise<string> {
  * table (or one other tests just filled and emptied) the indexes tie, and
  * the planner may pick another one and sort.
  */
-async function realisticPosts(): Promise<{ communityId: string; userId: string }> {
+async function realisticPosts(minutesApart = 1): Promise<{ communityId: string; userId: string }> {
   const user = await makeUser();
   const community = await makeCommunity(user);
   const now = Date.now();
@@ -55,7 +55,7 @@ async function realisticPosts(): Promise<{ communityId: string; userId: string }
       status: "PUBLISHED" as const,
       upvotes: (i * 37) % 500,
       downvotes: (i * 11) % 50,
-      createdAt: new Date(now - i * 60_000),
+      createdAt: new Date(now - i * minutesApart * 60_000),
     })),
   });
   // The tables the feed joins too: left over from other tests, their statistics can say
@@ -176,6 +176,14 @@ describe("the queries Prisma sends for the home feed (#387)", () => {
     const comments = queries.filter((q) => q.text.includes('FROM "public"."Comment"'));
     expect(comments).toHaveLength(1);
     expect(comments[0].text).toMatch(/"postId" (IN|= ANY)/);
+  });
+
+  it("read only the last days' posts for Top (#420)", async () => {
+    // One an hour: most are older than Top goes back, so reading only its days pays off.
+    await realisticPosts(60);
+    const queries = await sentQueries(() => getHomeFeedPage(null, null, "top"));
+    const [posts] = queries.filter((q) => q.text.includes('FROM "public"."Post"'));
+    expect(await plan(posts.text, ...posts.values)).toMatch(/Post_not_deleted_createdAt_id_idx[\s\S]*Index Cond: \(.*"createdAt" >/);
   });
 });
 
