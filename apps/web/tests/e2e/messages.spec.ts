@@ -123,7 +123,7 @@ test.describe("direct messages", () => {
     await member.goto(`/u/${USERS.outsider.username}`);
     await member.getByRole("link", { name: "Message", exact: true }).click();
     await expect(member).toHaveURL(/\/messages\/new\?to=/);
-    await member.getByLabel("Message", { exact: true }).fill("Hi from the e2e member");
+    await member.getByRole("textbox", { name: "Message", exact: true }).fill("Hi from the e2e member");
     await member.getByRole("button", { name: "Send" }).click();
     await expect(member).toHaveURL(/\/messages\/[0-9a-f-]{36}$/);
     await expect(thread(member).getByText("Hi from the e2e member", { exact: true })).toBeVisible();
@@ -140,7 +140,7 @@ test.describe("direct messages", () => {
     await row.click();
     await expect(thread(outsider).getByText("Hi from the e2e member", { exact: true })).toBeVisible();
     await expect(outsider.locator('header a[aria-label="Messages"]')).toBeVisible();
-    await outsider.getByLabel("Message", { exact: true }).fill("Hello back");
+    await outsider.getByRole("textbox", { name: "Message", exact: true }).fill("Hello back");
     await outsider.getByRole("button", { name: "Send" }).click();
     await expect(thread(member).getByText("Hello back", { exact: true })).toBeVisible();
 
@@ -180,7 +180,7 @@ test.describe("direct messages", () => {
       return gate.lose ? route.abort() : route.fallback();
     });
     const write = async (body: string) => {
-      await member.getByLabel("Message", { exact: true }).fill(body);
+      await member.getByRole("textbox", { name: "Message", exact: true }).fill(body);
       await member.getByRole("button", { name: "Send" }).click();
     };
     const release = async (body: string) => {
@@ -358,7 +358,7 @@ test.describe("direct messages", () => {
     await outsider.context().setOffline(true);
     await query(`UPDATE "Message" SET "deletedAt" = (now() AT TIME ZONE 'UTC') WHERE id = $1`, [first]);
     await write("The exam moved to B204");
-    await outsider.getByLabel("Message", { exact: true }).fill("An unfinished reply");
+    await outsider.getByRole("textbox", { name: "Message", exact: true }).fill("An unfinished reply");
     // Coming back to the tab while still offline marks nothing read and breaks nothing.
     await outsider.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
     await outsider.waitForTimeout(1_500);
@@ -371,7 +371,7 @@ test.describe("direct messages", () => {
     await expect(thread(outsider).getByText("The exam moved to B204", { exact: true })).toBeVisible({ timeout: 20_000 });
     await expect(thread(outsider).getByText("Exam at 14:00 in A101", { exact: true })).toHaveCount(0);
     await expect(thread(outsider).getByText("Message deleted")).toBeVisible();
-    await expect(outsider.getByLabel("Message", { exact: true })).toHaveValue("An unfinished reply");
+    await expect(outsider.getByRole("textbox", { name: "Message", exact: true })).toHaveValue("An unfinished reply");
     const inbox = outsider.getByRole("region", { name: "Conversations" });
     await expect(inbox.getByText("The exam moved to B204")).toBeVisible();
     await expect.poll(unread).toBe(0);
@@ -491,7 +491,7 @@ test.describe("direct messages", () => {
     await page.mouse.move(0, 0);
     await expect(options).toHaveCSS("opacity", "0");
 
-    await page.getByLabel("Message", { exact: true }).focus();
+    await page.getByRole("textbox", { name: "Message", exact: true }).focus();
     await page.keyboard.press("Shift+Tab");
     await expect(options).toBeFocused();
     await expect(options).toHaveCSS("opacity", "1");
@@ -522,7 +522,7 @@ test.describe("direct messages", () => {
       if (!live) await member.context().route("**/api/stream", (route) => route.abort());
       await member.goto(`/messages/${a.id}`);
 
-      await member.getByLabel("Message", { exact: true }).fill("I'll bring the report");
+      await member.getByRole("textbox", { name: "Message", exact: true }).fill("I'll bring the report");
       await member.getByRole("button", { name: "Send" }).click();
       await expect(thread(member).getByText("Sending…")).toHaveCount(0);
       const wrong = thread(member).getByRole("listitem").filter({ hasText: "Wrong chat, sorry" });

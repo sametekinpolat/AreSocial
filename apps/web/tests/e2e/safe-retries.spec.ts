@@ -138,7 +138,7 @@ test("a message is sent once", async ({ page }) => {
   const friend = await newUser();
   await open(page, `/u/${friend.username}`);
   await page.getByRole("link", { name: "Message", exact: true }).click();
-  const box = page.getByLabel("Message", { exact: true });
+  const box = page.getByRole("textbox", { name: "Message", exact: true });
   await box.fill("Are you coming?");
   await loseAnswer(page, "Are you coming?");
   await page.getByRole("button", { name: "Send" }).click();

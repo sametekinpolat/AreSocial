@@ -290,7 +290,7 @@ test.describe("chat", () => {
     await expect(networkError(page)).toBeVisible();
     await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
 
-    await page.getByLabel("Message", { exact: true }).fill("An unfinished message");
+    await page.getByRole("textbox", { name: "Message", exact: true }).fill("An unfinished message");
     await thread.getByText("Line 11", { exact: true }).scrollIntoViewIfNeeded();
     await thread.evaluate((list) => (list.parentElement!.scrollTop = 0));
     const again = page.getByRole("button", { name: "Try again" });
@@ -302,7 +302,7 @@ test.describe("chat", () => {
     await again.click();
     await expect.poll(() => failures).toBe(before + 1);
     await expect(again).toBeVisible();
-    await expect(page.getByLabel("Message", { exact: true })).toHaveValue("An unfinished message");
+    await expect(page.getByRole("textbox", { name: "Message", exact: true })).toHaveValue("An unfinished message");
     await expectSamePage(page);
 
     await repair(page);
