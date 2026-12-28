@@ -210,7 +210,7 @@ describe("coming back to the app", () => {
   });
 
   it("reloads a post's comments, but not once more were loaded or one was sent", async () => {
-    const list = (extra: object): CommentList => ({ items: [makeComment({ id: "a" })], nextCursor: null, sent: [], ...extra });
+    const list = (extra: object): CommentList => ({ items: [makeComment({ id: "a" })], nextCursor: null, sort: "best", sent: [], ...extra });
     await show(<PostScreen />);
     await screen.findByText("First words");
     clearCalls();
@@ -219,7 +219,7 @@ describe("coming back to the app", () => {
     expect(api.posts.comments).toHaveBeenCalledTimes(1);
 
     mocked.posts.comments.mockResolvedValue({ items: [makeComment({ id: "z", body: "Last words" })], nextCursor: null });
-    await fireEvent.press(screen.getByRole("button", { name: "Load more comments" }));
+    await fireEvent(screen.getByTestId("comments"), "endReached");
     await screen.findByText("Last words");
     clearCalls();
     await awayFor(31_000);

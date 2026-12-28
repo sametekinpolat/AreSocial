@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, ArrowRight, Clock, Flame, History, MessageCircle } from "lucide-react";
+import { ArrowLeft, ArrowRight, Clock, Flame, History, Loader2, MessageCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -19,13 +19,15 @@ import { JoinButton } from "@/components/community/join-button";
 import { PostCard, type PostCardData } from "@/components/post/post-card";
 import { CommentComposer } from "@/components/comments/comment-composer";
 import { CommentThread } from "@/components/comments/comment-thread";
+import { CommentSkeleton } from "@/components/loading/skeletons";
+import { FeedMore } from "@/components/post/feed-more";
 import { useMembership } from "@/hooks/use-membership";
 import { useMountedRef } from "@/hooks/use-mounted-ref";
 import { buildCommentTree, type CommentSort, type DatedCommentsPage, type DatedCommentThread } from "@/lib/comments";
 import { useCommentList } from "@/hooks/use-comment-list";
 import type { Dated } from "@/lib/dated";
 import { formatCount, formatMonthYear } from "@/lib/format";
-import { commentPath } from "@/lib/utils";
+import { cn, commentPath } from "@/lib/utils";
 import { linkedCommentId } from "@aresocial/shared/validations/api";
 
 export type PostPageCommunity = {
@@ -77,9 +79,9 @@ export function PostPageClient({
   const mounted = useMountedRef();
   const [authOpen, setAuthOpen] = useState(false);
   const comments = useCommentList(post.id, initialComments, thread);
-  const { list, sort } = comments;
+  const { list, pendingSort } = comments;
   const membership = useMembership(community, isMember);
-  const tree = useMemo(() => buildCommentTree(list.items, sort, list.linked), [list, sort]);
+  const tree = useMemo(() => buildCommentTree(list.items, list.sort, list.linked), [list]);
 
   const isLoggedIn = !!currentUserId;
   const showAuth = () => setAuthOpen(true);
@@ -142,12 +144,17 @@ export function PostPageClient({
                 <Chip tone="tint" size="md">
                   {formatCount(visibleCount)}
                 </Chip>
+                {/* Always takes its space, so the sort control doesn't move. */}
+                <Loader2 aria-hidden className={cn("size-4 text-fg-muted", pendingSort ? "animate-spin" : "invisible")} />
               </h2>
+              <p className="sr-only" aria-live="polite">
+                {pendingSort && "Loading comments"}
+              </p>
               {tree.length > 1 && (
                 <SegmentedControl
                   aria-label="Sort comments"
                   options={SORT_OPTIONS}
-                  value={sort}
+                  value={pendingSort ?? list.sort}
                   onChange={comments.setSort}
                   variant="ghost"
                 />
@@ -164,7 +171,7 @@ export function PostPageClient({
             {linkMissing && <InlineAlert>This comment doesn&apos;t exist or was removed.</InlineAlert>}
 
             {tree.length > 0 ? (
-              <div className="rounded-card border border-line bg-surface px-3 pb-3 shadow-card sm:px-4">
+              <div aria-busy={!!pendingSort} className="rounded-card border border-line bg-surface px-3 pb-3 shadow-card sm:px-4">
                 <CommentThread
                   comments={tree}
                   postId={post.id}
@@ -179,12 +186,24 @@ export function PostPageClient({
                   onMoreReplies={comments.loadReplies}
                   loadingReplies={comments.loadingReplies}
                 />
-                {list.nextCursor && (
-                  <div className="flex justify-center pt-3">
-                    <Button type="button" variant="soft" size="sm" disabled={comments.isLoading} onClick={comments.loadMore}>
-                      {comments.isLoading ? "Loading…" : "Load more comments"}
-                    </Button>
-                  </div>
+                {/* Not while another sort loads: the next page would belong to the old one (#483). */}
+                {!pendingSort && (
+                  <FeedMore
+                    hasMore={!!list.nextCursor}
+                    isPending={comments.isLoadingMore}
+                    error={comments.moreError}
+                    added={comments.added}
+                    count={tree.length}
+                    onMore={comments.loadMore}
+                    noun={{ one: "comment", many: "comments" }}
+                    skeleton={
+                      <>
+                        <CommentSkeleton />
+                        <CommentSkeleton />
+                      </>
+                    }
+                    end={null}
+                  />
                 )}
               </div>
             ) : (

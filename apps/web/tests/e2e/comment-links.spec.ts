@@ -65,12 +65,15 @@ test.describe("as a member", () => {
     await expectLinked(page);
     await expect(shownText(page, "Filler 0")).toBeAttached();
 
-    await page.getByRole("button", { name: "Load more comments" }).click();
+    // The next page loads near the end (#483).
+    await page.locator('#comments li[id^="comment-"]').last().scrollIntoViewIfNeeded();
     await expect(shownText(page, "Filler 54")).toBeAttached();
     await expectFirst(page);
 
-    await page.getByRole("tab", { name: "New" }).or(page.getByRole("radio", { name: "New" })).first().click();
-    await expect(page.getByRole("button", { name: "Load more comments" })).toBeAttached();
+    const newest = page.getByRole("tablist", { name: "Sort comments" }).getByRole("tab", { name: "New" });
+    await newest.click();
+    await expect(newest).toHaveAttribute("aria-selected", "true");
+    await expect(page.locator('#comments li[id^="comment-"]').last()).toContainText("Filler 0");
     await expectFirst(page);
   });
 
