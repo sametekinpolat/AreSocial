@@ -270,8 +270,10 @@ jobs:
       - name: Generate Prisma Client
         run: pnpm prisma generate
 
+      # Without --with-deps: GitHub's machines already have the libraries Chromium
+      # needs. It would only add fonts, from a mirror that sometimes takes minutes (#653).
       - name: Install Playwright Browser
-        run: pnpm --filter @aresocial/web exec playwright install --with-deps chromium
+        run: pnpm --filter @aresocial/web exec playwright install chromium
 
       # Playwright migrates the database, builds and starts the app, then seeds it.
       - name: Run E2E Tests
