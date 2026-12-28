@@ -6,6 +6,7 @@ import { DELETED_AUTHOR, authorState, authorStateSelect } from "@/lib/queries/ac
 import { isPostVisible, postVisibilitySelect } from "@/lib/queries/post-card";
 import { NotificationType, Prisma } from "@/generated/prisma/client";
 import { noBlockWith } from "@/lib/services/blocks";
+import { currentInviteStatus, notificationRetentionDays } from "@/lib/services/invite-expiry";
 import { waitingReportCounts } from "@/lib/services/report-alerts";
 import { NOTIFICATION_TEXT } from "@/lib/services/notification-text";
 import { ModerationNoticeSchema, RoleNoticeSchema, type ModerationNotice, type RoleNotice } from "@aresocial/shared/moderation";
@@ -71,7 +72,7 @@ export type SerializedNotification = {
   commentId: string | null;
   inviteCommunityName: string | null;
   inviteId: string | null;
-  inviteStatus: "PENDING" | "ACCEPTED" | "REJECTED" | null;
+  inviteStatus: "PENDING" | "ACCEPTED" | "REJECTED" | "EXPIRED" | null;
   /** Start of the reply / mention text, if any. */
   excerpt: string | null;
   /** REPORTS (#146): reports still waiting for the viewer there, read now. */
@@ -205,7 +206,7 @@ export async function listNotifications(
         select: { ...postVisibilitySelect, id: true, title: true, community: { select: { name: true, isUserProfile: true, deletedAt: true } } },
       },
       comment: { select: { id: true, body: true, previewText: true, isDeleted: true, user: { select: authorStateSelect } } },
-      invite: { select: { id: true, status: true, community: { select: { name: true } } } },
+      invite: { select: { id: true, status: true, createdAt: true, community: { select: { name: true } } } },
       community: { select: { name: true } },
       report: { select: { category: true } },
       badge: { select: { name: true } },
@@ -266,7 +267,7 @@ export async function listNotifications(
       commentId,
       inviteCommunityName,
       inviteId: n.invite?.id ?? null,
-      inviteStatus: n.invite?.status ?? null,
+      inviteStatus: n.invite ? currentInviteStatus(n.invite) : null,
       excerpt:
         n.comment && !postUnavailable && (isModeration || (!n.comment.isDeleted && authorState(n.comment.user) !== "removed"))
           ? commentExcerpt(n.comment)
@@ -305,12 +306,6 @@ export async function markAllNotificationsRead(userId: string, upTo?: string): P
     data: { isRead: true },
   });
   await signalUnread([userId]);
-}
-
-/** How long notifications are kept: NOTIFICATION_RETENTION_DAYS, 90 by default. */
-export function notificationRetentionDays(): number {
-  const days = Number(process.env.NOTIFICATION_RETENTION_DAYS);
-  return Number.isFinite(days) && days > 0 ? days : 90;
 }
 
 const PRUNE_BATCH = 5_000;

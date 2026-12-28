@@ -338,10 +338,10 @@ function InviteActions({ n }: { n: AppNotification }) {
       </View>
     );
   }
-  if (n.inviteStatus === "REJECTED") {
+  if (n.inviteStatus === "REJECTED" || n.inviteStatus === "EXPIRED") {
     return (
       <View className="flex-row px-3 pb-3 pl-16">
-        <Chip label="Declined" />
+        <Chip label={n.inviteStatus === "EXPIRED" ? "Expired" : "Declined"} />
       </View>
     );
   }

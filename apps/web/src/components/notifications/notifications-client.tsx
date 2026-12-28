@@ -385,10 +385,10 @@ function InviteActions({
       </div>
     );
   }
-  if (n.inviteStatus === "REJECTED") {
+  if (n.inviteStatus === "REJECTED" || n.inviteStatus === "EXPIRED") {
     return (
       <div className="relative z-10 sm:pl-[3.25rem]">
-        <Chip>Declined</Chip>
+        <Chip>{n.inviteStatus === "EXPIRED" ? "Expired" : "Declined"}</Chip>
       </div>
     );
   }

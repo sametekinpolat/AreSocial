@@ -48,6 +48,7 @@ import {
 import { expireEvidence } from "@/lib/services/media-expiry";
 import { buildDataExport, expireDataExports } from "@/lib/services/data-export";
 import { notifyEventMembers } from "@/lib/services/events";
+import { expireOldInvites } from "@/lib/services/invite-expiry";
 import { pruneOldNotifications } from "@/lib/services/notifications";
 import { checkPushReceipts, pushProvider, sendPendingPushes } from "@/lib/services/push";
 import { finalizeDueAccountDeletions } from "@/lib/services/account-deletion-final";
@@ -111,7 +112,7 @@ const worker = new Worker(
       case "deleted-communities":
         return { hidden: await hideDeletedCommunityPhotos() };
       case "notifications-prune":
-        return { pruned: await pruneOldNotifications() };
+        return { pruned: await pruneOldNotifications(), expiredInvites: await expireOldInvites() };
       case "geoip-update":
         return updateGeoipDatabases();
       case "legal-records-expire":
