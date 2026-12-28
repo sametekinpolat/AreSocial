@@ -1,6 +1,7 @@
 "use client";
 
 import { useLayoutEffect, useRef, useState } from "react";
+import { X } from "lucide-react";
 import { Dialog as DialogPrimitive } from "radix-ui";
 import { placeFocusMenu, type FocusPlacement } from "@aresocial/shared/focus-menu";
 import { cn } from "@/lib/utils";
@@ -11,11 +12,13 @@ const GAP = 8;
 /**
  * The menu of something held down on a touch screen (#461), like the app's:
  * `item`, a copy of what was held, stays sharp in its place while the rest
- * blurs, with the actions above or below it. It closes on a tap outside and
- * on Escape. Mount it only while it's open.
+ * blurs, with the actions above or below it. It closes on a tap outside, on
+ * Escape, and with a Close button for screen readers and keyboards (#364).
+ * Mount it only while it's open.
  */
 export function FocusMenu({
   onClose,
+  onCloseAutoFocus,
   label,
   anchor,
   item,
@@ -23,6 +26,8 @@ export function FocusMenu({
   children,
 }: {
   onClose: () => void;
+  /** Where focus goes after closing: there is no trigger to go back to. */
+  onCloseAutoFocus: (event: Event) => void;
   /** For screen readers. */
   label: string;
   /** What was held; its copy follows it when it changes size. */
@@ -37,10 +42,15 @@ export function FocusMenu({
     <DialogPrimitive.Root open onOpenChange={(open) => !open && onClose()}>
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-overlay duration-200 animate-in fade-in-0 supports-backdrop-filter:backdrop-blur-sm" />
-        <DialogPrimitive.Content aria-describedby={undefined} className="contents">
+        <DialogPrimitive.Content aria-describedby={undefined} className="contents" onCloseAutoFocus={onCloseAutoFocus}>
           <DialogPrimitive.Title className="sr-only">{label}</DialogPrimitive.Title>
           <Placed anchor={anchor} item={item} align={align}>
             {children}
+            <DialogPrimitive.Close asChild>
+              <FocusMenuItem className="not-focus-visible:sr-only">
+                <X /> Close
+              </FocusMenuItem>
+            </DialogPrimitive.Close>
           </Placed>
         </DialogPrimitive.Content>
       </DialogPrimitive.Portal>

@@ -48,6 +48,70 @@ test.describe("direct messages", () => {
     return context.newPage();
   };
 
+  const PHONE: BrowserContextOptions = {
+    viewport: devices["Pixel 7"].viewport,
+    userAgent: devices["Pixel 7"].userAgent,
+    hasTouch: true,
+    isMobile: true,
+  };
+
+  /** A message's menu on a phone, and a real finger to open it with. */
+  async function messageMenu(page: Page) {
+    const menu = page.getByRole("dialog", { name: "Message options" });
+    const touch = await page.context().newCDPSession(page);
+    const finger = (type: "touchStart" | "touchMove" | "touchEnd", at?: { x: number; y: number }) =>
+      touch.send("Input.dispatchTouchEvent", { type, touchPoints: at ? [at] : [] });
+    /** Where to touch an item: near its left edge, in the middle of the part on screen. */
+    const spot = async (item: Locator) => {
+      await item.scrollIntoViewIfNeeded({ timeout: 1_000 });
+      const at = (await item.boundingBox({ timeout: 1_000 }))!;
+      const [from, to] = [Math.max(at.y, 0), Math.min(at.y + at.height, page.viewportSize()!.height)];
+      return { x: at.x + 20, y: (from + to) / 2 };
+    };
+    /** Keeps the finger on the message, moving it by `drift` px, until its menu opens; lifting it leaves the menu open. */
+    const hold = async (item: Locator, drift = 0) => {
+      // Again while the page is still starting up.
+      await expect(async () => {
+        const at = await spot(item);
+        await finger("touchStart", at);
+        try {
+          if (drift) await finger("touchMove", { x: at.x + drift, y: at.y });
+          await expect(menu).toBeAttached({ timeout: 1_500 });
+        } finally {
+          await finger("touchEnd");
+        }
+      }).toPass();
+      await expect(menu.getByRole("button").first()).toBeVisible();
+    };
+    /** The same finger, for longer than a hold needs, opens nothing. */
+    const holdInVain = async (item: Locator, drift = 0) => {
+      const at = await spot(item);
+      await finger("touchStart", at);
+      if (drift) await finger("touchMove", { x: at.x, y: at.y + drift });
+      await page.waitForTimeout(900);
+      await expect(menu).toHaveCount(0);
+      await finger("touchEnd");
+    };
+    const box = async (slot: string) => (await page.locator(`[data-slot="${slot}"]`).boundingBox())!;
+    /** The menu is on screen, right above or below the message. */
+    const expectBeside = async () => {
+      await expect(async () => {
+        const [actions, copy] = [await box("focus-menu"), await box("focus-menu-item-copy")];
+        const { width, height } = page.viewportSize()!;
+        for (const b of [actions, copy]) {
+          expect(b.x).toBeGreaterThanOrEqual(0);
+          expect(b.x + b.width).toBeLessThanOrEqual(width);
+          expect(b.y).toBeGreaterThanOrEqual(0);
+          expect(b.y + b.height).toBeLessThanOrEqual(height);
+        }
+        const gap = Math.max(copy.y - (actions.y + actions.height), actions.y - (copy.y + copy.height));
+        expect(gap).toBeGreaterThanOrEqual(0);
+        expect(gap).toBeLessThan(16);
+      }).toPass();
+    };
+    return { menu, hold, holdInVain, expectBeside };
+  }
+
   test("two people message each other, then one blocks the other", async ({ browser }) => {
     const [member, outsider] = await Promise.all([open(browser, "member"), open(browser, "outsider")]);
 
@@ -198,51 +262,18 @@ test.describe("direct messages", () => {
     await write("A long line of an unpleasant message. ".repeat(110).trim(), 20);
     await write("Go away", 10);
 
-    const phone = devices["Pixel 7"];
     const [member, outsider] = await Promise.all([
       open(browser, "member"),
-      open(browser, "outsider", { viewport: phone.viewport, userAgent: phone.userAgent, hasTouch: true, isMobile: true }),
+      open(browser, "outsider", PHONE),
     ]);
     await Promise.all([member.goto(`/messages/${id}`), outsider.goto(`/messages/${id}`)]);
 
-    const menu = outsider.getByRole("dialog", { name: "Message options" });
-    /** Keeps a real finger on the message until its menu opens; lifting it leaves the menu open. */
-    const touch = await outsider.context().newCDPSession(outsider);
-    const hold = async (item: Locator) => {
-      // Again while the page is still starting up.
-      await expect(async () => {
-        await item.scrollIntoViewIfNeeded({ timeout: 1_000 });
-        const at = (await item.boundingBox({ timeout: 1_000 }))!;
-        const [from, to] = [Math.max(at.y, 0), Math.min(at.y + at.height, outsider.viewportSize()!.height)];
-        await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: at.x + 20, y: (from + to) / 2 }] });
-        try {
-          await expect(menu).toBeAttached({ timeout: 1_500 });
-        } finally {
-          await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-        }
-      }).toPass();
-      await expect(menu.getByRole("button").first()).toBeVisible();
-    };
-    const box = async (slot: string) => (await outsider.locator(`[data-slot="${slot}"]`).boundingBox())!;
-    /** The menu is on screen, right above or below the message. */
-    const expectBeside = async () => {
-      await expect(async () => {
-        const [actions, copy] = [await box("focus-menu"), await box("focus-menu-item-copy")];
-        const height = outsider.viewportSize()!.height;
-        for (const b of [actions, copy]) {
-          expect(b.y).toBeGreaterThanOrEqual(0);
-          expect(b.y + b.height).toBeLessThanOrEqual(height);
-        }
-        const gap = Math.max(copy.y - (actions.y + actions.height), actions.y - (copy.y + copy.height));
-        expect(gap).toBeGreaterThanOrEqual(0);
-        expect(gap).toBeLessThan(16);
-      }).toPass();
-    };
+    const { menu, hold, expectBeside } = await messageMenu(outsider);
 
     // While it can be read: copy or report. A tap outside closes the menu.
     const short = thread(outsider).getByText("Go away", { exact: true });
     await hold(short);
-    await expect(menu.getByRole("button")).toHaveText(["Copy text", "Report message"]);
+    await expect(menu.getByRole("button")).toHaveText(["Copy text", "Report message", "Close"]);
     await expectBeside();
     await outsider.touchscreen.tap(5, 5);
     await expect(menu).toHaveCount(0);
@@ -258,7 +289,7 @@ test.describe("direct messages", () => {
     await member.getByRole("menuitem", { name: "Delete" }).click();
     await member.getByRole("button", { name: "Delete", exact: true }).click();
     await expect(thread(member).getByText("Message deleted")).toBeVisible();
-    await expect(menu.getByRole("button")).toHaveText(["Report message"]);
+    await expect(menu.getByRole("button")).toHaveText(["Report message", "Close"]);
     await expectBeside();
     // The copy grew with the message: nothing of it is cut off.
     const cut = await outsider
@@ -282,7 +313,7 @@ test.describe("direct messages", () => {
 
     // A screen reader gets a button instead of holding.
     await thread(outsider).getByRole("button", { name: "Message options" }).last().press("Enter");
-    await expect(menu.getByRole("button")).toHaveText(["Report message"]);
+    await expect(menu.getByRole("button")).toHaveText(["Report message", "Close"]);
   });
 
   test("an open chat catches up after a gap, and only then is it read (#377)", async ({ browser }) => {
@@ -377,6 +408,101 @@ test.describe("direct messages", () => {
     };
     return { id, write, unread };
   }
+  test("on a phone every message shows its menu button, and focus comes back to it (#364)", async ({ browser }) => {
+    const chat = await chatWith("outsider");
+    await chat.write("them", "You are not welcome here", 40);
+    await chat.write("them", "https://example.com/a-page", 30);
+    await chat.write("me", "Please stop writing to me. ".repeat(6).trim(), 20);
+    // The narrowest phone we support.
+    const page = await open(browser, "member", { ...PHONE, viewport: { width: 320, height: 640 }, permissions: ["clipboard-read", "clipboard-write"] });
+    await page.goto(`/messages/${chat.id}`);
+    const { menu, hold, holdInVain, expectBeside } = await messageMenu(page);
+
+    const theirs = thread(page).getByRole("listitem").filter({ hasText: "You are not welcome here" });
+    const link = thread(page).getByRole("listitem").filter({ hasText: "example.com" });
+    const mine = thread(page).getByRole("listitem").filter({ hasText: "Please stop writing" });
+    const options = (item: Locator) => item.getByRole("button", { name: /^Message options/ });
+
+    // In sight without holding anything, and named after its message.
+    for (const item of [theirs, link, mine]) await expect(options(item)).toHaveCSS("opacity", "1");
+    await expect(options(theirs)).toHaveAccessibleName(new RegExp(`^Message options: from u/${USERS.outsider.username}, \\d`));
+    await expect(options(mine)).toHaveAccessibleName(/^Message options: your message, \d/);
+    const sideways = await thread(page).evaluate((list) =>
+      [list.parentElement!, document.documentElement].map((el) => el.scrollWidth - el.clientWidth)
+    );
+    expect(Math.max(...sideways)).toBeLessThanOrEqual(0);
+
+    // A tap opens the menu beside the message; Close brings a screen reader back to the button.
+    await expect(async () => {
+      await options(theirs).tap();
+      await expect(menu).toBeVisible({ timeout: 1_500 });
+    }).toPass();
+    await expect(menu.getByRole("button")).toHaveText(["Copy text", "Report message", "Close"]);
+    await expectBeside();
+    await menu.getByRole("button", { name: "Close" }).press("Enter");
+    await expect(menu).toHaveCount(0);
+    await expect(options(theirs)).toBeFocused();
+
+    // A finger is never quite still. Moving away or holding a link is not a hold.
+    await hold(theirs.getByText("You are not welcome here"), 6);
+    await expectBeside();
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+    await expect(options(theirs)).toBeFocused();
+    await holdInVain(theirs.getByText("You are not welcome here"), 40);
+    await holdInVain(link.getByRole("link"));
+
+    await options(theirs).tap();
+    await menu.getByRole("button", { name: "Copy text" }).tap();
+    await expect(page.getByText("Copied", { exact: true })).toBeVisible();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("You are not welcome here");
+
+    await options(theirs).tap();
+    await menu.getByRole("button", { name: "Report message" }).tap();
+    const form = page.getByRole("dialog", { name: "Report message" });
+    await expect(form.getByRole("button", { name: /^Spam/ })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(form).toHaveCount(0);
+    await expect(options(theirs)).toBeFocused();
+
+    // Your own: beside it too, and once deleted there is no button, so focus goes to the message.
+    await options(mine).tap();
+    await expect(menu.getByRole("button")).toHaveText(["Copy text", "Delete", "Close"]);
+    await expectBeside();
+    await menu.getByRole("button", { name: "Delete" }).tap();
+    await page.getByRole("dialog", { name: "Delete this message?" }).getByRole("button", { name: "Delete", exact: true }).tap();
+    const gone = thread(page).getByRole("listitem").filter({ hasText: "Message deleted" });
+    await expect(gone).toBeVisible();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(options(gone)).toHaveCount(0);
+    await expect(gone).toBeFocused();
+  });
+
+  test("without a touch screen the menu button waits for the mouse or the keyboard (#364)", async ({ browser }) => {
+    const chat = await chatWith("outsider");
+    await chat.write("me", "See you at noon", 20);
+    const page = await open(browser, "member");
+    await page.goto(`/messages/${chat.id}`);
+    const mine = thread(page).getByRole("listitem").filter({ hasText: "See you at noon" });
+    const options = mine.getByRole("button", { name: /^Message options: your message, / });
+    await expect(options).toHaveCSS("opacity", "0");
+    await mine.hover();
+    await expect(options).toHaveCSS("opacity", "1");
+    await page.mouse.move(0, 0);
+    await expect(options).toHaveCSS("opacity", "0");
+
+    await page.getByLabel("Message", { exact: true }).focus();
+    await page.keyboard.press("Shift+Tab");
+    await expect(options).toBeFocused();
+    await expect(options).toHaveCSS("opacity", "1");
+    await page.keyboard.press("Enter");
+    await page.getByRole("menuitem", { name: "Delete" }).press("Enter");
+    const confirm = page.getByRole("dialog", { name: "Delete this message?" });
+    await confirm.getByRole("button", { name: "Cancel" }).press("Enter");
+    await expect(confirm).toHaveCount(0);
+    await expect(options).toBeFocused();
+  });
+
   const inboxRow = (page: Page, user: "outsider" | "owner") =>
     page.getByRole("region", { name: "Conversations" }).getByRole("listitem").filter({ hasText: `u/${USERS[user].username}` });
   const openRow = async (page: Page, user: "outsider" | "owner", id: string) => {
