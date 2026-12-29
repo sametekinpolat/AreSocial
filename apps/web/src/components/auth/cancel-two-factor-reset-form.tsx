@@ -9,7 +9,7 @@ import { useFormError } from "@/hooks/use-form-error";
 import { useSend } from "@/hooks/use-send";
 import { cancelTwoFactorResetByLinkAction } from "@/actions/two-factor";
 import { callAction } from "@/lib/call-action";
-import { istanbulTime } from "@/lib/istanbul-time";
+import { formatDateTime } from "@aresocial/shared/event-time";
 
 /** The confirmation step of the emailed "Cancel the reset" link (#349). */
 export function CancelTwoFactorResetForm({ token, takesEffectAt }: { token: string; takesEffectAt: string }) {
@@ -44,7 +44,7 @@ export function CancelTwoFactorResetForm({ token, takesEffectAt }: { token: stri
   return (
     <div className="space-y-4">
       <p className="text-sm text-fg-muted">
-        Two-factor authentication will be turned off on <strong className="text-fg">{istanbulTime(takesEffectAt)}</strong>, and
+        Two-factor authentication will be turned off on <strong className="text-fg">{formatDateTime(takesEffectAt)}</strong>, and
         every device will be signed out. Cancel it to keep everything as it is. If you asked for this, close this page.
       </p>
       {error && <InlineAlert tone="danger">{error}</InlineAlert>}

@@ -18,7 +18,7 @@ import { useFormError } from "@/hooks/use-form-error";
 import { useSend } from "@/hooks/use-send";
 import { cancelTwoFactorResetAction, lookUpAccountAction, requestTwoFactorResetAction } from "@/actions/moderated-accounts";
 import { callAction } from "@/lib/call-action";
-import { istanbulTime } from "@/lib/istanbul-time";
+import { formatDateTime } from "@aresocial/shared/event-time";
 import type { ModeratedAccount } from "@/lib/services/two-factor";
 
 /** Finds an account by username, for the things only a global moderator can do to it (#349). */
@@ -131,7 +131,7 @@ function TwoFactorReset({ account, onChanged }: { account: ModeratedAccount; onC
           <p className="text-sm text-fg-muted">This account signs in without a code, so there is nothing to reset.</p>
         ) : pendingResetAt ? (
           <div className="space-y-3">
-            <InlineAlert tone="info">It will be reset on {istanbulTime(pendingResetAt)}. The account was emailed a link to cancel.</InlineAlert>
+            <InlineAlert tone="info">It will be reset on {formatDateTime(pendingResetAt)}. The account was emailed a link to cancel.</InlineAlert>
             <div className="flex justify-end">
               <Button variant={isArmed("cancel") ? "danger" : "outline"} size="sm" onClick={cancel} disabled={isPending}>
                 {isPending && <Loader2 className="animate-spin" />}

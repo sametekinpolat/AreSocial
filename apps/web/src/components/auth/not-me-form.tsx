@@ -10,7 +10,7 @@ import { useSend } from "@/hooks/use-send";
 import { confirmNotMeAction } from "@/actions/auth";
 import { callAction } from "@/lib/call-action";
 import { AUTH_LIMITS } from "@aresocial/shared/validations/auth";
-import { istanbulTime } from "@/lib/istanbul-time";
+import { formatDateTime } from "@aresocial/shared/event-time";
 import type { NotMeLink, NotMeNext } from "@/lib/services/not-me";
 
 const SIGNED_OUT = "Every session on your account is signed out, on the web and in the app.";
@@ -63,7 +63,7 @@ export function NotMeForm({ token, signIn }: { token: string; signIn: NotMeLink 
       <div className="rounded-lg border border-line p-3 text-sm">
         <p className="font-semibold">{signIn.label}</p>
         <p className="text-fg-muted">{signIn.origin}</p>
-        <p className="text-fg-muted">{istanbulTime(signIn.signedInAt)}</p>
+        <p className="text-fg-muted">{formatDateTime(signIn.signedInAt)}</p>
       </div>
       <p className="text-sm text-fg-muted">
         This signs your account out everywhere, including this sign-in, and turns off your current password. We&apos;ll

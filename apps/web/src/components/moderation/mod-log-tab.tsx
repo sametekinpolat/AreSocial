@@ -6,7 +6,8 @@ import { IconBadge } from "@/components/ui/icon-badge";
 import type { Tone } from "@/components/ui/tones";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { EmptyState } from "@/components/ui/empty-state";
-import { displayName } from "@/lib/format";
+import { displayName, formatTime } from "@/lib/format";
+import { dayLabel } from "@aresocial/shared/message-format";
 import { modLogDetails } from "@aresocial/shared/moderation";
 
 type ModLogEntry = {
@@ -51,9 +52,6 @@ const ACTIONS: Record<string, { label: string; icon: LucideIcon; tone: Tone; gro
 
 const FALLBACK = { label: "", icon: ScrollText, tone: "neutral" as Tone, group: "team" as Group };
 
-const DAY = new Intl.DateTimeFormat(undefined, { weekday: "long", day: "numeric", month: "long" });
-const TIME = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
-
 export function ModLogTab({ entries }: { entries: ModLogEntry[] }) {
   const [group, setGroup] = useState<"all" | Group>("all");
 
@@ -62,7 +60,7 @@ export function ModLogTab({ entries }: { entries: ModLogEntry[] }) {
   // Group consecutive entries by calendar day for a timeline feel.
   const days: { day: string; items: ModLogEntry[] }[] = [];
   for (const e of displayed) {
-    const day = DAY.format(new Date(e.createdAt));
+    const day = dayLabel(new Date(e.createdAt).toISOString());
     const last = days[days.length - 1];
     if (last?.day === day) last.items.push(e);
     else days.push({ day, items: [e] });
@@ -114,7 +112,7 @@ export function ModLogTab({ entries }: { entries: ModLogEntry[] }) {
                       {reason && <p className="mt-0.5 break-words text-sm italic text-fg-muted">{reason}</p>}
                     </div>
                     <time className="shrink-0 pt-0.5 text-xs tabular-nums text-fg-subtle" dateTime={new Date(entry.createdAt).toISOString()}>
-                      {TIME.format(new Date(entry.createdAt))}
+                      {formatTime(entry.createdAt)}
                     </time>
                   </li>
                 );

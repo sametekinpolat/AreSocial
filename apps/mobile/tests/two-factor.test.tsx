@@ -288,6 +288,7 @@ describe("the Settings card", () => {
     jest.mocked(twoFactor.cancelReset).mockResolvedValue({ message: "Reset cancelled. Your two-factor authentication stays on." });
     await show(<TwoFactorCard hasPassword />);
     expect(await screen.findByText(/The AreSocial team was asked to turn this off/)).toBeOnTheScreen();
+    expect(await screen.findByText(/It happens on 26 Dec 2026, 15:00 \(Istanbul time\)\./)).toBeOnTheScreen();
     await press("Cancel the reset");
     expect(await screen.findByText("Reset cancelled. Your two-factor authentication stays on.")).toBeOnTheScreen();
   });

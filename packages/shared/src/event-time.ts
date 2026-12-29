@@ -1,31 +1,36 @@
+import { CLOCK, DATE_LOCALE } from "./format";
+
 /**
  * Event times (#360). Events happen on campus, so everyone sees them, and
- * organisers type them, in Istanbul time. Every formatter names the zone:
- * the web server (UTC), the browser and the phone then print the same text.
+ * organisers type them, in Istanbul time. Deadlines and security emails use
+ * it too (#493). Every formatter names the zone: the web server (UTC), the
+ * browser and the phone then print the same text.
  */
 
 export const EVENT_TIME_ZONE = "Europe/Istanbul";
 /** Shown to people whose device is in another zone. */
 export const EVENT_TIME_ZONE_LABEL = "Istanbul time";
 
-/** Day first, 24-hour. The one place to change it for other languages (#60). */
-const LOCALE = "en-GB";
-
 const formatter = (options: Intl.DateTimeFormatOptions) =>
-  new Intl.DateTimeFormat(LOCALE, { ...options, timeZone: EVENT_TIME_ZONE });
+  new Intl.DateTimeFormat(DATE_LOCALE, { ...options, timeZone: EVENT_TIME_ZONE });
 
 const MONTH = formatter({ month: "short" });
 const DAY = formatter({ day: "numeric" });
 const WEEKDAY = formatter({ weekday: "long" });
-const TIME = formatter({ hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+const TIME = formatter(CLOCK);
 const DATE = formatter({ day: "2-digit", month: "2-digit", year: "numeric" });
 // A calendar date has no zone: it is read and printed in UTC.
-const DAY_LABEL = new Intl.DateTimeFormat(LOCALE, { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
+const DAY_LABEL = new Intl.DateTimeFormat(DATE_LOCALE, { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
 
-const DATE_TIME = formatter({ day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+const DATE_TIME = formatter({ day: "numeric", month: "short", year: "numeric", ...CLOCK });
 
 /** "30 Dec 2026, 14:00 (Istanbul time)": a moment inside a sentence. */
 export const formatDateTime = (at: string | Date) => `${DATE_TIME.format(new Date(at))} (${EVENT_TIME_ZONE_LABEL})`;
+
+const LONG_DATE = formatter({ day: "numeric", month: "long", year: "numeric" });
+
+/** "30 December 2026", the day in Istanbul: for a deadline or notice without a time. */
+export const formatIstanbulDate = (at: string | Date) => LONG_DATE.format(new Date(at));
 
 const MINUTE = 60_000;
 const DAY_MINUTES = 24 * 60;

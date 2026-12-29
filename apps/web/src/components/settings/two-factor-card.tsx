@@ -24,7 +24,7 @@ import { RecoveryCodes } from "@/components/settings/recovery-codes";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { useFormError } from "@/hooks/use-form-error";
 import { useSend } from "@/hooks/use-send";
-import { istanbulTime } from "@/lib/istanbul-time";
+import { formatDateTime } from "@aresocial/shared/event-time";
 import {
   cancelOwnTwoFactorResetAction,
   confirmTwoFactorMethodAction,
@@ -206,7 +206,7 @@ function PendingReset({ at }: { at: string }) {
   return (
     <div className="mb-4 space-y-2">
       <InlineAlert tone="danger">
-        The AreSocial team was asked to turn this off for you. It happens on {istanbulTime(at)}. If you didn&apos;t ask, cancel it
+        The AreSocial team was asked to turn this off for you. It happens on {formatDateTime(at)}. If you didn&apos;t ask, cancel it
         and change your password.
       </InlineAlert>
       <div className="flex justify-end">

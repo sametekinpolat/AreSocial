@@ -26,6 +26,13 @@ const INSENSITIVE_MODE = {
   message: "Compare with plain equals on a citext column. For a prefix match, use escapeLike() (src/lib/search/query.ts).",
 };
 
+/** Dates look the same on every screen (#493). Applied to `src` only: tests may format dates to compare. */
+const DATE_FORMATTER = {
+  selector:
+    ':matches(MemberExpression[object.name="Intl"][property.name="DateTimeFormat"], MemberExpression[property.name=/^toLocale(Date|Time)String$/], CallExpression[callee.property.name="toLocaleString"]:matches([arguments.length=2], [callee.object.callee.name="Date"]))',
+  message: "Use the shared date functions: @aresocial/shared/format, or event-time for events and deadlines.",
+};
+
 /** The editors would add about a third to a reading page's scripts (#422). */
 const EDITOR_IMPORTS = [
   {
@@ -60,12 +67,14 @@ const eslintConfig = defineConfig([
     "test-results/**",
   ]),
   { rules: { "no-restricted-syntax": ["error", INSENSITIVE_MODE] } },
+  { files: ["src/**"], rules: { "no-restricted-syntax": ["error", INSENSITIVE_MODE, DATE_FORMATTER] } },
   {
     files: ["src/components/**", "src/hooks/**", "src/app/**"],
     rules: {
       "no-restricted-syntax": [
         "error",
         INSENSITIVE_MODE,
+        DATE_FORMATTER,
         ASYNC_TRANSITION,
         ...[
           `AwaitExpression ${UNPROTECTED_ACTION}`,
