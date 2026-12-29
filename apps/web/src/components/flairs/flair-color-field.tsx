@@ -2,6 +2,7 @@
 
 import { Check } from "lucide-react";
 import { Input } from "@/components/ui/input";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { COMMUNITY_SWATCHES, isHexColor } from "@/lib/theme/community-theme";
 import { cn } from "@/lib/utils";
 
@@ -25,12 +26,17 @@ export function FlairColorField({
   const invalid = typed !== "" && !isHexColor(typed);
   return (
     <div className="flex flex-col gap-2">
-      <div role="radiogroup" aria-label="Preset colours" className="flex flex-wrap gap-2">
+      <RadioGroup
+        aria-label="Preset colours"
+        value={typed.toUpperCase()}
+        onValueChange={onChange}
+        disabled={disabled}
+        className="flex flex-wrap gap-2"
+      >
         <Swatch
+          value=""
           label="Community colour"
           on={typed === ""}
-          onClick={() => onChange("")}
-          disabled={disabled}
           className="w-auto bg-tint-soft px-3 text-xs font-semibold text-tint-text"
         >
           Auto
@@ -38,14 +44,13 @@ export function FlairColorField({
         {COMMUNITY_SWATCHES.map((hex) => (
           <Swatch
             key={hex}
+            value={hex}
             label={hex}
             on={typed.toUpperCase() === hex}
-            onClick={() => onChange(hex)}
-            disabled={disabled}
             style={{ background: hex }}
           />
         ))}
-      </div>
+      </RadioGroup>
       <div className="flex items-center gap-2">
         <span
           aria-hidden
@@ -80,12 +85,9 @@ function Swatch({
   className,
   children,
   ...props
-}: React.ComponentProps<"button"> & { label: string; on: boolean }) {
+}: React.ComponentProps<typeof RadioGroupItem> & { label: string; on: boolean }) {
   return (
-    <button
-      type="button"
-      role="radio"
-      aria-checked={on}
+    <RadioGroupItem
       aria-label={label}
       title={label}
       className={cn(
@@ -96,6 +98,6 @@ function Swatch({
       {...props}
     >
       {children ?? (on && <Check className="size-4 text-white drop-shadow" aria-hidden />)}
-    </button>
+    </RadioGroupItem>
   );
 }

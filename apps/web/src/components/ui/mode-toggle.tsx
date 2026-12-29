@@ -3,9 +3,11 @@
 import * as React from "react"
 import { Monitor, Moon, Sun } from "lucide-react"
 import { useTheme } from "next-themes"
+import { DropdownMenu as DropdownMenuPrimitive } from "radix-ui"
 
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 
 const noopSubscribe = () => () => {}
 
@@ -36,8 +38,14 @@ const OPTIONS = [
   { value: "system", label: "Auto", icon: Monitor },
 ] as const
 
-/** Three-way segmented switch (light / dark / system) for menus & settings. */
-export function ThemeSwitch({ className }: { className?: string }) {
+const GROUP_CLASS = "grid grid-cols-3 gap-1 rounded-chip bg-surface-2 p-1"
+const optionClass = (active: boolean) =>
+  cn(
+    "flex h-8 items-center justify-center gap-1.5 rounded-chip text-xs font-semibold text-fg-muted transition-colors",
+    active ? "bg-surface text-fg shadow-card" : "hover:text-fg"
+  )
+
+function useThemeChoice() {
   const { theme, setTheme } = useTheme()
   // false on the server, true after hydration — avoids a theme mismatch
   const mounted = React.useSyncExternalStore(
@@ -45,32 +53,40 @@ export function ThemeSwitch({ className }: { className?: string }) {
     () => true,
     () => false
   )
+  return { value: mounted ? (theme ?? null) : null, setTheme }
+}
 
+/** Three-way segmented switch (light / dark / system) for settings & drawers. */
+export function ThemeSwitch({ className }: { className?: string }) {
+  const { value: theme, setTheme } = useThemeChoice()
   return (
-    <div
-      role="radiogroup"
-      aria-label="Theme"
-      className={cn("grid grid-cols-3 gap-1 rounded-chip bg-surface-2 p-1", className)}
-    >
-      {OPTIONS.map(({ value, label, icon: Icon }) => {
-        const active = mounted && theme === value
-        return (
-          <button
-            key={value}
-            type="button"
-            role="radio"
-            aria-checked={active}
-            onClick={() => setTheme(value)}
-            className={cn(
-              "flex h-8 items-center justify-center gap-1.5 rounded-chip text-xs font-semibold text-fg-muted transition-colors",
-              active ? "bg-surface text-fg shadow-card" : "hover:text-fg"
-            )}
-          >
-            <Icon className="size-3.5" />
-            {label}
-          </button>
-        )
-      })}
-    </div>
+    <RadioGroup aria-label="Theme" value={theme} onValueChange={setTheme} className={cn(GROUP_CLASS, className)}>
+      {OPTIONS.map(({ value, label, icon: Icon }) => (
+        <RadioGroupItem key={value} value={value} className={optionClass(theme === value)}>
+          <Icon className="size-3.5" />
+          {label}
+        </RadioGroupItem>
+      ))}
+    </RadioGroup>
+  )
+}
+
+/** The same switch as items of a menu, where the keyboard reaches nothing else (#424). The menu stays open. */
+export function ThemeMenuSwitch() {
+  const { value: theme, setTheme } = useThemeChoice()
+  return (
+    <DropdownMenuPrimitive.RadioGroup aria-label="Theme" value={theme ?? ""} onValueChange={setTheme} className={GROUP_CLASS}>
+      {OPTIONS.map(({ value, label, icon: Icon }) => (
+        <DropdownMenuPrimitive.RadioItem
+          key={value}
+          value={value}
+          onSelect={(e) => e.preventDefault()}
+          className={cn(optionClass(theme === value), "cursor-pointer select-none")}
+        >
+          <Icon className="size-3.5" />
+          {label}
+        </DropdownMenuPrimitive.RadioItem>
+      ))}
+    </DropdownMenuPrimitive.RadioGroup>
   )
 }
