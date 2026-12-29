@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { FlatList, Modal, Pressable, View, useWindowDimensions } from "react-native";
+import { FlatList, Modal, Platform, Pressable, View, useWindowDimensions } from "react-native";
 import { Image } from "expo-image";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import Animated, { useAnimatedStyle, useSharedValue } from "react-native-reanimated";
@@ -84,7 +84,12 @@ export function PhotoCarousel({ photos, onUpvote }: { photos: PostPhoto[]; onUpv
   );
 }
 
-/** A photo in the card: a tap opens it, a double-tap upvotes. Screen readers open it at once, without the double-tap's wait. */
+/**
+ * A photo in the card: a tap opens it, a double-tap upvotes. Screen readers
+ * open it at once, without the double-tap's wait (#706): VoiceOver through
+ * `onAccessibilityTap`, TalkBack through the "activate" action, which iOS
+ * would list as an extra custom action.
+ */
 function PhotoButton({
   label,
   width,
@@ -106,7 +111,8 @@ function PhotoButton({
       onPress={onPress}
       accessibilityRole="imagebutton"
       accessibilityLabel={`${label}. Opens full screen`}
-      accessibilityActions={[{ name: "activate" }]}
+      onAccessibilityTap={onOpen}
+      accessibilityActions={Platform.OS === "android" ? [{ name: "activate" }] : undefined}
       onAccessibilityAction={(e) => e.nativeEvent.actionName === "activate" && onOpen()}
       style={{ width, height: "100%" }}
     >
