@@ -16,6 +16,7 @@ import {
   toBadgeDisplay,
   type BadgeDisplay,
 } from "@aresocial/shared/badges";
+import { toPlainLetters } from "@aresocial/shared/format";
 
 /*
  * User badges (#138). Display only: nothing here changes what anyone can
@@ -88,9 +89,7 @@ export async function listActiveBadges(category?: BadgeCategory): Promise<BadgeD
 
 function slugOf(name: string): string {
   return (
-    name
-      .normalize("NFKD")
-      .replace(/[̀-ͯ]/g, "")
+    toPlainLetters(name)
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-+|-+$/g, "")

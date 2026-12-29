@@ -57,6 +57,12 @@ describe("badges (#138)", () => {
     expect((await prisma.badge.findUniqueOrThrow({ where: { id: second } })).slug).toBe("lecturer-2");
   });
 
+  it("keeps Turkish letters readable in a new badge's slug (#494)", async () => {
+    const { staff } = await setup();
+    const { badgeId } = expectOk(await staff("Öğretim Görevlisi Yardımcısı"));
+    expect((await prisma.badge.findUniqueOrThrow({ where: { id: badgeId } })).slug).toBe("ogretim-gorevlisi-yardimcisi");
+  });
+
   it("deletes only unused, non-system badges; otherwise only retiring is offered", async () => {
     const { mod, staff } = await setup();
     const { badgeId: unused } = expectOk(await staff("Visiting"));
