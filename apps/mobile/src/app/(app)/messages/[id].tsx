@@ -11,7 +11,7 @@ import { useSession } from "@/providers/session";
 
 /** One conversation (#341). Only its two people can open it. */
 export default function ConversationScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, tap } = useLocalSearchParams<{ id: string; tap?: string }>();
   const { status } = useSession();
   const conversation = useConversation(id);
 
@@ -46,6 +46,7 @@ export default function ConversationScreen() {
       <ConversationHeader other={first.other} />
       <Conversation
         conversationId={first.id}
+        tap={tap}
         other={first.other}
         messages={messagesOf(conversation.data)}
         canSend={first.canSend}

@@ -2,7 +2,9 @@ import { Platform } from "react-native";
 import Constants from "expo-constants";
 import * as Device from "expo-device";
 import { isAboutOpenConversation, streamLive } from "@/lib/open-conversation";
+import { withTimeLimit } from "@/lib/secure-tokens";
 import * as Notifications from "expo-notifications";
+import * as SecureStore from "expo-secure-store";
 import { AndroidImportance } from "expo-notifications";
 
 /**
@@ -147,24 +149,58 @@ export function onPushReceived(callback: (data: Record<string, unknown> | undefi
   return () => subscription.remove();
 }
 
+/** The last pushes that were tapped, kept on this phone: only their ids and times (#488). */
+const TAPPED_KEY = "aresocial.tapped-pushes";
+const TAPPED_MAX = 20;
+
+/** Read once per run. A phone that can't read it starts empty: an old push may then open again. */
+let tapped: Promise<Set<string>> | undefined;
+
+async function readTapped(): Promise<Set<string>> {
+  try {
+    const saved: unknown = JSON.parse((await withTimeLimit(SecureStore.getItemAsync(TAPPED_KEY))) ?? "[]");
+    return new Set(Array.isArray(saved) ? saved.filter((key): key is string => typeof key === "string") : []);
+  } catch {
+    return new Set();
+  }
+}
+
 /**
  * A tapped push, once each: the web path it points at (`data.url`), and the
  * notification to mark read, if it opens what that one is about (#457).
+ *
+ * The library keeps the last tap and would hand it over each time the app
+ * starts listening, such as after signing in, so it's cleared (#488). The list
+ * above covers what clearing can't: a push that starts the app comes both as
+ * the last tap and as an event, and Android brings its tap back when the
+ * system has closed the app and it is opened again.
  */
 export function onPushTapped(callback: (url: string, notificationId?: string) => void): () => void {
-  const seen = new Set<string>();
-  const handle = (response: Notifications.NotificationResponse | null) => {
+  let stopped = false;
+  const handle = async (response: Notifications.NotificationResponse | null) => {
     if (!response) return;
-    const id = response.notification.request.identifier;
-    const { url, notificationId } = response.notification.request.content.data ?? {};
-    if (seen.has(id) || typeof url !== "string") return;
-    seen.add(id);
-    callback(url, typeof notificationId === "string" ? notificationId : undefined);
+    const known = await (tapped ??= readTapped());
+    // Not cleared, so whoever listens next gets it.
+    if (stopped) return;
+    Notifications.clearLastNotificationResponse();
+    const { date, request } = response.notification;
+    // With its time: every push about one conversation can have the same id.
+    const key = `${request.identifier}:${date}`;
+    if (known.has(key)) return;
+    known.add(key);
+    for (const oldest of [...known].slice(0, -TAPPED_MAX)) known.delete(oldest);
+    void SecureStore.setItemAsync(TAPPED_KEY, JSON.stringify([...known])).catch(() => {});
+
+    const { url, notificationId } = request.content.data ?? {};
+    if (typeof url === "string") callback(url, typeof notificationId === "string" ? notificationId : undefined);
   };
   // A push that opened the app from closed, then any tapped while it runs.
-  handle(Notifications.getLastNotificationResponse());
-  const subscription = Notifications.addNotificationResponseReceivedListener(handle);
-  return () => subscription.remove();
+  void handle(Notifications.getLastNotificationResponse());
+  const subscription = Notifications.addNotificationResponseReceivedListener((response) => void handle(response));
+  return () => {
+    stopped = true;
+    subscription.remove();
+  };
 }
 
 export async function setAppBadge(count: number): Promise<void> {

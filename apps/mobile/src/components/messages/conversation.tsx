@@ -50,12 +50,15 @@ const FOLLOW_WITHIN = 80;
 
 export function Conversation({
   conversationId,
+  tap,
   other,
   messages,
   canSend,
   older,
 }: {
   conversationId: string | null;
+  /** Changes with every tapped push for this conversation (#489). */
+  tap?: string;
   other: MessagePerson;
   messages: DirectMessage[];
   canSend: MessageEligibility;
@@ -83,6 +86,14 @@ export function Conversation({
   const list = useRef<FlatList<Row>>(null);
   const renderScroll = useKeyboardScroll();
   const follow = useFollowNewest(list, FOLLOW_WITHIN);
+  // The push was about the newest message. One that still loads is followed from there.
+  const toNewest = useRef(follow.toNewest);
+  useEffect(() => {
+    toNewest.current = follow.toNewest;
+  });
+  useEffect(() => {
+    if (tap) toNewest.current();
+  }, [tap]);
 
   /**
    * The newest message with nothing missing before it. Only up to here is it

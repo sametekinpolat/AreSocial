@@ -40,10 +40,11 @@ const INITIAL_ROWS = 10;
  * copy of the post, then refreshes. Missing, removed and blocked posts get
  * the web's messages. The comment bar stays above the keyboard, and the
  * comments move up with it (#562). `comment` in the address puts that
- * comment's conversation first and scrolls to it (#419).
+ * comment's conversation first and scrolls to it (#419). A tapped push can
+ * change it while the post is open (`tap`): what is being written stays (#489).
  */
 export default function PostScreen() {
-  const { id, comment } = useLocalSearchParams<{ id: string; comment?: string }>();
+  const { id, comment, tap } = useLocalSearchParams<{ id: string; comment?: string; tap?: string }>();
   const linked = linkedCommentId(comment);
   const post = usePost(id);
   const title = post.data ? `c/${post.data.communityName}` : "Post";
@@ -52,7 +53,7 @@ export default function PostScreen() {
     <>
       <Stack.Screen options={{ title }} />
       {post.data ? (
-        <PostWithComments key={linked} post={post.data} linked={linked} onRefresh={post.refetch} />
+        <PostWithComments post={post.data} linked={linked} visit={`${linked}:${tap}`} onRefresh={post.refetch} />
       ) : (
         <View className="flex-1 bg-canvas p-3">
           {post.isPending ? (
@@ -89,11 +90,14 @@ export default function PostScreen() {
 function PostWithComments({
   post,
   linked,
+  visit,
   onRefresh,
 }: {
   post: FeedPostData;
   /** The comment a link asked for (#419). */
   linked: string | null;
+  /** Changes when a link or a tapped push asks for a comment again. */
+  visit: string;
   onRefresh: () => Promise<unknown>;
 }) {
   const { user } = useSession();
@@ -107,6 +111,12 @@ function PostWithComments({
   const moreReplies = useMoreReplies(post.id, linked);
   const list = useRef<FlatList<CommentRow>>(null);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
+  // A collapsed conversation could hide the comment that was asked for.
+  const [lastVisit, setLastVisit] = useState(visit);
+  if (visit !== lastVisit) {
+    setLastVisit(visit);
+    setCollapsed(new Set());
+  }
   const [mode, setMode] = useState<ComposerMode>({ kind: "new" });
   const bar = useRef<CommentBarHandle>(null);
   const scrollTo = useRef<string | null>(null);
@@ -118,7 +128,7 @@ function PostWithComments({
   const replyTo = mode.kind === "reply" ? mode.parent.id : null;
   const reveal = useRevealRow(list, rows.findIndex((r) => !r.more && r.node.id === replyTo), replyTo);
   const linkedId = comments.data?.linked?.at(-1) ?? null;
-  const scroll = useScrollToComment(list, linkedId ? rows.findIndex((r) => !r.more && r.node.id === linkedId) : -1);
+  const scroll = useScrollToComment(list, linkedId ? rows.findIndex((r) => !r.more && r.node.id === linkedId) : -1, visit);
   const visibleCount = post.commentCount;
 
   // The bar is replaced: what is in it is kept first (#428).
