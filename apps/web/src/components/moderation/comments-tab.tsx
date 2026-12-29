@@ -3,8 +3,8 @@
 import Link from "next/link";
 import { useState } from "react";
 import { MessageSquare, Trash2 } from "lucide-react";
-import { goneLabel, type GoneBy } from "@aresocial/shared/moderation";
-import { removeCommentAction } from "@/actions/moderation";
+import type { ModerationCommentsResponse } from "@aresocial/shared/api";
+import { getModeratedCommentsAction, removeCommentAction } from "@/actions/moderation";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { useModAction } from "@/hooks/use-mod-action";
@@ -14,36 +14,32 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { ActionAlert } from "@/components/ui/inline-alert";
 import { EmptyState } from "@/components/ui/empty-state";
 import { displayName, formatShortDate } from "@/lib/format";
+import { ModList, useModList } from "./mod-list";
 import { NoPermission, UserAvatar } from "./mod-ui";
 import { RemovalForm } from "./removal-form";
 import { RemovedList } from "./removed-list";
 
-type Comment = {
-  id: string;
-  body: string;
-  isDeleted: boolean;
-  /** Who took it down (#454). */
-  goneBy: GoneBy | null;
-  createdAt: Date;
-  user: { id: string; username: string | null };
-  post: { title: string; id: string };
-};
+type Comment = ModerationCommentsResponse["items"][number];
 
 type CommentsTabProps = {
   communityId: string;
   communityName: string;
-  comments: Comment[];
+  /** A new value each time the server sends the page, so the list is read again. */
+  version: unknown;
   canManagePosts: boolean;
 };
 
-/** The list is the page's own data: every action here refreshes it, so there is no copy to keep in step (#367). */
-export function CommentsTab({ communityId, communityName, comments, canManagePosts }: CommentsTabProps) {
+/** Both filters cover the whole community, a page at a time (#463). Every action here refreshes the list (#367). */
+export function CommentsTab({ communityId, communityName, version, canManagePosts }: CommentsTabProps) {
   const [filter, setFilter] = useState<"all" | "removed">("all");
   const [removingId, setRemovingId] = useState<string | null>(null);
-  const { message, isPending, run, explainClosed } = useModAction();
+  const { message, isPending: isSending, run, explainClosed } = useModAction();
+  const load = canManagePosts && filter === "all" ? getModeratedCommentsAction : null;
+  const list = useModList<Comment, ModerationCommentsResponse>(communityId, load, version);
+  const isPending = isSending || list.isRefreshing;
 
   // Someone else removed the comment whose form is open.
-  if (removingId && !isPending && !comments.some((c) => c.id === removingId && !c.isDeleted)) {
+  if (removingId && !isPending && list.items && !list.items.some((c) => c.id === removingId && !c.isDeleted)) {
     setRemovingId(null);
     explainClosed("comment");
   }
@@ -58,9 +54,12 @@ export function CommentsTab({ communityId, communityName, comments, canManagePos
       <SegmentedControl
         aria-label="Filter comments"
         value={filter}
-        onChange={setFilter}
+        onChange={(next) => {
+          setFilter(next);
+          setRemovingId(null);
+        }}
         options={[
-          { value: "all", label: "All", count: comments.length },
+          { value: "all", label: "All" },
           { value: "removed", label: "Removed" },
         ]}
       />
@@ -68,59 +67,59 @@ export function CommentsTab({ communityId, communityName, comments, canManagePos
       <ActionAlert message={message} />
 
       {filter === "removed" ? (
-        <RemovedList what="comment" communityId={communityId} communityName={communityName} version={comments} isPending={isPending} run={run} />
-      ) : comments.length === 0 ? (
-        <EmptyState size="sm" icon={<MessageSquare />} title="No comments here" />
+        <RemovedList what="comment" communityId={communityId} communityName={communityName} version={version} isPending={isPending} run={run} />
       ) : (
-        <ItemList>
-          {comments.map((comment) => (
-            <Item
-              key={comment.id}
-              muted={comment.isDeleted}
-              leading={<UserAvatar user={comment.user} />}
-              actions={
-                !comment.isDeleted && removingId !== comment.id ? (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    disabled={isPending}
-                    onClick={() => setRemovingId(comment.id)}
-                    className="text-danger hover:bg-danger-soft hover:text-danger max-sm:w-full"
+        <ModList list={list} label="Loading comments" empty={<EmptyState size="sm" icon={<MessageSquare />} title="No comments here" />}>
+          <ItemList>
+            {list.items?.map((comment) => (
+              <Item
+                key={comment.id}
+                muted={comment.isDeleted}
+                leading={<UserAvatar user={comment.user} />}
+                actions={
+                  !comment.isDeleted && removingId !== comment.id ? (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={isPending}
+                      onClick={() => setRemovingId(comment.id)}
+                      className="text-danger hover:bg-danger-soft hover:text-danger max-sm:w-full"
+                    >
+                      <Trash2 />
+                      Remove
+                    </Button>
+                  ) : null
+                }
+                footer={
+                  removingId === comment.id ? (
+                    <RemovalForm
+                      id={comment.id}
+                      what="comment"
+                      isPending={isPending}
+                      onConfirm={(reason) => handleRemove(comment.id, reason)}
+                      onCancel={() => setRemovingId(null)}
+                    />
+                  ) : null
+                }
+              >
+                <p className="line-clamp-3 whitespace-pre-wrap break-words text-sm">{comment.body}</p>
+                <ItemMeta>
+                  <span>{displayName(comment.user)}</span>
+                  <MetaDot />
+                  <span>{formatShortDate(comment.createdAt)}</span>
+                  <MetaDot />
+                  <Link
+                    href={commentPath(communityName, comment.post.id, comment.post.title, comment.id)}
+                    className="max-w-[16rem] truncate hover:text-fg hover:underline"
                   >
-                    <Trash2 />
-                    Remove
-                  </Button>
-                ) : null
-              }
-              footer={
-                removingId === comment.id ? (
-                  <RemovalForm
-                    id={comment.id}
-                    what="comment"
-                    isPending={isPending}
-                    onConfirm={(reason) => handleRemove(comment.id, reason)}
-                    onCancel={() => setRemovingId(null)}
-                  />
-                ) : null
-              }
-            >
-              <p className="line-clamp-3 whitespace-pre-wrap break-words text-sm">{comment.body}</p>
-              <ItemMeta>
-                <span>{displayName(comment.user)}</span>
-                <MetaDot />
-                <span>{formatShortDate(comment.createdAt)}</span>
-                <MetaDot />
-                <Link
-                  href={commentPath(communityName, comment.post.id, comment.post.title, comment.id)}
-                  className="max-w-[16rem] truncate hover:text-fg hover:underline"
-                >
-                  on “{comment.post.title}”
-                </Link>
-                {comment.isDeleted && <Chip tone={comment.goneBy === "MODERATOR" ? "danger" : "neutral"}>{goneLabel(comment.goneBy)}</Chip>}
-              </ItemMeta>
-            </Item>
-          ))}
-        </ItemList>
+                    on “{comment.post.title}”
+                  </Link>
+                  {comment.isDeleted && <Chip tone="danger">Removed</Chip>}
+                </ItemMeta>
+              </Item>
+            ))}
+          </ItemList>
+        </ModList>
       )}
     </div>
   );

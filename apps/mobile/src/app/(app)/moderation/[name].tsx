@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Pressable, View } from "react-native";
+import type { InfiniteData, UseInfiniteQueryResult } from "@tanstack/react-query";
 import { Stack, useLocalSearchParams } from "expo-router";
 import { SignInRequired } from "@/components/auth/sign-in-required";
 import {
@@ -23,15 +24,15 @@ import {
 } from "lucide-react-native";
 import type {
   ModLogEntry,
-  ModerationComment,
   ModerationPanelResponse,
   ModerationPost,
   ModerationReport,
   ModerationReportStatus,
   ModerationRestriction,
+  Page,
 } from "@aresocial/shared/api";
 import { closedLabel } from "@aresocial/shared/communities";
-import { goneLabel, modLogDetails } from "@aresocial/shared/moderation";
+import { modLogDetails } from "@aresocial/shared/moderation";
 import { resolveBlockedReason } from "@aresocial/shared/reports/permissions";
 import { formatShortDate } from "@aresocial/shared/format";
 import { FlairPicker } from "@/components/flairs/flair-picker";
@@ -44,7 +45,9 @@ import { Button, Card, Chip, EmptyState, InlineAlert, Screen, SegmentedControl, 
 import {
   useDecideReport,
   useLiftRestriction,
+  useModerationComments,
   useModerationPanel,
+  useModerationPosts,
   useModerationReports,
   useRemoveContent,
   useRemovedContent,
@@ -202,8 +205,43 @@ function ReportsTab({ data }: { data: ModerationPanelResponse }) {
 
 // ─── Posts and comments ──────────────────────────────────────────────────────
 
-const isRemovedPost = (p: ModerationPost) => p.isDeleted || p.status === "REMOVED";
+const isRemovedPost = (p: Pick<ModerationPost, "isDeleted" | "status">) => p.isDeleted || p.status === "REMOVED";
 
+/** A list that loads a page at a time: its loading, empty and error states and "Load more" around the rows. */
+function PagedList<T>({ list, label, empty, renderItem }: { list: UseInfiniteQueryResult<InfiniteData<Page<T>>>; label: string; empty: ReactNode; renderItem: (item: T) => ReactNode }) {
+  const items = list.data?.pages.flatMap((page) => page.items);
+  return (
+    <>
+      {!items ? (
+        list.isPending && (
+          <View accessibilityLabel={label} className="gap-3">
+            <Skeleton className="h-24 w-full rounded-card" />
+            <Skeleton className="h-24 w-full rounded-card" />
+          </View>
+        )
+      ) : items.length === 0 ? (
+        empty
+      ) : (
+        items.map(renderItem)
+      )}
+      {list.isError && <InlineAlert tone="danger">{errorMessage(list.error)}</InlineAlert>}
+      {list.isError && !list.isFetchNextPageError ? (
+        <Button variant="soft" loading={list.isRefetching} onPress={() => void list.refetch()}>
+          Try again
+        </Button>
+      ) : (
+        list.hasNextPage && (
+          // Loading more would cancel a refetch that is on its way, and keep the old rows.
+          <Button variant="soft" loading={list.isFetchingNextPage} disabled={list.isRefetching} onPress={() => void list.fetchNextPage()}>
+            Load more
+          </Button>
+        )
+      )}
+    </>
+  );
+}
+
+/** Every filter covers the whole community, a page at a time (#463), like the web's. */
 function PostsTab({ data }: { data: ModerationPanelResponse }) {
   const name = data.community.name;
   const [filter, setFilter] = useState<"all" | "pinned" | "removed">("all");
@@ -215,8 +253,13 @@ function PostsTab({ data }: { data: ModerationPanelResponse }) {
   // Flair (#320): the community's active flairs a moderator can give a post.
   const flairs = useCommunityFlairs(name).data?.flairs ?? [];
   const setFlair = useSetPostFlair(name);
-  const posts = data.posts;
-  const shown = posts.filter((p) => (filter === "pinned" ? p.isPinned && !isRemovedPost(p) : true));
+  const all = useModerationPosts(name, "all");
+  const list = useModerationPosts(name, filter === "pinned" ? "pinned" : "all");
+  // The number shows while another filter loads.
+  const pinned = (list.data ?? all.data)?.pages.at(-1)?.pinned;
+  const toRemove = list.data?.pages.flatMap((page) => page.items).find((p) => p.id === removing && !isRemovedPost(p));
+  // Someone else removed it first: the sheet closes, and stays closed if the post is restored.
+  if (removing && list.data && !toRemove) setRemoving(null);
 
   return (
     <View className="gap-3">
@@ -225,85 +268,88 @@ function PostsTab({ data }: { data: ModerationPanelResponse }) {
         value={filter}
         onChange={setFilter}
         options={[
-          { value: "all", label: "All", count: posts.length },
-          { value: "pinned", label: "Pinned", count: posts.filter((p) => p.isPinned && !isRemovedPost(p)).length },
+          { value: "all", label: "All" },
+          { value: "pinned", label: "Pinned", count: pinned },
           { value: "removed", label: "Removed" },
         ]}
       />
       {filter === "removed" ? (
         <RemovedList name={name} kind="post" />
-      ) : shown.length === 0 ? (
-        <EmptyState icon={FileText} title="No posts here" />
       ) : (
-        shown.map((post) => {
-          const removed = isRemovedPost(post);
-          return (
-            <Card key={post.id} className={removed ? "gap-2 bg-surface-2 p-4" : "gap-2 p-4"}>
-              <Pressable accessibilityRole="link" disabled={removed} onPress={() => openPost(post.id)}>
-                <Text numberOfLines={2} className="font-body-semibold text-[15px] text-fg">
-                  {post.title}
-                </Text>
-              </Pressable>
-              <View className="flex-row flex-wrap items-center gap-2">
-                <Meta>
-                  {person(post.user)} · {formatShortDate(post.createdAt)}
-                </Meta>
-                {post.isPinned && !removed && <Chip tone="tint" icon={Pin} label="Pinned" />}
-                {post.flair && <Chip tone="tint" color={post.flair.colorHex} label={post.flair.name} />}
-                {removed && <Chip tone={post.goneBy === "AUTHOR" || post.goneBy === "UNKNOWN" ? "neutral" : "danger"} label={goneLabel(post.goneBy)} />}
-              </View>
-              {!removed ? (
-                <View className="flex-row gap-2">
-                  <Button
-                    size="sm"
-                    variant="soft"
-                    icon={post.isPinned ? PinOff : Pin}
-                    className="flex-1"
-                    disabled={pin.isPending}
-                    onPress={() => pin.mutate({ id: post.id, pinned: !post.isPinned })}
-                  >
-                    {post.isPinned ? "Unpin" : "Pin"}
-                  </Button>
-                  {(flairs.length > 0 || post.flair) && (
+        <PagedList
+          list={list}
+          label="Loading posts"
+          empty={<EmptyState icon={FileText} title="No posts here" />}
+          renderItem={(post) => {
+            const removed = isRemovedPost(post);
+            return (
+              <Card key={post.id} className={removed ? "gap-2 bg-surface-2 p-4" : "gap-2 p-4"}>
+                <Pressable accessibilityRole="link" disabled={removed} onPress={() => openPost(post.id)}>
+                  <Text numberOfLines={2} className="font-body-semibold text-[15px] text-fg">
+                    {post.title}
+                  </Text>
+                </Pressable>
+                <View className="flex-row flex-wrap items-center gap-2">
+                  <Meta>
+                    {person(post.user)} · {formatShortDate(post.createdAt)}
+                  </Meta>
+                  {post.isPinned && !removed && <Chip tone="tint" icon={Pin} label="Pinned" />}
+                  {post.flair && <Chip tone="tint" color={post.flair.colorHex} label={post.flair.name} />}
+                  {removed && <Chip tone="danger" label="Removed" />}
+                </View>
+                {!removed ? (
+                  <View className="flex-row gap-2">
                     <Button
                       size="sm"
                       variant="soft"
-                      icon={Tag}
+                      icon={post.isPinned ? PinOff : Pin}
                       className="flex-1"
-                      accessibilityState={{ expanded: flairing === post.id }}
-                      onPress={() => setFlairing(flairing === post.id ? null : post.id)}
+                      disabled={pin.isPending}
+                      onPress={() => pin.mutate({ id: post.id, pinned: !post.isPinned })}
                     >
-                      Flair
+                      {post.isPinned ? "Unpin" : "Pin"}
                     </Button>
-                  )}
-                  <Button size="sm" variant="danger" icon={Trash2} className="flex-1" onPress={() => setRemoving(post.id)}>
-                    Remove
+                    {(flairs.length > 0 || post.flair) && (
+                      <Button
+                        size="sm"
+                        variant="soft"
+                        icon={Tag}
+                        className="flex-1"
+                        accessibilityState={{ expanded: flairing === post.id }}
+                        onPress={() => setFlairing(flairing === post.id ? null : post.id)}
+                      >
+                        Flair
+                      </Button>
+                    )}
+                    <Button size="sm" variant="danger" icon={Trash2} className="flex-1" onPress={() => setRemoving(post.id)}>
+                      Remove
+                    </Button>
+                  </View>
+                ) : null}
+                {!removed && flairing === post.id && (
+                  <FlairPicker
+                    flairs={flairs}
+                    current={post.flair}
+                    value={post.flair?.id ?? null}
+                    onChange={(flairId) => setFlair.mutate({ id: post.id, flairId }, { onSuccess: () => setFlairing(null) })}
+                    disabled={setFlair.isPending}
+                    className="rounded-control border border-line p-3"
+                  />
+                )}
+                {removed && post.mediaCount > 0 ? (
+                  <Button size="sm" variant="soft" icon={Images} className="self-start" onPress={() => setViewing(post.id)}>
+                    View photos
                   </Button>
-                </View>
-              ) : null}
-              {!removed && flairing === post.id && (
-                <FlairPicker
-                  flairs={flairs}
-                  current={post.flair}
-                  value={post.flair?.id ?? null}
-                  onChange={(flairId) => setFlair.mutate({ id: post.id, flairId }, { onSuccess: () => setFlairing(null) })}
-                  disabled={setFlair.isPending}
-                  className="rounded-control border border-line p-3"
-                />
-              )}
-              {removed && post.mediaCount > 0 ? (
-                <Button size="sm" variant="soft" icon={Images} className="self-start" onPress={() => setViewing(post.id)}>
-                  View photos
-                </Button>
-              ) : null}
-            </Card>
-          );
-        })
+                ) : null}
+              </Card>
+            );
+          }}
+        />
       )}
       <RemovalSheet
         what="post"
-        isEvent={posts.find((p) => p.id === removing)?.isEvent}
-        open={removing !== null}
+        isEvent={toRemove?.isEvent}
+        open={toRemove !== undefined}
         pending={remove.isPending}
         onClose={() => setRemoving(null)}
         onConfirm={(reason) => removing && remove.mutate({ kind: "post", id: removing, reason }, { onSuccess: () => setRemoving(null) })}
@@ -323,17 +369,11 @@ function RemovedList({ name, kind }: { name: string; kind: "post" | "comment" })
 
   return (
     <View className="gap-3">
-      {!items ? (
-        list.isPending && (
-          <View accessibilityLabel={`Loading removed ${kind}s`} className="gap-3">
-            <Skeleton className="h-24 w-full rounded-card" />
-            <Skeleton className="h-24 w-full rounded-card" />
-          </View>
-        )
-      ) : items.length === 0 ? (
-        <EmptyState icon={kind === "post" ? FileText : MessageSquare} title={`No removed ${kind}s`} />
-      ) : (
-        items.map((item) => {
+      <PagedList
+        list={list}
+        label={`Loading removed ${kind}s`}
+        empty={<EmptyState icon={kind === "post" ? FileText : MessageSquare} title={`No removed ${kind}s`} />}
+        renderItem={(item) => {
           const { removal } = item;
           const post = "title" in item ? item : null;
           const comment = "post" in item ? item : null;
@@ -372,20 +412,8 @@ function RemovedList({ name, kind }: { name: string; kind: "post" | "comment" })
               )}
             </Card>
           );
-        })
-      )}
-      {list.isError && <InlineAlert tone="danger">{errorMessage(list.error)}</InlineAlert>}
-      {list.isError && !items ? (
-        <Button variant="soft" onPress={() => void list.refetch()}>
-          Try again
-        </Button>
-      ) : (
-        list.hasNextPage && (
-          <Button variant="soft" loading={list.isFetchingNextPage} onPress={() => void list.fetchNextPage()}>
-            Load more
-          </Button>
-        )
-      )}
+        }}
+      />
       <RestoreSheet
         what={kind}
         // Closes when someone else restored it first, which takes it off the list.
@@ -399,13 +427,15 @@ function RemovedList({ name, kind }: { name: string; kind: "post" | "comment" })
   );
 }
 
-/** A removed post's photos, loaded only while open: the signed URLs expire. */
 function CommentsTab({ data }: { data: ModerationPanelResponse }) {
   const name = data.community.name;
   const [filter, setFilter] = useState<"all" | "removed">("all");
   const [removing, setRemoving] = useState<string | null>(null);
   const remove = useRemoveContent(name);
-  const comments = data.comments;
+  const list = useModerationComments(name);
+  const isUp = list.data?.pages.some((page) => page.items.some((c) => c.id === removing && !c.isDeleted)) ?? false;
+  // Like in PostsTab.
+  if (removing && list.data && !isUp) setRemoving(null);
 
   return (
     <View className="gap-3">
@@ -414,40 +444,43 @@ function CommentsTab({ data }: { data: ModerationPanelResponse }) {
         value={filter}
         onChange={setFilter}
         options={[
-          { value: "all", label: "All", count: comments.length },
+          { value: "all", label: "All" },
           { value: "removed", label: "Removed" },
         ]}
       />
       {filter === "removed" ? (
         <RemovedList name={name} kind="comment" />
-      ) : comments.length === 0 ? (
-        <EmptyState icon={MessageSquare} title="No comments here" />
       ) : (
-        comments.map((comment: ModerationComment) => (
-          <Card key={comment.id} className={comment.isDeleted ? "gap-2 bg-surface-2 p-4" : "gap-2 p-4"}>
-            <Text numberOfLines={5} className="font-body text-sm text-fg">
-              {comment.body}
-            </Text>
-            <Pressable accessibilityRole="link" onPress={() => openPost(comment.post.id, comment.id)}>
-              <Text className="font-body-semibold text-xs text-tint-text">On “{comment.post.title}”</Text>
-            </Pressable>
-            <View className="flex-row flex-wrap items-center gap-2">
-              <Meta>
-                {person(comment.user)} · {formatShortDate(comment.createdAt)}
-              </Meta>
-              {comment.isDeleted && <Chip tone={comment.goneBy === "AUTHOR" || comment.goneBy === "UNKNOWN" ? "neutral" : "danger"} label={goneLabel(comment.goneBy)} />}
-            </View>
-            {!comment.isDeleted && (
-              <Button size="sm" variant="danger" icon={Trash2} className="self-start" onPress={() => setRemoving(comment.id)}>
-                Remove
-              </Button>
-            )}
-          </Card>
-        ))
+        <PagedList
+          list={list}
+          label="Loading comments"
+          empty={<EmptyState icon={MessageSquare} title="No comments here" />}
+          renderItem={(comment) => (
+            <Card key={comment.id} className={comment.isDeleted ? "gap-2 bg-surface-2 p-4" : "gap-2 p-4"}>
+              <Text numberOfLines={5} className="font-body text-sm text-fg">
+                {comment.body}
+              </Text>
+              <Pressable accessibilityRole="link" onPress={() => openPost(comment.post.id, comment.id)}>
+                <Text className="font-body-semibold text-xs text-tint-text">On “{comment.post.title}”</Text>
+              </Pressable>
+              <View className="flex-row flex-wrap items-center gap-2">
+                <Meta>
+                  {person(comment.user)} · {formatShortDate(comment.createdAt)}
+                </Meta>
+                {comment.isDeleted && <Chip tone="danger" label="Removed" />}
+              </View>
+              {!comment.isDeleted && (
+                <Button size="sm" variant="danger" icon={Trash2} className="self-start" onPress={() => setRemoving(comment.id)}>
+                  Remove
+                </Button>
+              )}
+            </Card>
+          )}
+        />
       )}
       <RemovalSheet
         what="comment"
-        open={removing !== null}
+        open={isUp}
         pending={remove.isPending}
         onClose={() => setRemoving(null)}
         onConfirm={(reason) => removing && remove.mutate({ kind: "comment", id: removing, reason }, { onSuccess: () => setRemoving(null) })}

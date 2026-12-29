@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Page } from "@playwright/test";
+import { holdActions, repair } from "./broken-requests";
 import { USERS } from "./data";
 import { idOf, one, query } from "./db";
 import { as, expect, test, toast, visible } from "./fixtures";
@@ -98,7 +99,7 @@ test.describe("mod tools", () => {
     await expect(row("Pin me").getByText("Pinned")).toBeVisible();
     await expect(row("Removed elsewhere").getByText("Removed", { exact: true })).toBeVisible();
     await expect(row("Brand new")).toBeVisible();
-    await expect(panel.getByRole("tab", { name: /^All\s*4$/ })).toBeVisible();
+    await expect(panel.getByRole("tab", { name: /^Pinned\s*1$/ })).toBeVisible();
     await expect(reason).toHaveValue("Half a sentence");
     expect((await one<{ isPinned: boolean }>(`SELECT "isPinned" FROM "Post" WHERE id = $1`, [pinned])).isPinned).toBe(true);
 
@@ -137,11 +138,74 @@ test.describe("mod tools", () => {
 
     await page.getByRole("tab", { name: "Posts" }).click();
     const post = panel.getByRole("listitem").filter({ hasText: "Too late" });
+    await expect(post).toBeVisible();
     await removePost(postId);
     await post.getByRole("button", { name: "Pin", exact: true }).click();
     await expect(panel.getByText("This post was already removed or deleted.")).toBeVisible();
     await expect(post.getByText("Removed", { exact: true })).toBeVisible();
   });
+
+  test("old posts are reached behind 100 newer ones, and the loaded pages stay after an action (#463)", async ({ page }) => {
+    const club = await makeClub();
+    await query(
+      `INSERT INTO "Post" (id, title, status, "isPinned", "communityId", "userId", "createdAt", "updatedAt")
+       SELECT gen_random_uuid(), 'Post number ' || n, 'PUBLISHED', n = 1, $1, $2, now() - (200 - n) * interval '1 minute', now() FROM generate_series(1, 105) n`,
+      [club.id, club.member.id]
+    );
+    const panel = await openTab(page, club, "Posts");
+    const row = (n: number) => panel.getByRole("listitem").filter({ hasText: new RegExp(`Post number ${n}(?!\\d)`) });
+    const older = panel.getByRole("button", { name: "Show older" });
+    await expect(row(105)).toBeVisible();
+    await expect(row(75)).toHaveCount(0);
+    await older.click();
+    await row(75).getByRole("button", { name: "Pin", exact: true }).click();
+    await expect(row(75).getByText("Pinned")).toBeVisible();
+    await expect(panel.getByRole("tab", { name: /^Pinned\s*2$/ })).toBeVisible();
+    await expect(panel.getByRole("listitem")).toHaveCount(60);
+
+    await panel.getByRole("tab", { name: "Pinned" }).click();
+    await expect(panel.getByRole("listitem")).toHaveCount(2);
+    await row(1).getByRole("button", { name: "Unpin" }).click();
+    await expect(row(1)).toHaveCount(0);
+    await expect(panel.getByRole("tab", { name: /^Pinned\s*1$/ })).toBeVisible();
+
+    await panel.getByRole("tab", { name: "All" }).click();
+    for (const shown of [60, 90]) {
+      await older.click();
+      await expect(panel.getByRole("listitem")).toHaveCount(shown);
+    }
+    await older.click();
+    await expect(row(1)).toBeVisible();
+    await expect(older).toHaveCount(0);
+  });
+
+  for (const how of ["send", "lose"] as const) {
+    test(`"Show older" while the list is read again ${how === "send" ? "keeps" : "and fails, then Try again, shows"} what changed (#463)`, async ({ page }) => {
+      const club = await makeClub();
+      await query(
+        `INSERT INTO "Post" (id, title, status, "communityId", "userId", "createdAt", "updatedAt")
+         SELECT gen_random_uuid(), 'Post number ' || n, 'PUBLISHED', $1, $2, now() - (200 - n) * interval '1 minute', now() FROM generate_series(1, 70) n`,
+        [club.id, club.member.id]
+      );
+      const panel = await openTab(page, club, "Posts");
+      const newest = panel.getByRole("listitem").filter({ hasText: "Post number 70" });
+      await expect(newest).toBeVisible();
+      // The pin goes through; reading the list again is held.
+      const { waiting, release } = await holdActions(page, 1);
+      await newest.getByRole("button", { name: "Pin", exact: true }).click();
+      await waiting;
+      await panel.getByRole("button", { name: "Show older" }).click();
+      release(how);
+      if (how === "lose") {
+        const again = panel.getByRole("button", { name: "Try again" });
+        await expect(again).toBeVisible();
+        await repair(page);
+        await again.click();
+      }
+      await expect(panel.getByRole("listitem")).toHaveCount(60);
+      await expect(newest.getByRole("button", { name: "Unpin" })).toBeVisible();
+    });
+  }
 
   test("a removed post and comment are restored from the Removed filter (#454)", async ({ page }) => {
     const club = await makeClub();
@@ -160,7 +224,8 @@ test.describe("mod tools", () => {
     for (const [text, what] of [["Useful comment", "comment"], ["Exam guide", "post"]] as const) {
       if (what === "post") {
         await page.getByRole("tab", { name: "Posts" }).click();
-        await expect(row("Deleted by me").getByText("Deleted by author")).toBeVisible();
+        await expect(row("Exam guide")).toBeVisible();
+        await expect(row("Deleted by me")).toHaveCount(0);
       }
       await row(text).getByRole("button", { name: "Remove" }).click();
       await page.getByRole("button", { name: `Remove ${what}`, exact: true }).click();

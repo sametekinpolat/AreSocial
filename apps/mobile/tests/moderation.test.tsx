@@ -1,6 +1,6 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import type { QueryClient } from "@tanstack/react-query";
-import type { CommunityResponse, ModerationPanelResponse, ModerationReport, ModerationReportsResponse } from "@aresocial/shared/api";
+import type { CommunityResponse, ModerationCommentsResponse, ModerationListedPost, ModerationPanelResponse, ModerationPostsResponse, ModerationReport, ModerationReportsResponse } from "@aresocial/shared/api";
 import { ApiRequestError } from "@aresocial/shared/client";
 import { resolveBlockedReason } from "@aresocial/shared/reports/permissions";
 import { router } from "expo-router";
@@ -35,6 +35,8 @@ jest.mock("@/lib/api", () => ({
         resolveReport: jest.fn(),
         removePost: jest.fn(),
         removeComment: jest.fn(),
+        posts: jest.fn(),
+        comments: jest.fn(),
         removedPosts: jest.fn(),
         removedComments: jest.fn(),
         restorePost: jest.fn(),
@@ -92,9 +94,7 @@ function makePanel(overrides: Partial<ModerationPanelResponse> = {}): Moderation
         rule: null,
       },
     ],
-    posts: [
-      { id: "p1", title: "Exam tips", status: "PUBLISHED", isPinned: false, isDeleted: false, createdAt: "2026-12-16T09:00:00Z", user: { id: "u-maya", username: "maya" }, mediaCount: 0, flair: null },
-    ],
+    posts: [],
     comments: [],
     restrictions: [
       {
@@ -123,6 +123,35 @@ function makePanel(overrides: Partial<ModerationPanelResponse> = {}): Moderation
   };
 }
 
+const makeRow = (overrides: Partial<ModerationListedPost> = {}): ModerationListedPost => ({
+  id: "p1",
+  title: "Exam tips",
+  status: "PUBLISHED",
+  isPinned: false,
+  isDeleted: false,
+  createdAt: "2026-12-16T09:00:00Z",
+  user: { id: "u-maya", username: "maya" },
+  mediaCount: 0,
+  linkUrl: null,
+  linkPreviewHiddenByMod: false,
+  previewHasImage: false,
+  flair: null,
+  ...overrides,
+});
+const makePosts = (items: ModerationListedPost[], overrides: Partial<ModerationPostsResponse> = {}): ModerationPostsResponse => ({ items, nextCursor: null, pinned: 0, ...overrides });
+const makeComments = (...items: Partial<ModerationCommentsResponse["items"][number]>[]): ModerationCommentsResponse => ({
+  items: items.map((c) => ({
+    id: "cm2",
+    body: "A comment",
+    isDeleted: false,
+    createdAt: "2026-12-16T09:00:00Z",
+    user: { id: "u-maya", username: "maya" },
+    post: { id: "p1", title: "Exam tips" },
+    ...c,
+  })),
+  nextCursor: null,
+});
+
 /** A page of reports; by default the panel's own. */
 const makePage = (items: ModerationReport[], overrides: Partial<ModerationReportsResponse> = {}): ModerationReportsResponse => ({
   items,
@@ -146,6 +175,8 @@ beforeEach(() => {
   mockSession.status = "signed-in";
   mod.panel.mockResolvedValue(makePanel());
   mod.reports.mockImplementation(async (_name, { status }) => makePage(status === "PENDING" ? makePanel().reports : []));
+  mod.posts.mockResolvedValue(makePosts([makeRow()]));
+  mod.comments.mockResolvedValue(makeComments());
   jest.mocked(api.communities.settings.flairs).mockResolvedValue({ flairs: [], required: false });
   for (const fn of [mod.dismissReport, mod.resolveReport, mod.removePost, mod.removeComment, mod.restorePost, mod.restoreComment, mod.setPinned, mod.setPostFlair, mod.restrict, mod.lift]) {
     (fn as jest.Mock).mockResolvedValue({ message: "Done." });
@@ -155,9 +186,7 @@ beforeEach(() => {
 describe("mod tools screen", () => {
   it("opens the comment a report is about, and one from the Comments tab (#419)", async () => {
     const { post, ...comment } = makePanel().reports[0].comment!;
-    mod.panel.mockResolvedValue(
-      makePanel({ comments: [{ ...comment, id: "cm2", createdAt: "2026-12-16T09:00:00Z", user: { id: "u-maya", username: "maya" }, post }] })
-    );
+    mod.comments.mockResolvedValue(makeComments({ ...comment, id: "cm2", post }));
     await wrap(<ModerationScreen />);
     await fireEvent.press(await screen.findByRole("link", { name: "On “Exam tips”" }));
     expect(router.push).toHaveBeenLastCalledWith({ pathname: "/posts/[id]", params: { id: "p1", comment: "cm1" } });
@@ -243,14 +272,147 @@ describe("mod tools screen", () => {
     await waitFor(() => expect(mod.restorePost).toHaveBeenCalledWith("cs_students", "p8", "Mistake"));
   });
 
-  it("tells what an author deleted from what a moderator removed (#454)", async () => {
-    const [post] = makePanel().posts;
-    const gone = { ...post, status: "REMOVED", isDeleted: true };
-    mod.panel.mockResolvedValue(makePanel({ posts: [{ ...gone, goneBy: "AUTHOR" }, { ...gone, id: "p2", goneBy: "MODERATOR" }] }));
-    await wrap(<ModerationScreen />);
-    await fireEvent.press(await screen.findByRole("tab", { name: "Posts" }));
-    expect(screen.getByText("Deleted by author")).toBeOnTheScreen();
-    expect(screen.getAllByText("Removed").length).toBeGreaterThan(1);
+  describe("every post and comment of the community (#463)", () => {
+    it("loads the next page of posts, and keeps it after an action", async () => {
+      let removed = false;
+      mod.posts.mockImplementation(async (_name, { cursor }) =>
+        cursor
+          ? makePosts([makeRow({ id: "p2", title: "Old post", isDeleted: removed })], { pinned: 2 })
+          : makePosts([makeRow()], { nextCursor: "next", pinned: 2 })
+      );
+      (mod.removePost as jest.Mock).mockImplementation(async () => {
+        removed = true;
+        return { message: "Done." };
+      });
+      await wrap(<ModerationScreen />);
+      await fireEvent.press(await screen.findByRole("tab", { name: "Posts" }));
+      expect(await screen.findByText("Exam tips")).toBeOnTheScreen();
+      expect(screen.getByText("Pinned 2")).toBeOnTheScreen();
+      await fireEvent.press(button("Load more"));
+      expect(await screen.findByText("Old post")).toBeOnTheScreen();
+      expect(mod.posts).toHaveBeenLastCalledWith("cs_students", { filter: "all", cursor: "next" });
+      expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+
+      await fireEvent.press(screen.getAllByRole("button", { name: "Remove" })[1]!);
+      await fireEvent.press(button("Remove post"));
+      await waitFor(() => expect(mod.removePost).toHaveBeenCalledWith("cs_students", "p2", undefined));
+      await waitFor(() => expect(screen.getAllByRole("button", { name: "Remove" })).toHaveLength(1));
+      expect(screen.getByText("Exam tips")).toBeOnTheScreen();
+      expect(screen.getByText("Old post")).toBeOnTheScreen();
+    });
+
+    it("asks the server for the pinned posts, and unpins one there", async () => {
+      mod.posts.mockImplementation(async (_name, { filter }) =>
+        filter === "pinned" ? makePosts([makeRow({ id: "p9", title: "Rules", isPinned: true })], { pinned: 1 }) : makePosts([makeRow()], { pinned: 1 })
+      );
+      await wrap(<ModerationScreen />);
+      await fireEvent.press(await screen.findByRole("tab", { name: "Posts" }));
+      await fireEvent.press(await screen.findByRole("tab", { name: "Pinned 1" }));
+      expect(await screen.findByText("Rules")).toBeOnTheScreen();
+      expect(screen.queryByText("Exam tips")).toBeNull();
+      await fireEvent.press(button("Unpin"));
+      await waitFor(() => expect(mod.setPinned).toHaveBeenCalledWith("cs_students", "p9", false));
+    });
+
+    it("loads the next page of comments", async () => {
+      mod.comments.mockImplementation(async (_name, cursor) =>
+        cursor ? makeComments({ id: "c2", body: "Older one" }) : { ...makeComments({ id: "c1", body: "Newer one" }), nextCursor: "next" }
+      );
+      await wrap(<ModerationScreen />);
+      await fireEvent.press(await screen.findByRole("tab", { name: "Comments" }));
+      expect(await screen.findByText("Newer one")).toBeOnTheScreen();
+      await fireEvent.press(button("Load more"));
+      expect(await screen.findByText("Older one")).toBeOnTheScreen();
+      expect(screen.getByText("Newer one")).toBeOnTheScreen();
+      expect(mod.comments).toHaveBeenLastCalledWith("cs_students", "next");
+    });
+
+    it("offers to try again when the posts don't load", async () => {
+      mod.posts.mockRejectedValue(new ApiRequestError("FORBIDDEN", "Not allowed.", 403));
+      await wrap(<ModerationScreen />);
+      await fireEvent.press(await screen.findByRole("tab", { name: "Posts" }));
+      expect(await screen.findByText("Not allowed.")).toBeOnTheScreen();
+      mod.posts.mockResolvedValue(makePosts([makeRow()]));
+      await fireEvent.press(button("Try again"));
+      expect(await screen.findByText("Exam tips")).toBeOnTheScreen();
+    });
+
+    it("closes the sheet of a post that someone else removed first", async () => {
+      await wrap(<ModerationScreen />);
+      await fireEvent.press(await screen.findByRole("tab", { name: "Posts" }));
+      await fireEvent.press(await screen.findByRole("button", { name: "Remove" }));
+      mod.posts.mockResolvedValue(makePosts([makeRow({ isDeleted: true })]));
+      (mod.removePost as jest.Mock).mockRejectedValue(new ApiRequestError("CONFLICT", "Post has already been removed.", 409));
+      await fireEvent.press(button("Remove post"));
+      await waitFor(() => expect(screen.queryByRole("button", { name: "Remove post" })).toBeNull());
+      expect(screen.getByText("Exam tips")).toBeOnTheScreen();
+    });
+
+    it.each(["post", "comment"] as const)("doesn't open the sheet again when that %s is restored", async (what) => {
+      let isDeleted = false;
+      mod.posts.mockImplementation(async () => makePosts([makeRow({ isDeleted })]));
+      mod.comments.mockImplementation(async () => makeComments({ isDeleted }));
+      const conflict = async () => {
+        isDeleted = true;
+        throw new ApiRequestError("CONFLICT", "Already removed.", 409);
+      };
+      (mod.removePost as jest.Mock).mockImplementation(conflict);
+      (mod.removeComment as jest.Mock).mockImplementation(conflict);
+      await wrap(<ModerationScreen />);
+      await fireEvent.press(await screen.findByRole("tab", { name: what === "post" ? "Posts" : "Comments" }));
+      await fireEvent.press(await screen.findByRole("button", { name: "Remove" }));
+      await fireEvent.press(button(`Remove ${what}`));
+      await waitFor(() => expect(screen.queryByRole("button", { name: `Remove ${what}` })).toBeNull());
+
+      isDeleted = false;
+      await act(() => client.invalidateQueries());
+      expect(await screen.findByRole("button", { name: "Remove" })).toBeOnTheScreen();
+      expect(screen.queryByRole("button", { name: `Remove ${what}` })).toBeNull();
+    });
+
+    describe("while the list is read again after an action", () => {
+      let isPinned: boolean;
+      /** Answers the read that follows the action. */
+      let answer: (how: "send" | "lose") => void;
+      beforeEach(async () => {
+        isPinned = false;
+        (mod.setPinned as jest.Mock).mockImplementation(async () => {
+          isPinned = true;
+          const held = new Promise<"send" | "lose">((resolve) => (answer = resolve));
+          mod.posts.mockImplementationOnce(async () => {
+            if ((await held) === "lose") throw new ApiRequestError("NETWORK", "offline", 0);
+            return makePosts([makeRow({ isPinned })], { nextCursor: "next" });
+          });
+          return { message: "Done." };
+        });
+        mod.posts.mockImplementation(async (_name, { cursor }) =>
+          cursor ? makePosts([makeRow({ id: "p2", title: "Old post" })]) : makePosts([makeRow({ isPinned })], { nextCursor: "next" })
+        );
+        await wrap(<ModerationScreen />);
+        await fireEvent.press(await screen.findByRole("tab", { name: "Posts" }));
+        const before = mod.posts.mock.calls.length;
+        await fireEvent.press(await screen.findByRole("button", { name: "Pin" }));
+        await waitFor(() => expect(mod.posts.mock.calls.length).toBeGreaterThan(before));
+      });
+
+      it("Load more doesn't bring back the old rows", async () => {
+        await fireEvent.press(button("Load more"));
+        await act(async () => answer("send"));
+        expect(await screen.findByRole("button", { name: "Unpin" })).toBeOnTheScreen();
+        await fireEvent.press(button("Load more"));
+        expect(await screen.findByText("Old post")).toBeOnTheScreen();
+        expect(button("Unpin")).toBeOnTheScreen();
+      });
+
+      it("a failed one offers to try again, not to load more", async () => {
+        await act(async () => answer("lose"));
+        const again = await screen.findByRole("button", { name: "Try again" });
+        expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+        await fireEvent.press(again);
+        expect(await screen.findByRole("button", { name: "Unpin" })).toBeOnTheScreen();
+        expect(button("Load more")).toBeOnTheScreen();
+      });
+    });
   });
 
   it("takes a reason when resolving only removes the content (#537)", async () => {
@@ -376,7 +538,7 @@ describe("mod tools screen", () => {
   it("removes and pins posts from the Posts tab", async () => {
     await wrap(<ModerationScreen />);
     await fireEvent.press(await screen.findByRole("tab", { name: "Posts" }));
-    await fireEvent.press(button("Pin"));
+    await fireEvent.press(await screen.findByRole("button", { name: "Pin" }));
     await waitFor(() => expect(mod.setPinned).toHaveBeenCalledWith("cs_students", "p1", true));
 
     await fireEvent.press(button("Remove"));
@@ -387,9 +549,8 @@ describe("mod tools screen", () => {
   });
 
   it("says that an announcement's event goes too, only for announcements (#411)", async () => {
-    const [post] = makePanel().posts;
     const [report] = makePanel().reports;
-    mod.panel.mockResolvedValue(makePanel({ posts: [{ ...post, isEvent: true }] }));
+    mod.posts.mockResolvedValue(makePosts([makeRow({ isEvent: true })]));
     mod.reports.mockResolvedValue(makePage([{ ...report, comment: null, post: { id: "p1", title: "Exam tips", isDeleted: false, isEvent: true } }]));
     await wrap(<ModerationScreen />);
     await fireEvent.press(await screen.findByRole("button", { name: "Resolve" }));
@@ -397,7 +558,7 @@ describe("mod tools screen", () => {
     await fireEvent.press(button("Cancel"));
 
     await fireEvent.press(screen.getByRole("tab", { name: "Posts" }));
-    await fireEvent.press(button("Remove"));
+    await fireEvent.press(await screen.findByRole("button", { name: "Remove" }));
     expect(screen.getByText("Its event is taken down too.")).toBeOnTheScreen();
   });
 

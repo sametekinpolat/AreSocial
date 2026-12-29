@@ -347,6 +347,18 @@ export type PlatformDecisionInput = z.input<typeof PlatformDecisionBodySchema>;
 /** Body of `POST …/moderation/posts/{id}/remove` and `…/comments/{id}/remove`. */
 export const RemovalBodySchema = z.object({ reason: ModReasonSchema });
 
+export const MODERATION_POST_FILTERS = ["all", "pinned"] as const;
+export type ModerationPostFilter = (typeof MODERATION_POST_FILTERS)[number];
+
+/** `GET …/moderation/posts?filter=&cursor=` (#463). What moderators removed has its own list, below. */
+export const ModerationPostsQuerySchema = z.object({
+  filter: z.enum(MODERATION_POST_FILTERS, { error: "Pick all or pinned posts." }).default("all"),
+  cursor,
+});
+
+/** `GET …/moderation/comments?cursor=` (#463). */
+export const ModerationCommentsQuerySchema = z.object({ cursor });
+
 /** `GET …/moderation/removed/posts?cursor=` and `…/removed/comments` (#454). */
 export const ModerationRemovedQuerySchema = z.object({ cursor });
 

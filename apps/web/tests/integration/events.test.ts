@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { createEvent, getUpcomingEvents, notifyEventMembers, setRsvp } from "@/lib/services/events";
 import { cancelAccountDeletion } from "@/lib/services/account-deletion";
-import { getCommunityReports, getModerationPanel, removePost, resolveReportWithAction, setPostPinned } from "@/lib/services/moderation";
+import { getPanelContent } from "@/lib/services/moderated-content";
+import { getCommunityReports, removePost, resolveReportWithAction, setPostPinned } from "@/lib/services/moderation";
 import { deletePost, getCommunityPosts, getHomeFeed } from "@/lib/services/posts";
 import { restorePost } from "@/lib/services/removed-content";
 import { getPlatformReports, reportPost, reviewPlatformReport } from "@/lib/services/reports";
@@ -288,8 +289,7 @@ describe("an event whose announcement is taken down (#411)", () => {
     const report = await pendingReport(w);
     await prisma.report.update({ where: { id: report.id }, data: { platformStatus: "PENDING" } });
 
-    const viewer = { canManagePosts: true, canRestrictUsers: true, canManageSettings: true, canGovernCommunity: true, isGlobalModerator: true };
-    const panel = await getModerationPanel(w.community.id, viewer);
+    const panel = await getPanelContent(w.community.id, { canManagePosts: true, isGlobalModerator: true });
     expect(Object.fromEntries(panel.posts.map((p) => [p.id, p.isEvent]))).toEqual({ [w.postId]: true, [plain.id]: false });
     const community = expectOk(await getCommunityReports(team.id, w.community.id, { status: "PENDING" }));
     const site = expectOk(await getPlatformReports(team.id, { status: "PENDING" }));

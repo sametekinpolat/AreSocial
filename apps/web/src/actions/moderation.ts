@@ -4,7 +4,14 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import type { ModerationReportStatus } from "@aresocial/shared/api";
 import { APP_UPDATED_MESSAGE } from "@aresocial/shared/request-errors";
-import { ModerationRemovedQuerySchema, ModerationReportsQuerySchema, type ReportUserActionKey } from "@aresocial/shared/validations/api";
+import {
+  ModerationCommentsQuerySchema,
+  ModerationPostsQuerySchema,
+  ModerationRemovedQuerySchema,
+  ModerationReportsQuerySchema,
+  type ModerationPostFilter,
+  type ReportUserActionKey,
+} from "@aresocial/shared/validations/api";
 import {
   assignModerator,
   deleteCommunity,
@@ -24,6 +31,7 @@ import {
   transferOwnership,
   updateModeratorPermissions,
 } from "@/lib/services/moderation";
+import { getModeratedComments, getModeratedPosts } from "@/lib/services/moderated-content";
 import { restoreCommunity } from "@/lib/services/deleted-communities";
 import { getRemovedComments, getRemovedPosts, restoreComment, restorePost } from "@/lib/services/removed-content";
 import { getRemovedPostMedia, type HiddenMediaItem } from "@/lib/services/media";
@@ -117,6 +125,23 @@ export async function removeCommentAction(
   const { userId, refused } = await requireViewer(NOT_SIGNED_IN);
   if (refused) return refused;
   return refresh(await removeComment(userId, commentId, communityId, reason));
+}
+
+/** A page of the community's posts, or of its pinned ones (#463); the service checks access each time. */
+export async function getModeratedPostsAction(communityId: string, filter: ModerationPostFilter, cursor: string | null) {
+  const { userId, refused } = await requireViewer(NOT_SIGNED_IN);
+  if (refused) return refused;
+  const query = ModerationPostsQuerySchema.safeParse({ filter, cursor: cursor ?? undefined });
+  if (!query.success || !z.uuid().safeParse(communityId).success) return fail("INVALID", APP_UPDATED_MESSAGE);
+  return getModeratedPosts(userId, communityId, query.data);
+}
+
+export async function getModeratedCommentsAction(communityId: string, cursor: string | null) {
+  const { userId, refused } = await requireViewer(NOT_SIGNED_IN);
+  if (refused) return refused;
+  const query = ModerationCommentsQuerySchema.safeParse({ cursor: cursor ?? undefined });
+  if (!query.success || !z.uuid().safeParse(communityId).success) return fail("INVALID", APP_UPDATED_MESSAGE);
+  return getModeratedComments(userId, communityId, query.data.cursor);
 }
 
 /** A page of what moderators removed (#454); the service checks access each time. */

@@ -50,7 +50,7 @@ const startHeading = (page: Page) => page.getByRole("main").getByRole("heading",
 const card = (page: Page) => page.getByRole("main").getByRole("article").first();
 const upvote = (at: Locator) => at.getByRole("button", { name: "Upvote" }).first();
 
-type Case = { what: string; user: "owner" | "member"; path: () => Promise<string>; send: (page: Page) => Promise<void> };
+type Case = { what: string; user: "owner" | "member"; path: () => Promise<string>; /** What has to load before the requests are held. */ ready?: (page: Page) => Promise<void>; send: (page: Page) => Promise<void> };
 
 const cases: Case[] = [
   {
@@ -85,10 +85,11 @@ const cases: Case[] = [
       await makePost(club, club.memberId);
       return `/communities/${club.name}/moderation`;
     },
-    send: async (page) => {
+    ready: async (page) => {
       await page.getByRole("tab", { name: "Posts" }).click();
-      await page.getByRole("tabpanel").getByRole("button", { name: "Pin", exact: true }).click();
+      await expect(page.getByRole("tabpanel").getByRole("button", { name: "Pin", exact: true })).toBeVisible();
     },
+    send: (page) => page.getByRole("tabpanel").getByRole("button", { name: "Pin", exact: true }).click(),
   },
   {
     what: "a settings change",
@@ -113,13 +114,14 @@ async function deletePost(page: Page) {
   await page.getByRole("dialog", { name: "Delete post?" }).getByRole("button", { name: "Delete", exact: true }).click();
 }
 
-for (const { what, user, path, send } of cases) {
+for (const { what, user, path, ready, send } of cases) {
   test.describe(`${what} on its way`, () => {
     test.use(as(user));
 
     test("doesn't hold back Back", async ({ page }) => {
       await open(page, START);
       await goInside(page, await path());
+      await ready?.(page);
       const { waiting } = await holdActions(page);
       await send(page);
       await waiting;
@@ -130,6 +132,7 @@ for (const { what, user, path, send } of cases) {
 
     test("doesn't hold back a link", async ({ page }) => {
       await open(page, await path());
+      await ready?.(page);
       const { waiting } = await holdActions(page);
       await send(page);
       await waiting;

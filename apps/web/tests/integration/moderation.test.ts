@@ -9,6 +9,7 @@ import { leaveCommunity, reorderRules } from "@/lib/services/communities";
 import { createEvent, setRsvp } from "@/lib/services/events";
 import { MOD_REASON_MAX, MUTE_LIMITS } from "@aresocial/shared/moderation";
 import { RULE_LIMITS } from "@aresocial/shared/validations/community";
+import { getPanelContent } from "@/lib/services/moderated-content";
 import {
   assignModerator,
   deleteCommunity,
@@ -76,6 +77,9 @@ async function world() {
 /** The panel as `viewer` gets it, on the page and in the API. */
 const panelFor = async (viewer: { id: string }, community: { id: string }) =>
   getModerationPanel(community.id, await getModerationContext(viewer.id, community.id));
+
+const contentFor = async (viewer: { id: string }, community: { id: string }) =>
+  getPanelContent(community.id, await getModerationContext(viewer.id, community.id));
 
 const modLogActions = async () => (await prisma.modLog.findMany({ orderBy: { createdAt: "asc" } })).map((l) => l.action);
 
@@ -419,7 +423,7 @@ describe("reports", () => {
       [w.owner, all],
       [w.globalMod, all],
     ] as const) {
-      const { modLogs, ...panel } = await panelFor(viewer, w.community);
+      const { modLogs, ...panel } = { ...(await panelFor(viewer, w.community)), ...(await contentFor(viewer, w.community)) };
       const filled = Object.entries(panel).filter(([, list]) => list.length > 0).map(([name]) => name).sort();
       expect({ viewer: viewer.username, filled }).toEqual({ viewer: viewer.username, filled: lists });
       expect(modLogs.map((l) => l.action)).toContain("BAN_USER");
@@ -434,7 +438,7 @@ describe("reports", () => {
       const photo = await makeImageUpload(w.owner, { status });
       await prisma.media.update({ where: { id: photo.id }, data: { postId: photos.id } });
     }
-    const { posts } = await panelFor(w.owner, w.community);
+    const { posts } = await contentFor(w.owner, w.community);
     expect(posts.find((p) => p.id === photos.id)?.mediaCount).toBe(2);
     expect(posts.find((p) => p.id === plain.id)?.mediaCount).toBe(0);
 

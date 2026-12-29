@@ -67,9 +67,12 @@ test.describe("community moderation", () => {
     await expect(panel.locator('input[id^="reason-"]')).toHaveValue("Kept report reason");
     await repair(page);
     await confirm.click();
+    // The open form hides "Resolve" before the server answers; the number changes with the new page.
+    await expect(page.getByRole("button", { name: "Pending reports 0" })).toBeVisible();
     await expect(panel.getByRole("button", { name: "Resolve" })).toHaveCount(0);
 
     await page.getByRole("tab", { name: "Posts" }).click();
+    await expect(panel.getByRole("button", { name: "Pin", exact: true })).toBeVisible();
     await breakRequests(page, "bad gateway");
     await panel.getByRole("button", { name: "Pin", exact: true }).click();
     await expect(page.getByText(UNEXPECTED_MESSAGE)).toBeVisible();
@@ -82,6 +85,7 @@ test.describe("community moderation", () => {
     await repair(page);
     await page.getByRole("button", { name: /^Remove post$/ }).click();
     await expect(toast(page, "Post removed.")).toBeVisible();
+    await expect(panel.getByRole("listitem").getByText("Removed", { exact: true })).toBeVisible();
 
     await page.getByRole("tab", { name: "Comments" }).click();
     await panel.getByRole("button", { name: "Remove", exact: true }).click();
