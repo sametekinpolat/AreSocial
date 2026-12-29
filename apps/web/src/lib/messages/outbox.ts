@@ -43,6 +43,8 @@ export const messageSender = createMessageSender({
 let owner: string | null = null;
 let boxes = new Map<string, Outbox>();
 let queues = new Map<string, Promise<void>>();
+/** What was being typed when a new conversation moved to its own address (#539). */
+let typed = new Map<string, string>();
 const listeners = new Set<() => void>();
 
 function update(to: string, change: (box: Outbox) => Outbox) {
@@ -62,6 +64,7 @@ export function claimOutbox(viewerId: string) {
   if (owner && owner !== viewerId) {
     boxes = new Map();
     queues = new Map();
+    typed = new Map();
     listeners.forEach((listener) => listener());
     messageSender.wake();
   }
@@ -99,6 +102,18 @@ export function retryUnsent(to: string, item: UnsentMessage, deliver: Deliver) {
   if (!outboxOf(to).unsent.some((m) => m.clientKey === item.clientKey)) return;
   removeUnsent(to, item.clientKey);
   sendMessage(to, item.body, deliver, item.clientKey);
+}
+
+/** Keeps the text of a new conversation's box for its own address. Leaving for another page keeps nothing. */
+export function keepTyped(to: string, text: string) {
+  if (text && outboxOf(to).sent.length > 0) typed.set(to, text);
+}
+
+/** The kept text, once. */
+export function takeTyped(to: string): string {
+  const text = typed.get(to) ?? "";
+  typed.delete(to);
+  return text;
 }
 
 /** Hands over what arrived, now and from here on, to the conversation that shows it. */

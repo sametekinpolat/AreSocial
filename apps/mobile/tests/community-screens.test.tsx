@@ -156,7 +156,8 @@ describe("the community directory", () => {
   });
 
   describe("Joined (#426)", () => {
-    const openJoined = async (label: RegExp | string) => fireEvent.press(await screen.findByText(label));
+    // The tab, not the "Joined" button on a card, which shows as soon as the list has loaded.
+    const openJoined = async (label: string) => fireEvent.press(await screen.findByRole("tab", { name: label }));
 
     it("shows every community you're in, most members first, also ones Popular hasn't loaded", async () => {
       mocked.communities.joined.mockResolvedValue(

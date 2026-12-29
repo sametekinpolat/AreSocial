@@ -1,4 +1,4 @@
-import { istanbulTime } from "@/lib/istanbul-time";
+import { formatDateTime, formatIstanbulDate } from "@aresocial/shared/event-time";
 import nodemailer from "nodemailer";
 import { countEmail } from "@/lib/email-counter";
 import { EmailNotSentError, smtpConfigured } from "@/lib/smtp";
@@ -234,7 +234,7 @@ export const sendNewSignInEmail = async (email: string, alert: SignInAlert) => {
     html: `
         <h2>New sign-in to your account</h2>
         <p>Your AreSocial account was just used to sign in on ${what}:</p>
-        <p><strong>${escapeHtml(alert.label)}</strong><br>${escapeHtml(alert.origin)}<br>${istanbulTime(alert.at)}</p>
+        <p><strong>${escapeHtml(alert.label)}</strong><br>${escapeHtml(alert.origin)}<br>${formatDateTime(alert.at)}</p>
         <p>The location is approximate: it comes from the IP address.</p>
         ${twoFactorLines(alert.twoFactor)}
         <p>If this was you, there's nothing to do. You can see every sign-in in <a href="${devices}">Settings → Devices</a>.</p>
@@ -267,9 +267,6 @@ export const sendMoreSignInsEmail = async (email: string, alert: Pick<SignInAler
   });
 };
 
-const longDate = (date: Date) =>
-  date.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "Europe/Istanbul" });
-
 /**
  * The account was scheduled for deletion (#144). Says when it happens and
  * how to cancel: signing in leads straight to "Cancel deletion".
@@ -282,7 +279,7 @@ export const sendAccountDeletionRequestedEmail = async (email: string, scheduled
     link,
     html: `
         <h2>Your account is scheduled for deletion</h2>
-        <p>You asked us to delete your AreSocial account. It will be deleted for good on <strong>${longDate(scheduledAt)}</strong>.</p>
+        <p>You asked us to delete your AreSocial account. It will be deleted for good on <strong>${formatIstanbulDate(scheduledAt)}</strong>.</p>
         <p>Changed your mind? Sign in before then and choose <strong>Cancel deletion</strong>. Everything will be back as it was.</p>
         <p><a href="${link}">Sign in to cancel</a></p>
         <p>If you didn't ask for this, sign in and cancel, then change your password: someone else may be signed in to your account.</p>
@@ -509,7 +506,7 @@ export const sendTwoFactorResetRequestedEmail = async (email: string, takesEffec
     link: cancel,
     html: `
         <h2>Your two-factor authentication will be reset</h2>
-        <p>After an identity check, the AreSocial team asked to turn off two-factor authentication on your account. It happens on <strong>${istanbulTime(takesEffectAt)}</strong>, and every device will be signed out then.</p>
+        <p>After an identity check, the AreSocial team asked to turn off two-factor authentication on your account. It happens on <strong>${formatDateTime(takesEffectAt)}</strong>, and every device will be signed out then.</p>
         <p>If you asked for this, there's nothing to do.</p>
         <p>If you didn't, cancel it now:</p>
         <p><a href="${cancel}">Cancel the reset</a></p>

@@ -19,6 +19,7 @@ import {
   messageKeys,
   messageSender,
   useDeleteMessage,
+  useKeptText,
   useMarkConversationRead,
   useOutbox,
   type UnsentMessage,
@@ -218,7 +219,7 @@ export function Conversation({
       />
       <KeyboardStickyView offset={{ closed: 0, opened: insets.bottom }}>
         <View style={{ paddingBottom: insets.bottom }} className="border-t border-line bg-surface">
-          <Composer canSend={canSend} onSend={outbox.send} />
+          <Composer to={other.id} starting={!conversationId} canSend={canSend} onSend={outbox.send} />
         </View>
       </KeyboardStickyView>
       {held && menuFor && (
@@ -484,9 +485,31 @@ function useHoldUpdateInFront(active: boolean) {
 }
 
 /** Grows as you type; Enter adds a line, Send sends. */
-function Composer({ canSend, onSend }: { canSend: MessageEligibility; onSend: (body: string) => void }) {
+function Composer({
+  to,
+  starting,
+  canSend,
+  onSend,
+}: {
+  to: string;
+  /** The first message will move the conversation to its own screen, with a new composer. */
+  starting: boolean;
+  canSend: MessageEligibility;
+  onSend: (body: string) => void;
+}) {
   const { colors } = useTheme();
-  const [text, setText] = useState("");
+  // What you type while the conversation moves goes along (#539).
+  const typed = useKeptText(to);
+  const [kept] = useState(() => (starting ? "" : typed.peek()));
+  const [text, setText] = useState(kept);
+  const latest = useRef(text);
+  useEffect(() => {
+    latest.current = text;
+  }, [text]);
+  useEffect(() => {
+    if (starting) return () => typed.keep(latest.current);
+    typed.clear();
+  }, [starting, typed]);
   const left = MESSAGE_LIMITS.bodyMax - text.length;
   const ready = text.trim().length > 0 && left >= 0;
   useHoldUpdateInFront(text.trim().length > 0);
@@ -501,6 +524,7 @@ function Composer({ canSend, onSend }: { canSend: MessageEligibility; onSend: (b
           <Input
             value={text}
             onChangeText={setText}
+            autoFocus={!!kept}
             multiline
             placeholder="Write a message"
             accessibilityLabel="Message"

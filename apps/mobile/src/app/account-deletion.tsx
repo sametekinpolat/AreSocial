@@ -1,11 +1,10 @@
 import { useState } from "react";
 import { CalendarX2, LogOut, RotateCcw } from "lucide-react-native";
+import { formatIstanbulDate } from "@aresocial/shared/event-time";
 import { Button, InlineAlert, Screen, SectionCard, Text, useToast } from "@/components/ui";
 import { api } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
 import { useSession } from "@/providers/session";
-
-const longDate = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
 
 /**
  * The only screen an account waiting for deletion sees (#144), like the
@@ -35,7 +34,7 @@ export default function AccountDeletionScreen() {
 
   return (
     <Screen className="justify-center">
-      <SectionCard icon={CalendarX2} title={`Your account will be deleted on ${longDate(deletion.scheduledAt)}`}>
+      <SectionCard icon={CalendarX2} title={`Your account will be deleted on ${formatIstanbulDate(deletion.scheduledAt)}`}>
         <Text variant="muted">
           {deletion.removesContent
             ? "Your profile, posts and comments are hidden until then. Cancel to get everything back exactly as it was."
