@@ -95,6 +95,8 @@ export async function votePostAction(
   const session = await requireViewer("You must be logged in to vote.");
   if (session.refused) return session.refused;
   if (value !== 1 && value !== -1 && value !== 0) return { error: "That vote isn't valid." };
+  const limited = await limitAction("vote", session.user.id);
+  if (limited) return { error: limited.error };
 
   const result = await setPostVote(session.user.id, postId, value);
   return result.ok ? { ...result.data, at: Date.now() } : { error: result.error };
