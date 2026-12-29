@@ -126,6 +126,7 @@ Keep your branch up to date by merging or rebasing `development` into it.
 
   Never rename, edit or delete a merged migration; add a new one instead. CI checks all of this and suggests a name if yours is wrong. To check your commits yourself, run `git fetch origin`, then `node scripts/check-migrations.mjs origin/development`. If another migration was merged after your checks ran, update your branch: GitHub's "Re-run" tests the old state again.
 - **Stay in scope.** Do what the issue's acceptance criteria ask. If you notice something else worth fixing, open a new issue for it rather than adding it to your pull request.
+- **No personal data in page addresses**, such as an email address: browsers keep addresses in their history, and servers write them to logs. A form that asks for it needs `method="post"`, because the browser may send it before the page's scripts have loaded.
 - **Never commit secrets** (`.env` files, keys, tokens, keystores).
 
 ### Tests

@@ -30,9 +30,9 @@ const SIGN_IN_ERRORS: Record<string, string> = {
 export default async function LoginPage({
   searchParams,
 }: {
-  searchParams: Promise<{ callbackUrl?: string; error?: string; deletion?: string; email?: string }>;
+  searchParams: Promise<{ callbackUrl?: string; error?: string; deletion?: string }>;
 }) {
-  const { callbackUrl, error, deletion, email } = await searchParams;
+  const { callbackUrl, error, deletion } = await searchParams;
   const next = safeCallbackUrl(callbackUrl);
 
   return (
@@ -59,8 +59,6 @@ export default async function LoginPage({
         providers={configuredOAuthProviders()}
         supportEmail={supportEmail()}
         initialError={error ? (SIGN_IN_ERRORS[error] ?? null) : null}
-        // From "Your email is verified" (#306): only the password is left to type.
-        initialIdentifier={typeof email === "string" ? email.slice(0, 254) : undefined}
       />
     </AuthShell>
   );
