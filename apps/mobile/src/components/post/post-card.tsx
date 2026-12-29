@@ -1,5 +1,5 @@
 import { memo } from "react";
-import { Pressable, Share, View } from "react-native";
+import { Platform, Pressable, Share, View } from "react-native";
 import { router } from "expo-router";
 import { Bookmark, BookmarkCheck, CalendarDays, MessageCircle, Pin, Share2 } from "lucide-react-native";
 import { resolveCommunityColor } from "@aresocial/shared/design";
@@ -7,7 +7,7 @@ import { formatCount, handleLabel, postPath } from "@aresocial/shared/format";
 import type { FeedPostData, PostCardData, PostEventInfo } from "@aresocial/shared/posts";
 import { PostBody } from "@/components/rich-text/rich-text";
 import { UserName, openProfile } from "@/components/user/user-name";
-import { Avatar, Chip, RelativeTime, Text } from "@/components/ui";
+import { Avatar, Chip, RelativeTime, Text, UserBadge } from "@/components/ui";
 import { cx } from "@/lib/cx";
 import type { VoteValue } from "@/lib/votes";
 import { siteUrl } from "@/lib/links";
@@ -68,8 +68,9 @@ export const PostCard = memo(function PostCard({ post, context = "feed" }: { pos
         ref={cardRef}
         onPressIn={onPressIn}
         onPress={onPress}
-        // On its own page the card isn't a button for screen readers: it only takes double-taps.
-        accessible={!detail}
+        // Not one accessible element: VoiceOver would then skip every control inside (#429). It opens the
+        // post from the title instead. TalkBack still stops on the card, because it can be pressed.
+        accessible={false}
         className="gap-3 p-4 pl-5"
         accessibilityHint={detail ? undefined : "Opens the post"}
       >
@@ -92,9 +93,7 @@ export const PostCard = memo(function PostCard({ post, context = "feed" }: { pos
           </View>
         ) : (
           <View className="gap-2.5">
-            <Text accessibilityRole="header" className="font-body-semibold text-[19px] leading-6 text-fg">
-              {post.title}
-            </Text>
+            <CardTitle title={post.title} onOpen={open} />
             {post.media && <PostMediaView key={post.id} media={post.media} onUpvote={upvote} />}
             {/* Lists send a plain-text excerpt, not the whole document (#206). */}
             {showsBodyInCard(post) &&
@@ -118,6 +117,27 @@ export const PostCard = memo(function PostCard({ post, context = "feed" }: { pos
     </CommunityTheme>
   );
 });
+
+/**
+ * The title in a list. For VoiceOver it's a heading that opens the post at
+ * once (#429); on Android the card itself does that. The wrapper is there
+ * because iOS doesn't read a hint from a Text. It takes no touches, so a tap
+ * or double-tap on the title still reaches the card (#109).
+ */
+function CardTitle({ title, onOpen }: { title: string; onOpen?: () => void }) {
+  const ios = Platform.OS === "ios";
+  const text = (
+    <Text accessibilityRole={ios ? undefined : "header"} className="font-body-semibold text-[19px] leading-6 text-fg">
+      {title}
+    </Text>
+  );
+  if (!ios) return text;
+  return (
+    <View accessible accessibilityRole="header" accessibilityLabel={title} accessibilityHint="Opens the post" onAccessibilityTap={onOpen}>
+      {text}
+    </View>
+  );
+}
 
 /** The post's flair (#320): opens its community's feed filtered by it, like the web's link. */
 function FlairChip({ post, flair }: { post: PostCardData; flair: NonNullable<PostCardData["flair"]> }) {
@@ -148,24 +168,29 @@ function PostEvent({ event }: { event: PostEventInfo }) {
   );
 }
 
+/** Hidden from screen readers: something beside it says or does the same. */
+const REPEATED = { accessibilityElementsHidden: true, importantForAccessibility: "no-hide-descendants" } as const;
+
 function MetaRow({ post, context }: { post: FeedPostData | PostCardData; context: Context }) {
   const openCommunity = () => router.push({ pathname: "/communities/[name]", params: { name: post.communityName } });
   return (
     <View className="flex-row items-center gap-2.5">
       {context === "feed" ? (
         <>
-          <Pressable onPress={openCommunity} hitSlop={2} accessibilityRole="link" accessibilityLabel={`c/${post.communityName}`}>
+          <Pressable onPress={openCommunity} hitSlop={2} {...REPEATED}>
             <Avatar name={post.communityName} shape="squircle" color={resolveCommunityColor(post.communityName)} />
           </Pressable>
           <View className="flex-1">
             <Text onPress={openCommunity} accessibilityRole="link" numberOfLines={1} className="font-body-bold text-sm text-fg">
               c/{post.communityName}
             </Text>
-            <Text numberOfLines={1} className="font-body text-xs text-fg-muted">
-              <UserName username={post.authorUsername} label={post.authorHandle} badge={post.authorBadge} className="font-body text-xs text-fg-muted" />
-              <Text className="text-fg-subtle">{"  •  "}</Text>
+            <View className="flex-row items-center">
+              <AuthorName post={post} className="font-body text-xs text-fg-muted" />
+              <Text {...REPEATED} className="text-fg-subtle">
+                {"  •  "}
+              </Text>
               <RelativeTime date={post.createdAt} className="font-body text-xs text-fg-muted" />
-            </Text>
+            </View>
           </View>
         </>
       ) : (
@@ -176,13 +201,14 @@ function MetaRow({ post, context }: { post: FeedPostData | PostCardData; context
             hitSlop={2}
             accessibilityRole={post.authorUsername ? "link" : undefined}
             accessibilityLabel={handleLabel(post.authorHandle, post.authorUsername)}
+            {...(context === "community" && REPEATED)}
           >
             <Avatar name={post.authorHandle} uri={post.authorImage} />
           </Pressable>
           <View className="flex-1">
-            <Text numberOfLines={1} className="font-body-bold text-sm text-fg">
-              <UserName username={post.authorUsername} label={post.authorHandle} badge={post.authorBadge} className="font-body-bold text-sm text-fg" />
-            </Text>
+            <View className="flex-row items-center">
+              <AuthorName post={post} className="font-body-bold text-sm text-fg" />
+            </View>
             <RelativeTime date={post.createdAt} suffix numberOfLines={1} className="font-body text-xs text-fg-muted" />
           </View>
         </>
@@ -194,6 +220,18 @@ function MetaRow({ post, context }: { post: FeedPostData | PostCardData; context
         <PostOptions post={post} onDeleted={context === "detail" ? () => router.back() : undefined} />
       </View>
     </View>
+  );
+}
+
+/** The author, then their badge beside the text, not in it: VoiceOver can't reach a button inside a Text (#429). */
+function AuthorName({ post, className }: { post: PostCardData; className: string }) {
+  return (
+    <>
+      <Text numberOfLines={1} className={cx("flex-shrink", className)}>
+        <UserName username={post.authorUsername} label={post.authorHandle} className={className} />
+      </Text>
+      {post.authorBadge && <UserBadge badge={post.authorBadge} className="ml-1" />}
+    </>
   );
 }
 

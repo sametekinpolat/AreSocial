@@ -23,7 +23,9 @@ const draw = (scheme: Scheme, ui: ReactElement) =>
     </TestProviders>,
   );
 const styleOf = (element: Element) => StyleSheet.flatten(element.props.style) as Style;
-const textStyle = (text: string) => styleOf(screen.getByText(text));
+// Also what's hidden from screen readers, such as an event ticket's date (#429): it's still seen.
+const seen = (text: string | RegExp) => screen.getByText(text, { includeHiddenElements: true });
+const textStyle = (text: string) => styleOf(seen(text));
 
 /** The colour behind an element: the nearest parent with a background. */
 function behind(element: Element) {
@@ -142,7 +144,7 @@ describe.each(SCHEMES)("kit colours, %s (#384)", (scheme) => {
     );
     // The month's case comes from `uppercase`, so match either.
     for (const text of ["12", /^mar$/i, "RSVP", "Accent"]) {
-      const element = screen.getByText(text);
+      const element = seen(text);
       expect(contrast(styleOf(element).color as string, behind(element))).toBeGreaterThanOrEqual(4.5);
     }
   });
