@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react-native";
 import type { QueryClient } from "@tanstack/react-query";
 import { router } from "expo-router";
+import { AccountDrawer } from "@/components/layout/account-drawer";
 import { SidebarContent } from "@/components/layout/sidebar";
 import { TabBar } from "@/components/layout/tab-bar";
 import { api } from "@/lib/api";
@@ -13,7 +14,7 @@ jest.mock("@/lib/api", () => ({
 }));
 let mockStatus = "signed-out";
 const mockSignOut = jest.fn();
-const mockUser = { id: "u1", username: "ada", name: "Ada Lovelace", image: null };
+const mockUser: { id: string; username: string; name: string; image: null; isGlobalModerator?: boolean } = { id: "u1", username: "ada", name: "Ada Lovelace", image: null };
 jest.mock("@/providers/session", () => ({
   useSession: () => ({ status: mockStatus, user: mockStatus === "signed-in" ? mockUser : null, signOut: mockSignOut }),
 }));
@@ -46,6 +47,27 @@ beforeEach(() => {
   client = testQueryClient();
   mockStatus = "signed-out";
   mockPathname = "/";
+});
+
+describe("Mod tools in the account drawer (#464)", () => {
+  afterEach(() => {
+    delete mockUser.isGlobalModerator;
+  });
+
+  it("opens the site-wide reports, for global moderators only", async () => {
+    mockStatus = "signed-in";
+    const onClose = jest.fn();
+    const { unmount } = await wrap(<AccountDrawer open onClose={onClose} />);
+    expect(screen.getByRole("button", { name: "Saved" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Mod tools" })).toBeNull();
+    await unmount();
+
+    mockUser.isGlobalModerator = true;
+    await wrap(<AccountDrawer open onClose={onClose} />);
+    await fireEvent.press(screen.getByRole("button", { name: "Mod tools" }));
+    expect(onClose).toHaveBeenCalled();
+    expect(router.navigate).toHaveBeenCalledWith("/moderation");
+  });
 });
 
 describe("bottom tab bar", () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MOD_REASON_MAX, ModReasonSchema, modLogDetails, moderationNoticeText, reasonLabel, roleNoticeText, type ModerationNotice } from "../src/moderation";
+import { MOD_REASON_MAX, ModReasonSchema, modLogDetails, moderationNoticeText, platformRemoval, reasonLabel, roleNoticeText, type ModerationNotice } from "../src/moderation";
 import { BANNED_MESSAGE, restrictionMessage } from "../src/restrictions";
 import { PUSH_NOTIFICATION_TYPES } from "../src/validations/settings";
 
@@ -101,3 +101,18 @@ describe("reasons", () => {
 });
 
 it("can't be muted on a phone", () => expect(PUSH_NOTIFICATION_TYPES).not.toContain("MODERATION"));
+
+describe("platformRemoval (#464)", () => {
+  const none = { post: null, comment: null, message: null };
+  const no = { canRemove: false, takesOver: false };
+  const gone = (removalLevel: string | null) => ({ isDeleted: true, removalLevel });
+
+  it("says what a global moderator can still remove", () => {
+    expect(platformRemoval({ ...none, post: { isDeleted: false, removalLevel: null } })).toEqual({ canRemove: true, takesOver: false });
+    expect(platformRemoval({ ...none, comment: gone("COMMUNITY") })).toEqual({ canRemove: true, takesOver: true });
+    // The team removed it already, its author deleted it, or the report is about a person.
+    for (const report of [{ ...none, post: gone("PLATFORM") }, { ...none, comment: gone(null) }, none]) expect(platformRemoval(report)).toEqual(no);
+    expect(platformRemoval({ ...none, message: { removedAt: null } })).toEqual({ canRemove: true, takesOver: false });
+    expect(platformRemoval({ ...none, message: { removedAt: "2026-12-16T09:00:00Z" } })).toEqual(no);
+  });
+});

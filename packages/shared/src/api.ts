@@ -102,6 +102,8 @@ export type MeResponse = {
     postKarma: number;
     commentKarma: number;
     createdAt: string;
+    /** Has the global moderator role, with or without an authenticator app: shows "Mod tools" (#464). Missing from older servers. */
+    isGlobalModerator?: boolean;
   };
   onboarding: Onboarding;
   /** Set while the account waits for deletion (#144): show only the cancel screen. */
@@ -740,6 +742,38 @@ export type ModerationReportCounts = Record<ModerationReportStatus, number> & { 
  * viewer; handled ones newest first.
  */
 export type ModerationReportsResponse = Page<ModerationReport> & { counts: ModerationReportCounts };
+
+/**
+ * A report in the site-wide queue (#464), as the web's /moderation shows it.
+ * `status` is the community's decision, `platformStatus` the global moderators'.
+ */
+export type PlatformReport = Omit<ModerationReport, "platformStatus" | "post" | "comment"> & {
+  platformStatus: ModerationReportStatus;
+  /** Null for reports about profiles, posts on profiles and messages. */
+  community: { name: string } | null;
+  /** The community was deleted (#399), so its pages are gone: `post` brings its text and number of photos. */
+  communityDeleted: boolean;
+  post:
+    | (NonNullable<ModerationReport["post"]> & {
+        removalLevel: "COMMUNITY" | "PLATFORM" | null;
+        community: { name: string };
+        body: string | null;
+        linkUrl: string | null;
+        photoCount: number;
+      })
+    | null;
+  comment:
+    | (Omit<NonNullable<ModerationReport["comment"]>, "post"> & {
+        removalLevel: "COMMUNITY" | "PLATFORM" | null;
+        post: { id: string; title: string; community: { name: string } };
+      })
+    | null;
+  /** A direct message. Never its text: that is opened on purpose, and each opening is logged (#59). */
+  message: { id: string; createdAt: string; deletedAt: string | null; removedAt: string | null } | null;
+};
+
+/** `GET /api/v1/moderation/reports?status=&cursor=` (#464): the site-wide queue, in the same order as a community's. */
+export type PlatformReportsResponse = Page<PlatformReport> & { counts: ModerationReportCounts };
 
 export type ModerationPost = {
   id: string;

@@ -25,7 +25,11 @@ jest.mock("expo-router", () => ({
   router: { push: jest.fn() },
   useFocusEffect: jest.fn(),
   usePathname: () => "/notifications",
+  useLocalSearchParams: () => mockParams,
+  useNavigation: () => mockNavigation,
 }));
+let mockParams: { open?: string } = {};
+const mockNavigation = { setParams: jest.fn() };
 jest.mock("@/components/layout/top-bar", () => ({ TopBar: () => null }));
 jest.mock("@/lib/config", () => ({ API_URL: "http://192.168.1.20:3000", isApiConfigured: true }));
 jest.mock("@/lib/api", () => ({
@@ -298,11 +302,11 @@ describe("what a tap opens (#425)", () => {
     ],
     REPORTS: [
       { fields: { communityName: "chess", reportCount: 2, href: "/communities/chess/moderation" }, opens: { screen: "/moderation/chess" } },
-      { fields: { siteWide: true, reportCount: 2, href: "/moderation" }, opens: { page: "http://192.168.1.20:3000/moderation" } },
+      { fields: { siteWide: true, reportCount: 2, href: "/moderation" }, opens: { screen: "/moderation" } },
     ],
     URGENT_REPORT: [
       { fields: { communityName: "chess", href: "/communities/chess/moderation" }, opens: { screen: "/moderation/chess" } },
-      { fields: { siteWide: true, href: "/moderation" }, opens: { page: "http://192.168.1.20:3000/moderation" } },
+      { fields: { siteWide: true, href: "/moderation" }, opens: { screen: "/moderation" } },
     ],
     BADGE_REVOKED: [{ fields: { badgeName: "Staff" }, opens: null }],
     MALWARE_BLOCKED: [
@@ -340,6 +344,32 @@ describe("what a tap opens (#425)", () => {
       expect(await screen.findByText("You're all caught up.")).toBeOnTheScreen();
       expect(jest.mocked(router.push).mock.calls).toEqual(opens && "screen" in opens ? [[opens.screen]] : []);
       expect(jest.mocked(WebBrowser.openBrowserAsync).mock.calls.map(([url]) => url)).toEqual(opens && "page" in opens ? [opens.page] : []);
+    });
+  });
+
+  describe("a tapped push that names one (#464)", () => {
+    afterEach(() => {
+      mockParams = {};
+    });
+
+    it("marks it read and opens it once, as a tap on its row does", async () => {
+      mockParams = { open: "n7" };
+      jest.mocked(api.me.notifications.list).mockResolvedValue(
+        response([{ ...bare, type: "URGENT_REPORT", communityName: "chess", href: "/communities/chess/moderation" }])
+      );
+      await wrap();
+      await waitFor(() => expect(router.push).toHaveBeenCalledWith("/moderation/chess"));
+      expect(await screen.findByText("You're all caught up.")).toBeOnTheScreen();
+      expect(router.push).toHaveBeenCalledTimes(1);
+      expect(api.me.notifications.read).toHaveBeenCalledWith("n7");
+      expect(mockNavigation.setParams).toHaveBeenCalledWith({ open: undefined });
+    });
+
+    it("stays on the list when it isn't there any more", async () => {
+      mockParams = { open: "gone" };
+      await show({ ...bare, type: "URGENT_REPORT", siteWide: true, href: "/moderation" });
+      expect(router.push).not.toHaveBeenCalled();
+      expect(api.me.notifications.read).not.toHaveBeenCalled();
     });
   });
 

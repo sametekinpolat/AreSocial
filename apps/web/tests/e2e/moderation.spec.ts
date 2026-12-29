@@ -210,6 +210,25 @@ test.describe("a queue with several pages (#410)", () => {
     await expect(row(31)).toBeVisible();
   });
 
+  test("only global moderators have Mod tools in the account menu (#603)", async ({ browser }) => {
+    for (const [role, links] of [["admin", 1], ["owner", 0], ["member", 0]] as const) {
+      for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
+        const context = await browser.newContext({ ...as(role), viewport });
+        const page = await context.newPage();
+        await page.goto("/saved");
+        await page.getByRole("button", { name: viewport.width > 768 ? "Account menu" : "Your account" }).click();
+        await expect(page.getByRole("link", { name: "Settings" }).or(page.getByRole("menuitem", { name: "Settings" }))).toBeVisible();
+        const entry = page.getByRole("link", { name: "Mod tools" }).or(page.getByRole("menuitem", { name: "Mod tools" }));
+        await expect(entry).toHaveCount(links);
+        if (links) {
+          await entry.click();
+          await expect(page.getByRole("region", { name: "Site-wide reports" })).toBeVisible();
+        }
+        await context.close();
+      }
+    }
+  });
+
   test("the site-wide queue loads more too", async ({ browser }) => {
     await query(`UPDATE "Report" SET "platformStatus" = 'PENDING' WHERE "customReason" LIKE $1`, [`${NOTE} %`]);
     const context = await browser.newContext(as("admin"));

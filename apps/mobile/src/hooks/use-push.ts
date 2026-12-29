@@ -125,11 +125,15 @@ export function useSetMutedTypes() {
   });
 }
 
-/** Opens the screen a tapped push points at; unknown paths go to Alerts. */
+/**
+ * Opens the screen a tapped push points at; unknown paths go to Alerts. With
+ * `?open=` Alerts then opens what that notification is about (#464).
+ */
 export function openPushUrl(url: string) {
   const [pathname, search = ""] = url.split("?");
   const path = appPathForWebPath(pathname, search ? `?${search}` : "") ?? "/notifications";
-  router.push(path as Href);
+  const open = path === "/notifications" ? new URLSearchParams(search).get("open") : null;
+  router.push((open ? { pathname: path, params: { open } } : path) as Href);
 }
 
 /**

@@ -1,8 +1,7 @@
 import { redirect } from "next/navigation";
 import { auth } from "@/auth";
 import { loginHref } from "@/lib/auth-redirect";
-import { hasAuthenticatorApp } from "@/lib/moderation/global-moderator";
-import { prisma } from "@/lib/prisma";
+import { hasAuthenticatorApp, hasGlobalModeratorRole } from "@/lib/moderation/global-moderator";
 
 /**
  * For the pages under /moderation: only global moderators stay. Guests come
@@ -14,7 +13,6 @@ export async function globalModeratorPage(returnTo: string): Promise<{ userId: s
   const session = await auth();
   const userId = session?.user?.id;
   if (!userId) redirect(loginHref(returnTo));
-  const mod = await prisma.globalModerator.findUnique({ where: { userId }, select: { userId: true } });
-  if (!mod) redirect("/");
+  if (!(await hasGlobalModeratorRole(userId))) redirect("/");
   return { userId, ready: await hasAuthenticatorApp(userId) };
 }

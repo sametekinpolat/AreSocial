@@ -12,6 +12,7 @@ import { useFormMessage } from "@/hooks/use-form-error";
 import { useSend } from "@/hooks/use-send";
 import { callAction } from "@/lib/call-action";
 import type { PlatformDecision, PlatformReport } from "@/lib/services/reports";
+import { platformRemoval, TAKE_OVER_HINT } from "@aresocial/shared/moderation";
 import { HiddenPhotos } from "./hidden-photos";
 import { REPORT_STATUS_LABEL, ReportQueue, useReportQueue, type ReportPage } from "./report-queue";
 import { RemovalForm } from "./removal-form";
@@ -93,11 +94,7 @@ export function PlatformReports({ reports }: { reports: ReportPage<PlatformRepor
     >
       <ItemList>
         {queue.items?.map((report) => {
-          const content = report.post ?? report.comment;
-          // A message the sender deleted can still be removed: its text is kept for review until it expires.
-          // What the community already removed can become the team's removal, which only the team can undo (#454).
-          const takesOver = !!content?.isDeleted && content.removalLevel === "COMMUNITY";
-          const canRemove = report.message ? !report.message.removedAt : !!content && (!content.isDeleted || takesOver);
+          const { canRemove, takesOver } = platformRemoval(report);
           return (
             <Item
               key={report.id}
@@ -142,11 +139,7 @@ export function PlatformReports({ reports }: { reports: ReportPage<PlatformRepor
               footer={
                 removing === report.id && (
                   <>
-                    {takesOver && (
-                      <p className="mb-2 text-sm text-fg-muted">
-                        The community already removed this. If you remove it too, only the AreSocial team can restore it.
-                      </p>
-                    )}
+                    {takesOver && <p className="mb-2 text-sm text-fg-muted">{TAKE_OVER_HINT}</p>}
                     <RemovalForm
                       id={report.id}
                       what={report.post ? "post" : report.comment ? "comment" : "message"}

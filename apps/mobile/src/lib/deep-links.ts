@@ -37,6 +37,8 @@ export function appPathForWebPath(pathname: string, search = "", hash = ""): str
       if (parts.length === 2) return `/communities/${seg(second)}`;
       return null;
     }
+    // Site-wide reports (#464). The pages under it, like evidence, are only on the website.
+    if (first === "moderation" && parts.length === 1) return "/moderation";
     if (first === "posts" && second && parts.length === 2) return postScreen(second, query, hash);
     if (first === "u" && second && parts.length === 2) return `/u/${seg(second)}`;
     // Direct messages (#341): the inbox and one conversation.

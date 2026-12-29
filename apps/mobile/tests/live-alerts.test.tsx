@@ -18,6 +18,8 @@ jest.mock("expo-router", () => {
   return {
     router: { push: jest.fn() },
     usePathname: () => "/notifications",
+    useLocalSearchParams: () => ({}),
+    useNavigation: () => ({ setParams: jest.fn() }),
     useFocusEffect: (effect: () => (() => void) | undefined) =>
       useEffect(() => {
         let cleanup = effect();

@@ -168,6 +168,9 @@ describe("push setup (#273)", () => {
     expect(router.push).toHaveBeenLastCalledWith("/posts/abc?comment=0b6c2f3e-1d2a-4c5b-9e8f-7a6b5c4d3e2f");
     openPushUrl("/notifications");
     expect(router.push).toHaveBeenLastCalledWith("/notifications");
+    // Reports (#464): the list opens what the notification is about.
+    openPushUrl("/notifications?open=n1");
+    expect(router.push).toHaveBeenLastCalledWith({ pathname: "/notifications", params: { open: "n1" } });
     openPushUrl("/somewhere/unknown");
     expect(router.push).toHaveBeenLastCalledWith("/notifications");
   });

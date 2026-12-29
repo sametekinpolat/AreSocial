@@ -1,5 +1,6 @@
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { MessageResponse, ModerationRemovedComment, ModerationRemovedPost, ModerationReport, ModerationReportStatus, Page } from "@aresocial/shared/api";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
+import type { MessageResponse, ModerationRemovedComment, ModerationRemovedPost, ModerationReport, ModerationReportStatus, Page, PlatformReport } from "@aresocial/shared/api";
+import type { PlatformDecisionInput } from "@aresocial/shared/validations/api";
 import { useToast } from "@/components/ui";
 import { api } from "@/lib/api";
 import { errorMessage, isApiError } from "@/lib/errors";
@@ -16,6 +17,8 @@ export const moderationKeys = {
   panel: (name: string) => ["moderation", name.toLowerCase()] as const,
   /** Under the panel's key, so whatever refreshes the panel refreshes its reports. */
   reports: (name: string, status: ModerationReportStatus) => ["moderation", name.toLowerCase(), "reports", status] as const,
+  /** The site-wide queue (#464). Not under "moderation", where every key is a community's name. */
+  platform: ["platform-moderation"] as const,
 };
 
 /** `enabled: false` skips it, e.g. on a community the viewer doesn't moderate. */
@@ -47,18 +50,23 @@ export function useModerationReports(name: string, status: ModerationReportStatu
  * team and event numbers. Mutes and lifting a restriction only touch the queue.
  * A conflict means someone else was first, so the queue is refetched too (#410).
  */
-function useModAction<V>(name: string, run: (vars: V) => Promise<MessageResponse>, { refetchAll = () => true }: { refetchAll?: (vars: V) => boolean } = {}) {
+function useModAction<V>(name: string, run: (vars: V) => Promise<MessageResponse>, options?: { refetchAll?: (vars: V) => boolean }) {
+  return useQueueAction(moderationKeys.panel(name), run, options);
+}
+
+/** The same for any queue; `queryKey` is what a small change refetches. */
+function useQueueAction<V>(queryKey: QueryKey, run: (vars: V) => Promise<MessageResponse>, { refetchAll = () => true }: { refetchAll?: (vars: V) => boolean } = {}) {
   const queryClient = useQueryClient();
   const toast = useToast();
   return useMutation({
     mutationFn: run,
     onSuccess: ({ message }, vars) => {
       toast(message, "success");
-      return refetchAll(vars) ? queryClient.invalidateQueries() : queryClient.invalidateQueries({ queryKey: moderationKeys.panel(name) });
+      return refetchAll(vars) ? queryClient.invalidateQueries() : queryClient.invalidateQueries({ queryKey });
     },
     onError: (e) => {
       toast(errorMessage(e), "danger");
-      if (isApiError(e, "CONFLICT")) return queryClient.invalidateQueries({ queryKey: moderationKeys.panel(name) });
+      if (isApiError(e, "CONFLICT")) return queryClient.invalidateQueries({ queryKey });
     },
   });
 }
@@ -138,5 +146,41 @@ export function useHiddenPhotos(name: string, postId: string, enabled: boolean) 
     staleTime: 0,
     // Each load can be recorded in the evidence access log (#376).
     refetchOnWindowFocus: false,
+  });
+}
+
+// ─── Site-wide reports (#464) ────────────────────────────────────────────────
+
+/** The site-wide queue's reports of one status, a page at a time. Global moderators with an authenticator app only. */
+export function usePlatformReports(status: ModerationReportStatus) {
+  const session = useSession();
+  return useInfiniteQuery({
+    queryKey: [...moderationKeys.platform, "reports", status],
+    queryFn: ({ pageParam }) => api.platformModeration.reports({ status, cursor: pageParam }),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: nextCursor<PlatformReport>,
+    enabled: session.status === "signed-in",
+  });
+}
+
+export function useDecidePlatformReport() {
+  return useQueueAction(
+    moderationKeys.platform,
+    ({ id, ...decision }: PlatformDecisionInput & { id: string }) => api.platformModeration.decide(id, decision),
+    { refetchAll: ({ decision }) => decision === "remove" }
+  );
+}
+
+/**
+ * Opens a reported message with the ones around it. Each call is logged, so it
+ * runs only on a button press: never again by itself, and not later when the
+ * connection returns. `reset` on closing drops the text.
+ */
+export function useOpenReportedMessages() {
+  return useMutation({
+    mutationFn: (reportId: string) => api.platformModeration.openMessages(reportId),
+    networkMode: "always",
+    retry: false,
+    gcTime: 0,
   });
 }
