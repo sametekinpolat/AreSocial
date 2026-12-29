@@ -247,6 +247,36 @@ test.describe("direct messages", () => {
     ]);
   });
 
+  test("keeps what you type while a new conversation moves to its address (#539)", async ({ browser }) => {
+    const member = await open(browser, "member");
+    // The conversation's own page waits until the text is typed.
+    let show = () => {};
+    const typed = new Promise<void>((resolve) => (show = resolve));
+    let asked = false;
+    await member.route(/\/messages\/[0-9a-f-]{36}\?_rsc=/, async (route) => {
+      asked = true;
+      await typed;
+      return route.fallback();
+    });
+    const box = member.getByRole("textbox", { name: "Message", exact: true });
+
+    await member.goto(`/u/${USERS.outsider.username}`);
+    await member.getByRole("link", { name: "Message", exact: true }).click();
+    await expect(member).toHaveURL(/\/messages\/new\?to=/);
+    await box.fill("Are you coming?");
+    await member.getByRole("button", { name: "Send" }).click();
+    await expect.poll(() => asked).toBe(true);
+    await box.fill("We meet at");
+    show();
+    await expect(member).toHaveURL(/\/messages\/[0-9a-f-]{36}$/);
+    await expect(box).toHaveValue("We meet at");
+    await expect(box).toBeFocused();
+    await member.keyboard.type(" eight");
+    await member.getByRole("button", { name: "Send" }).click();
+    await expect(thread(member).getByText("We meet at eight", { exact: true })).toBeVisible();
+    await expect(box).toHaveValue("");
+  });
+
   test("the recipient reports a message they can't read any more, also by holding it on a phone (#461)", async ({ browser }) => {
     const [memberId, outsiderId] = await Promise.all([
       idOf("User", "username", USERS.member.username),

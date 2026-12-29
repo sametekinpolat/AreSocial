@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import {
   notifyManager,
   useInfiniteQuery,
@@ -42,6 +42,8 @@ export const messageKeys = {
   send: (userId: string) => ["messages", "send", userId] as const,
   eligibility: (userId: string) => ["messages", "can-message", userId] as const,
   settings: ["messages", "settings"] as const,
+  /** What was being typed to a person when their new conversation moved to its own screen. */
+  typed: (userId: string) => ["messages", "typed", userId] as const,
 };
 
 type Inbox = InfiniteData<InboxResponse, string | undefined>;
@@ -208,6 +210,25 @@ export function useOutbox(to: string, conversationId: string | null) {
     if (remove(item)) mutate({ body: item.body, clientKey: item.clientKey });
   };
   return { unsent, send, retry, remove };
+}
+
+/**
+ * The text of a new conversation's box, for its own screen (#539). In the
+ * query client, so signing out clears it. Leaving for another screen keeps nothing.
+ */
+export function useKeptText(to: string) {
+  const queryClient = useQueryClient();
+  return useMemo(() => {
+    const queryKey = messageKeys.typed(to);
+    return {
+      keep(text: string) {
+        const started = queryClient.getQueryData<MessageEligibility>(messageKeys.eligibility(to))?.conversationId;
+        if (text && started) queryClient.setQueryData(queryKey, text);
+      },
+      peek: () => queryClient.getQueryData<string>(queryKey) ?? "",
+      clear: () => queryClient.removeQueries({ queryKey, exact: true }),
+    };
+  }, [queryClient, to]);
 }
 
 export function useDeleteMessage() {
