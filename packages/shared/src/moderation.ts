@@ -53,6 +53,24 @@ export const goneLabel = (goneBy: GoneBy | null | undefined) =>
 export const restoreHint = (what: "post" | "comment") =>
   `The ${what} comes back with its votes, replies and photos, and its author is told. A ban or mute given with the removal stays.`;
 
+/* ── Site-wide reports ───────────────────────────────────────────────────── */
+
+type Removable = { isDeleted: boolean; removalLevel: string | null } | null;
+
+/**
+ * What "Remove" can do for a site-wide report. A message its sender deleted can
+ * still be removed: its text is kept for review until it expires. `takesOver`:
+ * the community already removed it, and the AreSocial team can make that its own (#454).
+ */
+export function platformRemoval(report: { post: Removable; comment: Removable; message: { removedAt: unknown } | null }) {
+  const content = report.post ?? report.comment;
+  const takesOver = !!content?.isDeleted && content.removalLevel === "COMMUNITY";
+  return { canRemove: report.message ? !report.message.removedAt : !!content && (!content.isDeleted || takesOver), takesOver };
+}
+
+/** On the removal form when it takes over the community's removal. */
+export const TAKE_OVER_HINT = "The community already removed this. If you remove it too, only the AreSocial team can restore it.";
+
 /* ── Mutes ───────────────────────────────────────────────────────────────── */
 
 /** How long a mute can last. One without days lasts until it's lifted. */

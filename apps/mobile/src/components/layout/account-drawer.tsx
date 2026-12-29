@@ -1,6 +1,6 @@
 import { Pressable, View } from "react-native";
 import { router } from "expo-router";
-import { Ban, Bookmark, Download, LogOut, Palette, PenLine, Settings } from "lucide-react-native";
+import { Ban, Bookmark, Download, LogOut, Palette, PenLine, Settings, Shield } from "lucide-react-native";
 import { inlineBadge } from "@aresocial/shared/badges";
 import { LegalLinks } from "@/components/auth/legal-links";
 import { SourceCredit } from "@/components/layout/source-credit";
@@ -12,7 +12,7 @@ import { BUILD_LABEL } from "@/lib/config";
 import { openOutside } from "@/lib/links";
 import { useSession } from "@/providers/session";
 
-type Href = "/settings" | "/saved" | "/blocked" | "/profile" | "/styleguide" | "/editor-spike";
+type Href = "/moderation" | "/settings" | "/saved" | "/blocked" | "/profile" | "/styleguide" | "/editor-spike";
 
 /**
  * The account drawer behind the avatar tab (#305), as the web's on phones:
@@ -20,7 +20,7 @@ type Href = "/settings" | "/saved" | "/blocked" | "/profile" | "/styleguide" | "
  * Delete account is only in Settings.
  */
 export function AccountDrawer({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { signOut } = useSession();
+  const { user, signOut } = useSession();
   const { downloadUrl } = useAppUpdate();
   const toast = useToast();
   const go = (href: Href) => {
@@ -31,6 +31,7 @@ export function AccountDrawer({ open, onClose }: { open: boolean; onClose: () =>
     <Sheet open={open} onClose={onClose} title="Your account" header={<ProfileHeader onPress={() => go("/profile")} />}>
       <View>
         <MenuItem icon={Bookmark} label="Saved" onPress={() => go("/saved")} />
+        {user?.isGlobalModerator && <MenuItem icon={Shield} label="Mod tools" onPress={() => go("/moderation")} />}
         <MenuItem icon={Settings} label="Settings" onPress={() => go("/settings")} />
         <MenuItem icon={Ban} label="Blocked people" onPress={() => go("/blocked")} />
         {__DEV__ && <MenuItem icon={Palette} label="Open the styleguide" onPress={() => go("/styleguide")} />}

@@ -326,6 +326,24 @@ export const ReportDecisionBodySchema = z.discriminatedUnion(
   { error: "Send decision: resolve or dismiss." }
 );
 
+/** `{id}` of `/api/v1/moderation/reports/{id}` and `…/messages` (#464). */
+export const PlatformReportParamsSchema = ModerationItemParamsSchema.pick({ id: true });
+
+/**
+ * Body of `POST /api/v1/moderation/reports/{id}` (#464): a global moderator's
+ * decision. `remove` also takes the post, comment or message down and needs a reason.
+ */
+export const PlatformDecisionBodySchema = z.discriminatedUnion(
+  "decision",
+  [
+    z.object({ decision: z.literal("dismiss") }),
+    z.object({ decision: z.literal("resolve") }),
+    z.object({ decision: z.literal("remove"), reason: ModReasonSchema }),
+  ],
+  { error: "Send decision: remove, resolve or dismiss." }
+);
+export type PlatformDecisionInput = z.input<typeof PlatformDecisionBodySchema>;
+
 /** Body of `POST …/moderation/posts/{id}/remove` and `…/comments/{id}/remove`. */
 export const RemovalBodySchema = z.object({ reason: ModReasonSchema });
 

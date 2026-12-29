@@ -10,6 +10,8 @@ describe("deep links (#272)", () => {
     ["/communities/cs_students", "/communities/cs_students"],
     ["/communities/cs_students/comments/9a1c-post/engines-and-looms", "/posts/9a1c-post"],
     ["/communities/cs_students/moderation", "/moderation/cs_students"],
+    // Site-wide reports (#464); the other global tools stay on the website.
+    ["/moderation", "/moderation"],
     ["/communities/cs_students/settings", "/community-settings/cs_students"],
     ["/posts/9a1c-post", "/posts/9a1c-post"],
     ["/u/ada", "/u/ada"],
@@ -49,7 +51,7 @@ describe("deep links (#272)", () => {
   });
 
   it("has no screen for unknown paths", () => {
-    for (const path of ["/moderation", "/communities/a/b", "/settings/unknown", "/security/not-me", "/verify-email", "/api/v1/feed"]) {
+    for (const path of ["/moderation/evidence", "/moderation/badges", "/communities/a/b", "/settings/unknown", "/security/not-me", "/verify-email", "/api/v1/feed"]) {
       expect(appPathForWebPath(path)).toBeNull();
     }
   });

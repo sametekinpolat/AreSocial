@@ -47,7 +47,7 @@ async function phone(user?: Awaited<ReturnType<typeof makeAppUser>>, token = TOK
 
 const notify = (
   userId: string,
-  { type = NotificationType.BADGE_REVOKED, ...data }: Partial<{ type: NotificationType; actorId: string; postId: string; createdAt: Date }> = {}
+  { type = NotificationType.BADGE_REVOKED, ...data }: Partial<{ type: NotificationType; actorId: string; postId: string; communityId: string; createdAt: Date }> = {}
 ) => prisma.notification.create({ data: { userId, type, ...data } });
 
 beforeEach(async () => {
@@ -172,6 +172,27 @@ describe("sendPendingPushes (#273)", () => {
     expect(sent[0][0]).toMatchObject({ body: "3 new notifications", badge: 3 });
     // Opens the list, so nothing is marked read (#457).
     expect(sent[0][0].data).toEqual({ url: "/notifications" });
+  });
+
+  it("names an urgent report also in a burst, and never its community (#464)", async () => {
+    const { user } = await phone();
+    const community = await makeCommunity(user);
+    const urgent = await notify(user.id, { type: NotificationType.URGENT_REPORT, communityId: community.id });
+    const later = (ms: number) => ({ createdAt: new Date(urgent.createdAt.getTime() + ms) });
+    await notify(user.id, later(1));
+    await notify(user.id, later(2));
+    const sent: Sent[] = [];
+    await pushRun(okSender(sent));
+    expect(sent[0]).toHaveLength(1);
+    // Apps from before #464 open the list with this link.
+    expect(sent[0][0]).toMatchObject({ title: "Urgent report", badge: 3, data: { url: `/notifications?open=${urgent.id}` }, collapseId: urgent.id });
+    expect(JSON.stringify(sent)).not.toContain(community.name);
+
+    await prisma.notification.updateMany({ where: { userId: user.id }, data: { isRead: true } });
+    await prisma.pushToken.updateMany({ data: { lastPushedAt: new Date(Date.now() - 60_000) } });
+    const waiting = await notify(user.id, { type: NotificationType.REPORTS });
+    await pushRun(okSender(sent));
+    expect(sent[1][0]).toMatchObject({ title: "Reports waiting", data: { url: `/notifications?open=${waiting.id}` } });
   });
 
   it("skips muted types, blocked users and read notifications", async () => {

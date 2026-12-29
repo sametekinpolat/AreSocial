@@ -26,23 +26,28 @@ export function RemovalSheet({ open, ...form }: RemovalFormProps & { open: boole
 }
 
 type RemovalFormProps = {
-  what: "post" | "comment";
+  what: "post" | "comment" | "message";
   /** The post announces an event, which goes too (#411). */
   isEvent?: boolean;
+  /** What else the moderator should know first. */
+  note?: string;
+  /** The AreSocial team always gives one. */
+  reasonRequired?: boolean;
   pending: boolean;
   onClose: () => void;
   onConfirm: (reason: string | undefined) => void;
 };
 
-function RemovalForm({ what, isEvent = false, pending, onClose, onConfirm }: RemovalFormProps) {
+function RemovalForm({ what, isEvent = false, note, reasonRequired = false, pending, onClose, onConfirm }: RemovalFormProps) {
   const [reason, setReason] = useState("");
   return (
     <>
       {isEvent && <Text variant="small">{EVENT_TAKEN_DOWN_HINT}</Text>}
-      <Field label={reasonLabel(false, `Why is this ${what} being removed?`)}>
+      {note && <Text variant="small">{note}</Text>}
+      <Field label={reasonLabel(reasonRequired, `Why is this ${what} being removed?`)}>
         <Input value={reason} onChangeText={setReason} placeholder="Breaks rule 2: no spam" accessibilityLabel="Reason" maxLength={MOD_REASON_MAX} />
       </Field>
-      <Button block variant="danger" icon={Trash2} loading={pending} onPress={() => onConfirm(reason.trim() || undefined)}>
+      <Button block variant="danger" icon={Trash2} loading={pending} disabled={reasonRequired && !reason.trim()} onPress={() => onConfirm(reason.trim() || undefined)}>
         {`Remove ${what}`}
       </Button>
       <Button block variant="ghost" disabled={pending} onPress={onClose}>

@@ -65,6 +65,8 @@ import type {
   SearchSuggestionsResponse,
   ModerationPanelResponse,
   ModerationReportsResponse,
+  PlatformReportsResponse,
+  ReportedMessageContext,
   ModerationRemovedComment,
   ModerationRemovedPost,
   ModerationReportStatus,
@@ -84,6 +86,7 @@ import type { DeletionRequestInput } from "../validations/account-deletion";
 import type { ReportInput } from "../validations/report";
 import { signedOutMessage } from "../sessions";
 import type { PostPayload } from "../composer/draft";
+import type { PlatformDecisionInput } from "../validations/api";
 import type { MediaPurpose } from "../validations/media";
 import type { CommentData, CommentReplies, CommentSort, CommentsPage, CommentThread } from "../comments";
 import type { FeedPostData } from "../posts";
@@ -927,6 +930,17 @@ export function createApiClient(options: ApiClientOptions) {
       /** Accepts (joins) or declines. */
       answer: (id: string, accept: boolean) =>
         request<InviteResponse>(`/invites/${encodeURIComponent(id)}`, { method: "PUT", body: { accept }, auth: "required" }),
+    },
+    /** Site-wide reports (#464), for global moderators with an authenticator app. */
+    platformModeration: {
+      /** Reports of one status, a page at a time, with the queue's counts. */
+      reports: (query: { status: ModerationReportStatus; cursor?: string }) =>
+        request<PlatformReportsResponse>("/moderation/reports", { query, auth: "required" }),
+      decide: (id: string, input: PlatformDecisionInput) =>
+        post<MessageResponse>(`/moderation/reports/${encodeURIComponent(id)}`, input, "required"),
+      /** The reported message and the ones around it. Every call is logged as evidence access: call it once per opening, and never cache it. */
+      openMessages: (id: string) =>
+        post<ReportedMessageContext>(`/moderation/reports/${encodeURIComponent(id)}/messages`, {}, "required"),
     },
     /** Reports (#113) on posts, comments and users. */
     reports: {

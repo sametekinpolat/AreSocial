@@ -19,6 +19,7 @@ import { guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
  * Push text goes through Expo, Google and Apple, so it never carries names,
  * titles, community names or comment text: only what kind of thing
  * happened, and a link made of ids (`/posts/{id}`, `/messages/{id}`) or `/notifications`.
+ * An urgent report always says so, also in a burst (#464).
  */
 
 /* ── This phone's token (API) ────────────────────────────────────────────── */
@@ -98,6 +99,9 @@ export type ExpoMessage = {
   body: string;
   /**
    * `url` is a path the app opens like a link (#272): `/posts/{id}`, `/messages/{id}` or `/notifications`.
+   * `/notifications?open={id}` opens the list and then what that notification is about, like a tap on its row
+   * (#464): a community's queue can't be linked here, because its address has the community's name. Apps from
+   * before it open only the list.
    * `notificationId` comes with a post: tapping the push marks that notification read (#457). A
    * conversation does that itself once it's open, and the list when a row in it is tapped.
    */
@@ -185,7 +189,7 @@ type DuePhone = {
   badge: number;
   /** New ones to push; 0 when all are muted, hidden or about a post that's gone (#472). */
   fresh: number;
-  /** The newest of those, null when there are none. */
+  /** The newest of those, an urgent report first (#464). Null when there are none. */
   notificationId: string | null;
   type: NotificationType | null;
   postId: string | null;
@@ -226,7 +230,7 @@ async function duePhones(cutoff: Date, after: string): Promise<DuePhone[]> {
     CROSS JOIN LATERAL (
       SELECT count(*)::int AS badge,
         (count(*) FILTER (WHERE f.fresh))::int AS fresh,
-        (array_agg(n.id ORDER BY n."createdAt" DESC, n.id) FILTER (WHERE f.fresh))[1] AS latest
+        (array_agg(n.id ORDER BY (n.type = 'URGENT_REPORT') DESC, n."createdAt" DESC, n.id) FILTER (WHERE f.fresh))[1] AS latest
       FROM "Notification" n
       CROSS JOIN LATERAL (
         SELECT n."createdAt" > p.since AND n."createdAt" <= ${cutoff} AND n.type <> ALL (p."mutedTypes")
@@ -250,14 +254,16 @@ function messageFor(phone: DuePhone): ExpoMessage | null {
     collapseId: phone.notificationId,
     tag: phone.notificationId,
   } as const;
-  if (phone.fresh > 1) return { ...base, title: "AreSocial", body: `${phone.fresh} new notifications`, data: { url: "/notifications" } };
+  if (phone.fresh > 1 && phone.type !== "URGENT_REPORT") return { ...base, title: "AreSocial", body: `${phone.fresh} new notifications`, data: { url: "/notifications" } };
   // Ids only: a post's web link has its title in the slug. A message's
   // push never says who sent it or what it says (#59).
   // A removed post has no page: its notice opens the list (#537).
   const data =
     phone.postId && phone.type !== "MODERATION"
       ? { url: `/posts/${phone.postId}${phone.commentId ? `?comment=${phone.commentId}` : ""}`, notificationId: phone.notificationId }
-      : { url: phone.conversationId ? `/messages/${phone.conversationId}` : "/notifications" };
+      : phone.type === "REPORTS" || phone.type === "URGENT_REPORT"
+        ? { url: `/notifications?open=${phone.notificationId}` }
+        : { url: phone.conversationId ? `/messages/${phone.conversationId}` : "/notifications" };
   return { ...base, ...NOTIFICATION_TEXT[phone.type], data };
 }
 

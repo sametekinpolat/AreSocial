@@ -15,6 +15,7 @@ import {
   MessageCircle,
   LogOut,
   Settings,
+  Shield,
   Menu,
   Plus,
   Bookmark,
@@ -102,7 +103,7 @@ function Badge({ count, className }: { count: number; className?: string }) {
 }
 
 /* ── User menu ─────────────────────────────────────────────────────────── */
-function UserMenu() {
+function UserMenu({ isGlobalModerator }: { isGlobalModerator: boolean }) {
   const { data: session } = useSession();
   if (!session?.user) return null;
 
@@ -139,6 +140,13 @@ function UserMenu() {
             <Bookmark /> Saved
           </Link>
         </DropdownMenuItem>
+        {isGlobalModerator && (
+          <DropdownMenuItem asChild>
+            <Link href="/moderation">
+              <Shield /> Mod tools
+            </Link>
+          </DropdownMenuItem>
+        )}
         <DropdownMenuItem asChild>
           <Link href="/settings">
             <Settings /> Settings
@@ -260,7 +268,15 @@ function useHideOnScroll() {
  * account drawer (#305). Guests get Home, Communities, create and "Log in",
  * which brings them back here afterwards. The same bar as the app's.
  */
-function MobileTabBar({ items, accountBadge }: { items: NavItem[]; accountBadge?: BadgeDisplay | null }) {
+function MobileTabBar({
+  items,
+  accountBadge,
+  isGlobalModerator,
+}: {
+  items: NavItem[];
+  accountBadge?: BadgeDisplay | null;
+  isGlobalModerator: boolean;
+}) {
   const pathname = usePathname();
   const { data: session } = useSession();
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -342,7 +358,7 @@ function MobileTabBar({ items, accountBadge }: { items: NavItem[]; accountBadge?
           </LoginLink>
         )}
       </div>
-      {member && <AccountDrawer open={drawerOpen} onOpenChange={setDrawerOpen} badge={accountBadge} />}
+      {member && <AccountDrawer open={drawerOpen} onOpenChange={setDrawerOpen} badge={accountBadge} isGlobalModerator={isGlobalModerator} />}
     </nav>
   );
 }
@@ -352,10 +368,12 @@ type AppShellProps = {
   userCommunities: { name: string }[];
   /** Your staff title, for the account drawer (#305). */
   accountBadge?: BadgeDisplay | null;
+  /** Shows "Mod tools" in the account menus (#603). /moderation checks access itself. */
+  isGlobalModerator?: boolean;
   children: React.ReactNode;
 };
 
-export function AppShell({ userCommunities, accountBadge, children }: AppShellProps) {
+export function AppShell({ userCommunities, accountBadge, isGlobalModerator = false, children }: AppShellProps) {
   const { data: session, status } = useSession();
   const { counts } = useRealtime();
   const unreadNotifications = counts.notifications;
@@ -463,7 +481,7 @@ export function AppShell({ userCommunities, accountBadge, children }: AppShellPr
             {/* On phones your account and "Log in" are in the bottom bar (#305). */}
             {status === "authenticated" ? (
               <div className="hidden md:block">
-                <UserMenu />
+                <UserMenu isGlobalModerator={isGlobalModerator} />
               </div>
             ) : status === "unauthenticated" ? (
               <Button size="sm" asChild className="hidden md:inline-flex">
@@ -498,7 +516,7 @@ export function AppShell({ userCommunities, accountBadge, children }: AppShellPr
         </main>
       </div>
 
-      <MobileTabBar items={items} accountBadge={accountBadge} />
+      <MobileTabBar items={items} accountBadge={accountBadge} isGlobalModerator={isGlobalModerator} />
     </div>
   );
 }

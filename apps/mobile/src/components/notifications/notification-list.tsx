@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState, type ReactElement } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { Pressable, View } from "react-native";
 import { FlashList } from "@shopify/flash-list";
-import { router, type Href } from "expo-router";
+import { router, useFocusEffect, type Href } from "expo-router";
 import { AtSign, BadgeMinus, Bell, BellRing, CalendarDays, Check, CheckCheck, CloudOff, Flag, Gavel, Mail, MessageCircle, Shield, ShieldAlert, ShieldX, Trash2, UserPlus, type LucideIcon } from "lucide-react-native";
 import type { AppNotification } from "@aresocial/shared/api";
 import { COMMUNITY_DELETION } from "@aresocial/shared/communities";
@@ -78,7 +78,7 @@ export function notificationText(n: AppNotification) {
     case "DIRECT_MESSAGE":
       return `${actor} sent you a message`;
     case "REPORTS": {
-      // #146: counted when the list loads; handled in Mod tools on the website.
+      // #146: counted when the list loads.
       const where = n.siteWide ? "site-wide" : `in c/${n.communityName ?? "a community"}`;
       const count = n.reportCount ?? 0;
       if (count === 0) return `No reports waiting ${where} anymore`;
@@ -261,9 +261,44 @@ export function NotificationList({ header }: { header?: ReactElement }) {
   );
 }
 
+/** What a tap on a notification does: marks it read and opens what it is about. */
+function useOpenNotification() {
+  const { colors } = useTheme();
+  const { mutate: markRead } = useMarkRead();
+  return useCallback(
+    (n: AppNotification) => {
+      if (!n.isRead) markRead(n.id);
+      const target = targetOf(n);
+      if (!target) return;
+      if ("screen" in target) router.push(target.screen);
+      else void openLink(target.page, colors);
+    },
+    [markRead, colors]
+  );
+}
+
+/**
+ * A tapped push asked for this notification (`/notifications?open=`, #464):
+ * opens it like a tap on its row, once the list has it. Leaving the tab first
+ * calls that off. `onDone` takes `open` off the address.
+ */
+export function OpenTappedNotification({ id, onDone }: { id: string; onDone: () => void }) {
+  const open = useOpenNotification();
+  const n = useNotifications("all").data?.items.find((item) => item.id === id);
+  const opened = useRef(false);
+  useEffect(() => {
+    if (!n || opened.current) return;
+    opened.current = true;
+    onDone();
+    open(n);
+  }, [n, open, onDone]);
+  useFocusEffect(useCallback(() => onDone, [onDone]));
+  return null;
+}
+
 function NotificationRow({ n, first, last }: { n: AppNotification; first: boolean; last: boolean }) {
   const { colors } = useTheme();
-  const markRead = useMarkRead();
+  const open = useOpenNotification();
   const kind = kindOf(n);
   const Icon = kind?.icon ?? Bell;
   const excerpt = useMemo(() => (n.excerpt ? markdownToDoc(n.excerpt) : null), [n.excerpt]);
@@ -272,13 +307,6 @@ function NotificationRow({ n, first, last }: { n: AppNotification; first: boolea
   const community = n.communityName ?? n.inviteCommunityName;
   // With nothing to open, a tap still marks it read.
   const canPress = !!target || !n.isRead;
-
-  const onPress = () => {
-    if (!n.isRead) markRead.mutate(n.id);
-    if (!target) return;
-    if ("screen" in target) router.push(target.screen);
-    else void openLink(target.page, colors);
-  };
 
   return (
     <View
@@ -294,7 +322,7 @@ function NotificationRow({ n, first, last }: { n: AppNotification; first: boolea
         accessibilityLabel={`${n.isRead ? "" : "Unread. "}${text}`}
         accessibilityHint={canPress && !target ? "Marks it as read" : undefined}
         disabled={!canPress}
-        onPress={onPress}
+        onPress={() => open(n)}
         className="flex-row gap-3 px-3 py-3 active:bg-surface-2"
       >
         {n.actorHandle ? (
