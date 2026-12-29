@@ -216,14 +216,17 @@ test.describe("radio groups", () => {
     await open(page, "/settings/preferences");
     const theme = main(page).getByRole("radiogroup", { name: "Theme" });
     const option = (name: string) => theme.getByRole("radio", { name });
+    /** Radix moves the focus just after the key goes down, and picks while it's held, however briefly. */
+    const arrowTo = async (name: string) => {
+      await page.keyboard.down("ArrowRight");
+      await expect(option(name)).toBeFocused();
+      await page.keyboard.up("ArrowRight");
+      await expect(option(name)).toBeChecked();
+    };
     await option("Light").click();
-    await page.keyboard.press("ArrowRight");
-    await expect(option("Dark")).toBeFocused();
-    await expect(option("Dark")).toBeChecked();
+    await arrowTo("Dark");
     await expect(page.locator("html")).toHaveClass(/dark/);
-    await page.keyboard.press("ArrowRight");
-    await expect(option("Auto")).toBeFocused();
-    await expect(option("Auto")).toBeChecked();
+    await arrowTo("Auto");
 
     await page.keyboard.press("Shift+Tab");
     await expect(theme.locator(":focus")).toHaveCount(0);
@@ -236,7 +239,9 @@ test.describe("radio groups", () => {
     await page.getByRole("button", { name: "Account menu" }).press("Enter");
     const option = (name: string) => page.getByRole("menuitemradio", { name });
     await expect(page.getByRole("menuitem", { name: "View profile" })).toBeFocused();
+    // The menu moves the focus just after each key, so every step waits for it.
     await page.keyboard.press("End");
+    await expect(page.getByRole("menuitem", { name: "Log out" })).toBeFocused();
     await page.keyboard.press("ArrowUp");
     await expect(option("Auto")).toBeFocused();
     await page.keyboard.press("ArrowUp");
@@ -246,6 +251,7 @@ test.describe("radio groups", () => {
     await expect(page.locator("html")).toHaveClass(/dark/);
     // Still open; and back to what the other tests expect.
     await page.keyboard.press("ArrowDown");
+    await expect(option("Auto")).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(option("Auto")).toBeChecked();
     await expect(option("Auto")).toBeFocused();
@@ -281,6 +287,7 @@ test.describe("a choice that is saved at once", () => {
     await expect(second).toBeChecked();
 
     await page.keyboard.press("ArrowDown");
+    await expect(third).toBeFocused();
     await page.keyboard.press("Space");
     await expect(third).toBeChecked();
     await expectSaved();
