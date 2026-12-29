@@ -2,8 +2,9 @@ import { Client } from "pg";
 import { describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { accountIds } from "@/lib/services/account-lookup";
+import { sendMessage } from "@/lib/services/messages";
 import { getHomeFeed, getHomeFeedPage } from "@/lib/services/posts";
-import { makeCommunity, makePost, makeUser } from "./factories";
+import { expectOk, makeCommunity, makePost, makeUser } from "./factories";
 
 /**
  * #197: the queries every page runs have an index to use. Test data is tiny,
@@ -199,6 +200,34 @@ describe("the account lookups Prisma sends (#417)", () => {
       expect(plans.join("\n")).toContain(`User_${field}_key`);
       expect(plans.join("\n")).toContain(`DeletedAccount_${field}_idx`);
     }
+  });
+});
+
+describe("the limit check when sending a direct message (#481)", () => {
+  it("looks for the first reply by the conversation's dates, and counts nothing after one", async () => {
+    const [ada, ben, cy] = [await makeUser(), await makeUser(), await makeUser()];
+    const { conversationId } = expectOk(await sendMessage(ada.id, ben.id, "Hi")).message;
+    const elsewhere = expectOk(await sendMessage(ben.id, cy.id, "Hi")).message.conversationId;
+    // A long conversation, and older messages Ben wrote to someone else: the lookup reads neither.
+    await prisma.$executeRaw`
+      INSERT INTO "Message" (id, "conversationId", "senderId", body, "createdAt")
+      SELECT gen_random_uuid(), ${conversationId}::uuid, CASE WHEN i % 2 = 0 THEN ${ada.id}::uuid ELSE ${ben.id}::uuid END,
+        'Hello', now() + i * interval '1 minute'
+      FROM generate_series(1, 3000) AS i
+      UNION ALL
+      SELECT gen_random_uuid(), ${elsewhere}::uuid, ${ben.id}::uuid, 'Hello', now() - i * interval '1 minute'
+      FROM generate_series(1, 500) AS i`;
+    await prisma.$executeRawUnsafe(`ANALYZE "Message"`);
+
+    const queries = await sentQueries(async () => expectOk(await sendMessage(ada.id, ben.id, "Hello again")));
+    // The checks run before the message is stored; Prisma reads that one back after.
+    const checks = queries.slice(0, queries.findIndex((q) => q.text?.startsWith("INSERT")));
+    const reads = checks.filter((q) => q.text?.includes('"public"."Message"'));
+    expect(reads).toHaveLength(1);
+    const lookup = await plan(reads[0].text, ...reads[0].values);
+    expect(lookup).toMatch(/^Limit/);
+    expect(lookup).toContain("Message_conversationId_createdAt_idx");
+    expect(lookup).not.toContain("Sort");
   });
 });
 
