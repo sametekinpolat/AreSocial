@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { Page } from "@playwright/test";
 import { as, expect, test, toast, visible } from "./fixtures";
 import { COMMUNITY, USERS, WELCOME_POST } from "./data";
 import { idOf, one, query } from "./db";
@@ -41,6 +42,8 @@ test.describe("communities", () => {
 
 test.describe("searching every community (#421)", () => {
   test.use(as("outsider"));
+  // By role, not by label: while the page streams in, a hidden copy of the box can stay behind for a moment, and getByLabel finds both.
+  const searchBox = (page: Page) => page.getByRole("searchbox", { name: "Search communities" });
 
   /** The oldest community, and enough newer ones to fill the first page of New. */
   async function makeTarget() {
@@ -66,7 +69,7 @@ test.describe("searching every community (#421)", () => {
     await expect(main.getByRole("button", { name: "Load more" })).toBeVisible();
     await expect(link).toHaveCount(0);
 
-    const box = page.getByLabel("Search communities");
+    const box = searchBox(page);
     await box.fill(name.replace("_", " ").toLowerCase());
     await expect(link).toBeVisible();
     await expect(main.getByText("1 community found.")).toBeAttached();
@@ -92,7 +95,7 @@ test.describe("searching every community (#421)", () => {
     const main = page.getByRole("main");
     await page.goto("/communities");
     await main.getByRole("tab", { name: /Joined/ }).click();
-    const box = page.getByLabel("Search communities");
+    const box = searchBox(page);
     await box.fill(name);
     await expect(main.getByRole("heading", { name: "Other communities" })).toBeVisible();
     await expect(main.getByRole("link", { name: `c/${name}` })).toBeVisible();
@@ -113,7 +116,7 @@ test.describe("searching every community (#421)", () => {
   test("never says nothing matches when the search failed", async ({ page }) => {
     await page.goto("/communities");
     await page.route("**/api/communities/search?*", (route) => route.abort());
-    await page.getByLabel("Search communities").fill("e2e club");
+    await searchBox(page).fill("e2e club");
     const main = page.getByRole("main");
     await expect(main.getByText("Can't reach AreSocial. Check your connection and try again.")).toBeVisible();
     await expect(main.getByText("Nothing matches")).toHaveCount(0);
