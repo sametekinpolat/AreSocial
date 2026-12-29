@@ -23,6 +23,7 @@ import { useConfirm } from "@/hooks/use-confirm";
 import { useFormMessage } from "@/hooks/use-form-error";
 import { useSend } from "@/hooks/use-send";
 import { callAction } from "@/lib/call-action";
+import { formatShortDate } from "@/lib/format";
 import type { EvidenceRecord } from "@/lib/services/evidence";
 import { EVIDENCE_LIMITS } from "@aresocial/shared/validations/evidence";
 import { FileHash } from "./file-hash";
@@ -334,7 +335,7 @@ function EvidenceItem({
             "Until no legal hold or open report needs it"
           ) : record.expiresAt ? (
             <time dateTime={new Date(record.expiresAt).toISOString()}>
-              {new Date(record.expiresAt).toLocaleDateString("en", { dateStyle: "medium" })}
+              {formatShortDate(record.expiresAt)}
             </time>
           ) : record.legalHold ? (
             "Until the hold is released"

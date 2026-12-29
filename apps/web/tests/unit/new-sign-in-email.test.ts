@@ -34,7 +34,7 @@ describe("sendNewSignInEmail", () => {
     expect(mail.html).toContain("&lt;img src=x onerror=&quot;alert(1)&quot;&gt;");
     expect(mail.html).toContain("the AreSocial app");
     expect(mail.html).toContain("Istanbul, Turkey · Turk Telekom · 88.230.10.4");
-    expect(mail.html).toContain("12 December 2026 at 13:00 (Istanbul time)");
+    expect(mail.html).toContain("12 Dec 2026, 13:00 (Istanbul time)");
     expect(mail.html).toContain("/settings/account#devices");
     expect(mail.html).toContain("/security/not-me?token=TOKEN123");
     expect(mail.html).toContain("14 days");

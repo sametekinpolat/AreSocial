@@ -1,6 +1,4 @@
-import { formatRelativeDate } from "@/lib/format"
-
-const FULL = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short" })
+import { formatFullDate, formatRelativeDate } from "@/lib/format"
 
 /** <time> with a compact relative label and the full date on hover. */
 export function RelativeTime({
@@ -16,7 +14,7 @@ export function RelativeTime({
   return (
     <time
       dateTime={d.toISOString()}
-      title={FULL.format(d)}
+      title={formatFullDate(d)}
       className={className}
       suppressHydrationWarning
     >

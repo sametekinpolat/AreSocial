@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { formatIstanbulDate } from "@aresocial/shared/event-time";
 import { Logo } from "@/components/brand/logo";
 import { MarkdownContent } from "@/components/markdown-content";
 import { Chip } from "@/components/ui/chip";
@@ -7,8 +8,6 @@ import { ModeToggle } from "@/components/ui/mode-toggle";
 import type { FaqDoc, LegalDoc } from "@/content/legal";
 import { LegalLinks } from "@/components/legal/legal-links";
 import { SourceCredit } from "@/components/legal/source-credit";
-
-const UPDATED = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
 
 /**
  * Terms, Privacy, FAQ and About (#307). A plain reading layout instead of
@@ -32,7 +31,7 @@ export function LegalPage({ doc }: { doc: LegalDoc | FaqDoc }) {
         </div>
         <p className="mt-2 text-fg-muted">{doc.description}</p>
         <p className="mt-1 text-sm text-fg-subtle">
-          Last updated <time dateTime={doc.updated}>{UPDATED.format(new Date(doc.updated))}</time>
+          Last updated <time dateTime={doc.updated}>{formatIstanbulDate(doc.updated)}</time>
         </p>
 
         {doc.draft && (
