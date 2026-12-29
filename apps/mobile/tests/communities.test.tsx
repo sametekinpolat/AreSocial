@@ -11,6 +11,7 @@ import { communityKeys } from "@/hooks/use-posts";
 import { api } from "@/lib/api";
 import { searchRows } from "@/lib/communities";
 import { useSession } from "@/providers/session";
+import { cacheMyCommunities } from "./my-communities";
 import { TestProviders, testQueryClient } from "./providers";
 
 jest.mock("expo-router", () => ({ router: { push: jest.fn() } }));
@@ -123,6 +124,14 @@ describe("joining from a community card", () => {
     await renderCard();
     await fireEvent.press(screen.getByRole("button", { name: "Join c/cs_students" }));
     await waitFor(() => expect(client.getQueryState(key)?.isInvalidated).toBe(true));
+  });
+
+  it("loads your communities again, even while nothing shows them (#490)", async () => {
+    const load = cacheMyCommunities(client);
+    setMembership.mockResolvedValue({ isMember: true, memberCount: 11 });
+    await renderCard();
+    await fireEvent.press(screen.getByRole("button", { name: "Join c/cs_students" }));
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(1));
   });
 
   it("sends one request when two cards show the community (#427)", async () => {

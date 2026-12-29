@@ -16,7 +16,7 @@ import { useToast } from "@/components/ui";
 import { api } from "@/lib/api";
 import { errorMessage, isApiError } from "@/lib/errors";
 import { useSession } from "@/providers/session";
-import { myCommunitiesKey } from "./use-my-communities";
+import { reloadMyCommunities } from "./use-my-communities";
 import { notificationKeys } from "./use-notifications";
 import { communityKeys, nextCursor } from "./use-posts";
 import { useRefreshOwnProfile } from "./use-profile";
@@ -125,6 +125,11 @@ export function setCachedMembership(queryClient: QueryClient, name: string, stat
   );
 }
 
+const membershipKey = (name: string) => ["membership", name.toLowerCase()] as const;
+
+/** Whether joining or leaving this community is still being saved. */
+export const useIsChangingMembership = (name: string) => useIsMutating({ mutationKey: membershipKey(name) }) > 0;
+
 /**
  * Join / leave one community. `current` is what the screen shows now.
  * Guests are sent to sign in instead. The key ties it to its community, like
@@ -136,7 +141,7 @@ export function useMembership(name: string, current: MembershipResponse) {
   const toast = useToast();
   const refreshOwnProfile = useRefreshOwnProfile();
 
-  const mutationKey = ["membership", name.toLowerCase()];
+  const mutationKey = membershipKey(name);
   const mutation = useMutation({
     mutationKey,
     mutationFn: ({ next }: { next: MembershipResponse; previous: MembershipResponse }) => api.communities.setMembership(name, next.isMember),
@@ -150,7 +155,7 @@ export function useMembership(name: string, current: MembershipResponse) {
       void queryClient.invalidateQueries({ queryKey: communityKeys.detail(name) });
       // The sidebar's "My communities", and the directory's Joined. Popular and
       // New keep their order while you look at them.
-      void queryClient.invalidateQueries({ queryKey: myCommunitiesKey });
+      void reloadMyCommunities(queryClient);
       void queryClient.invalidateQueries({ queryKey: directoryKeys.joined });
       // Joining answers an open invite (#459).
       if (state.isMember) void queryClient.invalidateQueries({ queryKey: notificationKeys.lists });
@@ -164,7 +169,7 @@ export function useMembership(name: string, current: MembershipResponse) {
     },
   });
 
-  const isPending = useIsMutating({ mutationKey }) > 0;
+  const isPending = useIsChangingMembership(name);
 
   function setMember(member: boolean) {
     if (status !== "signed-in") {
@@ -187,7 +192,7 @@ export function useCreateCommunity() {
     onSuccess: () => {
       refreshOwnProfile();
       // You're its first member: the sidebar and the composer's picker list it.
-      void queryClient.invalidateQueries({ queryKey: myCommunitiesKey });
+      void reloadMyCommunities(queryClient);
       return queryClient.invalidateQueries({ queryKey: directoryKey });
     },
   });

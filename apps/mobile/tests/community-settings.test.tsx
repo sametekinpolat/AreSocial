@@ -9,8 +9,8 @@ import { COMMUNITY_SWATCHES } from "@aresocial/shared/design";
 import { RULE_LIMITS } from "@aresocial/shared/validations/community";
 import CommunitySettingsScreen from "@/app/(app)/community-settings/[name]";
 import { directoryKeys } from "@/hooks/use-communities";
-import { myCommunitiesKey } from "@/hooks/use-my-communities";
 import { api } from "@/lib/api";
+import { cacheMyCommunities } from "./my-communities";
 import { TestProviders, testQueryClient } from "./providers";
 
 /** Community settings in the app (#271): rules, the moderator team and the community's status. */
@@ -307,19 +307,22 @@ describe("status and danger zone", () => {
   });
 
   it("reloads the lists of communities after closing, not after a rule change (#426)", async () => {
-    const lists = [directoryKeys.list("popular"), directoryKeys.joined, myCommunitiesKey];
-    for (const key of lists) client.setQueryData(key, key === myCommunitiesKey ? [] : { pages: [], pageParams: [] });
+    const lists = [directoryKeys.list("popular"), directoryKeys.joined];
+    for (const key of lists) client.setQueryData(key, { pages: [], pageParams: [] });
+    const loadMine = cacheMyCommunities(client);
     const outdated = () => lists.map((key) => client.getQueryState(key)?.isInvalidated);
     await wrap();
     await fireEvent.press(await screen.findByRole("button", { name: 'Delete "Be kind"' }));
     await pressAlert("Delete");
     await waitFor(() => expect(settings.deleteRule).toHaveBeenCalled());
     await waitFor(() => expect(client.isMutating()).toBe(0));
-    expect(outdated()).toEqual([false, false, false]);
+    expect(outdated()).toEqual([false, false]);
+    expect(loadMine).not.toHaveBeenCalled();
 
     await fireEvent.press(button("Close community"));
     await pressAlert("Close");
-    await waitFor(() => expect(outdated()).toEqual([true, true, true]));
+    await waitFor(() => expect(outdated()).toEqual([true, true]));
+    expect(loadMine).toHaveBeenCalledTimes(1);
   });
 
   it("transfers ownership after asking", async () => {
