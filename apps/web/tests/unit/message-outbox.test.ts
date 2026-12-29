@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { DirectMessage } from "@aresocial/shared/api";
 import { NETWORK_MESSAGE } from "@aresocial/shared/request-errors";
-import { claimOutbox, messageSender, outboxOf, removeUnsent, retryUnsent, SendError, sendMessage, takeSent } from "@/lib/messages/outbox";
+import { claimOutbox, keepTyped, messageSender, outboxOf, removeUnsent, retryUnsent, SendError, sendMessage, takeSent, takeTyped } from "@/lib/messages/outbox";
 
 /** Messages on their way (#383): in order, one at a time per person, each settled by its own answer. */
 
@@ -137,6 +137,22 @@ describe("message outbox", () => {
     expect(got).toEqual(["one", "two"]);
     expect(outboxOf("deniz").sent).toEqual([]);
     stop();
+  });
+
+  it("keeps what was being typed only when the new conversation moves, once and for one account (#539)", async () => {
+    const { deliver, nth } = server();
+    sendMessage("deniz", "one", deliver);
+    keepTyped("deniz", "half a sent");
+    expect(takeTyped("deniz")).toBe("");
+    (await nth(0)).answer(stored("one"));
+    await settled([]);
+    keepTyped("deniz", "half a sentence");
+    expect(takeTyped("ece")).toBe("");
+    expect(takeTyped("deniz")).toBe("half a sentence");
+    expect(takeTyped("deniz")).toBe("");
+    keepTyped("deniz", "private");
+    claimOutbox("someone-else");
+    expect(takeTyped("deniz")).toBe("");
   });
 
   it("drops everything for another account, and never sends what was waiting", async () => {

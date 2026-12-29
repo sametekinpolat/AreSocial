@@ -42,6 +42,7 @@ import { callAction } from "@/lib/call-action";
 import {
   claimOutbox,
   EMPTY_OUTBOX,
+  keepTyped,
   messageSender,
   outboxOf,
   removeUnsent,
@@ -50,6 +51,7 @@ import {
   sendMessage,
   subscribeOutbox,
   takeSent,
+  takeTyped,
   type UnsentMessage,
 } from "@/lib/messages/outbox";
 import { cn } from "@/lib/utils";
@@ -331,7 +333,7 @@ export function ConversationView({
           ))}
         </ol>
       </div>
-      <Composer canSend={canSend} onSend={send} />
+      <Composer to={other.id} starting={!id} canSend={canSend} onSend={send} />
     </>
   );
 }
@@ -682,13 +684,38 @@ function UnsentBubble({
 
 /* ── Composer ────────────────────────────────────────────────────────────── */
 
-function Composer({ canSend, onSend }: { canSend: MessageEligibility; onSend: (body: string) => void }) {
+function Composer({
+  to,
+  starting,
+  canSend,
+  onSend,
+}: {
+  to: string;
+  /** The first message will move the conversation to its own address, with a new composer. */
+  starting: boolean;
+  canSend: MessageEligibility;
+  onSend: (body: string) => void;
+}) {
   const [text, setText] = useState("");
   const ref = useAutoHeight(text);
   // Desktop: Enter sends, Shift+Enter is a new line. Phones: Enter is a new line.
   const enterSends = useMediaQuery("(hover: hover) and (pointer: fine)");
   const left = MESSAGE_LIMITS.bodyMax - text.length;
   const ready = text.trim().length > 0 && left >= 0;
+
+  // What you type while the conversation moves goes along (#539). Before paint, so the text and the focus never blink.
+  const latest = useRef(text);
+  useLayoutEffect(() => {
+    latest.current = text;
+  }, [text]);
+  useLayoutEffect(() => {
+    if (starting) return () => keepTyped(to, latest.current);
+    const kept = takeTyped(to);
+    if (!kept) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the old composer hands it over only as this one appears
+    setText(kept);
+    ref.current?.focus();
+  }, [to, starting, ref]);
 
   const submit = () => {
     if (!ready) return;

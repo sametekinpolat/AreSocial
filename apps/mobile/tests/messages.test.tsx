@@ -446,6 +446,36 @@ describe("several messages at once (#383)", () => {
     expect(api.conversations.reply).toHaveBeenCalledWith("c1", "two", expect.any(String));
   });
 
+  it("keeps what you type while a new conversation moves to its address, once (#539)", async () => {
+    mockParams.username = "deniz";
+    jest.mocked(api.users.get).mockResolvedValue({
+      user: { id: "u-deniz", username: "deniz", name: null, image: null },
+      badges: [],
+    } as unknown as Awaited<ReturnType<typeof api.users.get>>);
+    jest.mocked(api.messages.canMessage).mockResolvedValue({ allowed: true, reason: null, conversationId: null });
+    const type = async (text: string) => fireEvent.changeText(await screen.findByLabelText("Message"), text);
+
+    // Leaving before it moves keeps nothing.
+    const left = await wrap(<NewConversationScreen />);
+    await type("never mind");
+    await left.unmount();
+    const view = await wrap(<NewConversationScreen />);
+    expect((await screen.findByLabelText("Message")).props.value).toBe("");
+
+    await write("one");
+    await type("We meet at");
+    jest.mocked(api.messages.canMessage).mockResolvedValue({ allowed: true, reason: null, conversationId: "c1" });
+    await (await nth(0)).arrive("m3");
+    await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/messages/c1"));
+    await view.unmount();
+
+    const opened = await openChat();
+    expect((await screen.findByLabelText("Message")).props.value).toBe("We meet at");
+    await opened.unmount();
+    await openChat();
+    expect((await screen.findByLabelText("Message")).props.value).toBe("");
+  });
+
   it("drops them on sign-out, and never sends the ones waiting", async () => {
     const view = await openChat();
     await write("one");
