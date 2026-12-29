@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { ArrowRight, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -8,6 +8,8 @@ import { Field } from "@/components/ui/field";
 import { InlineAlert } from "@/components/ui/inline-alert";
 import { PasswordInput, PasswordStrengthMeter } from "@/components/auth/password-input";
 import { usePasswordStrength } from "@/hooks/use-password-strength";
+import { useFormError } from "@/hooks/use-form-error";
+import { useSend } from "@/hooks/use-send";
 import { resetPasswordAction } from "@/actions/auth";
 import { callAction } from "@/lib/call-action";
 import { AUTH_LIMITS } from "@aresocial/shared/validations/auth";
@@ -24,8 +26,8 @@ export function ResetPasswordForm({
   username: string | null;
   minLength: number;
 }) {
-  const [isPending, startTransition] = useTransition();
-  const [error, setError] = useState<string | null>(null);
+  const [isPending, send] = useSend();
+  const [error, setError] = useFormError("Your password wasn't changed.");
   const [done, setDone] = useState<string | null>(null);
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
@@ -40,7 +42,7 @@ export function ResetPasswordForm({
     setError(null);
     const formData = new FormData(e.currentTarget);
 
-    startTransition(async () => {
+    send(async () => {
       const result = await callAction(() => resetPasswordAction(token, formData));
       if (result.ok) setDone(result.message);
       else setError(result.error);

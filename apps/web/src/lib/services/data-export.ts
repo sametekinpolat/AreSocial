@@ -3,8 +3,8 @@ import { UnrecoverableError } from "bullmq";
 import { prisma } from "@/lib/prisma";
 import { DataExportStatus } from "@/generated/prisma/client";
 import { enqueueDataExport, isDataExportQueued } from "@/lib/media/queue";
-import { deleteObjects, presignDownload, putPrivateFile, readObject } from "@/lib/media/storage";
-import { sendDataExportReadyEmail } from "@/lib/mail";
+import { deleteObjects, presignDownload, putPrivateFile, readObject, tryDeleteObjects } from "@/lib/media/storage";
+import { sendEmailLater } from "@/lib/email-queue";
 import { collectUserData } from "@/lib/data-export/collect";
 import { DATA_EXPORT_LIMITS, dataExportDir, dataExportJobLimits, dataExportKey } from "@/lib/data-export/config";
 import { exportReadme } from "@/lib/data-export/files";
@@ -184,10 +184,8 @@ export async function buildDataExport(exportId: string, now = new Date()): Promi
     }
 
     const user = await prisma.user.findUnique({ where: { id: request.userId }, select: { email: true } });
-    if (user?.email) {
-      // Only a notice (#404): the export is ready in Settings, and a retry would skip it.
-      await sendDataExportReadyEmail(user.email, expiresAt).catch((error) => console.error("sendDataExportReadyEmail failed", error));
-    }
+    // Only a notice (#404): the export is ready in Settings either way.
+    if (user?.email) await sendEmailLater("data-export-ready", { to: user.email, expiresAt: expiresAt.toISOString() });
     return { status: "ready", bytes };
   } catch (error) {
     if (error instanceof ZipTooLargeError || signal.aborted) {
@@ -226,14 +224,16 @@ export async function failDataExport(exportId: string, reason: string = FAILURE.
  * Scheduled: deletes ZIPs past their expiry and those of failed requests, and
  * fails requests stuck in PENDING well past the time limit whose job is gone.
  * Requests that still wait for their turn are left alone (#390).
+ * `kept` counts the files storage didn't delete.
  */
-export async function expireDataExports(now = new Date()): Promise<{ expired: number; failed: number }> {
-  const due = await prisma.dataExport.findMany({
+export async function expireDataExports(now = new Date()): Promise<{ expired: number; failed: number; kept: number }> {
+  const expiring = await prisma.dataExport.findMany({
     where: { status: DataExportStatus.READY, expiresAt: { lte: now } },
     select: { id: true, objectKey: true },
   });
-  const keys = due.flatMap((d) => (d.objectKey ? [d.objectKey] : []));
-  await deleteObjects("VAULT", keys);
+  // Only forget a ZIP the store deleted; the next run tries the others again (#476).
+  const kept = new Set(await tryDeleteObjects("VAULT", expiring.flatMap((d) => (d.objectKey ? [d.objectKey] : []))));
+  const due = expiring.filter((d) => !d.objectKey || !kept.has(d.objectKey));
   const expired = due.length
     ? (
         await prisma.dataExport.updateMany({
@@ -247,9 +247,14 @@ export async function expireDataExports(now = new Date()): Promise<{ expired: nu
     where: { status: DataExportStatus.FAILED, objectKey: { not: null } },
     select: { id: true, objectKey: true },
   });
+  let keptFiles = kept.size;
   if (leftover.length) {
-    await deleteObjects("VAULT", leftover.map((d) => d.objectKey!));
-    await prisma.dataExport.updateMany({ where: { id: { in: leftover.map((d) => d.id) } }, data: { objectKey: null } });
+    const keptLeftover = new Set(await tryDeleteObjects("VAULT", leftover.map((d) => d.objectKey!)));
+    keptFiles += keptLeftover.size;
+    await prisma.dataExport.updateMany({
+      where: { id: { in: leftover.filter((d) => !keptLeftover.has(d.objectKey!)).map((d) => d.id) } },
+      data: { objectKey: null },
+    });
   }
 
   const stuckBefore = new Date(now.getTime() - 2 * dataExportJobLimits().timeoutMs - 60 * 60 * 1000);
@@ -263,5 +268,5 @@ export async function expireDataExports(now = new Date()): Promise<{ expired: nu
     await failDataExport(id);
     failed += 1;
   }
-  return { expired, failed };
+  return { expired, failed, kept: keptFiles };
 }

@@ -91,9 +91,9 @@ export async function listBlockedUsers(blockerId: string): Promise<BlockedUser[]
  * Whether either user blocked the other. Every way for one user to reach
  * another (replies, direct messages #59) checks this first.
  */
-export async function isBlockedBetween(a: string, b: string): Promise<boolean> {
+export async function isBlockedBetween(a: string, b: string, db: Prisma.TransactionClient = prisma): Promise<boolean> {
   if (a === b) return false;
-  const row = await prisma.userBlock.findFirst({
+  const row = await db.userBlock.findFirst({
     where: {
       OR: [
         { blockerId: a, blockedId: b },

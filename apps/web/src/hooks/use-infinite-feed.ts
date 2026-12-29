@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useState, useTransition } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { useSession } from "next-auth/react";
 import { callAction } from "@/lib/call-action";
 import type { Page } from "@aresocial/shared/api";
 import type { ServiceResult } from "@aresocial/shared/result";
+import { useSend } from "@/hooks/use-send";
 
 type Item = { id: string };
 type Loaded<T> = { items: T[]; nextCursor: string | null };
@@ -51,6 +52,34 @@ if (typeof window !== "undefined") {
   );
 }
 
+/** The feeds on screen, told when one of their items changes. */
+const onScreen = new Set<(viewerId: string, id: string, now: Item | null) => void>();
+
+/** `items` with one of them as it is `now`, or without it. */
+export function changeItem<T extends Item>(items: T[], id: string, now: Item | null): T[] {
+  if (!items.some((item) => item.id === id)) return items;
+  return now ? items.map((item) => (item.id === id ? { ...item, ...now } : item)) : items.filter((item) => item.id !== id);
+}
+
+/**
+ * Shows an edit or a deletion (`null`) in every feed this tab has loaded
+ * for the viewer, on screen or kept for Back (#362). The server sends only
+ * the first batch again after a change, so later batches would stay as they were.
+ */
+export function changeLoadedItem(viewerId: string, id: string, now: Item | null) {
+  for (const [key, feed] of loadedFeeds) {
+    if (key.startsWith(`${viewerId}:`)) loadedFeeds.set(key, { ...feed, items: changeItem(feed.items, id, now) });
+  }
+  onScreen.forEach((change) => change(viewerId, id, now));
+}
+
+type Restored<T> = Loaded<T> & { scrollY: number };
+
+/** What this feed had loaded, if Back or Forward brought the reader to it. */
+function loadedBefore<T extends Item>(key: string): Restored<T> | null {
+  return ((fromHistory && loadedFeeds.get(key)) || null) as unknown as Restored<T> | null;
+}
+
 /** Appends `more`, leaving out anything already shown. */
 export function appendPage<T extends Item>(items: T[], more: T[]): T[] {
   const seen = new Set(items.map((item) => item.id));
@@ -66,8 +95,10 @@ export function appendPage<T extends Item>(items: T[], more: T[]): T[] {
  * - Loaded posts that rank after the fresh batch stay, with their cursor,
  *   so the reader keeps their place and nothing falls into a gap.
  * - If none of the old posts are in the fresh batch, the feed starts over.
+ * - A fresh batch without a cursor is the whole feed, so nothing older is kept.
  */
 export function mergeFirstPage<T extends Item>(shown: Loaded<T>, first: Page<T>): Loaded<T> {
+  if (first.nextCursor === null) return { items: first.items, nextCursor: null };
   const firstIds = new Set(first.items.map((item) => item.id));
   let last = -1;
   shown.items.forEach((item, i) => {
@@ -90,10 +121,7 @@ export function useInfiniteFeed<T extends Item>(
   load: (cursor: string) => Promise<ServiceResult<Page<T>>>
 ) {
   const key = `${useSession().data?.user?.id ?? ""}:${feed}`;
-  const [restored] = useState(() => {
-    const cached = fromHistory ? loadedFeeds.get(key) : undefined;
-    return cached ? (cached as unknown as Loaded<T> & { scrollY: number }) : null;
-  });
+  const [restored, setRestored] = useState(() => loadedBefore<T>(key));
   const [state, setState] = useState(() => ({
     key,
     first,
@@ -101,17 +129,17 @@ export function useInfiniteFeed<T extends Item>(
   }));
   const [error, setError] = useState<string | null>(null);
   const [added, setAdded] = useState(0);
-  const [isPending, startTransition] = useTransition();
+  const [isPending, send] = useSend();
 
-  // A new feed or sort starts over; a fresh first batch of the same feed is merged in.
+  // A new feed or sort starts over, unless Back or Forward brought it back (#420);
+  // a fresh first batch of the same feed is merged in.
   let current = state;
   if (state.key !== key || state.first !== first) {
-    current =
-      state.key !== key
-        ? { key, first, items: first.items, nextCursor: first.nextCursor }
-        : { key, first, ...mergeFirstPage(state, first) };
+    const shown = state.key === key ? state : loadedBefore<T>(key);
+    current = { key, first, ...(shown ? mergeFirstPage(shown, first) : { items: first.items, nextCursor: first.nextCursor }) };
     setState(current);
     if (state.key !== key) {
+      setRestored(shown as Restored<T> | null);
       setError(null);
       setAdded(0);
     }
@@ -127,6 +155,14 @@ export function useInfiniteFeed<T extends Item>(
     const saved = loadedFeeds.get(key);
     loadedFeeds.set(key, { items: state.items, nextCursor: state.nextCursor, scrollY: saved?.scrollY ?? 0 });
   }, [key, state.items, state.nextCursor]);
+
+  useEffect(() => {
+    const change = (viewerId: string, id: string, now: Item | null) => {
+      if (key.startsWith(`${viewerId}:`)) setState((prev) => ({ ...prev, items: changeItem(prev.items, id, now) }));
+    };
+    onScreen.add(change);
+    return () => void onScreen.delete(change);
+  }, [key]);
 
   // Remember the scroll position while this feed is on screen. A layout effect
   // stops listening before the next page scrolls to the top: a plain effect
@@ -150,7 +186,7 @@ export function useInfiniteFeed<T extends Item>(
   const more = () => {
     const cursor = current.nextCursor;
     if (!cursor || isPending) return;
-    startTransition(async () => {
+    send(async () => {
       const result = await callAction(() => load(cursor));
       if (!result.ok) {
         setError(result.error);

@@ -1,4 +1,5 @@
 import type { NextAuthConfig } from "next-auth";
+import { accountGate, GATE_PAGES } from "@/lib/account-gate";
 import { AUTH_PAGES, safeCallbackUrl } from "@/lib/auth-redirect";
 import { LEGAL_PAGES } from "@aresocial/shared/legal";
 
@@ -36,21 +37,11 @@ export const authConfig = {
       if (LEGAL_PAGES.some((page) => nextUrl.pathname === page.path)) return true;
 
       // An account waiting for deletion (#144) sees only the screen that lets
-      // it cancel or sign out.
-      const isDeletionRoute = nextUrl.pathname === '/account-deletion';
-      if (isLoggedIn && auth.user.deletionScheduledAt && !isDeletionRoute) {
-        return Response.redirect(new URL('/account-deletion', nextUrl));
-      }
-
-      // Force first-time admin to set a secure password before anything else.
-      if (isLoggedIn && auth.user.mustSetPassword && !isOnboardingRoute) {
-        return Response.redirect(new URL('/onboarding/set-password', nextUrl));
-      }
-
-      // Usernames that broke the rules added in #140 must be replaced first.
-      if (isLoggedIn && auth.user.mustChooseUsername && !isOnboardingRoute) {
-        return Response.redirect(new URL('/onboarding/username', nextUrl));
-      }
+      // it cancel or sign out, whatever else it has to do. One that must set a
+      // password or replace its username (#140) does that before anything else.
+      const gate = isLoggedIn ? accountGate(auth.user) : null;
+      const isOnGatePage = gate === 'deletion' ? nextUrl.pathname === GATE_PAGES.deletion : isOnboardingRoute;
+      if (gate && !isOnGatePage) return Response.redirect(new URL(GATE_PAGES[gate], nextUrl));
 
       return true;
     },

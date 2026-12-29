@@ -29,6 +29,7 @@ import {
   makeUser,
   AGREED,
 } from "./factories";
+import { LINKS_TO_A_USER, linksToAUser } from "./user-links";
 
 // The first step of each account's deletion, so a test can make some of them fail.
 vi.mock("@/lib/media/storage", async (importOriginal) => {
@@ -469,72 +470,9 @@ describe("badges and staff titles (#413)", () => {
   });
 });
 
-/**
- * Every foreign key to "User", and what the final deletion does with it
- * (#413). `true`: no row may be left. Text: why the rows stay.
- *
- * A new one fails the test below until it is added here, so decide: delete it
- * in account-deletion-final.ts, or say why it is kept. Tables that reach a
- * user another way (PushToken through its session, ContentOrigin by a plain
- * id) are not seen by this test.
- */
-const LINKS_TO_A_USER: Record<string, true | string> = {
-  "Account.userId": true,
-  "CommunityInvite.inviteeId": true,
-  "CommunityInvite.inviterId": true,
-  "CommunityMember.userId": true,
-  "CommunityModerator.userId": true,
-  "DataExport.userId": true,
-  "EventParticipant.userId": true,
-  "Notification.userId": true,
-  "PolicyAcceptance.userId": true,
-  "PreferenceChange.userId": true,
-  "RecoveryCode.userId": true,
-  "SavedComment.userId": true,
-  "SavedPost.userId": true,
-  "Session.userId": true,
-  "TrustedDevice.userId": true,
-  "TwoFactorChallenge.userId": true,
-  "TwoFactorMethod.userId": true,
-  "UserBadge.userId": true,
-  "UserBlock.blockedId": true,
-  "UserBlock.blockerId": true,
-  "UserPreference.userId": true,
-
-  "Comment.userId": "content, shown as [deleted]",
-  "CommentVote.userId": "other people's karma counts it",
-  "Community.deletedById": "who closed the community",
-  "Community.linkedUserId": "a community, not used for accounts yet",
-  "Community.ownerId": "handed over; a closed community keeps its last owner",
-  "CommunityRestriction.moderatorId": "who decided it",
-  "CommunityRestriction.userId": "moderation record",
-  "ConversationParticipant.userId": "the other person keeps the conversation",
-  "Event.creatorId": "the event belongs to its community (#398)",
-  "GlobalModerator.userId": "already gone: the role ends when the deletion is requested",
-  "Media.userId": "photos of kept content; the avatar and banner are deleted",
-  "Message.removedById": "who removed the message",
-  "Message.senderId": "the other person keeps the conversation",
-  "MobileSession.userId": "legal retention period (#266)",
-  "ModLog.moderatorId": "moderation record",
-  "ModLog.targetUserId": "moderation record",
-  "Notification.actorId": "someone else's notification",
-  "Post.userId": "content, shown as [deleted]",
-  "PostVote.userId": "other people's karma counts it",
-  "Report.reportedUserId": "moderation record",
-  "Report.reporterId": "moderation record",
-  "UploadSwitch.updatedById": "who changed the setting",
-  "UserBadge.grantedById": "someone else's badge",
-  "WebSession.userId": "legal retention period (#266)",
-};
-
 describe("every link to a user (#413)", () => {
   it("has a decision, and the cleared ones are empty after the final deletion", async () => {
-    const links = await prisma.$queryRaw<{ table: string; column: string }[]>`
-      SELECT c.relname::text AS "table", a.attname::text AS "column"
-      FROM pg_constraint k
-      JOIN pg_class c ON c.oid = k.conrelid
-      JOIN pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = ANY (k.conkey)
-      WHERE k.contype = 'f' AND k.confrelid = '"User"'::regclass`;
+    const links = await linksToAUser();
     expect(links.map((l) => `${l.table}.${l.column}`).sort()).toEqual(Object.keys(LINKS_TO_A_USER).sort());
 
     const { user } = await richAccount();
@@ -542,7 +480,7 @@ describe("every link to a user (#413)", () => {
     expect(await finalizeAccountDeletion(user.id)).toBe(true);
     const left: string[] = [];
     for (const { table, column } of links) {
-      if (LINKS_TO_A_USER[`${table}.${column}`] !== true) continue;
+      if (LINKS_TO_A_USER[`${table}.${column}`].deletion !== true) continue;
       const [{ n }] = await prisma.$queryRawUnsafe<{ n: number }[]>(
         `SELECT count(*)::int AS n FROM "${table}" WHERE "${column}" = $1::uuid`,
         user.id

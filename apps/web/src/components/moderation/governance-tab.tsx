@@ -3,8 +3,7 @@
 import { canReopenCommunity, closedLabel, COMMUNITY_CLOSURE, COMMUNITY_DELETION, governsForPlatform } from "@aresocial/shared/communities";
 import { MOD_REASON_MAX } from "@aresocial/shared/moderation";
 import { ACCOUNT_BEING_DELETED_LABEL } from "@aresocial/shared/validations/account-deletion";
-import { toast } from "@/components/ui/toast";
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Crown, DoorClosed, DoorOpen, ShieldPlus, Trash2, TriangleAlert, Users } from "lucide-react";
 import {
@@ -21,14 +20,15 @@ import { Chip } from "@/components/ui/chip";
 import { SwitchCard } from "@/components/ui/switch";
 import { Input } from "@/components/ui/input";
 import { HandleInput } from "@/components/ui/handle-input";
-import { callAction } from "@/lib/call-action";
 import { normalizeUsername } from "@/lib/username";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 import { SectionCard } from "@/components/ui/section-card";
-import { ActionAlert, InlineAlert, type ActionMessage } from "@/components/ui/inline-alert";
+import { ActionAlert, InlineAlert } from "@/components/ui/inline-alert";
 import { displayName } from "@/lib/format";
 import { useConfirm } from "@/hooks/use-confirm";
+import { useModAction } from "@/hooks/use-mod-action";
+import { useMountedRef } from "@/hooks/use-mounted-ref";
 import { UserAvatar } from "./mod-ui";
 
 type Perms = { canManageSettings: boolean; canManagePosts: boolean; canRestrictUsers: boolean };
@@ -56,15 +56,14 @@ const PERMS: { key: keyof Perms; label: string; hint: string }[] = [
   { key: "canManageSettings", label: "Rules", hint: "Edit community rules" },
 ];
 
-export function GovernanceTab({ community, moderators: initial, ctx }: GovernanceTabProps) {
+/** The team and status are the page's own data: every action here refreshes them, so there is no copy to keep in step (#367). */
+export function GovernanceTab({ community, moderators, ctx }: GovernanceTabProps) {
   const router = useRouter();
-  const [moderators, setModerators] = useState(initial);
+  const mounted = useMountedRef();
   /** Null while open. */
-  const [closure, setClosure] = useState(
-    community.status === "ACTIVE" ? null : { byPlatform: community.closedByPlatform, reason: community.platformCloseReason }
-  );
-  const [message, setMessage] = useState<ActionMessage>(null);
-  const [isPending, startTransition] = useTransition();
+  const closure =
+    community.status === "ACTIVE" ? null : { byPlatform: community.closedByPlatform, reason: community.platformCloseReason };
+  const { message, isPending, run } = useModAction();
   const { isArmed, confirm } = useConfirm(4000);
 
   const [assignUsername, setAssignUsername] = useState("");
@@ -85,99 +84,32 @@ export function GovernanceTab({ community, moderators: initial, ctx }: Governanc
     );
   }
 
-  function run(action: () => Promise<{ error?: string; success?: string }>, onSuccess: () => void, fallback: string) {
-    setMessage(null);
-    startTransition(async () => {
-      const result = await callAction(action);
-      if (result.error) {
-        setMessage({ type: "error", text: result.error });
-        return;
-      }
-      onSuccess();
-      toast.success(result.success ?? fallback);
-    });
-  }
-
   function handleAssign(e: React.FormEvent) {
     e.preventDefault();
-    setMessage(null);
-    startTransition(async () => {
-      const result = await callAction(() => assignModeratorAction(assignUsername, community.id, assignPerms));
-      if (result.error) {
-        setMessage({ type: "error", text: result.error });
-        return;
-      }
-      const added = "moderator" in result ? result.moderator : undefined;
-      if (added) {
-        setModerators((prev) =>
-          prev.some((m) => m.userId === added.userId)
-            ? prev.map((m) => (m.userId === added.userId ? added : m))
-            : [...prev, added]
-        );
-      }
-      setAssignUsername("");
-      toast.success(result.success ?? "Moderator added.");
-    });
+    run(() => assignModeratorAction(assignUsername, community.id, assignPerms), "Moderator added.", () => setAssignUsername(""));
   }
 
   function handleRemoveMod(userId: string) {
     if (!confirm(`remove-${userId}`)) return;
-    run(
-      () => removeModeratorAction(userId, community.id),
-      () => setModerators((prev) => prev.filter((m) => m.userId !== userId)),
-      "Moderator removed."
-    );
-  }
-
-  function handleUpdatePerms(userId: string, perms: Perms) {
-    run(
-      () => updateModeratorPermissionsAction(userId, community.id, perms),
-      () => setModerators((prev) => prev.map((m) => (m.userId === userId ? { ...m, ...perms } : m))),
-      "Permissions updated."
-    );
+    run(() => removeModeratorAction(userId, community.id), "Moderator removed.");
   }
 
   function handleClose() {
     if (!confirm("close")) return;
-    const reason = closeReason.trim();
-    run(
-      () => closeCommunityAction(community.id, reason || undefined),
-      () => {
-        setClosure({ byPlatform: forPlatform, reason: forPlatform ? reason : null });
-        setCloseReason("");
-      },
-      "Community closed."
-    );
-  }
-
-  function handleReopen() {
-    run(() => reopenCommunityAction(community.id), () => setClosure(null), "Community reopened.");
+    run(() => closeCommunityAction(community.id, closeReason.trim() || undefined), "Community closed.", () => setCloseReason(""));
   }
 
   function handleTransfer(e: React.FormEvent) {
     e.preventDefault();
     if (!newOwnerUsername.trim() || !confirm("transfer")) return;
-    run(
-      () => transferOwnershipAction(community.id, newOwnerUsername),
-      () => {
-        setNewOwnerUsername("");
-        // Permissions change for the viewer; re-read them from the server.
-        router.refresh();
-      },
-      "Ownership transferred."
-    );
+    run(() => transferOwnershipAction(community.id, newOwnerUsername), "Ownership transferred.", () => setNewOwnerUsername(""));
   }
 
   function handleDelete() {
     if (deleteConfirmText !== community.name) return;
-    setMessage(null);
-    startTransition(async () => {
-      const result = await callAction(() => deleteCommunityAction(community.id));
-      if (result.error) {
-        setMessage({ type: "error", text: result.error });
-        return;
-      }
-      router.push("/communities");
+    run(() => deleteCommunityAction(community.id), null, () => {
+      // Not when you already opened another page.
+      if (mounted.current) router.push("/communities");
     });
   }
 
@@ -236,12 +168,8 @@ export function GovernanceTab({ community, moderators: initial, ctx }: Governanc
                           checked={mod[key]}
                           disabled={isPending}
                           onCheckedChange={(v) =>
-                            handleUpdatePerms(mod.userId, {
-                              canManagePosts: mod.canManagePosts,
-                              canRestrictUsers: mod.canRestrictUsers,
-                              canManageSettings: mod.canManageSettings,
-                              [key]: v,
-                            })
+                            // Only this one: the others may have changed since the page loaded (#367).
+                            run(() => updateModeratorPermissionsAction(mod.userId, community.id, { [key]: v }), "Permissions updated.")
                           }
                         />
                       ))}
@@ -302,7 +230,7 @@ export function GovernanceTab({ community, moderators: initial, ctx }: Governanc
               </InlineAlert>
             )}
             {closure && canReopenCommunity({ closedByPlatform: closure.byPlatform }, ctx) && (
-              <Button disabled={isPending} onClick={handleReopen}>
+              <Button disabled={isPending} onClick={() => run(() => reopenCommunityAction(community.id), "Community reopened.")}>
                 <DoorOpen /> Reopen community
               </Button>
             )}

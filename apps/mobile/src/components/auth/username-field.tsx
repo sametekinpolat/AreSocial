@@ -3,6 +3,7 @@ import { AtSign, Check, X } from "lucide-react-native";
 import { AUTH_LIMITS } from "@aresocial/shared/validations/auth";
 import { Field, Input, Text } from "@/components/ui";
 import { usernameBlocked, type UsernameAvailability } from "@/hooks/use-username-availability";
+import { useAnnounceOnIOS } from "@/lib/announce";
 import { useTheme } from "@/theme/theme-provider";
 
 /** Username input with live availability feedback, like the web's. */
@@ -18,6 +19,8 @@ export function UsernameField({
   disabled?: boolean;
 }) {
   const { colors } = useTheme();
+  const available = availability.status === "available" ? `u/${value.trim()} is yours if you want it.` : null;
+  useAnnounceOnIOS(available);
   return (
     <Field
       label="Username"
@@ -30,9 +33,9 @@ export function UsernameField({
             : undefined
       }
       hint={
-        availability.status === "available" ? (
+        available ? (
           <Text variant="small" className="font-body-medium text-success">
-            u/{value.trim()} is yours if you want it.
+            {available}
           </Text>
         ) : (
           "Lowercase letters, numbers and underscores. This is how people will see you around AreSocial."
@@ -45,6 +48,7 @@ export function UsernameField({
         </View>
         <Input
           accessibilityLabelledBy="username-label"
+          accessibilityLabel="Username"
           autoComplete="username-new"
           textContentType="username"
           autoCapitalize="none"

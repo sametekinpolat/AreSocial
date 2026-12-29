@@ -2,11 +2,10 @@ import { useState } from "react";
 import { View } from "react-native";
 import { Stack, router, useLocalSearchParams } from "expo-router";
 import { Sparkles } from "lucide-react-native";
-import { COMMUNITY_LIMITS } from "@aresocial/shared/validations/community";
+import { COMMUNITY_LIMITS, nameProblem, toCommunityName } from "@aresocial/shared/validations/community";
 import { FormScreen } from "@/components/layout/form-screen";
 import { Button, Field, InlineAlert, Input, Text } from "@/components/ui";
-import { useCreateCommunity } from "@/hooks/use-communities";
-import { nameProblem, toCommunityName } from "@/lib/communities";
+import { useCreateCommunity, useNameHolder } from "@/hooks/use-communities";
 import { errorMessage } from "@/lib/errors";
 
 const { nameMin, nameMax, descriptionMax } = COMMUNITY_LIMITS;
@@ -17,6 +16,7 @@ export default function CreateCommunityScreen() {
   const [name, setName] = useState(() => toCommunityName(params.name ?? ""));
   const [description, setDescription] = useState("");
   const create = useCreateCommunity();
+  const holder = useNameHolder(create);
 
   const problem = nameProblem(name);
   const canSubmit = !create.isPending && name.length >= nameMin && !problem;
@@ -67,6 +67,11 @@ export default function CreateCommunityScreen() {
         />
       </Field>
       {create.isError && <InlineAlert tone="danger">{errorMessage(create.error)}</InlineAlert>}
+      {create.isError && holder && (
+        <Button block variant="soft" onPress={() => router.replace({ pathname: "/communities/[name]", params: { name: holder } })}>
+          {`Open c/${holder}`}
+        </Button>
+      )}
       <Button block size="lg" icon={Sparkles} loading={create.isPending} disabled={!canSubmit} onPress={submit}>
         Create community
       </Button>

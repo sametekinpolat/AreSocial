@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { collectUserData } from "@/lib/data-export/collect";
 import { fillPreviewTexts } from "@/lib/preview-text";
 import { createComment, editComment, getComment, setCommentSaved } from "@/lib/services/comments";
+import { getModerationContext } from "@/lib/moderation/permissions";
 import { getModerationPanel } from "@/lib/services/moderation";
 import { listNotifications } from "@/lib/services/notifications";
 import { createPost, getCommunityPosts, getPost, updatePost } from "@/lib/services/posts";
@@ -118,7 +119,7 @@ describe("previews of text with a spoiler", () => {
 
   it("keeps the full text for moderators and the data export", async () => {
     const { reader, community, commentId } = await setup();
-    const panel = await getModerationPanel(community.id);
+    const panel = await getModerationPanel(community.id, await getModerationContext(community.ownerId!, community.id));
     expect(JSON.stringify(panel)).toContain(FULL);
     const exported = await collectUserData(reader.id);
     expect(JSON.stringify(exported)).toContain(FULL);

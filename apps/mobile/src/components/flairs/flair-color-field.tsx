@@ -2,7 +2,10 @@ import { Pressable, View } from "react-native";
 import { Check } from "lucide-react-native";
 import { COMMUNITY_SWATCHES, isHexColor } from "@aresocial/shared/design";
 import { Input, Text } from "@/components/ui";
+import { useAnnounceOnIOS } from "@/lib/announce";
 import { cx } from "@/lib/cx";
+
+const INVALID_COLOR = "Use a colour like #47A0FF.";
 
 /**
  * A flair's colour (#320), like the web's: any `#RRGGBB`, with the community
@@ -13,9 +16,10 @@ import { cx } from "@/lib/cx";
 export function FlairColorField({ value, onChange, disabled }: { value: string; onChange: (value: string) => void; disabled?: boolean }) {
   const typed = value.trim();
   const invalid = typed !== "" && !isHexColor(typed);
+  useAnnounceOnIOS(invalid ? INVALID_COLOR : null);
   return (
     <View className="gap-2">
-      <View accessibilityRole="radiogroup" accessibilityLabel="Preset colours" className="flex-row flex-wrap gap-2">
+      <View accessibilityRole="radiogroup" accessibilityLabel="Preset colours" className="flex-row flex-wrap gap-3">
         <Swatch label="Community colour" on={typed === ""} disabled={disabled} onPress={() => onChange("")} className="w-auto bg-tint-soft px-3">
           <Text className="font-body-semibold text-xs text-tint-text">Auto</Text>
         </Swatch>
@@ -42,7 +46,7 @@ export function FlairColorField({ value, onChange, disabled }: { value: string; 
       </View>
       {invalid && (
         <Text variant="small" className="text-danger" accessibilityLiveRegion="polite">
-          Use a colour like #47A0FF.
+          {INVALID_COLOR}
         </Text>
       )}
     </View>
@@ -73,7 +77,7 @@ function Swatch({
       accessibilityState={{ checked: on, disabled: !!disabled }}
       disabled={disabled}
       onPress={onPress}
-      hitSlop={4}
+      hitSlop={6}
       className={cx("size-8 items-center justify-center rounded-full", on && "border-2 border-fg", disabled && "opacity-50", className)}
       style={color ? { backgroundColor: color } : undefined}
     >

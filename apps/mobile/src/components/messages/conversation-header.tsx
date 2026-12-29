@@ -32,7 +32,7 @@ export function ConversationHeader({ other }: { other: MessagePerson }) {
           title: name,
           headerTitle: () =>
             profile ? (
-              <Pressable accessibilityRole="link" accessibilityLabel={`${name}, view profile`} onPress={() => router.push(profile)}>
+              <Pressable accessibilityRole="link" accessibilityLabel={`${name}, view profile`} onPress={() => router.push(profile)} hitSlop={6}>
                 <PersonLine person={other} size="sm" />
               </Pressable>
             ) : (

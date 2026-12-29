@@ -1,5 +1,6 @@
 import { as, expect, test, visible } from "./fixtures";
 import { COMMUNITY, PHOTO_POST, WELCOME_POST } from "./data";
+import { query } from "./db";
 
 test.describe("posting and commenting", () => {
   test.use(as("member"));
@@ -131,6 +132,26 @@ test.describe("posting and commenting", () => {
     await expect(link).toHaveAttribute("rel", "noopener noreferrer nofollow ugc");
   });
 
+  test("leaves Turkish endings and file names out of links (#496)", async ({ page }) => {
+    const title = `Link endings ${Date.now()}`;
+    const url = "https://example.com/duyurular";
+
+    await page.goto(`/communities/${COMMUNITY.name}`);
+    await page.getByRole("button", { name: `Share something with c/${COMMUNITY.name}` }).click();
+    await page.getByRole("textbox", { name: "Post title" }).fill(title);
+    // Typed key by key, with a space after each, so the editor's own autolink runs too.
+    const body = page.getByRole("textbox", { name: "Post body" });
+    await body.pressSequentially(`main.py ${url}'da https://example.org son`);
+    await expect(body.locator("a")).toHaveText(["https://example.org"]);
+    await page.getByRole("button", { name: "Post", exact: true }).click();
+    await page.getByRole("article").filter({ hasText: title }).getByRole("link", { name: title }).click();
+
+    const main = page.getByRole("main");
+    await expect(main.locator(`a[href="${url}"]`)).toContainText(url);
+    await expect(main.getByText(`main.py ${url}`)).toContainText("'da");
+    await expect(main.locator('a[href*="main.py"], a[href*="\'da"]')).toHaveCount(0);
+  });
+
   test("comments on a post, and the author is notified", async ({ page, browser }) => {
     const body = `Nice welcome! ${Date.now()}`;
 
@@ -252,13 +273,19 @@ test.describe("posting and commenting", () => {
         await page.touchscreen.tap(box.x + 20, box.y + box.height / 2);
       };
 
+      // Next sends one vote after another, so each has to be stored before the page loads again (#674).
+      const storedVotes = async () =>
+        (await query<{ voteValue: number }>(`SELECT v."voteValue" FROM "PostVote" v JOIN "Post" p ON p.id = v."postId" WHERE p.title = $1`, [title])).map((v) => v.voteValue);
+
       // Authors start with their own upvote: take it back first.
       await expect(upvote).toHaveAttribute("aria-pressed", "true");
       await upvote.click();
       await expect(upvote).toHaveAttribute("aria-pressed", "false");
+      await expect.poll(storedVotes).toEqual([]);
       await doubleTap();
       await expect(upvote).toHaveAttribute("aria-pressed", "true");
       await doubleTap();
+      await expect.poll(storedVotes).toEqual([1]);
       await page.reload();
       await expect(page.getByRole("main").getByRole("button", { name: "Upvote" }).first()).toHaveAttribute("aria-pressed", "true");
     });

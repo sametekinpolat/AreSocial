@@ -1,10 +1,10 @@
 import type { ReactElement } from "react";
 import { StyleSheet, View, type ViewStyle, type TextStyle } from "react-native";
 import { render, screen } from "@testing-library/react-native";
-import { RADII, themeColors, type ColorRole } from "@aresocial/shared/design";
+import { RADII, contrast, flatten, themeColors, type ColorRole } from "@aresocial/shared/design";
 import { MediaDraftView } from "@/components/composer/media-draft";
 import { EventTicket } from "@/components/post/event-ticket";
-import { Avatar, Button, Card, Checkbox, Chip, Field, InlineAlert, Input, Skeleton, Text, type ButtonVariant, type Tone } from "@/components/ui";
+import { Avatar, Button, Card, Checkbox, Chip, CountBadge, Field, InlineAlert, Input, Skeleton, Text, type ButtonVariant, type Tone } from "@/components/ui";
 import { TestProviders, testQueryClient } from "./providers";
 import { loadAppStyles } from "./styled";
 
@@ -34,20 +34,6 @@ function behind(element: Element) {
   throw new Error("No background found.");
 }
 
-/** WCAG contrast between two solid `#rrggbb` colours. */
-function contrast(a: string, b: string) {
-  const [low, high] = [a, b]
-    .map((hex) => {
-      const [red, green, blue] = [1, 3, 5].map((i) => {
-        const v = parseInt(hex.slice(i, i + 2), 16) / 255;
-        return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
-      });
-      return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
-    })
-    .sort((x, y) => x - y);
-  return (high + 0.05) / (low + 0.05);
-}
-
 const BUTTON_TEXT: Record<ButtonVariant, ColorRole> = {
   primary: "tint-fg",
   accent: "accent-fg",
@@ -68,13 +54,13 @@ const SOFT_TEXT: Record<Tone, ColorRole> = {
   danger: "danger",
 };
 
-const SOLID_TEXT: Record<Tone, ColorRole | "white"> = {
+const SOLID_TEXT: Record<Tone, ColorRole> = {
   neutral: "fg-inverse",
   tint: "tint-fg",
   event: "event-fg",
-  success: "white",
-  warning: "white",
-  danger: "white",
+  success: "fg-inverse",
+  warning: "fg-inverse",
+  danger: "danger-fill-fg",
 };
 
 const entries = <K extends string, V>(map: Record<K, V>) => Object.entries(map) as [K, V][];
@@ -101,7 +87,34 @@ describe.each(SCHEMES)("kit colours, %s (#384)", (scheme) => {
 
   it.each(entries(SOLID_TEXT))("draws selected %s chips in %s", async (tone, role) => {
     await draw(scheme, <Chip label="chip" tone={tone} selected />);
-    expect(textStyle("chip").color).toBe(role === "white" ? "#ffffff" : colors[role]);
+    expect(textStyle("chip").color).toBe(colors[role]);
+  });
+
+  it.each(entries(SOLID_TEXT))("keeps %s chips readable, selected or not (#446)", async (tone) => {
+    await draw(
+      scheme,
+      <>
+        <Chip label="on" tone={tone} selected />
+        <Chip label="off" tone={tone} />
+      </>,
+    );
+    for (const label of ["on", "off"]) {
+      const chip = screen.getByText(label);
+      expect(contrast(styleOf(chip).color as string, flatten(behind(chip), colors.surface))).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it("keeps the unread count readable, and hides it at 0 (#446)", async () => {
+    await draw(
+      scheme,
+      <>
+        <CountBadge count={120} />
+        <CountBadge count={0} />
+      </>,
+    );
+    const count = screen.getByText("99+");
+    expect(contrast(styleOf(count).color as string, behind(count))).toBeGreaterThanOrEqual(4.5);
+    expect(screen.queryByText("0")).toBeNull();
   });
 
   it("draws errors in the danger colour", async () => {

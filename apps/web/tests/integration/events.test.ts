@@ -1,8 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { createEvent, getUpcomingEvents, notifyEventMembers, setRsvp } from "@/lib/services/events";
-import { setPostPinned } from "@/lib/services/moderation";
-import { getCommunityPosts, getHomeFeed } from "@/lib/services/posts";
+import { cancelAccountDeletion } from "@/lib/services/account-deletion";
+import { getCommunityReports, getModerationPanel, removePost, resolveReportWithAction, setPostPinned } from "@/lib/services/moderation";
+import { deletePost, getCommunityPosts, getHomeFeed } from "@/lib/services/posts";
+import { restorePost } from "@/lib/services/removed-content";
+import { getPlatformReports, reportPost, reviewPlatformReport } from "@/lib/services/reports";
 import { enqueueEventNotifications } from "@/lib/media/queue";
 
 // The fan-out runs on the worker (#204); tests run it by calling notifyEventMembers.
@@ -11,7 +14,13 @@ vi.mock("@/lib/media/queue", async (importOriginal) => ({
   enqueueEventNotifications: vi.fn(async () => {}),
 }));
 import { getPost } from "@/lib/services/posts";
-import { expectFail, expectOk, hoursFromNow, join, makeCommunity, makeModerator, makePost, makeUser } from "./factories";
+import { signalUnread } from "@/lib/realtime/bus";
+import { expectFail, expectOk, hoursFromNow, join, makeCommunity, makeGlobalModerator, makeModerator, makePost, makeUser } from "./factories";
+
+vi.mock("@/lib/realtime/bus", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/realtime/bus")>()),
+  signalUnread: vi.fn(async () => {}),
+}));
 
 async function setup() {
   const owner = await makeUser();
@@ -158,6 +167,7 @@ describe("RSVPs", () => {
       data: {
         communityId: community.id,
         creatorId: owner.id,
+        postId: (await makePost(owner, community)).id,
         title: "Yesterday",
         startTime: new Date(hoursFromNow(-26)),
         endTime: new Date(hoursFromNow(-24)),
@@ -167,6 +177,123 @@ describe("RSVPs", () => {
     expectFail(await setRsvp(member.id, ended.id, true), "CONFLICT");
     expectFail(await setRsvp(member.id, "00000000-0000-0000-0000-000000000000", true), "NOT_FOUND");
     expect(await getUpcomingEvents(community.id, member.id)).toEqual([]);
+  });
+});
+
+describe("an event whose announcement is taken down (#411)", () => {
+  async function announced() {
+    const w = await setup();
+    const { eventId, postId } = expectOk(await createEvent(w.owner.id, w.input()));
+    expectOk(await setRsvp(w.member.id, eventId, true));
+    const listed = async () => (await getUpcomingEvents(w.community.id, w.member.id)).map((e) => e.id);
+    expect(await listed()).toEqual([eventId]);
+    return { ...w, eventId, postId, listed };
+  }
+  type World = Awaited<ReturnType<typeof announced>>;
+
+  const pendingReport = async (w: World) => {
+    expectOk(await reportPost(w.member.id, w.postId, { category: "SPAM" }));
+    return prisma.report.findFirstOrThrow({ where: { postId: w.postId } });
+  };
+
+  const ROUTES: Record<string, (w: World) => Promise<unknown>> = {
+    "a moderator": async (w) => expectOk(await removePost(w.owner.id, w.postId, w.community.id)),
+    "its author": async (w) => expectOk(await deletePost(w.owner.id, w.postId)),
+    "a community report": async (w) => {
+      const mod = await makeUser();
+      await makeModerator(mod, w.community, { canManagePosts: true });
+      const report = await pendingReport(w);
+      expectOk(await resolveReportWithAction(mod.id, report.id, w.community.id, "none"));
+    },
+    "a site-wide report": async (w) => {
+      const team = await makeUser();
+      await makeGlobalModerator(team);
+      const report = await pendingReport(w);
+      await prisma.report.update({ where: { id: report.id }, data: { platformStatus: "PENDING" } });
+      expectOk(await reviewPlatformReport(team.id, report.id, "remove", "Spam"));
+    },
+  };
+
+  it.each(Object.keys(ROUTES))("by %s isn't listed, takes no RSVPs and notifies nobody, and keeps its data", async (route) => {
+    const w = await announced();
+    await ROUTES[route](w);
+
+    expect(await w.listed()).toEqual([]);
+    for (const going of [true, false]) expectFail(await setRsvp(w.member.id, w.eventId, going), "NOT_FOUND");
+    expect(await notifyEventMembers(w.eventId)).toEqual({ notified: 0 });
+    expect(await prisma.notification.count({ where: { type: "COMMUNITY_EVENT" } })).toBe(0);
+    expect(await prisma.event.findUniqueOrThrow({ where: { id: w.eventId }, include: { participants: true } })).toMatchObject({
+      postId: w.postId,
+      participants: [{ userId: w.member.id }],
+    });
+  });
+
+  it("is hidden with an account that takes its content along, and back when that is cancelled", async () => {
+    const w = await announced();
+    await prisma.user.update({ where: { id: w.owner.id }, data: { deletionScheduledAt: new Date(hoursFromNow(48)), deletionRemovesContent: true } });
+    expect(await w.listed()).toEqual([]);
+    expectFail(await setRsvp(w.member.id, w.eventId, true), "NOT_FOUND");
+    expectOk(await cancelAccountDeletion(w.owner.id));
+    expect(await w.listed()).toEqual([w.eventId]);
+  });
+
+  it("stops a notification run between two batches, and a restore reaches only the members it missed", async () => {
+    const w = await announced();
+    for (let i = 0; i < 5; i++) await join(await makeUser(), w.community);
+    const mod = await makeUser();
+    await makeModerator(mod, w.community, { canManagePosts: true });
+
+    // Removed right after the first batch of two.
+    vi.mocked(signalUnread).mockImplementationOnce(async () => {
+      await prisma.post.update({
+        where: { id: w.postId },
+        data: { isDeleted: true, status: "REMOVED", removalLevel: "COMMUNITY", removedAt: new Date(), removedById: mod.id },
+      });
+    });
+    expect(await notifyEventMembers(w.eventId, { batchSize: 2 })).toEqual({ notified: 2 });
+
+    vi.mocked(enqueueEventNotifications).mockClear();
+    expectOk(await restorePost(mod.id, w.postId, w.community.id));
+    expect(enqueueEventNotifications).toHaveBeenCalledExactlyOnceWith(w.eventId, { again: true });
+    expect(await getUpcomingEvents(w.community.id, w.member.id)).toEqual([
+      expect.objectContaining({ id: w.eventId, participantCount: 1, isParticipating: true }),
+    ]);
+
+    // The first run may still be going: nobody is told twice.
+    const runs = await Promise.all([notifyEventMembers(w.eventId), notifyEventMembers(w.eventId)]);
+    const members = await prisma.communityMember.count({ where: { communityId: w.community.id, userId: { not: w.owner.id } } });
+    expect(runs[0].notified + runs[1].notified).toBe(members - 2);
+    const told = await prisma.notification.findMany({ where: { type: "COMMUNITY_EVENT" }, select: { userId: true } });
+    expect(told).toHaveLength(members);
+    expect(new Set(told.map((n) => n.userId)).size).toBe(members);
+  });
+
+  it("notifies nobody when it is restored after it ended", async () => {
+    const w = await announced();
+    const mod = await makeUser();
+    await makeModerator(mod, w.community, { canManagePosts: true });
+    expectOk(await removePost(mod.id, w.postId, w.community.id));
+    await prisma.event.update({ where: { id: w.eventId }, data: { startTime: new Date(hoursFromNow(-2)), endTime: new Date(hoursFromNow(-1)) } });
+    vi.mocked(enqueueEventNotifications).mockClear();
+    expectOk(await restorePost(mod.id, w.postId, w.community.id));
+    expect(enqueueEventNotifications).not.toHaveBeenCalled();
+    expect(await w.listed()).toEqual([]);
+  });
+
+  it("is marked for the dialogs, unlike other posts", async () => {
+    const w = await announced();
+    const plain = await makePost(w.member, w.community);
+    const team = await makeUser();
+    await makeGlobalModerator(team);
+    const report = await pendingReport(w);
+    await prisma.report.update({ where: { id: report.id }, data: { platformStatus: "PENDING" } });
+
+    const viewer = { canManagePosts: true, canRestrictUsers: true, canManageSettings: true, canGovernCommunity: true, isGlobalModerator: true };
+    const panel = await getModerationPanel(w.community.id, viewer);
+    expect(Object.fromEntries(panel.posts.map((p) => [p.id, p.isEvent]))).toEqual({ [w.postId]: true, [plain.id]: false });
+    const community = expectOk(await getCommunityReports(team.id, w.community.id, { status: "PENDING" }));
+    const site = expectOk(await getPlatformReports(team.id, { status: "PENDING" }));
+    expect([community.items[0].post?.isEvent, site.items[0].post?.isEvent]).toEqual([true, true]);
   });
 });
 

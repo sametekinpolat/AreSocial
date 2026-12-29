@@ -1,7 +1,7 @@
 "use client";
 
 import { toast } from "@/components/ui/toast";
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import { Check, X } from "lucide-react";
 import {
   dismissReportAction,
@@ -9,12 +9,16 @@ import {
   resolveReportWithActionAction,
 } from "@/actions/moderation";
 import { MOD_REASON_MAX, reasonLabel } from "@aresocial/shared/moderation";
+import { EVENT_TAKEN_DOWN_HINT } from "@aresocial/shared/validations/events";
 import type { ReportUserActionKey } from "@aresocial/shared/validations/api";
 import { RESTRICTION_EFFECTS } from "@aresocial/shared/restrictions";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { formClosedText } from "@/hooks/use-mod-action";
+import { useFormMessage } from "@/hooks/use-form-error";
+import { useSend } from "@/hooks/use-send";
 import { callAction } from "@/lib/call-action";
 import { cn } from "@/lib/utils";
 import { resolveBlockedReason } from "@aresocial/shared/reports/permissions";
@@ -22,7 +26,6 @@ import type { CommunityReport } from "@/lib/services/moderation";
 import { REPORT_STATUS_LABEL, ReportQueue, useReportQueue, type ReportPage } from "./report-queue";
 import { ReportSummary } from "./report-summary";
 import { Item, ItemList } from "@/components/ui/item-list";
-import type { ActionMessage } from "@/components/ui/inline-alert";
 import { displayName } from "@/lib/format";
 
 type ReportsTabProps = {
@@ -50,9 +53,15 @@ const removesOf = (r: CommunityReport) =>
 
 export function ReportsTab({ communityId, communityName, reports, canManagePosts, canRestrictUsers }: ReportsTabProps) {
   const queue = useReportQueue(reports, (status, cursor) => getCommunityReportsAction(communityId, status, cursor));
-  const [message, setMessage] = useState<ActionMessage>(null);
+  const [message, setMessage] = useFormMessage("The report wasn't handled.");
   const [resolving, setResolving] = useState<{ reportId: string; action: ReportUserActionKey; reason: string } | null>(null);
-  const [isPending, startTransition] = useTransition();
+  const [isPending, send] = useSend();
+
+  // Someone else handled the report whose form is open.
+  if (resolving && !isPending && !queue.isLoading && queue.items && !queue.items.some((r) => r.id === resolving.reportId)) {
+    setResolving(null);
+    setMessage((m) => m ?? { type: "error", text: formClosedText("report") });
+  }
 
   const userActions = canRestrictUsers ? USER_ACTIONS : USER_ACTIONS.filter((o) => o.value === "none");
 
@@ -60,7 +69,7 @@ export function ReportsTab({ communityId, communityName, reports, canManagePosts
     if (!resolving) return;
     const { reportId, action, reason } = resolving;
     setMessage(null);
-    startTransition(async () => {
+    send(async () => {
       const result = await callAction(() => resolveReportWithActionAction(reportId, communityId, action, reason.trim() || undefined));
       if (result.error) setMessage({ type: "error", text: result.error });
       else {
@@ -73,7 +82,7 @@ export function ReportsTab({ communityId, communityName, reports, canManagePosts
 
   function dismiss(reportId: string) {
     setMessage(null);
-    startTransition(async () => {
+    send(async () => {
       const result = await callAction(() => dismissReportAction(reportId, communityId));
       if (result.error) setMessage({ type: "error", text: result.error });
       else toast.success(result.success ?? "Report dismissed.");
@@ -152,7 +161,7 @@ export function ReportsTab({ communityId, communityName, reports, canManagePosts
                     <p className="text-sm font-semibold">
                       Action against <span className="text-tint-text">{reportedName}</span>
                     </p>
-                    {removes && <p className="text-xs text-fg-muted">Resolving removes the reported {removes}.</p>}
+                    {removes && <p className="text-xs text-fg-muted">Resolving removes the reported {removes}.{removes === "post" && report.post?.isEvent && ` ${EVENT_TAKEN_DOWN_HINT}`}</p>}
                     <div role="radiogroup" aria-label="Action" className="grid grid-cols-2 gap-2 sm:grid-cols-5">
                       {userActions.map((opt) => {
                         const checked = resolving.action === opt.value;

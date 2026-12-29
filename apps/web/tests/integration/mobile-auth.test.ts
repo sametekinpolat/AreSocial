@@ -2,6 +2,7 @@ import bcrypt from "bcryptjs";
 import Redis from "ioredis";
 import { SignJWT } from "jose";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { GateOptions } from "@/lib/account-gate";
 import { prisma } from "@/lib/prisma";
 import { sendNewSignInEmail, sendPasswordResetEmail } from "@/lib/mail";
 import { hashRefreshToken, signAccessToken } from "@/lib/mobile-auth/tokens";
@@ -51,7 +52,7 @@ async function signIn(user: { email: string | null }): Promise<MobileSignedIn> {
 }
 
 const bearer = (token: string) => new Request("http://localhost/api/v1/me", { headers: { authorization: `Bearer ${token}` } });
-const authAs = (token: string, options?: { allowIncompleteOnboarding?: boolean }) =>
+const authAs = (token: string, options?: GateOptions) =>
   authenticateBearer(bearer(token), options);
 
 const sessionRow = (id: string) => prisma.mobileSession.findUniqueOrThrow({ where: { id } });
@@ -128,6 +129,16 @@ describe("mobileLogin", () => {
 
     expectFail(await authAs(data.accessToken), "ONBOARDING_REQUIRED");
     expect(expectOk(await authAs(data.accessToken, { allowIncompleteOnboarding: true })).userId).toBe(user.id);
+  });
+
+  it("tells an account waiting for deletion that first, also before onboarding is finished (#469)", async () => {
+    const user = await makePasswordUser();
+    await prisma.user.update({ where: { id: user.id }, data: { mustChooseUsername: true, deletionScheduledAt: new Date(Date.now() + 86_400_000) } });
+    const { accessToken } = await signIn(user);
+
+    expectFail(await authAs(accessToken), "ACCOUNT_DELETION_PENDING");
+    expectFail(await authAs(accessToken, { allowIncompleteOnboarding: true }), "ACCOUNT_DELETION_PENDING");
+    expect(expectOk(await authAs(accessToken, { allowPendingDeletion: true })).userId).toBe(user.id);
   });
 
   it("reports forced password and username changes", async () => {

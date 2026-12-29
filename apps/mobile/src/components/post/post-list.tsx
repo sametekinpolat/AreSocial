@@ -1,16 +1,16 @@
 import { useCallback, useMemo, useRef, type ReactElement } from "react";
-import { ActivityIndicator, View } from "react-native";
+import { View } from "react-native";
 import { FlashList, type FlashListProps, type FlashListRef } from "@shopify/flash-list";
 import { useQueryClient, type InfiniteData, type QueryKey, type UseInfiniteQueryResult } from "@tanstack/react-query";
 import { CloudOff, type LucideIcon } from "lucide-react-native";
 import type { Page } from "@aresocial/shared/api";
 import type { FeedPostData } from "@aresocial/shared/posts";
-import { Button, EmptyState, InlineAlert, KeyboardScrollView, Skeleton, Text } from "@/components/ui";
+import { ListFooter } from "@/components/layout/list-footer";
+import { Button, EmptyState, KeyboardScrollView, Skeleton } from "@/components/ui";
 import { useLongBreak } from "@/hooks/use-app-focus";
 import { flattenPages, refreshFromTop } from "@/hooks/use-posts";
 import { usePullRefresh } from "@/hooks/use-pull-refresh";
 import { errorMessage } from "@/lib/errors";
-import { useTheme } from "@/theme/theme-provider";
 import { PostCard } from "./post-card";
 
 /**
@@ -92,7 +92,7 @@ export function PostList({
           <EmptyState icon={empty.icon} title={empty.title} description={empty.description} />
         )
       }
-      ListFooterComponent={footer ?? <ListFooter query={query} hasPosts={posts.length > 0} />}
+      ListFooterComponent={footer ?? (posts.length > 0 ? <ListFooter query={query} loading="Loading more posts" end="You're all caught up." /> : null)}
       onStartReachedThreshold={0.6}
       onStartReached={() => {
         if (!footer && query.hasPreviousPage && !query.isFetchingPreviousPage) void query.fetchPreviousPage();
@@ -118,42 +118,6 @@ const keyOf = (post: FeedPostData) => post.id;
  * into a text card's cell and back while scrolling.
  */
 export const itemType = (post: FeedPostData) => (post.event ? "event" : (post.media?.kind ?? "text"));
-
-function ListFooter({
-  query,
-  hasPosts,
-}: {
-  query: UseInfiniteQueryResult<InfiniteData<Page<FeedPostData>>>;
-  hasPosts: boolean;
-}) {
-  const { colors } = useTheme();
-  if (!hasPosts) return null;
-  if (query.isFetchingNextPage) {
-    return (
-      <View className="items-center py-6">
-        <ActivityIndicator color={colors["fg-subtle"]} accessibilityLabel="Loading more posts" />
-      </View>
-    );
-  }
-  if (query.isError) {
-    return (
-      <View className="gap-3 pt-4">
-        <InlineAlert tone="danger">{errorMessage(query.error)}</InlineAlert>
-        <Button variant="soft" onPress={() => void query.fetchNextPage()}>
-          Try again
-        </Button>
-      </View>
-    );
-  }
-  if (!query.hasNextPage) {
-    return (
-      <Text variant="small" className="py-6 text-center">
-        {"You're all caught up."}
-      </Text>
-    );
-  }
-  return null;
-}
 
 /** Card-shaped placeholders while the first page loads. */
 function LoadingCards() {

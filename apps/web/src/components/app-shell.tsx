@@ -15,12 +15,16 @@ import {
   MessageCircle,
   LogOut,
   Settings,
+  Shield,
   Menu,
   Plus,
   Bookmark,
   User,
 } from "lucide-react";
+import { isPathWithin } from "@aresocial/shared/format";
 import { cn } from "@/lib/utils";
+import { LoginLink } from "@/components/auth/login-link";
+import { preloadPostEditorProps } from "@/components/post/editor/lazy-post-editor";
 import { loginHref } from "@/lib/auth-redirect";
 import { COMPOSE_FALLBACK_HREF, hasComposeListener, requestCompose } from "@/lib/compose";
 import { useRealtime } from "@/components/realtime-provider";
@@ -60,7 +64,7 @@ import {
 /**
  * Global "create post" link. If the current page has its own composer (home,
  * a community page) it opens that one, so posts land in the community you're
- * looking at. Otherwise it goes to the home composer (or login).
+ * looking at. Otherwise it goes to the home composer; guests log in first.
  */
 function CreatePostLink({
   onNavigate,
@@ -70,7 +74,8 @@ function CreatePostLink({
   return (
     <Link
       {...props}
-      href={status === "authenticated" ? COMPOSE_FALLBACK_HREF : "/login"}
+      {...(status === "authenticated" && preloadPostEditorProps)}
+      href={status === "authenticated" ? COMPOSE_FALLBACK_HREF : loginHref(COMPOSE_FALLBACK_HREF)}
       onClick={(e) => {
         onNavigate?.();
         if (hasComposeListener()) {
@@ -98,7 +103,7 @@ function Badge({ count, className }: { count: number; className?: string }) {
 }
 
 /* ── User menu ─────────────────────────────────────────────────────────── */
-function UserMenu() {
+function UserMenu({ isGlobalModerator }: { isGlobalModerator: boolean }) {
   const { data: session } = useSession();
   if (!session?.user) return null;
 
@@ -135,6 +140,13 @@ function UserMenu() {
             <Bookmark /> Saved
           </Link>
         </DropdownMenuItem>
+        {isGlobalModerator && (
+          <DropdownMenuItem asChild>
+            <Link href="/moderation">
+              <Shield /> Mod tools
+            </Link>
+          </DropdownMenuItem>
+        )}
         <DropdownMenuItem asChild>
           <Link href="/settings">
             <Settings /> Settings
@@ -204,7 +216,7 @@ function SidebarContent({
           </p>
           {userCommunities.map((c) => {
             const href = `/communities/${c.name}`;
-            const active = pathname.startsWith(href);
+            const active = isPathWithin(pathname, href);
             return (
               <Link
                 key={c.name}
@@ -256,7 +268,15 @@ function useHideOnScroll() {
  * account drawer (#305). Guests get Home, Communities, create and "Log in",
  * which brings them back here afterwards. The same bar as the app's.
  */
-function MobileTabBar({ items, accountBadge }: { items: NavItem[]; accountBadge?: BadgeDisplay | null }) {
+function MobileTabBar({
+  items,
+  accountBadge,
+  isGlobalModerator,
+}: {
+  items: NavItem[];
+  accountBadge?: BadgeDisplay | null;
+  isGlobalModerator: boolean;
+}) {
   const pathname = usePathname();
   const { data: session } = useSession();
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -330,15 +350,15 @@ function MobileTabBar({ items, accountBadge }: { items: NavItem[]; accountBadge?
         </div>
         {right.map(renderItem)}
         {!member && (
-          <Link href={loginHref(pathname)} className={tabClass}>
+          <LoginLink className={tabClass}>
             <span className={pillClass(false)}>
               <LogIn className="size-[22px] text-fg-muted" />
             </span>
             <span className={labelClass(false)}>Log in</span>
-          </Link>
+          </LoginLink>
         )}
       </div>
-      {member && <AccountDrawer open={drawerOpen} onOpenChange={setDrawerOpen} badge={accountBadge} />}
+      {member && <AccountDrawer open={drawerOpen} onOpenChange={setDrawerOpen} badge={accountBadge} isGlobalModerator={isGlobalModerator} />}
     </nav>
   );
 }
@@ -348,10 +368,12 @@ type AppShellProps = {
   userCommunities: { name: string }[];
   /** Your staff title, for the account drawer (#305). */
   accountBadge?: BadgeDisplay | null;
+  /** Shows "Mod tools" in the account menus (#603). /moderation checks access itself. */
+  isGlobalModerator?: boolean;
   children: React.ReactNode;
 };
 
-export function AppShell({ userCommunities, accountBadge, children }: AppShellProps) {
+export function AppShell({ userCommunities, accountBadge, isGlobalModerator = false, children }: AppShellProps) {
   const { data: session, status } = useSession();
   const { counts } = useRealtime();
   const unreadNotifications = counts.notifications;
@@ -392,7 +414,14 @@ export function AppShell({ userCommunities, accountBadge, children }: AppShellPr
                   <Menu className="size-[22px]" />
                 </Button>
               </SheetTrigger>
-              <SheetContent side="left" className="w-[82%] gap-0 p-0 sm:w-80">
+              <SheetContent
+                side="left"
+                className="w-[82%] gap-0 p-0 sm:w-80"
+                onCloseAutoFocus={(e) => {
+                  // "Create post" has moved the focus into the composer: don't take it back to the menu button (#420).
+                  if (document.activeElement !== document.body) e.preventDefault();
+                }}
+              >
                 <SheetHeader className="border-b border-line px-5 py-4">
                   <SheetTitle asChild>
                     <div>
@@ -452,14 +481,14 @@ export function AppShell({ userCommunities, accountBadge, children }: AppShellPr
             {/* On phones your account and "Log in" are in the bottom bar (#305). */}
             {status === "authenticated" ? (
               <div className="hidden md:block">
-                <UserMenu />
+                <UserMenu isGlobalModerator={isGlobalModerator} />
               </div>
             ) : status === "unauthenticated" ? (
               <Button size="sm" asChild className="hidden md:inline-flex">
-                <Link href="/login">
+                <LoginLink>
                   <LogIn className="hidden md:block" />
                   Log in
-                </Link>
+                </LoginLink>
               </Button>
             ) : (
               <span className="hidden size-8 animate-pulse rounded-full bg-surface-2 md:block" />
@@ -487,7 +516,7 @@ export function AppShell({ userCommunities, accountBadge, children }: AppShellPr
         </main>
       </div>
 
-      <MobileTabBar items={items} accountBadge={accountBadge} />
+      <MobileTabBar items={items} accountBadge={accountBadge} isGlobalModerator={isGlobalModerator} />
     </div>
   );
 }

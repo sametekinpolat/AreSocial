@@ -3,11 +3,22 @@
  * names and post links, so both say the same thing (#173).
  */
 
-const SHORT_DATE = new Intl.DateTimeFormat("en", {
-  day: "numeric",
-  month: "short",
-  year: "numeric",
-});
+/**
+ * Day first, 24-hour, in English (#493). The one place to change the language
+ * of dates (#60); lint rejects date formatters in the apps.
+ */
+export const DATE_LOCALE = "en-GB";
+/** `h23` so that midnight is "00:05", never "24:05". */
+export const CLOCK = { hour: "2-digit", minute: "2-digit", hourCycle: "h23" } as const;
+
+// These name no time zone, so they follow the viewer's. Event times and
+// deadlines are the same moment for everyone: see `event-time.ts`.
+const SHORT_DATE = new Intl.DateTimeFormat(DATE_LOCALE, { day: "numeric", month: "short", year: "numeric" });
+const LONG_DATE = new Intl.DateTimeFormat(DATE_LOCALE, { day: "numeric", month: "long", year: "numeric" });
+const WEEKDAY_DATE = new Intl.DateTimeFormat(DATE_LOCALE, { weekday: "long", day: "numeric", month: "long" });
+const MONTH_YEAR = new Intl.DateTimeFormat(DATE_LOCALE, { month: "long", year: "numeric" });
+const TIME = new Intl.DateTimeFormat(DATE_LOCALE, CLOCK);
+const FULL_DATE = new Intl.DateTimeFormat(DATE_LOCALE, { day: "numeric", month: "short", year: "numeric", ...CLOCK });
 
 /** "now", "5m", "3h", "2d", or "12 Mar 2026" — compact, mobile friendly. */
 export function formatRelativeDate(input: string | Date, { suffix = true } = {}) {
@@ -58,16 +69,34 @@ export function initialsFrom(name: string | null | undefined) {
   return letters.toUpperCase();
 }
 
-const MONTH_YEAR = new Intl.DateTimeFormat("en", { month: "long", year: "numeric" });
-
-/** "9 Dec 2026" in the viewer's locale. */
+/** "9 Dec 2026" */
 export function formatShortDate(input: string | Date) {
   return SHORT_DATE.format(new Date(input));
 }
 
-/** "December 2026" in the viewer's locale. */
+/** "December 2026" */
 export function formatMonthYear(input: string | Date) {
   return MONTH_YEAR.format(new Date(input));
+}
+
+/** "9 December 2026" */
+export function formatLongDate(input: string | Date) {
+  return LONG_DATE.format(new Date(input));
+}
+
+/** "Wednesday 9 December" */
+export function formatWeekdayDate(input: string | Date) {
+  return WEEKDAY_DATE.format(new Date(input));
+}
+
+/** "18:05" */
+export function formatTime(input: string | Date) {
+  return TIME.format(new Date(input));
+}
+
+/** "9 Dec 2026, 18:05" */
+export function formatFullDate(input: string | Date) {
+  return FULL_DATE.format(new Date(input));
 }
 
 /**
@@ -124,14 +153,27 @@ export function slugify(text: string): string {
     .toLowerCase()
     .trim()
     .replace(/[^\w\s]/g, "")
-    .replace(/\s+/g, "_")
-    .replace(/^_+|_+$/g, "");
-  return slug || "post";
+    .replace(/\s+/g, "_");
+  // Cut by hand: /_+$/ slows down sharply on long runs of "_" inside the text.
+  let [start, end] = [0, slug.length];
+  while (slug[start] === "_") start++;
+  while (end > start && slug[end - 1] === "_") end--;
+  return slug.slice(start, end) || "post";
 }
 
 /** Canonical URL of a post: /communities/[name]/comments/[id]/[slug]. */
 export function postPath(communityName: string, postId: string, title: string): string {
   return `/communities/${communityName}/comments/${postId}/${slugify(title)}`;
+}
+
+/** Link to a comment: its post's page, which puts the comment's conversation first (#419). */
+export function commentPath(communityName: string, postId: string, title: string, commentId: string): string {
+  return `${postPath(communityName, postId, title)}?comment=${commentId}`;
+}
+
+/** Whether a path is `href` or a page below it: `/communities/math/moderation` is within `/communities/math`, `/communities/math_club` isn't (#485). */
+export function isPathWithin(pathname: string, href: string): boolean {
+  return pathname === href || pathname.startsWith(`${href}/`);
 }
 
 /** Which build is running, e.g. "0.4.0 (812 · abc1234)": version, build number, short commit (#249). */

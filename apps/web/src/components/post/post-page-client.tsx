@@ -1,12 +1,13 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, ArrowRight, Clock, Flame, History, MessageCircle } from "lucide-react";
+import { ArrowLeft, ArrowRight, Clock, Flame, History, Loader2, MessageCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { EmptyState } from "@/components/ui/empty-state";
+import { InlineAlert } from "@/components/ui/inline-alert";
 import { SectionCard } from "@/components/ui/section-card";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { StatTile } from "@/components/ui/stat-tile";
@@ -18,12 +19,16 @@ import { JoinButton } from "@/components/community/join-button";
 import { PostCard, type PostCardData } from "@/components/post/post-card";
 import { CommentComposer } from "@/components/comments/comment-composer";
 import { CommentThread } from "@/components/comments/comment-thread";
+import { CommentSkeleton } from "@/components/loading/skeletons";
+import { FeedMore } from "@/components/post/feed-more";
 import { useMembership } from "@/hooks/use-membership";
-import { buildCommentTree, type CommentSort, type DatedCommentsPage } from "@/lib/comments";
+import { useMountedRef } from "@/hooks/use-mounted-ref";
+import { buildCommentTree, type CommentSort, type DatedCommentsPage, type DatedCommentThread } from "@/lib/comments";
 import { useCommentList } from "@/hooks/use-comment-list";
 import type { Dated } from "@/lib/dated";
 import { formatCount, formatMonthYear } from "@/lib/format";
-import { slugify } from "@/lib/utils";
+import { cn, commentPath } from "@/lib/utils";
+import { linkedCommentId } from "@aresocial/shared/validations/api";
 
 export type PostPageCommunity = {
   id: string;
@@ -47,6 +52,8 @@ const SORT_OPTIONS = [
 export function PostPageClient({
   post,
   comments: initialComments,
+  thread = null,
+  linkMissing = false,
   community,
   isMember,
   isBanned,
@@ -57,6 +64,10 @@ export function PostPageClient({
   post: PostCardData & Dated;
   /** The first page of comments (#205). */
   comments: DatedCommentsPage;
+  /** The conversation around the comment a link asked for (#419). */
+  thread?: DatedCommentThread | null;
+  /** The link asked for a comment that is not on this post. */
+  linkMissing?: boolean;
   community: PostPageCommunity;
   isMember: boolean;
   isBanned: boolean;
@@ -65,18 +76,30 @@ export function PostPageClient({
   viewerHandle: string | null;
 }) {
   const router = useRouter();
+  const mounted = useMountedRef();
   const [authOpen, setAuthOpen] = useState(false);
-  const comments = useCommentList(post.id, initialComments);
-  const { list, sort } = comments;
+  const comments = useCommentList(post.id, initialComments, thread);
+  const { list, pendingSort } = comments;
   const membership = useMembership(community, isMember);
-  const tree = useMemo(() => buildCommentTree(list.items, sort), [list.items, sort]);
+  const tree = useMemo(() => buildCommentTree(list.items, list.sort, list.linked), [list]);
 
   const isLoggedIn = !!currentUserId;
   const showAuth = () => setAuthOpen(true);
   const communityHref = `/communities/${community.name}`;
-  const postPath = `${communityHref}/comments/${post.id}/${slugify(post.title)}`;
+  const commentHref = (id: string) => commentPath(community.name, post.id, post.title, id);
   const visibleCount = post.commentCount;
   const memberCount = community.memberCount + Number(membership.isMember) - Number(isMember);
+
+  // Links shared before #419 end in "#comment-{id}", which the server never sees.
+  useEffect(() => {
+    const openOldLink = () => {
+      const id = linkedCommentId(window.location.hash.match(/^#comment-(.+)$/)?.[1]);
+      if (id) router.replace(`${window.location.pathname}?comment=${id}`);
+    };
+    openOldLink();
+    window.addEventListener("hashchange", openOldLink);
+    return () => window.removeEventListener("hashchange", openOldLink);
+  }, [router]);
 
   return (
     <CommunityTheme name={community.name}>
@@ -108,7 +131,10 @@ export function PostPageClient({
             variant="detail"
             context="community"
             onGuestAction={showAuth}
-            onDeleted={() => router.push(communityHref)}
+            onDeleted={() => {
+              // Not when you already opened another page.
+              if (mounted.current) router.push(communityHref);
+            }}
           />
 
           <section id="comments" aria-labelledby="comments-heading" className="scroll-mt-20 space-y-4">
@@ -118,12 +144,17 @@ export function PostPageClient({
                 <Chip tone="tint" size="md">
                   {formatCount(visibleCount)}
                 </Chip>
+                {/* Always takes its space, so the sort control doesn't move. */}
+                <Loader2 aria-hidden className={cn("size-4 text-fg-muted", pendingSort ? "animate-spin" : "invisible")} />
               </h2>
+              <p className="sr-only" aria-live="polite">
+                {pendingSort && "Loading comments"}
+              </p>
               {tree.length > 1 && (
                 <SegmentedControl
                   aria-label="Sort comments"
                   options={SORT_OPTIONS}
-                  value={sort}
+                  value={pendingSort ?? list.sort}
                   onChange={comments.setSort}
                   variant="ghost"
                 />
@@ -137,12 +168,15 @@ export function PostPageClient({
               onSent={comments.addSent}
             />
 
+            {linkMissing && <InlineAlert>This comment doesn&apos;t exist or was removed.</InlineAlert>}
+
             {tree.length > 0 ? (
-              <div className="rounded-card border border-line bg-surface px-3 pb-3 shadow-card sm:px-4">
+              <div aria-busy={!!pendingSort} className="rounded-card border border-line bg-surface px-3 pb-3 shadow-card sm:px-4">
                 <CommentThread
                   comments={tree}
                   postId={post.id}
-                  postPath={postPath}
+                  commentHref={commentHref}
+                  linkedId={list.linked?.at(-1)}
                   postAuthorId={post.authorId}
                   viewerId={currentUserId}
                   viewerHandle={viewerHandle}
@@ -152,12 +186,24 @@ export function PostPageClient({
                   onMoreReplies={comments.loadReplies}
                   loadingReplies={comments.loadingReplies}
                 />
-                {list.nextCursor && (
-                  <div className="flex justify-center pt-3">
-                    <Button type="button" variant="soft" size="sm" disabled={comments.isLoading} onClick={comments.loadMore}>
-                      {comments.isLoading ? "Loading…" : "Load more comments"}
-                    </Button>
-                  </div>
+                {/* Not while another sort loads: the next page would belong to the old one (#483). */}
+                {!pendingSort && (
+                  <FeedMore
+                    hasMore={!!list.nextCursor}
+                    isPending={comments.isLoadingMore}
+                    error={comments.moreError}
+                    added={comments.added}
+                    count={tree.length}
+                    onMore={comments.loadMore}
+                    noun={{ one: "comment", many: "comments" }}
+                    skeleton={
+                      <>
+                        <CommentSkeleton />
+                        <CommentSkeleton />
+                      </>
+                    }
+                    end={null}
+                  />
                 )}
               </div>
             ) : (

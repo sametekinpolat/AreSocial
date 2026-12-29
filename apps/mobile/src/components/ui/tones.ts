@@ -40,10 +40,20 @@ export const solidText: Record<Tone, string> = {
   neutral: "text-fg-inverse",
   tint: "text-tint-fg",
   event: "text-event-fg",
-  success: "text-white",
-  warning: "text-white",
-  danger: "text-white",
+  success: "text-fg-inverse",
+  warning: "text-fg-inverse",
+  danger: "text-danger-fill-fg",
 };
+
+/** The roles behind `solidText`, for icons that need a raw colour. */
+export const solidRole = {
+  neutral: "fg-inverse",
+  tint: "tint-fg",
+  event: "event-fg",
+  success: "fg-inverse",
+  warning: "fg-inverse",
+  danger: "danger-fill-fg",
+} as const satisfies Record<Tone, string>;
 
 /** Theme role names for each tone, for icons that need a raw colour. */
 export const toneRole = {

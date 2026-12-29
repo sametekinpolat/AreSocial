@@ -49,6 +49,7 @@ export default function SetPassword() {
         <Field label="New password" nativeID="password-label">
           <PasswordInput
             accessibilityLabelledBy="password-label"
+            accessibilityLabel="New password"
             value={password}
             onChangeText={setPassword}
             autoComplete="new-password"
@@ -61,6 +62,7 @@ export default function SetPassword() {
         <Field label="Confirm password" nativeID="confirm-label" error={mismatch ? "Passwords don't match." : null}>
           <PasswordInput
             accessibilityLabelledBy="confirm-label"
+            accessibilityLabel="Confirm password"
             value={confirm}
             onChangeText={setConfirm}
             autoComplete="new-password"

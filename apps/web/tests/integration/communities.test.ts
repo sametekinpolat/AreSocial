@@ -15,9 +15,12 @@ import {
   sendInvite,
   setMembership,
   INVITE_COOLDOWN_DAYS,
+  REFUSED_INVITES_MAX,
 } from "@/lib/services/communities";
-import { blockUser } from "@/lib/services/blocks";
-import { COMMUNITY_LIMITS } from "@aresocial/shared/validations/community";
+import { blockUser, unblockUser } from "@/lib/services/blocks";
+import { expireOldInvites, INVITE_EXPIRY_DAYS } from "@/lib/services/invite-expiry";
+import { countUnreadNotifications, listNotifications } from "@/lib/services/notifications";
+import { COMMUNITY_LIMITS, RULE_LIMITS } from "@aresocial/shared/validations/community";
 import {
   expectFail,
   expectOk,
@@ -210,7 +213,7 @@ describe("rules", () => {
     expectFail(await getRulesSettings(owner.id, "missing"), "NOT_FOUND");
   });
 
-  it("ignores rule ids from another community when reordering", async () => {
+  it("refuses an order that isn't exactly the current rules, and changes nothing (#381)", async () => {
     const owner = await makeUser();
     const mine = await makeCommunity(owner);
     const theirs = await makeCommunity(await makeUser());
@@ -218,8 +221,59 @@ describe("rules", () => {
       data: { communityId: theirs.id, title: "Theirs", displayOrder: 5 },
     });
 
-    expectOk(await reorderRules(owner.id, mine.id, [foreign.id]));
+    for (const title of ["A", "B", "C"]) expectOk(await addRule(owner.id, rule(mine, title)));
+    const listed = () => prisma.communityRule.findMany({ where: { communityId: mine.id }, orderBy: { displayOrder: "asc" } });
+    const before = await listed();
+    const [a, b, c] = before.map((r) => r.id);
+
+    const orders = { missing: [b, a], repeated: [b, a, a], foreign: [b, a, foreign.id], extra: [c, b, a, foreign.id], empty: [] };
+    for (const [why, ids] of Object.entries(orders)) {
+      expect(await reorderRules(owner.id, mine.id, ids), why).toMatchObject({ ok: false, code: "CONFLICT" });
+    }
+    expect(await listed()).toEqual(before);
     expect((await prisma.communityRule.findUniqueOrThrow({ where: { id: foreign.id } })).displayOrder).toBe(5);
+
+    await prisma.communityRule.delete({ where: { id: c } });
+    expectFail(await reorderRules(owner.id, mine.id, [c, b, a]), "CONFLICT");
+    expectOk(await reorderRules(owner.id, mine.id, [b, a]));
+    expect((await listed()).map((r) => r.id)).toEqual([b, a]);
+  });
+
+  it("gives rules added at the same moment their own positions, up to the limit (#381)", async () => {
+    const owner = await makeUser();
+    const community = await makeCommunity(owner);
+    const { perCommunityMax } = RULE_LIMITS;
+    await prisma.communityRule.createMany({
+      data: Array.from({ length: perCommunityMax - 3 }, (_, i) => ({ communityId: community.id, title: `Rule ${i}`, displayOrder: i })),
+    });
+
+    const results = await Promise.all(["A", "B", "C", "D"].map((title) => addRule(owner.id, rule(community, title))));
+    expect(results.filter((r) => r.ok)).toHaveLength(3);
+    expectFail(results.find((r) => !r.ok)!, "CONFLICT");
+    const positions = (await prisma.communityRule.findMany({ where: { communityId: community.id } })).map((r) => r.displayOrder);
+    expect(positions.sort((x, y) => x - y)).toEqual(Array.from({ length: perCommunityMax }, (_, i) => i));
+  });
+
+  it("still reorders the rules of a community that has more than the limit (#381)", async () => {
+    const owner = await makeUser();
+    const community = await makeCommunity(owner);
+    await prisma.communityRule.createMany({
+      data: Array.from({ length: RULE_LIMITS.perCommunityMax + 1 }, (_, i) => ({ communityId: community.id, title: `Rule ${i}`, displayOrder: i })),
+    });
+    const ids = (await prisma.communityRule.findMany({ orderBy: { displayOrder: "asc" } })).map((r) => r.id).reverse();
+    expectOk(await reorderRules(owner.id, community.id, ids));
+    expect((await prisma.communityRule.findMany({ orderBy: { displayOrder: "asc" } })).map((r) => r.id)).toEqual(ids);
+  });
+
+  it("shows rules that share a position in the order they were added (#381)", async () => {
+    const owner = await makeUser();
+    const community = await makeCommunity(owner);
+    for (const [title, day] of [["Second", 2], ["Third", 3], ["First", 1]] as const) {
+      await prisma.communityRule.create({ data: { communityId: community.id, title, displayOrder: 0, createdAt: new Date(Date.UTC(2026, 0, day)) } });
+    }
+    const expected = ["First", "Second", "Third"];
+    expect((await getCommunityOverview(community.name, owner.id))?.community.rules.map((r) => r.title)).toEqual(expected);
+    expect((await getCommunitySummary(community.name, owner.id))?.community.rules.map((r) => r.title)).toEqual(expected);
   });
 });
 
@@ -352,5 +406,176 @@ describe("invite and join abuse (#212)", () => {
       (await prisma.community.create({ data: { name: "u_profile_x", ownerId: invitee.id, isUserProfile: true }, select: { id: true } }));
     expectFail(await joinCommunity((await makeUser()).id, hidden.id), "NOT_FOUND");
     expectFail(await joinCommunity(invitee.id, "00000000-0000-0000-0000-000000000000"), "NOT_FOUND");
+  });
+});
+
+describe("unanswered invites (#459)", () => {
+  async function setup() {
+    const owner = await makeUser();
+    const member = await makeUser();
+    const invitee = await makeUser();
+    const community = await makeCommunity(owner);
+    await join(member, community);
+    const invite = (inviterId: string = owner.id) =>
+      sendInvite(inviterId, { communityId: community.id, communityName: community.name, inviteeUsername: invitee.username! });
+    /** The newest invite, after `days` have passed. */
+    const latest = async (days = 0) => {
+      const { id } = await prisma.communityInvite.findFirstOrThrow({ orderBy: { createdAt: "desc" } });
+      return prisma.communityInvite.update({ where: { id }, data: { createdAt: new Date(Date.now() - days * 86_400_000) } });
+    };
+    const statuses = async () => (await prisma.communityInvite.findMany({ orderBy: { createdAt: "asc" } })).map((i) => i.status);
+    return { owner, member, invitee, community, invite, latest, statuses };
+  }
+  const EXPIRED = INVITE_EXPIRY_DAYS + 1;
+
+  it("lets anyone invite again once the old one expired, with its own notification", async () => {
+    const { member, invitee, invite, latest, statuses } = await setup();
+    expectOk(await invite());
+    await latest(INVITE_EXPIRY_DAYS - 1);
+    expectFail(await invite(member.id), "CONFLICT");
+
+    await latest(EXPIRED);
+    expect((await listNotifications(invitee.id)).map((n) => n.inviteStatus)).toEqual(["EXPIRED"]);
+    expectOk(await invite(member.id));
+    expect(await statuses()).toEqual(["EXPIRED", "PENDING"]);
+    expect((await listNotifications(invitee.id)).map((n) => n.inviteStatus)).toEqual(["PENDING", "EXPIRED"]);
+
+    // The same member can too, without a waiting time.
+    await latest(EXPIRED);
+    expectOk(await invite(member.id));
+  });
+
+  it("expires sooner when notifications are kept for less time", async () => {
+    const { invite, latest } = await setup();
+    expectOk(await invite());
+    await latest(11);
+    process.env.NOTIFICATION_RETENTION_DAYS = "10";
+    try {
+      expectOk(await invite());
+    } finally {
+      delete process.env.NOTIFICATION_RETENTION_DAYS;
+    }
+  });
+
+  it.each([true, false])("refuses an answer to an expired invite (accept: %s)", async (accept) => {
+    const { invitee, invite, latest } = await setup();
+    expectOk(await invite());
+    const { id } = await latest(EXPIRED);
+    const refusal = { ok: false, code: "CONFLICT", error: "This invite has expired. You can still join from the community page." };
+    expect(await respondToInvite(invitee.id, id, accept)).toMatchObject(refusal);
+    expect(await expireOldInvites()).toBe(1);
+    expect(await respondToInvite(invitee.id, id, accept)).toMatchObject(refusal);
+    expect(await prisma.communityMember.count({ where: { userId: invitee.id } })).toBe(0);
+  });
+
+  it("closes only old pending invites in the daily job", async () => {
+    const { owner, invitee, community, invite, latest } = await setup();
+    expectOk(await invite());
+    expect(await expireOldInvites()).toBe(0);
+    const old = await latest(EXPIRED);
+    const answered = await prisma.communityInvite.create({
+      data: { communityId: community.id, inviterId: owner.id, inviteeId: invitee.id, status: "REJECTED", createdAt: old.createdAt },
+    });
+    expect(await expireOldInvites()).toBe(1);
+    expect(await expireOldInvites()).toBe(0);
+    expect(await prisma.communityInvite.findUniqueOrThrow({ where: { id: old.id } })).toMatchObject({ status: "EXPIRED", countsAsRefused: true });
+    expect((await prisma.communityInvite.findUniqueOrThrow({ where: { id: answered.id } })).status).toBe("REJECTED");
+  });
+
+  it("lets someone else replace an invite hidden by a block, and tells nobody about the block", async () => {
+    const { owner, member, invitee, invite, statuses } = await setup();
+    expectOk(await invite());
+    expectOk(await blockUser(invitee.id, { userId: owner.id }));
+    expect(await listNotifications(invitee.id)).toEqual([]);
+
+    // Its sender still hears what they would without the block.
+    expect(await invite()).toMatchObject({ ok: false, code: "CONFLICT", error: "An invite is already pending for this user." });
+    expect(await invite(member.id)).toMatchObject({ ok: true, message: `Invite sent to ${invitee.username}.` });
+    expect(await statuses()).toEqual(["EXPIRED", "PENDING"]);
+    expect(await prisma.communityInvite.count({ where: { status: "EXPIRED", countsAsRefused: true } })).toBe(0);
+
+    expectOk(await unblockUser(invitee.id, { userId: owner.id }));
+    expect((await listNotifications(invitee.id)).map((n) => n.inviteStatus)).toEqual(["PENDING", "EXPIRED"]);
+  });
+
+  it("doesn't count an invite that a block hid until it expired", async () => {
+    const { owner, invitee, invite, latest } = await setup();
+    expectOk(await invite());
+    await latest(EXPIRED);
+    expectOk(await blockUser(owner.id, { userId: invitee.id }));
+    expect(await expireOldInvites()).toBe(1);
+    expect((await latest()).countsAsRefused).toBe(false);
+  });
+
+  it("sends no notification after three declined or expired invites, until they join", async () => {
+    const { invitee, community, invite, latest } = await setup();
+    for (let i = 0; i < REFUSED_INVITES_MAX; i++) {
+      expectOk(await invite());
+      expect(await prisma.notification.count()).toBe(i + 1);
+      if (i === 0) {
+        const { id } = await latest();
+        expectOk(await respondToInvite(invitee.id, id, false));
+        const longAgo = new Date(Date.now() - (INVITE_COOLDOWN_DAYS + 1) * 86_400_000);
+        await prisma.communityInvite.update({ where: { id }, data: { createdAt: new Date(longAgo.getTime() - 60 * 86_400_000), updatedAt: longAgo } });
+      } else {
+        await latest(EXPIRED + REFUSED_INVITES_MAX - i);
+      }
+    }
+
+    expect(await invite()).toMatchObject({ ok: true, message: `Invite sent to ${invitee.username}.` });
+    expect(await prisma.notification.count()).toBe(REFUSED_INVITES_MAX);
+    expect((await latest()).status).toBe("PENDING");
+
+    // Joining uses the silent invite, and later ones notify again.
+    expectOk(await joinCommunity(invitee.id, community.id));
+    expect((await latest()).status).toBe("ACCEPTED");
+    expectOk(await leaveCommunity(invitee.id, community.id));
+    expectOk(await invite());
+    expect(await prisma.notification.count()).toBe(REFUSED_INVITES_MAX + 1);
+  });
+
+  it.each([
+    ["the community page", (userId: string, id: string) => joinCommunity(userId, id)],
+    ["the API", (userId: string, id: string) => setMembership(userId, id, true)],
+  ])("accepts the open invite when joining from %s", async (_, joinFrom) => {
+    const { invitee, community, invite, latest } = await setup();
+    expectOk(await invite());
+    expect(await countUnreadNotifications(invitee.id)).toBe(1);
+    expectOk(await joinFrom(invitee.id, community.id));
+    expect((await latest()).status).toBe("ACCEPTED");
+    expect(await listNotifications(invitee.id)).toEqual([expect.objectContaining({ inviteStatus: "ACCEPTED", isRead: true })]);
+
+    expectOk(await leaveCommunity(invitee.id, community.id));
+    expectOk(await invite());
+  });
+
+  it("gives one result for two actions at the same moment", async () => {
+    const { owner, member, community, invite, latest } = await setup();
+    // Two invites over an expired one.
+    expectOk(await invite());
+    await latest(EXPIRED);
+    const invites = await Promise.all([invite(), invite(member.id)]);
+    expect(invites.filter((r) => r.ok)).toHaveLength(1);
+    expect(await prisma.communityInvite.count({ where: { status: "PENDING" } })).toBe(1);
+
+    for (let i = 0; i < 5; i++) {
+      const user = await makeUser();
+      const isIn = async () => (await prisma.communityMember.count({ where: { userId: user.id, communityId: community.id } })) === 1;
+      const send = () => sendInvite(owner.id, { communityId: community.id, communityName: community.name, inviteeUsername: user.username! });
+      expectOk(await send());
+      const { id } = await prisma.communityInvite.findFirstOrThrow({ where: { inviteeId: user.id } });
+      const [accepted, declined] = await Promise.all([respondToInvite(user.id, id, true), respondToInvite(user.id, id, false)]);
+      expect(accepted.ok).toBe(!declined.ok);
+      expect(await isIn()).toBe(accepted.ok);
+      expect((await prisma.communityInvite.findUniqueOrThrow({ where: { id } })).status).toBe(accepted.ok ? "ACCEPTED" : "REJECTED");
+
+      // An invite while they join.
+      const other = await makeUser();
+      await Promise.all([
+        joinCommunity(other.id, community.id),
+        sendInvite(owner.id, { communityId: community.id, communityName: community.name, inviteeUsername: other.username! }),
+      ]);
+      expect(await prisma.communityInvite.count({ where: { inviteeId: other.id, status: "PENDING" } })).toBe(0);
+    }
   });
 });

@@ -1,6 +1,6 @@
 "use client";
 
-import { startTransition, useMemo, useRef, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useSession } from "next-auth/react";
 import { Bookmark, BookmarkCheck, CalendarDays, Check, Ellipsis, Flag, MessageCircle, PenLine, Pin, Share2, X } from "lucide-react";
@@ -20,28 +20,34 @@ import { CommunityTheme } from "@/components/community/community-theme";
 import { MarkdownContent } from "@/components/markdown-content";
 import { RichTextContent } from "@/components/rich-text/rich-text-content";
 import { ConfirmSheet } from "@/components/confirm-sheet";
-import { PostEditor, type PostEditorHandle } from "@/components/post/editor/post-editor";
+import { PostEditor, preloadPostEditor } from "@/components/post/editor/lazy-post-editor";
+import type { PostEditorHandle } from "@/components/post/editor/post-editor";
 import { PostMediaView } from "@/components/post/media/post-media";
 import { ReportSheet } from "@/components/reports/report-sheet";
-import { EMPTY_DRAFT, draftProblem, editToFormData, postMediaToDraft, type PostDraft } from "@/lib/post-draft";
+import { EMPTY_DRAFT, draftProblem, draftSnapshot, editToFormData, postMediaToDraft, revokeMediaDraft, savedBody, type PostDraft } from "@/lib/post-draft";
+import { draftPlace, draftSent, dropDraft, keepDraft, keptDraft, onDraftSent } from "@/lib/unsent-drafts";
 import { fromPlainText } from "@aresocial/shared/rich-text/plain-text";
 import { autolinkDoc } from "@aresocial/shared/rich-text/autolink";
 import { VoteControl, useOptimisticVote } from "@/components/post/vote-control";
 import { useCardDoubleTap } from "@/components/post/double-tap-upvote";
-import { EventTicket, announceRsvp } from "@/components/post/event-ticket";
+import { PostEventTicket } from "@/components/post/event-ticket";
 import { deletePostAction, getPostBodyAction, savePostAction, updatePostAction, votePostAction } from "@/actions/posts";
-import { rsvpEventAction } from "@/actions/events";
 import { callAction } from "@/lib/call-action";
 import { cn, slugify } from "@/lib/utils";
 import { formatCount } from "@/lib/format";
 import { UserLink } from "@/components/user/user-link";
 import { UserBadge } from "@/components/ui/user-badge";
 import { InlineAlert } from "@/components/ui/inline-alert";
+import { useDiscardSheet } from "@/hooks/use-discard-sheet";
+import { useMountedRef } from "@/hooks/use-mounted-ref";
+import { useSend } from "@/hooks/use-send";
 import { useShare } from "@/hooks/use-share";
+import { changeLoadedItem } from "@/hooks/use-infinite-feed";
 import { useOptimisticSave } from "@/hooks/use-optimistic-save";
 import { useUploadSwitches } from "@/hooks/use-upload-switches";
 import { useCommunityFlairs } from "@/hooks/use-community-flairs";
 import { FlairPicker } from "@/components/flairs/flair-picker";
+import { deletePostHint } from "@aresocial/shared/validations/events";
 import { flairProblem } from "@aresocial/shared/validations/flair";
 import { toast } from "@/components/ui/toast";
 
@@ -49,6 +55,9 @@ import type { PostCardData } from "@aresocial/shared/posts";
 import type { Dated } from "@/lib/dated";
 import type { HighlightSegment } from "@/lib/search/query";
 import { HighlightedText } from "@/components/ui/highlighted-text";
+
+/** An unsaved edit, kept while the tab is open (#368). */
+type KeptEdit = { draft: PostDraft; flairId: string | null };
 
 export type { PostCardData, PostEventInfo } from "@aresocial/shared/posts";
 
@@ -119,49 +128,78 @@ export function PostCard({
   const { data: session } = useSession();
   const isLoggedIn = !!session?.user;
   const isOwner = session?.user?.id === post.authorId;
-  const [isRsvping, startRsvpTransition] = useTransition();
-  const [eventState, setEventState] = useState(post.event);
   const [isEditing, setIsEditing] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
-  const [isSaving, setIsSaving] = useState(false);
-  const [isDeleting, setIsDeleting] = useState(false);
+  const [isSaving, sendEdit] = useSend();
+  const [isDeleting, sendDelete] = useSend();
   const [isReporting, setIsReporting] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [draft, setDraft] = useState<PostDraft>(EMPTY_DRAFT);
   // Feed cards carry only an excerpt (#206): editing loads the full body first.
   const [fullBody, setFullBody] = useState<Pick<PostCardData, "content" | "body"> | null>(null);
-  const [isLoadingEdit, setIsLoadingEdit] = useState(false);
-  const editBody = fullBody ?? post;
+  const [isLoadingEdit, sendLoadEdit] = useSend();
   // Flair (#320): the community's choices load when editing starts.
   const flairChoice = useCommunityFlairs(isEditing ? post.communityName : null, undefined, "name");
   const [editFlairId, setEditFlairId] = useState<string | null>(post.flair?.id ?? null);
   const flairChanged = editFlairId !== (post.flair?.id ?? null);
   const editFlairProblem = flairChanged ? flairProblem(flairChoice, editFlairId) : null;
 
+  // Save reads the editor itself; `draft` can lag a render behind (#141).
+  const editorRef = useRef<PostEditorHandle>(null);
+  // The post's media as the edit form starts with it (photos count as uploaded).
+  const initialMedia = useMemo(() => postMediaToDraft(post.media), [post.media]);
+  const original = (body: Pick<PostCardData, "content" | "body">): PostDraft => ({ title: post.title, ...savedBody(body), media: initialMedia });
+  const viewerId = session?.user?.id ?? null;
+  const editPlace = draftPlace.postEdit(post.id);
+  const editChanged = isEditing && (flairChanged || draftSnapshot(draft) !== draftSnapshot(original(fullBody ?? post)));
+  useEffect(() => {
+    if (!isEditing) return;
+    if (editChanged) keepDraft(viewerId, editPlace, { draft, flairId: editFlairId } satisfies KeptEdit, draftSnapshot(draft));
+    else dropDraft(viewerId, editPlace);
+  }, [isEditing, editChanged, viewerId, editPlace, draft, editFlairId]);
+  // Saved by a card of this post that was left while it was saving.
+  useEffect(() => onDraftSent(viewerId, editPlace, () => setIsEditing(false)), [viewerId, editPlace]);
+
+  /** Opens the form with the edit kept earlier, or with the post as it is. */
+  function openEditor(body: Pick<PostCardData, "content" | "body">) {
+    const kept = keptDraft<KeptEdit>(viewerId, editPlace);
+    setDraft(kept?.draft ?? original(body));
+    setEditFlairId(kept ? kept.flairId : (post.flair?.id ?? null));
+    setIsEditing(true);
+  }
+
+  function closeEditor() {
+    dropDraft(viewerId, editPlace);
+    revokeMediaDraft(draft.media);
+    setActionError(null);
+    setIsEditing(false);
+  }
+  const optionsRef = useRef<HTMLButtonElement>(null);
+  const discard = useDiscardSheet({
+    kind: "edit",
+    onDiscard: closeEditor,
+    focusText: () => editorRef.current?.focus(),
+    focusAfterDiscard: () => optionsRef.current?.focus(),
+  });
+
   function startEditing() {
     setActionError(null);
-    setEditFlairId(post.flair?.id ?? null);
     if (post.content || post.body || !post.excerpt || fullBody) {
-      setIsEditing(true);
+      openEditor(fullBody ?? post);
       return;
     }
-    setIsLoadingEdit(true);
-    startTransition(async () => {
+    sendLoadEdit(async () => {
       const result = await callAction(() => getPostBodyAction(post.id));
-      setIsLoadingEdit(false);
       if ("error" in result) {
         setActionError(result.error ?? "Couldn't load the post.");
         return;
       }
       setFullBody(result);
-      setIsEditing(true);
+      openEditor(result);
     });
   }
-  // Save reads the editor itself; `draft` can lag a render behind (#141).
-  const editorRef = useRef<PostEditorHandle>(null);
   const uploadSwitches = useUploadSwitches();
-  // The post's media as the edit form starts with it (photos count as uploaded).
-  const initialMedia = useMemo(() => postMediaToDraft(post.media), [post.media]);
+  const mounted = useMountedRef();
   const { share, copied } = useShare();
 
   const { score, myVote, vote, isPending: isVoting } = useOptimisticVote({
@@ -204,24 +242,6 @@ export function PostCard({
   // Double-click or double-tap the card's empty space to upvote (#109).
   const cardDoubleTap = useCardDoubleTap({ onUpvote: handleUpvote, disabled: isEditing });
 
-  function handleRsvp() {
-    if (!isLoggedIn) {
-      onGuestAction?.();
-      return;
-    }
-    if (!eventState) return;
-    const prev = eventState;
-    const going = !prev.isParticipating;
-    setEventState({ ...prev, isParticipating: going, participantCount: prev.participantCount + (going ? 1 : -1) });
-    startRsvpTransition(async () => {
-      const result = await callAction(() => rsvpEventAction(prev.id, post.communityName, going));
-      setEventState(
-        "error" in result ? prev : { ...prev, isParticipating: result.going, participantCount: result.participantCount }
-      );
-      announceRsvp(result);
-    });
-  }
-
   function handleSave() {
     if (!isLoggedIn) {
       onGuestAction?.();
@@ -243,18 +263,22 @@ export function PostCard({
     // The flair is sent only when it changed ("" removes it).
     const formData = editToFormData(latest, initialMedia, { postId: post.id, flairId: flairChanged ? (editFlairId ?? "") : undefined });
 
-    setIsSaving(true);
     setActionError(null);
 
-    startTransition(async () => {
+    sendEdit(async () => {
       const result = await callAction(() => updatePostAction(formData));
-      setIsSaving(false);
       if (result.error) {
         setActionError(result.error);
+        // Nothing on the page shows it any more. The edit is kept.
+        if (!mounted.current) toast.error(`Your edit wasn't saved. ${result.error}`);
         return;
       }
+      if (mounted.current) dropDraft(viewerId, editPlace);
+      draftSent(viewerId, editPlace, draftSnapshot(latest));
+      revokeMediaDraft(latest.media);
       setIsEditing(false);
       setFullBody(null);
+      if ("post" in result && result.post) changeLoadedItem(post.authorId, post.id, result.post);
       toast.success("Post updated");
     });
   }
@@ -263,20 +287,21 @@ export function PostCard({
     const formData = new FormData();
     formData.set("postId", post.id);
 
-    setIsDeleting(true);
     setActionError(null);
 
-    startTransition(async () => {
+    sendDelete(async () => {
       const result = await callAction(() => deletePostAction(formData));
-      setIsDeleting(false);
       if (result.error) {
         // Close the sheet so the card's error shows.
         setConfirmingDelete(false);
         setActionError(result.error);
+        // Nothing on the page shows it any more.
+        if (!mounted.current) toast.error(`Your post wasn't deleted. ${result.error}`);
         return;
       }
       setConfirmingDelete(false);
       toast.success("Post deleted");
+      changeLoadedItem(post.authorId, post.id, null);
       onDeleted?.();
     });
   }
@@ -363,7 +388,7 @@ export function PostCard({
                 <Pin /> Pinned
               </Chip>
             )}
-            {eventState && (
+            {post.event && (
               <Chip tone="event">
                 <CalendarDays /> Event
               </Chip>
@@ -399,9 +424,9 @@ export function PostCard({
           )}
 
           {isOwner && !isEditing && (
-            <DropdownMenu>
+            <DropdownMenu onOpenChange={(open) => open && preloadPostEditor()}>
               <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon-sm" aria-label="Post options" className="-mr-2">
+                <Button ref={optionsRef} variant="ghost" size="icon-sm" aria-label="Post options" className="-mr-2">
                   <Ellipsis className="size-5" />
                 </Button>
               </DropdownMenuTrigger>
@@ -422,13 +447,14 @@ export function PostCard({
               open={confirmingDelete}
               onOpenChange={setConfirmingDelete}
               title="Delete post?"
-              description="This can't be undone."
+              description={deletePostHint(!!post.event)}
               confirmLabel="Delete"
               pendingLabel="Deleting…"
               pending={isDeleting}
               onConfirm={handleDelete}
             />
           )}
+          {discard.sheet}
         </div>
 
         {/* Flair */}
@@ -447,7 +473,7 @@ export function PostCard({
         {isEditing ? (
           <div className="space-y-3">
             <PostEditor
-              initial={{ title: post.title, content: editBody.content ?? fromPlainText(editBody.body ?? ""), media: initialMedia }}
+              initial={draft}
               onChange={setDraft}
               handleRef={editorRef}
               disabled={isSaving}
@@ -477,10 +503,7 @@ export function PostCard({
                 type="button"
                 variant="ghost"
                 size="sm"
-                onClick={() => {
-                  setActionError(null);
-                  setIsEditing(false);
-                }}
+                onClick={() => (editChanged ? discard.ask() : closeEditor())}
                 disabled={isSaving}
               >
                 Cancel
@@ -492,7 +515,7 @@ export function PostCard({
             <h1 className="font-display text-[1.6rem] font-bold leading-tight tracking-tight text-fg [text-wrap:balance] sm:text-3xl">
               {post.title}
             </h1>
-            {post.media && <PostMediaView media={post.media} viewer={photoViewer} onUpvote={handleUpvote} />}
+            {post.media && <PostMediaView media={post.media} viewer={photoViewer} onUpvote={handleUpvote} loadAtOnce={index < 2 ? "first" : undefined} />}
             <PostBody post={post} className="text-[15px] leading-relaxed text-fg sm:text-base" />
           </div>
         ) : (
@@ -502,7 +525,7 @@ export function PostCard({
                 {highlight ? <HighlightedText segments={highlight.title} /> : post.title}
               </h3>
             </Link>
-            {post.media && <PostMediaView media={post.media} viewer={photoViewer} onUpvote={handleUpvote} />}
+            {post.media && <PostMediaView media={post.media} viewer={photoViewer} onUpvote={handleUpvote} loadAtOnce={index < 2 ? "first" : undefined} />}
             {highlight?.snippet ? (
               <Link href={postUrl} className="block" tabIndex={-1}>
                 <p className="line-clamp-3 text-[15px] leading-relaxed text-fg-muted">
@@ -517,14 +540,12 @@ export function PostCard({
           </div>
         )}
 
-        {eventState && (
-          <EventTicket
-            startTime={eventState.startTime}
-            endTime={eventState.endTime}
-            participantCount={eventState.participantCount}
-            isParticipating={eventState.isParticipating}
-            onRsvp={isLoggedIn || guestCanTrigger ? handleRsvp : undefined}
-            disabled={isRsvping}
+        {post.event && (
+          <PostEventTicket
+            event={{ ...post.event, asOf: post.asOf }}
+            communityName={post.communityName}
+            isLoggedIn={isLoggedIn}
+            onGuest={onGuestAction}
           />
         )}
 

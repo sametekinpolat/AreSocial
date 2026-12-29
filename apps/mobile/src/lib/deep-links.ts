@@ -7,6 +7,8 @@
  * Tokens in links (email links) are never logged or stored here.
  */
 
+import { linkedCommentId } from "@aresocial/shared/validations/api";
+
 /** Email links with a token that the app opens itself. */
 const EMAIL_LINK_SCREENS = new Set(["verify", "reset-password", "confirm-email", "verify-staff"]);
 
@@ -14,8 +16,14 @@ const SETTINGS_SECTIONS = new Set(["profile", "preferences", "account", "privacy
 
 const seg = (value: string) => encodeURIComponent(decodeURIComponent(value));
 
-/** The app path for a website path and query, or null when the app has no screen for it. */
-export function appPathForWebPath(pathname: string, search = ""): string | null {
+/** A post's screen, with the comment the link asks for (#419): `?comment=`, or `#comment-` in links from before it. */
+function postScreen(id: string, query: URLSearchParams, hash: string) {
+  const comment = linkedCommentId(query.get("comment") ?? /^#comment-(.+)$/.exec(hash)?.[1]);
+  return `/posts/${seg(id)}${comment ? `?comment=${comment}` : ""}`;
+}
+
+/** The app path for a website path, query and hash, or null when the app has no screen for it. */
+export function appPathForWebPath(pathname: string, search = "", hash = ""): string | null {
   const parts = pathname.split("/").filter(Boolean);
   const [first, second, third, fourth] = parts;
   const query = new URLSearchParams(search);
@@ -23,13 +31,15 @@ export function appPathForWebPath(pathname: string, search = ""): string | null 
     if (parts.length === 0) return "/";
     if (first === "communities") {
       if (!second) return "/communities";
-      if (third === "comments" && fourth) return `/posts/${seg(fourth)}`;
+      if (third === "comments" && fourth) return postScreen(fourth, query, hash);
       if (third === "moderation" && parts.length === 3) return `/moderation/${seg(second)}`;
       if (third === "settings" && parts.length === 3) return `/community-settings/${seg(second)}`;
       if (parts.length === 2) return `/communities/${seg(second)}`;
       return null;
     }
-    if (first === "posts" && second && parts.length === 2) return `/posts/${seg(second)}`;
+    // Site-wide reports (#464). The pages under it, like evidence, are only on the website.
+    if (first === "moderation" && parts.length === 1) return "/moderation";
+    if (first === "posts" && second && parts.length === 2) return postScreen(second, query, hash);
     if (first === "u" && second && parts.length === 2) return `/u/${seg(second)}`;
     // Direct messages (#341): the inbox and one conversation.
     if (first === "messages" && parts.length === 1) return "/messages";
@@ -69,9 +79,9 @@ export function appPathForWebPath(pathname: string, search = ""): string | null 
  * browser when the app has no screen for them.
  */
 export function appPathForLink(link: string): string {
-  const web = /^https?:\/\/[^/?#]+([^?#]*)(\?[^#]*)?/i.exec(link);
+  const web = /^https?:\/\/[^/?#]+([^?#]*)(\?[^#]*)?(#.*)?$/i.exec(link);
   if (!web) return link;
-  const path = appPathForWebPath(web[1] || "/", web[2] ?? "");
+  const path = appPathForWebPath(web[1] || "/", web[2] ?? "", web[3] ?? "");
   return path ?? `/open-link?url=${encodeURIComponent(link)}`;
 }
 

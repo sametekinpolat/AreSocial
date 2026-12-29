@@ -9,6 +9,15 @@ import nextTs from "eslint-config-next/typescript";
  */
 const UNPROTECTED_ACTION =
   'CallExpression[callee.name=/Action$|^checkUsernameAvailability$/]:not([callee.name="callAction"]):not(CallExpression[callee.name="callAction"] *)';
+/**
+ * An async transition (#674): while it waits for the server, React holds back
+ * every other transition, and Next.js opens pages in one. Only for requests
+ * where nobody should leave halfway, with the reason next to it.
+ */
+const ASYNC_TRANSITION = {
+  selector: 'CallExpression:matches([callee.name=/^start/], [callee.property.name="startTransition"]) > :function[async=true]',
+  message: "Use useSend() (src/hooks/use-send.ts): an async transition holds back Back and links until the server answers.",
+};
 const CLIENT_FILE = 'Program:has(> ExpressionStatement[directive="use client"])';
 
 /** Prisma's "ignore case" mode (#417). A later no-restricted-syntax replaces an earlier one, so every list includes this. */
@@ -16,6 +25,29 @@ const INSENSITIVE_MODE = {
   selector: 'Property[key.name="mode"]:has(Literal[value="insensitive"], Identifier[name="insensitive"])',
   message: "Compare with plain equals on a citext column. For a prefix match, use escapeLike() (src/lib/search/query.ts).",
 };
+
+/** Dates look the same on every screen (#493). Applied to `src` only: tests may format dates to compare. */
+const DATE_FORMATTER = {
+  selector:
+    ':matches(MemberExpression[object.name="Intl"][property.name="DateTimeFormat"], MemberExpression[property.name=/^toLocale(Date|Time)String$/], CallExpression[callee.property.name="toLocaleString"]:matches([arguments.length=2], [callee.object.callee.name="Date"]))',
+  message: "Use the shared date functions: @aresocial/shared/format, or event-time for events and deadlines.",
+};
+
+/** The editors would add about a third to a reading page's scripts (#422). */
+const EDITOR_IMPORTS = [
+  {
+    group: ["**/post/editor/post-editor", "./post-editor"],
+    message: "Import PostEditor from components/post/editor/lazy-post-editor, so pages for reading don't load it.",
+  },
+  {
+    group: ["**/comments/comment-editor", "./comment-editor"],
+    message: "Import CommentEditor from components/comments/comment-composer, so pages for reading don't load it.",
+  },
+  {
+    group: ["@tiptap/*", "**/rich-text/editor-extensions", "./editor-extensions"],
+    message: "This is the text editor's code. Load it with lazyComponent (hooks/use-lazy-component.ts).",
+  },
+].map((pattern) => ({ ...pattern, allowTypeImports: true }));
 
 const eslintConfig = defineConfig([
   ...nextVitals,
@@ -35,22 +67,36 @@ const eslintConfig = defineConfig([
     "test-results/**",
   ]),
   { rules: { "no-restricted-syntax": ["error", INSENSITIVE_MODE] } },
+  { files: ["src/**"], rules: { "no-restricted-syntax": ["error", INSENSITIVE_MODE, DATE_FORMATTER] } },
   {
     files: ["src/components/**", "src/hooks/**", "src/app/**"],
     rules: {
       "no-restricted-syntax": [
         "error",
         INSENSITIVE_MODE,
+        DATE_FORMATTER,
+        ASYNC_TRANSITION,
         ...[
           `AwaitExpression ${UNPROTECTED_ACTION}`,
           `MemberExpression > ${UNPROTECTED_ACTION}`,
-          `CallExpression[callee.name=/^start/] > ArrowFunctionExpression > ${UNPROTECTED_ACTION}`,
+          `CallExpression[callee.name=/^(start|send)/] > ArrowFunctionExpression > ${UNPROTECTED_ACTION}`,
         ].map((selector) => ({
           selector: `${CLIENT_FILE} ${selector}`,
           message: "Call server actions through callAction() (src/lib/call-action.ts), so a failed request shows an error.",
         })),
       ],
     },
+  },
+  {
+    files: ["src/**"],
+    // The editors themselves, and the style guide, which shows them.
+    ignores: [
+      "src/components/post/editor/post-editor.tsx",
+      "src/components/comments/comment-editor.tsx",
+      "src/components/rich-text/editor-extensions.ts",
+      "src/app/styleguide/**",
+    ],
+    rules: { "@typescript-eslint/no-restricted-imports": ["error", { patterns: EDITOR_IMPORTS }] },
   },
   {
     // Playwright fixtures call `use()`, which is not a React hook.

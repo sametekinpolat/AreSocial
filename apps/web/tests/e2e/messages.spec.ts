@@ -2,7 +2,7 @@ import { expect, test, visible } from "./fixtures";
 import { storageStatePath, USERS } from "./data";
 import { idOf, query } from "./db";
 import { devices, type Browser, type BrowserContext, type BrowserContextOptions, type Locator, type Page } from "@playwright/test";
-import { NETWORK_MESSAGE } from "@aresocial/shared/request-errors";
+import { WAITING_LABEL } from "@aresocial/shared/message-sender";
 
 /** The open conversation's messages; the inbox preview repeats their text. */
 const thread = (page: Page) => page.getByRole("list", { name: "Messages" });
@@ -48,6 +48,70 @@ test.describe("direct messages", () => {
     return context.newPage();
   };
 
+  const PHONE: BrowserContextOptions = {
+    viewport: devices["Pixel 7"].viewport,
+    userAgent: devices["Pixel 7"].userAgent,
+    hasTouch: true,
+    isMobile: true,
+  };
+
+  /** A message's menu on a phone, and a real finger to open it with. */
+  async function messageMenu(page: Page) {
+    const menu = page.getByRole("dialog", { name: "Message options" });
+    const touch = await page.context().newCDPSession(page);
+    const finger = (type: "touchStart" | "touchMove" | "touchEnd", at?: { x: number; y: number }) =>
+      touch.send("Input.dispatchTouchEvent", { type, touchPoints: at ? [at] : [] });
+    /** Where to touch an item: near its left edge, in the middle of the part on screen. */
+    const spot = async (item: Locator) => {
+      await item.scrollIntoViewIfNeeded({ timeout: 1_000 });
+      const at = (await item.boundingBox({ timeout: 1_000 }))!;
+      const [from, to] = [Math.max(at.y, 0), Math.min(at.y + at.height, page.viewportSize()!.height)];
+      return { x: at.x + 20, y: (from + to) / 2 };
+    };
+    /** Keeps the finger on the message, moving it by `drift` px, until its menu opens; lifting it leaves the menu open. */
+    const hold = async (item: Locator, drift = 0) => {
+      // Again while the page is still starting up.
+      await expect(async () => {
+        const at = await spot(item);
+        await finger("touchStart", at);
+        try {
+          if (drift) await finger("touchMove", { x: at.x + drift, y: at.y });
+          await expect(menu).toBeAttached({ timeout: 1_500 });
+        } finally {
+          await finger("touchEnd");
+        }
+      }).toPass();
+      await expect(menu.getByRole("button").first()).toBeVisible();
+    };
+    /** The same finger, for longer than a hold needs, opens nothing. */
+    const holdInVain = async (item: Locator, drift = 0) => {
+      const at = await spot(item);
+      await finger("touchStart", at);
+      if (drift) await finger("touchMove", { x: at.x, y: at.y + drift });
+      await page.waitForTimeout(900);
+      await expect(menu).toHaveCount(0);
+      await finger("touchEnd");
+    };
+    const box = async (slot: string) => (await page.locator(`[data-slot="${slot}"]`).boundingBox())!;
+    /** The menu is on screen, right above or below the message. */
+    const expectBeside = async () => {
+      await expect(async () => {
+        const [actions, copy] = [await box("focus-menu"), await box("focus-menu-item-copy")];
+        const { width, height } = page.viewportSize()!;
+        for (const b of [actions, copy]) {
+          expect(b.x).toBeGreaterThanOrEqual(0);
+          expect(b.x + b.width).toBeLessThanOrEqual(width);
+          expect(b.y).toBeGreaterThanOrEqual(0);
+          expect(b.y + b.height).toBeLessThanOrEqual(height);
+        }
+        const gap = Math.max(copy.y - (actions.y + actions.height), actions.y - (copy.y + copy.height));
+        expect(gap).toBeGreaterThanOrEqual(0);
+        expect(gap).toBeLessThan(16);
+      }).toPass();
+    };
+    return { menu, hold, holdInVain, expectBeside };
+  }
+
   test("two people message each other, then one blocks the other", async ({ browser }) => {
     const [member, outsider] = await Promise.all([open(browser, "member"), open(browser, "outsider")]);
 
@@ -59,7 +123,7 @@ test.describe("direct messages", () => {
     await member.goto(`/u/${USERS.outsider.username}`);
     await member.getByRole("link", { name: "Message", exact: true }).click();
     await expect(member).toHaveURL(/\/messages\/new\?to=/);
-    await member.getByLabel("Message", { exact: true }).fill("Hi from the e2e member");
+    await member.getByRole("textbox", { name: "Message", exact: true }).fill("Hi from the e2e member");
     await member.getByRole("button", { name: "Send" }).click();
     await expect(member).toHaveURL(/\/messages\/[0-9a-f-]{36}$/);
     await expect(thread(member).getByText("Hi from the e2e member", { exact: true })).toBeVisible();
@@ -76,7 +140,7 @@ test.describe("direct messages", () => {
     await row.click();
     await expect(thread(outsider).getByText("Hi from the e2e member", { exact: true })).toBeVisible();
     await expect(outsider.locator('header a[aria-label="Messages"]')).toBeVisible();
-    await outsider.getByLabel("Message", { exact: true }).fill("Hello back");
+    await outsider.getByRole("textbox", { name: "Message", exact: true }).fill("Hello back");
     await outsider.getByRole("button", { name: "Send" }).click();
     await expect(thread(member).getByText("Hello back", { exact: true })).toBeVisible();
 
@@ -88,6 +152,21 @@ test.describe("direct messages", () => {
     // The conversation leaves the blocker's inbox.
     await expect(row).toHaveCount(0);
 
+    // The member finds out while typing, on return to the tab: the reason shows and the text stays (#539).
+    const box = member.getByRole("textbox", { name: "Message", exact: true });
+    await box.fill("One more thing");
+    await member.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await expect(member.getByText("You can't message this person.", { exact: true })).toBeVisible();
+    await expect(box).toHaveValue("One more thing");
+    // Sent anyway, it stays in the chat with the reason, and can be copied.
+    await member.getByRole("button", { name: "Send" }).click();
+    await expect(thread(member).getByRole("alert")).toHaveText("Couldn't send. You can't message this person.");
+    await expect(thread(member).getByRole("button", { name: "Retry" })).toBeVisible();
+    await expect(box).toHaveCount(0);
+    await member.getByRole("button", { name: /^Message options: your unsent message/ }).click();
+    await expect(member.getByRole("menuitem", { name: "Copy text" })).toBeVisible();
+    await member.keyboard.press("Escape");
+
     // The member can't send either, and isn't told who blocked whom.
     await member.reload();
     // Right after a load, React can still hold a hidden copy of the streamed page.
@@ -95,28 +174,37 @@ test.describe("direct messages", () => {
     await expect(member.getByRole("button", { name: "Send" })).toHaveCount(0);
   });
 
-  test("quick first messages each end as sent or not sent, in order (#383)", async ({ browser }) => {
+  test("quick first messages arrive in order, also when the connection drops (#383, #539)", async ({ browser }) => {
     const member = await open(browser, "member");
-    /** Requests that send a message wait here, by its text, until `release`; then they go on or are lost. */
+    /** Requests that send a message wait here, by its text, until `release`. */
     const held = new Map<string, () => void>();
-    const gates = new Map<string, { wait: Promise<void>; open: () => void; lose: boolean }>();
-    const hold = (body: string, lose = false) => {
+    const gates = new Map<string, { wait: Promise<void>; open: () => void }>();
+    const hold = (body: string) => {
       let open = () => {};
       const wait = new Promise<void>((resolve) => (open = resolve));
-      gates.set(body, { wait, open, lose });
+      gates.set(body, { wait, open });
     };
+    /** While true, no message gets out and the server can't be reached. */
+    let down = false;
+    const reconnect = async () => {
+      down = false;
+      await member.evaluate(() => window.dispatchEvent(new Event("online")));
+    };
+    await member.route("**/api/unread", (route) => (down ? route.abort() : route.fallback()));
     await member.route("**/messages/**", async (route) => {
-      const sent = route.request().method() === "POST" ? (route.request().postData() ?? "") : "";
+      if (route.request().method() !== "POST") return route.fallback();
+      const sent = route.request().postData() ?? "";
       const body = [...gates.keys()].find((b) => sent.includes(b));
-      if (!body) return route.fallback();
-      const gate = gates.get(body)!;
-      gates.delete(body);
-      held.set(body, gate.open);
-      await gate.wait;
-      return gate.lose ? route.abort() : route.fallback();
+      if (body) {
+        const gate = gates.get(body)!;
+        gates.delete(body);
+        held.set(body, gate.open);
+        await gate.wait;
+      } else if (down) return route.abort();
+      return route.fallback();
     });
     const write = async (body: string) => {
-      await member.getByLabel("Message", { exact: true }).fill(body);
+      await member.getByRole("textbox", { name: "Message", exact: true }).fill(body);
       await member.getByRole("button", { name: "Send" }).click();
     };
     const release = async (body: string) => {
@@ -129,52 +217,64 @@ test.describe("direct messages", () => {
     await member.getByRole("link", { name: "Message", exact: true }).click();
     await expect(member).toHaveURL(/\/messages\/new\?to=/);
     hold("The exam moved to room 204");
-    hold("See you there", true);
     await write("The exam moved to room 204");
     await write("See you there");
     await expect(thread(member).getByText("Sending…")).toHaveCount(2);
-    // The second waits its turn.
+    // The second waits its turn, and the connection drops before it.
     await expect.poll(() => held.has("The exam moved to room 204")).toBe(true);
-    expect(held.has("See you there")).toBe(false);
-
-    // The first arrives, with the second still on its way.
+    down = true;
     await release("The exam moved to room 204");
-    await expect(thread(member).getByText("Sending…")).toHaveCount(1);
     await expect(bubble("The exam moved to room 204")).toHaveCount(1);
+    const waiting = thread(member).getByText(WAITING_LABEL, { exact: true });
+    await expect(waiting).toHaveCount(1);
     await expect(bubble("See you there")).toHaveCount(1);
-
-    // The second is lost. The chat has moved to its address (Next waits for a running action), and it can be
-    // retried there, also after leaving the chat and coming back.
-    await release("See you there");
-    await expect(member).toHaveURL(/\/messages\/[0-9a-f-]{36}$/);
-    const retry = thread(member).getByRole("button", { name: "Not sent. Retry" });
-    await expect(retry).toBeVisible();
-    await expect(member.getByText(NETWORK_MESSAGE, { exact: true })).toBeVisible();
-    const chat = member.url();
-    await member.getByRole("link", { name: /^Messages/ }).first().click();
-    await expect(member).toHaveURL(/\/messages$/);
-    await member
-      .getByRole("region", { name: "Conversations" })
-      .getByRole("link", { name: new RegExp(`u/${USERS.outsider.username}`) })
-      .click();
-    await expect(member).toHaveURL(chat);
-    await retry.click();
-    await expect(retry).toHaveCount(0);
-    await expect(thread(member).getByText("Sending…")).toHaveCount(0);
-    await expect(bubble("See you there")).toHaveCount(1);
-
-    // One that won't be retried can go.
-    hold("Never mind", true);
     await write("Never mind");
-    await release("Never mind");
-    await thread(member).getByRole("button", { name: "Remove unsent message" }).click();
+    await expect(waiting).toHaveCount(2);
+
+    // One that waits can go. The other sends itself when the connection is back.
+    await thread(member).getByRole("button", { name: "Remove unsent message" }).last().click();
     await expect(bubble("Never mind")).toHaveCount(0);
+    await reconnect();
+    await expect(waiting).toHaveCount(0);
+    await expect(thread(member).getByText("Sending…")).toHaveCount(0);
+    await expect(member).toHaveURL(/\/messages\/[0-9a-f-]{36}$/);
+    await expect(bubble("See you there")).toHaveCount(1);
 
     await member.reload();
     await expect(thread(member).getByText(/^(The exam moved to room 204|See you there|Never mind)$/)).toHaveText([
       "The exam moved to room 204",
       "See you there",
     ]);
+  });
+
+  test("keeps what you type while a new conversation moves to its address (#539)", async ({ browser }) => {
+    const member = await open(browser, "member");
+    // The conversation's own page waits until the text is typed.
+    let show = () => {};
+    const typed = new Promise<void>((resolve) => (show = resolve));
+    let asked = false;
+    await member.route(/\/messages\/[0-9a-f-]{36}\?_rsc=/, async (route) => {
+      asked = true;
+      await typed;
+      return route.fallback();
+    });
+    const box = member.getByRole("textbox", { name: "Message", exact: true });
+
+    await member.goto(`/u/${USERS.outsider.username}`);
+    await member.getByRole("link", { name: "Message", exact: true }).click();
+    await expect(member).toHaveURL(/\/messages\/new\?to=/);
+    await box.fill("Are you coming?");
+    await member.getByRole("button", { name: "Send" }).click();
+    await expect.poll(() => asked).toBe(true);
+    await box.fill("We meet at");
+    show();
+    await expect(member).toHaveURL(/\/messages\/[0-9a-f-]{36}$/);
+    await expect(box).toHaveValue("We meet at");
+    await expect(box).toBeFocused();
+    await member.keyboard.type(" eight");
+    await member.getByRole("button", { name: "Send" }).click();
+    await expect(thread(member).getByText("We meet at eight", { exact: true })).toBeVisible();
+    await expect(box).toHaveValue("");
   });
 
   test("the recipient reports a message they can't read any more, also by holding it on a phone (#461)", async ({ browser }) => {
@@ -198,51 +298,18 @@ test.describe("direct messages", () => {
     await write("A long line of an unpleasant message. ".repeat(110).trim(), 20);
     await write("Go away", 10);
 
-    const phone = devices["Pixel 7"];
     const [member, outsider] = await Promise.all([
       open(browser, "member"),
-      open(browser, "outsider", { viewport: phone.viewport, userAgent: phone.userAgent, hasTouch: true, isMobile: true }),
+      open(browser, "outsider", PHONE),
     ]);
     await Promise.all([member.goto(`/messages/${id}`), outsider.goto(`/messages/${id}`)]);
 
-    const menu = outsider.getByRole("dialog", { name: "Message options" });
-    /** Keeps a real finger on the message until its menu opens; lifting it leaves the menu open. */
-    const touch = await outsider.context().newCDPSession(outsider);
-    const hold = async (item: Locator) => {
-      // Again while the page is still starting up.
-      await expect(async () => {
-        await item.scrollIntoViewIfNeeded({ timeout: 1_000 });
-        const at = (await item.boundingBox({ timeout: 1_000 }))!;
-        const [from, to] = [Math.max(at.y, 0), Math.min(at.y + at.height, outsider.viewportSize()!.height)];
-        await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: at.x + 20, y: (from + to) / 2 }] });
-        try {
-          await expect(menu).toBeAttached({ timeout: 1_500 });
-        } finally {
-          await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-        }
-      }).toPass();
-      await expect(menu.getByRole("button").first()).toBeVisible();
-    };
-    const box = async (slot: string) => (await outsider.locator(`[data-slot="${slot}"]`).boundingBox())!;
-    /** The menu is on screen, right above or below the message. */
-    const expectBeside = async () => {
-      await expect(async () => {
-        const [actions, copy] = [await box("focus-menu"), await box("focus-menu-item-copy")];
-        const height = outsider.viewportSize()!.height;
-        for (const b of [actions, copy]) {
-          expect(b.y).toBeGreaterThanOrEqual(0);
-          expect(b.y + b.height).toBeLessThanOrEqual(height);
-        }
-        const gap = Math.max(copy.y - (actions.y + actions.height), actions.y - (copy.y + copy.height));
-        expect(gap).toBeGreaterThanOrEqual(0);
-        expect(gap).toBeLessThan(16);
-      }).toPass();
-    };
+    const { menu, hold, expectBeside } = await messageMenu(outsider);
 
     // While it can be read: copy or report. A tap outside closes the menu.
     const short = thread(outsider).getByText("Go away", { exact: true });
     await hold(short);
-    await expect(menu.getByRole("button")).toHaveText(["Copy text", "Report message"]);
+    await expect(menu.getByRole("button")).toHaveText(["Copy text", "Report message", "Close"]);
     await expectBeside();
     await outsider.touchscreen.tap(5, 5);
     await expect(menu).toHaveCount(0);
@@ -258,7 +325,7 @@ test.describe("direct messages", () => {
     await member.getByRole("menuitem", { name: "Delete" }).click();
     await member.getByRole("button", { name: "Delete", exact: true }).click();
     await expect(thread(member).getByText("Message deleted")).toBeVisible();
-    await expect(menu.getByRole("button")).toHaveText(["Report message"]);
+    await expect(menu.getByRole("button")).toHaveText(["Report message", "Close"]);
     await expectBeside();
     // The copy grew with the message: nothing of it is cut off.
     const cut = await outsider
@@ -282,7 +349,7 @@ test.describe("direct messages", () => {
 
     // A screen reader gets a button instead of holding.
     await thread(outsider).getByRole("button", { name: "Message options" }).last().press("Enter");
-    await expect(menu.getByRole("button")).toHaveText(["Report message"]);
+    await expect(menu.getByRole("button")).toHaveText(["Report message", "Close"]);
   });
 
   test("an open chat catches up after a gap, and only then is it read (#377)", async ({ browser }) => {
@@ -327,7 +394,7 @@ test.describe("direct messages", () => {
     await outsider.context().setOffline(true);
     await query(`UPDATE "Message" SET "deletedAt" = (now() AT TIME ZONE 'UTC') WHERE id = $1`, [first]);
     await write("The exam moved to B204");
-    await outsider.getByLabel("Message", { exact: true }).fill("An unfinished reply");
+    await outsider.getByRole("textbox", { name: "Message", exact: true }).fill("An unfinished reply");
     // Coming back to the tab while still offline marks nothing read and breaks nothing.
     await outsider.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
     await outsider.waitForTimeout(1_500);
@@ -340,7 +407,7 @@ test.describe("direct messages", () => {
     await expect(thread(outsider).getByText("The exam moved to B204", { exact: true })).toBeVisible({ timeout: 20_000 });
     await expect(thread(outsider).getByText("Exam at 14:00 in A101", { exact: true })).toHaveCount(0);
     await expect(thread(outsider).getByText("Message deleted")).toBeVisible();
-    await expect(outsider.getByLabel("Message", { exact: true })).toHaveValue("An unfinished reply");
+    await expect(outsider.getByRole("textbox", { name: "Message", exact: true })).toHaveValue("An unfinished reply");
     const inbox = outsider.getByRole("region", { name: "Conversations" });
     await expect(inbox.getByText("The exam moved to B204")).toBeVisible();
     await expect.poll(unread).toBe(0);
@@ -377,6 +444,101 @@ test.describe("direct messages", () => {
     };
     return { id, write, unread };
   }
+  test("on a phone every message shows its menu button, and focus comes back to it (#364)", async ({ browser }) => {
+    const chat = await chatWith("outsider");
+    await chat.write("them", "You are not welcome here", 40);
+    await chat.write("them", "https://example.com/a-page", 30);
+    await chat.write("me", "Please stop writing to me. ".repeat(6).trim(), 20);
+    // The narrowest phone we support.
+    const page = await open(browser, "member", { ...PHONE, viewport: { width: 320, height: 640 }, permissions: ["clipboard-read", "clipboard-write"] });
+    await page.goto(`/messages/${chat.id}`);
+    const { menu, hold, holdInVain, expectBeside } = await messageMenu(page);
+
+    const theirs = thread(page).getByRole("listitem").filter({ hasText: "You are not welcome here" });
+    const link = thread(page).getByRole("listitem").filter({ hasText: "example.com" });
+    const mine = thread(page).getByRole("listitem").filter({ hasText: "Please stop writing" });
+    const options = (item: Locator) => item.getByRole("button", { name: /^Message options/ });
+
+    // In sight without holding anything, and named after its message.
+    for (const item of [theirs, link, mine]) await expect(options(item)).toHaveCSS("opacity", "1");
+    await expect(options(theirs)).toHaveAccessibleName(new RegExp(`^Message options: from u/${USERS.outsider.username}, \\d`));
+    await expect(options(mine)).toHaveAccessibleName(/^Message options: your message, \d/);
+    const sideways = await thread(page).evaluate((list) =>
+      [list.parentElement!, document.documentElement].map((el) => el.scrollWidth - el.clientWidth)
+    );
+    expect(Math.max(...sideways)).toBeLessThanOrEqual(0);
+
+    // A tap opens the menu beside the message; Close brings a screen reader back to the button.
+    await expect(async () => {
+      await options(theirs).tap();
+      await expect(menu).toBeVisible({ timeout: 1_500 });
+    }).toPass();
+    await expect(menu.getByRole("button")).toHaveText(["Copy text", "Report message", "Close"]);
+    await expectBeside();
+    await menu.getByRole("button", { name: "Close" }).press("Enter");
+    await expect(menu).toHaveCount(0);
+    await expect(options(theirs)).toBeFocused();
+
+    // A finger is never quite still. Moving away or holding a link is not a hold.
+    await hold(theirs.getByText("You are not welcome here"), 6);
+    await expectBeside();
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+    await expect(options(theirs)).toBeFocused();
+    await holdInVain(theirs.getByText("You are not welcome here"), 40);
+    await holdInVain(link.getByRole("link"));
+
+    await options(theirs).tap();
+    await menu.getByRole("button", { name: "Copy text" }).tap();
+    await expect(page.getByText("Copied", { exact: true })).toBeVisible();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("You are not welcome here");
+
+    await options(theirs).tap();
+    await menu.getByRole("button", { name: "Report message" }).tap();
+    const form = page.getByRole("dialog", { name: "Report message" });
+    await expect(form.getByRole("button", { name: /^Spam/ })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(form).toHaveCount(0);
+    await expect(options(theirs)).toBeFocused();
+
+    // Your own: beside it too, and once deleted there is no button, so focus goes to the message.
+    await options(mine).tap();
+    await expect(menu.getByRole("button")).toHaveText(["Copy text", "Delete", "Close"]);
+    await expectBeside();
+    await menu.getByRole("button", { name: "Delete" }).tap();
+    await page.getByRole("dialog", { name: "Delete this message?" }).getByRole("button", { name: "Delete", exact: true }).tap();
+    const gone = thread(page).getByRole("listitem").filter({ hasText: "Message deleted" });
+    await expect(gone).toBeVisible();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(options(gone)).toHaveCount(0);
+    await expect(gone).toBeFocused();
+  });
+
+  test("without a touch screen the menu button waits for the mouse or the keyboard (#364)", async ({ browser }) => {
+    const chat = await chatWith("outsider");
+    await chat.write("me", "See you at noon", 20);
+    const page = await open(browser, "member");
+    await page.goto(`/messages/${chat.id}`);
+    const mine = thread(page).getByRole("listitem").filter({ hasText: "See you at noon" });
+    const options = mine.getByRole("button", { name: /^Message options: your message, / });
+    await expect(options).toHaveCSS("opacity", "0");
+    await mine.hover();
+    await expect(options).toHaveCSS("opacity", "1");
+    await page.mouse.move(0, 0);
+    await expect(options).toHaveCSS("opacity", "0");
+
+    await page.getByRole("textbox", { name: "Message", exact: true }).focus();
+    await page.keyboard.press("Shift+Tab");
+    await expect(options).toBeFocused();
+    await expect(options).toHaveCSS("opacity", "1");
+    await page.keyboard.press("Enter");
+    await page.getByRole("menuitem", { name: "Delete" }).press("Enter");
+    const confirm = page.getByRole("dialog", { name: "Delete this message?" });
+    await confirm.getByRole("button", { name: "Cancel" }).press("Enter");
+    await expect(confirm).toHaveCount(0);
+    await expect(options).toBeFocused();
+  });
+
   const inboxRow = (page: Page, user: "outsider" | "owner") =>
     page.getByRole("region", { name: "Conversations" }).getByRole("listitem").filter({ hasText: `u/${USERS[user].username}` });
   const openRow = async (page: Page, user: "outsider" | "owner", id: string) => {
@@ -396,7 +558,7 @@ test.describe("direct messages", () => {
       if (!live) await member.context().route("**/api/stream", (route) => route.abort());
       await member.goto(`/messages/${a.id}`);
 
-      await member.getByLabel("Message", { exact: true }).fill("I'll bring the report");
+      await member.getByRole("textbox", { name: "Message", exact: true }).fill("I'll bring the report");
       await member.getByRole("button", { name: "Send" }).click();
       await expect(thread(member).getByText("Sending…")).toHaveCount(0);
       const wrong = thread(member).getByRole("listitem").filter({ hasText: "Wrong chat, sorry" });

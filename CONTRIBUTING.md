@@ -111,6 +111,12 @@ Keep your branch up to date by merging or rebasing `development` into it.
 ### How we write code here
 
 - **Build from the shared kit.** Compose pages and screens from the existing UI components, design tokens and hooks. Don't hardcode colours, sizes or limits: limits and validation come from the Zod schemas in `packages/shared`.
+- **Keep text readable.** Text needs a contrast of at least 4.5:1 with what is behind it, icons 3:1, in both themes and with every community colour. The text roles and each fill's `-fg` role already do: put `text-danger-fill-fg` on `bg-danger-fill`, never `text-white`. Don't fade text with opacity. Tests check the tokens and the kit's tones.
+- **Lists on the web follow the server.** After an action the page is sent again, so never keep a hand-edited copy of its data:
+  - Render a list straight from its props. Keep only what belongs to the screen in state: filters, open forms, messages.
+  - A list that loads more pages merges the fresh first page into what is loaded, as `mergeFirstPage` does.
+  - A button that changes at once shows its guess while the request runs, then the server's value.
+  - Copy a prop into state only as the draft of a form.
 - **Web and mobile stay in step.** A user-facing feature should work and look consistent on both. If your change only covers one side, say so in the issue and the pull request, so the other side can be tracked.
 - **`packages/shared` runs everywhere**: browser, server and React Native. It must not import Next, React DOM, Prisma, Node built-ins or the web app's `@/` alias. The linter enforces this.
 - **Database changes** go through a Prisma migration, committed with the change. Migrations run in the order of their folder names, so a new one must sort after every migration already merged:
@@ -132,7 +138,7 @@ pnpm typecheck
 pnpm test
 ```
 
-If you touched server code that talks to the database or a flow a user clicks through, also run `pnpm test:integration` or `pnpm test:e2e`. CI runs lint, typecheck and the unit tests on every pull request, and they must pass.
+If you touched server code that talks to the database or a flow a user clicks through, also run `pnpm test:integration` or `pnpm test:e2e`. CI runs lint, typecheck and every test on each pull request, and they must pass. The browser and integration tests run there in parts: open the part that failed (`e2e-part` or `integration-part`) to see why, and its summary lists tests that passed only on a retry. Pages for reading have a limit on the size of their scripts (`tests/e2e/page-weight.spec.ts`). A pull request that changes only documents skips those two suites (`scripts/docs-only.mjs`).
 
 ---
 

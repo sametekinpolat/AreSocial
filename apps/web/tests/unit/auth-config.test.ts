@@ -1,6 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { authConfig } from "@/auth.config";
 import { AUTH_PAGES } from "@/lib/auth-redirect";
+
+// The proxy builds Auth.js when it loads; only its matcher is read here.
+vi.mock("next-auth", () => ({ default: () => ({ auth: vi.fn() }) }));
 
 type JwtParams = Parameters<typeof authConfig.callbacks.jwt>[0];
 
@@ -78,5 +81,24 @@ describe("authConfig authorized callback: legal pages (#307)", () => {
   it("still sends the same accounts to their gate from other pages", () => {
     expect(gated({ mustChooseUsername: true }, "http://localhost/terms-of-something")).toBeInstanceOf(Response);
     expect(gated({ mustSetPassword: true }, "http://localhost/")).toBeInstanceOf(Response);
+  });
+});
+
+describe("the proxy's matcher", () => {
+  const runs = async (path: string) => {
+    const { config } = await import("@/proxy");
+    return config.matcher.some((pattern) => new RegExp(`^${pattern}$`).test(path));
+  };
+
+  it("covers every page, whatever its address ends in (#469)", async () => {
+    for (const path of ["/", "/u/ada", "/u/ada.png", "/communities/chess/comments/1/title", "/settings/account"]) {
+      expect(await runs(path), path).toBe(true);
+    }
+  });
+
+  it("leaves out the API and Next.js's own files", async () => {
+    for (const path of ["/api/v1/me", "/api/unread", "/_next/static/chunk.js", "/_next/image", "/.well-known/assetlinks.json"]) {
+      expect(await runs(path), path).toBe(false);
+    }
   });
 });

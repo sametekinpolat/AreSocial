@@ -5,7 +5,7 @@ import type { BottomTabBarProps } from "expo-router/tabs";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { LogIn, Plus } from "lucide-react-native";
 import { BRAND, LAYOUT } from "@aresocial/shared/design";
-import { Avatar, Text } from "@/components/ui";
+import { Avatar, CountBadge, Text } from "@/components/ui";
 import { useUnreadCount } from "@/hooks/use-notifications";
 import { cx } from "@/lib/cx";
 import { useSession } from "@/providers/session";
@@ -137,11 +137,7 @@ function TabButton({
             ) : (
               <Icon size={22} color={focused ? colors["tint-text"] : colors["fg-muted"]} strokeWidth={focused ? 2.4 : 2} />
             )}
-            {badge > 0 && (
-              <View className="absolute right-2.5 top-0.5 min-w-4 items-center rounded-full border-2 border-surface bg-danger px-1">
-                <Text className="font-body-bold text-[9px] leading-3 text-white">{badge > 99 ? "99+" : badge}</Text>
-              </View>
-            )}
+            <CountBadge count={badge} className="right-2.5 top-0.5 border-surface" />
           </View>
           <Text
             numberOfLines={1}

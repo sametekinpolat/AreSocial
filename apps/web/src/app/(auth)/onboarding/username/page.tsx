@@ -30,6 +30,7 @@ export default function ChooseUsernamePage() {
     setError(null);
     const formData = new FormData(e.currentTarget);
 
+    // eslint-disable-next-line no-restricted-syntax -- changes the signed-in name: another page would send you back here
     startTransition(async () => {
       if (!saved) {
         const result = await callAction(() => chooseUsernameAction(formData));

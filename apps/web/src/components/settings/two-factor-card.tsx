@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { KeyRound, Loader2, Mail, ShieldCheck, Smartphone } from "lucide-react";
 import type { TwoFactorStatus } from "@aresocial/shared/api";
@@ -22,7 +22,9 @@ import { CodeInput } from "@/components/auth/two-factor-code-field";
 import { IdentityProofFields, useIdentityProof } from "@/components/settings/identity-proof";
 import { RecoveryCodes } from "@/components/settings/recovery-codes";
 import { useMediaQuery } from "@/hooks/use-media-query";
-import { istanbulTime } from "@/lib/istanbul-time";
+import { useFormError } from "@/hooks/use-form-error";
+import { useSend } from "@/hooks/use-send";
+import { formatDateTime } from "@aresocial/shared/event-time";
 import {
   cancelOwnTwoFactorResetAction,
   confirmTwoFactorMethodAction,
@@ -191,10 +193,10 @@ export function TwoFactorCard({ status, hasPassword }: { status: TwoFactorStatus
 /** A moderator's reset that is still waiting: whoever asked for it may not be the owner. */
 function PendingReset({ at }: { at: string }) {
   const router = useRouter();
-  const [isPending, startTransition] = useTransition();
+  const [isPending, send] = useSend();
 
   function cancel() {
-    startTransition(async () => {
+    send(async () => {
       const result = await callAction(() => cancelOwnTwoFactorResetAction());
       toast.fromResult(result);
       if (!("requestFailed" in result)) router.refresh();
@@ -204,7 +206,7 @@ function PendingReset({ at }: { at: string }) {
   return (
     <div className="mb-4 space-y-2">
       <InlineAlert tone="danger">
-        The AreSocial team was asked to turn this off for you. It happens on {istanbulTime(at)}. If you didn&apos;t ask, cancel it
+        The AreSocial team was asked to turn this off for you. It happens on {formatDateTime(at)}. If you didn&apos;t ask, cancel it
         and change your password.
       </InlineAlert>
       <div className="flex justify-end">
@@ -244,7 +246,7 @@ function Row({
 
 function SheetBody({ children }: { children: React.ReactNode }) {
   return (
-    <div data-sheet-scroll className="min-h-0 flex-1 overflow-y-auto px-4 pb-6">
+    <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-6">
       {children}
     </div>
   );
@@ -265,17 +267,17 @@ function AddMethod({
   required: boolean;
   onDone: Done;
 }) {
-  const [isPending, startTransition] = useTransition();
+  const [isPending, send] = useSend();
   const [method, setMethod] = useState<TwoFactorMethodName>(methods[0]);
   const [password, setPassword] = useState("");
   const [setup, setSetup] = useState<{ notice: string; totp?: { secret: string; uri: string; qr: string } } | null>(null);
   const [code, setCode] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useFormError("Two-factor authentication wasn't changed.");
 
   function begin(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
-    startTransition(async () => {
+    send(async () => {
       const result = await callAction(() => startTwoFactorMethodAction(method, password));
       if ("error" in result) return setError(result.error);
       setPassword("");
@@ -286,7 +288,7 @@ function AddMethod({
   function confirm(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
-    startTransition(async () => {
+    send(async () => {
       const result = await callAction(() => confirmTwoFactorMethodAction(method, code));
       if ("error" in result) {
         if (!("requestFailed" in result)) setCode("");
@@ -298,7 +300,7 @@ function AddMethod({
 
   function resend() {
     setError(null);
-    startTransition(async () => {
+    send(async () => {
       const result = await callAction(() => emailTwoFactorCodeAction());
       if ("error" in result) setError(result.error);
       else setSetup({ notice: result.success });
@@ -407,9 +409,9 @@ function AddMethod({
 
 /** Removing a method, new recovery codes and turning 2FA off: the password and a code. */
 function ConfirmChange({ task, methods, onDone }: { task: Exclude<Task, { kind: "add" }>; methods: TwoFactorMethodName[]; onDone: Done }) {
-  const [isPending, startTransition] = useTransition();
+  const [isPending, send] = useSend();
   const proof = useIdentityProof(methods);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useFormError("Two-factor authentication wasn't changed.");
 
   const text = {
     remove: {
@@ -437,7 +439,7 @@ function ConfirmChange({ task, methods, onDone }: { task: Exclude<Task, { kind: 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
-    startTransition(async () => {
+    send(async () => {
       const result = await callAction(() => run({ password: proof.password, code: proof.code }));
       if ("error" in result) setError(result.error);
       else onDone(result);

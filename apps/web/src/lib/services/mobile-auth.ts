@@ -18,6 +18,7 @@ import {
   signAccessToken,
   verifyAccessToken,
 } from "@/lib/mobile-auth/tokens";
+import { GATE_ERRORS, refusingGate, type GateOptions } from "@/lib/account-gate";
 import { prisma } from "@/lib/prisma";
 import { checkNetworkRateLimit, loginCodeRateLimit } from "@/lib/rate-limit";
 import { LOGIN_LIMITED, verifyPasswordLogin, type LoginAccount } from "@/lib/services/login";
@@ -392,12 +393,12 @@ export type MobileAuth = { userId: string; sessionId: string; onboarding: Onboar
 /**
  * Checks `Authorization: Bearer <access token>` and the session behind it.
  * Bearer only: `/api/v1` never reads cookies, so cross-site requests can't
- * use a signed-in browser. Until onboarding is done only routes that pass
- * `allowIncompleteOnboarding` work, like the web's proxy redirects.
+ * use a signed-in browser. An account with a step to do first (accountGate)
+ * only reaches routes that allow it, as on the web (#469).
  */
 export async function authenticateBearer(
   request: Request,
-  options: { allowIncompleteOnboarding?: boolean; allowPendingDeletion?: boolean } = {},
+  options: GateOptions = {},
 ): Promise<ApiResult<MobileAuth>> {
   return guardConfig(async () => {
     const match = /^Bearer ([\w.-]+)$/i.exec(request.headers.get("authorization") ?? "");
@@ -434,16 +435,9 @@ export async function authenticateBearer(
     // refreshes on a 401 and carries on.
     if (claims.sessionVersion !== session.sessionVersion) return apiFail("UNAUTHORIZED", "Your session has expired.");
 
-    // An account waiting for deletion can only cancel it or sign out (#144).
-    if (session.user.deletionScheduledAt && !options.allowPendingDeletion) {
-      return apiFail("ACCOUNT_DELETION_PENDING", "Your account is scheduled for deletion. Cancel the deletion to use AreSocial again.");
-    }
-
-    const onboarding = onboardingOf(session.user);
-    if (!onboarding.complete && !options.allowIncompleteOnboarding) {
-      return apiFail("ONBOARDING_REQUIRED", "Finish setting up your account first.");
-    }
-    return apiOk({ userId: session.userId, sessionId: claims.sessionId, onboarding });
+    const gate = refusingGate(session.user, options);
+    if (gate) return apiFail(GATE_ERRORS[gate].code, GATE_ERRORS[gate].error);
+    return apiOk({ userId: session.userId, sessionId: claims.sessionId, onboarding: onboardingOf(session.user) });
   });
 }
 

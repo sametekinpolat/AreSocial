@@ -6,6 +6,7 @@ import {
   createUploader,
   draftPayload,
   draftProblem,
+  draftSnapshot,
   editPayload,
   isDraftEmpty,
   lookupLinkPreview,
@@ -25,6 +26,29 @@ describe("post draft", () => {
     expect(isDraftEmpty(EMPTY_DRAFT)).toBe(true);
     expect(isDraftEmpty({ ...EMPTY_DRAFT, title: "  " })).toBe(true);
     expect(isDraftEmpty(draft())).toBe(false);
+  });
+
+  it("counts every change its author makes, and nothing else (#368)", () => {
+    const uploading: UploadState = { status: "uploading", progress: 0.2 };
+    const ready: UploadState = { status: "ready", mediaId: "m1", url: null };
+    const photos = (...list: ReturnType<typeof photo>[]) => draft({ media: { kind: "photos", photos: list } });
+    const link = (patch: object) => draft({ media: { kind: "link", url: "https://a.io", ...patch } });
+    const same = (a: PostDraft<string>, b: PostDraft<string>) => draftSnapshot(a) === draftSnapshot(b);
+
+    expect(same(draft(), draft({ title: " A title  " }))).toBe(true);
+    expect(same(draft(), draft({ title: "Another" }))).toBe(false);
+    expect(same(draft(), draft({ content: doc as never, bodyLength: 2 }))).toBe(false);
+    // A photo counts while it's still uploading, and finishing isn't a change.
+    expect(same(draft(), photos(photo("a", uploading)))).toBe(false);
+    expect(same(photos(photo("a", uploading)), photos(photo("a", ready)))).toBe(true);
+    expect(same(photos(photo("a", ready)), photos({ ...photo("a", ready), caption: "Sunset" } as never))).toBe(false);
+    expect(same(photos(photo("a", ready), photo("b", ready)), photos(photo("b", ready), photo("a", ready)))).toBe(false);
+    // The preview arrives by itself; removing it is the author's choice.
+    expect(same(link({}), link({ preview: null }))).toBe(true);
+    expect(same(link({}), link({ noPreview: true }))).toBe(false);
+    // A video can't be sent yet, but closing would still lose it.
+    const video = draft({ media: { kind: "video", video: { id: "v", name: "clip.mp4", file: "file", previewUrl: "v" } } });
+    expect(same(draft(), video)).toBe(false);
   });
 
   it("says why it can't be posted yet", () => {

@@ -41,6 +41,8 @@ describe("cursor values", () => {
     type Load = (raw: string) => Promise<Parameters<typeof expectOk>[0]>;
     const lists: [scope: string, kind: keyof typeof GOOD, load: Load][] = [
       ["home", "date", (c) => getHomeFeedPage(null, c)],
+      ["home:top", "count", (c) => getHomeFeedPage(null, c, "top")],
+      ["home:events", "date", (c) => getHomeFeedPage(null, c, "events")],
       [`user:${user.id}`, "date", (c) => getUserPostsPage(user.id, null, c)],
       [`community:${community.id}:new`, "date", (c) => getCommunityPostsPage(community.id, "new", null, c)],
       [`community:${community.id}:top`, "count", (c) => getCommunityPostsPage(community.id, "top", null, c)],

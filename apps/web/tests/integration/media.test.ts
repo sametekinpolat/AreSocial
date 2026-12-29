@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
 import sharp from "sharp";
 import { prisma } from "@/lib/prisma";
 import {
@@ -24,13 +25,15 @@ import {
 import {
   getRemovedPostMedia,
   archiveEvidence,
-  expireEvidence,
   relocateMedia,
+  archiveAndPurge,
 } from "@/lib/services/media";
-import { removePost } from "@/lib/services/moderation";
-import { deletePost } from "@/lib/services/posts";
+import { expireEvidence, previewExpiry } from "@/lib/services/media-expiry";
+import { getModerationContext } from "@/lib/moderation/permissions";
+import { getModerationPanel, removePost } from "@/lib/services/moderation";
+import { deletePost, updatePost } from "@/lib/services/posts";
 import { postCardInclude } from "@/lib/queries/post-card";
-import { deleteObjects, pingStorage } from "@/lib/media/storage";
+import { pingStorage, tryDeleteObjects } from "@/lib/media/storage";
 import { processMedia } from "@/lib/media/processor";
 import { MAX_IN_FLIGHT_UPLOADS } from "@/lib/media/config";
 import { listNotifications } from "@/lib/services/notifications";
@@ -59,6 +62,8 @@ const store = vi.hoisted(() => ({
   vault: new Map<string, { body: Buffer; type: string }>(),
   /** LastModified for listObjects; objects without one count as just written. */
   modified: new Map<string, Date>(),
+  /** Keys the store can't move or delete. */
+  stuck: new Set<string>(),
 }));
 
 vi.mock("@/lib/media/storage", () => {
@@ -66,6 +71,11 @@ vi.mock("@/lib/media/storage", () => {
   const bucket = (kind: Kind): Map<string, unknown> =>
     kind === "UPLOAD" ? store.uploads : kind === "MEDIA" ? store.renditions : store.vault;
   const deleteObjects = vi.fn(async (kind: Kind, keys: string[]) => keys.forEach((k) => bucket(kind).delete(k)));
+  const tryDeleteObjects = vi.fn(async (kind: Kind, keys: string[]) => {
+    const kept = keys.filter((k) => store.stuck.has(k));
+    await deleteObjects(kind, keys.filter((k) => !store.stuck.has(k)));
+    return kept;
+  });
   return {
     SourceTooLargeError: class extends Error {},
     pingStorage: vi.fn(async () => true),
@@ -79,10 +89,12 @@ vi.mock("@/lib/media/storage", () => {
     readUpload: vi.fn(async (key: string) => store.uploads.get(key) ?? null),
     putRendition: vi.fn(async (key: string, body: Buffer, type: string) => void store.renditions.set(key, { body, type })),
     deleteObjects,
+    tryDeleteObjects,
     deleteUploads: vi.fn(async (keys: string[]) => deleteObjects("UPLOAD", keys)),
     deleteRenditions: vi.fn(async (keys: string[]) => deleteObjects("MEDIA", keys)),
     moveObjects: vi.fn(async (keys: string[], from: Kind, to: Kind) => {
       const missing: string[] = [];
+      if (keys.some((k) => store.stuck.has(k))) throw new Error("damaged file");
       for (const key of keys) {
         const value = bucket(from).get(key);
         if (value !== undefined) bucket(to).set(key, value);
@@ -106,6 +118,12 @@ const fakeQueue = vi.hoisted(() => ({
   failed: 0,
   exports: { workers: [{}] as unknown[], waiting: 0, failed: 0 },
   pushes: { workers: [{}] as unknown[], waiting: [] as { timestamp: number; opts: { delay?: number } }[], failed: 0 },
+  emails: {
+    workers: [{}] as unknown[],
+    waiting: [] as { timestamp: number; attemptsMade: number; data: { heldUntil?: number } }[],
+    delayed: 0,
+    failed: [] as { finishedOn: number }[],
+  },
 }));
 vi.mock("@/lib/media/queue", () => ({
   enqueueProcessMedia: enqueue,
@@ -124,6 +142,12 @@ vi.mock("@/lib/media/queue", () => ({
     getWorkers: async () => fakeQueue.pushes.workers,
     getWaiting: async () => fakeQueue.pushes.waiting.slice(0, 1),
   }),
+  withEmailQueue: async (work: (queue: unknown) => unknown) => work({
+    getJobCounts: async () => ({ prioritized: fakeQueue.emails.waiting.length, active: 0, delayed: fakeQueue.emails.delayed, failed: fakeQueue.emails.failed.length }),
+    getWorkers: async () => fakeQueue.emails.workers,
+    getPrioritized: async () => fakeQueue.emails.waiting,
+    getFailed: async (from: number, to: number) => fakeQueue.emails.failed.slice(from, to + 1),
+  }),
 }));
 
 beforeEach(() => {
@@ -131,6 +155,7 @@ beforeEach(() => {
   store.renditions.clear();
   store.vault.clear();
   store.modified.clear();
+  store.stuck.clear();
   Object.assign(process.env, {
     S3_ACCESS_KEY_ID: "test",
     S3_SECRET_ACCESS_KEY: "test",
@@ -306,6 +331,50 @@ describe("processMedia (worker)", () => {
   });
 });
 
+describe("animations from before their height was right (#478)", () => {
+  const correct = readFileSync("prisma/migrations/20270118140000_animation_heights/migration.sql", "utf8")
+    .split(";")
+    .filter((statement) => statement.includes("UPDATE "));
+
+  /** A READY upload saved as `width` × `height`, whose renditions have the shape of `shape`. */
+  async function saved(userId: string, mime: string, [width, height]: number[], shape: number[]) {
+    const { id } = await makeImageUpload({ id: userId });
+    const variant = (name: string, w: number) => ({
+      key: `posts/${id}/${name}.webp`,
+      width: w,
+      height: Math.round((w * shape[1]) / shape[0]),
+      bytes: 1000,
+      mime: "image/webp",
+    });
+    const variants = { sm: variant("sm", Math.min(width, 640)), ...(width > 1280 && { md: variant("md", 1280) }) };
+    return prisma.media.update({ where: { id }, data: { detectedMime: mime, width, height, variants, attachedAt: new Date() } });
+  }
+
+  it("get it from the migration, in evidence too, and nothing else changes", async () => {
+    const { id: userId } = await makeUser();
+    const gif = await saved(userId, "image/gif", [640, 48], [640, 480]);
+    const flat = await saved(userId, "image/gif", [320, 0], [320, 240]);
+    const twoFrames = await saved(userId, "image/webp", [1920, 541], [1920, 1081]);
+    const still = await saved(userId, "image/webp", [640, 480], [640, 480]);
+    const jpegRow = await saved(userId, "image/jpeg", [640, 48], [640, 480]);
+    const gone = await saved(userId, "image/gif", [640, 48], [640, 480]);
+    await prisma.media.delete({ where: { id: gone.id } });
+    const evidence = await prisma.mediaEvidence.findUniqueOrThrow({ where: { id: gone.id } });
+    expect(evidence.height).toBe(48);
+
+    expect(correct).toHaveLength(2);
+    for (const statement of correct) await prisma.$executeRawUnsafe(statement);
+
+    const row = (id: string) => prisma.media.findUniqueOrThrow({ where: { id } });
+    expect(await row(gif.id)).toEqual({ ...gif, height: 480 });
+    expect(await row(flat.id)).toEqual({ ...flat, height: 240 });
+    expect((await row(twoFrames.id)).height).toBeGreaterThanOrEqual(1080);
+    expect(await row(still.id)).toEqual(still);
+    expect(await row(jpegRow.id)).toEqual(jpegRow);
+    expect(await prisma.mediaEvidence.findUniqueOrThrow({ where: { id: gone.id } })).toEqual({ ...evidence, height: 480 });
+  });
+});
+
 describe("applyProfileImages", () => {
   it("sets the avatar and banner URLs and deletes the images they replace", async () => {
     const user = await makeUser();
@@ -399,10 +468,10 @@ describe("hiding media on removal", () => {
     expect(await prisma.media.findUniqueOrThrow({ where: { id: photo.id } })).toMatchObject({ access: "MODERATORS", location: "MEDIA" });
     expect(enqueueRelocate).toHaveBeenCalled();
 
-    expect(await relocateMedia()).toBe(1);
+    expect(await relocateMedia()).toEqual({ moved: 1, failed: 0 });
     expect(await prisma.media.findUniqueOrThrow({ where: { id: photo.id } })).toMatchObject({ location: "VAULT" });
     expect(where(photo)).toEqual({ public: 0, vault: 3 });
-    expect(await relocateMedia()).toBe(0);
+    expect(await relocateMedia()).toEqual({ moved: 0, failed: 0 });
   });
 
   it("restricts a global moderator's removal and the author's own deletion to admins", async () => {
@@ -507,7 +576,7 @@ describe("deletion: evidence and outbox", () => {
       email: "doxxer@example.test",
     });
 
-    expect(await archiveEvidence()).toBe(1);
+    expect(await archiveEvidence()).toEqual({ moved: 1, failed: 0 });
     expect(where(avatar)).toEqual({ public: 0, vault: 3 });
     expect(await prisma.mediaEvidence.findUniqueOrThrow({ where: { id: avatar.id } })).toMatchObject({ location: "VAULT" });
 
@@ -600,6 +669,193 @@ describe("expireEvidence", () => {
   });
 });
 
+describe("hidden photos expire too (#455)", () => {
+  const DAY = 24 * 60 * 60 * 1000;
+  beforeEach(() => void (process.env.MEDIA_EVIDENCE_RETENTION_DAYS = "30"));
+  afterEach(() => void delete process.env.MEDIA_EVIDENCE_RETENTION_DAYS);
+
+  const row = (photo: Row) => prisma.media.findUnique({ where: { id: photo.id } });
+  /** Only the date is set by hand: the trigger leaves it alone when `access` doesn't change. */
+  const hiddenSince = (photo: Row, daysAgo: number) =>
+    prisma.media.update({ where: { id: photo.id }, data: { restrictedAt: new Date(Date.now() - daysAgo * DAY) } });
+
+  /** A photo whose post its author deleted this long ago, with its files in the vault. */
+  async function deletedPhoto(daysAgo: number) {
+    const made = await photoPost();
+    expectOk(await deletePost(made.author.id, made.post.id));
+    await relocateMedia();
+    await hiddenSince(made.photo, daysAgo);
+    return made;
+  }
+
+  async function expireAndPurge() {
+    const preview = await previewExpiry();
+    const { evidence } = await expireEvidence();
+    // The preview has to be right: it is what people decide on.
+    expect(preview.hidden + preview.evidence).toBe(evidence);
+    await purgeDeletedMedia();
+    return evidence;
+  }
+
+  it("dates a photo when it is first hidden, and clears the date if it becomes public again", async () => {
+    const { community, post, photo } = await photoPost();
+    expect((await row(photo))!.restrictedAt).toBeNull();
+    const mod = await makeUser();
+    await makeModerator(mod, community, { canManagePosts: true });
+    expectOk(await removePost(mod.id, post.id, community.id));
+    expect(Math.abs((await row(photo))!.restrictedAt!.getTime() - Date.now())).toBeLessThan(60_000);
+
+    const { restrictedAt } = await hiddenSince(photo, 10);
+    await prisma.media.update({ where: { id: photo.id }, data: { access: "ADMINS" } });
+    expect((await row(photo))!.restrictedAt).toEqual(restrictedAt);
+
+    await prisma.media.update({ where: { id: photo.id }, data: { access: "PUBLIC" } });
+    expect((await row(photo))!.restrictedAt).toBeNull();
+  });
+
+  it("erases old hidden photos and keeps their post, and leaves recent and public ones alone", async () => {
+    const old = await deletedPhoto(31);
+    const recent = await deletedPhoto(29);
+    const visible = await photoPost();
+    await prisma.media.update({ where: { id: visible.photo.id }, data: { uploadedAt: new Date(0), attachedAt: new Date(0) } });
+
+    expect(await previewExpiry()).toMatchObject({ days: 30, hidden: 1, evidence: 0, bytes: 3000, accounts: 0, keptBack: 0 });
+    expect(await row(old.photo)).not.toBeNull(); // the preview changed nothing
+    expect(await previewExpiry(20)).toMatchObject({ hidden: 2 });
+
+    expect(await expireAndPurge()).toBe(1);
+    expect(await row(old.photo)).toBeNull();
+    expect(where(old.photo)).toEqual({ public: 0, vault: 0 });
+    expect(await prisma.mediaEvidence.count()).toBe(0);
+    expect(await prisma.post.findUnique({ where: { id: old.post.id } })).toMatchObject({ isDeleted: true });
+    expect(where(recent.photo)).toEqual({ public: 0, vault: 3 });
+    expect(where(visible.photo)).toEqual({ public: 3, vault: 0 });
+  });
+
+  it("keeps the mod log, and shows moderators no photos once they have expired", async () => {
+    const { community, post, photo } = await photoPost();
+    const mod = await makeUser();
+    await makeModerator(mod, community, { canManagePosts: true });
+    expectOk(await removePost(mod.id, post.id, community.id));
+    await relocateMedia();
+    await hiddenSince(photo, 31);
+    const shown = async () => (await getModerationPanel(community.id, await getModerationContext(mod.id, community.id))).posts.find((p) => p.id === post.id);
+    expect(await shown()).toMatchObject({ mediaCount: 1 });
+
+    expect(await expireAndPurge()).toBe(1);
+    expect(await shown()).toMatchObject({ mediaCount: 0 });
+    expect(expectOk(await getRemovedPostMedia(mod.id, post.id))).toEqual({ items: [], withheld: 0 });
+    expect(await prisma.modLog.count({ where: { targetPostId: post.id, action: "REMOVE_POST" } })).toBe(1);
+  });
+
+  it("keeps the first date when the row is deleted another way, without a second full period", async () => {
+    const { post, photo } = await deletedPhoto(31);
+    await prisma.post.delete({ where: { id: post.id } });
+    const evidence = await prisma.mediaEvidence.findUniqueOrThrow({ where: { id: photo.id } });
+    expect(Date.now() - evidence.deletedAt.getTime()).toBeGreaterThan(30 * DAY);
+    // Its files are in the vault already, so the health check has no delay to report.
+    expect(evidence.archivedAt).not.toBeNull();
+    expect((await getMediaHealth()).backlog.unarchivedEvidence).toBe(0);
+    expect(await expireAndPurge()).toBe(1);
+  });
+
+  it("waits for photos whose files aren't in the vault yet", async () => {
+    const { photo } = await deletedPhoto(31);
+    await prisma.media.update({ where: { id: photo.id }, data: { location: "MEDIA" } });
+    expect(await previewExpiry()).toMatchObject({ hidden: 0, keptBack: 1 });
+    expect(await expireAndPurge()).toBe(0);
+    expect(await row(photo)).not.toBeNull();
+  });
+
+  it.each(["USER", "POST", "COMMENT"] as const)("keeps photos under a legal hold on the %s until it is released", async (kind) => {
+    const held = await deletedPhoto(31);
+    const edited = await deletedPhoto(31);
+    const commentId = crypto.randomUUID();
+    // The same rule for a photo that is evidence already.
+    await prisma.media.delete({ where: { id: edited.photo.id } });
+    if (kind === "COMMENT") {
+      const comment = await prisma.comment.create({ data: { id: commentId, userId: held.author.id, postId: held.post.id, body: "x" } });
+      await prisma.media.update({ where: { id: held.photo.id }, data: { commentId: comment.id, postId: null } });
+      await prisma.mediaEvidence.update({ where: { id: edited.photo.id }, data: { commentId } });
+    }
+    const targets = { USER: [held.author.id, edited.author.id], POST: [held.post.id, edited.post.id], COMMENT: [commentId] }[kind];
+    const setBy = await makeUser();
+    await prisma.legalHold.createMany({ data: targets.map((targetId) => ({ kind, targetId, reason: "court order", setById: setBy.id })) });
+
+    expect(await previewExpiry()).toMatchObject({ hidden: 0, evidence: 0, keptBack: 2 });
+    expect(await expireAndPurge()).toBe(0);
+    expect(where(held.photo).vault).toBe(3);
+
+    await prisma.legalHold.updateMany({ data: { releasedAt: new Date() } });
+    expect(await expireAndPurge()).toBe(2);
+    expect(where(held.photo).vault).toBe(0);
+  });
+
+  it("keeps photos of a post with an open report until it is decided", async () => {
+    const { author, community, post, photo } = await deletedPhoto(31);
+    const reporter = await makeUser();
+    const about = { reporterId: reporter.id, reportedUserId: author.id, postId: post.id };
+    const report = await prisma.report.create({
+      data: { ...about, communityId: community.id, category: "HARASSMENT", status: "RESOLVED", platformStatus: "PENDING" },
+    });
+    expect(await expireAndPurge()).toBe(0);
+    await prisma.report.update({ where: { id: report.id }, data: { status: "PENDING", platformStatus: "DISMISSED" } });
+    expect(await expireAndPurge()).toBe(0);
+
+    // Without a community, `status` stays PENDING for ever and means nothing.
+    await prisma.report.update({ where: { id: report.id }, data: { communityId: null } });
+    expect(await expireAndPurge()).toBe(1);
+    expect(where(photo).vault).toBe(0);
+  });
+
+  it("keeps a replaced avatar while the profile has an open report, but not the person's post photos", async () => {
+    const { author, photo } = await deletedPhoto(31);
+    const avatar = await makeImageUpload(author, { purpose: "AVATAR" });
+    await prisma.media.update({ where: { id: avatar.id }, data: { attachedAt: new Date() } });
+    await prisma.media.delete({ where: { id: avatar.id } });
+    await archiveEvidence();
+    await prisma.mediaEvidence.update({ where: { id: avatar.id }, data: { deletedAt: new Date(0) } });
+    const report = await prisma.report.create({
+      data: { reporterId: (await makeUser()).id, reportedUserId: author.id, category: "HARASSMENT", platformStatus: "PENDING" },
+    });
+    expect(await expireAndPurge()).toBe(1);
+    expect(await row(photo)).toBeNull();
+    expect(await prisma.mediaEvidence.count({ where: { id: avatar.id } })).toBe(1);
+
+    await prisma.report.update({ where: { id: report.id }, data: { platformStatus: "RESOLVED" } });
+    expect(await expireAndPurge()).toBe(1);
+  });
+
+  it("keeps a deleted account's record while one of its hidden photos is kept", async () => {
+    const { author, post } = await deletedPhoto(31);
+    await prisma.deletedAccount.create({ data: { id: author.id, username: "gone", deletedAt: new Date(0) } });
+    const hold = await prisma.legalHold.create({ data: { kind: "POST", targetId: post.id, reason: "x", setById: author.id } });
+    expect(await previewExpiry()).toMatchObject({ accounts: 0 });
+    expect(await expireEvidence()).toEqual({ evidence: 0, accounts: 0 });
+
+    await prisma.legalHold.delete({ where: { id: hold.id } });
+    expect(await previewExpiry()).toMatchObject({ hidden: 1, accounts: 1 });
+    expect(await expireEvidence()).toEqual({ evidence: 1, accounts: 1 });
+  });
+
+  it("goes on after a full batch", async () => {
+    const { author, post, photo } = await deletedPhoto(31);
+    const { id: _, sourceKey, variants, ...copy } = (await row(photo))!;
+    void _;
+    await prisma.media.createMany({
+      data: Array.from({ length: 500 }, (_, i) => ({ ...copy, variants: variants!, userId: author.id, postId: post.id, sourceKey: `${sourceKey}-${i}` })),
+    });
+    expect(await expireAndPurge()).toBe(501);
+    expect(await prisma.media.count()).toBe(0);
+  });
+
+  it("erases nothing with the default of ten years", async () => {
+    delete process.env.MEDIA_EVIDENCE_RETENTION_DAYS;
+    await deletedPhoto(9 * 365);
+    expect(await expireAndPurge()).toBe(0);
+  });
+});
+
 describe("evidence access (#103)", () => {
   /** A deleted user's avatar, kept as evidence and moved into the vault. */
   async function goneAvatar(username = "gone") {
@@ -672,6 +928,12 @@ describe("evidence access (#103)", () => {
     expect(record).toMatchObject({ id: photo.id, postId: post.id, post: { title: "Holiday photos" } });
     expect(record.post!.path).toContain(post.id);
     expect((await logOf(mod.id))[0]).toMatchObject({ targetPostId: post.id });
+
+    // A photo from a comment opens that comment (#419).
+    const commentId = crypto.randomUUID();
+    await prisma.mediaEvidence.updateMany({ where: { id: photo.id }, data: { commentId } });
+    const [again] = expectOk(await findMediaEvidence(mod.id, { q: `${link}?comment=${commentId}` }));
+    expect(again.post!.path).toMatch(new RegExp(`${post.id}/.+\\?comment=${commentId}$`));
   });
 
   it("opens a file only on request, logging it first", async () => {
@@ -754,13 +1016,109 @@ describe("purgeDeletedMedia", () => {
     const gone = await makeImageUpload(user);
     storeObjectsOf(gone);
     await prisma.media.delete({ where: { id: gone.id } });
-    vi.mocked(deleteObjects).mockRejectedValueOnce(new Error("store down"));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    for (let i = 0; i < 2; i++) vi.mocked(tryDeleteObjects).mockRejectedValueOnce(new Error("store down"));
 
     await expect(purgeDeletedMedia()).rejects.toThrow("store down");
     expect((await queued()).length).toBe(4);
-    expect(await purgeDeletedMedia()).toBe(4);
+    expect(await purgeDeletedMedia()).toEqual({ purged: 4, failed: 0 });
     expect(await queued()).toEqual([]);
     expect(where(gone)).toEqual({ public: 0, vault: 0 });
+  });
+
+  it("keeps only the files the store didn't delete, and gets past a full batch of them (#476)", async () => {
+    const stuck = Array.from({ length: 1000 }, (_, i) => `posts/stuck-${i}/sm.webp`);
+    stuck.forEach((key) => store.stuck.add(key));
+    await prisma.mediaDeletion.createMany({ data: stuck.map((key) => ({ bucket: "MEDIA" as const, key })) });
+    await prisma.mediaDeletion.create({ data: { bucket: "MEDIA", key: "posts/fine/sm.webp" } });
+
+    expect(await purgeDeletedMedia()).toEqual({ purged: 1, failed: 1000 });
+    expect(await queued()).not.toContain("MEDIA:posts/fine/sm.webp");
+    store.stuck.clear();
+    expect(await purgeDeletedMedia()).toEqual({ purged: 1000, failed: 0 });
+  });
+
+  it("still empties the other buckets when one fails (#476)", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await prisma.mediaDeletion.createMany({
+      data: [{ bucket: "MEDIA", key: "posts/a/sm.webp" }, { bucket: "VAULT", key: "posts/b/sm.webp" }],
+    });
+    vi.mocked(tryDeleteObjects).mockRejectedValueOnce(new Error("NoSuchBucket"));
+    await expect(purgeDeletedMedia()).rejects.toThrow("NoSuchBucket");
+    expect(await queued()).toEqual(["MEDIA:posts/a/sm.webp"]);
+  });
+});
+
+describe("a file the storage can't move (#476)", () => {
+  beforeEach(() => void vi.spyOn(console, "error").mockImplementation(() => {}));
+
+  const breakFile = (m: Row) => store.stuck.add(renditionKeys(m)[0]);
+  const hidden = async (user: { id: string }) => {
+    const photo = await makeImageUpload(user);
+    storeObjectsOf(photo, { withSource: false });
+    return prisma.media.update({ where: { id: photo.id }, data: { access: "ADMINS", attachedAt: new Date() } });
+  };
+  const mediaOf = (m: Row) => prisma.media.findUniqueOrThrow({ where: { id: m.id } });
+  const evidenceOf = (m: Row) => prisma.mediaEvidence.findUniqueOrThrow({ where: { id: m.id } });
+
+  it("doesn't hold up the other removed photos, shows in the health check, and recovers", async () => {
+    const user = await makeUser();
+    const bad = await hidden(user);
+    const good = await hidden(user);
+    breakFile(bad);
+
+    expect(await relocateMedia()).toEqual({ moved: 1, failed: 1 });
+    expect(where(good)).toEqual({ public: 0, vault: 3 });
+    expect(await mediaOf(bad)).toMatchObject({ location: "MEDIA", moveFailedAt: expect.any(Date) });
+    expect(await getMediaHealth()).toMatchObject({ healthy: false, backlog: { failedMoves: 1, hiddenInPublicBucket: 1 } });
+
+    store.stuck.clear();
+    expect(await relocateMedia()).toEqual({ moved: 1, failed: 0 });
+    expect(await mediaOf(bad)).toMatchObject({ location: "VAULT", moveFailedAt: null });
+    expect(await getMediaHealth()).toMatchObject({ healthy: true, backlog: { failedMoves: 0 } });
+  });
+
+  it("goes last on the next run, so a full batch of them doesn't block a new one", async () => {
+    const user = await makeUser();
+    for (let i = 0; i < 101; i++) breakFile(await hidden(user));
+    expect(await relocateMedia()).toEqual({ moved: 0, failed: 100 });
+    // The newest upload, so by age alone it would come last.
+    const fresh = await hidden(user);
+    expect(await relocateMedia()).toEqual({ moved: 1, failed: 99 });
+    expect(where(fresh)).toEqual({ public: 0, vault: 3 });
+    // Every failing one has had a turn.
+    expect(await prisma.media.count({ where: { userId: user.id, moveFailedAt: null, location: "MEDIA" } })).toBe(0);
+  });
+
+  it("stops early when the storage doesn't answer", async () => {
+    const user = await makeUser();
+    for (let i = 0; i < 8; i++) breakFile(await hidden(user));
+    vi.mocked(pingStorage).mockResolvedValueOnce(false);
+    expect(await relocateMedia()).toEqual({ moved: 0, failed: 5 });
+  });
+
+  it("doesn't hold up other evidence or the delete queue", async () => {
+    const user = await makeUser();
+    const bad = await hidden(user);
+    const good = await hidden(user);
+    await prisma.media.deleteMany({ where: { id: { in: [bad.id, good.id] } } });
+    breakFile(bad);
+
+    expect(await archiveAndPurge()).toEqual({ archived: { moved: 1, failed: 1 }, purged: { purged: 2, failed: 0 } });
+    expect(await evidenceOf(good)).toMatchObject({ location: "VAULT", archivedAt: expect.any(Date) });
+    expect(await evidenceOf(bad)).toMatchObject({ location: "MEDIA", archivedAt: null, moveFailedAt: expect.any(Date) });
+    expect((await getMediaHealth()).backlog.failedMoves).toBe(1);
+
+    store.stuck.clear();
+    expect(await archiveEvidence()).toEqual({ moved: 1, failed: 0 });
+    expect(await evidenceOf(bad)).toMatchObject({ location: "VAULT", moveFailedAt: null });
+  });
+
+  it("empties the delete queue even when archiving stops with an error", async () => {
+    await prisma.mediaDeletion.create({ data: { bucket: "MEDIA", key: "posts/a/sm.webp" } });
+    vi.spyOn(prisma.mediaEvidence, "findMany").mockRejectedValueOnce(new Error("archive failed"));
+    await expect(archiveAndPurge()).rejects.toThrow("archive failed");
+    expect(await queued()).toEqual([]);
   });
 });
 
@@ -791,7 +1149,7 @@ describe("reconcileMediaStorage", () => {
 
     const result = await reconcileMediaStorage();
 
-    expect(result.deleted).toBe(5);
+    expect(result).toMatchObject({ deleted: 5, failed: 0, leftInPublic: 0 });
     const left = [...store.uploads.keys(), ...store.renditions.keys(), ...store.vault.keys()];
     expect(left.some((k) => k.includes(orphan.id))).toBe(false);
     expect(left.filter((k) => k.includes(live.id))).toHaveLength(4);
@@ -799,6 +1157,44 @@ describe("reconcileMediaStorage", () => {
     expect(left.filter((k) => k.includes(kept.id))).toHaveLength(3);
     expect(left).toContain("unrelated/readme.txt");
     expect(store.vault.size).toBe(3);
+  });
+
+  const OLD = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000);
+  const age = (m: Row) => renditionKeys(m).forEach((key) => store.modified.set(key, OLD));
+
+  it("finds hidden photos and evidence left in the public bucket, and moves them (#476)", async () => {
+    const user = await makeUser();
+    const inVault = { access: "ADMINS", location: "VAULT", attachedAt: new Date() } as const;
+    const photo = await makeImageUpload(user);
+    const evidence = await makeImageUpload(user);
+    // Only the public copy exists: it must not be deleted before the vault has one.
+    for (const m of [photo, evidence]) {
+      storeObjectsOf(m, { withSource: false });
+      age(m);
+      await prisma.media.update({ where: { id: m.id }, data: inVault });
+    }
+    await prisma.media.delete({ where: { id: evidence.id } });
+    await prisma.mediaEvidence.update({ where: { id: evidence.id }, data: { archivedAt: new Date() } });
+
+    expect(await reconcileMediaStorage()).toMatchObject({ deleted: 0, leftInPublic: 2 });
+    await relocateMedia();
+    await archiveEvidence();
+    for (const m of [photo, evidence]) expect(where(m)).toEqual({ public: 0, vault: 3 });
+    expect(await prisma.media.findUniqueOrThrow({ where: { id: photo.id } })).toMatchObject({ location: "VAULT" });
+    expect(await reconcileMediaStorage()).toMatchObject({ deleted: 0, leftInPublic: 0 });
+  });
+
+  it("carries on when files can't be deleted (#476)", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const keyOf = () => `posts/${crypto.randomUUID()}/md.webp`;
+    const [stuck, fine, vault] = [keyOf(), keyOf(), keyOf()];
+    for (const key of [stuck, fine]) store.renditions.set(key, { body: Buffer.from("x"), type: "image/webp" });
+    store.vault.set(vault, { body: Buffer.from("x"), type: "image/webp" });
+    for (const key of [stuck, fine, vault]) store.modified.set(key, OLD);
+    store.stuck.add(stuck);
+
+    expect(await reconcileMediaStorage()).toMatchObject({ deleted: 2, failed: 1 });
+    expect([...store.renditions.keys(), ...store.vault.keys()]).toEqual([stuck]);
   });
 });
 
@@ -817,6 +1213,37 @@ describe("upload quotas (#102)", () => {
     expect(await ticket(user.id, 1)).toMatchObject({ ok: false, code: "CONFLICT", error: expect.stringMatching(/storage/) });
     // Other users have their own quota.
     expectOk(await ticket((await makeUser()).id, 6000));
+  });
+
+  it("frees the space of a deleted or removed post at once (#455)", async () => {
+    process.env.MEDIA_USER_STORAGE_MB = String(3000 / (1024 * 1024)); // exactly one photo
+    const own = await photoPost();
+    expectFail(await ticket(own.author.id), "CONFLICT");
+    expectOk(await deletePost(own.author.id, own.post.id));
+    expectOk(await ticket(own.author.id, 3000));
+
+    const removed = await photoPost();
+    const mod = await makeUser();
+    await makeModerator(mod, removed.community, { canManagePosts: true });
+    expectFail(await ticket(removed.author.id), "CONFLICT");
+    expectOk(await removePost(mod.id, removed.post.id, removed.community.id));
+    expectOk(await ticket(removed.author.id, 3000));
+  });
+
+  it("counts a day's uploads that were removed again", async () => {
+    const { author, post, photo } = await photoPost(); // 1,000 bytes uploaded
+    expectOk(await updatePost(author.id, post.id, { title: "No photo", body: "text", media: null }));
+    expect(await prisma.media.count({ where: { id: photo.id } })).toBe(0);
+    process.env.MEDIA_USER_DAILY_UPLOAD_MB = String(1500 / (1024 * 1024));
+    expectFail(await ticket(author.id, 501), "CONFLICT");
+    expectOk(await ticket(author.id, 500));
+
+    process.env.MEDIA_USER_DAILY_UPLOAD_MB = "500";
+    process.env.MEDIA_USER_DAILY_UPLOADS = "2";
+    expectFail(await ticket(author.id), "CONFLICT");
+    // An image of a link preview isn't an upload.
+    await prisma.mediaEvidence.updateMany({ data: { purpose: "LINK_PREVIEW" } });
+    expectOk(await ticket(author.id));
   });
 
   it("limits uploads per day by count and by size", async () => {
@@ -908,7 +1335,7 @@ describe("blocked files (#102)", () => {
 });
 
 describe("getMediaHealth (#102)", () => {
-  beforeEach(() => Object.assign(fakeQueue, { workers: [{}], waiting: [], failed: 0, exports: { workers: [{}], waiting: 0, failed: 0 }, pushes: { workers: [{}], waiting: [], failed: 0 } }));
+  beforeEach(() => Object.assign(fakeQueue, { workers: [{}], waiting: [], failed: 0, exports: { workers: [{}], waiting: 0, failed: 0 }, pushes: { workers: [{}], waiting: [], failed: 0 }, emails: { workers: [{}], waiting: [], delayed: 0, failed: [] } }));
 
   it("is healthy when workers keep up", async () => {
     await makeImageUpload(await makeUser());
@@ -937,6 +1364,29 @@ describe("getMediaHealth (#102)", () => {
     expect(await getMediaHealth(now)).toMatchObject({ healthy: true, pushes: { workers: 1, waiting: 1, failed: 500, oldestWaitingMs: 60_000 } });
     fakeQueue.pushes = { workers: [], waiting: [{ timestamp: minutesAgo(6), opts: {} }], failed: 0 };
     expect((await getMediaHealth(now)).problems).toEqual(["No push worker is connected.", "A push run has waited 6 minutes."]);
+  });
+
+  it("reports a missing email worker, an email that waits too long and many recent failures, but not held ones (#452)", async () => {
+    const now = new Date();
+    const minutesAgo = (n: number) => now.getTime() - n * 60 * 1000;
+    const failed = (count: number, minutes: number) => Array.from({ length: count }, () => ({ finishedOn: minutesAgo(minutes) }));
+    fakeQueue.emails = {
+      workers: [{}],
+      // Held back since yesterday, and free to go for a minute.
+      waiting: [{ timestamp: minutesAgo(900), attemptsMade: 0, data: { heldUntil: minutesAgo(1) } }],
+      delayed: 40,
+      failed: [...failed(9, 30), ...failed(50, 90)],
+    };
+    expect(await getMediaHealth(now)).toMatchObject({
+      healthy: true,
+      emails: { workers: 1, waiting: 1, delayed: 40, failed: 59, oldestWaitingMs: 60_000 },
+    });
+    fakeQueue.emails = { workers: [], waiting: [{ timestamp: minutesAgo(6), attemptsMade: 0, data: {} }], delayed: 0, failed: failed(10, 30) };
+    expect((await getMediaHealth(now)).problems).toEqual([
+      "No email worker is connected.",
+      "An email has waited 6 minutes.",
+      "10 or more emails couldn't be sent within the last hour.",
+    ]);
   });
 
   it("reports storage that doesn't answer (#450)", async () => {
@@ -993,7 +1443,7 @@ async function fakeClamd(reply: string): Promise<{ port: number; close: () => Pr
 
 describe("antivirus (#102)", () => {
   let clamd: Awaited<ReturnType<typeof fakeClamd>> | null = null;
-  beforeEach(() => Object.assign(fakeQueue, { workers: [{}], waiting: [], failed: 0, exports: { workers: [{}], waiting: 0, failed: 0 }, pushes: { workers: [{}], waiting: [], failed: 0 } }));
+  beforeEach(() => Object.assign(fakeQueue, { workers: [{}], waiting: [], failed: 0, exports: { workers: [{}], waiting: 0, failed: 0 }, pushes: { workers: [{}], waiting: [], failed: 0 }, emails: { workers: [{}], waiting: [], delayed: 0, failed: [] } }));
   afterEach(async () => {
     delete process.env.CLAMAV_HOST;
     delete process.env.CLAMAV_PORT;

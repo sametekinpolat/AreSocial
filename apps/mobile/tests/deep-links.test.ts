@@ -10,6 +10,8 @@ describe("deep links (#272)", () => {
     ["/communities/cs_students", "/communities/cs_students"],
     ["/communities/cs_students/comments/9a1c-post/engines-and-looms", "/posts/9a1c-post"],
     ["/communities/cs_students/moderation", "/moderation/cs_students"],
+    // Site-wide reports (#464); the other global tools stay on the website.
+    ["/moderation", "/moderation"],
     ["/communities/cs_students/settings", "/community-settings/cs_students"],
     ["/posts/9a1c-post", "/posts/9a1c-post"],
     ["/u/ada", "/u/ada"],
@@ -26,6 +28,19 @@ describe("deep links (#272)", () => {
     expect(appPathForWebPath(web)).toBe(app);
   });
 
+  it("keeps the comment a post link asks for, and nothing else (#419)", () => {
+    const id = "0b6c2f3e-1d2a-4c5b-9e8f-7a6b5c4d3e2f";
+    const post = "/communities/cs/comments/9a1c-post/engines";
+    const opens = `/posts/9a1c-post?comment=${id}`;
+    expect(appPathForWebPath(post, `?utm=x&comment=${id}`)).toBe(opens);
+    expect(appPathForWebPath("/posts/9a1c-post", `?comment=${id}`)).toBe(opens);
+    expect(appPathForLink(`${SITE}${post}?comment=${id}#top`)).toBe(opens);
+    // Links from before #419.
+    expect(appPathForLink(`${SITE}${post}#comment-${id}`)).toBe(opens);
+    for (const bad of ["?comment=nope", "?comment=", "?comment=..%2Fsettings"]) expect(appPathForWebPath(post, bad)).toBe("/posts/9a1c-post");
+    expect(appPathForLink(`${SITE}${post}#comments`)).toBe("/posts/9a1c-post");
+  });
+
   it("keeps only the search page's own query", () => {
     expect(appPathForWebPath("/search", "?q=exam+tips&type=comments&utm_source=mail")).toBe("/search?q=exam+tips&type=comments");
     expect(appPathForWebPath("/search", "")).toBe("/search");
@@ -36,7 +51,7 @@ describe("deep links (#272)", () => {
   });
 
   it("has no screen for unknown paths", () => {
-    for (const path of ["/moderation", "/communities/a/b", "/settings/unknown", "/security/not-me", "/verify-email", "/api/v1/feed"]) {
+    for (const path of ["/moderation/evidence", "/moderation/badges", "/communities/a/b", "/settings/unknown", "/security/not-me", "/verify-email", "/api/v1/feed"]) {
       expect(appPathForWebPath(path)).toBeNull();
     }
   });

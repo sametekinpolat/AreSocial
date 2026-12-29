@@ -105,6 +105,8 @@ function RulesSection({ data }: { data: CommunitySettingsResponse }) {
   const remove = useSettingsAction(name, (id: string) => api.communities.settings.deleteRule(name, id));
   const reorder = useSettingsAction(name, (ids: string[]) => api.communities.settings.reorderRules(name, ids));
   const rules = [...data.rules].sort((a, b) => a.displayOrder - b.displayOrder);
+  const full = rules.length >= RULE_LIMITS.perCommunityMax;
+  const busy = save.isPending || remove.isPending || reorder.isPending;
 
   const move = (index: number, by: -1 | 1) => {
     const ids = rules.map((r) => r.id);
@@ -122,11 +124,19 @@ function RulesSection({ data }: { data: CommunitySettingsResponse }) {
       title="Rules"
       icon={ScrollText}
       action={
-        <Button size="sm" variant="soft" icon={Plus} onPress={() => setEditing({ id: null, title: "", description: "" })}>
+        <Button size="sm" variant="soft" icon={Plus} disabled={full} onPress={() => setEditing({ id: null, title: "", description: "" })}>
           Add
         </Button>
       }
     >
+      {full && (
+        <Text variant="small">
+          This community has {rules.length} rules, and it can have up to {RULE_LIMITS.perCommunityMax}. Delete one you no longer need to add another.
+        </Text>
+      )}
+      <Text variant="label">
+        Rules · {rules.length}/{RULE_LIMITS.perCommunityMax}
+      </Text>
       {rules.length === 0 ? (
         <Text variant="small">No rules yet. Members pick a rule when they report something here.</Text>
       ) : (
@@ -138,16 +148,16 @@ function RulesSection({ data }: { data: CommunitySettingsResponse }) {
                 <Text className="font-body-semibold text-sm text-fg">{rule.title}</Text>
                 {rule.description && <Text variant="small">{rule.description}</Text>}
               </View>
-              <IconButton label={`Move "${rule.title}" up`} disabled={i === 0 || reorder.isPending} onPress={() => move(i, -1)}>
+              <IconButton side={4} label={`Move "${rule.title}" up`} disabled={i === 0 || busy} onPress={() => move(i, -1)}>
                 <ArrowUp size={16} color={colors["fg-muted"]} />
               </IconButton>
-              <IconButton label={`Move "${rule.title}" down`} disabled={i === rules.length - 1 || reorder.isPending} onPress={() => move(i, 1)}>
+              <IconButton side={4} label={`Move "${rule.title}" down`} disabled={i === rules.length - 1 || busy} onPress={() => move(i, 1)}>
                 <ArrowDown size={16} color={colors["fg-muted"]} />
               </IconButton>
-              <IconButton label={`Edit "${rule.title}"`} onPress={() => setEditing({ id: rule.id, title: rule.title, description: rule.description ?? "" })}>
+              <IconButton side={4} label={`Edit "${rule.title}"`} onPress={() => setEditing({ id: rule.id, title: rule.title, description: rule.description ?? "" })}>
                 <PenLine size={16} color={colors["fg-muted"]} />
               </IconButton>
-              <IconButton label={`Delete "${rule.title}"`} disabled={remove.isPending} onPress={() => confirmDelete(rule)}>
+              <IconButton side={4} label={`Delete "${rule.title}"`} disabled={busy} onPress={() => confirmDelete(rule)}>
                 <Trash2 size={16} color={colors.danger} />
               </IconButton>
             </View>
@@ -198,7 +208,20 @@ function RuleForm({ draft, pending, onSave, onCancel }: { draft: RuleDraft; pend
   );
 }
 
-function IconButton({ label, disabled, onPress, children }: { label: string; disabled?: boolean; onPress: () => void; children: React.ReactNode }) {
+/** 44 high to the touch; `side` is half the space to its neighbours (#385). */
+function IconButton({
+  label,
+  side = 2,
+  disabled,
+  onPress,
+  children,
+}: {
+  label: string;
+  side?: number;
+  disabled?: boolean;
+  onPress: () => void;
+  children: React.ReactNode;
+}) {
   return (
     <Pressable
       accessibilityRole="button"
@@ -206,7 +229,7 @@ function IconButton({ label, disabled, onPress, children }: { label: string; dis
       accessibilityState={{ disabled: !!disabled }}
       disabled={disabled}
       onPress={onPress}
-      hitSlop={4}
+      hitSlop={{ top: 6, bottom: 6, left: side, right: side }}
       className={disabled ? "size-8 items-center justify-center rounded-full opacity-30" : "size-8 items-center justify-center rounded-full active:bg-surface-2"}
     >
       {children}
@@ -377,7 +400,7 @@ const PERMS: { key: keyof ModeratorPermissionSet; label: string; hint: string }[
   { key: "canManageSettings", label: "Rules", hint: "Edit community rules" },
 ];
 
-function PermissionSwitches({ value, disabled, onChange, who }: { value: ModeratorPermissionSet; disabled?: boolean; onChange: (v: ModeratorPermissionSet) => void; who: string }) {
+function PermissionSwitches({ value, disabled, onChange, who }: { value: ModeratorPermissionSet; disabled?: boolean; onChange: (change: Partial<ModeratorPermissionSet>) => void; who: string }) {
   const { colors } = useTheme();
   return (
     <View className="gap-1">
@@ -391,7 +414,7 @@ function PermissionSwitches({ value, disabled, onChange, who }: { value: Moderat
             accessibilityLabel={`${label} permission for ${who}`}
             value={value[key]}
             disabled={disabled}
-            onValueChange={(v) => onChange({ ...value, [key]: v })}
+            onValueChange={(v) => onChange({ [key]: v })}
             trackColor={{ true: colors.tint, false: colors["line-strong"] }}
           />
         </View>
@@ -400,18 +423,12 @@ function PermissionSwitches({ value, disabled, onChange, who }: { value: Moderat
   );
 }
 
-const permsOf = (m: TeamModerator): ModeratorPermissionSet => ({
-  canManagePosts: m.canManagePosts,
-  canRestrictUsers: m.canRestrictUsers,
-  canManageSettings: m.canManageSettings,
-});
-
 function TeamSection({ data }: { data: CommunitySettingsResponse }) {
   const name = data.community.name;
   const [username, setUsername] = useState("");
   const [perms, setPerms] = useState<ModeratorPermissionSet>({ canManagePosts: true, canRestrictUsers: false, canManageSettings: false });
   const add = useSettingsAction(name, () => api.communities.settings.addModerator(name, username.trim(), perms));
-  const update = useSettingsAction(name, ({ userId, p }: { userId: string; p: ModeratorPermissionSet }) => api.communities.settings.setPermissions(name, userId, p));
+  const update = useSettingsAction(name, ({ userId, p }: { userId: string; p: Partial<ModeratorPermissionSet> }) => api.communities.settings.setPermissions(name, userId, p));
   const remove = useSettingsAction(name, (userId: string) => api.communities.settings.removeModerator(name, userId));
   const handle = (m: TeamModerator) => (m.username ? `u/${m.username}` : "this moderator");
 
@@ -444,7 +461,7 @@ function TeamSection({ data }: { data: CommunitySettingsResponse }) {
               )}
             </View>
             {!m.isOwner && (
-              <PermissionSwitches who={handle(m)} value={permsOf(m)} disabled={update.isPending} onChange={(p) => update.mutate({ userId: m.userId, p })} />
+              <PermissionSwitches who={handle(m)} value={m} disabled={update.isPending} onChange={(p) => update.mutate({ userId: m.userId, p })} />
             )}
           </View>
         ))}
@@ -453,7 +470,7 @@ function TeamSection({ data }: { data: CommunitySettingsResponse }) {
         <Field label={`Add a moderator (they need to have joined c/${name})`}>
           <Input value={username} onChangeText={setUsername} placeholder="username" accessibilityLabel="New moderator's username" autoCapitalize="none" autoCorrect={false} />
         </Field>
-        <PermissionSwitches who="the new moderator" value={perms} onChange={setPerms} />
+        <PermissionSwitches who="the new moderator" value={perms} onChange={(change) => setPerms((p) => ({ ...p, ...change }))} />
         <Button icon={ShieldPlus} loading={add.isPending} disabled={!username.trim()} onPress={() => add.mutate(undefined, { onSuccess: () => setUsername("") })}>
           Add moderator
         </Button>
@@ -470,7 +487,9 @@ function StatusSection({ data }: { data: CommunitySettingsResponse }) {
   // A global moderator closes for AreSocial, except in their own community (#408).
   const forPlatform = governsForPlatform(data.permissions);
   const [reason, setReason] = useState("");
-  const setClosed = useSettingsAction(name, (close: boolean) => api.communities.settings.setClosed(name, close, close ? reason.trim() || undefined : undefined));
+  const setClosed = useSettingsAction(name, (close: boolean) => api.communities.settings.setClosed(name, close, close ? reason.trim() || undefined : undefined), {
+    listed: true,
+  });
 
   const confirmClose = () =>
     Alert.alert(
@@ -526,8 +545,8 @@ function DangerZone({ data }: { data: CommunitySettingsResponse }) {
   const name = data.community.name;
   const [newOwner, setNewOwner] = useState("");
   const [typed, setTyped] = useState("");
-  const transfer = useSettingsAction(name, (username: string) => api.communities.settings.transfer(name, username));
-  const remove = useSettingsAction(name, () => api.communities.settings.delete(name, typed));
+  const transfer = useSettingsAction(name, (username: string) => api.communities.settings.transfer(name, username), { listed: true });
+  const remove = useSettingsAction(name, () => api.communities.settings.delete(name, typed), { listed: true });
   const target = newOwner.trim().replace(/^@|^u\//, "");
 
   const confirmTransfer = () =>

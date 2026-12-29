@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useState, useTransition } from "react";
+import { createContext, useContext, useRef, useState, type RefObject } from "react";
 import {
   Bookmark,
   BookmarkCheck,
@@ -32,6 +32,9 @@ import { VoteControl, useOptimisticVote } from "@/components/post/vote-control";
 import { DoubleTapText } from "@/components/post/double-tap-upvote";
 import { CommentComposer, CommentEditor } from "@/components/comments/comment-composer";
 import { useConfirm } from "@/hooks/use-confirm";
+import { useMountedRef } from "@/hooks/use-mounted-ref";
+import { useSend } from "@/hooks/use-send";
+import { useLinkedComment } from "@/hooks/use-linked-comment";
 import { useOptimisticSave } from "@/hooks/use-optimistic-save";
 import { useShare } from "@/hooks/use-share";
 import { toast } from "@/components/ui/toast";
@@ -45,6 +48,8 @@ import { setCommentSavedAction } from "@/actions/saved";
 import { callAction } from "@/lib/call-action";
 import type { CommentData, CommentNode } from "@/lib/comments";
 import type { Dated } from "@/lib/dated";
+import { draftPlace, dropDraft, draftSent, keepDraft, keptDraft } from "@/lib/unsent-drafts";
+import type { RichTextDoc } from "@aresocial/shared/rich-text/schema";
 import { commentDoc } from "@aresocial/shared/rich-text/comment";
 import { ReportSheet } from "@/components/reports/report-sheet";
 import { formatCount, handleLabel } from "@/lib/format";
@@ -57,7 +62,10 @@ const MAX_INDENT = { phone: 2, wide: 6 } as const;
 
 type ThreadContext = {
   postId: string;
-  postPath: string;
+  /** The link to a comment, for "Copy link". */
+  commentHref: (id: string) => string;
+  /** The comment a link asked for (#419): highlighted, scrolled to and focused. */
+  linkedId?: string;
   postAuthorId: string;
   viewerId: string | null;
   viewerHandle: string | null;
@@ -72,7 +80,7 @@ type ThreadContext = {
   loadingReplies?: string | null;
 };
 
-const Ctx = createContext<(ThreadContext & { maxIndent: number }) | null>(null);
+const Ctx = createContext<(ThreadContext & { maxIndent: number; linked: RefObject<HTMLDivElement | null> }) | null>(null);
 
 function useThread() {
   const ctx = useContext(Ctx);
@@ -83,8 +91,9 @@ function useThread() {
 /** Whole comment tree for a post. */
 export function CommentThread({ comments, ...ctx }: ThreadContext & { comments: CommentNode[] }) {
   const wide = useMediaQuery("(min-width: 640px)");
+  const linked = useLinkedComment(ctx.linkedId);
   return (
-    <Ctx.Provider value={{ ...ctx, maxIndent: wide ? MAX_INDENT.wide : MAX_INDENT.phone }}>
+    <Ctx.Provider value={{ ...ctx, maxIndent: wide ? MAX_INDENT.wide : MAX_INDENT.phone, linked }}>
       <ol className="space-y-1">
         {comments.map((node) => (
           <CommentItem key={node.id} node={node} depth={0} />
@@ -95,7 +104,7 @@ export function CommentThread({ comments, ...ctx }: ThreadContext & { comments: 
 }
 
 function CommentItem({ node, depth, replyingTo }: { node: CommentNode; depth: number; replyingTo?: string }) {
-  const { viewerId, postAuthorId, maxIndent } = useThread();
+  const { viewerId, postAuthorId, maxIndent, linkedId, linked } = useThread();
   const [collapsed, setCollapsed] = useState(false);
   const [revealed, setRevealed] = useState(false);
 
@@ -111,6 +120,7 @@ function CommentItem({ node, depth, replyingTo }: { node: CommentNode; depth: nu
 
   const hidden = node.isHidden && !revealed;
   const gone = node.isDeleted || node.isUnavailable;
+  const linkedProps = node.id === linkedId && { ref: linked, tabIndex: -1, role: "group", "aria-label": "Linked comment" };
 
   return (
     <li id={`comment-${node.id}`} className="scroll-mt-24">
@@ -148,58 +158,64 @@ function CommentItem({ node, depth, replyingTo }: { node: CommentNode; depth: nu
         </div>
 
         <div className="min-w-0 flex-1 pt-3">
-          {/* Header */}
-          <div className={cn("flex flex-wrap items-center gap-x-2 gap-y-1 text-sm", isReply ? "min-h-6" : "min-h-8")}>
-            {gone ? (
-              <span className="font-semibold text-fg-subtle">
-                {node.isUnavailable
-                  ? "Comment unavailable"
-                  : node.removedByMod
-                    ? "Removed by moderators"
-                    : "Deleted comment"}
+          {/* Tinted out to the column's edges, so the text keeps its place. */}
+          <div
+            {...linkedProps}
+            className={cn("scroll-my-24", linkedProps && "-mx-2 rounded-control bg-tint-soft px-2 pb-1 outline-none")}
+          >
+            {/* Header */}
+            <div className={cn("flex flex-wrap items-center gap-x-2 gap-y-1 text-sm", isReply ? "min-h-6" : "min-h-8")}>
+              {gone ? (
+                <span className="font-semibold text-fg-subtle">
+                  {node.isUnavailable
+                    ? "Comment unavailable"
+                    : node.removedByMod
+                      ? "Removed by moderators"
+                      : "Deleted comment"}
+                </span>
+              ) : hidden ? (
+                <span className="font-semibold text-fg-subtle">Comment from someone you blocked</span>
+              ) : (
+                <>
+                  <UserLink
+                    username={node.authorUsername}
+                    label={node.authorHandle}
+                    title={`${formatCount(node.authorKarma)} karma`}
+                    className="font-bold hover:text-tint-text"
+                  />
+                  {node.authorBadge && <UserBadge badge={node.authorBadge} />}
+                  {node.authorId === postAuthorId && <Chip tone="tint">OP</Chip>}
+                  {node.authorId === viewerId && node.authorId !== postAuthorId && <Chip>You</Chip>}
+                  {node.isPinned && (
+                    <Chip tone="tint">
+                      <Pin /> Pinned
+                    </Chip>
+                  )}
+                </>
+              )}
+              <span className="text-xs text-fg-subtle">
+                <RelativeTime date={node.createdAt} suffix />
               </span>
-            ) : hidden ? (
-              <span className="font-semibold text-fg-subtle">Comment from someone you blocked</span>
-            ) : (
-              <>
-                <UserLink
-                  username={node.authorUsername}
-                  label={node.authorHandle}
-                  title={`${formatCount(node.authorKarma)} karma`}
-                  className="font-bold hover:text-tint-text"
-                />
-                {node.authorBadge && <UserBadge badge={node.authorBadge} />}
-                {node.authorId === postAuthorId && <Chip tone="tint">OP</Chip>}
-                {node.authorId === viewerId && node.authorId !== postAuthorId && <Chip>You</Chip>}
-                {node.isPinned && (
-                  <Chip tone="tint">
-                    <Pin /> Pinned
-                  </Chip>
-                )}
-              </>
-            )}
-            <span className="text-xs text-fg-subtle">
-              <RelativeTime date={node.createdAt} suffix />
-            </span>
-            {replyingTo && <span className="text-xs text-fg-subtle">· replying to {replyingTo}</span>}
-            {hidden && (
-              <Button type="button" variant="ghost" size="xs" onClick={() => setRevealed(true)}>
-                Show
-              </Button>
-            )}
-            {collapsed && (
-              <button
-                type="button"
-                onClick={() => setCollapsed(false)}
-                className="ml-auto flex items-center gap-1 rounded-chip bg-tint-soft px-2.5 py-1 text-xs font-semibold text-tint-text"
-              >
-                <Plus className="size-3.5" />
-                {shownReplies} {shownReplies === 1 ? "reply" : "replies"}
-              </button>
-            )}
-          </div>
+              {replyingTo && <span className="text-xs text-fg-subtle">· replying to {replyingTo}</span>}
+              {hidden && (
+                <Button type="button" variant="ghost" size="xs" onClick={() => setRevealed(true)}>
+                  Show
+                </Button>
+              )}
+              {collapsed && (
+                <button
+                  type="button"
+                  onClick={() => setCollapsed(false)}
+                  className="ml-auto flex items-center gap-1 rounded-chip bg-tint-soft px-2.5 py-1 text-xs font-semibold text-tint-text"
+                >
+                  <Plus className="size-3.5" />
+                  {shownReplies} {shownReplies === 1 ? "reply" : "replies"}
+                </button>
+              )}
+            </div>
 
-          {!collapsed && !hidden && !gone && <CommentBody node={node} onCollapse={hasReplies && !flatten ? () => setCollapsed(true) : undefined} />}
+            {!collapsed && !hidden && !gone && <CommentBody node={node} onCollapse={hasReplies && !flatten ? () => setCollapsed(true) : undefined} />}
+          </div>
 
           {!collapsed && hasReplies && !flatten && <ol>{replies}</ol>}
           {!collapsed && !flatten && more}
@@ -233,7 +249,7 @@ function MoreReplies({ node }: { node: CommentNode }) {
 
 /** Body, actions and inline edit / report / reply forms for a live comment. */
 function CommentBody({ node, onCollapse }: { node: CommentNode; onCollapse?: () => void }) {
-  const { postId, postPath, viewerId, viewerHandle, onGuestAction, onSent, onDeleted } = useThread();
+  const { postId, commentHref, viewerId, viewerHandle, onGuestAction, onSent, onDeleted } = useThread();
   const isOwn = viewerId === node.authorId;
   // The server dates every comment (`DatedCommentsPage`); the shared tree's type doesn't say so.
   const { asOf = 0 } = node as Partial<Dated>;
@@ -248,7 +264,12 @@ function CommentBody({ node, onCollapse }: { node: CommentNode; onCollapse?: () 
     setDoc(commentDoc(node));
   }
   const [error, setError] = useState<string | null>(null);
-  const [isPending, startTransition] = useTransition();
+  const [isPending, send] = useSend();
+  // An unsaved edit is kept while the tab is open, like an unsent reply (#368).
+  const editPlace = draftPlace.commentEdit(node.id);
+  const mounted = useMountedRef();
+  const replyRef = useRef<HTMLButtonElement>(null);
+  const moreRef = useRef<HTMLButtonElement>(null);
   const { confirm, isArmed } = useConfirm();
   const { share, copied } = useShare();
 
@@ -266,10 +287,28 @@ function CommentBody({ node, onCollapse }: { node: CommentNode; onCollapse?: () 
 
   function run(action: () => Promise<{ error?: string; success?: string }>, after?: () => void) {
     setError(null);
-    startTransition(async () => {
+    send(async () => {
       const result = await callAction(action);
-      if (result.error) setError(result.error);
-      else after?.();
+      if (!result.error) return after?.();
+      setError(result.error);
+      // Nothing on the page shows it any more. Deleting is all that runs here.
+      if (!mounted.current) toast.error(`Your comment wasn't deleted. ${result.error}`);
+    });
+  }
+
+  function saveEdit(content: RichTextDoc) {
+    setError(null);
+    send(async () => {
+      const result = await callAction(() => editCommentAction(node.id, content));
+      if (result.error) {
+        setError(result.error);
+        // Nothing on the page shows it any more. The edit is kept.
+        if (!mounted.current) toast.error(`Your edit wasn't saved. ${result.error}`);
+        return;
+      }
+      draftSent(viewerId, editPlace, JSON.stringify(content));
+      setDoc(content);
+      setMode("idle");
     });
   }
 
@@ -291,22 +330,25 @@ function CommentBody({ node, onCollapse }: { node: CommentNode; onCollapse?: () 
       {mode === "edit" ? (
         <div className="mt-2">
           <CommentEditor
+            kind="edit"
             initial={doc}
+            kept={keptDraft<RichTextDoc>(viewerId, editPlace)}
+            onKeep={(content) => {
+              if (content) keepDraft(viewerId, editPlace, content, JSON.stringify(content));
+              else dropDraft(viewerId, editPlace);
+            }}
             placeholder="Edit your comment…"
             label="Edit comment"
             submitLabel="Save"
             pendingLabel="Saving…"
             pending={isPending}
-            onSubmit={(content) =>
-              run(
-                () => editCommentAction(node.id, content),
-                () => {
-                  setDoc(content);
-                  setMode("idle");
-                }
-              )
-            }
-            onCancel={() => setMode("idle")}
+            onSubmit={saveEdit}
+            onCancel={() => {
+              dropDraft(viewerId, editPlace);
+              setError(null);
+              setMode("idle");
+            }}
+            focusAfterDiscard={() => moreRef.current?.focus()}
           />
         </div>
       ) : (
@@ -336,6 +378,7 @@ function CommentBody({ node, onCollapse }: { node: CommentNode; onCollapse?: () 
             className="bg-transparent"
           />
           <Button
+            ref={replyRef}
             type="button"
             variant="ghost"
             size="sm"
@@ -358,12 +401,12 @@ function CommentBody({ node, onCollapse }: { node: CommentNode; onCollapse?: () 
           </Button>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button type="button" variant="ghost" size="icon-sm" aria-label="More comment actions">
+              <Button ref={moreRef} type="button" variant="ghost" size="icon-sm" aria-label="More comment actions">
                 <Ellipsis />
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start">
-              <DropdownMenuItem onSelect={() => share({ title: "Comment", path: `${postPath}#comment-${node.id}` })}>
+              <DropdownMenuItem onSelect={() => share({ title: "Comment", path: commentHref(node.id) })}>
                 <Link2 /> {copied ? "Link copied" : "Copy link"}
               </DropdownMenuItem>
               {onCollapse && (
@@ -424,6 +467,7 @@ function CommentBody({ node, onCollapse }: { node: CommentNode; onCollapse?: () 
           onDone={() => setMode("idle")}
           onSent={onSent}
           autoFocus
+          focusAfterDiscard={() => replyRef.current?.focus()}
           className="mb-2 mt-1"
         />
       )}

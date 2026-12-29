@@ -1,14 +1,22 @@
 import { sessionOrigin, type SessionKind } from "@aresocial/shared/sessions";
-import { sendNewSignInEmail, type SignInTwoFactorNote } from "@/lib/mail";
+import { sendEmailLater } from "@/lib/email-queue";
+import type { SignInTwoFactorNote } from "@/lib/mail";
 import { prisma } from "@/lib/prisma";
-import { checkNetworkRateLimit, notMeRateLimit } from "@/lib/rate-limit";
+import {
+  checkNetworkRateLimit,
+  checkRateLimit,
+  clearRateLimit,
+  moreSignInsRateLimit,
+  notMeRateLimit,
+  signInAlertRateLimit,
+} from "@/lib/rate-limit";
 import { sendPasswordResetLink } from "@/lib/services/password-reset";
 import { fail, ok, type ServiceResult } from "@/lib/services/result";
 import { cancelPendingLinks, lockAccount } from "@/lib/services/account-tokens";
 import { unmatchablePasswordHash } from "@/lib/services/login";
 import { RAISE_SESSION_VERSION } from "@/lib/services/session-version";
-import { clearNotMeLinks, endSessionsArgs } from "@/lib/services/sessions";
-import { hashEmailToken, newEmailToken } from "@/lib/tokens";
+import { clearNotMeLinks, endSessionsArgs, NOT_ME_TTL_MS } from "@/lib/services/sessions";
+import { hashEmailToken } from "@/lib/tokens";
 import { browserLabel } from "@/lib/user-agent";
 
 /**
@@ -24,18 +32,13 @@ import { browserLabel } from "@/lib/user-agent";
  * the password.
  */
 
-export const NOT_ME_TTL_DAYS = 14;
-const NOT_ME_TTL_MS = NOT_ME_TTL_DAYS * 86_400_000;
-
 const BAD_LINK = "This link has expired or was already used. If someone else is signed in to your account, reset your password.";
 const RATE_LIMITED = "Too many attempts. Please wait a few minutes and try again.";
 
-const PLATFORM = { IOS: "iOS", ANDROID: "Android" } as const;
-
 /**
- * Gives a new session its "This wasn't me" token and emails the account.
- * The database write is awaited; the email isn't (SMTP must not slow
- * sign-in, and `deliver` logs its own failures).
+ * Emails the account about a new sign-in, in the background. After
+ * signInAlertRateLimit's number within an hour, one more email says that
+ * there were more, so one account can't use up the day's emails (#452).
  */
 export async function sendSignInAlert(
   kind: SessionKind,
@@ -43,43 +46,15 @@ export async function sendSignInAlert(
   now = new Date(),
   twoFactor?: SignInTwoFactorNote
 ): Promise<void> {
-  const token = newEmailToken();
-  const data = { notMeTokenHash: hashEmailToken(token), notMeExpiresAt: new Date(now.getTime() + NOT_ME_TTL_MS) };
-  const place = { createdAt: true, lastIp: true, city: true, country: true, network: true, user: { select: { email: true } } } as const;
+  const args = { where: { id: sessionId }, select: { userId: true, user: { select: { email: true } } } } as const;
+  const session = kind === "web" ? await prisma.webSession.findUnique(args) : await prisma.mobileSession.findUnique(args);
+  if (!session?.user.email) return;
 
-  const session =
-    kind === "web"
-      ? await prisma.webSession.update({ where: { id: sessionId }, data, select: { ...place, userAgent: true } })
-      : await prisma.mobileSession.update({ where: { id: sessionId }, data, select: { ...place, deviceName: true, platform: true } });
-  if (!session.user.email) return;
-
-  const label =
-    "userAgent" in session ? browserLabel(session.userAgent) : `${session.deviceName} (${PLATFORM[session.platform]})`;
-  void sendNewSignInEmail(session.user.email, {
-    label,
-    kind,
-    at: session.createdAt,
-    origin: sessionOrigin({ ...session, ip: session.lastIp }),
-    notMeToken: token,
-    notMeDays: NOT_ME_TTL_DAYS,
-    twoFactor,
-  }).catch((error) => console.error("sendNewSignInEmail failed", error));
-}
-
-/**
- * A fresh "This wasn't me" token for a session, for an email about a change
- * it made (#348). It replaces the session's earlier token: the newest email
- * holds the working link, and an older one says it has expired. Null when
- * the session has ended or isn't the user's.
- */
-export async function issueNotMeToken(kind: SessionKind, sessionId: string | null | undefined, userId: string, now = new Date()) {
-  if (!sessionId) return null;
-  const token = newEmailToken();
-  const where = { id: sessionId, userId, revokedAt: null };
-  const data = { notMeTokenHash: hashEmailToken(token), notMeExpiresAt: new Date(now.getTime() + NOT_ME_TTL_MS) };
-  const { count } =
-    kind === "web" ? await prisma.webSession.updateMany({ where, data }) : await prisma.mobileSession.updateMany({ where, data });
-  return count > 0 ? token : null;
+  const { success: alone } = await checkRateLimit(signInAlertRateLimit, session.userId);
+  // A new hour has started, so its first refusal sends the "more" email again.
+  if (alone) await clearRateLimit(moreSignInsRateLimit, session.userId);
+  else if (!(await checkRateLimit(moreSignInsRateLimit, session.userId)).success) return;
+  await sendEmailLater("sign-in-alert", { to: session.user.email, kind, sessionId, twoFactor, more: !alone }, now);
 }
 
 /** The session a "This wasn't me" token belongs to, while it is valid. */

@@ -1,12 +1,13 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, useTransition } from "react";
+import { Fragment, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
-import { ArrowLeft, Ban, Copy, Flag, MoreHorizontal, RotateCcw, Send, Trash2, User, X } from "lucide-react";
+import { ArrowLeft, Ban, Copy, Flag, MoreHorizontal, RotateCcw, Send, Trash2, User, X, type LucideIcon } from "lucide-react";
 import type { ConversationResponse, DirectMessage, MessageEligibility, MessagePerson, StreamEvent } from "@aresocial/shared/api";
 import { HIDDEN_MESSAGE_NOTE, messageActions } from "@aresocial/shared/message-format";
+import { deliveries, FAILED_LABEL, WAITING_LABEL, type Delivery } from "@aresocial/shared/message-sender";
 import { MESSAGE_LIMITS } from "@aresocial/shared/validations/messages";
 import {
   deleteMessageAction,
@@ -28,23 +29,29 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { InlineAlert } from "@/components/ui/inline-alert";
+import { ReloadButton } from "@/components/ui/reload-button";
 import { RetryAlert } from "@/components/ui/retry-alert";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
 import { useAutoHeight } from "@/hooks/use-auto-height";
 import { useBlock } from "@/hooks/use-block";
 import { useMediaQuery } from "@/hooks/use-media-query";
+import { useSend } from "@/hooks/use-send";
 import { compareMessages, leavesHole, mergeMessages, stillUnsent } from "@aresocial/shared/message-merge";
 import { callAction } from "@/lib/call-action";
 import {
   claimOutbox,
   EMPTY_OUTBOX,
+  keepTyped,
+  messageSender,
   outboxOf,
   removeUnsent,
   retryUnsent,
+  SendError,
   sendMessage,
   subscribeOutbox,
   takeSent,
+  takeTyped,
   type UnsentMessage,
 } from "@/lib/messages/outbox";
 import { cn } from "@/lib/utils";
@@ -61,6 +68,8 @@ import { MessageText, PersonLine, goneLabel, newDay, timeLabel } from "./message
 /** Within this many pixels of the bottom, new messages keep the view scrolled down. */
 const STICK_PX = 120;
 const LONG_PRESS_MS = 500;
+/** A finger that moves less than this is still holding. */
+const LONG_PRESS_SLOP_PX = 10;
 
 export function ConversationView({
   conversation,
@@ -92,7 +101,9 @@ export function ConversationView({
   // A conversation about to start shows what arrived until it moves to its address.
   const messages = id ? loaded : outbox.sent;
   const pending = useMemo(() => stillUnsent(outbox.unsent, messages), [outbox.unsent, messages]);
-  const [loadingOlder, startLoadingOlder] = useTransition();
+  const waiting = useSyncExternalStore(messageSender.subscribe, messageSender.waiting, messageSender.waiting);
+  const delivery = deliveries(pending, waiting);
+  const [loadingOlder, sendLoadOlder] = useSend();
   const [olderError, setOlderError] = useState<string | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const top = useRef<HTMLDivElement>(null);
@@ -154,7 +165,7 @@ export function ConversationView({
   const replaced = useRef(0);
   /** Still the page this chat opened with. After Back that is an old copy (#379). */
   const asOpened = useRef(true);
-  useCatchUp(async () => {
+  const catchUp = useCatchUp(async () => {
     if (!id) return;
     const gap = gapCount();
     // eslint-disable-next-line no-restricted-syntax -- useCatchUp catches it and tries again
@@ -211,7 +222,7 @@ export function ConversationView({
 
   const loadOlder = useCallback(() => {
     if (!id || !cursor) return;
-    startLoadingOlder(async () => {
+    sendLoadOlder(async () => {
       const list = replaced.current;
       const result = await callAction(() => loadConversationAction(id, cursor));
       if (list !== replaced.current) return;
@@ -223,7 +234,7 @@ export function ConversationView({
       setMessages((list) => [...result.data.messages.filter((m) => !list.some((o) => o.id === m.id)), ...list]);
       setCursor(result.data.nextCursor);
     });
-  }, [id, cursor]);
+  }, [id, cursor, sendLoadOlder]);
 
   useEffect(() => {
     const sentinel = top.current;
@@ -246,7 +257,7 @@ export function ConversationView({
 
   // It arrived, though its answer got lost (#369): nothing left to retry.
   useEffect(() => {
-    for (const m of outbox.unsent) if (m.failed && !pending.includes(m)) removeUnsent(other.id, m.clientKey);
+    for (const m of outbox.unsent) if (m.error !== null && !pending.includes(m)) removeUnsent(other.id, m.clientKey);
   }, [outbox.unsent, pending, other.id]);
 
   // The first message created the conversation: move to its address.
@@ -260,8 +271,11 @@ export function ConversationView({
   async function deliver(body: string, clientKey: string) {
     const result = await callAction(() => (id ? replyAction(id, body, clientKey) : sendMessageAction(other.id, body, clientKey)));
     if (result.ok) return result.data;
-    toast.error(result.error);
-    return null;
+    // Refused: maybe you can't write to them any more, and then the composer says why.
+    if (!("requestFailed" in result)) catchUp();
+    // On screen the message itself says why.
+    if (!onScreen.current) toast.error(result.error);
+    throw new SendError(result.error);
   }
 
   const send = (body: string) => {
@@ -309,33 +323,17 @@ export function ConversationView({
           {pending.map((p, i) => (
             <Fragment key={p.clientKey}>
               {day(messages.length + i)}
-              <li className="flex flex-col items-end">
-                <div className="max-w-[80%] rounded-2xl rounded-br-md bg-tint px-3.5 py-2 text-sm text-tint-fg opacity-70">
-                  <MessageText text={p.body} />
-                </div>
-                {p.failed ? (
-                  <div className="mt-0.5 flex items-center gap-4 text-xs font-semibold">
-                    <button type="button" onClick={() => retry(p)} className="flex items-center gap-1 text-danger hover:underline">
-                      <RotateCcw className="size-3" /> Not sent. Retry
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => removeUnsent(other.id, p.clientKey)}
-                      aria-label="Remove unsent message"
-                      className="flex items-center gap-1 text-fg-muted hover:underline"
-                    >
-                      <X className="size-3" /> Remove
-                    </button>
-                  </div>
-                ) : (
-                  <span className="mt-0.5 text-xs text-fg-subtle">Sending…</span>
-                )}
-              </li>
+              <UnsentBubble
+                item={p}
+                delivery={delivery[i]!}
+                onRetry={() => retry(p)}
+                onRemove={() => removeUnsent(other.id, p.clientKey)}
+              />
             </Fragment>
           ))}
         </ol>
       </div>
-      <Composer canSend={canSend} onSend={send} />
+      <Composer to={other.id} starting={!id} canSend={canSend} onSend={send} />
     </>
   );
 }
@@ -392,108 +390,138 @@ function ConversationHeader({ other }: { other: MessagePerson }) {
 
 /* ── One message ─────────────────────────────────────────────────────────── */
 
-function MessageBubble({ message, mine, other }: { message: DirectMessage; mine: boolean; other: MessagePerson }) {
+type MenuEntry = { icon: LucideIcon; label: string; variant: "default" | "destructive"; run: () => void };
+
+const bubbleClassName = (mine: boolean) =>
+  cn("rounded-2xl px-3.5 py-2 text-sm", mine ? "rounded-br-md bg-tint text-tint-fg" : "rounded-bl-md bg-surface-2 text-fg");
+
+async function copyText(text: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast.success("Copied");
+  } catch {
+    toast.error("Couldn't copy the message.");
+  }
+}
+
+/** A bubble with its menu, if it has any `entries`: the ⋯ button, and holding it on touch screens. */
+function BubbleRow({
+  mine,
+  entries,
+  label,
+  content,
+  footer,
+  focusRef,
+  children,
+}: {
+  mine: boolean;
+  entries: MenuEntry[];
+  /** For the ⋯ button. */
+  label: string;
+  /** The bubble; `copy` is the one in focus, where the blurred chat mustn't show through. */
+  content: (copy: boolean) => React.ReactNode;
+  footer?: React.ReactNode;
+  /** Focuses this message again, for the sheets its menu opens (`children`). */
+  focusRef?: React.Ref<() => void>;
+  children?: React.ReactNode;
+}) {
   /** The menu on touch screens. */
   const [focused, setFocused] = useState(false);
-  const [confirming, setConfirming] = useState(false);
-  const [reporting, setReporting] = useState(false);
-  const [deleting, startDeleting] = useTransition();
-  const press = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const press = useRef<{ timer: ReturnType<typeof setTimeout>; x: number; y: number } | null>(null);
+  const row = useRef<HTMLLIElement>(null);
   const bubble = useRef<HTMLDivElement>(null);
-  const touchOnly = useMediaQuery("(hover: none)");
-  const visible = message.state === "visible";
-  const actions = messageActions(message.state, mine);
+  const options = useRef<HTMLButtonElement>(null);
+  const optionsFocused = useRef(false);
+  const phone = useMediaQuery("(pointer: coarse)");
+  const any = entries.length > 0;
   const openFocus = () => setFocused(true);
 
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(message.body ?? "");
-      toast.success("Copied");
-    } catch {
-      toast.error("Couldn't copy the message.");
-    }
+  /** After a menu or sheet: back to this message's button, or to the message when it has none any more. */
+  const focus = () => (options.current ?? row.current)?.focus({ preventScroll: true });
+  useImperativeHandle(focusRef, () => focus);
+  // Deleted while its button had focus: the button is gone.
+  useLayoutEffect(() => {
+    if (any || !optionsFocused.current) return;
+    optionsFocused.current = false;
+    row.current?.focus({ preventScroll: true });
+  }, [any]);
+
+  // Phones: a long press also opens the message's menu.
+  const release = () => {
+    if (press.current) clearTimeout(press.current.timer);
+    press.current = null;
   };
-  const remove = () =>
-    startDeleting(async () => {
-      const result = await callAction(() => deleteMessageAction(message.id));
-      if (!result.ok) return void toast.error(result.error);
-      setConfirming(false);
-    });
-
-  const entries = [
-    actions.copy && { icon: Copy, label: "Copy text", variant: "default" as const, run: copy },
-    actions.delete && { icon: Trash2, label: "Delete", variant: "destructive" as const, run: () => setConfirming(true) },
-    actions.report && { icon: Flag, label: "Report message", variant: "destructive" as const, run: () => setReporting(true) },
-  ].filter((entry) => entry !== false);
-
-  // Phones: a long press opens the message's menu.
+  useEffect(() => release, []);
   const touch = {
     onPointerDown: (e: React.PointerEvent) => {
-      if (e.pointerType !== "touch" || !actions.any) return;
-      press.current = setTimeout(openFocus, LONG_PRESS_MS);
+      release();
+      // A second finger is a pinch, and a link has the browser's own menu.
+      if (e.pointerType !== "touch" || !e.isPrimary || !any || (e.target as Element).closest("a")) return;
+      press.current = { timer: setTimeout(openFocus, LONG_PRESS_MS), x: e.clientX, y: e.clientY };
     },
-    onPointerUp: () => clearTimeout(press.current),
-    onPointerMove: () => clearTimeout(press.current),
-    onPointerCancel: () => clearTimeout(press.current),
+    onPointerMove: (e: React.PointerEvent) => {
+      const from = press.current;
+      if (from && Math.hypot(e.clientX - from.x, e.clientY - from.y) > LONG_PRESS_SLOP_PX) release();
+    },
+    onPointerUp: release,
+    onPointerCancel: release,
   };
 
-  /** The bubble, and its copy in focus, where the blurred chat mustn't show through. */
-  const content = (copy = false) => (
-    <div
-      className={cn(
-        "rounded-2xl px-3.5 py-2 text-sm",
-        mine ? "rounded-br-md bg-tint text-tint-fg" : "rounded-bl-md bg-surface-2 text-fg",
-        !visible && "italic text-fg-subtle ring-1 ring-inset ring-line",
-        !visible && (copy ? "bg-surface" : "bg-transparent")
-      )}
+  /** Always in sight on a touch screen, which can't hover. */
+  const optionsButton = (
+    <Button
+      ref={options}
+      variant="ghost"
+      size="icon-sm"
+      aria-label={label}
+      className="opacity-0 focus-visible:opacity-100 group-hover:opacity-100 aria-expanded:opacity-100 any-pointer-coarse:opacity-100"
+      onFocus={() => (optionsFocused.current = true)}
+      onBlur={() => (optionsFocused.current = false)}
+      {...(phone && { onClick: openFocus, "aria-haspopup": "dialog" as const, "aria-expanded": focused })}
     >
-      {visible ? <MessageText text={message.body ?? ""} /> : <p>{goneLabel(message.state)}</p>}
-      <time dateTime={message.createdAt} className={cn("mt-0.5 block text-[11px] opacity-70", mine && "text-right")}>
-        {timeLabel(message.createdAt)}
-      </time>
-    </div>
+      <MoreHorizontal />
+    </Button>
   );
 
   return (
-    <li className={cn("group relative flex items-center gap-1", mine ? "flex-row-reverse" : "flex-row")}>
-      {/* Touch: holding opens the menu, so it doesn't select text. Copy takes the whole message. */}
-      <div
-        {...touch}
-        ref={bubble}
-        className={cn("max-w-[80%] select-text", actions.any && "[@media(hover:none)]:select-none [@media(hover:none)]:[-webkit-touch-callout:none]")}
-      >
-        {content()}
+    <li ref={row} tabIndex={-1} className="group relative rounded-2xl outline-none focus-visible:ring-[3px] focus-visible:ring-ring">
+      <div className={cn("flex items-center gap-1", mine ? "flex-row-reverse" : "flex-row")}>
+        {/* Touch: holding opens the menu, so it doesn't select text. Copy takes the whole message. Links keep the browser's menu. */}
+        <div
+          {...touch}
+          ref={bubble}
+          className={cn(
+            "max-w-[80%] select-text",
+            any &&
+              "pointer-coarse:select-none pointer-coarse:[-webkit-touch-callout:none] pointer-coarse:[&_a]:[-webkit-touch-callout:default]"
+          )}
+        >
+          {content(false)}
+        </div>
+        {any &&
+          (phone ? (
+            optionsButton
+          ) : (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>{optionsButton}</DropdownMenuTrigger>
+              <DropdownMenuContent align={mine ? "end" : "start"}>
+                {entries.map(({ icon: Icon, label, variant, run }) => (
+                  <DropdownMenuItem key={label} variant={variant} onClick={run}>
+                    <Icon /> {label}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ))}
       </div>
-      {actions.any &&
-        (touchOnly ? (
-          // Holding the message is the way in; a screen reader can't, so it gets a button.
-          <button type="button" className="sr-only" onClick={openFocus}>
-            Message options
-          </button>
-        ) : (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label="Message options"
-                className="opacity-0 focus-visible:opacity-100 group-hover:opacity-100 aria-expanded:opacity-100"
-              >
-                <MoreHorizontal />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align={mine ? "end" : "start"}>
-              {entries.map(({ icon: Icon, label, variant, run }) => (
-                <DropdownMenuItem key={label} variant={variant} onClick={run}>
-                  <Icon /> {label}
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        ))}
-      {focused && actions.any && (
+      {footer}
+      {focused && any && (
         <FocusMenu
           onClose={() => setFocused(false)}
+          onCloseAutoFocus={(e) => {
+            e.preventDefault();
+            focus();
+          }}
           label="Message options"
           anchor={bubble}
           item={content(true)}
@@ -505,7 +533,7 @@ function MessageBubble({ message, mine, other }: { message: DirectMessage; mine:
               variant={variant}
               onClick={() => {
                 setFocused(false);
-                void run();
+                run();
               }}
             >
               <Icon /> {label}
@@ -513,6 +541,58 @@ function MessageBubble({ message, mine, other }: { message: DirectMessage; mine:
           ))}
         </FocusMenu>
       )}
+      {children}
+    </li>
+  );
+}
+
+function MessageBubble({ message, mine, other }: { message: DirectMessage; mine: boolean; other: MessagePerson }) {
+  const [confirming, setConfirming] = useState(false);
+  const [reporting, setReporting] = useState(false);
+  const [deleting, sendDelete] = useSend();
+  const focusMessage = useRef<() => void>(null);
+  const returnFocus = (e: Event) => {
+    e.preventDefault();
+    focusMessage.current?.();
+  };
+  const visible = message.state === "visible";
+  const actions = messageActions(message.state, mine);
+  const person = other.deleted ? other.handle : `u/${other.handle}`;
+
+  const remove = () =>
+    sendDelete(async () => {
+      const result = await callAction(() => deleteMessageAction(message.id));
+      if (!result.ok) return void toast.error(result.error);
+      setConfirming(false);
+    });
+
+  const entries: MenuEntry[] = [
+    actions.copy && { icon: Copy, label: "Copy text", variant: "default" as const, run: () => void copyText(message.body ?? "") },
+    actions.delete && { icon: Trash2, label: "Delete", variant: "destructive" as const, run: () => setConfirming(true) },
+    actions.report && { icon: Flag, label: "Report message", variant: "destructive" as const, run: () => setReporting(true) },
+  ].filter((entry) => entry !== false);
+
+  return (
+    <BubbleRow
+      mine={mine}
+      entries={entries}
+      label={`Message options: ${mine ? "your message" : `from ${person}`}, ${timeLabel(message.createdAt)}`}
+      content={(copy) => (
+        <div
+          className={cn(
+            bubbleClassName(mine),
+            !visible && "italic text-fg-subtle ring-1 ring-inset ring-line",
+            !visible && (copy ? "bg-surface" : "bg-transparent")
+          )}
+        >
+          {visible ? <MessageText text={message.body ?? ""} /> : <p>{goneLabel(message.state)}</p>}
+          <time dateTime={message.createdAt} className={cn("mt-0.5 block text-[11px]", mine ? "text-right" : "text-fg-subtle")}>
+            {timeLabel(message.createdAt)}
+          </time>
+        </div>
+      )}
+      focusRef={focusMessage}
+    >
       {mine ? (
         <ConfirmSheet
           open={confirming}
@@ -523,23 +603,99 @@ function MessageBubble({ message, mine, other }: { message: DirectMessage; mine:
           pendingLabel="Deleting…"
           pending={deleting}
           onConfirm={remove}
+          onCloseAutoFocus={returnFocus}
         />
       ) : (
         <ReportSheet
           open={reporting}
           onOpenChange={setReporting}
+          onCloseAutoFocus={returnFocus}
           target={{ kind: "message", messageId: message.id }}
-          subject={`this message from ${other.deleted ? other.handle : `u/${other.handle}`}`}
+          subject={`this message from ${person}`}
           note={visible ? undefined : HIDDEN_MESSAGE_NOTE}
         />
       )}
-    </li>
+    </BubbleRow>
+  );
+}
+
+/** A message on its way, waiting for the connection, or refused (#539). */
+function UnsentBubble({
+  item,
+  delivery,
+  onRetry,
+  onRemove,
+}: {
+  item: UnsentMessage;
+  delivery: Delivery;
+  onRetry: () => void;
+  onRemove: () => void;
+}) {
+  const removeButton = (
+    <button
+      type="button"
+      onClick={onRemove}
+      aria-label="Remove unsent message"
+      className="flex items-center gap-1 text-fg-muted hover:underline"
+    >
+      <X className="size-3" /> Remove
+    </button>
+  );
+  return (
+    <BubbleRow
+      mine
+      entries={[{ icon: Copy, label: "Copy text", variant: "default", run: () => void copyText(item.body) }]}
+      label={`Message options: your unsent message, ${timeLabel(item.createdAt)}`}
+      content={(copy) => (
+        <div className={cn(bubbleClassName(true), !copy && delivery === "sending" && "opacity-70")}>
+          <MessageText text={item.body} />
+        </div>
+      )}
+      footer={
+        <div className="mt-0.5 flex flex-col items-end gap-0.5 text-right text-xs">
+          {delivery === "failed" ? (
+            <>
+              <p role="alert" className="max-w-[80%] font-semibold text-danger">
+                {FAILED_LABEL} {item.error}
+                <ReloadButton message={item.error} />
+              </p>
+              <div className="flex items-center gap-4 font-semibold">
+                <button type="button" onClick={onRetry} className="flex items-center gap-1 text-danger hover:underline">
+                  <RotateCcw className="size-3" /> Retry
+                </button>
+                {removeButton}
+              </div>
+            </>
+          ) : delivery === "waiting" ? (
+            <div className="flex items-center gap-4">
+              <p role="status" className="text-fg-subtle">
+                {WAITING_LABEL}
+              </p>
+              <span className="font-semibold">{removeButton}</span>
+            </div>
+          ) : (
+            <span className="text-fg-subtle">Sending…</span>
+          )}
+        </div>
+      }
+    />
   );
 }
 
 /* ── Composer ────────────────────────────────────────────────────────────── */
 
-function Composer({ canSend, onSend }: { canSend: MessageEligibility; onSend: (body: string) => void }) {
+function Composer({
+  to,
+  starting,
+  canSend,
+  onSend,
+}: {
+  to: string;
+  /** The first message will move the conversation to its own address, with a new composer. */
+  starting: boolean;
+  canSend: MessageEligibility;
+  onSend: (body: string) => void;
+}) {
   const [text, setText] = useState("");
   const ref = useAutoHeight(text);
   // Desktop: Enter sends, Shift+Enter is a new line. Phones: Enter is a new line.
@@ -547,13 +703,19 @@ function Composer({ canSend, onSend }: { canSend: MessageEligibility; onSend: (b
   const left = MESSAGE_LIMITS.bodyMax - text.length;
   const ready = text.trim().length > 0 && left >= 0;
 
-  if (!canSend.allowed) {
-    return (
-      <div className="shrink-0 border-t border-line p-3">
-        <InlineAlert tone="info">{canSend.reason ?? "You can't send messages here."}</InlineAlert>
-      </div>
-    );
-  }
+  // What you type while the conversation moves goes along (#539). Before paint, so the text and the focus never blink.
+  const latest = useRef(text);
+  useLayoutEffect(() => {
+    latest.current = text;
+  }, [text]);
+  useLayoutEffect(() => {
+    if (starting) return () => keepTyped(to, latest.current);
+    const kept = takeTyped(to);
+    if (!kept) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the old composer hands it over only as this one appears
+    setText(kept);
+    ref.current?.focus();
+  }, [to, starting, ref]);
 
   const submit = () => {
     if (!ready) return;
@@ -562,39 +724,48 @@ function Composer({ canSend, onSend }: { canSend: MessageEligibility; onSend: (b
     ref.current?.focus();
   };
 
+  const reason = !canSend.allowed && (
+    <InlineAlert tone="info">{canSend.reason ?? "You can't send messages here."}</InlineAlert>
+  );
+  // What was typed before stays, to copy (#539).
+  if (reason && !text) return <div className="shrink-0 border-t border-line p-3">{reason}</div>;
+
   return (
-    <form
-      className="flex shrink-0 items-end gap-2 border-t border-line p-3 pb-[calc(0.75rem+var(--safe-bottom))] md:pb-3"
-      onSubmit={(e) => {
-        e.preventDefault();
-        submit();
-      }}
-    >
-      <div className="min-w-0 flex-1">
-        <Textarea
-          ref={ref}
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (enterSends && e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-              e.preventDefault();
-              submit();
-            }
-          }}
-          rows={1}
-          placeholder="Write a message"
-          aria-label="Message"
-          className="field-sizing-content max-h-40 min-h-10 resize-none"
-        />
-        {left < 200 && (
-          <p className={cn("mt-1 text-right text-xs", left < 0 ? "text-danger" : "text-fg-subtle")} aria-live="polite">
-            {left < 0 ? `${-left} characters over the limit` : `${left} characters left`}
-          </p>
-        )}
-      </div>
-      <Button type="submit" size="icon" disabled={!ready} aria-label="Send">
-        <Send />
-      </Button>
-    </form>
+    <div className="shrink-0 border-t border-line">
+      {reason && <div className="px-3 pt-3">{reason}</div>}
+      <form
+        className="flex items-end gap-2 p-3 pb-[calc(0.75rem+var(--safe-bottom))] md:pb-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          submit();
+        }}
+      >
+        <div className="min-w-0 flex-1">
+          <Textarea
+            ref={ref}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              if (enterSends && e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                submit();
+              }
+            }}
+            rows={1}
+            placeholder="Write a message"
+            aria-label="Message"
+            className="field-sizing-content max-h-40 min-h-10 resize-none"
+          />
+          {left < 200 && (
+            <p className={cn("mt-1 text-right text-xs", left < 0 ? "text-danger" : "text-fg-subtle")} aria-live="polite">
+              {left < 0 ? `${-left} characters over the limit` : `${left} characters left`}
+            </p>
+          )}
+        </div>
+        <Button type="submit" size="icon" disabled={!ready} aria-label="Send">
+          <Send />
+        </Button>
+      </form>
+    </div>
   );
 }

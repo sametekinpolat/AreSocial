@@ -2,21 +2,17 @@
 
 import { revalidatePath } from "next/cache";
 import { cookies } from "next/headers";
-import { auth, CONNECT_PROOF_COOKIE, signIn } from "@/auth";
+import { CONNECT_PROOF_COOKIE, signIn } from "@/auth";
 import { configuredOAuthProviders, isOAuthProvider } from "@/lib/auth-providers";
 import { AUTH_LIMITS } from "@aresocial/shared/validations/auth";
 import { addPassword, disconnectProvider, startConnect } from "@/lib/services/sign-in-methods";
 import { toActionState, type ActionState } from "@/lib/services/result";
+import { requireViewer } from "@/lib/viewer";
 
 /** Settings → Sign-in methods (#147). */
 
-const SIGNED_OUT: ActionState = { error: "Please log in to change your settings." };
+const SIGNED_OUT = "Please log in to change your settings.";
 const RETURN_TO = "/settings/account?connected=1#sign-in-methods";
-
-async function viewerId() {
-  const session = await auth();
-  return session?.user?.id ?? null;
-}
 
 /**
  * Starts the provider's sign-in while signed in, which links the provider
@@ -30,8 +26,9 @@ export async function connectProviderAction(
   provider: string,
   input: { password: string; code?: string }
 ): Promise<ActionState> {
-  const user = (await auth())?.user;
-  if (!user?.id || !user.sessionId) return SIGNED_OUT;
+  const { user, refused } = await requireViewer(SIGNED_OUT);
+  if (refused) return refused;
+  if (!user.sessionId) return { error: SIGNED_OUT };
   if (!isOAuthProvider(provider) || !configuredOAuthProviders().includes(provider)) {
     return { error: "That sign-in method isn't available." };
   }
@@ -50,16 +47,16 @@ export async function connectProviderAction(
 }
 
 export async function disconnectProviderAction(provider: string): Promise<ActionState> {
-  const userId = await viewerId();
-  if (!userId) return SIGNED_OUT;
+  const { userId, refused } = await requireViewer(SIGNED_OUT);
+  if (refused) return refused;
   const result = await disconnectProvider(userId, provider);
   if (result.ok) revalidatePath("/settings/account");
   return toActionState(result);
 }
 
 export async function addPasswordAction(formData: FormData): Promise<ActionState> {
-  const userId = await viewerId();
-  if (!userId) return SIGNED_OUT;
+  const { userId, refused } = await requireViewer(SIGNED_OUT);
+  if (refused) return refused;
   const result = await addPassword(userId, { password: formData.get("password"), confirm: formData.get("confirm") });
   if (result.ok) revalidatePath("/settings/account");
   return toActionState(result);

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { contrast } from "@aresocial/shared/design";
 import {
   COMMUNITY_SWATCHES,
   colorFromString,
@@ -10,20 +11,6 @@ import {
 
 const INK = "#101a2d";
 const WHITE = "#ffffff";
-
-function luminance(hex: string) {
-  const n = parseInt(hex.slice(1), 16);
-  const lin = (c: number) => {
-    const v = c / 255;
-    return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
-  };
-  return 0.2126 * lin((n >> 16) & 255) + 0.7152 * lin((n >> 8) & 255) + 0.0722 * lin(n & 255);
-}
-
-function contrast(a: string, b: string) {
-  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
-  return (hi + 0.05) / (lo + 0.05);
-}
 
 describe("isHexColor", () => {
   it.each(["#47A0FF", "#abcdef", "#000000"])("accepts %s", (v) => expect(isHexColor(v)).toBe(true));

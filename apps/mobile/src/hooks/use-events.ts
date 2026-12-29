@@ -1,18 +1,18 @@
-import { AccessibilityInfo } from "react-native";
 import { useIsMutating, useMutation, useQueryClient, type InfiniteData, type QueryClient } from "@tanstack/react-query";
 import { router } from "expo-router";
 import type { CommunityResponse, Page, RsvpResponse } from "@aresocial/shared/api";
 import type { FeedPostData } from "@aresocial/shared/posts";
 import { useToast } from "@/components/ui";
 import { api } from "@/lib/api";
-import { errorMessage } from "@/lib/errors";
+import { errorMessage, isApiError } from "@/lib/errors";
 import { useSession } from "@/providers/session";
 import { communityKeys, postKeys } from "./use-posts";
 import { useRefreshOwnProfile } from "./use-profile";
+import { updateSearchResults } from "./use-search";
 
 /**
  * Events (#163): RSVP and scheduling. An RSVP shows at once on every cached
- * copy (the announcement post in any list or on its page, and the
+ * copy (the announcement post in any list, search or on its page, and the
  * community's upcoming events); the server's count then corrects it.
  */
 
@@ -20,7 +20,7 @@ export type RsvpState = { going: boolean; participantCount: number };
 
 /** Writes an RSVP into every cached post carrying the event and every cached community page. */
 export function setCachedRsvp(queryClient: QueryClient, eventId: string, state: RsvpState) {
-  const patchPost = (post: FeedPostData): FeedPostData =>
+  const patchPost = <T extends FeedPostData>(post: T): T =>
     post.event?.id === eventId
       ? { ...post, event: { ...post.event, isParticipating: state.going, participantCount: state.participantCount } }
       : post;
@@ -28,6 +28,7 @@ export function setCachedRsvp(queryClient: QueryClient, eventId: string, state: 
     data ? { ...data, pages: data.pages.map((page) => ({ ...page, items: page.items.map(patchPost) })) } : data
   );
   queryClient.setQueriesData<FeedPostData>({ queryKey: ["post"] }, (post) => (post ? patchPost(post) : post));
+  updateSearchResults(queryClient, "posts", patchPost);
   queryClient.setQueriesData<CommunityResponse>({ queryKey: ["community"] }, (data) =>
     data?.events.some((e) => e.id === eventId)
       ? {
@@ -55,11 +56,14 @@ export function useRsvp(event: { id: string; isParticipating: boolean; participa
       setCachedRsvp(queryClient, event.id, state);
       const message = state.going ? "You're going! 🎉" : "You're no longer going";
       toast(message, "success");
-      AccessibilityInfo.announceForAccessibility(message);
     },
     onError: (error, { previous }) => {
       setCachedRsvp(queryClient, event.id, previous);
       toast(errorMessage(error), "danger");
+      // It ended or is gone: load the upcoming events again, so it leaves the list (#482).
+      if (isApiError(error, "CONFLICT") || isApiError(error, "NOT_FOUND")) {
+        void queryClient.invalidateQueries({ queryKey: ["community"] });
+      }
     },
   });
 

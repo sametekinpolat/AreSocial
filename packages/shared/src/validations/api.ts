@@ -2,6 +2,7 @@ import { z } from "zod";
 import { ClientKeySchema } from "../client-key";
 import { COMMUNITY_LIMITS, RULE_LIMITS, RuleDescriptionSchema, RuleTitleSchema } from "./community";
 import { AUTH_LIMITS } from "./auth";
+import { normalizeSearchText } from "./search";
 import { ModReasonSchema, MUTE_LIMITS } from "../moderation";
 import { COMMENT_SORTS } from "../comments";
 
@@ -23,6 +24,16 @@ const cursor = z
 /** `?cursor=` of any paginated list. */
 export const PageQuerySchema = z.object({ cursor });
 
+/** The home feed's tabs (#420): newest, most upvoted lately, and upcoming events. */
+export const HOME_FEED_SORTS = ["new", "top", "events"] as const;
+export type HomeFeedSort = (typeof HOME_FEED_SORTS)[number];
+
+/** `GET /api/v1/feed?sort=&cursor=` (#420). Apps from before it send no sort. */
+export const HomeFeedQuerySchema = z.object({
+  sort: z.enum(HOME_FEED_SORTS).default("new"),
+  cursor,
+});
+
 /** `GET /api/v1/communities/{name}/posts?sort=&cursor=&flair=` (`flair`: a flair id, #320). */
 export const CommunityPostsQuerySchema = z.object({
   sort: z.enum(COMMUNITY_POST_SORTS).default("new"),
@@ -33,10 +44,16 @@ export const CommunityPostsQuerySchema = z.object({
 export const COMMUNITY_DIRECTORY_SORTS = ["new", "popular"] as const;
 export type CommunityDirectorySort = (typeof COMMUNITY_DIRECTORY_SORTS)[number];
 
-/** `GET /api/v1/communities?sort=&cursor=` (#207): newest or most members first, a page at a time. */
+/**
+ * `GET /api/v1/communities?sort=&cursor=` (#207): newest or most members first, a page at a time.
+ * With `q` it searches every community instead (#421), best match first.
+ * `joined=true`: every community you're in, on one page (#426).
+ */
 export const CommunitiesQuerySchema = z.object({
   sort: z.enum(COMMUNITY_DIRECTORY_SORTS).default("new"),
   cursor,
+  q: z.string().transform(normalizeSearchText).optional(),
+  joined: z.stringbool().optional(),
 });
 
 /** `{id}` of `/api/v1/posts/{id}`. Anything that isn't a post id is a 404. */
@@ -58,6 +75,9 @@ export type VoteBody = z.infer<typeof VoteBodySchema>;
 
 /** `{id}` of `/api/v1/comments/{id}` (#178). */
 export const CommentParamsSchema = z.object({ id: z.uuid() });
+
+/** The comment a link asks for with `?comment=` (#419); `null` for anything that can't be one. */
+export const linkedCommentId = (value: unknown): string | null => CommentParamsSchema.safeParse({ id: value }).data?.id ?? null;
 
 /** `GET /api/v1/posts/{id}/comments?sort=&cursor=` (#205): top-level comments a page at a time. */
 export const CommentsQuerySchema = z.object({
@@ -168,6 +188,21 @@ export const BlockBodySchema = z.object({ blocked: z.boolean({ error: "Send bloc
 /** `{id}` of `/api/v1/me/notifications/{id}/read`. */
 export const NotificationParamsSchema = z.object({ id: z.uuid() });
 
+/** The filters of the notifications list (#475). */
+export const NOTIFICATION_FILTERS = ["all", "unread", "replies", "invites", "events"] as const;
+export type NotificationFilter = (typeof NOTIFICATION_FILTERS)[number];
+
+/**
+ * `GET /api/v1/me/notifications?filter=&cursor=&since=` (#475). `since`, the `createdAt` of the
+ * oldest one shown, loads a list again as far as it was loaded. Apps from before it send nothing.
+ */
+export const NotificationsQuerySchema = z.object({
+  filter: z.enum(NOTIFICATION_FILTERS).default("all"),
+  cursor,
+  since: z.iso.datetime().optional(),
+});
+export type NotificationsQuery = z.input<typeof NotificationsQuerySchema>;
+
 /** `?upTo=` of `read-all` (#380): the `createdAt` of the newest notification shown. */
 export const ReadAllQuerySchema = z.object({ upTo: z.iso.datetime().optional() });
 
@@ -217,6 +252,12 @@ export const ModeratorPermissionsSchema = z.object(
   { error: "Send the moderator's permissions." }
 );
 
+/** Only the permissions to change (#367); app builds before that send all three. */
+export const ModeratorPermissionsPatchSchema = ModeratorPermissionsSchema.partial().refine(
+  (permissions) => Object.values(permissions).some((value) => value !== undefined),
+  { error: "Send the moderator's permissions." }
+);
+
 /** Body of `POST /api/v1/communities/{name}/moderators`: add a member to the team. */
 export const AddModeratorBodySchema = z.object({
   username: z.string({ error: "Enter a username." }).trim().min(1, "Enter a username.").max(64, "Enter a username."),
@@ -224,7 +265,7 @@ export const AddModeratorBodySchema = z.object({
 });
 
 /** Body of `PATCH /api/v1/communities/{name}/moderators/{userId}`. */
-export const ModeratorPermissionsBodySchema = z.object({ permissions: ModeratorPermissionsSchema });
+export const ModeratorPermissionsBodySchema = z.object({ permissions: ModeratorPermissionsPatchSchema });
 
 /** Body of `PUT /api/v1/communities/{name}/status`: close (global moderators need a reason, #408) or reopen. */
 export const CommunityStatusBodySchema = z.object({
@@ -285,8 +326,32 @@ export const ReportDecisionBodySchema = z.discriminatedUnion(
   { error: "Send decision: resolve or dismiss." }
 );
 
+/** `{id}` of `/api/v1/moderation/reports/{id}` and `…/messages` (#464). */
+export const PlatformReportParamsSchema = ModerationItemParamsSchema.pick({ id: true });
+
+/**
+ * Body of `POST /api/v1/moderation/reports/{id}` (#464): a global moderator's
+ * decision. `remove` also takes the post, comment or message down and needs a reason.
+ */
+export const PlatformDecisionBodySchema = z.discriminatedUnion(
+  "decision",
+  [
+    z.object({ decision: z.literal("dismiss") }),
+    z.object({ decision: z.literal("resolve") }),
+    z.object({ decision: z.literal("remove"), reason: ModReasonSchema }),
+  ],
+  { error: "Send decision: remove, resolve or dismiss." }
+);
+export type PlatformDecisionInput = z.input<typeof PlatformDecisionBodySchema>;
+
 /** Body of `POST …/moderation/posts/{id}/remove` and `…/comments/{id}/remove`. */
 export const RemovalBodySchema = z.object({ reason: ModReasonSchema });
+
+/** `GET …/moderation/removed/posts?cursor=` and `…/removed/comments` (#454). */
+export const ModerationRemovedQuerySchema = z.object({ cursor });
+
+/** Body of `POST …/moderation/posts/{id}/restore` and `…/comments/{id}/restore` (#454). */
+export const RestoreBodySchema = z.object({ reason: ModReasonSchema });
 
 /** Body of `PUT …/moderation/posts/{id}/pin`: sets, never toggles. */
 export const PinBodySchema = z.object({ pinned: z.boolean({ error: "Send pinned: true or false." }) });

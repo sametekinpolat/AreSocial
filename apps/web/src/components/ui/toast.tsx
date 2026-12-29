@@ -3,6 +3,7 @@
 import * as React from "react"
 import { Toast as ToastPrimitive } from "radix-ui"
 import { AlertCircle, CheckCircle2, Info, X } from "lucide-react"
+import { TOAST_MS } from "@aresocial/shared/toast"
 
 import { asksForReload, reloadPage } from "@/lib/outdated-tab"
 import { cn } from "@/lib/utils"
@@ -33,7 +34,6 @@ type ToastItem = ToastOptions & { id: number; title: string; tone: ToastTone; op
 const RELOAD: ToastOptions = { duration: Infinity, action: { label: "Reload", onClick: reloadPage } }
 
 const MAX_VISIBLE = 3
-const DURATION: Record<ToastTone, number> = { success: 3500, info: 4000, danger: 6000 }
 const ICON = { success: CheckCircle2, danger: AlertCircle, info: Info }
 const TONE = { success: "success", danger: "danger", info: "tint" } as const
 
@@ -100,7 +100,7 @@ function Toaster() {
             key={t.id}
             open={t.open}
             onOpenChange={(open) => !open && close(t.id)}
-            duration={t.duration ?? DURATION[t.tone]}
+            duration={t.duration ?? TOAST_MS[t.tone]}
             type={t.tone === "danger" ? "foreground" : "background"}
             className={cn(
               "group pointer-events-auto relative flex w-full items-start gap-3 overflow-hidden rounded-card border border-line bg-surface p-3.5 pr-11 shadow-float",

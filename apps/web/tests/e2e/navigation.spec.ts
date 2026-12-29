@@ -1,5 +1,6 @@
-import { as, expect, test, USERS } from "./fixtures";
-import { E2E_PASSWORD } from "./data";
+import type { Page } from "@playwright/test";
+import { as, expect, loginTo, test, USERS } from "./fixtures";
+import { COMMUNITY, E2E_PASSWORD } from "./data";
 
 /** Phone width: the bottom bar and the account drawer (#305). */
 const PHONE = { width: 390, height: 844 };
@@ -88,4 +89,32 @@ test.describe("phone navigation for members (#305)", () => {
     await page.getByRole("dialog").getByRole("radio", { name: "Auto" }).click();
     await expect(page.locator("html")).not.toHaveClass(/dark/);
   });
+});
+
+test.describe("logging in on the way to a page (#485)", () => {
+  async function submitLogin(page: Page, email: string) {
+    await page.getByLabel("Email or username").fill(email);
+    await page.getByLabel("Password", { exact: true }).fill(E2E_PASSWORD);
+    await page.getByRole("button", { name: "Log in" }).click();
+  }
+
+  for (const from of ["/", "/communities"]) {
+    test(`Create post on ${from} opens the composer after login`, async ({ page }) => {
+      await page.goto(from);
+      await page.getByRole("link", { name: "Create post" }).click();
+      await expect(page).toHaveURL(loginTo("/#compose"));
+      await submitLogin(page, USERS.member.email);
+      await expect(page.getByLabel("Post title")).toBeVisible();
+    });
+  }
+
+  for (const section of ["moderation", "settings"]) {
+    test(`a community's ${section} page opens after login`, async ({ page }) => {
+      const path = `/communities/${COMMUNITY.name}/${section}`;
+      await page.goto(path);
+      await expect(page).toHaveURL(loginTo(path));
+      await submitLogin(page, USERS.owner.email);
+      await expect(page).toHaveURL(new RegExp(`${path}$`));
+    });
+  }
 });

@@ -17,23 +17,28 @@ jest.mock("expo-secure-store", () => {
 jest.mock("react-native-worklets", () => ({ scheduleOnRN: (fn: (...args: unknown[]) => void, ...args: unknown[]) => fn(...args) }));
 jest.mock("react-native-reanimated", () => {
   const { View } = require("react-native");
+  const { useState } = require("react");
+  /** A glide ends where the finger let go. */
+  const GLIDE = Symbol("glide");
+  const makeShared = (value: unknown) => {
+    const shared = { value, set: (next: unknown) => void (next !== GLIDE && (shared.value = next)), get: () => shared.value };
+    return shared;
+  };
   const layout = { duration: () => layout, delay: () => layout };
   return {
     __esModule: true,
     default: { View, createAnimatedComponent: <T,>(component: T) => component },
     createAnimatedComponent: <T,>(component: T) => component,
-    useSharedValue: (value: unknown) => {
-      const shared = { value, set: (next: unknown) => void (shared.value = next), get: () => shared.value };
-      return shared;
-    },
+    useSharedValue: (value: unknown) => useState(() => makeShared(value))[0],
     useAnimatedStyle: (fn: () => object) => fn(),
     useReducedMotion: () => false,
-    // Used by the gesture library (pinch to zoom); gestures never fire in tests.
+    // Used by the gesture library (pinch to zoom).
     useEvent: () => () => undefined,
     useHandler: () => ({ context: {}, doDependenciesDiffer: false, useWeb: false }),
     useComposedEventHandler: () => () => undefined,
     isSharedValue: () => false,
     withTiming: (value: unknown) => value,
+    withDecay: () => GLIDE,
     withRepeat: (value: unknown) => value,
     withSequence: (...values: unknown[]) => values.at(-1),
     FadeInDown: layout,

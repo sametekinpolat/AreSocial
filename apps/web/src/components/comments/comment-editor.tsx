@@ -7,20 +7,22 @@ import { Button } from "@/components/ui/button";
 import { CharCount } from "@/components/ui/field";
 import { InlineAlert } from "@/components/ui/inline-alert";
 import { Toolbar, ToolbarButton, ToolbarGroup, ToolbarSeparator } from "@/components/ui/toolbar";
+import { useDiscardSheet } from "@/hooks/use-discard-sheet";
 import { LinkPopover } from "@/components/post/editor/link-popover";
 import { commentExtensions } from "@/components/rich-text/editor-extensions";
 import { RichTextError, sanitizeRichText, type RichTextDoc } from "@aresocial/shared/rich-text/schema";
 import { toCommentDoc } from "@aresocial/shared/rich-text/comment";
 import { toPlainText } from "@aresocial/shared/rich-text/plain-text";
+import type { DiscardKind } from "@aresocial/shared/composer";
 import { COMMENT_LIMITS } from "@aresocial/shared/validations/post";
 import { cn } from "@/lib/utils";
 
 type Read = { content: RichTextDoc | null; length: number; error: string | null };
 
 /** The comment as the server will see it: sanitised, reduced to the comment subset, with its plain-text length. */
-function read(editor: Editor): Read {
+function read(json: unknown): Read {
   try {
-    const doc = sanitizeRichText(editor.getJSON(), "Comment");
+    const doc = sanitizeRichText(json, "Comment");
     const content = doc ? toCommentDoc(doc) : null;
     return { content, length: toPlainText(content).length, error: null };
   } catch (error) {
@@ -28,17 +30,27 @@ function read(editor: Editor): Read {
   }
 }
 
+const NO_TEXT: RichTextDoc = { type: "doc", content: [] };
+
 export type CommentEditorProps = {
-  /** Starting document; remount (change `key`) to start over. */
+  /** The saved comment, when editing one; remount (change `key`) to start over. */
   initial?: RichTextDoc | null;
+  /** What was written here before, to go on with (#368). */
+  kept?: RichTextDoc | null;
+  /** What to keep: the text once something is written or changed, otherwise null. */
+  onKeep?: (content: RichTextDoc | null) => void;
+  /** What the question before discarding is about. */
+  kind: DiscardKind;
   placeholder: string;
   label: string;
   submitLabel: string;
   pendingLabel: string;
   pending: boolean;
   onSubmit: (content: RichTextDoc) => void;
-  /** Shows Cancel, and Esc cancels too. */
+  /** Shows Cancel, and Esc cancels too. Both ask first when something was written or changed. */
   onCancel?: () => void;
+  /** Where the focus goes after that. */
+  focusAfterDiscard?: () => void;
   autoFocus?: boolean;
 };
 
@@ -50,6 +62,9 @@ export type CommentEditorProps = {
  */
 export default function CommentEditor({
   initial,
+  kept,
+  onKeep,
+  kind,
   placeholder,
   label,
   submitLabel,
@@ -57,22 +72,24 @@ export default function CommentEditor({
   pending,
   onSubmit,
   onCancel,
+  focusAfterDiscard,
   autoFocus = true,
 }: CommentEditorProps) {
-  const [state, setState] = useState<Read>(() => {
-    const content = initial ?? null;
-    return { content, length: toPlainText(content).length, error: null };
-  });
+  const [start] = useState(kept ?? initial ?? null);
+  const [state, setState] = useState<Read>({ content: start, length: toPlainText(start).length, error: null });
+  // The saved comment as the editor reads it, to tell whether an edit changed anything.
+  const [unchanged] = useState(() => (initial ? JSON.stringify(read(initial).content) : null));
+  const isUnsaved = (now: Read) => now.error !== null || (unchanged ? JSON.stringify(now.content) !== unchanged : now.length > 0);
   const max = COMMENT_LIMITS.bodyMax;
   const canSend = !pending && !state.error && state.length > 0 && state.length <= max;
 
   // Key handlers are set once with the editor; they read the latest callbacks here.
-  const latest = useRef<{ submit: () => void; onCancel?: () => void }>({ submit: () => {} });
+  const latest = useRef<{ submit: () => void; cancel?: () => void }>({ submit: () => {} });
 
   const extensions = useMemo(() => commentExtensions({ placeholder }), [placeholder]);
   const editor = useEditor({
     extensions,
-    content: initial ?? undefined,
+    content: start?.content.length ? start : undefined,
     autofocus: autoFocus ? "end" : false,
     immediatelyRender: false,
     shouldRerenderOnTransaction: false,
@@ -84,24 +101,46 @@ export default function CommentEditor({
           latest.current.submit();
           return true;
         }
-        if (event.key === "Escape" && latest.current.onCancel) {
-          latest.current.onCancel();
+        if (event.key === "Escape" && latest.current.cancel) {
+          latest.current.cancel();
           return true;
         }
         return false;
       },
     },
-    onUpdate: ({ editor }) => setState(read(editor)),
+    onUpdate: ({ editor }) => {
+      const now = read(editor.getJSON());
+      setState(now);
+      // What can't be read leaves the last text that could.
+      if (now.error === null) onKeep?.(isUnsaved(now) ? (now.content ?? NO_TEXT) : null);
+    },
   });
+
+  // What was typed while it's sent would be lost once it arrives (#368).
+  useEffect(() => {
+    editor?.setEditable(!pending, false);
+  }, [editor, pending]);
 
   // Reads the editor itself, not `state`, which may be a render behind.
   const submit = () => {
     if (!editor || pending) return;
-    const now = read(editor);
+    const now = read(editor.getJSON());
     if (now.content && !now.error && now.length > 0 && now.length <= max) onSubmit(now.content);
   };
+  const discard = useDiscardSheet({
+    kind,
+    onDiscard: () => onCancel?.(),
+    focusText: () => editor?.commands.focus(),
+    focusAfterDiscard,
+  });
+  const cancel = () => {
+    // On its way: it can't be taken back, and a failure must find its text here.
+    if (pending) return;
+    if (editor && isUnsaved(read(editor.getJSON()))) discard.ask();
+    else onCancel?.();
+  };
   useEffect(() => {
-    latest.current = { submit, onCancel };
+    latest.current = { submit, cancel: onCancel && cancel };
   });
 
   const marks = useEditorState({
@@ -186,7 +225,7 @@ export default function CommentEditor({
       {state.error && <InlineAlert tone="danger">{state.error}</InlineAlert>}
       <div className="flex justify-end gap-2">
         {onCancel && (
-          <Button type="button" variant="ghost" size="sm" disabled={pending} onClick={onCancel}>
+          <Button type="button" variant="ghost" size="sm" disabled={pending} onClick={cancel}>
             Cancel
           </Button>
         )}
@@ -194,6 +233,7 @@ export default function CommentEditor({
           {pending ? pendingLabel : submitLabel}
         </Button>
       </div>
+      {discard.sheet}
     </form>
   );
 }

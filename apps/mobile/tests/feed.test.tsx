@@ -20,7 +20,7 @@ const page1 = { items: [makePost({ id: "a", title: "First" }), makePost({ id: "b
  * for the result fields a component has read.
  */
 const useFeedForTest = () => {
-  const query = useFeed();
+  const query = useFeed("new");
   void query.data;
   return query;
 };
@@ -34,7 +34,7 @@ function wrapper({ children }: { children: React.ReactNode }) {
 }
 
 function Feed() {
-  return <PostList query={useFeed()} queryKey={postKeys.feed} context="feed" empty={{ icon: Sparkles, title: "It's quiet in here", description: "Nothing yet." }} />;
+  return <PostList query={useFeed("new")} queryKey={postKeys.homeFeed("new")} context="feed" empty={{ icon: Sparkles, title: "It's quiet in here", description: "Nothing yet." }} />;
 }
 
 describe("nextCursor", () => {
@@ -54,13 +54,13 @@ describe("feed paging", () => {
   });
 
   it("follows the cursor to the next page, without repeating posts", async () => {
-    feed.mockImplementation(async (cursor) => (cursor === "c1" ? page2 : page1));
+    feed.mockImplementation(async (_sort, cursor) => (cursor === "c1" ? page2 : page1));
     const { result } = await renderHook(useFeedForTest, { wrapper });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(result.current.hasNextPage).toBe(true);
 
     await act(async () => void (await result.current.fetchNextPage()));
-    expect(feed).toHaveBeenLastCalledWith("c1");
+    expect(feed).toHaveBeenLastCalledWith("new", "c1");
     await waitFor(() => expect(flattenPages(result.current.data).map((p) => p.title)).toEqual(["First", "Second", "Third"]));
     expect(result.current.hasNextPage).toBe(false);
   });
@@ -70,12 +70,12 @@ describe("feed paging", () => {
       const n = cursor ? Number(cursor.slice(1)) : 0;
       return { items: [makePost({ id: `p${n}`, title: `Post ${n}` })], nextCursor: `c${n + 1}` };
     };
-    feed.mockImplementation(async (cursor) => pageAt(cursor));
+    feed.mockImplementation(async (_sort, cursor) => pageAt(cursor));
     const { result } = await renderHook(useFeedForTest, { wrapper });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     for (let i = 0; i < MAX_LIST_PAGES + 2; i++) {
       await act(async () => void (await result.current.fetchNextPage()));
-      expect(feed).toHaveBeenLastCalledWith(`c${i + 1}`);
+      expect(feed).toHaveBeenLastCalledWith("new", `c${i + 1}`);
       // Wait for the render that shows the new page: the fetch can finish a
       // render before `result.current` has it, and reading the list then
       // sees the previous pages (a flaky failure on CI).
@@ -90,13 +90,13 @@ describe("feed paging", () => {
     // Scrolling back up loads the page above the first kept one.
     expect(result.current.hasPreviousPage).toBe(true);
     await act(async () => void (await result.current.fetchPreviousPage()));
-    expect(feed).toHaveBeenLastCalledWith("c2");
+    expect(feed).toHaveBeenLastCalledWith("new", "c2");
     await waitFor(() => expect(flattenPages(result.current.data)[0].title).toBe("Post 2"));
     expect(result.current.data?.pages).toHaveLength(MAX_LIST_PAGES);
   });
 
   it("pull to refresh asks for the top page once, however many pages are loaded (#209)", async () => {
-    feed.mockImplementation(async (cursor) => (cursor === "c1" ? { ...page2, nextCursor: "c2" } : cursor === "c2" ? { items: [], nextCursor: null } : page1));
+    feed.mockImplementation(async (_sort, cursor) => (cursor === "c1" ? { ...page2, nextCursor: "c2" } : cursor === "c2" ? { items: [], nextCursor: null } : page1));
     const { result } = await renderHook(useFeedForTest, { wrapper });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     for (const pages of [2, 3]) {
@@ -106,9 +106,9 @@ describe("feed paging", () => {
     feed.mockClear();
     feed.mockResolvedValue({ items: [makePost({ id: "n", title: "Newest" }), ...page1.items], nextCursor: "c1" });
 
-    await act(async () => void (await refreshFromTop(client, postKeys.feed)));
+    await act(async () => void (await refreshFromTop(client, postKeys.homeFeed("new"))));
     expect(feed).toHaveBeenCalledTimes(1);
-    expect(feed).toHaveBeenCalledWith(undefined);
+    expect(feed).toHaveBeenCalledWith("new", undefined);
     await waitFor(() => expect(result.current.data?.pages).toHaveLength(1));
     expect(flattenPages(result.current.data)[0].title).toBe("Newest");
     expect(result.current.hasPreviousPage).toBe(false);
@@ -127,7 +127,7 @@ describe("feed paging", () => {
     feed.mockResolvedValue({ items: [makePost({ id: "n", title: "Newest" }), ...page1.items], nextCursor: "c1" });
 
     await act(async () => void (await result.current.refetch()));
-    expect(feed).toHaveBeenLastCalledWith(undefined);
+    expect(feed).toHaveBeenLastCalledWith("new", undefined);
     await waitFor(() => expect(flattenPages(result.current.data)[0].title).toBe("Newest"));
   });
 

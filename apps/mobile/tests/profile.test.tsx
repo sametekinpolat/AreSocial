@@ -92,7 +92,7 @@ describe("profile screen", () => {
     expect(api.users.posts).toHaveBeenCalledWith("ada", undefined);
   });
 
-  it("pages through comments and opens their post", async () => {
+  it("pages through comments and opens each on its post (#419)", async () => {
     await wrap(<ProfileScreen />);
     await screen.findByText("Ada Lovelace");
     await fireEvent.press(screen.getByRole("tab", { name: "Comments" }));
@@ -100,7 +100,7 @@ describe("profile screen", () => {
     await fireEvent.press(screen.getByRole("button", { name: "Show more comments" }));
     await waitFor(() => expect(api.users.comments).toHaveBeenLastCalledWith("ada", "next"));
     await fireEvent.press(screen.getAllByRole("link", { name: /Notes on the engine/ })[0]);
-    expect(router.push).toHaveBeenCalledWith({ pathname: "/posts/[id]", params: { id: "p9" } });
+    expect(router.push).toHaveBeenCalledWith({ pathname: "/posts/[id]", params: { id: "p9", comment: "k1" } });
   });
 
   it("lists communities and karma with the moderated communities", async () => {

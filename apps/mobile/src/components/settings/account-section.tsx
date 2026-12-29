@@ -6,7 +6,7 @@ import type { MySettingsResponse, StaffVerificationResponse } from "@aresocial/s
 import { BADGE_LIMITS } from "@aresocial/shared/badges";
 import { formatRelativeDate } from "@aresocial/shared/format";
 import { sessionOrigin, type DeviceSession } from "@aresocial/shared/sessions";
-import { Button, Chip, Field, InlineAlert, Input, SectionCard, Skeleton, Text, useToast } from "@/components/ui";
+import { Button, Chip, Field, InlineAlert, Input, SectionCard, Skeleton, Text, ToggleChip, useToast } from "@/components/ui";
 import { useDevices, useSignOutDevices, useStaffActions, useStaffVerification } from "@/hooks/use-settings";
 import { errorMessage } from "@/lib/errors";
 import { useTheme } from "@/theme/theme-provider";
@@ -62,7 +62,7 @@ function TitlePicker({ titles, value, onChange, label }: { titles: Title[]; valu
       <Text variant="label">{label}</Text>
       <View accessibilityRole="radiogroup" accessibilityLabel={label} className="flex-row flex-wrap gap-2">
         {titles.map((t) => (
-          <Chip key={t.id} label={t.name} selected={t.id === value} onPress={() => onChange(t.id)} />
+          <ToggleChip key={t.id} label={t.name} pressed={t.id === value} onPress={() => onChange(t.id)} />
         ))}
       </View>
     </View>

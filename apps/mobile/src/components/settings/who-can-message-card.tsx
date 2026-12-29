@@ -54,7 +54,7 @@ export function WhoCanMessageCard() {
                 accessibilityLabel={label}
                 accessibilityHint={hint}
                 onPress={() => pick(option)}
-                className={cx("rounded-control border px-3 py-2.5", checked ? "border-tint bg-tint-softer" : "border-line bg-surface")}
+                className={cx("min-h-11 justify-center rounded-control border px-3 py-2.5", checked ? "border-tint bg-tint-softer" : "border-line bg-surface")}
               >
                 <Text className="font-body-semibold text-sm text-fg">{label}</Text>
                 <Text className="font-body text-xs text-fg-subtle">{hint}</Text>

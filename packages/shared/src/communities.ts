@@ -1,3 +1,24 @@
+/** The directory's Joined, most members first (#207), on web and in the app. */
+export const byMembers = (a: MemberCounts, b: MemberCounts) => b.memberCount - a.memberCount || b.postCount - a.postCount;
+type MemberCounts = { memberCount: number; postCount: number };
+
+/** The directory's search (#421), in the words both clients show. */
+export const COMMUNITY_SEARCH = {
+  yours: "Your communities",
+  others: "Other communities",
+  more: "These are the best matches. Type more to narrow it down.",
+  error: "Couldn't search communities",
+} as const;
+
+/** What to say when no community matches `q`, and whether to offer the name for a new one. */
+export function noCommunityMatch(q: string, nameCheck: { name: string; taken: boolean } | null) {
+  const none = `No community matches “${q}”`;
+  if (!nameCheck) return { description: `${none}. Try another word.`, offer: null };
+  return nameCheck.taken
+    ? { description: `${none}, but the name c/${nameCheck.name} is already taken.`, offer: null }
+    : { description: `${none}. Maybe it's waiting for you to start it?`, offer: nameCheck.name };
+}
+
 /** Deleting a community hides it (#399); global moderators can bring it back for this long. */
 export const COMMUNITY_RESTORE_DAYS = 30;
 

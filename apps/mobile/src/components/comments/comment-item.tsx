@@ -1,4 +1,4 @@
-import { memo, useMemo, useState } from "react";
+import { memo, useMemo, useState, type ComponentRef, type RefObject } from "react";
 import { Alert, Pressable, Share, View } from "react-native";
 import { Bookmark, BookmarkCheck, EyeOff, Minus, MoreHorizontal, PenLine, Pin, Plus, Reply, Share2, Trash2 } from "lucide-react-native";
 import type { CommentData } from "@aresocial/shared/comments";
@@ -23,8 +23,11 @@ export type CommentThreadContext = {
   communityName: string;
   postAuthorId: string;
   viewerId: string | null;
-  /** Link to the post on the website, for Share. */
-  postUrl: string;
+  /** Link to a comment on the website, for Share. */
+  commentUrl: (id: string) => string;
+  /** The comment a link asked for (#419): highlighted, and `linkedMark` takes the screen reader's focus. */
+  linkedId: string | null;
+  linkedMark: RefObject<ComponentRef<typeof View> | null>;
   collapsed: ReadonlySet<string>;
   onToggleCollapse: (id: string) => void;
   onReply: (comment: CommentData) => void;
@@ -70,7 +73,7 @@ function MoreReplies({ row, ctx }: { row: CommentRow; ctx: CommentThreadContext 
         accessibilityState={{ disabled: loading, busy: loading }}
         disabled={loading}
         onPress={() => ctx.onMoreReplies(node.id)}
-        className="flex-row items-center gap-1.5 rounded-control px-2 py-2.5 active:bg-surface-2"
+        className="flex-row items-center gap-1.5 rounded-control px-2 py-3 active:bg-surface-2"
       >
         <Plus size={16} color={colors["tint-text"]} />
         <Text className="font-body-bold text-sm text-tint-text">
@@ -89,6 +92,8 @@ function Comment({ row, ctx }: { row: CommentRow; ctx: CommentThreadContext }) {
   const hidden = node.isHidden && !revealed;
   const gone = node.isDeleted || node.isUnavailable;
   const isReply = depth > 0;
+  const { linkedMark } = ctx;
+  const linked = ctx.linkedId === node.id;
   const replies = Math.max(node.descendantCount, node.replyCount);
   const goneLabel = node.isUnavailable ? "Comment unavailable" : node.removedByMod ? "Removed by moderators" : "Deleted comment";
 
@@ -131,7 +136,9 @@ function Comment({ row, ctx }: { row: CommentRow; ctx: CommentThreadContext }) {
           )}
         </View>
 
-        <View className="min-w-0 flex-1 pb-1">
+        {/* Tinted out to the column's edges, so the text keeps its place. */}
+        <View className={cx("min-w-0 flex-1 pb-1.5", linked && "-mx-2 rounded-control bg-tint-soft px-2")}>
+          {linked && <View ref={linkedMark} accessible accessibilityLabel="Linked comment" className="absolute left-0 top-0 size-px" />}
           <View className={cx("flex-row flex-wrap items-center gap-x-2 gap-y-1", isReply ? "min-h-6" : "min-h-8")}>
             {gone ? (
               <Text className="font-body-semibold text-sm text-fg-subtle">{goneLabel}</Text>
@@ -160,6 +167,8 @@ function Comment({ row, ctx }: { row: CommentRow; ctx: CommentThreadContext }) {
                 onPress={() => ctx.onToggleCollapse(node.id)}
                 accessibilityRole="button"
                 accessibilityHint="Shows the replies"
+                // Little room below: the next comment starts there.
+                hitSlop={{ top: 11, bottom: 6, left: 8, right: 8 }}
                 className="ml-auto"
               />
             )}
@@ -170,6 +179,9 @@ function Comment({ row, ctx }: { row: CommentRow; ctx: CommentThreadContext }) {
     </View>
   );
 }
+
+/** Makes the row under a comment 44 high to the touch, up to its neighbours (#385). */
+const ACTION_SLOP = { top: 6, bottom: 6, left: 2, right: 2 };
 
 function CommentBody({ comment, collapsible, ctx }: { comment: CommentData; collapsible: boolean; ctx: CommentThreadContext }) {
   const { colors } = useTheme();
@@ -183,6 +195,7 @@ function CommentBody({ comment, collapsible, ctx }: { comment: CommentData; coll
   const authorHandle = handleLabel(comment.authorHandle, comment.authorUsername);
   const signedIn = useSignedIn();
   const isOwn = !!ctx.viewerId && comment.authorId === ctx.viewerId;
+  const commentUrl = ctx.commentUrl(comment.id);
   const mod = useModMenu({
     community: ctx.communityName,
     kind: "comment",
@@ -214,6 +227,7 @@ function CommentBody({ comment, collapsible, ctx }: { comment: CommentData; coll
           accessibilityRole="button"
           accessibilityLabel={`Reply to ${handleLabel(comment.authorHandle, comment.authorUsername)}`}
           onPress={signedIn(() => ctx.onReply(comment))}
+          hitSlop={ACTION_SLOP}
           className="h-8 flex-row items-center gap-1.5 rounded-chip px-2.5 active:bg-surface-2"
         >
           <Reply size={16} color={colors["fg-muted"]} />
@@ -224,6 +238,7 @@ function CommentBody({ comment, collapsible, ctx }: { comment: CommentData; coll
           accessibilityLabel={comment.isSaved ? "Unsave comment" : "Save comment"}
           accessibilityState={{ selected: comment.isSaved }}
           onPress={toggleSave}
+          hitSlop={ACTION_SLOP}
           className="size-8 items-center justify-center rounded-full active:bg-surface-2"
         >
           {comment.isSaved ? <BookmarkCheck size={17} color={colors["tint-text"]} /> : <Bookmark size={17} color={colors["fg-muted"]} />}
@@ -232,6 +247,7 @@ function CommentBody({ comment, collapsible, ctx }: { comment: CommentData; coll
           accessibilityRole="button"
           accessibilityLabel="More actions"
           onPress={() => setMenuOpen(true)}
+          hitSlop={ACTION_SLOP}
           className="size-8 items-center justify-center rounded-full active:bg-surface-2"
         >
           <MoreHorizontal size={18} color={colors["fg-muted"]} />
@@ -240,7 +256,7 @@ function CommentBody({ comment, collapsible, ctx }: { comment: CommentData; coll
 
       <Sheet open={menuOpen} onClose={() => setMenuOpen(false)} title="Comment">
         <View className="gap-1">
-          <MenuItem icon={Share2} label="Share" onPress={fromMenu(() => void Share.share({ message: ctx.postUrl, url: ctx.postUrl }))} />
+          <MenuItem icon={Share2} label="Share" onPress={fromMenu(() => void Share.share({ message: commentUrl, url: commentUrl }))} />
           {collapsible && <MenuItem icon={Minus} label="Collapse thread" onPress={fromMenu(() => ctx.onToggleCollapse(comment.id))} />}
           {isOwn && <MenuItem icon={PenLine} label="Edit" onPress={fromMenu(() => ctx.onEdit(comment))} />}
           {isOwn && <MenuItem icon={Trash2} label="Delete" danger onPress={fromMenu(confirmDelete)} />}

@@ -6,6 +6,8 @@ import { expectFail, expectOk, hoursFromNow, join, makeCommunity, makeUser } fro
 import { GET as healthRoute } from "@/app/api/health/route";
 import { GET as mediaHealthRoute } from "@/app/api/health/media/route";
 import { enqueueLinkPreview, EXPORT_QUEUE, MEDIA_QUEUE, mediaQueue, withMediaQueue } from "@/lib/media/queue";
+import { sendEmailLater } from "@/lib/email-queue";
+import { sendTwoFactorLockedEmail } from "@/lib/mail";
 import { processMedia } from "@/lib/media/processor";
 import { prisma } from "@/lib/prisma";
 import { checkRateLimit, passwordConfirmRateLimit } from "@/lib/rate-limit";
@@ -46,14 +48,14 @@ if (!hasRedis && process.env.REQUIRE_REDIS) throw new Error("REQUIRE_REDIS is se
 /** The app gives up on a request after 15 s. */
 const ANSWER_MS = 10_000;
 
-const queues = globalThis as unknown as { mediaQueue?: Queue; webMediaQueue?: Queue; webExportQueue?: Queue };
+const queues = globalThis as unknown as { mediaQueue?: Queue; webMediaQueue?: Queue; webExportQueue?: Queue; webEmailQueue?: Queue };
 const inspect = new Queue(MEDIA_QUEUE, { connection: { url: direct } });
 const inspectExports = new Queue(EXPORT_QUEUE, { connection: { url: direct } });
 
 /** The next call opens a new connection, as after a restart. */
 async function forgetQueues() {
-  const open = [queues.mediaQueue, queues.webMediaQueue, queues.webExportQueue];
-  queues.mediaQueue = queues.webMediaQueue = queues.webExportQueue = undefined;
+  const open = [queues.mediaQueue, queues.webMediaQueue, queues.webExportQueue, queues.webEmailQueue];
+  queues.mediaQueue = queues.webMediaQueue = queues.webExportQueue = queues.webEmailQueue = undefined;
   await Promise.all(open.map((queue) => queue?.close()));
 }
 
@@ -177,6 +179,19 @@ describe.skipIf(!hasRedis)("while Redis is away (#448)", () => {
       await queueRecovers();
       const { id } = expectOk(await requestDataExport(user.id));
       expect(await inspectExports.getJob(`data-export-${id}`)).toBeTruthy();
+    });
+
+    it("sends a background email directly, without the caller waiting (#452)", async () => {
+      for (const key of ["SMTP_HOST", "SMTP_PORT", "SMTP_USER", "SMTP_PASSWORD"]) vi.stubEnv(key, "1");
+      try {
+        await takeAway();
+        const started = Date.now();
+        await sendEmailLater("two-factor-locked", { to: "ada@example.test" });
+        expect(Date.now() - started).toBeLessThan(500);
+        await vi.waitFor(() => expect(sendTwoFactorLockedEmail).toHaveBeenCalledExactlyOnceWith("ada@example.test"), { timeout: ANSWER_MS });
+      } finally {
+        vi.unstubAllEnvs();
+      }
     });
 
     it("answers 503 on both health routes", async () => {

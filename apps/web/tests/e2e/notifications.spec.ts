@@ -131,6 +131,8 @@ test.describe("the open notifications page", () => {
       for (let i = 0; i < 30; i++) await add("REPLY", 100 + i);
       await openPage(page);
       await page.getByRole("tab", { name: /Replies/ }).click();
+      await expect(page).toHaveURL(/filter=replies/);
+      await expect(rows(page)).toHaveCount(30);
       const reference = await rows(page).nth(15).elementHandle();
       await reference!.evaluate((el) => window.scrollTo({ top: el.getBoundingClientRect().top + window.scrollY - 300, behavior: "instant" }));
       const top = () => reference!.evaluate((el) => Math.round(el.getBoundingClientRect().top));
@@ -143,6 +145,51 @@ test.describe("the open notifications page", () => {
       await expect.poll(async () => Math.abs((await top()) - before)).toBeLessThanOrEqual(2);
     });
   }
+
+  test("shows older ones on request, and keeps them when the list changes (#475)", async ({ page }) => {
+    await add("COMMUNITY_EVENT", 1_000);
+    for (let i = 0; i < 60; i++) await add("REPLY", 100 + i);
+    await openPage(page);
+    await expect(rows(page)).toHaveCount(50);
+
+    await breakRequests(page);
+    await page.getByRole("button", { name: "Show older" }).click();
+    await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+    await repair(page);
+    await page.getByRole("button", { name: "Try again" }).click();
+    await expect(rows(page)).toHaveCount(61);
+    await expect(page.getByText("No older notifications.")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Show older" })).toHaveCount(0);
+
+    // Reading one renders the first batch again, and coming back loads a new one.
+    await page.getByRole("button", { name: "Mark as read" }).last().click();
+    await expect(page.getByText("60 unread", { exact: true })).toBeVisible();
+    await add("REPLY");
+    await backToTab(page);
+    await expect(rows(page)).toHaveCount(62);
+    await expect(page.getByText("61 unread", { exact: true })).toBeVisible();
+  });
+
+  test("a filter finds older ones, stays in the address, and Unread drops what was read (#475)", async ({ page }) => {
+    await add("COMMUNITY_EVENT", 1_000);
+    for (let i = 0; i < 52; i++) await add("REPLY", 100 + i);
+    await openPage(page);
+    await page.getByRole("tab", { name: "Events" }).click();
+    await expect(rows(page)).toHaveCount(1);
+    await expect(rows(page)).toContainText("New event");
+    await page.reload();
+    await expect(page.getByRole("tab", { name: "Events" })).toHaveAttribute("aria-selected", "true");
+    await expect(rows(page)).toHaveCount(1);
+
+    await page.getByRole("tab", { name: /Unread/ }).click();
+    await expect(page).toHaveURL(/filter=unread/);
+    await expect(rows(page)).toHaveCount(50);
+    await page.getByRole("button", { name: "Mark all read" }).click();
+    await expect(rows(page)).toHaveCount(0);
+    await expect.poll(unreadTypes).toEqual([]);
+    await page.goBack();
+    await expect(page.getByRole("tab", { name: "Events" })).toHaveAttribute("aria-selected", "true");
+  });
 
   test("a failed load or an ended session leaves the list as it is", async ({ page }) => {
     await add("REPLY");

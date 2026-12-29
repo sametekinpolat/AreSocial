@@ -2,7 +2,7 @@ import type { DraftChanged } from "./client-key";
 import type { TwoFactorMethodName } from "./validations/two-factor";
 import type { ServiceErrorCode } from "./result";
 import type { BadgeDisplay } from "./badges";
-import type { ModerationNotice, RoleNotice } from "./moderation";
+import type { GoneBy, ModerationNotice, RoleNotice } from "./moderation";
 import type { EmailLinkDetails, SignUpLinkDetails } from "./email-links";
 import type { FeedPostData, LinkPreview } from "./posts";
 import type { SearchOperator } from "./search-syntax";
@@ -102,6 +102,8 @@ export type MeResponse = {
     postKarma: number;
     commentKarma: number;
     createdAt: string;
+    /** Has the global moderator role, with or without an authenticator app: shows "Mod tools" (#464). Missing from older servers. */
+    isGlobalModerator?: boolean;
   };
   onboarding: Onboarding;
   /** Set while the account waits for deletion (#144): show only the cancel screen. */
@@ -320,6 +322,19 @@ export type CommunityListItem = {
  */
 export type CommunitiesResponse = { communities: CommunityListItem[]; nextCursor: string | null };
 
+/** `GET /api/v1/communities?q=` (#421): the best matches among every community, best first. */
+export type CommunitySearchResults = {
+  communities: CommunityListItem[];
+  /** More communities match than these. */
+  more: boolean;
+  /**
+   * The name to offer for a new community, and whether it is taken, maybe by
+   * a community that can't be shown. `null` if the text makes no valid name.
+   */
+  nameCheck: { name: string; taken: boolean } | null;
+};
+export type CommunitySearchResponse = CommunitySearchResults & { nextCursor: null };
+
 /** `POST /api/v1/communities`: the new community's name, as stored. */
 export type CreateCommunityResponse = { name: string };
 
@@ -501,11 +516,17 @@ export type AppNotification = {
   actorImage?: string | null;
   postId: string | null;
   postTitle: string | null;
+  /**
+   * The post was removed or deleted (#472): its id, title, comment and excerpt are null,
+   * and `href` is its community. Missing from servers older than this field.
+   */
+  postUnavailable?: boolean;
   communityName: string | null;
   commentId: string | null;
   inviteCommunityName: string | null;
   inviteId: string | null;
-  inviteStatus: "PENDING" | "ACCEPTED" | "REJECTED" | null;
+  /** EXPIRED (#459): nobody answered in time, so there is nothing left to answer. */
+  inviteStatus: "PENDING" | "ACCEPTED" | "REJECTED" | "EXPIRED" | null;
   /** Start of the reply or mention text, as Markdown. */
   excerpt: string | null;
   /** REPORTS: how many reports still wait for you there, counted when the list loads. */
@@ -537,8 +558,15 @@ export type AppNotification = {
   href?: string | null;
 };
 
-/** `GET /api/v1/me/notifications`: your latest 50, newest first, and how many are unread. */
-export type NotificationsResponse = { items: AppNotification[]; unread: number };
+/** `GET /api/v1/me/notifications`: a batch of yours, newest first, and how many are unread in total. */
+export type NotificationsResponse = {
+  items: AppNotification[];
+  unread: number;
+  /** For the next older batch (#475), null at the end. Missing from servers older than this field. */
+  nextCursor?: string | null;
+  /** `createdAt` of your newest one under any filter: the `upTo` for "Mark all read" (#475). Missing like `nextCursor`. */
+  newest?: string | null;
+};
 
 /** `GET /api/v1/me/notifications/unread`: for the Alerts tab's badge. */
 export type UnreadCountResponse = { unread: number };
@@ -699,8 +727,8 @@ export type ModerationReport = {
   createdAt: string;
   reporter: ModPerson | null;
   reportedUser: ModPerson | null;
-  /** `isDeleted`: already gone, removed by a moderator or deleted by its author (#456). */
-  post: { id: string; title: string; isDeleted: boolean } | null;
+  /** `isDeleted`: already gone, removed by a moderator or deleted by its author (#456). `isEvent`: as on `ModerationPost`. */
+  post: { id: string; title: string; isDeleted: boolean; isEvent?: boolean } | null;
   comment: { id: string; body: string; isDeleted: boolean; post: { id: string; title: string } } | null;
   rule: { title: string } | null;
 };
@@ -715,12 +743,48 @@ export type ModerationReportCounts = Record<ModerationReportStatus, number> & { 
  */
 export type ModerationReportsResponse = Page<ModerationReport> & { counts: ModerationReportCounts };
 
+/**
+ * A report in the site-wide queue (#464), as the web's /moderation shows it.
+ * `status` is the community's decision, `platformStatus` the global moderators'.
+ */
+export type PlatformReport = Omit<ModerationReport, "platformStatus" | "post" | "comment"> & {
+  platformStatus: ModerationReportStatus;
+  /** Null for reports about profiles, posts on profiles and messages. */
+  community: { name: string } | null;
+  /** The community was deleted (#399), so its pages are gone: `post` brings its text and number of photos. */
+  communityDeleted: boolean;
+  post:
+    | (NonNullable<ModerationReport["post"]> & {
+        removalLevel: "COMMUNITY" | "PLATFORM" | null;
+        community: { name: string };
+        body: string | null;
+        linkUrl: string | null;
+        photoCount: number;
+      })
+    | null;
+  comment:
+    | (Omit<NonNullable<ModerationReport["comment"]>, "post"> & {
+        removalLevel: "COMMUNITY" | "PLATFORM" | null;
+        post: { id: string; title: string; community: { name: string } };
+      })
+    | null;
+  /** A direct message. Never its text: that is opened on purpose, and each opening is logged (#59). */
+  message: { id: string; createdAt: string; deletedAt: string | null; removedAt: string | null } | null;
+};
+
+/** `GET /api/v1/moderation/reports?status=&cursor=` (#464): the site-wide queue, in the same order as a community's. */
+export type PlatformReportsResponse = Page<PlatformReport> & { counts: ModerationReportCounts };
+
 export type ModerationPost = {
   id: string;
   title: string;
   status: string;
   isPinned: boolean;
   isDeleted: boolean;
+  /** Who took it down, null while it's up (#454). Missing from older servers. */
+  goneBy?: GoneBy | null;
+  /** Announces an event, which is taken down with it (#411). Missing from older servers. */
+  isEvent?: boolean;
   createdAt: string;
   user: ModPerson;
   /** Photos and videos; a removed post's can be viewed with `…/posts/{id}/photos`. */
@@ -729,10 +793,44 @@ export type ModerationPost = {
   flair: FlairOption | null;
 };
 
+/** What a moderator removed, and whether the viewer can restore it (#454). */
+export type ModerationRemoval = {
+  at: string;
+  by: ModPerson | null;
+  /** The AreSocial team's decision: only global moderators can restore it. */
+  byTeam: boolean;
+  /** Why the viewer can't restore it, or null when they can. */
+  blocked: string | null;
+};
+
+/** `GET …/moderation/removed/posts` (#454): the latest removal first, with the text, since the post's page is gone. */
+export type ModerationRemovedPost = {
+  id: string;
+  title: string;
+  body: string | null;
+  linkUrl: string | null;
+  createdAt: string;
+  user: ModPerson;
+  mediaCount: number;
+  removal: ModerationRemoval;
+};
+
+/** `GET …/moderation/removed/comments` (#454): the latest removal first. */
+export type ModerationRemovedComment = {
+  id: string;
+  body: string;
+  createdAt: string;
+  user: ModPerson;
+  post: { id: string; title: string };
+  removal: ModerationRemoval;
+};
+
 export type ModerationComment = {
   id: string;
   body: string;
   isDeleted: boolean;
+  /** As on `ModerationPost`. */
+  goneBy?: GoneBy | null;
   createdAt: string;
   user: ModPerson;
   post: { id: string; title: string };

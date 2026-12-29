@@ -1,7 +1,8 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useMemo, useOptimistic, useTransition } from "react";
 import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
 import {
   AtSign,
   Bell,
@@ -28,87 +29,90 @@ import { CornerBadge } from "@/components/ui/corner-badge";
 import { EmptyState } from "@/components/ui/empty-state";
 import { InlineAlert } from "@/components/ui/inline-alert";
 import { Item, ItemList, ItemMeta, MetaDot } from "@/components/ui/item-list";
+import { LoadMore } from "@/components/ui/load-more";
 import { PageHeader } from "@/components/ui/page-header";
 import { RelativeTime } from "@/components/ui/relative-time";
+import { RetryAlert } from "@/components/ui/retry-alert";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import type { Tone } from "@/components/ui/tones";
 import { toast } from "@/components/ui/toast";
 import { CommunityAvatar } from "@/components/community/community-avatar";
+import { ItemListSkeleton } from "@/components/loading/skeletons";
+import { LoadingRegion } from "@/components/ui/skeleton";
 import { MarkdownContent } from "@/components/markdown-content";
 import type { NotificationPage, SerializedNotification } from "@/actions/notifications";
 import { respondToInviteAction } from "@/actions/communities";
 import { useNotificationList } from "@/hooks/use-notification-list";
+import { useFormError } from "@/hooks/use-form-error";
+import { useSend } from "@/hooks/use-send";
 import { callAction } from "@/lib/call-action";
 import { groupByAge, handleLabel } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { COMMUNITY_DELETION } from "@aresocial/shared/communities";
+import { NOTIFICATION_TABS } from "@aresocial/shared/notifications";
+import { NOTIFICATION_FILTERS, type NotificationFilter } from "@aresocial/shared/validations/api";
 import { moderationNoticeText, roleNoticeText } from "@aresocial/shared/moderation";
 import { known, UNKNOWN_NOTIFICATION, warnUnknown } from "@aresocial/shared/unknown";
 import { REPORT_CATEGORIES, type ReportCategoryKey } from "@aresocial/shared/reports/categories";
 
 type Notification = SerializedNotification;
 type Kind = Notification["type"];
-type Filter = "all" | "unread" | "replies" | "invites" | "events";
 
-/** One place for how each kind looks, reads and filters. */
-const KINDS: Record<Kind, { icon: LucideIcon; tone: Tone; label: string; filter: Filter }> = {
-  REPLY: { icon: MessageCircle, tone: "tint", label: "Reply", filter: "replies" },
-  MENTION: { icon: AtSign, tone: "tint", label: "Mention", filter: "replies" },
-  COMMUNITY_INVITE: { icon: UserPlus, tone: "success", label: "Invite", filter: "invites" },
-  COMMUNITY_EVENT: { icon: CalendarDays, tone: "event", label: "Event", filter: "events" },
-  DIRECT_MESSAGE: { icon: Mail, tone: "neutral", label: "Message", filter: "all" },
-  REPORTS: { icon: Flag, tone: "warning", label: "Reports", filter: "all" },
-  URGENT_REPORT: { icon: ShieldAlert, tone: "danger", label: "Urgent report", filter: "all" },
-  BADGE_REVOKED: { icon: BadgeMinus, tone: "neutral", label: "Badge", filter: "all" },
-  MALWARE_BLOCKED: { icon: ShieldX, tone: "danger", label: "Antivirus", filter: "all" },
-  COMMUNITY_DELETED: { icon: Trash2, tone: "danger", label: "Community", filter: "all" },
-  MODERATION: { icon: Gavel, tone: "warning", label: "Moderation", filter: "all" },
-  COMMUNITY_ROLE: { icon: Shield, tone: "tint", label: "Your role", filter: "all" },
+/** One place for how each kind looks and reads. */
+const KINDS: Record<Kind, { icon: LucideIcon; tone: Tone; label: string }> = {
+  REPLY: { icon: MessageCircle, tone: "tint", label: "Reply" },
+  MENTION: { icon: AtSign, tone: "tint", label: "Mention" },
+  COMMUNITY_INVITE: { icon: UserPlus, tone: "success", label: "Invite" },
+  COMMUNITY_EVENT: { icon: CalendarDays, tone: "event", label: "Event" },
+  DIRECT_MESSAGE: { icon: Mail, tone: "neutral", label: "Message" },
+  REPORTS: { icon: Flag, tone: "warning", label: "Reports" },
+  URGENT_REPORT: { icon: ShieldAlert, tone: "danger", label: "Urgent report" },
+  BADGE_REVOKED: { icon: BadgeMinus, tone: "neutral", label: "Badge" },
+  MALWARE_BLOCKED: { icon: ShieldX, tone: "danger", label: "Antivirus" },
+  COMMUNITY_DELETED: { icon: Trash2, tone: "danger", label: "Community" },
+  MODERATION: { icon: Gavel, tone: "warning", label: "Moderation" },
+  COMMUNITY_ROLE: { icon: Shield, tone: "tint", label: "Your role" },
 };
 
 /** Null for a type newer than this tab (#444), after a deploy. */
 const kindOf = (n: Notification) => known(KINDS, n.type, "notification type") ?? null;
 const UNKNOWN_KIND = { icon: Bell, tone: "neutral", label: UNKNOWN_NOTIFICATION.label } as const;
 
-const FILTERS: { value: Filter; label: string; icon: LucideIcon }[] = [
-  { value: "all", label: "All", icon: Bell },
-  { value: "unread", label: "Unread", icon: BellRing },
-  { value: "replies", label: "Replies", icon: MessageCircle },
-  { value: "invites", label: "Invites", icon: UserPlus },
-  { value: "events", label: "Events", icon: CalendarDays },
-];
-
-const matches = (n: Notification, f: Filter) =>
-  f === "all" || (f === "unread" ? !n.isRead : kindOf(n)?.filter === f);
-
-const EMPTY: Record<Filter, { title: string; description: string }> = {
-  all: { title: "Nothing here yet", description: "Replies, mentions, invites and events will show up here." },
-  unread: { title: "You're all caught up", description: "New activity will appear here first." },
-  replies: { title: "No replies yet", description: "When someone replies to you, you'll see it here." },
-  invites: { title: "No invites", description: "Community invites will show up here." },
-  events: { title: "No events", description: "New events in your communities will show up here." },
+const FILTER_ICONS: Record<NotificationFilter, LucideIcon> = {
+  all: Bell,
+  unread: BellRing,
+  replies: MessageCircle,
+  invites: UserPlus,
+  events: CalendarDays,
 };
 
-export function NotificationsClient({ notifications }: { notifications: NotificationPage }) {
-  const { items, unread, now, added, container, markRead, markAllRead, inviteAnswered } = useNotificationList(notifications);
-  const [chosen, setFilter] = useState<Filter>("all");
+export function NotificationsClient({ filter, notifications }: { filter: NotificationFilter; notifications: NotificationPage }) {
+  const list = useNotificationList(filter, notifications);
+  const { items, unread, now, added, older, container, markRead, markAllRead, inviteAnswered } = list;
+  const router = useRouter();
+  const pathname = usePathname();
 
-  // Show a filter only when it has something in it (All and Unread always).
-  const options = FILTERS.filter((f) => f.value === "all" || f.value === "unread" || items.some((n) => matches(n, f.value))).map(
-    (f) => ({
-      ...f,
-      count: f.value === "all" ? undefined : f.value === "unread" ? unread : items.filter((n) => matches(n, f.value)).length,
-      alert: f.value === "unread" && unread > 0,
-    })
-  );
-  // An update can take away the last item of the chosen filter, and the filter with it.
-  const filter = options.some((o) => o.value === chosen) ? chosen : "all";
-  if (filter !== chosen) setFilter(filter);
+  // The picked filter shows at once, with a skeleton until its list arrives.
+  const [isSwitching, startSwitch] = useTransition();
+  const [tab, setTab] = useOptimistic(filter);
+  const switchTo = (next: NotificationFilter) => {
+    if (next === tab) return;
+    startSwitch(() => {
+      setTab(next);
+      router.push(next === "all" ? pathname : `${pathname}?filter=${next}`, { scroll: false });
+    });
+  };
+  const options = NOTIFICATION_FILTERS.map((value) => ({
+    value,
+    label: NOTIFICATION_TABS[value].label,
+    icon: FILTER_ICONS[value],
+    ...(value === "unread" && { count: unread, alert: unread > 0 }),
+  }));
 
-  const groups = useMemo(
-    () => groupByAge(items.filter((n) => matches(n, filter)), (n) => n.createdAt, now),
-    [items, filter, now]
-  );
+  // One just read leaves Unread at once.
+  const rows = useMemo(() => (filter === "unread" ? items.filter((n) => !n.isRead) : items), [items, filter]);
+  const groups = useMemo(() => groupByAge(rows, (n) => n.createdAt, now), [rows, now]);
+  const hasOlder = list.hasOlder && !(filter === "unread" && unread === 0);
 
   return (
     <div className="mx-auto max-w-2xl px-4 pb-12 pt-4 sm:px-6 md:pt-8">
@@ -128,21 +132,32 @@ export function NotificationsClient({ notifications }: { notifications: Notifica
         {/* A new element each time, so the same words are read again. */}
         {added.count > 0 && <span key={added.load}>{`${added.count} new ${added.count === 1 ? "notification" : "notifications"}`}</span>}
       </p>
+      <p className="sr-only" aria-live="polite">
+        {list.isLoadingOlder
+          ? "Loading older notifications"
+          : older.count > 0 && (
+              <span key={older.load}>
+                {`${older.count} older ${older.count === 1 ? "notification" : "notifications"} loaded.${hasOlder ? "" : " There are no more."}`}
+              </span>
+            )}
+      </p>
 
-      {items.length > 0 && (
-        <div className="sticky top-14 z-20 -mx-4 mb-4 bg-canvas/90 px-4 py-2 backdrop-blur-xl sm:-mx-6 sm:px-6 md:top-16">
-          <SegmentedControl aria-label="Filter notifications" options={options} value={filter} onChange={setFilter} />
-        </div>
-      )}
+      <div className="sticky top-14 z-20 -mx-4 mb-4 bg-canvas/90 px-4 py-2 backdrop-blur-xl sm:-mx-6 sm:px-6 md:top-16">
+        <SegmentedControl aria-label="Filter notifications" options={options} value={tab} onChange={switchTo} />
+      </div>
 
-      {groups.length === 0 ? (
+      {isSwitching ? (
+        <LoadingRegion label="Loading notifications">
+          <ItemListSkeleton rows={5} />
+        </LoadingRegion>
+      ) : rows.length === 0 && !hasOlder ? (
         <EmptyState
-          size={items.length === 0 ? "md" : "sm"}
+          size={filter === "all" ? "md" : "sm"}
           icon={filter === "unread" ? <CheckCheck /> : <Bell />}
-          {...EMPTY[filter]}
+          {...NOTIFICATION_TABS[filter].empty}
           action={
             filter !== "all" ? (
-              <Button variant="ghost" size="sm" onClick={() => setFilter("all")}>
+              <Button variant="ghost" size="sm" onClick={() => switchTo("all")}>
                 Show all
               </Button>
             ) : undefined
@@ -170,6 +185,12 @@ export function NotificationsClient({ notifications }: { notifications: Notifica
               </ItemList>
             </section>
           ))}
+          {list.olderError && !list.isLoadingOlder ? (
+            <RetryAlert onRetry={list.showOlder}>{list.olderError}</RetryAlert>
+          ) : (
+            <LoadMore show={hasOlder} pending={list.isLoadingOlder} onClick={list.showOlder} />
+          )}
+          {!hasOlder && older.load > 0 && <p className="text-center text-sm text-fg-muted">No older notifications.</p>}
         </div>
       )}
     </div>
@@ -243,7 +264,13 @@ function NotificationItem({
     >
       {n.href ? (
         // Stretched link: the whole row opens the target.
-        <Link href={n.href} onClick={onRead} className="block pr-6 after:absolute after:inset-0 sm:pr-0">
+        <Link
+          href={n.href}
+          // Preloading a conversation would load the whole inbox too (#486).
+          prefetch={n.conversationId ? false : undefined}
+          onClick={onRead}
+          className="block pr-6 after:absolute after:inset-0 sm:pr-0"
+        >
           {text}
         </Link>
       ) : (
@@ -256,18 +283,19 @@ function NotificationItem({
 function Message({ n }: { n: Notification }) {
   const actor = n.actorHandle ? <strong className="font-bold">{handleLabel(n.actorHandle, n.actorUsername)}</strong> : "Someone";
   const title = n.postTitle && <span className="font-semibold">“{n.postTitle}”</span>;
+  const post = title || (n.postUnavailable && "a post that's no longer available");
   const community = (name: string | null) => <strong className="font-bold">c/{name ?? "a community"}</strong>;
 
   return (
     <p className="text-[15px] leading-snug text-fg">
       {n.type === "REPLY" && (
         <>
-          {actor} replied {title ? <>in {title}</> : "to you"}
+          {actor} replied {post ? <>in {post}</> : "to you"}
         </>
       )}
       {n.type === "MENTION" && (
         <>
-          {actor} mentioned you{title && <> in {title}</>}
+          {actor} mentioned you{post && <> in {post}</>}
         </>
       )}
       {n.type === "COMMUNITY_INVITE" && (
@@ -278,7 +306,7 @@ function Message({ n }: { n: Notification }) {
       {n.type === "COMMUNITY_EVENT" && (
         <>
           New event in {community(n.communityName)}
-          {title && <>: {title}</>}
+          {title ? <>: {title}</> : n.postUnavailable && ": no longer available"}
         </>
       )}
       {n.type === "DIRECT_MESSAGE" && <>{actor} sent you a message</>}
@@ -348,8 +376,8 @@ function InviteActions({
   n: Notification;
   onResolved: (status: "ACCEPTED" | "REJECTED") => void;
 }) {
-  const [isPending, startTransition] = useTransition();
-  const [error, setError] = useState<string | null>(null);
+  const [isPending, send] = useSend();
+  const [error, setError] = useFormError("Your answer to the invite wasn't saved.");
 
   if (n.inviteStatus === "ACCEPTED") {
     return (
@@ -363,10 +391,10 @@ function InviteActions({
       </div>
     );
   }
-  if (n.inviteStatus === "REJECTED") {
+  if (n.inviteStatus === "REJECTED" || n.inviteStatus === "EXPIRED") {
     return (
       <div className="relative z-10 sm:pl-[3.25rem]">
-        <Chip>Declined</Chip>
+        <Chip>{n.inviteStatus === "EXPIRED" ? "Expired" : "Declined"}</Chip>
       </div>
     );
   }
@@ -379,7 +407,7 @@ function InviteActions({
 
   function respond(accept: boolean) {
     setError(null);
-    startTransition(async () => {
+    send(async () => {
       const result = await callAction(() => respondToInviteAction(n.inviteId!, accept));
       if (result.error) {
         setError(result.error);

@@ -24,6 +24,29 @@ describe("linkify", () => {
     });
   });
 
+  it.each([
+    ["https://arel.edu.tr'ye", "https://arel.edu.tr"],
+    ["https://arel.edu.tr’de", "https://arel.edu.tr"],
+    ["https://arel.edu.tr:8080'de", "https://arel.edu.tr:8080"],
+    ["https://arel.edu.tr/duyurular'da", "https://arel.edu.tr/duyurular"],
+    ["https://arel.edu.tr/duyurular’dan.", "https://arel.edu.tr/duyurular"],
+    ["https://arel.edu.tr/sayfa'nın", "https://arel.edu.tr/sayfa"],
+  ])("leaves the Turkish ending of %s as text (#496)", (text, url) => {
+    expect(linkify(text)).toEqual([
+      { kind: "link", text: url, href: url },
+      { kind: "text", text: text.slice(url.length) },
+    ]);
+  });
+
+  it.each(["https://en.wikipedia.org/wiki/Hawai'i", "https://en.wikipedia.org/wiki/L'un", "https://a.co/x'da/y"])(
+    "keeps the apostrophe in %s (#496)",
+    (url) => expect(linkify(url)).toEqual([{ kind: "link", text: url, href: url }])
+  );
+
+  it("doesn't link bare names", () => {
+    expect(linkify("arel.edu.tr'ye main.py")).toEqual([{ kind: "text", text: "arel.edu.tr'ye main.py" }]);
+  });
+
   it("ignores other schemes", () => {
     expect(linkify("javascript:alert(1) ftp://x")).toEqual([{ kind: "text", text: "javascript:alert(1) ftp://x" }]);
   });
@@ -39,5 +62,12 @@ describe("linkify", () => {
     const parts = linkify(text);
     expect(performance.now() - started).toBeLessThan(200);
     expect(parts.at(-1)).toEqual({ kind: "text", text: "!".repeat(50_000) });
+  });
+
+  it("stays fast on long runs of apostrophes (#496)", () => {
+    const text = `https://a.co/${"'da!".repeat(20_000)}x https://${"a'".repeat(20_000)}`;
+    const started = performance.now();
+    expect(linkify(text).map((p) => p.text).join("")).toBe(text);
+    expect(performance.now() - started).toBeLessThan(200);
   });
 });

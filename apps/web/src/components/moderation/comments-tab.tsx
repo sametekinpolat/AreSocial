@@ -1,26 +1,29 @@
 "use client";
 
-import { toast } from "@/components/ui/toast";
 import Link from "next/link";
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import { MessageSquare, Trash2 } from "lucide-react";
+import { goneLabel, type GoneBy } from "@aresocial/shared/moderation";
 import { removeCommentAction } from "@/actions/moderation";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
-import { callAction } from "@/lib/call-action";
-import { slugify } from "@/lib/utils";
+import { useModAction } from "@/hooks/use-mod-action";
+import { commentPath } from "@/lib/utils";
 import { MetaDot, ItemMeta, Item, ItemList } from "@/components/ui/item-list";
 import { SegmentedControl } from "@/components/ui/segmented-control";
-import { ActionAlert, type ActionMessage } from "@/components/ui/inline-alert";
+import { ActionAlert } from "@/components/ui/inline-alert";
 import { EmptyState } from "@/components/ui/empty-state";
 import { displayName, formatShortDate } from "@/lib/format";
 import { NoPermission, UserAvatar } from "./mod-ui";
 import { RemovalForm } from "./removal-form";
+import { RemovedList } from "./removed-list";
 
 type Comment = {
   id: string;
   body: string;
   isDeleted: boolean;
+  /** Who took it down (#454). */
+  goneBy: GoneBy | null;
   createdAt: Date;
   user: { id: string; username: string | null };
   post: { title: string; id: string };
@@ -33,30 +36,22 @@ type CommentsTabProps = {
   canManagePosts: boolean;
 };
 
-export function CommentsTab({ communityId, communityName, comments: initial, canManagePosts }: CommentsTabProps) {
-  const [comments, setComments] = useState(initial);
+/** The list is the page's own data: every action here refreshes it, so there is no copy to keep in step (#367). */
+export function CommentsTab({ communityId, communityName, comments, canManagePosts }: CommentsTabProps) {
   const [filter, setFilter] = useState<"all" | "removed">("all");
-  const [message, setMessage] = useState<ActionMessage>(null);
   const [removingId, setRemovingId] = useState<string | null>(null);
-  const [isPending, startTransition] = useTransition();
+  const { message, isPending, run, explainClosed } = useModAction();
+
+  // Someone else removed the comment whose form is open.
+  if (removingId && !isPending && !comments.some((c) => c.id === removingId && !c.isDeleted)) {
+    setRemovingId(null);
+    explainClosed("comment");
+  }
 
   if (!canManagePosts) return <NoPermission what="comments" />;
 
-  const displayed = comments.filter((c) => (filter === "removed" ? c.isDeleted : true));
-
-  function handleRemove(commentId: string, reason: string | undefined) {
-    setMessage(null);
-    startTransition(async () => {
-      const result = await callAction(() => removeCommentAction(commentId, communityId, reason));
-      if (result.error) {
-        setMessage({ type: "error", text: result.error });
-        return;
-      }
-      setComments((prev) => prev.map((c) => (c.id === commentId ? { ...c, isDeleted: true } : c)));
-      setRemovingId(null);
-      toast.success(result.success ?? "Comment removed.");
-    });
-  }
+  const handleRemove = (commentId: string, reason: string | undefined) =>
+    run(() => removeCommentAction(commentId, communityId, reason), "Comment removed.", () => setRemovingId(null));
 
   return (
     <div className="space-y-4">
@@ -66,17 +61,19 @@ export function CommentsTab({ communityId, communityName, comments: initial, can
         onChange={setFilter}
         options={[
           { value: "all", label: "All", count: comments.length },
-          { value: "removed", label: "Removed", count: comments.filter((c) => c.isDeleted).length },
+          { value: "removed", label: "Removed" },
         ]}
       />
 
       <ActionAlert message={message} />
 
-      {displayed.length === 0 ? (
+      {filter === "removed" ? (
+        <RemovedList what="comment" communityId={communityId} communityName={communityName} version={comments} isPending={isPending} run={run} />
+      ) : comments.length === 0 ? (
         <EmptyState size="sm" icon={<MessageSquare />} title="No comments here" />
       ) : (
         <ItemList>
-          {displayed.map((comment) => (
+          {comments.map((comment) => (
             <Item
               key={comment.id}
               muted={comment.isDeleted}
@@ -114,12 +111,12 @@ export function CommentsTab({ communityId, communityName, comments: initial, can
                 <span>{formatShortDate(comment.createdAt)}</span>
                 <MetaDot />
                 <Link
-                  href={`/communities/${communityName}/comments/${comment.post.id}/${slugify(comment.post.title)}`}
+                  href={commentPath(communityName, comment.post.id, comment.post.title, comment.id)}
                   className="max-w-[16rem] truncate hover:text-fg hover:underline"
                 >
                   on “{comment.post.title}”
                 </Link>
-                {comment.isDeleted && <Chip tone="danger">Removed</Chip>}
+                {comment.isDeleted && <Chip tone={comment.goneBy === "MODERATOR" ? "danger" : "neutral"}>{goneLabel(comment.goneBy)}</Chip>}
               </ItemMeta>
             </Item>
           ))}

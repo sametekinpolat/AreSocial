@@ -5,6 +5,15 @@ import { multilineText } from "./text";
 /** Shared with the event forms so UI hints never drift from validation. */
 export const EVENT_LIMITS = { titleMin: 3, titleMax: 120, descriptionMax: 1000 } as const;
 
+/** After scheduling, on web and in the app. */
+export const EVENT_SCHEDULED_MESSAGE = "Event scheduled and announced.";
+
+/** Where an event's announcement is deleted or removed: the event goes with it (#411). */
+export const EVENT_TAKEN_DOWN_HINT = "Its event is taken down too.";
+
+/** Under "Delete post?". */
+export const deletePostHint = (isEvent: boolean) => `${isEvent ? `${EVENT_TAKEN_DOWN_HINT} ` : ""}This can't be undone.`;
+
 /** The fields without the checks on the times, which a repeat of a saved event may no longer pass (#369). */
 export const EventFieldsSchema = z.object({
   communityId: z.string().uuid("Invalid community."),

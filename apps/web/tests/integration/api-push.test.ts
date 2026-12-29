@@ -23,7 +23,7 @@ import type { PushReceiptsJob } from "@/lib/media/queue";
 import { NotificationType } from "@/generated/prisma/client";
 import { ctx, errorCode, json, makeAppUser, postJson, request, signInAs } from "./api-helpers";
 import { pushRun } from "./push-helpers";
-import { expectOk, join, makeCommunity, makePost } from "./factories";
+import { expectOk, join, makeComment, makeCommunity, makePost, makeUser } from "./factories";
 
 const TOKEN = "ExponentPushToken[abc-123]";
 const SECOND = "ExponentPushToken[def-456]";
@@ -47,7 +47,7 @@ async function phone(user?: Awaited<ReturnType<typeof makeAppUser>>, token = TOK
 
 const notify = (
   userId: string,
-  { type = NotificationType.BADGE_REVOKED, ...data }: Partial<{ type: NotificationType; actorId: string; postId: string; createdAt: Date }> = {}
+  { type = NotificationType.BADGE_REVOKED, ...data }: Partial<{ type: NotificationType; actorId: string; postId: string; communityId: string; createdAt: Date }> = {}
 ) => prisma.notification.create({ data: { userId, type, ...data } });
 
 beforeEach(async () => {
@@ -144,9 +144,21 @@ describe("sendPendingPushes (#273)", () => {
     expect(message).toMatchObject({ to: TOKEN, title: "New reply", body: "Someone replied to you.", badge: 1 });
     expect(JSON.stringify(message)).not.toContain("private");
     expect(JSON.stringify(message)).not.toContain(community.name);
-    expect(message.data.url).toBe(`/posts/${post.id}`);
+    // With the notification a tap marks read (#457).
+    const { id } = await prisma.notification.findFirstOrThrow({ where: { userId: user.id } });
+    expect(message.data).toEqual({ url: `/posts/${post.id}`, notificationId: id });
 
     expect(await pushRun(okSender(sent))).toEqual({ sent: 0, removed: 0, failed: 0 });
+  });
+
+  it("points at the comment it is about (#419)", async () => {
+    const { user } = await phone();
+    const post = await makePost(user, await makeCommunity(user));
+    const comment = await makeComment(await makeUser(), post, "Private words");
+    const sent: Sent[] = [];
+    await pushRun(okSender(sent));
+    expect(sent[0][0].data.url).toBe(`/posts/${post.id}?comment=${comment.id}`);
+    expect(JSON.stringify(sent)).not.toContain("Private words");
   });
 
   it("collapses a burst into one push", async () => {
@@ -157,7 +169,30 @@ describe("sendPendingPushes (#273)", () => {
     const sent: Sent[] = [];
     await pushRun(okSender(sent));
     expect(sent[0]).toHaveLength(1);
-    expect(sent[0][0]).toMatchObject({ body: "3 new notifications", badge: 3, data: { url: "/notifications" } });
+    expect(sent[0][0]).toMatchObject({ body: "3 new notifications", badge: 3 });
+    // Opens the list, so nothing is marked read (#457).
+    expect(sent[0][0].data).toEqual({ url: "/notifications" });
+  });
+
+  it("names an urgent report also in a burst, and never its community (#464)", async () => {
+    const { user } = await phone();
+    const community = await makeCommunity(user);
+    const urgent = await notify(user.id, { type: NotificationType.URGENT_REPORT, communityId: community.id });
+    const later = (ms: number) => ({ createdAt: new Date(urgent.createdAt.getTime() + ms) });
+    await notify(user.id, later(1));
+    await notify(user.id, later(2));
+    const sent: Sent[] = [];
+    await pushRun(okSender(sent));
+    expect(sent[0]).toHaveLength(1);
+    // Apps from before #464 open the list with this link.
+    expect(sent[0][0]).toMatchObject({ title: "Urgent report", badge: 3, data: { url: `/notifications?open=${urgent.id}` }, collapseId: urgent.id });
+    expect(JSON.stringify(sent)).not.toContain(community.name);
+
+    await prisma.notification.updateMany({ where: { userId: user.id }, data: { isRead: true } });
+    await prisma.pushToken.updateMany({ data: { lastPushedAt: new Date(Date.now() - 60_000) } });
+    const waiting = await notify(user.id, { type: NotificationType.REPORTS });
+    await pushRun(okSender(sent));
+    expect(sent[1][0]).toMatchObject({ title: "Reports waiting", data: { url: `/notifications?open=${waiting.id}` } });
   });
 
   it("skips muted types, blocked users and read notifications", async () => {
@@ -175,6 +210,30 @@ describe("sendPendingPushes (#273)", () => {
     expect(sender).not.toHaveBeenCalled();
     // Nothing to say, but the phone isn't looked at again for these.
     expect((await prisma.pushToken.findFirstOrThrow()).lastPushedAt.getTime()).toBeGreaterThan(Date.now() - 5_000);
+  });
+
+  it("leaves out posts that are gone by now, but not the notice about it (#472)", async () => {
+    const { user } = await phone();
+    const community = await makeCommunity(user);
+    const [gone, here] = [await makePost(user, community), await makePost(user, community)];
+    await prisma.post.update({ where: { id: gone.id }, data: { status: "REMOVED" } });
+    const sent: Sent[] = [];
+    await notify(user.id, { type: NotificationType.REPLY, postId: gone.id });
+    await pushRun(okSender(sent));
+    expect(sent).toEqual([]);
+
+    await prisma.pushToken.updateMany({ data: { lastPushedAt: new Date(Date.now() - 60_000) } });
+    const at = (seconds: number) => new Date(Date.now() - seconds * 1_000);
+    await notify(user.id, { type: NotificationType.REPLY, postId: here.id, createdAt: at(20) });
+    await notify(user.id, { type: NotificationType.COMMUNITY_EVENT, postId: gone.id, createdAt: at(10) });
+    await pushRun(okSender(sent));
+    // One new thing to open; the badge still counts what the list shows.
+    expect(sent.flat()).toMatchObject([{ body: "Someone replied to you.", badge: 3, data: { url: `/posts/${here.id}` } }]);
+
+    await prisma.pushToken.updateMany({ data: { lastPushedAt: at(5) } });
+    await notify(user.id, { type: NotificationType.MODERATION, postId: gone.id });
+    await pushRun(okSender(sent));
+    expect(sent.flat()[1]).toMatchObject({ title: "Moderation decision", data: { url: "/notifications" } });
   });
 
   it("stops at once for an outdated session, before the phone refreshes", async () => {

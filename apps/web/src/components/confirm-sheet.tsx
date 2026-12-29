@@ -15,23 +15,28 @@ export function ConfirmSheet({
   title,
   description,
   confirmLabel,
+  cancelLabel = "Cancel",
   pendingLabel,
   pending = false,
   onConfirm,
+  onCloseAutoFocus,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   title: string;
   description: string;
   confirmLabel: string;
+  cancelLabel?: string;
   pendingLabel?: string;
   pending?: boolean;
   onConfirm: () => void;
+  /** Where focus goes after closing. */
+  onCloseAutoFocus?: (event: Event) => void;
 }) {
   const isDesktop = useMediaQuery("(min-width: 768px)");
   return (
     <Sheet open={open} onOpenChange={(next) => !pending && onOpenChange(next)}>
-      <SheetContent side={isDesktop ? "right" : "bottom"} className="sm:max-w-sm" showCloseButton={false}>
+      <SheetContent side={isDesktop ? "right" : "bottom"} className="sm:max-w-sm" showCloseButton={false} onCloseAutoFocus={onCloseAutoFocus}>
         <SheetHeader>
           <SheetTitle>{title}</SheetTitle>
           <SheetDescription>{description}</SheetDescription>
@@ -41,7 +46,7 @@ export function ConfirmSheet({
             {pending ? (pendingLabel ?? confirmLabel) : confirmLabel}
           </Button>
           <Button variant="ghost" className="flex-1" onClick={() => onOpenChange(false)} disabled={pending}>
-            Cancel
+            {cancelLabel}
           </Button>
         </SheetFooter>
       </SheetContent>

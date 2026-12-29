@@ -4,6 +4,7 @@ import type {
   ApiError,
   ApiErrorCode,
   CommunitiesResponse,
+  CommunitySearchResponse,
   CommunityResponse,
   CreateCommunityResponse,
   CreateEventResponse,
@@ -64,6 +65,10 @@ import type {
   SearchSuggestionsResponse,
   ModerationPanelResponse,
   ModerationReportsResponse,
+  PlatformReportsResponse,
+  ReportedMessageContext,
+  ModerationRemovedComment,
+  ModerationRemovedPost,
   ModerationReportStatus,
   HiddenPhotosResponse,
   PasswordChangedResponse,
@@ -81,8 +86,9 @@ import type { DeletionRequestInput } from "../validations/account-deletion";
 import type { ReportInput } from "../validations/report";
 import { signedOutMessage } from "../sessions";
 import type { PostPayload } from "../composer/draft";
+import type { PlatformDecisionInput } from "../validations/api";
 import type { MediaPurpose } from "../validations/media";
-import type { CommentData, CommentReplies, CommentSort, CommentsPage } from "../comments";
+import type { CommentData, CommentReplies, CommentSort, CommentsPage, CommentThread } from "../comments";
 import type { FeedPostData } from "../posts";
 import type { DraftChanged } from "../client-key";
 import type { DeviceSessionsResponse, SessionKind } from "../sessions";
@@ -92,7 +98,7 @@ import { TRUSTED_DEVICE_HEADER } from "../two-factor";
 import type { RichTextDoc } from "../rich-text/schema";
 import type { SearchSort, SearchType } from "../validations/search";
 import type { PushNotificationType } from "../validations/settings";
-import type { CommunityDirectorySort, CommunityPostSort, ReportUserActionKey } from "../validations/api";
+import type { CommunityDirectorySort, CommunityPostSort, HomeFeedSort, NotificationsQuery, ReportUserActionKey } from "../validations/api";
 
 /**
  * Typed client for `/api/v1` (#162), used by the mobile app. Every method
@@ -642,7 +648,8 @@ export function createApiClient(options: ApiClientOptions) {
           request<ProfilePrivacyResponse>("/me/profile-privacy", { method: "PUT", body: input, auth: "required" }),
       },
       notifications: {
-        list: () => request<NotificationsResponse>("/me/notifications", { auth: "required" }),
+        /** Newest first. `cursor` loads the next batch; `since` loads again what's shown (#475). */
+        list: (query: NotificationsQuery = {}) => request<NotificationsResponse>("/me/notifications", { query, auth: "required" }),
         unread: () => request<UnreadCountResponse>("/me/notifications/unread", { auth: "required" }),
         /** Marks one read. Safe to retry. */
         read: (id: string) =>
@@ -720,7 +727,8 @@ export function createApiClient(options: ApiClientOptions) {
     },
     /** Public settings (#274): university email domains for the sign-up check. */
     config: () => request<AppConfig>("/config"),
-    feed: (cursor?: string) => request<Page<FeedPostData>>("/feed", { query: { cursor } }),
+    /** The home feed's Latest, Top or Events (#420). */
+    feed: (sort: HomeFeedSort = "new", cursor?: string) => request<Page<FeedPostData>>("/feed", { query: { sort, cursor } }),
     posts: {
       get: (id: string) => request<FeedPostData>(`/posts/${encodeURIComponent(id)}`),
       /** Creates a post (#180); build the body with `draftPayload`. */
@@ -754,6 +762,8 @@ export function createApiClient(options: ApiClientOptions) {
       /** More replies to a comment, oldest first, after the reply `after` (#205). */
       replies: (id: string, after?: string) =>
         request<CommentReplies>(`/comments/${encodeURIComponent(id)}/replies`, { query: { after } }),
+      /** The conversation around a comment, for a link to it (#419). */
+      thread: (id: string) => request<CommentThread>(`/comments/${encodeURIComponent(id)}/thread`),
       edit: (id: string, content: RichTextDoc) =>
         request<CommentData>(`/comments/${encodeURIComponent(id)}`, { method: "PATCH", body: { content }, auth: "required" }),
       delete: (id: string) => request<void>(`/comments/${encodeURIComponent(id)}`, { method: "DELETE", auth: "required" }),
@@ -809,7 +819,8 @@ export function createApiClient(options: ApiClientOptions) {
           request<MessageResponse>(`/communities/${encodeURIComponent(name)}/flairs/required`, { method: "PUT", body: { required }, auth: "required" }),
         addModerator: (name: string, username: string, permissions: ModeratorPermissionSet) =>
           post<MessageResponse>(`/communities/${encodeURIComponent(name)}/moderators`, { username, permissions }, "required"),
-        setPermissions: (name: string, userId: string, permissions: ModeratorPermissionSet) =>
+        /** Send only the permissions to change (#367); the others stay as they are. */
+        setPermissions: (name: string, userId: string, permissions: Partial<ModeratorPermissionSet>) =>
           request<MessageResponse>(`/communities/${encodeURIComponent(name)}/moderators/${encodeURIComponent(userId)}`, {
             method: "PATCH",
             body: { permissions },
@@ -829,6 +840,10 @@ export function createApiClient(options: ApiClientOptions) {
       /** The directory, with your membership (#163): newest or most members first, a page at a time (#207). */
       list: (sort: CommunityDirectorySort = "new", cursor?: string) =>
         request<CommunitiesResponse>("/communities", { query: { sort, cursor } }),
+      /** Every community you're in (#426), closed ones included, in no fixed order. */
+      joined: () => request<CommunitiesResponse>("/communities", { query: { joined: "true" }, auth: "required" }),
+      /** Searches every community (#421), best match first, and says whether that name is free. */
+      search: (q: string) => request<CommunitySearchResponse>("/communities", { query: { q } }),
       create: (input: { name: string; description?: string; isNsfw?: boolean }) =>
         post<CreateCommunityResponse>("/communities", input, "required"),
       get: (name: string) => request<CommunityResponse>(`/communities/${encodeURIComponent(name)}`),
@@ -865,6 +880,16 @@ export function createApiClient(options: ApiClientOptions) {
           post<MessageResponse>(`${modPath(name)}/posts/${encodeURIComponent(id)}/remove`, { reason }, "required"),
         removeComment: (name: string, id: string, reason?: string) =>
           post<MessageResponse>(`${modPath(name)}/comments/${encodeURIComponent(id)}/remove`, { reason }, "required"),
+        /** What moderators removed, latest first, a page at a time (#454). Needs "manage posts". */
+        removedPosts: (name: string, cursor?: string) =>
+          request<Page<ModerationRemovedPost>>(`${modPath(name)}/removed/posts`, { query: { cursor }, auth: "required" }),
+        removedComments: (name: string, cursor?: string) =>
+          request<Page<ModerationRemovedComment>>(`${modPath(name)}/removed/comments`, { query: { cursor }, auth: "required" }),
+        /** Brings back a post or comment a moderator removed (#454), and tells its author. */
+        restorePost: (name: string, id: string, reason?: string) =>
+          post<MessageResponse>(`${modPath(name)}/posts/${encodeURIComponent(id)}/restore`, { reason }, "required"),
+        restoreComment: (name: string, id: string, reason?: string) =>
+          post<MessageResponse>(`${modPath(name)}/comments/${encodeURIComponent(id)}/restore`, { reason }, "required"),
         /** Pins or unpins. Safe to retry. */
         setPinned: (name: string, id: string, pinned: boolean) =>
           request<MessageResponse>(`${modPath(name)}/posts/${encodeURIComponent(id)}/pin`, { method: "PUT", body: { pinned }, auth: "required" }),
@@ -905,6 +930,17 @@ export function createApiClient(options: ApiClientOptions) {
       /** Accepts (joins) or declines. */
       answer: (id: string, accept: boolean) =>
         request<InviteResponse>(`/invites/${encodeURIComponent(id)}`, { method: "PUT", body: { accept }, auth: "required" }),
+    },
+    /** Site-wide reports (#464), for global moderators with an authenticator app. */
+    platformModeration: {
+      /** Reports of one status, a page at a time, with the queue's counts. */
+      reports: (query: { status: ModerationReportStatus; cursor?: string }) =>
+        request<PlatformReportsResponse>("/moderation/reports", { query, auth: "required" }),
+      decide: (id: string, input: PlatformDecisionInput) =>
+        post<MessageResponse>(`/moderation/reports/${encodeURIComponent(id)}`, input, "required"),
+      /** The reported message and the ones around it. Every call is logged as evidence access: call it once per opening, and never cache it. */
+      openMessages: (id: string) =>
+        post<ReportedMessageContext>(`/moderation/reports/${encodeURIComponent(id)}/messages`, {}, "required"),
     },
     /** Reports (#113) on posts, comments and users. */
     reports: {

@@ -6,6 +6,7 @@ import type { RichTextDoc } from "@aresocial/shared/rich-text/schema";
 
 // Server actions pull in Prisma and Auth.js; nothing here calls them.
 vi.mock("@/actions/notifications", () => ({ getNotificationsAction: vi.fn(), markAllReadAction: vi.fn(), markReadAction: vi.fn() }));
+vi.mock("next/navigation", () => ({ usePathname: () => "/notifications", useRouter: () => ({ push: vi.fn() }) }));
 vi.mock("@/actions/communities", () => ({ respondToInviteAction: vi.fn() }));
 
 import { NotificationsClient } from "@/components/notifications/notifications-client";
@@ -15,12 +16,12 @@ import { RichTextContent } from "@/components/rich-text/rich-text-content";
 
 const reply: SerializedNotification = {
   id: "n1", type: "REPLY", summary: "Someone replied to you.", isRead: false, createdAt: new Date().toISOString(),
-  actorHandle: "maya", actorUsername: "maya", actorImage: null, postId: "p1", postTitle: "Exam tips", communityName: "cs", commentId: null,
+  actorHandle: "maya", actorUsername: "maya", actorImage: null, postId: "p1", postTitle: "Exam tips", postUnavailable: false, communityName: "cs", commentId: null,
   inviteCommunityName: null, inviteId: null, inviteStatus: null, excerpt: null, reportCount: null, reportCategory: null,
   siteWide: false, badgeName: null, note: null, moderation: null, role: null, conversationId: null, href: null,
 };
 const joinRequest = { ...reply, id: "n2", type: "JOIN_REQUEST" as never, summary: "Someone asked to join your community.", actorHandle: null };
-const list = (...notifications: SerializedNotification[]) => renderToStaticMarkup(createElement(NotificationsClient, { notifications: { items: notifications, unread: notifications.filter((n) => !n.isRead).length } }));
+const list = (...notifications: SerializedNotification[]) => renderToStaticMarkup(createElement(NotificationsClient, { filter: "all", notifications: { nextCursor: null, newest: null, items: notifications, unread: notifications.filter((n) => !n.isRead).length } }));
 
 beforeEach(() => void vi.spyOn(console, "warn").mockImplementation(() => {}));
 
@@ -56,8 +57,14 @@ describe("notifications", () => {
   it("offers no answer to an invite with an unknown status", () => {
     const invite = { ...reply, type: "COMMUNITY_INVITE" as const, inviteId: "i1", inviteCommunityName: "chess" };
     expect(list({ ...invite, inviteStatus: "PENDING" })).toContain("Decline");
-    const html = list({ ...invite, inviteStatus: "EXPIRED" as never });
+    const html = list({ ...invite, inviteStatus: "WITHDRAWN" as never });
     expect(html).toContain("invited you to join");
+    expect(html).not.toMatch(/Accept|Decline/);
+  });
+
+  it("shows that an invite expired, with nothing to answer (#459)", () => {
+    const html = list({ ...reply, type: "COMMUNITY_INVITE", inviteId: "i1", inviteCommunityName: "chess", inviteStatus: "EXPIRED" });
+    expect(html).toContain("Expired");
     expect(html).not.toMatch(/Accept|Decline/);
   });
 });

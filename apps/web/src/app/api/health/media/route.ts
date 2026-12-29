@@ -1,15 +1,8 @@
-import { timingSafeEqual } from "node:crypto";
+import { hasHealthToken } from "@/lib/health-token";
 import { getMediaHealth } from "@/lib/media/health";
 import { isMediaConfigured } from "@/lib/media/config";
 
 export const dynamic = "force-dynamic";
-
-/** Constant-time compare, so the token can't be guessed byte by byte. */
-function sameToken(given: string, expected: string): boolean {
-  const a = Buffer.from(given);
-  const b = Buffer.from(expected);
-  return a.length === b.length && timingSafeEqual(a, b);
-}
 
 /**
  * Media pipeline health for an uptime monitor (#102): 200 when healthy,
@@ -17,9 +10,7 @@ function sameToken(given: string, expected: string): boolean {
  * <MEDIA_HEALTH_TOKEN>`; without that variable set it doesn't exist (404).
  */
 export async function GET(request: Request) {
-  const token = process.env.MEDIA_HEALTH_TOKEN?.trim();
-  const given = request.headers.get("authorization")?.replace(/^Bearer\s+/i, "") ?? "";
-  if (!token || !sameToken(given, token)) return new Response("Not found", { status: 404 });
+  if (!hasHealthToken(request)) return new Response("Not found", { status: 404 });
   if (!isMediaConfigured()) return Response.json({ healthy: false, problems: ["Media storage isn't configured."] }, { status: 503 });
 
   try {

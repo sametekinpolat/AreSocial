@@ -16,6 +16,7 @@ import { useSession } from "@/providers/session";
 import { myCommunitiesKey } from "./use-my-communities";
 import { patchCachedPost, postKeys } from "./use-posts";
 import { useRefreshOwnProfile } from "./use-profile";
+import { removeSearchedPost } from "./use-search";
 
 /** The composer's server side (#180): where you can post, posting, editing, deleting, uploads and link previews. */
 
@@ -49,7 +50,7 @@ export function useEditPost(id: string) {
   });
 }
 
-/** Deleting your own post: it leaves every cached list at once, and its page's cache. */
+/** Deleting your own post: it leaves every cached list and search at once, and its page's cache. */
 export function useDeletePost() {
   const refreshOwnProfile = useRefreshOwnProfile();
   const queryClient = useQueryClient();
@@ -59,7 +60,10 @@ export function useDeletePost() {
       queryClient.setQueriesData<InfiniteData<Page<FeedPostData>>>({ queryKey: ["posts"] }, (data) =>
         data ? { ...data, pages: data.pages.map((page) => ({ ...page, items: page.items.filter((p) => p.id !== id) })) } : data
       );
+      removeSearchedPost(queryClient, id);
       queryClient.removeQueries({ queryKey: postKeys.post(id), exact: true });
+      // An announcement takes its event off the community page (#411).
+      void queryClient.invalidateQueries({ queryKey: ["community"] });
       refreshOwnProfile();
     },
   });

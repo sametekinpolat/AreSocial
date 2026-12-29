@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useSession } from "next-auth/react";
-import { Ban, Bookmark, LogOut, Settings } from "lucide-react";
+import { Ban, Bookmark, LogOut, Settings, Shield } from "lucide-react";
 import type { BadgeDisplay } from "@aresocial/shared/badges";
 import { LegalLinks } from "@/components/legal/legal-links";
 import { SourceCredit } from "@/components/legal/source-credit";
@@ -22,11 +22,14 @@ export function AccountDrawer({
   open,
   onOpenChange,
   badge,
+  isGlobalModerator = false,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /** Your staff title, shown next to your name. */
   badge?: BadgeDisplay | null;
+  /** Shows "Mod tools" (#603). */
+  isGlobalModerator?: boolean;
 }) {
   const { data: session } = useSession();
   const user = session?.user;
@@ -39,7 +42,7 @@ export function AccountDrawer({
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent side="bottom" showCloseButton={false} aria-describedby={undefined} className="gap-4 px-5 pb-5">
         <SheetTitle className="sr-only">Your account</SheetTitle>
-        <div data-sheet-scroll className="flex flex-col gap-4 overflow-y-auto">
+        <div className="flex flex-col gap-4 overflow-y-auto">
           <Link
             href={user.username ? `/u/${user.username}` : "/settings/profile"}
             onClick={close}
@@ -62,6 +65,13 @@ export function AccountDrawer({
                 Saved
               </Link>
             </MenuItem>
+            {isGlobalModerator && (
+              <MenuItem icon={Shield} asChild>
+                <Link href="/moderation" onClick={close}>
+                  Mod tools
+                </Link>
+              </MenuItem>
+            )}
             <MenuItem icon={Settings} asChild>
               <Link href="/settings" onClick={close}>
                 Settings

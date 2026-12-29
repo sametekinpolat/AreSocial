@@ -29,6 +29,15 @@ describe("slugify", () => {
 
   it("falls back to 'post' when nothing usable is left", () => {
     expect(slugify("!!!")).toBe("post");
+    expect(slugify("___")).toBe("post");
+  });
+
+  it("drops underscores at both ends only, and stays fast on long runs of them (#419)", () => {
+    expect(slugify("__ snake_case__name _")).toBe("snake_case__name");
+    const run = "_".repeat(200_000);
+    const start = performance.now();
+    expect(slugify(`${run}a${run}b${run}`)).toBe(`a${run}b`);
+    expect(performance.now() - start).toBeLessThan(1000);
     expect(slugify("")).toBe("post");
   });
 });

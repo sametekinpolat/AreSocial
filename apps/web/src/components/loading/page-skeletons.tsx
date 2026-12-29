@@ -4,6 +4,7 @@ import {
   CommunityCardSkeleton,
   CoverHeaderSkeleton,
   FeedSkeleton,
+  InboxRowSkeleton,
   ItemListSkeleton,
   PageHeaderSkeleton,
   PostCardSkeleton,
@@ -15,6 +16,19 @@ import {
  * Whole-page loading screens used by the route `loading.tsx` files.
  * Each mirrors the container and columns of the real page.
  */
+
+/** For pages without a loading screen of their own. */
+export function PageLoading() {
+  return (
+    <LoadingRegion className="mx-auto w-full max-w-2xl px-4 pb-12 pt-4 sm:px-6 md:pt-8">
+      <PageHeaderSkeleton />
+      <div className="space-y-4">
+        <SectionCardSkeleton />
+        <SectionCardSkeleton />
+      </div>
+    </LoadingRegion>
+  );
+}
 
 export function HomeLoading() {
   return (
@@ -149,10 +163,12 @@ export function NotificationsLoading() {
   return (
     <LoadingRegion label="Loading notifications" className="mx-auto max-w-2xl px-4 pb-12 pt-4 sm:px-6 md:pt-8">
       <PageHeaderSkeleton />
-      <div className="mb-4 flex gap-2">
-        <Skeleton className="h-10 w-16 rounded-chip" />
-        <Skeleton className="h-10 w-24 rounded-chip" />
-        <Skeleton className="h-10 w-24 rounded-chip" />
+      <div className="mb-4 flex gap-2 overflow-hidden">
+        <Skeleton className="h-10 w-16 shrink-0 rounded-chip" />
+        <Skeleton className="h-10 w-24 shrink-0 rounded-chip" />
+        <Skeleton className="h-10 w-24 shrink-0 rounded-chip" />
+        <Skeleton className="h-10 w-24 shrink-0 rounded-chip" />
+        <Skeleton className="h-10 w-24 shrink-0 rounded-chip" />
       </div>
       <Skeleton className="mb-2 h-3 w-24 rounded-full" />
       <ItemListSkeleton rows={5} />
@@ -184,6 +200,63 @@ export function ModerationLoading() {
         ))}
       </div>
       <ItemListSkeleton rows={4} className="mt-4" />
+    </LoadingRegion>
+  );
+}
+
+export function CommunitySettingsLoading() {
+  return (
+    <LoadingRegion label="Loading community settings" className="mx-auto w-full max-w-2xl px-4 py-5 sm:py-8">
+      <PageHeaderSkeleton />
+      <div className="space-y-4">
+        <SectionCardSkeleton lines={5} />
+        <SectionCardSkeleton lines={4} />
+      </div>
+    </LoadingRegion>
+  );
+}
+
+/** Any settings section. The settings layout shows the title and tabs above it. */
+export function SettingsLoading() {
+  return (
+    <LoadingRegion label="Loading settings" className="space-y-4">
+      <SectionCardSkeleton lines={4} />
+      <SectionCardSkeleton lines={4} />
+      <SectionCardSkeleton />
+    </LoadingRegion>
+  );
+}
+
+/** The inbox's rows. MessagesShell shows its header. */
+export function InboxLoading() {
+  return (
+    <LoadingRegion label="Loading conversations" className="min-h-0 flex-1 overflow-hidden">
+      {Array.from({ length: 6 }, (_, i) => (
+        <InboxRowSkeleton key={i} />
+      ))}
+    </LoadingRegion>
+  );
+}
+
+/** Mirrors ConversationView, inside MessagesShell. */
+export function ConversationLoading() {
+  return (
+    <LoadingRegion label="Loading conversation" className="flex min-h-0 flex-1 flex-col">
+      <div className="flex h-14 shrink-0 items-center gap-3 border-b border-line px-4">
+        <Skeleton className="size-8 rounded-full" />
+        <Skeleton className="h-4 w-32 rounded-full" />
+      </div>
+      {/* The newest messages are at the bottom. */}
+      <div className="flex min-h-0 flex-1 flex-col justify-end gap-2 overflow-hidden px-3 py-3 md:px-5">
+        <Skeleton className="h-9 w-2/5 rounded-2xl" />
+        <Skeleton className="h-9 w-1/2 self-end rounded-2xl" />
+        <Skeleton className="h-14 w-3/5 rounded-2xl" />
+        <Skeleton className="h-9 w-1/3 self-end rounded-2xl" />
+      </div>
+      <div className="flex shrink-0 items-end gap-2 border-t border-line p-3 pb-[calc(0.75rem+var(--safe-bottom))] md:pb-3">
+        <Skeleton className="h-11 flex-1" />
+        <Skeleton className="size-11 rounded-full" />
+      </div>
     </LoadingRegion>
   );
 }

@@ -93,7 +93,9 @@ someone was using. Images are tagged with the full commit SHA and with
 1. A pull request is merged into `main`.
 2. **CI Pipeline** runs on that commit. Its last job, `deploy-staging`,
    runs only after every test has passed and calls
-   `.github/workflows/deploy.yaml`. A failed CI never deploys.
+   `.github/workflows/deploy.yaml`. A failed CI never deploys. The browser and
+   integration tests run in parts; one that fails, is cancelled or is skipped
+   stops the deploy too.
 
    The deploy is part of the CI run on purpose: the repository's default
    branch is `development`, and a workflow triggered *after* another one
@@ -113,7 +115,9 @@ someone was using. Images are tagged with the full commit SHA and with
    - checks `/api/health` (database and Redis) and `/api/health/media`
      (queue, workers, storage) from inside the network for up to 2 minutes.
      **If that fails, the previous version is started again** and the deploy
-     is marked failed;
+     is marked failed. The last lines web and worker logged are then in
+     `/opt/aresocial/failed-deploy.log`, until the next good deploy. They are
+     never printed, because GitHub's log is public;
    - removes app images older than the previous version.
 5. The workflow checks that `https://aresocial.org/api/health`
    reports the new commit, and that storage answers at the public media
@@ -490,7 +494,26 @@ Brevo free plan: 300 emails a day. Put the plan's number in
 `EMAIL_DAILY_LIMIT` and raise it when you move to a larger one. The website
 and the worker count their emails together, per day in UTC, and log
 `WARNING: … emails are used` at 70% and `ERROR: the daily email limit is
-reached` at 100% (#406). No email is held back.
+reached` at 100% (#406). Emails that never reached the mail server don't
+count.
+
+The rest of the day's emails is kept for what people need (#452):
+
+| Emails | How they are sent |
+|---|---|
+| First sign-up email, email change, staff verification, two-factor code | At once. If it fails, the person is told |
+| Password reset, resent sign-up link | By the worker, first. Dropped after 24 hours |
+| Security and account notices | By the worker, second. Dropped after 7 days |
+| Sign-in alerts | By the worker, last. From 70% of the limit they wait for the next day (UTC). Dropped after 7 days. At most 10 an hour for one account, then one that says there were more |
+
+The worker tries 8 times over about an hour. If Brevo refuses an email once
+the count is at the limit, that email waits for the next day. Its queue holds
+addresses and ids, never a link or code. If Redis is down, the website sends
+these emails itself, once. Move to a larger plan before a public launch: the
+code only chooses which emails wait.
+
+To check after a deploy: block outgoing SMTP for a minute, ask for a password
+reset, unblock it, and the email arrives late with a working link.
 
 1. Brevo → Senders, Domains → add `aresocial.org` and add the DKIM/DMARC
    records it shows in Cloudflare DNS (DNS only, not proxied).
@@ -555,6 +578,49 @@ and `chmod 600 .env`.
   Then run it once more with **Add the demo content**, and create the
   admin account with `docker compose run --rm jobs ./node_modules/.bin/tsx prisma/seed.ts`
   (it prints a one-time password).
+
+## Monitoring
+
+Someone must hear about it when something stops. The checks run on the server
+from `crontab -e` and call an uptime service, such as Healthchecks.io, only
+while all is well. The service alerts when the calls stop, so a server that is
+down is noticed too.
+
+| Check | Alerts when | Look at |
+|---|---|---|
+| `/api/health` | the site, the database or Redis is down | `docker compose ps`, then the logs |
+| `/api/health/media` | no worker runs, or a queue, storage or the virus scanner is stuck | `problems` in the answer |
+| `/api/health/jobs` | a repeating job hasn't succeeded for about two of its intervals: two days for a daily one, at least half an hour | `problems` in the answer, then the worker's log for that job |
+| Disk space | less than 10 GB is free | `df -h`, `docker system df` |
+| Nightly backup | it failed or didn't run (`BACKUP_PING_URL`) | [Backups](#backups) |
+
+Create one check per line in the service: every 5 minutes, with 15 minutes of
+grace so that a deploy doesn't alert, and once a day for the backup. Then add
+these lines, each with its own address. Treat the addresses like passwords:
+anyone who has one can report that all is well.
+
+```sh
+*/5 * * * * curl -fs -m 20 https://aresocial.org/api/health | grep -q '"healthy":true' && curl -fs -m 10 -o /dev/null https://hc-ping.com/<site>
+*/5 * * * * echo "header = \"Authorization: Bearer $(sed -n 's/^MEDIA_HEALTH_TOKEN=//p' /opt/aresocial/.env)\"" | curl -fs -m 20 -K - https://aresocial.org/api/health/media | grep -q '"healthy":true' && curl -fs -m 10 -o /dev/null https://hc-ping.com/<media>
+*/5 * * * * echo "header = \"Authorization: Bearer $(sed -n 's/^MEDIA_HEALTH_TOKEN=//p' /opt/aresocial/.env)\"" | curl -fs -m 20 -K - https://aresocial.org/api/health/jobs | grep -q '"healthy":true' && curl -fs -m 10 -o /dev/null https://hc-ping.com/<jobs>
+*/5 * * * * [ "$(df --output=avail -BG /var/lib/docker | tail -1 | tr -dc 0-9)" -ge 10 ] && curl -fs -m 10 -o /dev/null https://hc-ping.com/<disk>
+```
+
+The lines look for `"healthy":true` and not only for a good status, because an
+address that doesn't exist shows the "Page not found" page, which can come with
+status 200. So a version without the check, after a rollback for example, alerts too.
+
+To see the answer of a check, run its line by hand up to the address, with
+`-sS` instead of `-fs`.
+
+A deploy doesn't look at `/api/health/jobs`: a job that has failed for days
+must not roll back the release that fixes it. After that release, the alert
+ends with the job's next success. Final account deletion, the clean-up of
+storage and of data exports go on after an error, and then fail if anything
+is left, so one account that can't be deleted keeps the alert on.
+
+**Test each alert once:** put a `#` before its line until the service alerts,
+then remove it.
 
 ## Backups
 

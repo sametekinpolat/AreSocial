@@ -14,6 +14,7 @@ import type { ReportPage } from "./report-queue";
 import { ReportsTab } from "./reports-tab";
 import { PostsTab } from "./posts-tab";
 import { closedLabel } from "@aresocial/shared/communities";
+import type { GoneBy } from "@aresocial/shared/moderation";
 import type { FlairOption } from "@aresocial/shared/validations/flair";
 import { CommentsTab } from "./comments-tab";
 import { RestrictionsTab } from "./restrictions-tab";
@@ -30,6 +31,7 @@ type Post = {
   status: string;
   isPinned: boolean;
   isDeleted: boolean;
+  goneBy: GoneBy | null;
   createdAt: Date;
   user: { id: string; username: string | null };
   mediaCount: number;
@@ -43,6 +45,7 @@ type Comment = {
   id: string;
   body: string;
   isDeleted: boolean;
+  goneBy: GoneBy | null;
   createdAt: Date;
   user: { id: string; username: string | null };
   post: { title: string; id: string };

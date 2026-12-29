@@ -8,7 +8,9 @@ import { ApiRequestError } from "@aresocial/shared/client";
 import { COMMUNITY_SWATCHES } from "@aresocial/shared/design";
 import { RULE_LIMITS } from "@aresocial/shared/validations/community";
 import CommunitySettingsScreen from "@/app/(app)/community-settings/[name]";
+import { directoryKeys } from "@/hooks/use-communities";
 import { api } from "@/lib/api";
+import { cacheMyCommunities } from "./my-communities";
 import { TestProviders, testQueryClient } from "./providers";
 
 /** Community settings in the app (#271): rules, the moderator team and the community's status. */
@@ -127,6 +129,34 @@ describe("rules", () => {
     await pressAlert("Delete");
     await waitFor(() => expect(settings.deleteRule).toHaveBeenCalledWith("cs_students", "r1"));
   });
+
+  it("loads the current rules when an outdated order is refused (#381)", async () => {
+    await wrap();
+    await screen.findByText("No spam");
+    const [kind, spam] = makeSettings().rules;
+    settings.get.mockResolvedValue(
+      makeSettings({ rules: [{ id: "r3", title: "No exam leaks", description: null, displayOrder: 0 }, { ...kind!, displayOrder: 1 }, { ...spam!, displayOrder: 2 }] })
+    );
+    settings.reorderRules.mockRejectedValueOnce(new ApiRequestError("CONFLICT", "The rules have changed. Check the list and try again.", 409));
+    await fireEvent.press(button('Move "No spam" up'));
+    expect(await screen.findByText("The rules have changed. Check the list and try again.")).toBeOnTheScreen();
+    expect(await screen.findByText("No exam leaks")).toBeOnTheScreen();
+
+    await waitFor(() => expect(button('Move "No spam" up')).toBeEnabled());
+    await fireEvent.press(button('Move "No spam" up'));
+    await waitFor(() => expect(settings.reorderRules).toHaveBeenLastCalledWith("cs_students", ["r3", "r2", "r1"]));
+  });
+
+  it("stops adding at the limit, and says so (#381)", async () => {
+    const { perCommunityMax } = RULE_LIMITS;
+    settings.get.mockResolvedValue(
+      makeSettings({ rules: Array.from({ length: perCommunityMax }, (_, i) => ({ id: `r${i}`, title: `Rule ${i}`, description: null, displayOrder: i })) })
+    );
+    await wrap();
+    expect(await screen.findByText(`Rules · ${perCommunityMax}/${perCommunityMax}`)).toBeOnTheScreen();
+    expect(screen.getByText(/Delete one you no longer need to add another/)).toBeOnTheScreen();
+    expect(button("Add")).toBeDisabled();
+  });
 });
 
 describe("post flairs (#320)", () => {
@@ -202,11 +232,11 @@ describe("moderator team", () => {
     expect(button("Remove u/ada")).toBeOnTheScreen();
   });
 
-  it("changes a moderator's permissions and removes them", async () => {
+  it("sends only the permission that changed (#367), and removes a moderator", async () => {
     await wrap();
     await fireEvent(await screen.findByLabelText("Members permission for u/ada"), "valueChange", true);
     await waitFor(() =>
-      expect(settings.setPermissions).toHaveBeenCalledWith("cs_students", "u-ada", { canManagePosts: true, canRestrictUsers: true, canManageSettings: false })
+      expect(settings.setPermissions).toHaveBeenCalledWith("cs_students", "u-ada", { canRestrictUsers: true })
     );
     await fireEvent.press(button("Remove u/ada"));
     await pressAlert("Remove");
@@ -274,6 +304,25 @@ describe("status and danger zone", () => {
     expect(jest.mocked(Alert.alert).mock.lastCall![1]).toBe(COMMUNITY_CLOSURE.effect);
     await pressAlert("Close");
     await waitFor(() => expect(settings.setClosed).toHaveBeenCalledWith("cs_students", true, "Harassment"));
+  });
+
+  it("reloads the lists of communities after closing, not after a rule change (#426)", async () => {
+    const lists = [directoryKeys.list("popular"), directoryKeys.joined];
+    for (const key of lists) client.setQueryData(key, { pages: [], pageParams: [] });
+    const loadMine = cacheMyCommunities(client);
+    const outdated = () => lists.map((key) => client.getQueryState(key)?.isInvalidated);
+    await wrap();
+    await fireEvent.press(await screen.findByRole("button", { name: 'Delete "Be kind"' }));
+    await pressAlert("Delete");
+    await waitFor(() => expect(settings.deleteRule).toHaveBeenCalled());
+    await waitFor(() => expect(client.isMutating()).toBe(0));
+    expect(outdated()).toEqual([false, false]);
+    expect(loadMine).not.toHaveBeenCalled();
+
+    await fireEvent.press(button("Close community"));
+    await pressAlert("Close");
+    await waitFor(() => expect(outdated()).toEqual([true, true]));
+    expect(loadMine).toHaveBeenCalledTimes(1);
   });
 
   it("transfers ownership after asking", async () => {

@@ -16,7 +16,8 @@ export function MessageButton({ userId, eligibility }: { userId: string; eligibi
     const href = eligibility.conversationId ? `/messages/${eligibility.conversationId}` : `/messages/new?to=${userId}`;
     return (
       <Button asChild variant="outline" size="sm">
-        <Link href={href}>
+        {/* Preloading a conversation would load the whole inbox too (#486). */}
+        <Link href={href} prefetch={false}>
           <MessageCircle /> Message
         </Link>
       </Button>

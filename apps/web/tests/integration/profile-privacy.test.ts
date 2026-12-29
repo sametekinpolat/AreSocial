@@ -67,8 +67,8 @@ describe("profile page", () => {
     expect(p.hidden).toEqual({ posts: false, comments: false, communities: false });
     expect(p.hiddenFromOthers).toEqual({ posts: false, comments: false, communities: false });
     expect(p.stats).toEqual({ posts: 1, comments: 1, communities: 2 });
-    expect(p.posts).toHaveLength(1);
-    expect(p.comments).toHaveLength(1);
+    expect(p.posts.items).toHaveLength(1);
+    expect(p.comments.items).toHaveLength(1);
   });
 
   it.each([
@@ -82,7 +82,7 @@ describe("profile page", () => {
       expect(p.hidden).toEqual({ posts: false, comments: false, communities: false, [section]: true });
       expect(p.hiddenFromOthers).toEqual({ posts: false, comments: false, communities: false });
       expect(p.stats[section]).toBeNull();
-      const lists = { posts: p.posts, comments: p.comments, communities: p.communities };
+      const lists = { posts: p.posts.items, comments: p.comments.items, communities: p.communities };
       expect(lists[section]).toEqual([]);
       // The other lists are untouched.
       for (const other of (["posts", "comments", "communities"] as const).filter((s) => s !== section)) {
@@ -101,8 +101,8 @@ describe("profile page", () => {
       expect(p.hidden).toEqual({ posts: false, comments: false, communities: false });
       expect(p.hiddenFromOthers).toEqual({ posts: true, comments: true, communities: true });
       expect(p.stats).toEqual({ posts: 1, comments: 1, communities: 2 });
-      expect(p.posts).toHaveLength(1);
-      expect(p.comments).toHaveLength(1);
+      expect(p.posts.items).toHaveLength(1);
+      expect(p.comments.items).toHaveLength(1);
       expect(p.communities).toHaveLength(2);
     }
   });
@@ -112,7 +112,7 @@ describe("profile page", () => {
     await makeModerator(stranger, community);
     const p = await profileAs(ada.username!, stranger.id);
     expect(p.hidden.posts).toBe(true);
-    expect(p.posts).toEqual([]);
+    expect(p.posts).toEqual({ items: [], nextCursor: null });
   });
 });
 

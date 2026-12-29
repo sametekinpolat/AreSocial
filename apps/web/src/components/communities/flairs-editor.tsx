@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import { ArchiveRestore, ArrowDown, ArrowUp, Archive, Pencil, Plus, Tag, Trash2 } from "lucide-react";
 import { FLAIR_LIMITS, type ManagedFlair } from "@aresocial/shared/validations/flair";
 import {
@@ -10,22 +10,20 @@ import {
   setFlairRequiredAction,
   updateFlairAction,
 } from "@/actions/flairs";
-import { callAction } from "@/lib/call-action";
 import { FlairColorField } from "@/components/flairs/flair-color-field";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Field } from "@/components/ui/field";
-import { ActionAlert, type ActionMessage } from "@/components/ui/inline-alert";
+import { ActionAlert } from "@/components/ui/inline-alert";
 import { Input } from "@/components/ui/input";
 import { SectionCard } from "@/components/ui/section-card";
 import { Switch } from "@/components/ui/switch";
-import { toast } from "@/components/ui/toast";
 import { useConfirm } from "@/hooks/use-confirm";
+import { useModAction } from "@/hooks/use-mod-action";
+import { useMoveOrder } from "@/hooks/use-move-order";
 import { isHexColor } from "@/lib/theme/community-theme";
 import { cn } from "@/lib/utils";
-
-type ActionResult = { error?: string; success?: string };
 
 /**
  * A community's post flairs (#320): add, rename, recolour, reorder, retire
@@ -41,42 +39,15 @@ export function FlairsEditor({
   flairs: ManagedFlair[];
   required: boolean;
 }) {
-  const [message, setMessage] = useState<ActionMessage>(null);
-  const [pending, start] = useTransition();
+  const { message, isPending: pending, run } = useModAction();
   const [editing, setEditing] = useState<string | null>(null);
-  const [order, setOrder] = useState<string[] | null>(null);
+  const { shown, move } = useMoveOrder(flairs, run);
   const { isArmed, confirm } = useConfirm();
 
-  const shown = order ? order.map((id) => flairs.find((f) => f.id === id)).filter((f): f is ManagedFlair => !!f) : flairs;
   const full = flairs.length >= FLAIR_LIMITS.perCommunityMax;
   const hasActive = flairs.some((f) => f.active);
 
-  function run(action: () => Promise<ActionResult>, onDone?: () => void) {
-    setMessage(null);
-    start(async () => {
-      const result = await callAction(action);
-      if ("requestFailed" in result) return setMessage({ type: "error", text: result.error });
-      if (result.error) setMessage({ type: "error", text: result.error });
-      else {
-        if (result.success) toast.success(result.success);
-        onDone?.();
-      }
-    });
-  }
-
-  function move(index: number, direction: -1 | 1) {
-    const ids = shown.map((f) => f.id);
-    const swap = index + direction;
-    if (swap < 0 || swap >= ids.length) return;
-    [ids[index], ids[swap]] = [ids[swap], ids[index]];
-    setOrder(ids);
-    setMessage(null);
-    start(async () => {
-      const result = await callAction(() => reorderFlairsAction(communityId, ids));
-      if (result.error) setMessage({ type: "error", text: result.error });
-      setOrder(null);
-    });
-  }
+  const handleMove = (index: number, direction: -1 | 1) => move(index, direction, (ids) => reorderFlairsAction(communityId, ids));
 
   return (
     <div className="space-y-5">
@@ -89,7 +60,7 @@ export function FlairsEditor({
             Required
             <Switch
               checked={required}
-              onCheckedChange={(next) => run(() => setFlairRequiredAction(communityId, next))}
+              onCheckedChange={(next) => run(() => setFlairRequiredAction(communityId, next), "Flairs updated.")}
               disabled={pending || (!required && !hasActive)}
               aria-label="Require a flair on new posts"
             />
@@ -106,7 +77,7 @@ export function FlairsEditor({
             submitLabel="Add flair"
             submitIcon={<Plus />}
             disabled={pending}
-            onSubmit={(input, reset) => run(() => createFlairAction(communityId, input), reset)}
+            onSubmit={(input, reset) => run(() => createFlairAction(communityId, input), "Flair added.", reset)}
           />
         )}
         <ActionAlert message={message} className="mt-3" />
@@ -129,7 +100,7 @@ export function FlairsEditor({
                     submitLabel="Save"
                     disabled={pending}
                     onCancel={() => setEditing(null)}
-                    onSubmit={(input) => run(() => updateFlairAction(communityId, flair.id, input), () => setEditing(null))}
+                    onSubmit={(input) => run(() => updateFlairAction(communityId, flair.id, input), "Flair updated.", () => setEditing(null))}
                   />
                 ) : (
                   <div className="flex items-center gap-3">
@@ -143,13 +114,13 @@ export function FlairsEditor({
                       </span>
                     </div>
                     <div className="flex shrink-0 items-center gap-0.5">
-                      <Button variant="ghost" size="icon-sm" onClick={() => move(index, -1)} disabled={index === 0 || pending} aria-label={`Move "${flair.name}" up`}>
+                      <Button variant="ghost" size="icon-sm" onClick={() => handleMove(index, -1)} disabled={index === 0 || pending} aria-label={`Move "${flair.name}" up`}>
                         <ArrowUp />
                       </Button>
                       <Button
                         variant="ghost"
                         size="icon-sm"
-                        onClick={() => move(index, 1)}
+                        onClick={() => handleMove(index, 1)}
                         disabled={index === shown.length - 1 || pending}
                         aria-label={`Move "${flair.name}" down`}
                       >
@@ -161,7 +132,7 @@ export function FlairsEditor({
                       <Button
                         variant="ghost"
                         size="icon-sm"
-                        onClick={() => run(() => updateFlairAction(communityId, flair.id, { active: !flair.active }))}
+                        onClick={() => run(() => updateFlairAction(communityId, flair.id, { active: !flair.active }), "Flair updated.")}
                         disabled={pending}
                         aria-label={flair.active ? `Retire "${flair.name}"` : `Bring back "${flair.name}"`}
                         title={flair.active ? "Retire: stays on old posts, can't be picked" : "Bring back"}
@@ -172,7 +143,7 @@ export function FlairsEditor({
                         <Button
                           variant={isArmed(flair.id) ? "danger" : "ghost"}
                           size={isArmed(flair.id) ? "sm" : "icon-sm"}
-                          onClick={() => confirm(flair.id) && run(() => deleteFlairAction(communityId, flair.id))}
+                          onClick={() => confirm(flair.id) && run(() => deleteFlairAction(communityId, flair.id), "Flair deleted.")}
                           disabled={pending}
                           aria-label={isArmed(flair.id) ? `Confirm delete "${flair.name}"` : `Delete "${flair.name}"`}
                           className={cn(!isArmed(flair.id) && "text-fg-subtle hover:text-danger")}

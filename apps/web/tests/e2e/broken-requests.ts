@@ -37,7 +37,29 @@ export async function removeScripts(page: Page, text: string) {
   });
 }
 
+/** Only the text editor's code contains this. `page-weight.spec.ts` checks that it still does (#422). */
+export const EDITOR_CODE = "ProseMirror";
+
+/** Holds back script files that contain `text` until the returned function is called. */
+export async function holdScripts(page: Page, text: string) {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route(EVERYTHING, async (route) => {
+    if (!/\/_next\/static\/.*\.js/.test(route.request().url())) return route.fallback();
+    const response = await route.fetch();
+    if ((await response.text()).includes(text)) await held;
+    return route.fulfill({ response });
+  });
+  return release;
+}
+
 export const repair = (page: Page) => page.unroute(EVERYTHING);
+
+/**
+ * Undoes `removeScripts`, and every other route on the page. A script can still
+ * be on its way through the handler, which fails the test if its route is gone.
+ */
+export const restoreScripts = (page: Page) => page.unrouteAll({ behavior: "wait" });
 
 /** Marks the loaded document, so a reload or full navigation is noticed. */
 export const mark = (page: Page) => page.evaluate(() => void ((window as { samePage?: boolean }).samePage = true));
@@ -51,4 +73,22 @@ export async function open(page: Page, path: string) {
   await page.goto(path);
   await page.waitForLoadState("networkidle");
   await mark(page);
+}
+
+/**
+ * Holds every server action back until `release`, which lets them through or
+ * loses their answers. `waiting` resolves once an action is being held (#674).
+ */
+export async function holdActions(page: Page) {
+  let open: (how: "send" | "lose") => void = () => {};
+  let arrived = () => {};
+  const released = new Promise<"send" | "lose">((resolve) => (open = resolve));
+  const waiting = new Promise<void>((resolve) => (arrived = resolve));
+  await page.route(EVERYTHING, async (route) => {
+    const request = route.request();
+    if (request.method() !== "POST" || !request.headers()["next-action"]) return route.fallback();
+    arrived();
+    return (await released) === "send" ? route.fallback() : route.abort("internetdisconnected");
+  });
+  return { waiting, release: (how: "send" | "lose" = "send") => open(how) };
 }

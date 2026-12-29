@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { deviceSharesEventZone, eventDateValue, eventDayLabel, eventTimeParts, eventTimeToDate, upcomingEventDays } from "../src/event-time";
+import { deviceSharesEventZone, eventDateValue, eventDayLabel, eventTimeParts, eventTimeToDate, formatDateTime, formatIstanbulDate, upcomingEventDays } from "../src/event-time";
 
 /** Event times are Istanbul time (#360), whatever zone the device or server is in. */
 
@@ -23,6 +23,12 @@ describe.each([
 
   it("shows an evening event", () => {
     expect(eventTimeParts("2027-01-15T15:00:00.000Z")).toEqual({ month: "Jan", day: "15", weekday: "Friday", time: "18:00" });
+  });
+
+  it("shows a deadline's Istanbul day and time (#493)", () => {
+    const at = "2026-12-22T21:05:00.000Z";
+    expect(formatIstanbulDate(at)).toBe("23 December 2026");
+    expect(formatDateTime(at)).toBe("23 Dec 2026, 00:05 (Istanbul time)");
   });
 
   it("shows the Istanbul day just after midnight, as 00 and not 24", () => {

@@ -1,12 +1,13 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { Bookmark, BookmarkCheck, FileText, MessageCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { InlineAlert } from "@/components/ui/inline-alert";
 import { Item, ItemList, ItemMeta, MetaDot } from "@/components/ui/item-list";
+import { LoadMore } from "@/components/ui/load-more";
 import { PageHeader } from "@/components/ui/page-header";
 import { RelativeTime } from "@/components/ui/relative-time";
 import { SegmentedControl, type SegmentedOption } from "@/components/ui/segmented-control";
@@ -14,11 +15,13 @@ import { Avatar } from "@/components/ui/avatar";
 import { CommentScore } from "@/components/comments/comment-score";
 import { PostCard } from "@/components/post/post-card";
 import { UserLink } from "@/components/user/user-link";
+import { appendPage, mergeFirstPage } from "@/hooks/use-infinite-feed";
 import { useOptimisticSave } from "@/hooks/use-optimistic-save";
+import { useSend } from "@/hooks/use-send";
 import { getSavedCommentsAction, getSavedPostsAction, setCommentSavedAction } from "@/actions/saved";
 import { callAction } from "@/lib/call-action";
 import type { Dated } from "@/lib/dated";
-import { cn, slugify } from "@/lib/utils";
+import { cn, commentPath } from "@/lib/utils";
 import type { Page, SavedCommentItem } from "@aresocial/shared/api";
 import type { FeedPostData } from "@aresocial/shared/posts";
 import type { ServiceResult } from "@aresocial/shared/result";
@@ -27,40 +30,40 @@ type Tab = "posts" | "comments";
 
 /**
  * A Saved list that loads older items on request and drops an item once
- * it's unsaved. `load` fetches the batch after `cursor`.
+ * it's unsaved or deleted. `load` fetches the batch after `cursor`. When the
+ * server sends the first batch again (after a change), it's merged in and the
+ * older batches stay (#367).
  */
 function usePagedList<T extends { id: string }>(
   first: Page<T>,
   load: (cursor: string) => Promise<ServiceResult<Page<T>>>
 ) {
   const [page, setPage] = useState(first);
+  const [seen, setSeen] = useState(first);
   const [error, setError] = useState<string | null>(null);
-  const [isPending, startTransition] = useTransition();
+  const [isPending, send] = useSend();
+
+  if (seen !== first) {
+    setSeen(first);
+    setPage((prev) => mergeFirstPage(prev, first));
+  }
 
   const more = () =>
-    startTransition(async () => {
+    send(async () => {
       const cursor = page.nextCursor;
       if (!cursor) return;
       const result = await callAction(() => load(cursor));
       if (!result.ok) return setError(result.error);
       setError(null);
-      setPage((prev) => ({ items: [...prev.items, ...result.data.items], nextCursor: result.data.nextCursor }));
+      setPage((prev) =>
+        // Skip the batch if the list changed while it was loading.
+        prev.nextCursor === cursor ? { items: appendPage(prev.items, result.data.items), nextCursor: result.data.nextCursor } : prev
+      );
     });
 
   const remove = (id: string) => setPage((prev) => ({ ...prev, items: prev.items.filter((item) => item.id !== id) }));
 
   return { ...page, error, isPending, more, remove };
-}
-
-function LoadMore({ show, pending, onClick }: { show: boolean; pending: boolean; onClick: () => void }) {
-  if (!show) return null;
-  return (
-    <div className="flex justify-center pt-1">
-      <Button variant="ghost" size="sm" disabled={pending} onClick={onClick}>
-        {pending ? "Loading…" : "Show older"}
-      </Button>
-    </div>
-  );
 }
 
 function SavedCommentRow({ comment, onUnsaved }: { comment: SavedCommentItem & Dated; onUnsaved: () => void }) {
@@ -71,7 +74,6 @@ function SavedCommentRow({ comment, onUnsaved }: { comment: SavedCommentItem & D
     send: (next) => setCommentSavedAction(comment.id, next),
     onChange: (next) => !next && onUnsaved(),
   });
-  const postHref = `/communities/${comment.communityName}/comments/${comment.postId}/${slugify(comment.postTitle)}`;
 
   return (
     <Item
@@ -100,7 +102,7 @@ function SavedCommentRow({ comment, onUnsaved }: { comment: SavedCommentItem & D
         <RelativeTime date={comment.createdAt} />
       </ItemMeta>
       <Link
-        href={postHref}
+        href={commentPath(comment.communityName, comment.postId, comment.postTitle, comment.id)}
         className="mt-1 block text-sm font-semibold leading-snug text-fg-muted hover:text-fg hover:underline"
       >
         on “{comment.postTitle}”
@@ -155,6 +157,7 @@ export function SavedPageClient({
                 post={post}
                 index={i}
                 onSavedChange={(saved) => !saved && posts.remove(post.id)}
+                onDeleted={() => posts.remove(post.id)}
               />
             ))}
           </div>

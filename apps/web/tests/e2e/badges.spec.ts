@@ -86,6 +86,8 @@ test.describe.serial("user badges", () => {
       await page.getByRole("button", { name: `Remove ${TITLE} badge` }).click();
       await page.getByLabel("Reason").fill("Not on the staff list.");
       await page.getByRole("button", { name: "Remove badge" }).click();
+      // The open sheet hides the page behind it from role searches, so only the message says that it's saved.
+      await expect(toast(page, "Badge removed.")).toBeVisible();
       await expect(page.getByRole("button", { name: `Remove ${TITLE} badge` })).toHaveCount(0);
 
       await page.goto(`/posts/${postId}`);

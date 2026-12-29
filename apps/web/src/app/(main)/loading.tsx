@@ -1,1 +1,1 @@
-export { HomeLoading as default } from "@/components/loading/page-skeletons";
+export { PageLoading as default } from "@/components/loading/page-skeletons";

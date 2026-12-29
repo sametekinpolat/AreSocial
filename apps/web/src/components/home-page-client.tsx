@@ -1,10 +1,12 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useOptimistic, useRef, useState, useTransition } from "react";
+import { flushSync } from "react-dom";
 import Link from "next/link";
 import { useSession } from "next-auth/react";
-import { useRouter } from "next/navigation";
-import { useComposeRequest } from "@/lib/compose";
+import { usePathname, useRouter } from "next/navigation";
+import { loginHref } from "@/lib/auth-redirect";
+import { COMPOSE_FALLBACK_HREF, useComposeRequest } from "@/lib/compose";
 import { ActionAlert, InlineAlert } from "@/components/ui/inline-alert";
 import {
   CalendarDays,
@@ -28,15 +30,23 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { CommunityAvatar } from "@/components/community/community-avatar";
 import { PostCard, type PostCardData } from "@/components/post/post-card";
-import { PostEditor } from "@/components/post/editor/post-editor";
+import { PostEditor, preloadPostEditorProps } from "@/components/post/editor/lazy-post-editor";
 import { FeedMore } from "@/components/post/feed-more";
+import { FeedSkeleton } from "@/components/loading/skeletons";
+import { LoadingRegion } from "@/components/ui/skeleton";
+import { useDiscardSheet } from "@/hooks/use-discard-sheet";
+import { useMediaQuery } from "@/hooks/use-media-query";
 import { usePostComposer } from "@/hooks/use-post-composer";
 import { ComposerFlairPicker } from "@/components/flairs/composer-flair-picker";
 import { useInfiniteFeed } from "@/hooks/use-infinite-feed";
 import type { Dated } from "@/lib/dated";
 import { loadHomeFeedAction } from "@/actions/feed";
 import type { Page } from "@aresocial/shared/api";
+import { CONTINUE_DRAFT_LABEL } from "@/lib/post-draft";
 import { eventTimeParts } from "@aresocial/shared/event-time";
+import { HOME_FEED_TABS } from "@aresocial/shared/home-feed";
+import { HOME_FEED_SORTS, type HomeFeedSort } from "@aresocial/shared/validations/api";
+import { draftPlace } from "@/lib/unsent-drafts";
 import { cn, slugify } from "@/lib/utils";
 
 type JoinedCommunity = { id: string; name: string };
@@ -96,48 +106,48 @@ function CommunityPicker({
 }
 
 /* ── Composer ───────────────────────────────────────────────────────────── */
+/**
+ * One composer for every width: a card in the page, or the full screen on
+ * phones. Turning a phone or resizing the window only changes how it looks,
+ * so the text, the uploads and the cursor stay (#368).
+ */
 function PostComposer({ joinedCommunities }: { joinedCommunities: JoinedCommunity[] }) {
   const { data: session } = useSession();
   const router = useRouter();
   const composerRef = useRef<HTMLDivElement>(null);
-  const titleRef = useRef<HTMLTextAreaElement>(null);
-  const [isExpanded, setIsExpanded] = useState(false);
-  const [isMobileComposerOpen, setIsMobileComposerOpen] = useState(false);
-  const [isMobileViewport, setIsMobileViewport] = useState(false);
-  const [selectedCommunity, setSelectedCommunity] = useState<JoinedCommunity | null>(null);
-  const composer = usePostComposer(selectedCommunity?.id ?? null);
-  const { setStatus } = composer;
-
-  useEffect(() => {
-    const mediaQuery = window.matchMedia("(max-width: 767px)");
-
-    const syncViewport = (event?: MediaQueryListEvent) => {
-      const matches = event?.matches ?? mediaQuery.matches;
-      setIsMobileViewport(matches);
-      if (matches) setIsExpanded(false);
-      else setIsMobileComposerOpen(false);
-    };
-
-    syncViewport();
-    mediaQuery.addEventListener("change", syncViewport);
-    return () => mediaQuery.removeEventListener("change", syncViewport);
-  }, []);
+  const promptRef = useRef<HTMLButtonElement>(null);
+  const [isOpen, setIsOpen] = useState(false);
+  const isPhone = useMediaQuery("(max-width: 767px)");
+  const isSheet = isOpen && isPhone;
+  const composer = usePostComposer(draftPlace.home);
+  const { editorRef, setStatus, isPending, isEmpty, unsaved, reset } = composer;
 
   function openComposer() {
     setStatus(null);
-    if (window.matchMedia("(max-width: 767px)").matches) {
-      setIsMobileComposerOpen(true);
-    } else {
-      setIsExpanded(true);
+    // Focus the title at once: later, it would take the focus from where the reader went next (#420).
+    flushSync(() => setIsOpen(true));
+    editorRef.current?.focus();
+    if (!window.matchMedia("(max-width: 767px)").matches) {
       composerRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
-      setTimeout(() => titleRef.current?.focus({ preventScroll: true }), 250);
     }
   }
+
+  function close() {
+    setIsOpen(false);
+    reset();
+  }
+  const discard = useDiscardSheet({
+    kind: composer.saved ? "edit" : "post",
+    onDiscard: close,
+    focusText: () => editorRef.current?.focus(),
+    focusAfterDiscard: () => promptRef.current?.focus(),
+  });
+  const cancel = () => (unsaved ? discard.ask() : close());
 
   // Global + buttons on this page ask us to open the composer…
   useComposeRequest(() => {
     if (!session?.user) {
-      router.push("/login");
+      router.push(loginHref(COMPOSE_FALLBACK_HREF));
       return;
     }
     openComposer();
@@ -152,43 +162,42 @@ function PostComposer({ joinedCommunities }: { joinedCommunities: JoinedCommunit
   }, []);
 
   useEffect(() => {
-    if (!isMobileComposerOpen) return;
+    if (!isSheet) return;
+    const card = composerRef.current;
     const prev = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     return () => {
       document.body.style.overflow = prev;
+      // Still open: the phone was turned, and the composer is a card in the page now.
+      if (card?.querySelector("form")) card.scrollIntoView({ block: "nearest" });
     };
-  }, [isMobileComposerOpen]);
+  }, [isSheet]);
 
   // Clicking away from an untouched composer folds it back up.
-  const isEmpty = composer.isEmpty;
   useEffect(() => {
-    if (!isExpanded || isMobileViewport) return;
+    if (!isOpen || isPhone || unsaved) return;
 
     const handlePointerDown = (event: MouseEvent) => {
       const target = event.target as HTMLElement;
       // Ignore clicks inside portalled menus (community picker, link popover).
       if (target.closest("[data-slot=dropdown-menu-content],[data-slot=popover-content]")) return;
-      if (!composerRef.current?.contains(target) && isEmpty) setIsExpanded(false);
+      if (!composerRef.current?.contains(target)) setIsOpen(false);
     };
 
     document.addEventListener("mousedown", handlePointerDown);
     return () => document.removeEventListener("mousedown", handlePointerDown);
-  }, [isExpanded, isMobileViewport, isEmpty]);
+  }, [isOpen, isPhone, unsaved]);
 
-  function submitPost(options?: { closeMobileComposer?: boolean }) {
+  function submitPost() {
     // Every post goes to a community the author picked (#195).
-    if (!selectedCommunity) {
+    if (!composer.community) {
       setStatus({
         type: "error",
         text: joinedCommunities.length > 0 ? "Pick a community to post in." : "Join a community to post.",
       });
       return;
     }
-    composer.submit({ communityId: selectedCommunity.id }, () => {
-      if (options?.closeMobileComposer) setIsMobileComposerOpen(false);
-      else setIsExpanded(false);
-    });
+    composer.submit(() => setIsOpen(false));
   }
 
   if (!session?.user) return null;
@@ -200,108 +209,61 @@ function PostComposer({ joinedCommunities }: { joinedCommunities: JoinedCommunit
       <ActionAlert message={composer.status} />
     </>
   );
-  const { isPending } = composer;
   // Nowhere to post yet: keep Post disabled rather than let it fail.
   const canSubmit = composer.canSubmit && joinedCommunities.length > 0;
+  const picker =
+    joinedCommunities.length > 0 ? (
+      <CommunityPicker
+        block={isSheet}
+        communities={joinedCommunities}
+        selected={composer.community}
+        disabled={!!composer.saved || isPending}
+        onSelect={composer.setCommunity}
+      />
+    ) : (
+      <JoinToPost />
+    );
 
   return (
-    <>
-      {/* Inline composer (tablet/desktop) + trigger (mobile) */}
-      <div
-        ref={composerRef}
-        className={cn(
-          "rounded-card border bg-surface p-3 shadow-card transition-[border-color,box-shadow] duration-200",
-          isExpanded ? "border-tint-line ring-4 ring-tint-softer" : "border-line"
-        )}
-      >
-        {!isExpanded ? (
-          <div className="flex items-center gap-3">
-            <Avatar name={handle} src={session.user.image} size="md" />
-            <button
-              type="button"
-              className="flex h-11 flex-1 items-center rounded-chip bg-surface-2 px-4 text-left text-[15px] text-fg-subtle transition-colors hover:bg-surface-3"
-              onClick={openComposer}
-            >
-              What&apos;s on your mind?
-            </button>
-            <Button size="icon" variant="soft" className="md:hidden" aria-label="Write a post" onClick={openComposer}>
-              <PenLine />
-            </Button>
-          </div>
-        ) : (
-          <form
-            className="flex flex-col gap-3"
-            onSubmit={(e) => {
-              e.preventDefault();
-              submitPost();
-            }}
+    <div
+      ref={composerRef}
+      {...(isSheet && { role: "dialog", "aria-modal": true, "aria-label": "Create a post" })}
+      className={
+        isSheet
+          ? "fixed inset-0 z-50 m-0 flex flex-col bg-surface animate-in slide-in-from-bottom-8 fade-in-0 duration-300"
+          : cn(
+              "rounded-card border bg-surface p-3 shadow-card transition-[border-color,box-shadow] duration-200",
+              isOpen ? "border-tint-line ring-4 ring-tint-softer" : "border-line"
+            )
+      }
+    >
+      {!isOpen ? (
+        <div className="flex items-center gap-3">
+          <Avatar name={handle} src={session.user.image} size="md" />
+          <button
+            ref={promptRef}
+            type="button"
+            className="flex h-11 flex-1 items-center rounded-chip bg-surface-2 px-4 text-left text-[15px] text-fg-subtle transition-colors hover:bg-surface-3"
+            onClick={openComposer}
+            {...preloadPostEditorProps}
           >
-            <PostEditor
-              key={composer.editorKey}
-              handleRef={composer.editorRef}
-              titleRef={titleRef}
-              onChange={composer.setDraft}
-              disabled={isPending}
-              titlePlaceholder="What's on your mind?"
-            />
-            <ComposerFlairPicker composer={composer} />
-            {messageBlock}
-            <div className="flex items-center justify-between gap-3">
-              {joinedCommunities.length > 0 ? (
-                <CommunityPicker
-                  communities={joinedCommunities}
-                  selected={composer.saved?.community ?? selectedCommunity}
-                  disabled={!!composer.saved}
-                  onSelect={setSelectedCommunity}
-                />
-              ) : (
-                <JoinToPost />
-              )}
-              <div className="flex items-center gap-2">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => {
-                    setIsExpanded(false);
-                    setStatus(null);
-                  }}
-                >
-                  Cancel
-                </Button>
-                <Button type="submit" size="sm" disabled={!canSubmit}>
-                  {composer.submitLabel}
-                </Button>
-              </div>
-            </div>
-          </form>
-        )}
-        {!isExpanded && composer.status?.type === "success" && <div className="pt-3">{messageBlock}</div>}
-      </div>
-
-      {/* Full-screen composer (mobile) */}
-      {isMobileComposerOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Create a post"
-          className="fixed inset-0 z-50 flex flex-col bg-surface animate-in slide-in-from-bottom-8 fade-in-0 duration-300 md:hidden"
+            {isEmpty ? "What's on your mind?" : CONTINUE_DRAFT_LABEL}
+          </button>
+          <Button size="icon" variant="soft" className="md:hidden" aria-label="Write a post" onClick={openComposer} {...preloadPostEditorProps}>
+            <PenLine />
+          </Button>
+        </div>
+      ) : (
+        <form
+          className={isSheet ? "flex min-h-0 flex-1 flex-col" : "flex flex-col gap-3"}
+          onSubmit={(e) => {
+            e.preventDefault();
+            submitPost();
+          }}
         >
-          <form
-            className="flex min-h-0 flex-1 flex-col"
-            onSubmit={(e) => {
-              e.preventDefault();
-              submitPost({ closeMobileComposer: true });
-            }}
-          >
+          {isSheet && (
             <div className="flex h-(--topbar-h) shrink-0 items-center justify-between border-b border-line px-2">
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                aria-label="Close"
-                onClick={() => setIsMobileComposerOpen(false)}
-              >
+              <Button type="button" variant="ghost" size="icon" aria-label="Close" onClick={cancel} disabled={isPending}>
                 <X className="size-6" />
               </Button>
               <p className="font-display text-lg font-semibold">{composer.saved ? "Edit post" : "New post"}</p>
@@ -309,37 +271,47 @@ function PostComposer({ joinedCommunities }: { joinedCommunities: JoinedCommunit
                 {composer.submitLabel}
               </Button>
             </div>
-
-            <PostEditor
-              key={composer.editorKey}
-              handleRef={composer.editorRef}
-              layout="sheet"
-              autoFocus
-              onChange={composer.setDraft}
-              disabled={isPending}
-              titlePlaceholder="Give it a title"
-              header={
+          )}
+          <PostEditor
+            key={composer.editorKey}
+            initial={composer.draft}
+            handleRef={editorRef}
+            layout={isSheet ? "sheet" : "inline"}
+            onChange={composer.setDraft}
+            disabled={isPending}
+            titlePlaceholder={isSheet ? "Give it a title" : "What's on your mind?"}
+            header={
+              isSheet && (
                 <>
-                  {joinedCommunities.length > 0 ? (
-                    <CommunityPicker
-                      block
-                      communities={joinedCommunities}
-                      selected={composer.saved?.community ?? selectedCommunity}
-                      disabled={!!composer.saved}
-                      onSelect={setSelectedCommunity}
-                    />
-                  ) : (
-                    <JoinToPost />
-                  )}
+                  {picker}
                   <ComposerFlairPicker composer={composer} />
                   {messageBlock}
                 </>
-              }
-            />
-          </form>
-        </div>
+              )
+            }
+          />
+          {!isSheet && (
+            <>
+              <ComposerFlairPicker composer={composer} />
+              {messageBlock}
+              <div className="flex items-center justify-between gap-3">
+                {picker}
+                <div className="flex items-center gap-2">
+                  <Button type="button" variant="ghost" size="sm" onClick={cancel} disabled={isPending}>
+                    Cancel
+                  </Button>
+                  <Button type="submit" size="sm" disabled={!canSubmit}>
+                    {composer.submitLabel}
+                  </Button>
+                </div>
+              </div>
+            </>
+          )}
+        </form>
       )}
-    </>
+      {!isOpen && composer.status?.type === "success" && <div className="pt-3">{messageBlock}</div>}
+      {discard.sheet}
+    </div>
   );
 }
 
@@ -356,26 +328,26 @@ function JoinToPost() {
 }
 
 /* ── Right rail (xl+) ───────────────────────────────────────────────────── */
-function UpcomingEvents({ posts }: { posts: FeedPost[] }) {
-  const [now] = useState(() => Date.now());
-  const upcoming = posts
-    .filter((p) => p.event && new Date(p.event.endTime).getTime() > now)
-    .sort((a, b) => new Date(a.event!.startTime).getTime() - new Date(b.event!.startTime).getTime())
-    .slice(0, 4);
-
+/** The first posts of the Events feed (#420). */
+function UpcomingEvents({ posts }: { posts: PostCardData[] }) {
   return (
     <section className="rounded-card border border-line bg-surface p-5 shadow-card">
       <div className="mb-4 flex items-center gap-2">
         <span className="flex size-8 items-center justify-center rounded-[0.7rem] bg-event text-event-fg">
           <CalendarDays className="size-4" />
         </span>
-        <h2 className="text-lg font-semibold">Upcoming events</h2>
+        <h2 className="flex-1 text-lg font-semibold">Upcoming events</h2>
+        {posts.length > 0 && (
+          <Link href="/?sort=events" className="text-sm font-semibold text-tint-text underline-offset-2 hover:underline">
+            All events
+          </Link>
+        )}
       </div>
-      {upcoming.length === 0 ? (
-        <p className="text-sm text-fg-muted">No upcoming events in your feed yet.</p>
+      {posts.length === 0 ? (
+        <p className="text-sm text-fg-muted">{HOME_FEED_TABS.events.empty.description}</p>
       ) : (
         <ul className="space-y-1">
-          {upcoming.map((p) => {
+          {posts.map((p) => {
             const start = eventTimeParts(p.event!.startTime);
             return (
               <li key={p.id}>
@@ -408,37 +380,46 @@ function UpcomingEvents({ posts }: { posts: FeedPost[] }) {
 }
 
 /* ── Page ───────────────────────────────────────────────────────────────── */
-type FeedSort = "latest" | "top" | "events";
+const TAB_ICONS = { new: Clock3, top: Flame, events: CalendarDays };
+const EMPTY_ICONS = { ...TAB_ICONS, new: Sparkles };
 
-const SORT_OPTIONS = [
-  { value: "latest" as const, label: "Latest", icon: Clock3 },
-  { value: "top" as const, label: "Top", icon: Flame },
-  { value: "events" as const, label: "Events", icon: CalendarDays },
-];
+const SORT_OPTIONS = HOME_FEED_SORTS.map((value) => ({ value, label: HOME_FEED_TABS[value].label, icon: TAB_ICONS[value] }));
 
+/** Latest, Top and Events (#420): each its own feed from the server, with the tab in the address. */
 export function HomePageClient({
+  sort,
   feed,
+  upcoming,
   joinedCommunities,
   notice,
 }: {
+  sort: HomeFeedSort;
   /** The first batch; the rest loads as the reader scrolls (#167). */
   feed: Page<FeedPost>;
+  /** For the "Upcoming events" box. */
+  upcoming: PostCardData[];
   joinedCommunities: JoinedCommunity[];
   /** Above the composer, e.g. "Protect your account" (#349). */
   notice?: React.ReactNode;
 }) {
   const { data: session } = useSession();
-  const [sort, setSort] = useState<FeedSort>("latest");
-  const list = useInfiniteFeed("home", feed, loadHomeFeedAction);
+  const router = useRouter();
+  const pathname = usePathname();
+  const list = useInfiniteFeed(`home:${sort}`, feed, (cursor) => loadHomeFeedAction(cursor, sort));
   const posts = list.items;
 
-  const visiblePosts = useMemo(() => {
-    if (sort === "top") {
-      return [...posts].sort((a, b) => b.upvotes - b.downvotes - (a.upvotes - a.downvotes));
-    }
-    if (sort === "events") return posts.filter((p) => p.event);
-    return posts;
-  }, [posts, sort]);
+  // The picked tab shows at once, with a skeleton until its posts arrive.
+  const [isSwitching, startSwitch] = useTransition();
+  const [tab, setTab] = useOptimistic(sort);
+  const switchTo = (next: HomeFeedSort) => {
+    if (next === tab) return;
+    startSwitch(() => {
+      setTab(next);
+      router.push(next === "new" ? pathname : `${pathname}?sort=${next}`, { scroll: false });
+    });
+  };
+  const { empty } = HOME_FEED_TABS[sort];
+  const EmptyIcon = EMPTY_ICONS[sort];
 
   const greetingName = session?.user?.username || session?.user?.name;
 
@@ -459,47 +440,47 @@ export function HomePageClient({
         <SegmentedControl
           aria-label="Sort feed"
           options={SORT_OPTIONS}
-          value={sort}
-          onChange={setSort}
+          value={tab}
+          onChange={switchTo}
         />
 
         <section className="space-y-3 sm:space-y-4" aria-label="Posts">
-          {visiblePosts.length > 0 ? (
-            visiblePosts.map((post, i) => (
-              <PostCard key={post.id} post={post} index={i} onDeleted={() => list.remove(post.id)} />
-            ))
-          ) : sort === "events" ? (
-            <EmptyState
-              icon={<CalendarDays />}
-              title="No events yet"
-              description="When communities you follow plan something, it shows up here."
-            />
+          {isSwitching ? (
+            <LoadingRegion label="Loading posts">
+              <FeedSkeleton />
+            </LoadingRegion>
           ) : (
-            <EmptyState
-              icon={<Sparkles />}
-              title="It's quiet in here"
-              description="Join a few communities or be the first to start a conversation."
-              action={
-                <Button asChild>
-                  <Link href="/communities">Explore communities</Link>
-                </Button>
-              }
-            />
+            <>
+              {posts.length > 0 ? (
+                posts.map((post, i) => <PostCard key={post.id} post={post} index={i} onDeleted={() => list.remove(post.id)} />)
+              ) : (
+                <EmptyState
+                  icon={<EmptyIcon />}
+                  title={empty.title}
+                  description={empty.description}
+                  action={
+                    <Button asChild>
+                      <Link href="/communities">Explore communities</Link>
+                    </Button>
+                  }
+                />
+              )}
+              <FeedMore
+                hasMore={list.hasMore}
+                isPending={list.isPending}
+                error={list.error}
+                added={list.added}
+                count={posts.length}
+                onMore={list.more}
+              />
+            </>
           )}
-          <FeedMore
-            hasMore={list.hasMore}
-            isPending={list.isPending}
-            error={list.error}
-            added={list.added}
-            count={posts.length}
-            onMore={list.more}
-          />
         </section>
       </div>
 
       <aside className="hidden w-[320px] shrink-0 xl:block">
         <div className="sticky top-24 space-y-4">
-          <UpcomingEvents posts={posts} />
+          <UpcomingEvents posts={upcoming} />
         </div>
       </aside>
     </div>

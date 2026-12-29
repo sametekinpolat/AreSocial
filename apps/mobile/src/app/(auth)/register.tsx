@@ -79,6 +79,7 @@ export default function Register() {
         <Field label="Password" nativeID="password-label">
           <PasswordInput
             accessibilityLabelledBy="password-label"
+            accessibilityLabel="Password"
             value={password}
             onChangeText={setPassword}
             autoComplete="new-password"
@@ -91,6 +92,7 @@ export default function Register() {
         <Field label="Confirm password" nativeID="confirm-label" error={mismatch ? "Passwords don't match." : null}>
           <PasswordInput
             accessibilityLabelledBy="confirm-label"
+            accessibilityLabel="Confirm password"
             value={confirm}
             onChangeText={setConfirm}
             autoComplete="new-password"
@@ -148,7 +150,7 @@ function AgreementLabel({ copy }: { copy: AgreementCopy }) {
   return (
     <>
       {copy.before}
-      <Text variant="link" accessibilityRole="link" onPress={() => void openLink(siteUrl(`/${copy.slug}`), colors)}>
+      <Text variant="link" className="underline" accessibilityRole="link" onPress={() => void openLink(siteUrl(`/${copy.slug}`), colors)}>
         {copy.link}
       </Text>
     </>

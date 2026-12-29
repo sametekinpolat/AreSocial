@@ -23,6 +23,8 @@ export default defineConfig({
     env: {
       DATABASE_URL: databaseUrl,
       REDIS_URL: redisUrl,
+      // No real email, whatever .env says. Without a mail server, emails are sent at once instead of queued (#452).
+      SMTP_HOST: "",
       // Signs the session-version proofs; any value works in tests.
       AUTH_SECRET: process.env.AUTH_SECRET || "integration-test-secret",
       // Mobile token keys (#160); test-only values.

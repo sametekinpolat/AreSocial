@@ -1,10 +1,11 @@
 import { useState } from "react";
 import { Pressable, View } from "react-native";
-import { Ban, MicOff, Trash2 } from "lucide-react-native";
-import { MOD_REASON_MAX, reasonLabel } from "@aresocial/shared/moderation";
+import { Ban, MicOff, Trash2, Undo2 } from "lucide-react-native";
+import { MOD_REASON_MAX, reasonLabel, restoreHint } from "@aresocial/shared/moderation";
+import { EVENT_TAKEN_DOWN_HINT } from "@aresocial/shared/validations/events";
 import { RESTRICTION_EFFECTS } from "@aresocial/shared/restrictions";
 import type { ReportUserActionKey } from "@aresocial/shared/validations/api";
-import { Button, Field, Input, Sheet, Text } from "@/components/ui";
+import { Button, Field, Input, Sheet, Text, ToggleChip } from "@/components/ui";
 import { cx } from "@/lib/cx";
 
 /**
@@ -16,35 +17,67 @@ import { cx } from "@/lib/cx";
  */
 
 /** "Why is this post being removed? (optional, shown to the user)", like the web's RemovalForm. */
-export function RemovalSheet({
-  what,
-  open,
-  pending,
-  onClose,
-  onConfirm,
-}: {
-  what: "post" | "comment";
-  open: boolean;
-  pending: boolean;
-  onClose: () => void;
-  onConfirm: (reason: string | undefined) => void;
-}) {
+export function RemovalSheet({ open, ...form }: RemovalFormProps & { open: boolean }) {
   return (
-    <Sheet open={open} onClose={onClose} title={`Remove ${what}?`}>
-      <RemovalForm what={what} pending={pending} onClose={onClose} onConfirm={onConfirm} />
+    <Sheet open={open} onClose={form.onClose} title={`Remove ${form.what}?`}>
+      <RemovalForm {...form} />
     </Sheet>
   );
 }
 
-function RemovalForm({ what, pending, onClose, onConfirm }: { what: "post" | "comment"; pending: boolean; onClose: () => void; onConfirm: (reason: string | undefined) => void }) {
+type RemovalFormProps = {
+  what: "post" | "comment" | "message";
+  /** The post announces an event, which goes too (#411). */
+  isEvent?: boolean;
+  /** What else the moderator should know first. */
+  note?: string;
+  /** The AreSocial team always gives one. */
+  reasonRequired?: boolean;
+  pending: boolean;
+  onClose: () => void;
+  onConfirm: (reason: string | undefined) => void;
+};
+
+function RemovalForm({ what, isEvent = false, note, reasonRequired = false, pending, onClose, onConfirm }: RemovalFormProps) {
   const [reason, setReason] = useState("");
   return (
     <>
-      <Field label={reasonLabel(false, `Why is this ${what} being removed?`)}>
+      {isEvent && <Text variant="small">{EVENT_TAKEN_DOWN_HINT}</Text>}
+      {note && <Text variant="small">{note}</Text>}
+      <Field label={reasonLabel(reasonRequired, `Why is this ${what} being removed?`)}>
         <Input value={reason} onChangeText={setReason} placeholder="Breaks rule 2: no spam" accessibilityLabel="Reason" maxLength={MOD_REASON_MAX} />
       </Field>
-      <Button block variant="danger" icon={Trash2} loading={pending} onPress={() => onConfirm(reason.trim() || undefined)}>
+      <Button block variant="danger" icon={Trash2} loading={pending} disabled={reasonRequired && !reason.trim()} onPress={() => onConfirm(reason.trim() || undefined)}>
         {`Remove ${what}`}
+      </Button>
+      <Button block variant="ghost" disabled={pending} onPress={onClose}>
+        Cancel
+      </Button>
+    </>
+  );
+}
+
+type RestoreFormProps = { what: "post" | "comment"; pending: boolean; onClose: () => void; onConfirm: (reason: string | undefined) => void };
+
+/** Bringing back a post or comment a moderator removed (#454), like the web's RestoreForm. */
+export function RestoreSheet({ open, ...form }: RestoreFormProps & { open: boolean }) {
+  return (
+    <Sheet open={open} onClose={form.onClose} title={`Restore ${form.what}?`}>
+      <RestoreForm {...form} />
+    </Sheet>
+  );
+}
+
+function RestoreForm({ what, pending, onClose, onConfirm }: RestoreFormProps) {
+  const [reason, setReason] = useState("");
+  return (
+    <>
+      <Text variant="small">{restoreHint(what)}</Text>
+      <Field label={reasonLabel(false, `Why is this ${what} being restored?`)}>
+        <Input value={reason} onChangeText={setReason} placeholder="Removed by mistake" accessibilityLabel="Reason" maxLength={MOD_REASON_MAX} />
+      </Field>
+      <Button block icon={Undo2} loading={pending} onPress={() => onConfirm(reason.trim() || undefined)}>
+        {`Restore ${what}`}
       </Button>
       <Button block variant="ghost" disabled={pending} onPress={onClose}>
         Cancel
@@ -84,6 +117,7 @@ export function ResolveSheet({
   open,
   target,
   removesContent,
+  isEvent = false,
   canRestrict,
   pending,
   onClose,
@@ -94,6 +128,8 @@ export function ResolveSheet({
   target: string;
   /** "post" or "comment" when resolving removes it. */
   removesContent: "post" | "comment" | null;
+  /** That post announces an event, which goes too (#411). */
+  isEvent?: boolean;
   /** Mutes and bans need "restrict users". */
   canRestrict: boolean;
   pending: boolean;
@@ -102,7 +138,7 @@ export function ResolveSheet({
 }) {
   return (
     <Sheet open={open} onClose={onClose} title="Resolve report">
-      <ResolveForm target={target} removesContent={removesContent} canRestrict={canRestrict} pending={pending} onClose={onClose} onConfirm={onConfirm} />
+      <ResolveForm target={target} removesContent={removesContent} isEvent={isEvent} canRestrict={canRestrict} pending={pending} onClose={onClose} onConfirm={onConfirm} />
     </Sheet>
   );
 }
@@ -110,6 +146,7 @@ export function ResolveSheet({
 function ResolveForm({
   target,
   removesContent,
+  isEvent = false,
   canRestrict,
   pending,
   onClose,
@@ -117,6 +154,7 @@ function ResolveForm({
 }: {
   target: string;
   removesContent: "post" | "comment" | null;
+  isEvent?: boolean;
   canRestrict: boolean;
   pending: boolean;
   onClose: () => void;
@@ -130,7 +168,7 @@ function ResolveForm({
       <Text variant="label">
         Action against <Text className="font-body-semibold text-sm text-tint-text">{target}</Text>
       </Text>
-      {removesContent && <Text variant="small">Resolving removes the reported {removesContent}.</Text>}
+      {removesContent && <Text variant="small">Resolving removes the reported {removesContent}.{removesContent === "post" && isEvent && ` ${EVENT_TAKEN_DOWN_HINT}`}</Text>}
       <View accessibilityRole="radiogroup" className="flex-row flex-wrap gap-2">
         {options.map((o) => (
           <OptionCard
@@ -235,15 +273,7 @@ function RestrictForm({
           <Text variant="label">For how long?</Text>
           <View accessibilityRole="radiogroup" className="flex-row flex-wrap gap-2">
             {MUTE_DURATIONS.map((d) => (
-              <Pressable
-                key={d.days}
-                accessibilityRole="radio"
-                accessibilityState={{ checked: days === d.days }}
-                onPress={() => setDays(d.days)}
-                className={cx("h-9 justify-center rounded-chip border px-3", days === d.days ? "border-tint bg-tint-softer" : "border-line bg-surface")}
-              >
-                <Text className="font-body-semibold text-sm text-fg">{d.label}</Text>
-              </Pressable>
+              <ToggleChip key={d.days} label={d.label} pressed={days === d.days} accessibilityRole="radio" onPress={() => setDays(d.days)} />
             ))}
           </View>
         </View>

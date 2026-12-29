@@ -1,27 +1,29 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { Loader2, LogOut } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { InlineAlert } from "@/components/ui/inline-alert";
+import { useFormError } from "@/hooks/use-form-error";
+import { useSend } from "@/hooks/use-send";
 import { confirmNotMeAction } from "@/actions/auth";
 import { callAction } from "@/lib/call-action";
 import { AUTH_LIMITS } from "@aresocial/shared/validations/auth";
-import { istanbulTime } from "@/lib/istanbul-time";
+import { formatDateTime } from "@aresocial/shared/event-time";
 import type { NotMeLink, NotMeNext } from "@/lib/services/not-me";
 
 const SIGNED_OUT = "Every session on your account is signed out, on the web and in the app.";
 
 /** The confirmation step of "This wasn't me" (#266). */
 export function NotMeForm({ token, signIn }: { token: string; signIn: NotMeLink }) {
-  const [isPending, startTransition] = useTransition();
-  const [error, setError] = useState<string | null>(null);
+  const [isPending, send] = useSend();
+  const [error, setError] = useFormError("Your account wasn't secured.");
   const [next, setNext] = useState<NotMeNext | null>(null);
 
   function confirm() {
     setError(null);
-    startTransition(async () => {
+    send(async () => {
       const result = await callAction(() => confirmNotMeAction(token));
       if (result.ok) setNext(result.data.next);
       else setError(result.error);
@@ -61,7 +63,7 @@ export function NotMeForm({ token, signIn }: { token: string; signIn: NotMeLink 
       <div className="rounded-lg border border-line p-3 text-sm">
         <p className="font-semibold">{signIn.label}</p>
         <p className="text-fg-muted">{signIn.origin}</p>
-        <p className="text-fg-muted">{istanbulTime(signIn.signedInAt)}</p>
+        <p className="text-fg-muted">{formatDateTime(signIn.signedInAt)}</p>
       </div>
       <p className="text-sm text-fg-muted">
         This signs your account out everywhere, including this sign-in, and turns off your current password. We&apos;ll

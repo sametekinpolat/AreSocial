@@ -147,6 +147,17 @@ enum ModActionType {
   CHANGE_POST_FLAIR
   /// A global moderator brought a deleted community back (#399), with the reason.
   RESTORE_COMMUNITY
+  /// A moderator brought back a post or comment a moderator had removed (#454).
+  RESTORE_POST
+  RESTORE_COMMENT
+}
+
+/// Whose decision a removal was, and so who can undo it (#454).
+enum RemovalLevel {
+  /// The community's own team.
+  COMMUNITY
+  /// The AreSocial team: only global moderators can restore it.
+  PLATFORM
 }
 
 enum CommunityStatus {
@@ -158,6 +169,8 @@ enum InviteStatus {
   PENDING
   ACCEPTED
   REJECTED
+  /// Nobody answered in time (#459), or a block hid it and a new invite replaced it.
+  EXPIRED
 }
 
 //AUTH.JS & CORE USER PROFILES
@@ -480,13 +493,16 @@ model CommunityRule {
 }
 
 model CommunityInvite {
-  id          String       @id @default(uuid()) @db.Uuid
-  communityId String       @db.Uuid
-  inviterId   String       @db.Uuid
-  inviteeId   String       @db.Uuid
-  status      InviteStatus @default(PENDING)
-  createdAt   DateTime     @default(now())
-  updatedAt   DateTime     @updatedAt
+  id              String       @id @default(uuid()) @db.Uuid
+  communityId     String       @db.Uuid
+  inviterId       String       @db.Uuid
+  inviteeId       String       @db.Uuid
+  status          InviteStatus @default(PENDING)
+  /// Whether this counts, once declined or expired, towards the invites after
+  /// which new ones are silent (#459). Joining clears it, and so does a block that hid it.
+  countsAsRefused Boolean      @default(true)
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
 
   community     Community      @relation(fields: [communityId], references: [id], onDelete: Cascade)
   inviter       User           @relation("Inviter", fields: [inviterId], references: [id])
@@ -635,6 +651,12 @@ model Post {
   upvotes                Int        @default(0)
   downvotes              Int        @default(0)
   isDeleted              Boolean    @default(false)
+  /// Who removed it as a moderator (#454). Null while it's up, when its author (or their account's
+  /// deletion) took it down, and for old removals nobody can be sure about: those can't be restored.
+  removalLevel           RemovalLevel?
+  removedAt              DateTime?
+  /// The moderator. No relation: the mod log is the record, this only decides who may restore.
+  removedById            String?    @db.Uuid
 
   // Requires raw SQL migration to actually index this column
   searchVector Unsupported("tsvector")?
@@ -673,6 +695,8 @@ model Post {
   @@index([communityId, downvotes(sort: Desc), id(sort: Desc)])
   @@index([userId, createdAt(sort: Desc)])
   @@index([linkPreviewId])
+  // The Removed list of the mod tools (#454).
+  @@index([communityId, removedAt(sort: Desc), id(sort: Desc)], map: "Post_removed_idx", where: raw("\"removalLevel\" IS NOT NULL"))
   @@index([searchVector], type: Gin, map: "post_search_idx")
 }
 
@@ -727,6 +751,10 @@ model Comment {
   downvotes       Int     @default(0)
   isDeleted       Boolean @default(false)
   removedByMod    Boolean @default(false)
+  /// As on Post (#454). `removedByMod` without a level is a removal that can't be restored.
+  removalLevel    RemovalLevel?
+  removedAt       DateTime?
+  removedById     String? @db.Uuid
 
   searchVector Unsupported("tsvector")?
 
@@ -757,6 +785,8 @@ model Comment {
   // Comment pages (#205): a post's top-level comments, and one comment's replies, oldest first.
   @@index([postId, createdAt, id], map: "Comment_top_level_idx", where: raw("\"parentCommentId\" IS NULL"))
   @@index([parentCommentId, createdAt, id])
+  // The Removed list of the mod tools (#454).
+  @@index([removedAt(sort: Desc), id(sort: Desc)], map: "Comment_removed_idx", where: raw("\"removalLevel\" IS NOT NULL"))
   @@index([searchVector], type: Gin, map: "comment_search_idx")
 }
 
@@ -990,7 +1020,8 @@ model Media {
   height        Int?
   /// Renditions in the public media bucket, see MediaVariants in src/lib/media.
   variants      Json?
-  /// Total size of the renditions; counts toward the user's storage quota.
+  /// Total size of the renditions; counts toward the user's storage quota
+  /// while `access` is PUBLIC (#455).
   storedBytes   Int?
   /// Order inside a post's gallery.
   position      Int          @default(0)
@@ -1004,11 +1035,17 @@ model Media {
   /// avatar or banner). Unattached uploads are cleaned up after a while.
   attachedAt    DateTime?
   uploadedAt    DateTime     @default(now())
-  /// Who may see it. Only ever raised by removals (see src/lib/media/access.ts).
+  /// Who may see it. Raised by removals, and lowered only by a restore (see src/lib/media/access.ts).
   access        MediaAccess  @default(PUBLIC)
+  /// When it was first hidden; null while PUBLIC. Set by a database trigger.
+  /// The retention period counts from here (#455).
+  restrictedAt  DateTime?
   /// Where its renditions are right now: MEDIA or VAULT. The worker moves
   /// them until this matches `access` (PUBLIC ↔ MEDIA, otherwise VAULT).
   location      MediaBucket  @default(MEDIA)
+  /// When its last move failed (#476). Cleared by a move that works; until
+  /// then it is tried after the others.
+  moveFailedAt  DateTime?
 
   user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   post    Post?    @relation(fields: [postId], references: [id], onDelete: Cascade)
@@ -1021,6 +1058,7 @@ model Media {
   @@index([access, location])
   @@index([sha256])
   @@index([userId, uploadedAt])
+  @@index([restrictedAt])
 }
 
 /// Files that may never be uploaded again (#102), by the SHA-256 of their
@@ -1081,7 +1119,7 @@ model BlockedMediaHash {
 /// author, a moderator, a cascade from an account, post or community).
 /// Its renditions are moved to the vault bucket and kept until the
 /// retention period (MEDIA_EVIDENCE_RETENTION_DAYS) ends, unless on legal
-/// hold. Global moderators only. No foreign keys, so it outlives the rows
+/// hold or with an open report. Global moderators only. No foreign keys, so it outlives the rows
 /// it points at; DeletedAccount keeps who `userId` was.
 model MediaEvidence {
   /// The deleted Media row's id (also the folder of its renditions).
@@ -1103,8 +1141,13 @@ model MediaEvidence {
   caption         String?
   uploadedAt      DateTime
   attachedAt      DateTime
+  /// Of the uploaded file, for the daily upload limit. Null on older rows.
+  declaredSize    Int?
+  /// When the photo was deleted, or hidden before that (Media.restrictedAt).
   deletedAt       DateTime     @default(now())
   archivedAt      DateTime?
+  /// When its last move into the vault failed, as on Media (#476).
+  moveFailedAt    DateTime?
   legalHold       Boolean      @default(false)
   legalHoldReason String?
 
@@ -1148,8 +1191,8 @@ model DataExport {
 
 /// Who a deleted account was, for tracing content kept as evidence (#103).
 /// Written by a trigger on User delete; expires with the evidence
-/// retention period unless on legal hold or still referenced by held
-/// evidence.
+/// retention period, unless evidence or a hidden photo of the account is
+/// still kept.
 model DeletedAccount {
   /// The former User.id.
   id               String   @id @db.Uuid

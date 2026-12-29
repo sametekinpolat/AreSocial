@@ -1,15 +1,18 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import { Check, Images, Trash2, X } from "lucide-react";
 import { getPlatformReportsAction, reviewPlatformReportAction } from "@/actions/reports";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
-import type { ActionMessage } from "@/components/ui/inline-alert";
 import { Item, ItemList } from "@/components/ui/item-list";
 import { toast } from "@/components/ui/toast";
+import { formClosedText } from "@/hooks/use-mod-action";
+import { useFormMessage } from "@/hooks/use-form-error";
+import { useSend } from "@/hooks/use-send";
 import { callAction } from "@/lib/call-action";
 import type { PlatformDecision, PlatformReport } from "@/lib/services/reports";
+import { platformRemoval, TAKE_OVER_HINT } from "@aresocial/shared/moderation";
 import { HiddenPhotos } from "./hidden-photos";
 import { REPORT_STATUS_LABEL, ReportQueue, useReportQueue, type ReportPage } from "./report-queue";
 import { RemovalForm } from "./removal-form";
@@ -55,14 +58,20 @@ function ReportedPhotos({ postId, count }: { postId: string; count: number }) {
  */
 export function PlatformReports({ reports }: { reports: ReportPage<PlatformReport> }) {
   const queue = useReportQueue(reports, getPlatformReportsAction);
-  const [message, setMessage] = useState<ActionMessage>(null);
-  const [isPending, startTransition] = useTransition();
+  const [message, setMessage] = useFormMessage("The report wasn't handled.");
+  const [isPending, send] = useSend();
   /** The report whose removal form is open. */
   const [removing, setRemoving] = useState<string | null>(null);
 
+  // Someone else handled the report whose form is open.
+  if (removing && !isPending && !queue.isLoading && queue.items && !queue.items.some((r) => r.id === removing)) {
+    setRemoving(null);
+    setMessage((m) => m ?? { type: "error", text: formClosedText("report") });
+  }
+
   function decide(report: PlatformReport, decision: PlatformDecision, reason?: string) {
     setMessage(null);
-    startTransition(async () => {
+    send(async () => {
       const result = await callAction(() => reviewPlatformReportAction(report.id, decision, reason));
       if (result.error) setMessage({ type: "error", text: result.error });
       else {
@@ -85,9 +94,7 @@ export function PlatformReports({ reports }: { reports: ReportPage<PlatformRepor
     >
       <ItemList>
         {queue.items?.map((report) => {
-          const content = report.post ?? report.comment;
-          // A message the sender deleted can still be removed: its text is kept for review until it expires.
-          const canRemove = report.message ? !report.message.removedAt : !!content && !content.isDeleted;
+          const { canRemove, takesOver } = platformRemoval(report);
           return (
             <Item
               key={report.id}
@@ -107,7 +114,7 @@ export function PlatformReports({ reports }: { reports: ReportPage<PlatformRepor
                         onClick={() => setRemoving(removing === report.id ? null : report.id)}
                         className="max-sm:flex-1"
                       >
-                        <Trash2 /> Remove
+                        <Trash2 /> {takesOver ? "Keep removed" : "Remove"}
                       </Button>
                     )}
                     <Button size="sm" disabled={isPending} onClick={() => decide(report, "resolve")} className="max-sm:flex-1">
@@ -131,14 +138,18 @@ export function PlatformReports({ reports }: { reports: ReportPage<PlatformRepor
               }
               footer={
                 removing === report.id && (
-                  <RemovalForm
-                    id={report.id}
-                    what={report.post ? "post" : report.comment ? "comment" : "message"}
-                    reasonRequired
-                    isPending={isPending}
-                    onConfirm={(reason) => decide(report, "remove", reason)}
-                    onCancel={() => setRemoving(null)}
-                  />
+                  <>
+                    {takesOver && <p className="mb-2 text-sm text-fg-muted">{TAKE_OVER_HINT}</p>}
+                    <RemovalForm
+                      id={report.id}
+                      what={report.post ? "post" : report.comment ? "comment" : "message"}
+                      isEvent={!takesOver && report.post?.isEvent}
+                      reasonRequired
+                      isPending={isPending}
+                      onConfirm={(reason) => decide(report, "remove", reason)}
+                      onCancel={() => setRemoving(null)}
+                    />
+                  </>
                 )
               }
             >

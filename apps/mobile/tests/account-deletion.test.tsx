@@ -111,9 +111,10 @@ describe("Delete account", () => {
 
 describe("the pending-deletion screen", () => {
   it("cancels the deletion and reloads the account", async () => {
-    mockSession.deletion = { scheduledAt: "2027-01-14T10:00:00.000Z", removesContent: false };
+    mockSession.deletion = { scheduledAt: "2027-01-14T22:00:00.000Z", removesContent: false };
     await wrap(<AccountDeletionScreen />);
-    expect(screen.getByText("Your account will be deleted on 14 January 2027")).toBeOnTheScreen();
+    // The Istanbul day, like the web and the email (#493).
+    expect(screen.getByText("Your account will be deleted on 15 January 2027")).toBeOnTheScreen();
     await fireEvent.press(button("Cancel deletion"));
     await waitFor(() => expect(api.me.deletion.cancel).toHaveBeenCalled());
     expect(mockSession.reload).toHaveBeenCalled();

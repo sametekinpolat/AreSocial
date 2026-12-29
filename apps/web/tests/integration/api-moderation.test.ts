@@ -86,6 +86,21 @@ describe("GET /api/v1/communities/{name}/moderation", () => {
     expect(data.restrictions).toEqual([]);
   });
 
+  it.each([
+    ["canManagePosts", { posts: 1, comments: 1, restrictions: 0 }],
+    ["canRestrictUsers", { posts: 0, comments: 0, restrictions: 1 }],
+    ["canManageSettings", { posts: 0, comments: 0, restrictions: 0 }],
+  ] as const)("gives a moderator with only %s the lists it covers (#470)", async (permission, sizes) => {
+    const { community, author, ownerToken } = await setup();
+    await json(await restrict(community.name, { username: author.username, type: "MUTE", reason: "Spam" }, ownerToken), 201);
+    const moderator = await makeAppUser();
+    await makeModerator(moderator, community, { [permission]: true });
+
+    const data = await json<ModerationPanelResponse>(await panel(community.name, await tokenFor(moderator)), 200);
+    expect({ posts: data.posts.length, comments: data.comments.length, restrictions: data.restrictions.length }).toEqual(sizes);
+    expect(data.modLog).toHaveLength(1);
+  });
+
   it("hides who reported a moderator from that moderator", async () => {
     const { community, reporter, member } = await setup();
     await prisma.communityMember.delete({ where: { userId_communityId: { userId: member.id, communityId: community.id } } });

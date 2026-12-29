@@ -7,7 +7,7 @@ import { Logo } from "@/components/brand/logo";
 import { useTheme } from "@/theme/theme-provider";
 import { useAppShell } from "./app-shell";
 import { SearchOverlay } from "@/components/search/search-overlay";
-import { Text } from "@/components/ui";
+import { CountBadge } from "@/components/ui";
 import { useUnreadMessages } from "@/hooks/use-messages";
 import { useSession } from "@/providers/session";
 
@@ -37,7 +37,7 @@ export function TopBar() {
         >
           <Menu size={22} color={colors.fg} />
         </Pressable>
-        <Pressable accessibilityRole="link" accessibilityLabel="AreSocial home" onPress={() => router.navigate("/")} className="ml-1">
+        <Pressable accessibilityRole="link" accessibilityLabel="AreSocial home" onPress={() => router.navigate("/")} hitSlop={{ top: 11, bottom: 11 }} className="ml-1">
           <Logo />
         </Pressable>
       </View>
@@ -61,11 +61,7 @@ export function TopBar() {
             className="size-10 items-center justify-center rounded-chip active:bg-surface-2"
           >
             <MessageCircle size={21} color={colors.fg} />
-            {unread > 0 && (
-              <View className="absolute right-0.5 top-0.5 min-w-4 items-center rounded-full border-2 border-canvas bg-danger px-1">
-                <Text className="font-body-bold text-[9px] leading-3 text-white">{unread > 99 ? "99+" : unread}</Text>
-              </View>
-            )}
+            <CountBadge count={unread} className="right-0.5 top-0.5 border-canvas" />
           </Pressable>
         )}
       </View>

@@ -9,7 +9,8 @@ import { sendNewSignInEmail, sendPasswordResetEmail, sendSignInMethodEmail } fro
 import { prisma } from "@/lib/prisma";
 import { requestAccountDeletion } from "@/lib/services/account-deletion";
 import { mobileLogoutEverywhere } from "@/lib/services/mobile-auth";
-import { confirmNotMe, issueNotMeToken } from "@/lib/services/not-me";
+import { confirmNotMe } from "@/lib/services/not-me";
+import { issueNotMeToken } from "@/lib/services/sessions";
 import { requestPasswordReset, resetPassword } from "@/lib/services/password-reset";
 import { checkBrowserSession, checkSessionToken } from "@/lib/services/session-version";
 import { endOtherSessions, endSession, endWebSession } from "@/lib/services/sessions";

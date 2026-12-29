@@ -4,6 +4,7 @@ import { router, useIsFocused, usePreventRemove } from "expo-router";
 import { MessageCircle, Send, X } from "lucide-react-native";
 import type { DraftChanged } from "@aresocial/shared/client-key";
 import type { CommentData } from "@aresocial/shared/comments";
+import { DISCARD_LABEL, DISCARD_QUESTIONS, KEEP_EDITING_LABEL } from "@aresocial/shared/composer";
 import { handleLabel } from "@aresocial/shared/format";
 import { commentDoc, toCommentDoc } from "@aresocial/shared/rich-text/comment";
 import { toPlainText } from "@aresocial/shared/rich-text/plain-text";
@@ -35,11 +36,6 @@ function asComment(read: EditorRead): { content: RichTextDoc | null; length: num
 const NO_TEXT: RichTextDoc = { type: "doc", content: [] };
 /** Leaving and switching never wait longer than this for the native field. */
 const SAVE_WAIT_MS = 500;
-
-const DISCARD = {
-  reply: ["Discard this reply?", "What you wrote won't be saved."],
-  edit: ["Discard your changes?", "Your edits won't be saved."],
-} as const;
 
 export type CommentBarHandle = {
   /** Keeps what is written, down to the last word, before the bar is replaced. Never fails. */
@@ -214,10 +210,10 @@ function CommentField({
       close();
     };
     if (!current?.content) return discard();
-    const [title, message] = DISCARD[mode.kind === "edit" ? "edit" : "reply"];
+    const { title, message } = DISCARD_QUESTIONS[mode.kind === "edit" ? "edit" : "reply"];
     Alert.alert(title, message, [
-      { text: "Keep editing", style: "cancel" },
-      { text: "Discard", style: "destructive", onPress: discard },
+      { text: KEEP_EDITING_LABEL, style: "cancel" },
+      { text: DISCARD_LABEL, style: "destructive", onPress: discard },
     ]);
   };
 
@@ -238,7 +234,7 @@ function CommentField({
         </View>
       )}
       {error && <InlineAlert tone="danger">{error}</InlineAlert>}
-      {editor.read.simplified && <InlineAlert>{SIMPLIFIED_NOTICE}</InlineAlert>}
+      {editor.read.simplified && <InlineAlert announce>{SIMPLIFIED_NOTICE}</InlineAlert>}
       <View className="flex-row items-end gap-2">
         <View className={over ? "flex-1 rounded-control border border-danger bg-surface-2 px-3.5 py-2.5" : "flex-1 rounded-control border border-transparent bg-surface-2 px-3.5 py-2.5"}>
           <RichTextEditor

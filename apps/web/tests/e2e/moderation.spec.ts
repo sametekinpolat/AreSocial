@@ -210,6 +210,25 @@ test.describe("a queue with several pages (#410)", () => {
     await expect(row(31)).toBeVisible();
   });
 
+  test("only global moderators have Mod tools in the account menu (#603)", async ({ browser }) => {
+    for (const [role, links] of [["admin", 1], ["owner", 0], ["member", 0]] as const) {
+      for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
+        const context = await browser.newContext({ ...as(role), viewport });
+        const page = await context.newPage();
+        await page.goto("/saved");
+        await page.getByRole("button", { name: viewport.width > 768 ? "Account menu" : "Your account" }).click();
+        await expect(page.getByRole("link", { name: "Settings" }).or(page.getByRole("menuitem", { name: "Settings" }))).toBeVisible();
+        const entry = page.getByRole("link", { name: "Mod tools" }).or(page.getByRole("menuitem", { name: "Mod tools" }));
+        await expect(entry).toHaveCount(links);
+        if (links) {
+          await entry.click();
+          await expect(page.getByRole("region", { name: "Site-wide reports" })).toBeVisible();
+        }
+        await context.close();
+      }
+    }
+  });
+
   test("the site-wide queue loads more too", async ({ browser }) => {
     await query(`UPDATE "Report" SET "platformStatus" = 'PENDING' WHERE "customReason" LIKE $1`, [`${NOTE} %`]);
     const context = await browser.newContext(as("admin"));
@@ -351,6 +370,59 @@ test.describe("resolving reports with fewer permissions (#407)", () => {
   });
 });
 
+test.describe("the panel's lists (#470)", () => {
+  test.use(as("member"));
+
+  const clear = async () => {
+    await query(`DELETE FROM "CommunityModerator" WHERE "userId" = $1`, [await idOf("User", "username", USERS.member.username)]);
+    await query(`DELETE FROM "CommunityRestriction" WHERE "userId" = $1`, [await idOf("User", "username", USERS.outsider.username)]);
+  };
+  test.beforeEach(clear);
+  test.afterEach(clear);
+
+  test("the page holds only what the moderator's permissions cover", async ({ page }) => {
+    const [memberId, outsiderId, ownerId, communityId] = await Promise.all([
+      idOf("User", "username", USERS.member.username),
+      idOf("User", "username", USERS.outsider.username),
+      idOf("User", "username", USERS.owner.username),
+      idOf("Community", "name", COMMUNITY.name),
+    ]);
+    const comment = `Panel comment ${Date.now()}`;
+    const reason = `Panel reason ${Date.now()}`;
+    await query(
+      `WITH p AS (
+         INSERT INTO "Post" (id, title, status, "communityId", "userId", "updatedAt")
+         VALUES (gen_random_uuid(), 'Panel lists', 'PUBLISHED', $2, $3, now()) RETURNING id
+       )
+       INSERT INTO "Comment" (id, body, "postId", "userId", "updatedAt")
+       SELECT gen_random_uuid(), $1, p.id, $3, now() FROM p`,
+      [comment, communityId, outsiderId]
+    );
+    await query(
+      `INSERT INTO "CommunityRestriction" (id, "communityId", "userId", "moderatorId", type, reason)
+       VALUES (gen_random_uuid(), $1, $2, $3, 'MUTE', $4)`,
+      [communityId, outsiderId, ownerId, reason]
+    );
+    await query(
+      `INSERT INTO "CommunityModerator" ("userId", "communityId", "canManagePosts", "canRestrictUsers", "canManageSettings")
+       VALUES ($1, $2, false, false, true)`,
+      [memberId, communityId]
+    );
+
+    const html = async () => (await page.goto(panelUrl))!.text();
+    const limited = await html();
+    await expect(page.getByRole("heading", { name: "Mod tools", level: 1 })).toBeVisible();
+    expect(limited).not.toContain(comment);
+    expect(limited).not.toContain(reason);
+
+    // The same page with the permissions does hold them.
+    await query(`UPDATE "CommunityModerator" SET "canManagePosts" = true, "canRestrictUsers" = true WHERE "userId" = $1`, [memberId]);
+    const full = await html();
+    expect(full).toContain(comment);
+    expect(full).toContain(reason);
+  });
+});
+
 test.describe("the site-wide report queue (#537)", () => {
   test.use(as("admin"));
 
@@ -416,7 +488,8 @@ test.describe("closing a community for AreSocial (#408)", () => {
     const context = await browser.newContext(as("owner"));
     const owner = await context.newPage();
     await owner.goto("/notifications");
-    await expect(owner.getByText(`The AreSocial team closed your community c/${club}. Reason: ${REASON}`)).toBeVisible();
+    // Right after a load, React can still hold a hidden copy of the streamed page, outside "main".
+    await expect(owner.getByRole("main").getByText(`The AreSocial team closed your community c/${club}. Reason: ${REASON}`)).toBeVisible();
     await owner.goto(`/communities/${club}/moderation`);
     await owner.getByRole("tab", { name: "Team & community" }).click();
     await expect(owner.getByText("The AreSocial team closed this community. Its owner can't reopen it.")).toContainText(`Reason: ${REASON}`);

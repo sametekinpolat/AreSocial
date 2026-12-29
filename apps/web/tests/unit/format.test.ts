@@ -1,11 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  commentPath,
   displayName,
   formatCount,
+  formatFullDate,
+  formatLongDate,
   formatMonthYear,
   formatRelativeDate,
   formatShortDate,
+  formatTime,
   formatTotal,
+  formatWeekdayDate,
   groupByAge,
   handleLabel,
   initialsFrom,
@@ -114,10 +119,31 @@ describe("handleLabel", () => {
   });
 });
 
-describe("formatShortDate / formatMonthYear", () => {
-  it("formats in English", () => {
-    expect(formatShortDate("2026-03-12T12:00:00Z")).toMatch(/Mar/);
-    expect(formatMonthYear("2026-12-09T12:00:00Z")).toBe("December 2026");
+describe("dates and times (#493)", () => {
+  // Local times: these formats follow the viewer's own zone.
+  const evening = new Date(2026, 11, 22, 18, 5);
+
+  it("puts the day first and uses the 24-hour clock", () => {
+    expect(formatShortDate(evening)).toBe("22 Dec 2026");
+    expect(formatLongDate(evening)).toBe("22 December 2026");
+    expect(formatWeekdayDate(evening)).toBe("Tuesday 22 December");
+    expect(formatMonthYear(evening)).toBe("December 2026");
+    expect(formatTime(evening)).toBe("18:05");
+    expect(formatFullDate(evening)).toBe("22 Dec 2026, 18:05");
+  });
+
+  it("shows just after midnight as 00, not 12 or 24", () => {
+    const midnight = new Date(2026, 11, 22, 0, 5);
+    expect(formatTime(midnight)).toBe("00:05");
+    expect(formatFullDate(midnight)).toBe("22 Dec 2026, 00:05");
+  });
+
+  it("shortens September as British English does", () => {
+    expect(formatShortDate(new Date(2026, 8, 8, 12))).toBe("8 Sept 2026");
+  });
+
+  it("reads the dates the API sends", () => {
+    expect(formatFullDate(evening.toISOString())).toBe("22 Dec 2026, 18:05");
   });
 });
 
@@ -148,5 +174,11 @@ describe("groupByAge", () => {
 
   it("returns no groups for no items", () => {
     expect(groupByAge([], () => NOW, now)).toEqual([]);
+  });
+});
+
+describe("commentPath (#419)", () => {
+  it("is the post's address with the comment", () => {
+    expect(commentPath("chess", "p1", "Exam tips!", "c1")).toBe("/communities/chess/comments/p1/exam_tips?comment=c1");
   });
 });

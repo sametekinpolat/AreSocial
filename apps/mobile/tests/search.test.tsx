@@ -16,6 +16,7 @@ const mockParams: Record<string, string | undefined> = {};
 jest.mock("expo-router", () => ({
   router: { push: jest.fn(), back: jest.fn(), setParams: jest.fn(), canGoBack: () => true },
   useLocalSearchParams: () => mockParams,
+  useNavigation: () => ({ setParams: jest.fn() }),
   Stack: { Screen: () => null },
 }));
 jest.mock("@/lib/config", () => ({ API_URL: "http://192.168.1.20:3000", isApiConfigured: true }));
@@ -157,7 +158,7 @@ describe("search results", () => {
     await wrap(<SearchScreen />);
     await fireEvent.press(await screen.findByRole("tab", { name: "Comments 2" }, SLOW));
     expect(router.setParams).toHaveBeenCalledWith(expect.objectContaining({ q: "tips", type: "comments" }));
-    await fireEvent.press(screen.getByRole("button", { name: "New" }));
+    await fireEvent.press(screen.getByRole("tab", { name: "New" }));
     expect(router.setParams).toHaveBeenCalledWith(expect.objectContaining({ sort: "new" }));
   });
 
@@ -175,7 +176,7 @@ describe("search results", () => {
             createdAt: new Date().toISOString(),
             author: { username: "ada", image: null, badge: null },
             post: { id: "p1", title: "Exam tips", communityName: "cs_students" },
-            href: "/communities/cs_students/comments/p1/exam-tips#comment-c1",
+            href: "/communities/cs_students/comments/p1/exam-tips?comment=c1",
           },
         ],
       } as Partial<SearchResponse>)
@@ -183,7 +184,7 @@ describe("search results", () => {
     await wrap(<SearchScreen />);
     expect(await screen.findByText("On “Exam tips”", {}, SLOW)).toBeOnTheScreen();
     await fireEvent.press(screen.getByRole("link"));
-    expect(router.push).toHaveBeenCalledWith({ pathname: "/posts/[id]", params: { id: "p1" } });
+    expect(router.push).toHaveBeenCalledWith({ pathname: "/posts/[id]", params: { id: "p1", comment: "c1" } });
   });
 
   it("explains when nothing matches", async () => {

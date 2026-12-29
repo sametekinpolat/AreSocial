@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, FlatList, Pressable, TextInput, View } from "react-native";
-import { Stack, router, useLocalSearchParams } from "expo-router";
+import { Stack, router, useLocalSearchParams, useNavigation } from "expo-router";
 import { Clock, CloudOff, FileText, Flame, MessageSquare, Search, SearchX, Sparkles, Users, UsersRound, X, type LucideIcon } from "lucide-react-native";
 import type { CommentSearchHit, CommunitySearchHit, PostSearchHit, SearchResponse, UserSearchHit } from "@aresocial/shared/api";
 import { formatKarma, formatTotal } from "@aresocial/shared/format";
@@ -8,9 +8,11 @@ import { SEARCH_LIMITS, SEARCH_TYPES, parseSearchParams, type SearchSort, type S
 import { CommunityCard } from "@/components/community/community-card";
 import { PostCard } from "@/components/post/post-card";
 import { Highlighted } from "@/components/search/search-overlay";
-import { Avatar, Button, Card, Chip, EmptyState, RelativeTime, Skeleton, Text, UserBadge } from "@/components/ui";
+import { Avatar, Button, Card, Chip, EmptyState, RelativeTime, SegmentedControl, Skeleton, Text, UserBadge } from "@/components/ui";
 import { canSearch, normalizeQuery, useRecentSearches, useSearchResults } from "@/hooks/use-search";
 import { errorMessage } from "@/lib/errors";
+import { postRoute } from "@/lib/routes";
+import { useSession } from "@/providers/session";
 import { useTheme } from "@/theme/theme-provider";
 
 const TYPES: Record<SearchType, { label: string; icon: LucideIcon }> = {
@@ -31,6 +33,17 @@ const SORT_ICONS: Record<SearchSort, LucideIcon> = { relevance: Sparkles, new: C
 
 type Hit = PostSearchHit | CommentSearchHit | CommunitySearchHit | UserSearchHit;
 
+/** Runs `clear` when the signed-in account leaves. The screen stays open then, also behind others (#430). */
+function useWhenAccountLeaves(clear: () => void) {
+  const id = useSession().user?.id;
+  const last = useRef(id);
+  useEffect(() => {
+    const before = last.current;
+    last.current = id;
+    if (before && before !== id) clear();
+  });
+}
+
 /**
  * Search results (#268), the web's search page on a phone: posts, comments,
  * communities and people with counts, and the web's sorts. Everything is in
@@ -40,6 +53,9 @@ type Hit = PostSearchHit | CommentSearchHit | CommunitySearchHit | UserSearchHit
 export default function SearchScreen() {
   const raw = useLocalSearchParams<{ q?: string; type?: string; sort?: string; community?: string }>();
   const params = parseSearchParams(raw);
+  // `router.setParams` would change the screen in front, which may be another one.
+  const navigation = useNavigation<{ setParams(params: Record<string, string | undefined>): void }>();
+  useWhenAccountLeaves(() => navigation.setParams({ q: "", type: undefined, sort: undefined, community: undefined }));
   const results = useSearchResults({ q: params.q, type: params.type, sort: params.sort, community: params.community });
   const first = results.data?.pages[0];
   const scope = first?.community?.name ?? params.community ?? null;
@@ -58,23 +74,22 @@ export default function SearchScreen() {
           <Chip tone="tint" selected icon={X} label={`in c/${scope}`} accessibilityLabel={`Search everywhere, not only in c/${scope}`} onPress={() => go({ community: undefined })} />
         </View>
       )}
-      <View accessibilityRole="tablist" className="flex-row flex-wrap gap-2">
-        {SEARCH_TYPES.filter((t) => !scope || t === "posts" || t === "comments").map((t) => (
-          <Chip
-            key={t}
-            icon={TYPES[t].icon}
-            label={first && canSearch(params.q) ? `${TYPES[t].label} ${formatTotal(first.counts[t], first.more?.[t])}` : TYPES[t].label}
-            selected={type === t}
-            accessibilityRole="tab"
-            onPress={() => go({ type: t })}
-          />
-        ))}
-      </View>
-      <View className="flex-row flex-wrap gap-2">
-        {(["relevance", "new", "top"] as const).map((s) => (
-          <Chip key={s} tone="neutral" icon={SORT_ICONS[s]} label={SORT_LABELS[type][s]} selected={params.sort === s} onPress={() => go({ sort: s })} />
-        ))}
-      </View>
+      <SegmentedControl
+        label="Search for"
+        value={type}
+        onChange={(t) => go({ type: t })}
+        options={SEARCH_TYPES.filter((t) => !scope || t === "posts" || t === "comments").map((t) => ({
+          value: t,
+          icon: TYPES[t].icon,
+          label: first && canSearch(params.q) ? `${TYPES[t].label} ${formatTotal(first.counts[t], first.more?.[t])}` : TYPES[t].label,
+        }))}
+      />
+      <SegmentedControl
+        label="Sort results"
+        value={params.sort}
+        onChange={(s) => go({ sort: s })}
+        options={(["relevance", "new", "top"] as const).map((s) => ({ value: s, icon: SORT_ICONS[s], label: SORT_LABELS[type][s] }))}
+      />
       {first && canSearch(params.q) && (
         <Text variant="small">
           {formatTotal(first.total, first.more?.[first.type])} {first.total === 1 ? "result" : "results"} for “{params.q}”
@@ -134,6 +149,7 @@ function SearchField({ initial, onSubmit }: { initial: string; onSubmit: (q: str
   const { colors } = useTheme();
   const recent = useRecentSearches();
   const [value, setValue] = useState(initial);
+  useWhenAccountLeaves(() => setValue(""));
   const submit = () => {
     const q = normalizeQuery(value);
     if (!q) return;
@@ -158,7 +174,7 @@ function SearchField({ initial, onSubmit }: { initial: string; onSubmit: (q: str
         className="h-11 flex-1 font-body text-[15px] text-fg"
       />
       {value.length > 0 && (
-        <Pressable accessibilityRole="button" accessibilityLabel="Clear search" onPress={() => setValue("")} hitSlop={8}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Clear search" onPress={() => setValue("")} hitSlop={13}>
           <X size={18} color={colors["fg-subtle"]} />
         </Pressable>
       )}
@@ -184,7 +200,7 @@ function ResultRow({ type, item }: { type: SearchResponse["type"]; item: Hit }) 
 function CommentHit({ hit }: { hit: CommentSearchHit }) {
   const author = hit.author.username ? `u/${hit.author.username}` : "[deleted]";
   return (
-    <Pressable accessibilityRole="link" onPress={() => router.push({ pathname: "/posts/[id]", params: { id: hit.post.id } })} className="active:opacity-80">
+    <Pressable accessibilityRole="link" onPress={() => router.push(postRoute(hit.post.id, hit.id))} className="active:opacity-80">
       <Card className="gap-2 p-4">
         <View className="flex-row items-center gap-2">
           <Avatar name={hit.author.username ?? "?"} uri={hit.author.image} size="xs" />

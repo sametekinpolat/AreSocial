@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { GraduationCap, Loader2, MailCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -12,6 +12,8 @@ import { SectionCard } from "@/components/ui/section-card";
 import { toast } from "@/components/ui/toast";
 import { UserBadge } from "@/components/ui/user-badge";
 import { BadgePicker } from "@/components/badges/badge-picker";
+import { useFormError } from "@/hooks/use-form-error";
+import { useSend } from "@/hooks/use-send";
 import {
   cancelStaffVerificationAction,
   changeStaffTitleAction,
@@ -57,16 +59,16 @@ export function StaffVerificationCard({ state }: { state: StaffVerificationState
 
 function VerifyForm({ state, titles }: { state: StaffVerificationState; titles: Pickable[] }) {
   const router = useRouter();
-  const [isPending, startTransition] = useTransition();
+  const [isPending, send] = useSend();
   const [badgeId, setBadgeId] = useState<string | null>(state.pending?.badgeId ?? null);
   const [email, setEmail] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useFormError("Your staff title wasn't requested.");
   const domains = state.domains.map((d) => `@${d}`).join(", ");
 
   function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!badgeId) return setError("Pick your title.");
-    startTransition(async () => {
+    send(async () => {
       const result = await callAction(() => requestStaffVerificationAction({ badgeId, email }));
       if (!result.ok) return setError(result.error);
       setError(null);
@@ -77,7 +79,7 @@ function VerifyForm({ state, titles }: { state: StaffVerificationState; titles: 
   }
 
   function cancel() {
-    startTransition(async () => {
+    send(async () => {
       const result = await callAction(() => cancelStaffVerificationAction());
       toast.fromResult(result.ok ? { success: result.message } : { error: result.error });
       if (!("requestFailed" in result)) router.refresh();
@@ -136,13 +138,13 @@ function VerifyForm({ state, titles }: { state: StaffVerificationState; titles: 
 
 function ChangeTitle({ current, titles }: { current: NonNullable<StaffVerificationState["current"]>; titles: Pickable[] }) {
   const router = useRouter();
-  const [isPending, startTransition] = useTransition();
+  const [isPending, send] = useSend();
   const [badgeId, setBadgeId] = useState<string | null>(current.id);
   const choices = titles.some((t) => t.id === current.id) || !current.id ? titles : [{ ...current, id: current.id } as Pickable, ...titles];
 
   function save() {
     if (!badgeId) return;
-    startTransition(async () => {
+    send(async () => {
       const result = await callAction(() => changeStaffTitleAction(badgeId));
       toast.fromResult(result.ok ? { success: result.message } : { error: result.error });
       if (result.ok) router.refresh();

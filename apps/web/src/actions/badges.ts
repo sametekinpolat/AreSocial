@@ -1,8 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { auth } from "@/auth";
-import { fail, type ServiceResult } from "@/lib/services/result";
+import { type ServiceResult } from "@/lib/services/result";
 import {
   assignBadge,
   createBadge,
@@ -17,17 +16,18 @@ import {
   changeStaffTitle,
   requestStaffVerification,
 } from "@/lib/services/staff-verification";
+import { requireViewer } from "@/lib/viewer";
 
 /**
  * Badge management (#138). Every service checks that the caller is a
  * global moderator; these only add the session.
  */
 
-const SIGNED_OUT = fail("FORBIDDEN", "You must be logged in.");
+const SIGNED_OUT = "You must be logged in.";
 
 async function asModerator<T>(run: (userId: string) => Promise<ServiceResult<T>>): Promise<ServiceResult<T>> {
-  const session = await auth();
-  if (!session?.user?.id) return SIGNED_OUT;
+  const session = await requireViewer(SIGNED_OUT);
+  if (session.refused) return session.refused;
   const result = await run(session.user.id);
   // Badges show on profiles, posts and comments everywhere.
   if (result.ok) revalidatePath("/", "layout");
@@ -59,16 +59,16 @@ export async function revokeBadgeAction(input: unknown) {
 }
 
 export async function findUsersForBadgesAction(query: string) {
-  const session = await auth();
-  if (!session?.user?.id) return SIGNED_OUT;
+  const session = await requireViewer(SIGNED_OUT);
+  if (session.refused) return session.refused;
   return findUsersForBadges(session.user.id, query);
 }
 
 // ─── Self-service staff verification (any signed-in user) ─────────────────
 
 async function asUser<T>(run: (userId: string) => Promise<ServiceResult<T>>): Promise<ServiceResult<T>> {
-  const session = await auth();
-  if (!session?.user?.id) return SIGNED_OUT;
+  const session = await requireViewer(SIGNED_OUT);
+  if (session.refused) return session.refused;
   const result = await run(session.user.id);
   if (result.ok) revalidatePath("/", "layout");
   return result;

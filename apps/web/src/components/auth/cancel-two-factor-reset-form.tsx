@@ -1,23 +1,25 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { Loader2, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { InlineAlert } from "@/components/ui/inline-alert";
+import { useFormError } from "@/hooks/use-form-error";
+import { useSend } from "@/hooks/use-send";
 import { cancelTwoFactorResetByLinkAction } from "@/actions/two-factor";
 import { callAction } from "@/lib/call-action";
-import { istanbulTime } from "@/lib/istanbul-time";
+import { formatDateTime } from "@aresocial/shared/event-time";
 
 /** The confirmation step of the emailed "Cancel the reset" link (#349). */
 export function CancelTwoFactorResetForm({ token, takesEffectAt }: { token: string; takesEffectAt: string }) {
-  const [isPending, startTransition] = useTransition();
-  const [error, setError] = useState<string | null>(null);
+  const [isPending, send] = useSend();
+  const [error, setError] = useFormError("The request wasn't cancelled.");
   const [done, setDone] = useState<string | null>(null);
 
   function cancel() {
     setError(null);
-    startTransition(async () => {
+    send(async () => {
       const result = await callAction(() => cancelTwoFactorResetByLinkAction(token));
       if ("error" in result) setError(result.error);
       else setDone(result.success);
@@ -42,7 +44,7 @@ export function CancelTwoFactorResetForm({ token, takesEffectAt }: { token: stri
   return (
     <div className="space-y-4">
       <p className="text-sm text-fg-muted">
-        Two-factor authentication will be turned off on <strong className="text-fg">{istanbulTime(takesEffectAt)}</strong>, and
+        Two-factor authentication will be turned off on <strong className="text-fg">{formatDateTime(takesEffectAt)}</strong>, and
         every device will be signed out. Cancel it to keep everything as it is. If you asked for this, close this page.
       </p>
       {error && <InlineAlert tone="danger">{error}</InlineAlert>}

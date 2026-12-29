@@ -1,8 +1,9 @@
 import { useInfiniteQuery, useQuery, useQueryClient, type InfiniteData, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import type { Page } from "@aresocial/shared/api";
-import type { CommunityPostSort } from "@aresocial/shared/validations/api";
+import type { CommunityPostSort, HomeFeedSort } from "@aresocial/shared/validations/api";
 import type { FeedPostData } from "@aresocial/shared/posts";
 import { api } from "@/lib/api";
+import { findSearchedPost, updateSearchResults } from "./use-search";
 
 /**
  * Reading posts and communities (#173), with TanStack Query: infinite lists
@@ -11,19 +12,25 @@ import { api } from "@/lib/api";
  */
 
 export const postKeys = {
+  /** Every home feed: Latest, Top and Events (#420). */
   feed: ["posts", "feed"] as const,
+  homeFeed: (sort: HomeFeedSort) => ["posts", "feed", sort] as const,
   /** `flair` (#320): only that flair's posts; every list of the community starts with `["posts", "community", name]`. */
   community: (name: string, sort: CommunityPostSort, flair: string | null = null) => ["posts", "community", name, sort, flair ?? "all"] as const,
   post: (id: string) => ["post", id] as const,
 };
 
-/** Changes a post in every cached copy: feed, community lists and its page. */
+/**
+ * Changes a post in every cached copy: feed, community lists, its page and
+ * search results (#427). A new place that keeps posts belongs here too.
+ */
 export function patchCachedPost(queryClient: QueryClient, id: string, patch: (post: FeedPostData) => FeedPostData) {
   const apply = (post: FeedPostData) => (post.id === id ? patch(post) : post);
   queryClient.setQueriesData<InfiniteData<Page<FeedPostData>>>({ queryKey: ["posts"] }, (data) =>
     data ? { ...data, pages: data.pages.map((page) => ({ ...page, items: page.items.map(apply) })) } : data
   );
   queryClient.setQueryData<FeedPostData>(postKeys.post(id), (post) => (post ? apply(post) : post));
+  updateSearchResults(queryClient, "posts", (hit) => (hit.id === id ? { ...patch(hit), highlight: hit.highlight } : hit));
 }
 
 export const communityKeys = {
@@ -89,8 +96,8 @@ export async function refreshFromTop(queryClient: QueryClient, queryKey: QueryKe
   await queryClient.refetchQueries({ queryKey, exact: true });
 }
 
-export function useFeed() {
-  return useInfiniteQuery({ queryKey: postKeys.feed, ...postListOptions((cursor) => api.feed(cursor)) });
+export function useFeed(sort: HomeFeedSort) {
+  return useInfiniteQuery({ queryKey: postKeys.homeFeed(sort), ...postListOptions((cursor) => api.feed(sort, cursor)) });
 }
 
 export function useCommunityPosts(name: string, sort: CommunityPostSort, flair: string | null = null) {
@@ -104,7 +111,7 @@ export function useCommunity(name: string) {
   return useQuery({ queryKey: communityKeys.detail(name), queryFn: () => api.communities.get(name) });
 }
 
-/** A post seen in any loaded list, so its page opens instantly while it refreshes. */
+/** A post seen in any loaded list or search, so its page opens instantly while it refreshes. */
 export function findLoadedPost(queryClient: QueryClient, id: string): FeedPostData | undefined {
   for (const [, data] of queryClient.getQueriesData<InfiniteData<Page<FeedPostData>>>({ queryKey: ["posts"] })) {
     for (const page of data?.pages ?? []) {
@@ -112,7 +119,7 @@ export function findLoadedPost(queryClient: QueryClient, id: string): FeedPostDa
       if (post) return post;
     }
   }
-  return undefined;
+  return findSearchedPost(queryClient, id);
 }
 
 export function usePost(id: string) {
@@ -124,15 +131,15 @@ export function usePost(id: string) {
   });
 }
 
-/** Every post of an infinite list, without repeats when pages shift between loads. */
-export function flattenPages(data: InfiniteData<Page<FeedPostData>> | undefined): FeedPostData[] {
+/** Every item of an infinite list, without repeats when pages shift between loads. */
+export function flattenPages<T extends { id: string }>(data: InfiniteData<Page<T>> | undefined): T[] {
   const seen = new Set<string>();
-  const out: FeedPostData[] = [];
+  const out: T[] = [];
   for (const page of data?.pages ?? []) {
-    for (const post of page.items) {
-      if (seen.has(post.id)) continue;
-      seen.add(post.id);
-      out.push(post);
+    for (const item of page.items) {
+      if (seen.has(item.id)) continue;
+      seen.add(item.id);
+      out.push(item);
     }
   }
   return out;

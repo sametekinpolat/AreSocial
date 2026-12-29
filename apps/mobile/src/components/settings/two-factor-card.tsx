@@ -3,6 +3,7 @@ import { View } from "react-native";
 import { router } from "expo-router";
 import { KeyRound, ShieldCheck, type LucideIcon } from "lucide-react-native";
 import type { TwoFactorStatus } from "@aresocial/shared/api";
+import { formatDateTime } from "@aresocial/shared/event-time";
 import { formatRelativeDate } from "@aresocial/shared/format";
 import { FEW_RECOVERY_CODES } from "@aresocial/shared/two-factor";
 import { known } from "@aresocial/shared/unknown";
@@ -119,10 +120,10 @@ function Row({ icon: Icon, label, detail, children }: { icon: LucideIcon; label:
 function PendingReset({ at }: { at: string }) {
   const { cancelReset } = useTwoFactorActions();
   const toast = useToast();
-  const when = new Date(at).toLocaleString("en-GB", { dateStyle: "long", timeStyle: "short" });
+  const when = formatDateTime(at);
   return (
     <View className="gap-2">
-      <InlineAlert tone="danger">
+      <InlineAlert tone="danger" announce={false}>
         {`The AreSocial team was asked to turn this off for you. It happens on ${when}. If you didn't ask, cancel it and change your password.`}
       </InlineAlert>
       <View className="flex-row justify-end">

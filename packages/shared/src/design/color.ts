@@ -63,6 +63,26 @@ export function oklchToHex(value: string): string {
   return oklabToHex(parseOklch(value));
 }
 
+const channels = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+
+/** WCAG contrast between two solid `#rrggbb` colours: 1 to 21. Normal text needs 4.5, icons 3. */
+export function contrast(a: string, b: string): number {
+  const [low, high] = [a, b]
+    .map((hex) => {
+      const [r, g, blue] = channels(hex).map((c) => toLinear(c / 255));
+      return 0.2126 * r + 0.7152 * g + 0.0722 * blue;
+    })
+    .sort((x, y) => x - y);
+  return (high + 0.05) / (low + 0.05);
+}
+
+/** The solid colour you see when `top` (`#rrggbb` or `#rrggbbaa`) lies on the solid `bottom`. */
+export function flatten(top: string, bottom: string): string {
+  const alpha = top.length > 7 ? parseInt(top.slice(7), 16) / 255 : 1;
+  const under = channels(bottom);
+  return `#${channels(top).map((c, i) => byte((c * alpha + under[i] * (1 - alpha)) / 255)).join("")}`;
+}
+
 /**
  * `color-mix(in oklab, a percent%, b)` for hex colours. `b` may be
  * `"transparent"`, which keeps `a`'s colour at `percent`% opacity.

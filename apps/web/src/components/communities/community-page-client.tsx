@@ -1,6 +1,7 @@
 "use client";
 
-import { useImperativeHandle, useRef, useState, useTransition } from "react";
+import { useImperativeHandle, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { useComposeRequest } from "@/lib/compose";
 import Link from "next/link";
 import { useRouter, usePathname } from "next/navigation";
@@ -45,20 +46,23 @@ import type { BadgeDisplay } from "@aresocial/shared/badges";
 import { FeedMore } from "@/components/post/feed-more";
 import { useInfiniteFeed } from "@/hooks/use-infinite-feed";
 import { loadCommunityPostsAction } from "@/actions/feed";
-import type { CommunityFlairsResponse, Page } from "@aresocial/shared/api";
+import type { CommunityEvent, CommunityFlairsResponse, Page } from "@aresocial/shared/api";
 import type { FlairOption } from "@aresocial/shared/validations/flair";
 import { AuthPrompt } from "@/components/auth/auth-prompt";
 import { InviteUserForm } from "@/components/communities/invite-user-form";
 import { CreateEventForm } from "@/components/communities/create-event-form";
 import { useMembership } from "@/hooks/use-membership";
-import { PostEditor } from "@/components/post/editor/post-editor";
+import { PostEditor, preloadPostEditorProps } from "@/components/post/editor/lazy-post-editor";
+import { useDiscardSheet } from "@/hooks/use-discard-sheet";
 import { usePostComposer } from "@/hooks/use-post-composer";
+import { useRsvp } from "@/hooks/use-rsvp";
+import { useSend } from "@/hooks/use-send";
 import { ComposerFlairPicker } from "@/components/flairs/composer-flair-picker";
 import { FlairFilter } from "@/components/flairs/flair-filter";
-import { rsvpEventAction } from "@/actions/events";
 import { callAction } from "@/lib/call-action";
 import type { Dated } from "@/lib/dated";
-import { announceRsvp } from "@/components/post/event-ticket";
+import { CONTINUE_DRAFT_LABEL } from "@/lib/post-draft";
+import { draftPlace } from "@/lib/unsent-drafts";
 import { cn, slugify } from "@/lib/utils";
 import { formatCount, formatMonthYear } from "@/lib/format";
 import { SectionCard } from "@/components/ui/section-card";
@@ -86,17 +90,6 @@ type Moderator = {
   badge?: BadgeDisplay | null;
 };
 
-type CommunityEvent = {
-  id: string;
-  title: string;
-  description: string | null;
-  startTime: string;
-  endTime: string;
-  postId: string | null;
-  participantCount: number;
-  isParticipating: boolean;
-};
-
 type CommunityInfo = {
   id: string;
   name: string;
@@ -118,7 +111,7 @@ type CommunityPageClientProps = {
   /** The first batch for `currentSort`; the rest loads as the reader scrolls (#167). */
   feed: Page<CommunityPost>;
   moderators: Moderator[];
-  events: CommunityEvent[];
+  events: (CommunityEvent & Dated)[];
   isMember: boolean;
   /** Banned here (#401): shown where Join would be. */
   isBanned: boolean;
@@ -255,11 +248,24 @@ function CommunityComposer({
   ref?: React.Ref<ComposerHandle>;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const titleRef = useRef<HTMLTextAreaElement>(null);
+  const promptRef = useRef<HTMLButtonElement>(null);
   const { data: session } = useSession();
   const [isExpanded, setIsExpanded] = useState(false);
-  const composer = usePostComposer(communityId, flairs);
+  const composer = usePostComposer(draftPlace.community(communityId), {
+    into: { id: communityId, name: communityName },
+    initialFlairs: flairs,
+  });
   const { isPending, canSubmit, status } = composer;
+  const close = () => {
+    setIsExpanded(false);
+    composer.reset();
+  };
+  const discard = useDiscardSheet({
+    kind: composer.saved ? "edit" : "post",
+    onDiscard: close,
+    focusText: () => composer.editorRef.current?.focus(),
+    focusAfterDiscard: () => promptRef.current?.focus(),
+  });
 
   const handle = session?.user?.username || session?.user?.name || "you";
   const statusBlock = (
@@ -272,11 +278,10 @@ function CommunityComposer({
   // Lets the global + button open this composer.
   useImperativeHandle(ref, () => ({
     open() {
-      setIsExpanded(true);
-      setTimeout(() => {
-        containerRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
-        titleRef.current?.focus({ preventScroll: true });
-      }, 250);
+      // Focus the title at once: later, it would take the focus from where the reader went next (#420).
+      flushSync(() => setIsExpanded(true));
+      composer.editorRef.current?.focus();
+      containerRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
     },
   }));
 
@@ -291,13 +296,15 @@ function CommunityComposer({
       {!isExpanded ? (
         <>
           <button
+            ref={promptRef}
             type="button"
             onClick={() => setIsExpanded(true)}
+            {...preloadPostEditorProps}
             className="flex w-full items-center gap-3 text-left"
           >
             <Avatar name={handle} src={session?.user?.image} size="md" />
             <span className="flex h-11 flex-1 items-center truncate rounded-chip bg-surface-2 px-4 text-[15px] text-fg-subtle transition-colors hover:bg-surface-3">
-              Share something with c/{communityName}
+              {composer.isEmpty ? `Share something with c/${communityName}` : CONTINUE_DRAFT_LABEL}
             </span>
           </button>
           {status?.type === "success" && <div className="pt-3">{statusBlock}</div>}
@@ -307,13 +314,13 @@ function CommunityComposer({
           className="flex flex-col gap-3"
           onSubmit={(e) => {
             e.preventDefault();
-            composer.submit({ communityId }, () => setIsExpanded(false));
+            composer.submit(() => setIsExpanded(false));
           }}
         >
           <PostEditor
             key={composer.editorKey}
+            initial={composer.draft}
             handleRef={composer.editorRef}
-            titleRef={titleRef}
             autoFocus
             onChange={composer.setDraft}
             disabled={isPending}
@@ -326,10 +333,7 @@ function CommunityComposer({
               size="sm"
               variant="ghost"
               disabled={isPending}
-              onClick={() => {
-                setIsExpanded(false);
-                composer.reset();
-              }}
+              onClick={() => (composer.unsaved ? discard.ask() : close())}
             >
               Cancel
             </Button>
@@ -339,6 +343,7 @@ function CommunityComposer({
           </div>
         </form>
       )}
+      {discard.sheet}
     </div>
   );
 }
@@ -371,8 +376,61 @@ function SortTabs({ currentSort, currentFlair }: { currentSort: string; currentF
 
 // ─── Events panel ─────────────────────────────────────────────────────────────
 
+function EventRow({
+  event,
+  communityName,
+  isClosed,
+  onGuestAction,
+}: {
+  event: CommunityEvent & Dated;
+  communityName: string;
+  isClosed: boolean;
+  /** Set for guests: takes the tap instead of an RSVP. */
+  onGuestAction?: () => void;
+}) {
+  const { going, participantCount, toggle, isPending } = useRsvp(event, communityName);
+  const start = eventTimeParts(event.startTime);
+  const href = event.postId ? `/communities/${communityName}/comments/${event.postId}/${slugify(event.title)}` : null;
+  const info = (
+    <span className="min-w-0 flex-1">
+      <span className="line-clamp-2 text-sm font-semibold">{event.title}</span>
+      <span className="mt-0.5 block text-xs text-fg-muted">
+        {start.time} · {participantCount} going
+      </span>
+    </span>
+  );
+
+  return (
+    <li className="flex items-center gap-3 rounded-[0.9rem] p-2 transition-colors hover:bg-surface-2">
+      <span className="flex w-11 shrink-0 flex-col items-center rounded-[0.7rem] bg-event py-1 leading-none text-event-fg">
+        <span className="text-[10px] font-bold uppercase">{start.month}</span>
+        <span className="font-display text-lg font-extrabold">{start.day}</span>
+      </span>
+      {href ? (
+        <Link href={href} className="min-w-0 flex-1">
+          {info}
+        </Link>
+      ) : (
+        info
+      )}
+      {!isClosed && (
+        <Button
+          size="xs"
+          variant={going ? "outline" : "event"}
+          onClick={onGuestAction ?? toggle}
+          disabled={isPending}
+          aria-pressed={going}
+        >
+          {going ? <Check /> : null}
+          {going ? "Going" : "RSVP"}
+        </Button>
+      )}
+    </li>
+  );
+}
+
 function EventsPanel({
-  events: initialEvents,
+  events,
   canManagePosts,
   communityId,
   communityName,
@@ -380,7 +438,7 @@ function EventsPanel({
   onGuestAction,
   isClosed,
 }: {
-  events: CommunityEvent[];
+  events: (CommunityEvent & Dated)[];
   isClosed: boolean;
   canManagePosts: boolean;
   communityId: string;
@@ -388,30 +446,7 @@ function EventsPanel({
   currentUserId: string | null;
   onGuestAction: () => void;
 }) {
-  const [events, setEvents] = useState(initialEvents);
   const [showCreateForm, setShowCreateForm] = useState(false);
-  const [isPending, startTransition] = useTransition();
-
-  function handleRsvp(eventId: string) {
-    if (!currentUserId) {
-      onGuestAction();
-      return;
-    }
-
-    const prev = events.find((e) => e.id === eventId);
-    if (!prev) return;
-    const going = !prev.isParticipating;
-    const show = (isParticipating: boolean, participantCount: number) =>
-      setEvents((es) => es.map((e) => (e.id === eventId ? { ...e, isParticipating, participantCount } : e)));
-    show(going, prev.participantCount + (going ? 1 : -1));
-
-    startTransition(async () => {
-      const result = await callAction(() => rsvpEventAction(eventId, communityName, going));
-      if ("error" in result) show(prev.isParticipating, prev.participantCount);
-      else show(result.going, result.participantCount);
-      announceRsvp(result);
-    });
-  }
 
   // Closed: no new events or RSVPs (#196).
   const canSchedule = canManagePosts && !isClosed;
@@ -445,52 +480,15 @@ function EventsPanel({
         <p className="text-sm text-fg-muted">No upcoming events yet.</p>
       ) : (
         <ul className="-mx-2 space-y-1">
-          {events.map((event) => {
-            const start = eventTimeParts(event.startTime);
-            const href = event.postId
-              ? `/communities/${communityName}/comments/${event.postId}/${slugify(event.title)}`
-              : null;
-            const info = (
-              <span className="min-w-0 flex-1">
-                <span className="line-clamp-2 text-sm font-semibold">{event.title}</span>
-                <span className="mt-0.5 block text-xs text-fg-muted">
-                  {start.time} · {event.participantCount} going
-                </span>
-              </span>
-            );
-
-            return (
-              <li key={event.id} className="flex items-center gap-3 rounded-[0.9rem] p-2 transition-colors hover:bg-surface-2">
-                <span className="flex w-11 shrink-0 flex-col items-center rounded-[0.7rem] bg-event py-1 leading-none text-event-fg">
-                  <span className="text-[10px] font-bold uppercase">
-                    {start.month}
-                  </span>
-                  <span className="font-display text-lg font-extrabold">
-                    {start.day}
-                  </span>
-                </span>
-                {href ? (
-                  <Link href={href} className="min-w-0 flex-1">
-                    {info}
-                  </Link>
-                ) : (
-                  info
-                )}
-                {!isClosed && (
-                  <Button
-                    size="xs"
-                    variant={event.isParticipating ? "outline" : "event"}
-                    onClick={() => handleRsvp(event.id)}
-                    disabled={isPending}
-                    aria-pressed={event.isParticipating}
-                  >
-                    {event.isParticipating ? <Check /> : null}
-                    {event.isParticipating ? "Going" : "RSVP"}
-                  </Button>
-                )}
-              </li>
-            );
-          })}
+          {events.map((event) => (
+            <EventRow
+              key={event.id}
+              event={event}
+              communityName={communityName}
+              isClosed={isClosed}
+              onGuestAction={currentUserId ? undefined : onGuestAction}
+            />
+          ))}
         </ul>
       )}
     </SectionCard>
@@ -510,7 +508,7 @@ function AboutColumn({
 }: {
   community: CommunityInfo;
   moderators: Moderator[];
-  events: CommunityEvent[];
+  events: (CommunityEvent & Dated)[];
   canManagePosts: boolean;
   canInvite: boolean;
   currentUserId: string | null;
@@ -608,7 +606,8 @@ export function CommunityPageClient({
 
   // The global + button posts into this community.
   useComposeRequest(() => {
-    setMobileTab("posts");
+    // Shown before it opens: a hidden composer can't take the focus.
+    flushSync(() => setMobileTab("posts"));
     if (community.isClosed) return;
     if (!isLoggedIn) {
       openAuthPrompt();

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useTransition } from "react";
+import { useEffect } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Download, FileArchive, Loader2, ShieldBan, UserX } from "lucide-react";
@@ -14,6 +14,7 @@ import { RelativeTime } from "@/components/ui/relative-time";
 import { SectionCard } from "@/components/ui/section-card";
 import { toast } from "@/components/ui/toast";
 import { useBlock } from "@/hooks/use-block";
+import { useSend } from "@/hooks/use-send";
 import { requestDataExportAction } from "@/actions/settings";
 import { callAction } from "@/lib/call-action";
 import { formatShortDate, handleLabel } from "@/lib/format";
@@ -58,7 +59,7 @@ const PENDING_REFRESH_MS = 15_000;
 
 function DataExportCard({ state, size }: { state: DataExportState; size: string | null }) {
   const router = useRouter();
-  const [isPending, startTransition] = useTransition();
+  const [isPending, send] = useSend();
   const { latest, nextRequestAt } = state;
   const preparing = latest?.status === "PENDING";
 
@@ -71,7 +72,7 @@ function DataExportCard({ state, size }: { state: DataExportState; size: string 
   }, [preparing, router]);
 
   function request() {
-    startTransition(async () => {
+    send(async () => {
       const result = await callAction(() => requestDataExportAction());
       if (result.error) {
         toast.error(result.error);

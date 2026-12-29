@@ -3,7 +3,7 @@ import { Chip } from "@/components/ui/chip";
 import { ItemMeta, MetaDot, Quote } from "@/components/ui/item-list";
 import { describeDetail, REPORT_CATEGORIES, type ReportCategoryKey } from "@aresocial/shared/reports/categories";
 import { displayName, formatShortDate } from "@/lib/format";
-import { postPath } from "@/lib/utils";
+import { commentPath, postPath } from "@/lib/utils";
 
 type Person = { id: string; username: string | null };
 type PostRef = { id: string; title: string; communityName: string };
@@ -48,8 +48,11 @@ export function ReportSummary({
   const kind = reportKind(report);
   const reportedName = displayName(report.reportedUser, "Unknown user");
   const detail = report.category ? describeDetail(report.category, report.categoryDetail) : null;
-  const contentHref = (post: PostRef) =>
-    report.deletedCommunityName ? `/communities/${report.deletedCommunityName}/moderation` : postPath(post.communityName, post.id, post.title);
+  const contentHref = (post: PostRef, commentId?: string) => {
+    if (report.deletedCommunityName) return `/communities/${report.deletedCommunityName}/moderation`;
+    const at = [post.communityName, post.id, post.title] as const;
+    return commentId ? commentPath(...at, commentId) : postPath(...at);
+  };
   const removed = report.post?.isDeleted || report.comment?.isDeleted || !!report.message?.removedAt;
 
   return (
@@ -88,7 +91,7 @@ export function ReportSummary({
             {report.comment.body}
           </p>
           <Link
-            href={contentHref(report.comment.post)}
+            href={contentHref(report.comment.post, report.comment.id)}
             className="mt-1 inline-block text-xs font-semibold text-tint-text hover:underline"
           >
             On “{report.comment.post.title}”

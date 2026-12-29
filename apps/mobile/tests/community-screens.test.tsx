@@ -1,16 +1,17 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import type { QueryClient } from "@tanstack/react-query";
 import { router, useLocalSearchParams } from "expo-router";
 import { ApiRequestError } from "@aresocial/shared/client";
-import type { CommunitiesResponse, CommunityListItem, CommunityResponse } from "@aresocial/shared/api";
+import type { CommunitiesResponse, CommunityListItem, CommunityResponse, CommunitySearchResponse } from "@aresocial/shared/api";
 import CommunitiesScreen from "@/app/(app)/(tabs)/communities";
 import CommunityScreen from "@/app/(app)/communities/[name]";
 import CreateCommunityScreen from "@/app/(app)/create-community";
 import ScheduleEventScreen from "@/app/(app)/schedule-event";
-import { directoryKey } from "@/hooks/use-communities";
+import { directoryKey, setCachedMembership } from "@/hooks/use-communities";
 import { communityKeys } from "@/hooks/use-posts";
 import { api } from "@/lib/api";
 import { useSession } from "@/providers/session";
+import { cacheMyCommunities } from "./my-communities";
 import { TestProviders, testQueryClient } from "./providers";
 
 /** The community and event screens (#163), against a mocked API. */
@@ -27,6 +28,8 @@ jest.mock("@/lib/api", () => ({
   api: {
     communities: {
       list: jest.fn(),
+      joined: jest.fn(),
+      search: jest.fn(),
       get: jest.fn(),
       posts: jest.fn(),
       create: jest.fn(),
@@ -94,41 +97,201 @@ beforeEach(() => {
 
 describe("the community directory", () => {
   beforeEach(() => {
-    mocked.communities.list.mockResolvedValue({
-      communities: [
-        item({ name: "chess", description: "Weekly blitz", memberCount: 5, isMember: true }),
-        item({ name: "hiking", memberCount: 30 }),
-      ],
-      nextCursor: null,
-    } satisfies CommunitiesResponse);
+    const chess = item({ name: "chess", description: "Weekly blitz", memberCount: 5, isMember: true });
+    const hiking = item({ name: "hiking", memberCount: 30 });
+    mocked.communities.list.mockImplementation(async (sort) => answer(sort === "popular" ? [hiking, chess] : [chess, hiking]));
+    mocked.communities.joined.mockResolvedValue(answer([chess]));
   });
 
-  it("lists communities by popularity, searches and filters joined ones", async () => {
-    await wrap(<CommunitiesScreen />);
-    const names = async () => (await screen.findAllByRole("link")).map((l) => l.props.accessibilityLabel);
-    expect(await names()).toEqual(["c/hiking", "c/chess"]);
+  const answer = (communities: CommunityListItem[], nextCursor: string | null = null): CommunitiesResponse => ({ communities, nextCursor });
+  const names = () => screen.queryAllByRole("link").map((l) => l.props.accessibilityLabel);
+  const reachEnd = () => act(async () => void fireEvent(screen.getByTestId("communities"), "endReached"));
 
-    await fireEvent.press(screen.getByText("Joined 1"));
-    expect(await names()).toEqual(["c/chess"]);
-
-    await fireEvent.press(screen.getByText("Popular"));
-    await fireEvent.changeText(screen.getByLabelText("Search communities"), "BLITZ");
-    expect(await names()).toEqual(["c/chess"]);
-  });
-
-  it("offers to create a community that matches nothing", async () => {
+  it("shows Popular and New in the server's order, and asks for New when you open it", async () => {
     await wrap(<CommunitiesScreen />);
     await screen.findAllByRole("link");
-    await fireEvent.changeText(screen.getByLabelText("Search communities"), "Board Games!");
-    await fireEvent.press(await screen.findByText("Create c/Board_Games"));
-    expect(router.push).toHaveBeenCalledWith({ pathname: "/create-community", params: { name: "Board_Games" } });
+    expect(names()).toEqual(["c/hiking", "c/chess"]);
+    expect(mocked.communities.list.mock.calls).toEqual([["popular", undefined]]);
+
+    await fireEvent.press(screen.getByText("New"));
+    await waitFor(() => expect(names()).toEqual(["c/chess", "c/hiking"]));
+    expect(mocked.communities.list).toHaveBeenLastCalledWith("new", undefined);
+    expect(mocked.communities.search).not.toHaveBeenCalled();
+  });
+
+  it("loads the next page at the end, shows a repeated community once, and stops after the last (#426)", async () => {
+    mocked.communities.list.mockImplementation(async (_sort, cursor) =>
+      cursor ? answer([item({ name: "b" }), item({ name: "c" })]) : answer([item({ name: "a" }), item({ name: "b" })], "next")
+    );
+    await wrap(<CommunitiesScreen />);
+    await screen.findByRole("link", { name: "c/a" });
+    await reachEnd();
+    await waitFor(() => expect(names()).toEqual(["c/a", "c/b", "c/c"]));
+    await reachEnd();
+    expect(mocked.communities.list.mock.calls).toEqual([["popular", undefined], ["popular", "next"]]);
+  });
+
+  it("keeps the list when the next page fails, and tries again (#426)", async () => {
+    mocked.communities.list.mockResolvedValueOnce(answer([item({ name: "a" })], "next")).mockRejectedValueOnce(new ApiRequestError("NETWORK", "offline", 0));
+    await wrap(<CommunitiesScreen />);
+    await screen.findByRole("link", { name: "c/a" });
+    await reachEnd();
+    const retry = await screen.findByRole("button", { name: "Try again" });
+    expect(names()).toEqual(["c/a"]);
+
+    mocked.communities.list.mockResolvedValue(answer([item({ name: "b" })]));
+    await fireEvent.press(retry);
+    await waitFor(() => expect(names()).toEqual(["c/a", "c/b"]));
+    expect(mocked.communities.list).toHaveBeenLastCalledWith("popular", "next");
+  });
+
+  it("reloads only the top page on a pull (#426)", async () => {
+    mocked.communities.list.mockImplementation(async (_sort, cursor) => (cursor ? answer([item({ name: "b" })]) : answer([item({ name: "a" })], "next")));
+    await wrap(<CommunitiesScreen />);
+    await screen.findByRole("link", { name: "c/a" });
+    await reachEnd();
+    await screen.findByRole("link", { name: "c/b" });
+    await act(async () => screen.getByTestId("communities").props.refreshControl.props.onRefresh());
+    await waitFor(() => expect(names()).toEqual(["c/a"]));
+    expect(mocked.communities.list.mock.calls).toEqual([["popular", undefined], ["popular", "next"], ["popular", undefined]]);
+  });
+
+  describe("Joined (#426)", () => {
+    // The tab, not the "Joined" button on a card, which shows as soon as the list has loaded.
+    const openJoined = async (label: string) => fireEvent.press(await screen.findByRole("tab", { name: label }));
+
+    it("shows every community you're in, most members first, also ones Popular hasn't loaded", async () => {
+      mocked.communities.joined.mockResolvedValue(
+        answer([item({ name: "small", memberCount: 2, isMember: true }), item({ name: "old_closed", memberCount: 90, isMember: true, isClosed: true })])
+      );
+      await wrap(<CommunitiesScreen />);
+      await openJoined("Joined 2");
+      expect(names()).toEqual(["c/old_closed", "c/small"]);
+    });
+
+    it("drops a community you leave at once, and brings it back if leaving fails", async () => {
+      await wrap(<CommunitiesScreen />);
+      await openJoined("Joined 1");
+      await act(async () => setCachedMembership(client, "chess", { isMember: false, memberCount: 4 }));
+      await waitFor(() => expect(names()).toEqual([]));
+      expect(screen.getByText("Joined")).toBeOnTheScreen();
+      await act(async () => setCachedMembership(client, "chess", { isMember: true, memberCount: 5 }));
+      await waitFor(() => expect(names()).toEqual(["c/chess"]));
+    });
+
+    it("adds one you join, without moving Popular", async () => {
+      mocked.communities.setMembership.mockResolvedValue({ isMember: true, memberCount: 31 });
+      await wrap(<CommunitiesScreen />);
+      await screen.findByText("Joined 1");
+      mocked.communities.joined.mockResolvedValue(
+        answer([item({ name: "chess", memberCount: 5, isMember: true }), item({ name: "hiking", memberCount: 31, isMember: true })])
+      );
+      await fireEvent.press(screen.getByRole("button", { name: "Join c/hiking" }));
+      expect(await screen.findByText("Joined 2")).toBeOnTheScreen();
+      expect(mocked.communities.list).toHaveBeenCalledTimes(1);
+      await openJoined("Joined 2");
+      expect(names()).toEqual(["c/hiking", "c/chess"]);
+    });
+
+    it("never says you joined none while loading or after an error", async () => {
+      let fail!: (error: unknown) => void;
+      mocked.communities.joined.mockReturnValueOnce(new Promise((_, reject) => (fail = reject)));
+      await wrap(<CommunitiesScreen />);
+      await openJoined("Joined");
+      expect(screen.getByLabelText("Loading communities")).toBeOnTheScreen();
+      await act(async () => fail(new ApiRequestError("NETWORK", "offline", 0)));
+      expect(await screen.findByText("Couldn't load communities")).toBeOnTheScreen();
+      expect(screen.queryByText("You haven't joined any yet")).toBeNull();
+
+      mocked.communities.joined.mockResolvedValue(answer([]));
+      await fireEvent.press(screen.getByRole("button", { name: "Try again" }));
+      expect(await screen.findByText("You haven't joined any yet")).toBeOnTheScreen();
+    });
+  });
+
+  describe("its search (#421)", () => {
+    const found = (communities: CommunityListItem[], nameCheck: CommunitySearchResponse["nameCheck"] = null, more = false) =>
+      ({ communities, more, nameCheck, nextCursor: null }) satisfies CommunitySearchResponse;
+    const type = (text: string) => fireEvent.changeText(screen.getByLabelText("Search communities"), text);
+    const links = () => screen.queryAllByRole("link").map((l) => l.props.accessibilityLabel);
+
+    beforeEach(async () => {
+      await wrap(<CommunitiesScreen />);
+      await screen.findAllByRole("link");
+    });
+
+    it("asks the server, so it finds communities that aren't loaded", async () => {
+      mocked.communities.search.mockResolvedValue(found([item({ name: "Board_Games" })], { name: "board_games", taken: true }, true));
+      await type(" board  games ");
+      expect(await screen.findByRole("link", { name: "c/Board_Games" })).toBeOnTheScreen();
+      expect(links()).toEqual(["c/Board_Games"]);
+      expect(mocked.communities.search.mock.calls).toEqual([["board games"]]);
+      expect(screen.getByText("These are the best matches. Type more to narrow it down.")).toBeOnTheScreen();
+      expect(screen.queryByText(/^Create c/)).toBeNull();
+
+      await type("");
+      expect(links()).toEqual(["c/hiking", "c/chess"]);
+    });
+
+    it("shows yours first on Joined, then the others", async () => {
+      mocked.communities.search.mockResolvedValue(found([item({ name: "chess_club" }), item({ name: "chess", isMember: true })]));
+      await fireEvent.press(screen.getByText("Joined 1"));
+      await type("chess");
+      expect(await screen.findByRole("header", { name: "Your communities" })).toBeOnTheScreen();
+      expect(screen.getByRole("header", { name: "Other communities" })).toBeOnTheScreen();
+      expect(links()).toEqual(["c/chess", "c/chess_club"]);
+    });
+
+    it("offers a free name, but only once the search has finished", async () => {
+      let answer!: (response: CommunitySearchResponse) => void;
+      mocked.communities.search.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+      await type("Board Games!");
+      await waitFor(() => expect(mocked.communities.search).toHaveBeenCalled());
+      expect(screen.getByLabelText("Searching communities")).toBeOnTheScreen();
+      expect(screen.queryByText("Nothing matches")).toBeNull();
+
+      answer(found([], { name: "Board_Games", taken: false }));
+      await fireEvent.press(await screen.findByText("Create c/Board_Games"));
+      expect(router.push).toHaveBeenCalledWith({ pathname: "/create-community", params: { name: "Board_Games" } });
+
+      // An answer for the older text says nothing about the new one.
+      mocked.communities.search.mockReturnValue(new Promise(() => {}));
+      await type("Board Games 2");
+      expect(screen.queryByText(/^Create c/)).toBeNull();
+      expect(screen.queryByText("Nothing matches")).toBeNull();
+    });
+
+    it("offers nothing for a taken name or text that makes no name", async () => {
+      mocked.communities.search.mockResolvedValue(found([], { name: "gone_club", taken: true }));
+      await type("gone club");
+      expect(await screen.findByText("No community matches “gone club”, but the name c/gone_club is already taken.")).toBeOnTheScreen();
+      expect(screen.queryByText(/^Create c/)).toBeNull();
+
+      mocked.communities.search.mockResolvedValue(found([]));
+      await type("!?");
+      expect(await screen.findByText("No community matches “!?”. Try another word.")).toBeOnTheScreen();
+      expect(screen.queryByText(/^Create c/)).toBeNull();
+    });
+
+    it("says why a search failed and tries again", async () => {
+      const message = "You're searching very fast. Please wait a moment and try again.";
+      mocked.communities.search.mockRejectedValueOnce(new ApiRequestError("RATE_LIMITED", message, 429));
+      await type("board games");
+      expect(await screen.findByText(message)).toBeOnTheScreen();
+      expect(screen.queryByText("Nothing matches")).toBeNull();
+
+      mocked.communities.search.mockResolvedValue(found([item({ name: "Board_Games" })]));
+      await fireEvent.press(screen.getByRole("button", { name: "Try again" }));
+      expect(await screen.findByRole("link", { name: "c/Board_Games" })).toBeOnTheScreen();
+    });
   });
 
   it("hides Joined from guests and sends them to log in to create one", async () => {
     jest.mocked(useSession).mockReturnValue({ status: "signed-out", user: null } as unknown as ReturnType<typeof useSession>);
     await wrap(<CommunitiesScreen />);
     await screen.findAllByRole("link");
-    expect(screen.queryByText(/^Joined \d/)).toBeNull();
+    expect(screen.queryByRole("tab", { name: /^Joined/ })).toBeNull();
+    expect(mocked.communities.joined).not.toHaveBeenCalled();
     await fireEvent.press(screen.getByText("Start a community"));
     expect(router.push).toHaveBeenCalledWith("/login");
   });
@@ -342,6 +505,7 @@ describe("creating a community", () => {
     jest.mocked(useLocalSearchParams).mockReturnValue({ name: "Board Games!" });
     mocked.communities.create.mockResolvedValue({ name: "Board_Games" });
     client.setQueryData<CommunitiesResponse>(directoryKey, { communities: [], nextCursor: null });
+    const loadMine = cacheMyCommunities(client);
     await wrap(<CreateCommunityScreen />);
 
     const name = screen.getByLabelText("Name");
@@ -359,16 +523,25 @@ describe("creating a community", () => {
       expect(router.replace).toHaveBeenCalledWith({ pathname: "/communities/[name]", params: { name: "Board_Games" } })
     );
     expect(client.getQueryState(directoryKey)?.isInvalidated).toBe(true);
+    expect(loadMine).toHaveBeenCalledTimes(1); // for the composer and the sidebar (#490)
   });
 
-  it("shows the server's reason when the name is taken", async () => {
+  it("shows the server's reason when the name is taken, and opens the community that has it", async () => {
     jest.mocked(useLocalSearchParams).mockReturnValue({});
+    mocked.communities.search.mockResolvedValue({
+      communities: [item({ name: "chess_club" }), item({ name: "Chess" })],
+      more: false,
+      nameCheck: { name: "chess", taken: true },
+      nextCursor: null,
+    });
     mocked.communities.create.mockRejectedValue(new ApiRequestError("CONFLICT", "This community name is already taken.", 409));
     await wrap(<CreateCommunityScreen />);
     await fireEvent.changeText(screen.getByLabelText("Name"), "chess");
     await fireEvent.press(screen.getByRole("button", { name: "Create community" }));
     expect(await screen.findByText("This community name is already taken.")).toBeOnTheScreen();
     expect(router.replace).not.toHaveBeenCalled();
+    await fireEvent.press(await screen.findByRole("button", { name: "Open c/Chess" }));
+    expect(router.replace).toHaveBeenCalledWith({ pathname: "/communities/[name]", params: { name: "Chess" } });
   });
 });
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import { Award, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
@@ -10,6 +10,8 @@ import { InlineAlert } from "@/components/ui/inline-alert";
 import { toast } from "@/components/ui/toast";
 import { UserBadge } from "@/components/ui/user-badge";
 import { BadgePicker } from "@/components/badges/badge-picker";
+import { useFormError } from "@/hooks/use-form-error";
+import { useSend } from "@/hooks/use-send";
 import { assignBadgeAction, revokeBadgeAction } from "@/actions/badges";
 import { callAction } from "@/lib/call-action";
 import { BADGE_LIMITS, type BadgeDisplay } from "@aresocial/shared/badges";
@@ -83,11 +85,11 @@ function AssignSheet({
   assignable: BadgeAdmin["assignable"];
 }) {
   const [badgeId, setBadgeId] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [isPending, startTransition] = useTransition();
+  const [error, setError] = useFormError("The badge wasn't assigned.");
+  const [isPending, send] = useSend();
 
   const submit = () =>
-    startTransition(async () => {
+    send(async () => {
       if (!badgeId) return setError("Pick a badge.");
       const result = await callAction(() => assignBadgeAction({ badgeId, userId }));
       if (!result.ok) return setError(result.error);
@@ -132,11 +134,11 @@ function RevokeSheet({
   username: string;
 }) {
   const [reason, setReason] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [isPending, startTransition] = useTransition();
+  const [error, setError] = useFormError("The badge wasn't removed.");
+  const [isPending, send] = useSend();
 
   const submit = () =>
-    startTransition(async () => {
+    send(async () => {
       if (!badge) return;
       const result = await callAction(() => revokeBadgeAction({ badgeId: badge.id, userId, reason }));
       if (!result.ok) return setError(result.error);

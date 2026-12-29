@@ -1,6 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { gzipSync } from "node:zlib";
+import { randomBytes } from "node:crypto";
+import { brotliCompressSync, deflateSync, gzipSync } from "node:zlib";
 import sharp from "sharp";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
@@ -144,6 +145,61 @@ describe("safeFetch", () => {
     expect(Date.now() - started).toBeLessThan(2_000);
 
     expect((await failure(safeFetch(`${base}/nope`, { ...page, ...local() }))).message).toMatch(/404/);
+  });
+
+  describe.each([
+    ["uncompressed", null, (b: Buffer) => b],
+    ["gzip", "gzip", gzipSync],
+    ["deflate", "deflate", deflateSync],
+    ["brotli", "br", brotliCompressSync],
+  ] as const)("closes the connection (#468): %s", (_name, encoding, compress) => {
+    // Random text stays large when compressed, so it can't all sit in the buffers.
+    const body = compress(Buffer.from(randomBytes(3 * 1024 * 1024).toString("hex")));
+    const headers = { "content-type": "text/html", ...(encoding && { "content-encoding": encoding }) };
+
+    /** Serves `answer`, which never ends the response itself, and tells whether safeFetch closed the connection. */
+    function serve(answer: Handler) {
+      const closed = new Promise<void>((resolve) => {
+        routes.set("/page", (req, res) => {
+          req.socket.once("close", () => resolve());
+          answer(req, res);
+        });
+      });
+      return () =>
+        Promise.race([
+          closed.then(() => "closed"),
+          new Promise((resolve) => setTimeout(resolve, 3_000, "still open")),
+        ]);
+    }
+
+    it("after a page cut at the limit", async () => {
+      const connection = serve((_req, res) => void res.writeHead(200, headers).write(body));
+      expect(await safeFetch(`${base}/page`, { ...page, ...local(), truncate: true })).toMatchObject({ truncated: true });
+      expect(await connection()).toBe("closed");
+    });
+
+    it("after a size error", async () => {
+      const connection = serve((_req, res) => void res.writeHead(200, headers).write(body));
+      expect((await failure(safeFetch(`${base}/page`, { ...page, ...local() }))).kind).toBe("size");
+      expect(await connection()).toBe("closed");
+    });
+
+    it("after a download that stalls", async () => {
+      const connection = serve((_req, res) => void res.writeHead(200, headers).write(body.subarray(0, 1_000)));
+      expect((await failure(safeFetch(`${base}/page`, { ...page, ...local(), timeoutMs: 500 }))).kind).toBe("timeout");
+      expect(await connection()).toBe("closed");
+    });
+
+    it("after a download that breaks off, which fails at once", async () => {
+      const connection = serve((_req, res) => {
+        res.writeHead(200, headers).write(body.subarray(0, 1_000), () => setTimeout(() => res.destroy(), 50));
+      });
+      const started = Date.now();
+      const error = await failure(safeFetch(`${base}/page`, { ...page, ...local(), timeoutMs: 10_000 }));
+      expect(error).toMatchObject({ kind: "network", message: "The download failed." });
+      expect(Date.now() - started).toBeLessThan(5_000);
+      expect(await connection()).toBe("closed");
+    });
   });
 });
 

@@ -10,8 +10,40 @@ export const COMMUNITY_LIMITS = {
   descriptionMax: 500,
 } as const;
 
-/** Shared with the rule forms. `orderMax`: the most rules one new order can list. */
-export const RULE_LIMITS = { titleMax: 100, descriptionMax: 500, orderMax: 100 } as const;
+/** Letters that don't come apart into a plain letter and an accent. */
+const PLAIN_LETTERS: Record<string, string> = { ı: "i", ø: "o", Ø: "O", ł: "l", Ł: "L", đ: "d", Đ: "D", ß: "ss", æ: "ae", Æ: "AE", œ: "oe", Œ: "OE" };
+
+/** Turns free text ("Fotoğraf Kulübü!") into a valid name ("Fotograf_Kulubu"). */
+export function toCommunityName(text: string): string {
+  return text
+    .replace(/[ıøØłŁđĐßæÆœŒ]/g, (letter) => PLAIN_LETTERS[letter]!)
+    .normalize("NFD")
+    .replace(/[^\w\s]/g, "")
+    .trim()
+    .replace(/\s+/g, "_")
+    .slice(0, COMMUNITY_LIMITS.nameMax);
+}
+
+/** What's wrong with a name as typed, or `null`; the create forms show it. */
+export function nameProblem(name: string): string | null {
+  if (!name) return null;
+  if (!COMMUNITY_LIMITS.namePattern.test(name)) return "Only letters, numbers and underscores.";
+  if (name.length < COMMUNITY_LIMITS.nameMin) return `At least ${COMMUNITY_LIMITS.nameMin} characters.`;
+  return null;
+}
+
+/** The name to offer for a search (#421); `null` if it has too few usable letters. */
+export function offeredCommunityName(text: string): string | null {
+  const name = toCommunityName(text);
+  return /[a-zA-Z0-9]/.test(name) && !nameProblem(name) ? name : null;
+}
+
+/**
+ * Shared with the rule forms. `perCommunityMax`: the most rules a community
+ * can have. `orderMax`: the most one new order can list; higher, because
+ * communities from before the limit keep the rules they have (#381).
+ */
+export const RULE_LIMITS = { titleMax: 100, descriptionMax: 500, perCommunityMax: 20, orderMax: 100 } as const;
 
 /** A global moderator bringing a deleted community back (#399). */
 export const RestoreCommunitySchema = z.object({ communityId: z.uuid(), reason: reason("restoring the community") });

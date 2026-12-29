@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ComponentRef } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ComponentRef, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Alert, AppState, FlatList, Pressable, View } from "react-native";
 import { useFocusEffect } from "expo-router";
@@ -9,6 +9,7 @@ import { Copy, Flag, RotateCcw, Send, Trash2, X } from "lucide-react-native";
 import type { DirectMessage, MessageEligibility, MessagePerson } from "@aresocial/shared/api";
 import { goneLabel, messageActions, newDay, timeLabel } from "@aresocial/shared/message-format";
 import { compareMessages, stillUnsent } from "@aresocial/shared/message-merge";
+import { deliveries, FAILED_LABEL, WAITING_LABEL, type Delivery } from "@aresocial/shared/message-sender";
 import { MESSAGE_LIMITS } from "@aresocial/shared/validations/messages";
 import { useFollowNewest, useKeyboardScroll } from "@/components/layout/keyboard-list";
 import { openReport } from "@/components/safety/safety-menu-items";
@@ -16,12 +17,15 @@ import { FocusMenu, focusBackdrop, InlineAlert, Input, MenuItem, Text, useToast,
 import {
   catchUpConversation,
   messageKeys,
+  messageSender,
   useDeleteMessage,
+  useKeptText,
   useMarkConversationRead,
   useOutbox,
   type UnsentMessage,
 } from "@/hooks/use-messages";
 import { holdUpdate } from "@/lib/app-update";
+import { useAnnounceOnIOS } from "@/lib/announce";
 import { cx } from "@/lib/cx";
 import { setOpenConversation } from "@/lib/open-conversation";
 import { useCatchUp, useRealtime, useStreamEvents } from "@/providers/realtime";
@@ -37,7 +41,7 @@ import { MessageText, personName } from "./message-parts";
  * `conversationId` it's one about to start: the first message creates it.
  */
 
-type Row = { kind: "sent"; message: DirectMessage } | { kind: "pending"; item: UnsentMessage };
+type Row = { kind: "sent"; message: DirectMessage } | { kind: "pending"; item: UnsentMessage; delivery: Delivery };
 
 /** The count shows within this many characters of the limit. */
 const COUNT_FROM = 200;
@@ -60,15 +64,18 @@ export function Conversation({
   const { user } = useSession();
   const viewerId = user?.id ?? null;
   const insets = useSafeAreaInsets();
-  /** The held message's id and place; the message itself is read live, since it can be deleted meanwhile. */
+  /** The held message's id (an unsent one's key) and place; the message itself is read live, since it can be deleted meanwhile. */
   const [menuFor, setMenuFor] = useState<{ id: string; rect: FocusRect } | null>(null);
   const held = messages.find((m) => m.id === menuFor?.id);
-  const menuOpen = !!held && messageActions(held.state, held.senderId === viewerId).any;
   const outbox = useOutbox(other.id, conversationId);
   const unsent = stillUnsent(outbox.unsent, messages);
+  const waiting = useSyncExternalStore(messageSender.subscribe, messageSender.waiting);
+  const delivery = deliveries(unsent, waiting);
+  const heldUnsent = unsent.find((item) => item.clientKey === menuFor?.id);
+  const menuOpen = !!heldUnsent || (!!held && messageActions(held.state, held.senderId === viewerId).any);
   useHoldUpdateInFront(unsent.length > 0);
   // They arrived, though their answers got lost (#369): nothing left to retry.
-  const arrived = outbox.unsent.filter((item) => item.failed && !unsent.includes(item));
+  const arrived = outbox.unsent.filter((item) => item.error !== null && !unsent.includes(item));
   useEffect(() => arrived.forEach(outbox.remove));
   const markRead = useMarkConversationRead();
 
@@ -157,7 +164,7 @@ export function Conversation({
   // Oldest first for the day separators; the list shows them inverted (newest at the bottom).
   const rows: Row[] = [
     ...messages.map((message) => ({ kind: "sent" as const, message })),
-    ...unsent.map((item) => ({ kind: "pending" as const, item })),
+    ...unsent.map((item, i) => ({ kind: "pending" as const, item, delivery: delivery[i]! })),
   ];
   const dates = rows.map((r) => (r.kind === "sent" ? r.message.createdAt : r.item.createdAt));
   const inverted = [...rows].reverse();
@@ -182,9 +189,15 @@ export function Conversation({
                 </Text>
               )}
               {row.kind === "sent" ? (
-                <Bubble message={row.message} mine={row.message.senderId === viewerId} held={menuOpen && row.message.id === held.id} onMenu={(rect) => setMenuFor({ id: row.message.id, rect })} />
+                <Bubble message={row.message} mine={row.message.senderId === viewerId} held={menuOpen && row.message.id === held?.id} onMenu={(rect) => setMenuFor({ id: row.message.id, rect })} />
               ) : (
-                <PendingBubble item={row.item} onRetry={() => outbox.retry(row.item)} onRemove={() => outbox.remove(row.item)} />
+                <PendingBubble
+                  item={row.item}
+                  delivery={row.delivery}
+                  onRetry={() => outbox.retry(row.item)}
+                  onRemove={() => outbox.remove(row.item)}
+                  onMenu={(rect) => setMenuFor({ id: row.item.clientKey, rect })}
+                />
               )}
             </View>
           );
@@ -206,13 +219,7 @@ export function Conversation({
       />
       <KeyboardStickyView offset={{ closed: 0, opened: insets.bottom }}>
         <View style={{ paddingBottom: insets.bottom }} className="border-t border-line bg-surface">
-          {canSend.allowed ? (
-            <Composer onSend={outbox.send} />
-          ) : (
-            <View className="p-3">
-              <InlineAlert tone="neutral">{canSend.reason ?? "You can't send messages here."}</InlineAlert>
-            </View>
-          )}
+          <Composer to={other.id} starting={!conversationId} canSend={canSend} onSend={outbox.send} />
         </View>
       </KeyboardStickyView>
       {held && menuFor && (
@@ -224,6 +231,18 @@ export function Conversation({
           mine={held.senderId === viewerId}
           onClose={() => setMenuFor(null)}
         />
+      )}
+      {heldUnsent && menuFor && (
+        <FocusMenu
+          open
+          onClose={() => setMenuFor(null)}
+          label="Message options"
+          rect={menuFor.rect}
+          item={<PendingContent body={heldUnsent.body} />}
+          align="right"
+        >
+          <CopyItem text={heldUnsent.body} onClose={() => setMenuFor(null)} />
+        </FocusMenu>
       )}
     </View>
   );
@@ -241,8 +260,28 @@ function Bubble({
   held: boolean;
   onMenu: (rect: FocusRect) => void;
 }) {
+  return (
+    <View className={cx("flex-row", mine ? "justify-end" : "justify-start")}>
+      <Holdable hasMenu={messageActions(message.state, mine).any} held={held} onMenu={onMenu}>
+        <BubbleContent message={message} mine={mine} />
+      </Holdable>
+    </View>
+  );
+}
+
+/** A bubble that opens its menu when it's held. */
+function Holdable({
+  hasMenu = true,
+  held,
+  onMenu,
+  children,
+}: {
+  hasMenu?: boolean;
+  held?: boolean;
+  onMenu: (rect: FocusRect) => void;
+  children: ReactNode;
+}) {
   const bubble = useRef<ComponentRef<typeof View>>(null);
-  const hasMenu = messageActions(message.state, mine).any;
   const measure = () => bubble.current?.measureInWindow((x, y, width, height) => onMenu({ x, y, width, height }));
   const openMenu = async () => {
     // The chat moves when the keyboard closes: measure after that.
@@ -250,19 +289,17 @@ function Bubble({
     measure();
   };
   return (
-    <View className={cx("flex-row", mine ? "justify-end" : "justify-start")}>
-      <Pressable
-        ref={bubble}
-        // Deleted while held: the menu follows its new size.
-        onLayout={held ? measure : undefined}
-        onLongPress={hasMenu ? () => void openMenu() : undefined}
-        delayLongPress={400}
-        accessibilityHint={hasMenu ? "Long press for options" : undefined}
-        className="max-w-[80%]"
-      >
-        <BubbleContent message={message} mine={mine} />
-      </Pressable>
-    </View>
+    <Pressable
+      ref={bubble}
+      // Deleted while held: the menu follows its new size.
+      onLayout={held ? measure : undefined}
+      onLongPress={hasMenu ? () => void openMenu() : undefined}
+      delayLongPress={400}
+      accessibilityHint={hasMenu ? "Long press for options" : undefined}
+      className="max-w-[80%]"
+    >
+      {children}
+    </Pressable>
   );
 }
 
@@ -286,41 +323,96 @@ function BubbleContent({ message, mine, focused }: { message: DirectMessage; min
       ) : (
         <Text className="font-body text-[15px] italic text-fg-subtle">{goneLabel(message.state)}</Text>
       )}
-      <Text className={cx("mt-0.5 font-body text-[11px] opacity-70", mine && visible ? "text-right text-tint-fg" : "text-fg-muted")}>
+      <Text className={cx("mt-0.5 font-body text-[11px]", mine && visible ? "text-right text-tint-fg" : "text-fg-subtle")}>
         {timeLabel(message.createdAt)}
       </Text>
     </View>
   );
 }
 
-function PendingBubble({ item, onRetry, onRemove }: { item: UnsentMessage; onRetry: () => void; onRemove: () => void }) {
+/** Small buttons under a message, with little room before the next one. */
+const UNSENT_SLOP = { top: 12, bottom: 8, left: 8, right: 8 };
+
+const PendingContent = ({ body }: { body: string }) => (
+  <View className="rounded-2xl rounded-br-md bg-tint px-3.5 py-2">
+    <MessageText text={body} className="font-body text-[15px] leading-6 text-tint-fg" />
+  </View>
+);
+
+/** A message on its way, waiting for the connection, or refused (#539). */
+function PendingBubble({
+  item,
+  delivery,
+  onRetry,
+  onRemove,
+  onMenu,
+}: {
+  item: UnsentMessage;
+  delivery: Delivery;
+  onRetry: () => void;
+  onRemove: () => void;
+  onMenu: (rect: FocusRect) => void;
+}) {
   const { colors } = useTheme();
+  const failure = item.error === null ? null : `${FAILED_LABEL} ${item.error}`;
+  useAnnounceOnIOS(failure);
+  const removeButton = (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel="Remove unsent message"
+      onPress={onRemove}
+      className="flex-row items-center gap-1"
+      hitSlop={UNSENT_SLOP}
+    >
+      <X size={12} color={colors["fg-muted"]} />
+      <Text className="font-body-semibold text-xs text-fg-muted">Remove</Text>
+    </Pressable>
+  );
   return (
     <View className="items-end">
-      <View className="max-w-[80%] rounded-2xl rounded-br-md bg-tint px-3.5 py-2 opacity-70">
-        <MessageText text={item.body} className="font-body text-[15px] leading-6 text-tint-fg" />
+      <View className={cx("w-full flex-row justify-end", delivery === "sending" && "opacity-70")}>
+        <Holdable onMenu={onMenu}>
+          <PendingContent body={item.body} />
+        </Holdable>
       </View>
-      {item.failed ? (
+      {delivery === "failed" ? (
+        <>
+          <Text accessibilityLiveRegion="polite" className="mt-0.5 max-w-[80%] text-right font-body-semibold text-xs text-danger">
+            {failure}
+          </Text>
+          <View className="mt-1 flex-row items-center gap-4">
+            <Pressable accessibilityRole="button" onPress={onRetry} className="flex-row items-center gap-1" hitSlop={UNSENT_SLOP}>
+              <RotateCcw size={12} color={colors.danger} />
+              <Text className="font-body-semibold text-xs text-danger">Retry</Text>
+            </Pressable>
+            {removeButton}
+          </View>
+        </>
+      ) : delivery === "waiting" ? (
         <View className="mt-0.5 flex-row items-center gap-4">
-          <Pressable accessibilityRole="button" onPress={onRetry} className="flex-row items-center gap-1" hitSlop={8}>
-            <RotateCcw size={12} color={colors.danger} />
-            <Text className="font-body-semibold text-xs text-danger">Not sent. Retry</Text>
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Remove unsent message"
-            onPress={onRemove}
-            className="flex-row items-center gap-1"
-            hitSlop={8}
-          >
-            <X size={12} color={colors["fg-muted"]} />
-            <Text className="font-body-semibold text-xs text-fg-muted">Remove</Text>
-          </Pressable>
+          <Text accessibilityLiveRegion="polite" className="font-body text-xs text-fg-subtle">
+            {WAITING_LABEL}
+          </Text>
+          {removeButton}
         </View>
       ) : (
         <Text className="mt-0.5 font-body text-xs text-fg-subtle">Sending…</Text>
       )}
     </View>
+  );
+}
+
+function CopyItem({ text, onClose }: { text: string; onClose: () => void }) {
+  const toast = useToast();
+  return (
+    <MenuItem
+      icon={Copy}
+      label="Copy text"
+      onPress={() => {
+        onClose();
+        void Clipboard.setStringAsync(text).then(() => toast("Copied", "success"));
+      }}
+    />
   );
 }
 
@@ -340,7 +432,6 @@ function MessageMenu({
   mine: boolean;
   onClose: () => void;
 }) {
-  const toast = useToast();
   const remove = useDeleteMessage();
   const actions = messageActions(message.state, mine);
   return (
@@ -353,15 +444,8 @@ function MessageMenu({
       align={mine ? "right" : "left"}
     >
       {actions.copy && (
-        <MenuItem
-          icon={Copy}
-          label="Copy text"
-          onPress={() => {
-            onClose();
-            void Clipboard.setStringAsync(message.body ?? "").then(() => toast("Copied", "success"));
-          }}
-        />
-        )}
+        <CopyItem text={message.body ?? ""} onClose={onClose} />
+      )}
         {actions.delete && (
           <MenuItem
             icon={Trash2}
@@ -401,43 +485,72 @@ function useHoldUpdateInFront(active: boolean) {
 }
 
 /** Grows as you type; Enter adds a line, Send sends. */
-function Composer({ onSend }: { onSend: (body: string) => void }) {
+function Composer({
+  to,
+  starting,
+  canSend,
+  onSend,
+}: {
+  to: string;
+  /** The first message will move the conversation to its own screen, with a new composer. */
+  starting: boolean;
+  canSend: MessageEligibility;
+  onSend: (body: string) => void;
+}) {
   const { colors } = useTheme();
-  const [text, setText] = useState("");
+  // What you type while the conversation moves goes along (#539).
+  const typed = useKeptText(to);
+  const [kept] = useState(() => (starting ? "" : typed.peek()));
+  const [text, setText] = useState(kept);
+  const latest = useRef(text);
+  useEffect(() => {
+    latest.current = text;
+  }, [text]);
+  useEffect(() => {
+    if (starting) return () => typed.keep(latest.current);
+    typed.clear();
+  }, [starting, typed]);
   const left = MESSAGE_LIMITS.bodyMax - text.length;
   const ready = text.trim().length > 0 && left >= 0;
   useHoldUpdateInFront(text.trim().length > 0);
+  const reason = !canSend.allowed && <InlineAlert tone="neutral">{canSend.reason ?? "You can't send messages here."}</InlineAlert>;
+  // What was typed before stays, to copy (#539).
+  if (reason && !text) return <View className="p-3">{reason}</View>;
   return (
-    <View className="flex-row items-end gap-2 p-3">
-      <View className="min-w-0 flex-1">
-        <Input
-          value={text}
-          onChangeText={setText}
-          multiline
-          placeholder="Write a message"
-          accessibilityLabel="Message"
-          className="h-auto max-h-32 min-h-11 py-2.5"
-          textAlignVertical="top"
-        />
-        {left < COUNT_FROM && (
-          <Text accessibilityLiveRegion="polite" className={cx("mt-1 text-right font-body text-xs", left < 0 ? "text-danger" : "text-fg-subtle")}>
-            {left < 0 ? `${-left} characters over the limit` : `${left} characters left`}
-          </Text>
-        )}
+    <View>
+      {reason && <View className="px-3 pt-3">{reason}</View>}
+      <View className="flex-row items-end gap-2 p-3">
+        <View className="min-w-0 flex-1">
+          <Input
+            value={text}
+            onChangeText={setText}
+            autoFocus={!!kept}
+            multiline
+            placeholder="Write a message"
+            accessibilityLabel="Message"
+            className="h-auto max-h-32 min-h-11 py-2.5"
+            textAlignVertical="top"
+          />
+          {left < COUNT_FROM && (
+            <Text accessibilityLiveRegion="polite" className={cx("mt-1 text-right font-body text-xs", left < 0 ? "text-danger" : "text-fg-subtle")}>
+              {left < 0 ? `${-left} characters over the limit` : `${left} characters left`}
+            </Text>
+          )}
+        </View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Send"
+          accessibilityState={{ disabled: !ready }}
+          disabled={!ready}
+          onPress={() => {
+            onSend(text.trim());
+            setText("");
+          }}
+          className={cx("size-11 items-center justify-center rounded-full bg-tint", !ready && "opacity-40")}
+        >
+          <Send size={18} color={colors["tint-fg"]} />
+        </Pressable>
       </View>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Send"
-        accessibilityState={{ disabled: !ready }}
-        disabled={!ready}
-        onPress={() => {
-          onSend(text.trim());
-          setText("");
-        }}
-        className={cx("size-11 items-center justify-center rounded-full bg-tint", !ready && "opacity-40")}
-      >
-        <Send size={18} color={colors["tint-fg"]} />
-      </Pressable>
     </View>
   );
 }

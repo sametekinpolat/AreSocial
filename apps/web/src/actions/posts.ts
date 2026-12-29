@@ -2,13 +2,15 @@
 
 import { withWebOrigin } from "@/lib/web-origin";
 import { revalidatePath } from "next/cache";
-import { auth } from "@/auth";
 import { limitAction } from "@/lib/action-limits";
-import { createPost, deletePost, getOwnPostBody, getPostLocation, setPostVote, updatePost } from "@/lib/services/posts";
+import { createPost, deletePost, getOwnPostBody, getPostForList, getPostLocation, setPostVote, updatePost } from "@/lib/services/posts";
 import { setPostSaved } from "@/lib/services/saved";
 import { toActionState, type ActionState } from "@/lib/services/result";
 import type { SaveResult } from "@/hooks/use-optimistic-save";
 import type { VoteResult } from "@/lib/votes";
+import { requireViewer } from "@/lib/viewer";
+import { readDated, type Dated } from "@/lib/dated";
+import type { FeedPostData } from "@aresocial/shared/posts";
 
 /** The post an earlier try had already saved, without the latest changes (#369): the composer goes on editing it. */
 export type SavedPost = { id: string; community: { id: string; name: string }; flairId: string | null };
@@ -19,8 +21,8 @@ export async function createPostAction(
   _prevState: CreatePostState,
   formData: FormData
 ): Promise<CreatePostState> {
-  const session = await auth();
-  if (!session?.user?.id) return { error: "Please log in before creating a post." };
+  const session = await requireViewer("Please log in before creating a post.");
+  if (session.refused) return session.refused;
   const limited = await limitAction("post", session.user.id);
   if (limited) return toActionState(limited);
 
@@ -42,13 +44,15 @@ export async function createPostAction(
   return toActionState(result);
 }
 
-export async function updatePostAction(formData: FormData): Promise<PostActionResult> {
-  const session = await auth();
-  if (!session?.user?.id) return { error: "Please log in before editing a post." };
+/** Answers the post as it is now, for the lists that show it (#362). */
+export async function updatePostAction(formData: FormData): Promise<PostActionResult & { post?: FeedPostData & Dated }> {
+  const session = await requireViewer("Please log in before editing a post.");
+  if (session.refused) return session.refused;
   const limited = await limitAction("postEdit", session.user.id);
   if (limited) return toActionState(limited);
 
-  const result = await withWebOrigin(() => updatePost(session.user.id, String(formData.get("postId") || ""), {
+  const postId = String(formData.get("postId") || "");
+  const result = await withWebOrigin(() => updatePost(session.user.id, postId, {
     title: formData.get("title"),
     content: formData.get("content") ?? undefined,
     body: formData.get("body") ?? undefined,
@@ -58,16 +62,22 @@ export async function updatePostAction(formData: FormData): Promise<PostActionRe
     // Absent: flair unchanged. "": remove it.
     flairId: formData.has("flairId") ? formData.get("flairId") : undefined,
   }));
-  if (result.ok) revalidatePath("/");
-  return toActionState(result);
+  if (!result.ok) return toActionState(result);
+  revalidatePath("/");
+  const { value: post, asOf } = await readDated(() => getPostForList(postId, session.user.id));
+  return { ...toActionState(result), ...(post && { post: { ...post, asOf } }) };
 }
 
 export async function deletePostAction(formData: FormData): Promise<PostActionResult> {
-  const session = await auth();
-  if (!session?.user?.id) return { error: "Please log in before deleting a post." };
+  const session = await requireViewer("Please log in before deleting a post.");
+  if (session.refused) return session.refused;
 
   const result = await deletePost(session.user.id, String(formData.get("postId") || ""));
-  if (result.ok) revalidatePath("/");
+  if (result.ok) {
+    revalidatePath("/");
+    // Its event leaves the community's panel (#411).
+    revalidatePath(`/communities/${result.data.communityName}`);
+  }
   return toActionState(result);
 }
 
@@ -82,9 +92,11 @@ export async function votePostAction(
   postId: string,
   value: 1 | -1 | 0
 ): Promise<{ error: string } | VoteResult> {
-  const session = await auth();
-  if (!session?.user?.id) return { error: "You must be logged in to vote." };
+  const session = await requireViewer("You must be logged in to vote.");
+  if (session.refused) return session.refused;
   if (value !== 1 && value !== -1 && value !== 0) return { error: "That vote isn't valid." };
+  const limited = await limitAction("vote", session.user.id);
+  if (limited) return { error: limited.error };
 
   const result = await setPostVote(session.user.id, postId, value);
   return result.ok ? { ...result.data, at: Date.now() } : { error: result.error };
@@ -92,8 +104,8 @@ export async function votePostAction(
 
 /** Saves or unsaves a post (#108). Sets rather than toggles, so a retry is safe. */
 export async function savePostAction(postId: string, saved: boolean): Promise<SaveResult> {
-  const session = await auth();
-  if (!session?.user?.id) return { error: "You must be logged in to save." };
+  const session = await requireViewer("You must be logged in to save.");
+  if (session.refused) return session.refused;
   const limited = await limitAction("save", session.user.id);
   if (limited) return { error: limited.error };
 
@@ -104,8 +116,8 @@ export async function savePostAction(postId: string, saved: boolean): Promise<Sa
 
 /** The full body of your own post, to edit it from a feed card (#206). */
 export async function getPostBodyAction(postId: string) {
-  const session = await auth();
-  if (!session?.user?.id) return { error: "Please log in before editing a post." };
+  const session = await requireViewer("Please log in before editing a post.");
+  if (session.refused) return session.refused;
   const result = await getOwnPostBody(session.user.id, postId);
   return result.ok ? result.data : { error: result.error };
 }

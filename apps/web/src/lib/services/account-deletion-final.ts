@@ -1,7 +1,7 @@
 import { endSessionsArgs } from "@/lib/services/sessions";
 import { MediaPurpose, PostStatus } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
-import { sendAccountDeletedEmail } from "@/lib/mail";
+import { sendEmailLater } from "@/lib/email-queue";
 import { signalUnread } from "@/lib/realtime/bus";
 import { requestMediaRelocation, restrictMedia } from "@/lib/media/access";
 import { deleteObjects } from "@/lib/media/storage";
@@ -104,6 +104,10 @@ export async function finalizeAccountDeletion(userId: string, now = new Date()):
         data: { isDeleted: true, status: PostStatus.REMOVED },
       });
       await tx.comment.updateMany({ where: { userId, isDeleted: false }, data: { isDeleted: true } });
+      // What moderators had already removed can't be restored any more either (#454).
+      const forgotten = { where: { userId, removalLevel: { not: null } }, data: { removalLevel: null, removedAt: null, removedById: null } };
+      await tx.post.updateMany(forgotten);
+      await tx.comment.updateMany(forgotten);
       // Their direct messages (#59) show as "Message deleted", like a message they deleted.
       await tx.message.updateMany({ where: { senderId: userId, deletedAt: null }, data: { deletedAt: new Date() } });
       restricted = await restrictMedia(tx, { OR: [{ post: { userId } }, { comment: { userId } }] }, "ADMINS");
@@ -199,10 +203,6 @@ export async function finalizeAccountDeletion(userId: string, now = new Date()):
   requestMediaRelocation(done.restricted);
   await signalUnread(done.newOwners);
   // To the old address, which is gone from the account now.
-  if (before.email) {
-    await sendAccountDeletedEmail(before.email, done.hadUniversityAddress).catch((error) =>
-      console.error("Account deleted email failed", error)
-    );
-  }
+  if (before.email) await sendEmailLater("account-deleted", { to: before.email, hadUniversityAddress: done.hadUniversityAddress });
   return true;
 }

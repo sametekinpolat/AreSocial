@@ -82,6 +82,14 @@ describe("createApiClient", () => {
     expect(store.value?.refreshToken).toBe("refresh-2");
   });
 
+  it("asks for the home feed's tab, Latest by default (#420)", async () => {
+    const fetch = vi.fn<FetchLike>(async () => reply({ status: 200, body: { items: [], nextCursor: null } }));
+    const { api } = client(memoryStore(), fetch);
+    await api.feed();
+    await api.feed("events", "c1");
+    expect(fetch.mock.calls.map(([url]) => url.split("/api/v1")[1])).toEqual(["/feed?sort=new", "/feed?sort=events&cursor=c1"]);
+  });
+
   it("runs one refresh for many requests at once", async () => {
     const store = memoryStore(tokens(1, 0));
     const { fetch, calls } = server({ "POST /auth/refresh": refreshTo(2), "GET /feed": () => ({ status: 200, body: { items: [], nextCursor: null } }) });
@@ -218,6 +226,14 @@ describe("createApiClient", () => {
     ]);
   });
 
+  it("sends a community search in the address (#421)", async () => {
+    const { fetch } = server({ "GET /communities": () => ({ status: 200, body: { communities: [] } }) });
+    const { api } = client(memoryStore(), fetch);
+    await api.communities.search("müzik & art");
+    const url = new URL(vi.mocked(fetch).mock.calls[0]![0]);
+    expect([...url.searchParams]).toEqual([["q", "müzik & art"]]);
+  });
+
   it("lists communities as a guest, but needs a token to join or RSVP", async () => {
     const { fetch, calls } = server({ "GET /communities": () => ({ status: 200, body: { communities: [] } }) });
     const { api } = client(memoryStore(), fetch);
@@ -226,6 +242,7 @@ describe("createApiClient", () => {
     await expect(api.communities.setMembership("chess", true)).rejects.toMatchObject({ code: "UNAUTHORIZED" });
     await expect(api.events.rsvp("e1", true)).rejects.toMatchObject({ code: "UNAUTHORIZED" });
     await expect(api.communities.create({ name: "Chess" })).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    await expect(api.communities.joined()).rejects.toMatchObject({ code: "UNAUTHORIZED" });
     expect(calls).toHaveLength(1);
   });
 

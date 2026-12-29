@@ -1,14 +1,20 @@
 import { prisma } from "@/lib/prisma";
-import { postPath } from "@/lib/utils";
+import { commentPath, postPath } from "@/lib/utils";
 import { displayName } from "@/lib/format";
 import { previewTextOf } from "@/lib/preview-text";
 import { DELETED_AUTHOR, authorState, authorStateSelect } from "@/lib/queries/account-visibility";
+import { isPostVisible, postVisibilitySelect } from "@/lib/queries/post-card";
 import { NotificationType, Prisma } from "@/generated/prisma/client";
 import { noBlockWith } from "@/lib/services/blocks";
+import { currentInviteStatus, notificationRetentionDays } from "@/lib/services/invite-expiry";
 import { waitingReportCounts } from "@/lib/services/report-alerts";
 import { NOTIFICATION_TEXT } from "@/lib/services/notification-text";
 import { ModerationNoticeSchema, RoleNoticeSchema, type ModerationNotice, type RoleNotice } from "@aresocial/shared/moderation";
 import { SPOILER_MARKER } from "@aresocial/shared/rich-text/plain-text";
+import { typesInFilter } from "@aresocial/shared/notifications";
+import type { NotificationFilter, NotificationsQuery } from "@aresocial/shared/validations/api";
+import { fail, ok, type ServiceResult } from "@/lib/services/result";
+import { decodeCursor, encodeCursor, type DecodedCursor } from "@/lib/pagination";
 import { signalUnread } from "@/lib/realtime/bus";
 import { liveCommunityWhere } from "@/lib/queries/community-visibility";
 
@@ -27,7 +33,12 @@ function commentExcerpt(comment: { body: string; previewText: string | null }): 
   const end = last >= 0 && last + SPOILER_MARKER.length > EXCERPT_MAX ? last : EXCERPT_MAX;
   return text.slice(0, end).replaceAll(SPOILER_MARKER, "\\[spoiler\\]");
 }
+
+const INVALID_CURSOR = "That page link is not valid. Load your notifications again.";
+/** Notifications in a batch. */
 const LIST_LIMIT = 50;
+/** Most that load again at once, for a list with older ones loaded (#475). */
+const RELOAD_LIMIT = 500;
 
 export type SerializedNotification = {
   id: string;
@@ -55,11 +66,13 @@ export type SerializedNotification = {
   actorImage: string | null;
   postId: string | null;
   postTitle: string | null;
+  /** The post was removed or deleted (#472): nothing from it is sent, and `href` is its community. */
+  postUnavailable: boolean;
   communityName: string | null;
   commentId: string | null;
   inviteCommunityName: string | null;
   inviteId: string | null;
-  inviteStatus: "PENDING" | "ACCEPTED" | "REJECTED" | null;
+  inviteStatus: "PENDING" | "ACCEPTED" | "REJECTED" | "EXPIRED" | null;
   /** Start of the reply / mention text, if any. */
   excerpt: string | null;
   /** REPORTS (#146): reports still waiting for the viewer there, read now. */
@@ -124,25 +137,76 @@ export const visibleNotificationSql = Prisma.sql`(
     WHERE ni.id = n."inviteId" AND nc."deletedAt" IS NULL))
 )`;
 
-/** What a notifications page shows: the latest ones, and how many are unread in total. */
-export type NotificationPage = { items: SerializedNotification[]; unread: number };
-
-export async function getNotificationPage(userId: string): Promise<NotificationPage> {
-  const [items, unread] = await Promise.all([listNotifications(userId), countUnreadNotifications(userId)]);
-  return { items, unread };
+/** The ones a filter shows (#475), of those the user can see. */
+function filteredWhere(userId: string, filter: NotificationFilter): Prisma.NotificationWhereInput {
+  const visible = visibleNotificationWhere(userId);
+  if (filter === "all") return visible;
+  return { ...visible, ...(filter === "unread" ? { isRead: false } : { type: { in: typesInFilter(filter) } }) };
 }
 
-/** The user's latest notifications, newest first, with a link for each. */
-export async function listNotifications(userId: string): Promise<SerializedNotification[]> {
+/** A batch of notifications, and how many are unread in total, under any filter. */
+export type NotificationPage = {
+  items: SerializedNotification[];
+  unread: number;
+  /** For the next older batch; null at the end. */
+  nextCursor: string | null;
+  /** `createdAt` of the newest one under any filter: the `upTo` for "Mark all read". */
+  newest: string | null;
+};
+
+/**
+ * The newest notifications under `filter`, or the batch after `cursor` (#475).
+ * With `since`, a list loads again as far back as it was shown: at least a
+ * batch, at most `RELOAD_LIMIT`.
+ */
+export async function getNotificationPage(
+  userId: string,
+  { filter = "all", cursor: rawCursor, since }: NotificationsQuery = {}
+): Promise<ServiceResult<NotificationPage>> {
+  const scope = `notifications:${userId}:${filter}`;
+  const after = decodeCursor(rawCursor, scope, "date");
+  if (after === "invalid") return fail("INVALID", INVALID_CURSOR);
+
+  let take = LIST_LIMIT;
+  if (since && !after) {
+    const shown = { ...filteredWhere(userId, filter), createdAt: { gte: new Date(since) } };
+    take = Math.max(LIST_LIMIT, await prisma.notification.count({ where: shown, take: RELOAD_LIMIT }));
+  }
+  const [rows, unread, latest] = await Promise.all([
+    listNotifications(userId, { filter, after, take: take + 1 }),
+    countUnreadNotifications(userId),
+    prisma.notification.findFirst({ where: visibleNotificationWhere(userId), orderBy: { createdAt: "desc" }, select: { createdAt: true } }),
+  ]);
+  const items = rows.slice(0, take);
+  const last = items.at(-1);
+  return ok("Notifications loaded.", {
+    items,
+    unread,
+    nextCursor: rows.length > take && last ? encodeCursor({ scope, value: last.createdAt, id: last.id }) : null,
+    // The list's own where it can be: one that arrived between the two queries wasn't shown.
+    newest: (filter === "all" && !after ? items[0]?.createdAt : latest?.createdAt.toISOString()) ?? null,
+  });
+}
+
+/** The user's latest notifications, or those after a cursor, newest first, with a link for each. */
+export async function listNotifications(
+  userId: string,
+  { filter = "all", after = null, take = LIST_LIMIT }: { filter?: NotificationFilter; after?: DecodedCursor<"date"> | null; take?: number } = {}
+): Promise<SerializedNotification[]> {
   const notifications = await prisma.notification.findMany({
-    where: visibleNotificationWhere(userId),
-    orderBy: { createdAt: "desc" },
-    take: LIST_LIMIT,
+    where: {
+      ...filteredWhere(userId, filter),
+      ...(after && { OR: [{ createdAt: { lt: after.value } }, { createdAt: after.value, id: { lt: after.id } }] }),
+    },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    take,
     include: {
       actor: { select: { id: true, username: true, name: true, image: true, ...authorStateSelect } },
-      post: { select: { id: true, title: true, community: { select: { name: true } } } },
+      post: {
+        select: { ...postVisibilitySelect, id: true, title: true, community: { select: { name: true, isUserProfile: true, deletedAt: true } } },
+      },
       comment: { select: { id: true, body: true, previewText: true, isDeleted: true, user: { select: authorStateSelect } } },
-      invite: { select: { id: true, status: true, community: { select: { name: true } } } },
+      invite: { select: { id: true, status: true, createdAt: true, community: { select: { name: true } } } },
       community: { select: { name: true } },
       report: { select: { category: true } },
       badge: { select: { name: true } },
@@ -154,17 +218,21 @@ export async function listNotifications(userId: string): Promise<SerializedNotif
   return notifications.map((n) => {
     // Their own removed content: its title and text, but no link to it, since its page is gone.
     const isModeration = n.type === "MODERATION";
-    const postId = isModeration ? null : (n.post?.id ?? null);
-    const postTitle = n.post?.title ?? null;
+    // Anyone else's view of a post that's gone (#472): only that it was in this community.
+    const postUnavailable = !isModeration && !!n.post && !isPostVisible(n.post);
+    const postId = isModeration || postUnavailable ? null : (n.post?.id ?? null);
+    const postTitle = postUnavailable ? null : (n.post?.title ?? null);
     const communityName = (isModeration ? null : n.post?.community?.name) ?? n.community?.name ?? null;
     const isReportAlert = n.type === "REPORTS" || n.type === "URGENT_REPORT";
-    const commentId = isModeration ? null : (n.comment?.id ?? null);
+    const commentId = isModeration || postUnavailable ? null : (n.comment?.id ?? null);
     const inviteCommunityName = n.invite?.community?.name ?? null;
 
     let href: string | null = null;
     if (postId && postTitle && communityName) {
-      href = postPath(communityName, postId, postTitle);
-      if (commentId) href += `#comment-${commentId}`;
+      href = commentId ? commentPath(communityName, postId, postTitle, commentId) : postPath(communityName, postId, postTitle);
+    } else if (postUnavailable) {
+      // A profile isn't a community to open.
+      href = n.post?.community.isUserProfile ? null : `/communities/${communityName}`;
     } else if (inviteCommunityName) {
       href = `/communities/${inviteCommunityName}`;
     }
@@ -194,13 +262,14 @@ export async function listNotifications(userId: string): Promise<SerializedNotif
       actorImage: n.actor && authorState(n.actor) === "listed" ? n.actor.image : null,
       postId,
       postTitle,
+      postUnavailable,
       communityName,
       commentId,
       inviteCommunityName,
       inviteId: n.invite?.id ?? null,
-      inviteStatus: n.invite?.status ?? null,
+      inviteStatus: n.invite ? currentInviteStatus(n.invite) : null,
       excerpt:
-        n.comment && (isModeration || (!n.comment.isDeleted && authorState(n.comment.user) !== "removed"))
+        n.comment && !postUnavailable && (isModeration || (!n.comment.isDeleted && authorState(n.comment.user) !== "removed"))
           ? commentExcerpt(n.comment)
           : null,
       reportCount: n.type === "REPORTS" ? (waiting.get(n.communityId) ?? 0) : null,
@@ -237,12 +306,6 @@ export async function markAllNotificationsRead(userId: string, upTo?: string): P
     data: { isRead: true },
   });
   await signalUnread([userId]);
-}
-
-/** How long notifications are kept: NOTIFICATION_RETENTION_DAYS, 90 by default. */
-export function notificationRetentionDays(): number {
-  const days = Number(process.env.NOTIFICATION_RETENTION_DAYS);
-  return Number.isFinite(days) && days > 0 ? days : 90;
 }
 
 const PRUNE_BATCH = 5_000;

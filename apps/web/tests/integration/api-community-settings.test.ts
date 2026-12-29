@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { prisma } from "@/lib/prisma";
+import { getModerationContext } from "@/lib/moderation/permissions";
 import { getModerationPanel } from "@/lib/services/moderation";
 import { DELETE as deleteRoute } from "@/app/api/v1/communities/[name]/route";
 import { GET as settingsRoute } from "@/app/api/v1/communities/[name]/settings/route";
@@ -73,7 +74,7 @@ describe("GET /api/v1/communities/{name}/settings", () => {
     expect(JSON.stringify(data)).not.toContain("deletionScheduledAt");
 
     // The web's panel shows the same.
-    const { moderators } = await getModerationPanel(community.id);
+    const { moderators } = await getModerationPanel(community.id, await getModerationContext(owner.id, community.id));
     expect(moderators.find((m) => m.userId === leaving.id)).toMatchObject({ isLeaving: true });
     expect(moderators.find((m) => m.userId === owner.id)).toMatchObject({ isLeaving: false });
     expect(JSON.stringify(moderators)).not.toContain("deletionScheduledAt");
@@ -107,6 +108,10 @@ describe("rules", () => {
       expect.objectContaining({ title: "Be kind", description: "No insults." }),
     ]);
 
+    // An order from before the second rule was added (#381).
+    expect(await errorCode(await order(community.name, [rules[1]!.id], ownerToken), 409)).toBe("CONFLICT");
+    expect(await rulesOf(community.id)).toEqual(rules);
+
     await json<MessageResponse>(await deleteRule(community.name, rules[0]!.id, ownerToken), 200);
     expect((await rulesOf(community.id)).map((r) => r.title)).toEqual(["Be kind"]);
     expect(await prisma.modLog.count({ where: { communityId: community.id, moderatorId: owner.id, action: "UPDATE_SETTINGS" } })).toBe(2);
@@ -139,6 +144,15 @@ describe("moderator team", () => {
     await json<MessageResponse>(await setPerms(community.name, member.id, { ...POSTS_ONLY, canRestrictUsers: true }, ownerToken), 200);
     const data = await json<CommunitySettingsResponse>(await settings(community.name, ownerToken), 200);
     expect(data.moderators.find((m) => m.userId === member.id)).toMatchObject({ isOwner: false, canRestrictUsers: true, canManageSettings: false });
+
+    // One permission leaves the others as they are; app builds before #367 send all three, as above.
+    await json<MessageResponse>(await setPerms(community.name, member.id, { canManageSettings: true }, ownerToken), 200);
+    expect(await prisma.communityModerator.findFirstOrThrow({ where: { userId: member.id, communityId: community.id } })).toMatchObject({
+      canManagePosts: true,
+      canRestrictUsers: true,
+      canManageSettings: true,
+    });
+    expect(await errorCode(await setPerms(community.name, member.id, {}, ownerToken), 400)).toBe("INVALID");
 
     await json<MessageResponse>(await removeMod(community.name, member.id, ownerToken), 200);
     expect(await prisma.communityModerator.count({ where: { userId: member.id, communityId: community.id } })).toBe(0);

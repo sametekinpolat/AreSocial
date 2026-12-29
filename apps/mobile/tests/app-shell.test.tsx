@@ -1,18 +1,20 @@
 import { fireEvent, render, screen } from "@testing-library/react-native";
 import type { QueryClient } from "@tanstack/react-query";
 import { router } from "expo-router";
+import { AccountDrawer } from "@/components/layout/account-drawer";
 import { SidebarContent } from "@/components/layout/sidebar";
 import { TabBar } from "@/components/layout/tab-bar";
 import { api } from "@/lib/api";
 import { TestProviders, testQueryClient } from "./providers";
 
-jest.mock("expo-router", () => ({ router: { push: jest.fn(), navigate: jest.fn() }, usePathname: () => "/" }));
+jest.mock("expo-router", () => ({ router: { push: jest.fn(), navigate: jest.fn() }, usePathname: () => mockPathname, useSegments: () => [] }));
+let mockPathname = "/";
 jest.mock("@/lib/api", () => ({
   api: { me: { communities: jest.fn(), notifications: { unread: jest.fn() } }, users: { get: jest.fn() } },
 }));
 let mockStatus = "signed-out";
 const mockSignOut = jest.fn();
-const mockUser = { id: "u1", username: "ada", name: "Ada Lovelace", image: null };
+const mockUser: { id: string; username: string; name: string; image: null; isGlobalModerator?: boolean } = { id: "u1", username: "ada", name: "Ada Lovelace", image: null };
 jest.mock("@/providers/session", () => ({
   useSession: () => ({ status: mockStatus, user: mockStatus === "signed-in" ? mockUser : null, signOut: mockSignOut }),
 }));
@@ -44,6 +46,28 @@ beforeEach(() => {
   jest.clearAllMocks();
   client = testQueryClient();
   mockStatus = "signed-out";
+  mockPathname = "/";
+});
+
+describe("Mod tools in the account drawer (#464)", () => {
+  afterEach(() => {
+    delete mockUser.isGlobalModerator;
+  });
+
+  it("opens the site-wide reports, for global moderators only", async () => {
+    mockStatus = "signed-in";
+    const onClose = jest.fn();
+    const { unmount } = await wrap(<AccountDrawer open onClose={onClose} />);
+    expect(screen.getByRole("button", { name: "Saved" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Mod tools" })).toBeNull();
+    await unmount();
+
+    mockUser.isGlobalModerator = true;
+    await wrap(<AccountDrawer open onClose={onClose} />);
+    await fireEvent.press(screen.getByRole("button", { name: "Mod tools" }));
+    expect(onClose).toHaveBeenCalled();
+    expect(router.navigate).toHaveBeenCalledWith("/moderation");
+  });
 });
 
 describe("bottom tab bar", () => {
@@ -155,6 +179,18 @@ describe("sidebar", () => {
     await fireEvent.press(screen.getByText("c/chess"));
     expect(onNavigate).toHaveBeenCalled();
     expect(router.navigate).toHaveBeenCalledWith({ pathname: "/communities/[name]", params: { name: "chess" } });
+  });
+
+  it("marks only the community you're in (#485)", async () => {
+    mockStatus = "signed-in";
+    mockPathname = "/communities/math_club";
+    communities.mockResolvedValue([
+      { id: "1", name: "math" },
+      { id: "2", name: "math_club" },
+    ]);
+    await wrap(<SidebarContent onNavigate={jest.fn()} />);
+    expect(await screen.findByRole("link", { name: /c\/math_club$/, selected: true })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /c\/math$/, selected: false })).toBeTruthy();
   });
 
   it("asks nothing of the API for guests, and shows them no Notifications or Profile (#305)", async () => {

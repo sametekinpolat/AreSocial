@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MOD_REASON_MAX, ModReasonSchema, modLogDetails, moderationNoticeText, reasonLabel, roleNoticeText, type ModerationNotice } from "../src/moderation";
+import { MOD_REASON_MAX, ModReasonSchema, modLogDetails, moderationNoticeText, platformRemoval, reasonLabel, roleNoticeText, type ModerationNotice } from "../src/moderation";
 import { BANNED_MESSAGE, restrictionMessage } from "../src/restrictions";
 import { PUSH_NOTIFICATION_TYPES } from "../src/validations/settings";
 
@@ -14,6 +14,8 @@ describe("moderationNoticeText", () => {
   it.each<[string, Partial<ModerationNotice>, string]>([
     ["a post", { removed: "post" }, "A moderator removed your post from c/chess. Reason: Rule 2"],
     ["a comment", { removed: "comment" }, "A moderator removed your comment in c/chess. Reason: Rule 2"],
+    ["a restored post", { restored: "post" }, "A moderator restored your post in c/chess. Reason: Rule 2"],
+    ["a restored comment", { restored: "comment" }, "A moderator restored your comment in c/chess. Reason: Rule 2"],
     ["a ban", { restriction: { type: "BAN", until: null } }, "A moderator banned you from c/chess. Reason: Rule 2"],
     ["a mute", { restriction: { type: "MUTE", until } }, "A moderator muted you in c/chess until 30 Dec 2026, 14:00 (Istanbul time). Reason: Rule 2"],
     ["an open mute", { restriction: { type: "MUTE", until: null } }, "A moderator muted you in c/chess until a moderator lifts it. Reason: Rule 2"],
@@ -99,3 +101,18 @@ describe("reasons", () => {
 });
 
 it("can't be muted on a phone", () => expect(PUSH_NOTIFICATION_TYPES).not.toContain("MODERATION"));
+
+describe("platformRemoval (#464)", () => {
+  const none = { post: null, comment: null, message: null };
+  const no = { canRemove: false, takesOver: false };
+  const gone = (removalLevel: string | null) => ({ isDeleted: true, removalLevel });
+
+  it("says what a global moderator can still remove", () => {
+    expect(platformRemoval({ ...none, post: { isDeleted: false, removalLevel: null } })).toEqual({ canRemove: true, takesOver: false });
+    expect(platformRemoval({ ...none, comment: gone("COMMUNITY") })).toEqual({ canRemove: true, takesOver: true });
+    // The team removed it already, its author deleted it, or the report is about a person.
+    for (const report of [{ ...none, post: gone("PLATFORM") }, { ...none, comment: gone(null) }, none]) expect(platformRemoval(report)).toEqual(no);
+    expect(platformRemoval({ ...none, message: { removedAt: null } })).toEqual({ canRemove: true, takesOver: false });
+    expect(platformRemoval({ ...none, message: { removedAt: "2026-12-16T09:00:00Z" } })).toEqual(no);
+  });
+});

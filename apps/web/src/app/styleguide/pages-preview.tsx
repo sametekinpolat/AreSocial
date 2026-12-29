@@ -14,16 +14,25 @@ import type { CommentData } from "@/lib/comments";
 import { NotificationsClient } from "@/components/notifications/notifications-client";
 import type { NotificationPage, SerializedNotification } from "@/actions/notifications";
 import { Button } from "@/components/ui/button";
+import { InboxHeader } from "@/components/messages/messages-shell";
+import { SettingsShell } from "@/components/settings/settings-shell";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { toast } from "@/components/ui/toast";
 import {
   CommunitiesLoading,
   CommunityLoading,
+  CommunitySettingsLoading,
+  ConversationLoading,
   HomeLoading,
+  InboxLoading,
   ModerationLoading,
   NotificationsLoading,
+  PageLoading,
   PostLoading,
   ProfileLoading,
+  SavedLoading,
+  SearchLoading,
+  SettingsLoading,
 } from "@/components/loading/page-skeletons";
 
 const COMMUNITIES = [
@@ -90,11 +99,11 @@ export function ProfilePreview({ posts }: { posts: (PostCardData & Dated)[] }) {
       hidden={NOTHING_HIDDEN}
       hiddenFromOthers={{ ...NOTHING_HIDDEN, comments: true }}
       stats={{ posts: posts.length, comments: 2, communities: 2 }}
-      posts={posts}
-      comments={[
+      posts={{ items: posts, nextCursor: null }}
+      comments={{ nextCursor: null, items: [
         { asOf: base, id: "m1", body: "Count me in! I'll bring the coffee ☕ and a spare headlamp for anyone who needs one.", score: 24, createdAt: new Date(base - 2 * 3_600_000).toISOString(), postId: "p1", postTitle: "Sunday long run — who's in?", communityName: "runners", authorImage: null },
         { asOf: base, id: "m2", body: "Honestly the 50mm f/1.8 is still the best money you can spend.", score: -3, createdAt: new Date(base - 30 * 3_600_000).toISOString(), postId: "p2", postTitle: "First prime lens?", communityName: "photography", authorImage: null },
-      ]}
+      ] }}
       communities={[
         { id: "c0", name: "runners", description: COMMUNITIES[0].description, memberCount: 1240 },
         { id: "c3", name: "photography", description: COMMUNITIES[3].description, memberCount: 2210 },
@@ -199,6 +208,7 @@ function sampleNotifications(base: number): NotificationPage {
     actorImage: null,
     postId: null,
     postTitle: null,
+    postUnavailable: false,
     communityName: null,
     commentId: null,
     inviteCommunityName: null,
@@ -225,6 +235,7 @@ function sampleNotifications(base: number): NotificationPage {
     n("n3", "MENTION", 5, { ...post, actorHandle: "tomas", excerpt: "@deniz.k knows the route best — ask them." }),
     n("n4", "COMMUNITY_EVENT", 30, { ...post, communityName: "photography", postTitle: "Golden hour photo walk", isRead: true }),
     n("n5", "COMMUNITY_INVITE", 50, { actorHandle: "kai", inviteCommunityName: "boardgames", inviteId: "i2", inviteStatus: "ACCEPTED", isRead: true }),
+    n("n14", "COMMUNITY_INVITE", 24 * 35, { actorHandle: "kai", inviteCommunityName: "film_club", inviteId: "i3", inviteStatus: "EXPIRED", isRead: true }),
     n("n6", "REPLY", 24 * 12, { ...post, actorHandle: "spammy_but_long_username", isRead: true, excerpt: "Great post!" }),
     n("n7", "DIRECT_MESSAGE", 24 * 40, { actorHandle: "lena.r", isRead: true }),
     n("n8", "URGENT_REPORT", 0.2, { communityName: "runners", reportCategory: "VIOLENCE", href: "/styleguide" }),
@@ -240,17 +251,20 @@ function sampleNotifications(base: number): NotificationPage {
     }),
     n("n14", "MODERATION", 24 * 5, { communityName: "night_owls", moderation: { removed: null, restriction: null, lifted: "BAN", byTeam: true }, isRead: true, href: "/styleguide" }),
     n("n15", "COMMUNITY_ROLE", 8, { communityName: "boardgames", role: { change: "OWNER_LEFT" }, href: "/styleguide" }),
+    // About posts that are gone (#472).
+    n("n16", "REPLY", 7, { actorHandle: "tomas", communityName: "runners", postUnavailable: true, href: "/styleguide" }),
+    n("n17", "COMMUNITY_EVENT", 9, { communityName: "photography", postUnavailable: true, isRead: true, href: "/styleguide" }),
     // A type this build doesn't know (#444).
     n("n12", "JOIN_REQUEST" as SerializedNotification["type"], 1, { summary: "Someone asked to join your community." }),
   ];
-  return { items, unread: items.filter((item) => !item.isRead).length };
+  return { items, unread: items.filter((item) => !item.isRead).length, nextCursor: "older", newest: ago(0.2) };
 }
 
 /** The notifications page (dev styleguide only). */
 export function NotificationsPreview() {
   // Made once: the page starts over when it's given another list (#380).
   const [notifications] = useState(() => sampleNotifications(Date.now()));
-  return <NotificationsClient notifications={notifications} />;
+  return <NotificationsClient filter="all" notifications={notifications} />;
 }
 
 const SKELETONS = {
@@ -261,6 +275,24 @@ const SKELETONS = {
   profile: ProfileLoading,
   notifications: NotificationsLoading,
   moderation: ModerationLoading,
+  "community settings": CommunitySettingsLoading,
+  saved: SavedLoading,
+  search: SearchLoading,
+  settings: () => (
+    <SettingsShell section="profile" onSectionChange={() => {}}>
+      <SettingsLoading />
+    </SettingsShell>
+  ),
+  messages: () => (
+    <div className="mx-auto flex h-[560px] max-w-6xl overflow-hidden border border-line bg-surface md:rounded-card">
+      <div className="flex w-80 shrink-0 flex-col border-r border-line max-md:hidden">
+        <InboxHeader />
+        <InboxLoading />
+      </div>
+      <ConversationLoading />
+    </div>
+  ),
+  other: PageLoading,
 } as const;
 
 /** Toast triggers + every page loading screen (dev styleguide only). */

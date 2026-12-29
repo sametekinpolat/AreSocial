@@ -36,7 +36,7 @@ import { refreshUploadSwitches, useUploadSwitches } from "@/hooks/use-upload-swi
 import { useMediaUploads } from "@/hooks/use-media-uploads";
 import { useAutoHeight } from "@/hooks/use-auto-height";
 import type { UploadState } from "@/lib/media/upload-client";
-import { revokeMediaDraft, type LocalMediaFile, type MediaDraft, type PostDraft } from "@/lib/post-draft";
+import { type LocalMediaFile, type MediaDraft, type PostDraft } from "@/lib/post-draft";
 import { cn } from "@/lib/utils";
 
 type Field = "title" | "body";
@@ -48,6 +48,8 @@ type Field = "title" | "body";
  */
 export type PostEditorHandle = {
   readDraft: () => { draft: PostDraft; error: string | null };
+  /** Puts the cursor back where it was, in the title or the body. */
+  focus: () => void;
 };
 
 type BodyRead = { content: RichTextDoc | null; length: number; error: null } | { error: string };
@@ -64,13 +66,18 @@ function readBody(editor: Editor): BodyRead {
 }
 
 export type PostEditorProps = {
-  /** Starting values; change `key` on the editor to start over. */
+  /**
+   * Starting values; change `key` on the editor to start over. Uploads that a
+   * kept draft (#368) hadn't finished start again. The parent owns the draft,
+   * so it also releases the photos' previews (`revokeMediaDraft`).
+   */
   initial?: Partial<Pick<PostDraft, "title" | "content" | "media">>;
   onChange: (draft: PostDraft) => void;
   disabled?: boolean;
   /**
    * `inline`: sits inside a card, grows with its content.
    * `sheet`: fills a full-screen composer; the toolbar is pinned to the bottom.
+   * Switching keeps the text, the uploads and the cursor (#368).
    */
   layout?: "inline" | "sheet";
   /** Show the media section of the toolbar (off when editing a post). */
@@ -82,8 +89,7 @@ export type PostEditorProps = {
   bodyPlaceholder?: string;
   /** Rendered above the title (e.g. the community picker in the sheet). */
   header?: React.ReactNode;
-  titleRef?: React.Ref<HTMLTextAreaElement>;
-  /** Lets the parent read the draft straight from the editor when it submits. */
+  /** Lets the parent read the draft straight from the editor when it submits, and focus it. */
   handleRef?: React.Ref<PostEditorHandle>;
   className?: string;
 };
@@ -101,7 +107,7 @@ export type PostEditorProps = {
  * The body is a JSON document (lib/rich-text) that the server re-validates.
  */
 export function PostEditor({
-  initial,
+  initial: given,
   onChange,
   disabled = false,
   layout = "inline",
@@ -111,15 +117,16 @@ export function PostEditor({
   titlePlaceholder = "Title",
   bodyPlaceholder = "Body text (optional)",
   header,
-  titleRef,
   handleRef,
   className,
 }: PostEditorProps) {
   const id = useId();
+  // Later values are what this editor itself reported.
+  const [initial] = useState(given);
   const [title, setTitle] = useState(initial?.title ?? "");
   // Updated in the change handler itself, so readDraft never sees an old title.
   const latestTitle = useRef(title);
-  const setTitleEl = useAutoHeight(title, titleRef);
+  const titleEl = useAutoHeight(title);
   const [body, setBody] = useState<{ content: RichTextDoc | null; length: number }>(() => ({
     content: initial?.content ?? null,
     length: toPlainText(initial?.content).length,
@@ -140,12 +147,10 @@ export function PostEditor({
     onChangeRef.current({ title, content: body.content, bodyLength: body.length, media });
   }, [title, body, media]);
 
-  // Release local previews when the editor goes away.
   const mediaRef = useRef(media);
   useEffect(() => {
     mediaRef.current = media;
   }, [media]);
-  useEffect(() => () => revokeMediaDraft(mediaRef.current), []);
 
   const extensions = useMemo(() => postBodyExtensions({ placeholder: bodyPlaceholder }), [bodyPlaceholder]);
 
@@ -183,6 +188,10 @@ export function PostEditor({
       const base = { title: latestTitle.current, media: mediaRef.current };
       if (read.error !== null) return { draft: { ...base, content: null, bodyLength: 0 }, error: read.error };
       return { draft: { ...base, content: read.content, bodyLength: read.length }, error: null };
+    },
+    focus() {
+      if (focused === "body") editor?.commands.focus();
+      else titleEl.current?.focus({ preventScroll: true });
     },
   }));
 
@@ -249,6 +258,15 @@ export function PostEditor({
         : prev
     );
   });
+
+  // A kept draft whose uploads stopped when its composer was left (#368).
+  const { start: startUpload } = photoUploads;
+  useEffect(() => {
+    if (mediaRef.current?.kind !== "photos") return;
+    for (const { id, file, upload } of mediaRef.current.photos) {
+      if (file && (upload?.status === "uploading" || upload?.status === "processing")) startUpload(id, file);
+    }
+  }, [startUpload]);
 
   function changeMedia(next: MediaDraft | null) {
     const kept = new Set(
@@ -398,7 +416,7 @@ export function PostEditor({
       {/* A textarea so long titles wrap like the published title; it stays one
           logical line (Enter moves to the body, pasted line breaks become spaces). */}
       <textarea
-        ref={setTitleEl}
+        ref={titleEl}
         rows={1}
         id={`${id}-title`}
         value={title}
@@ -470,11 +488,8 @@ export function PostEditor({
 
   return (
     <div data-slot="post-editor" data-focus={focused ?? undefined} className={cn("flex flex-col", isSheet ? "min-h-0 flex-1" : "gap-3", className)}>
-      {isSheet ? (
-        <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-4">{fields}</div>
-      ) : (
-        fields
-      )}
+      {/* Always the same element: another one would rebuild the fields and lose the cursor when a phone turns (#368). */}
+      <div className={isSheet ? "flex flex-1 flex-col gap-4 overflow-y-auto p-4" : "contents"}>{fields}</div>
       {toolbarRow}
 
       <input

@@ -2,6 +2,7 @@
 
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import type { StreamEvent, UnreadCounts } from "@aresocial/shared/api";
+import { messageSender } from "@/lib/messages/outbox";
 
 /**
  * The tab's live connection (#59, #340): one `EventSource` on `/api/stream`
@@ -135,6 +136,7 @@ export function RealtimeProvider({
         poll = undefined;
         gaps.current++;
         setConnected(true);
+        messageSender.wake();
         catchUp(CATCH_UP_DELAY_MS + (dropped ? Math.random() * RECONNECT_SPREAD_MS : 0));
       };
       source.onerror = () => {
@@ -172,6 +174,7 @@ export function RealtimeProvider({
     const onVisible = () => {
       if (document.visibilityState !== "visible") return;
       void check();
+      messageSender.wake();
       gaps.current++;
       catchUp();
       if (!source) {
@@ -189,10 +192,12 @@ export function RealtimeProvider({
       source = null;
       setConnected(false);
       document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("online", messageSender.wake);
     }
 
     connect();
     document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("online", messageSender.wake);
     return stop;
   }, [enabled]);
 

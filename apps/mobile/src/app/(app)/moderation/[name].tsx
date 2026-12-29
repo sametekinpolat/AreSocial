@@ -1,12 +1,10 @@
-import { useState, type ReactNode } from "react";
-import { Pressable, ScrollView, View } from "react-native";
-import { Image } from "expo-image";
-import { Stack, router, useLocalSearchParams } from "expo-router";
+import { useState } from "react";
+import { Pressable, View } from "react-native";
+import { Stack, useLocalSearchParams } from "expo-router";
 import { SignInRequired } from "@/components/auth/sign-in-required";
 import {
   Ban,
   Check,
-  CloudOff,
   Eye,
   EyeOff,
   FileText,
@@ -17,7 +15,6 @@ import {
   Pin,
   PinOff,
   ScrollText,
-  ShieldX,
   Tag,
   Trash2,
   Undo2,
@@ -26,7 +23,6 @@ import {
 } from "lucide-react-native";
 import type {
   ModLogEntry,
-  ModPerson,
   ModerationComment,
   ModerationPanelResponse,
   ModerationPost,
@@ -35,41 +31,34 @@ import type {
   ModerationRestriction,
 } from "@aresocial/shared/api";
 import { closedLabel } from "@aresocial/shared/communities";
-import { modLogDetails } from "@aresocial/shared/moderation";
-import { describeDetail, REPORT_CATEGORIES, type ReportCategoryKey } from "@aresocial/shared/reports/categories";
+import { goneLabel, modLogDetails } from "@aresocial/shared/moderation";
 import { resolveBlockedReason } from "@aresocial/shared/reports/permissions";
-import { displayName, formatShortDate } from "@aresocial/shared/format";
-import { REPORT_STATUSES } from "@aresocial/shared/validations/api";
+import { formatShortDate } from "@aresocial/shared/format";
 import { FlairPicker } from "@/components/flairs/flair-picker";
-import { RemovalSheet, ResolveSheet, RestrictSheet } from "@/components/moderation/mod-sheets";
-import { Button, Card, Chip, EmptyState, InlineAlert, Screen, Sheet, Skeleton, Text } from "@/components/ui";
+import { Filters, Meta, openPost, person } from "@/components/moderation/mod-parts";
+import { ModToolsRefused } from "@/components/moderation/mod-tools-refused";
+import { HiddenPhotosSheet } from "@/components/moderation/hidden-photos-sheet";
+import { ReportCard, ReportQueue } from "@/components/moderation/report-queue";
+import { RemovalSheet, ResolveSheet, RestoreSheet, RestrictSheet } from "@/components/moderation/mod-sheets";
+import { Button, Card, Chip, EmptyState, InlineAlert, Screen, SegmentedControl, Skeleton, Text } from "@/components/ui";
 import {
   useDecideReport,
-  useHiddenPhotos,
   useLiftRestriction,
   useModerationPanel,
   useModerationReports,
   useRemoveContent,
+  useRemovedContent,
+  useRestoreContent,
   useRestrict,
   useSetPinned,
   useSetPostFlair,
 } from "@/hooks/use-moderation";
-import { useTwoFactorStatus } from "@/hooks/use-two-factor";
-import { TwoFactorRequired } from "@/components/auth/two-factor-prompt";
 import { useCommunityFlairs } from "@/hooks/use-flairs";
-import { errorMessage, isApiError } from "@/lib/errors";
-import { mediaUrl } from "@/lib/media";
+import { errorMessage } from "@/lib/errors";
 import { useSession } from "@/providers/session";
 import { CommunityTheme, useTheme } from "@/theme/theme-provider";
 
 type Tab = "reports" | "posts" | "comments" | "restrictions" | "log";
-
-const person = (p: ModPerson | null, fallback = "Unknown user") => {
-  const name = displayName(p, fallback);
-  return p?.username ? `u/${name}` : name;
-};
-
-const openPost = (id: string) => router.push({ pathname: "/posts/[id]", params: { id } });
 
 /**
  * A community's mod tools (#270), the web's moderation panel on a phone:
@@ -82,7 +71,6 @@ export default function ModerationScreen() {
   const panel = useModerationPanel(name);
   // Loads the first tab along with the panel, not after it.
   useModerationReports(name, "PENDING");
-  const twoFactor = useTwoFactorStatus();
   const [tab, setTab] = useState<Tab>("reports");
   if (status !== "signed-in") return <SignInRequired />;
 
@@ -100,20 +88,12 @@ export default function ModerationScreen() {
         </View>
       ) : (
         <Screen>
-          {isApiError(panel.error, "FORBIDDEN") && twoFactor.data?.required ? (
-            // A global moderator's powers wait for an authenticator app (#350).
-            <TwoFactorRequired />
-          ) : isApiError(panel.error, "FORBIDDEN") ? (
-            <EmptyState icon={ShieldX} title="You don't moderate this community" description="Only its moderators can open its mod tools." />
-          ) : (
-            <EmptyState
-              icon={CloudOff}
-              tone="danger"
-              title="Couldn't load mod tools"
-              description={errorMessage(panel.error)}
-              action={<Button onPress={() => void panel.refetch()}>Try again</Button>}
-            />
-          )}
+          <ModToolsRefused
+            error={panel.error}
+            onRetry={() => void panel.refetch()}
+            title="You don't moderate this community"
+            description="Only its moderators can open its mod tools."
+          />
         </Screen>
       )}
     </CommunityTheme>
@@ -124,7 +104,7 @@ function Panel({ data, tab, setTab }: { data: ModerationPanelResponse; tab: Tab;
   const { permissions: can } = data;
   const tabs = (
     [
-      { value: "reports", label: data.pendingReports > 0 ? `Reports · ${data.pendingReports}` : "Reports", icon: Flag, show: true },
+      { value: "reports", label: data.pendingReports > 0 ? `Reports · ${data.pendingReports}` : "Reports", icon: Flag, show: true, alert: data.pendingReports > 0 },
       { value: "posts", label: "Posts", icon: FileText, show: can.canManagePosts },
       { value: "comments", label: "Comments", icon: MessageSquare, show: can.canManagePosts },
       { value: "restrictions", label: "Bans & mutes", icon: Ban, show: can.canRestrictUsers },
@@ -141,19 +121,7 @@ function Panel({ data, tab, setTab }: { data: ModerationPanelResponse; tab: Tab;
           {can.isCommunityOwner && <Chip tone="warning" label="Owner" />}
           {can.isCommunityModerator && !can.isCommunityOwner && <Chip tone="tint" label="Moderator" />}
         </View>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} accessibilityRole="tablist" contentContainerClassName="gap-2">
-          {tabs.map((t) => (
-            <Chip
-              key={t.value}
-              icon={t.icon}
-              label={t.label}
-              tone={t.value === "reports" && data.pendingReports > 0 ? "danger" : "tint"}
-              selected={tab === t.value}
-              onPress={() => setTab(t.value)}
-              accessibilityRole="tab"
-            />
-          ))}
-        </ScrollView>
+        <SegmentedControl<Tab> label="Mod tools sections" options={tabs} value={tab} onChange={setTab} />
         {tab === "reports" && <ReportsTab data={data} />}
         {tab === "posts" && <PostsTab data={data} />}
         {tab === "comments" && <CommentsTab data={data} />}
@@ -164,29 +132,7 @@ function Panel({ data, tab, setTab }: { data: ModerationPanelResponse; tab: Tab;
   );
 }
 
-/** A row of filter chips with counts, like the web's segmented filters. */
-function Filters<T extends string>({ value, onChange, options }: { value: T; onChange: (v: T) => void; options: { value: T; label: string; count?: number }[] }) {
-  return (
-    <View className="flex-row flex-wrap gap-2">
-      {options.map((o) => (
-        <Chip
-          key={o.value}
-          label={o.count === undefined ? o.label : `${o.label} ${o.count}`}
-          selected={value === o.value}
-          onPress={() => onChange(o.value)}
-        />
-      ))}
-    </View>
-  );
-}
-
-function Meta({ children }: { children: ReactNode }) {
-  return <Text className="font-body text-xs text-fg-subtle">{children}</Text>;
-}
-
 // ─── Reports ─────────────────────────────────────────────────────────────────
-
-const STATUS_LABEL: Record<ModerationReportStatus, string> = { PENDING: "Pending", RESOLVED: "Resolved", DISMISSED: "Dismissed" };
 
 function ReportsTab({ data }: { data: ModerationPanelResponse }) {
   const name = data.community.name;
@@ -196,93 +142,53 @@ function ReportsTab({ data }: { data: ModerationPanelResponse }) {
   const reports = useModerationReports(name, status);
   // Its counts show while another status loads.
   const pending = useModerationReports(name, "PENDING");
-  const counts = (reports.data ?? pending.data)?.pages.at(-1)?.counts;
   const shown = reports.data?.pages.flatMap((page) => page.items);
 
   return (
-    <View className="gap-3">
-      <Filters
-        value={status}
-        onChange={setStatus}
-        options={REPORT_STATUSES.map((s) => ({ value: s, label: STATUS_LABEL[s], count: counts?.[s] }))}
-      />
-      {!shown ? (
-        reports.isPending && (
-          <View accessibilityLabel="Loading reports" className="gap-3">
-            <Skeleton className="h-24 w-full rounded-card" />
-            <Skeleton className="h-24 w-full rounded-card" />
-          </View>
-        )
-      ) : shown.length === 0 ? (
-        <EmptyState
-          icon={Flag}
-          title={status === "PENDING" ? "All caught up" : `No ${STATUS_LABEL[status].toLowerCase()} reports`}
-          description={status === "PENDING" ? "New reports from members will show up here." : undefined}
-        />
-      ) : (
-        shown.map((report) => {
+    <>
+      <ReportQueue
+        status={status}
+        onStatusChange={setStatus}
+        query={reports}
+        pending={pending}
+        emptyHint="New reports from members will show up here."
+        renderReport={(report) => {
           // Resolving removes the post or comment, so it needs "manage posts" (#407).
           const blocked = resolveBlockedReason(report.comment ? "comment" : report.post ? "post" : null, data.permissions.canManagePosts);
           return (
-            <Card key={report.id} className="gap-2 p-4">
-              <ReportSummary report={report} />
-              {report.status !== "PENDING" ? (
-                <Chip tone={report.status === "RESOLVED" ? "success" : "neutral"} label={STATUS_LABEL[report.status]} className="self-start" />
-              ) : report.aboutYou ? (
-                <Chip tone="warning" label="About you · handled by others" className="self-start" />
-              ) : (
-                <>
-                  <View className="flex-row gap-2">
-                    <Button
-                      size="sm"
-                      icon={Check}
-                      className="flex-1"
-                      disabled={decide.isPending || blocked !== null}
-                      onPress={() => setResolving(report)}
-                    >
-                      Resolve
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      icon={X}
-                      className="flex-1"
-                      disabled={decide.isPending}
-                      onPress={() => decide.mutate({ id: report.id, decision: "dismiss" })}
-                    >
-                      Dismiss
-                    </Button>
-                  </View>
-                  {blocked && <Text variant="small">{blocked}</Text>}
-                </>
-              )}
-            </Card>
+            <ReportCard
+              key={report.id}
+              report={report}
+              status={report.status}
+              chips={report.platformStatus && <Chip tone="tint" label="Also sent to AreSocial" />}
+            >
+              <View className="flex-row gap-2">
+                <Button size="sm" icon={Check} className="flex-1" disabled={decide.isPending || blocked !== null} onPress={() => setResolving(report)}>
+                  Resolve
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  icon={X}
+                  className="flex-1"
+                  disabled={decide.isPending}
+                  onPress={() => decide.mutate({ id: report.id, decision: "dismiss" })}
+                >
+                  Dismiss
+                </Button>
+              </View>
+              {blocked && <Text variant="small">{blocked}</Text>}
+            </ReportCard>
           );
-        })
-      )}
-      {status === "PENDING" && !!counts?.aboutYou && (
-        <Text variant="small" className="text-center">
-          {counts.aboutYou} about you, handled by others
-        </Text>
-      )}
-      {reports.isError && <InlineAlert tone="danger">{errorMessage(reports.error)}</InlineAlert>}
-      {reports.isError && !shown ? (
-        <Button variant="soft" onPress={() => void reports.refetch()}>
-          Try again
-        </Button>
-      ) : (
-        reports.hasNextPage && (
-          <Button variant="soft" loading={reports.isFetchingNextPage} onPress={() => void reports.fetchNextPage()}>
-            Load more
-          </Button>
-        )
-      )}
+        }}
+      />
       <ResolveSheet
         // Closes when someone else handled it first, which takes it off the list.
         open={resolving !== null && !!shown?.some((r) => r.id === resolving.id)}
         target={person(resolving?.reportedUser ?? null)}
         // Nothing left to remove when it's already gone (#456).
         removesContent={resolving?.comment && !resolving.comment.isDeleted ? "comment" : resolving?.post && !resolving.post.isDeleted ? "post" : null}
+        isEvent={resolving?.post?.isEvent}
         canRestrict={data.permissions.canRestrictUsers}
         pending={decide.isPending}
         onClose={() => setResolving(null)}
@@ -290,46 +196,7 @@ function ReportsTab({ data }: { data: ModerationPanelResponse }) {
           resolving && decide.mutate({ id: resolving.id, decision: "resolve", action, reason }, { onSuccess: () => setResolving(null) })
         }
       />
-    </View>
-  );
-}
-
-/** What a report is about and why, like the web's ReportSummary. */
-function ReportSummary({ report }: { report: ModerationReport }) {
-  const category = report.category && report.category in REPORT_CATEGORIES ? (report.category as ReportCategoryKey) : null;
-  const detail = category ? describeDetail(category, report.categoryDetail) : null;
-  const kind = report.comment ? "Comment" : report.post ? "Post" : "User";
-  return (
-    <View className="gap-1.5">
-      <View className="flex-row flex-wrap gap-1.5">
-        <Chip tone={kind === "User" ? "warning" : "neutral"} label={kind} />
-        {category ? <Chip tone="danger" label={REPORT_CATEGORIES[category].label} /> : report.rule && <Chip tone="danger" label={report.rule.title} />}
-        {(report.post?.isDeleted || report.comment?.isDeleted) && <Chip tone="neutral" label="Removed" />}
-        {report.platformStatus && <Chip tone="tint" label="Also sent to AreSocial" />}
-      </View>
-      {detail && <Text className="font-body-medium text-xs text-fg-muted">{detail}</Text>}
-      {report.comment ? (
-        <>
-          <Text className="rounded-control bg-surface-2 px-3 py-2 font-body text-sm text-fg" numberOfLines={6}>
-            {report.comment.body}
-          </Text>
-          <Pressable accessibilityRole="link" onPress={() => openPost(report.comment!.post.id)}>
-            <Text className="font-body-semibold text-xs text-tint-text">On “{report.comment.post.title}”</Text>
-          </Pressable>
-        </>
-      ) : report.post ? (
-        <Pressable accessibilityRole="link" onPress={() => openPost(report.post!.id)}>
-          <Text className="font-body-semibold text-[15px] text-fg">{report.post.title}</Text>
-        </Pressable>
-      ) : (
-        <Text className="font-body-semibold text-[15px] text-fg">{person(report.reportedUser)}</Text>
-      )}
-      {report.customReason && <Text className="border-l-2 border-line-strong pl-2 font-body text-sm italic text-fg-muted">{report.customReason}</Text>}
-      <Meta>
-        {(report.post || report.comment) && `by ${person(report.reportedUser)} · `}
-        {report.reporter ? `reported by ${person(report.reporter)}` : "reporter hidden"} · {formatShortDate(report.createdAt)}
-      </Meta>
-    </View>
+    </>
   );
 }
 
@@ -349,26 +216,29 @@ function PostsTab({ data }: { data: ModerationPanelResponse }) {
   const flairs = useCommunityFlairs(name).data?.flairs ?? [];
   const setFlair = useSetPostFlair(name);
   const posts = data.posts;
-  const shown = posts.filter((p) => (filter === "removed" ? isRemovedPost(p) : filter === "pinned" ? p.isPinned && !isRemovedPost(p) : true));
+  const shown = posts.filter((p) => (filter === "pinned" ? p.isPinned && !isRemovedPost(p) : true));
 
   return (
     <View className="gap-3">
       <Filters
+        label="Filter posts"
         value={filter}
         onChange={setFilter}
         options={[
           { value: "all", label: "All", count: posts.length },
           { value: "pinned", label: "Pinned", count: posts.filter((p) => p.isPinned && !isRemovedPost(p)).length },
-          { value: "removed", label: "Removed", count: posts.filter(isRemovedPost).length },
+          { value: "removed", label: "Removed" },
         ]}
       />
-      {shown.length === 0 ? (
+      {filter === "removed" ? (
+        <RemovedList name={name} kind="post" />
+      ) : shown.length === 0 ? (
         <EmptyState icon={FileText} title="No posts here" />
       ) : (
         shown.map((post) => {
           const removed = isRemovedPost(post);
           return (
-            <Card key={post.id} className={removed ? "gap-2 p-4 opacity-70" : "gap-2 p-4"}>
+            <Card key={post.id} className={removed ? "gap-2 bg-surface-2 p-4" : "gap-2 p-4"}>
               <Pressable accessibilityRole="link" disabled={removed} onPress={() => openPost(post.id)}>
                 <Text numberOfLines={2} className="font-body-semibold text-[15px] text-fg">
                   {post.title}
@@ -380,7 +250,7 @@ function PostsTab({ data }: { data: ModerationPanelResponse }) {
                 </Meta>
                 {post.isPinned && !removed && <Chip tone="tint" icon={Pin} label="Pinned" />}
                 {post.flair && <Chip tone="tint" color={post.flair.colorHex} label={post.flair.name} />}
-                {removed && <Chip tone="danger" label="Removed" />}
+                {removed && <Chip tone={post.goneBy === "AUTHOR" || post.goneBy === "UNKNOWN" ? "neutral" : "danger"} label={goneLabel(post.goneBy)} />}
               </View>
               {!removed ? (
                 <View className="flex-row gap-2">
@@ -432,6 +302,7 @@ function PostsTab({ data }: { data: ModerationPanelResponse }) {
       )}
       <RemovalSheet
         what="post"
+        isEvent={posts.find((p) => p.id === removing)?.isEvent}
         open={removing !== null}
         pending={remove.isPending}
         onClose={() => setRemoving(null)}
@@ -442,75 +313,129 @@ function PostsTab({ data }: { data: ModerationPanelResponse }) {
   );
 }
 
-/** A removed post's photos, loaded only while open: the signed URLs expire. */
-function HiddenPhotosSheet({ name, postId, onClose }: { name: string; postId: string | null; onClose: () => void }) {
-  const photos = useHiddenPhotos(name, postId ?? "", postId !== null);
+/** What moderators removed, latest first, with "Restore" (#454), like the web's RemovedList. */
+function RemovedList({ name, kind }: { name: string; kind: "post" | "comment" }) {
+  const list = useRemovedContent(name, kind);
+  const restore = useRestoreContent(name);
+  const [restoring, setRestoring] = useState<string | null>(null);
+  const [viewing, setViewing] = useState<string | null>(null);
+  const items = list.data?.pages.flatMap((page) => page.items);
+
   return (
-    <Sheet open={postId !== null} onClose={onClose} title="Removed photos">
-      <Text variant="small">{"Only moderators can see these. They aren't shown to anyone else."}</Text>
-      {photos.data ? (
-        <ScrollView horizontal contentContainerClassName="gap-2">
-          {photos.data.items.map((p) => (
-            <Image
-              key={p.id}
-              source={{ uri: mediaUrl(p.url) }}
-              accessibilityLabel={p.alt ?? "Removed photo"}
-              cachePolicy="none"
-              contentFit="cover"
-              style={{ width: 220, height: 220 * Math.min(1.5, p.height / Math.max(1, p.width)), borderRadius: 14 }}
-            />
-          ))}
-          {photos.data.items.length === 0 && <Text variant="muted">No photos you can view.</Text>}
-        </ScrollView>
-      ) : photos.isError ? (
-        <Text className="text-danger">{errorMessage(photos.error)}</Text>
+    <View className="gap-3">
+      {!items ? (
+        list.isPending && (
+          <View accessibilityLabel={`Loading removed ${kind}s`} className="gap-3">
+            <Skeleton className="h-24 w-full rounded-card" />
+            <Skeleton className="h-24 w-full rounded-card" />
+          </View>
+        )
+      ) : items.length === 0 ? (
+        <EmptyState icon={kind === "post" ? FileText : MessageSquare} title={`No removed ${kind}s`} />
       ) : (
-        <Skeleton className="h-52 w-full rounded-card" />
+        items.map((item) => {
+          const { removal } = item;
+          const post = "title" in item ? item : null;
+          const comment = "post" in item ? item : null;
+          const text = [item.body, post?.linkUrl].filter(Boolean).join("\n\n");
+          return (
+            <Card key={item.id} className="gap-2 bg-surface-2 p-4">
+              {post && <Text className="font-body-semibold text-[15px] text-fg">{post.title}</Text>}
+              {text !== "" && <Text className="font-body text-sm text-fg">{text}</Text>}
+              {comment && (
+                <Pressable accessibilityRole="link" onPress={() => openPost(comment.post.id, comment.id)}>
+                  <Text className="font-body-semibold text-xs text-tint-text">On “{comment.post.title}”</Text>
+                </Pressable>
+              )}
+              <Meta>
+                {person(item.user)} · {formatShortDate(item.createdAt)}
+              </Meta>
+              <Chip
+                tone="danger"
+                className="self-start"
+                label={`Removed ${formatShortDate(removal.at)} by ${removal.byTeam ? "the AreSocial team" : person(removal.by, "a moderator")}`}
+              />
+              {removal.blocked && <Text variant="small">{removal.blocked}</Text>}
+              {(!removal.blocked || !!post?.mediaCount) && (
+                <View className="flex-row gap-2">
+                  {!!post?.mediaCount && (
+                    <Button size="sm" variant="soft" icon={Images} className="flex-1" onPress={() => setViewing(item.id)}>
+                      View photos
+                    </Button>
+                  )}
+                  {!removal.blocked && (
+                    <Button size="sm" variant="soft" icon={Undo2} className="flex-1" disabled={restore.isPending} onPress={() => setRestoring(item.id)}>
+                      Restore
+                    </Button>
+                  )}
+                </View>
+              )}
+            </Card>
+          );
+        })
       )}
-      {photos.data && photos.data.withheld > 0 && (
-        <Text variant="small">{photos.data.withheld} more kept as evidence; only the AreSocial team can view them.</Text>
+      {list.isError && <InlineAlert tone="danger">{errorMessage(list.error)}</InlineAlert>}
+      {list.isError && !items ? (
+        <Button variant="soft" onPress={() => void list.refetch()}>
+          Try again
+        </Button>
+      ) : (
+        list.hasNextPage && (
+          <Button variant="soft" loading={list.isFetchingNextPage} onPress={() => void list.fetchNextPage()}>
+            Load more
+          </Button>
+        )
       )}
-      <Button block variant="ghost" onPress={onClose}>
-        Close
-      </Button>
-    </Sheet>
+      <RestoreSheet
+        what={kind}
+        // Closes when someone else restored it first, which takes it off the list.
+        open={restoring !== null && !!items?.some((i) => i.id === restoring)}
+        pending={restore.isPending}
+        onClose={() => setRestoring(null)}
+        onConfirm={(reason) => restoring && restore.mutate({ kind, id: restoring, reason }, { onSuccess: () => setRestoring(null) })}
+      />
+      <HiddenPhotosSheet name={name} postId={viewing} onClose={() => setViewing(null)} />
+    </View>
   );
 }
 
+/** A removed post's photos, loaded only while open: the signed URLs expire. */
 function CommentsTab({ data }: { data: ModerationPanelResponse }) {
   const name = data.community.name;
   const [filter, setFilter] = useState<"all" | "removed">("all");
   const [removing, setRemoving] = useState<string | null>(null);
   const remove = useRemoveContent(name);
   const comments = data.comments;
-  const shown = filter === "removed" ? comments.filter((c) => c.isDeleted) : comments;
 
   return (
     <View className="gap-3">
       <Filters
+        label="Filter comments"
         value={filter}
         onChange={setFilter}
         options={[
           { value: "all", label: "All", count: comments.length },
-          { value: "removed", label: "Removed", count: comments.filter((c) => c.isDeleted).length },
+          { value: "removed", label: "Removed" },
         ]}
       />
-      {shown.length === 0 ? (
+      {filter === "removed" ? (
+        <RemovedList name={name} kind="comment" />
+      ) : comments.length === 0 ? (
         <EmptyState icon={MessageSquare} title="No comments here" />
       ) : (
-        shown.map((comment: ModerationComment) => (
-          <Card key={comment.id} className={comment.isDeleted ? "gap-2 p-4 opacity-70" : "gap-2 p-4"}>
+        comments.map((comment: ModerationComment) => (
+          <Card key={comment.id} className={comment.isDeleted ? "gap-2 bg-surface-2 p-4" : "gap-2 p-4"}>
             <Text numberOfLines={5} className="font-body text-sm text-fg">
               {comment.body}
             </Text>
-            <Pressable accessibilityRole="link" onPress={() => openPost(comment.post.id)}>
+            <Pressable accessibilityRole="link" onPress={() => openPost(comment.post.id, comment.id)}>
               <Text className="font-body-semibold text-xs text-tint-text">On “{comment.post.title}”</Text>
             </Pressable>
             <View className="flex-row flex-wrap items-center gap-2">
               <Meta>
                 {person(comment.user)} · {formatShortDate(comment.createdAt)}
               </Meta>
-              {comment.isDeleted && <Chip tone="danger" label="Removed" />}
+              {comment.isDeleted && <Chip tone={comment.goneBy === "AUTHOR" || comment.goneBy === "UNKNOWN" ? "neutral" : "danger"} label={goneLabel(comment.goneBy)} />}
             </View>
             {!comment.isDeleted && (
               <Button size="sm" variant="danger" icon={Trash2} className="self-start" onPress={() => setRemoving(comment.id)}>
@@ -579,6 +504,8 @@ function RestrictionsTab({ data }: { data: ModerationPanelResponse }) {
 const ACTIONS: Record<string, { label: string; icon: LucideIcon }> = {
   REMOVE_POST: { label: "removed a post", icon: Trash2 },
   REMOVE_COMMENT: { label: "removed a comment", icon: Trash2 },
+  RESTORE_POST: { label: "restored a post", icon: Undo2 },
+  RESTORE_COMMENT: { label: "restored a comment", icon: Undo2 },
   PIN_POST: { label: "pinned a post", icon: Pin },
   UNPIN_POST: { label: "unpinned a post", icon: PinOff },
   HIDE_LINK_PREVIEW: { label: "hid a link preview", icon: EyeOff },

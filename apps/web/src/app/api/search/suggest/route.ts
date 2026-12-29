@@ -1,9 +1,9 @@
 import type { NextRequest } from "next/server";
-import { auth } from "@/auth";
 import { getRequestIp } from "@/lib/request-ip";
 import type { ServiceErrorCode } from "@/lib/services/result";
 import { searchSuggestions } from "@/lib/services/search";
 import { isUnavailable, withUnavailable } from "@/lib/unavailable";
+import { optionalViewer } from "@/lib/viewer";
 import { SuggestParamsSchema } from "@aresocial/shared/validations/search";
 
 /** Results depend on who is asking (blocks, memberships), so never share a cached copy. */
@@ -33,9 +33,9 @@ export const GET = withUnavailable(async (request: NextRequest) => {
   const params = SuggestParamsSchema.parse(raw);
 
   try {
-    const session = await auth();
+    const session = await optionalViewer();
     const result = await searchSuggestions(params, {
-      viewerId: session?.user?.id ?? null,
+      viewerId: session?.user.id ?? null,
       ip: await getRequestIp(),
     });
     if (!result.ok) {

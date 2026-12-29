@@ -3,6 +3,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import type { CommunityResponse, ModerationPanelResponse, ModerationReport, ModerationReportsResponse } from "@aresocial/shared/api";
 import { ApiRequestError } from "@aresocial/shared/client";
 import { resolveBlockedReason } from "@aresocial/shared/reports/permissions";
+import { router } from "expo-router";
 import ModerationScreen from "@/app/(app)/moderation/[name]";
 import { PostOptions } from "@/components/post/post-options";
 import { api } from "@/lib/api";
@@ -34,6 +35,10 @@ jest.mock("@/lib/api", () => ({
         resolveReport: jest.fn(),
         removePost: jest.fn(),
         removeComment: jest.fn(),
+        removedPosts: jest.fn(),
+        removedComments: jest.fn(),
+        restorePost: jest.fn(),
+        restoreComment: jest.fn(),
         setPinned: jest.fn(),
         setPostFlair: jest.fn(),
         hiddenPhotos: jest.fn(),
@@ -142,12 +147,25 @@ beforeEach(() => {
   mod.panel.mockResolvedValue(makePanel());
   mod.reports.mockImplementation(async (_name, { status }) => makePage(status === "PENDING" ? makePanel().reports : []));
   jest.mocked(api.communities.settings.flairs).mockResolvedValue({ flairs: [], required: false });
-  for (const fn of [mod.dismissReport, mod.resolveReport, mod.removePost, mod.removeComment, mod.setPinned, mod.setPostFlair, mod.restrict, mod.lift]) {
+  for (const fn of [mod.dismissReport, mod.resolveReport, mod.removePost, mod.removeComment, mod.restorePost, mod.restoreComment, mod.setPinned, mod.setPostFlair, mod.restrict, mod.lift]) {
     (fn as jest.Mock).mockResolvedValue({ message: "Done." });
   }
 });
 
 describe("mod tools screen", () => {
+  it("opens the comment a report is about, and one from the Comments tab (#419)", async () => {
+    const { post, ...comment } = makePanel().reports[0].comment!;
+    mod.panel.mockResolvedValue(
+      makePanel({ comments: [{ ...comment, id: "cm2", createdAt: "2026-12-16T09:00:00Z", user: { id: "u-maya", username: "maya" }, post }] })
+    );
+    await wrap(<ModerationScreen />);
+    await fireEvent.press(await screen.findByRole("link", { name: "On “Exam tips”" }));
+    expect(router.push).toHaveBeenLastCalledWith({ pathname: "/posts/[id]", params: { id: "p1", comment: "cm1" } });
+    await fireEvent.press(screen.getByRole("tab", { name: /Comments/ }));
+    await fireEvent.press(await screen.findByRole("link", { name: "On “Exam tips”" }));
+    expect(router.push).toHaveBeenLastCalledWith({ pathname: "/posts/[id]", params: { id: "p1", comment: "cm2" } });
+  });
+
   it("lists pending reports with what they're about and who reported them", async () => {
     await wrap(<ModerationScreen />);
     expect(await screen.findByText("You are all idiots")).toBeOnTheScreen();
@@ -195,6 +213,44 @@ describe("mod tools screen", () => {
     await wrap(<ModerationScreen />);
     await screen.findByText("You are all idiots");
     expect(screen.queryByText("Removed")).toBeNull();
+  });
+
+  it("lists removed posts with their text, restores one with a reason, and says why another can't be (#454)", async () => {
+    const removed = {
+      body: "The whole guide",
+      linkUrl: null,
+      createdAt: "2026-12-16T09:00:00Z",
+      user: { id: "u-maya", username: "maya" },
+      mediaCount: 0,
+      removal: { at: "2026-12-17T09:00:00Z", by: { id: "u-me", username: "me" }, byTeam: false, blocked: null },
+    };
+    mod.removedPosts.mockResolvedValue({
+      items: [
+        { ...removed, id: "p8", title: "Exam guide" },
+        { ...removed, id: "p9", title: "Old one", body: null, removal: { ...removed.removal, byTeam: true, blocked: "Only the team can." } },
+      ],
+      nextCursor: null,
+    });
+    await wrap(<ModerationScreen />);
+    await fireEvent.press(await screen.findByRole("tab", { name: "Posts" }));
+    await fireEvent.press(screen.getByRole("tab", { name: "Removed" }));
+    expect(await screen.findByText("The whole guide")).toBeOnTheScreen();
+    expect(screen.getByText("Only the team can.")).toBeOnTheScreen();
+    await fireEvent.press(button("Restore"));
+    expect(screen.getByText(/A ban or mute given with the removal stays/)).toBeOnTheScreen();
+    await fireEvent.changeText(screen.getByLabelText("Reason"), " Mistake ");
+    await fireEvent.press(button("Restore post"));
+    await waitFor(() => expect(mod.restorePost).toHaveBeenCalledWith("cs_students", "p8", "Mistake"));
+  });
+
+  it("tells what an author deleted from what a moderator removed (#454)", async () => {
+    const [post] = makePanel().posts;
+    const gone = { ...post, status: "REMOVED", isDeleted: true };
+    mod.panel.mockResolvedValue(makePanel({ posts: [{ ...gone, goneBy: "AUTHOR" }, { ...gone, id: "p2", goneBy: "MODERATOR" }] }));
+    await wrap(<ModerationScreen />);
+    await fireEvent.press(await screen.findByRole("tab", { name: "Posts" }));
+    expect(screen.getByText("Deleted by author")).toBeOnTheScreen();
+    expect(screen.getAllByText("Removed").length).toBeGreaterThan(1);
   });
 
   it("takes a reason when resolving only removes the content (#537)", async () => {
@@ -324,9 +380,25 @@ describe("mod tools screen", () => {
     await waitFor(() => expect(mod.setPinned).toHaveBeenCalledWith("cs_students", "p1", true));
 
     await fireEvent.press(button("Remove"));
+    expect(screen.queryByText("Its event is taken down too.")).toBeNull();
     await fireEvent.changeText(screen.getByLabelText("Reason"), "Spam");
     await fireEvent.press(button("Remove post"));
     await waitFor(() => expect(mod.removePost).toHaveBeenCalledWith("cs_students", "p1", "Spam"));
+  });
+
+  it("says that an announcement's event goes too, only for announcements (#411)", async () => {
+    const [post] = makePanel().posts;
+    const [report] = makePanel().reports;
+    mod.panel.mockResolvedValue(makePanel({ posts: [{ ...post, isEvent: true }] }));
+    mod.reports.mockResolvedValue(makePage([{ ...report, comment: null, post: { id: "p1", title: "Exam tips", isDeleted: false, isEvent: true } }]));
+    await wrap(<ModerationScreen />);
+    await fireEvent.press(await screen.findByRole("button", { name: "Resolve" }));
+    expect(screen.getByText("Resolving removes the reported post. Its event is taken down too.")).toBeOnTheScreen();
+    await fireEvent.press(button("Cancel"));
+
+    await fireEvent.press(screen.getByRole("tab", { name: "Posts" }));
+    await fireEvent.press(button("Remove"));
+    expect(screen.getByText("Its event is taken down too.")).toBeOnTheScreen();
   });
 
   it("changes a post's flair from the Posts tab (#320)", async () => {

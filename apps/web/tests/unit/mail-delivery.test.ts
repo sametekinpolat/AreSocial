@@ -57,8 +57,8 @@ describe("a failed send", () => {
     await new Promise((resolve) => server!.close(resolve));
     server = null;
     await expect(sendVerificationEmail("ada@example.test", "TOKEN", "ada", 60)).rejects.toThrow(/^Email not sent \(E\w+\)$/);
-    // A failed attempt counts too (#406): the provider may have accepted it.
-    expect(countEmail).toHaveBeenCalledTimes(1);
+    // Nothing reached the provider, so its limit isn't used (#452).
+    expect(countEmail).not.toHaveBeenCalled();
   });
 
   it("gives up after 10 seconds and closes the connection when the server never answers", async () => {
@@ -71,6 +71,8 @@ describe("a failed send", () => {
     await expect(sendVerificationEmail("ada@example.test", "TOKEN", "ada", 60)).rejects.toThrow("Email not sent (EABORT)");
     expect(timeout).toHaveBeenCalledWith(10_000);
     await connectionClosed;
+    // It counts (#406): the provider may have accepted it.
+    expect(countEmail).toHaveBeenCalledTimes(1);
   });
 
   it("keeps codes, links and the server's reply out of the error and the log", async () => {

@@ -5,7 +5,7 @@ import { withApi } from "@/lib/api/with-api";
 import { CommunityParamsSchema, RuleOrderBodySchema } from "@aresocial/shared/validations/api";
 import { reorderRules } from "@/lib/services/communities";
 
-/** Puts the rules in the order given, first rule first (#271). Ids from another community are ignored. Needs "edit rules". */
+/** Puts the rules in the order given, first rule first (#271). `CONFLICT` unless it lists every rule exactly once (#381). Needs "edit rules". */
 export const PUT = withApi(
   { auth: "required", params: CommunityParamsSchema, body: RuleOrderBodySchema },
   async ({ viewerId, params, body }): Promise<ApiResult<MessageResponse>> => {

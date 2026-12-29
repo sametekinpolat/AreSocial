@@ -4,11 +4,11 @@ import { buildRedisOptions } from "@/lib/redis-options";
 /**
  * How many emails were sent today (UTC), by the web server and the worker
  * together (#406). EMAIL_DAILY_LIMIT is what the email plan allows; near it
- * and at it, one line each goes to the error log. Nothing is held back here:
- * choosing which emails wait is #452's.
+ * and at it, one line each goes to the error log. Near it, sign-in alerts
+ * wait for the next day (#452, email-jobs.ts).
  */
 
-/** The share of the daily limit that logs a warning. */
+/** The share of the daily limit that logs a warning, and from which sign-in alerts wait. */
 export const EMAIL_WARNING_SHARE = 0.7;
 const KEEP_SECONDS = 3 * 86_400;
 
@@ -31,7 +31,7 @@ function redis(): Redis {
   return client;
 }
 
-/** Counts one attempt to send. Never throws: an email goes out whether or not it could be counted. */
+/** Counts one email the mail server may have taken. Never throws: an email goes out whether or not it could be counted. */
 export async function countEmail(): Promise<void> {
   try {
     const key = emailCountKey();
@@ -46,6 +46,31 @@ export async function countEmail(): Promise<void> {
   } catch (error) {
     console.error("An email couldn't be counted:", error instanceof Error ? error.message : error);
   }
+}
+
+/** Today's count, or 0 when it can't be read: then nothing is held back. */
+async function emailsToday(now: Date): Promise<number> {
+  try {
+    return Number(await redis().get(emailCountKey(now)));
+  } catch (error) {
+    console.error("Today's emails couldn't be read:", error instanceof Error ? error.message : error);
+    return 0;
+  }
+}
+
+async function usedShare(share: number, now: Date): Promise<boolean> {
+  const limit = emailDailyLimit();
+  return limit !== null && (await emailsToday(now)) >= Math.ceil(limit * share);
+}
+
+/** Whether the rest of today's emails is kept for links and codes. */
+export const nearDailyLimit = (now = new Date()) => usedShare(EMAIL_WARNING_SHARE, now);
+
+export const dailyLimitReached = (now = new Date()) => usedShare(1, now);
+
+/** When the next day's count starts (UTC), with a few minutes to spare for the provider's clock. */
+export function nextEmailDay(now = new Date()): number {
+  return Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1, 0, 5);
 }
 
 /** For tests. */

@@ -1,3 +1,5 @@
+import { contrast } from "./color";
+
 /**
  * Community colours (#162), shared so the web and the app give a community
  * the same colour. Every community gets one of these by default (picked from
@@ -44,28 +46,12 @@ export function colorFromString(seed: string): string {
   return COMMUNITY_SWATCHES[hashString(seed.toLowerCase()) % COMMUNITY_SWATCHES.length];
 }
 
-function channelToLinear(c: number) {
-  const v = c / 255;
-  return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
-}
-
-function relativeLuminance(hex: string) {
-  const n = parseInt(hex.slice(1, 7), 16);
-  const r = channelToLinear((n >> 16) & 255);
-  const g = channelToLinear((n >> 8) & 255);
-  const b = channelToLinear(n & 255);
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-}
-
 const INK = "#101a2d";
 const WHITE = "#ffffff";
 
 /** Picks dark ink or white, whichever reads better on `hex`. */
 export function readableForeground(hex: string): string {
-  const l = relativeLuminance(hex);
-  const contrastWithWhite = 1.05 / (l + 0.05);
-  const contrastWithInk = (l + 0.05) / (relativeLuminance(INK) + 0.05);
-  return contrastWithInk >= contrastWithWhite ? INK : WHITE;
+  return contrast(hex, INK) >= contrast(hex, WHITE) ? INK : WHITE;
 }
 
 /**

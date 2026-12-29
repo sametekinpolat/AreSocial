@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import { Download, FileSearch, Lock, Search, Unlock } from "lucide-react";
 import {
   exportActivityRecordsAction,
@@ -12,9 +12,11 @@ import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Field } from "@/components/ui/field";
-import { ActionAlert, InlineAlert, type ActionMessage } from "@/components/ui/inline-alert";
+import { ActionAlert, InlineAlert } from "@/components/ui/inline-alert";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { useFormMessage } from "@/hooks/use-form-error";
+import { useSend } from "@/hooks/use-send";
 import { callAction } from "@/lib/call-action";
 import { exactCount, recordPeriodText, severalAccountsText } from "@/lib/evidence/query";
 import type { ActiveLegalHold, ActivityRecord, RecordLookup, SessionRecord } from "@/lib/services/legal-records";
@@ -58,8 +60,8 @@ export function ActivityRecords({ holds: initialHolds, onChanged }: { holds: Act
   const [to, setTo] = useState("");
   const [result, setResult] = useState<(RecordLookup & { query: string; period: string | null }) | null>(null);
   const [holds, setHolds] = useState(initialHolds);
-  const [message, setMessage] = useState<ActionMessage>(null);
-  const [isPending, startTransition] = useTransition();
+  const [message, setMessage] = useFormMessage("The records request didn't go through.");
+  const [isPending, send] = useSend();
   const ready = q.trim().length > 0 && reason.trim().length >= EVIDENCE_LIMITS.reasonMin;
   const input = { q, reason, from: from || undefined, to: to || undefined };
 
@@ -67,7 +69,7 @@ export function ActivityRecords({ holds: initialHolds, onChanged }: { holds: Act
     e.preventDefault();
     if (!ready) return;
     setMessage(null);
-    startTransition(async () => {
+    send(async () => {
       const found = await callAction(() => lookUpActivityRecordsAction(input));
       if (!found.ok) return setMessage({ type: "error", text: found.error });
       setResult({ ...found.data, query: q.trim(), period: recordPeriodText(input) });
@@ -77,7 +79,7 @@ export function ActivityRecords({ holds: initialHolds, onChanged }: { holds: Act
 
   function exportCsv() {
     setMessage(null);
-    startTransition(async () => {
+    send(async () => {
       const file = await callAction(() => exportActivityRecordsAction(input));
       if (!file.ok) return setMessage({ type: "error", text: file.error });
       const url = URL.createObjectURL(new Blob([file.data.csv], { type: "text/csv;charset=utf-8" }));
@@ -93,7 +95,7 @@ export function ActivityRecords({ holds: initialHolds, onChanged }: { holds: Act
 
   function hold(kind: LegalHoldKindName, targetId: string, on: boolean) {
     setMessage(null);
-    startTransition(async () => {
+    send(async () => {
       const changed = await callAction(() => setRecordLegalHoldAction({ kind, targetId, hold: on, reason: on ? reason : undefined }));
       if (!changed.ok) return setMessage({ type: "error", text: changed.error });
       setMessage({ type: "success", text: changed.success });

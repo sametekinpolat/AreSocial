@@ -3,7 +3,7 @@ import { lookup as dnsLookup, type LookupAddress } from "node:dns";
 import http from "node:http";
 import https from "node:https";
 import zlib from "node:zlib";
-import type { Readable } from "node:stream";
+import { pipeline, type Readable } from "node:stream";
 
 /*
  * Fetches a URL that a user gave us, for link previews (#104), without
@@ -239,11 +239,21 @@ function request(url: URL, options: SafeFetchOptions, isAllowed: (a: string) => 
   });
 }
 
+function decompressor(encoding: string) {
+  if (encoding === "gzip" || encoding === "x-gzip") return zlib.createGunzip();
+  if (encoding === "deflate") return zlib.createInflate();
+  if (encoding === "br") return zlib.createBrotliDecompress();
+  return null;
+}
+
+/**
+ * The response's body, decompressed. `pipeline` rather than `.pipe()`: the
+ * response and the decompressor close together, and an error in one reaches
+ * the other (#468). `readCapped` reports the errors, so its callback is empty.
+ */
 function decode(stream: Readable, encoding: string): Readable {
-  if (encoding === "gzip" || encoding === "x-gzip") return stream.pipe(zlib.createGunzip());
-  if (encoding === "deflate") return stream.pipe(zlib.createInflate());
-  if (encoding === "br") return stream.pipe(zlib.createBrotliDecompress());
-  return stream;
+  const unzip = decompressor(encoding);
+  return unzip ? pipeline(stream, unzip, () => {}) : stream;
 }
 
 function readCapped(stream: Readable, options: SafeFetchOptions, deadline: number) {

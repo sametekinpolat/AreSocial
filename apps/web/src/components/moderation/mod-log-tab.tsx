@@ -6,7 +6,8 @@ import { IconBadge } from "@/components/ui/icon-badge";
 import type { Tone } from "@/components/ui/tones";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { EmptyState } from "@/components/ui/empty-state";
-import { displayName } from "@/lib/format";
+import { displayName, formatTime } from "@/lib/format";
+import { dayLabel } from "@aresocial/shared/message-format";
 import { modLogDetails } from "@aresocial/shared/moderation";
 
 type ModLogEntry = {
@@ -25,6 +26,8 @@ type Group = "content" | "members" | "team" | "reports";
 const ACTIONS: Record<string, { label: string; icon: LucideIcon; tone: Tone; group: Group }> = {
   REMOVE_POST: { label: "removed a post", icon: Trash2, tone: "danger", group: "content" },
   REMOVE_COMMENT: { label: "removed a comment", icon: Trash2, tone: "danger", group: "content" },
+  RESTORE_POST: { label: "restored a post", icon: Undo2, tone: "success", group: "content" },
+  RESTORE_COMMENT: { label: "restored a comment", icon: Undo2, tone: "success", group: "content" },
   PIN_POST: { label: "pinned a post", icon: Pin, tone: "tint", group: "content" },
   UNPIN_POST: { label: "unpinned a post", icon: PinOff, tone: "neutral", group: "content" },
   HIDE_LINK_PREVIEW: { label: "hid a link preview", icon: EyeOff, tone: "warning", group: "content" },
@@ -49,9 +52,6 @@ const ACTIONS: Record<string, { label: string; icon: LucideIcon; tone: Tone; gro
 
 const FALLBACK = { label: "", icon: ScrollText, tone: "neutral" as Tone, group: "team" as Group };
 
-const DAY = new Intl.DateTimeFormat(undefined, { weekday: "long", day: "numeric", month: "long" });
-const TIME = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
-
 export function ModLogTab({ entries }: { entries: ModLogEntry[] }) {
   const [group, setGroup] = useState<"all" | Group>("all");
 
@@ -60,7 +60,7 @@ export function ModLogTab({ entries }: { entries: ModLogEntry[] }) {
   // Group consecutive entries by calendar day for a timeline feel.
   const days: { day: string; items: ModLogEntry[] }[] = [];
   for (const e of displayed) {
-    const day = DAY.format(new Date(e.createdAt));
+    const day = dayLabel(new Date(e.createdAt).toISOString());
     const last = days[days.length - 1];
     if (last?.day === day) last.items.push(e);
     else days.push({ day, items: [e] });
@@ -112,7 +112,7 @@ export function ModLogTab({ entries }: { entries: ModLogEntry[] }) {
                       {reason && <p className="mt-0.5 break-words text-sm italic text-fg-muted">{reason}</p>}
                     </div>
                     <time className="shrink-0 pt-0.5 text-xs tabular-nums text-fg-subtle" dateTime={new Date(entry.createdAt).toISOString()}>
-                      {TIME.format(new Date(entry.createdAt))}
+                      {formatTime(entry.createdAt)}
                     </time>
                   </li>
                 );

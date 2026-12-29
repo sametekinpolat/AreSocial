@@ -17,6 +17,26 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
+  # A pull request that only changes documents skips the browser and integration
+  # tests (#653). A push runs everything: the step is skipped, so docs_only is empty.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      docs_only: ${{ steps.changes.outputs.docs_only }}
+    steps:
+      - name: Checkout Code
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@v6
+        with:
+          # The merge commit and the commit it is compared with.
+          fetch-depth: 2
+
+      - name: Look for Changes Beyond Documents
+        id: changes
+        if: github.event_name == 'pull_request'
+        run: node scripts/docs-only.mjs
+
   test-and-lint:
     runs-on: ubuntu-latest
     env:
@@ -100,8 +120,18 @@ jobs:
           retention-days: 7
 
   # Services against a real Postgres and Redis, started as throwaway containers.
-  integration-tests:
+  # Split into parts that run at the same time, each with its own containers (#653).
+  # To change the number of parts, edit only the list.
+  integration-part:
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      # One failed part doesn't stop the others, so a run shows every failure.
+      fail-fast: false
+      matrix:
+        part: [1, 2]
     services:
       postgres:
         image: postgres:17
@@ -152,12 +182,47 @@ jobs:
 
       # Global setup applies the migrations, so this also checks they run cleanly.
       - name: Run Integration Tests
-        run: pnpm test:integration
+        run: >-
+          pnpm test:integration --shard=${{ matrix.part }}/${{ strategy.job-total }}
+          --reporter=default --reporter=github-actions
+          --reporter=json --outputFile.json=integration-results.json
+
+      - name: Upload Integration Results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: integration-results-${{ matrix.part }}
+          path: apps/web/integration-results.json
+          retention-days: 7
+
+  # The required check for all integration parts. always() matters: a skipped
+  # required check counts as passed on GitHub.
+  integration-tests:
+    needs: [changes, integration-part]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      RESULT: ${{ needs.integration-part.result }}
+      DOCS_ONLY: ${{ needs.changes.outputs.docs_only }}
+    steps:
+      - name: Check That Every Part Passed
+        run: |
+          echo "Parts: $RESULT. Only documents changed: ${DOCS_ONLY:-false}."
+          [[ "$RESULT" == success || ( "$RESULT" == skipped && "$DOCS_ONLY" == true ) ]]
 
   # Real user flows in a browser against a production build of the app.
-  e2e-tests:
+  # Split like the integration tests. Playwright keeps the tests of a file
+  # together, and every part logs the seeded users in and seeds its own database.
+  e2e-part:
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
     services:
       postgres:
         image: postgres:17
@@ -205,25 +270,48 @@ jobs:
       - name: Generate Prisma Client
         run: pnpm prisma generate
 
+      # Without --with-deps: GitHub's machines already have the libraries Chromium
+      # needs. It would only add fonts, from a mirror that sometimes takes minutes (#653).
       - name: Install Playwright Browser
-        run: pnpm --filter @aresocial/web exec playwright install --with-deps chromium
+        run: pnpm --filter @aresocial/web exec playwright install chromium
 
       # Playwright migrates the database, builds and starts the app, then seeds it.
       - name: Run E2E Tests
-        run: pnpm test:e2e
+        run: pnpm test:e2e --shard=${{ matrix.part }}/${{ strategy.job-total }}
+
+      - name: Summarize E2E Tests
+        if: ${{ !cancelled() }}
+        run: node scripts/e2e-summary.mjs apps/web/test-results/results.json
 
       - name: Upload Playwright Report
-        if: failure()
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.part }}
           path: |
             apps/web/playwright-report/
             apps/web/test-results/
           retention-days: 7
 
+  # The required check for all browser parts, like integration-tests above.
+  e2e-tests:
+    needs: [changes, e2e-part]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      RESULT: ${{ needs.e2e-part.result }}
+      DOCS_ONLY: ${{ needs.changes.outputs.docs_only }}
+    steps:
+      - name: Check That Every Part Passed
+        run: |
+          echo "Parts: $RESULT. Only documents changed: ${DOCS_ONLY:-false}."
+          [[ "$RESULT" == success || ( "$RESULT" == skipped && "$DOCS_ONLY" == true ) ]]
+
   # Continuous delivery (#249): a push to main that passed everything above
-  # deploys to staging. See deploy.yaml and docs/deployment.md.
+  # deploys to staging. See deploy.yaml and docs/deployment.md. Without a status
+  # function such as always() in its "if", it runs only when every job before it
+  # succeeded, the parts included.
   deploy-staging:
     needs: [test-and-lint, unit-tests, integration-tests, e2e-tests]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'

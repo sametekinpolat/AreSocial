@@ -116,7 +116,7 @@ function DeleteForm({ plan }: { plan: DeletionPlanResponse }) {
       )}
 
       {plan.isGlobalModerator && (
-        <InlineAlert tone={plan.isLastGlobalModerator ? "danger" : "warning"}>
+        <InlineAlert tone={plan.isLastGlobalModerator ? "danger" : "warning"} announce={false}>
           {plan.isLastGlobalModerator
             ? "You're the last global moderator. Make someone else a global moderator before deleting your account."
             : "You'll step down as a global moderator as soon as you confirm, even if you cancel later."}

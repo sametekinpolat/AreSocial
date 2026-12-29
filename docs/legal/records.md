@@ -101,6 +101,9 @@ rows, with a reason (e.g. the request number). Held rows never expire until
 the hold is released. Placing and releasing are written to the access log
 (`LEGAL_HOLD`, `LEGAL_HOLD_RELEASE`).
 
+The hold also keeps the photos of that account, post or comment past their own
+retention period (#455, see [the media docs](../media/README.md)).
+
 ## Privacy notice wording
 
 > To meet our legal obligations, when you sign up, post, comment, schedule

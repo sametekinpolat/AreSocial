@@ -2,12 +2,17 @@ import { createContext, useCallback, useContext, useMemo, useRef, useState, type
 import { View } from "react-native";
 import Animated, { FadeInDown, FadeOutDown } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { TOAST_MS } from "@aresocial/shared/toast";
 import { InlineAlert } from "./inline-alert";
 import type { Tone } from "./tones";
 
-/** Short confirmations at the bottom of the screen, like the web's toasts. */
+/** Short confirmations at the bottom of the screen, like the web's toasts. Always read aloud (#447). */
 
 type Toast = { id: number; message: string; tone: Tone };
+/** Warnings stay as long as errors: they usually ask for something. */
+const duration = (tone: Tone) =>
+  tone === "success" ? TOAST_MS.success : tone === "danger" || tone === "warning" ? TOAST_MS.danger : TOAST_MS.info;
+
 const ToastContext = createContext<((message: string, tone?: Tone) => void) | null>(null);
 
 export function useToast() {
@@ -26,7 +31,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     if (!message) return;
     const id = next.current++;
     setToasts((all) => [...all.slice(-2), { id, message, tone }]);
-    setTimeout(() => setToasts((all) => all.filter((t) => t.id !== id)), 4000);
+    setTimeout(() => setToasts((all) => all.filter((t) => t.id !== id)), duration(tone));
   }, []);
 
   const value = useMemo(() => show, [show]);
@@ -36,7 +41,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       <View pointerEvents="none" className="absolute inset-x-4 gap-2" style={{ bottom: insets.bottom + 16 }}>
         {toasts.map((t) => (
           <Animated.View key={t.id} entering={FadeInDown} exiting={FadeOutDown}>
-            <InlineAlert tone={t.tone} className="border border-line bg-surface">
+            <InlineAlert tone={t.tone} announce className="border border-line bg-surface">
               {t.message}
             </InlineAlert>
           </Animated.View>

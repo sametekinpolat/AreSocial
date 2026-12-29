@@ -1,10 +1,11 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useState, type MouseEvent } from "react";
 import { ArrowUpRight, ChevronLeft, ChevronRight, Link2, Maximize2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { IconBadge } from "@/components/ui/icon-badge";
+import { usePhotoTrack } from "@/hooks/use-photo-track";
 import { cn } from "@/lib/utils";
 import { PhotoLightbox, type PhotoViewerPost } from "@/components/post/media/photo-lightbox";
 import { useDoubleTapUpvote } from "@/components/post/double-tap-upvote";
@@ -24,6 +25,7 @@ export function PostMediaView({
   className,
   viewer,
   onUpvote,
+  loadAtOnce,
 }: {
   media: PostMedia;
   className?: string;
@@ -31,10 +33,11 @@ export function PostMediaView({
   viewer?: PhotoViewerPost;
   /** Double-clicking or double-tapping a photo upvotes the post (#109). Videos and links already act on the first click. */
   onUpvote?: () => void;
+  loadAtOnce?: LoadAtOnce;
 }) {
   switch (media.kind) {
     case "photos":
-      return <PhotoCarousel photos={media.photos} className={className} viewer={viewer} onUpvote={onUpvote} />;
+      return <PhotoCarousel photos={media.photos} className={className} viewer={viewer} onUpvote={onUpvote} loadAtOnce={loadAtOnce} />;
     case "video":
       return <PostVideoPlayer video={media.video} className={className} />;
     case "link":
@@ -43,6 +46,9 @@ export function PostMediaView({
 }
 
 /* ── Photos ─────────────────────────────────────────────────────────────── */
+
+/** Photos that load with the page (#366): the first one, or all of them. The others wait until they are near the screen. */
+type LoadAtOnce = "first" | "all";
 
 /**
  * Swipeable photo strip (scroll-snap). Arrows appear only when there is a
@@ -56,26 +62,19 @@ export function PhotoCarousel({
   className,
   viewer,
   onUpvote,
+  loadAtOnce,
 }: {
   photos: PostPhoto[];
   className?: string;
   viewer?: PhotoViewerPost;
   onUpvote?: () => void;
+  loadAtOnce?: LoadAtOnce;
 }) {
-  const trackRef = useRef<HTMLDivElement>(null);
-  const [index, setIndex] = useState(0);
   const [fullScreenAt, setFullScreenAt] = useState<number | null>(null);
   const count = photos.length;
+  const { index, goTo, track, trackRef, trackHandlers, clickArrow, onKeyDown } = usePhotoTrack(count);
   const hasCaptions = photos.some((p) => p.caption);
   const caption = photos[index]?.caption;
-
-  function go(to: number, behavior: ScrollBehavior = "smooth") {
-    const track = trackRef.current;
-    if (!track) return;
-    const next = Math.max(0, Math.min(count - 1, to));
-    setIndex(next); // arrows and counter respond before the scroll finishes
-    track.scrollTo({ left: next * track.clientWidth, behavior });
-  }
 
   return (
     <div
@@ -84,46 +83,47 @@ export function PhotoCarousel({
       aria-label={count > 1 ? `${count} photos` : "Photo"}
       data-slot="photo-carousel"
       className={cn("overflow-hidden rounded-control border border-line bg-surface-2", className)}
-      onKeyDown={(e) => {
-        if (e.key === "ArrowLeft") go(index - 1);
-        if (e.key === "ArrowRight") go(index + 1);
-      }}
+      onKeyDown={onKeyDown}
     >
       <div className="relative">
         <div
           ref={trackRef}
-          onScroll={(e) => {
-            const el = e.currentTarget;
-            setIndex(Math.round(el.scrollLeft / Math.max(1, el.clientWidth)));
-          }}
+          {...trackHandlers}
           className="flex aspect-[4/3] snap-x snap-mandatory overflow-x-auto overscroll-x-contain scrollbar-none sm:aspect-[16/10]"
         >
-          {photos.map((photo, i) => (
-            <div
-              key={photo.id}
-              role="group"
-              aria-roledescription="slide"
-              aria-label={`${i + 1} of ${count}`}
-              className="relative size-full shrink-0 snap-center overflow-hidden"
-            >
-              <PhotoButton index={i} onOpen={() => setFullScreenAt(i)} onUpvote={onUpvote} />
-              {/* Soft backdrop from the photo itself, so any aspect ratio fills the frame. */}
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={photo.url} alt="" aria-hidden className="absolute inset-0 size-full scale-110 object-cover opacity-40 blur-2xl" />
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={photo.url}
-                srcSet={photo.srcSet ?? undefined}
-                sizes="(min-width: 768px) 720px, 100vw"
-                alt={photo.alt || photo.caption || `Photo ${i + 1} of ${count}`}
-                width={photo.width ?? undefined}
-                height={photo.height ?? undefined}
-                loading={i === 0 ? "eager" : "lazy"}
-                draggable={false}
-                className="relative size-full object-contain"
-              />
-            </div>
-          ))}
+          {photos.map((photo, i) => {
+            // The backdrop and the photo must ask for the same file at the same time, or each photo
+            // downloads twice (#366). `loading` comes first: some browsers start on `src` as soon as it's set.
+            const file = {
+              loading: loadAtOnce === "all" || (loadAtOnce === "first" && i === 0) ? "eager" : "lazy",
+              sizes: "(min-width: 768px) 720px, 100vw",
+              srcSet: photo.srcSet ?? undefined,
+              src: photo.url,
+            } as const;
+            return (
+              <div
+                key={photo.id}
+                role="group"
+                aria-roledescription="slide"
+                aria-label={`${i + 1} of ${count}`}
+                className="relative size-full shrink-0 snap-center overflow-hidden"
+              >
+                <PhotoButton index={i} onOpen={() => setFullScreenAt(i)} onUpvote={onUpvote} />
+                {/* Soft backdrop from the photo itself, so any aspect ratio fills the frame. */}
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img {...file} alt="" aria-hidden className="absolute inset-0 size-full scale-110 object-cover opacity-40 blur-2xl" />
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  {...file}
+                  alt={photo.alt || photo.caption || `Photo ${i + 1} of ${count}`}
+                  width={photo.width ?? undefined}
+                  height={photo.height ?? undefined}
+                  draggable={false}
+                  className="relative size-full object-contain"
+                />
+              </div>
+            );
+          })}
         </div>
 
         {count > 1 && (
@@ -131,8 +131,8 @@ export function PhotoCarousel({
             <Chip tone="overlay" className="pointer-events-none absolute right-3 top-3 z-[2] tabular-nums" aria-live="polite">
               {index + 1}/{count}
             </Chip>
-            {index > 0 && <CarouselArrow side="left" onClick={() => go(index - 1)} />}
-            {index < count - 1 && <CarouselArrow side="right" onClick={() => go(index + 1)} />}
+            {index > 0 && <CarouselArrow side="left" onClick={clickArrow(-1)} />}
+            {index < count - 1 && <CarouselArrow side="right" onClick={clickArrow(1)} />}
             <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-2.5 z-[2] flex justify-center gap-1">
               {photos.map((p, i) => (
                 <span
@@ -165,10 +165,10 @@ export function PhotoCarousel({
           post={viewer}
           onClose={(at) => {
             setFullScreenAt(null);
-            go(at, "instant");
+            goTo(at, "instant");
             // Give keyboard focus back to the photo that was showing.
             requestAnimationFrame(() =>
-              trackRef.current?.querySelectorAll<HTMLButtonElement>("button[aria-label$='full screen']")[at]?.focus({ preventScroll: true })
+              track.current?.querySelectorAll<HTMLButtonElement>("button[aria-label$='full screen']")[at]?.focus({ preventScroll: true })
             );
           }}
         />
@@ -196,7 +196,7 @@ function PhotoButton({ index, onOpen, onUpvote }: { index: number; onOpen: () =>
   );
 }
 
-function CarouselArrow({ side, onClick }: { side: "left" | "right"; onClick: () => void }) {
+function CarouselArrow({ side, onClick }: { side: "left" | "right"; onClick: (e: MouseEvent) => void }) {
   const Icon = side === "left" ? ChevronLeft : ChevronRight;
   return (
     <Button
@@ -207,7 +207,7 @@ function CarouselArrow({ side, onClick }: { side: "left" | "right"; onClick: () 
       onClick={(e) => {
         e.preventDefault();
         e.stopPropagation();
-        onClick();
+        onClick(e);
       }}
       className={cn(
         "absolute top-1/2 z-[2] -translate-y-1/2 border-transparent bg-surface/90 shadow-float backdrop-blur hover:bg-surface active:-translate-y-1/2",

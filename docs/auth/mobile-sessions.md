@@ -71,6 +71,8 @@ The list is only used to end sessions, never to sign in. If the app is closed be
 
 **Pushes.** Ending the session on the server deletes its push token. The phone also unregisters itself and clears the alerts already shown (`stopPushes` in `apps/mobile/src/lib/push.ts`), and the next account's registration waits up to 10 seconds for that.
 
+**What stays on the phone (#430).** When a session ends, for whatever reason, `providers/session.tsx` deletes the recent searches and empties an open search screen. A guest's searches stay, also after signing in. "Pushes off" and the answered push question in Alerts stay too, but hold the account's id and count only for that account. The theme and the trusted-device token also stay. Anything new saved on the phone needs one of these two rules: deleted with the session, or tied to the account.
+
 **Known limit on Android:** the phone can only unregister while it has a connection. After signing out offline, if the phone comes back online while the app stays closed, that account's pushes can still arrive until someone opens the app.
 
 ## Every request

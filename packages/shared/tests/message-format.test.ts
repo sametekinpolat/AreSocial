@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dayLabel, messageActions, newDay, previewOf } from "../src/message-format";
+import { dayLabel, messageActions, newDay, previewOf, timeLabel } from "../src/message-format";
 
 const NOW = new Date(2026, 11, 21, 15, 0);
 const at = (y: number, m: number, d: number, h = 12) => new Date(y, m, d, h).toISOString();
@@ -8,8 +8,13 @@ describe("message format", () => {
   it("labels days", () => {
     expect(dayLabel(at(2026, 11, 21, 1), NOW)).toBe("Today");
     expect(dayLabel(at(2026, 11, 20, 23), NOW)).toBe("Yesterday");
-    expect(dayLabel(at(2026, 11, 14), NOW)).toBe("Monday, December 14");
-    expect(dayLabel(at(2025, 0, 3), NOW)).toBe("January 3, 2025");
+    expect(dayLabel(at(2026, 11, 14), NOW)).toBe("Monday 14 December");
+    expect(dayLabel(at(2025, 0, 3), NOW)).toBe("3 January 2025");
+  });
+
+  it("shows times on the 24-hour clock (#493)", () => {
+    expect(timeLabel(at(2026, 11, 21, 18))).toBe("18:00");
+    expect(timeLabel(at(2026, 11, 21, 0))).toBe("00:00");
   });
 
   it("puts a separator only where the day changes", () => {

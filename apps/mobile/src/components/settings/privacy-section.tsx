@@ -97,7 +97,7 @@ function DataExportBody({ state: { latest, nextRequestAt } }: { state: DataExpor
       {latest?.status === "EXPIRED" && latest.expiresAt && (
         <Text variant="small">{`Your last copy expired on ${formatShortDate(latest.expiresAt)} and was deleted.`}</Text>
       )}
-      {latest?.status === "FAILED" && <InlineAlert tone="danger">{latest.failureReason ?? "Preparing your data failed."}</InlineAlert>}
+      {latest?.status === "FAILED" && <InlineAlert tone="danger" announce={false}>{latest.failureReason ?? "Preparing your data failed."}</InlineAlert>}
       {!preparing && (
         <View className="gap-2">
           <Button

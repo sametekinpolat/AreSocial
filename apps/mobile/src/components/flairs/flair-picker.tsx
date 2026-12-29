@@ -1,7 +1,7 @@
 import { View } from "react-native";
 import { Tag } from "lucide-react-native";
 import type { FlairOption } from "@aresocial/shared/validations/flair";
-import { Chip, Text } from "@/components/ui";
+import { Text, ToggleChip } from "@/components/ui";
 import { cx } from "@/lib/cx";
 import { useTheme } from "@/theme/theme-provider";
 
@@ -41,24 +41,19 @@ export function FlairPicker({
       </View>
       <View className={cx("flex-row flex-wrap gap-2", disabled && "opacity-50")}>
         {!required && (
-          <Chip label="None" tone="neutral" selected={value === null} disabled={disabled} onPress={() => onChange(null)} accessibilityRole="radio" accessibilityState={{ checked: value === null, disabled: !!disabled }} />
+          <ToggleChip label="None" tone="neutral" pressed={value === null} disabled={disabled} onPress={() => onChange(null)} accessibilityRole="radio" />
         )}
-        {options.map((flair) => {
-          const on = value === flair.id;
-          return (
-            <Chip
-              key={flair.id}
-              label={flair.name}
-              tone="tint"
-              selected={on}
-              color={on ? flair.colorHex : null}
-              disabled={disabled}
-              onPress={() => onChange(flair.id)}
-              accessibilityRole="radio"
-              accessibilityState={{ checked: on, disabled: !!disabled }}
-            />
-          );
-        })}
+        {options.map((flair) => (
+          <ToggleChip
+            key={flair.id}
+            label={flair.name}
+            pressed={value === flair.id}
+            color={flair.colorHex}
+            disabled={disabled}
+            onPress={() => onChange(flair.id)}
+            accessibilityRole="radio"
+          />
+        ))}
       </View>
     </View>
   );

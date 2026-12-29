@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { appendPage, mergeFirstPage } from "@/hooks/use-infinite-feed";
+import { appendPage, changeItem, mergeFirstPage } from "@/hooks/use-infinite-feed";
 
 const posts = (...ids: string[]) => ids.map((id) => ({ id }));
 const ids = (list: { items: { id: string }[] }) => list.items.map((p) => p.id);
@@ -43,5 +43,28 @@ describe("mergeFirstPage (#167)", () => {
     const merged = mergeFirstPage(shown, { items: posts("x", "y", "z"), nextCursor: "after-z" });
     expect(ids(merged)).toEqual(["x", "y", "z"]);
     expect(merged.nextCursor).toBe("after-z");
+  });
+
+  it("keeps nothing older when the fresh batch is the whole feed", () => {
+    const merged = mergeFirstPage(shown, { items: posts("a", "b"), nextCursor: null });
+    expect(ids(merged)).toEqual(["a", "b"]);
+    expect(merged.nextCursor).toBeNull();
+  });
+});
+
+describe("changeItem (#362)", () => {
+  const list = [{ id: "a", title: "A", asOf: 1 }, { id: "b", title: "B", asOf: 1 }];
+
+  it("shows an edited item as it is now, in its place", () => {
+    const now = { id: "b", title: "New", asOf: 2 };
+    expect(changeItem(list, "b", now)).toEqual([list[0], now]);
+  });
+
+  it("drops a deleted item", () => {
+    expect(changeItem(list, "a", null)).toEqual([list[1]]);
+  });
+
+  it("leaves a list without the item alone", () => {
+    expect(changeItem(list, "c", null)).toBe(list);
   });
 });

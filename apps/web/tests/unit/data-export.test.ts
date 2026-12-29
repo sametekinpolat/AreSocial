@@ -84,6 +84,12 @@ describe("export README", () => {
     expect(readme).toContain("2026-12-12T10:00:00.000Z");
   });
 
+  it("says what is left out, and why (#473)", () => {
+    const readme = exportReadme(new Date());
+    expect(readme).toContain("## What is not included");
+    for (const part of ["Secrets", "Who reported you", "Records kept as evidence"]) expect(readme).toContain(`**${part}`);
+  });
+
   it("only lists JSON files", () => {
     for (const name of Object.keys(EXPORT_FILES)) expect(name).toMatch(/^[a-z-]+\.json$/);
   });

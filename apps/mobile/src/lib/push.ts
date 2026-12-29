@@ -147,16 +147,19 @@ export function onPushReceived(callback: (data: Record<string, unknown> | undefi
   return () => subscription.remove();
 }
 
-/** The web path a tapped push points at (`data.url`), once per push. */
-export function onPushTapped(callback: (url: string) => void): () => void {
+/**
+ * A tapped push, once each: the web path it points at (`data.url`), and the
+ * notification to mark read, if it opens what that one is about (#457).
+ */
+export function onPushTapped(callback: (url: string, notificationId?: string) => void): () => void {
   const seen = new Set<string>();
   const handle = (response: Notifications.NotificationResponse | null) => {
     if (!response) return;
     const id = response.notification.request.identifier;
-    const url = response.notification.request.content.data?.url;
+    const { url, notificationId } = response.notification.request.content.data ?? {};
     if (seen.has(id) || typeof url !== "string") return;
     seen.add(id);
-    callback(url);
+    callback(url, typeof notificationId === "string" ? notificationId : undefined);
   };
   // A push that opened the app from closed, then any tapped while it runs.
   handle(Notifications.getLastNotificationResponse());

@@ -17,6 +17,9 @@
      Zest #FCFF47  events / celebration
    Contrast rule: bright fills (sky, aqua, coral, zest) carry DARK ink text;
    only iris carries white text. White on #47A0FF is 2.7:1 and fails AA.
+   `success` and `warning` are deep in light and bright in dark, so they
+   carry --fg-inverse. Text needs 4.5:1, and tests check every pair
+   (packages/shared/tests/design.test.ts, tests/unit/kit-contrast.test.ts).
    ========================================================================== */
 
 @custom-variant dark (&:is(.dark *));
@@ -187,14 +190,16 @@
   --surface: var(--ink-0);
   --surface-2: var(--ink-100);
   --surface-3: var(--ink-200);
-  --overlay: oklch(0.175 0.036 266 / 0.45);
+  /* Behind pop-ups, and behind white text on photos: readable on a white one */
+  --overlay: oklch(0.175 0.036 266 / 0.6);
 
   --line: oklch(0.91 0.014 262);
   --line-strong: oklch(0.84 0.022 262);
 
   --fg: var(--ink-950);
-  --fg-muted: var(--ink-700);
-  --fg-subtle: var(--ink-500); /* decorative / large text only */
+  /* All three are readable as normal text (4.5:1) on every surface and tint */
+  --fg-muted: oklch(0.4 0.034 262);
+  --fg-subtle: oklch(0.5 0.03 262);
   --fg-inverse: var(--ink-0);
 
   /* Tint = the "current accent". Brand sky by default; community pages
@@ -221,6 +226,7 @@
   --danger: var(--coral-700);
   --danger-soft: var(--coral-100);
   --danger-fill: var(--coral-500);
+  --danger-fill-fg: var(--ink-950);
 
   --sh-card: 0 1px 2px oklch(0.175 0.036 266 / 0.05),
     0 10px 30px -14px oklch(0.175 0.036 266 / 0.16);
@@ -255,8 +261,8 @@
   --line-strong: oklch(0.34 0.012 264);
 
   --fg: oklch(0.955 0.004 264);
-  --fg-muted: oklch(0.74 0.012 264);
-  --fg-subtle: oklch(0.6 0.012 264);
+  --fg-muted: oklch(0.79 0.012 264);
+  --fg-subtle: oklch(0.65 0.012 264);
   --fg-inverse: oklch(0.175 0.01 264);
 
   --tint: var(--sky-500);
@@ -281,6 +287,7 @@
   --danger: var(--coral-400);
   --danger-soft: oklch(0.669 0.218 26.1 / 0.16);
   --danger-fill: var(--coral-500);
+  --danger-fill-fg: var(--ink-950);
 
   --sh-card: 0 1px 2px oklch(0 0 0 / 0.3);
   --sh-float: 0 16px 40px -12px oklch(0 0 0 / 0.6);
@@ -300,7 +307,7 @@
   --tint-softer: color-mix(in oklab, var(--tint) 7%, var(--surface));
   --tint-line: color-mix(in oklab, var(--tint) 40%, var(--line));
   /* Readable tint for text/icons on surfaces, in both themes */
-  --tint-text: color-mix(in oklab, var(--tint) 62%, var(--fg));
+  --tint-text: color-mix(in oklab, var(--tint) 60%, var(--fg));
   --ring: color-mix(in oklab, var(--tint) 75%, transparent);
 }
 
@@ -355,6 +362,7 @@
   --color-danger: var(--danger);
   --color-danger-soft: var(--danger-soft);
   --color-danger-fill: var(--danger-fill);
+  --color-danger-fill-fg: var(--danger-fill-fg);
 
   /* Brand primitives — for illustrations/gradients only */
   --color-brand-sky: var(--sky-500);
