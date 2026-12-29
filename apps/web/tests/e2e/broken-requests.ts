@@ -78,8 +78,10 @@ export async function open(page: Page, path: string) {
 /**
  * Holds every server action back until `release`, which lets them through or
  * loses their answers. `waiting` resolves once an action is being held (#674).
+ * The first `letThrough` actions aren't held.
  */
-export async function holdActions(page: Page) {
+export async function holdActions(page: Page, letThrough = 0) {
+  let seen = 0;
   let open: (how: "send" | "lose") => void = () => {};
   let arrived = () => {};
   const released = new Promise<"send" | "lose">((resolve) => (open = resolve));
@@ -87,6 +89,7 @@ export async function holdActions(page: Page) {
   await page.route(EVERYTHING, async (route) => {
     const request = route.request();
     if (request.method() !== "POST" || !request.headers()["next-action"]) return route.fallback();
+    if (++seen <= letThrough) return route.fallback();
     arrived();
     return (await released) === "send" ? route.fallback() : route.abort("internetdisconnected");
   });

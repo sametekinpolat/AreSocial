@@ -20,7 +20,7 @@ type Load<P> = (communityId: string, cursor: string | null) => Promise<ServiceRe
 export function useModList<T extends { id: string }, P extends Page<T>>(communityId: string, load: Load<P> | null, version: unknown) {
   /** The last page read, with the items of all of them. */
   const [loaded, setLoaded] = useState<{ load: Load<P>; version: unknown; page: P } | null>(null);
-  const [failure, setFailure] = useState<{ load: Load<P>; error: string; count: number; from: P | null } | null>(null);
+  const [failure, setFailure] = useState<{ load: Load<P>; error: string } | null>(null);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   /** How many pages were asked for, so a refresh reads as many again. */
   const asked = useRef<{ load: Load<P> | null; pages: number }>({ load: null, pages: 1 });
@@ -39,7 +39,7 @@ export function useModList<T extends { id: string }, P extends Page<T>>(communit
         if (request !== latest.current) return;
         if (!result.ok) {
           setIsLoadingMore(false);
-          setFailure({ load, error: result.error, count, from });
+          setFailure({ load, error: result.error });
           return;
         }
         page = { ...result.data, items: [...(page?.items ?? []), ...result.data.items] };
@@ -62,6 +62,12 @@ export function useModList<T extends { id: string }, P extends Page<T>>(communit
 
   const page = loaded?.load === load ? loaded.page : null;
   const failed = failure?.load === load ? failure : null;
+  /** Reads what was asked for and isn't there. The next page only follows pages of this version; older ones are all read again. */
+  const readRest = () => {
+    setFailure(null);
+    setIsLoadingMore(page !== null);
+    void (page && loaded?.version === version ? read(1, page) : read(asked.current.pages, null));
+  };
   return {
     /** Null until the first page is there. */
     items: page?.items ?? null,
@@ -70,19 +76,13 @@ export function useModList<T extends { id: string }, P extends Page<T>>(communit
     isLoadingMore,
     error: failed?.error ?? null,
     /** Reads again what failed. */
-    retry: () => {
-      if (!failed) return;
-      setFailure(null);
-      setIsLoadingMore(failed.from !== null);
-      void read(failed.count, failed.from);
-    },
+    retry: readRest,
     /** The page was sent anew, and the list still shows what it had before. */
     isRefreshing: page !== null && loaded?.version !== version && !failed,
     more: () => {
       if (!page) return;
       asked.current.pages += 1;
-      setIsLoadingMore(true);
-      void read(1, page);
+      readRest();
     },
     /** Takes an item out before the list is read again. */
     drop: (id: string) => setLoaded((prev) => prev && { ...prev, page: { ...prev.page, items: prev.page.items.filter((i) => i.id !== id) } }),

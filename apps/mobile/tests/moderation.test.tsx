@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import type { QueryClient } from "@tanstack/react-query";
 import type { CommunityResponse, ModerationCommentsResponse, ModerationListedPost, ModerationPanelResponse, ModerationPostsResponse, ModerationReport, ModerationReportsResponse } from "@aresocial/shared/api";
 import { ApiRequestError } from "@aresocial/shared/client";
@@ -346,6 +346,72 @@ describe("mod tools screen", () => {
       await fireEvent.press(button("Remove post"));
       await waitFor(() => expect(screen.queryByRole("button", { name: "Remove post" })).toBeNull());
       expect(screen.getByText("Exam tips")).toBeOnTheScreen();
+    });
+
+    it.each(["post", "comment"] as const)("doesn't open the sheet again when that %s is restored", async (what) => {
+      let isDeleted = false;
+      mod.posts.mockImplementation(async () => makePosts([makeRow({ isDeleted })]));
+      mod.comments.mockImplementation(async () => makeComments({ isDeleted }));
+      const conflict = async () => {
+        isDeleted = true;
+        throw new ApiRequestError("CONFLICT", "Already removed.", 409);
+      };
+      (mod.removePost as jest.Mock).mockImplementation(conflict);
+      (mod.removeComment as jest.Mock).mockImplementation(conflict);
+      await wrap(<ModerationScreen />);
+      await fireEvent.press(await screen.findByRole("tab", { name: what === "post" ? "Posts" : "Comments" }));
+      await fireEvent.press(await screen.findByRole("button", { name: "Remove" }));
+      await fireEvent.press(button(`Remove ${what}`));
+      await waitFor(() => expect(screen.queryByRole("button", { name: `Remove ${what}` })).toBeNull());
+
+      isDeleted = false;
+      await act(() => client.invalidateQueries());
+      expect(await screen.findByRole("button", { name: "Remove" })).toBeOnTheScreen();
+      expect(screen.queryByRole("button", { name: `Remove ${what}` })).toBeNull();
+    });
+
+    describe("while the list is read again after an action", () => {
+      let isPinned: boolean;
+      /** Answers the read that follows the action. */
+      let answer: (how: "send" | "lose") => void;
+      beforeEach(async () => {
+        isPinned = false;
+        (mod.setPinned as jest.Mock).mockImplementation(async () => {
+          isPinned = true;
+          const held = new Promise<"send" | "lose">((resolve) => (answer = resolve));
+          mod.posts.mockImplementationOnce(async () => {
+            if ((await held) === "lose") throw new ApiRequestError("NETWORK", "offline", 0);
+            return makePosts([makeRow({ isPinned })], { nextCursor: "next" });
+          });
+          return { message: "Done." };
+        });
+        mod.posts.mockImplementation(async (_name, { cursor }) =>
+          cursor ? makePosts([makeRow({ id: "p2", title: "Old post" })]) : makePosts([makeRow({ isPinned })], { nextCursor: "next" })
+        );
+        await wrap(<ModerationScreen />);
+        await fireEvent.press(await screen.findByRole("tab", { name: "Posts" }));
+        const before = mod.posts.mock.calls.length;
+        await fireEvent.press(await screen.findByRole("button", { name: "Pin" }));
+        await waitFor(() => expect(mod.posts.mock.calls.length).toBeGreaterThan(before));
+      });
+
+      it("Load more doesn't bring back the old rows", async () => {
+        await fireEvent.press(button("Load more"));
+        await act(async () => answer("send"));
+        expect(await screen.findByRole("button", { name: "Unpin" })).toBeOnTheScreen();
+        await fireEvent.press(button("Load more"));
+        expect(await screen.findByText("Old post")).toBeOnTheScreen();
+        expect(button("Unpin")).toBeOnTheScreen();
+      });
+
+      it("a failed one offers to try again, not to load more", async () => {
+        await act(async () => answer("lose"));
+        const again = await screen.findByRole("button", { name: "Try again" });
+        expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+        await fireEvent.press(again);
+        expect(await screen.findByRole("button", { name: "Unpin" })).toBeOnTheScreen();
+        expect(button("Load more")).toBeOnTheScreen();
+      });
     });
   });
 

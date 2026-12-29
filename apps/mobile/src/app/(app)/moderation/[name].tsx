@@ -225,13 +225,14 @@ function PagedList<T>({ list, label, empty, renderItem }: { list: UseInfiniteQue
         items.map(renderItem)
       )}
       {list.isError && <InlineAlert tone="danger">{errorMessage(list.error)}</InlineAlert>}
-      {list.isError && !items ? (
-        <Button variant="soft" onPress={() => void list.refetch()}>
+      {list.isError && !list.isFetchNextPageError ? (
+        <Button variant="soft" loading={list.isRefetching} onPress={() => void list.refetch()}>
           Try again
         </Button>
       ) : (
         list.hasNextPage && (
-          <Button variant="soft" loading={list.isFetchingNextPage} onPress={() => void list.fetchNextPage()}>
+          // Loading more would cancel a refetch that is on its way, and keep the old rows.
+          <Button variant="soft" loading={list.isFetchingNextPage} disabled={list.isRefetching} onPress={() => void list.fetchNextPage()}>
             Load more
           </Button>
         )
@@ -257,6 +258,8 @@ function PostsTab({ data }: { data: ModerationPanelResponse }) {
   // The number shows while another filter loads.
   const pinned = (list.data ?? all.data)?.pages.at(-1)?.pinned;
   const toRemove = list.data?.pages.flatMap((page) => page.items).find((p) => p.id === removing && !isRemovedPost(p));
+  // Someone else removed it first: the sheet closes, and stays closed if the post is restored.
+  if (removing && list.data && !toRemove) setRemoving(null);
 
   return (
     <View className="gap-3">
@@ -346,7 +349,6 @@ function PostsTab({ data }: { data: ModerationPanelResponse }) {
       <RemovalSheet
         what="post"
         isEvent={toRemove?.isEvent}
-        // Closes when someone else removed it first.
         open={toRemove !== undefined}
         pending={remove.isPending}
         onClose={() => setRemoving(null)}
@@ -432,6 +434,8 @@ function CommentsTab({ data }: { data: ModerationPanelResponse }) {
   const remove = useRemoveContent(name);
   const list = useModerationComments(name);
   const isUp = list.data?.pages.some((page) => page.items.some((c) => c.id === removing && !c.isDeleted)) ?? false;
+  // Like in PostsTab.
+  if (removing && list.data && !isUp) setRemoving(null);
 
   return (
     <View className="gap-3">
@@ -476,7 +480,6 @@ function CommentsTab({ data }: { data: ModerationPanelResponse }) {
       )}
       <RemovalSheet
         what="comment"
-        // Closes when someone else removed it first.
         open={isUp}
         pending={remove.isPending}
         onClose={() => setRemoving(null)}

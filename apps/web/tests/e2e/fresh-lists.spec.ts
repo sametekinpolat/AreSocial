@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Page } from "@playwright/test";
+import { holdActions, repair } from "./broken-requests";
 import { USERS } from "./data";
 import { idOf, one, query } from "./db";
 import { as, expect, test, toast, visible } from "./fixtures";
@@ -177,6 +178,34 @@ test.describe("mod tools", () => {
     await expect(row(1)).toBeVisible();
     await expect(older).toHaveCount(0);
   });
+
+  for (const how of ["send", "lose"] as const) {
+    test(`"Show older" while the list is read again ${how === "send" ? "keeps" : "and fails, then Try again, shows"} what changed (#463)`, async ({ page }) => {
+      const club = await makeClub();
+      await query(
+        `INSERT INTO "Post" (id, title, status, "communityId", "userId", "createdAt", "updatedAt")
+         SELECT gen_random_uuid(), 'Post number ' || n, 'PUBLISHED', $1, $2, now() - (200 - n) * interval '1 minute', now() FROM generate_series(1, 70) n`,
+        [club.id, club.member.id]
+      );
+      const panel = await openTab(page, club, "Posts");
+      const newest = panel.getByRole("listitem").filter({ hasText: "Post number 70" });
+      await expect(newest).toBeVisible();
+      // The pin goes through; reading the list again is held.
+      const { waiting, release } = await holdActions(page, 1);
+      await newest.getByRole("button", { name: "Pin", exact: true }).click();
+      await waiting;
+      await panel.getByRole("button", { name: "Show older" }).click();
+      release(how);
+      if (how === "lose") {
+        const again = panel.getByRole("button", { name: "Try again" });
+        await expect(again).toBeVisible();
+        await repair(page);
+        await again.click();
+      }
+      await expect(panel.getByRole("listitem")).toHaveCount(60);
+      await expect(newest.getByRole("button", { name: "Unpin" })).toBeVisible();
+    });
+  }
 
   test("a removed post and comment are restored from the Removed filter (#454)", async ({ page }) => {
     const club = await makeClub();
