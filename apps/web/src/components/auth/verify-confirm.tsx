@@ -76,7 +76,8 @@ export function VerifyConfirm({ token, username }: { token: string; username: st
 
   return (
     <AuthShell icon={<MailCheck />} title={SIGN_UP_LINK_TEXT.heading} description={SIGN_UP_LINK_TEXT.description(username)}>
-      <form onSubmit={handleSubmit} className="space-y-4">
+      {/* `method`: sent before the scripts load, the password must not end up in the address (#487). */}
+      <form method="post" onSubmit={handleSubmit} className="space-y-4">
         {error && <InlineAlert tone="danger">{error}</InlineAlert>}
         <Field id="password" label={SIGN_UP_LINK_TEXT.password}>
           <PasswordInput

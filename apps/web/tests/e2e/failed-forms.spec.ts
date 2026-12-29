@@ -108,7 +108,7 @@ test.describe("signed out", () => {
 
     await repair(page);
     await create.click();
-    await expect(page).toHaveURL(/\/verify-email\?email=/);
+    await expect(page).toHaveURL("/verify-email?signup=1");
 
     // The link submits by itself. A failure says nothing about the link.
     await breakRequests(page);

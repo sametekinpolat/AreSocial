@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { InlineAlert } from "@/components/ui/inline-alert";
 import { loginWithProvider } from "@/actions/auth";
 import { callAction } from "@/lib/call-action";
+import { clearPendingEmail } from "@/lib/pending-email";
 import { ProviderIcon } from "@/components/auth/provider-icons";
 import { OAUTH_PROVIDER_INFO, type OAuthProvider } from "@/lib/auth-providers";
 
@@ -21,6 +22,8 @@ export function OAuthButtons({ providers }: { providers: OAuthProvider[] }) {
 
   function signInWith(provider: OAuthProvider) {
     setError(null);
+    // It may sign in another account, and nothing here runs after it does (#487).
+    clearPendingEmail("verify", "login");
     // eslint-disable-next-line no-restricted-syntax -- leaves for the sign-in provider
     startTransition(async () => {
       // Redirects to the provider when it works.

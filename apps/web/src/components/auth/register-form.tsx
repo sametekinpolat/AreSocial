@@ -16,6 +16,7 @@ import { UsernameField, usernameBlocked, useUsernameAvailability } from "@/compo
 import { UniversityEmailField, emailBlocked, emailFieldState } from "@/components/auth/university-email-field";
 import { registerAction } from "@/actions/auth";
 import { callAction } from "@/lib/call-action";
+import { savePendingEmail } from "@/lib/pending-email";
 import { AUTH_LIMITS } from "@aresocial/shared/validations/auth";
 import { PLATFORM_UPDATE_EMAILS_COPY, SIGN_UP_AGREEMENTS, type AgreementCopy } from "@aresocial/shared/legal";
 import type { UniversityConfig } from "@aresocial/shared/university";
@@ -60,9 +61,10 @@ export function RegisterForm({ config }: { config: UniversityConfig }) {
       // screen lets people resend, so go there whenever we know the address.
       if (result?.email) {
         if (!mounted.current) return; // another page is open
+        savePendingEmail("verify", result.email);
         // `signup=1`: this browser holds the sign-up proof, so the page can
         // notice the email being verified (#306).
-        router.push(`/verify-email?email=${encodeURIComponent(result.email)}&signup=1${result.error ? "&sent=0" : ""}`);
+        router.push(`/verify-email?signup=1${result.error ? "&sent=0" : ""}`);
       } else if (result?.error) {
         setError(result.error);
       }

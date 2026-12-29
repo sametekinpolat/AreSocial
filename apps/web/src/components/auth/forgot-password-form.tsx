@@ -40,8 +40,9 @@ export function ForgotPasswordForm() {
     );
   }
 
+  // `method`: sent before the scripts load, the email must not end up in the address (#487).
   return (
-    <form onSubmit={handleSubmit} className="space-y-4">
+    <form method="post" onSubmit={handleSubmit} className="space-y-4">
       {error && <InlineAlert tone="danger">{error}</InlineAlert>}
 
       <Field id="email" label="Email">
