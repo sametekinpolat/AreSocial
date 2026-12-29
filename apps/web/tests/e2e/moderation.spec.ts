@@ -409,17 +409,21 @@ test.describe("the panel's lists (#470)", () => {
       [memberId, communityId]
     );
 
+    // The Comments tab loads its own list (#463), so the page never holds that one.
     const html = async () => (await page.goto(panelUrl))!.text();
     const limited = await html();
     await expect(page.getByRole("heading", { name: "Mod tools", level: 1 })).toBeVisible();
     expect(limited).not.toContain(comment);
     expect(limited).not.toContain(reason);
+    await expect(page.getByRole("tab", { name: "Comments" })).toHaveCount(0);
 
     // The same page with the permissions does hold them.
     await query(`UPDATE "CommunityModerator" SET "canManagePosts" = true, "canRestrictUsers" = true WHERE "userId" = $1`, [memberId]);
     const full = await html();
-    expect(full).toContain(comment);
+    expect(full).not.toContain(comment);
     expect(full).toContain(reason);
+    await page.getByRole("tab", { name: "Comments" }).click();
+    await expect(page.getByRole("tabpanel").getByText(comment)).toBeVisible();
   });
 });
 

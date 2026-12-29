@@ -781,7 +781,7 @@ export type ModerationPost = {
   status: string;
   isPinned: boolean;
   isDeleted: boolean;
-  /** Who took it down, null while it's up (#454). Missing from older servers. */
+  /** Who took it down, null while it's up (#454). Only in the panel's own list. */
   goneBy?: GoneBy | null;
   /** Announces an event, which is taken down with it (#411). Missing from older servers. */
   isEvent?: boolean;
@@ -792,6 +792,16 @@ export type ModerationPost = {
   /** The post's flair (#320), retired or not. */
   flair: FlairOption | null;
 };
+
+/** A post in the mod tools' Posts tab (#463), with its link preview's state (#104). */
+export type ModerationListedPost = Omit<ModerationPost, "goneBy"> & {
+  linkUrl: string | null;
+  linkPreviewHiddenByMod: boolean;
+  previewHasImage: boolean;
+};
+
+/** `GET …/moderation/posts?filter=&cursor=` (#463): newest first. `pinned` counts the pinned posts, whatever the filter. */
+export type ModerationPostsResponse = Page<ModerationListedPost> & { pinned: number };
 
 /** What a moderator removed, and whether the viewer can restore it (#454). */
 export type ModerationRemoval = {
@@ -835,6 +845,9 @@ export type ModerationComment = {
   user: ModPerson;
   post: { id: string; title: string };
 };
+
+/** `GET …/moderation/comments?cursor=` (#463): newest first. */
+export type ModerationCommentsResponse = Page<Omit<ModerationComment, "goneBy">>;
 
 export type ModerationRestriction = {
   id: string;

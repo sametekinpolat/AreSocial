@@ -8,7 +8,8 @@ import { getModerationContext } from "@/lib/moderation/permissions";
 import { prisma } from "@/lib/prisma";
 import { finalizeAccountDeletion } from "@/lib/services/account-deletion-final";
 import { deleteComment } from "@/lib/services/comments";
-import { deleteCommunity, getModerationPanel, removeComment, removePost, setPostPinned } from "@/lib/services/moderation";
+import { getPanelContent } from "@/lib/services/moderated-content";
+import { deleteCommunity, removeComment, removePost, setPostPinned } from "@/lib/services/moderation";
 import { listNotifications } from "@/lib/services/notifications";
 import { deletePost } from "@/lib/services/posts";
 import { getRemovedComments, getRemovedPosts, restoreComment, restorePost } from "@/lib/services/removed-content";
@@ -217,7 +218,7 @@ describe("a site-wide removal of something the community already removed", () =>
 describe("the Removed lists", () => {
   it("page through everything moderators removed, latest first, and leave out what authors deleted", async () => {
     const w = await world();
-    const total = REPORT_LIMITS.removedPageSize + 2;
+    const total = REPORT_LIMITS.contentPageSize + 2;
     const start = Date.now() - DAY;
     const at = (i: number) => new Date(start + i * 60_000);
     await prisma.comment.createMany({
@@ -230,7 +231,7 @@ describe("the Removed lists", () => {
     expectOk(await deleteComment(w.member.id, w.comment.id));
 
     const first = expectOk(await getRemovedComments(w.mod.id, w.community.id));
-    expect(first.items).toHaveLength(REPORT_LIMITS.removedPageSize);
+    expect(first.items).toHaveLength(REPORT_LIMITS.contentPageSize);
     expect(first.items[0]).toMatchObject({ body: `c${total - 1}`, post: { id: w.post.id }, removal: { by: { id: w.mod.id }, byTeam: false } });
     const second = expectOk(await getRemovedComments(w.mod.id, w.community.id, first.nextCursor));
     expect(second.nextCursor).toBeNull();
@@ -252,7 +253,7 @@ describe("the Removed lists", () => {
     expectOk(await removePost(w.mod.id, w.post.id, w.community.id));
     expectOk(await removeComment(w.globalMod.id, w.comment.id, w.community.id));
     const seen = async (viewer: { id: string }) => {
-      const panel = await getModerationPanel(w.community.id, await getModerationContext(viewer.id, w.community.id));
+      const panel = await getPanelContent(w.community.id, await getModerationContext(viewer.id, w.community.id));
       return [
         expectOk(await getRemovedPosts(viewer.id, w.community.id)).items.length,
         expectOk(await getRemovedComments(viewer.id, w.community.id)).items.length,
@@ -274,7 +275,7 @@ describe("the Removed lists", () => {
     expectOk(await deletePost(w.member.id, mine.id));
     expectOk(await removePost(w.mod.id, w.post.id, w.community.id));
     await prisma.comment.update({ where: { id: w.comment.id }, data: { isDeleted: true, removedByMod: true } });
-    const panel = await getModerationPanel(w.community.id, await getModerationContext(w.mod.id, w.community.id));
+    const panel = await getPanelContent(w.community.id, await getModerationContext(w.mod.id, w.community.id));
     expect(Object.fromEntries(panel.posts.map((p) => [p.id, p.goneBy]))).toEqual({ [mine.id]: "AUTHOR", [w.post.id]: "MODERATOR" });
     expect(panel.comments[0].goneBy).toBe("UNKNOWN");
   });

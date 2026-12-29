@@ -380,6 +380,7 @@ test.describe("as a moderator", () => {
     );
     await open(page, `/communities/${club.name}/moderation`);
     await page.getByRole("tab", { name: "Posts" }).click();
+    await expect(visible(page.getByRole("button", { name: "View photos" }))).toBeVisible();
     await breakRequests(page);
     await visible(page.getByRole("button", { name: "View photos" })).click();
     await expect(page.getByText(NETWORK_MESSAGE)).toBeVisible();

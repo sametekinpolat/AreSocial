@@ -5,7 +5,7 @@ import { collectUserData } from "@/lib/data-export/collect";
 import { fillPreviewTexts } from "@/lib/preview-text";
 import { createComment, editComment, getComment, setCommentSaved } from "@/lib/services/comments";
 import { getModerationContext } from "@/lib/moderation/permissions";
-import { getModerationPanel } from "@/lib/services/moderation";
+import { getPanelContent } from "@/lib/services/moderated-content";
 import { listNotifications } from "@/lib/services/notifications";
 import { createPost, getCommunityPosts, getPost, updatePost } from "@/lib/services/posts";
 import { getSavedCommentsPage, getSavedPostsPage, setPostSaved } from "@/lib/services/saved";
@@ -119,7 +119,7 @@ describe("previews of text with a spoiler", () => {
 
   it("keeps the full text for moderators and the data export", async () => {
     const { reader, community, commentId } = await setup();
-    const panel = await getModerationPanel(community.id, await getModerationContext(community.ownerId!, community.id));
+    const panel = await getPanelContent(community.id, await getModerationContext(community.ownerId!, community.id));
     expect(JSON.stringify(panel)).toContain(FULL);
     const exported = await collectUserData(reader.id);
     expect(JSON.stringify(exported)).toContain(FULL);

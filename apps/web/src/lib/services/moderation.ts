@@ -8,12 +8,10 @@ import {
   MediaAccess,
   MediaBucket,
   MediaPurpose,
-  MediaStatus,
   ModActionType,
   NotificationType,
   PostStatus,
   Prisma,
-  type RemovalLevel,
   ReportStatus,
   RestrictionType,
 } from "@/generated/prisma/client";
@@ -22,7 +20,6 @@ import { isFail, requirePermission, writeModLog, type InCommunity } from "@/lib/
 import { closeReports, hideContent, lockContent, type ContentTarget } from "@/lib/moderation/hide-content";
 import { countReportQueue, INVALID_REPORT_CURSOR, listReportPage, listReportQueue } from "@/lib/moderation/report-queue";
 import type { ModerationReportStatus } from "@aresocial/shared/api";
-import type { GoneBy } from "@aresocial/shared/moderation";
 import { requestMediaRelocation } from "@/lib/media/access";
 import { ensureLinkPreview } from "@/lib/media/link-preview-store";
 import { normalizeUsername } from "@/lib/username";
@@ -44,7 +41,6 @@ import {
   type ReportUserActionKey,
 } from "@aresocial/shared/validations/api";
 import { resolveBlockedReason } from "@aresocial/shared/reports/permissions";
-import { seesRemovals } from "@/lib/services/removed-content";
 import { ownReportError } from "@/lib/services/reports";
 import { MAX_PINNED_POSTS, activePinWhere, visiblePostWhere } from "@/lib/queries/post-card";
 import { liveCommunityWhere, realCommunity } from "@/lib/queries/community-visibility";
@@ -183,55 +179,17 @@ export type CommunityReport = Extract<Awaited<ReturnType<typeof getCommunityRepo
 export const getPanelReports = (communityId: string, viewerId: string) =>
   listReportQueue(communityId, viewerId, findQueueReports(viewerId));
 
-/** Who took a post or comment down (#454). */
-const goneBy = (item: { isDeleted: boolean; removalLevel: RemovalLevel | null; removedByMod?: boolean }): GoneBy | null =>
-  !item.isDeleted ? null : item.removalLevel ? "MODERATOR" : item.removedByMod ? "UNKNOWN" : "AUTHOR";
-
 /** What decides which lists `getModerationPanel` loads. */
-type PanelPermissions = Pick<ModerationContext, "canManagePosts" | "canRestrictUsers" | "canManageSettings" | "canGovernCommunity" | "isGlobalModerator">;
+type PanelPermissions = Pick<ModerationContext, "canManagePosts" | "canRestrictUsers" | "canManageSettings" | "canGovernCommunity">;
 
 /**
- * What the moderation panel shows besides the reports. Lists the viewer's
+ * What the moderation panel shows besides the reports, posts and comments,
+ * which load a page at a time (#410, #463). Lists the viewer's
  * permissions don't cover aren't loaded and come empty; the mod log is for
  * every moderator (#470). Callers check `ctx.hasAnyAccess` first.
  */
 export async function getModerationPanel(communityId: string, viewer: PanelPermissions) {
-  const [posts, comments, restrictions, modLogs, rules, moderators, flairs] = await Promise.all([
-    viewer.canManagePosts ? prisma.post.findMany({
-      where: { communityId, ...seesRemovals(viewer) },
-      orderBy: { createdAt: "desc" },
-      take: PANEL_LIMIT,
-      select: {
-        id: true,
-        title: true,
-        status: true,
-        isPinned: true,
-        isDeleted: true,
-        removalLevel: true,
-        createdAt: true,
-        linkUrl: true,
-        linkPreviewHiddenByMod: true,
-        linkPreview: { select: { imageVariants: true } },
-        flair: { select: { id: true, name: true, colorHex: true } },
-        event: { select: { id: true } },
-        user: { select: { id: true, username: true } },
-      },
-    }) : [],
-    viewer.canManagePosts ? prisma.comment.findMany({
-      where: { post: { communityId }, ...seesRemovals(viewer) },
-      orderBy: { createdAt: "desc" },
-      take: PANEL_LIMIT,
-      select: {
-        id: true,
-        body: true,
-        isDeleted: true,
-        removalLevel: true,
-        removedByMod: true,
-        createdAt: true,
-        user: { select: { id: true, username: true } },
-        post: { select: { id: true, title: true } },
-      },
-    }) : [],
+  const [restrictions, modLogs, rules, moderators, flairs] = await Promise.all([
     viewer.canRestrictUsers ? prisma.communityRestriction.findMany({
       where: { communityId, ...activeRestrictionWhere() },
       orderBy: { createdAt: "desc" },
@@ -283,24 +241,7 @@ export async function getModerationPanel(communityId: string, viewer: PanelPermi
     }) : [],
   ]);
 
-  // Counted for the listed posts only (#387).
-  const media = posts.length === 0 ? [] : await prisma.media.groupBy({
-    by: ["postId"],
-    where: { postId: { in: posts.map((p) => p.id) }, status: MediaStatus.READY },
-    _count: { _all: true },
-  });
-  const mediaCounts = new Map(media.map((m) => [m.postId, m._count._all]));
-
   return {
-    posts: posts.map(({ linkPreview, removalLevel, event, ...p }) => ({
-      ...p,
-      isEvent: event !== null,
-      goneBy: goneBy({ ...p, removalLevel }),
-      status: p.status as string,
-      mediaCount: mediaCounts.get(p.id) ?? 0,
-      previewHasImage: !!linkPreview?.imageVariants,
-    })),
-    comments: comments.map(({ removalLevel, removedByMod, ...c }) => ({ ...c, goneBy: goneBy({ ...c, removalLevel, removedByMod }) })),
     restrictions: restrictions.map((r) => ({ ...r, type: r.type as string })),
     modLogs: modLogs.map((l) => ({ ...l, action: l.action as string })),
     rules,

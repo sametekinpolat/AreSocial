@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { FileText, Images, MessageSquare, Undo2 } from "lucide-react";
 import type { ModerationRemovedComment, ModerationRemovedPost, Page } from "@aresocial/shared/api";
 import type { ServiceResult } from "@aresocial/shared/result";
@@ -10,14 +10,11 @@ import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Item, ItemList, ItemMeta, MetaDot } from "@/components/ui/item-list";
-import { LoadMore } from "@/components/ui/load-more";
-import { RetryAlert } from "@/components/ui/retry-alert";
-import { LoadingRegion, Skeleton } from "@/components/ui/skeleton";
 import type { useModAction } from "@/hooks/use-mod-action";
-import { callAction } from "@/lib/call-action";
 import { displayName, formatShortDate } from "@/lib/format";
 import { commentPath } from "@/lib/utils";
 import { HiddenPhotos } from "./hidden-photos";
+import { ModList, useModList } from "./mod-list";
 import { UserAvatar } from "./mod-ui";
 import { RestoreForm } from "./removal-form";
 
@@ -44,70 +41,20 @@ export function RemovedList({
   isPending: boolean;
   run: ReturnType<typeof useModAction>["run"];
 }) {
-  const [items, setItems] = useState<Removed[] | null>(null);
-  const [nextCursor, setNextCursor] = useState<string | null>(null);
-  const [pages, setPages] = useState(1);
-  const [attempt, setAttempt] = useState(0);
-  const [error, setError] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
+  const load: (communityId: string, cursor: string | null) => Promise<ServiceResult<Page<Removed>>> =
+    what === "post" ? getRemovedPostsAction : getRemovedCommentsAction;
+  const list = useModList<Removed, Page<Removed>>(communityId, load, version);
   const [restoring, setRestoring] = useState<string | null>(null);
   const [viewing, setViewing] = useState<string | null>(null);
 
-  // Every page asked for so far is read again, so nothing in the list is older than the rest.
-  useEffect(() => {
-    let live = true;
-    const load = (cursor: string | null): Promise<ServiceResult<Page<Removed>>> =>
-      what === "post" ? getRemovedPostsAction(communityId, cursor) : getRemovedCommentsAction(communityId, cursor);
-    void (async () => {
-      const read: Removed[] = [];
-      let cursor: string | null = null;
-      for (let i = 0; i < pages && (i === 0 || cursor); i++) {
-        const after: string | null = cursor;
-        const result: ServiceResult<Page<Removed>> = await callAction(() => load(after));
-        if (!live) return;
-        if (!result.ok) {
-          setError(result.error);
-          setIsLoading(false);
-          return;
-        }
-        read.push(...result.data.items);
-        cursor = result.data.nextCursor;
-      }
-      setItems(read);
-      setNextCursor(cursor);
-      setError(null);
-      setIsLoading(false);
-    })();
-    return () => {
-      live = false;
-    };
-  }, [what, communityId, version, pages, attempt]);
-
-  if (!items) {
-    return error ? (
-      <RetryAlert
-        onRetry={() => {
-          setError(null);
-          setAttempt((n) => n + 1);
-        }}
-      >
-        {error}
-      </RetryAlert>
-    ) : (
-      <LoadingRegion label={`Loading removed ${what}s`} className="space-y-3">
-        <Skeleton className="h-24 rounded-card" />
-        <Skeleton className="h-24 rounded-card" />
-      </LoadingRegion>
-    );
-  }
-  if (items.length === 0) {
-    return <EmptyState size="sm" icon={what === "post" ? <FileText /> : <MessageSquare />} title={`No removed ${what}s`} />;
-  }
-
   return (
-    <div className="space-y-4">
+    <ModList
+      list={list}
+      label={`Loading removed ${what}s`}
+      empty={<EmptyState size="sm" icon={what === "post" ? <FileText /> : <MessageSquare />} title={`No removed ${what}s`} />}
+    >
       <ItemList>
-        {items.map((item) => {
+        {list.items?.map((item) => {
           const { removal } = item;
           const post = "title" in item ? item : null;
           const comment = "post" in item ? item : null;
@@ -153,7 +100,7 @@ export function RemovedList({
                             what === "post" ? "Post restored." : "Comment restored.",
                             () => {
                               setRestoring(null);
-                              setItems((shown) => shown?.filter((i) => i.id !== item.id) ?? null);
+                              list.drop(item.id);
                             }
                           )
                         }
@@ -194,18 +141,6 @@ export function RemovedList({
           );
         })}
       </ItemList>
-      {error ? (
-        <RetryAlert onRetry={() => setAttempt((n) => n + 1)}>{error}</RetryAlert>
-      ) : (
-        <LoadMore
-          show={nextCursor !== null}
-          pending={isLoading}
-          onClick={() => {
-            setIsLoading(true);
-            setPages((n) => n + 1);
-          }}
-        />
-      )}
-    </div>
+    </ModList>
   );
 }

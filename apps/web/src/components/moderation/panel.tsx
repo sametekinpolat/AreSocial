@@ -14,7 +14,6 @@ import type { ReportPage } from "./report-queue";
 import { ReportsTab } from "./reports-tab";
 import { PostsTab } from "./posts-tab";
 import { closedLabel } from "@aresocial/shared/communities";
-import type { GoneBy } from "@aresocial/shared/moderation";
 import type { FlairOption } from "@aresocial/shared/validations/flair";
 import { CommentsTab } from "./comments-tab";
 import { RestrictionsTab } from "./restrictions-tab";
@@ -24,32 +23,6 @@ import { GovernanceTab, type Moderator } from "./governance-tab";
 import type { ModerationContext } from "@/lib/moderation/permissions";
 
 // ─── Types mirrored from server page queries ──────────────────────────────────
-
-type Post = {
-  id: string;
-  title: string;
-  status: string;
-  isPinned: boolean;
-  isDeleted: boolean;
-  goneBy: GoneBy | null;
-  createdAt: Date;
-  user: { id: string; username: string | null };
-  mediaCount: number;
-  linkUrl: string | null;
-  linkPreviewHiddenByMod: boolean;
-  previewHasImage: boolean;
-  flair: FlairOption | null;
-};
-
-type Comment = {
-  id: string;
-  body: string;
-  isDeleted: boolean;
-  goneBy: GoneBy | null;
-  createdAt: Date;
-  user: { id: string; username: string | null };
-  post: { title: string; id: string };
-};
 
 type Restriction = {
   id: string;
@@ -84,8 +57,6 @@ type PanelProps = {
   ctx: ModerationContext;
   /** The first page of pending reports (#410). */
   reports: ReportPage<CommunityReport>;
-  posts: Post[];
-  comments: Comment[];
   restrictions: Restriction[];
   modLogs: ModLogEntry[];
   rules: Rule[];
@@ -109,8 +80,6 @@ export function ModerationPanel({
   community,
   ctx,
   reports,
-  posts,
-  comments,
   restrictions,
   modLogs,
   rules,
@@ -197,7 +166,7 @@ export function ModerationPanel({
           <PostsTab
             communityId={community.id}
             communityName={community.name}
-            posts={posts}
+            version={reports}
             flairs={flairs}
             canManagePosts={ctx.canManagePosts}
             isGlobalModerator={ctx.isGlobalModerator}
@@ -205,7 +174,7 @@ export function ModerationPanel({
           />
         )}
         {activeTab === "comments" && (
-          <CommentsTab communityId={community.id} communityName={community.name} comments={comments} canManagePosts={ctx.canManagePosts} />
+          <CommentsTab communityId={community.id} communityName={community.name} version={reports} canManagePosts={ctx.canManagePosts} />
         )}
         {activeTab === "restrictions" && (
           <RestrictionsTab communityId={community.id} restrictions={restrictions} canRestrictUsers={ctx.canRestrictUsers} />

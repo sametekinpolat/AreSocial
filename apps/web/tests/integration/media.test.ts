@@ -30,7 +30,8 @@ import {
 } from "@/lib/services/media";
 import { expireEvidence, previewExpiry } from "@/lib/services/media-expiry";
 import { getModerationContext } from "@/lib/moderation/permissions";
-import { getModerationPanel, removePost } from "@/lib/services/moderation";
+import { getPanelContent } from "@/lib/services/moderated-content";
+import { removePost } from "@/lib/services/moderation";
 import { deletePost, updatePost } from "@/lib/services/posts";
 import { postCardInclude } from "@/lib/queries/post-card";
 import { pingStorage, tryDeleteObjects } from "@/lib/media/storage";
@@ -739,7 +740,7 @@ describe("hidden photos expire too (#455)", () => {
     expectOk(await removePost(mod.id, post.id, community.id));
     await relocateMedia();
     await hiddenSince(photo, 31);
-    const shown = async () => (await getModerationPanel(community.id, await getModerationContext(mod.id, community.id))).posts.find((p) => p.id === post.id);
+    const shown = async () => (await getPanelContent(community.id, await getModerationContext(mod.id, community.id))).posts.find((p) => p.id === post.id);
     expect(await shown()).toMatchObject({ mediaCount: 1 });
 
     expect(await expireAndPurge()).toBe(1);
