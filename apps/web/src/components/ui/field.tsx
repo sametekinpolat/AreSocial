@@ -1,20 +1,9 @@
 import * as React from "react"
 
 import { cn } from "@/lib/utils"
+import { CharCount } from "./char-count"
 import { Label } from "./label"
 import { ReloadButton } from "./reload-button"
-
-/** "120/500" counter; turns warning colour past 90%. */
-function CharCount({ count, max, className }: { count: number; max: number; className?: string }) {
-  return (
-    <span
-      aria-live="polite"
-      className={cn("text-xs tabular-nums", count > max * 0.9 ? "text-warning" : "text-fg-subtle", className)}
-    >
-      {count}/{max}
-    </span>
-  )
-}
 
 /**
  * Label + control + hint/error, with an optional character counter.

@@ -1,11 +1,11 @@
-import { randomUUID } from "node:crypto";
 import type { Page } from "@playwright/test";
 import { DISCARD_QUESTIONS } from "@aresocial/shared/composer";
 import { NETWORK_MESSAGE } from "@aresocial/shared/request-errors";
 import { open } from "./broken-requests";
 import { COMMUNITY, USERS } from "./data";
-import { idOf, query } from "./db";
+import { query } from "./db";
 import { as, expect, logIn, test, toast, visible } from "./fixtures";
+import { makePost } from "./make-post";
 
 /** #368: nobody loses a post or comment they wrote unless they chose to discard it. */
 
@@ -21,22 +21,6 @@ const prompt = (page: Page) => page.getByRole("button", { name: "What's on your 
 const continueDraft = (page: Page) => page.getByRole("button", { name: "Continue your draft" });
 const cancel = (page: Page) => page.getByRole("main").getByRole("button", { name: "Cancel", exact: true });
 const question = (page: Page, kind: keyof typeof DISCARD_QUESTIONS) => page.getByRole("dialog", { name: DISCARD_QUESTIONS[kind].title });
-
-/** A post by the member in the seeded community, with one comment of theirs. */
-async function makePost() {
-  const [communityId, userId] = await Promise.all([idOf("Community", "name", COMMUNITY.name), idOf("User", "username", USERS.member.username)]);
-  const post = { id: randomUUID(), title: `Drafts ${randomUUID().slice(0, 8)}` };
-  await query(
-    `INSERT INTO "Post" (id, "communityId", "userId", title, body, status, "updatedAt") VALUES ($1, $2, $3, $4, 'Text.', 'PUBLISHED', now())`,
-    [post.id, communityId, userId, post.title]
-  );
-  await query(`INSERT INTO "Comment" (id, "postId", "userId", body, "updatedAt") VALUES ($1, $2, $3, 'First comment', now())`, [
-    randomUUID(),
-    post.id,
-    userId,
-  ]);
-  return post;
-}
 
 test.describe("a new post", () => {
   test("Cancel closes an empty composer at once, and asks when something is written", async ({ page }) => {
