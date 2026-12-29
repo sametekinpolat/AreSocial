@@ -6,6 +6,7 @@ import { ApiRequestError } from "@aresocial/shared/client";
 import ComposeScreen from "@/app/(app)/compose";
 import { ComposePrompt } from "@/components/composer/compose-prompt";
 import { useCreatePost } from "@/components/layout/nav-items";
+import { useMembership } from "@/hooks/use-communities";
 import { myCommunitiesKey } from "@/hooks/use-my-communities";
 import { api } from "@/lib/api";
 import { pickPhotos, uploader } from "@/lib/uploads";
@@ -28,7 +29,7 @@ jest.mock("@/lib/api", () => ({
   api: {
     config: jest.fn(),
     me: { communities: jest.fn() },
-    communities: { settings: { flairs: jest.fn() } },
+    communities: { setMembership: jest.fn(), settings: { flairs: jest.fn() } },
     posts: { create: jest.fn(), edit: jest.fn() },
     linkPreviews: { request: jest.fn(), get: jest.fn() },
   },
@@ -46,6 +47,7 @@ const appConfig = (uploads: Partial<AppConfig["uploads"]> = {}): AppConfig => ({
 });
 const create = jest.mocked(api.posts.create);
 const flairs = jest.mocked(api.communities.settings.flairs);
+const setMembership = jest.mocked(api.communities.setMembership);
 const EXAM = { id: "f1", name: "Exam", colorHex: "#FF4A47" };
 const EVENT = { id: "f2", name: "Event", colorHex: null };
 const upload = jest.mocked(uploader.upload);
@@ -418,6 +420,89 @@ describe("a background refresh while writing (#374)", () => {
     expect(await screen.findByText("Couldn't load your communities")).toBeOnTheScreen();
     await fireEvent.press(button("Try again"));
     expect(await screen.findByLabelText("Post title")).toBeOnTheScreen();
+  });
+});
+
+describe("opened before the new community is in your list (#490)", () => {
+  const STUDY = { id: "c-study", name: "study" };
+  const ART = { id: "c-art", name: "art" };
+  let arrive: (list: (typeof STUDY)[]) => Promise<void>;
+
+  /** Opens the composer from c/study with an old list, its refresh still running. */
+  async function openWith(old: (typeof STUDY)[]) {
+    mockParams.community = "study";
+    client.setQueryData(myCommunitiesKey, old);
+    communities.mockImplementation(
+      () => new Promise((resolve) => (arrive = (list) => act(async () => resolve(list))))
+    );
+    await renderComposer();
+  }
+
+  it("picks it when the list arrives, with its flairs and what you wrote", async () => {
+    flairs.mockResolvedValue({ flairs: [EXAM, EVENT], required: false });
+    await openWith([ART]);
+    await fireEvent.changeText(screen.getByLabelText("Post title"), "Exam tips");
+    await fireEvent.press(button("Post"));
+    expect(screen.getByText("Pick a community to post in.")).toBeOnTheScreen();
+
+    await arrive([STUDY, ART]);
+    expect(await screen.findByText("c/study")).toBeOnTheScreen();
+    expect(screen.queryByText("Pick a community to post in.")).toBeNull();
+    expect(screen.getByLabelText("Post title")).toHaveProp("value", "Exam tips");
+    await fireEvent.press(await screen.findByRole("radio", { name: "Exam" }));
+    await fireEvent.press(button("Post"));
+    await waitFor(() =>
+      expect(create).toHaveBeenCalledWith(expect.objectContaining({ communityId: "c-study", title: "Exam tips", flairId: "f1" }))
+    );
+  });
+
+  it("never replaces the community you picked", async () => {
+    await openWith([ART]);
+    await fireEvent.changeText(screen.getByLabelText("Post title"), "Exam tips");
+    await fireEvent.press(button("Post"));
+    await fireEvent.press(button("Choose community"));
+    await fireEvent.press(screen.getByText("c/art"));
+    expect(screen.queryByText("Pick a community to post in.")).toBeNull();
+
+    await arrive([STUDY, ART]);
+    await waitFor(() => expect(client.getQueryData(myCommunitiesKey)).toHaveLength(2));
+    expect(button("Community: c/art. Change")).toBeOnTheScreen();
+    await fireEvent.press(button("Post"));
+    await waitFor(() => expect(create).toHaveBeenCalledWith(expect.objectContaining({ communityId: "c-art" })));
+  });
+
+  it("waits for your first community instead of asking you to join one", async () => {
+    await openWith([]);
+    expect(screen.getByLabelText("Loading the composer")).toBeOnTheScreen();
+    expect(screen.queryByText("Join a community first")).toBeNull();
+    await arrive([STUDY]);
+    expect(await screen.findByText("c/study")).toBeOnTheScreen();
+  });
+
+  it("asks you to join one when the new list is empty too", async () => {
+    await openWith([]);
+    await arrive([]);
+    expect(await screen.findByText("Join a community first")).toBeOnTheScreen();
+  });
+
+  it("waits while joining is still being saved", async () => {
+    // Loaded a moment ago, so opening the composer doesn't load it again.
+    client.setDefaultOptions({ queries: { ...client.getDefaultOptions().queries, staleTime: 30_000 } });
+    let join!: (state: { isMember: boolean; memberCount: number }) => void;
+    setMembership.mockImplementation(() => new Promise((resolve) => (join = resolve)));
+    const { result } = await renderHook(() => useMembership("study", { isMember: false, memberCount: 1 }), {
+      wrapper: ({ children }) => <TestProviders client={client}>{children}</TestProviders>,
+    });
+    await act(async () => result.current.setMember(true));
+    await openWith([]);
+    expect(communities).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Loading the composer")).toBeOnTheScreen();
+
+    await act(async () => join({ isMember: true, memberCount: 2 }));
+    await waitFor(() => expect(communities).toHaveBeenCalled());
+    expect(screen.getByLabelText("Loading the composer")).toBeOnTheScreen();
+    await arrive([STUDY]);
+    expect(await screen.findByText("c/study")).toBeOnTheScreen();
   });
 });
 

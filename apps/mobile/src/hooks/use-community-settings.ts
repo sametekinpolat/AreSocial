@@ -6,7 +6,7 @@ import { errorMessage, isApiError } from "@/lib/errors";
 import { useSession } from "@/providers/session";
 import { directoryKey } from "./use-communities";
 import { flairKeys } from "./use-flairs";
-import { myCommunitiesKey } from "./use-my-communities";
+import { reloadMyCommunities } from "./use-my-communities";
 import { communityKeys } from "./use-posts";
 
 /**
@@ -36,13 +36,16 @@ export function useCommunitySettings(name: string) {
 export function useSettingsAction<V>(name: string, run: (vars: V) => Promise<MessageResponse>, { listed = false } = {}) {
   const queryClient = useQueryClient();
   const toast = useToast();
-  const reload = () =>
-    Promise.all([
+  const reload = () => {
+    // Not waited for: nothing on this screen shows it.
+    if (listed) void reloadMyCommunities(queryClient);
+    return Promise.all([
       queryClient.invalidateQueries({ queryKey: settingsKeys.detail(name) }),
       queryClient.invalidateQueries({ queryKey: communityKeys.detail(name) }),
       queryClient.invalidateQueries({ queryKey: flairKeys.choice(name) }),
-      ...(listed ? [directoryKey, myCommunitiesKey].map((queryKey) => queryClient.invalidateQueries({ queryKey })) : []),
+      ...(listed ? [queryClient.invalidateQueries({ queryKey: directoryKey })] : []),
     ]);
+  };
   return useMutation({
     mutationFn: run,
     onSuccess: ({ message }) => {

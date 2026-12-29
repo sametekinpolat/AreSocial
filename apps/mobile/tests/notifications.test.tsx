@@ -11,9 +11,9 @@ import { resolveCommunityColor } from "@aresocial/shared/design";
 import NotificationsTab from "@/app/(app)/(tabs)/notifications";
 import { notificationText } from "@/components/notifications/notification-list";
 import { Avatar } from "@/components/ui";
-import { myCommunitiesKey } from "@/hooks/use-my-communities";
 import { isInFilter, notificationKeys, useNotifications, useOlderNotifications } from "@/hooks/use-notifications";
 import { api } from "@/lib/api";
+import { cacheMyCommunities } from "./my-communities";
 import { TestProviders, testQueryClient } from "./providers";
 import { loadAppStyles } from "./styled";
 
@@ -386,14 +386,14 @@ describe("the Notifications tab", () => {
   });
 
   it("accepts an invite in place, and refreshes your communities", async () => {
-    client.setQueryData(myCommunitiesKey, []);
+    const loadMine = cacheMyCommunities(client);
     await wrap();
     await fireEvent.press(await screen.findByRole("button", { name: "Accept invite to c/chess" }));
     await waitFor(() => expect(api.invites.answer).toHaveBeenCalledWith("i1", true));
     expect(await screen.findByText("Joined")).toBeOnTheScreen();
     expect(await screen.findByText("You joined c/chess")).toBeOnTheScreen();
     expect(api.me.notifications.read).toHaveBeenCalledWith("n2");
-    expect(client.getQueryState(myCommunitiesKey)?.isInvalidated).toBe(true);
+    expect(loadMine).toHaveBeenCalledTimes(1);
   });
 
   it("declines an invite", async () => {

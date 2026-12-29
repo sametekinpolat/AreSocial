@@ -6,7 +6,7 @@ import type { NotificationFilter } from "@aresocial/shared/validations/api";
 import { api } from "@/lib/api";
 import { useSession } from "@/providers/session";
 import { directoryKey } from "./use-communities";
-import { myCommunitiesKey } from "./use-my-communities";
+import { reloadMyCommunities } from "./use-my-communities";
 import { useRefreshOwnProfile } from "./use-profile";
 
 /** Notifications (#163): the web's list, read marks and invite answers. */
@@ -218,7 +218,7 @@ export function useAnswerInvite() {
     onSuccess: ({ status }, { notificationId, inviteId, communityName }) => {
       patchCached(queryClient, (n) => (n.inviteId === inviteId ? { ...n, inviteStatus: status, isRead: true } : n));
       if (status === "ACCEPTED") {
-        void queryClient.invalidateQueries({ queryKey: myCommunitiesKey });
+        void reloadMyCommunities(queryClient);
         void queryClient.invalidateQueries({ queryKey: directoryKey });
         if (communityName) void queryClient.invalidateQueries({ queryKey: ["community", communityName] });
         refreshOwnProfile();

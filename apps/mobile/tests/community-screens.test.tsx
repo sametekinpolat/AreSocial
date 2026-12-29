@@ -11,6 +11,7 @@ import { directoryKey, setCachedMembership } from "@/hooks/use-communities";
 import { communityKeys } from "@/hooks/use-posts";
 import { api } from "@/lib/api";
 import { useSession } from "@/providers/session";
+import { cacheMyCommunities } from "./my-communities";
 import { TestProviders, testQueryClient } from "./providers";
 
 /** The community and event screens (#163), against a mocked API. */
@@ -504,6 +505,7 @@ describe("creating a community", () => {
     jest.mocked(useLocalSearchParams).mockReturnValue({ name: "Board Games!" });
     mocked.communities.create.mockResolvedValue({ name: "Board_Games" });
     client.setQueryData<CommunitiesResponse>(directoryKey, { communities: [], nextCursor: null });
+    const loadMine = cacheMyCommunities(client);
     await wrap(<CreateCommunityScreen />);
 
     const name = screen.getByLabelText("Name");
@@ -521,6 +523,7 @@ describe("creating a community", () => {
       expect(router.replace).toHaveBeenCalledWith({ pathname: "/communities/[name]", params: { name: "Board_Games" } })
     );
     expect(client.getQueryState(directoryKey)?.isInvalidated).toBe(true);
+    expect(loadMine).toHaveBeenCalledTimes(1); // for the composer and the sidebar (#490)
   });
 
   it("shows the server's reason when the name is taken, and opens the community that has it", async () => {

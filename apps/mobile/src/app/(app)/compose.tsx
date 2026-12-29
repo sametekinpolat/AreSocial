@@ -41,6 +41,7 @@ import { useRichTextEditor } from "@/components/editor/use-rich-text-editor";
 import { Button, EmptyState, InlineAlert, Sheet, Skeleton, Text, useToast } from "@/components/ui";
 import { UPLOAD_KINDS, uploadBadge, uploadNotice, uploadsAllowed } from "@aresocial/shared/upload-switches";
 import { useUploadSwitches } from "@/hooks/use-app-config";
+import { useIsChangingMembership } from "@/hooks/use-communities";
 import { useEditPost, useJoinedCommunities, usePhotoUploads, useSubmitPost } from "@/hooks/use-composer";
 import { useCommunityFlairs } from "@/hooks/use-flairs";
 import { usePost } from "@/hooks/use-posts";
@@ -60,9 +61,9 @@ const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).sli
  * composer: Close · New post · Post on top, then the community, the title,
  * the post's flair (#320), the body and its media, with the toolbar riding
  * on the keyboard.
- * `?community=name` preselects a community (from its page); `?edit=id`
- * edits your own post instead. Drafts aren't kept; leaving with something
- * unsaved asks first.
+ * `?community=name` preselects a community (from its page), as soon as it is
+ * in your list (#490); `?edit=id` edits your own post instead. Drafts aren't
+ * kept; leaving with something unsaved asks first.
  */
 export default function ComposeScreen() {
   const params = useLocalSearchParams<{ community?: string; edit?: string }>();
@@ -73,6 +74,8 @@ export default function ComposeScreen() {
 function NewPost({ community }: { community?: string }) {
   const { status } = useSession();
   const communities = useJoinedCommunities();
+  // Joining shows at once on the community's page, before the server has saved it.
+  const joining = useIsChangingMembership(community ?? "");
   // An open composer holds the draft, so no later refresh of the list may close it (#374).
   const [opened, setOpened] = useState(false);
   const joined = communities.data ?? [];
@@ -84,7 +87,8 @@ function NewPost({ community }: { community?: string }) {
   }, [status]);
   if (status !== "signed-in") return null;
 
-  if (!opened && communities.isPending) return <ComposerSkeleton />;
+  // An empty list may be from before you joined or created your first one (#490).
+  if (!opened && (communities.isPending || communities.isFetching || joining)) return <ComposerSkeleton />;
   if (!opened) {
     return (
       <SafeAreaView edges={["top", "bottom"]} className="flex-1 bg-canvas">
@@ -216,6 +220,12 @@ function Composer({
   const [titleFocused, setTitleFocused] = useState(!editing);
   const [media, setMedia] = useState<Media | null>(initialMedia);
   const [error, setError] = useState<string | null>(null);
+  // The list can arrive after the composer opened (#490). Never replaces a pick,
+  // and one that later leaves the list stays, with the draft and its flair (#374).
+  if (!community && preselected) {
+    setCommunity(preselected);
+    setError(null);
+  }
   const [photoSourceOpen, setPhotoSourceOpen] = useState(false);
   /** Set when leaving for good (posted, or discard confirmed): then nothing asks. */
   const [exit, setExit] = useState<{ action?: Parameters<typeof navigation.dispatch>[0] } | null>(null);
@@ -418,6 +428,7 @@ function Composer({
           selected={community}
           onSelect={(next) => {
             if (next.id !== community?.id) setFlairId(null);
+            if (!community) setError(null); // "Pick a community…"
             setCommunity(next);
           }}
           disabled={pending || !!editing}
