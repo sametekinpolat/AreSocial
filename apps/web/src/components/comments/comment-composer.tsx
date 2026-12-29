@@ -19,6 +19,7 @@ import { draftPlace, draftSent, dropDraft, keepDraft, keptDraft, onDraftSent } f
 import { lazyComponent, useLazyComponent } from "@/hooks/use-lazy-component";
 import { useMountedRef } from "@/hooks/use-mounted-ref";
 import { useSend } from "@/hooks/use-send";
+import { isFocusAt } from "@/lib/focus";
 import { cn } from "@/lib/utils";
 
 const editor = lazyComponent<CommentEditorProps>("The comment editor", () => import("@/components/comments/comment-editor").then((m) => m.default));
@@ -68,7 +69,7 @@ export function CommentComposer({
   onDone,
   onSent,
   autoFocus,
-  focusAfterDiscard,
+  focusAfterClose,
   className,
 }: {
   postId: string;
@@ -81,8 +82,8 @@ export function CommentComposer({
   /** The new comment, to show in place (#205). */
   onSent?: (comment: CommentData) => void;
   autoFocus?: boolean;
-  /** Where the focus goes after a reply is discarded. */
-  focusAfterDiscard?: () => void;
+  /** Where the focus goes after a reply is posted or cancelled. */
+  focusAfterClose?: (options?: FocusOptions) => void;
   className?: string;
 }) {
   const session = useSession().data;
@@ -93,8 +94,9 @@ export function CommentComposer({
   // A kept comment shows as soon as the page opens, without taking the focus.
   const [focusOnOpen, setFocusOnOpen] = useState(!!autoFocus || kept === null);
   const placeholderRef = useRef<HTMLButtonElement>(null);
-  // Focus that comes back after Discard doesn't open the box again.
-  const returning = useRef(false);
+  const boxRef = useRef<HTMLDivElement>(null);
+  // Set while the box closes, for when the placeholder is there again.
+  const returnFocus = useRef<FocusOptions | null>(null);
   // Remounts the editor empty after a comment is sent.
   const [round, setRound] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -113,6 +115,11 @@ export function CommentComposer({
   useEffect(() => {
     latest.current = { isPending, close };
   });
+  useEffect(() => {
+    if (open || !returnFocus.current) return;
+    placeholderRef.current?.focus(returnFocus.current);
+    returnFocus.current = null;
+  }, [open]);
   useEffect(
     () =>
       onDraftSent(userId, place, () => {
@@ -135,6 +142,13 @@ export function CommentComposer({
         Log in to join the conversation
       </button>
     );
+  }
+
+  /** Returns the focus from the box, unless the reader has moved on (#424). */
+  function takeFocusBack(options: FocusOptions = {}) {
+    if (!isFocusAt(boxRef.current)) return;
+    if (focusAfterClose) focusAfterClose(options);
+    else returnFocus.current = options;
   }
 
   /** Forgets the text. */
@@ -175,7 +189,11 @@ export function CommentComposer({
         if (comment) onSent?.(comment);
       }
       toast.success(isReply ? "Reply posted" : "Comment posted");
-      if (mounted.current) close();
+      if (mounted.current) {
+        // Without scrolling: the reader may be reading on already.
+        takeFocusBack({ preventScroll: true });
+        close();
+      }
       draftSent(userId, place, JSON.stringify(content));
     });
   }
@@ -185,7 +203,7 @@ export function CommentComposer({
   return (
     <div className={cn("flex gap-3", className)}>
       {!isReply && <Avatar name={viewerHandle} src={viewerImage} size="sm" className="mt-1 hidden sm:flex" />}
-      <div className="min-w-0 flex-1 space-y-2">
+      <div ref={boxRef} className="min-w-0 flex-1 space-y-2">
         {open || isReply ? (
           <CommentEditor
             key={round}
@@ -205,26 +223,13 @@ export function CommentComposer({
             onCancel={() => {
               // The first try stays as it was posted.
               if (saved) onSent?.(saved);
+              takeFocusBack();
               close();
             }}
-            focusAfterDiscard={
-              focusAfterDiscard ??
-              (() => {
-                returning.current = true;
-                placeholderRef.current?.focus();
-                returning.current = false;
-              })
-            }
+            focusAfterDiscard={focusAfterClose ?? (() => placeholderRef.current?.focus())}
           />
         ) : (
-          // Looks like the box; the editor (and its code) loads on the first click or focus.
-          <EditorPlaceholder
-            ref={placeholderRef}
-            label={placeholder}
-            onOpen={() => {
-              if (!returning.current) setOpen(true);
-            }}
-          />
+          <EditorPlaceholder ref={placeholderRef} label={placeholder} onOpen={() => setOpen(true)} />
         )}
         {saved && <InlineAlert>{ALREADY_POSTED_MESSAGE}</InlineAlert>}
         {error && <InlineAlert tone="danger">{error}</InlineAlert>}
@@ -233,13 +238,15 @@ export function CommentComposer({
   );
 }
 
+/** Looks like the box. Opens like any button, so Tab goes past it (#424); the editor's code loads as someone gets to it. */
 function EditorPlaceholder({ ref, label, onOpen }: { ref: React.Ref<HTMLButtonElement>; label: string; onOpen: () => void }) {
   return (
     <button
       ref={ref}
       type="button"
       onClick={onOpen}
-      onFocus={onOpen}
+      onPointerEnter={editor.preload}
+      onFocus={editor.preload}
       className="flex h-12 w-full items-center rounded-control bg-surface-2 px-4 text-left text-base text-fg-subtle transition-colors hover:bg-surface-3"
     >
       {label}

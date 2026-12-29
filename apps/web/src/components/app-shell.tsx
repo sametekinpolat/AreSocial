@@ -102,6 +102,31 @@ function Badge({ count, className }: { count: number; className?: string }) {
   );
 }
 
+/* ── Skip link ─────────────────────────────────────────────────────────── */
+const MAIN_ID = "main-content";
+
+/** The first stop with Tab (#424): past the top bar and the sidebar. Outside the top bar, which slides away on phones. */
+function SkipLink() {
+  return (
+    <Button asChild className="fixed left-3 top-3 z-50 not-focus:sr-only">
+      <a
+        href={`#${MAIN_ID}`}
+        onClick={(e) => {
+          // Moves the focus itself: following the link would add a step to Back.
+          e.preventDefault();
+          const main = document.getElementById(MAIN_ID);
+          if (!main) return;
+          // Only now, so a click on empty space in the page never takes the focus (#420).
+          main.tabIndex = -1;
+          main.focus();
+        }}
+      >
+        Skip to content
+      </a>
+    </Button>
+  );
+}
+
 /* ── User menu ─────────────────────────────────────────────────────────── */
 function UserMenu({ isGlobalModerator }: { isGlobalModerator: boolean }) {
   const { data: session } = useSession();
@@ -387,6 +412,7 @@ export function AppShell({ userCommunities, accountBadge, isGlobalModerator = fa
 
   return (
     <div className="min-h-dvh bg-canvas bg-glow bg-fixed">
+      <SkipLink />
       {/* ── Top bar ── */}
       <header
         className={cn(
@@ -501,6 +527,8 @@ export function AppShell({ userCommunities, accountBadge, isGlobalModerator = fa
       <div className="flex">
         <aside
           aria-label="Sidebar"
+          // Hidden only by its width: nothing in it may take the focus.
+          inert={!isSidebarOpen}
           className={cn(
             "sticky top-16 hidden h-[calc(100dvh-4rem)] shrink-0 overflow-hidden border-r border-line transition-[width] duration-300 ease-out-soft md:block",
             isSidebarOpen ? "w-72" : "w-0 border-r-0"
@@ -511,7 +539,14 @@ export function AppShell({ userCommunities, accountBadge, isGlobalModerator = fa
           </div>
         </aside>
 
-        <main className="min-w-0 flex-1 pb-[calc(var(--bottombar-h)+var(--safe-bottom)+1.5rem)] md:pb-10">
+        <main
+          id={MAIN_ID}
+          onBlur={(e) => {
+            // Still focused when only the window lost the focus.
+            if (document.activeElement !== e.currentTarget) e.currentTarget.removeAttribute("tabindex");
+          }}
+          className="min-w-0 flex-1 scroll-mt-14 outline-none md:scroll-mt-16 pb-[calc(var(--bottombar-h)+var(--safe-bottom)+1.5rem)] md:pb-10"
+        >
           {children}
         </main>
       </div>

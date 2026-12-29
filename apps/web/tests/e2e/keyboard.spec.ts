@@ -1,0 +1,211 @@
+import type { Page } from "@playwright/test";
+import { COMMENT_LIMITS } from "@aresocial/shared/validations/post";
+import { open } from "./broken-requests";
+import { as, expect, test, toast } from "./fixtures";
+import { makePost } from "./make-post";
+
+/** #424: the shared controls work with the keyboard alone, and screen readers aren't flooded. */
+
+test.use(as("member"));
+
+const main = (page: Page) => page.getByRole("main");
+const closedBox = (page: Page) => page.getByRole("button", { name: "Add a comment…" });
+const commentBox = (page: Page) => page.getByRole("textbox", { name: "Comment", exact: true });
+const replyBox = (page: Page) => page.getByRole("textbox", { name: "Reply" });
+/** The first comment's own button; the reply form has one with the same name after it. */
+const replyButton = (page: Page) => main(page).getByRole("button", { name: "Reply", exact: true }).first();
+
+test.describe("the page's frame", () => {
+  test("the first Tab offers to skip to the content", async ({ page }) => {
+    await open(page, "/");
+    const link = page.getByRole("link", { name: "Skip to content" });
+    await page.keyboard.press("Tab");
+    await expect(link).toBeFocused();
+    await expect(link).toBeInViewport({ ratio: 1 });
+
+    await page.keyboard.press("Enter");
+    await expect(main(page)).toBeFocused();
+    await expect(page).toHaveURL("/");
+    await page.keyboard.press("Tab");
+    await expect(main(page).locator(":focus")).toHaveCount(1);
+    // A click on empty space doesn't focus the page's content (#420).
+    await expect(main(page)).not.toHaveAttribute("tabindex");
+  });
+
+  test("Tab passes a hidden sidebar", async ({ page }) => {
+    await open(page, "/");
+    const sidebar = page.locator("aside[aria-label=Sidebar]");
+    // The last stop in the top bar.
+    const account = page.getByRole("button", { name: "Account menu" });
+    await page.getByRole("button", { name: "Hide sidebar" }).press("Enter");
+    await account.focus();
+    await page.keyboard.press("Tab");
+    await expect(main(page).locator(":focus")).toHaveCount(1);
+
+    await page.getByRole("button", { name: "Show sidebar" }).press("Enter");
+    await account.focus();
+    await page.keyboard.press("Tab");
+    await expect(sidebar.locator(":focus")).toHaveCount(1);
+  });
+});
+
+test.describe("the comment box", () => {
+  test("Tab goes past it, Enter and Space open it, and closing it returns the focus", async ({ page }) => {
+    const post = await makePost();
+    await open(page, `/posts/${post.id}`);
+    const closed = closedBox(page);
+    const box = commentBox(page);
+    /** Open, with the cursor inside and nothing typed by the key that opened it. */
+    const expectOpen = async () => {
+      await expect(box).toBeFocused();
+      await expect(box.locator("p")).toHaveCount(1);
+      await expect(box).toHaveText("");
+    };
+
+    await closed.focus();
+    await page.keyboard.press("Tab");
+    await expect(closed).not.toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await expect(closed).toBeFocused();
+    await expect(box).toHaveCount(0);
+
+    await page.keyboard.press("Enter");
+    await expectOpen();
+    await page.keyboard.press("Escape");
+    await expect(closed).toBeFocused();
+
+    await page.keyboard.press("Space");
+    await expectOpen();
+    await main(page).getByRole("button", { name: "Cancel", exact: true }).press("Enter");
+    await expect(closed).toBeFocused();
+    await expect(box).toHaveCount(0);
+
+    await page.keyboard.press("Enter");
+    await expectOpen();
+    await page.keyboard.type("Typed without a mouse");
+    await page.keyboard.press("Control+Enter");
+    await expect(toast(page, "Comment posted")).toBeVisible();
+    await expect(closed).toBeFocused();
+    await expect(box).toHaveCount(0);
+  });
+
+  test("a reply returns the focus to Reply", async ({ page }) => {
+    const post = await makePost();
+    await open(page, `/posts/${post.id}`);
+    const reply = replyButton(page);
+    await reply.press("Enter");
+    await expect(replyBox(page)).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(replyBox(page)).toHaveCount(0);
+    await expect(reply).toBeFocused();
+
+    await page.keyboard.press("Enter");
+    await expect(replyBox(page)).toBeFocused();
+    await page.keyboard.type("A reply");
+    await page.keyboard.press("Control+Enter");
+    await expect(toast(page, "Reply posted")).toBeVisible();
+    await expect(replyBox(page)).toHaveCount(0);
+    await expect(reply).toBeFocused();
+  });
+
+  test("an edit returns the focus to the comment's menu", async ({ page }) => {
+    const post = await makePost();
+    await open(page, `/posts/${post.id}`);
+    const more = page.getByRole("button", { name: "More comment actions" });
+    const box = page.getByRole("textbox", { name: "Edit comment" });
+    const edit = async () => {
+      await more.click();
+      await page.getByRole("menuitem", { name: "Edit" }).click();
+    };
+    await edit();
+    await box.press("Escape");
+    await expect(more).toBeFocused();
+
+    await edit();
+    await box.fill("Changed");
+    await box.press("Control+Enter");
+    await expect(box).toHaveCount(0);
+    await expect(main(page).getByText("Changed", { exact: true })).toBeVisible();
+    await expect(more).toBeFocused();
+  });
+
+  test("posting leaves the focus alone when the writer moved on", async ({ page }) => {
+    const post = await makePost();
+    await open(page, `/posts/${post.id}`);
+    let release = () => {};
+    const moved = new Promise<void>((resolve) => (release = resolve));
+    await closedBox(page).click();
+    await commentBox(page).fill("Sent while reading on");
+    await page.route("**/*", async (route) => {
+      const request = route.request();
+      if (request.method() === "POST" && request.headers()["next-action"]) await moved;
+      return route.fallback();
+    });
+    await commentBox(page).press("Control+Enter");
+    await expect(page.getByRole("button", { name: "Posting…" })).toBeVisible();
+    await replyButton(page).focus();
+    release();
+    await expect(toast(page, "Comment posted")).toBeVisible();
+    await expect(closedBox(page)).toBeVisible();
+    // The new comment is first in the list now, so not `replyButton`.
+    await expect(page.getByRole("listitem").filter({ hasText: "First comment" }).getByRole("button", { name: "Reply", exact: true })).toBeFocused();
+  });
+});
+
+test.describe("the character counter", () => {
+  const max = COMMENT_LIMITS.bodyMax;
+  const region = (page: Page) => page.locator("[data-slot=comment-editor] [aria-live]");
+
+  /** Everything the counter says from now on. */
+  async function listen(page: Page) {
+    const said = await region(page).evaluateHandle((element) => {
+      const said: string[] = [];
+      new MutationObserver(() => {
+        if (element.textContent) said.push(element.textContent);
+      }).observe(element, { childList: true, characterData: true, subtree: true });
+      return said;
+    });
+    return () => said.jsonValue();
+  }
+
+  test("speaks once near the limit, at it and over it", async ({ page }) => {
+    const post = await makePost();
+    await open(page, `/posts/${post.id}`);
+    await closedBox(page).click();
+    const box = commentBox(page);
+    await expect(box).toBeFocused();
+    const said = await listen(page);
+    const steps: [length: number, message: string][] = [
+      [max - 10, "10 characters left"],
+      [max, "Character limit reached"],
+      [max + 5, "5 characters over the limit"],
+    ];
+    await page.keyboard.type("Hello");
+    for (const [length, message] of steps) {
+      await box.fill("a".repeat(length));
+      await expect(page.getByText(`${length}/${max}`, { exact: true })).toBeVisible();
+      await expect(region(page)).toHaveText(message);
+    }
+    expect(await said()).toEqual(steps.map(([, message]) => message));
+  });
+
+  test("says nothing about text that was already there", async ({ page }) => {
+    // Lets the test skip the counter's pause.
+    await page.clock.install();
+    const post = await makePost();
+    await open(page, `/posts/${post.id}`);
+    const reply = replyButton(page);
+    await reply.click();
+    await replyBox(page).fill("a".repeat(max - 10));
+    await reply.click();
+    await expect(replyBox(page)).toHaveCount(0);
+    await reply.click();
+    await expect(page.getByText(`${max - 10}/${max}`, { exact: true })).toBeVisible();
+    const said = await listen(page);
+    await page.clock.fastForward(2000);
+
+    await replyBox(page).fill("a".repeat(max));
+    await expect(region(page)).toHaveText("Character limit reached");
+    expect(await said()).toEqual(["Character limit reached"]);
+  });
+});
