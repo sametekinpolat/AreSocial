@@ -31,7 +31,7 @@ import { useRealtime } from "@/components/realtime-provider";
 import { Logo } from "@/components/brand/logo";
 import { Avatar } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
-import { ModeToggle, ThemeSwitch } from "@/components/ui/mode-toggle";
+import { ModeToggle, ThemeMenuSwitch } from "@/components/ui/mode-toggle";
 import { CommunityAvatar } from "@/components/community/community-avatar";
 import { MobileQuickSearch, QuickSearch } from "@/components/search/quick-search";
 import {
@@ -179,7 +179,7 @@ function UserMenu({ isGlobalModerator }: { isGlobalModerator: boolean }) {
         </DropdownMenuItem>
         <DropdownMenuSeparator />
         <div className="px-1 py-1">
-          <ThemeSwitch />
+          <ThemeMenuSwitch />
         </div>
         <DropdownMenuSeparator />
         <DropdownMenuItem variant="destructive" onClick={signOutOrToast}>

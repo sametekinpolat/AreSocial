@@ -3,6 +3,7 @@ import { COMMENT_LIMITS } from "@aresocial/shared/validations/post";
 import { open } from "./broken-requests";
 import { as, expect, test, toast } from "./fixtures";
 import { makePost } from "./make-post";
+import { signedIn } from "./new-user";
 
 /** #424: the shared controls work with the keyboard alone, and screen readers aren't flooded. */
 
@@ -207,5 +208,91 @@ test.describe("the character counter", () => {
     await replyBox(page).fill("a".repeat(max));
     await expect(region(page)).toHaveText("Character limit reached");
     expect(await said()).toEqual(["Character limit reached"]);
+  });
+});
+
+test.describe("radio groups", () => {
+  test("arrow keys pick the theme, and the group is one Tab stop", async ({ page }) => {
+    await open(page, "/settings/preferences");
+    const theme = main(page).getByRole("radiogroup", { name: "Theme" });
+    const option = (name: string) => theme.getByRole("radio", { name });
+    /** Radix moves the focus just after the key goes down, and picks while it's held, however briefly. */
+    const arrowTo = async (name: string) => {
+      await page.keyboard.down("ArrowRight");
+      await expect(option(name)).toBeFocused();
+      await page.keyboard.up("ArrowRight");
+      await expect(option(name)).toBeChecked();
+    };
+    await option("Light").click();
+    await arrowTo("Dark");
+    await expect(page.locator("html")).toHaveClass(/dark/);
+    await arrowTo("Auto");
+
+    await page.keyboard.press("Shift+Tab");
+    await expect(theme.locator(":focus")).toHaveCount(0);
+    await page.keyboard.press("Tab");
+    await expect(option("Auto")).toBeFocused();
+  });
+
+  test("the account menu's theme works with the arrow keys", async ({ page }) => {
+    await open(page, "/");
+    await page.getByRole("button", { name: "Account menu" }).press("Enter");
+    const option = (name: string) => page.getByRole("menuitemradio", { name });
+    await expect(page.getByRole("menuitem", { name: "View profile" })).toBeFocused();
+    // The menu moves the focus just after each key, so every step waits for it.
+    await page.keyboard.press("End");
+    await expect(page.getByRole("menuitem", { name: "Log out" })).toBeFocused();
+    await page.keyboard.press("ArrowUp");
+    await expect(option("Auto")).toBeFocused();
+    await page.keyboard.press("ArrowUp");
+    await expect(option("Dark")).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(option("Dark")).toBeChecked();
+    await expect(page.locator("html")).toHaveClass(/dark/);
+    // Still open; and back to what the other tests expect.
+    await page.keyboard.press("ArrowDown");
+    await expect(option("Auto")).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(option("Auto")).toBeChecked();
+    await expect(option("Auto")).toBeFocused();
+  });
+});
+
+test.describe("a choice that is saved at once", () => {
+  // An account of its own: the seeded member's messages stay as they are.
+  test.use({ storageState: { cookies: [], origins: [] } });
+
+  test("arrow keys only move in Who can message me; Enter and Space save", async ({ page }) => {
+    await signedIn(page);
+    await open(page, "/settings/privacy");
+    const group = page.getByRole("radiogroup", { name: "Who can message me" });
+    const options = group.getByRole("radio");
+    const [first, second, third] = [options.nth(0), options.nth(1), options.nth(2)];
+    let sent = 0;
+    page.on("request", (request) => {
+      if (request.method() === "POST" && request.headers()["next-action"]) sent++;
+    });
+    const expectSaved = async () => expect(group).toHaveAttribute("aria-busy", "false");
+
+    await first.focus();
+    await page.keyboard.press("ArrowDown");
+    await expect(second).toBeFocused();
+    await expect(first).toBeChecked();
+
+    await page.keyboard.press("Enter");
+    await expect(second).toBeChecked();
+    await expectSaved();
+    await expect(second).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(second).toBeChecked();
+
+    await page.keyboard.press("ArrowDown");
+    await expect(third).toBeFocused();
+    await page.keyboard.press("Space");
+    await expect(third).toBeChecked();
+    await expectSaved();
+    await expect(third).toBeFocused();
+    // Moving, and pressing the picked option again, sent nothing.
+    expect(sent).toBe(2);
   });
 });

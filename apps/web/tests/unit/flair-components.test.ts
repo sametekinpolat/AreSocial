@@ -72,8 +72,8 @@ describe("FlairColorField", () => {
   const field = (value: string) => renderToStaticMarkup(createElement(FlairColorField, { id: "c", value, onChange: () => {} }));
 
   it("checks the matching preset, or the community colour when empty", () => {
-    expect(field("#47a0ff")).toMatch(/aria-checked="true" aria-label="#47A0FF"/);
-    expect(field("")).toMatch(/aria-checked="true" aria-label="Community colour"/);
+    expect(field("#47a0ff")).toMatch(/aria-checked="true"[^>]* aria-label="#47A0FF"/);
+    expect(field("")).toMatch(/aria-checked="true"[^>]* aria-label="Community colour"/);
   });
 
   it("flags a half-typed colour", () => {
