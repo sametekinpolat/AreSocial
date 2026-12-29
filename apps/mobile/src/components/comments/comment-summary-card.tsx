@@ -13,7 +13,8 @@ import { useTheme } from "@/theme/theme-provider";
  * A comment shown away from its thread, with the post it's on: a profile's
  * Comments tab (#163) and the Saved list (#108). Tapping it opens the comment.
  * It leads with the author's photo (#265), or initials of `authorName`.
- * `author` adds who wrote it; `action` sits at the top right.
+ * `author` adds who wrote it; `action` sits at the top right, beside the card
+ * and not in it: the card is one accessible element, so VoiceOver would skip it (#429).
  */
 export function CommentSummaryCard({
   comment,
@@ -28,14 +29,14 @@ export function CommentSummaryCard({
 }) {
   const { colors } = useTheme();
   const open = () => router.push(postRoute(comment.postId, comment.id));
-  return (
+  const card = (
     <Pressable
       accessibilityRole="link"
       accessibilityHint="Opens the comment"
       onPress={open}
       className="gap-1.5 rounded-card border border-line bg-surface p-4 active:bg-surface-2"
     >
-      <View className="flex-row items-center gap-2">
+      <View className={cx("flex-row items-center gap-2", action && "pr-10")}>
         <Avatar name={authorName} uri={comment.authorImage} size="xs" />
         <Text numberOfLines={1} className="flex-shrink font-body-semibold text-xs text-fg-muted">
           c/{comment.communityName}
@@ -46,7 +47,6 @@ export function CommentSummaryCard({
           </Text>
         )}
         <RelativeTime date={comment.createdAt} className="font-body text-xs text-fg-subtle" />
-        {action && <View className="-my-2 -mr-2 ml-auto">{action}</View>}
       </View>
       <Text numberOfLines={2} className="font-body-semibold text-sm text-fg-muted">
         on “{comment.postTitle}”
@@ -61,5 +61,12 @@ export function CommentSummaryCard({
         </Text>
       </View>
     </Pressable>
+  );
+  if (!action) return card;
+  return (
+    <View>
+      {card}
+      <View className="absolute right-2 top-2">{action}</View>
+    </View>
   );
 }

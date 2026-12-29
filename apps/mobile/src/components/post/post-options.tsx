@@ -25,7 +25,7 @@ export function PostOptions({
   post,
   onDeleted,
 }: {
-  post: Pick<PostCardData, "id" | "authorId" | "authorHandle" | "authorUsername" | "communityName" | "isPinned"> & Partial<Pick<PostCardData, "media" | "event">>;
+  post: Pick<PostCardData, "id" | "authorId" | "authorHandle" | "authorUsername" | "communityName" | "isPinned" | "title"> & Partial<Pick<PostCardData, "media" | "event">>;
   /** Runs once the post is gone, or hidden by blocking its author. */
   onDeleted?: () => void;
 }) {
@@ -84,6 +84,8 @@ export function PostOptions({
       <Pressable
         accessibilityRole="button"
         accessibilityLabel="Post options"
+        // It comes before the title, so it says which post it's for (#429).
+        accessibilityHint={`Opens options for ${post.title}`}
         disabled={remove.isPending}
         onPress={() => setOpen(true)}
         hitSlop={8}

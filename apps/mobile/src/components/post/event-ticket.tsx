@@ -42,7 +42,12 @@ export function EventTicket({
       className="flex-row overflow-hidden rounded-[18px] border"
       style={{ borderColor: border, backgroundColor: fill }}
     >
-      <View className="w-20 items-center justify-center bg-event py-3">
+      {/* The label beside it reads the full date (#429). */}
+      <View
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+        className="w-20 items-center justify-center bg-event py-3"
+      >
         <Text className="font-body-bold text-xs uppercase tracking-widest text-event-fg">{start.month}</Text>
         <Text className="font-display text-4xl leading-10 text-event-fg">{start.day}</Text>
       </View>

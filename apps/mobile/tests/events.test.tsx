@@ -72,7 +72,9 @@ describe("the ticket's times (#360)", () => {
     phoneAt(-180);
     await renderTicket();
     // Just after midnight in Istanbul, still the 14th in UTC.
-    for (const text of ["Jan", "15", "Friday", "01:00 – 03:00"]) expect(screen.getByText(text)).toBeOnTheScreen();
+    for (const text of ["Friday", "01:00 – 03:00"]) expect(screen.getByText(text)).toBeOnTheScreen();
+    // Screen readers get the date from the label (#429).
+    for (const text of ["Jan", "15"]) expect(screen.getByText(text, { includeHiddenElements: true })).toBeOnTheScreen();
     expect(screen.queryByText("Istanbul time")).toBeNull();
     expect(screen.getByLabelText("Event on Friday 15 Jan, 01:00 to 03:00, 4 going")).toBeOnTheScreen();
   });
