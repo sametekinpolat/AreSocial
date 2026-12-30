@@ -140,7 +140,7 @@ export function CommunitiesPageClient({
       />
 
       {/* Search + views */}
-      <div className="sticky top-14 z-20 -mx-4 mb-5 space-y-2 bg-canvas/90 px-4 py-2 backdrop-blur-xl sm:-mx-6 sm:px-6 md:top-16">
+      <div className="sticky top-below-topbar z-20 -mx-4 mb-5 space-y-2 bg-canvas/90 px-4 py-2 backdrop-blur-xl sm:-mx-6 sm:px-6">
         <div className="relative">
           <Search className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-fg-subtle" />
           <Input

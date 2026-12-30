@@ -146,7 +146,7 @@ export function ModerationPanel({
       </div>
 
       <SectionTabs value={activeTab} onChange={setActiveTab}>
-        <div className="sticky top-14 z-20 -mx-4 mb-5 border-b border-line bg-canvas/90 px-4 py-2 backdrop-blur-xl md:top-16">
+        <div className="sticky top-below-topbar z-20 -mx-4 mb-5 border-b border-line bg-canvas/90 px-4 py-2 backdrop-blur-xl">
           <SectionTabList aria-label="Moderation sections" options={tabs} tone="tint" variant="ghost" />
         </div>
 

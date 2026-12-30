@@ -30,7 +30,7 @@ export function MessagesShell({ inbox, children }: { inbox: React.ReactNode; chi
   const pathname = usePathname();
   const inConversation = pathname !== "/messages";
   return (
-    <div className="mx-auto flex h-[calc(100dvh-3.5rem-var(--bottombar-h)-var(--safe-bottom))] max-w-6xl max-md:-mb-6 md:h-[calc(100dvh-4rem)] md:-mb-10 md:px-4 md:py-4">
+    <div className="mx-auto flex h-[calc(100dvh-3.5rem-var(--bottombar-h)-var(--safe-bottom)-var(--notice-h))] max-w-6xl max-md:-mb-6 md:h-[calc(100dvh-4rem-var(--notice-h))] md:-mb-10 md:px-4 md:py-4">
       <div className="flex min-h-0 w-full overflow-hidden md:rounded-card md:border md:border-line md:bg-surface">
         <section
           aria-label="Conversations"
