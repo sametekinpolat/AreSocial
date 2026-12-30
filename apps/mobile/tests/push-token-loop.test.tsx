@@ -13,7 +13,7 @@ jest.mock("expo-constants", () => {
   const expoConfig = { extra: { eas: { projectId: "p-1" }, push: { firebase: true } } };
   return { ...actual, __esModule: true, default: Object.create(actual.default, { expoConfig: { value: expoConfig } }) };
 });
-jest.mock("expo-router", () => ({ router: { push: jest.fn() } }));
+jest.mock("expo-router", () => ({ router: { push: jest.fn() }, useSegments: () => ["(app)", "(tabs)"] }));
 jest.mock("@/providers/session", () => ({ useSession: () => ({ status: "signed-in" }) }));
 jest.mock("@/lib/api", () => ({
   api: {

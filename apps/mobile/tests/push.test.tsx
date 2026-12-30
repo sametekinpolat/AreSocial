@@ -11,7 +11,7 @@ import * as push from "@/lib/push";
 import { useSession } from "@/providers/session";
 import { TestProviders, testQueryClient } from "./providers";
 
-jest.mock("expo-router", () => ({ router: { navigate: jest.fn() } }));
+jest.mock("expo-router", () => ({ router: { navigate: jest.fn() }, useSegments: () => ["(app)", "(tabs)"] }));
 jest.mock("@/providers/session", () => ({ useSession: jest.fn() }));
 jest.mock("@/lib/api", () => ({
   api: {
@@ -184,19 +184,24 @@ describe("push setup (#273)", () => {
   it("opens the screen a tapped push points at", () => {
     const client = testQueryClient();
     const COMMENT = "0b6c2f3e-1d2a-4c5b-9e8f-7a6b5c4d3e2f";
-    openPushUrl("/posts/abc", client);
+    openPushUrl("/posts/abc", client, true);
     expect(router.navigate).toHaveBeenLastCalledWith(expect.stringMatching(/^\/posts\/abc\?tap=\d+$/));
-    openPushUrl(`/posts/abc?comment=${COMMENT}`, client);
+    openPushUrl(`/posts/abc?comment=${COMMENT}`, client, true);
     expect(router.navigate).toHaveBeenLastCalledWith(expect.stringMatching(new RegExp(`^/posts/abc\\?comment=${COMMENT}&tap=\\d+$`)));
-    openPushUrl("/messages/c1", client);
+    openPushUrl("/messages/c1", client, true);
     expect(router.navigate).toHaveBeenLastCalledWith(expect.stringMatching(/^\/messages\/c1\?tap=\d+$/));
-    openPushUrl("/notifications", client);
+    openPushUrl("/notifications", client, true);
     expect(router.navigate).toHaveBeenLastCalledWith("/notifications");
     // Reports (#464): the list opens what the notification is about.
-    openPushUrl("/notifications?open=n1", client);
+    openPushUrl("/notifications?open=n1", client, true);
     expect(router.navigate).toHaveBeenLastCalledWith({ pathname: "/notifications", params: { open: "n1" } });
-    openPushUrl("/somewhere/unknown", client);
+    openPushUrl("/somewhere/unknown", client, true);
     expect(router.navigate).toHaveBeenLastCalledWith("/notifications");
+    // Over another screen (#716).
+    openPushUrl("/somewhere/unknown", client, false);
+    expect(router.navigate).toHaveBeenLastCalledWith("/alerts");
+    openPushUrl("/notifications?open=n1", client, false);
+    expect(router.navigate).toHaveBeenLastCalledWith({ pathname: "/alerts", params: { open: "n1" } });
   });
 
   it("marks what the push points at as out of date, and nothing else (#489)", () => {
@@ -204,7 +209,7 @@ describe("push setup (#273)", () => {
     const keys = { post: ["post", "abc"], comments: ["comments", "abc", "best"], other: ["post", "def"], alerts: ["notifications", "list", "all"] };
     const stale = (url: string) => {
       Object.values(keys).forEach((key) => client.setQueryData(key, {}));
-      openPushUrl(url, client);
+      openPushUrl(url, client, true);
       return Object.entries(keys).flatMap(([name, key]) => (client.getQueryState(key)!.isInvalidated ? [name] : []));
     };
     expect(stale("/posts/abc")).toEqual(["post", "comments"]);
