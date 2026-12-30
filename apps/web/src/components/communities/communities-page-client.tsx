@@ -11,7 +11,7 @@ import { Input } from "@/components/ui/input";
 import { PageHeader } from "@/components/ui/page-header";
 import { RetryAlert } from "@/components/ui/retry-alert";
 import { SegmentedControl, type SegmentedOption } from "@/components/ui/segmented-control";
-import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { Sheet, SheetBody, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { CommunityCard } from "@/components/community/community-card";
 import { CommunityCardSkeleton } from "@/components/loading/skeletons";
 import { loadCommunitiesAction } from "@/actions/communities";
@@ -218,13 +218,13 @@ export function CommunitiesPageClient({
       )}
 
       <Sheet open={isCreateOpen} onOpenChange={setIsCreateOpen}>
-        <SheetContent side={isDesktop ? "right" : "bottom"} className="overflow-y-auto sm:max-w-md">
+        <SheetContent side={isDesktop ? "right" : "bottom"} className="sm:max-w-md">
           <SheetHeader>
             <SheetTitle>New community</SheetTitle>
           </SheetHeader>
-          <div className="px-4 pb-6">
+          <SheetBody>
             <CreateCommunityForm key={createName} initialName={createName} onSuccess={() => setIsCreateOpen(false)} />
-          </div>
+          </SheetBody>
         </SheetContent>
       </Sheet>
     </div>

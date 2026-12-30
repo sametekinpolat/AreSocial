@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { InlineAlert } from "@/components/ui/inline-alert";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { Sheet, SheetBody, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { RetryAlert } from "@/components/ui/retry-alert";
 import { SkeletonText } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
@@ -61,23 +61,21 @@ export function ReportSheet({
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent
         side={isDesktop ? "right" : "bottom"}
-        className="overflow-y-auto sm:max-w-md"
+        className="sm:max-w-md"
         onCloseAutoFocus={onCloseAutoFocus}
       >
         <SheetHeader>
           <SheetTitle>{TITLE[target.kind]}</SheetTitle>
+        </SheetHeader>
+        <SheetBody>
           <SheetDescription>
             What&apos;s wrong with {subject}? Moderators see who sent a report;{" "}
             {target.kind === "user" ? "the user" : "the author"} never does.
           </SheetDescription>
-        </SheetHeader>
-        {note && (
-          <div className="px-4">
-            <InlineAlert tone="info">{note}</InlineAlert>
-          </div>
-        )}
-        {/* Mounted only while open, so every opening starts from step one. */}
-        {open && <ReportForm target={target} onDone={() => onOpenChange(false)} />}
+          {note && <InlineAlert tone="info">{note}</InlineAlert>}
+          {/* Mounted only while open, so every opening starts from step one. */}
+          {open && <ReportForm target={target} onDone={() => onOpenChange(false)} />}
+        </SheetBody>
       </SheetContent>
     </Sheet>
   );
@@ -105,25 +103,17 @@ function ReportForm({ target, onDone }: { target: ReportTarget; onDone: () => vo
 
   if (loadError) {
     return (
-      <div className="px-4 pb-6">
-        <RetryAlert
-          onRetry={() => {
-            setLoadError(null);
-            setAttempt((n) => n + 1);
-          }}
-        >
-          {loadError}
-        </RetryAlert>
-      </div>
+      <RetryAlert
+        onRetry={() => {
+          setLoadError(null);
+          setAttempt((n) => n + 1);
+        }}
+      >
+        {loadError}
+      </RetryAlert>
     );
   }
-  if (!options) {
-    return (
-      <div className="px-4 pb-6">
-        <SkeletonText lines={5} />
-      </div>
-    );
-  }
+  if (!options) return <SkeletonText lines={5} />;
   if (!choice) return <ChoiceStep community={options.community} onChoose={setChoice} />;
   return (
     <DetailsStep
@@ -168,26 +158,24 @@ function OptionRow({
 
 function ChoiceStep({ community, onChoose }: { community: ReportOptions["community"]; onChoose: (c: Choice) => void }) {
   return (
-    <div className="px-4 pb-6">
-      <ul className="divide-y divide-line overflow-hidden rounded-card border border-line bg-surface">
-        {community && (
-          <OptionRow
-            title={`Breaks c/${community.name} rules`}
-            description="Goes to this community's moderators."
-            icon={<Users className="size-4 shrink-0 text-tint-text" />}
-            onClick={() => onChoose(COMMUNITY_RULE)}
-          />
-        )}
-        {REPORT_CATEGORY_KEYS.map((key) => (
-          <OptionRow
-            key={key}
-            title={REPORT_CATEGORIES[key].label}
-            description={REPORT_CATEGORIES[key].description}
-            onClick={() => onChoose(key)}
-          />
-        ))}
-      </ul>
-    </div>
+    <ul className="divide-y divide-line overflow-hidden rounded-card border border-line bg-surface">
+      {community && (
+        <OptionRow
+          title={`Breaks c/${community.name} rules`}
+          description="Goes to this community's moderators."
+          icon={<Users className="size-4 shrink-0 text-tint-text" />}
+          onClick={() => onChoose(COMMUNITY_RULE)}
+        />
+      )}
+      {REPORT_CATEGORY_KEYS.map((key) => (
+        <OptionRow
+          key={key}
+          title={REPORT_CATEGORIES[key].label}
+          description={REPORT_CATEGORIES[key].description}
+          onClick={() => onChoose(key)}
+        />
+      ))}
+    </ul>
   );
 }
 
@@ -240,7 +228,7 @@ function DetailsStep({
   }
 
   return (
-    <form onSubmit={submit} className="space-y-5 px-4 pb-6">
+    <form onSubmit={submit} className="space-y-5">
       <div className="flex items-center gap-2">
         <Button type="button" variant="ghost" size="icon-sm" onClick={onBack} aria-label="Back" disabled={isPending}>
           <ArrowLeft />

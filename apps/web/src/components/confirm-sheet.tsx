@@ -1,7 +1,7 @@
 "use client";
 
 import { Button } from "@/components/ui/button";
-import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { Sheet, SheetBody, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { useMediaQuery } from "@/hooks/use-media-query";
 
 /**
@@ -39,16 +39,18 @@ export function ConfirmSheet({
       <SheetContent side={isDesktop ? "right" : "bottom"} className="sm:max-w-sm" showCloseButton={false} onCloseAutoFocus={onCloseAutoFocus}>
         <SheetHeader>
           <SheetTitle>{title}</SheetTitle>
-          <SheetDescription>{description}</SheetDescription>
         </SheetHeader>
-        <SheetFooter className="flex-row-reverse gap-2 sm:flex-row-reverse">
-          <Button variant="danger" className="flex-1" onClick={onConfirm} disabled={pending}>
-            {pending ? (pendingLabel ?? confirmLabel) : confirmLabel}
-          </Button>
-          <Button variant="ghost" className="flex-1" onClick={() => onOpenChange(false)} disabled={pending}>
-            {cancelLabel}
-          </Button>
-        </SheetFooter>
+        <SheetBody>
+          <SheetDescription>{description}</SheetDescription>
+          <SheetFooter className="flex-row-reverse gap-2 sm:flex-row-reverse">
+            <Button variant="danger" className="flex-1" onClick={onConfirm} disabled={pending}>
+              {pending ? (pendingLabel ?? confirmLabel) : confirmLabel}
+            </Button>
+            <Button variant="ghost" className="flex-1" onClick={() => onOpenChange(false)} disabled={pending}>
+              {cancelLabel}
+            </Button>
+          </SheetFooter>
+        </SheetBody>
       </SheetContent>
     </Sheet>
   );
