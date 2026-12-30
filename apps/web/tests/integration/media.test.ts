@@ -29,6 +29,7 @@ import {
   archiveAndPurge,
 } from "@/lib/services/media";
 import { expireEvidence, previewExpiry } from "@/lib/services/media-expiry";
+import { exportActivityRecords, lookUpActivityRecords, setRecordLegalHold } from "@/lib/services/legal-records";
 import { getModerationContext } from "@/lib/moderation/permissions";
 import { getPanelContent } from "@/lib/services/moderated-content";
 import { removePost } from "@/lib/services/moderation";
@@ -44,6 +45,7 @@ import {
   expectFail,
   expectOk,
   join,
+  makeComment,
   makeCommunity,
   makeGlobalModerator,
   makeImageUpload,
@@ -646,6 +648,7 @@ describe("expireEvidence", () => {
       const held = await deletedAvatar(400);
       await prisma.mediaEvidence.update({ where: { id: held.avatar.id }, data: { legalHold: true } });
 
+      expect(await previewExpiry()).toMatchObject({ evidence: 1, accounts: 1 });
       expect(await expireEvidence()).toEqual({ evidence: 1, accounts: 1 });
       expect(await prisma.mediaEvidence.findMany({ select: { id: true } })).toEqual(
         expect.arrayContaining([{ id: recent.avatar.id }, { id: held.avatar.id }])
@@ -667,6 +670,120 @@ describe("expireEvidence", () => {
   it("keeps everything for 10 years by default", async () => {
     await deletedAvatar(9 * 365);
     expect(await expireEvidence()).toEqual({ evidence: 0, accounts: 0 });
+  });
+});
+
+describe("a deleted account's name and email (#415)", () => {
+  const DAY = 24 * 60 * 60 * 1000;
+  beforeEach(() => void (process.env.MEDIA_EVIDENCE_RETENTION_DAYS = "30"));
+  afterEach(() => void delete process.env.MEDIA_EVIDENCE_RETENTION_DAYS);
+
+  /** An account whose final deletion was this long ago: the emptied row stays, and nothing else is kept. */
+  async function deletedAccount(daysAgo = 31, name = "gone_415") {
+    const user = await makeUser();
+    await prisma.user.update({ where: { id: user.id }, data: { username: null, email: null, name: null, deletedAt: new Date() } });
+    await prisma.deletedAccount.create({
+      data: { id: user.id, username: name, email: `${name}@example.test`, reservesUsername: true, deletedAt: new Date(Date.now() - daysAgo * DAY) },
+    });
+    return user;
+  }
+
+  /** Runs the job, checks the preview said the same, and returns how many names went. */
+  async function expireNames() {
+    const { accounts: previewed } = await previewExpiry();
+    const { accounts } = await expireEvidence();
+    expect(previewed).toBe(accounts);
+    return accounts;
+  }
+
+  async function globalModerator() {
+    const admin = await makeUser();
+    await makeGlobalModerator(admin);
+    return admin;
+  }
+
+  it("goes when nothing refers to the account, and not before the period is over", async () => {
+    await deletedAccount(31, "old_415");
+    await deletedAccount(29, "recent_415");
+    // Somebody else's records and hold keep nobody else's name.
+    const other = await makeUser();
+    await prisma.contentOrigin.create({ data: { action: "SIGN_UP", targetId: other.id, userId: other.id, client: "WEB" } });
+    await prisma.legalHold.create({ data: { kind: "USER", targetId: other.id, reason: "x", setById: other.id } });
+
+    expect(await expireNames()).toBe(1);
+    expect((await prisma.deletedAccount.findMany()).map((a) => a.username)).toEqual(["recent_415"]);
+  });
+
+  it("stays while the account is on hold, is still found by name and email, and goes after the release", async () => {
+    const admin = await globalModerator();
+    const user = await deletedAccount();
+    expectOk(await setRecordLegalHold(admin.id, { kind: "USER", targetId: user.id, hold: true, reason: "Court order 12" }));
+    expect(await expireNames()).toBe(0);
+
+    // With records too, the lookup and the file still say whose they are.
+    const { id } = await prisma.contentOrigin.create({ data: { action: "SIGN_UP", targetId: user.id, userId: user.id, client: "WEB" } });
+    for (const q of ["u/gone_415", "gone_415@example.test"]) {
+      const input = { q, reason: "Court order 12" };
+      expect(expectOk(await lookUpActivityRecords(admin.id, input)).records).toMatchObject([{ id, username: "gone_415", accountDeleted: true, held: true }]);
+      expect(expectOk(await exportActivityRecords(admin.id, input)).csv).toContain(`"${user.id}","gone_415"`);
+    }
+    await prisma.contentOrigin.deleteMany();
+
+    expectOk(await setRecordLegalHold(admin.id, { kind: "USER", targetId: user.id, hold: false }));
+    expect(await expireNames()).toBe(1);
+  });
+
+  it.each(["POST", "COMMENT"] as const)("stays for the author of a held %s without activity records, until the release", async (kind) => {
+    const admin = await globalModerator();
+    const user = await deletedAccount();
+    const club = await makeCommunity(admin);
+    await join(user, club);
+    const post = await makePost(kind === "POST" ? user : admin, club);
+    const targetId = kind === "POST" ? post.id : (await makeComment(user, post)).id;
+    await prisma.contentOrigin.deleteMany();
+    expectOk(await setRecordLegalHold(admin.id, { kind, targetId, hold: true, reason: "Court order 13" }));
+    expect(await expireNames()).toBe(0);
+
+    // The post or comment itself stays, and doesn't keep the name.
+    expectOk(await setRecordLegalHold(admin.id, { kind, targetId, hold: false }));
+    expect(await expireNames()).toBe(1);
+  });
+
+  it("stays while an activity record or a sign-in is kept", async () => {
+    const user = await deletedAccount();
+    const userId = user.id;
+    const kept = [
+      async () => {
+        await prisma.contentOrigin.create({ data: { action: "POST_CREATE", targetId: crypto.randomUUID(), userId, client: "WEB" } });
+        return () => prisma.contentOrigin.deleteMany();
+      },
+      async () => {
+        await prisma.webSession.create({ data: { userId, revokedAt: new Date() } });
+        return () => prisma.webSession.deleteMany();
+      },
+      async () => {
+        await prisma.mobileSession.create({
+          data: { userId, refreshTokenHash: "h", sessionVersion: 0, deviceName: "Pixel 8", platform: "ANDROID", revokedAt: new Date() },
+        });
+        return () => prisma.mobileSession.deleteMany();
+      },
+    ];
+    for (const keep of kept) {
+      const expire = await keep();
+      expect(await expireNames()).toBe(0);
+      await expire();
+    }
+    expect(await expireNames()).toBe(1);
+  });
+
+  it.each(["deletedAt", "removedAt"] as const)("stays while a message with %s set still has its text, not for a normal message", async (hidden) => {
+    const user = await deletedAccount();
+    const conversation = await prisma.conversation.create({ data: {} });
+    const message = await prisma.message.create({ data: { conversationId: conversation.id, senderId: user.id, body: "x", [hidden]: new Date() } });
+    expect(await expireNames()).toBe(0);
+    await prisma.message.update({ where: { id: message.id }, data: { body: null } });
+    await prisma.message.create({ data: { conversationId: conversation.id, senderId: user.id, body: "Still shown" } });
+    expect(await expireNames()).toBe(1);
   });
 });
 
@@ -828,13 +945,20 @@ describe("hidden photos expire too (#455)", () => {
   });
 
   it("keeps a deleted account's record while one of its hidden photos is kept", async () => {
-    const { author, post } = await deletedPhoto(31);
+    const { author, post, photo } = await deletedPhoto(31);
+    await prisma.contentOrigin.deleteMany(); // they would keep it too (#415)
     await prisma.deletedAccount.create({ data: { id: author.id, username: "gone", deletedAt: new Date(0) } });
     const hold = await prisma.legalHold.create({ data: { kind: "POST", targetId: post.id, reason: "x", setById: author.id } });
     expect(await previewExpiry()).toMatchObject({ accounts: 0 });
     expect(await expireEvidence()).toEqual({ evidence: 0, accounts: 0 });
 
+    // Without the hold, the photo alone keeps it.
     await prisma.legalHold.delete({ where: { id: hold.id } });
+    await prisma.media.update({ where: { id: photo.id }, data: { location: "MEDIA" } });
+    expect(await previewExpiry()).toMatchObject({ accounts: 0 });
+    expect(await expireEvidence()).toEqual({ evidence: 0, accounts: 0 });
+
+    await prisma.media.update({ where: { id: photo.id }, data: { location: "VAULT" } });
     expect(await previewExpiry()).toMatchObject({ hidden: 1, accounts: 1 });
     expect(await expireEvidence()).toEqual({ evidence: 1, accounts: 1 });
   });

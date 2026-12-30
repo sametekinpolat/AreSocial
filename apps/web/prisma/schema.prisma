@@ -1190,9 +1190,10 @@ model DataExport {
 }
 
 /// Who a deleted account was, for tracing content kept as evidence (#103).
-/// Written by a trigger on User delete; expires with the evidence
-/// retention period, unless evidence or a hidden photo of the account is
-/// still kept.
+/// Written by a trigger on User delete and by the final account deletion.
+/// Expires with the evidence retention period, but not while anything we keep
+/// needs it: a legal hold, activity records, sign-ins, evidence, hidden photos
+/// or deleted messages (#415, dueAccountSql in media-expiry.ts).
 model DeletedAccount {
   /// The former User.id.
   id               String   @id @db.Uuid
@@ -1204,7 +1205,9 @@ model DeletedAccount {
   universityEmail  String?  @db.Citext
   name             String?
   deletedAt        DateTime @default(now())
-  legalHold        Boolean  @default(false)
+  /// Unused (#415): holds are LegalHold rows. To be dropped in a later
+  /// release, once no running version reads it.
+  legalHold        Boolean  @default(false) @ignore
   /// Written by the final account deletion (#144): the username can't be
   /// taken again while this row exists. Rows the User delete trigger writes
   /// (for example stale unverified sign-ups) don't hold their username.
