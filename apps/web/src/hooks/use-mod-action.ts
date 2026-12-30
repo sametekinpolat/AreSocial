@@ -38,6 +38,8 @@ export function useModAction() {
     message,
     isPending,
     run,
+    /** Takes the message away, e.g. when its form opens for another item. */
+    clearMessage: () => setMessage(null),
     /** Says why an open form closed, unless a message already does. */
     explainClosed: (what: "post" | "comment" | "preview image") => setMessage((m) => m ?? { type: "error", text: formClosedText(what) }),
   };

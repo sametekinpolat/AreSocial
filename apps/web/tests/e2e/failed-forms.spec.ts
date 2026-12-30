@@ -403,6 +403,28 @@ test.describe("communities", () => {
     expect(await query(`SELECT 1 FROM "PostFlair" WHERE "communityId" = $1 AND name = 'Question'`, [club.id])).toHaveLength(1);
   });
 
+  test("an edited rule keeps its text, and saves once the connection is back (#677)", async ({ page }) => {
+    const club = await makeClub();
+    await query(`INSERT INTO "CommunityRule" (id, "communityId", title) VALUES ($1, $2, 'Be knid')`, [randomUUID(), club.id]);
+    await open(page, `/communities/${club.name}/settings`);
+    await page.getByRole("button", { name: 'Edit "Be knid"' }).click();
+    const rule = page.getByRole("listitem").filter({ has: page.getByRole("button", { name: "Save rule" }) });
+    await rule.getByLabel("Title").fill("Be kind");
+    await rule.getByLabel("Description").fill("To everyone.");
+
+    await breakRequests(page);
+    await rule.getByRole("button", { name: "Save rule" }).click();
+    await expect(networkError(rule)).toBeVisible();
+    await expect(rule.getByLabel("Title")).toHaveValue("Be kind");
+    await expect(rule.getByLabel("Description")).toHaveValue("To everyone.");
+    await expectSamePage(page);
+
+    await repair(page);
+    await rule.getByRole("button", { name: "Save rule" }).click();
+    await expect(page.getByRole("button", { name: 'Edit "Be kind"' })).toBeFocused();
+    expect(await query(`SELECT 1 FROM "CommunityRule" WHERE "communityId" = $1 AND title = 'Be kind' AND description = 'To everyone.'`, [club.id])).toHaveLength(1);
+  });
+
   test("loading more communities keeps the loaded ones", async ({ page }) => {
     const prefix = `ffmore_${Date.now().toString(36)}`;
     const ownerId = await idOf("User", "username", USERS.owner.username);

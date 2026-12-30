@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Page } from "@playwright/test";
+import { RULE_LIMITS } from "@aresocial/shared/validations/community";
 import { holdActions, repair } from "./broken-requests";
 import { USERS } from "./data";
 import { idOf, one, query } from "./db";
@@ -336,6 +337,96 @@ test.describe("mod tools", () => {
     await expect
       .poll(async () => (await query<{ title: string }>(`SELECT title FROM "CommunityRule" WHERE "communityId" = $1 ORDER BY "displayOrder"`, [club.id])).map((r) => r.title))
       .toEqual(["No exam leaks", "No spam", "Be kind"]);
+  });
+
+  const addRules = async (club: Club, ...titles: string[]) => {
+    for (const [i, title] of titles.entries()) {
+      await query(`INSERT INTO "CommunityRule" (id, "communityId", title, "displayOrder") VALUES (gen_random_uuid(), $1, $2, $3)`, [club.id, title, i]);
+    }
+  };
+
+  test("an edited rule keeps its place and its reports, and shows everywhere at once (#677)", async ({ page }) => {
+    const club = await makeClub();
+    await addRules(club, "Be kind", "No spma", "No exam leaks");
+    const postId = await makePost(club, "Buy my notes");
+    await query(
+      `INSERT INTO "Report" (id, "reporterId", "communityId", "reportedUserId", "postId", "ruleId", status)
+       SELECT gen_random_uuid(), $1, $2, $3, $4, id, 'PENDING' FROM "CommunityRule" WHERE "communityId" = $2 AND title = 'No spma'`,
+      [club.ownerId, club.id, club.member.id, postId]
+    );
+    // From here on only links, so an old copy of the page would show at the end.
+    await page.goto(`/communities/${club.name}`);
+    await expect(visible(page.getByText("No spma"))).toBeVisible();
+    await visible(page.locator(`a[href="/communities/${club.name}/moderation"]`)).click();
+    await page.getByRole("tab", { name: "Rules" }).click();
+    const panel = page.getByRole("tabpanel");
+    const rules = panel.getByRole("listitem");
+
+    await panel.getByRole("button", { name: 'Edit "No spma"' }).click();
+    const row = rules.nth(1);
+    const title = row.getByLabel("Title");
+    const save = row.getByRole("button", { name: "Save rule" });
+    await expect(title).toBeFocused();
+    await expect(title).toHaveValue("No spma");
+    // One rule at a time, and never without a title.
+    await expect(panel.getByRole("button", { name: 'Edit "Be kind"' })).toBeDisabled();
+    await title.fill(" ");
+    await expect(save).toBeDisabled();
+    await title.fill("x".repeat(RULE_LIMITS.titleMax + 5));
+    await expect(title).toHaveValue("x".repeat(RULE_LIMITS.titleMax));
+    await expect(row.getByText(`${RULE_LIMITS.titleMax}/${RULE_LIMITS.titleMax}`)).toBeVisible();
+
+    await title.fill("No spam");
+    await row.getByLabel("Description").fill("Ask before you advertise.");
+    await save.click();
+    await expect(toast(page, "Rule updated.")).toBeVisible();
+    await expect(rules).toHaveText([/Be kind/, /No spam\s*Ask before you advertise\./, /No exam leaks/]);
+    await expect(panel.getByRole("button", { name: 'Edit "No spam"' })).toBeFocused();
+
+    await page.getByRole("tab", { name: "Reports" }).click();
+    await expect(page.getByRole("tabpanel").getByRole("listitem").filter({ hasText: "Buy my notes" })).toContainText("No spam");
+
+    await visible(page.getByRole("link", { name: `Back to c/${club.name}` })).click();
+    await visible(page.getByText("No spam", { exact: true })).click();
+    await expect(visible(page.getByText("Ask before you advertise."))).toBeVisible();
+    await expect(page.getByText("No spma")).toHaveCount(0);
+
+    await visible(page.getByRole("button", { name: "Post options" })).click();
+    await page.getByRole("menuitem", { name: "Report post" }).click();
+    const sheet = page.getByRole("dialog", { name: "Report post" });
+    await sheet.getByRole("button", { name: `Breaks c/${club.name} rules` }).click();
+    await expect(sheet.getByRole("radio")).toHaveText([/Be kind/, /No spam\s*Ask before you advertise\./, /No exam leaks/]);
+  });
+
+  test("cancelling an edit changes nothing, and a rule deleted meanwhile leaves the text to copy (#677)", async ({ page }) => {
+    const club = await makeClub();
+    await addRules(club, "Be kind", "No spam");
+    await page.goto(`/communities/${club.name}/settings`);
+    const rules = page.getByRole("listitem").filter({ has: page.getByRole("button", { name: /^Move "/ }) });
+    const edit = page.getByRole("button", { name: 'Edit "No spam"' });
+
+    await edit.click();
+    await page.getByRole("listitem").getByLabel("Title").fill("Something else");
+    await page.getByRole("button", { name: "Cancel" }).click();
+    await expect(rules).toHaveText([/Be kind/, /No spam/]);
+    await expect(edit).toBeFocused();
+
+    await edit.click();
+    const form = page.locator("form").filter({ has: page.getByRole("button", { name: /Save rule|Close/ }) });
+    await form.getByLabel("Title").fill("No spam or ads");
+    await form.getByLabel("Description").fill("A long text.");
+    await query(`DELETE FROM "CommunityRule" WHERE "communityId" = $1 AND title = 'No spam'`, [club.id]);
+    await form.getByRole("button", { name: "Save rule" }).click();
+    await expect(form.getByRole("alert")).toContainText("This rule was deleted while you were editing it");
+    await expect(rules).toHaveText([/Be kind/]);
+    await expect(form.getByLabel("Title")).toHaveValue("No spam or ads");
+    await expect(form.getByLabel("Title")).toBeFocused();
+    await expect(form.getByLabel("Description")).toHaveValue("A long text.");
+
+    await form.getByRole("button", { name: "Close" }).click();
+    await expect(form).toHaveCount(0);
+    await expect(page.getByRole("button", { name: 'Edit "Be kind"' })).toBeEnabled();
+    expect(await query(`SELECT 1 FROM "CommunityRule" WHERE "communityId" = $1`, [club.id])).toHaveLength(1);
   });
 });
 
