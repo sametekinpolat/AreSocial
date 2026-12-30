@@ -11,9 +11,10 @@ import { buildRedisOptions } from "@/lib/redis-options";
  * with a stream open on it, so nothing runs for users who aren't connected
  * and idle streams cost no database work.
  *
- * Without Redis, events reach streams on the same process only; clients
- * also check every 60 s when their stream is down, so nothing is lost for
- * long.
+ * Without Redis, events reach streams on the same process only. Other
+ * streams stay open and don't notice, so their unread counts can be old
+ * until the next event or until the stream reopens (at most STREAM_MAX_MS,
+ * 30 minutes). Clients only check every 60 s while their stream is down.
  */
 
 /** What goes over the wire: an event to forward, or "your unread counts changed". */
@@ -22,15 +23,31 @@ type Listener = (message: BusMessage) => void;
 
 const CHANNEL = "rt:user:";
 
-type Bus = { pub: Redis | null; sub: Redis | null; listeners: Map<string, Set<Listener>> };
+/** How long a process's first send waits for Redis (#477). */
+const FIRST_CONNECT_MS = 1_000;
+
+type Bus = { pub: Redis | null; firstConnect?: Promise<void>; sub: Redis | null; listeners: Map<string, Set<Listener>> };
 const globalForBus = globalThis as unknown as { realtimeBus?: Bus };
-const bus = (globalForBus.realtimeBus ??= { pub: null, sub: null, listeners: new Map() });
+const bus: Bus = (globalForBus.realtimeBus ??= { pub: null, sub: null, listeners: new Map() });
 
 function publisher(): Redis {
   if (!bus.pub) {
-    bus.pub = new Redis(buildRedisOptions());
-    // Errors surface as failed publishes, which fall back to this process.
-    bus.pub.on("error", () => {});
+    const pub = new Redis(buildRedisOptions());
+    // `send` checks the status and each result, and falls back to this process.
+    pub.on("error", () => {});
+    // Settles once, so sends never wait for a reconnect.
+    bus.firstConnect = new Promise((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        pub.off("ready", done);
+        pub.off("close", done);
+        resolve();
+      };
+      const timer = setTimeout(done, FIRST_CONNECT_MS);
+      pub.once("ready", done);
+      pub.once("close", done);
+    });
+    bus.pub = pub;
   }
   return bus.pub;
 }
@@ -74,18 +91,22 @@ async function send(userIds: string[], message: BusMessage): Promise<void> {
   if (!ids.length) return;
   const raw = JSON.stringify(message);
   const pub = publisher();
+  await bus.firstConnect;
+  let failed = ids;
   if (pub.status === "ready") {
     try {
       const pipeline = pub.pipeline();
       for (const id of ids) pipeline.publish(CHANNEL + id, raw);
       // Each command reports its own error, such as a timeout.
       const results = await pipeline.exec();
-      if (results?.every(([error]) => !error)) return;
+      if (results) failed = ids.filter((_, i) => results[i]?.[0]);
     } catch {
-      // Fall through: at least this process's streams get it.
+      // None of them went out.
     }
   }
-  for (const id of ids) deliver(id, message);
+  if (!failed.length) return;
+  console.error(`[realtime] Redis publish failed for ${failed.length} user(s); only streams on this process get the update`);
+  for (const id of failed) deliver(id, message);
 }
 
 /** An event for these users' open streams. Never throws: live updates are best-effort. */
