@@ -9,12 +9,13 @@ import { prisma } from "@/lib/prisma";
 type Db = Prisma.TransactionClient | typeof prisma;
 
 /**
- * Opening the sign-up link proves the university address too: at sign-up
- * the contact address and the university address are the same.
+ * Opening a link sent to the contact address, at sign-up or for a password
+ * reset (#405), proves the university address too, but only while the two are
+ * the same (citext, so case doesn't matter). Never changes an existing date.
  */
 export async function markSignUpProven(db: Db, userId: string, now: Date): Promise<void> {
   await db.user.updateMany({
-    where: { id: userId, universityEmail: { not: null }, universityEmailVerifiedAt: null },
+    where: { id: userId, universityEmail: { equals: prisma.user.fields.email }, universityEmailVerifiedAt: null },
     data: { universityEmailVerifiedAt: now },
   });
 }
