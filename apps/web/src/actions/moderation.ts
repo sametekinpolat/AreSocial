@@ -30,6 +30,7 @@ import {
   removeLinkPreviewImage,
   transferOwnership,
   updateModeratorPermissions,
+  updateRule,
 } from "@/lib/services/moderation";
 import { getModeratedComments, getModeratedPosts } from "@/lib/services/moderated-content";
 import { restoreCommunity } from "@/lib/services/deleted-communities";
@@ -236,6 +237,13 @@ export async function deleteRuleAction(ruleId: string, communityId: string): Pro
   const { userId, refused } = await requireViewer(NOT_SIGNED_IN);
   if (refused) return refused;
   return refresh(await deleteRule(userId, ruleId, communityId), { alsoCommunity: true });
+}
+
+/** Changes a rule's title and description (#677). The service checks `input`. */
+export async function updateRuleAction(ruleId: string, communityId: string, input: unknown): Promise<ModerationResult> {
+  const { userId, refused } = await requireViewer(NOT_SIGNED_IN);
+  if (refused) return refused;
+  return refresh(await updateRule(userId, ruleId, communityId, input), { alsoCommunity: true });
 }
 
 // ─── Governance: Moderator Roster ─────────────────────────────────────────────

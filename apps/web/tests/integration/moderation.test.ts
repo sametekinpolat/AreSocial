@@ -274,6 +274,33 @@ describe("input no form sends (#416)", () => {
   });
 });
 
+describe("editing a rule (#677)", () => {
+  it("changes the text, and keeps the rule's place and its reports", async () => {
+    const w = await world();
+    const place = w.community.id;
+    const rule = await prisma.communityRule.create({ data: { communityId: place, title: "Be knid", description: "Old", displayOrder: 1 } });
+    for (const [title, displayOrder] of [["First", 0], ["Last", 2]] as const) {
+      await prisma.communityRule.create({ data: { communityId: place, title, displayOrder } });
+    }
+    const post = await makePost(w.member, w.community);
+    expectOk(await reportPost(w.outsider.id, post.id, { category: "COMMUNITY_RULE", ruleId: rule.id }));
+
+    expectOk(await updateRule(w.owner.id, rule.id, place, { title: " Be kind ", description: "" }));
+
+    const rules = await prisma.communityRule.findMany({ orderBy: { displayOrder: "asc" } });
+    expect(rules.map((r) => [r.title, r.description])).toEqual([["First", null], ["Be kind", null], ["Last", null]]);
+    expect(rules[1]).toEqual({ ...rule, title: "Be kind", description: null });
+    expect((await prisma.report.findFirstOrThrow()).ruleId).toBe(rule.id);
+  });
+
+  it("says so when the rule was deleted meanwhile", async () => {
+    const w = await world();
+    const rule = await prisma.communityRule.create({ data: { communityId: w.community.id, title: "Be kind" } });
+    expectOk(await deleteRule(w.globalMod.id, rule.id, w.community.id));
+    expect(await updateRule(w.owner.id, rule.id, w.community.id, { title: "Be kinder" })).toMatchObject({ code: "NOT_FOUND", error: "Rule not found." });
+  });
+});
+
 describe("reports", () => {
   async function reported() {
     const w = await world();
