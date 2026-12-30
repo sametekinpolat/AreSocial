@@ -21,6 +21,17 @@ export type CommentRow = {
 /** List key of a row. */
 export const rowKey = (row: CommentRow) => (row.more ? `more:${row.node.id}` : row.node.id);
 
+/** Whether every field is the same, except those in `skip`. Looks at all fields, so one added later counts too. */
+export const sameFields = <T extends object>(a: T, b: T, skip: (keyof T)[]) =>
+  (Object.keys({ ...a, ...b }) as (keyof T)[]).every((key) => skip.includes(key) || Object.is(a[key], b[key]));
+
+/** Whether two rows look the same (#492). The tree copies every comment, so the content is compared; a row doesn't draw `replies`. */
+export const sameRow = (a: CommentRow, b: CommentRow) =>
+  sameFields(a, b, ["node", "lines"]) &&
+  a.lines.length === b.lines.length &&
+  a.lines.every((id, i) => id === b.lines[i]) &&
+  sameFields(a.node, b.node, ["replies"]);
+
 /**
  * The reply tree as list rows, like the web's thread: replies indent up to
  * MAX_INDENT, then stay in their parent's column with "replying to". A

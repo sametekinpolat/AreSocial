@@ -1,5 +1,5 @@
 import { buildCommentTree, type CommentData } from "@aresocial/shared/comments";
-import { commentRows, rowKey } from "@/lib/comment-rows";
+import { commentRows, rowKey, sameRow, type CommentRow } from "@/lib/comment-rows";
 import { makeComment } from "./fixtures";
 
 /** a → b → c → d (each replying to the last), plus a top-level e. */
@@ -69,5 +69,51 @@ describe("replies not loaded yet (#205)", () => {
       ["a", true],
       ["more:a", false],
     ]);
+  });
+});
+
+describe("sameRow (#492)", () => {
+  const list = [makeComment({ id: "a", replyCount: 2 }), makeComment({ id: "b", parentCommentId: "a" })];
+  const rows = (comments = list) => commentRows(buildCommentTree(comments, "old"), new Set());
+  /** Whether the reply's row is the same after this change to it. */
+  const sameWith = (change: Partial<CommentData>) => sameRow(rows()[1], rows([list[0], { ...list[1], ...change }])[1]);
+
+  it("is true for rows built again from the same comments", () => {
+    const again = rows();
+    expect(rows().map((row, i) => row !== again[i] && sameRow(row, again[i]))).toEqual([true, true, true]);
+  });
+
+  it.each<[string, Partial<CommentData>]>([
+    ["votes", { upvotes: 2, myVote: 1 }],
+    ["saved state", { isSaved: true }],
+    ["text", { body: "Edited" }],
+    ["document", { content: { type: "doc", content: [] } }],
+    ["reply count", { replyCount: 1 }],
+    ["pin", { isPinned: true }],
+    ["blocked author", { isHidden: true }],
+    ["badge, which older comments don't have", { authorBadge: null }],
+  ])("is false for another %s", (_, change) => {
+    expect(sameWith({})).toBe(true);
+    expect(sameWith(change)).toBe(false);
+  });
+
+  it("looks at every field of the comment except its replies", () => {
+    const [row] = rows();
+    for (const key of Object.keys(row.node)) {
+      const other = { ...row, node: { ...row.node, [key]: "changed" } } as unknown as CommentRow;
+      expect([key, sameRow(row, other)]).toEqual([key, key === "replies"]);
+    }
+  });
+
+  it.each<[string, Partial<CommentRow>]>([
+    ["indent", { depth: 2 }],
+    ["thread lines", { lines: ["x"] }],
+    ["number of thread lines", { lines: ["a", "x"] }],
+    ["replying to", { replyingTo: "u/bo" }],
+    ["collapsible", { collapsible: true }],
+    ["kind of row", { more: true }],
+  ])("is false for another %s", (_, change) => {
+    const row = rows()[1];
+    expect(sameRow(row, { ...row, ...change })).toBe(false);
   });
 });
