@@ -48,7 +48,8 @@ export function useModerationReports(name: string, status: ModerationReportStatu
  * changes what feeds and post pages show, so everything is refetched, like
  * the web refreshing its pages. So does a ban (#401): the member count, the
  * team and event numbers. Mutes and lifting a restriction only touch the queue.
- * A conflict means someone else was first, so the queue is refetched too (#410).
+ * A conflict, or an item that is gone, means someone else was first, so the
+ * queue is refetched too (#410, #474).
  */
 function useModAction<V>(name: string, run: (vars: V) => Promise<MessageResponse>, options?: { refetchAll?: (vars: V) => boolean }) {
   return useQueueAction(moderationKeys.panel(name), run, options);
@@ -66,7 +67,7 @@ function useQueueAction<V>(queryKey: QueryKey, run: (vars: V) => Promise<Message
     },
     onError: (e) => {
       toast(errorMessage(e), "danger");
-      if (isApiError(e, "CONFLICT")) return queryClient.invalidateQueries({ queryKey });
+      if (isApiError(e, "CONFLICT") || isApiError(e, "NOT_FOUND")) return queryClient.invalidateQueries({ queryKey });
     },
   });
 }

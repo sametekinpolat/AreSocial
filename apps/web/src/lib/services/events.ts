@@ -3,10 +3,10 @@ import { signalUnread } from "@/lib/realtime/bus";
 import { NotificationType, Prisma } from "@/generated/prisma/client";
 import type { DraftChanged } from "@aresocial/shared/client-key";
 import { CreateEventSchema, EventFieldsSchema } from "@aresocial/shared/validations/events";
-import { MAX_PINNED_POSTS, NO_USER, activePinWhere, participantCounts, visiblePostWhere } from "@/lib/queries/post-card";
+import { NO_USER, participantCounts, visiblePostWhere } from "@/lib/queries/post-card";
 import { fromPlainText, toPlainText } from "@aresocial/shared/rich-text/plain-text";
 import { enqueueEventNotifications } from "@/lib/media/queue";
-import { banProblem, closedFail, isClosed, writeProblem } from "@/lib/services/community-access";
+import { banProblem, canPinMore, closedFail, isClosed, lockPins, writeProblem } from "@/lib/services/community-access";
 import { insertPost } from "@/lib/services/insert-post";
 import { createOnce, keyInUse, removedSince } from "@/lib/services/client-key";
 import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
@@ -135,13 +135,13 @@ async function saveEvent(userId: string, input: CreateEventInput): Promise<Servi
   const end = new Date(validated.data.endTime);
 
   return guard("createEvent", "Something went wrong while creating the event.", async () => {
-    const pins = await prisma.post.count({ where: { communityId, ...visiblePostWhere, ...activePinWhere() } });
     const event = await prisma.$transaction(async (tx) => {
+      await lockPins(tx, communityId);
       const post = await insertPost(tx, userId, {
         title: `[Event] ${title}`,
         ...announcementBody(description),
         communityId,
-        isPinned: pins < MAX_PINNED_POSTS,
+        isPinned: await canPinMore(tx, communityId),
         clientKey,
       });
 
