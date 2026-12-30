@@ -324,10 +324,10 @@ test("sorting and loading comments or replies fail with an error and keep what i
   await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
 
   // The sort goes back, so choosing it again asks again.
-  const sorts = page.getByRole("tablist", { name: "Sort comments" });
-  const newest = sorts.getByRole("tab", { name: "New" });
+  const sorts = page.getByRole("radiogroup", { name: "Sort comments" });
+  const newest = sorts.getByRole("radio", { name: "New" });
   await newest.click();
-  await expect(sorts.getByRole("tab", { name: "Best" })).toHaveAttribute("aria-selected", "true");
+  await expect(sorts.getByRole("radio", { name: "Best" })).toBeChecked();
   await expect(comments).toHaveCount(shown);
   await expectSamePage(page);
 

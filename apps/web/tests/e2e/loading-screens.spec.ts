@@ -59,14 +59,14 @@ test.describe("loading screens", () => {
       expect(await html(path), path).not.toContain("Loading your feed");
   });
 
-  test("a settings section shows its tab and placeholders until it arrives", async ({ page }) => {
+  test("a settings section shows its link as current and placeholders until it arrives", async ({ page }) => {
     await page.goto("/settings/profile");
     await expect(page.getByRole("heading", { name: "Avatar & banner" })).toBeVisible();
-    const tab = page.getByRole("tab", { name: "Privacy" });
+    const link = page.getByRole("navigation", { name: "Settings sections" }).getByRole("link", { name: "Privacy" });
     await whileLocked("UserBlock", async () => {
-      await tab.click();
+      await link.click();
       await expect(loading(page, "Loading settings")).toBeVisible();
-      await expect(tab).toHaveAttribute("aria-selected", "true");
+      await expect(link).toHaveAttribute("aria-current", "page");
       await expect(page.getByRole("heading", { name: "Settings", exact: true })).toBeVisible();
     });
     await expect(page.getByRole("heading", { name: "Blocked users" })).toBeVisible();

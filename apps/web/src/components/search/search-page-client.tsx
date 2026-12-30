@@ -40,7 +40,13 @@ import { Input } from "@/components/ui/input";
 import { Item, ItemList, ItemMeta, MetaDot } from "@/components/ui/item-list";
 import { PageHeader } from "@/components/ui/page-header";
 import { RelativeTime } from "@/components/ui/relative-time";
-import { SegmentedControl, type SegmentedOption } from "@/components/ui/segmented-control";
+import {
+  SectionPanel,
+  SectionTabList,
+  SectionTabs,
+  SegmentedControl,
+  type SegmentedOption,
+} from "@/components/ui/segmented-control";
 import type { Dated } from "@/lib/dated";
 import { formatCount, formatTotal } from "@/lib/format";
 import { searchHref } from "@/lib/search/url";
@@ -141,137 +147,132 @@ export function SearchPageClient({
         }
       />
 
-      <div className="sticky top-14 z-20 -mx-4 mb-5 space-y-2 bg-canvas/90 px-4 py-2 backdrop-blur-xl sm:-mx-6 sm:px-6 md:top-16">
-        <form role="search" onSubmit={submit} className="relative">
-          <Search className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-fg-subtle" />
-          <Input
-            key={params.q}
-            type="search"
-            name="q"
-            defaultValue={params.q}
-            maxLength={SEARCH_LIMITS.queryMax}
-            placeholder={scope ? `Search in c/${scope}` : "Search AreSocial"}
-            aria-label="Search"
-            enterKeyHint="search"
-            autoFocus={!params.q}
-            className="pl-10 pr-10 [&::-webkit-search-cancel-button]:hidden"
-          />
-          {params.q && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              onClick={() => go({ q: "" })}
-              aria-label="Clear search"
-              className="absolute right-1.5 top-1/2 -translate-y-1/2"
-            >
-              <X />
-            </Button>
-          )}
-        </form>
-
-        {(operators.length > 0 || (scope && !scopeFromQuery)) && (
-          <div className="flex flex-wrap items-center gap-2">
-            {operators.map((op) => (
-              <Chip key={op.token} tone="tint" size="md">
-                {operatorLabel(op)}
-                <Link
-                  href={searchHref({ ...params, q: removeSearchToken(params.q, op.token), page: 1 })}
-                  aria-label={`Remove ${operatorLabel(op)}`}
-                  className="-mr-1 ml-0.5 rounded-full p-0.5 hover:bg-tint-line/40"
-                >
-                  <X />
-                </Link>
-              </Chip>
-            ))}
-            {scope && !scopeFromQuery && (
-              <Chip tone="tint" size="md">
-                in c/{scope}
-                <Link
-                  href={searchHref({ ...params, community: undefined, page: 1 })}
-                  aria-label={`Search everywhere, not only in c/${scope}`}
-                  className="-mr-1 ml-0.5 rounded-full p-0.5 hover:bg-tint-line/40"
-                >
-                  <X />
-                </Link>
-              </Chip>
-            )}
-          </div>
-        )}
-
-        <div className="flex items-center justify-between gap-2">
-          <SegmentedControl
-            aria-label="What to search"
-            options={typeOptions}
-            value={type}
-            onChange={pickType}
-            tone="tint"
-            className="min-w-0"
-          />
-
-          {/* Phones: sort in a compact menu. */}
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              {/* Icon only, so the type tabs keep the row; tinted when not sorted by relevance. */}
+      <SectionTabs value={type} onChange={pickType}>
+        <div className="sticky top-14 z-20 -mx-4 mb-5 space-y-2 bg-canvas/90 px-4 py-2 backdrop-blur-xl sm:-mx-6 sm:px-6 md:top-16">
+          <form role="search" onSubmit={submit} className="relative">
+            <Search className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-fg-subtle" />
+            <Input
+              key={params.q}
+              type="search"
+              name="q"
+              defaultValue={params.q}
+              maxLength={SEARCH_LIMITS.queryMax}
+              placeholder={scope ? `Search in c/${scope}` : "Search AreSocial"}
+              aria-label="Search"
+              enterKeyHint="search"
+              autoFocus={!params.q}
+              className="pl-10 pr-10 [&::-webkit-search-cancel-button]:hidden"
+            />
+            {params.q && (
               <Button
-                variant={params.sort === "relevance" ? "ghost" : "soft"}
+                type="button"
+                variant="ghost"
                 size="icon-sm"
-                className="shrink-0 sm:hidden"
-                aria-label={`Sort: ${SORT_LABELS[type][params.sort]}`}
+                onClick={() => go({ q: "" })}
+                aria-label="Clear search"
+                className="absolute right-1.5 top-1/2 -translate-y-1/2"
               >
-                <ArrowDownWideNarrow />
+                <X />
               </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuRadioGroup value={params.sort} onValueChange={(s) => go({ sort: s as SearchSort })}>
-                {sortOptions.map((o) => (
-                  <DropdownMenuRadioItem key={o.value} value={o.value}>
-                    {o.label}
-                  </DropdownMenuRadioItem>
-                ))}
-              </DropdownMenuRadioGroup>
-            </DropdownMenuContent>
-          </DropdownMenu>
+            )}
+          </form>
+
+          {(operators.length > 0 || (scope && !scopeFromQuery)) && (
+            <div className="flex flex-wrap items-center gap-2">
+              {operators.map((op) => (
+                <Chip key={op.token} tone="tint" size="md">
+                  {operatorLabel(op)}
+                  <Link
+                    href={searchHref({ ...params, q: removeSearchToken(params.q, op.token), page: 1 })}
+                    aria-label={`Remove ${operatorLabel(op)}`}
+                    className="-mr-1 ml-0.5 rounded-full p-0.5 hover:bg-tint-line/40"
+                  >
+                    <X />
+                  </Link>
+                </Chip>
+              ))}
+              {scope && !scopeFromQuery && (
+                <Chip tone="tint" size="md">
+                  in c/{scope}
+                  <Link
+                    href={searchHref({ ...params, community: undefined, page: 1 })}
+                    aria-label={`Search everywhere, not only in c/${scope}`}
+                    className="-mr-1 ml-0.5 rounded-full p-0.5 hover:bg-tint-line/40"
+                  >
+                    <X />
+                  </Link>
+                </Chip>
+              )}
+            </div>
+          )}
+
+          <div className="flex items-center justify-between gap-2">
+            <SectionTabList aria-label="What to search" options={typeOptions} tone="tint" className="min-w-0" />
+
+            {/* Phones: sort in a compact menu. */}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                {/* Icon only, so the type tabs keep the row; tinted when not sorted by relevance. */}
+                <Button
+                  variant={params.sort === "relevance" ? "ghost" : "soft"}
+                  size="icon-sm"
+                  className="shrink-0 sm:hidden"
+                  aria-label={`Sort: ${SORT_LABELS[type][params.sort]}`}
+                >
+                  <ArrowDownWideNarrow />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuRadioGroup value={params.sort} onValueChange={(s) => go({ sort: s as SearchSort })}>
+                  {sortOptions.map((o) => (
+                    <DropdownMenuRadioItem key={o.value} value={o.value}>
+                      {o.label}
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+
+          <div className="flex items-center justify-between gap-2">
+            <SegmentedControl
+              aria-label="Sort results"
+              options={sortOptions}
+              value={params.sort}
+              onChange={(s) => go({ sort: s })}
+              variant="ghost"
+              className="max-sm:hidden"
+            />
+            <span className="sm:hidden" />
+            <SearchTips />
+          </div>
         </div>
 
-        <div className="flex items-center justify-between gap-2">
-          <SegmentedControl
-            aria-label="Sort results"
-            options={sortOptions}
-            value={params.sort}
-            onChange={(s) => go({ sort: s })}
-            variant="ghost"
-            className="max-sm:hidden"
-          />
-          <span className="sm:hidden" />
-          <SearchTips />
-        </div>
-      </div>
-
-      <div aria-busy={isPending} className={cn("transition-opacity", isPending && "pointer-events-none opacity-60")}>
-        {error ? (
-          <InlineAlert tone="danger">{error}</InlineAlert>
-        ) : !params.q ? (
-          <EmptyState
-            icon={<Search />}
-            title="What are you looking for?"
-            description="Search posts, comments, communities and people. Accents don't matter, and the start of a word is enough."
-          />
-        ) : tooShort ? (
-          <EmptyState
-            icon={<Search />}
-            title="Keep typing"
-            description={`Type at least ${SEARCH_LIMITS.queryMin} characters to search.`}
-          />
-        ) : !results || results.items.length === 0 ? (
-          <NoResults query={params.q} scope={scope} onEverywhere={() => go({ community: undefined, q: withoutScope(params.q, operators) })} />
-        ) : (
-          <>
-            <ResultList results={results} asOf={asOf} isLoggedIn={isLoggedIn} onGuestAction={() => setShowAuthPrompt(true)} />
-            <Pagination params={params} page={params.page} pageCount={results.pageCount} />
-          </>
-        )}
-      </div>
+        <SectionPanel aria-busy={isPending} className={cn("transition-opacity", isPending && "pointer-events-none opacity-60")}>
+          {error ? (
+            <InlineAlert tone="danger">{error}</InlineAlert>
+          ) : !params.q ? (
+            <EmptyState
+              icon={<Search />}
+              title="What are you looking for?"
+              description="Search posts, comments, communities and people. Accents don't matter, and the start of a word is enough."
+            />
+          ) : tooShort ? (
+            <EmptyState
+              icon={<Search />}
+              title="Keep typing"
+              description={`Type at least ${SEARCH_LIMITS.queryMin} characters to search.`}
+            />
+          ) : !results || results.items.length === 0 ? (
+            <NoResults query={params.q} scope={scope} onEverywhere={() => go({ community: undefined, q: withoutScope(params.q, operators) })} />
+          ) : (
+            <>
+              <ResultList results={results} asOf={asOf} isLoggedIn={isLoggedIn} onGuestAction={() => setShowAuthPrompt(true)} />
+              <Pagination params={params} page={params.page} pageCount={results.pageCount} />
+            </>
+          )}
+        </SectionPanel>
+      </SectionTabs>
     </div>
   );
 }

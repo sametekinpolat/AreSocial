@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 import { COMMENT_LIMITS } from "@aresocial/shared/validations/post";
 import { open } from "./broken-requests";
+import { COMMUNITY, USERS } from "./data";
 import { as, expect, test, toast } from "./fixtures";
 import { makePost } from "./make-post";
 import { signedIn } from "./new-user";
@@ -255,6 +256,90 @@ test.describe("radio groups", () => {
     await page.keyboard.press("Enter");
     await expect(option("Auto")).toBeChecked();
     await expect(option("Auto")).toBeFocused();
+  });
+});
+
+test.describe("sorts, filters and sections", () => {
+  test("arrow keys only move in a sort; Enter picks, and focus stays", async ({ page }) => {
+    await open(page, "/");
+    const sorts = main(page).getByRole("radiogroup", { name: "Sort feed" });
+    const [first, second] = [sorts.getByRole("radio").nth(0), sorts.getByRole("radio").nth(1)];
+    await expect(first).toBeChecked();
+    const address = page.url();
+
+    await first.focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(second).toBeFocused();
+    await expect(first).toBeChecked();
+    // The picked option again: nothing changes.
+    await page.keyboard.press("ArrowLeft");
+    await expect(first).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(first).toBeChecked();
+    expect(page.url()).toBe(address);
+
+    await page.keyboard.press("ArrowRight");
+    await expect(second).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(second).toBeChecked();
+    await expect(page).toHaveURL(/sort=/);
+    await expect(second).toBeFocused();
+
+    // One Tab stop, entered at the picked option.
+    await page.keyboard.press("Shift+Tab");
+    await expect(sorts.locator(":focus")).toHaveCount(0);
+    await page.keyboard.press("Tab");
+    await expect(second).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(sorts.locator(":focus")).toHaveCount(0);
+  });
+
+  test("sections are tabs linked to their panel, and Space opens one", async ({ page }) => {
+    await open(page, "/saved");
+    const tab = (name: string) => main(page).getByRole("tab", { name });
+    await expect(main(page).getByRole("tabpanel", { name: "Posts" })).toBeVisible();
+
+    await tab("Posts").focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(tab("Comments")).toBeFocused();
+    await expect(tab("Posts")).toHaveAttribute("aria-selected", "true");
+    await page.keyboard.press("Space");
+    await expect(tab("Comments")).toHaveAttribute("aria-selected", "true");
+    await expect(tab("Comments")).toBeFocused();
+    const panel = main(page).getByRole("tabpanel", { name: "Comments" });
+    await expect(panel).toBeVisible();
+    await expect(tab("Comments")).toHaveAttribute("aria-controls", (await panel.getAttribute("id"))!);
+
+    // A click shows no focus ring; the keyboard does.
+    const ringed = main(page).locator('[role="tab"]:focus-visible');
+    await expect(ringed).toHaveCount(1);
+    await tab("Posts").click();
+    await expect(tab("Posts")).toBeFocused();
+    await expect(ringed).toHaveCount(0);
+  });
+
+  test("a profile's About is a tab on small screens only", async ({ page }) => {
+    await open(page, `/u/${USERS.owner.username}?tab=about`);
+    const tab = (name: string) => main(page).getByRole("tab", { name });
+    await expect(tab("Posts")).toHaveAttribute("aria-selected", "true");
+    await expect(tab("About")).toHaveCount(0);
+    // The arrow keys skip it.
+    await tab("Communities").focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(tab("Posts")).toBeFocused();
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(tab("About")).toHaveAttribute("aria-selected", "true");
+    await expect(main(page).getByRole("tabpanel", { name: "About" })).toContainText("Karma");
+  });
+
+  test("a community's columns are panels on small screens only", async ({ page }) => {
+    await open(page, `/communities/${COMMUNITY.name}`);
+    await expect(main(page).getByRole("radiogroup", { name: "Sort posts" })).toBeVisible();
+    await expect(main(page).getByRole("tabpanel")).toHaveCount(0);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(main(page).getByRole("tabpanel", { name: "Posts" })).toBeVisible();
+    await expect(main(page).getByRole("tabpanel")).toHaveCount(1);
   });
 });
 

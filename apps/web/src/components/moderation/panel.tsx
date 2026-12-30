@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Ban, Flag, Gavel, ListChecks, MessageSquare, ScrollText, FileText } from "lucide-react";
 import { Chip } from "@/components/ui/chip";
 import { PageHeader } from "@/components/ui/page-header";
-import { SegmentedControl, type SegmentedOption } from "@/components/ui/segmented-control";
+import { SectionPanel, SectionTabList, SectionTabs, type SegmentedOption } from "@/components/ui/segmented-control";
 import { StatTile } from "@/components/ui/stat-tile";
 import type { Tone } from "@/components/ui/tones";
 import { CommunityAvatar } from "@/components/community/community-avatar";
@@ -145,56 +145,55 @@ export function ModerationPanel({
           ))}
       </div>
 
-      <nav
-        aria-label="Moderation sections"
-        className="sticky top-14 z-20 -mx-4 mb-5 border-b border-line bg-canvas/90 px-4 py-2 backdrop-blur-xl md:top-16"
-      >
-        <SegmentedControl aria-label="Moderation sections" options={tabs} value={activeTab} onChange={setActiveTab} tone="tint" variant="ghost" />
-      </nav>
+      <SectionTabs value={activeTab} onChange={setActiveTab}>
+        <div className="sticky top-14 z-20 -mx-4 mb-5 border-b border-line bg-canvas/90 px-4 py-2 backdrop-blur-xl md:top-16">
+          <SectionTabList aria-label="Moderation sections" options={tabs} tone="tint" variant="ghost" />
+        </div>
 
-      <div role="tabpanel">
-        {activeTab === "reports" && (
-          <ReportsTab
-            communityId={community.id}
-            communityName={community.name}
-            reports={reports}
-            canManagePosts={ctx.canManagePosts}
-            canRestrictUsers={ctx.canRestrictUsers}
-          />
-        )}
-        {activeTab === "posts" && (
-          <PostsTab
-            communityId={community.id}
-            communityName={community.name}
-            version={reports}
-            flairs={flairs}
-            canManagePosts={ctx.canManagePosts}
-            isGlobalModerator={ctx.isGlobalModerator}
-            communityDeleted={community.isDeleted}
-          />
-        )}
-        {activeTab === "comments" && (
-          <CommentsTab communityId={community.id} communityName={community.name} version={reports} canManagePosts={ctx.canManagePosts} />
-        )}
-        {activeTab === "restrictions" && (
-          <RestrictionsTab communityId={community.id} restrictions={restrictions} canRestrictUsers={ctx.canRestrictUsers} />
-        )}
-        {activeTab === "log" && <ModLogTab entries={modLogs} />}
-        {activeTab === "settings" && (
-          <SettingsTab community={community} rules={rules} canManageSettings={ctx.canManageSettings} />
-        )}
-        {activeTab === "governance" && (
-          <GovernanceTab
-            community={community}
-            moderators={moderators}
-            ctx={{
-              isGlobalModerator: ctx.isGlobalModerator,
-              isCommunityOwner: ctx.isCommunityOwner,
-              canGovernCommunity: ctx.canGovernCommunity,
-            }}
-          />
-        )}
-      </div>
+        <SectionPanel>
+          {activeTab === "reports" && (
+            <ReportsTab
+              communityId={community.id}
+              communityName={community.name}
+              reports={reports}
+              canManagePosts={ctx.canManagePosts}
+              canRestrictUsers={ctx.canRestrictUsers}
+            />
+          )}
+          {activeTab === "posts" && (
+            <PostsTab
+              communityId={community.id}
+              communityName={community.name}
+              version={reports}
+              flairs={flairs}
+              canManagePosts={ctx.canManagePosts}
+              isGlobalModerator={ctx.isGlobalModerator}
+              communityDeleted={community.isDeleted}
+            />
+          )}
+          {activeTab === "comments" && (
+            <CommentsTab communityId={community.id} communityName={community.name} version={reports} canManagePosts={ctx.canManagePosts} />
+          )}
+          {activeTab === "restrictions" && (
+            <RestrictionsTab communityId={community.id} restrictions={restrictions} canRestrictUsers={ctx.canRestrictUsers} />
+          )}
+          {activeTab === "log" && <ModLogTab entries={modLogs} />}
+          {activeTab === "settings" && (
+            <SettingsTab community={community} rules={rules} canManageSettings={ctx.canManageSettings} />
+          )}
+          {activeTab === "governance" && (
+            <GovernanceTab
+              community={community}
+              moderators={moderators}
+              ctx={{
+                isGlobalModerator: ctx.isGlobalModerator,
+                isCommunityOwner: ctx.isCommunityOwner,
+                canGovernCommunity: ctx.canGovernCommunity,
+              }}
+            />
+          )}
+        </SectionPanel>
+      </SectionTabs>
     </CommunityTheme>
   );
 }

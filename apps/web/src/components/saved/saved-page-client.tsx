@@ -10,7 +10,7 @@ import { Item, ItemList, ItemMeta, MetaDot } from "@/components/ui/item-list";
 import { LoadMore } from "@/components/ui/load-more";
 import { PageHeader } from "@/components/ui/page-header";
 import { RelativeTime } from "@/components/ui/relative-time";
-import { SegmentedControl, type SegmentedOption } from "@/components/ui/segmented-control";
+import { SectionPanel, SectionTabList, SectionTabs, type SegmentedOption } from "@/components/ui/segmented-control";
 import { Avatar } from "@/components/ui/avatar";
 import { CommentScore } from "@/components/comments/comment-score";
 import { PostCard } from "@/components/post/post-card";
@@ -136,51 +136,55 @@ export function SavedPageClient({
     <div className="mx-auto max-w-2xl px-4 pb-12 pt-4 sm:px-6 md:pt-8">
       <PageHeader title="Saved" description="Only you can see what you've saved." />
 
-      <div className="mb-4">
-        <SegmentedControl aria-label="Saved items" tone="tint" options={tabs} value={tab} onChange={setTab} />
-      </div>
+      <SectionTabs value={tab} onChange={setTab}>
+        <div className="mb-4">
+          <SectionTabList aria-label="Saved items" tone="tint" options={tabs} />
+        </div>
 
-      {list.error && <InlineAlert tone="danger" className="mb-3">{list.error}</InlineAlert>}
+        <SectionPanel>
+          {list.error && <InlineAlert tone="danger" className="mb-3">{list.error}</InlineAlert>}
 
-      {tab === "posts" &&
-        (posts.items.length === 0 ? (
-          <EmptyState
-            icon={<Bookmark />}
-            title="No saved posts yet"
-            description="Tap Save on a post to keep it here for later."
-          />
-        ) : (
-          <div className="space-y-3">
-            {posts.items.map((post, i) => (
-              <PostCard
-                key={post.id}
-                post={post}
-                index={i}
-                onSavedChange={(saved) => !saved && posts.remove(post.id)}
-                onDeleted={() => posts.remove(post.id)}
+          {tab === "posts" &&
+            (posts.items.length === 0 ? (
+              <EmptyState
+                icon={<Bookmark />}
+                title="No saved posts yet"
+                description="Tap Save on a post to keep it here for later."
               />
+            ) : (
+              <div className="space-y-3">
+                {posts.items.map((post, i) => (
+                  <PostCard
+                    key={post.id}
+                    post={post}
+                    index={i}
+                    onSavedChange={(saved) => !saved && posts.remove(post.id)}
+                    onDeleted={() => posts.remove(post.id)}
+                  />
+                ))}
+              </div>
             ))}
+
+          {tab === "comments" &&
+            (comments.items.length === 0 ? (
+              <EmptyState
+                icon={<Bookmark />}
+                title="No saved comments yet"
+                description="Save a comment from its menu to keep it here."
+              />
+            ) : (
+              <ItemList>
+                {comments.items.map((comment) => (
+                  <SavedCommentRow key={comment.id} comment={comment} onUnsaved={() => comments.remove(comment.id)} />
+                ))}
+              </ItemList>
+            ))}
+
+          <div className="mt-3">
+            <LoadMore show={!!list.nextCursor} pending={list.isPending} onClick={list.more} />
           </div>
-        ))}
-
-      {tab === "comments" &&
-        (comments.items.length === 0 ? (
-          <EmptyState
-            icon={<Bookmark />}
-            title="No saved comments yet"
-            description="Save a comment from its menu to keep it here."
-          />
-        ) : (
-          <ItemList>
-            {comments.items.map((comment) => (
-              <SavedCommentRow key={comment.id} comment={comment} onUnsaved={() => comments.remove(comment.id)} />
-            ))}
-          </ItemList>
-        ))}
-
-      <div className="mt-3">
-        <LoadMore show={!!list.nextCursor} pending={list.isPending} onClick={list.more} />
-      </div>
+        </SectionPanel>
+      </SectionTabs>
     </div>
   );
 }

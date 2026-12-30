@@ -31,7 +31,7 @@ async function makePost() {
 }
 
 const comments = (page: Page) => page.locator('#comments li[id^="comment-"]');
-const sort = (page: Page, name: string) => page.getByRole("tablist", { name: "Sort comments" }).getByRole("tab", { name });
+const sort = (page: Page, name: string) => page.getByRole("radiogroup", { name: "Sort comments" }).getByRole("radio", { name });
 
 test("commenting in New adds only your comment, and scrolling carries on in New", async ({ page }) => {
   await open(page, `/posts/${await makePost()}`);
@@ -60,12 +60,12 @@ test("the last of two quick picks wins, and picking the current sort again cance
   await sort(page, "New").click();
   await held.waiting;
   // The old comments stay, in their order, until the new ones come.
-  await expect(sort(page, "New")).toHaveAttribute("aria-selected", "true");
+  await expect(sort(page, "New")).toBeChecked();
   await expect(comments(page).first()).toContainText("Remark 1.");
   await sort(page, "Best").click();
   held.release();
   await page.waitForLoadState("networkidle");
-  await expect(sort(page, "Best")).toHaveAttribute("aria-selected", "true");
+  await expect(sort(page, "Best")).toBeChecked();
   await expect(comments(page).first()).toContainText("Remark 1.");
 
   held = await holdActions(page);
@@ -74,5 +74,5 @@ test("the last of two quick picks wins, and picking the current sort again cance
   await sort(page, "New").click();
   held.release();
   await expect(comments(page).first()).toContainText("Remark 60.");
-  await expect(sort(page, "New")).toHaveAttribute("aria-selected", "true");
+  await expect(sort(page, "New")).toBeChecked();
 });

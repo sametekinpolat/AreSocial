@@ -65,7 +65,7 @@ test.describe("searching every community (#421)", () => {
     const main = page.getByRole("main");
     const link = main.getByRole("link", { name: `c/${name}` });
     await page.goto("/communities");
-    await main.getByRole("tab", { name: "New" }).click();
+    await main.getByRole("radio", { name: "New" }).click();
     await expect(main.getByRole("button", { name: "Load more" })).toBeVisible();
     await expect(link).toHaveCount(0);
 
@@ -94,7 +94,7 @@ test.describe("searching every community (#421)", () => {
     const name = await makeTarget();
     const main = page.getByRole("main");
     await page.goto("/communities");
-    await main.getByRole("tab", { name: /Joined/ }).click();
+    await main.getByRole("radio", { name: /Joined/ }).click();
     const box = searchBox(page);
     await box.fill(name);
     await expect(main.getByRole("heading", { name: "Other communities" })).toBeVisible();

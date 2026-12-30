@@ -43,7 +43,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Item, ItemList, ItemMeta, MetaDot } from "@/components/ui/item-list";
 import { RelativeTime } from "@/components/ui/relative-time";
 import { SectionCard } from "@/components/ui/section-card";
-import { SegmentedControl, type SegmentedOption } from "@/components/ui/segmented-control";
+import { SectionPanel, SectionTabList, SectionTabs, type SegmentedOption } from "@/components/ui/segmented-control";
 import { SplitBar } from "@/components/ui/split-bar";
 import { StatTile } from "@/components/ui/stat-tile";
 import { CommunityAvatar } from "@/components/community/community-avatar";
@@ -59,6 +59,7 @@ import { COMPOSE_FALLBACK_HREF } from "@/lib/compose";
 import { formatCount, formatMonthYear } from "@/lib/format";
 import { cn, commentPath, formatKarma } from "@/lib/utils";
 import { useInfiniteFeed } from "@/hooks/use-infinite-feed";
+import { useMediaQuery } from "@/hooks/use-media-query";
 import { useShare } from "@/hooks/use-share";
 import { InlineAlert } from "@/components/ui/inline-alert";
 import {
@@ -279,6 +280,7 @@ export function UserProfileClient({
   const isLoggedIn = status === "authenticated";
   const [isReporting, setIsReporting] = useState(false);
   const [tab, setTab] = useTab();
+  const isWide = useMediaQuery("(min-width: 1024px)");
   const posts = useInfiniteFeed(`profile:${user.id}:posts`, firstPosts, (cursor) => loadProfilePostsAction(user.username, cursor));
   const comments = useInfiniteFeed(`profile:${user.id}:comments`, firstComments, (cursor) =>
     loadProfileCommentsAction(user.username, cursor)
@@ -294,6 +296,8 @@ export function UserProfileClient({
     { value: "posts", label: "Posts", icon: FileText, count: stats.posts ?? undefined },
     { value: "comments", label: "Comments", icon: MessageCircle, count: stats.comments ?? undefined },
     { value: "communities", label: "Communities", icon: Users, count: stats.communities ?? undefined },
+    // A tab on small screens only: large ones show its panel next to the lists.
+    { value: "about", label: "About", icon: Info, className: "lg:hidden" },
   ];
 
   const rail = (
@@ -404,118 +408,105 @@ export function UserProfileClient({
 
         {/* ── Body ── */}
         <div className="mt-6 grid gap-6 px-3 md:px-0 lg:grid-cols-[minmax(0,1fr)_320px]">
-          <div className="min-w-0">
+          <SectionTabs value={isWide && tab === "about" ? "posts" : tab} onChange={setTab} className="min-w-0">
             <div className="sticky top-14 z-20 -mx-3 mb-4 bg-canvas/90 px-3 py-2 backdrop-blur-xl md:static md:mx-0 md:bg-transparent md:px-0 md:backdrop-blur-none">
-              <SegmentedControl
-                aria-label="Profile sections"
-                tone="tint"
-                options={[...tabs, { value: "about", label: "About", icon: Info }]}
-                value={tab}
-                onChange={setTab}
-                className="lg:hidden"
-              />
-              <SegmentedControl
-                aria-label="Profile sections"
-                tone="tint"
-                options={tabs}
-                value={tab === "about" ? "posts" : tab}
-                onChange={setTab}
-                className="max-lg:hidden"
-              />
+              <SectionTabList aria-label="Profile sections" tone="tint" options={tabs} />
             </div>
 
-            {viewerHasBlocked && tab !== "communities" && (
-              <div className={cn(tab === "about" && "max-lg:hidden")}>
-                <BlockedNotice userId={user.id} handle={user.username} />
-              </div>
-            )}
+            <SectionPanel>
+              {viewerHasBlocked && tab !== "communities" && (
+                <div className={cn(tab === "about" && "max-lg:hidden")}>
+                  <BlockedNotice userId={user.id} handle={user.username} />
+                </div>
+              )}
 
-            {/* About is a tab on small screens only: next to its panel on large ones, Posts shows. */}
-            {(tab === "posts" || tab === "about") && !viewerHasBlocked && (
-              <div className={cn(tab === "about" && "max-lg:hidden")}>
-                <HiddenSection section="posts" {...hiddenProps}>
-                  {posts.items.length === 0 ? (
+              {/* On large screens Posts shows in place of About. */}
+              {(tab === "posts" || tab === "about") && !viewerHasBlocked && (
+                <div className={cn(tab === "about" && "max-lg:hidden")}>
+                  <HiddenSection section="posts" {...hiddenProps}>
+                    {posts.items.length === 0 ? (
+                      <EmptyState
+                        icon={<FileText />}
+                        title={`${who} posted yet`}
+                        description={isOwnProfile ? "Share something with one of your communities." : undefined}
+                        action={
+                          isOwnProfile ? (
+                            <Button asChild>
+                              <Link href={COMPOSE_FALLBACK_HREF}>
+                                <PenLine /> Write a post
+                              </Link>
+                            </Button>
+                          ) : undefined
+                        }
+                      />
+                    ) : (
+                      <div className="space-y-3">
+                        {posts.items.map((post, i) => (
+                          <PostCard
+                            key={post.id}
+                            post={post}
+                            context="feed"
+                            index={i}
+                            onGuestAction={() => setShowAuthPrompt(true)}
+                          />
+                        ))}
+                        <FeedMore {...moreProps(posts)} />
+                      </div>
+                    )}
+                  </HiddenSection>
+                </div>
+              )}
+
+              {tab === "comments" && !viewerHasBlocked && (
+                <HiddenSection section="comments" {...hiddenProps}>
+                  {comments.items.length === 0 ? (
+                    <EmptyState icon={<MessageCircle />} title={`${who} commented yet`} />
+                  ) : (
+                    <div className="space-y-3">
+                      <CommentList comments={comments.items} author={user.username} />
+                      <FeedMore
+                        {...moreProps(comments)}
+                        noun={{ one: "comment", many: "comments" }}
+                        skeleton={<ItemListSkeleton rows={2} />}
+                      />
+                    </div>
+                  )}
+                </HiddenSection>
+              )}
+
+              {tab === "communities" && (
+                <HiddenSection section="communities" {...hiddenProps}>
+                  {communities.length === 0 ? (
                     <EmptyState
-                      icon={<FileText />}
-                      title={`${who} posted yet`}
-                      description={isOwnProfile ? "Share something with one of your communities." : undefined}
+                      icon={<Users />}
+                      title={`${who} joined any communities`}
                       action={
                         isOwnProfile ? (
                           <Button asChild>
-                            <Link href={COMPOSE_FALLBACK_HREF}>
-                              <PenLine /> Write a post
-                            </Link>
+                            <Link href="/communities">Explore communities</Link>
                           </Button>
                         ) : undefined
                       }
                     />
                   ) : (
-                    <div className="space-y-3">
-                      {posts.items.map((post, i) => (
-                        <PostCard
-                          key={post.id}
-                          post={post}
-                          context="feed"
-                          index={i}
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      {communities.map((c) => (
+                        <CommunityCard
+                          key={c.id}
+                          community={c}
+                          isMember={viewerJoinedIds.includes(c.id)}
+                          isLoggedIn={isLoggedIn}
                           onGuestAction={() => setShowAuthPrompt(true)}
                         />
                       ))}
-                      <FeedMore {...moreProps(posts)} />
                     </div>
                   )}
                 </HiddenSection>
-              </div>
-            )}
+              )}
 
-            {tab === "comments" && !viewerHasBlocked && (
-              <HiddenSection section="comments" {...hiddenProps}>
-                {comments.items.length === 0 ? (
-                  <EmptyState icon={<MessageCircle />} title={`${who} commented yet`} />
-                ) : (
-                  <div className="space-y-3">
-                    <CommentList comments={comments.items} author={user.username} />
-                    <FeedMore
-                      {...moreProps(comments)}
-                      noun={{ one: "comment", many: "comments" }}
-                      skeleton={<ItemListSkeleton rows={2} />}
-                    />
-                  </div>
-                )}
-              </HiddenSection>
-            )}
-
-            {tab === "communities" && (
-              <HiddenSection section="communities" {...hiddenProps}>
-                {communities.length === 0 ? (
-                  <EmptyState
-                    icon={<Users />}
-                    title={`${who} joined any communities`}
-                    action={
-                      isOwnProfile ? (
-                        <Button asChild>
-                          <Link href="/communities">Explore communities</Link>
-                        </Button>
-                      ) : undefined
-                    }
-                  />
-                ) : (
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    {communities.map((c) => (
-                      <CommunityCard
-                        key={c.id}
-                        community={c}
-                        isMember={viewerJoinedIds.includes(c.id)}
-                        isLoggedIn={isLoggedIn}
-                        onGuestAction={() => setShowAuthPrompt(true)}
-                      />
-                    ))}
-                  </div>
-                )}
-              </HiddenSection>
-            )}
-
-            {tab === "about" && <div className="space-y-4 lg:hidden">{rail}</div>}
-          </div>
+              {tab === "about" && <div className="space-y-4 lg:hidden">{rail}</div>}
+            </SectionPanel>
+          </SectionTabs>
 
           <aside className="hidden flex-col gap-4 lg:sticky lg:top-24 lg:flex lg:self-start">{rail}</aside>
         </div>
