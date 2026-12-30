@@ -18,10 +18,19 @@ import { messageSender } from "@/lib/messages/outbox";
  * possible gap screens are asked to catch up (`useCatchUp`, #377): when the
  * stream opens, on return to the tab (a stream can be dead without the
  * browser noticing) and with each 60 s check.
+ *
+ * `unreachable` says that what's on screen may be out of date (#604): the
+ * browser went offline, or the stream was down for a minute and that 60 s
+ * check failed too. The stream alone proves nothing: it is also refused with
+ * too many tabs open. For guests only the browser's word counts.
  */
 
 export const FALLBACK_POLL_MS = 60_000;
 const MAX_BACKOFF_MS = 60_000;
+/** A check without an answer by then has failed. */
+const CHECK_TIMEOUT_MS = 10_000;
+/** Two of the server's 25 s pings missed, with some room: the stream is dead, though the browser hasn't noticed. */
+const SILENCE_MS = 60_000;
 /** Joins triggers that come together, and gives a new stream time to subscribe on the server. */
 const CATCH_UP_DELAY_MS = 300;
 /** After a drop: spreads the tabs that a deploy disconnected all at once. */
@@ -33,6 +42,8 @@ type Realtime = {
   counts: UnreadCounts;
   /** Live: the stream is open. */
   connected: boolean;
+  /** AreSocial can't be reached, or couldn't be until now. */
+  unreachable: boolean;
   subscribe: (listener: Listener) => () => void;
   /**
    * Calls `listener` after a possible gap. Also right away, unless the stream's first connection is still
@@ -47,6 +58,7 @@ const NO_COUNTS: UnreadCounts = { messages: 0, notifications: 0 };
 const RealtimeContext = createContext<Realtime>({
   counts: NO_COUNTS,
   connected: false,
+  unreachable: false,
   subscribe: () => () => {},
   subscribeCatchUp: () => () => {},
   gapCount: () => 0,
@@ -69,6 +81,7 @@ export function RealtimeProvider({
     setState({ initial, counts: initial });
   }
   const [connected, setConnected] = useState(false);
+  const [unreachable, setUnreachable] = useState(false);
   const listeners = useRef(new Set<Listener>());
   const [subscribe] = useState(() => (listener: Listener) => {
     listeners.current.add(listener);
@@ -89,11 +102,24 @@ export function RealtimeProvider({
   const [gapCount] = useState(() => () => gaps.current);
 
   useEffect(() => {
+    if (enabled) return;
+    const update = () => setUnreachable(!navigator.onLine);
+    window.addEventListener("online", update);
+    window.addEventListener("offline", update);
+    return () => {
+      window.removeEventListener("online", update);
+      window.removeEventListener("offline", update);
+      setUnreachable(false);
+    };
+  }, [enabled]);
+
+  useEffect(() => {
     if (!enabled) return;
     let stopped = false;
     let source: EventSource | null = null;
     let retry: ReturnType<typeof setTimeout> | undefined;
     let poll: ReturnType<typeof setInterval> | undefined;
+    let silence: ReturnType<typeof setTimeout> | undefined;
     let backoff = 1_000;
     let dropped = false;
     let catchUpTimer: ReturnType<typeof setTimeout> | undefined;
@@ -115,49 +141,71 @@ export function RealtimeProvider({
 
     const take = (next: UnreadCounts) => setState((prev) => ({ ...prev, counts: next }));
 
+    /** False when AreSocial couldn't be reached. */
     const check = async () => {
       try {
-        const res = await fetch("/api/unread", { cache: "no-store" });
+        const res = await fetch("/api/unread", { cache: "no-store", signal: AbortSignal.timeout(CHECK_TIMEOUT_MS) });
         // Signed out in another tab: stop.
-        if (res.status === 401) return stop();
+        if (res.status === 401) {
+          stop();
+          return true;
+        }
         if (res.ok) take((await res.json()) as UnreadCounts);
+        if (res.status >= 500) return false;
+        setUnreachable(false);
+        return true;
       } catch {
         // Offline or a deploy in progress: the next check or reconnect catches up.
+        return false;
       }
+    };
+
+    /** Drops the stream and reconnects, with our own backoff instead of the browser's. */
+    const drop = () => {
+      clearTimeout(silence);
+      source?.close();
+      source = null;
+      dropped = true;
+      gaps.current++;
+      setConnected(false);
+      if (stopped) return;
+      if (!poll) {
+        poll = setInterval(async () => {
+          catchUp();
+          // `poll` is gone if the stream came back during the check.
+          if (!(await check()) && poll) setUnreachable(true);
+        }, FALLBACK_POLL_MS);
+      }
+      retry = setTimeout(connect, backoff);
+      backoff = Math.min(backoff * 2, MAX_BACKOFF_MS);
+    };
+
+    const heard = () => {
+      clearTimeout(silence);
+      silence = setTimeout(drop, SILENCE_MS);
     };
 
     const connect = () => {
       clearTimeout(retry);
       if (stopped || source) return;
       source = new EventSource("/api/stream");
+      heard();
+      source.addEventListener("ping", heard);
       source.onopen = () => {
+        heard();
         backoff = 1_000;
         clearInterval(poll);
         poll = undefined;
         gaps.current++;
         setConnected(true);
+        setUnreachable(false);
         messageSender.wake();
         catchUp(CATCH_UP_DELAY_MS + (dropped ? Math.random() * RECONNECT_SPREAD_MS : 0));
       };
-      source.onerror = () => {
-        // Take reconnecting over from the browser, with our own backoff.
-        source?.close();
-        source = null;
-        dropped = true;
-        gaps.current++;
-        setConnected(false);
-        if (stopped) return;
-        if (!poll) {
-          poll = setInterval(() => {
-            void check();
-            catchUp();
-          }, FALLBACK_POLL_MS);
-        }
-        retry = setTimeout(connect, backoff);
-        backoff = Math.min(backoff * 2, MAX_BACKOFF_MS);
-      };
+      source.onerror = drop;
       for (const type of EVENT_TYPES) {
         source.addEventListener(type, (e) => {
+          heard();
           let event: StreamEvent;
           try {
             event = JSON.parse((e as MessageEvent<string>).data) as StreamEvent;
@@ -170,9 +218,8 @@ export function RealtimeProvider({
       }
     };
 
-    // Coming back to the tab: catch up on anything missed while it slept, and reconnect if needed.
-    const onVisible = () => {
-      if (document.visibilityState !== "visible") return;
+    /** Catches up on anything missed, and reconnects if needed. */
+    const resume = () => {
       void check();
       messageSender.wake();
       gaps.current++;
@@ -182,28 +229,41 @@ export function RealtimeProvider({
         connect();
       }
     };
+    const onVisible = () => {
+      if (document.visibilityState === "visible") resume();
+    };
+    const onOffline = () => {
+      setUnreachable(true);
+      if (source) drop();
+    };
 
     function stop() {
       stopped = true;
       clearTimeout(retry);
       clearInterval(poll);
+      poll = undefined;
+      clearTimeout(silence);
       clearTimeout(catchUpTimer);
       source?.close();
       source = null;
       setConnected(false);
+      setUnreachable(false);
       document.removeEventListener("visibilitychange", onVisible);
-      window.removeEventListener("online", messageSender.wake);
+      window.removeEventListener("online", resume);
+      window.removeEventListener("offline", onOffline);
     }
 
     connect();
     document.addEventListener("visibilitychange", onVisible);
-    window.addEventListener("online", messageSender.wake);
+    window.addEventListener("online", resume);
+    window.addEventListener("offline", onOffline);
     return stop;
   }, [enabled]);
 
   const value: Realtime = {
     counts,
     connected,
+    unreachable,
     subscribe,
     subscribeCatchUp,
     gapCount,

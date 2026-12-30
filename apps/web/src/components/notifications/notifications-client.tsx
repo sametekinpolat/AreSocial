@@ -142,7 +142,7 @@ export function NotificationsClient({ filter, notifications }: { filter: Notific
             )}
       </p>
 
-      <div className="sticky top-14 z-20 -mx-4 mb-4 bg-canvas/90 px-4 py-2 backdrop-blur-xl sm:-mx-6 sm:px-6 md:top-16">
+      <div className="sticky top-below-topbar z-20 -mx-4 mb-4 bg-canvas/90 px-4 py-2 backdrop-blur-xl sm:-mx-6 sm:px-6">
         <SegmentedControl aria-label="Filter notifications" options={options} value={tab} onChange={switchTo} />
       </div>
 

@@ -27,6 +27,7 @@ import { LoginLink } from "@/components/auth/login-link";
 import { preloadPostEditorProps } from "@/components/post/editor/lazy-post-editor";
 import { loginHref } from "@/lib/auth-redirect";
 import { COMPOSE_FALLBACK_HREF, hasComposeListener, requestCompose } from "@/lib/compose";
+import { ConnectionBar, useConnectionNotice } from "@/components/connection-bar";
 import { useRealtime } from "@/components/realtime-provider";
 import { Logo } from "@/components/brand/logo";
 import { Avatar } from "@/components/ui/avatar";
@@ -409,17 +410,24 @@ export function AppShell({ userCommunities, accountBadge, isGlobalModerator = fa
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   const [isSheetOpen, setIsSheetOpen] = useState(false);
   const hidden = useHideOnScroll();
+  const notice = useConnectionNotice();
 
   return (
-    <div className="min-h-dvh bg-canvas bg-glow bg-fixed">
+    <div
+      className={cn(
+        "min-h-dvh bg-canvas bg-glow bg-fixed transition-[--notice-h] duration-300 ease-out-soft",
+        notice && "[--notice-h:--spacing(6)]"
+      )}
+    >
       <SkipLink />
       {/* ── Top bar ── */}
       <header
         className={cn(
           "sticky top-0 z-40 border-b border-line bg-canvas/85 backdrop-blur-xl transition-transform duration-300 ease-out-soft",
-          hidden && "max-md:-translate-y-full"
+          hidden && !notice && "max-md:-translate-y-full"
         )}
       >
+        <ConnectionBar notice={notice} />
         <div className="grid h-14 grid-cols-[auto_1fr_auto] items-center gap-3 px-2 md:h-16 md:grid-cols-[1fr_minmax(0,36rem)_1fr] md:px-4">
           {/* Left: menu + logo */}
           <div className="flex items-center gap-1">
@@ -530,7 +538,7 @@ export function AppShell({ userCommunities, accountBadge, isGlobalModerator = fa
           // Hidden only by its width: nothing in it may take the focus.
           inert={!isSidebarOpen}
           className={cn(
-            "sticky top-16 hidden h-[calc(100dvh-4rem)] shrink-0 overflow-hidden border-r border-line transition-[width] duration-300 ease-out-soft md:block",
+            "sticky top-below-topbar hidden h-[calc(100dvh-4rem-var(--notice-h))] shrink-0 overflow-hidden border-r border-line transition-[width] duration-300 ease-out-soft md:block",
             isSidebarOpen ? "w-72" : "w-0 border-r-0"
           )}
         >

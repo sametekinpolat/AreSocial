@@ -409,7 +409,7 @@ export function UserProfileClient({
         {/* ── Body ── */}
         <div className="mt-6 grid gap-6 px-3 md:px-0 lg:grid-cols-[minmax(0,1fr)_320px]">
           <SectionTabs value={isWide && tab === "about" ? "posts" : tab} onChange={setTab} className="min-w-0">
-            <div className="sticky top-14 z-20 -mx-3 mb-4 bg-canvas/90 px-3 py-2 backdrop-blur-xl md:static md:mx-0 md:bg-transparent md:px-0 md:backdrop-blur-none">
+            <div className="sticky top-below-topbar z-20 -mx-3 mb-4 bg-canvas/90 px-3 py-2 backdrop-blur-xl md:static md:mx-0 md:bg-transparent md:px-0 md:backdrop-blur-none">
               <SectionTabList aria-label="Profile sections" tone="tint" options={tabs} />
             </div>
 

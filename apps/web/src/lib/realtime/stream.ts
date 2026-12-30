@@ -11,9 +11,10 @@ import { withTimeout } from "@/lib/with-timeout";
  * - `unread` with the counts when it opens, and again when they change;
  * - `message`, `message-deleted` and `read` as they happen.
  *
- * Nothing runs while nothing happens, except a comment line every 25 s so
+ * Nothing runs while nothing happens, except a `ping` event every 25 s so
  * Cloudflare (which closes idle connections after about 100 s) and other
- * proxies keep it open. The stream ends after STREAM_MAX_MS so clients
+ * proxies keep it open, and so clients notice a connection that has gone
+ * silent. It has data because browsers drop events without any (#604). The stream ends after STREAM_MAX_MS so clients
  * reconnect with fresh credentials, with a growing delay when it drops.
  *
  * The session is checked right before anything is sent, like on every
@@ -128,7 +129,7 @@ export function openStream(userId: string, { signal, stillSignedIn }: StreamOpti
           void sendUnread();
         }, UNREAD_COALESCE_MS);
       });
-      const heartbeat = setInterval(() => write(": ping\n\n"), HEARTBEAT_MS);
+      const heartbeat = setInterval(() => write("event: ping\ndata: {}\n\n"), HEARTBEAT_MS);
       // Nothing private is sent on its word, so a failed check can wait for the next one.
       const sessionCheck = setInterval(async () => {
         if (!(await stillSignedIn().catch(() => true))) close();

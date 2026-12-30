@@ -41,7 +41,7 @@ export function SettingsShell({
         title="Settings"
         description="Your profile, how AreSocial looks, and how you sign in."
       />
-      <div className="sticky top-14 z-20 -mx-4 mb-5 bg-canvas/90 px-4 py-2 backdrop-blur-xl sm:-mx-6 sm:px-6 md:static md:mx-0 md:bg-transparent md:px-0 md:backdrop-blur-none">
+      <div className="sticky top-below-topbar z-20 -mx-4 mb-5 bg-canvas/90 px-4 py-2 backdrop-blur-xl sm:-mx-6 sm:px-6 md:static md:mx-0 md:bg-transparent md:px-0 md:backdrop-blur-none">
         <SegmentedLinks
           aria-label="Settings sections"
           tone="tint"
