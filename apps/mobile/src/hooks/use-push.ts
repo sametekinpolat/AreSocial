@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef } from "react";
 import type { Href } from "expo-router";
-import { router } from "expo-router";
+import { router, useSegments } from "expo-router";
 import * as SecureStore from "expo-secure-store";
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type { PushSettingsResponse } from "@aresocial/shared/api";
@@ -134,16 +134,21 @@ export function useSetMutedTypes() {
  * The chat or post already on screen stays, instead of getting a copy on top
  * (#489): `tap` tells it to show what is new, and posts and Alerts load again.
  * An open chat catches up by itself (#378).
+ *
+ * `onTabs`: one of the tabs is on screen, so Alerts is its tab. Over any other
+ * screen that would add a second tab bar, so Alerts opens on its own (#716).
  */
-export function openPushUrl(url: string, queryClient: QueryClient) {
+export function openPushUrl(url: string, queryClient: QueryClient, onTabs: boolean) {
   const [pathname, search = ""] = url.split("?");
   const path = appPathForWebPath(pathname, search ? `?${search}` : "") ?? "/notifications";
   const open = path === "/notifications" ? new URLSearchParams(search).get("open") : null;
   const [, screen, id] = path.split(/[/?]/);
   const showsNew = !!id && (screen === "messages" || screen === "posts");
   const tapped = showsNew ? `${path}${path.includes("?") ? "&" : "?"}tap=${Date.now()}` : path;
-  router.navigate((open ? { pathname: path, params: { open } } : tapped) as Href);
-  if (path === "/notifications") void reloadNotifications(queryClient);
+  const isAlerts = path === "/notifications";
+  const target = isAlerts && !onTabs ? "/alerts" : tapped;
+  router.navigate((open ? { pathname: target, params: { open } } : target) as Href);
+  if (isAlerts) void reloadNotifications(queryClient);
   if (id && screen === "posts") {
     void queryClient.invalidateQueries({ queryKey: postKeys.post(id) });
     void queryClient.invalidateQueries({ queryKey: commentKeys.all(id) });
@@ -166,6 +171,7 @@ export function usePushSetup() {
   const unread = useUnreadCount();
   const { mutate: markRead } = useMarkRead();
   const queryClient = useQueryClient();
+  const onTabs = (useSegments() as string[])[1] === "(tabs)";
 
   const register = useCallback(async () => {
     try {
@@ -206,12 +212,12 @@ export function usePushSetup() {
     if (status === "signed-out") return onPushTapped(() => {});
     if (!signedIn) return;
     return onPushTapped((url, notificationId) => {
-      openPushUrl(url, queryClient);
+      openPushUrl(url, queryClient, onTabs);
       if (!notificationId) return;
       // The live connection may not be back yet, so the badge asks for itself.
       markRead(notificationId, { onSuccess: () => void queryClient.invalidateQueries({ queryKey: notificationKeys.unread }) });
     });
-  }, [status, signedIn, markRead, queryClient]);
+  }, [status, signedIn, markRead, queryClient, onTabs]);
 
   useEffect(() => {
     if (pushAvailable) void setAppBadge(signedIn ? unread : 0);
