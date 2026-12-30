@@ -586,6 +586,17 @@ describe("mod tools screen", () => {
     await waitFor(() => expect(mod.restrict).toHaveBeenCalledWith("cs_students", { username: "ada", type: "MUTE", reason: undefined, days: 7 }));
   });
 
+  it("drops a mute that someone else lifted first (#474)", async () => {
+    await wrap(<ModerationScreen />);
+    await fireEvent.press(await screen.findByRole("tab", { name: "Bans & mutes" }));
+    expect(screen.getByText("u/bo")).toBeOnTheScreen();
+    mod.panel.mockResolvedValue({ ...(await mod.panel("cs_students")), restrictions: [] });
+    mod.lift.mockRejectedValue(new ApiRequestError("NOT_FOUND", "This restriction was already lifted.", 404));
+    await fireEvent.press(button("Unmute"));
+    expect(await screen.findByText("Nobody is muted or banned")).toBeOnTheScreen();
+    expect(screen.queryByText("u/bo")).toBeNull();
+  });
+
   it("says what a ban does, and refreshes more than the queue after one (#401)", async () => {
     await wrap(<ModerationScreen />);
     const invalidate = jest.spyOn(client, "invalidateQueries");
