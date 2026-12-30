@@ -221,13 +221,20 @@ export async function canMessage(senderId: string, recipientId: string): Promise
 /* ── Sending ─────────────────────────────────────────────────────────────── */
 
 /** The spam limits that don't fit a plain rate limiter. A refusal, or null. */
-async function spamLimit(senderId: string, recipientId: string, conversationId: string | null, now: Date) {
+async function spamLimit(senderId: string, conversationId: string | null, now: Date) {
   if (conversationId) {
-    const [replies, sent] = await Promise.all([
-      prisma.message.count({ where: { conversationId, senderId: recipientId } }),
-      prisma.message.count({ where: { conversationId, senderId } }),
-    ]);
-    if (replies === 0 && sent >= MESSAGE_LIMITS.unansweredMax) {
+    // Oldest first: a reply is normally among the first few messages, so the
+    // conversation's date index finds it at once. Unsorted, Postgres may scan the
+    // whole table. "Not the sender" is the other person: naming them could make
+    // Postgres read their older messages in other conversations first (#481).
+    const reply = await prisma.message.findFirst({
+      where: { conversationId, senderId: { not: senderId } },
+      orderBy: { createdAt: "asc" },
+      select: { id: true },
+    });
+    if (reply) return null;
+    const sent = await prisma.message.count({ where: { conversationId, senderId }, take: MESSAGE_LIMITS.unansweredMax });
+    if (sent >= MESSAGE_LIMITS.unansweredMax) {
       return fail("RATE_LIMITED", "Wait for a reply before sending more messages.");
     }
     return null;
@@ -333,7 +340,7 @@ async function storeMessage(
   const check = await eligibility(senderId, recipientId);
   if (!check.allowed) return fail(check.code ?? "FORBIDDEN", check.reason ?? "You can't message this person.");
   const now = new Date();
-  const limited = await spamLimit(senderId, recipientId, check.conversationId, now);
+  const limited = await spamLimit(senderId, check.conversationId, now);
   if (limited) return limited;
 
   return guard("sendMessage", "Couldn't send the message. Please try again.", async () => {

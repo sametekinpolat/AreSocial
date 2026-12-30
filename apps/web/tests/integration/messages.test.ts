@@ -320,6 +320,29 @@ describe("spam limits", () => {
     expectOk(await sendMessage(ada.id, ben.id, "Great"));
   });
 
+  it("lifts the limit for good once the other person replied, even if they delete the reply", async () => {
+    const [ada, ben] = await Promise.all([makeUser(), makeUser()]);
+    for (let i = 0; i < MESSAGE_LIMITS.unansweredMax; i++) await send(ada, ben, `Message ${i}`);
+    const reply = await send(ben, ada, "Hi!");
+    expectOk(await deleteMessage(ben.id, reply.id));
+    expectOk(await sendMessage(ada.id, ben.id, "Great"));
+  });
+
+  it("still counts the sender's own deleted messages", async () => {
+    const [ada, ben] = await Promise.all([makeUser(), makeUser()]);
+    for (let i = 0; i < MESSAGE_LIMITS.unansweredMax; i++) {
+      const message = await send(ada, ben, `Message ${i}`);
+      expectOk(await deleteMessage(ada.id, message.id));
+    }
+    expectFail(await sendMessage(ada.id, ben.id, "One more"), "RATE_LIMITED");
+  });
+
+  it(`lets the person who was written to answer more than ${MESSAGE_LIMITS.unansweredMax} times`, async () => {
+    const [ada, ben] = await Promise.all([makeUser(), makeUser()]);
+    await send(ada, ben);
+    for (let i = 0; i <= MESSAGE_LIMITS.unansweredMax; i++) await send(ben, ada, `Answer ${i}`);
+  });
+
   it("limits new conversations a day, more tightly for new accounts", async () => {
     const veteran = await makeOldUser();
     const newcomer = await makeUser();
