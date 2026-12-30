@@ -68,8 +68,10 @@ export function canDragSheet(target: Element, sheet: Element) {
 /**
  * Keeps a sheet in the part of the screen above the phone's keyboard, which
  * covers the page without resizing it, and the focused field in view (#641).
+ * `overlay` fills the page's area, which a page wider than the screen makes
+ * larger than what is visible, also while the sheet is open.
  */
-function fitAboveKeyboard(sheet: HTMLDivElement | null) {
+function fitInView(sheet: HTMLDivElement | null, overlay: HTMLDivElement | null) {
   const view = window.visualViewport
   if (!sheet || !view || sheet.dataset.side === "top") return
   let height = view.height
@@ -93,7 +95,11 @@ function fitAboveKeyboard(sheet: HTMLDivElement | null) {
   fit()
   view.addEventListener("resize", fit)
   view.addEventListener("scroll", fit)
+  // No event says that the page's area has changed.
+  const page = new ResizeObserver(fit)
+  if (overlay) page.observe(overlay)
   return () => {
+    page.disconnect()
     view.removeEventListener("resize", fit)
     view.removeEventListener("scroll", fit)
   }
@@ -111,6 +117,8 @@ function SheetContent({
   side?: "top" | "right" | "bottom" | "left"
   showCloseButton?: boolean
 }) {
+  const overlayRef = React.useRef<HTMLDivElement>(null)
+  const fitRef = React.useCallback((sheet: HTMLDivElement | null) => fitInView(sheet, overlayRef.current), [])
   // Drag a bottom sheet down to close it (#305); a short drag springs back.
   const closeRef = React.useRef<HTMLButtonElement>(null)
   const dragStart = React.useRef<number | null>(null)
@@ -140,9 +148,9 @@ function SheetContent({
       : {}
   return (
     <SheetPortal>
-      <SheetOverlay />
+      <SheetOverlay ref={overlayRef} />
       <SheetPrimitive.Content
-        ref={fitAboveKeyboard}
+        ref={fitRef}
         data-slot="sheet-content"
         data-side={side}
         className={cn(

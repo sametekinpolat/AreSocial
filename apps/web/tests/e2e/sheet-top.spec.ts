@@ -25,6 +25,8 @@ const tag = randomUUID().slice(0, 8);
 const BADGE = `Top ${tag}`;
 const postId = randomUUID();
 const ownPostId = randomUUID();
+/** The full address: the short one forwards to it. */
+const postAddress = (id: string) => `/communities/top_${tag}/comments/${id}/sheet-top`;
 
 test.use({ viewport: PHONE, hasTouch: true, isMobile: true });
 
@@ -77,7 +79,7 @@ const sheets: { what: string; user: "member" | "admin"; path: string; open: (pag
   {
     what: "report",
     user: "member",
-    path: `/posts/${postId}`,
+    path: postAddress(postId),
     open: async (page) => {
       await button(page, "Post options").click();
       await page.getByRole("menuitem", { name: "Report post" }).click();
@@ -87,7 +89,7 @@ const sheets: { what: string; user: "member" | "admin"; path: string; open: (pag
   {
     what: "confirmation",
     user: "member",
-    path: `/posts/${ownPostId}`,
+    path: postAddress(ownPostId),
     closeButton: false,
     open: async (page) => {
       await button(page, "Post options").click();
@@ -101,9 +103,9 @@ const sheets: { what: string; user: "member" | "admin"; path: string; open: (pag
     path: "/settings/account",
     open: (page) => page.getByRole("main").locator("#two-factor").getByRole("button", { name: "Turn on" }).click(),
   },
-  { what: "new badge", user: "admin", path: "/moderation/badges", open: (page) => button(page, "New badge").click() },
-  { what: "assign badge", user: "admin", path: "/moderation/badges", open: (page) => button(page, "Assign").click() },
-  // Opened with the keyboard: with large text a profile is much wider than a phone, so a tap can miss.
+  // Opened with the keyboard: with large text these pages are much wider than a phone, so a tap can miss.
+  { what: "new badge", user: "admin", path: "/moderation/badges", open: (page) => button(page, "New badge").press("Enter") },
+  { what: "assign badge", user: "admin", path: "/moderation/badges", open: (page) => button(page, "Assign").press("Enter") },
   { what: "assign badge on a profile", user: "admin", path: `/u/${USERS.outsider.username}`, open: (page) => button(page, "Assign badge").press("Enter") },
   { what: "remove badge", user: "admin", path: `/u/${USERS.outsider.username}`, open: (page) => button(page, `Remove ${BADGE} badge`).press("Enter") },
   {
@@ -123,6 +125,22 @@ async function settled(sheet: Locator) {
   await expect(sheet).toBeVisible();
   await sheet.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
 }
+
+/** Buttons grow to the new size in a transition. Someone's text size is there before the page is. */
+async function useLargeText(page: Page) {
+  await page.evaluate(async () => {
+    document.documentElement.style.fontSize = "200%";
+    await Promise.allSettled(document.getAnimations().filter((a) => a instanceof CSSTransition).map((a) => a.finished));
+  });
+}
+
+/** How far the sheet's content goes past the visible part of the screen. */
+const pastTheEdge = (sheet: Locator) =>
+  bodyOf(sheet).evaluate((el) => {
+    const { bottom, right } = el.getBoundingClientRect();
+    const view = window.visualViewport!;
+    return { bottom: bottom - view.offsetTop - view.height, right: right - view.offsetLeft - view.width };
+  });
 
 /** The title and the X are in view, apart, and above content that has room to show. */
 async function expectTopInView(sheet: Locator, closeButton: boolean) {
@@ -147,7 +165,7 @@ for (const { what, user, path, open, closeButton = true } of sheets) {
       test(`keeps its top in view and its end in reach on ${name}`, async ({ page }) => {
         await page.setViewportSize(size);
         await page.goto(path);
-        if (largeText) await page.evaluate(() => (document.documentElement.style.fontSize = "200%"));
+        if (largeText) await useLargeText(page);
         await open(page);
         const sheet = page.getByRole("dialog");
         const body = bodyOf(sheet);
@@ -159,17 +177,36 @@ for (const { what, user, path, open, closeButton = true } of sheets) {
         await expect(body.locator(":scope > *").last()).toBeInViewport();
 
         // Nothing hangs over the edge, even when the page behind is wider than the screen.
-        const over = await body.evaluate((el) => {
-          const { bottom, right } = el.getBoundingClientRect();
-          const view = window.visualViewport!;
-          return { bottom: bottom - view.offsetTop - view.height, right: right - view.offsetLeft - view.width };
-        });
+        const over = await pastTheEdge(sheet);
         expect(over.bottom).toBeLessThan(1);
         expect(over.right).toBeLessThan(1);
       });
     }
   });
 }
+
+test.describe("when the page behind gets wider than the screen", () => {
+  test.use(as("member"));
+
+  for (const { name, ...size } of [
+    { name: "a bottom sheet", ...PHONE },
+    { name: "a side panel", width: 844, height: 390 },
+  ]) {
+    test(`${name} stays in view`, async ({ page }) => {
+      await page.setViewportSize(size);
+      await page.goto("/communities");
+      await newCommunity(page).click();
+      const sheet = page.getByRole("dialog", { name: "New community" });
+      await settled(sheet);
+      await page.evaluate(() => (document.body.style.minWidth = "150vw"));
+      await expect.poll(() => page.evaluate(() => innerHeight)).toBeGreaterThan(size.height);
+
+      await expect.poll(async () => (await pastTheEdge(sheet)).bottom).toBeLessThan(1);
+      expect((await pastTheEdge(sheet)).right).toBeLessThan(1);
+      await expectTopInView(sheet, true);
+    });
+  }
+});
 
 test.describe("with the keyboard", () => {
   test.use(as("member"));
