@@ -5,7 +5,7 @@ import { Award, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { Textarea } from "@/components/ui/textarea";
-import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { Sheet, SheetBody, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { InlineAlert } from "@/components/ui/inline-alert";
 import { toast } from "@/components/ui/toast";
 import { UserBadge } from "@/components/ui/user-badge";
@@ -104,19 +104,19 @@ function AssignSheet({
       <SheetContent side="bottom" className="mx-auto max-w-lg">
         <SheetHeader>
           <SheetTitle>Assign a badge to u/{username}</SheetTitle>
+        </SheetHeader>
+        <SheetBody>
           <SheetDescription>
             A university staff title replaces their current one. Badges never change what someone can do.
           </SheetDescription>
-        </SheetHeader>
-        <div className="space-y-3 px-4">
           <BadgePicker badges={assignable} value={badgeId} onChange={setBadgeId} label="Badge" />
           {error && <InlineAlert tone="danger">{error}</InlineAlert>}
-        </div>
-        <SheetFooter>
-          <Button onClick={submit} disabled={isPending || !badgeId}>
-            {isPending ? "Assigning…" : "Assign"}
-          </Button>
-        </SheetFooter>
+          <SheetFooter>
+            <Button onClick={submit} disabled={isPending || !badgeId}>
+              {isPending ? "Assigning…" : "Assign"}
+            </Button>
+          </SheetFooter>
+        </SheetBody>
       </SheetContent>
     </Sheet>
   );
@@ -155,12 +155,12 @@ function RevokeSheet({
           <SheetTitle>
             Remove {badge?.name} from u/{username}?
           </SheetTitle>
+        </SheetHeader>
+        <SheetBody>
           <SheetDescription>
             They&apos;ll be told, with your reason.
             {badge?.verifiedEmail && " Their staff email can't be used to verify again; you'd have to re-assign them."}
           </SheetDescription>
-        </SheetHeader>
-        <div className="space-y-3 px-4">
           {badge?.verifiedEmail && (
             <p className="text-sm text-fg-muted">
               Verified with <span className="font-semibold text-fg">{badge.verifiedEmail}</span>
@@ -175,12 +175,12 @@ function RevokeSheet({
               rows={3}
             />
           </Field>
-        </div>
-        <SheetFooter>
-          <Button variant="danger" onClick={submit} disabled={isPending || !reason.trim()}>
-            {isPending ? "Removing…" : "Remove badge"}
-          </Button>
-        </SheetFooter>
+          <SheetFooter>
+            <Button variant="danger" onClick={submit} disabled={isPending || !reason.trim()}>
+              {isPending ? "Removing…" : "Remove badge"}
+            </Button>
+          </SheetFooter>
+        </SheetBody>
       </SheetContent>
     </Sheet>
   );
