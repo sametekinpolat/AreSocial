@@ -2,7 +2,7 @@ import type { Page } from "@playwright/test";
 import { open } from "./broken-requests";
 import { COMMUNITY } from "./data";
 import { idOf, query } from "./db";
-import { expect, logIn, test, toast, visible } from "./fixtures";
+import { expect, logIn, test, toast } from "./fixtures";
 import { newUser } from "./new-user";
 
 /** #362: every post and comment a profile counts can be reached, on both tabs. */
@@ -38,7 +38,7 @@ async function makeAuthor() {
 const main = (page: Page) => page.getByRole("main");
 const card = (page: Page, title: string) => main(page).getByRole("article").filter({ hasText: title });
 const remark = (page: Page, body: string) => main(page).getByRole("listitem").filter({ hasText: body });
-const tab = (page: Page, name: string) => visible(main(page).getByRole("radio", { name }).or(main(page).getByRole("tab", { name })));
+const tab = (page: Page, name: string) => main(page).getByRole("tab", { name });
 
 async function scrollToEnd(page: Page) {
   await expect(async () => {

@@ -100,7 +100,7 @@ test.describe("mod tools", () => {
     await expect(row("Pin me").getByText("Pinned")).toBeVisible();
     await expect(row("Removed elsewhere").getByText("Removed", { exact: true })).toBeVisible();
     await expect(row("Brand new")).toBeVisible();
-    await expect(panel.getByRole("tab", { name: /^Pinned\s*1$/ })).toBeVisible();
+    await expect(panel.getByRole("radio", { name: /^Pinned\s*1$/ })).toBeVisible();
     await expect(reason).toHaveValue("Half a sentence");
     expect((await one<{ isPinned: boolean }>(`SELECT "isPinned" FROM "Post" WHERE id = $1`, [pinned])).isPinned).toBe(true);
 
@@ -161,16 +161,16 @@ test.describe("mod tools", () => {
     await older.click();
     await row(75).getByRole("button", { name: "Pin", exact: true }).click();
     await expect(row(75).getByText("Pinned")).toBeVisible();
-    await expect(panel.getByRole("tab", { name: /^Pinned\s*2$/ })).toBeVisible();
+    await expect(panel.getByRole("radio", { name: /^Pinned\s*2$/ })).toBeVisible();
     await expect(panel.getByRole("listitem")).toHaveCount(60);
 
-    await panel.getByRole("tab", { name: "Pinned" }).click();
+    await panel.getByRole("radio", { name: "Pinned" }).click();
     await expect(panel.getByRole("listitem")).toHaveCount(2);
     await row(1).getByRole("button", { name: "Unpin" }).click();
     await expect(row(1)).toHaveCount(0);
-    await expect(panel.getByRole("tab", { name: /^Pinned\s*1$/ })).toBeVisible();
+    await expect(panel.getByRole("radio", { name: /^Pinned\s*1$/ })).toBeVisible();
 
-    await panel.getByRole("tab", { name: "All" }).click();
+    await panel.getByRole("radio", { name: "All" }).click();
     for (const shown of [60, 90]) {
       await older.click();
       await expect(panel.getByRole("listitem")).toHaveCount(shown);
@@ -232,7 +232,7 @@ test.describe("mod tools", () => {
       await page.getByRole("button", { name: `Remove ${what}`, exact: true }).click();
       await expect(row(text).getByText("Removed", { exact: true })).toBeVisible();
 
-      await panel.getByRole("tab", { name: "Removed" }).click();
+      await panel.getByRole("radio", { name: "Removed" }).click();
       await expect(row(text)).toBeVisible();
       await expect(row("Deleted by me")).toHaveCount(0);
       await row(text).getByRole("button", { name: "Restore" }).click();

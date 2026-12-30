@@ -70,9 +70,9 @@ test.describe("as a member", () => {
     await expect(shownText(page, "Filler 54")).toBeAttached();
     await expectFirst(page);
 
-    const newest = page.getByRole("tablist", { name: "Sort comments" }).getByRole("tab", { name: "New" });
+    const newest = page.getByRole("radiogroup", { name: "Sort comments" }).getByRole("radio", { name: "New" });
     await newest.click();
-    await expect(newest).toHaveAttribute("aria-selected", "true");
+    await expect(newest).toBeChecked();
     await expect(page.locator('#comments li[id^="comment-"]').last()).toContainText("Filler 0");
     await expectFirst(page);
   });

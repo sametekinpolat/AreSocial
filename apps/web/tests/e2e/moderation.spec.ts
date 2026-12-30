@@ -77,7 +77,7 @@ test.describe("banning a member (#401)", () => {
     await page.getByRole("link", { name: "Moderation panel" }).filter({ visible: true }).first().click();
     await page.getByRole("tab", { name: "Bans & mutes" }).click();
     const panel = page.getByRole("tabpanel");
-    await panel.getByRole("tab", { name: "Ban", exact: true }).click();
+    await panel.getByRole("radio", { name: "Ban", exact: true }).click();
     await expect(panel.getByText("Removed from the community. Can't join, post or comment.")).toBeVisible();
     await panel.getByLabel("Username").fill(target);
     // Shown to them, and a ban needs one (#537).
@@ -169,7 +169,7 @@ test.describe("a queue with several pages (#410)", () => {
     await page.goto(panelUrl);
     const panel = page.getByRole("tabpanel");
     const row = (i: number) => panel.getByRole("listitem").filter({ hasText: `${NOTE} ${i}.` });
-    const pending = panel.getByRole("tab", { name: "Pending" });
+    const pending = panel.getByRole("radio", { name: "Pending" });
     const total = async () => Number(/\d+/.exec(await pending.innerText())?.[0]);
     await expect(row(30)).toBeVisible();
     await expect(row(31)).toHaveCount(0);
@@ -188,7 +188,7 @@ test.describe("a queue with several pages (#410)", () => {
     await expect(row(1)).toBeVisible();
     await expect.poll(total).toBe(before - 1);
 
-    await panel.getByRole("tab", { name: "Dismissed" }).click();
+    await panel.getByRole("radio", { name: "Dismissed" }).click();
     await expect(row(1)).toHaveCount(0);
     await expect.poll(async () => {
       if (await row(45).count()) return true;
@@ -284,9 +284,9 @@ test.describe("reports about removed content (#456)", () => {
     await expect(toast(page, "Post removed. 2 reports closed.")).toBeVisible();
 
     await page.getByRole("tab", { name: "Reports" }).click();
-    await expect(panel.getByRole("tab", { name: "Pending" })).toBeVisible();
+    await expect(panel.getByRole("radio", { name: "Pending" })).toBeVisible();
     await expect(row).toHaveCount(0);
-    await panel.getByRole("tab", { name: "Resolved" }).click();
+    await panel.getByRole("radio", { name: "Resolved" }).click();
     await expect(row).toHaveCount(2);
     await expect(row.first().getByText("Removed", { exact: true })).toBeVisible();
   });

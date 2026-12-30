@@ -130,7 +130,7 @@ test.describe("the open notifications page", () => {
       }
       for (let i = 0; i < 30; i++) await add("REPLY", 100 + i);
       await openPage(page);
-      await page.getByRole("tab", { name: /Replies/ }).click();
+      await page.getByRole("radio", { name: /Replies/ }).click();
       await expect(page).toHaveURL(/filter=replies/);
       await expect(rows(page)).toHaveCount(30);
       const reference = await rows(page).nth(15).elementHandle();
@@ -174,21 +174,21 @@ test.describe("the open notifications page", () => {
     await add("COMMUNITY_EVENT", 1_000);
     for (let i = 0; i < 52; i++) await add("REPLY", 100 + i);
     await openPage(page);
-    await page.getByRole("tab", { name: "Events" }).click();
+    await page.getByRole("radio", { name: "Events" }).click();
     await expect(rows(page)).toHaveCount(1);
     await expect(rows(page)).toContainText("New event");
     await page.reload();
-    await expect(page.getByRole("tab", { name: "Events" })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("radio", { name: "Events" })).toBeChecked();
     await expect(rows(page)).toHaveCount(1);
 
-    await page.getByRole("tab", { name: /Unread/ }).click();
+    await page.getByRole("radio", { name: /Unread/ }).click();
     await expect(page).toHaveURL(/filter=unread/);
     await expect(rows(page)).toHaveCount(50);
     await page.getByRole("button", { name: "Mark all read" }).click();
     await expect(rows(page)).toHaveCount(0);
     await expect.poll(unreadTypes).toEqual([]);
     await page.goBack();
-    await expect(page.getByRole("tab", { name: "Events" })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("radio", { name: "Events" })).toBeChecked();
   });
 
   test("a failed load or an ended session leaves the list as it is", async ({ page }) => {
