@@ -11,10 +11,12 @@ import { linkedCommentId } from "@aresocial/shared/validations/api";
 import { hasUnknownRichText } from "@aresocial/shared/rich-text/unknown";
 import { CommentBar, type CommentBarHandle, type ComposerMode } from "@/components/comments/comment-bar";
 import { CommentItem, type CommentThreadContext } from "@/components/comments/comment-item";
+import { CommentOptions } from "@/components/comments/comment-options";
 import { useKeyboardScroll, useRevealRow } from "@/components/layout/keyboard-list";
 import { ListFooter } from "@/components/layout/list-footer";
 import { PostCard } from "@/components/post/post-card";
 import { Avatar, Button, Chip, EmptyState, InlineAlert, SegmentedControl, Skeleton, Text, useToast } from "@/components/ui";
+import { useBlockActions } from "@/hooks/use-blocks";
 import { useCommentSort, useComments, useMoreComments, useMoreReplies } from "@/hooks/use-comments";
 import { usePost } from "@/hooks/use-posts";
 import { usePullRefresh } from "@/hooks/use-pull-refresh";
@@ -126,6 +128,11 @@ function PostWithComments({
   const { items, linked: linkedPath } = comments.data ?? {};
   const tree = useMemo(() => buildCommentTree(items ?? [], sort, linkedPath), [items, sort, linkedPath]);
   const rows = useMemo(() => commentRows(tree, collapsed), [tree, collapsed]);
+  // The comment whose ⋯ was tapped last. Forgotten once it can't have a menu, so that never opens by itself later.
+  const [options, setOptions] = useState<{ id: string; open: boolean } | null>(null);
+  const optionsRow = options && rows.find(({ more, node }) => !more && node.id === options.id && !node.isDeleted && !node.isUnavailable);
+  if (options && !optionsRow) setOptions(null);
+  const { confirmBlock } = useBlockActions();
   const replyTo = mode.kind === "reply" ? mode.parent.id : null;
   const reveal = useRevealRow(list, rows.findIndex((r) => !r.more && r.node.id === replyTo), replyTo);
   const linkedId = linkedPath?.at(-1) ?? null;
@@ -169,6 +176,7 @@ function PostWithComments({
         if (hasUnknownRichText(comment.content)) return toast("This version of the app can't edit this comment. Edit it on the website.", "warning");
         void switchTo({ kind: "edit", comment });
       },
+      onOptions: (id) => setOptions({ id, open: true }),
       onMoreReplies: (id) => loadReplies.current?.(id),
     };
   }, [postId, communityName, postAuthorId, title, viewerId, linkedMark, toast]);
@@ -299,6 +307,16 @@ function PostWithComments({
           />
         </View>
       </KeyboardStickyView>
+      {optionsRow && (
+        <CommentOptions
+          key={options.id}
+          row={optionsRow}
+          ctx={ctx}
+          open={options.open}
+          onClose={() => setOptions({ id: options.id, open: false })}
+          onBlock={confirmBlock}
+        />
+      )}
     </View>
   );
 }

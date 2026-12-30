@@ -1,10 +1,13 @@
+import { Alert } from "react-native";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import type { QueryClient } from "@tanstack/react-query";
+import type { CommunityResponse } from "@aresocial/shared/api";
 import { ApiRequestError } from "@aresocial/shared/client";
 import { commentList, patchComment, type CommentData, type CommentList } from "@aresocial/shared/comments";
+import type { FeedPostData } from "@aresocial/shared/posts";
 import PostScreen from "@/app/(app)/posts/[id]";
 import { commentKeys } from "@/hooks/use-comments";
-import { postKeys } from "@/hooks/use-posts";
+import { communityKeys, postKeys } from "@/hooks/use-posts";
 import { api } from "@/lib/api";
 import { CommentDraftsProvider } from "@/providers/comment-drafts";
 import { useSession } from "@/providers/session";
@@ -51,8 +54,10 @@ jest.mock("expo-router", () => ({
 jest.mock("@/lib/config", () => ({ API_URL: "http://192.168.1.20:3000", isApiConfigured: true }));
 jest.mock("@/lib/api", () => ({
   api: {
-    posts: {},
+    posts: { get: jest.fn(), comments: jest.fn() },
     comments: { vote: jest.fn(), save: jest.fn(), replies: jest.fn() },
+    communities: { get: jest.fn(), moderation: { removeComment: jest.fn(), restrict: jest.fn() } },
+    me: { blocks: { set: jest.fn() } },
   },
 }));
 jest.mock("@/providers/session", () => ({ useSession: jest.fn() }));
@@ -130,7 +135,7 @@ const press = (name: string, index = 0) => fireEvent.press(screen.getAllByRole("
 beforeEach(() => {
   jest.clearAllMocks();
   client = testQueryClient();
-  client.setDefaultOptions({ queries: { staleTime: Infinity } });
+  client.setDefaultOptions({ queries: { retry: false, staleTime: Infinity } });
   client.setQueryData(postKeys.post("p1"), makePost({ id: "p1", authorId: "u-op" }));
   signedInAs("u-me");
 });
@@ -220,5 +225,83 @@ describe("what still shows at once", () => {
     await press("Reply to u/t3");
     expect(screen.getByText("50m")).toBeOnTheScreen(); // written 11 minutes after the first one
     expect(screen.getAllByText("1h")).toHaveLength(2);
+  });
+});
+
+describe("the options menu", () => {
+  const post = makePost();
+  const moderates = (yes: boolean) =>
+    jest.mocked(api.communities.get).mockResolvedValue({ viewer: { canManagePosts: yes, canRestrictUsers: yes } } as CommunityResponse);
+  /** How many menus follow the community's data, which the moderator rows come from. */
+  const prepared = () => client.getQueryCache().find({ queryKey: communityKeys.detail(post.communityName) })?.getObserversCount() ?? 0;
+  /** The post's own ⋯ is "Post options", so these are the comments'. */
+  const openMenu = (index: number) => press("More actions", index);
+
+  it("is prepared for one comment, once it opens, and redraws none", async () => {
+    moderates(true);
+    await open(10);
+    const before = prepared();
+    await openMenu(5);
+    expect(await screen.findByRole("button", { name: "Remove comment as moderator" })).toBeOnTheScreen();
+    expect(prepared()).toBe(before + 1);
+    expect(redrawn()).toEqual([]);
+  });
+
+  it("removes the comment it was opened for, after the menu closed", async () => {
+    moderates(true);
+    jest.mocked(api.communities.moderation.removeComment).mockResolvedValue({ message: "Comment removed." });
+    await open(10);
+    await openMenu(5);
+    await fireEvent.press(await screen.findByRole("button", { name: "Remove comment as moderator" }));
+    expect(screen.queryByRole("button", { name: "Report comment" })).toBeNull();
+    await fireEvent.changeText(screen.getByLabelText("Reason"), "Spam");
+    // The screen reloads after it, and the server sends the comment as removed.
+    const items = client.getQueryData<CommentList>(commentKeys.list("p1"))!.items.map((c) => (c.id === "t1a" ? { ...c, isDeleted: true, removedByMod: true } : c));
+    jest.mocked(api.posts.get).mockResolvedValue(client.getQueryData<FeedPostData>(postKeys.post("p1"))!);
+    jest.mocked(api.posts.comments).mockResolvedValue({ items, nextCursor: null });
+    await press("Remove comment");
+    expect(await screen.findByText("Comment removed.")).toBeOnTheScreen();
+    expect(api.communities.moderation.removeComment).toHaveBeenCalledWith(post.communityName, "t1a", "Spam");
+    expect(await screen.findByText("Removed by moderators")).toBeOnTheScreen();
+    expect(screen.queryByLabelText("Reason")).toBeNull();
+  });
+
+  it.each(["Mute", "Ban"])("%s is about the author of the comment opened last", async (action) => {
+    moderates(true);
+    jest.mocked(api.communities.moderation.restrict).mockResolvedValue({ message: "Done." });
+    await open(10);
+    await openMenu(4);
+    await fireEvent.press(screen.getByLabelText("Close", { includeHiddenElements: true }));
+    await openMenu(5);
+    await fireEvent.press(await screen.findByRole("button", { name: `${action} u/t1a` }));
+    await fireEvent.changeText(screen.getByLabelText("Reason"), "Threats");
+    await press(action);
+    await waitFor(() => expect(api.communities.moderation.restrict).toHaveBeenCalledWith(post.communityName, expect.objectContaining({ username: "t1a", type: action.toUpperCase() })));
+  });
+
+  it("closes when the comment is removed meanwhile, and stays closed when it comes back", async () => {
+    moderates(false);
+    await open(10);
+    await openMenu(5);
+    expect(screen.getByRole("button", { name: "Report comment" })).toBeOnTheScreen();
+    await act(async () => patch("t1a", { isDeleted: true }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Report comment" })).toBeNull());
+    await act(async () => patch("t1a", { isDeleted: false }));
+    expect(await screen.findByText("Text of t1a")).toBeOnTheScreen();
+    expect(screen.queryByRole("button", { name: "Report comment" })).toBeNull();
+  });
+
+  it("says that a block failed, also when another menu was opened since", async () => {
+    moderates(false);
+    const alert = jest.spyOn(Alert, "alert").mockImplementation(() => {});
+    let fail = (_: Error) => {};
+    jest.mocked(api.me.blocks.set).mockReturnValue(new Promise((_, reject) => (fail = reject)));
+    await open(10);
+    await openMenu(5);
+    await press("Block u/t1a");
+    await act(async () => alert.mock.lastCall![2]!.find((b) => b.style === "destructive")!.onPress!());
+    await openMenu(6);
+    await act(async () => fail(new ApiRequestError("FORBIDDEN", "You can't block this person.", 403)));
+    expect(await screen.findByText("You can't block this person.")).toBeOnTheScreen();
   });
 });
