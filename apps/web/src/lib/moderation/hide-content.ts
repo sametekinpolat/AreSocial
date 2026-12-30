@@ -18,12 +18,13 @@ type Decision = {
 };
 
 /**
- * Locks the post or comment until the transaction ends. Call it before
+ * Locks the post, comment or direct message until the transaction ends. Call it before
  * changing a report about it: two moderators deciding different reports about
  * the same item would otherwise each wait for the other's.
  */
-export async function lockContent(tx: Prisma.TransactionClient, target: ContentTarget): Promise<void> {
+export async function lockContent(tx: Prisma.TransactionClient, target: ContentTarget | { messageId: string }): Promise<void> {
   if ("postId" in target) await tx.$queryRaw`SELECT id FROM "Post" WHERE id = ${target.postId}::uuid FOR NO KEY UPDATE`;
+  else if ("messageId" in target) await tx.$queryRaw`SELECT id FROM "Message" WHERE id = ${target.messageId}::uuid FOR NO KEY UPDATE`;
   else await tx.$queryRaw`SELECT id FROM "Comment" WHERE id = ${target.commentId}::uuid FOR NO KEY UPDATE`;
 }
 

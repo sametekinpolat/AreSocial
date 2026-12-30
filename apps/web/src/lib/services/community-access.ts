@@ -2,6 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { CommunityStatus, RestrictionType, type Prisma } from "@/generated/prisma/client";
 import { restrictionMessage } from "@aresocial/shared/restrictions";
 import { liveCommunityWhere } from "@/lib/queries/community-visibility";
+import { MAX_PINNED_POSTS, activePinWhere, visiblePostWhere } from "@/lib/queries/post-card";
 import { activeRestrictionWhere } from "@/lib/services/restrictions";
 import { fail, type ServiceFail } from "@/lib/services/result";
 
@@ -62,6 +63,20 @@ export async function banProblem(userId: string, communityId: string, db: Db = p
  */
 export async function lockMembership(tx: Prisma.TransactionClient, userId: string, communityId: string) {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`membership:${userId}:${communityId}`}))`;
+}
+
+/**
+ * Everything that pins a post takes this lock and counts the pins inside it,
+ * so two at once can't go over MAX_PINNED_POSTS (#474). Held until the
+ * transaction ends. Don't take it together with lockMembership or lockContent.
+ */
+export async function lockPins(tx: Prisma.TransactionClient, communityId: string) {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`pins:${communityId}`}))`;
+}
+
+/** Whether the community can have one more pinned post. Call it after lockPins. */
+export async function canPinMore(tx: Prisma.TransactionClient, communityId: string): Promise<boolean> {
+  return (await tx.post.count({ where: { communityId, ...visiblePostWhere, ...activePinWhere() } })) < MAX_PINNED_POSTS;
 }
 
 /**
