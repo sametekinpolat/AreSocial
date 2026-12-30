@@ -284,8 +284,20 @@ no longer see "View photos". A photo stays past the period while:
   profile has;
 - its files haven't reached the vault yet.
 
-It goes on the first daily run after that ends. A deleted-account record stays
-while any evidence or hidden photo of that account is kept.
+It goes on the first daily run after that ends.
+
+A deleted-account record says whose the things we keep are, so it stays past
+the period while any of these exist for the account (#415):
+
+- a legal hold on the account, or on one of its posts or comments;
+- an activity record or a sign-in (see [records.md](../legal/records.md));
+- photo evidence, or a hidden photo;
+- a deleted or removed direct message whose text hasn't been erased yet.
+
+It goes on the first daily run after the last one is gone. Posts, comments and
+messages that people can still see don't keep it. Anything new that is kept
+for legal reasons with only the user's id must be added to `dueAccountSql` in
+`media-expiry.ts`.
 
 **Before shortening the period**, look at what it would erase. This only reads:
 

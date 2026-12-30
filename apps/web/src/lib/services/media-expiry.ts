@@ -1,4 +1,4 @@
-import { MediaAccess, MediaBucket, MediaPurpose, MediaStatus, type Prisma } from "@/generated/prisma/client";
+import { MediaAccess, MediaBucket, MediaPurpose, MediaStatus, Prisma } from "@/generated/prisma/client";
 import { evidenceRetentionDays } from "@/lib/media/config";
 import { variantKeys } from "@/lib/media/keys";
 import { prisma } from "@/lib/prisma";
@@ -70,32 +70,36 @@ async function dueWhere(cutoff: Date) {
   };
 }
 
-type Due = Awaited<ReturnType<typeof dueWhere>>;
-
 /**
- * Records of deleted accounts past the period that no photo needs any more:
- * no evidence and no hidden photo of theirs is left, apart from `leaving`.
+ * Which DeletedAccount rows (`d`) may go: past the period, and nothing we keep
+ * still needs the name and email (#415). Photos in `leaving` don't count.
+ *
+ * Anything new that is kept for legal reasons and only has the user's id must
+ * be added here. Posts, comments and messages people can still see don't
+ * count: they stay for ever, and so would the name.
  */
-async function dueAccounts(cutoff: Date, leaving?: Due): Promise<string[]> {
-  const old = await prisma.deletedAccount.findMany({
-    where: { deletedAt: { lt: cutoff }, legalHold: false },
-    select: { id: true },
-  });
-  const userId = { in: old.map((a) => a.id) };
-  const [evidence, hidden] = await Promise.all([
-    prisma.mediaEvidence.findMany({
-      where: { userId, ...(leaving && { NOT: leaving.evidence }) },
-      distinct: ["userId"],
-      select: { userId: true },
-    }),
-    prisma.media.findMany({
-      where: { ...HIDDEN, userId, ...(leaving && { NOT: leaving.hidden }) },
-      distinct: ["userId"],
-      select: { userId: true },
-    }),
-  ]);
-  const needed = new Set([...evidence, ...hidden].map((m) => m.userId));
-  return old.map((a) => a.id).filter((id) => !needed.has(id));
+function dueAccountSql(cutoff: Date, leaving: { hidden: string[]; evidence: string[] } = { hidden: [], evidence: [] }) {
+  return Prisma.sql`d."deletedAt" < ${cutoff}
+    AND NOT EXISTS (SELECT 1 FROM "LegalHold" h WHERE h.kind = 'USER' AND h."targetId" = d.id AND h."releasedAt" IS NULL)
+    AND NOT EXISTS (
+      SELECT 1 FROM "LegalHold" h JOIN "Post" p ON p.id = h."targetId"
+      WHERE h.kind = 'POST' AND h."releasedAt" IS NULL AND p."userId" = d.id)
+    AND NOT EXISTS (
+      SELECT 1 FROM "LegalHold" h JOIN "Comment" c ON c.id = h."targetId"
+      WHERE h.kind = 'COMMENT' AND h."releasedAt" IS NULL AND c."userId" = d.id)
+    AND NOT EXISTS (SELECT 1 FROM "ContentOrigin" o WHERE o."userId" = d.id)
+    AND NOT EXISTS (SELECT 1 FROM "WebSession" s WHERE s."userId" = d.id)
+    AND NOT EXISTS (SELECT 1 FROM "MobileSession" s WHERE s."userId" = d.id)
+    AND NOT EXISTS (SELECT 1 FROM "MediaEvidence" e WHERE e."userId" = d.id AND e.id <> ALL(${leaving.evidence}::uuid[]))
+    -- The same photos as HIDDEN.
+    AND NOT EXISTS (
+      SELECT 1 FROM "Media" m
+      WHERE m."userId" = d.id AND m.access <> 'PUBLIC' AND m."attachedAt" IS NOT NULL AND m.status = 'READY'
+        AND m.id <> ALL(${leaving.hidden}::uuid[]))
+    -- Deleted or removed messages, until eraseExpiredMessages empties them.
+    AND NOT EXISTS (
+      SELECT 1 FROM "Message" x
+      WHERE x."senderId" = d.id AND x.body IS NOT NULL AND (x."deletedAt" IS NOT NULL OR x."removedAt" IS NOT NULL))`;
 }
 
 /** Repeats `step`, which returns how many rows it handled, until it runs out or reaches the limit. */
@@ -110,8 +114,8 @@ async function inBatches(step: () => Promise<number>): Promise<number> {
 }
 
 /**
- * Erases photos past the retention period, and the records of the deleted
- * accounts they pointed at. Hidden photos become evidence first, with the
+ * Erases photos past the retention period, and the records of deleted
+ * accounts that nothing needs any more. Hidden photos become evidence first, with the
  * date they were hidden (the Media delete trigger), so all files leave the
  * same way: through the MediaDeletion outbox, in the transaction that deletes
  * their row. Holds and reports are read again for every batch.
@@ -145,7 +149,7 @@ export async function expireEvidence(now = new Date()): Promise<{ evidence: numb
     return rows.length;
   });
 
-  const { count: accounts } = await prisma.deletedAccount.deleteMany({ where: { id: { in: await dueAccounts(cutoff) } } });
+  const accounts = await prisma.$executeRaw`DELETE FROM "DeletedAccount" d WHERE ${dueAccountSql(cutoff)}`;
   return { evidence, accounts };
 }
 
@@ -157,7 +161,7 @@ export type ExpiryPreview = {
   hidden: number;
   evidence: number;
   bytes: number;
-  /** Records of deleted accounts that would go with them. */
+  /** Records of deleted accounts that would go too. */
   accounts: number;
   /** Past the period, but on legal hold, reported, or not in the vault yet. */
   keptBack: number;
@@ -167,20 +171,22 @@ export type ExpiryPreview = {
 export async function previewExpiry(days = evidenceRetentionDays(), now = new Date()): Promise<ExpiryPreview> {
   const cutoff = cutoffFor(days, now);
   const due = await dueWhere(cutoff);
-  const [hidden, evidence, oldHidden, oldEvidence, accounts] = await Promise.all([
-    prisma.media.findMany({ where: due.hidden, select: { variants: true } }),
-    prisma.mediaEvidence.findMany({ where: due.evidence, select: { variants: true } }),
+  const [hidden, evidence, oldHidden, oldEvidence] = await Promise.all([
+    prisma.media.findMany({ where: due.hidden, select: { id: true, variants: true } }),
+    prisma.mediaEvidence.findMany({ where: due.evidence, select: { id: true, variants: true } }),
     prisma.media.count({ where: { ...HIDDEN, restrictedAt: { lt: cutoff } } }),
     prisma.mediaEvidence.count({ where: { deletedAt: { lt: cutoff } } }),
-    dueAccounts(cutoff, due),
   ]);
+  const leaving = { hidden: hidden.map((m) => m.id), evidence: evidence.map((e) => e.id) };
+  const [{ accounts }] = await prisma.$queryRaw<{ accounts: number }[]>`
+    SELECT count(*)::int AS accounts FROM "DeletedAccount" d WHERE ${dueAccountSql(cutoff, leaving)}`;
   return {
     days,
     cutoff,
     hidden: hidden.length,
     evidence: evidence.length,
     bytes: [...hidden, ...evidence].reduce((sum, m) => sum + variantBytes(m.variants), 0),
-    accounts: accounts.length,
+    accounts,
     keptBack: oldHidden + oldEvidence - hidden.length - evidence.length,
   };
 }

@@ -104,6 +104,18 @@ the hold is released. Placing and releasing are written to the access log
 The hold also keeps the photos of that account, post or comment past their own
 retention period (#455, see [the media docs](../media/README.md)).
 
+It also keeps who the account was (#415). When an account is deleted, its
+username, email addresses and name move to a `DeletedAccount` row, and the
+records hold only the account's id. That row stays while the account, or a
+post or comment of theirs, is on hold, so a search by username or email still
+finds the records and the CSV still shows the username.
+
+Without a hold, the row stays for `MEDIA_EVIDENCE_RETENTION_DAYS` after the
+deletion, and after that for as long as any activity record or sign-in of the
+account is kept. The daily `expire` job deletes it once nothing needs it; the
+full rule is in the media docs. Until then nobody can take the username or
+join with that university address.
+
 ## Privacy notice wording
 
 > To meet our legal obligations, when you sign up, post, comment, schedule
