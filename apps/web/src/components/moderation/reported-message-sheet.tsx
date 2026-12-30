@@ -6,7 +6,7 @@ import type { ReportedMessageContext } from "@aresocial/shared/api";
 import { reportedMessageContextAction } from "@/actions/messages";
 import { Button } from "@/components/ui/button";
 import { InlineAlert } from "@/components/ui/inline-alert";
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { Sheet, SheetBody, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Chip } from "@/components/ui/chip";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { useSend } from "@/hooks/use-send";
@@ -49,17 +49,17 @@ export function ReportedMessageButton({ reportId }: { reportId: string }) {
         <SheetContent side={isDesktop ? "right" : "bottom"} className="max-h-[90dvh] sm:max-w-lg">
           <SheetHeader>
             <SheetTitle>Reported message</SheetTitle>
+          </SheetHeader>
+          <SheetBody>
             <SheetDescription className="flex items-start gap-1.5">
               <ShieldAlert className="mt-0.5 size-4 shrink-0" />
               Opening this is logged. Read only what you need to decide on the report.
             </SheetDescription>
-          </SheetHeader>
-          <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
             {error && <InlineAlert tone="danger">{error}</InlineAlert>}
             {loading && !context && <p className="py-6 text-center text-sm text-fg-muted">Loading…</p>}
             {context && (
               <>
-                <div className="mb-3 flex flex-wrap gap-3 border-b border-line pb-3">
+                <div className="flex flex-wrap gap-3 border-b border-line pb-3">
                   {context.participants.map((p) => (
                     <PersonLine key={p.id} person={p} size="sm" link />
                   ))}
@@ -102,7 +102,7 @@ export function ReportedMessageButton({ reportId }: { reportId: string }) {
                 </ol>
               </>
             )}
-          </div>
+          </SheetBody>
         </SheetContent>
       </Sheet>
     </>

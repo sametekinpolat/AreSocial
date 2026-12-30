@@ -147,9 +147,24 @@ export function groupByAge<T>(items: T[], dateOf: (item: T) => string | Date, no
   return [...groups].map(([label, list]) => ({ label, items: list }));
 }
 
-/** A URL-safe slug for post links: "Hello, world!" → "hello_world". */
+/** Letters that don't come apart into a plain letter and an accent. */
+const PLAIN_LETTERS: Record<string, string> = { ı: "i", ø: "o", Ø: "O", ł: "l", Ł: "L", đ: "d", Đ: "D", ß: "ss", æ: "ae", Æ: "AE", œ: "oe", Œ: "OE" };
+
+/**
+ * Letters without their accents, for addresses and names: "Çığ" → "Cig" (#494).
+ * Keeps case, signs and other scripts; callers filter those afterwards. NFD, not
+ * NFKD, which would also turn signs into letters: "Nike™" → "NikeTM".
+ */
+export function toPlainLetters(text: string): string {
+  return text
+    .replace(/[ıøØłŁđĐßæÆœŒ]/g, (letter) => PLAIN_LETTERS[letter]!)
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
+}
+
+/** A URL-safe slug for post links: "Hello, world!" → "hello_world", "Çığ" → "cig". */
 export function slugify(text: string): string {
-  const slug = text
+  const slug = toPlainLetters(text)
     .toLowerCase()
     .trim()
     .replace(/[^\w\s]/g, "")

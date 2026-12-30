@@ -8,12 +8,10 @@ import {
   MediaAccess,
   MediaBucket,
   MediaPurpose,
-  MediaStatus,
   ModActionType,
   NotificationType,
   PostStatus,
   Prisma,
-  type RemovalLevel,
   ReportStatus,
   RestrictionType,
 } from "@/generated/prisma/client";
@@ -22,14 +20,13 @@ import { isFail, requirePermission, writeModLog, type InCommunity } from "@/lib/
 import { closeReports, hideContent, lockContent, type ContentTarget } from "@/lib/moderation/hide-content";
 import { countReportQueue, INVALID_REPORT_CURSOR, listReportPage, listReportQueue } from "@/lib/moderation/report-queue";
 import type { ModerationReportStatus } from "@aresocial/shared/api";
-import type { GoneBy } from "@aresocial/shared/moderation";
 import { requestMediaRelocation } from "@/lib/media/access";
 import { ensureLinkPreview } from "@/lib/media/link-preview-store";
 import { normalizeUsername } from "@/lib/username";
 import { activeRestrictionWhere } from "@/lib/services/restrictions";
 import { decidedByTeam, notifyModeration, notifyRole, parseReason } from "@/lib/services/moderation-notices";
 import { findReplacement, handOverCommunity, isLeaving, lockOwnership } from "@/lib/services/community-handover";
-import { endMembership, isBannedFrom, lockMembership } from "@/lib/services/community-access";
+import { canPinMore, endMembership, isBannedFrom, lockMembership, lockPins } from "@/lib/services/community-access";
 import { displayOrder } from "@/lib/services/community-lists";
 import { fail, guard, invalid, ok, type ServiceFail, type ServiceResult } from "@/lib/services/result";
 import { canReopenCommunity, COMMUNITY_CLOSURE, governsForPlatform } from "@aresocial/shared/communities";
@@ -44,9 +41,8 @@ import {
   type ReportUserActionKey,
 } from "@aresocial/shared/validations/api";
 import { resolveBlockedReason } from "@aresocial/shared/reports/permissions";
-import { seesRemovals } from "@/lib/services/removed-content";
 import { ownReportError } from "@/lib/services/reports";
-import { MAX_PINNED_POSTS, activePinWhere, visiblePostWhere } from "@/lib/queries/post-card";
+import { MAX_PINNED_POSTS } from "@/lib/queries/post-card";
 import { liveCommunityWhere, realCommunity } from "@/lib/queries/community-visibility";
 
 
@@ -183,55 +179,17 @@ export type CommunityReport = Extract<Awaited<ReturnType<typeof getCommunityRepo
 export const getPanelReports = (communityId: string, viewerId: string) =>
   listReportQueue(communityId, viewerId, findQueueReports(viewerId));
 
-/** Who took a post or comment down (#454). */
-const goneBy = (item: { isDeleted: boolean; removalLevel: RemovalLevel | null; removedByMod?: boolean }): GoneBy | null =>
-  !item.isDeleted ? null : item.removalLevel ? "MODERATOR" : item.removedByMod ? "UNKNOWN" : "AUTHOR";
-
 /** What decides which lists `getModerationPanel` loads. */
-type PanelPermissions = Pick<ModerationContext, "canManagePosts" | "canRestrictUsers" | "canManageSettings" | "canGovernCommunity" | "isGlobalModerator">;
+type PanelPermissions = Pick<ModerationContext, "canManagePosts" | "canRestrictUsers" | "canManageSettings" | "canGovernCommunity">;
 
 /**
- * What the moderation panel shows besides the reports. Lists the viewer's
+ * What the moderation panel shows besides the reports, posts and comments,
+ * which load a page at a time (#410, #463). Lists the viewer's
  * permissions don't cover aren't loaded and come empty; the mod log is for
  * every moderator (#470). Callers check `ctx.hasAnyAccess` first.
  */
 export async function getModerationPanel(communityId: string, viewer: PanelPermissions) {
-  const [posts, comments, restrictions, modLogs, rules, moderators, flairs] = await Promise.all([
-    viewer.canManagePosts ? prisma.post.findMany({
-      where: { communityId, ...seesRemovals(viewer) },
-      orderBy: { createdAt: "desc" },
-      take: PANEL_LIMIT,
-      select: {
-        id: true,
-        title: true,
-        status: true,
-        isPinned: true,
-        isDeleted: true,
-        removalLevel: true,
-        createdAt: true,
-        linkUrl: true,
-        linkPreviewHiddenByMod: true,
-        linkPreview: { select: { imageVariants: true } },
-        flair: { select: { id: true, name: true, colorHex: true } },
-        event: { select: { id: true } },
-        user: { select: { id: true, username: true } },
-      },
-    }) : [],
-    viewer.canManagePosts ? prisma.comment.findMany({
-      where: { post: { communityId }, ...seesRemovals(viewer) },
-      orderBy: { createdAt: "desc" },
-      take: PANEL_LIMIT,
-      select: {
-        id: true,
-        body: true,
-        isDeleted: true,
-        removalLevel: true,
-        removedByMod: true,
-        createdAt: true,
-        user: { select: { id: true, username: true } },
-        post: { select: { id: true, title: true } },
-      },
-    }) : [],
+  const [restrictions, modLogs, rules, moderators, flairs] = await Promise.all([
     viewer.canRestrictUsers ? prisma.communityRestriction.findMany({
       where: { communityId, ...activeRestrictionWhere() },
       orderBy: { createdAt: "desc" },
@@ -283,24 +241,7 @@ export async function getModerationPanel(communityId: string, viewer: PanelPermi
     }) : [],
   ]);
 
-  // Counted for the listed posts only (#387).
-  const media = posts.length === 0 ? [] : await prisma.media.groupBy({
-    by: ["postId"],
-    where: { postId: { in: posts.map((p) => p.id) }, status: MediaStatus.READY },
-    _count: { _all: true },
-  });
-  const mediaCounts = new Map(media.map((m) => [m.postId, m._count._all]));
-
   return {
-    posts: posts.map(({ linkPreview, removalLevel, event, ...p }) => ({
-      ...p,
-      isEvent: event !== null,
-      goneBy: goneBy({ ...p, removalLevel }),
-      status: p.status as string,
-      mediaCount: mediaCounts.get(p.id) ?? 0,
-      previewHasImage: !!linkPreview?.imageVariants,
-    })),
-    comments: comments.map(({ removalLevel, removedByMod, ...c }) => ({ ...c, goneBy: goneBy({ ...c, removalLevel, removedByMod }) })),
     restrictions: restrictions.map((r) => ({ ...r, type: r.type as string })),
     modLogs: modLogs.map((l) => ({ ...l, action: l.action as string })),
     rules,
@@ -696,26 +637,28 @@ export async function setPostPinned(
   });
   if (!post || post.isDeleted) return postGone();
   if (post.communityId !== communityId) return fail("INVALID", "Post does not belong to this community.");
-  // Up to MAX_PINNED_POSTS at a time (#202), so pins can't fill the first page.
-  if (pin) {
-    const pinned = await prisma.post.count({
-      where: { communityId, id: { not: postId }, ...visiblePostWhere, ...activePinWhere() },
-    });
-    if (pinned >= MAX_PINNED_POSTS) {
-      return fail("CONFLICT", `A community can pin up to ${MAX_PINNED_POSTS} posts. Unpin one first.`);
-    }
-  }
 
   return guard("setPostPinned", "Something went wrong.", async () => {
-    await prisma.$transaction(async (tx) => {
-      await tx.post.update({ where: { id: postId }, data: { isPinned: pin } });
+    const refused = await prisma.$transaction(async (tx) => {
+      await lockPins(tx, communityId);
+      const current = await tx.post.findUnique({ where: { id: postId }, select: { isPinned: true } });
+      // Someone else was faster (#474): it is as asked, and logged once.
+      if (current?.isPinned === pin) return null;
+      // Up to MAX_PINNED_POSTS at a time (#202), so pins can't fill the first page.
+      if (pin && !(await canPinMore(tx, communityId))) {
+        return fail("CONFLICT", `A community can pin up to ${MAX_PINNED_POSTS} posts. Unpin one first.`);
+      }
+      const { count } = await tx.post.updateMany({ where: { id: postId, isDeleted: false }, data: { isPinned: pin } });
+      if (count === 0) return postGone();
       await writeModLog(tx, {
         communityId,
         moderatorId: userId,
         action: pin ? ModActionType.PIN_POST : ModActionType.UNPIN_POST,
         targetPostId: postId,
       });
+      return null;
     });
+    if (refused) return refused;
     return ok(pin ? "Post pinned." : "Post unpinned.", { communityName: ctx.communityName });
   });
 }
@@ -747,14 +690,18 @@ export async function setPostLinkPreviewHidden(
   if (!post || post.isDeleted) return postGone();
   if (post.communityId !== communityId) return fail("INVALID", "Post does not belong to this community.");
   if (!post.linkUrl) return fail("INVALID", "This post has no link.");
-  if (post.linkPreviewHiddenByMod === hidden) {
-    return fail("CONFLICT", hidden ? "The preview is already hidden." : "The preview isn't hidden.");
-  }
+  const unchanged = () => fail("CONFLICT", hidden ? "The preview is already hidden." : "The preview isn't hidden.");
+  if (post.linkPreviewHiddenByMod === hidden) return unchanged();
 
   return guard("setPostLinkPreviewHidden", "Something went wrong.", async () => {
     const linkUrl = post.linkUrl!;
     const previewId = hidden ? null : await ensureLinkPreview(linkUrl).then((row) => row.id, () => null);
-    await prisma.$transaction(async (tx) => {
+    const refused = await prisma.$transaction(async (tx) => {
+      // Read again after the lock: two moderators at once change, and log, it once (#474).
+      await lockContent(tx, { postId });
+      const current = await tx.post.findUnique({ where: { id: postId }, select: { isDeleted: true, linkPreviewHiddenByMod: true } });
+      if (!current || current.isDeleted) return postGone();
+      if (current.linkPreviewHiddenByMod === hidden) return unchanged();
       await tx.post.update({ where: { id: postId }, data: { linkPreviewHiddenByMod: hidden, linkPreviewId: previewId } });
       await writeModLog(tx, {
         communityId,
@@ -763,7 +710,9 @@ export async function setPostLinkPreviewHidden(
         targetPostId: postId,
         details: { url: linkUrl },
       });
+      return null;
     });
+    if (refused) return refused;
     return ok(hidden ? "Link preview hidden." : "Link preview shown.", { communityName: ctx.communityName });
   });
 }
@@ -914,7 +863,10 @@ export async function restrictUser(
   });
 }
 
-/** Lifts a mute or ban, and tells the person if it was still in force (#537). */
+/**
+ * Lifts a mute or ban, and tells the person if it was still in force (#537).
+ * Older duplicates of it go too, so lifting really lifts it (#474).
+ */
 export async function revokeRestriction(
   userId: string,
   restrictionId: string,
@@ -925,7 +877,7 @@ export async function revokeRestriction(
 
   const restriction = await prisma.communityRestriction.findUnique({
     where: { id: restrictionId },
-    select: { communityId: true, userId: true, type: true, expiresAt: true },
+    select: { communityId: true, userId: true, type: true },
   });
   if (!restriction) return restrictionGone();
   if (restriction.communityId !== communityId) {
@@ -934,23 +886,32 @@ export async function revokeRestriction(
 
   return guard("revokeRestriction", "Something went wrong.", async () => {
     const told = await prisma.$transaction(async (tx) => {
-      const { count } = await tx.communityRestriction.deleteMany({ where: { id: restrictionId } });
-      if (count === 0) return null;
+      await lockMembership(tx, restriction.userId, communityId);
+      const current = await tx.communityRestriction.findUnique({ where: { id: restrictionId }, select: { expiresAt: true } });
+      if (!current) return null;
+      // One that had already ended goes alone: a newer one isn't what the moderator saw (#474).
+      const ended = current.expiresAt !== null && current.expiresAt <= new Date();
+      const { userId: targetUserId, type } = restriction;
+      await tx.communityRestriction.deleteMany({
+        where: ended
+          ? { id: restrictionId }
+          : { OR: [{ id: restrictionId }, { communityId, userId: targetUserId, type, ...activeRestrictionWhere() }] },
+      });
       await writeModLog(tx, {
         communityId,
         moderatorId: userId,
-        action: restriction.type === RestrictionType.BAN ? ModActionType.UNBAN_USER : ModActionType.UNMUTE_USER,
-        targetUserId: restriction.userId,
+        action: type === RestrictionType.BAN ? ModActionType.UNBAN_USER : ModActionType.UNMUTE_USER,
+        targetUserId,
         details: { restrictionId },
       });
-      // One that had already ended by itself: nothing changes for them.
-      if (restriction.expiresAt && restriction.expiresAt <= new Date()) return [];
+      // Nothing changes for them.
+      if (ended) return [];
       return notifyModeration(tx, {
-        userId: restriction.userId,
+        userId: targetUserId,
         moderatorId: userId,
         communityId,
         reason: null,
-        lifted: restriction.type,
+        lifted: type,
         byTeam: decidedByTeam(ctx),
       });
     });

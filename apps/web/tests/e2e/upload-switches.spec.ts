@@ -13,19 +13,19 @@ test.describe("upload switches", () => {
 
     test("video can be paused but not turned on, and the preview knows video is off", async ({ page }) => {
       await page.goto("/moderation/uploads");
-      const video = page.getByRole("tablist", { name: "Video uploads" });
-      await expect(video.getByRole("tab", { name: "On" })).toBeDisabled();
+      const video = page.getByRole("radiogroup", { name: "Video uploads" });
+      await expect(video.getByRole("radio", { name: "On" })).toBeDisabled();
       // Right after a load, React can still hold a hidden copy of the streamed page, outside "main".
       await expect(page.getByRole("main").getByText("Available once video posts are built.")).toBeVisible();
 
       // Photos keep all three states. Nothing here is saved.
-      const photos = page.getByRole("tablist", { name: "Photos uploads" });
-      await expect(photos.getByRole("tab", { name: "On" })).toBeEnabled();
-      await photos.getByRole("tab", { name: "Maintenance" }).click();
+      const photos = page.getByRole("radiogroup", { name: "Photos uploads" });
+      await expect(photos.getByRole("radio", { name: "On" })).toBeEnabled();
+      await photos.getByRole("radio", { name: "Maintenance" }).click();
       await expect(page.getByText("Photo uploads are paused for maintenance.", { exact: true })).toBeVisible();
-      await photos.getByRole("tab", { name: "On" }).click();
+      await photos.getByRole("radio", { name: "On" }).click();
 
-      await video.getByRole("tab", { name: "Maintenance" }).click();
+      await video.getByRole("radio", { name: "Maintenance" }).click();
       await page.getByRole("button", { name: "Save" }).and(page.locator(":enabled")).click();
       await expect(toast(page, "Video uploads are now in maintenance.")).toBeVisible();
     });

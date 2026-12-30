@@ -63,7 +63,7 @@ function restoreBlocked(item: Removed, viewer: Viewer, what: "post" | "comment")
 
 // ─── The Removed lists ───────────────────────────────────────────────────────
 
-const INVALID_CURSOR = "That page link is not valid. Reload the page and try again.";
+export const INVALID_CURSOR = "That page link is not valid. Reload the page and try again.";
 
 const removedSelect = { id: true, userId: true, createdAt: true, removalLevel: true, removedAt: true, removedById: true, user: { select: { id: true, username: true } } } as const;
 
@@ -85,7 +85,7 @@ async function listRemoved<T extends Removed & { id: string; createdAt: Date }>(
   const after = decodeCursor(rawCursor, scope, "date");
   if (after === "invalid") return fail("INVALID", INVALID_CURSOR);
 
-  const size = REPORT_LIMITS.removedPageSize;
+  const size = REPORT_LIMITS.contentPageSize;
   const [viewer, rows] = await Promise.all([
     loadViewer(prisma, userId, communityId, ctx),
     find({

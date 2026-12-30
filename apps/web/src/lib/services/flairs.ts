@@ -10,6 +10,7 @@ import {
 } from "@aresocial/shared/validations/flair";
 import { fail, guard, invalid, isUniqueViolation, ok, type ServiceFail, type ServiceResult } from "@/lib/services/result";
 import { isFail, requirePermission, writeModLog, type InCommunity } from "@/lib/moderation/guard";
+import { lockContent } from "@/lib/moderation/hide-content";
 import { displayOrder, isFullOrder, lockCommunityLists } from "@/lib/services/community-lists";
 import { liveCommunityWhere } from "@/lib/queries/community-visibility";
 
@@ -100,7 +101,12 @@ export async function setPostFlair(
   }
 
   return guard("setPostFlair", "Something went wrong while changing the flair.", async () => {
-    await prisma.$transaction(async (tx) => {
+    const result = await prisma.$transaction(async (tx) => {
+      // Read again after the lock: two moderators at once log what each really changed (#474).
+      await lockContent(tx, { postId });
+      const current = await tx.post.findUnique({ where: { id: postId }, select: { isDeleted: true, flairId: true } });
+      if (!current || current.isDeleted) return "gone";
+      if (current.flairId === flairId) return "unchanged";
       await tx.post.update({ where: { id: postId }, data: { flairId } });
       await writeModLog(tx, {
         communityId,
@@ -108,9 +114,12 @@ export async function setPostFlair(
         action: ModActionType.CHANGE_POST_FLAIR,
         targetPostId: postId,
         targetUserId: post.userId,
-        details: { from: post.flairId, to: flairId },
+        details: { from: current.flairId, to: flairId },
       });
+      return "changed";
     });
+    if (result === "gone") return fail("NOT_FOUND", "Post not found.");
+    if (result === "unchanged") return ok("Flair unchanged.", { communityName: ctx.communityName });
     return ok(flairId ? "Flair changed." : "Flair removed.", { communityName: ctx.communityName });
   });
 }

@@ -218,7 +218,7 @@ export function PostPageClient({
         </div>
 
         <aside className="hidden lg:block">
-          <div className="sticky top-20 space-y-4">
+          <div className="sticky top-[calc(--spacing(20)+var(--notice-h))] space-y-4">
             <SectionCard
               title={
                 <Link href={communityHref} className="flex items-center gap-2.5 hover:text-tint-text">

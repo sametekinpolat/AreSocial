@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useRef, useState, type RefObject } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type RefObject } from "react";
 import {
   Bookmark,
   BookmarkCheck,
@@ -46,6 +46,7 @@ import {
 } from "@/actions/comments";
 import { setCommentSavedAction } from "@/actions/saved";
 import { callAction } from "@/lib/call-action";
+import { isFocusAt } from "@/lib/focus";
 import type { CommentData, CommentNode } from "@/lib/comments";
 import type { Dated } from "@/lib/dated";
 import { draftPlace, dropDraft, draftSent, keepDraft, keptDraft } from "@/lib/unsent-drafts";
@@ -270,6 +271,14 @@ function CommentBody({ node, onCollapse }: { node: CommentNode; onCollapse?: () 
   const mounted = useMountedRef();
   const replyRef = useRef<HTMLButtonElement>(null);
   const moreRef = useRef<HTMLButtonElement>(null);
+  const editRef = useRef<HTMLDivElement>(null);
+  // Set while an edit closes, for when the comment's buttons are there again (#424).
+  const returnFocus = useRef<FocusOptions | null>(null);
+  useEffect(() => {
+    if (mode === "edit" || !returnFocus.current) return;
+    moreRef.current?.focus(returnFocus.current);
+    returnFocus.current = null;
+  }, [mode]);
   const { confirm, isArmed } = useConfirm();
   const { share, copied } = useShare();
 
@@ -308,6 +317,8 @@ function CommentBody({ node, onCollapse }: { node: CommentNode; onCollapse?: () 
       }
       draftSent(viewerId, editPlace, JSON.stringify(content));
       setDoc(content);
+      // Without scrolling: the reader may be reading on already.
+      if (isFocusAt(editRef.current)) returnFocus.current = { preventScroll: true };
       setMode("idle");
     });
   }
@@ -328,7 +339,7 @@ function CommentBody({ node, onCollapse }: { node: CommentNode; onCollapse?: () 
     // Container: narrow (deeply nested) comments compact their action row.
     <div className="@container">
       {mode === "edit" ? (
-        <div className="mt-2">
+        <div ref={editRef} className="mt-2">
           <CommentEditor
             kind="edit"
             initial={doc}
@@ -346,6 +357,7 @@ function CommentBody({ node, onCollapse }: { node: CommentNode; onCollapse?: () 
             onCancel={() => {
               dropDraft(viewerId, editPlace);
               setError(null);
+              if (isFocusAt(editRef.current)) returnFocus.current = {};
               setMode("idle");
             }}
             focusAfterDiscard={() => moreRef.current?.focus()}
@@ -467,7 +479,7 @@ function CommentBody({ node, onCollapse }: { node: CommentNode; onCollapse?: () 
           onDone={() => setMode("idle")}
           onSent={onSent}
           autoFocus
-          focusAfterDiscard={() => replyRef.current?.focus()}
+          focusAfterClose={(options) => replyRef.current?.focus(options)}
           className="mb-2 mt-1"
         />
       )}

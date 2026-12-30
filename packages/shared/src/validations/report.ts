@@ -6,8 +6,8 @@ export const REPORT_LIMITS = {
   noteMax: 500,
   /** Reports of one status in a page of a moderation queue (#410). */
   queuePageSize: 30,
-  /** Removed posts or comments in a page of the mod tools (#454). */
-  removedPageSize: 30,
+  /** Posts or comments in a page of the mod tools, removed ones (#454) and all (#463). */
+  contentPageSize: 30,
   /** In the panel's own list, for apps without pages: the pending reports to handle first, then the newest handled ones. */
   queuePendingMax: 100,
   queueHandledMax: 30,

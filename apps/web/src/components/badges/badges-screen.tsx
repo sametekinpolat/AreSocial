@@ -11,7 +11,7 @@ import { InlineAlert } from "@/components/ui/inline-alert";
 import { Input } from "@/components/ui/input";
 import { PageHeader } from "@/components/ui/page-header";
 import { SectionCard } from "@/components/ui/section-card";
-import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { Sheet, SheetBody, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
 import { ToggleChip } from "@/components/ui/toggle-chip";
 import { toast } from "@/components/ui/toast";
@@ -183,12 +183,12 @@ function BadgeForm({ badge, onClose }: { badge: ManagedBadge | "new" | null; onC
 
   return (
     <Sheet open={badge !== null} onOpenChange={(open) => !open && onClose()}>
-      <SheetContent side="bottom" className="mx-auto max-h-[90dvh] max-w-lg overflow-y-auto">
+      <SheetContent side="bottom" className="mx-auto max-h-[90dvh] max-w-lg">
         <SheetHeader>
           <SheetTitle>{isNew ? "New badge" : "Edit badge"}</SheetTitle>
-          <SheetDescription>{isNew ? "The category can't be changed later." : "The category can't be changed."}</SheetDescription>
         </SheetHeader>
-        <div className="space-y-4 px-4">
+        <SheetBody>
+          <SheetDescription>{isNew ? "The category can't be changed later." : "The category can't be changed."}</SheetDescription>
           <div className="flex justify-center">
             <UserBadge badge={{ ...draft, name: draft.name || "Badge name", description: draft.description || "What it means" }} variant="full" />
           </div>
@@ -250,12 +250,12 @@ function BadgeForm({ badge, onClose }: { badge: ManagedBadge | "new" | null; onC
             />
           </Field>
           {error && <InlineAlert tone="danger">{error}</InlineAlert>}
-        </div>
-        <SheetFooter>
-          <Button onClick={submit} disabled={isPending}>
-            {isPending ? "Saving…" : isNew ? "Create badge" : "Save"}
-          </Button>
-        </SheetFooter>
+          <SheetFooter>
+            <Button onClick={submit} disabled={isPending}>
+              {isPending ? "Saving…" : isNew ? "Create badge" : "Save"}
+            </Button>
+          </SheetFooter>
+        </SheetBody>
       </SheetContent>
     </Sheet>
   );
@@ -319,12 +319,12 @@ function AssignByUsername({
         onOpenChange(next);
       }}
     >
-      <SheetContent side="bottom" className="mx-auto max-h-[90dvh] max-w-lg overflow-y-auto">
+      <SheetContent side="bottom" className="mx-auto max-h-[90dvh] max-w-lg">
         <SheetHeader>
           <SheetTitle>Assign a badge</SheetTitle>
-          <SheetDescription>A university staff title replaces the person&apos;s current one.</SheetDescription>
         </SheetHeader>
-        <div className="space-y-4 px-4">
+        <SheetBody>
+          <SheetDescription>A university staff title replaces the person&apos;s current one.</SheetDescription>
           {user ? (
             <div className="flex items-center gap-3 rounded-control bg-surface-2 p-2">
               <Avatar name={user.username ?? "user"} src={user.image} size="sm" />
@@ -366,12 +366,12 @@ function AssignByUsername({
           )}
           <BadgePicker badges={assignable} value={badgeId} onChange={setBadgeId} label="Badge" />
           {error && <InlineAlert tone="danger">{error}</InlineAlert>}
-        </div>
-        <SheetFooter>
-          <Button onClick={submit} disabled={isPending || !user || !badgeId}>
-            {isPending ? "Assigning…" : "Assign"}
-          </Button>
-        </SheetFooter>
+          <SheetFooter>
+            <Button onClick={submit} disabled={isPending || !user || !badgeId}>
+              {isPending ? "Assigning…" : "Assign"}
+            </Button>
+          </SheetFooter>
+        </SheetBody>
       </SheetContent>
     </Sheet>
   );

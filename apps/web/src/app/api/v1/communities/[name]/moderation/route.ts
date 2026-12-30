@@ -5,6 +5,7 @@ import { findModeratedCommunity } from "@/lib/api/moderation";
 import { withApi } from "@/lib/api/with-api";
 import { getModerationContext } from "@/lib/moderation/permissions";
 import { waitingReportCounts } from "@/lib/services/report-alerts";
+import { getPanelContent } from "@/lib/services/moderated-content";
 import { getModerationPanel, getPanelReports } from "@/lib/services/moderation";
 
 /**
@@ -21,8 +22,9 @@ export const GET = withApi(
     const ctx = await getModerationContext(viewerId, community.id);
     if (!ctx.hasAnyAccess) return apiFail("FORBIDDEN", "You don't moderate this community.");
 
-    const [panel, reports, waiting] = await Promise.all([
+    const [panel, content, reports, waiting] = await Promise.all([
       getModerationPanel(community.id, ctx),
+      getPanelContent(community.id, ctx),
       getPanelReports(community.id, viewerId),
       waitingReportCounts(viewerId, [community.id]),
     ]);
@@ -39,8 +41,7 @@ export const GET = withApi(
       },
       pendingReports: waiting.get(community.id) ?? 0,
       reports: reports.map((r) => ({ ...r, createdAt: r.createdAt.toISOString() })),
-      posts: panel.posts.map((p) => ({ ...p, createdAt: p.createdAt.toISOString() })),
-      comments: panel.comments.map((c) => ({ ...c, createdAt: c.createdAt.toISOString() })),
+      ...content,
       restrictions: panel.restrictions.map((r) => ({
         ...r,
         type: r.type as ModerationRestriction["type"],

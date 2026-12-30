@@ -1,22 +1,20 @@
 import { memo, useMemo, useState, type ComponentRef, type RefObject } from "react";
-import { Alert, Pressable, Share, View } from "react-native";
-import { Bookmark, BookmarkCheck, EyeOff, Minus, MoreHorizontal, PenLine, Pin, Plus, Reply, Share2, Trash2 } from "lucide-react-native";
+import { Pressable, View } from "react-native";
+import { Bookmark, BookmarkCheck, EyeOff, MoreHorizontal, Pin, Plus, Reply, Trash2 } from "lucide-react-native";
 import type { CommentData } from "@aresocial/shared/comments";
 import { handleLabel } from "@aresocial/shared/format";
 import { commentDoc } from "@aresocial/shared/rich-text/comment";
 import { VoteControl } from "@/components/post/vote-control";
 import { DoubleTapUpvote } from "@/components/post/double-tap-upvote";
-import { useModMenu } from "@/components/moderation/mod-menu";
-import { SafetyMenuItems } from "@/components/safety/safety-menu-items";
 import { RichText } from "@/components/rich-text/rich-text";
 import { UserName } from "@/components/user/user-name";
-import { Avatar, Button, Chip, MenuItem, RelativeTime, Sheet, Text } from "@/components/ui";
-import { useBlockActions } from "@/hooks/use-blocks";
-import { useDeleteComment, useSaveComment, useSignedIn, useVoteComment } from "@/hooks/use-comments";
-import type { CommentRow } from "@/lib/comment-rows";
+import { Avatar, Button, Chip, RelativeTime, Text } from "@/components/ui";
+import { useSaveComment, useSignedIn, useVoteComment } from "@/hooks/use-comments";
+import { sameFields, sameRow, type CommentRow } from "@/lib/comment-rows";
 import { cx } from "@/lib/cx";
 import { useTheme } from "@/theme/theme-provider";
 
+/** The same for every comment: a change redraws them all (#492), so what differs per comment is a prop of its own. */
 export type CommentThreadContext = {
   postId: string;
   /** For moderator actions (#270). */
@@ -25,34 +23,47 @@ export type CommentThreadContext = {
   viewerId: string | null;
   /** Link to a comment on the website, for Share. */
   commentUrl: (id: string) => string;
-  /** The comment a link asked for (#419): highlighted, and `linkedMark` takes the screen reader's focus. */
-  linkedId: string | null;
+  /** Goes on the linked comment (#419), for the screen reader's focus. */
   linkedMark: RefObject<ComponentRef<typeof View> | null>;
-  collapsed: ReadonlySet<string>;
   onToggleCollapse: (id: string) => void;
   onReply: (comment: CommentData) => void;
   onEdit: (comment: CommentData) => void;
+  /** Opens the comment's options sheet, which the screen has one of. */
+  onOptions: (id: string) => void;
   /** Loads more replies to a comment (#205). */
   onMoreReplies: (id: string) => void;
-  /** The comment whose replies are loading. */
-  loadingReplies: string | null;
+};
+
+type CommentItemProps = {
+  row: CommentRow;
+  ctx: CommentThreadContext;
+  collapsed: boolean;
+  /** The comment a link asked for (#419): highlighted. */
+  linked: boolean;
+  /** For a "more" row: its replies are loading. */
+  loading: boolean;
+  /** The time as shown ("5m"). Only here so the comment redraws when it changes. */
+  age: string;
 };
 
 /**
  * One comment in the thread (#178), like the web's CommentItem: thread lines
  * for the replies it sits in (tap one to collapse that thread), avatar,
  * header, Markdown body and actions. Deleted, removed, unavailable and
- * blocked comments get the web's wording.
+ * blocked comments get the web's wording. Redraws only when something it
+ * shows has changed (#492).
  */
-export const CommentItem = memo(function CommentItem({ row, ctx }: { row: CommentRow; ctx: CommentThreadContext }) {
-  return row.more ? <MoreReplies row={row} ctx={ctx} /> : <Comment row={row} ctx={ctx} />;
-});
+export const CommentItem = memo(
+  function CommentItem({ row, ctx, collapsed, linked, loading }: CommentItemProps) {
+    return row.more ? <MoreReplies row={row} ctx={ctx} loading={loading} /> : <Comment row={row} ctx={ctx} collapsed={collapsed} linked={linked} />;
+  },
+  (a, b) => sameFields(a, b, ["row"]) && sameRow(a.row, b.row)
+);
 
 /** "Show N more replies" under a comment's loaded replies (#205), indented like them. */
-function MoreReplies({ row, ctx }: { row: CommentRow; ctx: CommentThreadContext }) {
+function MoreReplies({ row, ctx, loading }: Pick<CommentItemProps, "row" | "ctx" | "loading">) {
   const { node, lines } = row;
   const { colors } = useTheme();
-  const loading = ctx.loadingReplies === node.id;
   const n = node.moreReplies;
   return (
     <View className="flex-row px-3">
@@ -84,16 +95,14 @@ function MoreReplies({ row, ctx }: { row: CommentRow; ctx: CommentThreadContext 
   );
 }
 
-function Comment({ row, ctx }: { row: CommentRow; ctx: CommentThreadContext }) {
+function Comment({ row, ctx, collapsed, linked }: Pick<CommentItemProps, "row" | "ctx" | "collapsed" | "linked">) {
   const { node, depth, lines, replyingTo, collapsible } = row;
   const { colors } = useTheme();
   const [revealed, setRevealed] = useState(false);
-  const collapsed = collapsible && ctx.collapsed.has(node.id);
   const hidden = node.isHidden && !revealed;
   const gone = node.isDeleted || node.isUnavailable;
   const isReply = depth > 0;
   const { linkedMark } = ctx;
-  const linked = ctx.linkedId === node.id;
   const replies = Math.max(node.descendantCount, node.replyCount);
   const goneLabel = node.isUnavailable ? "Comment unavailable" : node.removedByMod ? "Removed by moderators" : "Deleted comment";
 
@@ -173,7 +182,7 @@ function Comment({ row, ctx }: { row: CommentRow; ctx: CommentThreadContext }) {
               />
             )}
           </View>
-          {!collapsed && !hidden && !gone && <CommentBody comment={node} collapsible={collapsible} ctx={ctx} />}
+          {!collapsed && !hidden && !gone && <CommentBody comment={node} ctx={ctx} />}
         </View>
       </View>
     </View>
@@ -183,37 +192,13 @@ function Comment({ row, ctx }: { row: CommentRow; ctx: CommentThreadContext }) {
 /** Makes the row under a comment 44 high to the touch, up to its neighbours (#385). */
 const ACTION_SLOP = { top: 6, bottom: 6, left: 2, right: 2 };
 
-function CommentBody({ comment, collapsible, ctx }: { comment: CommentData; collapsible: boolean; ctx: CommentThreadContext }) {
+function CommentBody({ comment, ctx }: { comment: CommentData; ctx: CommentThreadContext }) {
   const { colors } = useTheme();
-  const [menuOpen, setMenuOpen] = useState(false);
   // The comment's document, or the Markdown of comments from before the editor (#156).
   const doc = useMemo(() => commentDoc(comment), [comment]);
   const { vote, upvote, isPending: isVoting } = useVoteComment(ctx.postId, comment);
   const { toggle: toggleSave } = useSaveComment(ctx.postId, comment);
-  const remove = useDeleteComment(ctx.postId);
-  const { confirmBlock } = useBlockActions();
-  const authorHandle = handleLabel(comment.authorHandle, comment.authorUsername);
   const signedIn = useSignedIn();
-  const isOwn = !!ctx.viewerId && comment.authorId === ctx.viewerId;
-  const commentUrl = ctx.commentUrl(comment.id);
-  const mod = useModMenu({
-    community: ctx.communityName,
-    kind: "comment",
-    id: comment.id,
-    author: { id: comment.authorId, username: comment.authorUsername },
-    menuOpen,
-    closeMenu: () => setMenuOpen(false),
-  });
-
-  const confirmDelete = () =>
-    Alert.alert("Delete comment?", "This can't be undone.", [
-      { text: "Cancel", style: "cancel" },
-      { text: "Delete", style: "destructive", onPress: () => remove.mutate(comment.id) },
-    ]);
-  const fromMenu = (action: () => void) => () => {
-    setMenuOpen(false);
-    action();
-  };
 
   return (
     <View className="gap-1.5">
@@ -246,33 +231,13 @@ function CommentBody({ comment, collapsible, ctx }: { comment: CommentData; coll
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="More actions"
-          onPress={() => setMenuOpen(true)}
+          onPress={() => ctx.onOptions(comment.id)}
           hitSlop={ACTION_SLOP}
           className="size-8 items-center justify-center rounded-full active:bg-surface-2"
         >
           <MoreHorizontal size={18} color={colors["fg-muted"]} />
         </Pressable>
       </View>
-
-      <Sheet open={menuOpen} onClose={() => setMenuOpen(false)} title="Comment">
-        <View className="gap-1">
-          <MenuItem icon={Share2} label="Share" onPress={fromMenu(() => void Share.share({ message: commentUrl, url: commentUrl }))} />
-          {collapsible && <MenuItem icon={Minus} label="Collapse thread" onPress={fromMenu(() => ctx.onToggleCollapse(comment.id))} />}
-          {isOwn && <MenuItem icon={PenLine} label="Edit" onPress={fromMenu(() => ctx.onEdit(comment))} />}
-          {isOwn && <MenuItem icon={Trash2} label="Delete" danger onPress={fromMenu(confirmDelete)} />}
-          {!isOwn && !!ctx.viewerId && (
-            <SafetyMenuItems
-              kind="comment"
-              id={comment.id}
-              author={{ id: comment.authorId, handle: authorHandle }}
-              close={() => setMenuOpen(false)}
-              onBlock={() => confirmBlock(comment.authorId, authorHandle)}
-            />
-          )}
-          {mod.rows}
-        </View>
-      </Sheet>
-      {mod.sheets}
     </View>
   );
 }

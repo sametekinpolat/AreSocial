@@ -42,12 +42,8 @@ export function modLogDetails(details: unknown): { reason: string | null; forPla
 /** How long a community's moderators see and can restore what was removed. Global moderators always can. */
 export const RESTORE_WINDOW_DAYS = 30;
 
-/** Who took a post or comment down, for the mod tools. UNKNOWN: an old removal that can't be restored. */
+/** Who took a post or comment down, in the panel's own lists. UNKNOWN: an old removal that can't be restored. */
 export type GoneBy = "MODERATOR" | "AUTHOR" | "UNKNOWN";
-
-/** The chip on something that is gone. Without `goneBy` the server is older than this. */
-export const goneLabel = (goneBy: GoneBy | null | undefined) =>
-  goneBy === "AUTHOR" ? "Deleted by author" : goneBy === "UNKNOWN" ? "Deleted" : "Removed";
 
 /** Under the button that restores a post or comment. */
 export const restoreHint = (what: "post" | "comment") =>

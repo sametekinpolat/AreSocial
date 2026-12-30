@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowRight, Loader2 } from "lucide-react";
@@ -13,13 +13,14 @@ import { OAuthButtons } from "@/components/auth/oauth-buttons";
 import type { OAuthProvider } from "@/lib/auth-providers";
 import { TwoFactorStep, type TwoFactorChallenge } from "@/components/auth/two-factor-step";
 import { useFinishSignIn } from "@/hooks/use-finish-sign-in";
+import { usePendingEmail } from "@/hooks/use-pending-email";
 import { loginAction, sendTwoFactorEmailCodeAction } from "@/actions/auth";
 import { callAction } from "@/lib/call-action";
+import { clearPendingEmail, savePendingEmail } from "@/lib/pending-email";
 
 export function LoginForm({
   callbackUrl,
   initialError = null,
-  initialIdentifier,
   providers,
   supportEmail = null,
 }: {
@@ -27,8 +28,6 @@ export function LoginForm({
   /** Configured OAuth providers (#38), from the server. */
   providers: OAuthProvider[];
   initialError?: string | null;
-  /** Prefills "Email or username", and puts the cursor in the password. */
-  initialIdentifier?: string;
   /** Shown under "Lost access?" on the code step (#349). */
   supportEmail?: string | null;
 }) {
@@ -37,7 +36,16 @@ export function LoginForm({
   const [isPending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(initialError);
   // Kept while the code step is open, so coming back needs only the password.
-  const [identifier, setIdentifier] = useState(initialIdentifier);
+  const [typed, setTyped] = useState<string>();
+  // From "Your email is verified" (#306): only the password is left to type.
+  // Used once: the form keeps it and the tab forgets it (#487).
+  const saved = usePendingEmail("login");
+  const [prefill, setPrefill] = useState<string>();
+  if (saved && prefill === undefined) setPrefill(saved);
+  useEffect(() => {
+    if (prefill) clearPendingEmail("login");
+  }, [prefill]);
+  const identifier = typed ?? prefill;
   const [secondStep, setSecondStep] = useState<
     (TwoFactorChallenge & { initialNotice?: string | null; initialError?: string | null }) | null
   >(null);
@@ -53,13 +61,13 @@ export function LoginForm({
       if ("requestFailed" in result) {
         setError(result.error);
       } else if (result?.requiresVerification) {
-        const email = result.email ?? String(formData.get("identifier") ?? "");
-        router.push(`/verify-email?email=${encodeURIComponent(email)}`);
+        savePendingEmail("verify", result.email);
+        router.push("/verify-email");
       } else if (result?.error) {
         setError(result.error);
       } else if (result?.twoFactor) {
         const { challenge, methods } = result.twoFactor;
-        setIdentifier(String(formData.get("identifier") ?? ""));
+        setTyped(String(formData.get("identifier") ?? ""));
         // With only email codes there is one thing to do, so the code is already on its way.
         const sent = methods.includes("totp") ? null : await callAction(() => sendTwoFactorEmailCodeAction(challenge));
         setSecondStep({
@@ -93,7 +101,9 @@ export function LoginForm({
 
   return (
     <div className="space-y-6">
-      <form onSubmit={handleSubmit} className="space-y-4" noValidate={false}>
+      {/* `key`: `defaultValue` and `autoFocus` only count when a field first appears.
+          `method`: sent before the scripts load, the fields must not end up in the address (#487). */}
+      <form key={prefill} method="post" onSubmit={handleSubmit} className="space-y-4" noValidate={false}>
         {error && <InlineAlert tone="danger">{error}</InlineAlert>}
 
         <Field id="identifier" label="Email or username">

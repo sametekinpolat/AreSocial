@@ -9,6 +9,7 @@ import { leaveCommunity, reorderRules } from "@/lib/services/communities";
 import { createEvent, setRsvp } from "@/lib/services/events";
 import { MOD_REASON_MAX, MUTE_LIMITS } from "@aresocial/shared/moderation";
 import { RULE_LIMITS } from "@aresocial/shared/validations/community";
+import { getPanelContent } from "@/lib/services/moderated-content";
 import {
   assignModerator,
   deleteCommunity,
@@ -76,6 +77,9 @@ async function world() {
 /** The panel as `viewer` gets it, on the page and in the API. */
 const panelFor = async (viewer: { id: string }, community: { id: string }) =>
   getModerationPanel(community.id, await getModerationContext(viewer.id, community.id));
+
+const contentFor = async (viewer: { id: string }, community: { id: string }) =>
+  getPanelContent(community.id, await getModerationContext(viewer.id, community.id));
 
 const modLogActions = async () => (await prisma.modLog.findMany({ orderBy: { createdAt: "asc" } })).map((l) => l.action);
 
@@ -270,6 +274,33 @@ describe("input no form sends (#416)", () => {
   });
 });
 
+describe("editing a rule (#677)", () => {
+  it("changes the text, and keeps the rule's place and its reports", async () => {
+    const w = await world();
+    const place = w.community.id;
+    const rule = await prisma.communityRule.create({ data: { communityId: place, title: "Be knid", description: "Old", displayOrder: 1 } });
+    for (const [title, displayOrder] of [["First", 0], ["Last", 2]] as const) {
+      await prisma.communityRule.create({ data: { communityId: place, title, displayOrder } });
+    }
+    const post = await makePost(w.member, w.community);
+    expectOk(await reportPost(w.outsider.id, post.id, { category: "COMMUNITY_RULE", ruleId: rule.id }));
+
+    expectOk(await updateRule(w.owner.id, rule.id, place, { title: " Be kind ", description: "" }));
+
+    const rules = await prisma.communityRule.findMany({ orderBy: { displayOrder: "asc" } });
+    expect(rules.map((r) => [r.title, r.description])).toEqual([["First", null], ["Be kind", null], ["Last", null]]);
+    expect(rules[1]).toEqual({ ...rule, title: "Be kind", description: null });
+    expect((await prisma.report.findFirstOrThrow()).ruleId).toBe(rule.id);
+  });
+
+  it("says so when the rule was deleted meanwhile", async () => {
+    const w = await world();
+    const rule = await prisma.communityRule.create({ data: { communityId: w.community.id, title: "Be kind" } });
+    expectOk(await deleteRule(w.globalMod.id, rule.id, w.community.id));
+    expect(await updateRule(w.owner.id, rule.id, w.community.id, { title: "Be kinder" })).toMatchObject({ code: "NOT_FOUND", error: "Rule not found." });
+  });
+});
+
 describe("reports", () => {
   async function reported() {
     const w = await world();
@@ -419,7 +450,7 @@ describe("reports", () => {
       [w.owner, all],
       [w.globalMod, all],
     ] as const) {
-      const { modLogs, ...panel } = await panelFor(viewer, w.community);
+      const { modLogs, ...panel } = { ...(await panelFor(viewer, w.community)), ...(await contentFor(viewer, w.community)) };
       const filled = Object.entries(panel).filter(([, list]) => list.length > 0).map(([name]) => name).sort();
       expect({ viewer: viewer.username, filled }).toEqual({ viewer: viewer.username, filled: lists });
       expect(modLogs.map((l) => l.action)).toContain("BAN_USER");
@@ -434,7 +465,7 @@ describe("reports", () => {
       const photo = await makeImageUpload(w.owner, { status });
       await prisma.media.update({ where: { id: photo.id }, data: { postId: photos.id } });
     }
-    const { posts } = await panelFor(w.owner, w.community);
+    const { posts } = await contentFor(w.owner, w.community);
     expect(posts.find((p) => p.id === photos.id)?.mediaCount).toBe(2);
     expect(posts.find((p) => p.id === plain.id)?.mediaCount).toBe(0);
 

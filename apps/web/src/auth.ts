@@ -372,7 +372,7 @@ const nextAuth = NextAuth({
 
       const dbUser = await prisma.user.findUnique({
         where: { id: user.id },
-        select: { emailVerified: true, email: true, mustSetPassword: true, mustChooseUsername: true },
+        select: { emailVerified: true, mustSetPassword: true, mustChooseUsername: true },
       });
 
       // If the user's email is unverified, block them or redirect based on their provider.
@@ -381,7 +381,8 @@ const nextAuth = NextAuth({
           if (account?.provider === "credentials") {
              throw new Error("AccessDenied");
           } else {
-             return `/verify-email?email=${encodeURIComponent(dbUser.email!)}`;
+             // Without the address (#487): the page then says to log in for a new link.
+             return "/verify-email";
           }
       }
 

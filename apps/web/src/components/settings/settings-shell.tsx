@@ -1,11 +1,11 @@
 "use client";
 
 import * as React from "react";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import { Palette, Settings, ShieldCheck, UserRound, UserX } from "lucide-react";
 import { IconBadge } from "@/components/ui/icon-badge";
 import { PageHeader } from "@/components/ui/page-header";
-import { SegmentedControl } from "@/components/ui/segmented-control";
+import { SegmentedLinks } from "@/components/ui/segmented-control";
 
 export const SETTINGS_SECTIONS = [
   { value: "profile", label: "Profile", icon: UserRound },
@@ -16,7 +16,7 @@ export const SETTINGS_SECTIONS = [
 
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number]["value"];
 
-/** Page frame for settings: title + section tabs, with the section's cards below. */
+/** Page frame for settings: title + links to the sections, with the section's cards below. */
 export function SettingsShell({
   section,
   onSectionChange,
@@ -24,7 +24,8 @@ export function SettingsShell({
   children,
 }: {
   section: SettingsSection;
-  onSectionChange: (section: SettingsSection) => void;
+  /** Styleguide only: shows a section in place instead of following its link. */
+  onSectionChange?: (section: SettingsSection) => void;
   /** Small print under the cards, e.g. which build is running. */
   footer?: React.ReactNode;
   children: React.ReactNode;
@@ -40,13 +41,17 @@ export function SettingsShell({
         title="Settings"
         description="Your profile, how AreSocial looks, and how you sign in."
       />
-      <div className="sticky top-14 z-20 -mx-4 mb-5 bg-canvas/90 px-4 py-2 backdrop-blur-xl sm:-mx-6 sm:px-6 md:static md:mx-0 md:bg-transparent md:px-0 md:backdrop-blur-none">
-        <SegmentedControl
+      <div className="sticky top-below-topbar z-20 -mx-4 mb-5 bg-canvas/90 px-4 py-2 backdrop-blur-xl sm:-mx-6 sm:px-6 md:static md:mx-0 md:bg-transparent md:px-0 md:backdrop-blur-none">
+        <SegmentedLinks
           aria-label="Settings sections"
           tone="tint"
-          options={[...SETTINGS_SECTIONS]}
+          options={SETTINGS_SECTIONS.map((s) => ({ ...s, href: `/settings/${s.value}` }))}
           value={section}
-          onChange={onSectionChange}
+          onNavigate={(next, event) => {
+            if (!onSectionChange) return;
+            event.preventDefault();
+            onSectionChange(next);
+          }}
         />
       </div>
       <div className="space-y-4">{children}</div>
@@ -58,11 +63,10 @@ export function SettingsShell({
 /** SettingsShell driven by the URL: each section is its own route. */
 export function RoutedSettingsShell({ footer, children }: { footer?: React.ReactNode; children: React.ReactNode }) {
   const pathname = usePathname();
-  const router = useRouter();
   const current = SETTINGS_SECTIONS.find((s) => pathname.startsWith(`/settings/${s.value}`))?.value ?? "profile";
 
   return (
-    <SettingsShell section={current} onSectionChange={(s) => router.push(`/settings/${s}`)} footer={footer}>
+    <SettingsShell section={current} footer={footer}>
       {children}
     </SettingsShell>
   );

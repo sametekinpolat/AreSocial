@@ -31,7 +31,7 @@ import { Button } from "@/components/ui/button";
 import { Avatar } from "@/components/ui/avatar";
 import { Chip } from "@/components/ui/chip";
 import { EmptyState } from "@/components/ui/empty-state";
-import { SegmentedControl } from "@/components/ui/segmented-control";
+import { SectionPanel, SectionTabList, SectionTabs, SegmentedControl } from "@/components/ui/segmented-control";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -51,6 +51,7 @@ import type { FlairOption } from "@aresocial/shared/validations/flair";
 import { AuthPrompt } from "@/components/auth/auth-prompt";
 import { InviteUserForm } from "@/components/communities/invite-user-form";
 import { CreateEventForm } from "@/components/communities/create-event-form";
+import { useMediaQuery } from "@/hooks/use-media-query";
 import { useMembership } from "@/hooks/use-membership";
 import { PostEditor, preloadPostEditorProps } from "@/components/post/editor/lazy-post-editor";
 import { useDiscardSheet } from "@/hooks/use-discard-sheet";
@@ -592,6 +593,9 @@ export function CommunityPageClient({
   const memberState = membership.isMember;
   const [showAuthPrompt, setShowAuthPrompt] = useState(false);
   const [mobileTab, setMobileTab] = useState<"posts" | "about">("posts");
+  // Large screens show both columns and no tabs, so the columns are no panels there.
+  const isWide = useMediaQuery("(min-width: 1024px)");
+  const panelProps = { forceMount: true, ...(isWide && { role: undefined, "aria-labelledby": undefined }) } as const;
   const list = useInfiniteFeed(`community:${community.id}:${currentSort}:${currentFlair ?? ""}`, feed, (cursor) =>
     loadCommunityPostsAction(community.id, currentSort, cursor, currentFlair)
   );
@@ -708,102 +712,104 @@ export function CommunityPageClient({
 
         </header>
 
-        {/* ── Mobile: Posts / About switch ── */}
-        <div className="mt-5 px-3 lg:hidden">
-          <SegmentedControl
-            aria-label="Community sections"
-            value={mobileTab}
-            onChange={setMobileTab}
-            options={[
-              { value: "posts", label: "Posts", icon: MessageCircle },
-              { value: "about", label: "About", icon: ScrollText },
-            ]}
-          />
-        </div>
-
-        {/* ── Content ── */}
-        <div className="grid grid-cols-1 gap-6 px-3 pt-4 sm:px-4 md:px-0 lg:grid-cols-[minmax(0,1fr)_320px] lg:pt-6">
-          <div className={cn("flex min-w-0 flex-col gap-4", mobileTab !== "posts" && "max-lg:hidden")}>
-            <SortTabs currentSort={currentSort} currentFlair={currentFlair} />
-            <FlairFilter flairs={community.flairs} current={currentFlair} sort={currentSort} />
-
-            {community.isClosed ? null : isLoggedIn && memberState ? (
-              <CommunityComposer
-                ref={composerRef}
-                communityId={community.id}
-                communityName={community.name}
-                flairs={{ flairs: community.flairs, required: community.flairRequired }}
-              />
-            ) : isBanned ? (
-              <div
-                ref={joinCalloutRef}
-                role="status"
-                className={cn(
-                  "flex items-start gap-2 rounded-card border border-line bg-surface-2 p-4 text-sm font-medium text-fg-muted transition-shadow duration-300",
-                  highlightJoin && "ring-4 ring-tint"
-                )}
-              >
-                <Ban className="mt-0.5 size-4 shrink-0" />
-                {BANNED_MESSAGE}
-              </div>
-            ) : (
-              <div
-                ref={joinCalloutRef}
-                className={cn(
-                  "flex items-center gap-3 rounded-card border border-tint-line bg-tint-softer p-4 transition-shadow duration-300",
-                  highlightJoin && "ring-4 ring-tint"
-                )}
-              >
-                <CommunityAvatar name={community.name} size="md" />
-                <p className="flex-1 text-sm font-medium">
-                  {isLoggedIn ? `Join c/${community.name} to start posting.` : "Log in to post, vote and RSVP."}
-                </p>
-                <Button
-                  size="sm"
-                  onClick={isLoggedIn ? handleJoinLeave : openAuthPrompt}
-                  disabled={isPending}
-                >
-                  {isLoggedIn ? "Join" : "Log in"}
-                </Button>
-              </div>
-            )}
-
-            {posts.length > 0 ? (
-              posts.map((post, i) => (
-                <PostCard
-                  key={post.id}
-                  post={{ ...post, communityName: community.name }}
-                  context="community"
-                  index={i}
-                  onGuestAction={openAuthPrompt}
-                  onDeleted={() => list.remove(post.id)}
-                />
-              ))
-            ) : (
-              <EmptyState
-                icon={<MessageCircle />}
-                title={currentFlair ? "No posts with this flair" : "No posts yet"}
-                description={
-                  currentFlair
-                    ? "Try another flair, or show every post."
-                    : `Be the first to share something with c/${community.name}.`
-                }
-              />
-            )}
-            <FeedMore
-              hasMore={list.hasMore}
-              isPending={list.isPending}
-              error={list.error}
-              added={list.added}
-              count={posts.length}
-              onMore={list.more}
+        <SectionTabs value={mobileTab} onChange={setMobileTab}>
+          {/* ── Mobile: Posts / About switch ── */}
+          <div className="mt-5 px-3 lg:hidden">
+            <SectionTabList
+              aria-label="Community sections"
+              options={[
+                { value: "posts", label: "Posts", icon: MessageCircle },
+                { value: "about", label: "About", icon: ScrollText },
+              ]}
             />
           </div>
 
-          <aside className={cn("min-w-0", mobileTab !== "about" && "max-lg:hidden")}>
-            <div className="lg:sticky lg:top-24">{aboutColumn}</div>
-          </aside>
-        </div>
+          {/* ── Content ── */}
+          <div className="grid grid-cols-1 gap-6 px-3 pt-4 sm:px-4 md:px-0 lg:grid-cols-[minmax(0,1fr)_320px] lg:pt-6">
+            <SectionPanel value="posts" {...panelProps} className={cn("flex min-w-0 flex-col gap-4", mobileTab !== "posts" && "max-lg:hidden")}>
+              <SortTabs currentSort={currentSort} currentFlair={currentFlair} />
+              <FlairFilter flairs={community.flairs} current={currentFlair} sort={currentSort} />
+
+              {community.isClosed ? null : isLoggedIn && memberState ? (
+                <CommunityComposer
+                  ref={composerRef}
+                  communityId={community.id}
+                  communityName={community.name}
+                  flairs={{ flairs: community.flairs, required: community.flairRequired }}
+                />
+              ) : isBanned ? (
+                <div
+                  ref={joinCalloutRef}
+                  role="status"
+                  className={cn(
+                    "flex items-start gap-2 rounded-card border border-line bg-surface-2 p-4 text-sm font-medium text-fg-muted transition-shadow duration-300",
+                    highlightJoin && "ring-4 ring-tint"
+                  )}
+                >
+                  <Ban className="mt-0.5 size-4 shrink-0" />
+                  {BANNED_MESSAGE}
+                </div>
+              ) : (
+                <div
+                  ref={joinCalloutRef}
+                  className={cn(
+                    "flex items-center gap-3 rounded-card border border-tint-line bg-tint-softer p-4 transition-shadow duration-300",
+                    highlightJoin && "ring-4 ring-tint"
+                  )}
+                >
+                  <CommunityAvatar name={community.name} size="md" />
+                  <p className="flex-1 text-sm font-medium">
+                    {isLoggedIn ? `Join c/${community.name} to start posting.` : "Log in to post, vote and RSVP."}
+                  </p>
+                  <Button
+                    size="sm"
+                    onClick={isLoggedIn ? handleJoinLeave : openAuthPrompt}
+                    disabled={isPending}
+                  >
+                    {isLoggedIn ? "Join" : "Log in"}
+                  </Button>
+                </div>
+              )}
+
+              {posts.length > 0 ? (
+                posts.map((post, i) => (
+                  <PostCard
+                    key={post.id}
+                    post={{ ...post, communityName: community.name }}
+                    context="community"
+                    index={i}
+                    onGuestAction={openAuthPrompt}
+                    onDeleted={() => list.remove(post.id)}
+                  />
+                ))
+              ) : (
+                <EmptyState
+                  icon={<MessageCircle />}
+                  title={currentFlair ? "No posts with this flair" : "No posts yet"}
+                  description={
+                    currentFlair
+                      ? "Try another flair, or show every post."
+                      : `Be the first to share something with c/${community.name}.`
+                  }
+                />
+              )}
+              <FeedMore
+                hasMore={list.hasMore}
+                isPending={list.isPending}
+                error={list.error}
+                added={list.added}
+                count={posts.length}
+                onMore={list.more}
+              />
+            </SectionPanel>
+
+            <SectionPanel value="about" {...panelProps} asChild className={cn("min-w-0", mobileTab !== "about" && "max-lg:hidden")}>
+              <aside>
+                <div className="lg:sticky lg:top-24">{aboutColumn}</div>
+              </aside>
+            </SectionPanel>
+          </div>
+        </SectionTabs>
       </div>
     </CommunityTheme>
   );

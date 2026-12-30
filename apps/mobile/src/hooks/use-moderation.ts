@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
-import type { MessageResponse, ModerationRemovedComment, ModerationRemovedPost, ModerationReport, ModerationReportStatus, Page, PlatformReport } from "@aresocial/shared/api";
-import type { PlatformDecisionInput } from "@aresocial/shared/validations/api";
+import type { MessageResponse, ModerationCommentsResponse, ModerationRemovedComment, ModerationRemovedPost, ModerationListedPost, ModerationReport, ModerationReportStatus, Page, PlatformReport } from "@aresocial/shared/api";
+import type { ModerationPostFilter, PlatformDecisionInput } from "@aresocial/shared/validations/api";
 import { useToast } from "@/components/ui";
 import { api } from "@/lib/api";
 import { errorMessage, isApiError } from "@/lib/errors";
@@ -48,7 +48,8 @@ export function useModerationReports(name: string, status: ModerationReportStatu
  * changes what feeds and post pages show, so everything is refetched, like
  * the web refreshing its pages. So does a ban (#401): the member count, the
  * team and event numbers. Mutes and lifting a restriction only touch the queue.
- * A conflict means someone else was first, so the queue is refetched too (#410).
+ * A conflict, or an item that is gone, means someone else was first, so the
+ * queue is refetched too (#410, #474).
  */
 function useModAction<V>(name: string, run: (vars: V) => Promise<MessageResponse>, options?: { refetchAll?: (vars: V) => boolean }) {
   return useQueueAction(moderationKeys.panel(name), run, options);
@@ -66,7 +67,7 @@ function useQueueAction<V>(queryKey: QueryKey, run: (vars: V) => Promise<Message
     },
     onError: (e) => {
       toast(errorMessage(e), "danger");
-      if (isApiError(e, "CONFLICT")) return queryClient.invalidateQueries({ queryKey });
+      if (isApiError(e, "CONFLICT") || isApiError(e, "NOT_FOUND")) return queryClient.invalidateQueries({ queryKey });
     },
   });
 }
@@ -85,6 +86,26 @@ export function useRemoveContent(name: string) {
   return useModAction(name, ({ kind, id, reason }: { kind: "post" | "comment"; id: string; reason?: string }) =>
     kind === "post" ? api.communities.moderation.removePost(name, id, reason) : api.communities.moderation.removeComment(name, id, reason)
   );
+}
+
+/** The community's posts, or its pinned ones, newest first, a page at a time (#463). Each page has the number of pinned ones. */
+export function useModerationPosts(name: string, filter: ModerationPostFilter) {
+  return useInfiniteQuery({
+    queryKey: [...moderationKeys.panel(name), "posts", filter],
+    queryFn: ({ pageParam }) => api.communities.moderation.posts(name, { filter, cursor: pageParam }),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: nextCursor<ModerationListedPost>,
+  });
+}
+
+/** The community's comments, newest first, a page at a time (#463). */
+export function useModerationComments(name: string) {
+  return useInfiniteQuery({
+    queryKey: [...moderationKeys.panel(name), "comments"],
+    queryFn: ({ pageParam }) => api.communities.moderation.comments(name, pageParam),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: nextCursor<ModerationCommentsResponse["items"][number]>,
+  });
 }
 
 /** What moderators removed, latest first, a page at a time (#454). Under the panel's key, so it refreshes with it. */

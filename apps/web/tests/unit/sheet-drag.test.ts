@@ -3,16 +3,33 @@ import { canDragSheet } from "@/components/ui/sheet";
 
 /** When a finger may drag a bottom sheet closed (#382). The browser tests send the touches. */
 
-type Fake = { scrollTop: number; parentElement: Fake | null; closest: () => Fake | null };
+type Fake = {
+  scrollTop: number;
+  clientHeight: number;
+  scrollHeight: number;
+  parentElement: Fake | null;
+  closest: (selector: string) => Fake | null;
+};
 
-/** page > sheet > box > item, each scrolled by the given distance. */
-function tree(scrolled: { page?: number; sheet?: number; box?: number } = {}, inTextField = false) {
-  const make = (scrollTop: number, parentElement: Fake | null): Fake => ({ scrollTop, parentElement, closest: () => null });
+const BOX_HEIGHT = 300;
+
+/** page > sheet > box > item, each scrolled by the given distance. `content` is the height of what's in the box. */
+function tree(
+  { content = BOX_HEIGHT, ...scrolled }: { page?: number; sheet?: number; box?: number; content?: number } = {},
+  inTextField = false
+) {
+  const make = (scrollTop: number, parentElement: Fake | null): Fake => ({
+    scrollTop,
+    clientHeight: BOX_HEIGHT,
+    scrollHeight: content,
+    parentElement,
+    closest: () => null,
+  });
   const page = make(scrolled.page ?? 0, null);
   const sheet = make(scrolled.sheet ?? 0, page);
   const box = make(scrolled.box ?? 0, sheet);
   const item = make(0, box);
-  if (inTextField) item.closest = () => item;
+  item.closest = (selector) => (selector.includes("sheet-body") ? box : inTextField ? item : null);
   return { item: item as unknown as Element, sheet: sheet as unknown as Element };
 }
 
@@ -45,6 +62,19 @@ describe("canDragSheet", () => {
 
   it("allows it during iOS's bounce above the top", () => {
     expect(canDrag({ sheet: -12 })).toBe(true);
+  });
+
+  it("refuses on content that doesn't fit, even at its top", () => {
+    expect(canDrag({ content: BOX_HEIGHT + 100 })).toBe(false);
+  });
+
+  it("allows it when the content only seems too tall by a rounded pixel", () => {
+    expect(canDrag({ content: BOX_HEIGHT + 1 })).toBe(true);
+  });
+
+  it("allows a drag from outside the content of a long sheet", () => {
+    const { sheet } = tree({ box: 40, content: BOX_HEIGHT + 100 });
+    expect(canDragSheet(sheet, sheet)).toBe(true);
   });
 
   it("refuses in a text field", () => {

@@ -27,11 +27,12 @@ import { LoginLink } from "@/components/auth/login-link";
 import { preloadPostEditorProps } from "@/components/post/editor/lazy-post-editor";
 import { loginHref } from "@/lib/auth-redirect";
 import { COMPOSE_FALLBACK_HREF, hasComposeListener, requestCompose } from "@/lib/compose";
+import { ConnectionBar, useConnectionNotice } from "@/components/connection-bar";
 import { useRealtime } from "@/components/realtime-provider";
 import { Logo } from "@/components/brand/logo";
 import { Avatar } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
-import { ModeToggle, ThemeSwitch } from "@/components/ui/mode-toggle";
+import { ModeToggle, ThemeMenuSwitch } from "@/components/ui/mode-toggle";
 import { CommunityAvatar } from "@/components/community/community-avatar";
 import { MobileQuickSearch, QuickSearch } from "@/components/search/quick-search";
 import {
@@ -102,6 +103,31 @@ function Badge({ count, className }: { count: number; className?: string }) {
   );
 }
 
+/* ── Skip link ─────────────────────────────────────────────────────────── */
+const MAIN_ID = "main-content";
+
+/** The first stop with Tab (#424): past the top bar and the sidebar. Outside the top bar, which slides away on phones. */
+function SkipLink() {
+  return (
+    <Button asChild className="fixed left-3 top-3 z-50 not-focus:sr-only">
+      <a
+        href={`#${MAIN_ID}`}
+        onClick={(e) => {
+          // Moves the focus itself: following the link would add a step to Back.
+          e.preventDefault();
+          const main = document.getElementById(MAIN_ID);
+          if (!main) return;
+          // Only now, so a click on empty space in the page never takes the focus (#420).
+          main.tabIndex = -1;
+          main.focus();
+        }}
+      >
+        Skip to content
+      </a>
+    </Button>
+  );
+}
+
 /* ── User menu ─────────────────────────────────────────────────────────── */
 function UserMenu({ isGlobalModerator }: { isGlobalModerator: boolean }) {
   const { data: session } = useSession();
@@ -154,7 +180,7 @@ function UserMenu({ isGlobalModerator }: { isGlobalModerator: boolean }) {
         </DropdownMenuItem>
         <DropdownMenuSeparator />
         <div className="px-1 py-1">
-          <ThemeSwitch />
+          <ThemeMenuSwitch />
         </div>
         <DropdownMenuSeparator />
         <DropdownMenuItem variant="destructive" onClick={signOutOrToast}>
@@ -384,16 +410,24 @@ export function AppShell({ userCommunities, accountBadge, isGlobalModerator = fa
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   const [isSheetOpen, setIsSheetOpen] = useState(false);
   const hidden = useHideOnScroll();
+  const notice = useConnectionNotice();
 
   return (
-    <div className="min-h-dvh bg-canvas bg-glow bg-fixed">
+    <div
+      className={cn(
+        "min-h-dvh bg-canvas bg-glow bg-fixed transition-[--notice-h] duration-300 ease-out-soft",
+        notice && "[--notice-h:--spacing(6)]"
+      )}
+    >
+      <SkipLink />
       {/* ── Top bar ── */}
       <header
         className={cn(
           "sticky top-0 z-40 border-b border-line bg-canvas/85 backdrop-blur-xl transition-transform duration-300 ease-out-soft",
-          hidden && "max-md:-translate-y-full"
+          hidden && !notice && "max-md:-translate-y-full"
         )}
       >
+        <ConnectionBar notice={notice} />
         <div className="grid h-14 grid-cols-[auto_1fr_auto] items-center gap-3 px-2 md:h-16 md:grid-cols-[1fr_minmax(0,36rem)_1fr] md:px-4">
           {/* Left: menu + logo */}
           <div className="flex items-center gap-1">
@@ -501,8 +535,10 @@ export function AppShell({ userCommunities, accountBadge, isGlobalModerator = fa
       <div className="flex">
         <aside
           aria-label="Sidebar"
+          // Hidden only by its width: nothing in it may take the focus.
+          inert={!isSidebarOpen}
           className={cn(
-            "sticky top-16 hidden h-[calc(100dvh-4rem)] shrink-0 overflow-hidden border-r border-line transition-[width] duration-300 ease-out-soft md:block",
+            "sticky top-below-topbar hidden h-[calc(100dvh-4rem-var(--notice-h))] shrink-0 overflow-hidden border-r border-line transition-[width] duration-300 ease-out-soft md:block",
             isSidebarOpen ? "w-72" : "w-0 border-r-0"
           )}
         >
@@ -511,7 +547,14 @@ export function AppShell({ userCommunities, accountBadge, isGlobalModerator = fa
           </div>
         </aside>
 
-        <main className="min-w-0 flex-1 pb-[calc(var(--bottombar-h)+var(--safe-bottom)+1.5rem)] md:pb-10">
+        <main
+          id={MAIN_ID}
+          onBlur={(e) => {
+            // Still focused when only the window lost the focus.
+            if (document.activeElement !== e.currentTarget) e.currentTarget.removeAttribute("tabindex");
+          }}
+          className="min-w-0 flex-1 scroll-mt-14 outline-none md:scroll-mt-16 pb-[calc(var(--bottombar-h)+var(--safe-bottom)+1.5rem)] md:pb-10"
+        >
           {children}
         </main>
       </div>

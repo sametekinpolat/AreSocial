@@ -16,6 +16,7 @@ import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { formClosedText } from "@/hooks/use-mod-action";
 import { useFormMessage } from "@/hooks/use-form-error";
 import { useSend } from "@/hooks/use-send";
@@ -162,16 +163,18 @@ export function ReportsTab({ communityId, communityName, reports, canManagePosts
                       Action against <span className="text-tint-text">{reportedName}</span>
                     </p>
                     {removes && <p className="text-xs text-fg-muted">Resolving removes the reported {removes}.{removes === "post" && report.post?.isEvent && ` ${EVENT_TAKEN_DOWN_HINT}`}</p>}
-                    <div role="radiogroup" aria-label="Action" className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+                    <RadioGroup
+                      aria-label="Action"
+                      value={resolving.action}
+                      onValueChange={(action) => setResolving((p) => (p ? { ...p, action } : p))}
+                      className="grid grid-cols-2 gap-2 sm:grid-cols-5"
+                    >
                       {userActions.map((opt) => {
                         const checked = resolving.action === opt.value;
                         return (
-                          <button
+                          <RadioGroupItem
                             key={opt.value}
-                            type="button"
-                            role="radio"
-                            aria-checked={checked}
-                            onClick={() => setResolving((p) => (p ? { ...p, action: opt.value } : p))}
+                            value={opt.value}
                             className={cn(
                               "rounded-control border px-3 py-2.5 text-left transition-colors",
                               opt.value === "none" && "col-span-2 sm:col-span-1",
@@ -186,10 +189,10 @@ export function ReportsTab({ communityId, communityName, reports, canManagePosts
                             <span className="block text-xs text-fg-subtle">
                               {opt.value === "none" && removes ? "Remove it, nothing more" : opt.hint}
                             </span>
-                          </button>
+                          </RadioGroupItem>
                         );
                       })}
-                    </div>
+                    </RadioGroup>
                     {(resolving.action !== "none" || removes) && (
                       <div className="space-y-1.5">
                         <Label htmlFor={`reason-${report.id}`} className="text-xs text-fg-muted">

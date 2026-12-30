@@ -15,7 +15,7 @@ import { InlineAlert } from "@/components/ui/inline-alert";
 import { RelativeTime } from "@/components/ui/relative-time";
 import { SectionCard } from "@/components/ui/section-card";
 import { SegmentedControl } from "@/components/ui/segmented-control";
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { Sheet, SheetBody, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { toast } from "@/components/ui/toast";
 import { PasswordInput } from "@/components/auth/password-input";
 import { CodeInput } from "@/components/auth/two-factor-code-field";
@@ -173,9 +173,9 @@ export function TwoFactorCard({ status, hasPassword }: { status: TwoFactorStatus
             <>
               <SheetHeader>
                 <SheetTitle>Save your recovery codes</SheetTitle>
-                <SheetDescription>Keep them somewhere safe, away from your phone.</SheetDescription>
               </SheetHeader>
               <SheetBody>
+                <SheetDescription>Keep them somewhere safe, away from your phone.</SheetDescription>
                 <RecoveryCodes codes={recoveryCodes} onDone={close} />
               </SheetBody>
             </>
@@ -244,14 +244,6 @@ function Row({
   );
 }
 
-function SheetBody({ children }: { children: React.ReactNode }) {
-  return (
-    <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-6">
-      {children}
-    </div>
-  );
-}
-
 type Done = (result: Extract<TwoFactorResult, { success: string }>) => void;
 
 /** Adding a method: the password and which one, then its first code. */
@@ -311,6 +303,8 @@ function AddMethod({
     <>
       <SheetHeader>
         <SheetTitle>{turningOn ? "Turn on two-factor authentication" : METHOD[method].add}</SheetTitle>
+      </SheetHeader>
+      <SheetBody>
         <SheetDescription>
           {setup
             ? "Enter the code to finish."
@@ -318,8 +312,6 @@ function AddMethod({
               ? "Choose how you get your codes. Your other devices will be signed out."
               : "Enter your password to start."}
         </SheetDescription>
-      </SheetHeader>
-      <SheetBody>
         {!setup ? (
           <form onSubmit={begin} className="space-y-4">
             {error && <InlineAlert tone="danger">{error}</InlineAlert>}
@@ -450,9 +442,9 @@ function ConfirmChange({ task, methods, onDone }: { task: Exclude<Task, { kind: 
     <>
       <SheetHeader>
         <SheetTitle>{text.title}</SheetTitle>
-        <SheetDescription>{text.description}</SheetDescription>
       </SheetHeader>
       <SheetBody>
+        <SheetDescription>{text.description}</SheetDescription>
         <form onSubmit={handleSubmit} className="space-y-4">
           {error && <InlineAlert tone="danger">{error}</InlineAlert>}
           <IdentityProofFields id="two-factor-proof" proof={proof} disabled={isPending} onChange={() => setError(null)} />

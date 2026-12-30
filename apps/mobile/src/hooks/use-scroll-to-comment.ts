@@ -11,9 +11,10 @@ const MAX_TRIES = 30;
  * for (`linkedIndex`, -1 for none; #419). The linked one is lined up again
  * when the post above it changes height (its full text and photos load
  * later), until the list is touched. `linkedMark` goes on it, for the screen
- * reader's focus.
+ * reader's focus. A new `visit` (another link, or a tapped push, #489) starts
+ * over on the same screen.
  */
-export function useScrollToComment(list: RefObject<FlatList | null>, linkedIndex: number) {
+export function useScrollToComment(list: RefObject<FlatList | null>, linkedIndex: number, visit: string) {
   const linkedMark = useRef<ComponentRef<typeof View>>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const tries = useRef(0);
@@ -44,7 +45,13 @@ export function useScrollToComment(list: RefObject<FlatList | null>, linkedIndex
       go(linkedIndex, false);
     }, SETTLE_MS);
   }, [go, linkedIndex]);
-  useEffect(toLinked, [toLinked]);
+  useEffect(() => {
+    // The last visit's scroll may be for a row that is gone.
+    clearTimeout(timer.current);
+    landed.current = false;
+    released.current = false;
+  }, [visit]);
+  useEffect(toLinked, [toLinked, visit]);
 
   return {
     linkedMark,

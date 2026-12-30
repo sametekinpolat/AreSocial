@@ -30,6 +30,8 @@ const LISTS: [scope: string, kind: CursorKind][] = [
   [`saved-comments:${ID}`, "date"],
   ...["urgent", "others", "about-you"].map((group): [string, CursorKind] => [`reports:${ID}:PENDING:${group}`, "date"]),
   [`reports:${ID}:DISMISSED:all`, "date"],
+  [`mod-posts:pinned:${ID}`, "date"],
+  [`mod-comments:${ID}`, "date"],
   [`removed:post:${ID}`, "date"],
   [`removed:comment:${ID}`, "date"],
   ...NOTIFICATION_FILTERS.map((filter): [string, CursorKind] => [`notifications:${ID}:${filter}`, "date"]),

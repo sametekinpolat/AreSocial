@@ -25,6 +25,7 @@ import {
 import { createEvent, notifyEventMembers, setRsvp } from "@/lib/services/events";
 import { getComposerFlairs } from "@/lib/services/flairs";
 import { canMessage, setWhoCanMessage } from "@/lib/services/messages";
+import { getPanelContent } from "@/lib/services/moderated-content";
 import {
   deleteCommunity,
   getModeratedCommunity,
@@ -333,8 +334,9 @@ describe("moderation afterwards", () => {
 
     expect(await getModeratedCommunity(w.community.name, w.globalMod.id)).toMatchObject({ isDeleted: true });
     expect((await getModerationContext(w.globalMod.id, w.community.id)).hasAnyAccess).toBe(true);
-    const panel = await getModerationPanel(w.community.id, await getModerationContext(w.globalMod.id, w.community.id));
-    expect(panel.posts.map((p) => p.id)).toContain(w.post.id);
+    const viewer = await getModerationContext(w.globalMod.id, w.community.id);
+    const panel = await getModerationPanel(w.community.id, viewer);
+    expect((await getPanelContent(w.community.id, viewer)).posts.map((p) => p.id)).toContain(w.post.id);
     expect(panel.modLogs.map((l) => l.action)).toContain("DELETE_COMMUNITY");
     expect((await getPlatformModerationOverview(w.globalMod.id)).map((c) => c.name)).toEqual([w.other.name]);
   });

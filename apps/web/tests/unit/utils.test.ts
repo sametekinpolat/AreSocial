@@ -42,6 +42,32 @@ describe("slugify", () => {
   });
 });
 
+describe("slugify with Turkish and other accented letters (#494)", () => {
+  it.each([
+    ["Öğrenci işleri çok yavaş", "ogrenci_isleri_cok_yavas"],
+    ["Üşüdüm, kütüphane neden soğuk?", "usudum_kutuphane_neden_soguk"],
+    ["çğıöşü ÇĞIÖŞÜ", "cgiosu_cgiosu"],
+    ["IŞIK İzmir ığdır", "isik_izmir_igdir"],
+    ["Çığ", "cig"],
+    ["Café Straße Østerbro", "cafe_strasse_osterbro"],
+  ])("%j → %s", (title, slug) => {
+    expect(slugify(title)).toBe(slug);
+    // The same title typed as plain letters plus separate accents.
+    expect(slugify(title.normalize("NFD"))).toBe(slug);
+  });
+
+  it("keeps the addresses that titles with signs have today", () => {
+    expect(slugify("Nike™ shoes")).toBe("nike_shoes");
+    expect(slugify("E=mc² explained")).toBe("emc_explained");
+    expect(slugify("Wait… what?")).toBe("wait_what");
+  });
+
+  it("falls back to 'post' for other scripts", () => {
+    expect(slugify("Привет")).toBe("post");
+    expect(slugify("日本語")).toBe("post");
+  });
+});
+
 describe("postPath", () => {
   it("builds the canonical post URL", () => {
     expect(postPath("arel", "abc123", "My first post")).toBe("/communities/arel/comments/abc123/my_first_post");

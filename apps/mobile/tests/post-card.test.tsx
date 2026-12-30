@@ -1,8 +1,9 @@
-import { Dimensions, Share } from "react-native";
+import { Dimensions, Platform, Share } from "react-native";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import { router } from "expo-router";
 import { State } from "react-native-gesture-handler";
 import { fireGestureHandler, getByGestureTestId } from "react-native-gesture-handler/jest-utils";
+import { DOUBLE_TAP_MS } from "@/components/post/double-tap-upvote";
 import { PostCard } from "@/components/post/post-card";
 import { LECTURER_BADGE, makePost } from "./fixtures";
 import { TestProviders, testQueryClient } from "./providers";
@@ -70,6 +71,47 @@ describe("PostCard", () => {
     expect(screen.getAllByHintText("Pinch or double tap to zoom")).toHaveLength(1);
     await fireEvent.press(screen.getByRole("button", { name: "Close photo" }));
     expect(screen.queryByText("1 of 2")).toBeNull();
+  });
+
+  describe("opening a photo with a screen reader (#706)", () => {
+    const originalOS = Platform.OS;
+    afterEach(() => {
+      Platform.OS = originalOS;
+      jest.useRealTimers();
+    });
+
+    const showPhoto = async (os: "ios" | "android") => {
+      Platform.OS = os;
+      const photo = { id: "p1", url: "https://cdn.example.com/1.jpg", alt: "A whiteboard", width: 800, height: 600 };
+      await wrap(<PostCard post={makePost({ media: { kind: "photos", photos: [photo] } })} context="detail" />);
+      await fireEvent(screen.getByLabelText("Photo"), "layout", { nativeEvent: { layout: { width: 320, height: 240 } } });
+      jest.useFakeTimers();
+      return screen.getByLabelText("A whiteboard. Opens full screen");
+    };
+    const viewer = () => screen.queryByRole("button", { name: "Close photo" });
+
+    it("opens at once with VoiceOver, without an extra action", async () => {
+      const photo = await showPhoto("ios");
+      expect(photo.props.accessibilityActions).toBeUndefined();
+      await fireEvent(photo, "accessibilityTap");
+      expect(viewer()).toBeOnTheScreen();
+    });
+
+    it("opens at once with TalkBack's activate action", async () => {
+      const photo = await showPhoto("android");
+      expect(photo.props.accessibilityActions).toEqual([{ name: "activate" }]);
+      await fireEvent(photo, "accessibilityAction", { nativeEvent: { actionName: "activate" } });
+      expect(viewer()).toBeOnTheScreen();
+    });
+
+    it("still waits for a second tap when touched", async () => {
+      const photo = await showPhoto("ios");
+      await fireEvent.press(photo, { nativeEvent: { pageX: 40, pageY: 30 } });
+      await act(async () => jest.advanceTimersByTime(DOUBLE_TAP_MS - 1));
+      expect(viewer()).toBeNull();
+      await act(async () => jest.advanceTimersByTime(1));
+      expect(viewer()).toBeOnTheScreen();
+    });
   });
 
   describe("loading an album (#431)", () => {

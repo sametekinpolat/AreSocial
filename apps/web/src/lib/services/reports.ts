@@ -387,7 +387,7 @@ export async function reviewPlatformReport(
   return guard("reviewPlatformReport", "Something went wrong.", async () => {
     let hidden = 0;
     let told: string[] = [];
-    const target = contentTarget(report);
+    const target = contentTarget(report) ?? (report.messageId ? { messageId: report.messageId } : null);
     const decided = await prisma.$transaction(async (tx) => {
       // Every path locks the content before its reports, so two moderators can't block each other (#456).
       if (decision === "remove" && target) await lockContent(tx, target);

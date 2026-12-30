@@ -45,10 +45,10 @@ test.afterAll(async () => {
   await query(`DELETE FROM "Community" WHERE id = $1`, [club.id]);
 });
 
-const tab = (page: Page, name: string) => page.getByRole("tablist", { name: "Sort feed" }).getByRole("tab", { name });
+const tab = (page: Page, name: string) => page.getByRole("radiogroup", { name: "Sort feed" }).getByRole("radio", { name });
 const cards = (page: Page) => page.getByRole("article").filter({ hasText: `Top ${tag}` });
 const card = (page: Page, title: string) => page.getByRole("article").filter({ hasText: title });
-const selected = (page: Page, name: string) => expect(tab(page, name)).toHaveAttribute("aria-selected", "true");
+const selected = (page: Page, name: string) => expect(tab(page, name)).toBeChecked();
 
 async function scrollToAll(page: Page) {
   await expect(async () => {

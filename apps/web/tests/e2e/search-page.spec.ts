@@ -23,7 +23,7 @@ test.describe("search page", () => {
     await page.getByRole("tab", { name: /People/ }).click();
     await expect(page).toHaveURL(/type=users/);
     await expect(page.getByRole("link", { name: `u/${USERS.owner.username}` })).toBeVisible();
-    await page.getByRole("tab", { name: "Most karma" }).click();
+    await page.getByRole("radio", { name: "Most karma" }).click();
     await expect(page).toHaveURL(/sort=top/);
     await expect(page.getByRole("link", { name: `u/${USERS.owner.username}` })).toBeVisible();
 

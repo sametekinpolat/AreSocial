@@ -82,10 +82,10 @@ describe("openStream", () => {
     s.abort.abort();
   });
 
-  it("sends a heartbeat comment while idle", async () => {
+  it("sends a heartbeat while idle, as an event that browsers pass on", async () => {
     const s = open();
     await vi.advanceTimersByTimeAsync(HEARTBEAT_MS);
-    expect(s.text()).toContain(": ping\n\n");
+    expect(s.text()).toContain("event: ping\ndata: {}\n\n");
     s.abort.abort();
   });
 

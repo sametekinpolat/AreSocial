@@ -245,15 +245,15 @@ test("a vote on a comment stays after Back, also in the profile's plain score", 
   const body = `Worth a vote ${club.name}`;
   const id = await makeComment(club, await makePost(club, title), body);
   const row = visible(page.getByRole("listitem").filter({ hasText: body }));
-  const comments = page.getByRole("radio", { name: "Comments" }).or(page.getByRole("tab", { name: "Comments" }));
+  const comments = page.getByRole("tab", { name: "Comments" });
 
   await open(page, `/u/${USERS.owner.username}`);
-  await visible(comments).click();
+  await comments.click();
   await expect(row).toHaveText(/0\s*$/);
   await row.getByRole("link", { name: title }).click();
   await vote(comment(page, id));
   await page.goBack();
-  await visible(comments).click();
+  await comments.click();
   await expect(row).toHaveText(/1\s*$/);
 
   await page.goForward();
@@ -268,11 +268,11 @@ test("a saved comment stays saved after Back, and Saved shows what you saved and
   const oldId = await makeComment(club, postId, old);
   const freshId = await makeComment(club, postId, fresh);
   await query(`INSERT INTO "SavedComment" ("userId", "commentId") VALUES ($1, $2)`, [club.memberId, oldId]);
-  const comments = page.getByRole("radio", { name: "Comments" }).or(page.getByRole("tab", { name: "Comments" }));
+  const comments = page.getByRole("tab", { name: "Comments" });
   const row = (body: string) => page.getByRole("listitem").filter({ hasText: body }).filter({ visible: true });
 
   await open(page, "/saved");
-  await visible(comments).click();
+  await comments.click();
   await row(old).getByRole("link", { name: title }).click();
   await comment(page, freshId).getByRole("button", { name: "Save comment" }).click();
   await expect(toast(page, "Comment saved")).toBeVisible();
@@ -288,7 +288,7 @@ test("a saved comment stays saved after Back, and Saved shows what you saved and
   // Back to Saved: the new one is there, the other is gone.
   await page.goBack();
   await expect(page).toHaveURL(/\/saved$/);
-  await visible(comments).click();
+  await comments.click();
   await expect(row(fresh)).toHaveCount(1);
   await expect(row(old)).toHaveCount(0);
 
@@ -298,6 +298,6 @@ test("a saved comment stays saved after Back, and Saved shows what you saved and
   await page.goForward();
   await expect(comment(page, freshId).getByRole("button", { name: "Save comment" })).toHaveAttribute("aria-pressed", "false");
   await page.goBack();
-  await visible(comments).click();
+  await comments.click();
   await expect(row(fresh)).toHaveCount(0);
 });

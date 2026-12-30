@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { toPlainLetters } from "../format";
 import { reason } from "./evidence";
 import { multilineText } from "./text";
 
@@ -10,14 +11,9 @@ export const COMMUNITY_LIMITS = {
   descriptionMax: 500,
 } as const;
 
-/** Letters that don't come apart into a plain letter and an accent. */
-const PLAIN_LETTERS: Record<string, string> = { ı: "i", ø: "o", Ø: "O", ł: "l", Ł: "L", đ: "d", Đ: "D", ß: "ss", æ: "ae", Æ: "AE", œ: "oe", Œ: "OE" };
-
 /** Turns free text ("Fotoğraf Kulübü!") into a valid name ("Fotograf_Kulubu"). */
 export function toCommunityName(text: string): string {
-  return text
-    .replace(/[ıøØłŁđĐßæÆœŒ]/g, (letter) => PLAIN_LETTERS[letter]!)
-    .normalize("NFD")
+  return toPlainLetters(text)
     .replace(/[^\w\s]/g, "")
     .trim()
     .replace(/\s+/g, "_")

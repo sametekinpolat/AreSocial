@@ -63,7 +63,9 @@ import type {
   ModeratorPermissionSet,
   SearchResponse,
   SearchSuggestionsResponse,
+  ModerationCommentsResponse,
   ModerationPanelResponse,
+  ModerationPostsResponse,
   ModerationReportsResponse,
   PlatformReportsResponse,
   ReportedMessageContext,
@@ -98,7 +100,7 @@ import { TRUSTED_DEVICE_HEADER } from "../two-factor";
 import type { RichTextDoc } from "../rich-text/schema";
 import type { SearchSort, SearchType } from "../validations/search";
 import type { PushNotificationType } from "../validations/settings";
-import type { CommunityDirectorySort, CommunityPostSort, HomeFeedSort, NotificationsQuery, ReportUserActionKey } from "../validations/api";
+import type { CommunityDirectorySort, CommunityPostSort, HomeFeedSort, ModerationPostFilter, NotificationsQuery, ReportUserActionKey } from "../validations/api";
 
 /**
  * Typed client for `/api/v1` (#162), used by the mobile app. Every method
@@ -880,6 +882,12 @@ export function createApiClient(options: ApiClientOptions) {
           post<MessageResponse>(`${modPath(name)}/posts/${encodeURIComponent(id)}/remove`, { reason }, "required"),
         removeComment: (name: string, id: string, reason?: string) =>
           post<MessageResponse>(`${modPath(name)}/comments/${encodeURIComponent(id)}/remove`, { reason }, "required"),
+        /** The community's posts, or its pinned ones, newest first, a page at a time (#463). Needs "manage posts". */
+        posts: (name: string, query: { filter: ModerationPostFilter; cursor?: string }) =>
+          request<ModerationPostsResponse>(`${modPath(name)}/posts`, { query, auth: "required" }),
+        /** The community's comments, newest first, a page at a time (#463). Needs "manage posts". */
+        comments: (name: string, cursor?: string) =>
+          request<ModerationCommentsResponse>(`${modPath(name)}/comments`, { query: { cursor }, auth: "required" }),
         /** What moderators removed, latest first, a page at a time (#454). Needs "manage posts". */
         removedPosts: (name: string, cursor?: string) =>
           request<Page<ModerationRemovedPost>>(`${modPath(name)}/removed/posts`, { query: { cursor }, auth: "required" }),
