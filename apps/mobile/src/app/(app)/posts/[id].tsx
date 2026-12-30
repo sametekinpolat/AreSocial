@@ -1,11 +1,11 @@
-import { useEffect, useReducer, useRef, useState } from "react";
+import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { ActivityIndicator, FlatList, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Stack, router, useLocalSearchParams } from "expo-router";
 import { Clock, CloudOff, FileX, Flame, History, MessageCircle, UserX } from "lucide-react-native";
 import { buildCommentTree, type CommentData, type CommentSort } from "@aresocial/shared/comments";
 import { resolveCommunityColor } from "@aresocial/shared/design";
-import { commentPath, formatCount } from "@aresocial/shared/format";
+import { commentPath, formatCount, formatRelativeDate } from "@aresocial/shared/format";
 import type { FeedPostData } from "@aresocial/shared/posts";
 import { linkedCommentId } from "@aresocial/shared/validations/api";
 import { hasUnknownRichText } from "@aresocial/shared/rich-text/unknown";
@@ -123,46 +123,55 @@ function PostWithComments({
   const [, rerender] = useReducer((n: number) => n + 1, 0);
   const renderScroll = useKeyboardScroll();
 
-  const tree = buildCommentTree(comments.data?.items ?? [], sort, comments.data?.linked);
-  const rows = commentRows(tree, collapsed);
+  const { items, linked: linkedPath } = comments.data ?? {};
+  const tree = useMemo(() => buildCommentTree(items ?? [], sort, linkedPath), [items, sort, linkedPath]);
+  const rows = useMemo(() => commentRows(tree, collapsed), [tree, collapsed]);
   const replyTo = mode.kind === "reply" ? mode.parent.id : null;
   const reveal = useRevealRow(list, rows.findIndex((r) => !r.more && r.node.id === replyTo), replyTo);
-  const linkedId = comments.data?.linked?.at(-1) ?? null;
+  const linkedId = linkedPath?.at(-1) ?? null;
   const scroll = useScrollToComment(list, linkedId ? rows.findIndex((r) => !r.more && r.node.id === linkedId) : -1, visit);
   const visibleCount = post.commentCount;
 
-  // The bar is replaced: what is in it is kept first (#428).
-  const switchTo = async (next: ComposerMode) => {
-    await bar.current?.save();
-    setMode(next);
-  };
+  const loadingReplies = moreReplies.isPending ? moreReplies.variables.parentId : null;
+  const loadReplies = useRef<(parentId: string) => void>(null);
+  useEffect(() => {
+    loadReplies.current = (parentId) => {
+      if (!moreReplies.isPending) moreReplies.mutate({ parentId, sort });
+    };
+  });
 
-  const ctx: CommentThreadContext = {
-    postId: post.id,
-    communityName: post.communityName,
-    postAuthorId: post.authorId,
-    viewerId: user?.id ?? null,
-    commentUrl: (id: string) => siteUrl(commentPath(post.communityName, post.id, post.title, id)),
-    linkedId,
-    linkedMark: scroll.linkedMark,
-    collapsed,
-    onToggleCollapse: (cid: string) =>
-      setCollapsed((prev) => {
-        const next = new Set(prev);
-        if (!next.delete(cid)) next.add(cid);
-        return next;
-      }),
-    onReply: (parent: CommentData) => void switchTo({ kind: "reply", parent }),
-    onEdit: (comment: CommentData) => {
-      // Saving from here would drop what this app doesn't know (#444).
-      if (hasUnknownRichText(comment.content)) return toast("This version of the app can't edit this comment. Edit it on the website.", "warning");
-      void switchTo({ kind: "edit", comment });
-    },
-    onMoreReplies: (id: string) => {
-      if (!moreReplies.isPending) moreReplies.mutate({ parentId: id, sort });
-    },
-    loadingReplies: moreReplies.isPending ? (moreReplies.variables?.parentId ?? null) : null,
-  };
+  // Stays the same between renders: a new one redraws every comment (#492).
+  const { id: postId, communityName, authorId: postAuthorId, title } = post;
+  const viewerId = user?.id ?? null;
+  const { linkedMark } = scroll;
+  const ctx = useMemo<CommentThreadContext>(() => {
+    // The bar is replaced: what is in it is kept first (#428).
+    const switchTo = async (next: ComposerMode) => {
+      await bar.current?.save();
+      setMode(next);
+    };
+    return {
+      postId,
+      communityName,
+      postAuthorId,
+      viewerId,
+      commentUrl: (id) => siteUrl(commentPath(communityName, postId, title, id)),
+      linkedMark,
+      onToggleCollapse: (id) =>
+        setCollapsed((prev) => {
+          const next = new Set(prev);
+          if (!next.delete(id)) next.add(id);
+          return next;
+        }),
+      onReply: (parent) => void switchTo({ kind: "reply", parent }),
+      onEdit: (comment) => {
+        // Saving from here would drop what this app doesn't know (#444).
+        if (hasUnknownRichText(comment.content)) return toast("This version of the app can't edit this comment. Edit it on the website.", "warning");
+        void switchTo({ kind: "edit", comment });
+      },
+      onMoreReplies: (id) => loadReplies.current?.(id),
+    };
+  }, [postId, communityName, postAuthorId, title, viewerId, linkedMark, toast]);
 
   // A sent comment is scrolled into view once it's in the list and the
   // keyboard has closed: until then the keyboard sets the scroll position.
@@ -248,7 +257,14 @@ function PostWithComments({
         initialNumToRender={INITIAL_ROWS + (comments.data?.linked?.length ?? 0)}
         renderItem={({ item }) => (
           <View onLayout={(e) => reveal.onRowLayout(rowKey(item), e)}>
-            <CommentItem row={item} ctx={ctx} />
+            <CommentItem
+              row={item}
+              ctx={ctx}
+              collapsed={item.collapsible && collapsed.has(item.node.id)}
+              linked={!item.more && item.node.id === linkedId}
+              loading={!!item.more && item.node.id === loadingReplies}
+              age={formatRelativeDate(item.node.createdAt, { suffix: false })}
+            />
           </View>
         )}
         ListHeaderComponent={header}

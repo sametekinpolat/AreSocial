@@ -13,10 +13,11 @@ import { UserName } from "@/components/user/user-name";
 import { Avatar, Button, Chip, MenuItem, RelativeTime, Sheet, Text } from "@/components/ui";
 import { useBlockActions } from "@/hooks/use-blocks";
 import { useDeleteComment, useSaveComment, useSignedIn, useVoteComment } from "@/hooks/use-comments";
-import type { CommentRow } from "@/lib/comment-rows";
+import { sameFields, sameRow, type CommentRow } from "@/lib/comment-rows";
 import { cx } from "@/lib/cx";
 import { useTheme } from "@/theme/theme-provider";
 
+/** The same for every comment: a change redraws them all (#492), so what differs per comment is a prop of its own. */
 export type CommentThreadContext = {
   postId: string;
   /** For moderator actions (#270). */
@@ -25,34 +26,45 @@ export type CommentThreadContext = {
   viewerId: string | null;
   /** Link to a comment on the website, for Share. */
   commentUrl: (id: string) => string;
-  /** The comment a link asked for (#419): highlighted, and `linkedMark` takes the screen reader's focus. */
-  linkedId: string | null;
+  /** Goes on the linked comment (#419), for the screen reader's focus. */
   linkedMark: RefObject<ComponentRef<typeof View> | null>;
-  collapsed: ReadonlySet<string>;
   onToggleCollapse: (id: string) => void;
   onReply: (comment: CommentData) => void;
   onEdit: (comment: CommentData) => void;
   /** Loads more replies to a comment (#205). */
   onMoreReplies: (id: string) => void;
-  /** The comment whose replies are loading. */
-  loadingReplies: string | null;
+};
+
+type CommentItemProps = {
+  row: CommentRow;
+  ctx: CommentThreadContext;
+  collapsed: boolean;
+  /** The comment a link asked for (#419): highlighted. */
+  linked: boolean;
+  /** For a "more" row: its replies are loading. */
+  loading: boolean;
+  /** The time as shown ("5m"). Only here so the comment redraws when it changes. */
+  age: string;
 };
 
 /**
  * One comment in the thread (#178), like the web's CommentItem: thread lines
  * for the replies it sits in (tap one to collapse that thread), avatar,
  * header, Markdown body and actions. Deleted, removed, unavailable and
- * blocked comments get the web's wording.
+ * blocked comments get the web's wording. Redraws only when something it
+ * shows has changed (#492).
  */
-export const CommentItem = memo(function CommentItem({ row, ctx }: { row: CommentRow; ctx: CommentThreadContext }) {
-  return row.more ? <MoreReplies row={row} ctx={ctx} /> : <Comment row={row} ctx={ctx} />;
-});
+export const CommentItem = memo(
+  function CommentItem({ row, ctx, collapsed, linked, loading }: CommentItemProps) {
+    return row.more ? <MoreReplies row={row} ctx={ctx} loading={loading} /> : <Comment row={row} ctx={ctx} collapsed={collapsed} linked={linked} />;
+  },
+  (a, b) => sameFields(a, b, ["row"]) && sameRow(a.row, b.row)
+);
 
 /** "Show N more replies" under a comment's loaded replies (#205), indented like them. */
-function MoreReplies({ row, ctx }: { row: CommentRow; ctx: CommentThreadContext }) {
+function MoreReplies({ row, ctx, loading }: Pick<CommentItemProps, "row" | "ctx" | "loading">) {
   const { node, lines } = row;
   const { colors } = useTheme();
-  const loading = ctx.loadingReplies === node.id;
   const n = node.moreReplies;
   return (
     <View className="flex-row px-3">
@@ -84,16 +96,14 @@ function MoreReplies({ row, ctx }: { row: CommentRow; ctx: CommentThreadContext 
   );
 }
 
-function Comment({ row, ctx }: { row: CommentRow; ctx: CommentThreadContext }) {
+function Comment({ row, ctx, collapsed, linked }: Pick<CommentItemProps, "row" | "ctx" | "collapsed" | "linked">) {
   const { node, depth, lines, replyingTo, collapsible } = row;
   const { colors } = useTheme();
   const [revealed, setRevealed] = useState(false);
-  const collapsed = collapsible && ctx.collapsed.has(node.id);
   const hidden = node.isHidden && !revealed;
   const gone = node.isDeleted || node.isUnavailable;
   const isReply = depth > 0;
   const { linkedMark } = ctx;
-  const linked = ctx.linkedId === node.id;
   const replies = Math.max(node.descendantCount, node.replyCount);
   const goneLabel = node.isUnavailable ? "Comment unavailable" : node.removedByMod ? "Removed by moderators" : "Deleted comment";
 
