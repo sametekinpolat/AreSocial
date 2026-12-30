@@ -10,7 +10,7 @@ import {
 import { registerUser } from "@/lib/services/account";
 import { verifySignUpWithPassword } from "@/lib/services/signup-link";
 import { verifyPasswordLogin } from "@/lib/services/login";
-import { requestPasswordReset } from "@/lib/services/password-reset";
+import { requestPasswordReset, resetPassword } from "@/lib/services/password-reset";
 import { createBadge } from "@/lib/services/badges";
 import { requestStaffVerification } from "@/lib/services/staff-verification";
 import { disconnectProvider, providerSignInError } from "@/lib/services/sign-in-methods";
@@ -110,6 +110,94 @@ describe("sign-up", () => {
     expect(await signUp("gone@arel.edu.tr", "back_again")).toMatchObject({ ok: true });
     expect(await prisma.user.count({ where: { username: "back_again" } })).toBe(0);
     expect(sendVerificationEmail).not.toHaveBeenCalled();
+  });
+});
+
+describe("a password reset (#405)", () => {
+  const NEW_PASSWORD = APP_PASSWORD;
+  const DAY = 86_400_000;
+  const dates = (username: string) =>
+    prisma.user.findUniqueOrThrow({ where: { username }, select: { emailVerified: true, universityEmailVerifiedAt: true } });
+  const resetLink = async (email: string) => {
+    expectOk(await requestPasswordReset({ email }, ip()));
+    return lastLink(sendPasswordResetEmail);
+  };
+  const reset = async (email: string, password = NEW_PASSWORD) =>
+    resetPassword(await resetLink(email), { password, confirm: password });
+
+  it("confirms both addresses of an unopened sign-up, which can then move to a personal email and back", async () => {
+    const email = "elif@istanbularel.edu.tr";
+    expectOk(await signUp(email, "elif"));
+    expect(await dates("elif")).toEqual({ emailVerified: null, universityEmailVerifiedAt: null });
+
+    expectOk(await reset(email));
+    const { emailVerified, universityEmailVerifiedAt } = await dates("elif");
+    expect(emailVerified).toBeInstanceOf(Date);
+    expect(universityEmailVerifiedAt).toEqual(emailVerified);
+
+    // What the web's Settings and the app read.
+    const { id } = await prisma.user.findUniqueOrThrow({ where: { username: "elif" } });
+    expect(await getAccountSettings(id)).toMatchObject({ emailVerified, universityEmailVerifiedAt });
+    const token = await tokenFor({ email });
+    expect(await json<EmailAddresses>(await addressesRoute(request("/api/v1/me/email", { token }), ctx()), 200)).toMatchObject({
+      universityEmailVerified: true,
+      contactIsUniversity: true,
+    });
+
+    expectOk(await requestEmailChange(id, { email: "elif.personal@gmail.com", password: NEW_PASSWORD }));
+    expectOk(await confirmEmailChange(id, lastLink(sendEmailChangeEmail)));
+    expect(await getAccountSettings(id)).toMatchObject({ email: "elif.personal@gmail.com", contactIsUniversity: false });
+    expectOk(await useUniversityAsContact(id));
+    expect(await getAccountSettings(id)).toMatchObject({ email, contactIsUniversity: true });
+  });
+
+  it("matches the two addresses whatever their case", async () => {
+    const user = await makeUser({ email: "case@istanbularel.edu.tr", username: "case_user" });
+    await prisma.user.update({ where: { id: user.id }, data: { universityEmail: "Case@IstanbulArel.edu.tr" } });
+    expectOk(await reset("case@istanbularel.edu.tr"));
+    expect((await dates("case_user")).universityEmailVerifiedAt).toBeInstanceOf(Date);
+  });
+
+  it("sent to a personal address doesn't confirm an unproven university address", async () => {
+    const user = await makeUser({ email: "deniz@gmail.com", username: "deniz" });
+    await prisma.user.update({ where: { id: user.id }, data: { emailVerified: null, universityEmail: "deniz@istanbularel.edu.tr" } });
+    expectOk(await reset("deniz@gmail.com"));
+    const after = await dates("deniz");
+    expect(after.emailVerified).toBeInstanceOf(Date);
+    expect(after.universityEmailVerifiedAt).toBeNull();
+  });
+
+  it("changes neither date of a verified account", async () => {
+    const { id, email } = await member();
+    const before = { emailVerified: new Date(Date.now() - 2 * DAY), universityEmailVerifiedAt: new Date(Date.now() - 3 * DAY) };
+    await prisma.user.update({ where: { id }, data: before });
+    expectOk(await reset(email!));
+    expect(await dates("ali")).toEqual(before);
+  });
+
+  it("still works for an invited account without a university address", async () => {
+    process.env.BETA_ALLOWED_EMAILS = "guest@gmail.com";
+    expectOk(await signUp("guest@gmail.com", "guest"));
+    expectOk(await reset("guest@gmail.com"));
+    const after = await dates("guest");
+    expect(after.emailVerified).toBeInstanceOf(Date);
+    expect(after.universityEmailVerifiedAt).toBeNull();
+  });
+
+  it("confirms nothing when it fails", async () => {
+    const email = "weak@istanbularel.edu.tr";
+    const unproven = { emailVerified: null, universityEmailVerifiedAt: null };
+    expectOk(await signUp(email, "weak_one"));
+    const link = await resetLink(email);
+    const attempt = (password: string, confirm = password) => resetPassword(link, { password, confirm });
+
+    expectFail(await attempt("password123"), "INVALID");
+    expectFail(await attempt(NEW_PASSWORD, "something-else-entirely"), "INVALID");
+    expect(await dates("weak_one")).toEqual(unproven);
+
+    await prisma.verificationToken.updateMany({ data: { expires: new Date(Date.now() - 1000) } });
+    expectFail(await attempt(NEW_PASSWORD), "INVALID");
+    expect(await dates("weak_one")).toEqual(unproven);
   });
 });
 

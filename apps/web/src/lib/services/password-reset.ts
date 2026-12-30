@@ -12,6 +12,7 @@ import {
   parseResetIdentifier,
 } from "@/lib/services/account-tokens";
 import { clearLoginLimits } from "@/lib/services/login";
+import { markSignUpProven } from "@/lib/services/membership";
 import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
 import { RAISE_SESSION_VERSION } from "@/lib/services/session-version";
 import { clearNotMeLinks, endSessionsArgs } from "@/lib/services/sessions";
@@ -75,7 +76,7 @@ async function findResetTarget(token: string | undefined) {
 
   const user = await prisma.user.findUnique({
     where: { id: userId },
-    select: { id: true, email: true, username: true, name: true, emailVerified: true, globalMod: { select: { userId: true } } },
+    select: { id: true, email: true, username: true, name: true, globalMod: { select: { userId: true } } },
   });
   if (!user) return fail("NOT_FOUND", BAD_LINK);
 
@@ -126,10 +127,12 @@ export async function resetPassword(
           mustSetPassword: false,
           // Signs out every session, including any an attacker holds.
           ...RAISE_SESSION_VERSION,
-          // Opening a link sent to the address proves the user owns it.
-          emailVerified: user.emailVerified ?? new Date(),
         },
       });
+      // Opening a link sent to the address proves the user owns it.
+      const now = new Date();
+      await tx.user.updateMany({ where: { id: user.id, emailVerified: null }, data: { emailVerified: now } });
+      await markSignUpProven(tx, user.id, now);
       // Mobile sessions too, at once rather than on their next request (#160).
       await tx.mobileSession.updateMany(endSessionsArgs(user.id, "PASSWORD_CHANGED"));
       await tx.webSession.updateMany(endSessionsArgs(user.id, "PASSWORD_CHANGED"));
