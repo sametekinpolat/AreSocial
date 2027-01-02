@@ -317,14 +317,15 @@ export function UserProfileClient({
 
         {/* ── Identity ── */}
         <header className="px-4 md:px-2">
-          <div className="-mt-10 flex items-end gap-3 sm:-mt-12">
+          {/* Buttons that don't fit beside the photo go below it (#733). */}
+          <div className="-mt-10 flex flex-wrap items-end justify-between gap-3 sm:-mt-12">
             <Avatar
               name={user.username}
               src={user.image}
               size="xl"
               className="size-20 text-2xl shadow-float ring-4 ring-canvas sm:size-24 sm:text-3xl"
             />
-            <div className="ml-auto flex gap-2 pb-1">
+            <div className="flex flex-wrap gap-2 pb-1">
               {isOwnProfile && (
                 <>
                   <Button asChild variant="outline" size="sm">
@@ -351,7 +352,11 @@ export function UserProfileClient({
                 onClick={() => share({ title: `u/${user.username} on AreSocial`, path: `/u/${user.username}` })}
               >
                 {copied ? <Check /> : <Share2 />}
-                {copied ? "Copied" : "Share"}
+                {/* "Copied" goes over "Share", so the other buttons stay where they are. */}
+                <span className="relative">
+                  <span className={cn(copied && "invisible")}>Share</span>
+                  {copied && <span className="absolute left-1/2 -translate-x-1/2">Copied</span>}
+                </span>
               </Button>
               {isLoggedIn && !isOwnProfile && (
                 <>

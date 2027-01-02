@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { as, expect, loginTo, test, USERS } from "./fixtures";
 import { COMMUNITY, E2E_PASSWORD } from "./data";
 
@@ -60,6 +60,27 @@ test.describe("phone navigation for members (#305)", () => {
 
     await page.keyboard.press("Escape");
     await expect(drawer).toBeHidden();
+  });
+
+  test("the drawer's links are full rows like Sign out, with a focus ring (#734)", async ({ page }) => {
+    await page.goto("/");
+    await page.getByRole("button", { name: "Your account" }).click();
+    const drawer = page.getByRole("dialog", { name: "Your account" });
+    /** A row's place and size, and its icon's place in it; measured at once, as the drawer slides in. */
+    const shape = (row: Locator) =>
+      row.evaluate((element) => {
+        const [box, icon] = [element, element.querySelector("svg")!].map((part) => part.getBoundingClientRect());
+        return { x: box.x, width: box.width, height: box.height, iconX: icon.x - box.x, iconY: Math.round(icon.y - box.y) };
+      });
+    const signOut = await shape(drawer.getByRole("button", { name: "Sign out" }));
+    const links = drawer.getByRole("navigation", { name: "Account" }).getByRole("link");
+    await drawer.getByRole("link", { name: `${USERS.member.name}, view your profile` }).focus();
+    for (const link of await links.all()) {
+      expect(await shape(link)).toEqual(signOut);
+      await page.keyboard.press("Tab");
+      await expect(link).toBeFocused();
+      await expect(link).not.toHaveCSS("box-shadow", "none");
+    }
   });
 
   test("opens your profile and the account pages from the drawer", async ({ page }) => {

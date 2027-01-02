@@ -28,22 +28,11 @@ function MenuItem({
       {...(asChild ? {} : { type: "button" as const })}
       {...props}
     >
-      {asChild ? (
-        <SlottedRow icon={Icon}>{children}</SlottedRow>
-      ) : (
-        <>
-          <Icon />
-          {children}
-        </>
-      )}
+      <Icon />
+      {/* A link gets the row's styles, with the icon inside it (#734). */}
+      {asChild ? <Slot.Slottable>{children}</Slot.Slottable> : children}
     </Comp>
   )
-}
-
-/** Puts the icon inside the slotted element (a Link), before its text. */
-function SlottedRow({ icon: Icon, children }: { icon: LucideIcon; children: React.ReactNode }) {
-  const child = React.Children.only(children) as React.ReactElement<{ children?: React.ReactNode }>
-  return React.cloneElement(child, undefined, <Icon />, child.props.children)
 }
 
 export { MenuItem }
