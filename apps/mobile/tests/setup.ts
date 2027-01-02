@@ -42,6 +42,8 @@ jest.mock("react-native-reanimated", () => {
     withRepeat: (value: unknown) => value,
     withSequence: (...values: unknown[]) => values.at(-1),
     FadeInDown: layout,
+    FadeInUp: layout,
+    FadeOutUp: layout,
     FadeOutDown: layout,
   };
 });

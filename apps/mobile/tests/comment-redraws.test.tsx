@@ -302,6 +302,6 @@ describe("the options menu", () => {
     await act(async () => alert.mock.lastCall![2]!.find((b) => b.style === "destructive")!.onPress!());
     await openMenu(6);
     await act(async () => fail(new ApiRequestError("FORBIDDEN", "You can't block this person.", 403)));
-    expect(await screen.findByText("You can't block this person.")).toBeOnTheScreen();
+    expect(await screen.findByText("You can't block this person.", { includeHiddenElements: true })).toBeOnTheScreen();
   });
 });

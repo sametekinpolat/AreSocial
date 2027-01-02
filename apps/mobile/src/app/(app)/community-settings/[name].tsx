@@ -31,6 +31,7 @@ import { FLAIR_LIMITS, type ManagedFlair } from "@aresocial/shared/validations/f
 import { FlairColorField } from "@/components/flairs/flair-color-field";
 import { Avatar, Button, Chip, EmptyState, Field, InlineAlert, Input, Screen, SectionCard, Sheet, Skeleton, Text } from "@/components/ui";
 import { useCommunitySettings, useSettingsAction } from "@/hooks/use-community-settings";
+import { useSheetError } from "@/hooks/use-sheet-error";
 import { api } from "@/lib/api";
 import { errorMessage, isApiError } from "@/lib/errors";
 import { useSession } from "@/providers/session";
@@ -98,10 +99,15 @@ function RulesSection({ data }: { data: CommunitySettingsResponse }) {
   const name = data.community.name;
   const { colors } = useTheme();
   const [editing, setEditing] = useState<RuleDraft | null>(null);
+  const sheetError = useSheetError(editing !== null);
+  const closeSheet = () => {
+    sheetError.clear();
+    setEditing(null);
+  };
   const save = useSettingsAction(name, (d: RuleDraft) => {
     const input = { title: d.title.trim(), description: d.description.trim() || undefined };
     return d.id ? api.communities.settings.editRule(name, d.id, { ...input, description: input.description ?? null }) : api.communities.settings.addRule(name, input);
-  });
+  }, { sheet: sheetError });
   const remove = useSettingsAction(name, (id: string) => api.communities.settings.deleteRule(name, id));
   const reorder = useSettingsAction(name, (ids: string[]) => api.communities.settings.reorderRules(name, ids));
   const rules = [...data.rules].sort((a, b) => a.displayOrder - b.displayOrder);
@@ -164,12 +170,13 @@ function RulesSection({ data }: { data: CommunitySettingsResponse }) {
           ))}
         </View>
       )}
-      <Sheet open={editing !== null} onClose={() => setEditing(null)} title={editing?.id ? "Edit rule" : "Add a rule"}>
+      <Sheet open={editing !== null} onClose={closeSheet} title={editing?.id ? "Edit rule" : "Add a rule"}>
         {editing && (
           <RuleForm
             draft={editing}
             pending={save.isPending}
-            onCancel={() => setEditing(null)}
+            error={sheetError.message}
+            onCancel={closeSheet}
             onSave={(d) => save.mutate(d, { onSuccess: () => setEditing(null) })}
           />
         )}
@@ -178,7 +185,7 @@ function RulesSection({ data }: { data: CommunitySettingsResponse }) {
   );
 }
 
-function RuleForm({ draft, pending, onSave, onCancel }: { draft: RuleDraft; pending: boolean; onSave: (d: RuleDraft) => void; onCancel: () => void }) {
+function RuleForm({ draft, pending, error, onSave, onCancel }: { draft: RuleDraft; pending: boolean; error: string | null; onSave: (d: RuleDraft) => void; onCancel: () => void }) {
   const [title, setTitle] = useState(draft.title);
   const [description, setDescription] = useState(draft.description);
   return (
@@ -198,6 +205,7 @@ function RuleForm({ draft, pending, onSave, onCancel }: { draft: RuleDraft; pend
           className="h-28 py-3"
         />
       </Field>
+      {error && <InlineAlert tone="danger">{error}</InlineAlert>}
       <Button block loading={pending} disabled={!title.trim()} onPress={() => onSave({ id: draft.id, title, description })}>
         {draft.id ? "Save rule" : "Add rule"}
       </Button>
@@ -250,10 +258,15 @@ function FlairsSection({ data }: { data: CommunitySettingsResponse }) {
   const name = data.community.name;
   const { colors } = useTheme();
   const [editing, setEditing] = useState<FlairDraft | null>(null);
+  const sheetError = useSheetError(editing !== null);
+  const closeSheet = () => {
+    sheetError.clear();
+    setEditing(null);
+  };
   const save = useSettingsAction(name, (d: FlairDraft) => {
     const input = { name: d.name.trim(), colorHex: d.colorHex.trim() || null };
     return d.id ? api.communities.settings.editFlair(name, d.id, input) : api.communities.settings.addFlair(name, input);
-  });
+  }, { sheet: sheetError });
   const setActive = useSettingsAction(name, ({ id, active }: { id: string; active: boolean }) => api.communities.settings.editFlair(name, id, { active }));
   const remove = useSettingsAction(name, (id: string) => api.communities.settings.deleteFlair(name, id));
   const reorder = useSettingsAction(name, (ids: string[]) => api.communities.settings.reorderFlairs(name, ids));
@@ -351,12 +364,13 @@ function FlairsSection({ data }: { data: CommunitySettingsResponse }) {
           ))}
         </View>
       )}
-      <Sheet open={editing !== null} onClose={() => setEditing(null)} title={editing?.id ? "Edit flair" : "Add a flair"}>
+      <Sheet open={editing !== null} onClose={closeSheet} title={editing?.id ? "Edit flair" : "Add a flair"}>
         {editing && (
           <FlairForm
             draft={editing}
             pending={save.isPending}
-            onCancel={() => setEditing(null)}
+            error={sheetError.message}
+            onCancel={closeSheet}
             onSave={(d) => save.mutate(d, { onSuccess: () => setEditing(null) })}
           />
         )}
@@ -366,7 +380,7 @@ function FlairsSection({ data }: { data: CommunitySettingsResponse }) {
 }
 
 /** Name and colour of a new flair, or of one being edited, with a preview. */
-function FlairForm({ draft, pending, onSave, onCancel }: { draft: FlairDraft; pending: boolean; onSave: (d: FlairDraft) => void; onCancel: () => void }) {
+function FlairForm({ draft, pending, error, onSave, onCancel }: { draft: FlairDraft; pending: boolean; error: string | null; onSave: (d: FlairDraft) => void; onCancel: () => void }) {
   const [flairName, setFlairName] = useState(draft.name);
   const [color, setColor] = useState(draft.colorHex);
   const colorOk = color.trim() === "" || isHexColor(color.trim());
@@ -382,6 +396,7 @@ function FlairForm({ draft, pending, onSave, onCancel }: { draft: FlairDraft; pe
         <Text variant="small">Preview</Text>
         <Chip label={flairName.trim() || "Flair"} tone="tint" color={isHexColor(color.trim()) ? color.trim() : null} />
       </View>
+      {error && <InlineAlert tone="danger">{error}</InlineAlert>}
       <Button block loading={pending} disabled={!flairName.trim() || !colorOk} onPress={() => onSave({ id: draft.id, name: flairName, colorHex: color })}>
         {draft.id ? "Save flair" : "Add flair"}
       </Button>

@@ -1,5 +1,8 @@
+import type { ReactElement } from "react";
 import { Stack } from "expo-router";
+import { useNavigationState } from "expo-router/react-navigation";
 import { AppShell } from "@/components/layout/app-shell";
+import { ToastViewport } from "@/components/ui";
 import { usePushSetup } from "@/hooks/use-push";
 import { useTheme } from "@/theme/theme-provider";
 
@@ -15,6 +18,7 @@ export default function AppLayout() {
   return (
     <AppShell>
       <Stack
+        screenLayout={({ route, children }) => <AboveComposer screen={route.key}>{children}</AboveComposer>}
         screenOptions={{
           contentStyle: { backgroundColor: colors.canvas },
           headerStyle: { backgroundColor: colors.canvas },
@@ -29,5 +33,20 @@ export default function AppLayout() {
         <Stack.Screen name="compose" options={{ headerShown: false, presentation: "fullScreenModal", animation: "slide_from_bottom" }} />
       </Stack>
     </AppShell>
+  );
+}
+
+/** A screen opened over the composer, such as Alerts (#716): an iPhone shows it above the composer's toasts too, so it has its own (#491). */
+function AboveComposer({ screen, children }: { screen: string; children: ReactElement }) {
+  const above = useNavigationState(({ routes }) => {
+    const composer = routes.findIndex(({ name }) => name === "compose");
+    return composer !== -1 && routes.findIndex(({ key }) => key === screen) > composer;
+  });
+  return (
+    <>
+      {children}
+      {/* Below the screen's own header. */}
+      {above && <ToastViewport top={0} />}
+    </>
   );
 }

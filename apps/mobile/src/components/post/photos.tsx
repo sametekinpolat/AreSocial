@@ -6,7 +6,7 @@ import Animated, { useAnimatedStyle, useSharedValue } from "react-native-reanima
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { X } from "lucide-react-native";
 import type { PostPhoto } from "@aresocial/shared/posts";
-import { Text } from "@/components/ui";
+import { Text, ToastViewport } from "@/components/ui";
 import { cx } from "@/lib/cx";
 import { fittingFile, fullSizeFile, previewFile } from "@/lib/media";
 import { ThemeProvider, useTheme } from "@/theme/theme-provider";
@@ -268,6 +268,8 @@ function ViewerBody({ photos, cardWidth, startAt, onClose }: { photos: PostPhoto
           <Text className="font-body text-[15px] leading-6 text-fg">{caption}</Text>
         </Animated.View>
       ) : null}
+      {/* Below the Close button. */}
+      <ToastViewport top={insets.top + 48} />
     </View>
   );
 }

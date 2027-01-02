@@ -111,6 +111,17 @@ describe("the queue", () => {
     expect(mod.decide).toHaveBeenCalledWith("r1", { decision: "resolve" });
   });
 
+  it("shows in the sheet why a removal failed, and keeps the reason (#491)", async () => {
+    queue({ ...base, post });
+    mod.decide.mockRejectedValueOnce(new ApiRequestError("RATE_LIMITED", "No connection.", 429));
+    await show();
+    await fireEvent.press(await screen.findByRole("button", { name: "Remove" }));
+    await fireEvent.changeText(screen.getByLabelText("Reason"), "Threat");
+    await fireEvent.press(button("Remove post"));
+    expect(await screen.findAllByText("No connection.", { includeHiddenElements: true })).toHaveLength(1);
+    expect(screen.getByLabelText("Reason")).toHaveProp("value", "Threat");
+  });
+
   it("removes only with a reason", async () => {
     queue({ ...base, post });
     await show();

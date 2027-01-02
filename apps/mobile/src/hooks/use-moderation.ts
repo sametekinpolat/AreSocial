@@ -6,6 +6,7 @@ import { api } from "@/lib/api";
 import { errorMessage, isApiError } from "@/lib/errors";
 import { useSession } from "@/providers/session";
 import { nextCursor } from "./use-posts";
+import type { SheetError } from "./use-sheet-error";
 
 /**
  * Community moderation (#270): the queue and the daily actions, the web's
@@ -43,30 +44,35 @@ export function useModerationReports(name: string, status: ModerationReportStatu
   });
 }
 
+type ActionOptions<V> = { refetchAll?: (vars: V) => boolean; sheet?: SheetError };
+
 /**
- * One moderation action. A toast says how it went. Removing or pinning
- * changes what feeds and post pages show, so everything is refetched, like
- * the web refreshing its pages. So does a ban (#401): the member count, the
- * team and event numbers. Mutes and lifting a restriction only touch the queue.
+ * One moderation action. A toast says how it went; with `sheet`, the sheet it
+ * runs from says what failed (#491). Removing or pinning changes what feeds
+ * and post pages show, so everything is refetched, like the web refreshing its
+ * pages. So does a ban (#401): the member count, the team and event numbers.
+ * Mutes and lifting a restriction only touch the queue.
  * A conflict, or an item that is gone, means someone else was first, so the
  * queue is refetched too (#410, #474).
  */
-function useModAction<V>(name: string, run: (vars: V) => Promise<MessageResponse>, options?: { refetchAll?: (vars: V) => boolean }) {
+function useModAction<V>(name: string, run: (vars: V) => Promise<MessageResponse>, options?: ActionOptions<V>) {
   return useQueueAction(moderationKeys.panel(name), run, options);
 }
 
 /** The same for any queue; `queryKey` is what a small change refetches. */
-function useQueueAction<V>(queryKey: QueryKey, run: (vars: V) => Promise<MessageResponse>, { refetchAll = () => true }: { refetchAll?: (vars: V) => boolean } = {}) {
+function useQueueAction<V>(queryKey: QueryKey, run: (vars: V) => Promise<MessageResponse>, { refetchAll = () => true, sheet }: ActionOptions<V> = {}) {
   const queryClient = useQueryClient();
   const toast = useToast();
   return useMutation({
     mutationFn: run,
+    onMutate: () => sheet?.start(),
     onSuccess: ({ message }, vars) => {
       toast(message, "success");
       return refetchAll(vars) ? queryClient.invalidateQueries() : queryClient.invalidateQueries({ queryKey });
     },
-    onError: (e) => {
-      toast(errorMessage(e), "danger");
+    onError: (e, _vars, fail) => {
+      if (fail) fail(errorMessage(e));
+      else toast(errorMessage(e), "danger");
       if (isApiError(e, "CONFLICT") || isApiError(e, "NOT_FOUND")) return queryClient.invalidateQueries({ queryKey });
     },
   });
@@ -74,17 +80,19 @@ function useQueueAction<V>(queryKey: QueryKey, run: (vars: V) => Promise<Message
 
 export type ReportDecision = { id: string; decision: "dismiss" } | { id: string; decision: "resolve"; action: Parameters<typeof api.communities.moderation.resolveReport>[2]; reason?: string };
 
-export function useDecideReport(name: string) {
+export function useDecideReport(name: string, sheet?: SheetError) {
   return useModAction(name, (d: ReportDecision) =>
     d.decision === "dismiss"
       ? api.communities.moderation.dismissReport(name, d.id)
-      : api.communities.moderation.resolveReport(name, d.id, d.action, d.reason)
+      : api.communities.moderation.resolveReport(name, d.id, d.action, d.reason),
+    { sheet }
   );
 }
 
-export function useRemoveContent(name: string) {
+export function useRemoveContent(name: string, sheet: SheetError) {
   return useModAction(name, ({ kind, id, reason }: { kind: "post" | "comment"; id: string; reason?: string }) =>
-    kind === "post" ? api.communities.moderation.removePost(name, id, reason) : api.communities.moderation.removeComment(name, id, reason)
+    kind === "post" ? api.communities.moderation.removePost(name, id, reason) : api.communities.moderation.removeComment(name, id, reason),
+    { sheet }
   );
 }
 
@@ -120,9 +128,10 @@ export function useRemovedContent(name: string, kind: "post" | "comment") {
 }
 
 /** Brings back a post or comment a moderator removed (#454). */
-export function useRestoreContent(name: string) {
+export function useRestoreContent(name: string, sheet: SheetError) {
   return useModAction(name, ({ kind, id, reason }: { kind: "post" | "comment"; id: string; reason?: string }) =>
-    kind === "post" ? api.communities.moderation.restorePost(name, id, reason) : api.communities.moderation.restoreComment(name, id, reason)
+    kind === "post" ? api.communities.moderation.restorePost(name, id, reason) : api.communities.moderation.restoreComment(name, id, reason),
+    { sheet }
   );
 }
 
@@ -147,9 +156,10 @@ export function useRemoveLinkPreviewImage(name: string) {
   return useModAction(name, (id: string) => api.communities.moderation.removeLinkPreviewImage(name, id));
 }
 
-export function useRestrict(name: string) {
+export function useRestrict(name: string, sheet: SheetError) {
   return useModAction(name, (input: Parameters<typeof api.communities.moderation.restrict>[1]) => api.communities.moderation.restrict(name, input), {
     refetchAll: (input) => input.type === "BAN",
+    sheet,
   });
 }
 
@@ -184,11 +194,11 @@ export function usePlatformReports(status: ModerationReportStatus) {
   });
 }
 
-export function useDecidePlatformReport() {
+export function useDecidePlatformReport(sheet: SheetError) {
   return useQueueAction(
     moderationKeys.platform,
     ({ id, ...decision }: PlatformDecisionInput & { id: string }) => api.platformModeration.decide(id, decision),
-    { refetchAll: ({ decision }) => decision === "remove" }
+    { refetchAll: ({ decision }) => decision === "remove", sheet }
   );
 }
 

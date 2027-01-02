@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Alert, Pressable, TextInput, View } from "react-native";
 import { router, useLocalSearchParams, useNavigation, usePreventRemove } from "expo-router";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { Camera, Clapperboard, FileX, Globe, ImagePlus, Users, X } from "lucide-react-native";
 import type { JoinedCommunity } from "@aresocial/shared/api";
 import { ALREADY_POSTED_MESSAGE, alreadyPostedIn, newClientKey } from "@aresocial/shared/client-key";
@@ -38,7 +38,7 @@ import { EditorLayout } from "@/components/editor/editor-layout";
 import { EditorToolbar, ToolButton } from "@/components/editor/editor-toolbar";
 import { RichTextEditor } from "@/components/editor/rich-text-editor";
 import { useRichTextEditor } from "@/components/editor/use-rich-text-editor";
-import { Button, EmptyState, InlineAlert, Sheet, Skeleton, Text, useToast } from "@/components/ui";
+import { Button, EmptyState, InlineAlert, Sheet, Skeleton, Text, ToastViewport, useToast } from "@/components/ui";
 import { UPLOAD_KINDS, uploadBadge, uploadNotice, uploadsAllowed } from "@aresocial/shared/upload-switches";
 import { useUploadSwitches } from "@/hooks/use-app-config";
 import { useIsChangingMembership } from "@/hooks/use-communities";
@@ -54,6 +54,8 @@ import { useTheme } from "@/theme/theme-provider";
 
 type Media = MediaDraft<PickedFile>;
 
+const CLOSE_BAR_HEIGHT = 56;
+
 const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 
 /**
@@ -67,8 +69,14 @@ const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).sli
  */
 export default function ComposeScreen() {
   const params = useLocalSearchParams<{ community?: string; edit?: string }>();
-  if (params.edit) return <EditPost id={params.edit} />;
-  return <NewPost community={params.community} />;
+  const insets = useSafeAreaInsets();
+  return (
+    <View className="flex-1">
+      {params.edit ? <EditPost id={params.edit} /> : <NewPost community={params.community} />}
+      {/* An iPhone shows the composer above the app's own toasts (#491). */}
+      <ToastViewport top={insets.top + CLOSE_BAR_HEIGHT} />
+    </View>
+  );
 }
 
 function NewPost({ community }: { community?: string }) {
@@ -174,7 +182,7 @@ function ComposerSkeleton() {
 function CloseBar({ title = "New post", onClose, children }: { title?: string; onClose: () => void; children?: ReactNode }) {
   const { colors } = useTheme();
   return (
-    <View className="h-14 flex-row items-center justify-between border-b border-line px-2">
+    <View className="flex-row items-center justify-between border-b border-line px-2" style={{ height: CLOSE_BAR_HEIGHT }}>
       <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} hitSlop={6} className="size-11 items-center justify-center">
         <X size={24} color={colors.fg} />
       </Pressable>

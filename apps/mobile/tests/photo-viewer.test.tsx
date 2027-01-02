@@ -1,8 +1,9 @@
 import { Dimensions, StyleSheet } from "react-native";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
+import { act, fireEvent, render, screen, within, waitFor } from "@testing-library/react-native";
 import { State } from "react-native-gesture-handler";
 import { fireGestureHandler, getByGestureTestId } from "react-native-gesture-handler/jest-utils";
 import { PhotoCarousel } from "@/components/post/photos";
+import { useToast } from "@/components/ui";
 import { TestProviders, testQueryClient } from "./providers";
 
 /** The full-screen photo viewer's fingers (#668): pinch, drag and swipe down to close. */
@@ -19,9 +20,15 @@ beforeAll(() => Dimensions.set({ window: { ...window, width: WIDTH, height: HEIG
 afterAll(() => Dimensions.set({ window, screen: full }));
 
 const client = testQueryClient();
+let toast: ReturnType<typeof useToast>;
+function GetToast() {
+  toast = useToast();
+  return null;
+}
 /** New each time, so rendering it again reads the photo's place again. */
 const album = () => (
   <TestProviders client={client}>
+    <GetToast />
     <PhotoCarousel photos={[...photos]} onUpvote={jest.fn()} />
   </TestProviders>
 );
@@ -120,4 +127,11 @@ describe("zooming", () => {
     // At 2× it is 800 × 400 on a 400 × 800 screen: 200 to either side, and nothing up or down.
     await waitFor(() => expect(place()).toEqual({ translateX: 200, translateY: 0, scale: 2 }));
   });
+});
+
+it("shows a toast above the photo, once (#491)", async () => {
+  await act(async () => toast("No connection.", "danger"));
+  const [viewer] = screen.container.queryAll((element) => element.type === "Modal");
+  expect(within(viewer!).getAllByText("No connection.", { includeHiddenElements: true })).toHaveLength(1);
+  expect(screen.getAllByText("No connection.", { includeHiddenElements: true })).toHaveLength(1);
 });

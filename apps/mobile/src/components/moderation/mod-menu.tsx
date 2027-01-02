@@ -5,6 +5,7 @@ import { Ban, Eye, EyeOff, ImageOff, MicOff, Pin, PinOff, ShieldX } from "lucide
 import { MenuItem } from "@/components/ui";
 import { communityKeys } from "@/hooks/use-posts";
 import { useRemoveContent, useRemoveLinkPreviewImage, useRestrict, useSetLinkPreviewHidden, useSetPinned } from "@/hooks/use-moderation";
+import { useSheetError } from "@/hooks/use-sheet-error";
 import { api } from "@/lib/api";
 import { useSession } from "@/providers/session";
 import { RemovalSheet, RestrictSheet } from "./mod-sheets";
@@ -53,9 +54,11 @@ export function useModMenu({
   // These close if a list reuses the card, so they never act on another post (#361).
   const [removing, setRemoving] = useRecyclingState(false, [id]);
   const [restricting, setRestricting] = useRecyclingState<"MUTE" | "BAN" | null>(null, [id]);
-  const remove = useRemoveContent(community);
+  const removeError = useSheetError(removing);
+  const restrictError = useSheetError(restricting !== null);
+  const remove = useRemoveContent(community, removeError);
   const pin = useSetPinned(community);
-  const restrict = useRestrict(community);
+  const restrict = useRestrict(community, restrictError);
   const previewHidden = useSetLinkPreviewHidden(community);
   const removeImage = useRemoveLinkPreviewImage(community);
 
@@ -108,7 +111,11 @@ export function useModMenu({
         isEvent={isEvent}
         open={removing}
         pending={remove.isPending}
-        onClose={() => setRemoving(false)}
+        error={removeError.message}
+        onClose={() => {
+          removeError.clear();
+          setRemoving(false);
+        }}
         onConfirm={(reason) =>
           remove.mutate(
             { kind, id, reason },
@@ -126,7 +133,11 @@ export function useModMenu({
         username={author.username ?? undefined}
         type={restricting ?? "MUTE"}
         pending={restrict.isPending}
-        onClose={() => setRestricting(null)}
+        error={restrictError.message}
+        onClose={() => {
+          restrictError.clear();
+          setRestricting(null);
+        }}
         onConfirm={(input) => restrict.mutate(input, { onSuccess: () => setRestricting(null) })}
       />
     </>

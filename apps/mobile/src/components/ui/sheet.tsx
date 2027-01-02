@@ -4,6 +4,7 @@ import { KeyboardController } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { KeyboardScrollView } from "./keyboard-scroll-view";
 import { Text } from "./text";
+import { ToastViewport } from "./toast";
 
 /** How far down, or how fast, a drag must go to close the sheet. */
 const CLOSE_DISTANCE = 80;
@@ -114,6 +115,7 @@ export function Sheet({
             body
           )}
         </Animated.View>
+        {open && <ToastViewport />}
       </View>
     </Modal>
   );

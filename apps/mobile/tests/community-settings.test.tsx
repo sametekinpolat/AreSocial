@@ -101,6 +101,24 @@ describe("rules", () => {
     expect(await screen.findByText("Saved.")).toBeOnTheScreen();
   });
 
+  it("shows in the sheet why a rule or a flair wasn't saved, and keeps what was typed (#491)", async () => {
+    settings.addRule.mockRejectedValueOnce(new ApiRequestError("RATE_LIMITED", "No connection.", 429));
+    settings.addFlair.mockRejectedValueOnce(new ApiRequestError("RATE_LIMITED", "No connection.", 429));
+    await wrap();
+    for (const [add, field, save] of [
+      ["Add", "Rule title", "Add rule"],
+      ["Add a flair", "Flair name", "Add flair"],
+    ] as const) {
+      await fireEvent.press(await screen.findByRole("button", { name: add }));
+      await fireEvent.changeText(screen.getByLabelText(field), "Cite");
+      await fireEvent.press(button(save));
+      expect(await screen.findAllByText("No connection.", { includeHiddenElements: true })).toHaveLength(1);
+      expect(screen.getByLabelText(field)).toHaveProp("value", "Cite");
+      await fireEvent.press(button("Cancel"));
+      expect(screen.queryByText("No connection.", { includeHiddenElements: true })).toBeNull();
+    }
+  });
+
   it("counts a rule's title and description against the shared limits (#416)", async () => {
     await wrap();
     await fireEvent.press(await screen.findByRole("button", { name: 'Edit "Be kind"' }));

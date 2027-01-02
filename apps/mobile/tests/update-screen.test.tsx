@@ -72,6 +72,8 @@ jest.mock("@/lib/api", () => ({
 const URL = "https://example.test/app";
 const limits = (min: number | null, latest = 964): { builds: AppBuilds } => ({ builds: { android: { min, latest, downloadUrl: URL } } });
 const TITLE = "Update AreSocial";
+/** The toast is in the open drawer, beside its panel, which hides it from VoiceOver: it's announced instead (#491). */
+const HIDDEN = { includeHiddenElements: true };
 const NEWER = /A new version of AreSocial is out/;
 
 const config = jest.mocked(api.config);
@@ -187,7 +189,7 @@ describe("below the minimum", () => {
     await comeBack();
     expect(screen.getByLabelText("Draft").props.value).toBe("half a sentence");
     expect(screen.queryByText(TITLE)).toBeNull();
-    expect(screen.getByText(COPY_FIRST_MESSAGE)).toBeTruthy();
+    expect(screen.getByText(COPY_FIRST_MESSAGE, HIDDEN)).toBeTruthy();
     // The background work has stopped all the same.
     expect(mockStopListening).toHaveBeenCalled();
 
@@ -214,18 +216,18 @@ describe("below the newest build", () => {
     config.mockResolvedValue(limits(null) as never);
     await openApp();
     expect(screen.getByLabelText("Draft")).toBeTruthy();
-    expect(screen.getAllByText(NEWER)).toHaveLength(1);
+    expect(screen.getAllByText(NEWER, HIDDEN)).toHaveLength(1);
     await fireEvent.press(screen.getByRole("button", { name: "Get the new version" }));
     expect(Linking.openURL).toHaveBeenCalledWith(URL);
     await flush(5_000);
     await comeBack();
-    expect(screen.queryByText(NEWER)).toBeNull();
+    expect(screen.queryByText(NEWER, HIDDEN)).toBeNull();
   });
 
   it("tells guests too, without pointing at the account menu", async () => {
     config.mockResolvedValue(limits(null) as never);
     await openApp({ signedIn: false });
-    expect(screen.getByText("A new version of AreSocial is out.")).toBeTruthy();
+    expect(screen.getByText("A new version of AreSocial is out.", HIDDEN)).toBeTruthy();
   });
 });
 
@@ -233,7 +235,7 @@ describe("nothing to say", () => {
   const expectNormal = () => {
     expect(screen.getByLabelText("Draft")).toBeTruthy();
     expect(screen.queryByText(TITLE)).toBeNull();
-    expect(screen.queryByText(NEWER)).toBeNull();
+    expect(screen.queryByText(NEWER, HIDDEN)).toBeNull();
     expect(screen.queryByRole("button", { name: "Get the new version" })).toBeNull();
   };
 

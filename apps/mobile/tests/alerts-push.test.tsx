@@ -1,7 +1,7 @@
 import { Alert, Platform, Text } from "react-native";
 // Before the router's test library, which would replace the mock in setup.ts.
 import "react-native-reanimated";
-import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react-native";
 import type { QueryClient } from "@tanstack/react-query";
 import { router } from "expo-router";
 import { renderRouter } from "expo-router/testing-library";
@@ -14,6 +14,7 @@ import AlertsScreen from "@/app/(app)/alerts";
 import ComposeScreen from "@/app/(app)/compose";
 import ConversationScreen from "@/app/(app)/messages/[id]";
 import PostScreen from "@/app/(app)/posts/[id]";
+import { useToast } from "@/components/ui";
 import { api } from "@/lib/api";
 import { CommentDraftsProvider } from "@/providers/comment-drafts";
 import { RealtimeProvider } from "@/providers/realtime";
@@ -107,6 +108,12 @@ beforeEach(() => {
 });
 afterEach(() => jest.restoreAllMocks());
 
+let toast: ReturnType<typeof useToast>;
+function GetToast() {
+  toast = useToast();
+  return null;
+}
+
 let app: Awaited<ReturnType<typeof renderRouter>>;
 async function open(initialUrl = "/") {
   app = await renderRouter(
@@ -129,6 +136,7 @@ async function open(initialUrl = "/") {
       wrapper: ({ children }: { children: React.ReactNode }) => (
         <TestProviders client={client}>
           <RealtimeProvider>
+            <GetToast />
             <CommentDraftsProvider>{children}</CommentDraftsProvider>
           </RealtimeProvider>
         </TestProviders>
@@ -192,6 +200,32 @@ describe("over another screen", () => {
     expect(tabBars()).toBe(1);
     await back();
     expect(here()).toBe("/u/can");
+  });
+
+  it.each(["ios", "android"] as const)("toasts show in the composer, then in the screens above it, on %s (#491)", async (os) => {
+    jest.replaceProperty(Platform, "OS", os);
+    await open();
+    const inside = async (message: string, label: string) => {
+      await act(async () => toast(message));
+      // In the same screen as `label`, and nowhere else.
+      const shown = screen.getAllByText(message, { includeHiddenElements: true });
+      expect(shown).toHaveLength(1);
+      let screenOf = shown[0]!.parent;
+      while (screenOf && !/Screen$/.test(String(screenOf.type))) screenOf = screenOf.parent;
+      return screenOf ? within(screenOf).queryAllByLabelText(label, { includeHiddenElements: true }).length > 0 : null;
+    };
+    expect(await inside("On the page", "Create a post")).toBeNull();
+    await go("/compose");
+    await screen.findByLabelText("Post title");
+    expect(await inside("In the composer", "Post title")).toBe(true);
+    await tap();
+    await row("maya");
+    expect(await inside("In Alerts", "Post title")).toBe(false);
+    await go("/posts/p1");
+    await screen.findByText("Top comment");
+    expect(await inside("In the post", "Post title")).toBe(false);
+    for (let i = 0; i < 2; i++) await back();
+    expect(await inside("Back in the composer", "Post title")).toBe(true);
   });
 
   it.each(["ios", "android"] as const)("the composer on %s: the draft stays and nothing asks to discard it", async (os) => {

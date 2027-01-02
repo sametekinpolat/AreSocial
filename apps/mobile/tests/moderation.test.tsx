@@ -221,6 +221,63 @@ describe("mod tools screen", () => {
     await waitFor(() => expect(mod.resolveReport).toHaveBeenCalledWith("cs_students", "r1", "mute_7d", "Rude"));
   });
 
+  it("shows in the sheet why a report couldn't be resolved, until the next try (#491)", async () => {
+    mod.resolveReport.mockRejectedValueOnce(new ApiRequestError("RATE_LIMITED", "No connection.", 429));
+    await wrap(<ModerationScreen />);
+    await fireEvent.press(await screen.findByRole("button", { name: "Resolve" }));
+    await fireEvent.changeText(screen.getByLabelText("Reason"), "Rude");
+    await fireEvent.press(button("Confirm"));
+    expect(await screen.findAllByText("No connection.", { includeHiddenElements: true })).toHaveLength(1);
+    expect(screen.getByLabelText("Reason")).toHaveProp("value", "Rude");
+    let finish!: (v: { message: string }) => void;
+    mod.resolveReport.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+    await fireEvent.press(button("Confirm"));
+    expect(screen.queryByText("No connection.", { includeHiddenElements: true })).toBeNull();
+    await act(async () => finish({ message: "Done." }));
+    expect(await screen.findByText("Done.")).toBeOnTheScreen();
+  });
+
+  it("keeps the error on screen when someone else was first and the sheet closes by itself (#491)", async () => {
+    await wrap(<ModerationScreen />);
+    await fireEvent.press(await screen.findByRole("button", { name: "Resolve" }));
+    mod.resolveReport.mockRejectedValueOnce(new ApiRequestError("CONFLICT", "Already handled.", 409));
+    mod.reports.mockResolvedValue(makePage([]));
+    await fireEvent.press(button("Confirm"));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull());
+    expect(screen.getAllByText("Already handled.", { includeHiddenElements: true })).toHaveLength(1);
+  });
+
+  it("shows in the sheet why a mute and a restore failed (#491)", async () => {
+    mod.restrict.mockRejectedValueOnce(new ApiRequestError("NOT_FOUND", "No such user.", 404));
+    mod.restorePost.mockRejectedValueOnce(new ApiRequestError("RATE_LIMITED", "No connection.", 429));
+    mod.removedPosts.mockResolvedValue({
+      items: [
+        {
+          id: "p8", title: "Exam guide", body: null, linkUrl: null, createdAt: "2026-12-16T09:00:00Z", user: { id: "u-maya", username: "maya" }, mediaCount: 0,
+          removal: { at: "2026-12-17T09:00:00Z", by: { id: "u-me", username: "me" }, byTeam: false, blocked: null },
+        },
+      ],
+      nextCursor: null,
+    });
+    await wrap(<ModerationScreen />);
+    await fireEvent.press(await screen.findByRole("tab", { name: "Bans & mutes" }));
+    await fireEvent.press(button("Mute or ban someone"));
+    await fireEvent.changeText(screen.getByLabelText("Username"), "nobdy");
+    await fireEvent.press(button("Mute"));
+    expect(await screen.findAllByText("No such user.", { includeHiddenElements: true })).toHaveLength(1);
+    expect(screen.getByLabelText("Username")).toHaveProp("value", "nobdy");
+    await fireEvent.press(button("Cancel"));
+    expect(screen.queryByText("No such user.", { includeHiddenElements: true })).toBeNull();
+
+    await fireEvent.press(screen.getByRole("tab", { name: "Posts" }));
+    await fireEvent.press(screen.getByRole("tab", { name: "Removed" }));
+    await fireEvent.press(await screen.findByRole("button", { name: "Restore" }));
+    await fireEvent.changeText(screen.getByLabelText("Reason"), "Mistake");
+    await fireEvent.press(button("Restore post"));
+    expect(await screen.findAllByText("No connection.", { includeHiddenElements: true })).toHaveLength(1);
+    expect(screen.getByLabelText("Reason")).toHaveProp("value", "Mistake");
+  });
+
   it.each(["post", "comment"] as const)("marks a reported %s that is already gone, and doesn't offer to remove it (#456)", async (kind) => {
     const [report] = makePanel().reports;
     const gone =
@@ -682,6 +739,53 @@ describe("moderator rows in post options", () => {
     await waitFor(() => expect(api.communities.get).toHaveBeenCalledTimes(2));
     expect(screen.getByRole("button", { name: "Report post" })).toBeOnTheScreen();
     expect(screen.queryByRole("button", { name: "Remove post as moderator" })).toBeNull();
+  });
+
+  it("show in the sheet why a removal or ban failed, and keep the reason (#491)", async () => {
+    jest.mocked(api.communities.get).mockResolvedValue(community({ canManagePosts: true, canRestrictUsers: true, hasModerationAccess: true }));
+    await wrap(<PostOptions post={post} />);
+    for (const [row, confirm, call] of [
+      ["Remove post as moderator", "Remove post", mod.removePost],
+      ["Ban u/maya", "Ban", mod.restrict],
+    ] as const) {
+      (call as jest.Mock).mockRejectedValueOnce(new ApiRequestError("RATE_LIMITED", "No connection.", 429));
+      await fireEvent.press(button("Post options"));
+      await fireEvent.press(await screen.findByRole("button", { name: row }));
+      await fireEvent.changeText(screen.getByLabelText("Reason"), "Threats");
+      await fireEvent.press(button(confirm));
+      // Once: not in a toast as well.
+      expect(await screen.findAllByText("No connection.", { includeHiddenElements: true })).toHaveLength(1);
+      expect(screen.getByLabelText("Reason")).toHaveProp("value", "Threats");
+
+      // Gone when the sheet is opened again.
+      await fireEvent.press(button("Cancel"));
+      expect(screen.queryByText("No connection.", { includeHiddenElements: true })).toBeNull();
+      await fireEvent.press(button("Post options"));
+      await fireEvent.press(await screen.findByRole("button", { name: row }));
+      expect(screen.queryByText("No connection.", { includeHiddenElements: true })).toBeNull();
+      await fireEvent.press(button("Cancel"));
+    }
+  });
+
+  it("say in a toast what failed after the sheet was closed (#491)", async () => {
+    jest.mocked(api.communities.get).mockResolvedValue(community({ canManagePosts: true, hasModerationAccess: true }));
+    let fail!: (e: Error) => void;
+    (mod.removePost as jest.Mock).mockReturnValueOnce(new Promise((_, reject) => (fail = reject)));
+    await wrap(<PostOptions post={post} />);
+    const open = async () => {
+      await fireEvent.press(button("Post options"));
+      await fireEvent.press(await screen.findByRole("button", { name: "Remove post as moderator" }));
+    };
+    await open();
+    await fireEvent.press(button("Remove post"));
+    await fireEvent.press(screen.getByLabelText("Close", { includeHiddenElements: true }));
+    expect(screen.queryByLabelText("Reason")).toBeNull();
+    // Opened again meanwhile: the error isn't this form's.
+    await open();
+    await act(async () => fail(new ApiRequestError("RATE_LIMITED", "No connection.", 429)));
+    expect(await screen.findAllByText("No connection.", { includeHiddenElements: true })).toHaveLength(1);
+    await fireEvent.press(screen.getByLabelText("Close", { includeHiddenElements: true }));
+    expect(screen.getByText("No connection.")).toBeOnTheScreen();
   });
 
   it("close when a list reuses the card, so they never act on another post (#361)", async () => {
