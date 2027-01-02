@@ -62,8 +62,33 @@ describe("GET /api/v1/me/settings (#269)", () => {
       hasPassword: true,
       theme: "system",
       bannerImageUrl: null,
+      linkedProviders: [],
     });
     expect(await errorCode(await settingsRoute(request("/api/v1/me/settings"), ctx()), 401)).toBe("UNAUTHORIZED");
+  });
+
+  it("names each linked account once, with or without the provider's keys (#165)", async () => {
+    const { user, token } = await signedIn();
+    await prisma.account.createMany({
+      data: [
+        ["github", "a"],
+        ["github", "b"],
+        ["microsoft-entra-id", "c"],
+      ].map(([provider, id]) => ({ userId: user.id, type: "oidc", provider, providerAccountId: `${user.id}-${id}` })),
+    });
+    try {
+      for (const key of ["id", ""]) {
+        vi.stubEnv("AUTH_GITHUB_ID", key);
+        vi.stubEnv("AUTH_GITHUB_SECRET", key);
+        const settings = await json<MySettingsResponse>(await settingsRoute(request("/api/v1/me/settings", { token }), ctx()), 200);
+        expect(settings.linkedProviders).toEqual([
+          { id: "github", label: "GitHub" },
+          { id: "microsoft-entra-id", label: "Microsoft" },
+        ]);
+      }
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
 

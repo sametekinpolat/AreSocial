@@ -1,6 +1,7 @@
 import type { MySettingsResponse } from "@aresocial/shared/api";
 import { apiFail, apiOk, type ApiResult } from "@/lib/api/respond";
 import { withApi } from "@/lib/api/with-api";
+import { namedProviders } from "@/lib/auth-providers";
 import { getAccountSettings } from "@/lib/services/settings";
 
 /** What the app's Settings screens show (#269): the web's Settings → Profile, Account and Preferences. */
@@ -19,6 +20,7 @@ export const GET = withApi({ auth: "required" }, async ({ viewerId }): Promise<A
     postKarma: s.postKarma,
     commentKarma: s.commentKarma,
     hasPassword: s.hasPassword,
+    linkedProviders: namedProviders(s.linkedProviders),
     theme: s.theme,
   });
 });
