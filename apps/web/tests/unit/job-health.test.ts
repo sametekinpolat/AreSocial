@@ -64,6 +64,11 @@ describe("jobs that finish what they can (#453)", () => {
     expect(failIfUnfinished({ deleted: 2 }, 0, "accounts couldn't be deleted")).toEqual({ deleted: 2 });
     expect(() => failIfUnfinished({ deleted: 2 }, 1, "accounts couldn't be deleted")).toThrow("1 accounts couldn't be deleted");
   });
+
+  it("pass on the error behind it, so the report can say what it was", () => {
+    const cause = new Error("Storage down");
+    expect(() => failIfUnfinished({}, 1, "accounts couldn't be deleted", cause)).toThrow(expect.objectContaining({ cause }));
+  });
 });
 
 describe("GET /api/health/jobs (#453)", () => {

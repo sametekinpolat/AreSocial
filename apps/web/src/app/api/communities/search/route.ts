@@ -2,7 +2,9 @@ import type { NextRequest } from "next/server";
 import { API_STATUS } from "@/lib/api/respond";
 import { getRequestIp } from "@/lib/request-ip";
 import { searchCommunities } from "@/lib/services/community-search";
-import { isUnavailable, withUnavailable } from "@/lib/unavailable";
+import { withUnavailable } from "@/lib/api/with-unavailable";
+import { reportError } from "@/lib/report-error";
+import { isUnavailable } from "@/lib/unavailable";
 import { optionalViewer } from "@/lib/viewer";
 
 /** Results say which communities you're in, so never share a cached copy. */
@@ -25,7 +27,7 @@ export const GET = withUnavailable(async (request: NextRequest) => {
     return Response.json({ error: result.error }, { status: API_STATUS[result.code], headers });
   } catch (error) {
     if (isUnavailable(error)) throw error;
-    console.error("community search failed", error);
+    reportError("community search", error);
     return Response.json({ error: "Search isn't available right now. Please try again." }, { status: 500, headers: PRIVATE });
   }
 });

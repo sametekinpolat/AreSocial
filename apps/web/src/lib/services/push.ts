@@ -3,6 +3,7 @@ import { PushTokenSchema, type PushNotificationType } from "@aresocial/shared/va
 import { prisma } from "@/lib/prisma";
 import { Prisma, type NotificationType } from "@/generated/prisma/client";
 import { enqueuePushReceipts, type PushReceiptsJob } from "@/lib/media/queue";
+import { reportError } from "@/lib/report-error";
 import { NOTIFICATION_TEXT } from "@/lib/services/notification-text";
 import { visiblePostSql } from "@/lib/queries/post-card";
 import { visibleNotificationSql } from "@/lib/services/notifications";
@@ -296,8 +297,10 @@ function logRefusals(source: string, errors: ExpoError[]): void {
   }
   for (const [code, count] of counts) {
     const text = `[push] ${source} refused ${count} pushes: ${code}`;
-    if (CREDENTIAL_ERRORS.has(code)) console.error(`ERROR: ${text}. Check the push credentials in the Expo project.`);
-    else console.warn(text);
+    if (CREDENTIAL_ERRORS.has(code)) {
+      console.error(`ERROR: ${text}. Check the push credentials in the Expo project.`);
+      reportError("push credentials", new Error(code), { log: false });
+    } else console.warn(text);
   }
 }
 
@@ -359,11 +362,13 @@ export async function sendPendingPushes({
     let unclear = false;
     let refusedRequest = false;
     let tickets: ExpoTicket[] | null = null;
+    let lastError: unknown;
     for (let attempt = 1; !tickets && attempt <= 2; attempt++) {
       if (attempt === 2) await pause(retryMs, signal);
       try {
         tickets = await send(messages);
       } catch (error) {
+        lastError = error;
         const kind = error instanceof ExpoRequestError ? error.kind : "unclear";
         console.error(`[push] ${batch.length} pushes ${kind}: ${error instanceof Error ? error.message : error}`);
         if (kind === "unclear") unclear = true;
@@ -374,6 +379,7 @@ export async function sendPendingPushes({
       }
     }
     if (!tickets) {
+      reportError("sending pushes", lastError, { log: false });
       run.failed += batch.length;
       if (!refusedRequest) stopped = true;
       if (unclear) await markPushed(ids, cutoff);
@@ -435,9 +441,10 @@ export async function sendPendingPushes({
     // Every lane finishes before an error ends the run, so nothing is sent while the next run works.
     const lanes = await Promise.allSettled(Array.from({ length: PARALLEL_REQUESTS }, lane));
     if (receipts.length) {
-      await saveReceipts({ sentAt: loadedAt.toISOString(), sent: receipts }).catch((error) =>
-        console.error(`[push] The receipts of ${receipts.length} pushes won't be checked: ${error instanceof Error ? error.message : error}`)
-      );
+      await saveReceipts({ sentAt: loadedAt.toISOString(), sent: receipts }).catch((error) => {
+        console.error(`[push] The receipts of ${receipts.length} pushes won't be checked: ${error instanceof Error ? error.message : error}`);
+        reportError("saving push receipts", error, { log: false });
+      });
     }
     for (const result of lanes) if (result.status === "rejected") throw result.reason;
     if (chunk.length < PUSH_CHUNK) break;

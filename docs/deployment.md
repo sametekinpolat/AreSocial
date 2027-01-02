@@ -662,6 +662,50 @@ is left, so one account that can't be deleted keeps the alert on.
 **Test each alert once:** put a `#` before its line until the service alerts,
 then remove it.
 
+### Error reports
+
+Unexpected errors in pages, the API, server actions and the worker's jobs are
+in the container logs, which a deploy removes. With `ERROR_TRACKER_DSN` set,
+the web server and the worker also send a short report to an error tracker,
+which groups them and can send a message about a new kind. Empty: nothing is
+sent.
+
+**What a report holds:** what failed (a fixed label), the error's type and
+code, the files, functions and lines of its stack, the version and commit, the
+route's pattern (`/api/v1/posts/[id]`) or the job's name, a time and a random
+id. Never the error's message, an address, headers, a request's content, an IP
+address or anything about a person. The message is in the log.
+
+**Limits:** one report a minute for each kind of error and 30 in all, per
+process. A job is reported after its last try. When the tracker is slow or
+down, reports are lost and the site goes on as usual.
+
+**Turn it on:**
+
+1. Settle the privacy side first: the tracker's company processes the data,
+   and it may be stored in another country. Name it in the Privacy Policy.
+2. Create a project for Node.js at Sentry, or at a service that takes its
+   format, such as GlitchTip. At Sentry, choose where data is stored when you
+   create the organization: it can't be changed later. Turn on the project's
+   setting that doesn't store IP addresses.
+3. Set the project's DSN as `ERROR_TRACKER_DSN` in `.env`, then run
+   `export IMAGE_TAG=$(cat .deployed-tag) && docker compose up -d web worker`.
+4. In the tracker, send an alert for each new kind of error, not for every one.
+
+**Test it once:** this sends one error from the worker's container. It should
+appear within a minute, with the label "test":
+
+```sh
+docker compose exec worker node --import tsx -e 'import("@/lib/report-error").then((m) => m.reportError("test", new Error("A test")))'
+```
+
+**When one arrives:** the label and the route or job say where to look, and the
+code says what kind it is (`P2002` and the like are
+[Prisma's](https://www.prisma.io/docs/orm/reference/error-reference)). Then
+look for the same time in the log, which has the message:
+`docker compose logs --since 1h web worker`. Stacks from the web server can
+point to built files instead of the source; the worker's show the source.
+
 ## Backups
 
 The `backup` container dumps the database every night at 03:00 (server

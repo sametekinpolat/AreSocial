@@ -1,6 +1,7 @@
 import type { Job, JobsOptions } from "bullmq";
 import { emailGroup, sendQueuedEmail, type EmailJobData, type EmailJobInput, type EmailJobName } from "@/lib/email-jobs";
 import { emailQueue, withEmailQueue } from "@/lib/media/queue";
+import { reportError } from "@/lib/report-error";
 import { smtpConfigured } from "@/lib/smtp";
 
 /** 8 attempts, 30 seconds apart at first and twice as long each time: about an hour. */
@@ -44,7 +45,7 @@ async function sendOnce<N extends EmailJobName>(name: N, data: EmailJobData<N>):
   try {
     await sendQueuedEmail(name, data);
   } catch (error) {
-    console.error(`Email ${name} failed`, error);
+    reportError(`email ${name}`, error, { log: `Email ${name} failed` });
   }
 }
 

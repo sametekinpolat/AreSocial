@@ -1,7 +1,7 @@
 import { previousSid } from "@/auth";
 import { openStream, tooManyStreams } from "@/lib/realtime/stream";
 import { sessionStillActive } from "@/lib/services/sessions";
-import { withUnavailable } from "@/lib/unavailable";
+import { withUnavailable } from "@/lib/api/with-unavailable";
 import { requireViewer } from "@/lib/viewer";
 
 export const dynamic = "force-dynamic";

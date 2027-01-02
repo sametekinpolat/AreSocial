@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { Session } from "next-auth";
+import { reportError } from "@/lib/report-error";
 import { SessionCheckError } from "@/lib/unavailable";
 import { UNCHECKED_SESSION } from "@/lib/unchecked-session";
 
@@ -31,7 +32,7 @@ export async function checkedSession<T>(work: () => Promise<T>): Promise<T> {
   const check: Check = {};
   const result = await checks.run(check, work);
   if (check.failed) {
-    console.error("[auth] session check failed:", check.failed.error);
+    reportError("session check", check.failed.error, { log: "[auth] session check failed:" });
     throw new SessionCheckError(check.failed.error);
   }
   return result;

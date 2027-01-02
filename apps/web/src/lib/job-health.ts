@@ -55,10 +55,10 @@ export async function noteJobSuccess(job: Pick<Job, "name" | "queueName">, now =
 /**
  * For jobs that go on after an error and count what they couldn't do: fails
  * the job at the end, so that it isn't noted as a success. BullMQ tries it
- * again soon, and the next run does the same.
+ * again soon, and the next run does the same. `cause`: one of the errors, for the report.
  */
-export function failIfUnfinished<T>(result: T, unfinished: number, what: string): T {
-  if (unfinished > 0) throw new Error(`${unfinished} ${what}`);
+export function failIfUnfinished<T>(result: T, unfinished: number, what: string, cause?: unknown): T {
+  if (unfinished > 0) throw new Error(`${unfinished} ${what}`, { cause });
   return result;
 }
 

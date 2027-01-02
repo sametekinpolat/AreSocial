@@ -62,6 +62,7 @@ x-server-env: &server-env
   CLAMAV_PORT:
   LEGAL_RECORD_RETENTION_DAYS:
   MEDIA_EVIDENCE_RETENTION_DAYS:
+  ERROR_TRACKER_DSN:
 
 x-app: &app
   <<: *common

@@ -4,9 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { UNAVAILABLE_MESSAGE, UNEXPECTED_MESSAGE } from "@aresocial/shared/request-errors";
 import { Prisma, PrismaClient } from "@/generated/prisma/client";
 import { respond, apiFail } from "@/lib/api/respond";
+import { withUnavailable } from "@/lib/api/with-unavailable";
 import { callAction } from "@/lib/call-action";
 import { fail, guard } from "@/lib/services/result";
-import { isUnavailable, SessionCheckError, UNAVAILABLE_DIGEST, withUnavailable } from "@/lib/unavailable";
+import { isUnavailable, SessionCheckError, UNAVAILABLE_DIGEST } from "@/lib/unavailable";
 
 const known = (code: string) => new Prisma.PrismaClientKnownRequestError("x", { code, clientVersion: "test" });
 const thrown = (run: () => Promise<unknown>) => run().then(() => expect.unreachable("should fail"), (error: unknown) => error);

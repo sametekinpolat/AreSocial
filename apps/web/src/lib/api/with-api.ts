@@ -5,6 +5,7 @@ import { apiFail, MAX_BODY_BYTES, readJsonBody, respond, type ApiResult } from "
 import { buildRefused } from "@/lib/app-builds";
 import { limitAction } from "@/lib/action-limits";
 import { originFromHeaders, runWithOrigin } from "@/lib/origin";
+import { reportError } from "@/lib/report-error";
 import { isUnavailable } from "@/lib/unavailable";
 import { UNAVAILABLE_MESSAGE } from "@aresocial/shared/request-errors";
 import { apiRateLimit, checkNetworkRateLimit, checkRateLimit, guestApiRateLimit, type ActionLimit } from "@/lib/rate-limit";
@@ -31,7 +32,7 @@ import { authenticateBearer, type MobileAuth } from "@/lib/services/mobile-auth"
  *    the JSON response; failure codes map to HTTP statuses (`API_STATUS`).
  *    A successful result whose data is a `Response` (the event stream) is
  *    sent as it is.
- *    Anything it throws is logged and answered with a plain 500, or a 503
+ *    Anything it throws is logged, reported (#453) and answered with a plain 500, or a 503
  *    that says to try again when the database can't answer (#388).
  */
 
@@ -91,6 +92,26 @@ function firstIssue(error: z.ZodError) {
 /** Query strings become a plain object; a repeated key keeps its last value. */
 function queryObject(request: Request) {
   return Object.fromEntries(new URL(request.url).searchParams.entries());
+}
+
+const decoded = (text: string) => {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text;
+  }
+};
+
+/** The route without its values, such as /api/v1/posts/[id]. Undefined when one of them isn't found in it. */
+export function routePattern(pathname: string, params: Record<string, string | string[] | undefined> = {}): string | undefined {
+  let pattern = pathname.split("/").map(decoded);
+  for (const [name, value] of Object.entries(params)) {
+    for (const part of [value ?? []].flat().map(decoded)) {
+      if (!pattern.includes(part)) return undefined;
+      pattern = pattern.map((segment) => (segment === part ? `[${name}]` : segment));
+    }
+  }
+  return pattern.join("/");
 }
 
 async function run<A extends AuthMode, P, Q, B, T>(
@@ -176,7 +197,11 @@ export function withApi<A extends AuthMode, T, P = undefined, Q = undefined, B =
       if (result.ok && result.data instanceof Response) return result.data;
       return respond(result, options.okStatus);
     } catch (error) {
-      console.error(`[api] ${request.method} ${new URL(request.url).pathname} failed:`, error);
+      const { pathname } = new URL(request.url);
+      reportError("api", error, {
+        log: `[api] ${request.method} ${pathname} failed:`,
+        route: routePattern(pathname, await context?.params.catch(() => undefined)),
+      });
       if (isUnavailable(error)) return respond(apiFail("UNAVAILABLE", UNAVAILABLE_MESSAGE));
       return respond(apiFail("INTERNAL", "Something went wrong on our side. Please try again."));
     }
