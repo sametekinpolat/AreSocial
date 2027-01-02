@@ -110,6 +110,7 @@ export function DeleteAccountForm({
           <Link href="/settings/privacy" className="inline-flex items-center gap-1 font-semibold text-tint-text hover:underline">
             <Download className="size-3.5" /> Download your data
           </Link>
+          . Wait for your copy before you delete your account.
         </p>
       </SectionCard>
 

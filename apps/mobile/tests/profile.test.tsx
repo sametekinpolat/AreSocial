@@ -120,6 +120,10 @@ describe("profile screen", () => {
     await fireEvent.press(await screen.findByRole("button", { name: "Edit profile" }));
     expect(router.push).toHaveBeenCalledWith("/settings");
     expect(screen.getByText("That's you")).toBeOnTheScreen();
+    // Settings changes the avatar and banner too, so nothing points to the web.
+    await fireEvent.press(screen.getByRole("tab", { name: "About" }));
+    expect(screen.getByText("1.5k")).toBeOnTheScreen();
+    expect(screen.queryByText(/on the web/)).toBeNull();
   });
 
   it("hides posts and comments of someone you blocked", async () => {

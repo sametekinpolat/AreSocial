@@ -6,7 +6,7 @@ import { requestPasswordReset } from "@/lib/services/password-reset";
 
 /**
  * Emails a password reset link (#170). Body: email. Same answer whether or
- * not the account exists. The link opens the website for now.
+ * not the account exists. The link opens the app when it can, otherwise the website.
  */
 export const POST = withApi(
   { auth: "none", body: JsonObjectSchema },

@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-
 import type { QueryClient } from "@tanstack/react-query";
 import type { DataExportResponse, EmailAddresses, MySettingsResponse, StaffVerificationResponse } from "@aresocial/shared/api";
 import { ApiRequestError } from "@aresocial/shared/client";
+import DeleteAccountScreen from "@/app/(app)/delete-account";
 import SettingsScreen from "@/app/(app)/settings";
 import { router } from "expo-router";
 import { settingsKeys } from "@/hooks/use-settings";
@@ -30,6 +31,7 @@ jest.mock("@/lib/api", () => ({
   api: {
     me: {
       updateProfile: jest.fn(),
+      deletion: { plan: jest.fn() },
       sessions: { list: jest.fn(), end: jest.fn(), endOthers: jest.fn() },
       twoFactor: { emailCode: jest.fn(), get: jest.fn(async () => ({ enabled: false, methods: [], recoveryCodesLeft: 0, required: false, suggested: false, pendingResetAt: null })) },
       trustedDevices: { list: jest.fn(async () => ({ items: [] })) },
@@ -374,6 +376,31 @@ describe("settings: password (#269)", () => {
     await fireEvent.press(save);
     await waitFor(() => expect(api.me.settings.addPassword).toHaveBeenCalledWith({ password: STRONG, confirm: STRONG }));
     expect(await screen.findByText("Password set.")).toBeOnTheScreen();
+  });
+
+  it("shows the delete form underneath once a first password is set", async () => {
+    const plan = { username: "ada", hasPassword: false, communities: [], isGlobalModerator: false, isLastGlobalModerator: false, scheduledAt: null };
+    jest.mocked(api.me.deletion.plan).mockResolvedValue(plan);
+    jest.mocked(api.me.settings.get).mockResolvedValue(settings({ hasPassword: false }));
+    jest.mocked(api.me.settings.addPassword).mockImplementation(async () => {
+      jest.mocked(api.me.deletion.plan).mockResolvedValue({ ...plan, hasPassword: true });
+      return { message: "Password set." };
+    });
+    mockParams.section = "account";
+    await render(
+      <TestProviders client={client}>
+        <DeleteAccountScreen />
+        <SettingsScreen />
+      </TestProviders>
+    );
+    expect(await screen.findByText(/Your account has no password/)).toBeOnTheScreen();
+    await fireEvent.changeText(await screen.findByLabelText("Password"), STRONG);
+    await fireEvent.changeText(screen.getByLabelText("Confirm password"), STRONG);
+    const save = screen.getByRole("button", { name: "Set password" });
+    await waitFor(() => expect(save).toBeEnabled());
+    await fireEvent.press(save);
+    expect(await screen.findByRole("button", { name: "Delete my account" })).toBeOnTheScreen();
+    expect(screen.queryByText(/Your account has no password/)).toBeNull();
   });
 });
 

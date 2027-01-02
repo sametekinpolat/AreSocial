@@ -235,6 +235,8 @@ export function usePasswordActions() {
       queryClient.invalidateQueries({ queryKey: settingsKeys.devices }),
       queryClient.invalidateQueries({ queryKey: settingsKeys.email }),
       queryClient.invalidateQueries({ queryKey: settingsKeys.staff }),
+      // The delete screen, often open underneath, asks for a password once there is one.
+      queryClient.invalidateQueries({ queryKey: ["me", "deletion-plan"] }),
     ]);
   return {
     change: useMutation({

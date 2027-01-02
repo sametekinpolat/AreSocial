@@ -10,8 +10,8 @@ import { cancelAccountDeletion, getDeletionPlan, requestAccountDeletion } from "
  * - `GET`: what deleting would do (owned communities and who gets them, the
  *   global moderator role).
  * - `POST`: `{ confirmUsername, password, removeContent }`. Ends every
- *   session, this one included. Accounts without a password delete on the
- *   website, where they can sign in again with their linked account.
+ *   session, this one included. Accounts without a password set one
+ *   first: only the website can confirm with a linked account.
  * - `DELETE`: cancels a pending deletion. Works while deletion is pending.
  */
 export const GET = withApi(
@@ -24,7 +24,7 @@ export const POST = withApi(
   async ({ viewerId, body }): Promise<ApiResult<DeletionScheduledResponse>> => {
     const plan = await getDeletionPlan(viewerId);
     if (plan.ok && !plan.data.hasPassword) {
-      return apiFail("FORBIDDEN", "Your account has no password. Delete it on the website under Settings → Account.");
+      return apiFail("FORBIDDEN", "Your account has no password. Set one in Settings → Account, then come back to delete it.");
     }
     const result = await requestAccountDeletion(viewerId, body);
     return result.ok ? apiOk({ scheduledAt: result.data.scheduledAt, message: result.message }) : result;

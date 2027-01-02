@@ -51,6 +51,8 @@ describe("check your email (#306)", () => {
       .mockResolvedValue({ status: "verified", email: "ada@arel.edu.tr" });
     await open({ email: "ada@arel.edu.tr", sent: "1" });
     expect(await screen.findByText(/Open it on this phone and you're in/)).toBeOnTheScreen();
+    // The link can open the app or a browser, so the screen doesn't say which.
+    expect(screen.queryByText(/website/)).toBeNull();
 
     await waitFor(() =>
       expect(router.replace).toHaveBeenCalledWith({ pathname: "/login", params: { email: "ada@arel.edu.tr", verified: "1" } })

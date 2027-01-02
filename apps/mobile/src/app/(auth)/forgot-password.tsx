@@ -7,7 +7,7 @@ import { Button, Field, InlineAlert, Input, Screen } from "@/components/ui";
 import { api } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
 
-/** Ask for a reset link. Choosing the new password happens on the website for now. */
+/** Ask for a reset link. The link opens the app (reset-password.tsx), or the website when the app can't open it. */
 export default function ForgotPassword() {
   const [email, setEmail] = useState("");
   const [sent, setSent] = useState<string | null>(null);
