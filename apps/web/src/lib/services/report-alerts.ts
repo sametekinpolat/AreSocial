@@ -118,21 +118,22 @@ export async function settleReportAlerts(communityId: string | null): Promise<vo
           WHERE r."platformStatus" = 'PENDING' AND r."reportedUserId" IS DISTINCT FROM n."userId"
         )
       RETURNING n."userId"`,
+    // Without IS NOT NULL, Postgres may walk the whole reportId index, where
+    // almost every notification has no report (#479).
     prisma.$queryRaw<{ userId: string }[]>`
       UPDATE "Notification" n SET "isRead" = true
       FROM "Report" r
       WHERE n.type = 'URGENT_REPORT' AND NOT n."isRead" AND n."communityId" IS NULL
+        AND n."reportId" IS NOT NULL
         AND r.id = n."reportId" AND r."platformStatus" IS DISTINCT FROM 'PENDING'
       RETURNING n."userId"`,
   ]);
-  const waiting = await prisma.notification.findMany({
-    where: {
-      type: NotificationType.REPORTS,
-      isRead: false,
-      OR: [{ communityId: null }, ...(communityId ? [{ communityId }] : [])],
-    },
-    select: { userId: true },
-  });
+  // Raw, because Prisma sends the type as a parameter, and Postgres then can't
+  // use the index on unread report alerts (#479).
+  const waiting = await prisma.$queryRaw<{ userId: string }[]>`
+    SELECT "userId" FROM "Notification"
+    WHERE type = 'REPORTS' AND NOT "isRead"
+      AND ("communityId" IS NULL OR "communityId" = ${communityId}::uuid)`;
   await signalUnread([...settled.flat(), ...waiting].map((n) => n.userId));
 }
 

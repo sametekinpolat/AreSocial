@@ -996,6 +996,9 @@ model Notification {
   @@index([communityId])
   @@index([reportId])
   @@index([conversationId, userId])
+  // Unread report alerts, checked whenever a report is handled (#479). Written
+  // as Postgres stores it, or Prisma sees a change in every new migration.
+  @@index([communityId, type], map: "Notification_unread_reports_idx", where: raw("NOT \"isRead\" AND type = ANY (ARRAY['REPORTS'::\"NotificationType\", 'URGENT_REPORT'::\"NotificationType\"])"))
 }
 
 model Media {

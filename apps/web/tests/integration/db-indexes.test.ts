@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { accountIds } from "@/lib/services/account-lookup";
 import { sendMessage } from "@/lib/services/messages";
 import { getHomeFeed, getHomeFeedPage } from "@/lib/services/posts";
+import { settleReportAlerts } from "@/lib/services/report-alerts";
 import { expectOk, makeCommunity, makePost, makeUser } from "./factories";
 
 /**
@@ -228,6 +229,66 @@ describe("the limit check when sending a direct message (#481)", () => {
     expect(lookup).toMatch(/^Limit/);
     expect(lookup).toContain("Message_conversationId_createdAt_idx");
     expect(lookup).not.toContain("Sort");
+  });
+});
+
+type PlanNode = {
+  "Relation Name"?: string;
+  "Actual Rows": number;
+  "Actual Loops": number;
+  "Rows Removed by Filter"?: number;
+  "Rows Removed by Index Recheck"?: number;
+  Plans?: PlanNode[];
+};
+
+/** How many notifications a query really reads, with the plan Postgres picks by itself. */
+async function notificationsRead({ text, values }: SentQuery): Promise<number> {
+  const [row] = await prisma.$queryRawUnsafe<{ "QUERY PLAN": { Plan: PlanNode }[] }[]>(
+    `EXPLAIN (ANALYZE, FORMAT JSON) ${text}`,
+    ...values
+  );
+  const count = (node: PlanNode): number => {
+    const rows = node["Actual Rows"] + (node["Rows Removed by Filter"] ?? 0) + (node["Rows Removed by Index Recheck"] ?? 0);
+    const own = node["Relation Name"] === "Notification" ? rows * node["Actual Loops"] : 0;
+    return own + (node.Plans ?? []).reduce((sum, child) => sum + count(child), 0);
+  };
+  return count(row["QUERY PLAN"][0].Plan);
+}
+
+describe("settling report alerts (#479)", () => {
+  it("reads only report alerts, however many other notifications there are", async () => {
+    const [mod, globalMod] = [await makeUser(), await makeUser()];
+    const community = await makeCommunity(mod);
+    // Handled and waiting reports, each with an urgent alert for both moderators.
+    await prisma.$executeRaw`
+      INSERT INTO "Report" (id, "reporterId", "communityId", status, "platformStatus")
+      SELECT gen_random_uuid(), ${mod.id}::uuid, ${community.id}::uuid, s.status, s.status
+      FROM generate_series(1, 1000) AS i,
+        LATERAL (SELECT (CASE WHEN i % 50 = 0 THEN 'PENDING' ELSE 'RESOLVED' END)::"ReportStatus" AS status) s`;
+    await prisma.$executeRaw`
+      INSERT INTO "Notification" (id, "userId", type, "communityId", "reportId", "isRead")
+      SELECT gen_random_uuid(), m."userId", 'URGENT_REPORT', m."communityId", r.id, r.status <> 'PENDING'
+      FROM "Report" r, (VALUES (${mod.id}::uuid, ${community.id}::uuid), (${globalMod.id}::uuid, NULL)) AS m("userId", "communityId")`;
+    await prisma.notification.createMany({
+      data: [
+        { userId: mod.id, type: "REPORTS", communityId: community.id },
+        { userId: globalMod.id, type: "REPORTS" },
+      ],
+    });
+    // Almost every notification is about something else.
+    await prisma.$executeRaw`
+      INSERT INTO "Notification" (id, "userId", type, "isRead")
+      SELECT gen_random_uuid(), ${mod.id}::uuid, 'COMMUNITY_EVENT', i % 2 = 0 FROM generate_series(1, 50000) AS i`;
+    await prisma.$executeRawUnsafe(`ANALYZE "Notification", "Report"`);
+
+    const queries = (await sentQueries(() => settleReportAlerts(community.id))).filter((q) => q.text?.includes('"Notification"'));
+    const read = [];
+    for (const query of queries) read.push(await notificationsRead(query));
+
+    // Two updates for the community, two site-wide, and who still has an alert.
+    expect(read).toHaveLength(5);
+    // At most the 2,002 report alerts, read ones included.
+    expect(Math.max(...read), `notifications read by each query: ${read}`).toBeLessThanOrEqual(2002);
   });
 });
 
