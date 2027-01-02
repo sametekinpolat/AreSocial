@@ -11,6 +11,7 @@ import { useCatchUp, useStreamEvents } from "@/components/realtime-provider";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { RelativeTime } from "@/components/ui/relative-time";
+import { personName } from "@aresocial/shared/message-format";
 import { mergeInbox } from "@aresocial/shared/message-merge";
 import { toast } from "@/components/ui/toast";
 import { callAction } from "@/lib/call-action";
@@ -150,7 +151,7 @@ export function Inbox({ initial, viewer, open }: { initial: InboxResponse; viewe
       ) : (
         <ul>
           {list.map((c) => {
-            const name = c.other.deleted ? c.other.handle : `u/${c.other.handle}`;
+            const name = personName(c.other);
             return (
               // The whole row opens the conversation; the staff badge above it stays tappable.
               <li

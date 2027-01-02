@@ -33,6 +33,7 @@
     "./email-links": "./src/email-links.ts",
     "./event-stream": "./src/event-stream.ts",
     "./event-time": "./src/event-time.ts",
+    "./message-announcer": "./src/message-announcer.ts",
     "./message-format": "./src/message-format.ts",
     "./message-merge": "./src/message-merge.ts",
     "./message-sender": "./src/message-sender.ts",
