@@ -1,7 +1,9 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
+import { DISCARD_QUESTIONS } from "@aresocial/shared/composer";
 import { COMMENT_LIMITS } from "@aresocial/shared/validations/post";
-import { open } from "./broken-requests";
+import { EDITOR_CODE, holdActions, holdScripts, open } from "./broken-requests";
 import { COMMUNITY, USERS } from "./data";
+import { query } from "./db";
 import { as, expect, test, toast } from "./fixtures";
 import { makePost } from "./make-post";
 import { signedIn } from "./new-user";
@@ -380,4 +382,154 @@ test.describe("a choice that is saved at once", () => {
     // Moving, and pressing the picked option again, sent nothing.
     expect(sent).toBe(2);
   });
+});
+
+test.describe("the post composer", () => {
+  const sheet = (page: Page) => page.getByRole("dialog", { name: "Create a post" });
+  const title = (page: Page) => page.getByRole("textbox", { name: "Post title" });
+  const homeBox = (page: Page) => page.getByRole("button", { name: "What's on your mind?" });
+  const question = (page: Page) => page.getByRole("dialog", { name: DISCARD_QUESTIONS.post.title });
+  const close = (page: Page) => sheet(page).getByRole("button", { name: "Close" });
+  const postButton = (page: Page) => page.getByRole("button", { name: "Post", exact: true });
+  const isInside = (page: Page) => sheet(page).evaluate((element) => element.contains(document.activeElement));
+  /** More presses than the composer has stops, both ways. */
+  const expectTabStays = async (page: Page) => {
+    for (const key of ["Tab", "Shift+Tab"]) {
+      for (let i = 0; i < 12; i++) {
+        await page.keyboard.press(key);
+        expect(await isInside(page), `${key} ${i + 1}`).toBe(true);
+      }
+    }
+  };
+  const pickCommunity = async (page: Page) => {
+    await page.getByRole("button", { name: "Choose community" }).click();
+    await page.getByRole("menuitem", { name: `c/${COMMUNITY.name}` }).click();
+  };
+
+  test.describe("full screen on a phone", () => {
+    test.use({ viewport: { width: 390, height: 844 } });
+
+    test("Tab stays inside, and Escape closes it when nothing is written", async ({ page }) => {
+      await open(page, "/");
+      await homeBox(page).press("Enter");
+      await expect(title(page)).toBeFocused();
+      await expectTabStays(page);
+      await page.keyboard.press("Escape");
+      await expect(sheet(page)).toHaveCount(0);
+      await expect(homeBox(page)).toBeFocused();
+
+      await homeBox(page).press("Enter");
+      await close(page).press("Enter");
+      await expect(homeBox(page)).toBeFocused();
+    });
+
+    test("Tab stays inside while the editor loads, which then takes the focus", async ({ page }) => {
+      const release = await holdScripts(page, EDITOR_CODE);
+      await page.goto("/");
+      await homeBox(page).press("Enter");
+      await expect(sheet(page)).toBeFocused();
+      await page.keyboard.press("Shift+Tab");
+      await expect(sheet(page)).toBeFocused();
+      release();
+      await expect(title(page)).toBeFocused();
+    });
+
+    test("Escape asks about a written post, and closes only what is open in front", async ({ page }) => {
+      await open(page, "/");
+      await homeBox(page).press("Enter");
+      await title(page).fill("Half a thought");
+
+      await page.getByRole("button", { name: "Choose community" }).press("Enter");
+      await expect(page.getByRole("menu")).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("menu")).toHaveCount(0);
+      await expect(question(page)).toHaveCount(0);
+
+      await page.getByRole("textbox", { name: "Post body" }).click();
+      await page.getByRole("button", { name: "Link", exact: true }).click();
+      const link = page.getByRole("textbox", { name: "Link", exact: true });
+      // The composer lets the focus into what opens from it.
+      await expect(link).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(link).toHaveCount(0);
+      await expect(question(page)).toHaveCount(0);
+
+      await title(page).press("Escape");
+      await expect(question(page)).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(question(page)).toHaveCount(0);
+      await expect(title(page)).toHaveValue("Half a thought");
+      await expect(title(page)).toBeFocused();
+
+      await page.keyboard.press("Escape");
+      await question(page).getByRole("button", { name: "Discard" }).press("Enter");
+      await expect(sheet(page)).toHaveCount(0);
+      await expect(homeBox(page)).toBeFocused();
+    });
+
+    test("while posting, Tab stays inside and Escape does nothing; then the focus returns", async ({ page }) => {
+      const name = "Posted from a phone's keyboard";
+      try {
+        await open(page, "/");
+        await homeBox(page).press("Enter");
+        await title(page).fill(name);
+        await pickCommunity(page);
+        const held = await holdActions(page);
+        await postButton(page).press("Enter");
+        await expect(page.getByRole("button", { name: "Posting…" })).toBeVisible();
+        await expectTabStays(page);
+        await page.keyboard.press("Escape");
+        await expect(sheet(page)).toBeVisible();
+        await expect(question(page)).toHaveCount(0);
+        held.release();
+        await expect(sheet(page)).toHaveCount(0);
+        await expect(homeBox(page)).toBeFocused();
+      } finally {
+        await query(`DELETE FROM "Post" WHERE title = $1`, [name]);
+      }
+    });
+  });
+
+  const boxes: Record<string, { path: string; box: (page: Page) => Locator }> = {
+    "the home page": { path: "/", box: homeBox },
+    "a community page": {
+      path: `/communities/${COMMUNITY.name}`,
+      box: (page) => page.getByRole("button", { name: `Share something with c/${COMMUNITY.name}` }),
+    },
+  };
+  for (const [place, { path, box }] of Object.entries(boxes)) {
+    test(`Cancel and posting return the focus on ${place}, unless the writer moved on`, async ({ page }) => {
+      const name = `Posted with the keyboard on ${place}`;
+      const write = async () => {
+        await box(page).press("Enter");
+        await title(page).fill(name);
+        if (path === "/" && (await page.getByRole("button", { name: "Choose community" }).count())) await pickCommunity(page);
+      };
+      try {
+        await open(page, path);
+        await box(page).press("Enter");
+        await expect(title(page)).toBeFocused();
+        await main(page).getByRole("button", { name: "Cancel", exact: true }).press("Enter");
+        await expect(box(page)).toBeFocused();
+
+        await write();
+        await postButton(page).press("Enter");
+        await expect(title(page)).toHaveCount(0);
+        await expect(box(page)).toBeFocused();
+
+        await write();
+        const held = await holdActions(page);
+        await postButton(page).press("Enter");
+        await expect(page.getByRole("button", { name: "Posting…" })).toBeVisible();
+        const elsewhere = page.getByRole("button", { name: "Account menu" });
+        await elsewhere.focus();
+        held.release();
+        await expect(title(page)).toHaveCount(0);
+        await expect(box(page)).toBeVisible();
+        await expect(elsewhere).toBeFocused();
+      } finally {
+        await query(`DELETE FROM "Post" WHERE title = $1`, [name]);
+      }
+    });
+  }
 });

@@ -56,6 +56,7 @@ import { useMembership } from "@/hooks/use-membership";
 import { PostEditor, preloadPostEditorProps } from "@/components/post/editor/lazy-post-editor";
 import { useDiscardSheet } from "@/hooks/use-discard-sheet";
 import { usePostComposer } from "@/hooks/use-post-composer";
+import { useReturnFocus } from "@/hooks/use-return-focus";
 import { useRsvp } from "@/hooks/use-rsvp";
 import { useSend } from "@/hooks/use-send";
 import { ComposerFlairPicker } from "@/components/flairs/composer-flair-picker";
@@ -257,7 +258,9 @@ function CommunityComposer({
     initialFlairs: flairs,
   });
   const { isPending, canSubmit, status } = composer;
+  const returnFocus = useReturnFocus(isExpanded, { form: containerRef, button: promptRef });
   const close = () => {
+    returnFocus();
     setIsExpanded(false);
     composer.reset();
   };
@@ -315,7 +318,10 @@ function CommunityComposer({
           className="flex flex-col gap-3"
           onSubmit={(e) => {
             e.preventDefault();
-            composer.submit(() => setIsExpanded(false));
+            composer.submit(() => {
+              returnFocus();
+              setIsExpanded(false);
+            });
           }}
         >
           <PostEditor
