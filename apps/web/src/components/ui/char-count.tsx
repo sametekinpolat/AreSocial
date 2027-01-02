@@ -9,10 +9,11 @@ import { cn } from "@/lib/utils"
 const PAUSE_MS = 1000
 
 /**
- * "120/500" counter; turns warning colour past 90%. Screen readers hear it
- * only when it reaches another stage, after a pause in typing (#424).
+ * What screen readers hear of a counter: only when it reaches another stage,
+ * after a pause in typing (#424). Keep it on the page while the visible
+ * counter comes and goes.
  */
-function CharCount({ count, max, className }: { count: number; max: number; className?: string }) {
+function CharCountAnnouncement({ count, max }: { count: number; max: number }) {
   const stage = charCountStage(count, max)
   // Text that was there from the start is not news.
   const announced = React.useRef(stage)
@@ -28,15 +29,24 @@ function CharCount({ count, max, className }: { count: number; max: number; clas
   }, [count, max, stage])
 
   return (
+    <span aria-live="polite" className="sr-only">
+      {message}
+    </span>
+  )
+}
+
+/** "120/500" counter; turns warning colour past 90%. */
+function CharCount({ count, max, className }: { count: number; max: number; className?: string }) {
+  return (
     <>
-      <span className={cn("text-xs tabular-nums", stage === "room" ? "text-fg-subtle" : "text-warning", className)}>
+      <span
+        className={cn("text-xs tabular-nums", charCountStage(count, max) === "room" ? "text-fg-subtle" : "text-warning", className)}
+      >
         {count}/{max}
       </span>
-      <span aria-live="polite" className="sr-only">
-        {message}
-      </span>
+      <CharCountAnnouncement count={count} max={max} />
     </>
   )
 }
 
-export { CharCount }
+export { CharCount, CharCountAnnouncement }
