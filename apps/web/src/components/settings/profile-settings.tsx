@@ -28,6 +28,7 @@ import { checkMediaFile, describeTypes, formatMb } from "@aresocial/shared/valid
 import type { AccountSettings } from "@/lib/services/settings";
 import { SETTINGS_LIMITS } from "@aresocial/shared/validations/settings";
 import { formatMonthYear } from "@/lib/format";
+import { ViewerDate } from "@/components/viewer-clock";
 import { formatKarma } from "@/lib/utils";
 
 type ProfileSettingsData = Pick<
@@ -45,7 +46,7 @@ export function ProfileSettings({ settings }: { settings: ProfileSettingsData })
         <dl className="divide-y divide-line">
           <ReadOnlyRow label="Username">u/{username}</ReadOnlyRow>
           <ReadOnlyRow label="Joined">
-            <span suppressHydrationWarning>{formatMonthYear(settings.createdAt)}</span>
+            <ViewerDate date={settings.createdAt} format={formatMonthYear} />
           </ReadOnlyRow>
           <ReadOnlyRow label="Karma">
             {formatKarma(settings.postKarma + settings.commentKarma)}{" "}

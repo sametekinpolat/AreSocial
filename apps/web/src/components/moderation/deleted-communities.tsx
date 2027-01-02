@@ -15,6 +15,7 @@ import { useFormMessage } from "@/hooks/use-form-error";
 import { useSend } from "@/hooks/use-send";
 import { callAction } from "@/lib/call-action";
 import { displayName, formatShortDate } from "@/lib/format";
+import { ViewerDate } from "@/components/viewer-clock";
 import type { DeletedCommunity } from "@/lib/services/deleted-communities";
 import { closedLabel } from "@aresocial/shared/communities";
 import { EVIDENCE_LIMITS } from "@aresocial/shared/validations/evidence";
@@ -47,12 +48,12 @@ export function DeletedCommunities({ communities }: { communities: DeletedCommun
           </p>
           <ItemMeta>
             <span>
-              deleted by {displayName(c.deletedBy, "a deleted account")} on {formatShortDate(c.deletedAt)}
+              deleted by {displayName(c.deletedBy, "a deleted account")} on <ViewerDate date={c.deletedAt} format={formatShortDate} />
             </span>
             {c.canRestore && (
               <>
                 <MetaDot />
-                <span>can be restored until {formatShortDate(c.restoreUntil)}</span>
+                <span>can be restored until <ViewerDate date={c.restoreUntil} format={formatShortDate} /></span>
               </>
             )}
           </ItemMeta>

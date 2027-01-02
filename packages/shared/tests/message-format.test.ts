@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { dayLabel, messageActions, newDay, newMessagesText, personName, previewOf, senderName, timeLabel } from "../src/message-format";
 
 const NOW = new Date(2026, 11, 21, 15, 0);
@@ -58,5 +58,40 @@ describe("message format", () => {
     expect(newMessagesText([{ body: "😀".repeat(201) }], "u/ada")).toBe(`u/ada: ${"😀".repeat(200)}…`);
     expect(newMessagesText([{ body: "One" }, { body: "Two" }], "u/ada")).toBe("2 new messages from u/ada");
     expect(newMessagesText([], "u/ada")).toBe("");
+  });
+});
+
+describe("in a named zone, as the web server writes them (#520)", () => {
+  const original = process.env.TZ;
+  beforeEach(() => void (process.env.TZ = "America/New_York"));
+  afterEach(() => {
+    if (original === undefined) delete process.env.TZ;
+    else process.env.TZ = original;
+  });
+  // 01:30 on 11 December in Istanbul, and still the 10th in UTC and in New York.
+  const night = "2026-12-10T22:30:00.000Z";
+  const now = Date.parse("2026-12-11T09:00:00.000Z");
+
+  it("takes the time and the day from that zone", () => {
+    expect(timeLabel(night, "Europe/Istanbul")).toBe("01:30");
+    expect(dayLabel(night, now, "Europe/Istanbul")).toBe("Today");
+    expect(dayLabel(night, now, "UTC")).toBe("Yesterday");
+    expect(dayLabel(night, now + 86_400_000 * 5, "Europe/Istanbul")).toBe("Friday 11 December");
+  });
+
+  it("takes the year from that zone", () => {
+    const newYear = "2026-12-31T22:30:00.000Z";
+    expect(dayLabel(newYear, Date.parse("2027-02-01T09:00:00Z"), "Europe/Istanbul")).toBe("Friday 1 January");
+    expect(dayLabel(newYear, Date.parse("2027-02-01T09:00:00Z"), "UTC")).toBe("31 December 2026");
+  });
+
+  it("puts the separator where that zone's day changes", () => {
+    const dates = ["2026-12-10T20:30:00.000Z", night];
+    expect(dates.map((_, i) => newDay(dates, i, now, "Europe/Istanbul"))).toEqual(["Yesterday", "Today"]);
+    expect(dates.map((_, i) => newDay(dates, i, now, "UTC"))).toEqual(["Yesterday", null]);
+  });
+
+  it("uses the device's zone when none is named", () => {
+    expect(dayLabel(night, now)).toBe("Yesterday");
   });
 });

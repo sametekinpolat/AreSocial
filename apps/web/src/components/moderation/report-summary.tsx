@@ -3,6 +3,7 @@ import { Chip } from "@/components/ui/chip";
 import { ItemMeta, MetaDot, Quote } from "@/components/ui/item-list";
 import { describeDetail, REPORT_CATEGORIES, type ReportCategoryKey } from "@aresocial/shared/reports/categories";
 import { displayName, formatShortDate } from "@/lib/format";
+import { ViewerDate } from "@/components/viewer-clock";
 import { commentPath, postPath } from "@/lib/utils";
 
 type Person = { id: string; username: string | null };
@@ -81,7 +82,7 @@ export function ReportSummary({
             ) : (
               <span className="font-semibold">{reportedName}</span>
             )}
-            , sent {formatShortDate(report.message.createdAt)}
+            , sent <ViewerDate date={report.message.createdAt} format={formatShortDate} />
           </p>
           {messageAction}
         </>
@@ -132,7 +133,7 @@ export function ReportSummary({
         )}
         <span>{report.reporter ? `reported by ${displayName(report.reporter)}` : "reporter hidden"}</span>
         <MetaDot />
-        <span>{formatShortDate(report.createdAt)}</span>
+        <span><ViewerDate date={report.createdAt} format={formatShortDate} /></span>
       </ItemMeta>
     </>
   );

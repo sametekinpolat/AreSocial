@@ -11,19 +11,42 @@ export const DATE_LOCALE = "en-GB";
 /** `h23` so that midnight is "00:05", never "24:05". */
 export const CLOCK = { hour: "2-digit", minute: "2-digit", hourCycle: "h23" } as const;
 
-// These name no time zone, so they follow the viewer's. Event times and
-// deadlines are the same moment for everyone: see `event-time.ts`.
-const SHORT_DATE = new Intl.DateTimeFormat(DATE_LOCALE, { day: "numeric", month: "short", year: "numeric" });
-const LONG_DATE = new Intl.DateTimeFormat(DATE_LOCALE, { day: "numeric", month: "long", year: "numeric" });
-const WEEKDAY_DATE = new Intl.DateTimeFormat(DATE_LOCALE, { weekday: "long", day: "numeric", month: "long" });
-const MONTH_YEAR = new Intl.DateTimeFormat(DATE_LOCALE, { month: "long", year: "numeric" });
-const TIME = new Intl.DateTimeFormat(DATE_LOCALE, CLOCK);
-const FULL_DATE = new Intl.DateTimeFormat(DATE_LOCALE, { day: "numeric", month: "short", year: "numeric", ...CLOCK });
+/** Formats in the viewer's own time zone, or in `timeZone` when it's given. Keeps one formatter per zone, as making one is slow. */
+function inZone(options: Intl.DateTimeFormatOptions) {
+  const formatters = new Map<string | undefined, Intl.DateTimeFormat>();
+  return (at: string | Date, timeZone?: string) => {
+    let formatter = formatters.get(timeZone);
+    if (!formatter) {
+      formatter = new Intl.DateTimeFormat(DATE_LOCALE, timeZone ? { ...options, timeZone } : options);
+      formatters.set(timeZone, formatter);
+    }
+    return formatter.format(new Date(at));
+  };
+}
+
+// These follow the viewer's zone. The web server doesn't know it, so there the
+// zone is passed in (#520). Event times and deadlines are the same moment for
+// everyone: see `event-time.ts`.
+
+/** "9 Dec 2026" */
+export const formatShortDate = inZone({ day: "numeric", month: "short", year: "numeric" });
+/** "December 2026" */
+export const formatMonthYear = inZone({ month: "long", year: "numeric" });
+/** "09/12/2026", to read the day, month and year from. */
+export const formatNumericDate = inZone({ day: "2-digit", month: "2-digit", year: "numeric" });
+/** "9 December 2026" */
+export const formatLongDate = inZone({ day: "numeric", month: "long", year: "numeric" });
+/** "Wednesday 9 December" */
+export const formatWeekdayDate = inZone({ weekday: "long", day: "numeric", month: "long" });
+/** "18:05" */
+export const formatTime = inZone(CLOCK);
+/** "9 Dec 2026, 18:05" */
+export const formatFullDate = inZone({ day: "numeric", month: "short", year: "numeric", ...CLOCK });
 
 /** "now", "5m", "3h", "2d", or "12 Mar 2026" — compact, mobile friendly. */
-export function formatRelativeDate(input: string | Date, { suffix = true } = {}) {
+export function formatRelativeDate(input: string | Date, { suffix = true, now = Date.now(), timeZone }: { suffix?: boolean; now?: number; timeZone?: string } = {}) {
   const date = typeof input === "string" ? new Date(input) : input;
-  const diffMs = Date.now() - date.getTime();
+  const diffMs = now - date.getTime();
   const minutes = Math.floor(diffMs / 60_000);
   const tail = suffix ? " ago" : "";
 
@@ -33,7 +56,7 @@ export function formatRelativeDate(input: string | Date, { suffix = true } = {})
   if (hours < 24) return `${hours}h${tail}`;
   const days = Math.floor(hours / 24);
   if (days < 7) return `${days}d${tail}`;
-  return SHORT_DATE.format(date);
+  return formatShortDate(date, timeZone);
 }
 
 /**
@@ -67,36 +90,6 @@ export function initialsFrom(name: string | null | undefined) {
   const parts = clean.split(/[\s._-]+/).filter(Boolean);
   const letters = parts.length > 1 ? parts[0][0] + parts[1][0] : clean.slice(0, 2);
   return letters.toUpperCase();
-}
-
-/** "9 Dec 2026" */
-export function formatShortDate(input: string | Date) {
-  return SHORT_DATE.format(new Date(input));
-}
-
-/** "December 2026" */
-export function formatMonthYear(input: string | Date) {
-  return MONTH_YEAR.format(new Date(input));
-}
-
-/** "9 December 2026" */
-export function formatLongDate(input: string | Date) {
-  return LONG_DATE.format(new Date(input));
-}
-
-/** "Wednesday 9 December" */
-export function formatWeekdayDate(input: string | Date) {
-  return WEEKDAY_DATE.format(new Date(input));
-}
-
-/** "18:05" */
-export function formatTime(input: string | Date) {
-  return TIME.format(new Date(input));
-}
-
-/** "9 Dec 2026, 18:05" */
-export function formatFullDate(input: string | Date) {
-  return FULL_DATE.format(new Date(input));
 }
 
 /**

@@ -18,6 +18,7 @@ import { useSend } from "@/hooks/use-send";
 import { requestDataExportAction } from "@/actions/settings";
 import { callAction } from "@/lib/call-action";
 import { formatShortDate, handleLabel } from "@/lib/format";
+import { ViewerDate } from "@/components/viewer-clock";
 import type { BlockedUser } from "@/lib/services/blocks";
 import type { DataExportState } from "@/lib/services/data-export";
 import type { WhoCanMessage } from "@aresocial/shared/validations/messages";
@@ -104,7 +105,7 @@ function DataExportCard({ state, size }: { state: DataExportState; size: string 
             <p className="min-w-0 text-sm">
               <span className="font-semibold">Your data is ready</span>
               {size && <span className="text-fg-muted"> · {size}</span>}
-              <span className="block text-fg-muted">Available until {formatShortDate(latest.expiresAt)}.</span>
+              <span className="block text-fg-muted">Available until <ViewerDate date={latest.expiresAt} format={formatShortDate} />.</span>
             </p>
             <Button asChild size="sm">
               {/* A plain link, not <Link>: the route answers with a redirect to a fresh signed URL. */}
@@ -118,7 +119,7 @@ function DataExportCard({ state, size }: { state: DataExportState; size: string 
 
         {latest?.status === "EXPIRED" && latest.expiresAt && (
           <p className="text-sm text-fg-muted">
-            Your last copy expired on {formatShortDate(latest.expiresAt)} and was deleted.
+            Your last copy expired on <ViewerDate date={latest.expiresAt} format={formatShortDate} /> and was deleted.
           </p>
         )}
 
@@ -133,7 +134,7 @@ function DataExportCard({ state, size }: { state: DataExportState; size: string 
               {latest?.status === "FAILED" ? "Try again" : latest ? "Request a new copy" : "Request my data"}
             </Button>
             {nextRequestAt && (
-              <p className="text-sm text-fg-muted">You can ask for a new copy after {formatShortDate(nextRequestAt)}.</p>
+              <p className="text-sm text-fg-muted">You can ask for a new copy after <ViewerDate date={nextRequestAt} format={formatShortDate} />.</p>
             )}
           </div>
         )}

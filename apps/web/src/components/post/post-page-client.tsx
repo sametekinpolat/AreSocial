@@ -27,6 +27,7 @@ import { buildCommentTree, type CommentSort, type DatedCommentsPage, type DatedC
 import { useCommentList } from "@/hooks/use-comment-list";
 import type { Dated } from "@/lib/dated";
 import { formatCount, formatMonthYear } from "@/lib/format";
+import { ViewerDate } from "@/components/viewer-clock";
 import { cn, commentPath } from "@/lib/utils";
 import { linkedCommentId } from "@aresocial/shared/validations/api";
 
@@ -234,7 +235,7 @@ export function PostPageClient({
                 <StatTile tone="tint" label="Members" value={formatCount(memberCount)} />
                 <StatTile
                   label="Created"
-                  value={<span className="text-base">{formatMonthYear(community.createdAt)}</span>}
+                  value={<span className="text-base"><ViewerDate date={community.createdAt} format={formatMonthYear} /></span>}
                 />
               </div>
               <div className="mt-4 flex gap-2">
