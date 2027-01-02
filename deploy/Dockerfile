@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1.7
+# syntax=docker/dockerfile:1.7@sha256:a57df69d0ea827fb7266491f2813635de6f17269be881f696fbfdf2d83dda33e
 # AreSocial server images (#249). Built from the repository root:
 #   docker build -f deploy/Dockerfile --target web .
 #   docker build -f deploy/Dockerfile --target worker .
@@ -6,10 +6,10 @@
 # worker: the media worker, with the full source and tools. Also runs the
 #         one-off jobs: migrations, bucket setup and the demo seed.
 
-ARG NODE_IMAGE=node:24-bookworm-slim
+FROM node:24.24.0-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS base
 
 # ─── Dependencies (web and packages/shared; the Expo app is left out) ────────
-FROM ${NODE_IMAGE} AS deps
+FROM base AS deps
 WORKDIR /app
 RUN corepack enable
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
@@ -59,7 +59,7 @@ RUN --mount=type=secret,id=server_actions_key \
     pnpm --filter @aresocial/web build
 
 # ─── web ────────────────────────────────────────────────────────────────────
-FROM ${NODE_IMAGE} AS web
+FROM base AS web
 WORKDIR /app
 ARG APP_VERSION=dev
 ARG APP_BUILD=0

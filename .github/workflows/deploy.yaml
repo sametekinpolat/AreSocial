@@ -6,8 +6,8 @@ name: Deploy staging
 #   it on main, which the deploy environment requires.
 # - Run it by hand from main to redeploy, to roll back (give an existing
 #   image tag), or to add the demo content.
-# - Pull requests that touch the images only build them and check the storage
-#   service, without deploying.
+# - Pull requests that touch the images only build them, download the pinned
+#   ones and check the storage service, without deploying.
 on:
   workflow_call: {}
   workflow_dispatch:
@@ -47,7 +47,7 @@ jobs:
       tag: ${{ steps.version.outputs.tag }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           # The build number is the commit count.
           fetch-depth: 0
@@ -78,18 +78,21 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "AreSocial $version ($build · $commit)" >> "$GITHUB_STEP_SUMMARY"
 
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+        with:
+          # Dependabot doesn't update this one (docs/deployment.md).
+          driver-opts: image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
 
       - name: Log in to GHCR
         if: github.event_name != 'pull_request'
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build web image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           file: deploy/Dockerfile
@@ -113,7 +116,7 @@ jobs:
           cache-to: type=gha,scope=web,mode=max
 
       - name: Build worker image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           file: deploy/Dockerfile
@@ -135,9 +138,24 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       - name: Start storage and check it
         run: ./deploy/storage-check.sh
+      # Every other image the server runs (#498). The values only fill in the file.
+      - name: Download the pinned images and build the backup image
+        working-directory: deploy
+        env:
+          IMAGE_REPO: unused
+          IMAGE_TAG: unused
+          POSTGRES_PASSWORD: unused
+          S3_ACCESS_KEY_ID: unused
+          S3_SECRET_ACCESS_KEY: unused
+          S3_MEDIA_BUCKET: unused
+          CLOUDFLARE_TUNNEL_TOKEN: unused
+        run: |
+          images=$(docker compose config --images | grep @sha256: | sort -u)
+          for image in $images; do docker pull --quiet "$image"; done
+          docker compose build backup
 
   deploy:
     needs: build
@@ -163,7 +181,7 @@ jobs:
       SEED: ${{ inputs.seed_demo && '--seed' || '' }}
     steps:
       - name: Checkout the server files
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           sparse-checkout: deploy
 
