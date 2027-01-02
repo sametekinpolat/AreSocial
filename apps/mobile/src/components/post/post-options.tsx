@@ -7,7 +7,7 @@ import type { PostCardData } from "@aresocial/shared/posts";
 import { handleLabel } from "@aresocial/shared/format";
 import { useModMenu } from "@/components/moderation/mod-menu";
 import { SafetyMenuItems } from "@/components/safety/safety-menu-items";
-import { MenuItem, Sheet, useToast } from "@/components/ui";
+import { MenuItem, Sheet, useSheetFollowUp, useToast } from "@/components/ui";
 import { useBlockActions } from "@/hooks/use-blocks";
 import { useDeletePost } from "@/hooks/use-composer";
 import { errorMessage } from "@/lib/errors";
@@ -36,6 +36,7 @@ export function PostOptions({
   const { confirmBlock } = useBlockActions();
   // Closes if a list reuses this card, so the menu never acts on another post (#361).
   const [open, setOpen] = useRecyclingState(false, [post.id]);
+  const menu = useSheetFollowUp(open, () => setOpen(false), post.id);
   const mod = useModMenu({
     community: post.communityName,
     kind: "post",
@@ -48,7 +49,7 @@ export function PostOptions({
         ? { hiddenByModerator: !!post.media.previewHiddenByModerator, hasImage: !!post.media.preview?.imageUrl }
         : null,
     menuOpen: open,
-    closeMenu: () => setOpen(false),
+    choose: menu.choose,
     onRemoved: onDeleted,
   });
   if (status !== "signed-in") return null;
@@ -93,7 +94,7 @@ export function PostOptions({
       >
         <Ellipsis size={20} color={colors["fg-muted"]} />
       </Pressable>
-      <Sheet open={open} onClose={() => setOpen(false)} title="Post options">
+      <Sheet open={open} onClose={() => setOpen(false)} onClosed={menu.onClosed} title="Post options">
         {isOwn ? (
           <>
             <MenuItem icon={PenLine} label="Edit post" onPress={edit} />

@@ -1,12 +1,14 @@
 import { useState } from "react";
-import { AccessibilityInfo } from "react-native";
+import { AccessibilityInfo, Platform, Text as NativeText } from "react-native";
 import { act, fireEvent, render, screen, within } from "@testing-library/react-native";
+import { Ban } from "lucide-react-native";
 import { TOAST_MS } from "@aresocial/shared/toast";
 import { SearchOverlay } from "@/components/search/search-overlay";
-import { FocusMenu, Sheet, SideSheet, useToast } from "@/components/ui";
+import { Button, FocusMenu, MenuItem, Sheet, SideSheet, useSheetFollowUp, useToast } from "@/components/ui";
+import { closing } from "./mocks/modal";
 import { TestProviders, testQueryClient } from "./providers";
 
-/** Toasts above sheets (#491). */
+/** Toasts above sheets, and what a choice in a sheet opens (#491). */
 
 jest.mock("@/lib/api", () => ({ api: {} }));
 jest.mock("expo-router", () => ({ router: { push: jest.fn() } }));
@@ -33,6 +35,7 @@ const announced = () => jest.mocked(AccessibilityInfo.announceForAccessibilityWi
 
 beforeEach(() => jest.mocked(AccessibilityInfo.announceForAccessibilityWithOptions).mockClear());
 afterEach(() => {
+  closing.release();
   jest.useRealTimers();
   jest.restoreAllMocks();
 });
@@ -105,5 +108,75 @@ describe("a toast", () => {
     await say("In the way");
     const through = screen.container.queryAll((e) => e.props.pointerEvents === "none" && !!within(e).queryByText("In the way", HIDDEN));
     expect(through.length).toBeGreaterThan(0);
+  });
+});
+
+describe("a choice in a sheet", () => {
+  const ran = jest.fn();
+  function Menu({ item = "a" }: { item?: string }) {
+    const [open, setOpen] = useState(false);
+    const menu = useSheetFollowUp(open, () => setOpen(false), item);
+    return (
+      <>
+        <Button onPress={() => setOpen(true)}>Options</Button>
+        <Sheet open={open} onClose={() => setOpen(false)} onClosed={menu.onClosed} title="Options sheet">
+          <MenuItem icon={Ban} label="Ban" onPress={menu.choose(() => ran(item))} />
+        </Sheet>
+      </>
+    );
+  }
+  const press = (name: string) => fireEvent.press(screen.getByRole("button", { name }));
+  const finish = () => act(async () => closing.finish());
+  beforeEach(() => ran.mockClear());
+
+  it("waits on an iPhone until the sheet has closed, every time", async () => {
+    closing.hold();
+    await render(wrap(<Menu />));
+    for (const times of [1, 2]) {
+      await press("Options");
+      await press("Ban");
+      expect(screen.queryByText("Options sheet")).toBeNull();
+      expect(ran).toHaveBeenCalledTimes(times - 1);
+      await finish();
+      expect(ran).toHaveBeenCalledTimes(times);
+    }
+  });
+
+  it("runs once after a double tap", async () => {
+    closing.hold();
+    await render(wrap(<Menu />));
+    await press("Options");
+    const row = screen.getByRole("button", { name: "Ban" });
+    await act(async () => {
+      row.props.onClick?.({ stopPropagation: () => {} });
+      row.props.onClick?.({ stopPropagation: () => {} });
+    });
+    await finish();
+    expect(ran).toHaveBeenCalledTimes(1);
+  });
+
+  it("is nothing when the sheet is closed without one", async () => {
+    await render(wrap(<Menu />));
+    await press("Options");
+    await fireEvent.press(screen.getByLabelText("Close", HIDDEN));
+    expect(ran).not.toHaveBeenCalled();
+  });
+
+  it.each(["goes away", "is reused for another item"])("is dropped when its owner %s meanwhile", async (what) => {
+    closing.hold();
+    const view = await render(wrap(<Menu />));
+    await press("Options");
+    await press("Ban");
+    await view.rerender(wrap(what === "goes away" ? <NativeText>Gone</NativeText> : <Menu item="b" />));
+    await finish();
+    expect(ran).not.toHaveBeenCalled();
+  });
+
+  it("runs at once on Android, which never reports that a modal closed", async () => {
+    jest.replaceProperty(Platform, "OS", "android");
+    await render(wrap(<Menu />));
+    await press("Options");
+    await press("Ban");
+    expect(ran).toHaveBeenCalledTimes(1);
   });
 });

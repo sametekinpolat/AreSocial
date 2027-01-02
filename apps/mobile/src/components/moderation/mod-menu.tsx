@@ -27,7 +27,7 @@ export function useModMenu({
   isEvent,
   linkPreview,
   menuOpen,
-  closeMenu,
+  choose,
   onRemoved,
 }: {
   community: string;
@@ -41,7 +41,8 @@ export function useModMenu({
   linkPreview?: { hiddenByModerator: boolean; hasImage: boolean } | null;
   /** Loads the permissions only while the menu is open. */
   menuOpen: boolean;
-  closeMenu: () => void;
+  /** From the menu's `useSheetFollowUp`: a row acts once the menu is gone (#491). */
+  choose: (action: () => void) => () => void;
   onRemoved?: () => void;
 }) {
   const { status, user } = useSession();
@@ -75,10 +76,6 @@ export function useModMenu({
       ]
     );
   const canRestrict = signedIn && !!viewer?.canRestrictUsers && !!author.username && author.id !== user?.id;
-  const from = (action: () => void) => () => {
-    closeMenu();
-    action();
-  };
 
   const rows =
     canPosts || canRestrict ? (
@@ -87,20 +84,20 @@ export function useModMenu({
           <MenuItem
             icon={isPinned ? PinOff : Pin}
             label={isPinned ? "Unpin post" : "Pin post"}
-            onPress={from(() => pin.mutate({ id, pinned: !isPinned }))}
+            onPress={choose(() => pin.mutate({ id, pinned: !isPinned }))}
           />
         )}
         {canPosts && kind === "post" && linkPreview && (
           <MenuItem
             icon={linkPreview.hiddenByModerator ? Eye : EyeOff}
             label={linkPreview.hiddenByModerator ? "Show link preview" : "Hide link preview"}
-            onPress={from(() => previewHidden.mutate({ id, hidden: !linkPreview.hiddenByModerator }))}
+            onPress={choose(() => previewHidden.mutate({ id, hidden: !linkPreview.hiddenByModerator }))}
           />
         )}
-        {canRemoveImage && <MenuItem icon={ImageOff} label="Remove preview image everywhere" danger onPress={from(confirmRemoveImage)} />}
-        {canPosts && <MenuItem icon={ShieldX} label={`Remove ${kind} as moderator`} danger onPress={from(() => setRemoving(true))} />}
-        {canRestrict && <MenuItem icon={MicOff} label={`Mute u/${author.username}`} onPress={from(() => setRestricting("MUTE"))} />}
-        {canRestrict && <MenuItem icon={Ban} label={`Ban u/${author.username}`} danger onPress={from(() => setRestricting("BAN"))} />}
+        {canRemoveImage && <MenuItem icon={ImageOff} label="Remove preview image everywhere" danger onPress={choose(confirmRemoveImage)} />}
+        {canPosts && <MenuItem icon={ShieldX} label={`Remove ${kind} as moderator`} danger onPress={choose(() => setRemoving(true))} />}
+        {canRestrict && <MenuItem icon={MicOff} label={`Mute u/${author.username}`} onPress={choose(() => setRestricting("MUTE"))} />}
+        {canRestrict && <MenuItem icon={Ban} label={`Ban u/${author.username}`} danger onPress={choose(() => setRestricting("BAN"))} />}
       </>
     ) : null;
 

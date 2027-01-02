@@ -8,6 +8,7 @@ import ModerationScreen from "@/app/(app)/moderation/[name]";
 import { PostOptions } from "@/components/post/post-options";
 import { api } from "@/lib/api";
 import { makePost } from "./fixtures";
+import { closing } from "./mocks/modal";
 import { TestProviders, testQueryClient } from "./providers";
 
 /** Community moderation in the app (#270): the mod tools screen and moderator rows in post menus. */
@@ -739,6 +740,23 @@ describe("moderator rows in post options", () => {
     await waitFor(() => expect(api.communities.get).toHaveBeenCalledTimes(2));
     expect(screen.getByRole("button", { name: "Report post" })).toBeOnTheScreen();
     expect(screen.queryByRole("button", { name: "Remove post as moderator" })).toBeNull();
+  });
+
+  it("open Remove, Mute and Ban once the menu has closed, also after Cancel (#491)", async () => {
+    jest.mocked(api.communities.get).mockResolvedValue(community({ canManagePosts: true, canRestrictUsers: true, hasModerationAccess: true }));
+    closing.hold();
+    await wrap(<PostOptions post={post} />);
+    for (const row of ["Remove post as moderator", "Remove post as moderator", "Mute u/maya", "Ban u/maya"]) {
+      await fireEvent.press(button("Post options"));
+      await fireEvent.press(await screen.findByRole("button", { name: row }));
+      expect(screen.queryByLabelText("Reason")).toBeNull();
+      await act(async () => closing.finish());
+      expect(screen.getByLabelText("Reason")).toBeOnTheScreen();
+      await fireEvent.press(button("Cancel"));
+      await act(async () => closing.finish());
+      expect(screen.queryByLabelText("Reason")).toBeNull();
+    }
+    closing.release();
   });
 
   it("show in the sheet why a removal or ban failed, and keep the reason (#491)", async () => {

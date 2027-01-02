@@ -38,7 +38,7 @@ import { EditorLayout } from "@/components/editor/editor-layout";
 import { EditorToolbar, ToolButton } from "@/components/editor/editor-toolbar";
 import { RichTextEditor } from "@/components/editor/rich-text-editor";
 import { useRichTextEditor } from "@/components/editor/use-rich-text-editor";
-import { Button, EmptyState, InlineAlert, Sheet, Skeleton, Text, ToastViewport, useToast } from "@/components/ui";
+import { Button, EmptyState, InlineAlert, Sheet, Skeleton, Text, ToastViewport, useSheetFollowUp, useToast } from "@/components/ui";
 import { UPLOAD_KINDS, uploadBadge, uploadNotice, uploadsAllowed } from "@aresocial/shared/upload-switches";
 import { useUploadSwitches } from "@/hooks/use-app-config";
 import { useIsChangingMembership } from "@/hooks/use-communities";
@@ -235,6 +235,7 @@ function Composer({
     setError(null);
   }
   const [photoSourceOpen, setPhotoSourceOpen] = useState(false);
+  const photoSource = useSheetFollowUp(photoSourceOpen, () => setPhotoSourceOpen(false));
   /** Set when leaving for good (posted, or discard confirmed): then nothing asks. */
   const [exit, setExit] = useState<{ action?: Parameters<typeof navigation.dispatch>[0] } | null>(null);
 
@@ -300,7 +301,6 @@ function Composer({
   }
 
   async function addPhotos(source: "library" | "camera") {
-    setPhotoSourceOpen(false);
     const current = media?.kind === "photos" ? media.photos : [];
     const room = MEDIA_LIMITS.photosMax - current.length;
     if (room <= 0) return toast(`A post can have up to ${MEDIA_LIMITS.photosMax} photos.`);
@@ -482,11 +482,11 @@ function Composer({
           />
         )}
       </EditorLayout>
-      <Sheet open={photoSourceOpen} onClose={() => setPhotoSourceOpen(false)} title="Add photos">
-        <Button block variant="soft" icon={ImagePlus} onPress={() => void addPhotos("library")}>
+      <Sheet open={photoSourceOpen} onClose={() => setPhotoSourceOpen(false)} onClosed={photoSource.onClosed} title="Add photos">
+        <Button block variant="soft" icon={ImagePlus} onPress={photoSource.choose(() => void addPhotos("library"))}>
           Choose from library
         </Button>
-        <Button block variant="outline" icon={Camera} onPress={() => void addPhotos("camera")}>
+        <Button block variant="outline" icon={Camera} onPress={photoSource.choose(() => void addPhotos("camera"))}>
           Take a photo
         </Button>
       </Sheet>

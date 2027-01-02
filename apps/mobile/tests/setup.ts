@@ -48,6 +48,9 @@ jest.mock("react-native-reanimated", () => {
   };
 });
 
+/** React Native's own stand-in never says that a modal has closed (#491); see tests/mocks/modal.tsx. */
+jest.mock("react-native/Libraries/Modal/Modal", () => require("./mocks/modal"));
+
 /** Vibration is native: record calls instead (#176). */
 jest.mock("expo-haptics", () => ({
   impactAsync: jest.fn(async () => undefined),

@@ -10,6 +10,7 @@ import { useMembership } from "@/hooks/use-communities";
 import { myCommunitiesKey } from "@/hooks/use-my-communities";
 import { api } from "@/lib/api";
 import { pickPhotos, uploader } from "@/lib/uploads";
+import { closing } from "./mocks/modal";
 import { TestProviders, testQueryClient } from "./providers";
 import { makePost } from "./fixtures";
 import type { AppConfig } from "@aresocial/shared/university";
@@ -185,6 +186,24 @@ describe("composer", () => {
     expect(await screen.findByText(/already posted in c\/study, and a post can't move/)).toBeTruthy();
     expect(screen.getByText("c/study")).toBeTruthy();
     expect(screen.queryByText("c/art")).toBeNull();
+  });
+
+  it.each([
+    ["Choose from library", "library"],
+    ["Take a photo", "camera"],
+  ])("opens the picker for \"%s\" once the sheet has closed (#491)", async (choice, source) => {
+    mockParams.community = "study";
+    pick.mockResolvedValue({ denied: true });
+    closing.hold();
+    await renderComposer();
+    await screen.findByLabelText("Post title");
+    await fireEvent.press(button("Photo"));
+    await fireEvent.press(button(choice));
+    expect(pick).not.toHaveBeenCalled();
+    await act(async () => closing.finish());
+    expect(pick).toHaveBeenCalledWith(source, 20);
+    expect(await screen.findAllByText("Allow camera access in Settings to take a photo.", { includeHiddenElements: true })).toHaveLength(1);
+    closing.release();
   });
 
   it("uploads photos as they're picked and posts them once ready", async () => {

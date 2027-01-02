@@ -1,5 +1,5 @@
-import { useMemo, useRef, useState, type ReactNode } from "react";
-import { Animated, Modal, PanResponder, Pressable, View } from "react-native";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Animated, Modal, PanResponder, Platform, Pressable, View } from "react-native";
 import { KeyboardController } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { KeyboardScrollView } from "./keyboard-scroll-view";
@@ -22,10 +22,14 @@ const TOP_GAP = 16;
  * fit, which it also does to stay above the keyboard (#365). A swipe on
  * content that scrolls never closes the sheet; one on the title always can.
  * `scroll={false}` is for content without fields that brings its own list.
+ *
+ * `onClosed` runs once it is really gone. An iPhone can refuse to open anything
+ * before that, so what a choice in it opens goes through `useSheetFollowUp` (#491).
  */
 export function Sheet({
   open,
   onClose,
+  onClosed,
   title,
   header,
   scroll = true,
@@ -33,6 +37,7 @@ export function Sheet({
 }: {
   open: boolean;
   onClose: () => void;
+  onClosed?: () => void;
   title: string;
   header?: ReactNode;
   scroll?: boolean;
@@ -45,6 +50,13 @@ export function Sheet({
   const [fits, setFits] = useState(true);
   // Heights are rounded to the screen's pixels, so equal ones can differ slightly.
   const measure = () => setFits(contentHeight.current <= viewHeight.current + 1);
+
+  // Android never calls `onDismiss`; there the window goes at once.
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (Platform.OS !== "ios" && wasOpen.current && !open) onClosed?.();
+    wasOpen.current = open;
+  }, [open, onClosed]);
 
   const [titlePan, contentPan] = useMemo(() => {
     const springBack = () => Animated.spring(drag, { toValue: 0, useNativeDriver: true }).start();
@@ -72,7 +84,7 @@ export function Sheet({
   );
 
   return (
-    <Modal visible={open} transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent>
+    <Modal visible={open} transparent animationType="slide" onRequestClose={onClose} onDismiss={onClosed} statusBarTranslucent>
       <View className="flex-1 justify-end" style={{ paddingTop: insets.top + TOP_GAP }}>
         <Pressable
           accessibilityLabel="Close"
@@ -119,4 +131,35 @@ export function Sheet({
       </View>
     </Modal>
   );
+}
+
+/**
+ * For a sheet whose rows open something else: another sheet, the photo picker,
+ * the share sheet (#491). `choose(action)` is a row's `onPress`: it closes the
+ * sheet, and the action runs once that is gone. Give `onClosed` to the <Sheet>.
+ * The action is dropped when the component goes away first, or when a list
+ * reuses it for another `item`.
+ */
+export function useSheetFollowUp(open: boolean, close: () => void, item?: string) {
+  const next = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    if (open) next.current = null;
+  }, [open]);
+  useEffect(
+    () => () => {
+      next.current = null;
+    },
+    [item]
+  );
+  return {
+    choose: (action: () => void) => () => {
+      next.current = action;
+      close();
+    },
+    onClosed: () => {
+      const action = next.current;
+      next.current = null;
+      action?.();
+    },
+  };
 }

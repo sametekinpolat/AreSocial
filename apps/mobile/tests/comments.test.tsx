@@ -14,6 +14,7 @@ import { api } from "@/lib/api";
 import { CommentDraftsProvider } from "@/providers/comment-drafts";
 import { useSession } from "@/providers/session";
 import { makeComment, makePost } from "./fixtures";
+import { closing } from "./mocks/modal";
 import { TestProviders, testQueryClient } from "./providers";
 
 const mockParams: { id: string; comment?: string } = { id: "p1" };
@@ -486,6 +487,20 @@ describe("a linked comment (#419)", () => {
     expect(await screen.findByText("Best comment")).toBeOnTheScreen();
     expect(api.comments.thread).not.toHaveBeenCalled();
     expect(screen.queryByText("This comment doesn't exist or was removed.")).toBeNull();
+  });
+
+  it("opens a comment's share sheet once its menu has closed (#491)", async () => {
+    const share = jest.spyOn(Share, "share").mockResolvedValue({ action: "sharedAction", activityType: undefined });
+    share.mockClear();
+    closing.hold();
+    await renderPost();
+    await screen.findByText("Late reply");
+    await fireEvent.press(screen.getAllByRole("button", { name: "More actions" })[1]);
+    await fireEvent.press(screen.getAllByRole("button", { name: "Share" }).at(-1)!);
+    expect(share).not.toHaveBeenCalled();
+    await act(async () => closing.finish());
+    expect(share).toHaveBeenCalledTimes(1);
+    closing.release();
   });
 
   it("shares the comment's own link", async () => {
