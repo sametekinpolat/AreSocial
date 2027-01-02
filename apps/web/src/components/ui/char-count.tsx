@@ -1,12 +1,9 @@
 "use client"
 
 import * as React from "react"
-import { charCountMessage, charCountStage } from "@aresocial/shared/char-count"
+import { CHAR_COUNT_PAUSE_MS, charCountMessage, charCountStage } from "@aresocial/shared/char-count"
 
 import { cn } from "@/lib/utils"
-
-/** How long typing pauses before the counter speaks. */
-const PAUSE_MS = 1000
 
 /**
  * What screen readers hear of a counter: only when it reaches another stage,
@@ -24,7 +21,7 @@ function CharCountAnnouncement({ count, max }: { count: number; max: number }) {
       // Also clears an older message, whose number is no longer right.
       setMessage(stage === announced.current ? "" : charCountMessage(count, max))
       announced.current = stage
-    }, PAUSE_MS)
+    }, CHAR_COUNT_PAUSE_MS)
     return () => clearTimeout(timer)
   }, [count, max, stage])
 

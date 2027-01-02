@@ -11,6 +11,9 @@ export function charCountStage(count: number, max: number): CharCountStage {
   return count > max * 0.9 ? "near" : "room";
 }
 
+/** How long typing pauses before the counter speaks. */
+export const CHAR_COUNT_PAUSE_MS = 1_000;
+
 const characters = (n: number) => `${n} ${n === 1 ? "character" : "characters"}`;
 
 /** What the counter says on reaching a stage; empty while there is room. */

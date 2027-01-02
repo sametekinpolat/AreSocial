@@ -7,7 +7,8 @@ import { KeyboardController, KeyboardStickyView } from "react-native-keyboard-co
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Copy, Flag, RotateCcw, Send, Trash2, X } from "lucide-react-native";
 import type { DirectMessage, MessageEligibility, MessagePerson } from "@aresocial/shared/api";
-import { goneLabel, messageActions, newDay, timeLabel } from "@aresocial/shared/message-format";
+import { createMessageAnnouncer } from "@aresocial/shared/message-announcer";
+import { goneLabel, messageActions, newDay, newMessagesText, personName, senderName, timeLabel } from "@aresocial/shared/message-format";
 import { compareMessages, stillUnsent } from "@aresocial/shared/message-merge";
 import { deliveries, FAILED_LABEL, WAITING_LABEL, type Delivery } from "@aresocial/shared/message-sender";
 import { MESSAGE_LIMITS } from "@aresocial/shared/validations/messages";
@@ -25,13 +26,13 @@ import {
   type UnsentMessage,
 } from "@/hooks/use-messages";
 import { holdUpdate } from "@/lib/app-update";
-import { useAnnounceOnIOS } from "@/lib/announce";
+import { announce, useAnnounceCharCount, useAnnounceOnIOS } from "@/lib/announce";
 import { cx } from "@/lib/cx";
 import { setOpenConversation } from "@/lib/open-conversation";
 import { useCatchUp, useRealtime, useStreamEvents } from "@/providers/realtime";
 import { useSession } from "@/providers/session";
 import { useTheme } from "@/theme/theme-provider";
-import { MessageText, personName } from "./message-parts";
+import { MessageText } from "./message-parts";
 
 /**
  * One conversation (#341), like the web's (#340): the messages, newest at
@@ -47,6 +48,8 @@ type Row = { kind: "sent"; message: DirectMessage } | { kind: "pending"; item: U
 const COUNT_FROM = 200;
 /** This close to the newest message, the list follows new ones; further up it stays in place. */
 const FOLLOW_WITHIN = 80;
+
+const appInFront = () => AppState.currentState !== "background" && AppState.currentState !== "inactive";
 
 export function Conversation({
   conversationId,
@@ -115,11 +118,39 @@ export function Conversation({
   };
 
   const focused = useRef(false);
+
+  // Screen readers hear new messages from the other person (#424). Behind another screen or app, they wait.
+  const name = useRef(personName(other));
+  useEffect(() => {
+    name.current = personName(other);
+  });
+  const announcer = useRef<ReturnType<typeof createMessageAnnouncer> | null>(null);
+  useEffect(() => {
+    const created = createMessageAnnouncer({
+      speak: (fresh) => announce(newMessagesText(fresh, name.current)),
+      canSpeak: () => focused.current && appInFront(),
+    });
+    announcer.current = created;
+    return created.stop;
+  }, []);
+  /** Of a loaded page: the messages that weren't in the list before, and those gone since. Older ones aren't new. */
+  const hearPage = (page: DirectMessage[], shown: DirectMessage[]) => {
+    const oldest = shown[0];
+    const ids = new Set(shown.map((m) => m.id));
+    announcer.current?.hear(
+      page.filter(
+        (m) =>
+          m.senderId === other.id &&
+          (m.state !== "visible" || (!ids.has(m.id) && (!oldest || compareMessages(m, oldest) > 0)))
+      )
+    );
+  };
+
   const markedUpTo = useRef<string | null>(null);
   const read = () => {
     const upTo = synced.current;
     // Behind another screen, or the app isn't in front: nobody sees it.
-    if (!upTo || !focused.current || AppState.currentState === "background" || AppState.currentState === "inactive") return;
+    if (!upTo || !focused.current || !appInFront()) return;
     if (markedUpTo.current === upTo.id) return;
     markedUpTo.current = upTo.id;
     markRead.mutateAsync(upTo).catch(() => {
@@ -134,6 +165,7 @@ export function Conversation({
       if (!conversationId) return;
       setOpenConversation(conversationId);
       focused.current = true;
+      announcer.current?.flush();
       if (untouched) advance(messages.at(-1));
       read();
       return () => {
@@ -150,7 +182,9 @@ export function Conversation({
   });
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (state) => {
-      if (state === "active") latestRead.current();
+      if (state !== "active") return;
+      latestRead.current();
+      announcer.current?.flush();
     });
     return () => subscription.remove();
   }, []);
@@ -158,15 +192,18 @@ export function Conversation({
   useCatchUp(async () => {
     if (!conversationId) return;
     const gap = gapCount();
-    const { newest, startOver } = await catchUpConversation(queryClient, conversationId, () => synced.current);
+    const { messages: page, newest, startOver } = await catchUpConversation(queryClient, conversationId, () => synced.current);
     if (startOver) follow.toNewest();
+    hearPage(page, messages);
     advance(newest);
     syncedAtGap.current = gap;
     if (lastLive.current?.gap === gap && gap === gapCount()) advance(lastLive.current.message);
     read();
   });
   useStreamEvents((event) => {
+    if (event.type === "message-deleted") return announcer.current?.drop(event.messageId);
     if (event.type !== "message" || event.message.conversationId !== conversationId) return;
+    if (event.message.senderId === other.id) announcer.current?.hear([event.message]);
     lastLive.current = { message: event.message, gap: gapCount() };
     if (syncedAtGap.current === gapCount()) advance(event.message);
     if (event.message.senderId !== viewerId) read();
@@ -200,7 +237,7 @@ export function Conversation({
                 </Text>
               )}
               {row.kind === "sent" ? (
-                <Bubble message={row.message} mine={row.message.senderId === viewerId} held={menuOpen && row.message.id === held?.id} onMenu={(rect) => setMenuFor({ id: row.message.id, rect })} />
+                <Bubble message={row.message} sender={senderName(row.message.senderId === viewerId, other)} mine={row.message.senderId === viewerId} held={menuOpen && row.message.id === held?.id} onMenu={(rect) => setMenuFor({ id: row.message.id, rect })} />
               ) : (
                 <PendingBubble
                   item={row.item}
@@ -261,11 +298,13 @@ export function Conversation({
 
 function Bubble({
   message,
+  sender,
   mine,
   held,
   onMenu,
 }: {
   message: DirectMessage;
+  sender: string;
   mine: boolean;
   /** Its menu is open. */
   held: boolean;
@@ -273,7 +312,12 @@ function Bubble({
 }) {
   return (
     <View className={cx("flex-row", mine ? "justify-end" : "justify-start")}>
-      <Holdable hasMenu={messageActions(message.state, mine).any} held={held} onMenu={onMenu}>
+      <Holdable
+        label={`${sender}: ${message.state === "visible" ? message.body : goneLabel(message.state)}, ${timeLabel(message.createdAt)}`}
+        hasMenu={messageActions(message.state, mine).any}
+        held={held}
+        onMenu={onMenu}
+      >
         <BubbleContent message={message} mine={mine} />
       </Holdable>
     </View>
@@ -282,11 +326,14 @@ function Bubble({
 
 /** A bubble that opens its menu when it's held. */
 function Holdable({
+  label,
   hasMenu = true,
   held,
   onMenu,
   children,
 }: {
+  /** What screen readers say: the sender too, which on screen only the side and colour show (#424). */
+  label: string;
   hasMenu?: boolean;
   held?: boolean;
   onMenu: (rect: FocusRect) => void;
@@ -306,6 +353,7 @@ function Holdable({
       onLayout={held ? measure : undefined}
       onLongPress={hasMenu ? () => void openMenu() : undefined}
       delayLongPress={400}
+      accessibilityLabel={label}
       accessibilityHint={hasMenu ? "Long press for options" : undefined}
       className="max-w-[80%]"
     >
@@ -382,7 +430,7 @@ function PendingBubble({
   return (
     <View className="items-end">
       <View className={cx("w-full flex-row justify-end", delivery === "sending" && "opacity-70")}>
-        <Holdable onMenu={onMenu}>
+        <Holdable label={`You: ${item.body}`} onMenu={onMenu}>
           <PendingContent body={item.body} />
         </Holdable>
       </View>
@@ -522,6 +570,7 @@ function Composer({
     typed.clear();
   }, [starting, typed]);
   const left = MESSAGE_LIMITS.bodyMax - text.length;
+  useAnnounceCharCount(text.length, MESSAGE_LIMITS.bodyMax);
   const ready = text.trim().length > 0 && left >= 0;
   useHoldUpdateInFront(text.trim().length > 0);
   const reason = !canSend.allowed && <InlineAlert tone="neutral">{canSend.reason ?? "You can't send messages here."}</InlineAlert>;
@@ -543,7 +592,7 @@ function Composer({
             textAlignVertical="top"
           />
           {left < COUNT_FROM && (
-            <Text accessibilityLiveRegion="polite" className={cx("mt-1 text-right font-body text-xs", left < 0 ? "text-danger" : "text-fg-subtle")}>
+            <Text className={cx("mt-1 text-right font-body text-xs", left < 0 ? "text-danger" : "text-fg-subtle")}>
               {left < 0 ? `${-left} characters over the limit` : `${left} characters left`}
             </Text>
           )}
