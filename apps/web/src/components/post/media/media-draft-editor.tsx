@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { AlertTriangle, Clapperboard, GripVertical, ImagePlus, Images, Link2, Loader2, Plus, RotateCw, Type, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
@@ -333,6 +333,7 @@ function CaptionButton({
 }) {
   const id = useId();
   const [open, setOpen] = useState(false);
+  const field = useRef<HTMLTextAreaElement>(null);
   const caption = photo.caption ?? "";
   const hasCaption = caption.trim().length > 0;
   return (
@@ -351,7 +352,7 @@ function CaptionButton({
           <Type aria-hidden />
         </button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="space-y-3">
+      <PopoverContent align="end" initialFocus={field} className="space-y-3">
         <Field
           id={id}
           label="Caption"
@@ -361,13 +362,13 @@ function CaptionButton({
           max={MEDIA_LIMITS.captionMax}
         >
           <Textarea
+            ref={field}
             id={id}
             value={caption}
             maxLength={MEDIA_LIMITS.captionMax}
             placeholder="Golden hour from the end of the pier"
             onChange={(e) => onChange(e.target.value)}
             className="min-h-20"
-            autoFocus
           />
         </Field>
         <div className="flex justify-end">

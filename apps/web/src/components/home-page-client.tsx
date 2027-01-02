@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useOptimistic, useRef, useState, useTransition } from "react";
+import { useEffect, useLayoutEffect, useOptimistic, useRef, useState, useTransition } from "react";
 import { flushSync } from "react-dom";
 import Link from "next/link";
 import { useSession } from "next-auth/react";
 import { usePathname, useRouter } from "next/navigation";
+import { FocusScope } from "radix-ui/internal";
 import { loginHref } from "@/lib/auth-redirect";
 import { COMPOSE_FALLBACK_HREF, useComposeRequest } from "@/lib/compose";
 import { ActionAlert, InlineAlert } from "@/components/ui/inline-alert";
@@ -37,6 +38,7 @@ import { LoadingRegion } from "@/components/ui/skeleton";
 import { useDiscardSheet } from "@/hooks/use-discard-sheet";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { usePostComposer } from "@/hooks/use-post-composer";
+import { useReturnFocus } from "@/hooks/use-return-focus";
 import { ComposerFlairPicker } from "@/components/flairs/composer-flair-picker";
 import { useInfiniteFeed } from "@/hooks/use-infinite-feed";
 import type { Dated } from "@/lib/dated";
@@ -106,10 +108,13 @@ function CommunityPicker({
 }
 
 /* ── Composer ───────────────────────────────────────────────────────────── */
+const preventDefault = (event: Event) => event.preventDefault();
+
 /**
  * One composer for every width: a card in the page, or the full screen on
  * phones. Turning a phone or resizing the window only changes how it looks,
- * so the text, the uploads and the cursor stay (#368).
+ * so the text, the uploads and the cursor stay (#368). Full screen, it holds
+ * the focus and closes on Escape, like a dialog (#424).
  */
 function PostComposer({ joinedCommunities }: { joinedCommunities: JoinedCommunity[] }) {
   const { data: session } = useSession();
@@ -132,7 +137,9 @@ function PostComposer({ joinedCommunities }: { joinedCommunities: JoinedCommunit
     }
   }
 
+  const returnFocus = useReturnFocus(isOpen, { form: composerRef, button: promptRef });
   function close() {
+    returnFocus();
     setIsOpen(false);
     reset();
   }
@@ -173,6 +180,25 @@ function PostComposer({ joinedCommunities }: { joinedCommunities: JoinedCommunit
     };
   }, [isSheet]);
 
+  // Full screen, the focus is always inside: on the composer itself while the editor still loads,
+  // and while posting turns the fields off. A layout effect, so a late editor sees it waiting there.
+  useLayoutEffect(() => {
+    const card = composerRef.current;
+    if (isSheet && (isPending || !card?.contains(document.activeElement))) card?.focus();
+  }, [isSheet, isPending]);
+
+  function onKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
+    const { currentTarget, target } = event;
+    // React also passes on keys from the menus and sheets opened in here, which have their own Escape.
+    if (!isSheet || event.defaultPrevented || !currentTarget.contains(target as Node)) return;
+    if (event.key === "Escape" && !event.nativeEvent.isComposing && !isPending) {
+      event.preventDefault();
+      cancel();
+    }
+    // Back from the composer itself would leave it.
+    if (event.key === "Tab" && event.shiftKey && target === currentTarget) event.preventDefault();
+  }
+
   // Clicking away from an untouched composer folds it back up.
   useEffect(() => {
     if (!isOpen || isPhone || unsaved) return;
@@ -197,7 +223,10 @@ function PostComposer({ joinedCommunities }: { joinedCommunities: JoinedCommunit
       });
       return;
     }
-    composer.submit(() => setIsOpen(false));
+    composer.submit(() => {
+      returnFocus();
+      setIsOpen(false);
+    });
   }
 
   if (!session?.user) return null;
@@ -225,93 +254,104 @@ function PostComposer({ joinedCommunities }: { joinedCommunities: JoinedCommunit
     );
 
   return (
-    <div
-      ref={composerRef}
-      {...(isSheet && { role: "dialog", "aria-modal": true, "aria-label": "Create a post" })}
-      className={
-        isSheet
-          ? "fixed inset-0 z-50 m-0 flex flex-col bg-surface animate-in slide-in-from-bottom-8 fade-in-0 duration-300"
-          : cn(
-              "rounded-card border bg-surface p-3 shadow-card transition-[border-color,box-shadow] duration-200",
-              isOpen ? "border-tint-line ring-4 ring-tint-softer" : "border-line"
-            )
-      }
+    // Always there, so switching it on for phones doesn't rebuild the editor. Where the focus goes is decided above.
+    <FocusScope.Root
+      asChild
+      loop={isSheet}
+      trapped={isSheet}
+      tabIndex={isSheet ? -1 : undefined}
+      onMountAutoFocus={preventDefault}
+      onUnmountAutoFocus={preventDefault}
     >
-      {!isOpen ? (
-        <div className="flex items-center gap-3">
-          <Avatar name={handle} src={session.user.image} size="md" />
-          <button
-            ref={promptRef}
-            type="button"
-            className="flex h-11 flex-1 items-center rounded-chip bg-surface-2 px-4 text-left text-[15px] text-fg-subtle transition-colors hover:bg-surface-3"
-            onClick={openComposer}
-            {...preloadPostEditorProps}
-          >
-            {isEmpty ? "What's on your mind?" : CONTINUE_DRAFT_LABEL}
-          </button>
-          <Button size="icon" variant="soft" className="md:hidden" aria-label="Write a post" onClick={openComposer} {...preloadPostEditorProps}>
-            <PenLine />
-          </Button>
-        </div>
-      ) : (
-        <form
-          className={isSheet ? "flex min-h-0 flex-1 flex-col" : "flex flex-col gap-3"}
-          onSubmit={(e) => {
-            e.preventDefault();
-            submitPost();
-          }}
-        >
-          {isSheet && (
-            <div className="flex h-(--topbar-h) shrink-0 items-center justify-between border-b border-line px-2">
-              <Button type="button" variant="ghost" size="icon" aria-label="Close" onClick={cancel} disabled={isPending}>
-                <X className="size-6" />
-              </Button>
-              <p className="font-display text-lg font-semibold">{composer.saved ? "Edit post" : "New post"}</p>
-              <Button type="submit" size="sm" className="mr-2" disabled={!canSubmit}>
-                {composer.submitLabel}
-              </Button>
-            </div>
-          )}
-          <PostEditor
-            key={composer.editorKey}
-            initial={composer.draft}
-            handleRef={editorRef}
-            layout={isSheet ? "sheet" : "inline"}
-            onChange={composer.setDraft}
-            disabled={isPending}
-            titlePlaceholder={isSheet ? "Give it a title" : "What's on your mind?"}
-            header={
-              isSheet && (
-                <>
-                  {picker}
-                  <ComposerFlairPicker composer={composer} />
-                  {messageBlock}
-                </>
+      <div
+        ref={composerRef}
+        onKeyDown={onKeyDown}
+        {...(isSheet && { role: "dialog", "aria-modal": true, "aria-label": "Create a post" })}
+        className={
+          isSheet
+            ? "fixed inset-0 z-50 m-0 flex flex-col bg-surface outline-none animate-in slide-in-from-bottom-8 fade-in-0 duration-300"
+            : cn(
+                "rounded-card border bg-surface p-3 shadow-card transition-[border-color,box-shadow] duration-200",
+                isOpen ? "border-tint-line ring-4 ring-tint-softer" : "border-line"
               )
-            }
-          />
-          {!isSheet && (
-            <>
-              <ComposerFlairPicker composer={composer} />
-              {messageBlock}
-              <div className="flex items-center justify-between gap-3">
-                {picker}
-                <div className="flex items-center gap-2">
-                  <Button type="button" variant="ghost" size="sm" onClick={cancel} disabled={isPending}>
-                    Cancel
-                  </Button>
-                  <Button type="submit" size="sm" disabled={!canSubmit}>
-                    {composer.submitLabel}
-                  </Button>
-                </div>
+        }
+      >
+        {!isOpen ? (
+          <div className="flex items-center gap-3">
+            <Avatar name={handle} src={session.user.image} size="md" />
+            <button
+              ref={promptRef}
+              type="button"
+              className="flex h-11 flex-1 items-center rounded-chip bg-surface-2 px-4 text-left text-[15px] text-fg-subtle transition-colors hover:bg-surface-3"
+              onClick={openComposer}
+              {...preloadPostEditorProps}
+            >
+              {isEmpty ? "What's on your mind?" : CONTINUE_DRAFT_LABEL}
+            </button>
+            <Button size="icon" variant="soft" className="md:hidden" aria-label="Write a post" onClick={openComposer} {...preloadPostEditorProps}>
+              <PenLine />
+            </Button>
+          </div>
+        ) : (
+          <form
+            className={isSheet ? "flex min-h-0 flex-1 flex-col" : "flex flex-col gap-3"}
+            onSubmit={(e) => {
+              e.preventDefault();
+              submitPost();
+            }}
+          >
+            {isSheet && (
+              <div className="flex h-(--topbar-h) shrink-0 items-center justify-between border-b border-line px-2">
+                <Button type="button" variant="ghost" size="icon" aria-label="Close" onClick={cancel} disabled={isPending}>
+                  <X className="size-6" />
+                </Button>
+                <p className="font-display text-lg font-semibold">{composer.saved ? "Edit post" : "New post"}</p>
+                <Button type="submit" size="sm" className="mr-2" disabled={!canSubmit}>
+                  {composer.submitLabel}
+                </Button>
               </div>
-            </>
-          )}
-        </form>
-      )}
-      {!isOpen && composer.status?.type === "success" && <div className="pt-3">{messageBlock}</div>}
-      {discard.sheet}
-    </div>
+            )}
+            <PostEditor
+              key={composer.editorKey}
+              initial={composer.draft}
+              handleRef={editorRef}
+              layout={isSheet ? "sheet" : "inline"}
+              onChange={composer.setDraft}
+              disabled={isPending}
+              titlePlaceholder={isSheet ? "Give it a title" : "What's on your mind?"}
+              header={
+                isSheet && (
+                  <>
+                    {picker}
+                    <ComposerFlairPicker composer={composer} />
+                    {messageBlock}
+                  </>
+                )
+              }
+            />
+            {!isSheet && (
+              <>
+                <ComposerFlairPicker composer={composer} />
+                {messageBlock}
+                <div className="flex items-center justify-between gap-3">
+                  {picker}
+                  <div className="flex items-center gap-2">
+                    <Button type="button" variant="ghost" size="sm" onClick={cancel} disabled={isPending}>
+                      Cancel
+                    </Button>
+                    <Button type="submit" size="sm" disabled={!canSubmit}>
+                      {composer.submitLabel}
+                    </Button>
+                  </div>
+                </div>
+              </>
+            )}
+          </form>
+        )}
+        {!isOpen && composer.status?.type === "success" && <div className="pt-3">{messageBlock}</div>}
+        {discard.sheet}
+      </div>
+    </FocusScope.Root>
   );
 }
 
