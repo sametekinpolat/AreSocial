@@ -12,16 +12,18 @@ import { errorMessage } from "@/lib/errors";
 import { useTheme } from "@/theme/theme-provider";
 import { EmailCards } from "./email-cards";
 import { PasswordCard } from "./password-card";
+import { SignInMethodsCard } from "./sign-in-methods-card";
 import { TrustedDevices } from "./trusted-devices";
 import { TwoFactorCard } from "./two-factor-card";
 
-/** Settings → Account (#269): contact and university email (#274), password, two-factor authentication (#350), devices, university staff title, delete account. */
+/** Settings → Account (#269): contact and university email (#274), password, two-factor authentication (#350), sign-in methods (#165), devices, university staff title, delete account. */
 export function AccountSection({ settings }: { settings: MySettingsResponse }) {
   return (
     <>
       <EmailCards contactVerified={settings.emailVerified} hasPassword={settings.hasPassword} />
       <PasswordCard settings={settings} />
       <TwoFactorCard hasPassword={settings.hasPassword} />
+      <SignInMethodsCard settings={settings} />
       <DevicesCard />
       <StaffCard />
       <SectionCard icon={Trash2} title="Delete account" description="Schedule your account for deletion. You have 30 days to change your mind.">

@@ -4,6 +4,7 @@ import {
   configuredOAuthProviders,
   isOAuthProvider,
   isProviderConfigured,
+  namedProviders,
   providerLabel,
 } from "@/lib/auth-providers";
 import { MICROSOFT_SCOPE, microsoftProfile, microsoftProvider } from "@/lib/auth/microsoft";
@@ -26,6 +27,10 @@ describe("OAuth providers (#38)", () => {
     expect(providerLabel("microsoft-entra-id")).toBe("Microsoft");
     expect(providerLabel("github")).toBe("GitHub");
     expect(providerLabel("credentials")).toBe("Email & password");
+    expect(namedProviders(["github", "microsoft-entra-id"])).toEqual([
+      { id: "github", label: "GitHub" },
+      { id: "microsoft-entra-id", label: "Microsoft" },
+    ]);
     expect(isOAuthProvider("microsoft-entra-id")).toBe(true);
     expect(isOAuthProvider("google")).toBe(false);
   });

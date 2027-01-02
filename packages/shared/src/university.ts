@@ -1,4 +1,5 @@
 import type { AppBuilds } from "./app-builds";
+import type { SignInProvider } from "./api";
 import { isStaffEmail, parseStaffDomains } from "./badges";
 import type { UploadSwitches } from "./upload-switches";
 
@@ -27,6 +28,8 @@ export type AppConfig = UniversityConfig & {
   supportEmail?: string | null;
   /** Which app builds work and where to get the newest (#432). Missing: no check. */
   builds?: AppBuilds;
+  /** What the website's sign-in page offers besides a password (#165). The app can't use them yet. */
+  signInProviders?: SignInProvider[];
 };
 
 /** Parses a comma-separated domain list: lower-cased, no `@`, no blanks. */

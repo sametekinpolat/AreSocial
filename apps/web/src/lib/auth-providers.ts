@@ -1,3 +1,5 @@
+import type { SignInProvider } from "@aresocial/shared/api";
+
 /**
  * OAuth providers people can link in Settings → Sign-in methods (#147) and
  * then sign in with (#38). Providers never create accounts (#274).
@@ -36,3 +38,6 @@ export const PROVIDER_LABELS: Record<string, string> = {
   credentials: "Email & password",
 };
 export const providerLabel = (id: string) => PROVIDER_LABELS[id] ?? id.charAt(0).toUpperCase() + id.slice(1);
+
+/** Providers with their names, as the app gets them (#165). */
+export const namedProviders = (ids: readonly string[]): SignInProvider[] => ids.map((id) => ({ id, label: providerLabel(id) }));

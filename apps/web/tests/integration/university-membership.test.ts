@@ -323,7 +323,25 @@ describe("API", () => {
       uploads: DEFAULT_UPLOAD_SWITCHES,
       supportEmail: null,
       builds: {},
+      signInProviders: [],
     });
+  });
+
+  it("names the providers whose keys are set, and only those (#165)", async () => {
+    const providers = async () => (await json<AppConfig>(await configRoute(request("/api/v1/config"), ctx()), 200)).signInProviders;
+    const github = { id: "github", label: "GitHub" };
+    try {
+      vi.stubEnv("AUTH_GITHUB_ID", "id");
+      vi.stubEnv("AUTH_GITHUB_SECRET", "secret");
+      vi.stubEnv("AUTH_MICROSOFT_ENTRA_ID_ID", "id");
+      vi.stubEnv("AUTH_MICROSOFT_ENTRA_ID_SECRET", "");
+      expect(await providers()).toEqual([github]);
+
+      vi.stubEnv("AUTH_MICROSOFT_ENTRA_ID_SECRET", "secret");
+      expect(await providers()).toEqual([github, { id: "microsoft-entra-id", label: "Microsoft" }]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("serves the support address when there is one (#350)", async () => {

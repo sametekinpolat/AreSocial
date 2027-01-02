@@ -922,6 +922,9 @@ export type EmailAddresses = {
 
 /* ── Settings (#269) ─────────────────────────────────────────────────────── */
 
+/** GitHub or Microsoft sign-in (#165). Show `label`: an id newer than this build has a name too. */
+export type SignInProvider = { id: string; label: string };
+
 /** `GET /api/v1/me/settings`: what the app's Settings screens show. */
 export type MySettingsResponse = {
   username: string | null;
@@ -936,6 +939,8 @@ export type MySettingsResponse = {
   postKarma: number;
   commentKarma: number;
   hasPassword: boolean;
+  /** Accounts linked for signing in (#165), each once. Missing from a server older than this. */
+  linkedProviders?: SignInProvider[];
   /** "light", "dark" or "system"; saved to the account so the web and the app agree. */
   theme: "light" | "dark" | "system";
 };

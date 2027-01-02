@@ -5,6 +5,7 @@ import { ArrowRight } from "lucide-react-native";
 import { AUTH_LIMITS } from "@aresocial/shared/validations/auth";
 import { LegalLinks } from "@/components/auth/legal-links";
 import { PasswordInput } from "@/components/auth/password-input";
+import { WebsiteSignInNote } from "@/components/auth/website-sign-in-note";
 import { AuthHeader } from "@/components/layout/auth-header";
 import { Button, Field, InlineAlert, Input, Screen, Text } from "@/components/ui";
 import { isApiConfigured } from "@/lib/config";
@@ -105,6 +106,7 @@ export default function SignIn() {
           </Text>
         </Link>
       </View>
+      <WebsiteSignInNote />
       <LegalLinks />
     </Screen>
   );
