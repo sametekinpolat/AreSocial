@@ -152,6 +152,19 @@ describe("conversation", () => {
     await waitFor(() => expect(api.conversations.read).toHaveBeenCalledWith("c1", "m2"));
   });
 
+  it("names the sender of each message to screen readers (#424)", async () => {
+    const gone = msg("m3", "u-deniz", null, 1, { state: "deleted" });
+    jest.mocked(api.conversations.get).mockResolvedValue(conversation({ messages: [...conversation().messages, gone] }));
+    jest.mocked(api.conversations.reply).mockReturnValue(new Promise(() => {}));
+    await wrap(<ConversationScreen />);
+    expect(await screen.findByLabelText(/^You: Running on Saturday\?, \d\d:\d\d$/)).toBeTruthy();
+    expect(screen.getByLabelText(/^u\/deniz: See you at 8, \d\d:\d\d$/)).toBeTruthy();
+    expect(screen.getByLabelText(/^u\/deniz: Message deleted, \d\d:\d\d$/)).toBeTruthy();
+    await fireEvent.changeText(screen.getByLabelText("Message"), "On my way");
+    await fireEvent.press(screen.getByLabelText("Send"));
+    expect(await screen.findByLabelText("You: On my way")).toBeTruthy();
+  });
+
   it("sends a reply and adds it to the conversation", async () => {
     jest.mocked(api.conversations.get).mockResolvedValue(conversation());
     jest.mocked(api.conversations.reply).mockResolvedValue({ message: msg("m9", "me", "On my way", 0) });

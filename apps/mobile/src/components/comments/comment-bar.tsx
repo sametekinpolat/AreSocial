@@ -16,6 +16,7 @@ import { RichTextEditor } from "@/components/editor/rich-text-editor";
 import { useRichTextEditor } from "@/components/editor/use-rich-text-editor";
 import { InlineAlert, Text } from "@/components/ui";
 import { useAddComment, useEditComment } from "@/hooks/use-comments";
+import { useAnnounceCharCount } from "@/lib/announce";
 import { useHoldUpdate } from "@/lib/app-update";
 import { commentDraftKey, sameText, useCommentDraft, useCommentDrafts } from "@/providers/comment-drafts";
 import { useSession } from "@/providers/session";
@@ -219,6 +220,7 @@ function CommentField({
 
   const context = mode.kind === "reply" ? `Replying to ${handleLabel(mode.parent.authorHandle, mode.parent.authorUsername)}` : mode.kind === "edit" ? "Editing comment" : null;
   const over = now.length > max;
+  useAnnounceCharCount(now.length, max);
   const writing = !!editor.focused || now.length > 0;
 
   return (
@@ -261,7 +263,7 @@ function CommentField({
           <View className="flex-1">
             <EditorToolbar editor={editor} headings={false} disabled={pending} />
           </View>
-          <Text accessibilityLiveRegion="polite" className={over ? "pl-2 text-xs text-danger" : "pl-2 text-xs text-fg-subtle"}>
+          <Text className={over ? "pl-2 text-xs text-danger" : "pl-2 text-xs text-fg-subtle"}>
             {now.length}/{max}
           </Text>
         </View>

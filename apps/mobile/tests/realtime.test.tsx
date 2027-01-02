@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import type { InfiniteData, QueryClient } from "@tanstack/react-query";
-import { AppState, FlatList, type AppStateStatus } from "react-native";
+import { AccessibilityInfo, AppState, FlatList, type AppStateStatus } from "react-native";
 import type { ConversationResponse, ConversationSummary, DirectMessage, MessagePerson, StreamEvent } from "@aresocial/shared/api";
 import ConversationScreen from "@/app/(app)/messages/[id]";
 import InboxScreen from "@/app/(app)/messages";
@@ -336,6 +336,63 @@ describe("while the app is open", () => {
     expect(await screen.findByLabelText("u/deniz, 1 unread")).toBeTruthy();
     expect(screen.getByText("text 3")).toBeTruthy();
     expect(screen.getAllByLabelText(/^u\//).map((r) => r.props.accessibilityLabel)).toEqual(["u/deniz, 1 unread", "u/ece"]);
+  });
+});
+
+describe("new messages for screen readers (#424)", () => {
+  const announced = () => jest.mocked(AccessibilityInfo.announceForAccessibilityWithOptions).mock.calls.map(([message]) => message);
+  /** Past the second in which messages are joined. */
+  const grouped = () => act(() => new Promise((resolve) => setTimeout(resolve, 1200)));
+
+  it("reads one in full and several as a count, and not your own or those already there", async () => {
+    await openChat();
+    await arrives(msg(3, { senderId: "me" }));
+    await grouped();
+    expect(announced()).toEqual([]);
+    await arrives(msg(4, { body: "See you at noon" }));
+    await grouped();
+    await arrives(msg(5));
+    await arrives(msg(6));
+    await grouped();
+    expect(announced()).toEqual(["u/deniz: See you at noon", "2 new messages from u/deniz"]);
+  });
+
+  it("counts the ones missed in the background, without those deleted since", async () => {
+    await openChat();
+    await setAppState("background");
+    saved.push(...range(3, 5), msg(6, { state: "deleted", body: null }));
+    await setAppState("active");
+    await screen.findByText("text 5");
+    await grouped();
+    expect(announced()).toEqual(["3 new messages from u/deniz"]);
+  });
+
+  it("waits behind another screen", async () => {
+    await openChat();
+    await setFocused(false);
+    await arrives(msg(3));
+    await grouped();
+    expect(announced()).toEqual([]);
+    await setFocused(true);
+    expect(announced()).toEqual(["u/deniz: text 3"]);
+  });
+
+  it("says nothing about a message deleted before it was read", async () => {
+    await openChat();
+    await arrives(msg(3));
+    await act(async () => connections.at(-1)!.emit({ type: "message-deleted", conversationId: "c1", messageId: "m-003", state: "deleted" }));
+    await grouped();
+    expect(announced()).toEqual([]);
+  });
+
+  it("says nothing about older ones", async () => {
+    saved = range(1, 60);
+    await openChat();
+    const list = screen.getByLabelText("Messages");
+    await act(async () => (list.props as React.ComponentProps<typeof FlatList>).onEndReached?.({ distanceFromEnd: 0 }));
+    await waitFor(() => expect(loadedIds()).toHaveLength(60));
+    await grouped();
+    expect(announced()).toEqual([]);
   });
 });
 
