@@ -140,14 +140,18 @@ function frameOf(line: string): Frame | undefined {
 /** Within the project, so nothing about the server's folders is sent. */
 function fileOf(path: string): string | undefined {
   if (path.startsWith("node:")) return path;
-  const file = path.replace(/^file:\/\//, "");
+  const file = withSlashes(path.replace(/^file:\/\/(\/(?=[A-Za-z]:\/))?/, ""));
   const dependency = file.lastIndexOf("/node_modules/");
   if (dependency >= 0) return file.slice(dependency + 1);
-  const app = process.cwd();
+  const app = withSlashes(process.cwd());
   if (file.startsWith(`${app}/`)) return file.slice(app.length + 1);
   const shared = file.indexOf("/packages/shared/");
   return shared >= 0 ? file.slice(shared + 1) : undefined;
 }
+
+/** Windows paths as the rest of this file reads them: C:/app/x.ts. Its drive letter comes in both cases. Others stay as they are. */
+const withSlashes = (path: string) =>
+  /^[a-z]:[\\/]/i.test(path) ? path[0].toUpperCase() + path.slice(1).replaceAll("\\", "/") : path;
 
 function allowed(kind: string, now = Date.now()): boolean {
   if (now < sent.pausedUntil) return false;

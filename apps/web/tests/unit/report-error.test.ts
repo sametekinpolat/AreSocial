@@ -79,6 +79,63 @@ describe("reportError (#453)", () => {
     expect(frames.some((frame) => !frame.in_app)).toBe(true);
   });
 
+  describe("names the project's files without the folders above it", () => {
+    /** The file names that are sent for a stack with these places, in the same order. */
+    async function filesSent(cwd: string, places: string[]) {
+      const error = new Error("boom");
+      error.stack = ["Error: boom", ...places.map((place, i) => `    at ${i % 2 ? place : `run (${place})`}`)].join("\n");
+      const folder = vi.spyOn(process, "cwd").mockReturnValue(cwd);
+      reportError("save", error);
+      folder.mockRestore();
+      await arrived(1);
+      expect(received[0].body).not.toMatch(/ada|[a-z]:[\\/]/i);
+      return event().exception.values[0].stacktrace?.frames.map((frame) => frame.filename).reverse();
+    }
+
+    it.each(["C:\\Users\\ada\\social\\apps\\web", "c:\\Users\\ada\\social\\apps\\web"])("on Windows, in %s", async (cwd) => {
+      expect(
+        await filesSent(cwd, [
+          "C:\\Users\\ada\\social\\apps\\web\\src\\lib\\a.ts:1:2",
+          "c:\\Users\\ada\\social\\apps\\web\\src\\lib\\b.ts:1:2",
+          "file:///C:/Users/ada/social/apps/web/src/lib/c.ts:1:2",
+          "file:///c:/Users/ada/social/apps/web/src/lib/d.ts?v=1:1:2",
+          "C:\\Users\\ada\\social\\packages\\shared\\src\\e.ts:1:2",
+          "file:///C:/Users/ada/social/node_modules/bullmq/f.js:1:2",
+          "C:\\Users\\ada\\social\\node_modules\\.pnpm\\x\\node_modules\\bullmq\\g.js:1:2",
+          "node:internal/process/task_queues:1:2",
+          // Outside the project.
+          "C:\\Users\\ada\\secret.ts:1:2",
+          "file:///C:/Users/ada/secret.ts:1:2",
+          "C:\\Users\\ada\\social\\apps\\web-old\\secret.ts:1:2",
+          "D:\\Users\\ada\\social\\apps\\web\\secret.ts:1:2",
+          "\\\\ada\\share\\secret.ts:1:2",
+        ])
+      ).toEqual([
+        "src/lib/a.ts",
+        "src/lib/b.ts",
+        "src/lib/c.ts",
+        "src/lib/d.ts",
+        "packages/shared/src/e.ts",
+        "node_modules/bullmq/f.js",
+        "node_modules/bullmq/g.js",
+        "node:internal/process/task_queues",
+      ]);
+    });
+
+    it("on Linux", async () => {
+      expect(
+        await filesSent("/home/ada/social/apps/web", [
+          "/home/ada/social/apps/web/src/lib/a.ts:1:2",
+          "file:///home/ada/social/apps/web/src/lib/b.ts:1:2",
+          "/home/ada/social/packages/shared/src/c.ts:1:2",
+          "/home/ada/social/node_modules/bullmq/d.js:1:2",
+          "/home/ada/secret.ts:1:2",
+          "file:///home/ada/social/apps/web-old/secret.ts:1:2",
+        ])
+      ).toEqual(["src/lib/a.ts", "src/lib/b.ts", "packages/shared/src/c.ts", "node_modules/bullmq/d.js"]);
+    });
+  });
+
   it("sends only the fields on the list", async () => {
     reportError("save", new Error("boom", { cause: new Error("why") }), { route: "/api/v1/posts/[id]", job: "purge" });
     await arrived(1);
