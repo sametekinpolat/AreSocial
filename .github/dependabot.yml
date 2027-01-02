@@ -1,0 +1,34 @@
+# Weekly update pull requests for everything pinned in deploy/ and the
+# workflows (#498). How to handle them: docs/deployment.md, "Pinned images and
+# Actions". New versions wait three days before they are proposed (the default).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    groups:
+      actions: { update-types: [minor, patch] }
+      actions-major: { update-types: [major] }
+
+  # deploy/Dockerfile and deploy/backup/Dockerfile
+  - package-ecosystem: docker
+    directories: [/deploy, /deploy/backup]
+    schedule: { interval: weekly }
+    ignore:
+      # Change the major version together with ci.yaml, by hand.
+      - dependency-name: node
+        update-types: ["version-update:semver-major"]
+      # The backup must use the server's major version.
+      - dependency-name: postgres
+        update-types: ["version-update:semver-major"]
+
+  # deploy/docker-compose.yml: one pull request for each image
+  - package-ecosystem: docker-compose
+    directory: /deploy
+    schedule: { interval: weekly }
+    ignore:
+      # A Postgres major version can't read the old data files.
+      - dependency-name: postgres
+        update-types: ["version-update:semver-major"]
+      - dependency-name: redis
+        update-types: ["version-update:semver-major"]

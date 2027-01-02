@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { MessagePerson } from "@aresocial/shared/api";
+import { personName } from "@aresocial/shared/message-format";
 import { linkify } from "@aresocial/shared/linkify";
 import { Avatar } from "@/components/ui/avatar";
 import { UserBadge } from "@/components/ui/user-badge";
@@ -47,7 +48,7 @@ export function PersonLine({
 }) {
   const name = (
     <span className={cn("truncate font-semibold", person.deleted && "text-fg-muted")}>
-      {person.deleted ? person.handle : `u/${person.handle}`}
+      {personName(person)}
     </span>
   );
   return (

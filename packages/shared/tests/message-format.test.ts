@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dayLabel, messageActions, newDay, previewOf, timeLabel } from "../src/message-format";
+import { dayLabel, messageActions, newDay, newMessagesText, personName, previewOf, senderName, timeLabel } from "../src/message-format";
 
 const NOW = new Date(2026, 11, 21, 15, 0);
 const at = (y: number, m: number, d: number, h = 12) => new Date(y, m, d, h).toISOString();
@@ -43,5 +43,20 @@ describe("message format", () => {
     expect(previewOf(m, "other")).toBe("Hi");
     expect(previewOf({ ...m, state: "removed", body: null }, "me")).toBe("Message removed by a moderator");
     expect(previewOf(null, "me")).toBe("");
+  });
+
+  it("names the sender (#424)", () => {
+    const ada = { handle: "ada", deleted: false };
+    expect(senderName(true, ada)).toBe("You");
+    expect(senderName(false, ada)).toBe("u/ada");
+    expect(personName({ handle: "Deleted account", deleted: true })).toBe("Deleted account");
+  });
+
+  it("says a new message in full, cuts a long one, and counts several (#424)", () => {
+    expect(newMessagesText([{ body: "See you at noon" }], "u/ada")).toBe("u/ada: See you at noon");
+    expect(newMessagesText([{ body: "a".repeat(200) }], "u/ada")).toBe(`u/ada: ${"a".repeat(200)}`);
+    expect(newMessagesText([{ body: "😀".repeat(201) }], "u/ada")).toBe(`u/ada: ${"😀".repeat(200)}…`);
+    expect(newMessagesText([{ body: "One" }, { body: "Two" }], "u/ada")).toBe("2 new messages from u/ada");
+    expect(newMessagesText([], "u/ada")).toBe("");
   });
 });

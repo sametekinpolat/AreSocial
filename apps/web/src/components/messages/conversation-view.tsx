@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
 import { ArrowLeft, Ban, Copy, Flag, MoreHorizontal, RotateCcw, Send, Trash2, User, X, type LucideIcon } from "lucide-react";
 import type { ConversationResponse, DirectMessage, MessageEligibility, MessagePerson, StreamEvent } from "@aresocial/shared/api";
-import { HIDDEN_MESSAGE_NOTE, messageActions } from "@aresocial/shared/message-format";
+import { HIDDEN_MESSAGE_NOTE, messageActions, personName, senderName } from "@aresocial/shared/message-format";
 import { deliveries, FAILED_LABEL, WAITING_LABEL, type Delivery } from "@aresocial/shared/message-sender";
 import { MESSAGE_LIMITS } from "@aresocial/shared/validations/messages";
 import {
@@ -20,6 +20,7 @@ import { ConfirmSheet } from "@/components/confirm-sheet";
 import { useCatchUp, useRealtime, useStreamEvents } from "@/components/realtime-provider";
 import { ReportSheet } from "@/components/reports/report-sheet";
 import { Button } from "@/components/ui/button";
+import { CharCountAnnouncement } from "@/components/ui/char-count";
 import { FocusMenu, FocusMenuItem } from "@/components/ui/focus-menu";
 import {
   DropdownMenu,
@@ -56,6 +57,7 @@ import {
 } from "@/lib/messages/outbox";
 import { cn } from "@/lib/utils";
 import { MessageText, PersonLine, goneLabel, newDay, timeLabel } from "./message-parts";
+import { NewMessagesRegion, useMessageAnnouncer } from "./new-messages-region";
 
 /**
  * One conversation (#340): the other person, the messages (older ones load
@@ -67,6 +69,11 @@ import { MessageText, PersonLine, goneLabel, newDay, timeLabel } from "./message
 
 /** Within this many pixels of the bottom, new messages keep the view scrolled down. */
 const STICK_PX = 120;
+/**
+ * The newest message each conversation has shown in this tab. After Back a
+ * chat starts from an old copy (#379): what was shown since isn't new (#424).
+ */
+const shownUpTo = new Map<string, DirectMessage>();
 const LONG_PRESS_MS = 500;
 /** A finger that moves less than this is still holding. */
 const LONG_PRESS_SLOP_PX = 10;
@@ -125,6 +132,22 @@ export function ConversationView({
   const { gapCount } = useRealtime();
   const advance = (message: DirectMessage | undefined) => {
     if (message && (!synced.current || compareMessages(message, synced.current) > 0)) synced.current = message;
+    noteShown();
+  };
+  const noteShown = () => {
+    const shown = id && shownUpTo.get(id);
+    if (id && synced.current && (!shown || compareMessages(synced.current, shown) > 0)) shownUpTo.set(id, synced.current);
+  };
+
+  /* ── Screen readers ── */
+  const { spoken, hear, drop } = useMessageAnnouncer();
+  const hearLive = (message: DirectMessage) => {
+    if (message.senderId === other.id) hear([message]);
+  };
+  /** Of a loaded page: the messages that weren't shown before, and those gone since. Call it before `advance`. */
+  const hearPage = (page: DirectMessage[]) => {
+    const shown = id && shownUpTo.get(id);
+    hear(page.filter((m) => m.senderId === other.id && (m.state !== "visible" || !shown || compareMessages(m, shown) > 0)));
   };
 
   const readTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -148,6 +171,7 @@ export function ConversationView({
   };
   useEffect(() => {
     onScreen.current = true;
+    noteShown();
     markRead();
     const onVisible = () => markRead();
     document.addEventListener("visibilitychange", onVisible);
@@ -187,6 +211,7 @@ export function ConversationView({
     }
     setEligibility((prev) => ({ ...prev, canSend: page.canSend }));
     asOpened.current = false;
+    hearPage(page.messages);
     advance(newest);
     syncedAtGap.current = gap;
     if (lastLive.current?.gap === gap && gap === gapCount()) advance(lastLive.current.message);
@@ -195,10 +220,12 @@ export function ConversationView({
   useStreamEvents((event: StreamEvent) => {
     if (event.type === "message" && event.message.conversationId === id) {
       setMessages((list) => mergeMessages(list, [event.message]));
+      hearLive(event.message);
       lastLive.current = { message: event.message, gap: gapCount() };
       if (syncedAtGap.current === gapCount()) advance(event.message);
       if (event.message.senderId !== viewerId) markRead();
     } else if (event.type === "message-deleted" && event.conversationId === id) {
+      drop(event.messageId);
       setMessages((list) => list.map((m) => (m.id === event.messageId ? { ...m, state: event.state, body: null } : m)));
     }
   });
@@ -344,6 +371,7 @@ export function ConversationView({
           ))}
         </ol>
       </div>
+      <NewMessagesRegion spoken={spoken} other={other} />
       <Composer to={other.id} starting={!id} canSend={canSend} onSend={send} />
     </>
   );
@@ -418,6 +446,7 @@ async function copyText(text: string) {
 /** A bubble with its menu, if it has any `entries`: the ⋯ button, and holding it on touch screens. */
 function BubbleRow({
   mine,
+  sender,
   entries,
   label,
   content,
@@ -426,6 +455,8 @@ function BubbleRow({
   children,
 }: {
   mine: boolean;
+  /** Read before the message; nothing on screen says it. */
+  sender: string;
   entries: MenuEntry[];
   /** For the ⋯ button. */
   label: string;
@@ -496,6 +527,8 @@ function BubbleRow({
 
   return (
     <li ref={row} tabIndex={-1} className="group relative rounded-2xl outline-none focus-visible:ring-[3px] focus-visible:ring-ring">
+      {/* Outside the bubble and not selectable, so a copied message comes without it. */}
+      <span className="sr-only select-none">{sender}: </span>
       <div className={cn("flex items-center gap-1", mine ? "flex-row-reverse" : "flex-row")}>
         {/* Touch: holding opens the menu, so it doesn't select text. Copy takes the whole message. Links keep the browser's menu. */}
         <div
@@ -568,7 +601,7 @@ function MessageBubble({ message, mine, other }: { message: DirectMessage; mine:
   };
   const visible = message.state === "visible";
   const actions = messageActions(message.state, mine);
-  const person = other.deleted ? other.handle : `u/${other.handle}`;
+  const person = personName(other);
 
   const remove = () =>
     sendDelete(async () => {
@@ -586,6 +619,7 @@ function MessageBubble({ message, mine, other }: { message: DirectMessage; mine:
   return (
     <BubbleRow
       mine={mine}
+      sender={senderName(mine, other)}
       entries={entries}
       label={`Message options: ${mine ? "your message" : `from ${person}`}, ${timeLabel(message.createdAt)}`}
       content={(copy) => (
@@ -655,6 +689,7 @@ function UnsentBubble({
   return (
     <BubbleRow
       mine
+      sender="You"
       entries={[{ icon: Copy, label: "Copy text", variant: "default", run: () => void copyText(item.body) }]}
       label={`Message options: your unsent message, ${timeLabel(item.createdAt)}`}
       content={(copy) => (
@@ -768,10 +803,11 @@ function Composer({
             className="field-sizing-content max-h-40 min-h-10 resize-none"
           />
           {left < 200 && (
-            <p className={cn("mt-1 text-right text-xs", left < 0 ? "text-danger" : "text-fg-subtle")} aria-live="polite">
+            <p className={cn("mt-1 text-right text-xs", left < 0 ? "text-danger" : "text-fg-subtle")}>
               {left < 0 ? `${-left} characters over the limit` : `${left} characters left`}
             </p>
           )}
+          <CharCountAnnouncement count={text.length} max={MESSAGE_LIMITS.bodyMax} />
         </div>
         <Button type="submit" size="icon" disabled={!ready} aria-label="Send">
           <Send />

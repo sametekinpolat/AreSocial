@@ -1,7 +1,10 @@
 # AreSocial staging stack (#249). Lives in /opt/aresocial on the server next
 # to its .env (see .env.staging.example and docs/deployment.md). Deploys run
-# deploy.sh, which sets IMAGE_TAG; don't run `docker compose pull` for the
-# whole stack by hand, it would also update the databases' images.
+# deploy.sh, which sets IMAGE_TAG.
+#
+# Every image from elsewhere has an exact version and digest (#498), so it
+# changes only when a merged pull request changes it here. How to update one or
+# go back: docs/deployment.md, "Pinned images and Actions".
 #
 # Nothing here publishes a port on the host. Traffic arrives through the
 # Cloudflare Tunnel (cloudflared), which reaches web:3000 and seaweedfs:8333.
@@ -161,7 +164,7 @@ services:
 
   postgres:
     <<: *common
-    image: postgres:17-alpine
+    image: postgres:17.12-alpine@sha256:69bacad2d537e24ac7f3e54cf875c3f0c2e8a985a40db3f63d27ab777748cd67
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-aresocial}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
@@ -190,7 +193,7 @@ services:
 
   redis:
     <<: *common
-    image: redis:7-alpine
+    image: redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     # BullMQ needs noeviction; appendonly keeps queued jobs across restarts.
     command: ["redis-server", "--appendonly", "yes", "--maxmemory", "256mb", "--maxmemory-policy", "noeviction"]
     volumes: [redis:/data]
@@ -241,7 +244,7 @@ services:
 
   clamav:
     <<: *common
-    image: clamav/clamav:stable
+    image: clamav/clamav:1.5.5@sha256:46eb6eaa5c37f92e472b9347090a5bb09f6d2ed57a0fce36af0843ddea98eddd
     # Signatures update by themselves (freshclam runs inside the container,
     # hence outbound). Only the worker and the health check talk to it.
     volumes: [clamav:/var/lib/clamav]
@@ -250,7 +253,7 @@ services:
 
   cloudflared:
     <<: *common
-    image: cloudflare/cloudflared:latest
+    image: cloudflare/cloudflared:2026.12.0@sha256:cfe98613e211b393c5dd7dfd7adc4d302a16d87d7601b5f193edf343cc1e0254
     command: ["tunnel", "--no-autoupdate", "run"]
     environment:
       TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:?set in .env}

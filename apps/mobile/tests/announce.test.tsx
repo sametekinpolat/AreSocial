@@ -1,8 +1,10 @@
 import { AccessibilityInfo, Platform } from "react-native";
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import ts from "typescript";
+import { CHAR_COUNT_PAUSE_MS } from "@aresocial/shared/char-count";
 import { TOAST_MS } from "@aresocial/shared/toast";
 import { Button, Checkbox, Field, InlineAlert, Input, useToast, type Tone } from "@/components/ui";
+import { useAnnounceCharCount } from "@/lib/announce";
 import { ThemeProvider } from "@/theme/theme-provider";
 import { TestProviders, testQueryClient } from "./providers";
 import { appSources } from "./styled";
@@ -144,6 +146,37 @@ describe("toasts", () => {
     await act(async () => void (await jest.advanceTimersByTimeAsync(1)));
     expect(screen.queryByText(`${tone} toast`)).toBeNull();
     expect(announced()).toHaveLength(1);
+  });
+});
+
+describe.each(["ios", "android"] as const)("a character counter on %s (#424)", (os) => {
+  function Counter({ count }: { count: number }) {
+    useAnnounceCharCount(count, 300);
+    return null;
+  }
+  const pause = () => act(async () => void (await jest.advanceTimersByTimeAsync(CHAR_COUNT_PAUSE_MS)));
+  beforeEach(() => {
+    jest.replaceProperty(Platform, "OS", os);
+    jest.useFakeTimers();
+  });
+  afterEach(() => void jest.useRealTimers());
+
+  it("speaks once near the limit, at it and over it, after a pause", async () => {
+    const { rerender } = await render(<Counter count={0} />);
+    for (const count of [100, 280, 290]) await rerender(<Counter count={count} />);
+    expect(announced()).toEqual([]);
+    await pause();
+    for (const count of [291, 300, 305, 306]) {
+      await rerender(<Counter count={count} />);
+      await pause();
+    }
+    expect(announced()).toEqual(["10 characters left", "Character limit reached", "5 characters over the limit"]);
+  });
+
+  it("says nothing about text that was there from the start", async () => {
+    await render(<Counter count={295} />);
+    await pause();
+    expect(announced()).toEqual([]);
   });
 });
 

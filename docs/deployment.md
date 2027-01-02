@@ -104,7 +104,8 @@ someone was using. Images are tagged with the full commit SHA and with
 3. **build**: both images are built and pushed, tagged with the commit SHA.
 4. **deploy** (GitHub Environment `deploy`): copies `deploy/` to the server
    and runs `deploy.sh <sha>`, which
-   - pulls the new images;
+   - downloads every image and builds the backup image. **If that fails, the
+     deploy stops** before any container changes;
    - starts Postgres, Redis and SeaweedFS if they aren't running or their
      settings changed, and waits until they are ready. If storage isn't ready within 3 minutes, the deploy
      stops here;
@@ -130,7 +131,8 @@ seconds. The site itself keeps running; what works without Redis is listed in
 [media/README.md](media/README.md#when-redis-is-down-448).
 
 Pull requests that change `deploy/` or the workflow build the images
-without pushing them, to catch a broken Dockerfile before it reaches `main`.
+without pushing them, to catch a broken Dockerfile before it reaches `main`,
+and download every pinned image.
 They also run `deploy/storage-check.sh`, which starts the real storage service
 on its own and checks it. It works on any machine with Docker, and removes
 what it created.
@@ -173,15 +175,53 @@ docker compose up -d --wait seaweedfs
 Rolling back the app doesn't change storage: it always runs with the current
 `docker-compose.yml`.
 
+### Pinned images and Actions
+
+Every image from elsewhere has an exact version and digest, and every GitHub
+Action a full commit with its version beside it (#498). So nothing changes
+until a merged pull request changes it. `deploy-config.test.ts` fails when
+something isn't pinned.
+
+**Updates.** Dependabot (`.github/dependabot.yml`) opens pull requests against
+`development` once a week. Nothing merges by itself. They reach the server with
+the next merge to `main`.
+
+| Update | Tested on the pull request | To know |
+| --- | --- | --- |
+| Actions | CI. `docker/login-action` runs only on `main` | Minor and patch versions come together, major versions in a second pull request |
+| Node | The image builds | |
+| Postgres, Redis | Integration and browser tests run on the same images, with a new database | The site has errors for some seconds while they restart. Merge at a quiet time |
+| Postgres for the backup | The image builds | Comes as its own pull request; merge it together with the server's |
+| ClamAV | Only downloaded | New uploads wait while it loads its signatures, which can take some minutes |
+| cloudflared | Only downloaded | The site can't be reached for some seconds |
+| SeaweedFS | The storage check | Follow [Update the storage version](#update-the-storage-version) first |
+
+Dependabot waits three days before it proposes a new version. For an urgent
+fix, change the version and the digest (shown on Docker Hub) by hand in a pull
+request. It doesn't update two build tools, so look at them now and then: the
+`# syntax` line in `deploy/Dockerfile` and the BuildKit image in `deploy.yaml`.
+
+**Go back.** Revert the pull request and deploy again. Rolling back the app
+doesn't do this: it always uses the current `docker-compose.yml`. For Postgres
+this works within a major version, and for SeaweedFS see below.
+
+**Major versions** of Postgres, Redis and Node are never proposed. A new
+Postgres major version can't read the old data files: it needs a dump, a new
+volume and a restore, with the site stopped, and the backup image must change
+in the same pull request. Plan it as an issue of its own. For Node, change
+`ci.yaml` too.
+
+Old images stay on the server after an update. When space is short, remove the
+old version by name with `docker rmi`.
+
 ### Update the storage version
 
-SeaweedFS is pinned to one version and digest in `deploy/docker-compose.yml`,
-because its options and its files can differ between versions. To update it:
+SeaweedFS's options and files can differ between versions, so its pull request
+needs more care than the others:
 
 1. Read the release notes of every version in between.
-2. Change the version and the digest (shown on Docker Hub) in a pull request.
-   The storage check runs there, but with new files only, so also try the new
-   version on a copy of existing files.
+2. Check the pull request. The storage check runs there, but with new files
+   only, so also try the new version on a copy of existing files.
 3. Copy the storage volume before the release: there is no other copy of the
    media.
 4. Expect photos and uploads to be down for up to a minute while it restarts.

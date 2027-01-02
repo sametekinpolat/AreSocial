@@ -2,7 +2,7 @@ import { Pressable, View } from "react-native";
 import { router } from "expo-router";
 import type { ConversationSummary, MessagePerson } from "@aresocial/shared/api";
 import { linkify } from "@aresocial/shared/linkify";
-import { previewOf } from "@aresocial/shared/message-format";
+import { personName, previewOf } from "@aresocial/shared/message-format";
 import { Avatar, RelativeTime, Text, UserBadge } from "@/components/ui";
 import { cx } from "@/lib/cx";
 import { openLink } from "@/lib/links";
@@ -10,8 +10,8 @@ import { useTheme } from "@/theme/theme-provider";
 
 /** Pieces of the Messages screens (#341), like the web's (#340). */
 
-/** "u/ada", or "Deleted account". */
-export const personName = (p: MessagePerson) => (p.deleted ? p.handle : `u/${p.handle}`);
+// The wording is shared with the web.
+export { personName };
 
 /** Plain text with tappable http(s) links (shared `linkify`). */
 export function MessageText({ text, className, linkClassName }: { text: string; className?: string; linkClassName?: string }) {

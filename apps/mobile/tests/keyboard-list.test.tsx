@@ -133,7 +133,7 @@ describe("a conversation", () => {
   ] as const)("on %s, returns to the newest message above the keyboard after a gap", async (os, offset) => {
     Platform.OS = os;
     const scroll = jest.spyOn(FlatList.prototype, "scrollToOffset").mockImplementation(() => {});
-    jest.mocked(catchUpConversation).mockResolvedValue({ newest: message("m2", 2), startOver: true });
+    jest.mocked(catchUpConversation).mockResolvedValue({ messages: [message("m2", 2)], newest: message("m2", 2), startOver: true });
     await open();
     await keyboard("keyboardWillShow");
     await act(async () => void (await jest.mocked(useCatchUp).mock.lastCall![0]()));

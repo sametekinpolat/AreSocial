@@ -386,7 +386,7 @@ export async function catchUpConversation(queryClient: QueryClient, id: string, 
     const nextCursor = startOver ? page.nextCursor : data.pages.at(-1)!.nextCursor;
     return { pages: [{ ...page, messages: mergeMessages(kept, page.messages), nextCursor }], pageParams: [undefined] };
   });
-  return { newest, startOver };
+  return { messages: page.messages, newest, startOver };
 }
 
 /** Loads the inbox's first page and merges it, keeping the rows loaded further down. Without a loaded inbox, nothing. */

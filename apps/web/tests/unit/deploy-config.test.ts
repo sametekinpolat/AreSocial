@@ -250,10 +250,6 @@ describe("the staging storage service (#450)", () => {
     expect(flags).toEqual(expect.arrayContaining(["-s3.port.iceberg=0", "-s3.port.lance=0"]));
   });
 
-  it("runs one exact version, because the options differ between versions", () => {
-    expect(compose).toMatch(/^\s+image: chrislusf\/seaweedfs:\d+\.\d+@sha256:[0-9a-f]{64}\s*$/m);
-  });
-
   it("publishes no port on the server", () => {
     expect(compose).not.toMatch(/^\s+ports:/m);
   });
@@ -262,6 +258,78 @@ describe("the staging storage service (#450)", () => {
 // The scripts below run for real, with stand-ins for the programs they call. On
 // Windows that needs a shell on the PATH (run the tests from Git Bash).
 const noShell = process.platform === "win32" && spawnSync("sh", ["-c", ":"]).error !== undefined;
+
+describe("pinned images and Actions (#498)", () => {
+  const root = join(__dirname, "../../../..");
+  const read = (path: string) => readFileSync(join(root, path), "utf8").replaceAll("\r\n", "\n");
+  const all = (text: string, pattern: RegExp) => [...text.matchAll(pattern)].map((m) => m[1]);
+  const workflows = readdirSync(join(root, ".github/workflows")).map((name) => read(`.github/workflows/${name}`)).join("\n");
+  const compose = read("deploy/docker-compose.yml");
+  const dockerfiles = ["deploy/Dockerfile", "deploy/backup/Dockerfile"].map(read);
+  // A version number, so a word such as "latest" or a bare major version doesn't pass.
+  const PINNED = /^[\w./-]+:v?\d+\.\d+[\w.-]*@sha256:[0-9a-f]{64}$/;
+  /** The images in docker-compose.yml that aren't our own, by service. */
+  const outside = [...compose.matchAll(/^  ([\w-]+):\n(?:(?: {4}.*)?\n)*? {4}image: (.+)$/gm)]
+    .map((m) => ({ service: m[1], image: m[2] }))
+    .filter(({ image }) => !image.startsWith("${IMAGE_REPO}/") && image !== "aresocial-backup:local");
+
+  it("gives every image on the server an exact version and digest", () => {
+    expect(outside.map(({ service }) => service)).toEqual(["postgres", "redis", "seaweedfs", "clamav", "cloudflared"]);
+    // web, worker, jobs and backup use our own images; nothing was missed above.
+    expect(all(compose, /^\s*image: (.+)$/gm)).toHaveLength(outside.length + 4);
+    expect(outside.filter(({ image }) => !PINNED.test(image))).toEqual([]);
+  });
+
+  it("gives every image our builds use an exact version and digest", () => {
+    for (const dockerfile of dockerfiles) {
+      const stages = all(dockerfile, /^FROM .* AS (\S+)$/gm);
+      const images = [...all(dockerfile, /^# syntax=(.+)$/gm), ...all(dockerfile, /^FROM (?:--\S+ )*(\S+)/gm)].filter((image) => !stages.includes(image));
+      expect(images.length).toBeGreaterThan(0);
+      expect(images.filter((image) => !PINNED.test(image))).toEqual([]);
+    }
+    const builders = all(workflows, /driver-opts: image=(.+)$/gm);
+    expect(builders).toHaveLength(all(workflows, /uses: (docker\/setup-buildx-action)/g).length);
+    expect(builders.filter((image) => !PINNED.test(image))).toEqual([]);
+  });
+
+  it("gives every Action a full commit, with its version beside it", () => {
+    const actions = all(workflows, /^\s*(?:- )?uses: (.+)$/gm).filter((action) => !action.startsWith("./"));
+    expect(actions.length).toBeGreaterThan(0);
+    expect(actions.filter((action) => !/^[\w./-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$/.test(action))).toEqual([]);
+  });
+
+  it("backs up with the same major version of Postgres as the server", () => {
+    const major = (text: string) => text.match(/postgres:(\d+)\./)?.[1];
+    expect(major(compose)).toBeDefined();
+    expect(major(dockerfiles[1])).toBe(major(compose));
+  });
+
+  it("downloads every image in the first step of a deploy", () => {
+    const first = read("deploy/deploy.sh").match(/compose --profile jobs pull --policy missing (.*) \\$/m)?.[1].split(" ");
+    expect(first).toEqual(["web", "worker", "jobs", ...outside.map(({ service }) => service)]);
+  });
+
+  it.skipIf(noShell)("runs the CI tests on the server's Postgres and Redis", () => {
+    const ci = read(".github/workflows/ci.yaml");
+    expect(all(ci, /^\s+image: (.+)$/gm)).toEqual(
+      ["postgres", "redis", "postgres", "redis"].map((name) => `\${{ needs.changes.outputs.${name}_image }}`)
+    );
+    const script = ci.match(/id: images\n {8}run: \|\n((?: {10}.*\n)+)/)![1].replace(/^ {10}/gm, "");
+    const dir = mkdtempSync(join(tmpdir(), "ci-images-")).replaceAll("\\", "/");
+    try {
+      mkdirSync(join(dir, "deploy"));
+      writeFileSync(join(dir, "deploy/docker-compose.yml"), compose);
+      const run = spawnSync("sh", ["-c", 'exec bash -e -c "$SCRIPT"'], {
+        cwd: dir, encoding: "utf8", env: { ...process.env, SCRIPT: script, GITHUB_OUTPUT: `${dir}/output` },
+      });
+      expect(run.status, run.stderr).toBe(0);
+      const image = (name: string) => outside.find(({ service }) => service === name)?.image;
+      expect(readFileSync(join(dir, "output"), "utf8")).toBe(`postgres_image=${image("postgres")}\nredis_image=${image("redis")}\n`);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
 
 describe.skipIf(noShell)("the deploy script (#450)", { timeout: 60_000 }, () => {
   let dir = "";
@@ -297,7 +365,7 @@ describe.skipIf(noShell)("the deploy script (#450)", { timeout: 60_000 }, () => 
   const START_APP = "up -d web worker";
 
   it.each([
-    ["storage doesn't get ready", "seaweedfs", "run --rm jobs"],
+    ["storage doesn't get ready", "180 seaweedfs", "run --rm jobs"],
     ["the storage setup fails", "run --rm jobs", START_APP],
   ])("stops before the app changes when %s", (_name, failing, never) => {
     const { status, calls, deployed } = deploy(failing);
@@ -305,6 +373,18 @@ describe.skipIf(noShell)("the deploy script (#450)", { timeout: 60_000 }, () => 
     expect(calls.at(-1)).toContain(failing);
     expect(calls.join("\n")).not.toContain(never);
     expect(calls.join("\n")).not.toContain(START_APP);
+    expect(deployed).toBe("old");
+  });
+
+  it.each([
+    ["an image can't be downloaded", " pull "],
+    ["the backup image can't be built", "build backup"],
+  ])("changes no container when %s (#498)", (_name, failing) => {
+    const { status, calls, output, deployed } = deploy(failing);
+    expect(status).toBe(1);
+    expect(calls.at(-1)).toContain(failing);
+    expect(calls.filter((call) => / (up|run) /.test(call))).toEqual([]);
+    expect(output).toContain("nothing changed, old is running");
     expect(deployed).toBe("old");
   });
 

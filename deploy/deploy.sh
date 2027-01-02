@@ -4,7 +4,7 @@
 #   ./deploy.sh <tag>            deploy (or roll back to) that tag
 #   ./deploy.sh <tag> --seed     and add the demo content afterwards
 #
-# Order: pull, start the databases and storage, migrate and set up storage (a
+# Order: download all images, start the databases and storage, migrate and set up storage (a
 # failure stops here and the running version keeps serving), start the new web
 # and worker, check health. If that fails, the previous tag is put back.
 # Migrations are not undone by a rollback, so they must keep working with
@@ -48,8 +48,15 @@ healthy() {
 log "deploying $TAG (running: ${PREVIOUS:-nothing})"
 export IMAGE_TAG="$TAG"
 
-log "pulling images"
-compose --profile jobs pull web worker jobs
+# Everything that needs a download comes first, so a registry that can't be
+# reached stops the deploy before any container changes (#498). Tags and digests
+# here never move, so an image that is already on the server isn't asked for again.
+log "downloading images"
+if ! { compose --profile jobs pull --policy missing web worker jobs postgres redis seaweedfs clamav cloudflared \
+  && compose build backup; }; then
+  log "an image couldn't be downloaded or built: nothing changed, ${PREVIOUS:-nothing} is running"
+  exit 1
+fi
 
 log "starting databases, storage, antivirus and the tunnel"
 compose up -d --wait postgres redis
@@ -97,7 +104,7 @@ echo "$TAG" > "$STATE_FILE"
 [ -n "$PREVIOUS" ] && [ "$PREVIOUS" != "$TAG" ] && echo "$PREVIOUS" > .previous-tag
 
 log "starting backups"
-compose up -d --build backup
+compose up -d backup
 
 if [ "$SEED" = "--seed" ]; then
   log "adding demo content"

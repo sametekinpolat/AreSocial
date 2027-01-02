@@ -19,15 +19,17 @@ concurrency:
 jobs:
   # A pull request that only changes documents skips the browser and integration
   # tests (#653). A push runs everything: the step is skipped, so docs_only is empty.
+  # The tests use the same Postgres and Redis images as the server (#498).
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       docs_only: ${{ steps.changes.outputs.docs_only }}
+      postgres_image: ${{ steps.images.outputs.postgres_image }}
+      redis_image: ${{ steps.images.outputs.redis_image }}
     steps:
       - name: Checkout Code
-        if: github.event_name == 'pull_request'
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           # The merge commit and the commit it is compared with.
           fetch-depth: 2
@@ -37,6 +39,15 @@ jobs:
         if: github.event_name == 'pull_request'
         run: node scripts/docs-only.mjs
 
+      - name: Read the Server's Database Images
+        id: images
+        run: |
+          for name in postgres redis; do
+            image=$(sed -nE "s/^    image: ($name:[^ ]+@sha256:[0-9a-f]{64})$/\1/p" deploy/docker-compose.yml)
+            [ -n "$image" ] || { echo "::error::No pinned $name image in deploy/docker-compose.yml"; exit 1; }
+            echo "${name}_image=$image" >> "$GITHUB_OUTPUT"
+          done
+
   test-and-lint:
     runs-on: ubuntu-latest
     env:
@@ -44,7 +55,7 @@ jobs:
       DATABASE_URL: postgresql://ci:ci@localhost:5432/ci
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           # The migration check below also needs the commit before this one.
           fetch-depth: 2
@@ -56,10 +67,10 @@ jobs:
 
       # Uses the pnpm version pinned in package.json's packageManager.
       - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
 
       - name: Setup Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           # Node 20 reached end-of-life in April 2026; 24 is the current LTS.
           node-version: '24'
@@ -87,13 +98,13 @@ jobs:
       DATABASE_URL: postgresql://ci:ci@localhost:5432/ci
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
 
       - name: Setup Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: '24'
           cache: 'pnpm'
@@ -110,7 +121,7 @@ jobs:
 
       - name: Upload Coverage Report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: unit-coverage
           path: |
@@ -134,7 +145,7 @@ jobs:
         part: [1, 2]
     services:
       postgres:
-        image: postgres:17
+        image: ${{ needs.changes.outputs.postgres_image }}
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -147,7 +158,7 @@ jobs:
           --health-timeout 5s
           --health-retries 10
       redis:
-        image: redis:7
+        image: ${{ needs.changes.outputs.redis_image }}
         ports:
           - 6379:6379
         options: >-
@@ -163,13 +174,13 @@ jobs:
       REQUIRE_REDIS: '1'
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
 
       - name: Setup Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: '24'
           cache: 'pnpm'
@@ -189,7 +200,7 @@ jobs:
 
       - name: Upload Integration Results
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: integration-results-${{ matrix.part }}
           path: apps/web/integration-results.json
@@ -225,7 +236,7 @@ jobs:
         part: [1, 2, 3, 4]
     services:
       postgres:
-        image: postgres:17
+        image: ${{ needs.changes.outputs.postgres_image }}
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -238,7 +249,7 @@ jobs:
           --health-timeout 5s
           --health-retries 10
       redis:
-        image: redis:7
+        image: ${{ needs.changes.outputs.redis_image }}
         ports:
           - 6379:6379
         options: >-
@@ -253,13 +264,13 @@ jobs:
       REQUIRE_REDIS: '1'
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
 
       - name: Setup Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: '24'
           cache: 'pnpm'
@@ -285,7 +296,7 @@ jobs:
 
       - name: Upload Playwright Report
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: playwright-report-${{ matrix.part }}
           path: |

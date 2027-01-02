@@ -3,6 +3,7 @@ import { storageStatePath, USERS } from "./data";
 import { idOf, query } from "./db";
 import { devices, type Browser, type BrowserContext, type BrowserContextOptions, type Locator, type Page } from "@playwright/test";
 import { WAITING_LABEL } from "@aresocial/shared/message-sender";
+import { MESSAGE_LIMITS } from "@aresocial/shared/validations/messages";
 
 /** The open conversation's messages; the inbox preview repeats their text. */
 const thread = (page: Page) => page.getByRole("list", { name: "Messages" });
@@ -654,5 +655,101 @@ test.describe("direct messages", () => {
     await expect(thread(member).getByText("Message deleted")).toHaveCount(1);
     await expect(thread(member).getByText(/^Line \d+\.$/)).toHaveCount(54);
     await expect(thread(member).getByText("Line 6.", { exact: true })).toHaveCount(0);
+  });
+
+  /** Everything a live region says from now on. */
+  async function listen(region: Locator) {
+    const said = await region.evaluateHandle((element) => {
+      const said: string[] = [];
+      new MutationObserver(() => {
+        if (element.textContent) said.push(element.textContent);
+      }).observe(element, { childList: true, characterData: true, subtree: true });
+      return said;
+    });
+    return () => said.jsonValue();
+  }
+  const newMessages = (page: Page) => page.getByRole("status", { name: "New messages" });
+  const them = `u/${USERS.outsider.username}`;
+
+  test("screen readers hear new messages from the other person, and nothing else (#424)", async ({ browser }) => {
+    const a = await chatWith("outsider");
+    for (let i = 0; i < 55; i++) await a.write("them", `Line ${i}.`, 600 - i);
+    const [member, outsider] = [await open(browser, "member"), await open(browser, "outsider")];
+    await member.goto(`/messages/${a.id}`);
+    await outsider.goto(`/messages/${a.id}`);
+    await expect(thread(member).getByText("Line 54.", { exact: true })).toBeVisible();
+    const said = await listen(newMessages(member));
+
+    // Older messages, and your own.
+    await expect(async () => {
+      await thread(member).getByRole("listitem").first().scrollIntoViewIfNeeded();
+      await expect(thread(member).getByText("Line 0.", { exact: true })).toBeVisible({ timeout: 1_000 });
+    }).toPass();
+    await member.getByRole("textbox", { name: "Message", exact: true }).fill("My own message");
+    await member.getByRole("button", { name: "Send" }).click();
+    await expect(thread(outsider).getByText("My own message", { exact: true })).toBeVisible();
+
+    await outsider.getByRole("textbox", { name: "Message", exact: true }).fill("See you at noon");
+    await outsider.getByRole("button", { name: "Send" }).click();
+    await expect(newMessages(member)).toHaveText(`${them}: See you at noon`);
+    expect(await said()).toEqual([`${them}: See you at noon`]);
+  });
+
+  test("screen readers hear how many messages were missed without a connection (#424)", async ({ browser }) => {
+    const a = await chatWith("outsider");
+    await a.write("them", "Exam at 14:00", 60);
+    const member = await open(browser, "member");
+    await member.context().route("**/api/stream", (route) => route.abort());
+    await member.goto(`/messages/${a.id}`);
+    await expect.poll(a.unread).toBe(0);
+    const said = await listen(newMessages(member));
+
+    await member.context().setOffline(true);
+    await a.write("them", "The exam moved", 2);
+    await a.write("them", "It is in B204 now", 1);
+    await member.context().unroute("**/api/stream");
+    await member.context().setOffline(false);
+    await expect(newMessages(member)).toHaveText(`2 new messages from ${them}`, { timeout: 20_000 });
+    expect(await said()).toEqual([`2 new messages from ${them}`]);
+  });
+
+  test("every message names its sender to screen readers, but a copied one doesn't (#424)", async ({ browser }) => {
+    const a = await chatWith("outsider");
+    await a.write("them", "Shall we meet tomorrow?", 60);
+    await a.write("me", "See you at noon", 50);
+    const member = await open(browser, "member");
+    await member.goto(`/messages/${a.id}`);
+    const row = (text: string) => thread(member).getByRole("listitem").filter({ hasText: text });
+    await expect(row("Shall we meet tomorrow?")).toContainText(`${them}: Shall we meet tomorrow?`);
+    await expect(row("See you at noon")).toContainText("You: See you at noon");
+
+    const selected = await row("See you at noon").evaluate((element) => {
+      getSelection()!.selectAllChildren(element);
+      return getSelection()!.toString();
+    });
+    expect(selected).toContain("See you at noon");
+    expect(selected).not.toContain("You:");
+  });
+
+  test("the message box's counter speaks only near the limit, at it and over it (#424)", async ({ browser }) => {
+    const a = await chatWith("outsider");
+    await a.write("them", "Tell me everything", 60);
+    const member = await open(browser, "member");
+    await member.goto(`/messages/${a.id}`);
+    const box = member.getByRole("textbox", { name: "Message", exact: true });
+    const region = member.locator("form", { has: box }).locator("[aria-live]");
+    await expect(region).toHaveCount(1);
+    const said = await listen(region);
+    await box.pressSequentially("Hello");
+    const steps: [length: number, message: string][] = [
+      [MESSAGE_LIMITS.bodyMax - 10, "10 characters left"],
+      [MESSAGE_LIMITS.bodyMax, "Character limit reached"],
+      [MESSAGE_LIMITS.bodyMax + 5, "5 characters over the limit"],
+    ];
+    for (const [length, message] of steps) {
+      await box.fill("a".repeat(length));
+      await expect(region).toHaveText(message);
+    }
+    expect(await said()).toEqual(steps.map(([, message]) => message));
   });
 });
