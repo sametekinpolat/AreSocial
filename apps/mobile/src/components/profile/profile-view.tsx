@@ -15,7 +15,6 @@ import {
   Flag,
   Lock,
   MessageCircle,
-  PenLine,
   Settings,
   Share2,
   ShieldAlert,
@@ -393,22 +392,8 @@ function About({ data }: { data: UserProfileResponse }) {
           </View>
         </SectionCard>
       )}
-
-      {data.isOwnProfile && (
-        <Card className="flex-row items-center gap-3 p-4">
-          <PenLineIcon />
-          <Text variant="small" className="flex-1">
-            Avatar and banner uploads come to the app with photo uploads. For now, change them on the web.
-          </Text>
-        </Card>
-      )}
     </View>
   );
-}
-
-function PenLineIcon() {
-  const { colors } = useTheme();
-  return <PenLine size={18} color={colors["fg-muted"]} />;
 }
 
 /**

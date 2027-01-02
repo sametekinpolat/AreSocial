@@ -65,7 +65,7 @@ If the phone can't connect:
 - **Comments (#178):** threads like the web's (two indent levels, then "replying to"; tap a thread line to collapse it), sorted Best / New / Old with pinned first, and Markdown shown as rich text. Signed-in users comment and reply from a bar above the keyboard, edit and delete their own comments (the phone asks before deleting), vote on and save comments. Deleted, removed and blocked comments use the web's wording.
 - Log in with email or username, register, "check your email" with resend, and forgot password.
 - Onboarding, the same steps as the web: set a password, choose a new username, or add a username and email.
-- Email links open the **website** for now (confirming an email, resetting a password). Then log in in the app. App links come near release.
+- Email links (confirming an email, resetting a password) open the app in the staging build, once Android has verified the site. Otherwise they open the website, as in the dev app; then log in in the app.
 - Light and dark mode follow the phone's setting. Community colours work like on the web (`<CommunityTheme>`).
 - In development builds, the account sheet (tap your avatar on the feed) links to a **styleguide** with every kit component.
 

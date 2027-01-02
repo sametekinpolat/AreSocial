@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { MailCheck, MailWarning, RefreshCw } from "lucide-react-native";
 import { AuthHeader } from "@/components/layout/auth-header";
-import { Button, InlineAlert, Screen, SectionCard, Text } from "@/components/ui";
+import { Button, InlineAlert, Screen, SectionCard } from "@/components/ui";
 import { api } from "@/lib/api";
 import { useVerifiedEmail } from "@/hooks/use-verification-status";
 import { errorMessage } from "@/lib/errors";
@@ -85,9 +85,6 @@ export default function CheckEmail() {
       <Button block size="lg" onPress={() => router.replace(email ? { pathname: "/login", params: { email } } : "/login")}>
         {"I've confirmed it, log in"}
       </Button>
-      <Text variant="small" className="text-center">
-        The link opens the AreSocial website.
-      </Text>
     </Screen>
   );
 }

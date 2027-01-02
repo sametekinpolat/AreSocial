@@ -264,7 +264,7 @@ describe("the app's API", () => {
     expect(await feed()).toBe("ONBOARDING_REQUIRED");
   });
 
-  it("refuses a wrong password, and sends password-less accounts to the website", async () => {
+  it("refuses a wrong password, and tells password-less accounts to set one first (#269)", async () => {
     const user = await makeAppUser();
     const token = await tokenFor(user);
     expect(
@@ -272,6 +272,11 @@ describe("the app's API", () => {
     ).toBe("INVALID");
 
     await prisma.user.update({ where: { id: user.id }, data: { passwordHash: null } });
-    expect(await errorCode(await requestRoute(postJson("/api/v1/me/deletion", confirm(user), { token }), ctx()), 403)).toBe("FORBIDDEN");
+    const refused = await requestRoute(postJson("/api/v1/me/deletion", confirm(user), { token }), ctx());
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toMatchObject({
+      error: { code: "FORBIDDEN", message: "Your account has no password. Set one in Settings → Account, then come back to delete it." },
+    });
+    expect(await getDeletionStatus(user.id)).toBeNull();
   });
 });

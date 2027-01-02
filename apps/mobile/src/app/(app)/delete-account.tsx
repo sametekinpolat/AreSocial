@@ -3,7 +3,7 @@ import { Switch, View } from "react-native";
 import { Stack, router } from "expo-router";
 import { SignInRequired } from "@/components/auth/sign-in-required";
 import { useQuery } from "@tanstack/react-query";
-import { CloudOff, Crown, Trash2, UserX } from "lucide-react-native";
+import { CloudOff, Crown, KeyRound, Trash2, UserX } from "lucide-react-native";
 import type { DeletionPlanResponse } from "@aresocial/shared/api";
 import { ACCOUNT_DELETION } from "@aresocial/shared/validations/account-deletion";
 import { PasswordInput } from "@/components/auth/password-input";
@@ -11,7 +11,6 @@ import { FormScreen } from "@/components/layout/form-screen";
 import { Button, EmptyState, Field, InlineAlert, Input, SectionCard, Skeleton, Text } from "@/components/ui";
 import { api } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
-import { openLink, siteUrl } from "@/lib/links";
 import { useSession } from "@/providers/session";
 import { useTheme } from "@/theme/theme-provider";
 
@@ -43,6 +42,9 @@ export default function DeleteAccountScreen() {
     </FormScreen>
   );
 }
+
+/** Pushed over this screen, so Back returns to the form. */
+const openSettings = (section: "privacy" | "account") => router.push({ pathname: "/settings", params: { section } });
 
 function handOver(c: DeletionPlanResponse["communities"][number]) {
   if (!c.newOwner) return "You're its only member, so it will be closed.";
@@ -96,8 +98,9 @@ function DeleteForm({ plan }: { plan: DeletionPlanResponse }) {
             If you have a university address, it can&apos;t be used to open a new account while we keep a record of the
             deleted one. This can take years.
           </Text>
-          <Text variant="link" accessibilityRole="link" onPress={() => void openLink(siteUrl("/settings/privacy"), colors)}>
-            Download a copy of your data on the website first
+          <Text variant="muted">Want a copy first? Wait for your copy before you delete your account.</Text>
+          <Text variant="link" accessibilityRole="link" onPress={() => openSettings("privacy")}>
+            Download your data
           </Text>
         </View>
       </SectionCard>
@@ -124,10 +127,14 @@ function DeleteForm({ plan }: { plan: DeletionPlanResponse }) {
       )}
 
       {!plan.hasPassword ? (
-        <InlineAlert tone="warning">
-          Your account has no password. Delete it on the website under Settings → Account, where you can confirm with your
-          linked account.
-        </InlineAlert>
+        <View className="gap-3">
+          <InlineAlert tone="warning">
+            Your account has no password. Set one in Settings → Account, then come back to delete it.
+          </InlineAlert>
+          <Button block variant="outline" icon={KeyRound} onPress={() => openSettings("account")}>
+            Set a password
+          </Button>
+        </View>
       ) : (
         <View className="gap-4">
           {error && <InlineAlert tone="danger">{error}</InlineAlert>}

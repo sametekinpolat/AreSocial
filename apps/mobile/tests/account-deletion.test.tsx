@@ -101,11 +101,22 @@ describe("Delete account", () => {
     expect(button("Delete my account").props.accessibilityState).toMatchObject({ disabled: true });
   });
 
-  it("sends accounts without a password to the website", async () => {
+  it("opens the data download in the app's settings, over the form", async () => {
+    await wrap(<DeleteAccountScreen />);
+    await fireEvent.press(await screen.findByRole("link", { name: "Download your data" }));
+    expect(router.push).toHaveBeenCalledWith({ pathname: "/settings", params: { section: "privacy" } });
+    expect(screen.getByText(/Wait for your copy before you delete your account/)).toBeOnTheScreen();
+    expect(screen.queryByText(/website/)).toBeNull();
+  });
+
+  it("sends accounts without a password to the app's settings to set one", async () => {
     jest.mocked(api.me.deletion.plan).mockResolvedValue(plan({ hasPassword: false }));
     await wrap(<DeleteAccountScreen />);
     expect(await screen.findByText(/Your account has no password/)).toBeOnTheScreen();
+    expect(screen.queryByText(/website/)).toBeNull();
     expect(screen.queryByRole("button", { name: "Delete my account" })).toBeNull();
+    await fireEvent.press(button("Set a password"));
+    expect(router.push).toHaveBeenCalledWith({ pathname: "/settings", params: { section: "account" } });
   });
 });
 
