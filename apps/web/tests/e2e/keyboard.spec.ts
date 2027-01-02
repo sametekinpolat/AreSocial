@@ -448,7 +448,7 @@ test.describe("the post composer", () => {
       await page.getByRole("textbox", { name: "Post body" }).click();
       await page.getByRole("button", { name: "Link", exact: true }).click();
       const link = page.getByRole("textbox", { name: "Link", exact: true });
-      // The composer lets the focus into what opens from it.
+      // Its second field: the composer doesn't pull the focus back while the box opens.
       await expect(link).toBeFocused();
       await page.keyboard.press("Escape");
       await expect(link).toHaveCount(0);

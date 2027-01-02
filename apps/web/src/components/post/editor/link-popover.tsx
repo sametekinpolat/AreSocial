@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import type { Editor } from "@tiptap/react";
 import { Link as LinkIcon, Unlink } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -54,6 +54,7 @@ export function LinkPopover({ editor, active, disabled }: { editor: Editor | nul
     setOpen(false);
   }
 
+  const hrefRef = useRef<HTMLInputElement>(null);
   return (
     <Popover
       open={open}
@@ -67,6 +68,7 @@ export function LinkPopover({ editor, active, disabled }: { editor: Editor | nul
       </PopoverTrigger>
       <PopoverContent
         align="start"
+        initialFocus={hrefRef}
         onCloseAutoFocus={(e) => {
           e.preventDefault();
           editor?.commands.focus();
@@ -92,11 +94,11 @@ export function LinkPopover({ editor, active, disabled }: { editor: Editor | nul
           <div className="space-y-1.5">
             <Label htmlFor={`${id}-href`}>Link</Label>
             <Input
+              ref={hrefRef}
               id={`${id}-href`}
               type="text"
               inputMode="url"
               value={href}
-              autoFocus
               onChange={(e) => {
                 setHref(e.target.value);
                 setError(null);
