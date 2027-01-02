@@ -8,6 +8,7 @@ import { directoryKey } from "./use-communities";
 import { flairKeys } from "./use-flairs";
 import { reloadMyCommunities } from "./use-my-communities";
 import { communityKeys } from "./use-posts";
+import type { SheetError } from "./use-sheet-error";
 
 /**
  * Managing a community (#271): rules, the moderator team and its status, the
@@ -31,9 +32,10 @@ export function useCommunitySettings(name: string) {
  * composer flairs are refetched. `listed`: it also changes how the community
  * is listed (closed, deleted, a new owner), so the lists reload too (#426).
  * A `CONFLICT` reloads as well: someone else changed something first, and
- * trying again needs the current settings (#381).
+ * trying again needs the current settings (#381). `sheet`: the sheet it runs
+ * from shows what failed, instead of a toast (#491).
  */
-export function useSettingsAction<V>(name: string, run: (vars: V) => Promise<MessageResponse>, { listed = false } = {}) {
+export function useSettingsAction<V>(name: string, run: (vars: V) => Promise<MessageResponse>, { listed = false, sheet }: { listed?: boolean; sheet?: SheetError } = {}) {
   const queryClient = useQueryClient();
   const toast = useToast();
   const reload = () => {
@@ -48,12 +50,14 @@ export function useSettingsAction<V>(name: string, run: (vars: V) => Promise<Mes
   };
   return useMutation({
     mutationFn: run,
+    onMutate: () => sheet?.start(),
     onSuccess: ({ message }) => {
       toast(message, "success");
       return reload();
     },
-    onError: (e) => {
-      toast(errorMessage(e), "danger");
+    onError: (e, _vars, fail) => {
+      if (fail) fail(errorMessage(e));
+      else toast(errorMessage(e), "danger");
       return isApiError(e, "CONFLICT") ? reload() : undefined;
     },
   });

@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { placeFocusMenu } from "@aresocial/shared/focus-menu";
 import { cx } from "@/lib/cx";
 import { useTheme } from "@/theme/theme-provider";
+import { ToastViewport } from "./toast";
 
 /** Where the held item is on the screen, from `measureInWindow`. */
 export type FocusRect = { x: number; y: number; width: number; height: number };
@@ -81,6 +82,7 @@ export function FocusMenu({
         >
           {children}
         </View>
+        {open && <ToastViewport />}
       </View>
     </Modal>
   );

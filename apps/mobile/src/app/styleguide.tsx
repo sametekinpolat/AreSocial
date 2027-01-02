@@ -16,7 +16,9 @@ import {
   Sheet,
   Skeleton,
   Text,
+  ToastViewport,
   ToggleChip,
+  useSheetFollowUp,
   useToast,
   type ButtonVariant,
   type Tone,
@@ -53,6 +55,8 @@ export default function Styleguide() {
           </CommunityTheme>
         ))}
       </ScrollView>
+      {/* This screen is a modal too. */}
+      <ToastViewport top={0} />
     </ThemeProvider>
   );
 }
@@ -64,6 +68,7 @@ function Kit() {
   const toast = useToast();
   const [sheet, setSheet] = useState(false);
   const [formSheet, setFormSheet] = useState(false);
+  const followUp = useSheetFollowUp(sheet, () => setSheet(false));
   const [segment, setSegment] = useState<"new" | "top">("new");
   const [checked, setChecked] = useState(false);
   const [section, setSection] = useState("reports");
@@ -182,8 +187,15 @@ function Kit() {
           Show toast
         </Button>
       </View>
-      <Sheet open={sheet} onClose={() => setSheet(false)} title="A sheet">
+      <Sheet open={sheet} onClose={() => setSheet(false)} onClosed={followUp.onClosed} title="A sheet">
         <Text variant="muted">Sheets slide up from the bottom.</Text>
+        <Button block variant="soft" onPress={() => toast("Shown above the sheet.", "success")}>
+          Toast over the sheet
+        </Button>
+        {/* The next one opens once this one is gone (#491). */}
+        <Button block variant="outline" onPress={followUp.choose(() => setFormSheet(true))}>
+          Open the next sheet
+        </Button>
         <Button block onPress={() => setSheet(false)}>
           Done
         </Button>

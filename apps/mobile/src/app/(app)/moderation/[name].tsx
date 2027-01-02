@@ -58,6 +58,7 @@ import {
 } from "@/hooks/use-moderation";
 import { useCommunityFlairs } from "@/hooks/use-flairs";
 import { errorMessage } from "@/lib/errors";
+import { useSheetError } from "@/hooks/use-sheet-error";
 import { useSession } from "@/providers/session";
 import { CommunityTheme, useTheme } from "@/theme/theme-provider";
 
@@ -141,11 +142,14 @@ function ReportsTab({ data }: { data: ModerationPanelResponse }) {
   const name = data.community.name;
   const [status, setStatus] = useState<ModerationReportStatus>("PENDING");
   const [resolving, setResolving] = useState<ModerationReport | null>(null);
-  const decide = useDecideReport(name);
   const reports = useModerationReports(name, status);
   // Its counts show while another status loads.
   const pending = useModerationReports(name, "PENDING");
   const shown = reports.data?.pages.flatMap((page) => page.items);
+  // Closes when someone else handled it first, which takes it off the list.
+  const resolveOpen = resolving !== null && !!shown?.some((r) => r.id === resolving.id);
+  const resolveError = useSheetError(resolveOpen);
+  const decide = useDecideReport(name, resolveError);
 
   return (
     <>
@@ -186,15 +190,18 @@ function ReportsTab({ data }: { data: ModerationPanelResponse }) {
         }}
       />
       <ResolveSheet
-        // Closes when someone else handled it first, which takes it off the list.
-        open={resolving !== null && !!shown?.some((r) => r.id === resolving.id)}
+        open={resolveOpen}
         target={person(resolving?.reportedUser ?? null)}
         // Nothing left to remove when it's already gone (#456).
         removesContent={resolving?.comment && !resolving.comment.isDeleted ? "comment" : resolving?.post && !resolving.post.isDeleted ? "post" : null}
         isEvent={resolving?.post?.isEvent}
         canRestrict={data.permissions.canRestrictUsers}
         pending={decide.isPending}
-        onClose={() => setResolving(null)}
+        error={resolveError.message}
+        onClose={() => {
+          resolveError.clear();
+          setResolving(null);
+        }}
         onConfirm={(action, reason) =>
           resolving && decide.mutate({ id: resolving.id, decision: "resolve", action, reason }, { onSuccess: () => setResolving(null) })
         }
@@ -248,7 +255,6 @@ function PostsTab({ data }: { data: ModerationPanelResponse }) {
   const [removing, setRemoving] = useState<string | null>(null);
   const [viewing, setViewing] = useState<string | null>(null);
   const [flairing, setFlairing] = useState<string | null>(null);
-  const remove = useRemoveContent(name);
   const pin = useSetPinned(name);
   // Flair (#320): the community's active flairs a moderator can give a post.
   const flairs = useCommunityFlairs(name).data?.flairs ?? [];
@@ -260,6 +266,8 @@ function PostsTab({ data }: { data: ModerationPanelResponse }) {
   const toRemove = list.data?.pages.flatMap((page) => page.items).find((p) => p.id === removing && !isRemovedPost(p));
   // Someone else removed it first: the sheet closes, and stays closed if the post is restored.
   if (removing && list.data && !toRemove) setRemoving(null);
+  const removeError = useSheetError(toRemove !== undefined);
+  const remove = useRemoveContent(name, removeError);
 
   return (
     <View className="gap-3">
@@ -351,7 +359,11 @@ function PostsTab({ data }: { data: ModerationPanelResponse }) {
         isEvent={toRemove?.isEvent}
         open={toRemove !== undefined}
         pending={remove.isPending}
-        onClose={() => setRemoving(null)}
+        error={removeError.message}
+        onClose={() => {
+          removeError.clear();
+          setRemoving(null);
+        }}
         onConfirm={(reason) => removing && remove.mutate({ kind: "post", id: removing, reason }, { onSuccess: () => setRemoving(null) })}
       />
       <HiddenPhotosSheet name={name} postId={viewing} onClose={() => setViewing(null)} />
@@ -362,10 +374,13 @@ function PostsTab({ data }: { data: ModerationPanelResponse }) {
 /** What moderators removed, latest first, with "Restore" (#454), like the web's RemovedList. */
 function RemovedList({ name, kind }: { name: string; kind: "post" | "comment" }) {
   const list = useRemovedContent(name, kind);
-  const restore = useRestoreContent(name);
   const [restoring, setRestoring] = useState<string | null>(null);
   const [viewing, setViewing] = useState<string | null>(null);
   const items = list.data?.pages.flatMap((page) => page.items);
+  // Closes when someone else restored it first, which takes it off the list.
+  const restoreOpen = restoring !== null && !!items?.some((i) => i.id === restoring);
+  const restoreError = useSheetError(restoreOpen);
+  const restore = useRestoreContent(name, restoreError);
 
   return (
     <View className="gap-3">
@@ -416,10 +431,13 @@ function RemovedList({ name, kind }: { name: string; kind: "post" | "comment" })
       />
       <RestoreSheet
         what={kind}
-        // Closes when someone else restored it first, which takes it off the list.
-        open={restoring !== null && !!items?.some((i) => i.id === restoring)}
+        open={restoreOpen}
         pending={restore.isPending}
-        onClose={() => setRestoring(null)}
+        error={restoreError.message}
+        onClose={() => {
+          restoreError.clear();
+          setRestoring(null);
+        }}
         onConfirm={(reason) => restoring && restore.mutate({ kind, id: restoring, reason }, { onSuccess: () => setRestoring(null) })}
       />
       <HiddenPhotosSheet name={name} postId={viewing} onClose={() => setViewing(null)} />
@@ -431,11 +449,12 @@ function CommentsTab({ data }: { data: ModerationPanelResponse }) {
   const name = data.community.name;
   const [filter, setFilter] = useState<"all" | "removed">("all");
   const [removing, setRemoving] = useState<string | null>(null);
-  const remove = useRemoveContent(name);
   const list = useModerationComments(name);
   const isUp = list.data?.pages.some((page) => page.items.some((c) => c.id === removing && !c.isDeleted)) ?? false;
   // Like in PostsTab.
   if (removing && list.data && !isUp) setRemoving(null);
+  const removeError = useSheetError(isUp);
+  const remove = useRemoveContent(name, removeError);
 
   return (
     <View className="gap-3">
@@ -482,7 +501,11 @@ function CommentsTab({ data }: { data: ModerationPanelResponse }) {
         what="comment"
         open={isUp}
         pending={remove.isPending}
-        onClose={() => setRemoving(null)}
+        error={removeError.message}
+        onClose={() => {
+          removeError.clear();
+          setRemoving(null);
+        }}
         onConfirm={(reason) => removing && remove.mutate({ kind: "comment", id: removing, reason }, { onSuccess: () => setRemoving(null) })}
       />
     </View>
@@ -494,7 +517,8 @@ function CommentsTab({ data }: { data: ModerationPanelResponse }) {
 function RestrictionsTab({ data }: { data: ModerationPanelResponse }) {
   const name = data.community.name;
   const [adding, setAdding] = useState(false);
-  const restrict = useRestrict(name);
+  const restrictError = useSheetError(adding);
+  const restrict = useRestrict(name, restrictError);
   const lift = useLiftRestriction(name);
 
   return (
@@ -525,7 +549,11 @@ function RestrictionsTab({ data }: { data: ModerationPanelResponse }) {
       <RestrictSheet
         open={adding}
         pending={restrict.isPending}
-        onClose={() => setAdding(false)}
+        error={restrictError.message}
+        onClose={() => {
+          restrictError.clear();
+          setAdding(false);
+        }}
         onConfirm={(input) => restrict.mutate(input, { onSuccess: () => setAdding(false) })}
       />
     </View>

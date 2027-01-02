@@ -3,6 +3,7 @@ import { Modal, Pressable, View, useWindowDimensions } from "react-native";
 import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { ToastViewport } from "./toast";
 
 const DURATION = 260;
 
@@ -71,6 +72,7 @@ export function SideSheet({
         >
           {children}
         </Animated.View>
+        {open && <ToastViewport />}
       </View>
     </Modal>
   );

@@ -12,6 +12,7 @@ import { ReportCard, ReportQueue, STATUS_LABEL } from "@/components/moderation/r
 import { ReportedMessagesSheet } from "@/components/moderation/reported-messages-sheet";
 import { Button, Chip, Screen, Text } from "@/components/ui";
 import { useDecidePlatformReport, useOpenReportedMessages, usePlatformReports } from "@/hooks/use-moderation";
+import { useSheetError } from "@/hooks/use-sheet-error";
 import { isApiError } from "@/lib/errors";
 import { useSession } from "@/providers/session";
 
@@ -39,7 +40,10 @@ function SiteWideReports() {
   const [photosOf, setPhotosOf] = useState<{ community: string; postId: string } | null>(null);
   const reports = usePlatformReports(status);
   const pending = usePlatformReports("PENDING");
-  const decide = useDecidePlatformReport();
+  // Closes when someone else handled it first, which takes it off the list.
+  const removeOpen = removing !== null && !!reports.data?.pages.some((page) => page.items.some((r) => r.id === removing.id));
+  const removeError = useSheetError(removeOpen);
+  const decide = useDecidePlatformReport(removeError);
   const messages = useOpenReportedMessages();
 
   // Without access, or before anything has loaded, there is no queue to show around the error.
@@ -136,14 +140,17 @@ function SiteWideReports() {
         }}
       />
       <RemovalSheet
-        // Closes when someone else handled it first, which takes it off the list.
-        open={removing !== null && !!reports.data?.pages.some((page) => page.items.some((r) => r.id === removing.id))}
+        open={removeOpen}
         what={removing?.message ? "message" : removing?.comment ? "comment" : "post"}
         isEvent={!takesOver && removing?.post?.isEvent}
         note={takesOver ? TAKE_OVER_HINT : undefined}
         reasonRequired
         pending={decide.isPending}
-        onClose={() => setRemoving(null)}
+        error={removeError.message}
+        onClose={() => {
+          removeError.clear();
+          setRemoving(null);
+        }}
         onConfirm={(reason) => removing && decide.mutate({ id: removing.id, decision: "remove", reason }, { onSuccess: () => setRemoving(null) })}
       />
       <ReportedMessagesSheet messages={messages} onClose={messages.reset} />

@@ -7,7 +7,7 @@ import type { HighlightSegment, SearchSuggestionsResponse } from "@aresocial/sha
 import { resolveCommunityColor } from "@aresocial/shared/design";
 import { formatCount } from "@aresocial/shared/format";
 import { SEARCH_LIMITS } from "@aresocial/shared/validations/search";
-import { Avatar, Skeleton, Text } from "@/components/ui";
+import { Avatar, Skeleton, Text, ToastViewport } from "@/components/ui";
 import { canSearch, normalizeQuery, useRecentSearches, useSuggestions } from "@/hooks/use-search";
 import { errorMessage } from "@/lib/errors";
 import { useTheme } from "@/theme/theme-provider";
@@ -56,6 +56,7 @@ export function SearchOverlay({ open, onClose, community = null }: { open: boole
       <Animated.View style={{ flex: 1, transform: [{ translateY: slide }] }}>
         <SearchPanel onClose={onClose} community={community} />
       </Animated.View>
+      {open && <ToastViewport />}
     </Modal>
   );
 }

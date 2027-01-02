@@ -5,7 +5,7 @@ import { MOD_REASON_MAX, reasonLabel, restoreHint } from "@aresocial/shared/mode
 import { EVENT_TAKEN_DOWN_HINT } from "@aresocial/shared/validations/events";
 import { RESTRICTION_EFFECTS } from "@aresocial/shared/restrictions";
 import type { ReportUserActionKey } from "@aresocial/shared/validations/api";
-import { Button, Field, Input, Sheet, Text, ToggleChip } from "@/components/ui";
+import { Button, Field, InlineAlert, Input, Sheet, Text, ToggleChip } from "@/components/ui";
 import { cx } from "@/lib/cx";
 
 /**
@@ -13,7 +13,8 @@ import { cx } from "@/lib/cx";
  * with a reason (its author sees it, #537), resolve a report with an action, and mute or ban.
  * Each one only collects the input; the screen or menu that owns it runs
  * the action, because a sheet's content unmounts when it closes. That also
- * resets the form each time it opens.
+ * resets the form each time it opens. `error` is why the last try failed,
+ * from `useSheetError` (#491).
  */
 
 /** "Why is this post being removed? (optional, shown to the user)", like the web's RemovalForm. */
@@ -34,11 +35,12 @@ type RemovalFormProps = {
   /** The AreSocial team always gives one. */
   reasonRequired?: boolean;
   pending: boolean;
+  error: string | null;
   onClose: () => void;
   onConfirm: (reason: string | undefined) => void;
 };
 
-function RemovalForm({ what, isEvent = false, note, reasonRequired = false, pending, onClose, onConfirm }: RemovalFormProps) {
+function RemovalForm({ what, isEvent = false, note, reasonRequired = false, pending, error, onClose, onConfirm }: RemovalFormProps) {
   const [reason, setReason] = useState("");
   return (
     <>
@@ -47,6 +49,7 @@ function RemovalForm({ what, isEvent = false, note, reasonRequired = false, pend
       <Field label={reasonLabel(reasonRequired, `Why is this ${what} being removed?`)}>
         <Input value={reason} onChangeText={setReason} placeholder="Breaks rule 2: no spam" accessibilityLabel="Reason" maxLength={MOD_REASON_MAX} />
       </Field>
+      {error && <InlineAlert tone="danger">{error}</InlineAlert>}
       <Button block variant="danger" icon={Trash2} loading={pending} disabled={reasonRequired && !reason.trim()} onPress={() => onConfirm(reason.trim() || undefined)}>
         {`Remove ${what}`}
       </Button>
@@ -57,7 +60,7 @@ function RemovalForm({ what, isEvent = false, note, reasonRequired = false, pend
   );
 }
 
-type RestoreFormProps = { what: "post" | "comment"; pending: boolean; onClose: () => void; onConfirm: (reason: string | undefined) => void };
+type RestoreFormProps = { what: "post" | "comment"; pending: boolean; error: string | null; onClose: () => void; onConfirm: (reason: string | undefined) => void };
 
 /** Bringing back a post or comment a moderator removed (#454), like the web's RestoreForm. */
 export function RestoreSheet({ open, ...form }: RestoreFormProps & { open: boolean }) {
@@ -68,7 +71,7 @@ export function RestoreSheet({ open, ...form }: RestoreFormProps & { open: boole
   );
 }
 
-function RestoreForm({ what, pending, onClose, onConfirm }: RestoreFormProps) {
+function RestoreForm({ what, pending, error, onClose, onConfirm }: RestoreFormProps) {
   const [reason, setReason] = useState("");
   return (
     <>
@@ -76,6 +79,7 @@ function RestoreForm({ what, pending, onClose, onConfirm }: RestoreFormProps) {
       <Field label={reasonLabel(false, `Why is this ${what} being restored?`)}>
         <Input value={reason} onChangeText={setReason} placeholder="Removed by mistake" accessibilityLabel="Reason" maxLength={MOD_REASON_MAX} />
       </Field>
+      {error && <InlineAlert tone="danger">{error}</InlineAlert>}
       <Button block icon={Undo2} loading={pending} onPress={() => onConfirm(reason.trim() || undefined)}>
         {`Restore ${what}`}
       </Button>
@@ -120,6 +124,7 @@ export function ResolveSheet({
   isEvent = false,
   canRestrict,
   pending,
+  error,
   onClose,
   onConfirm,
 }: {
@@ -133,12 +138,13 @@ export function ResolveSheet({
   /** Mutes and bans need "restrict users". */
   canRestrict: boolean;
   pending: boolean;
+  error: string | null;
   onClose: () => void;
   onConfirm: (action: ReportUserActionKey, reason: string | undefined) => void;
 }) {
   return (
     <Sheet open={open} onClose={onClose} title="Resolve report">
-      <ResolveForm target={target} removesContent={removesContent} isEvent={isEvent} canRestrict={canRestrict} pending={pending} onClose={onClose} onConfirm={onConfirm} />
+      <ResolveForm target={target} removesContent={removesContent} isEvent={isEvent} canRestrict={canRestrict} pending={pending} error={error} onClose={onClose} onConfirm={onConfirm} />
     </Sheet>
   );
 }
@@ -149,6 +155,7 @@ function ResolveForm({
   isEvent = false,
   canRestrict,
   pending,
+  error,
   onClose,
   onConfirm,
 }: {
@@ -157,6 +164,7 @@ function ResolveForm({
   isEvent?: boolean;
   canRestrict: boolean;
   pending: boolean;
+  error: string | null;
   onClose: () => void;
   onConfirm: (action: ReportUserActionKey, reason: string | undefined) => void;
 }) {
@@ -186,6 +194,7 @@ function ResolveForm({
           <Input value={reason} onChangeText={setReason} placeholder="Repeated rule violations" accessibilityLabel="Reason" maxLength={MOD_REASON_MAX} />
         </Field>
       )}
+      {error && <InlineAlert tone="danger">{error}</InlineAlert>}
       <Button block variant={action === "ban" ? "danger" : "primary"} loading={pending} disabled={action === "ban" && !reason.trim()} onPress={() => onConfirm(action, reason.trim() || undefined)}>
         {action === "ban" ? "Ban and resolve" : "Confirm"}
       </Button>
@@ -215,6 +224,7 @@ export function RestrictSheet({
   username: initialUsername,
   type: initialType = "MUTE",
   pending,
+  error,
   onClose,
   onConfirm,
 }: {
@@ -222,12 +232,13 @@ export function RestrictSheet({
   username?: string;
   type?: "MUTE" | "BAN";
   pending: boolean;
+  error: string | null;
   onClose: () => void;
   onConfirm: (input: RestrictInput) => void;
 }) {
   return (
     <Sheet open={open} onClose={onClose} title={initialType === "BAN" ? "Ban from the community" : "Mute in the community"}>
-      <RestrictForm initialUsername={initialUsername} initialType={initialType} pending={pending} onClose={onClose} onConfirm={onConfirm} />
+      <RestrictForm initialUsername={initialUsername} initialType={initialType} pending={pending} error={error} onClose={onClose} onConfirm={onConfirm} />
     </Sheet>
   );
 }
@@ -236,12 +247,14 @@ function RestrictForm({
   initialUsername,
   initialType,
   pending,
+  error,
   onClose,
   onConfirm,
 }: {
   initialUsername?: string;
   initialType: "MUTE" | "BAN";
   pending: boolean;
+  error: string | null;
   onClose: () => void;
   onConfirm: (input: RestrictInput) => void;
 }) {
@@ -281,6 +294,7 @@ function RestrictForm({
       <Field label={reasonLabel(isBan)}>
         <Input value={reason} onChangeText={setReason} placeholder="Repeated rule violations" accessibilityLabel="Reason" maxLength={MOD_REASON_MAX} />
       </Field>
+      {error && <InlineAlert tone="danger">{error}</InlineAlert>}
       <Button
         block
         variant={isBan ? "danger" : "primary"}
