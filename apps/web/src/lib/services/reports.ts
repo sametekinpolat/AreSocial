@@ -10,6 +10,7 @@ import type { ModerationReportStatus } from "@aresocial/shared/api";
 import { checkRateLimit, reportRateLimit } from "@/lib/rate-limit";
 import { COMMUNITY_RULE } from "@aresocial/shared/reports/categories";
 import { displayOrder } from "@/lib/services/community-lists";
+import { reportError } from "@/lib/report-error";
 import { fail, guard, invalid, ok, type ServiceResult } from "@/lib/services/result";
 import { notifyModeration, parseReason } from "@/lib/services/moderation-notices";
 import { signalUnread } from "@/lib/realtime/bus";
@@ -213,8 +214,8 @@ export async function createReport(
       await recordOrigin(tx, "REPORT_CREATE", created.id, reporterId);
       return created;
     });
-    // The report is saved either way; a failed alert only gets logged.
-    await alertModerators(report).catch((error) => console.error("Report alert failed", error));
+    // The report is saved either way; a failed alert is only logged and reported.
+    await alertModerators(report).catch((error) => reportError("Report alert", error));
     return ok(
       isRule && !aboutModerator ? "Report sent to the community's moderators." : "Report sent. Thanks for keeping AreSocial safe.",
       { duplicate: false }

@@ -1,6 +1,6 @@
 import { requireViewer } from "@/lib/viewer";
 import { getDataExportDownloadUrl } from "@/lib/services/data-export";
-import { withUnavailable } from "@/lib/unavailable";
+import { withUnavailable } from "@/lib/api/with-unavailable";
 
 export const dynamic = "force-dynamic";
 

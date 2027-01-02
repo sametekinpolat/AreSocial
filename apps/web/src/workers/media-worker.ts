@@ -56,6 +56,7 @@ import { hideDeletedCommunityPhotos } from "@/lib/services/deleted-communities";
 import { getMediaConfig } from "@/lib/media/config";
 import { isScannerEnabled } from "@/lib/media/clamav";
 import { prisma } from "@/lib/prisma";
+import { reportError } from "@/lib/report-error";
 import { updateGeoipDatabases } from "@/lib/geoip-update";
 import { expireActivityRecords } from "@/lib/services/legal-records";
 import { eraseExpiredMessages } from "@/lib/services/messages";
@@ -108,7 +109,7 @@ const worker = new Worker(
       case "data-export-expire":
         return expireDataExports().then((run) => failIfUnfinished(run, run.kept, "data export files couldn't be deleted"));
       case "account-deletion":
-        return finalizeDueAccountDeletions().then((run) => failIfUnfinished(run, run.failed, "accounts couldn't be deleted"));
+        return finalizeDueAccountDeletions().then((run) => failIfUnfinished(run, run.failed, "accounts couldn't be deleted", run.error));
       case "deleted-communities":
         return { hidden: await hideDeletedCommunityPhotos() };
       case "notifications-prune":
@@ -168,7 +169,7 @@ const emailWorker = new Worker(
 for (const w of [worker, exportWorker, pushWorker, emailWorker]) {
   w.on("failed", (job, error) => void handleFailedJob(job, error));
   w.on("completed", (job) => void noteJobSuccess(job));
-  w.on("error", (error) => console.error(`${w.name} worker error`, error));
+  w.on("error", (error) => reportError(`${w.name} worker`, error, { log: `${w.name} worker error` }));
 }
 
 await startSchedules();

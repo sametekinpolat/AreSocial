@@ -4,7 +4,7 @@ import { auth } from "@/auth";
 import { checkNetworkRateLimit, verificationStatusRateLimit } from "@/lib/rate-limit";
 import { getRequestIp } from "@/lib/request-ip";
 import { SIGNUP_PROOF_COOKIE, signupProofStatus } from "@/lib/services/signup-proof";
-import { withUnavailable } from "@/lib/unavailable";
+import { withUnavailable } from "@/lib/api/with-unavailable";
 
 /**
  * The web's "check your email" page asks whether it can move on (#306).

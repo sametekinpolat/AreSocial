@@ -36,12 +36,18 @@ import { proofIdentifier } from "@/lib/services/signup-proof";
  */
 const BATCH = 100;
 
-export type FinalDeletionRun = { deleted: number; failed: number };
+export type FinalDeletionRun = {
+  deleted: number;
+  failed: number;
+  /** The first failure, for the error report (#453). */
+  error?: unknown;
+};
 
 /** The worker's "account-deletion" job: every account past its grace period. */
 export async function finalizeDueAccountDeletions(now = new Date()): Promise<FinalDeletionRun> {
   const failed: string[] = [];
   let deleted = 0;
+  let firstError: unknown;
   while (deleted < BATCH) {
     const due = await prisma.user.findMany({
       where: { deletionScheduledAt: { lte: now }, deletedAt: null, id: { notIn: failed } },
@@ -57,11 +63,12 @@ export async function finalizeDueAccountDeletions(now = new Date()): Promise<Fin
         if (await finalizeAccountDeletion(id, now)) deleted++;
       } catch (error) {
         failed.push(id);
+        firstError ??= error;
         console.error(`Final deletion of account ${id} failed`, error);
       }
     }
   }
-  return { deleted, failed: failed.length };
+  return { deleted, failed: failed.length, error: firstError };
 }
 
 /**

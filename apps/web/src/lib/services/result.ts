@@ -1,6 +1,7 @@
 import type { ZodError } from "zod";
 import { Prisma } from "@/generated/prisma/client";
 import { UNAVAILABLE_MESSAGE } from "@aresocial/shared/request-errors";
+import { reportError } from "@/lib/report-error";
 import { isUnavailable } from "@/lib/unavailable";
 import type { ServiceErrorCode, ServiceFail, ServiceOk, ServiceResult } from "@aresocial/shared/result";
 
@@ -31,11 +32,12 @@ export function invalid(error: ZodError, fallback: string, prefix = ""): Service
 }
 
 /**
- * The answer to an error nobody expected, logged under `label`: INTERNAL with
- * `fallback` as the text, or UNAVAILABLE when the database can't answer (#388).
+ * The answer to an error nobody expected, logged and reported (#453) under
+ * `label`, a fixed text: INTERNAL with `fallback` as the text, or UNAVAILABLE
+ * when the database can't answer (#388).
  */
 export function unexpected(label: string, fallback: string, error: unknown): ServiceFail {
-  console.error(`${label} failed`, error);
+  reportError(label, error);
   return isUnavailable(error) ? fail("UNAVAILABLE", UNAVAILABLE_MESSAGE) : fail("INTERNAL", fallback);
 }
 

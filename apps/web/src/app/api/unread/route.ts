@@ -1,6 +1,6 @@
 import { requireViewer } from "@/lib/viewer";
 import { unreadCounts } from "@/lib/realtime/stream";
-import { withUnavailable } from "@/lib/unavailable";
+import { withUnavailable } from "@/lib/api/with-unavailable";
 
 const PRIVATE = { "Cache-Control": "private, no-store" };
 

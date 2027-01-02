@@ -2,7 +2,9 @@ import type { NextRequest } from "next/server";
 import { getRequestIp } from "@/lib/request-ip";
 import type { ServiceErrorCode } from "@/lib/services/result";
 import { searchSuggestions } from "@/lib/services/search";
-import { isUnavailable, withUnavailable } from "@/lib/unavailable";
+import { withUnavailable } from "@/lib/api/with-unavailable";
+import { reportError } from "@/lib/report-error";
+import { isUnavailable } from "@/lib/unavailable";
 import { optionalViewer } from "@/lib/viewer";
 import { SuggestParamsSchema } from "@aresocial/shared/validations/search";
 
@@ -45,7 +47,7 @@ export const GET = withUnavailable(async (request: NextRequest) => {
     return Response.json(result.data, { headers: PRIVATE });
   } catch (error) {
     if (isUnavailable(error)) throw error;
-    console.error("search suggestions failed", error);
+    reportError("search suggestions", error);
     return Response.json({ error: "Search isn't available right now. Please try again." }, { status: 500, headers: PRIVATE });
   }
 });

@@ -1,5 +1,3 @@
-import { UNAVAILABLE_MESSAGE } from "@aresocial/shared/request-errors";
-
 /**
  * The database can't answer right now (#388): it can't be reached, it is
  * full, or it took too long. Trying again in a moment can work, so people
@@ -57,22 +55,4 @@ export function isUnavailable(error: unknown, depth = 0): boolean {
   if (typeof kind === "string" && KINDS.has(kind)) return true;
   if (typeof message === "string" && DRIVER_MESSAGES.some((text) => message.startsWith(text))) return true;
   return isUnavailable(cause, depth + 1) || isUnavailable((meta as Record<string, unknown> | undefined)?.driverAdapterError, depth + 1);
-}
-
-type Handler<A extends unknown[]> = (...args: A) => Promise<Response>;
-
-/** For the web's own API routes: a 503 that says to try again, instead of a bare 500. */
-export function withUnavailable<A extends unknown[]>(handler: Handler<A>): Handler<A> {
-  return async (...args) => {
-    try {
-      return await handler(...args);
-    } catch (error) {
-      if (!isUnavailable(error)) throw error;
-      console.error("[web api] unavailable:", error);
-      return Response.json(
-        { error: UNAVAILABLE_MESSAGE },
-        { status: 503, headers: { "Cache-Control": "private, no-store", ...RETRY_AFTER } }
-      );
-    }
-  };
 }

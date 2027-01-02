@@ -281,7 +281,7 @@ describe("accounts whose final deletion fails (#398)", () => {
     await due(user);
     for (let i = 0; i < 100; i++) vi.mocked(deleteObjects).mockRejectedValueOnce(new Error("Storage down"));
 
-    expect(await finalizeDueAccountDeletions()).toEqual({ deleted: 1, failed: 100 });
+    expect(await finalizeDueAccountDeletions()).toEqual({ deleted: 1, failed: 100, error: new Error("Storage down") });
     expect(deleteObjects).toHaveBeenCalledTimes(101);
     expect((await prisma.user.findUniqueOrThrow({ where: { id: user.id } })).deletedAt).not.toBeNull();
 

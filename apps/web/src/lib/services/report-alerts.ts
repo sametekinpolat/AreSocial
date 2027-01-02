@@ -1,6 +1,7 @@
 import { NotificationType, Prisma, ReportStatus } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { signalUnread } from "@/lib/realtime/bus";
+import { reportError } from "@/lib/report-error";
 import { isUrgentReportCategory } from "@aresocial/shared/reports/categories";
 
 /**
@@ -167,7 +168,7 @@ export async function waitingReportCounts(userId: string, communityIds: (string 
   return counts;
 }
 
-/** `settleReportAlerts` after a decision; a failure is only logged, the decision stands. */
+/** `settleReportAlerts` after a decision; a failure is only logged and reported, the decision stands. */
 export async function settleAlerts(communityId: string | null): Promise<void> {
-  await settleReportAlerts(communityId).catch((error) => console.error("Settling report alerts failed", error));
+  await settleReportAlerts(communityId).catch((error) => reportError("Settling report alerts", error));
 }
