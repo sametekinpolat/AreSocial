@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { createCommunity } from "@/lib/services/communities";
 import { createPost } from "@/lib/services/posts";
 import { createComment } from "@/lib/services/comments";
+import { restrictUser } from "@/lib/services/moderation";
 import type { ServiceResult } from "@/lib/services/result";
 import { encryptSecret } from "@/lib/two-factor/crypto";
 
@@ -103,6 +104,21 @@ export async function makeComment(
 ) {
   const { commentId } = expectOk(await createComment(author.id, { postId: post.id, body, parentCommentId }));
   return prisma.comment.findUniqueOrThrow({ where: { id: commentId } });
+}
+
+/** `moderator` bans or mutes `target`, through the real service: a ban also ends the membership (#401). */
+export async function restrict(
+  type: "BAN" | "MUTE",
+  moderator: { id: string },
+  target: { username: string | null },
+  community: { id: string }
+) {
+  expectOk(await restrictUser(moderator.id, { targetUsername: target.username!, communityId: community.id, type, reason: "Test" }));
+}
+
+/** `blocker` blocks `blocked`. */
+export async function block(blocker: { id: string }, blocked: { id: string }) {
+  await prisma.userBlock.create({ data: { blockerId: blocker.id, blockedId: blocked.id } });
 }
 
 /** Timestamps relative to now, as ISO strings. */

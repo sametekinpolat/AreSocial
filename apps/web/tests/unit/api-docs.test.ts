@@ -1,6 +1,7 @@
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { listRoutes } from "../helpers/api-routes";
 
 /**
  * Keeps docs/api/README.md in step with the code (#161): every `/api/v1`
@@ -8,33 +9,9 @@ import { describe, expect, it } from "vitest";
  * route, and every route must be built with `withApi()`.
  */
 
-const WEB = path.resolve(__dirname, "../..");
-const API_DIR = path.join(WEB, "src/app/api/v1");
-const DOC = path.resolve(WEB, "../../docs/api/README.md");
-const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"] as const;
+const DOC = path.resolve(__dirname, "../../../../docs/api/README.md");
 
-function routeFiles(dir: string): string[] {
-  return readdirSync(dir).flatMap((entry) => {
-    const full = path.join(dir, entry);
-    if (statSync(full).isDirectory()) return routeFiles(full);
-    return entry === "route.ts" ? [full] : [];
-  });
-}
-
-/** `src/app/api/v1/posts/[id]/route.ts` → `/api/v1/posts/{id}` */
-function urlPath(file: string) {
-  const relative = path.relative(path.join(WEB, "src/app"), path.dirname(file)).split(path.sep).join("/");
-  return "/" + relative.replace(/\[([^\]]+)\]/g, "{$1}");
-}
-
-function exportedMethods(source: string) {
-  return METHODS.filter((m) => new RegExp(`export\\s+(const|async\\s+function|function)\\s+${m}\\b`).test(source));
-}
-
-const routes = routeFiles(API_DIR).flatMap((file) => {
-  const source = readFileSync(file, "utf8");
-  return exportedMethods(source).map((method) => ({ method, path: urlPath(file), file, source }));
-});
+const routes = listRoutes("api/v1");
 
 /** Rows of the reference table: | `GET` | `/api/v1/...` | ... */
 const documented = [...readFileSync(DOC, "utf8").matchAll(/^\|\s*`([A-Z]+)`\s*\|\s*`(\/api\/v1\/[^`]*)`\s*\|/gm)].map(

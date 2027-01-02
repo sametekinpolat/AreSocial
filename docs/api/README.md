@@ -316,3 +316,14 @@ While an account waits for deletion (#144), every read shows its content without
 3. Write the route with `withApi()`: choose the auth mode, and pass `params`, `query` or `body` schemas.
 4. Add its row to the reference above. The docs test fails until you do.
 5. Add integration tests: success, 401, 403, 404 and invalid input as they apply.
+
+## Adding a write
+
+A new write route or server action fails `tests/unit/write-rules.test.ts` until it is in [`apps/web/tests/helpers/write-rules.ts`](../../apps/web/tests/helpers/write-rules.ts):
+
+1. **Add a row** to `WRITES`, with its API route and its server action. Or, when no restriction in a community can touch it, add it to `WITHOUT_ROW` with the reason.
+2. **Decide each cell:** what happens to someone who is banned or muted, after a block either way, and in a closed community. Take it from the issue or from what people are told, not from what the code does.
+3. **Say how to send it** in `PREPARE` in `tests/integration/write-rules.test.ts`. The test sends it through the route and the action in every state. An allowed write must save something, and a refused one must change nothing.
+4. **Add the call to the client** in `packages/shared/src/client`.
+
+If the result is wrong today and a public issue covers it, write `{ issue: 123, today: "allowed" }` in the cell. The test fails once it is fixed; then put the right result there. A gap that nobody knows about yet is a security report: see [CONTRIBUTING.md](../../CONTRIBUTING.md).
