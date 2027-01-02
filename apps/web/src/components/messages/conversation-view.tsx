@@ -56,6 +56,7 @@ import {
   type UnsentMessage,
 } from "@/lib/messages/outbox";
 import { cn } from "@/lib/utils";
+import { useViewerClock } from "@/components/viewer-clock";
 import { MessageText, PersonLine, goneLabel, newDay, timeLabel } from "./message-parts";
 import { NewMessagesRegion, useMessageAnnouncer } from "./new-messages-region";
 
@@ -117,6 +118,7 @@ export function ConversationView({
   /** Set before a change that should keep the view where it is (older messages added above). */
   const keepOffset = useRef<number | null>(null);
   const stick = useRef(true);
+  const { timeZone, now } = useViewerClock();
 
   /* ── Read ── */
   /**
@@ -240,7 +242,7 @@ export function ConversationView({
     } else if (stick.current) {
       el.scrollTop = el.scrollHeight;
     }
-  }, [messages, pending]);
+  }, [messages, pending, timeZone]);
 
   // The newest message stays in view when the list gets shorter, such as below the connection bar (#604).
   useEffect(() => {
@@ -329,7 +331,7 @@ export function ConversationView({
   // Sent and still-sending messages, in order, for the day separators.
   const dates = [...messages.map((m) => m.createdAt), ...pending.map((p) => p.createdAt)];
   const day = (i: number) => {
-    const label = newDay(dates, i);
+    const label = newDay(dates, i, now, timeZone);
     return (
       label && (
         <li className="py-2 text-center text-xs font-semibold text-fg-subtle" role="separator">
@@ -600,6 +602,7 @@ function MessageBubble({ message, mine, other }: { message: DirectMessage; mine:
     focusMessage.current?.();
   };
   const visible = message.state === "visible";
+  const { timeZone } = useViewerClock();
   const actions = messageActions(message.state, mine);
   const person = personName(other);
 
@@ -621,7 +624,7 @@ function MessageBubble({ message, mine, other }: { message: DirectMessage; mine:
       mine={mine}
       sender={senderName(mine, other)}
       entries={entries}
-      label={`Message options: ${mine ? "your message" : `from ${person}`}, ${timeLabel(message.createdAt)}`}
+      label={`Message options: ${mine ? "your message" : `from ${person}`}, ${timeLabel(message.createdAt, timeZone)}`}
       content={(copy) => (
         <div
           className={cn(
@@ -632,7 +635,7 @@ function MessageBubble({ message, mine, other }: { message: DirectMessage; mine:
         >
           {visible ? <MessageText text={message.body ?? ""} /> : <p>{goneLabel(message.state)}</p>}
           <time dateTime={message.createdAt} className={cn("mt-0.5 block text-[11px]", mine ? "text-right" : "text-fg-subtle")}>
-            {timeLabel(message.createdAt)}
+            {timeLabel(message.createdAt, timeZone)}
           </time>
         </div>
       )}

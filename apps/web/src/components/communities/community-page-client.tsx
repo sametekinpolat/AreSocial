@@ -67,6 +67,7 @@ import { CONTINUE_DRAFT_LABEL } from "@/lib/post-draft";
 import { draftPlace } from "@/lib/unsent-drafts";
 import { cn, slugify } from "@/lib/utils";
 import { formatCount, formatMonthYear } from "@/lib/format";
+import { ViewerDate } from "@/components/viewer-clock";
 import { SectionCard } from "@/components/ui/section-card";
 import { CommunityRulesCard } from "@/components/community/community-rules";
 import { StatTile } from "@/components/ui/stat-tile";
@@ -529,7 +530,7 @@ function AboutColumn({
         )}
         <div className="grid grid-cols-2 gap-3">
           <StatTile tone="tint" label="Members" value={formatCount(community.memberCount)} />
-          <StatTile label="Created" value={<span className="text-base">{formatMonthYear(community.createdAt)}</span>} />
+          <StatTile label="Created" value={<span className="text-base"><ViewerDate date={community.createdAt} format={formatMonthYear} /></span>} />
         </div>
       </SectionCard>
 

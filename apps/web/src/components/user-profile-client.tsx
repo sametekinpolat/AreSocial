@@ -57,6 +57,7 @@ import { loadProfileCommentsAction, loadProfilePostsAction } from "@/actions/fee
 import type { Dated } from "@/lib/dated";
 import { COMPOSE_FALLBACK_HREF } from "@/lib/compose";
 import { formatCount, formatMonthYear } from "@/lib/format";
+import { ViewerDate } from "@/components/viewer-clock";
 import { cn, commentPath, formatKarma } from "@/lib/utils";
 import { useInfiniteFeed } from "@/hooks/use-infinite-feed";
 import { useMediaQuery } from "@/hooks/use-media-query";
@@ -380,8 +381,8 @@ export function UserProfileClient({
           <h1 className="mt-3 break-words text-3xl font-bold md:text-4xl">{name ?? `u/${user.username}`}</h1>
           <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-fg-muted">
             {name && <span className="font-semibold text-tint-text">u/{user.username}</span>}
-            <span className="inline-flex items-center gap-1" suppressHydrationWarning>
-              <CalendarDays className="size-4" /> Joined {formatMonthYear(user.createdAt)}
+            <span className="inline-flex items-center gap-1">
+              <CalendarDays className="size-4" /> Joined <ViewerDate date={user.createdAt} format={formatMonthYear} />
             </span>
             {isOwnProfile && <Chip tone="tint">That&apos;s you</Chip>}
           </div>

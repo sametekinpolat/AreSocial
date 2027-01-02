@@ -2,8 +2,10 @@ import { redirect } from "next/navigation";
 import { auth } from "@/auth";
 import { accountGate, GATE_PAGES } from "@/lib/account-gate";
 import { AppShell } from "@/components/app-shell";
+import { ServerClock } from "@/components/viewer-clock";
 import { RealtimeProvider } from "@/components/realtime-provider";
 import { ServerSession } from "@/components/session-provider";
+import { readDated } from "@/lib/dated";
 import { hasGlobalModeratorRole } from "@/lib/moderation/global-moderator";
 import { getStaffBadge } from "@/lib/queries/badges";
 import { getUserCommunities } from "@/lib/services/communities";
@@ -20,7 +22,7 @@ export default async function MainLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const session = await auth();
+  const { value: session, asOf } = await readDated(() => auth());
   // The proxy's rule once more, on the server (#469).
   const gate = session?.user && accountGate(session.user);
   if (gate) redirect(GATE_PAGES[gate]);
@@ -43,7 +45,7 @@ export default async function MainLayout({
       <RealtimeProvider initial={{ messages, notifications }} enabled={!!userId}>
         <AppShell userCommunities={communities.map(({ name }) => ({ name }))} accountBadge={accountBadge} isGlobalModerator={isGlobalModerator}>
           {userId && <ThemePreferenceSync userId={userId} saved={theme} />}
-          {children}
+          <ServerClock now={asOf}>{children}</ServerClock>
         </AppShell>
       </RealtimeProvider>
     </ServerSession>

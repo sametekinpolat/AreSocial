@@ -142,6 +142,17 @@ describe("dates and times (#493)", () => {
     expect(formatShortDate(new Date(2026, 8, 8, 12))).toBe("8 Sept 2026");
   });
 
+  it("writes a named zone's date, for the web server (#520)", () => {
+    const night = "2026-11-30T22:30:00.000Z";
+    const both = (format: (at: string, timeZone?: string) => string) => [format(night, "UTC"), format(night, "Europe/Istanbul")];
+    expect(both(formatMonthYear)).toEqual(["November 2026", "December 2026"]);
+    expect(both(formatShortDate)).toEqual(["30 Nov 2026", "1 Dec 2026"]);
+    expect(both(formatFullDate)).toEqual(["30 Nov 2026, 22:30", "1 Dec 2026, 01:30"]);
+    const now = Date.parse("2026-12-20T00:00:00Z");
+    expect(formatRelativeDate(night, { now, timeZone: "Europe/Istanbul" })).toBe("1 Dec 2026");
+    expect(formatRelativeDate(night, { now: Date.parse(night) + 5 * 60_000 })).toBe("5m ago");
+  });
+
   it("reads the dates the API sends", () => {
     expect(formatFullDate(evening.toISOString())).toBe("22 Dec 2026, 18:05");
   });

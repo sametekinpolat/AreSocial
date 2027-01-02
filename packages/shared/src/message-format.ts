@@ -1,5 +1,5 @@
 import type { DirectMessage, MessagePerson } from "./api";
-import { formatLongDate, formatTime, formatWeekdayDate } from "./format";
+import { formatLongDate, formatNumericDate, formatTime, formatWeekdayDate } from "./format";
 import { known } from "./unknown";
 
 /** How direct messages read (#340, #341), the same on the web and in the app. */
@@ -53,20 +53,28 @@ export function previewOf(message: DirectMessage | null, viewerId: string | null
   return `${message.senderId === viewerId ? "You: " : ""}${message.body ?? ""}`;
 }
 
-/** "Today", "Yesterday", "Monday 21 December", or with the year when it isn't this year. */
-export function dayLabel(iso: string, now = new Date()): string {
-  const date = new Date(iso);
-  const start = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-  const days = Math.round((start(now) - start(date)) / 86_400_000);
-  if (days === 0) return "Today";
-  if (days === 1) return "Yesterday";
-  return date.getFullYear() === now.getFullYear() ? formatWeekdayDate(date) : formatLongDate(date);
+/** Midnight of the calendar day a moment falls on, as if in UTC, so days can be compared and counted. */
+function calendarDay(at: Date, timeZone?: string): number {
+  if (!timeZone) return Date.UTC(at.getFullYear(), at.getMonth(), at.getDate());
+  const [day, month, year] = formatNumericDate(at, timeZone).split("/").map(Number);
+  return Date.UTC(year!, month! - 1, day);
 }
 
-export const timeLabel = (iso: string) => formatTime(iso);
+/** "Today", "Yesterday", "Monday 21 December", or with the year when it isn't this year. In the viewer's zone, or in `timeZone`. */
+export function dayLabel(iso: string, now: Date | number = Date.now(), timeZone?: string): string {
+  const date = new Date(iso);
+  const [day, today] = [calendarDay(date, timeZone), calendarDay(new Date(now), timeZone)];
+  const days = Math.round((today - day) / 86_400_000);
+  if (days === 0) return "Today";
+  if (days === 1) return "Yesterday";
+  const sameYear = new Date(day).getUTCFullYear() === new Date(today).getUTCFullYear();
+  return sameYear ? formatWeekdayDate(date, timeZone) : formatLongDate(date, timeZone);
+}
+
+export const timeLabel = (iso: string, timeZone?: string) => formatTime(iso, timeZone);
 
 /** The day label to show above `dates[i]`, or null when it's the same day as the one before. */
-export function newDay(dates: string[], i: number, now = new Date()): string | null {
-  const label = dayLabel(dates[i]!, now);
-  return i > 0 && dayLabel(dates[i - 1]!, now) === label ? null : label;
+export function newDay(dates: string[], i: number, now: Date | number = Date.now(), timeZone?: string): string | null {
+  const label = dayLabel(dates[i]!, now, timeZone);
+  return i > 0 && dayLabel(dates[i - 1]!, now, timeZone) === label ? null : label;
 }
