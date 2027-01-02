@@ -241,7 +241,10 @@ describe("email verification", () => {
     await vi.waitFor(() => expect(sendVerificationEmail).toHaveBeenCalledTimes(2));
     const second = vi.mocked(sendVerificationEmail).mock.lastCall![1];
     expect(second).not.toBe(first);
-    expect(await prisma.verificationToken.findMany({ select: { token: true } })).toEqual([{ token: hashEmailToken(second) }]);
+    // The old link goes only after the new one is sent.
+    await vi.waitFor(async () =>
+      expect(await prisma.verificationToken.findMany({ select: { token: true } })).toEqual([{ token: hashEmailToken(second) }])
+    );
   });
 
   it("answers the same for unknown, verified and waiting accounts, and only emails the waiting one", async () => {
